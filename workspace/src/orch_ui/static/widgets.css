@@ -1218,6 +1218,19 @@ button.live-pt:hover{color:var(--brand)}
 /* a pane with a session (ORCH-359): what it does now, its last lines (the latest at the end), tool, model and open time */
 .live-pb[data-live-body]{align-items:stretch;justify-content:flex-start;gap:var(--s3);padding:var(--s3) var(--s4);color:var(--text);text-align:left}
 .live-pb[data-live-body]>.btn{align-self:flex-start}
+/* Starting pane (W-047, owner 28 Nov): UI.startingPane fills a pane that opened at the click, before its session is
+   there: spinner and "Starting <name>…" in the middle, "Still starting" after about 3 s, the reason and Try again when
+   it did not start. The pane keeps its final size, so the session's body only replaces this and fades in
+   (.pane-settle, --dur-settle). Reduced motion: no spin, no fade (motion.css). */
+.pane-starting{display:flex;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:var(--s2);min-height:0;padding:var(--s5);text-align:center;color:var(--text-muted);animation:orch-fade var(--dur-settle) var(--ease-enter) both}
+.pane-starting>.spinner{width:20px;height:20px}
+.pane-starting>.dot-err{width:10px;height:10px}
+.pane-starting-t{color:var(--text);font-size:var(--fs-body);line-height:20px;overflow-wrap:anywhere}
+.pane-starting-m{max-width:44ch;margin:0}
+.pane-starting>.btn{margin-top:var(--s1)}
+.live-pb:has(>.pane-starting){padding:0}
+.pane-starting-sample{height:220px;border:1px solid var(--border);border-radius:var(--r1);background:var(--bg)}  /* gallery: a pane of the bottom layer's height */
+.pane-settle{animation:orch-fade var(--dur-settle) var(--ease-enter) both}
 /* the Results shelf of a ticket's pane (draft D, ORCH-1356): a one-row strip above the chat (right, phone); a column
    beside the chat in full screen and in the bottom layer from 900 px. The widgets are the style guide's (results.css). */
 .live-pbw{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0}
@@ -1463,6 +1476,7 @@ html:has(>body[data-live-layer=full]){overflow:hidden}
 .lbar .ic{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .lbar-end{display:inline-flex;flex:none;gap:var(--s1);align-items:center}
 .lbar-end:empty{display:none}
+.lbar-end .btn[aria-busy=true]>.spinner{width:14px;height:14px;margin:2px;border-width:2px}  /* W-047: New while a start runs, in place of its 18 px plus */
 .lbar-pop{position:absolute;left:var(--s3);bottom:calc(100% + var(--s2));z-index:6;display:flex;flex-direction:column;gap:var(--s2);width:min(420px,calc(100vw - var(--s5)));max-height:min(60vh,480px);padding:var(--s3);border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--surface);box-shadow:var(--shadow);font-size:var(--fs-body)}
 .lbar-pop[data-at=below]{top:calc(100% + var(--s2));bottom:auto}
 .lbar-helpers{border:1px solid var(--border);color:var(--text)}
