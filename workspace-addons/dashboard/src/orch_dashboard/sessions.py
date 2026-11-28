@@ -22,6 +22,7 @@ The shape (the wall builds on it; keep it in step with the PR text):
                                                                    # oneshot run: its log's last lines (ORCH-1797)
       "tool": "<the tool's name>" | null, "model": "Opus" | null,
       "mode": "live" | "oneshot" | null,
+      "no_live": "windows" | "no-tmux" | "agent" | "api-key" | "retry" | "automation" | "asked" | "prepare" | null,
       "opened_at": "<ISO>" | null, "open_seconds": int | null,     # when the session opened
       "idle_seconds": int | null, "closes_in_seconds": int | null, # idle close countdown (live sessions)
       "last_at": "<ISO>" | null,                                   # the ticket's last history line
@@ -226,6 +227,10 @@ def session(ticket: dict, run: dict | None, in_line: bool, tool: str | None) -> 
         "tool": tool if alive else None,
         "model": model_label(ticket, run),
         "mode": claim.get("mode") if alive and claim.get("mode") in ("live", "oneshot") else None,
+        # why a one-step run has no terminal (core runs.NO_LIVE): Focus says it above the helper's log
+        "no_live": claim.get("no_live")
+        if alive and claim.get("mode") == "oneshot" and isinstance(claim.get("no_live"), str)
+        else None,
         "opened_at": claim.get("started_at") if alive and isinstance(claim.get("started_at"), str) else None,
         "open_seconds": _int(run.get("age_seconds")) if alive else None,
         "idle_seconds": _int(run.get("idle_seconds")) if alive else None,

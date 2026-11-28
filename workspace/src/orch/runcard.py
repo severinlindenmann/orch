@@ -731,7 +731,9 @@ def login_check(root: Path, argv: list[str]) -> dict | None:
 
 
 def _tmux_here() -> bool:
-    return os.name != "nt" and shutil.which("tmux") is not None
+    from orch import runs_live
+
+    return os.name != "nt" and runs_live.tmux_bin() is not None
 
 
 def signin_blocked(root: Path | None, spec: dict) -> str | None:
