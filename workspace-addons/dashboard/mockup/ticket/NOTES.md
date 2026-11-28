@@ -335,3 +335,12 @@ the kind icon, name, tags, size, changed and "Added by", the helper run under th
 original (the slides of a .pptx) indented under it. Big preview: the list as a narrow column, the picked file large
 beside it (master `FileViewer.inline`, the same renderers as the viewer), Open big / Download / Copy link above it.
 Mockup: `ticket-review.html` (Files tab; `?files=preview` for Big preview). Click-through: `a-ticket-files-explorer.cjs`.
+## Fits one screen again (improve 28 Nov, owner: "the ticket detail page does now not fit anymore on a screen size, it is auto really big and has a vertical scroll, why")
+Measured in the running page at 1440x900 with the Live bar: a finished ticket was 1181 px tall (header 259 px, every
+button 44 px tall, the Overview's Latest spaced like the Activity list, 185 px of empty room under the page), a
+result with five files 1704 px with Looks good under the fold. Now: buttons of a desk window are the desktop size (44 px
+only on a touch screen or a phone-wide window, W-006), the page reserves the Live bar's room once, Latest is three
+short lines, the Result's extra file rows scroll inside their own area (about two rows show) and the one file that
+shows itself is 168 px high, and a plain ticket without sub-tickets has no "+ Add a sub-ticket" row (Actions has it;
+an epic or a release keeps "+ Add a ticket"). The static pages here follow (the row is gone from the three prepared
+states; sizes come from `pages/ticket.css`).
