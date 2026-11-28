@@ -48,6 +48,7 @@ def test_tmux_on_path_wins(tmp_path, monkeypatch):
 
 def test_windows_never_looks_for_tmux(monkeypatch, tmp_path):
     _fake_tmux(tmp_path)
+    monkeypatch.setattr(runs_live.shutil, "which", lambda n, *a, **k: None)
     monkeypatch.setattr(runs_live.os, "name", "nt")
     monkeypatch.setattr(runs_live, "TMUX_DIRS", (str(tmp_path),))
     assert runs_live.tmux_bin() is None and not runs_live.available(LIVE_TOOL)
@@ -185,3 +186,14 @@ def test_focus_gets_the_readable_log_of_a_one_step_run(proj):
     rows = runwatch.log_tail(proj, {"log": str(log.relative_to(proj))}, 20)
     assert "● Bash(orch ticket show t_1)" in rows and "Reading the ticket." in rows
     assert not any('"type"' in r for r in rows)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no tmux on Windows")
+def test_tmux_runs_by_name_on_path_and_by_its_path_off_it(tmp_path, monkeypatch):
+    """On PATH nothing changes (`tmux`); off PATH the found program runs by its full path."""
+    exe = _fake_tmux(tmp_path / "brew")
+    monkeypatch.setattr(runs_live.shutil, "which", lambda n, *a, **k: "/somewhere/tmux")
+    assert runs_live.tmux_prog() == "tmux"
+    monkeypatch.setattr(runs_live.shutil, "which", lambda n, *a, **k: None)
+    monkeypatch.setattr(runs_live, "TMUX_DIRS", (str(exe.parent),))
+    assert runs_live.tmux_prog() == str(exe)

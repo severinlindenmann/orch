@@ -75,11 +75,11 @@ def tmux_bin() -> str | None:
     started with a short PATH must still show the terminal of a helper core started (report r-1128-1616-ws)."""
     import os
 
-    if os.name == "nt":
-        return None
-    found = shutil.which("tmux")
+    found = shutil.which("tmux")  # PATH first, on every system (as before; tests stand in for it there)
     if found:
         return found
+    if os.name == "nt":
+        return None
     for d in TMUX_DIRS:
         cand = os.path.join(d, "tmux")
         if os.path.isfile(cand) and os.access(cand, os.X_OK):
@@ -87,12 +87,17 @@ def tmux_bin() -> str | None:
     return None
 
 
+def tmux_prog() -> str:
+    """What to run: `tmux` when PATH leads to it (unchanged), else the one found in a person's tmux folder."""
+    return "tmux" if shutil.which("tmux") else (tmux_bin() or "tmux")
+
+
 def _tmux(socket: str, *args: str, timeout: float = TIMEOUT) -> subprocess.CompletedProcess:
     import os
 
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
     return subprocess.run(
-        [tmux_bin() or "tmux", "-L", socket, *args],
+        [tmux_prog(), "-L", socket, *args],
         capture_output=True,
         text=True,
         timeout=timeout,

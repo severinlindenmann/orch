@@ -82,18 +82,23 @@ def tmux_bin() -> str | None:
     """The tmux program: the one PATH leads to, else an installed one in a folder a person's tmux sits in.
     Whatever starts a helper (the dashboard, the automation, a phone message, cron or a terminal) may have a
     short PATH; looking only at PATH made every such start work in one step with no terminal to watch
-    although tmux is installed (report r-1128-1616-ws, after ORCH-2367 fixed it only for services). None on
-    Windows (no tmux) or when it is not installed."""
-    if os.name == "nt":
-        return None
-    found = shutil.which("tmux")
+    although tmux is installed (report r-1128-1616-ws, after ORCH-2367 fixed it only for services). On Windows
+    only PATH counts (live sessions are off there anyway, see available()). None when it is not found."""
+    found = shutil.which("tmux")  # PATH first, on every system (as before; tests stand in for it there)
     if found:
         return found
+    if os.name == "nt":
+        return None
     for d in TMUX_DIRS:
         cand = os.path.join(d, "tmux")
         if os.path.isfile(cand) and os.access(cand, os.X_OK):
             return cand
     return None
+
+
+def tmux_prog() -> str:
+    """What to run: `tmux` when PATH leads to it (unchanged), else the one found in a person's tmux folder."""
+    return "tmux" if shutil.which("tmux") else (tmux_bin() or "tmux")
 
 
 def available(adapter: dict) -> bool:
@@ -128,7 +133,7 @@ def tmux(
 ) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}  # never nest in the person's own tmux
     return subprocess.run(
-        [tmux_bin() or "tmux", "-L", socket_name(root), *args],
+        [tmux_prog(), "-L", socket_name(root), *args],
         input=input,
         capture_output=True,
         text=True,
@@ -1886,7 +1891,7 @@ def attach(root: Path, tid: str, watch: bool) -> None:
         raise Refused(f"No live session on {tid}.{why} Start one: orch run start {tid}")
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
     argv = ["tmux", "-L", socket_name(root), "attach", "-t", target(tid)] + (["-r"] if watch else [])
-    os.execvpe(tmux_bin() or "tmux", argv, env)  # the program found also off PATH; its name stays tmux
+    os.execvpe(tmux_prog(), argv, env)  # the program found also off PATH; its name stays tmux
 
 
 def _close(root: Path, rec: dict, interrupt: bool) -> None:

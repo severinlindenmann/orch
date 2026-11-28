@@ -94,7 +94,7 @@ def _env() -> dict:
 
 def _tmux(sock: str, *args: str, timeout: float = termsession.TIMEOUT) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [termsession.tmux_bin() or "tmux", "-L", sock, *args],
+        [termsession.tmux_prog(), "-L", sock, *args],
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -158,7 +158,7 @@ class Watch:
                 return False
             self.pane = pane
             argv = [
-                termsession.tmux_bin() or "tmux",
+                termsession.tmux_prog(),
                 "-L",
                 self.sock,
                 "-C",
