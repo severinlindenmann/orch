@@ -139,3 +139,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   are rows; under a summary one computed line says when a linked pull request changed since ("Since then: …"), the
   ticket's state never changes by it; `orch ticket attach` keeps a pptx, docx, xlsx or pdf as it is and the page
   lists it and hands it out unchanged (no picture heuristic, nothing converted).
+- 2026-11-28 (owner's walk, O-01 D / ORCH-2433, CX-01, W-017, W-054 A): Home shows blocked work first (one line and
+  one action each), one line that opens Review instead of question and result cards, the numbers as one row and the
+  five newest finished titles; a paused automation and a full start line are calm notices, not blocked rows. A
+  Helpers row on a finished ticket is read once (Finished / still running / not known). A failing service shows on
+  Home only when work depends on it.
+- 2026-11-28 (owner's walk, O-13 / ORCH-2438, O-14 D / ORCH-2439, O-15 C, O-16 C, W-022 C): no button on a ticket row,
+  a group line or a Board card; each ends in one state mark. "Top tickets only" is a filter, off at first. Under
+  900 px of page area the list is the compact two-line rows. Board cards are two lines.
