@@ -72,4 +72,6 @@ a.home-number:focus-visible{outline:none;box-shadow:var(--focus-ring);border-rad
 .home-finished>.grow{min-width:0}
 .home-finished h3,.home-finished p{margin:0}
 .home-finished h3 a{text-decoration:none}
+/* on a phone the title is the row's tap target: a full touch height (page health, 28 Nov integration) */
+@media(max-width:720px){.home-finished h3 a{display:inline-block;max-width:100%;line-height:var(--touch);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:top}}
 @media(max-width:720px){.home-number{min-height:44px}}

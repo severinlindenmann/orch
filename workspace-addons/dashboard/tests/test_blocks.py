@@ -316,7 +316,12 @@ def test_settings_general_panel_holds_look_name_folder_and_share_together():
     end = src.index("\n    panel('", start)  # the next panel, whichever it is (People sits after General)
     part = src[start:end]
     assert part.startswith("panel('general', [") and part.rstrip().endswith("]),")
-    for want in ("OrchLook?.profileCard()", "'Folder'", "shareCard(settings)", "everydayCard(settings, phoneAddon)"):
+    for want in (
+        "OrchLook?.profileCard()",
+        "'Folder'",
+        "shareCard(settings)",
+        "everydayCard(settings, phoneAddon)",
+    ):
         assert want in part, want
     # W-059 (owner 28 Nov): an add-on's options are edited on that add-on's Settings page, never in General
     for gone in ("OrchLook?.settingsSection()", "syncCard(settings)", "moreSettings("):

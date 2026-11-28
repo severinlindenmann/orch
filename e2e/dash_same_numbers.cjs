@@ -267,7 +267,10 @@ test('same numbers: every page shows the same count, date and state for the same
     const tasksPage = await page.evaluate(() => {
       // O-07 / O-12 (owner, 28 Nov): the Overview says the tasks in one line; the rows are on the Tasks tab (in the page, not shown)
       const line = document.querySelector('[data-key^="overview-tasks-"]');
-      const words = [...document.querySelectorAll('ol.tasks-list > li.task-row')].map(li => (li.querySelector(':scope > .task-word')?.textContent || '').trim());
+      // O-12 improved (28 Nov, compact rows): a done task is its ticked box, a left-out one its struck row ("Won't do: why"
+      // in the grey line); only a task being worked on, or one whose check failed, still carries a word
+      const words = [...document.querySelectorAll('ol.tasks-list > li.task-row')].map(li => li.classList.contains('skipped') && /^Won't do/.test(li.querySelector('.task-snippet')?.textContent || '') ? "Won't do"
+        : li.querySelector(':scope > .task-check[aria-checked="true"]') ? 'Done' : (li.querySelector(':scope > .task-word')?.textContent || '').trim());
       return {line: [...(line ? line.querySelectorAll(':scope > strong, :scope > .meta:not([data-key])') : [])].map(n => n.textContent.trim()).join(' · '), words, skipped: /skipped/i.test(document.querySelector('main').innerText)};
     });
     await page.screenshot({path: path.join(OUT, 'ticket-PIL-2-tasks.png')});

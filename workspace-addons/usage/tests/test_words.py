@@ -105,5 +105,8 @@ def test_accounts_come_first_and_the_spread_says_it_is_not_applied_yet():
     ]
     assert order == sorted(order)
     assert "if (m.share) parts.push(spread(m.share));" in draw  # still drawn whenever the page has it
-    assert "'Not applied to helper starts yet. Your choice is saved; until then helpers use the accounts in their order.'" in js
+    assert (
+        "'Not applied to helper starts yet. Your choice is saved; until then helpers use the accounts in their order.'"
+        in js
+    )
     assert "helpers do not follow it yet" not in js

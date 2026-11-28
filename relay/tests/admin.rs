@@ -606,7 +606,9 @@ fn portal_overview_network_is_the_table_only() {
     assert!(page.contains("function matrixView(sel)") && page.contains("class:'net-matrix'"));
     assert!(page.contains("P.get('sel')") && page.contains("setParams({sel:pick.value})"));
     // Connection rows are grouped per workspace pair (one row for both directions).
-    assert!(page.contains("function networkPairs()") && page.contains("function connectionList(id)"));
+    assert!(
+        page.contains("function networkPairs()") && page.contains("function connectionList(id)")
+    );
     for gone in [
         "function network(",
         "function egoView(",
@@ -617,7 +619,12 @@ fn portal_overview_network_is_the_table_only() {
     ] {
         assert!(!page.contains(gone), "{gone} should be gone");
     }
-    for gone in [".network{", ".mobile-connections", ".skip-map", ".net-controls .tabs"] {
+    for gone in [
+        ".network{",
+        ".mobile-connections",
+        ".skip-map",
+        ".net-controls .tabs",
+    ] {
         assert!(!css.contains(gone), "{gone} should be gone");
     }
 }

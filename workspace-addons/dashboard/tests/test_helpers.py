@@ -664,7 +664,9 @@ def test_agent_line_waiting_text_has_no_command():
 
 def test_ticket_screens_use_plain_wording_and_one_chip():
     src = webjs.all_js()
-    assert "openCard(" not in src  # O-01 D: Home has no In progress or Not started card (the numbers are one row)
+    assert (
+        "openCard(" not in src
+    )  # O-01 D: Home has no In progress or Not started card (the numbers are one row)
     assert "No tickets are being worked on." not in src and "No agent is working right now" not in src
     assert "plainWhy(said, 'The helper')" in src  # a quiet Home row carries no command text
     assert "seconds + ' s ago'" not in src  # one calm time format

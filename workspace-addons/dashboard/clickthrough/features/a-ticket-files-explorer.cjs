@@ -40,8 +40,8 @@ module.exports = {
       return python('import subprocess, sys\nsys.exit(subprocess.run([sys.executable, "-I", "-m", "orch", "ticket", "attach", sys.argv[1], "--name", sys.argv[2], "--by", sys.argv[4]], stdin=open(sys.argv[3], "rb")).returncode)',
         tid, name, f, by);
     };
-    attach('Spring catalogue.pptx', deck, 'agent:claude');
-    for (const [i, rgb] of [[59, 130, 246], [217, 119, 6], [22, 163, 74]].entries()) attach(`slide-${i + 1}.png`, png(rgb), 'agent:claude');
+    attach('Spring catalogue.pptx', deck, 'agent:standin');
+    for (const [i, rgb] of [[59, 130, 246], [217, 119, 6], [22, 163, 74]].entries()) attach(`slide-${i + 1}.png`, png(rgb), 'agent:standin');
     attach('shop-photo.png', png([200, 200, 200]), 'human:Anna');
     const sess = { id: SESSION, key: '', title: 'Plain terminal', kind: 'terminal', name: null, pinned: true, parent: null, small: [], status: 'idle', word: 'Open',
       detail: '', waiting_on: [], question: null, tool: '', model: '', mode: 'live', opened_at: null, open_seconds: 600, idle_seconds: 180, closes_in_seconds: null,

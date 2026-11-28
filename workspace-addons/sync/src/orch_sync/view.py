@@ -76,7 +76,10 @@ def build(root, settings, now=None):
     if s["mode"] != "off" and not unreadable:
         # W-058d (owner 28 Nov): one line first: where the backup goes and when it last worked
         rows.append(
-            {"label": "Backed up to", "value": clean(f"{place(s)}, last time {local_time(s['last_ok'])}", 120)}
+            {
+                "label": "Backed up to",
+                "value": clean(f"{place(s)}, last time {local_time(s['last_ok'])}", 120),
+            }
         )
         rows.append({"label": "Status", "value": clean(text, 120), "tone": tone})
         rows.append({"label": "Last synced", "value": local_time(s["last_ok"])})

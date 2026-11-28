@@ -530,7 +530,7 @@ function loginSoonRow(item) {
     loginAction(item, key));
 }
 // W-017 (28 Nov): a sign-in or tool that stopped is one line with one button in Blocked now. A helper tool's own
-// sign-in shows only for the tool chosen in Settings (a workspace that runs Claude never hears about Codex); the line
+// sign-in shows only for the tool chosen in Settings (a workspace never hears about a tool it does not run); the line
 // never names a terminal: orch renews it where it can (Renew), else Sign in opens the tool's step in Settings.
 const blockedLogins = stopped => stopped.filter(i => !i.helper || i.chosen);
 function loginStoppedRow(item) {

@@ -14,7 +14,10 @@ def test_every_property_row_has_its_label_above_its_value():
     assert "field('Helper strength', modelField(t), 'model') : null" in page
     assert "'rail-top'" not in page
     css = CSS.read_text(encoding="utf-8")
-    assert ".rail-sheet dl>div.rail-long{grid-template-columns:minmax(0,1fr);align-items:start;gap:var(--s1)}" in css
+    assert (
+        ".rail-sheet dl>div.rail-long{grid-template-columns:minmax(0,1fr);align-items:start;gap:var(--s1)}"
+        in css
+    )
 
 
 def test_addon_property_word_is_capitalised():
