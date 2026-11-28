@@ -1037,7 +1037,7 @@ function settingsPage() {
 // ---- About & updates (Settings): the installed release, the newest one, what changed, one Update button, the steps.
 // Data: GET /api/update-info (orch asks its install source; nothing is sent). The click runs a detached `orch update`.
 // The phase comes from update.js ("orch-update-state" events).
-const updUi = {info:null, loading:false, phase:'idle', from:null, to:null, reason:''};
+const updUi = {info:null, loading:false, phase:'idle', from:null, to:null, reason:'', completedAt:null};
 // While a check is under way: master skeleton lines (app.js skeletonLines), never a bare "…" that then jumps.
 const aboutLoading = (label, n, key) => typeof skeletonLines === 'function' ? skeletonLines(label, n, key) : settingsText('p', {className:'meta', 'data-key':key}, label);
 const UPD_STEPS = ['Downloading', 'Installing', 'Restarting', 'Done'];
@@ -1066,7 +1066,7 @@ if (typeof window !== 'undefined' && window.addEventListener) window.addEventLis
   else if (d.state === 'unreachable' && updUi.phase === 'running') updUi.phase = 'restarting';
   else if (d.state === 'finished') {
     if (updUi.from == null) { try { updUi.from = JSON.parse(sessionStorage.getItem('orch-update-from')); } catch (e) {} }
-    updUi.phase = 'done'; updUi.info = null; updUi.loading = false;
+    updUi.phase = 'done'; updUi.info = null; updUi.loading = false; updUi.completedAt = Date.now();
   } else if (d.state === 'failed') { updUi.phase = 'failed'; updUi.reason = String(d.reason || 'It did not finish.'); }
   if (route().kind === 'settings') render();
   if (d.state === 'finished') updLoad(true);
@@ -1088,9 +1088,16 @@ function buildLine(info, phase) {
 // The installed version in plain words: a release number, else just "orch" (a test build's commit only on hover).
 function installedName(have, info) { return have?.release != null ? updNum(have.release) : have || info ? 'orch' : '…'; }
 function updNum(v) { return typeof v === 'number' ? 'orch ' + v : String(v || ''); }
+function updateCheckFailure(info) {
+  const checked = info?.checked_at ? window.UI.stamp(info.checked_at * 1000) : null;
+  return h('div', {className:'row'}, settingsText('p', {className:'meta', 'data-key':'update-unknown'},
+    'Could not check for a newer version; ' + (checked ? 'last checked ' + checked : 'no check time recorded') + '.'),
+    snapshot ? null : (() => { const b = button('Check again', 'outline', () => { updUi.info = null; updLoad(true); render(); }); b.dataset.key = 'update-check-again'; return b; })());
+}
 function aboutPanel() {
   if (settingsTab === 'about') updLoad();  // the check runs when the tab is open, not on every Settings page
   const info = updUi.info, have = info?.installed, newest = info?.newest, phase = updUi.phase;
+  const updatedAt = updUi.completedAt || (state.auto_update_note?.state === 'updated' ? state.auto_update_note.at * 1000 : null);
   const line = (label, body) => h('div', {className:'card-row name-row'}, h('span', {className:'set-label'}, label), h('div', {className:'grow set-ctl'}, body));
   const steps = h('ol', {className:'upd-steps', 'data-key':'update-steps', 'aria-label':'Update steps'}, UPD_STEPS.map((name, i) => {
     const at = phase === 'done' ? 4 : phase === 'restarting' ? 2 : phase === 'running' ? 0 : -1;  // Downloading + Installing run as one step
@@ -1104,6 +1111,7 @@ function aboutPanel() {
     const to = updUi.to ?? have?.release ?? have?.label;
     const text = updUi.from != null && to != null && updUi.from !== to ? 'Updated ' + (typeof updUi.from === 'number' ? updUi.from : String(updUi.from).replace(/^orch /, '')) + ' → ' + (typeof to === 'number' ? to : String(to).replace(/^orch /, '')) : 'Updated';
     body = [steps, settingsText('p', {className:'upd-done', role:'status', 'data-key':'update-done'}, text),
+      info && !newest ? updateCheckFailure(info) : null,
       array(info?.changes).length ? h('ul', {className:'upd-changes', 'data-key':'update-changes'}, array(info.changes).map(c => settingsText('li', {}, c))) : null];
   } else if (phase === 'failed') {
     body = [settingsText('p', {className:'bad', role:'alert', 'data-key':'update-failed'}, 'The update did not finish: ' + clean(updUi.reason).replace(/[.\s]+$/, '') + '. orch is still the old version.'),
@@ -1113,10 +1121,7 @@ function aboutPanel() {
   } else {
     const ready = info.update_available === true && newest;
     body = [
-      // A build from a branch (no release number, a commit) is a normal case, not an error: say what it is, skip the check.
-      !newest && have?.sha && !have.release && info.ref ? settingsText('p', {className:'meta', 'data-key':'update-branch'}, 'This is a test version, so there is no release to compare it with. Update checks are skipped.')
-        : !newest ? h('div', {className:'row'}, settingsText('p', {className:'meta', 'data-key':'update-unknown'}, 'Could not check for a newer version right now.'),
-          snapshot ? null : updButton('Check again', 'update-check-again', () => { updUi.info = null; updLoad(true); render(); }))
+      !newest ? updateCheckFailure(info)
         : ready ? h('div', {className:'upd-ready'}, settingsText('strong', {}, updNum(newest.release) || newest.label), settingsText('span', {className:'meta'}, ' is ready to install'))
         : settingsText('p', {className:'meta', 'data-key':'update-current'}, 'You have the newest version.'),
       ready && array(info.changes).length ? h('div', {className:'stack', 'data-key':'update-changes'}, h('h3', {}, 'What changed'), h('ul', {className:'upd-changes'}, array(info.changes).map(c => settingsText('li', {}, c)))) : null,
@@ -1124,7 +1129,9 @@ function aboutPanel() {
         info.source ? settingsText('span', {className:'meta'}, 'From ' + info.source) : null) : null];
   }
   return h('div', {className:'stack', 'data-key':'settings-about'}, h('h2', {className:'set-sub'}, 'Version'), h('div', {className:'card'},
-    line('Installed', h('div', {className:'stack'}, have?.label || info ? h('div', {className:'row'}, settingsText('strong', {'data-key':'update-installed', title:have?.label || null}, installedName(have, info)), buildLine(info, phase)?.[0]) : aboutLoading('Reading the installed version…', 2, 'update-installed'), ...(buildLine(info, phase) || []).slice(1))),
+    line('Installed', h('div', {className:'stack'}, have?.label || info ? h('div', {className:'row'}, settingsText('strong', {'data-key':'update-installed', title:have?.label || null}, installedName(have, info)), buildLine(info, phase)?.[0]) : aboutLoading('Reading the installed version…', 2, 'update-installed'),
+      updatedAt ? settingsText('p', {className:'meta', 'data-key':'update-installed-at'}, 'Updated ' + window.UI.stamp(updatedAt)) : null,
+      ...(buildLine(info, phase) || []).slice(1))),
     line(phase === 'idle' || phase === 'failed' ? 'Newest' : 'Update', h('div', {className:'stack'}, body))),
     autoUpdateCard(info),
     toolsCard(),
