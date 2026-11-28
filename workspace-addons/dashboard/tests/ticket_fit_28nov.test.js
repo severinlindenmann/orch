@@ -76,7 +76,7 @@ test('a plain ticket with no sub-tickets has no "+ Add a sub-ticket" row on the 
 });
 
 // Re-check of 28 Nov (the owner's stand-in looked at every layout again): a result that waits for review still scrolled
-// at 1440x900 and 1920x1080, Files > Big preview was taller than the window, a Latest line was cut mid-word with no sign,
+// at 1440x900 and 1920x1080, Files > Big preview was taller than the window, a Latest line was cut mid-word with no mark,
 // and inside Review's narrow ticket panel the buttons broke their words over two lines.
 test('re-check: a result waiting for review fits one screen, the big preview stays in the window, a cut line says so', () => {
   // under the result card Latest is left out (it would only repeat "tasks finished, moved to Review")

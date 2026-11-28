@@ -20,7 +20,7 @@ Publish supports `?peer`, `?empty`, `?long`, and `?error`; Relay supports `?peer
 | P-010 | accept | Publish Apps empty sentence; consumed `#ready` → Setup details are no longer shown here + Back. Relay workspace panel empty Connections → No workspace connections. | Empty-state screenshots. No new empty-state action. |
 | P-026 | A | Publish Files: encryption explanation at top; ellipsis menu unchanged. Existing `shared()` uses master `UI.stamp` when supplied. | **Partly:** b301 must expose the existing master `date.js`/`UI.stamp` through the portal kit. Current production kit does not supply it, so date-only fallback remains. DOM test loads the real master and proves same-day times differ. No copied formatter or new formatting implementation. |
 | P-027 | B, leave as is | Workspaces and Apps icons unchanged, different SVGs checked. | No implementation requested. |
-| PFX-02 | accept | Both profile-change cards: Needs your OK; Confirm / Keep current; Confirmed. The new text is now in use. | Manager click/screenshot. Signature policy wording is outside this item and unchanged. |
+| PFX-02 | accept | Both profile-change cards: Needs your OK; Confirm / Keep current; Confirmed. The new text is now in use. | Manager click/screenshot. The policy wording of the relay page for message keys is outside this item and unchanged. |
 | PFX-04 | accept | Footer Sign out: clear session key and cached setup data, close dialogs, show empty sign-in form. Late API responses cannot restore signed-in content. | Real browser sign-out/reload and failure checks. |
 
 ## Targeted evidence
