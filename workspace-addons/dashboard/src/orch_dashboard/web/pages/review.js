@@ -935,11 +935,14 @@ function reviewPage() {
   // Same order in every layout (W-036): the card with its buttons, the list, the Reviewer's line. What has no card of
   // its own is listed after the card (W-039: never pushed in above the decision); the Reviewer's history and what
   // closed by itself are the first blocks of Answered (O-04).
+  // With no card at all there is no decision to keep on top: what waits is listed first and the empty deck's "No other
+  // cards" comes after it (else that filler pushed the waiting questions out of reach over a bottom panel).
   const main = h('div', {className:'review-main stack', 'data-key':'review-main'},
     h('div', {'data-review-nav':'', 'data-key':'review-nav'}),
     answered ? reviewAcceptedCard() : null, answered ? reviewClosedCard() : null,
+    !answered && reviewExtraFirst() ? reviewExtraCard() : null,
     h('div', {'data-review-host':'', 'data-key':'review-host'}),
-    answered ? null : reviewExtraCard(), answered ? null : next);
+    !answered && !reviewExtraFirst() ? reviewExtraCard() : null, answered ? null : next);
   const rail = h('div', {className:'stack review-rail', 'data-key':'review-rail'}, side, reviewAutoCard());
   return fragment(
     heading('Review', reviewSubtitle()),
@@ -949,6 +952,8 @@ function reviewPage() {
     h('div', {className:'review-layout' + (open ? ' with-ticket' : ''), 'data-key':'review-layout', 'data-narrow':narrow ? 'yes' : null},
       open ? reviewTicketPanel(open) : null, main, rail));
 }
+// What has no card is listed first only while the page has no card at all (see reviewPage); with a card it comes after it.
+const reviewExtraFirst = () => !array(state?.review?.cards).length;
 // FX-04: results whose pull request is on its way in (in the merge queue, or its checks only just passed) have no card
 // here: one quiet line under the list.
 function reviewQueueLine() {
@@ -979,7 +984,7 @@ function mountReview(main) {
     const want = /[?&]card=([^&]+)/.exec(typeof location === 'undefined' ? '' : location.hash || '');  // the ticket page's "Look and answer" opens this card
     // with helpers waiting on their screen (listed above the deck) the empty deck does not say "Nothing waits for you"
     // ORCH-1643: never "No cards to check" beside things that wait: the list above says it all
-    const empty = () => reviewExtraRows().length ? {title:'No other cards', text:'What waits for you is listed above.'} : null;
+    const empty = () => reviewExtraRows().length ? {title:'No other cards', text:'What waits for you is listed ' + (reviewExtraFirst() ? 'above.' : 'below.')} : null;
     // nav: the switch stands above the Reviewer's blocks of Answered; compare:false: no Compare in the kit's own lists (O-06)
     const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, compare:false, empty, extra:() => reviewExtraRows().length, startId:want ? decodeURIComponent(want[1]) : null, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), notNow:snapshot ? undefined : reviewNotNow, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
     mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListOpen.clear(); reviewPanelWas = null; reviewMotionWas = null; reviewPanelGoing = null; reviewMainFrom = null; reviewGroup = ''; page.destroy(); }, page});

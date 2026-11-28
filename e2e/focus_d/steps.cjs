@@ -1325,7 +1325,8 @@ async function layer(page, dash, width) {
   await page.click('[data-key="live-place"]');
   await page.waitForSelector('[data-key="live-place-menu"]');
   const right = await page.$('[data-key="live-place-menu"] [data-mode="right"]');
-  if (phone && right) throw new Error('a phone offers the right edge');
+  // a phone shows Right panel greyed with its reason ("Use a wider window"), never as a choice
+  if (phone && right && !await right.isDisabled()) throw new Error('a phone offers the right edge');
   if (!phone) {
     await right.click();
     await page.waitForSelector(panel('right'), { timeout: 5000 });
@@ -1703,7 +1704,7 @@ async function split(page, dash, width) {
     if (await page.$(inPane(one, 'live-pane-place'))) await page.click(inPane(one, 'live-pane-place'));
     else await page.click(inPane(one, 'live-pane-more'));
     const opt = await page.$(`#live-dock .live-pane .live-pop [data-live="place"][data-mode="${mode}"]`);
-    if (!opt) return false;
+    if (!opt || await opt.isDisabled()) return false;  // greyed with its reason on a phone
     await opt.click();
     await page.waitForSelector(`#live-dock[data-mode="${mode}"] .live-panel[data-mode="${mode}"]`, { timeout: 5000 });
     return true;
@@ -1720,9 +1721,13 @@ async function split(page, dash, width) {
         return Math.round(Math.min(main.getBoundingClientRect().right, panel.getBoundingClientRect().left) - main.getBoundingClientRect().left);
       });
       if (room < 580) throw new Error(`beside the panel ${hash} gets only ${room} px`);
-      // ORCH-1616: the page header reads whole beside the panel (the page takes its narrow rules)
-      const cut = await page.$eval('#crumb', el => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().width < 40);
-      if (cut) throw new Error(`beside the panel the page name of ${hash} is cut`);
+      // W-004 (owner, 28 Nov, way A; before: ORCH-1616 "reads whole"): beside the panel the top bar never wraps; its page
+      // name may shorten with "…" but never goes away, and the page's own heading still says the name in full
+      await barIsOneRow(page);
+      const name = await page.$eval('#crumb', el => ({w: el.getBoundingClientRect().width, dots: getComputedStyle(el).textOverflow === 'ellipsis', cut: el.scrollWidth > el.clientWidth + 1, text: el.textContent.trim()}));
+      if (name.w < 24 || (name.cut && !name.dots)) throw new Error(`beside the panel the page name of ${hash} is cut (${Math.round(name.w)} px${name.dots ? '' : ', no "…"'})`);
+      const h1 = await page.$eval('main h1', el => ({text: el.textContent.trim(), cut: el.scrollWidth > el.clientWidth + 1})).catch(() => null);
+      if (!h1 || h1.cut || !h1.text.startsWith(name.text)) throw new Error(`beside the panel the heading of ${hash} does not say "${name.text}" in full`);
       await extraShot(page, 'split-side-' + hash.slice(1), width);
     }
     await page.evaluate(() => { location.hash = '#home'; });
@@ -2012,23 +2017,27 @@ async function focusButton(page, dash, width) {
   await page.evaluate(() => { try { Object.keys(localStorage).filter(k => k.indexOf('orch.live.layer') === 0).forEach(k => localStorage.removeItem(k)); } catch (e) { /* none */ } });
   await page.reload();
   await mainHasText(page);
-  // every ticket row has its Focus button, with the word that fits the ticket
+  // O-13 (owner, 28 Nov, ORCH-2438): a ticket row has no button, it ends in one state mark; the session opens from the
+  // ticket page (its first button), and the list stays as it was
   const rowSel = phone ? k => `[data-key="short-${id(k)}"]` : k => `[data-key="tree-${id(k)}"]`;
-  for (const [, key, , verb] of FOCUS_TICKETS) {
-    const b = `${rowSel(key)} [data-key="live-session-btn"]`;
-    await page.waitForSelector(b, { timeout: 10000 });
-    const word = (await page.textContent(b)).trim();
-    if (word !== verb) throw new Error(`the row of ${key} says "${word}", not "${verb}"`);
-    if (await page.$$eval(`${rowSel(key)} button`, els => els.filter(e => e.textContent.trim() === 'Answer').length) > 1) throw new Error(`the row of ${key} shows two Answer buttons`);
+  for (const [, key] of FOCUS_TICKETS) {
+    await page.waitForSelector(rowSel(key), { timeout: 10000 });
+    if (await page.$(`${rowSel(key)} [data-key="live-session-btn"]`)) throw new Error(`the row of ${key} still has a Focus button`);
   }
-  // a row's button opens that session in the layer, the list stays
-  await page.click(`${rowSel('ORCH-191')} [data-key="live-session-btn"]`);
+  const stripBtn = key => `[data-key="ticket-strip-${id(key)}"] :is([data-key="live-session-btn"], [data-key="ticket-open-layer"])`;
+  const openFromTicket = async key => {
+    await page.evaluate(h => { location.hash = h; }, '#ticket/' + id(key));
+    await mainHasText(page);
+    await tapAbove(page, stripBtn(key));
+  };
+  // the ticket page's button opens that session in the layer, the page stays
+  await openFromTicket('ORCH-191');
   await page.waitForSelector(`#live-dock .live-pane[data-session="${id('ORCH-191')}"]`, { timeout: 5000 });
-  if (await page.evaluate(() => location.hash) !== '#tickets') throw new Error('the row\'s Focus button left the list');
+  if (await page.evaluate(() => location.hash) !== '#ticket/' + id('ORCH-191')) throw new Error('the Focus button left the ticket page');
   if (!await page.evaluate(() => !!document.activeElement?.closest('#live-dock'))) throw new Error('the keyboard did not move into the session');
   // ORCH-709: the waiting question answered with the keyboard in its pane; the keyboard stays in the pane (never by
   // hand here) and Esc steps the layer back to the bar
-  await tapAbove(page, `${rowSel('ORCH-190')} [data-key="live-session-btn"]`);
+  await openFromTicket('ORCH-190');
   const waitPane = `#live-dock .live-pane[data-session="${id('ORCH-190')}"]`;
   await page.waitForSelector(`${waitPane} [data-live-ask] [data-key="live-ask-option-0"]`, { timeout: 5000 });
   await page.focus(`${waitPane} [data-key="live-ask-option-0"]`);
@@ -2905,9 +2914,9 @@ const STEPS = [
   {
     n: 6, pic: 'fd-06-focus-button', area: 'wall', title: 'Focus button on a ticket and Open ticket on a session',
     feature: [3],
-    do: ['Open Tickets and press the Focus button of a row.', 'Press Answer on a waiting row and answer with the keyboard, then Esc.',
+    do: ['Open Tickets: the rows have no button. Open a ticket and press its Focus button.', 'Do the same on a waiting ticket and answer with the keyboard, then Esc.',
       'Open a ticket page and press its Focus button.', 'In the session press Open ticket, also from full screen.'],
-    see: ['Every ticket row has the button; it says Watch, Answer, Open or Start to fit the ticket. A ticket page with a helper working has Watch in Focus; with no helper, Open in Focus is in its ⋯ menu (one start button, ORCH-1466).',
+    see: ['A ticket row ends in one state mark and has no button (owner, 28 Nov). A ticket page with a helper working has Watch in Focus; without one, Open in Focus (one start button, ORCH-1466).',
       'The session opens in the layer and the page stays.', 'After the answer the keyboard stays in the session; Esc steps back to the bar.',
       'Open ticket goes back to the same ticket page; the session stays open.'],
     async run({ page, dash, width }) {
@@ -2957,7 +2966,8 @@ const STEPS = [
       await page.click('#live-bar [data-lbar-list="helpers"]');
       await page.waitForSelector('#live-bar .lbar-pop .lbar-row', { timeout: 5000 });
       const heads = await page.$$eval('#live-bar .lbar-gh > span', els => els.map(e => e.textContent.trim()));
-      if (heads[0] !== 'Needs you' || !heads.includes('Quiet')) throw new Error(`the Helpers menu groups read "${heads.join(' | ')}"`);
+      // W-049 (owner, 28 Nov): two labelled groups, Working helpers (always shown) then Needs you
+      if (heads.join(' | ') !== 'Working helpers | Needs you') throw new Error(`the Helpers menu groups read "${heads.join(' | ')}"`);
       const box = await page.$eval('#live-bar .lbar-pop', el => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight }; });
       if (box.top < 0 || box.bottom > box.h + 1) throw new Error(`the Helpers menu is not inside the window (${JSON.stringify(box)})`);
       await page.fill('#live-bar [data-lbar-q]', 'logo');

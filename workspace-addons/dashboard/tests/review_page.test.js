@@ -768,7 +768,12 @@ test('W-039: with a ticket open beside the card nothing is pushed in above the d
   vm.runInContext("reviewExtraCard = () => h('section', {'data-key':'review-extra'}, 'Also waiting for you')", c);
   const main = nodes(c.reviewPage()).find(n => n.attrs?.['data-key'] === 'review-main');
   assert.deepEqual(main.children.map(n => n.attrs['data-key']), ['review-nav', 'review-host', 'review-extra']);
+  // no card at all: there is no decision to keep on top, so what waits is listed first and "No other cards" follows
+  const none = ctx({review:{cards:[]}, tickets:[]}, {reviewExtraCard:undefined});
+  vm.runInContext("reviewExtraCard = () => h('section', {'data-key':'review-extra'}, 'Also waiting for you')", none);
+  assert.deepEqual(nodes(none.reviewPage()).find(n => n.attrs?.['data-key'] === 'review-main').children.map(n => n.attrs['data-key']), ['review-nav', 'review-extra', 'review-host']);
   const src = read('pages/review.js');
+  assert.match(src, /listed ' \+ \(reviewExtraFirst\(\) \? 'above\.' : 'below\.'\)/, 'the empty deck points the right way');
   assert.match(src, /e\.key !== 'Escape'[^\n]*reviewTicketId\(\)/, 'Esc closes the ticket beside the card');
   assert.match(src, /reviewKeepY = .*scrollY/, 'the page stays where it was');
 });
