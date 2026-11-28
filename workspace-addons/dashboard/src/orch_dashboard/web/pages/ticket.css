@@ -2,7 +2,8 @@
 .ticket-page{display:grid}
 .ticket-page .ticket-columns{display:grid;align-items:start;grid-template-columns:minmax(0,1fr) 248px;gap:24px}
 .ticket-page .ticket-main,.ticket-page .ticket-side{min-width:0}
-.ticket-page :is(button:not(.switch),summary,.ticket-part,.ab-actions a){min-height:44px}
+/* O-12: the tick, the small more button and the evidence chips of the compact task row keep their own size */
+.ticket-page :is(button:not(.switch,.task-check,.chip,.task-row .btn.xs),summary,.ticket-part,.ab-actions a){min-height:44px}
 .ticket-page :is(button,summary,a,input,textarea):focus-visible{outline:2px solid var(--brand);outline-offset:3px}
 .ticket-page .btn.icon{min-width:44px}
 .ticket-page .tabs{overflow-x:auto;flex-wrap:nowrap}
@@ -19,8 +20,6 @@
 .ticket-page .qcard{border:0;background:transparent;padding:0;box-shadow:none}
 .ticket-page .qcard>.qmeta,.ticket-page .qcard>h3,.ticket-page .qcard>p{display:none}
 .ticket-page .qoptions{display:flex;gap:8px;flex-wrap:wrap}
-.ticket-page .task-check{width:44px;height:44px;min-width:44px;background:var(--surface-2);color:var(--success)}
-.ticket-page .task-check.on{border-color:var(--border-strong)}
 .ticket-page .task-proof{margin-top:6px;line-height:1.6}
 .ticket-spinner{display:inline-block;width:12px;height:12px;margin-right:8px;border:2px solid var(--border-strong);border-top-color:var(--chart-4);border-radius:50%;animation:ticket-spin 1.5s linear infinite}
 .ticket-page .agent-bar{width:100%;display:flex;gap:12px;flex-wrap:wrap;padding:12px 16px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-card)}
@@ -95,7 +94,7 @@
 .ticket-page .phase{display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid var(--border-strong);border-radius:50%;font-size:12px}
 .ticket-page .phase.done{color:var(--success);border-color:var(--success)}
 .ticket-page .phase.current{color:var(--working);border-color:var(--working)}
-.ticket-page .ticket-tabs{display:flex;gap:clamp(0px,1vw,8px);border-bottom:1px solid var(--border);margin:0 0 24px;overflow-x:auto;flex-wrap:nowrap}
+.ticket-page .ticket-tabs{display:flex;gap:clamp(0px,1vw,8px);border-bottom:1px solid var(--border);margin:0 0 16px;overflow-x:auto;flex-wrap:nowrap}
 .ticket-page .ticket-tabs button{border-radius:0;white-space:nowrap;padding:10px clamp(6px,2vw,14px);border:0;border-bottom:2px solid transparent;min-height:44px}
 .ticket-page .ticket-tabs [aria-selected=true]{color:var(--text);border-bottom-color:var(--brand);background:var(--surface-2)}
 .ticket-page .tab-count{font-size:12px;font-variant-numeric:tabular-nums;color:var(--text-muted);margin-left:2px}
@@ -106,12 +105,14 @@
 .ticket-page .section-head h2,.ticket-page .properties h2{font-size:14px;line-height:20px;margin:0}
 .ticket-page .card{padding:16px;display:grid;gap:12px}
 .ticket-page .attention{border-left:3px solid var(--needs-you)}
-.ticket-page .review-card{gap:16px}
+.ticket-page .review-card{gap:12px}
 .ticket-page .review-card .section-head h2{font-size:20px;line-height:28px}
 .ticket-page .review-check{font-weight:500;margin:0}
 .ticket-page .result-frame{border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface)}
-.ticket-page .result-frame .file-row{border-bottom:1px solid var(--border);padding:12px 16px}
-.ticket-page .preview-body{position:relative;overflow:hidden;max-height:260px;min-height:120px;background:var(--surface)}
+.ticket-page .result-frame .file-row{border-bottom:1px solid var(--border);padding:8px 16px}
+/* O-07: the result files under the one that shows itself are plain rows, close together */
+.ticket-page .result-rows .file-row{padding:8px 0}
+.ticket-page .preview-body{position:relative;overflow:hidden;max-height:260px;min-height:96px;background:var(--surface)}
 .ticket-page .preview-body:after{content:'';position:absolute;inset:auto 0 0;height:36px;background:linear-gradient(transparent,var(--surface));pointer-events:none}
 .ticket-page .preview-body .ticket-preview{border:0;border-radius:0;max-height:244px}
 .ticket-page .preview-expand{position:absolute;right:12px;bottom:8px;z-index:1;background:var(--surface);min-height:32px}
@@ -124,7 +125,10 @@
 .ticket-page .file-actions{display:flex;gap:4px;flex-wrap:wrap}
 .ticket-page .file-actions .btn{font-size:12px;min-height:32px;padding:4px 8px}
 .ticket-page .task-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
-.ticket-page .task-row{display:flex;gap:12px;align-items:baseline;min-height:40px;padding:8px 0;border-bottom:1px solid var(--border)}
+.ticket-page .task-row{display:flex;gap:12px;align-items:flex-start;min-height:40px;padding:8px 0;border-bottom:1px solid var(--border)}
+.ticket-page .task-row>.grow{min-width:0}
+/* a finger needs 44 px: on a touch screen or a phone-wide window the tick keeps the touch size (desktop: 24 px) */
+@media (hover:none),(max-width:720px){.ticket-page .task-row .task-check{width:44px;height:44px;min-width:44px}}
 .ticket-page .task-row:last-child{border-bottom:0}
 .ticket-page .task-mark{width:20px;text-align:center;color:var(--text-muted);flex:none}
 .ticket-page .task-mark.good{color:var(--done)}
@@ -150,14 +154,14 @@
 @media(prefers-reduced-motion:reduce){.ticket-page .status-change{animation:none}}
 .ticket-page .ticket-heading h1 .ed-title,.ticket-page .ticket-heading h1 .ed{padding-left:0;margin-left:0;border-color:transparent}
 .ticket-page .ticket-heading h1 .inline-host{display:block}
-.ticket-page .properties .links-card{padding-top:12px}
+.ticket-page .properties .links-card{padding-top:12px;padding-right:8px}  /* W-031: the reference rows reach 8 px past their list (their hover box); inside the column that made it scroll sideways */
 
 /* ---- Files tab: aligned toolbar, grouped picture tiles, list mode (matches mockup/previews) ---- */
 .ticket-page .files-toolbar .files-search{flex:1 1 220px;min-width:180px;height:40px;padding:0 12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}
 .ticket-page .files-toolbar .ui-select{flex:none}
 .ticket-page .files-toolbar .ui-select-trigger{height:40px;min-height:40px;white-space:nowrap}
 .ticket-page .file-thumb .ticket-preview{border:0;border-radius:0;height:100%;width:100%;background:var(--bg)}
-.ticket-page .file-thumb .ticket-preview-label{display:none}
+.ticket-page .file-thumb .ticket-preview-label,.ticket-page .result-frame .ticket-preview-label{display:none}  /* the row above the preview names the file */
 .ticket-page .file-thumb .ticket-preview pre{padding:12px 16px;min-height:0;max-height:112px;font-size:12px;line-height:1.5;color:var(--text-muted)}
 @media(max-width:760px){.ticket-page .files-toolbar .files-search{flex-basis:100%}}
 .ticket-page .ticket-layout.wide{grid-template-columns:minmax(0,1fr)}.ticket-page .ticket-layout.wide .ticket-side:not([data-open=true]){display:none}
