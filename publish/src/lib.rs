@@ -115,6 +115,7 @@ pub fn public_router(st: State) -> Router {
         .route(
             "/v1/apps/:name",
             axum::routing::put(api::apps_put)
+                .patch(api::apps_patch)
                 .delete(api::apps_delete)
                 .layer(big),
         )
