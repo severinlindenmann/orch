@@ -38,6 +38,22 @@ const T = {
 };
 
 // Checks the runner can use inside a step.
+// Bring an element into view. The page draws itself again when new state arrives and may replace the element between
+// finding it and scrolling to it ("Element is not attached to the DOM", ORCH-2396: step 21 in CI 46079433360 and
+// again on 28 Nov): then it is found again, at most SCROLL_TRIES times. Any other error is the step's own.
+const SCROLL_TRIES = 5;
+async function scrollTo(page, sel, first = false) {
+  for (let i = 1; ; i++) {
+    try {
+      const loc = page.locator(sel);
+      return await (first ? loc.first() : loc).scrollIntoViewIfNeeded();
+    } catch (e) {
+      if (i >= SCROLL_TRIES || !/not attached to the DOM/.test(String(e && e.message))) throw e;
+      await page.waitForTimeout(150);
+    }
+  }
+}
+
 async function noSideways(page) {
   const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (over > 1) throw new Error(`the page scrolls sideways by ${over} px`);
@@ -451,11 +467,16 @@ async function chatView(page, dash) {
   await page.click('#live-bar [data-lbar-open="t_bar238"]');
   const pane = '#live-dock .live-pane[data-session="t_bar238"]', chat = `${pane} [data-live-chat]`;
   await page.waitForFunction(c => /Step 1 done/.test(document.querySelector(c)?.textContent || ''), chat, { timeout: 10000 });
-  const rows = await page.$$eval(`${chat} > *`, els => els.map(el => (el.dataset.w || 'e') + ' ' + el.textContent.replace(/\s+/g, ' ').trim()));
+  const readRows = () => page.$$eval(`${chat} > *`, els => els.map(el => (el.dataset.w || 'e') + ' ' + el.textContent.replace(/\s+/g, ' ').trim())).catch(() => []);
   // ORCH-2204: the stand-in has no conversation orch can read, so the chat is the ticket's summary and says so on top
   const want = [/^e Summary from the ticket\s*Open terminal$/, /^e ✓ The helper started/, /^e ✓ Step 1 done: Files can be dropped on a ticket/, /^h Helper · .*Uploading works/,
     /^h Helper · .*above or below the files\?$/, /^y Demo · .*Below$|^y You · .*Below$/];
-  if (rows.length !== want.length || want.some((re, i) => !re.test(rows[i]))) throw new Error('the chat reads:\n' + rows.join('\n'));
+  // ORCH-2396: the chat draws itself again when the state arrives; read once right then it was empty (CI 46079433360,
+  // "the chat reads:" with nothing after it). So read until the rows are the wanted ones, at most 10 s.
+  const asWanted = rows => rows.length === want.length && want.every((re, i) => re.test(rows[i]));
+  let rows = await readRows();
+  for (const end = Date.now() + 10000; !asWanted(rows) && Date.now() < end;) { await page.waitForTimeout(100); rows = await readRows(); }
+  if (!asWanted(rows)) throw new Error('the chat reads:\n' + rows.join('\n'));
   if (await page.isVisible(`${pane} [data-live-lines]`)) throw new Error('Chat also shows the last lines');
   // ORCH-697: the step's pull request is a result widget inside its message; a click opens it big
   const prw = `${chat} .live-chat-msg .result[data-type="pr"]`;
@@ -524,7 +545,7 @@ function widgetFiles() {
 }
 // The overlay: open from a widget, step through with the arrow keys, Esc closes and the keyboard is back on the opener.
 async function overlayRound(page, opener, want, keys = false) {
-  await page.locator(opener).first().scrollIntoViewIfNeeded();
+  await scrollTo(page, opener, true);
   // keys: open it from the keyboard (a phone sheet with the Results strip leaves the chat a few lines; the message box
   // stays over the lower part of a widget there, so a click in its middle would land on the box)
   if (keys) { await page.locator(opener).first().focus(); await page.keyboard.press('Enter'); } else await page.locator(opener).first().click();
@@ -554,7 +575,7 @@ async function widgetsGuide(page, dash) {
   if (kinds.length !== 16 || miss.length) throw new Error(`the style guide shows ${kinds.length} widgets; missing: ${miss.join(', ')}`);
   await overlayRound(page, '#rw-grid .result[data-type="md"] .result-open', 15);
   for (const st of ['empty', 'loading', 'error', 'large']) if (!(await page.$(`#rw-states .result[data-state="${st}"]`))) throw new Error(`no ${st} state in the style guide`);
-  await page.locator('#rw-grid').scrollIntoViewIfNeeded();
+  await scrollTo(page, '#rw-grid');
   await noSideways(page);
   // ORCH-1616 (owner's look stop): the picture shows the widgets inside the app, as results in a session's pane
   await widgetsInPane(page, dash);
@@ -701,7 +722,7 @@ async function widgetsTicket(page, dash, width) {
   const more = (await page.textContent(`${tile} .result-more`)).trim();
   if (!/^\+\d+ more$/.test(more)) throw new Error('the tile does not say how many more results: ' + more);
   await overlayRound(page, `${tile} .wall-results .result-open`, 15);
-  await page.locator(tile).scrollIntoViewIfNeeded();
+  await scrollTo(page, tile);
   await extraShot(page, 'fd-21a-tile', width);
   // 2. the session's chat: each step's results inside its message
   await page.click(`${tile} [data-wall-open]`);
@@ -724,7 +745,7 @@ async function widgetsTicket(page, dash, width) {
   if (broken.length) throw new Error('these results could not be read: ' + broken.join(', '));
   if ((await page.textContent(`[data-key="results-widgets"] h2`)).trim() !== 'Results') throw new Error('the card is not called Results');
   await overlayRound(page, `${host} .result[data-type="chart"] .result-open`, 15);
-  await page.locator(host).scrollIntoViewIfNeeded();
+  await scrollTo(page, host);
   await noSideways(page);
 }
 
@@ -1091,8 +1112,8 @@ async function barIsOneRow(page) {
 
 // The terminal bridge's stream (GET /api/term/stream) needs the sign-in, which the click-through does not have: a
 // pane that shows Terminal gets a stand-in stream with a fake screen, so no step reads a refusal (ORCH-880).
-async function fakeTermStream(page, allowed = true) {
-  const screen = { cols: 80, rows: 24, data: Buffer.from(TERM_SCREEN, 'utf8').toString('base64'), allowed };
+async function fakeTermStream(page, allowed = true, cols = 80) {
+  const screen = { cols, rows: 24, data: Buffer.from(TERM_SCREEN, 'utf8').toString('base64'), allowed };
   // the stream stays open like the bridge's (a routed answer would end and make the page reconnect): a stand-in
   // EventSource for this one address sends hello and the screen once
   await page.addInitScript(sc => {
@@ -1114,9 +1135,9 @@ async function fakeTermStream(page, allowed = true) {
 
 // Focus, for the steps after step 3: the same dressing of the page's state as focusIsNew
 // (the live-session add-on), plus the one ticket of the test workspace marked as having a working helper.
-async function liveFocus(page) {
+async function liveFocus(page, cols = 80) {
   let one = null;
-  await fakeTermStream(page);
+  await fakeTermStream(page, true, cols);
   const live = { name: 'focus', label: 'Focus', icon: 'target', active: true, removable: true, shipped: false,
     description: 'A live page for one ticket.', page: { path: '/', label: 'Open Focus', live_session: true },
     dashboard: { label: 'Focus', icon: 'target', order: 20 } };
@@ -1146,10 +1167,22 @@ async function liveFocus(page) {
 const TERM_SCREEN = ['\x1b[1m⏺ \x1b[0mRunning the tests for the export.', '  \x1b[32m✔\x1b[0m counts skills per day \x1b[2m(41 ms)\x1b[0m',
   '  \x1b[32m✔\x1b[0m empty workspace shows zero', '  \x1b[31m✖\x1b[0m week view adds up to the day view', '',
   '\x1b[7m> \x1b[0m'].join('\r\n');
+// W-002 improve (owner: "it should fit to the screen it has"): the terminal is never wider than its pane and never
+// scrolls sideways, also while the helper's screen is wider than the box (the stand-in never answers a size).
+async function termFits(page, pane, where) {
+  const m = await page.$eval(pane, p => {
+    const s = p.querySelector('.term-screen'), x = s && s.querySelector('.xterm-screen');
+    if (!s || !x) return null;
+    const sb = s.getBoundingClientRect(), xb = x.getBoundingClientRect(), pb = p.getBoundingClientRect();
+    return { over: s.scrollWidth - s.clientWidth, right: Math.round(xb.right - sb.right), out: Math.round(sb.right - pb.right), x: Math.round(xb.width), box: s.clientWidth };
+  });
+  if (!m) throw new Error(`no terminal in the pane (${where})`);
+  if (m.over > 1 || m.right > 1 || m.out > 1) throw new Error(`the terminal is wider than its pane (${where}): ${JSON.stringify(m)}`);
+}
 async function terminalView(page, dash, width) {
   const typed = [], sizes = [];
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await liveFocus(page);  // with the stand-in stream (fakeTermStream)
+  await liveFocus(page, 200);  // with the stand-in stream (fakeTermStream): the helper's own 200 x 24, as a real one starts wide
   await page.route('**/api/term/input', route => { typed.push(route.request().postDataJSON().data); route.fulfill({ json: {} }); });
   await page.route('**/api/term/size', route => { sizes.push(route.request().postDataJSON()); route.fulfill({ json: {} }); });
   await page.addInitScript(() => { try { Object.keys(localStorage).filter(k => k.indexOf('orch.live.') === 0).forEach(k => localStorage.removeItem(k)); } catch (e) { /* none */ } });
@@ -1197,6 +1230,8 @@ async function terminalView(page, dash, width) {
   if (!(await page.evaluate(() => window.termStreams || [])).some(u => /\/api\/term\/stream\?ticket=t_/.test(u))) throw new Error('the pane did not open the bridge stream');
   const term = pane + ' .term', box = pane + ' .term .xterm-screen';
   if (await page.$eval(term, el => el.dataset.typing) !== 'off') throw new Error('the terminal did not start watching only');
+  await page.waitForTimeout(300);  // the box size went out; the stand-in never answers it, so the wide screen stays
+  await termFits(page, pane, `watching at ${width}`);
   // the screen text, read back through Copy (the screen is drawn on a canvas). The tools sit in the pane header
   // (.live-term-tools), and Copy is hidden in a pane under 480 px: press it through the DOM there.
   await page.$eval(pane + ' [data-key="term-copy"]', el => el.click());
@@ -1237,6 +1272,19 @@ async function terminalView(page, dash, width) {
   if (sizes.some(z => !(z.cols >= 10 && z.cols <= 500 && z.rows >= 3 && z.rows <= 300))) throw new Error(`a size out of range: ${JSON.stringify(sizes)}`);
   await page.click(pane + ' .term-screen');
   await noSideways(page);
+  await termFits(page, pane, `typing at ${width}`);
+  if (width > 720) {  // W-002 improve: the left menu closed, and a narrow desktop window (1024)
+    await page.click('#side-toggle');
+    await page.waitForTimeout(400);
+    await termFits(page, pane, `menu closed at ${width}`);
+    await page.click('#side-toggle');
+    const was = page.viewportSize();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.waitForTimeout(400);
+    await termFits(page, pane, `1024 (from ${width})`);
+    await page.setViewportSize(was);
+    await page.waitForTimeout(300);
+  }
 }
 
 // Step 10: the layer in every place, kept across a page change and a reload.
@@ -2408,7 +2456,7 @@ async function foldView(page, dash, width) {
     const t = extra.find(x => x.key === 'ORCH-302');
     t.questions = [{ id: 'q1', text: 'Which header picture for the mail page?', options: ['The autumn leaves', 'The shop window'], answer: null }];
   });
-  await fakeTermStream(page, false);  // typing is off in this workspace: the terminal offers the way to the switch
+  await fakeTermStream(page, false, 200);  // typing is off in this workspace: the terminal offers the way to the switch; the helper is 200 wide
   await page.addInitScript(() => { try { if (sessionStorage.getItem('fold') !== '1') { localStorage.removeItem('orch.live.fold'); localStorage.removeItem('orch.live.view'); sessionStorage.setItem('fold', '1'); } } catch (e) { /* none */ } });
   await page.goto(dash + '/#addon/focus');
   const tile = `[data-key="live-wall"] [data-tile="${gid('ORCH-300')}"]`;
@@ -2428,6 +2476,7 @@ async function foldView(page, dash, width) {
   await page.waitForSelector(`${pane} [data-key="live-view-term"][aria-pressed="true"]`, { timeout: 5000 })
   await page.waitForSelector(`${pane} .live-shelf > [data-live-ask]:not([hidden])`, { timeout: 5000 });
   await page.waitForSelector(`${pane} [data-key="term-settings"]:not([hidden])`, { timeout: 5000 });
+  await termFits(page, pane, `watch only, full screen at ${width}`);  // W-002 improve: no size can go out; it wraps
   if (await page.getAttribute(`${pane} [data-key="term-settings"]`, 'href') !== '#settings/addons/focus') throw new Error('Turn typing on does not lead to the Focus settings');
   if ((await page.textContent(`${pane} .term-say`)).trim() !== 'Watch only') throw new Error('the typing line says it twice: ' + await page.textContent(`${pane} .term-say`));
   if (await page.isVisible(`${pane} .live-shelf-list > .meta`)) throw new Error('"Nothing yet" shows under the question in the Results column');
@@ -2666,7 +2715,7 @@ async function motionTour(page, dash, width, reduce) {
   await page.waitForSelector('#rw-grid .result[data-type="md"] .result-open', { timeout: 15000 });
   await motionWatch(page);
   const opener = '#rw-grid .result[data-type="md"] .result-open';
-  await page.locator(opener).scrollIntoViewIfNeeded();
+  await scrollTo(page, opener);
   await step('open the big overlay', async () => {
     await page.click(opener);
     await page.waitForSelector('dialog.result-overlay[open]', { timeout: 2000 });
@@ -2795,7 +2844,7 @@ async function reviewReach(page, dash, width) {
   if (m.h > cap + 1) throw new Error(`the bottom panel is ${m.h} px high over Review; at most ${cap} px keeps a card in reach`);
   // the card's answers sit above the layer, never under it (a deck's answer bar sticks to the bottom of the page area);
   // the page scrolls the card into reach
-  await page.locator(btn).first().scrollIntoViewIfNeeded();
+  await scrollTo(page, btn, true);
   await page.waitForTimeout(300);
   const r = await page.locator(btn).first().boundingBox();
   const top = await page.evaluate(() => document.getElementById('live-dock').getBoundingClientRect().top);
@@ -3074,7 +3123,8 @@ const STEPS = [
       'Paste two lines.', 'Select text and copy it.'],
     see: ['The helper\'s real screen with its colours; it starts watching only.', 'Keys go to the helper only after a click into the screen (a small keyboard icon shows while typing).',
       'A paste goes in at once as one block, without its last line end and without a question.', 'Selecting and copying works like on any page; Copy copies the selection or the screen.',
-      'While typing the screen follows the size of its pane.', 'It can only be reached from this computer (the bridge, ORCH-743).'],
+      'While typing the screen follows the size of its pane.', 'It can only be reached from this computer (the bridge, ORCH-743).',
+      'The terminal fits its pane: no sideways scroll at any width, with the menu open or closed, also while the helper\'s screen is wider (it wraps at the pane, W-002).'],
     async run({ page, dash, width }) {
       await terminalView(page, dash, width);
     },

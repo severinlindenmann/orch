@@ -23,12 +23,12 @@ test('O-34: one step up or down moves a page among the pages shown and keeps the
   assert.deepEqual(helpers.menuStep(['a', 'b', 'c'], names, 'x', 1), ['a', 'b', 'c']);
 });
 
-test('O-34: the menu has no "Change this list" row; Settings has the Menu section; both ways to edit can be chosen', () => {
+test('O-34: the menu has no "Change this list" row and is changed in place only: no Settings › Menu, no ?menu switch', () => {
   const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
   assert.ok(!/Change this list/.test(app) && !/nav-change/.test(app), 'the row is gone');
-  assert.match(app, /'Edit menu'/);
-  assert.match(app, /function menuSettingsCard\(/);
-  assert.match(fs.readFileSync(path.join(WEB, 'pages/settings.js'), 'utf8'), /menuSettingsCard\(\) : null/);
+  assert.ok(!/'Edit menu'|nav-edit|settings-menu|menuSettingsCard|navEditB|NAV_EDIT|get\('menu'\)/.test(app), 'way A and the switch are gone');
+  assert.ok(!/menuSettingsCard/.test(fs.readFileSync(path.join(WEB, 'pages/settings.js'), 'utf8')), 'Settings has no Menu section');
+  assert.match(app, /own = !snapshot;/);  // every row has its own '…' and can be dragged (a snapshot shows plain rows)
   assert.match(app, /Hide from menu/);
   assert.match(app, /Show in menu/);
 });

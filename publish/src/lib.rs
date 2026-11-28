@@ -1,6 +1,7 @@
 //! orch-publish: encrypted file links (/f/) and small apps (/a/), see docs/publish.md.
 pub mod admin;
 pub mod api;
+pub mod appenv;
 pub mod apps;
 pub mod cli;
 pub mod config;
@@ -115,8 +116,13 @@ pub fn public_router(st: State) -> Router {
         .route(
             "/v1/apps/:name",
             axum::routing::put(api::apps_put)
+                .patch(api::apps_patch)
                 .delete(api::apps_delete)
                 .layer(big),
+        )
+        .route(
+            "/v1/apps/:name/env",
+            get(api::apps_env_get).patch(api::apps_env_patch),
         )
         .route("/v1/apps/:name/restart", post(api::apps_restart))
         .route("/v1/apps/:name/stop", post(api::apps_stop))

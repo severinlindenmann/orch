@@ -134,10 +134,9 @@ the first rows without any extra work.
   name (`.page-back`, `UI.pageBack`), the same on the computer and the phone. A switch or setting never sits in the top.
 - Side menu (owner D2 A, 26 Nov, ORCH-2283): Home, Tickets, Review, Chat, Contacts, then Add-ons in one list without
   pins, in the person's order; `More (n)` / `Fewer` unfolds the rest in place (Lessons too) and the page that is open
-  always shows. No menu row edits the list (O-34, owner 28 Nov). Two ways are built for the owner to pick one: A, a
-  quiet `…` beside "Add-ons" (`.nav-edit`, on hover or keyboard) opens Settings › Menu (`.menu-order`: a switch, a grip
-  to drag and two arrows per page); B, each row is dragged in place and has its own `…` (`.nav-row-menu`: Move up,
-  Move down, Hide from menu; Show in menu under More). The Settings icon is the master gear (`icon('settings')`, O-35):
+  always shows. No menu row edits the list (O-34, owner 28 Nov): the list is changed in place only, each row is
+  dragged and has its own `…` (`.nav-row-menu`, on hover or keyboard: Move up, Move down, Hide from menu; Show in menu
+  under More). The Settings icon is the master gear (`icon('settings')`, O-35):
   never redraw it. Topbar crumb = "Tickets › DT-4" only. Content starts at the same y on
   every page (`.page`, 32 px top). Two widths only: full (default, no max-width) and `.form-width` (`--form-width`,
   1024 px) for a form page such as Settings; both left-aligned. The top bar holds one outlined `New ticket`; the page's
@@ -392,6 +391,12 @@ bar sits at the top in full screen) and scrolls there. On a phone New is an icon
 Starting from New (W-047): the row says "Starting…" with a spinner and every row is off, so a second click starts
 nothing; the menu stays open until the pane opens with the session. A start that did not work stays under its row
 (`.lbar-newfail`: the reason and **Try again**), never a toast that goes away.
+With the layer there (improved after the owner's check, 28 Nov: "a loading animation, then open") the click opens the
+pane at once in its final place and size, filled with the **starting pane** (`UI.startingPane`, `.pane-starting`):
+spinner and "Starting <name>…", "Still starting <name>…" after about 3 s, or the reason and **Try again** (role
+alert) when it did not start. New spins in place of its plus while the start runs; the menu closes. The session then
+takes the starting pane's place in the split (same size) and its body fades in (`.pane-settle`, `--dur-settle`), so
+nothing jumps. Reduced motion: no slide, spin or fade, only the words change. Gallery: Starting pane.
 The pinned mark is the `pinned` icon (a thumbtack); `pin` is a place.
 At its right end **New** opens a `.live-pop` of four `.live-opt` choices for a session without a ticket (Empty helper,
 Chat helper, Plain terminal, Manager), each a `.live-opt-t`: the name, then what it does as `.meta`; one already open
@@ -463,9 +468,11 @@ motion). Nothing goes out while watching; a paste with a line end shows `.term-a
 screen?" Paste / Cancel) first; Ctrl+C or Cmd+C with a selection copies. The screen is xterm.js on a canvas (WebGL,
 loaded before the terminal opens so no inline style is added); its colours are read from the tokens. A program's
 clipboard writes and title changes are ignored; links open only for http and https, with noopener. While watching the
-screen keeps the helper's size and scrolls; while typing it follows its box. Text is never under 11 px (W-002,
-owner 28 Nov: 8 px was unreadable in a 40 % panel): a helper's wider screen keeps its size, scrolls sideways and follows
-the cursor; your own plain terminal is never drawn smaller than the page's 13 px. States: loading (skeleton), live,
+screen follows its box too when typing is allowed and no other page types (the box size goes out again after a
+reconnect and when the page is looked at again); while typing it always does. The terminal always fits its pane and
+never scrolls sideways (W-002, owner 28 Nov: "it should fit to the screen it has"): a helper's wider screen is drawn
+smaller, never under 11 px (8 px was unreadable in a 40 % panel), and one that does not fit even then is drawn at the
+page font and wraps at the pane's width; your own plain terminal is never drawn smaller than the page's 13 px. States: loading (skeleton), live,
 reconnecting (the last screen stays, typing off until the person turns it on again), typing off, closed, no screen
 (one sentence why), no WebGL (one sentence, the chat view instead).
 

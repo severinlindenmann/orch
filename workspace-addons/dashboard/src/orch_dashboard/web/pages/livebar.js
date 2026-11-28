@@ -273,10 +273,12 @@ if (typeof module === 'object' && module.exports) {
     }
     function newButton(fold) {
       const tiny = fold >= 3;
+      // W-047: while a start runs New shows the spinner in place of its plus (same width, no jump) and says so
       return h('span', {className:'live-end', 'data-key':'lbar-new-wrap'},
         h('button', {type:'button', className:'btn sm ghost', 'data-lbar-new':'1', 'data-key':'lbar-new', 'aria-expanded':String(bar.menu),
-          'aria-haspopup':'true', 'aria-label':tiny ? 'New session without a ticket' : null, title:'New session without a ticket'},
-        iconEl('plus'), tiny ? null : h('span', {className:'live-word'}, 'New')),
+          'aria-haspopup':'true', 'aria-busy':bar.busy ? 'true' : null, 'aria-label':bar.busy ? (tiny ? 'Starting a session' : 'New: starting a session') : tiny ? 'New session without a ticket' : null,
+          title:bar.busy ? 'Starting…' : 'New session without a ticket'},
+        bar.busy ? h('span', {className:'spinner', 'aria-hidden':'true', 'data-key':'lbar-new-spinner'}) : iconEl('plus'), tiny ? null : h('span', {className:'live-word'}, 'New')),
         bar.menu ? newMenu() : null);
     }
     function build(a, all, fold) {
@@ -299,12 +301,19 @@ if (typeof module === 'object' && module.exports) {
       const open = liveBarNewOpen(state.sessions, kind), pr = permRow(kind);
       const pick = pr && bar.perm && pr.cur === bar.perm ? bar.perm : '';  // a mode this kind can take, else its own
       if (open && !(pick && pr.running && pick !== pr.running)) { bar.menu = false; paint(true); openSession(a, open.id); return; }
-      bar.busy = kind; bar.fail = null; paint(true); wallPaint();
+      // W-047 (owner, 28 Nov: "a loading animation, then open"): with the layer the pane opens at once with the master's
+      // starting pane and the menu closes; New shows a spinner until the start is over. Without the layer the menu row
+      // says Starting… and keeps an error under it.
+      const layer = typeof window.LiveLayer?.starting === 'function' ? window.LiveLayer : null;
+      const title = LIVEBAR_NEW.find(n => n.kind === kind)?.title || 'Session', again = () => startNew(kind);
+      bar.busy = kind; bar.fail = null;
+      if (layer) bar.menu = false;
+      paint(true); wallPaint();
+      if (layer) layer.starting(kind, title, again);
       // a running one keeps its tool and model (ORCH-710): Runs on is only for a start
       const args = {...(open ? {kind} : liveBarNewArgs(kind, bar.pick, runsOnNow(), state.sessions)),
         ...(typeof livePermArgs === 'function' ? livePermArgs(kind, pick) : {})};
       const r = await act('session.new', args);
-      bar.busy = '';
       if (r.ok) { bar.perm = ''; bar.pick = {tool:'', model:''}; }
       wallPaint();
       let made = r.ok ? liveBarNewOpen(state.sessions, kind) : null;
@@ -322,17 +331,19 @@ if (typeof module === 'object' && module.exports) {
           made = liveBarNewMade(state.sessions, window.LiveSessions?.list, kind);
         }
       }
-      // the menu stays open with the reason under the row; nothing here is a toast that goes away (W-047)
-      if (!r.ok) bar.fail = {kind, again:true, text:typeof liveFailText === 'function' ? liveFailText(r.text, 'It did not start.') : r.text || 'It did not start.'};
-      else if (!made) bar.fail = {kind, again:false, text:'It started, but it does not show here yet. Open it from Helpers in a moment.'};
-      bar.menu = !made;
+      bar.busy = '';  // over only now: while orch starts it and while it is looked for, a second click starts nothing
+      // the reason stays (in the pane, or under the row); nothing here is a toast that goes away (W-047)
+      const fail = !r.ok ? {kind, again:true, text:typeof liveFailText === 'function' ? liveFailText(r.text, 'It did not start.') : r.text || 'It did not start.'}
+        : !made ? {kind, again:false, text:'It started, but it does not show here yet. Open it from Helpers in a moment.'} : null;
+      if (!layer) { bar.fail = fail; bar.menu = !made; }
       if (made) {
         // a session without a ticket is pinned by orch until it is unpinned (sessionprefs, ORCH-361)
         window.dispatchEvent(new CustomEvent('orch:live-pins', {detail:{key:made.id, pinned:true}}));
         await window.LiveSessions?.refresh?.();  // the bar and the panes read the sessions API: show it now
       }
       paint(true);
-      if (made) openSession(a, made.id);
+      if (layer) { if (made) layer.started(kind, made.id); else layer.failed(kind, title, fail.text, fail.again ? again : null); }
+      else if (made) openSession(a, made.id);
       else bar.el?.querySelector('[data-key="lbar-new-again-' + kind + '"]')?.focus();
     }
     // the wall shows the same Runs on row (pages/livewall.js): it is drawn again when the pick changes

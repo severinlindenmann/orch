@@ -525,6 +525,8 @@ async fn sleep_stop_taken_does_not_touch_a_newer_process() {
         log: t.dir.path().join(log),
         stack: "python".into(),
         image: None,
+        env: Vec::new(),
+        env_file: None,
     };
     let r = &t.st.runner;
     r.spawn("tk", &mk(18990, "a.log")).await.unwrap();
