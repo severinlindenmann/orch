@@ -946,6 +946,8 @@ function filesBigDraw(tid, shown, at) {
   const key = files.map(f => f.kind + '/' + f.name + '@' + (f.mtime || '')).join('|') + '#' + at;
   const top = host.getBoundingClientRect().top + (window.scrollY || 0);
   document.body.style.setProperty('--fv-inline-top', Math.round(top + 24) + 'px');
+  const pair = host.closest('.files-pair');
+  if (pair) document.body.style.setProperty('--files-pair-top', Math.round(pair.getBoundingClientRect().top + (window.scrollY || 0)) + 'px');
   if (host._filesKey === key) return;
   host._filesKey = key;
   if (typeof mounts === 'object' && !mounts.has(host)) mounts.set(host, {destroy() {}});
@@ -1475,14 +1477,16 @@ function ticketDecided(t) {
 // are the conversation's last three, newest at the bottom as there, and one clear button opens
 // the whole conversation on its own tab beside Overview.
 const OVERVIEW_EVENTS = 3;
+// one line of at most `max` characters; a longer one ends with … (never cut silently mid-word)
+const cutLine = (text, max) => { const all = oneLine(text, max + 1); return all.length > max ? all.slice(0, max).trimEnd() + '…' : all; };
 function convLine(t, x) {
-  if (x.kind === 'asked') return !oneLine(x.text, 140) ? 'Files came with the request' : (x.by && !isPerson({by:x.by}) ? 'Helper wrote what to do: ' : (ticketActor(x.by) || 'You') + ' asked: ') + oneLine(x.text, 140);
-  if (x.kind === 'answer') return 'Helper asked: ' + oneLine(x.q.text, 80) + ' · ' + (x.q.taken_back ? 'taken back' : 'answer: ' + oneLine(x.q.answer ?? '', 60));
+  if (x.kind === 'asked') return !oneLine(x.text, 1) ? 'Files came with the request' : (x.by && !isPerson({by:x.by}) ? 'Helper wrote what to do: ' : (ticketActor(x.by) || 'You') + ' asked: ') + cutLine(x.text, 140);
+  if (x.kind === 'answer') return 'Helper asked: ' + cutLine(x.q.text, 80) + ' · ' + (x.q.taken_back ? 'taken back' : 'answer: ' + cutLine(x.q.answer ?? '', 60));
   if (x.kind === 'attached') return (ticketActor(x.by) || 'Someone') + ' added ' + (x.files.length === 1 ? shortName(x.files[0]) : x.files.length + ' files');
   if (x.kind === 'files') return 'Helper added ' + (x.files.length === 1 ? shortName(x.files[0].file) : x.files.length + ' files') + (x.label ? ' · ' + x.label : '');
   if (x.kind === 'run') return runLine(x.run);
   const e = x.entry;
-  return e.chat_message === true ? (isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') : 'Helper') + ': ' + oneLine(e.text, 140) : overviewSentence(e, x.view);
+  return e.chat_message === true ? (isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') : 'Helper') + ': ' + cutLine(e.text, 140) : overviewSentence(e, x.view);
 }
 function overviewLatest(t) {
   const list = conversationList(t).filter(x => x.kind !== 'asked');  // what was asked has its own block on the Overview
@@ -3045,7 +3049,9 @@ function detail(t) {
     planQ ? null : ticketParts(t, children),
     addonRows(t), ticketLinks(t),
     // O-07 improved: the Overview ends with the last three and "Open the conversation"
-    overviewLatest(t), request];
+    // under a result that waits for the person, Latest would only repeat it (tasks finished, moved to Review): it is left out,
+    // so the result, its two buttons and what was asked fit one screen; the whole story is one click away on Conversation
+    review ? null : overviewLatest(t), request];
   return fragment(h('div', {className:'ticket-page', 'data-key':'ticket-page-' + t.id},
     parent ? h('a', {href:href(parent.id), className:'muted ticket-parent'}, (parent.release ? 'Part of the release ' : parent.epic ? 'Part of ' : 'Sub-ticket of ') + partName(parent)) : null,
     ticketStrip(t, run, fresh, planQ, menu, snapshot ? null : h('div', {className:'tabs ticket-tabs', role:'tablist', 'aria-label':'Ticket'}, tabs.map(([id, label, count]) =>

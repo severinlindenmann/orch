@@ -77,8 +77,9 @@ module.exports = {
     want(filled.length === 1 && filled[0].trim() === 'Looks good', 'the filled buttons on the page are: ' + JSON.stringify(filled));
     const live = page.locator('[data-key="ticket-open-layer"]');
     if (await live.count()) want(/(^| )outline( |$)/.test(await live.getAttribute('class')), 'Open in Live is filled while it is your turn');
-    const latest = over.locator(`[data-key="overview-latest-${tid}"]`);
-    want(await latest.locator('.history-event').count() === 3, 'the Overview does not show the last three events');
+    // re-check 28 Nov: under a result that waits for the person there is no Latest (it only repeated the result), so the
+    // page ends with what was asked and does not scroll at 1440x900 and 1920x1080 (measured below with the Live bar)
+    want(await over.locator(`[data-key="overview-latest-${tid}"]`).count() === 0, 'Latest is under a result that waits for review again');
     want(await sideways() <= 1, 'the page scrolls sideways at 1280');
     await shot('overview-review', card);
     // the header line jumps to the buttons
@@ -87,8 +88,8 @@ module.exports = {
     await page.waitForTimeout(500);
     want(await looks.evaluate(b => b === document.activeElement), '"Your turn: look at the result." does not put the keyboard on Looks good');
     // O-07 improved: "Open the conversation" opens the Conversation tab (beside Overview), as many entries as its tab says
-    const conv = over.locator('[data-key="overview-open-conversation"]');
-    await conv.click();
+    // (on this ticket, a result in review, the way there is the tab; a plain ticket's Latest has the button, checked further down)
+    await page.locator('#ticket-tab-conversation').click();
     await page.waitForFunction(() => /tab=conversation/.test(location.hash));
     const n = Number(await page.locator('#ticket-tab-conversation .tab-count').innerText());
     const entries = await page.locator('#ticket-panel-conversation .history-scroll').locator('.history-msg, .history-event').count();

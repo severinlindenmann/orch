@@ -145,7 +145,9 @@
       const open=states.length-skipN;line.append(bar,el('strong','',doneN+' of '+open+(open===1?' task done':' tasks done')));if(skipN)line.append(el('span','meta',skipN+" won't do"));
       const now=states.indexOf('doing');if(now>=0)line.append(el('span','meta','The helper is on: '+taskNames[now]));
       line.append(jump('Open tasks','tasks'));taskBox.replaceWith(line);}
-    if(activity&&!empty){const box=activity.closest('.story-section, section')||activity;const head=box.querySelector('.section-head');
+    // re-check 28 Nov: under a result that waits for review there is no Latest (it only repeated the result); the page fits one screen
+    if(activity&&!empty&&kind==='review'&&!document.body.hasAttribute('data-snapshot')){(activity.closest('.story-section, section')||activity).remove();extraActivity?.remove();}
+    else if(activity&&!empty){const box=activity.closest('.story-section, section')||activity;const head=box.querySelector('.section-head');
       [...activity.children].slice(3).forEach(n=>n.remove());extraActivity?.remove();
       // improved 28 Nov: the last three (newest at the bottom) and one clear button to the Conversation
       [...activity.children].reverse().forEach(n=>activity.append(n));

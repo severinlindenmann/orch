@@ -343,3 +343,14 @@ short lines, the Result's extra file rows scroll inside their own area (about tw
 shows itself is 168 px high, and a plain ticket without sub-tickets has no "+ Add a sub-ticket" row (Actions has it;
 an epic or a release keeps "+ Add a ticket"). The static pages here follow (the row is gone from the three prepared
 states; sizes come from `pages/ticket.css`).
+## Re-check of the 28 Nov improvements (owner's stand-in, 28 Nov late)
+Looked at again in every layout (1440, 1920, Live bar, Focus panel at 40 % with the menu open and closed, 390). Fixed:
+a result that waits for review still scrolled at 1440x900 (275 px) and 1920x1080 (95 px): under such a result the
+Overview has no Latest (it only repeated "tasks finished, moved to Review"; Conversation is one click away), the extra
+result rows end on half a row instead of a 10 px sliver, and in a short wide window (up to 940 px high) the preview
+keeps 96 px, one extra row shows and the line that explains the two buttons is left out. Files > Big preview: the list
+and the picked file scroll inside the window above the Live bar (the page was 213 px too tall). A Latest line longer
+than 140 characters ends with … (it was cut mid-word). Inside Review's ticket panel the buttons keep their words on one
+line. The Conversation is its own tab only (way B and `?conversation=` are gone). Pinned by `ticket_fit_28nov.test.js`
+and `a-ticket-compact-28nov.cjs`.
+

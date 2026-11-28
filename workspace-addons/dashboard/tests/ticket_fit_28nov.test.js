@@ -74,3 +74,25 @@ test('a plain ticket with no sub-tickets has no "+ Add a sub-ticket" row on the 
   const kid = {id:'t_k', key:'P-3', title:'Draft', status:'open', parent:'t_p'};
   assert.match(text(ctx([plain, kid]).ticketParts(plain, [kid])), /\+ Add a sub-ticket/, 'with sub-tickets the card keeps its add row');
 });
+
+// Re-check of 28 Nov (the owner's stand-in looked at every layout again): a result that waits for review still scrolled
+// at 1440x900 and 1920x1080, Files > Big preview was taller than the window, a Latest line was cut mid-word with no sign,
+// and inside Review's narrow ticket panel the buttons broke their words over two lines.
+test('re-check: a result waiting for review fits one screen, the big preview stays in the window, a cut line says so', () => {
+  // under the result card Latest is left out (it would only repeat "tasks finished, moved to Review")
+  assert.match(source, /review \? null : overviewLatest\(t\), request\];/);
+  // a Latest line longer than its room ends with …
+  const cut = new vm.Script(/const oneLine = [^\n]+\n/.exec(source)[0] + /const cutLine = [^\n]+\n/.exec(source)[0] + 'cutLine');
+  const cutLine = cut.runInNewContext({String});
+  assert.equal(cutLine('short', 10), 'short');
+  assert.equal(cutLine('a minute walk from the office and more', 20), 'a minute walk from t…');
+  assert.match(/function convLine[\s\S]*?\n}\n/.exec(source)[0], /cutLine\(e\.text, 140\)/);
+  // the extra result rows end on half a row (more to scroll), never on a sliver; a short wide window keeps one whole row
+  assert.match(css, /\.ticket-page \.result-rows\{max-height:132px;/);
+  assert.match(css, /@media\(min-width:1100px\) and \(max-height:940px\)\{[^@]*\.ticket-page \.result-rows\{max-height:53px\}/);
+  // Big preview: list and picked file scroll inside the window, measured from the pair's own top
+  assert.match(source, /setProperty\('--files-pair-top'/);
+  assert.match(css, /\.files-pair>\.files-preview\{max-height:max\(360px,calc\(100dvh - var\(--files-pair-top,384px\) - var\(--live-pad,0px\) - 28px\)\);overflow:auto/);
+  // Review's ticket panel: the buttons keep their words on one line
+  assert.match(css, /\.review-ticket \.ticket-page \.ticket-strip \.ticket-bar\{grid-template-columns:repeat\(auto-fit,minmax\(152px,1fr\)\)\}/);
+});
