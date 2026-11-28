@@ -203,3 +203,54 @@ pre.sub-code{min-width:0;width:100%;max-width:100%;white-space:pre;overflow:auto
 .sub-log{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}.sub-log th{text-align:left;font-size:12px;font-weight:500;color:var(--text-muted)}.sub-log td,.sub-log th{padding:12px;border-bottom:1px solid var(--border);vertical-align:top;overflow-wrap:anywhere}.sub-log tr:last-child td{border:0}
 .network .subscriber-shape{fill:var(--info-soft);stroke:var(--info);stroke-dasharray:6 4}.network .subscriber-edge{fill:none;stroke:var(--info);stroke-width:1.2;stroke-dasharray:3 5}.network .subscriber-arrow{fill:var(--info)}.network .subscriber-label,.network .subscriber-flow{fill:var(--info);color:var(--info);font-size:11px}.network .subscriber-warning{fill:var(--warning)}.network .subscriber-flow{paint-order:stroke;stroke:var(--surface);stroke-width:3px;stroke-linejoin:round}.network .subscriber-node:focus-visible .subscriber-shape{stroke:var(--text);stroke-width:2}.subscriber-legend{color:var(--info)}.subscriber-connection{margin:12px;border:1px dashed var(--info)!important;background:var(--info-soft)!important;border-radius:8px;flex-direction:column;align-items:flex-start;width:calc(100% - 24px)}
 @media(max-width:720px){.subscriber-row{flex-wrap:wrap;gap:10px}.subscriber-icon{display:none}.sub-actions{width:100%;justify-content:flex-end}.dialog.sub-dialog{padding:18px}.secret-line{align-items:stretch;flex-direction:column}.sub-dialog .pill-check{min-height:36px}.sub-dialog .row>.grow{min-width:0}.sub-log thead{display:none}.sub-log,.sub-log tbody,.sub-log tr,.sub-log td{display:block;width:100%}.sub-log tr{padding:10px 12px;border-bottom:1px solid var(--border)}.sub-log td{padding:3px 0;border:0;display:grid;grid-template-columns:85px minmax(0,1fr);gap:10px}.sub-log td:before{content:attr(data-label);color:var(--text-muted);font-size:12px}.topbar:has(a[href='#subscribers']){gap:8px}.topbar:has(a[href='#subscribers']) .updated{margin-left:auto;font-size:11px}.topbar:has(a[href='#subscribers'])>.btn{margin-left:0}}
+/* P-006 (owner, 28 Nov, option A): master sizes. This portal was a size smaller than the dashboard (text 13 px, page title
+   20 px, top bar 48 px, filled button 32 px). <html data-size="master"> turns the master's sizes on, read from the
+   tokens the server puts before this sheet: text 14 px, page title 28/36, top bar 56 px, a filled button 36 px. It is a
+   switch so that the long lists (P-012, P-016) change first; when every page carries it, the page-scoped sizes at the
+   top of this sheet go. Phone width keeps its own touch sizes. The accent stays one colour per portal: it says which
+   server you are on (kit DESIGN.md, "One accent per place"). The same block is in the relay and the publish portal. */
+:root[data-size=master]{--fs-body:var(--fs-3)}
+:root[data-size=master] h1{font-size:var(--fs-title);line-height:36px;letter-spacing:-.025em}
+@media(min-width:721px){:root[data-size=master] .topbar{min-height:var(--topbar-height)}:root[data-size=master] .btn.primary,:root[data-size=master] .btn.primary.sm{min-height:var(--control-height)}}
+/* b307 (28 Nov): relay admin layouts built from tokens; candidates for the master (listed in the PR for b301) */
+.tabs button[aria-pressed=true]{color:var(--text);border-bottom-color:var(--brand)}
+.sheet .copy-box.full{max-height:none}
+.msg-line{display:grid;grid-template-columns:3.5rem minmax(8rem,18rem) minmax(0,1fr) auto;align-items:center;gap:12px;min-height:40px;padding:6px 16px;border-top:1px solid var(--border);color:var(--text);text-decoration:none}
+.msg-line:hover{background:var(--surface-2)}
+a.msg-line:not(.btn):not(.brand):not(.nav-item){color:var(--text)}
+.msg-line .msg-who{color:var(--text-muted)}
+.filters .day-step{align-self:end}
+.msg-line>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg-line .msg-tail{display:flex;gap:6px;align-items:center;justify-content:flex-end}
+.msg-line .msg-ticket{max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block}
+.day-group .card-h h2{font-size:inherit;font-weight:inherit;display:inline}
+@media(max-width:899px){.msg-line{grid-template-columns:3.5rem minmax(0,1fr) auto;row-gap:2px}.msg-line .msg-text{grid-column:2/-1;grid-row:2}.msg-line .msg-wait{display:none}}
+.pair-cards{display:grid;gap:12px;padding:12px 16px}
+.pair-card{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+.pair-card .pair-title{padding:12px 12px 0;font-weight:600}
+.pair-card .pair:last-of-type{border-bottom:0}
+.pair-card .actions{padding:0 12px 12px}
+.pair-card .actions:has(> [hidden]:only-child){display:none}
+/* P-011 (b307): the master's skip link (components.css), for the portal sheets that do not load it; plus Skip the map */
+.skip-link{position:fixed;top:8px;left:8px;z-index:200;transform:translateY(-200%)}
+.skip-link:focus,.skip-link:focus-visible{transform:none}
+.skip-map:not(:focus):not(:focus-visible){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* O-32 (b307): Map / Focus / Table views of the network */
+.net-controls{align-items:end}
+.net-controls .field{min-width:200px;flex:0 1 280px}
+.net-controls .tabs{border-bottom:0}
+.net-rows{border-top:1px solid var(--border)}
+.net-matrix-wrap{overflow:auto;max-height:70vh;border:1px solid var(--border);border-radius:var(--radius)}
+.net-matrix{border-collapse:separate;border-spacing:0;font-size:12px}
+.net-matrix caption{text-align:left;padding:8px 12px;caption-side:top}
+.net-matrix th,.net-matrix td{border-bottom:1px solid var(--border);border-right:1px solid var(--border);padding:0;text-align:center;background:var(--bg)}
+.net-matrix thead th{position:sticky;top:0;z-index:2;vertical-align:bottom;padding:8px 4px}
+.net-matrix thead th.col-name{writing-mode:vertical-rl;transform:rotate(180deg);max-height:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+.net-matrix tbody th{position:sticky;left:0;z-index:1;text-align:left;padding:4px 12px;white-space:nowrap;font-weight:500;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.net-matrix thead th:first-child{left:0;z-index:3}
+.net-matrix .cell{width:36px;min-height:32px;height:32px;border:0;background:transparent;color:var(--text-faint);font:500 11px var(--font-mono);cursor:pointer}
+.net-matrix .cell.on{color:var(--brand-chip-text);background:var(--brand-soft)}
+.net-matrix .cell:hover{background:var(--surface-3)}
+.net-matrix .self{background:var(--surface-2)}
+.net-matrix .is-sel,.net-matrix tr.is-sel th{background:var(--surface-2)}
+.net-matrix tr.is-sel .cell.on,.net-matrix td.is-sel .cell.on{outline:1px solid var(--brand);outline-offset:-1px}
