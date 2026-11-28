@@ -362,7 +362,7 @@ test('ORCH-817, ORCH-1616: every pane has Stop and End session in its More menu;
   assert.match(source, /\.\.\.\(sess \? liveEndHere\(key, label\) : \[\]\)/);
   assert.match(source, /\[window\.liveEndOpenAt\?\.\('pane'\) === key \? window\.liveEndMenu\(key, 'pane:' \+ key\) : null\]/);
   assert.match(source, /sess && typeof window\.liveEndMenu === 'function' \? liveMoreEnd\(key\) : null/);
-  assert.match(source, /typeof window\.liveEndKey === 'function' \? window\.liveEndKey\(\) : null\]\);/, 'the dock repaints when a Stop or End menu opens');
+  assert.match(source, /typeof window\.liveEndKey === 'function' \? window\.liveEndKey\(\) : null[,\]]/, 'the dock repaints when a Stop or End menu opens');
 });
 
 test('ORCH-817: an ended helper without a ticket keeps its pane with Start again and History; an ended terminal does not', () => {
@@ -739,4 +739,14 @@ test('W-001: the page area, not the window, picks the narrow layouts beside the 
   assert.equal(ui.pageRoom(), 617);
   assert.equal(ui.pageRoom.under(900), true, 'a wide window, a narrow page area');
   assert.equal(ui.pageRoom.under(600), false);
+});
+
+// W-047 improve: a starting pane hands its place and share to the session; it is never kept over a reload
+test('W-047: the session takes the starting pane\'s place; a reload drops the starting pane', () => {
+  const s0 = {mode:'bottom', last:'bottom', back:'bottom', panes:['ORCH-1', '_starting.terminal'], tree:{d:'row', k:['ORCH-1', '_starting.terminal'], z:[0.3, 0.7]}, cur:'_starting.terminal', menu:''};
+  const s1 = L.liveLayerStep(s0, {type:'swap', from:'_starting.terminal', key:'sess-9'});
+  assert.equal(JSON.stringify(s1.tree), JSON.stringify({d:'row', k:['ORCH-1', 'sess-9'], z:[0.3, 0.7]}));
+  assert.equal(s1.cur, 'sess-9');
+  const store = {getItem: () => JSON.stringify(s0)};
+  assert.equal(JSON.stringify(L.liveLayerRead(store).panes), '["ORCH-1"]');
 });

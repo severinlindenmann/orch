@@ -1106,8 +1106,8 @@ async function barIsOneRow(page) {
 
 // The terminal bridge's stream (GET /api/term/stream) needs the sign-in, which the click-through does not have: a
 // pane that shows Terminal gets a stand-in stream with a fake screen, so no step reads a refusal (ORCH-880).
-async function fakeTermStream(page, allowed = true) {
-  const screen = { cols: 80, rows: 24, data: Buffer.from(TERM_SCREEN, 'utf8').toString('base64'), allowed };
+async function fakeTermStream(page, allowed = true, cols = 80) {
+  const screen = { cols, rows: 24, data: Buffer.from(TERM_SCREEN, 'utf8').toString('base64'), allowed };
   // the stream stays open like the bridge's (a routed answer would end and make the page reconnect): a stand-in
   // EventSource for this one address sends hello and the screen once
   await page.addInitScript(sc => {
@@ -1129,9 +1129,9 @@ async function fakeTermStream(page, allowed = true) {
 
 // Focus, for the steps after step 3: the same dressing of the page's state as focusIsNew
 // (the live-session add-on), plus the one ticket of the test workspace marked as having a working helper.
-async function liveFocus(page) {
+async function liveFocus(page, cols = 80) {
   let one = null;
-  await fakeTermStream(page);
+  await fakeTermStream(page, true, cols);
   const live = { name: 'focus', label: 'Focus', icon: 'target', active: true, removable: true, shipped: false,
     description: 'A live page for one ticket.', page: { path: '/', label: 'Open Focus', live_session: true },
     dashboard: { label: 'Focus', icon: 'target', order: 20 } };
@@ -1161,10 +1161,22 @@ async function liveFocus(page) {
 const TERM_SCREEN = ['\x1b[1m⏺ \x1b[0mRunning the tests for the export.', '  \x1b[32m✔\x1b[0m counts skills per day \x1b[2m(41 ms)\x1b[0m',
   '  \x1b[32m✔\x1b[0m empty workspace shows zero', '  \x1b[31m✖\x1b[0m week view adds up to the day view', '',
   '\x1b[7m> \x1b[0m'].join('\r\n');
+// W-002 improve (owner: "it should fit to the screen it has"): the terminal is never wider than its pane and never
+// scrolls sideways, also while the helper's screen is wider than the box (the stand-in never answers a size).
+async function termFits(page, pane, where) {
+  const m = await page.$eval(pane, p => {
+    const s = p.querySelector('.term-screen'), x = s && s.querySelector('.xterm-screen');
+    if (!s || !x) return null;
+    const sb = s.getBoundingClientRect(), xb = x.getBoundingClientRect(), pb = p.getBoundingClientRect();
+    return { over: s.scrollWidth - s.clientWidth, right: Math.round(xb.right - sb.right), out: Math.round(sb.right - pb.right), x: Math.round(xb.width), box: s.clientWidth };
+  });
+  if (!m) throw new Error(`no terminal in the pane (${where})`);
+  if (m.over > 1 || m.right > 1 || m.out > 1) throw new Error(`the terminal is wider than its pane (${where}): ${JSON.stringify(m)}`);
+}
 async function terminalView(page, dash, width) {
   const typed = [], sizes = [];
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await liveFocus(page);  // with the stand-in stream (fakeTermStream)
+  await liveFocus(page, 200);  // with the stand-in stream (fakeTermStream): the helper's own 200 x 24, as a real one starts wide
   await page.route('**/api/term/input', route => { typed.push(route.request().postDataJSON().data); route.fulfill({ json: {} }); });
   await page.route('**/api/term/size', route => { sizes.push(route.request().postDataJSON()); route.fulfill({ json: {} }); });
   await page.addInitScript(() => { try { Object.keys(localStorage).filter(k => k.indexOf('orch.live.') === 0).forEach(k => localStorage.removeItem(k)); } catch (e) { /* none */ } });
@@ -1212,6 +1224,8 @@ async function terminalView(page, dash, width) {
   if (!(await page.evaluate(() => window.termStreams || [])).some(u => /\/api\/term\/stream\?ticket=t_/.test(u))) throw new Error('the pane did not open the bridge stream');
   const term = pane + ' .term', box = pane + ' .term .xterm-screen';
   if (await page.$eval(term, el => el.dataset.typing) !== 'off') throw new Error('the terminal did not start watching only');
+  await page.waitForTimeout(300);  // the box size went out; the stand-in never answers it, so the wide screen stays
+  await termFits(page, pane, `watching at ${width}`);
   // the screen text, read back through Copy (the screen is drawn on a canvas). The tools sit in the pane header
   // (.live-term-tools), and Copy is hidden in a pane under 480 px: press it through the DOM there.
   await page.$eval(pane + ' [data-key="term-copy"]', el => el.click());
@@ -1252,6 +1266,19 @@ async function terminalView(page, dash, width) {
   if (sizes.some(z => !(z.cols >= 10 && z.cols <= 500 && z.rows >= 3 && z.rows <= 300))) throw new Error(`a size out of range: ${JSON.stringify(sizes)}`);
   await page.click(pane + ' .term-screen');
   await noSideways(page);
+  await termFits(page, pane, `typing at ${width}`);
+  if (width > 720) {  // W-002 improve: the left menu closed, and a narrow desktop window (1024)
+    await page.click('#side-toggle');
+    await page.waitForTimeout(400);
+    await termFits(page, pane, `menu closed at ${width}`);
+    await page.click('#side-toggle');
+    const was = page.viewportSize();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.waitForTimeout(400);
+    await termFits(page, pane, `1024 (from ${width})`);
+    await page.setViewportSize(was);
+    await page.waitForTimeout(300);
+  }
 }
 
 // Step 10: the layer in every place, kept across a page change and a reload.
@@ -2423,7 +2450,7 @@ async function foldView(page, dash, width) {
     const t = extra.find(x => x.key === 'ORCH-302');
     t.questions = [{ id: 'q1', text: 'Which header picture for the mail page?', options: ['The autumn leaves', 'The shop window'], answer: null }];
   });
-  await fakeTermStream(page, false);  // typing is off in this workspace: the terminal offers the way to the switch
+  await fakeTermStream(page, false, 200);  // typing is off in this workspace: the terminal offers the way to the switch; the helper is 200 wide
   await page.addInitScript(() => { try { if (sessionStorage.getItem('fold') !== '1') { localStorage.removeItem('orch.live.fold'); localStorage.removeItem('orch.live.view'); sessionStorage.setItem('fold', '1'); } } catch (e) { /* none */ } });
   await page.goto(dash + '/#addon/focus');
   const tile = `[data-key="live-wall"] [data-tile="${gid('ORCH-300')}"]`;
@@ -2443,6 +2470,7 @@ async function foldView(page, dash, width) {
   await page.waitForSelector(`${pane} [data-key="live-view-term"][aria-pressed="true"]`, { timeout: 5000 })
   await page.waitForSelector(`${pane} .live-shelf > [data-live-ask]:not([hidden])`, { timeout: 5000 });
   await page.waitForSelector(`${pane} [data-key="term-settings"]:not([hidden])`, { timeout: 5000 });
+  await termFits(page, pane, `watch only, full screen at ${width}`);  // W-002 improve: no size can go out; it wraps
   if (await page.getAttribute(`${pane} [data-key="term-settings"]`, 'href') !== '#settings/addons/focus') throw new Error('Turn typing on does not lead to the Focus settings');
   if ((await page.textContent(`${pane} .term-say`)).trim() !== 'Watch only') throw new Error('the typing line says it twice: ' + await page.textContent(`${pane} .term-say`));
   if (await page.isVisible(`${pane} .live-shelf-list > .meta`)) throw new Error('"Nothing yet" shows under the question in the Results column');
@@ -3089,7 +3117,8 @@ const STEPS = [
       'Paste two lines.', 'Select text and copy it.'],
     see: ['The helper\'s real screen with its colours; it starts watching only.', 'Keys go to the helper only after a click into the screen (a small keyboard icon shows while typing).',
       'A paste goes in at once as one block, without its last line end and without a question.', 'Selecting and copying works like on any page; Copy copies the selection or the screen.',
-      'While typing the screen follows the size of its pane.', 'It can only be reached from this computer (the bridge, ORCH-743).'],
+      'While typing the screen follows the size of its pane.', 'It can only be reached from this computer (the bridge, ORCH-743).',
+      'The terminal fits its pane: no sideways scroll at any width, with the menu open or closed, also while the helper\'s screen is wider (it wraps at the pane, W-002).'],
     async run({ page, dash, width }) {
       await terminalView(page, dash, width);
     },

@@ -221,18 +221,38 @@ test('W-047: a start says Starting…, opens its pane, keeps an error with Try a
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/livebar.js'), 'utf8');
   const start = src.slice(src.indexOf('async function startNew(kind)'), src.indexOf('// the wall shows the same Runs on row'));
   assert.match(start, /if \(!a \|\| bar\.busy\) return;/, 'a second click while one starts does nothing');
-  assert.match(start, /bar\.busy = kind; bar\.fail = null; paint\(true\)/, 'the menu is drawn again at once, with the row busy');
+  assert.match(start, /bar\.busy = kind; bar\.fail = null;\n\s*if \(layer\) bar\.menu = false;\n\s*paint\(true\); wallPaint\(\);\n\s*if \(layer\) layer\.starting\(kind, title, again\);/, 'the pane opens at the click, the bar is drawn again at once');
   assert.match(src, /const what = starting \? 'Starting…' :/);
   assert.match(src, /'aria-busy':starting \? 'true' : null, disabled:!!bar\.busy\}/, 'every row is off while one starts');
   // found late: a fixed number of looks, then a plain line; never a loop that runs on
   assert.match(start, /for \(let i = 0; i < LIVEBAR_FIND_TRIES && !made; i\+\+\)/);
   assert.match(src, /const LIVEBAR_FIND_TRIES = 6, LIVEBAR_FIND_WAIT = 500;/);
-  assert.match(start, /if \(!r\.ok\) bar\.fail = \{kind, again:true, text:/);
-  assert.match(start, /bar\.menu = !made;/, 'the menu stays open until the pane can open');
-  assert.match(start, /if \(made\) openSession\(a, made\.id\);/);
+  assert.match(start, /const fail = !r\.ok \? \{kind, again:true, text:/);
+  assert.match(start, /if \(!layer\) \{ bar\.fail = fail; bar\.menu = !made; \}/, 'without the layer the menu stays open until the pane can open');
+  assert.match(start, /else if \(made\) openSession\(a, made\.id\);/);
   assert.doesNotMatch(start, /\.toast\?*\.?\(|liveFail\)?\(/, 'the error is in the menu, not a toast that goes away');
   assert.match(src, /'data-lbar-kind':n\.kind, 'data-key':'lbar-new-again-' \+ n\.kind\}, 'Try again'\)/);
   // while it starts, a click beside the menu, on New or Escape does not close it
   assert.match(src, /if \(bar\.menu && !bar\.busy && !bar\.el\?\.querySelector\('\[data-key="lbar-new-wrap"\]'\)/);
   assert.match(src, /if \(bar\.busy\) return;  \/\/ a start is running/);
+});
+
+// W-047 improve (owner, 28 Nov, "it should make a better animation, like a loading animation, then open; right now it
+// just greys the button and then jumps after a second to an open terminal"): the pane opens at the click with the
+// master's starting pane, New shows a spinner, and the session then takes that pane's place (no jump).
+test('W-047 improve: the pane opens at the click, New spins, the session takes the starting pane\'s place', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/livebar.js'), 'utf8');
+  const start = src.slice(src.indexOf('async function startNew(kind)'), src.indexOf('// the wall shows the same Runs on row'));
+  // busy ends only after the looks for the new session: a second click in that time starts nothing
+  assert.ok(start.indexOf("bar.busy = '';") > start.indexOf('LIVEBAR_FIND_TRIES'), 'busy ends after the session is found');
+  assert.match(start, /if \(layer\) \{ if \(made\) layer\.started\(kind, made\.id\); else layer\.failed\(kind, title, fail\.text, fail\.again \? again : null\); \}/);
+  assert.match(src, /bar\.busy \? h\('span', \{className:'spinner', 'aria-hidden':'true', 'data-key':'lbar-new-spinner'\}\) : iconEl\('plus'\)/, 'New spins in place of its plus');
+  const layer = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/live-layer.js'), 'utf8');
+  assert.match(layer, /if \(liveBooting\.has\(key\)\) return liveBootPane\(key, s, o\);/);
+  assert.match(layer, /window\.UI\.startingPane\(\{name:x\.name, state:x\.state, text:x\.text/, 'the master pattern fills the pane');
+  assert.match(layer, /liveLayerDo\(\{type:'swap', from:key, key:id\}\)/, 'the session takes the same place in the tree');
+  assert.match(layer, /!liveLayerWasPanes\.includes\(k\) && !liveSettle\.has\(k\)/, 'the session pane does not slide in a second time');
+  assert.match(layer, /classList\.add\('pane-settle'\)/, 'its body fades in');
+  assert.match(layer, /!k\.startsWith\(LIVE_BOOT_PRE\)/, 'a starting pane is never kept over a reload');
+  assert.match(layer, /setTimeout\(\(\) => \{ const x = liveBooting\.get\(key\); if \(x && x\.at === at && x\.state === 'starting'\)/, 'one timer per start says it still works');
 });
