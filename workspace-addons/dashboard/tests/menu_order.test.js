@@ -40,3 +40,10 @@ test('O-35: the Settings icon comes from the master set and is a real gear, not 
   for (const f of ['app.js', 'index.html']) assert.ok(!fs.readFileSync(path.join(WEB, f), 'utf8').includes(old), f);
   for (const f of ['widgets.js', 'shell.html', 'gallery.html']) assert.ok(!fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static', f), 'utf8').includes(old), f);
 });
+
+test('W-010: Files keeps Preview on its page, with no menu badge in either menu state', () => {
+  const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
+  assert.match(app, /a\.dashboard\.icon \|\| a\.icon, a\.name === 'files' \? null : stageTag\(a\)/);
+  const page = fs.readFileSync(path.join(__dirname, '../../files/src/orch_files/web/index.html'), 'utf8');
+  assert.match(page, /<h1>Files <span class="badge"[^>]*>Preview<\/span><\/h1>/);
+});

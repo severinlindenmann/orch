@@ -462,7 +462,7 @@ test('ORCH-1108: Review\'s number and its Waiting cards are the same count, stuc
   // asked, where it stopped, what the buttons do
   assert.equal(by('t_aaaa02').card.title, 'Docs'); assert.equal(by('t_aaaa02').text, 'Stopped: helper:idle');
   assert.equal(by('t_aaaa02').about, 'Write the setup guide for new staff.');
-  assert.equal(by('t_aaaa02').card.why, 'Stopped at: Write the guide · 1 of 2 steps done.');
+  assert.equal(by('t_aaaa02').card.why, 'Stopped at: Write the guide · 1 of 2 tasks done.');
   assert.match(by('t_aaaa02').card.hint, /^Nudge asks the helper .* Start fresh stops it/);
   assert.match(by('t_aaaa04').card.hint, /^Open the ticket/);
   assert.equal(by('t_aaaa03').about, undefined, 'no description: no About line');
@@ -726,7 +726,7 @@ test('W-040: a pull request card shows one evidence line (which one, check and m
   assert.match(idle.card.hint, /starts a new helper on this ticket \(this ticket's estimate: about 20 min · \$1\.20\)\.$/);
   assert.doesNotMatch(read('pages/review.js'), /\$1\b|10 min/, 'no fixed estimate in the page');
   // the card reads: what happened, the evidence, what the buttons do and cost (W-042); other stuck cards keep their step line
-  assert.equal(idle.card.why, 'Stopped at: Write the guide · 1 of 2 steps done.');
+  assert.equal(idle.card.why, 'Stopped at: Write the guide · 1 of 2 tasks done.');
 });
 test('W-040 / CX-02: a result to review links its pull request with its state, and says that Send back is paid helper work', async () => {
   const check = {...CARD, id:'core:review:t_abcdef', key:'review', card:{kind:'check', title:'Result'}, links:[{label:'Preview', url:'https://example.com/p'}]};

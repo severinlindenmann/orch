@@ -127,3 +127,41 @@ def test_cli_exit_codes_and_json(proj, run, tmp_path):
     assert "Next: fix what is listed, then run orch addon check" in out
     code, _, err = run("addon", "check", "no-such-addon")
     assert code == 2 and "No add-on named no-such-addon is installed here" in err
+
+
+@pytest.mark.parametrize("folder", SHIPPED, ids=lambda f: f.name)
+def test_every_shipped_manifest_matches_the_contract_schema(folder):
+    """The schema in contracts/ and the core parser accept the same shipped manifests (W-015: an icon name
+    only one side knew stopped `orch addon add skills`)."""
+    import tomllib
+
+    import jsonschema
+
+    schema = json.loads((REPO / "contracts" / "addon-manifest.schema.json").read_text(encoding="utf-8"))
+    for manifest in folder.glob(f"src/*/{addons.MANIFEST}"):
+        jsonschema.validate(tomllib.loads(manifest.read_text(encoding="utf-8")), schema)
+        addons.parse_manifest(manifest)
+
+
+def test_dashboard_icon_names_agree_everywhere():
+    """One fixed set of add-on icons: core, contract schema and dashboard list the same names, and the master
+    icon library draws the Skills icon (spark, W-015)."""
+    import re
+
+    schema = json.loads((REPO / "contracts" / "addon-manifest.schema.json").read_text(encoding="utf-8"))
+    in_schema = set(schema["properties"]["dashboard"]["properties"]["icon"]["enum"])
+    data_py = (REPO / "workspace-addons" / "dashboard" / "src" / "orch_dashboard" / "data.py").read_text(
+        encoding="utf-8"
+    )
+    block = re.search(r"^ICONS = \((.*?)^\)", data_py, re.S | re.M)
+    assert block, "workspace-addons/dashboard data.py: ICONS tuple not found"
+    in_dashboard = set(re.findall(r'"([a-z-]+)"', block.group(1)))
+    drawn = set(
+        re.findall(
+            r"^\s+'?([a-zA-Z-]+)'?:\s*'<",
+            (REPO / "workspace" / "src" / "orch_ui" / "static" / "icons.js").read_text(encoding="utf-8"),
+            re.M,
+        )
+    )
+    assert in_schema == set(addons.ICONS) == in_dashboard
+    assert "spark" in in_schema and "spark" in drawn

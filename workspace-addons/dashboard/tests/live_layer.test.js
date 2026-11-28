@@ -331,7 +331,7 @@ test('ORCH-2199 (owner pick G a): full screen, split, pin and close are visible;
   const pane = source.slice(source.indexOf('function livePane('), source.indexOf('// The live part of a pane'));
   for (const w of ['Full screen', 'Split right', 'Split down', 'Pin', 'Leave full screen', 'Close', 'More']) assert.match(pane, new RegExp(`'${w}'`), w);
   const more = source.slice(source.indexOf('function liveMoreMenu('), source.indexOf('// The status pill of a pane'));
-  for (const w of ['At the bottom', 'On the right', 'Bar only', 'Closed to the side']) assert.match(more, new RegExp(`'${w}'`), w);
+  for (const w of ['Bottom panel', 'Right panel', 'Bar only', 'Hide Live']) assert.match(more, new RegExp(`'${w}'`), w);
   assert.match(more, /liveMoreEnd\(key\)/, 'Stop and End session');
   assert.match(more, /liveHistMenuItem\(key\)/, 'History');
   assert.doesNotMatch(more, /'Open ticket'/, 'Open ticket moved to the status popover');
@@ -749,4 +749,20 @@ test('W-047: the session takes the starting pane\'s place; a reload drops the st
   assert.equal(s1.cur, 'sess-9');
   const store = {getItem: () => JSON.stringify(s0)};
   assert.equal(JSON.stringify(L.liveLayerRead(store).panes), '["ORCH-1"]');
+});
+
+test('W-048: five named choices remain visible and unavailable placements explain why', () => {
+  const start = source.indexOf('const liveOpt ='), end = source.indexOf('// Add beside', start);
+  const ctx = {h:(tag, attrs, ...children)=>({tag,attrs,children:children.flat().filter(x=>x != null)}),liveIc:()=>null,
+    liveLayerModel:()=>({panes:[]}),liveLayerPhone:()=>false,liveLayerName:()=>'Live'};
+  vm.createContext(ctx); vm.runInContext(source.slice(start,end)+';this.menu=livePlaceMenu;',ctx);
+  const text = n => typeof n === 'string' ? n : (n?.children||[]).map(text).join('');
+  const choices = () => ctx.menu('bar',false).children.filter(x=>x.tag==='button');
+  assert.deepEqual(choices().map(text), ['Bottom panel · Open a session first','Right panel · Open a session first','Full screen · Open a session first','Bar only','Hide Live']);
+  assert.deepEqual(choices().map(x=>x.attrs.disabled),[true,true,true,false,false]);
+  ctx.liveLayerModel=()=>({panes:['demo']});
+  assert.ok(choices().every(x=>!x.attrs.disabled));
+  ctx.liveLayerPhone=()=>true;
+  assert.equal(choices().length,5);
+  assert.equal(text(choices()[1]),'Right panel · Use a wider window');
 });

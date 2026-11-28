@@ -581,16 +581,22 @@ function liveBtn(cls, act, label, glyph, extra = {}, word = '') {
 }
 // A pane's button: the icon and its word (ORCH-463: the owner asked for words, not only icons)
 const livePaneBtn = (act, label, glyph, word, extra = {}) => liveBtn('btn sm ghost live-pbtn', act, label, glyph, extra, word);
-const liveOpt = (mode, glyph, words, on) => h('button', {type:'button', className:'live-opt', 'data-live':'place', 'data-mode':mode, 'aria-pressed':String(on)}, liveIc(glyph), h('span', {}, words));
+const liveOpt = (mode, glyph, words, on) => {
+  const needsSession = ['bottom', 'right', 'full'].includes(mode);
+  const reason = needsSession && !liveLayerModel().panes.length ? 'Open a session first'
+    : mode === 'right' && liveLayerPhone() ? 'Use a wider window' : '';
+  return h('button', {type:'button', className:'live-opt', 'data-live':'place', 'data-mode':mode, 'aria-pressed':String(on), disabled:!!reason},
+    liveIc(glyph), h('span', {}, words, reason ? h('span', {className:'meta'}, ' · ' + reason) : null));
+};
 function livePlaceMenu(where, inPane) {
   const phone = liveLayerPhone(), placeWords = 'Where ' + liveLayerName() + ' sits', opt = liveOpt;
   return h('div', {className:'live-pop', role:'group', 'aria-label':placeWords, 'data-key':'live-place-menu'},
     h('p', {className:'live-pop-h'}, placeWords),
-    opt('bottom', 'dock-bottom', 'At the bottom', where === 'bottom'),
-    phone ? null : opt('right', 'dock-right', 'On the right', where === 'right'),
+    opt('bottom', 'dock-bottom', 'Bottom panel', where === 'bottom'),
+    opt('right', 'dock-right', 'Right panel', where === 'right'),
     opt('full', 'full-screen', 'Full screen', where === 'full'),
-    inPane ? null : opt('bar', 'chevron-down', 'Bar only', where === 'bar'),
-    opt('side', 'dock-side', 'Closed to the side', where === 'side'));
+    opt('bar', 'chevron-down', 'Bar only', where === 'bar'),
+    opt('side', 'dock-side', 'Hide Live', where === 'side'));
 }
 // Add beside's menu: which live session shows next to this one (ORCH-463: it used to take the first one unasked).
 function liveBesideMenu(key, label, others, note) {
@@ -646,11 +652,11 @@ function liveMoreMenu(key, label, where, pinned, narrow, besideMenu) {
     sess && typeof window.liveEndMenu === 'function' ? liveMoreEnd(key) : null,
     typeof liveHistMenuItem === 'function' ? liveHistMenuItem(key) : null,
     h('p', {className:'live-pop-h'}, 'Where ' + liveLayerName() + ' sits'),
-    liveOpt('bottom', 'dock-bottom', 'At the bottom', where === 'bottom'),
-    phone ? null : liveOpt('right', 'dock-right', 'On the right', where === 'right'),
-    where === 'full' ? null : liveOpt('full', 'full-screen', 'Full screen', false),
+    liveOpt('bottom', 'dock-bottom', 'Bottom panel', where === 'bottom'),
+    liveOpt('right', 'dock-right', 'Right panel', where === 'right'),
+    liveOpt('full', 'full-screen', 'Full screen', where === 'full'),
     liveOpt('bar', 'chevron-down', 'Bar only', false),
-    liveOpt('side', 'dock-side', 'Closed to the side', where === 'side'));
+    liveOpt('side', 'dock-side', 'Hide Live', where === 'side'));
 }
 // The status pill of a pane opens what used to fill lines above the screen (ORCH-2199, owner picks A a, H a): model,
 // step, open time, how long it stays, permissions (they restart the helper) and Open ticket. A plain terminal has none.

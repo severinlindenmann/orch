@@ -335,7 +335,7 @@ function liveWallBody() {
   if (view === 'nomatch') return liveWallNote('wall-nomatch', 'No session matches “' + ui.f.trim() + '”', 'Try another word, or show all sessions again.', 'empty', 'Clear filter', 'data-wall-clear');
   return h('div', {className:'wall-bands', 'data-key':'wall-bands', 'data-many':many ? '1' : null},
     // with a filter, a band without a match is left out: its "nothing here" line would not be true (ORCH-2045)
-    LIVE_WALL_BANDS.filter(([id]) => id !== 'queue' || b.queue.length).filter(([id]) => b[id].length || !ui.f.trim())
+    LIVE_WALL_BANDS.filter(([id]) => !['pin', 'queue'].includes(id) || b[id].length).filter(([id]) => b[id].length || !ui.f.trim())
       .map(([id, title, empty]) => liveWallBand(id, title, liveWallEmpty(id, empty, b), b[id], ui, many)));
 }
 // In the order they are seen and reached by keyboard: the summary, the filter, the bands (the filter sat after every

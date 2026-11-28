@@ -71,6 +71,7 @@ ICONS = (
     "cloud",
     "share",
     "users",
+    "spark",
 )
 FORMATS = ("text", "time", "cron-human", "chips", "yes-no", "open-page")
 

@@ -5,7 +5,7 @@
 // and only the middle scrolls (W-060, kit class dialog-fit). A click beside it does nothing (O-02, kit/overlay.js).
 // A switch at the top makes the same report a feature wish (owner 16 Nov, ORCH-81): other words, no page picture or
 // ticket text by default, and no hand-off to a helper (a wish is sorted first, never started blindly).
-// Nothing leaves this computer unless the workspace is connected to a relay AND the person ticks "Send this report":
+// Sharing starts on for a connected relay; the person can untick "Send this report":
 // then the same report goes to that relay's admin. The hand-off to a helper puts one line into the helper chat's
 // message box; it never sends it by itself.
 const reportUi = {busy:false, draft:null};  // draft: what was typed when the dialog closed without a report (Escape), kept for the next open (ORCH-242)
@@ -117,7 +117,7 @@ function reportOpen() {
   const content = h('input', {type:'checkbox', 'data-key':'report-content'}); content.checked = true;
   const added = reportFiles(d);
   const relay = reportRelay();
-  const share = h('input', {type:'checkbox', 'data-key':'report-share'});
+  const share = h('input', {type:'checkbox', 'data-key':'report-share'}); share.checked = !!relay;
   // Every limited field shows its limit and how much is used (ORCH-242: the box used to cut text without a word).
   const counter = input => {
     const note = h('span', {className:'meta', 'data-key':'report-count'});
@@ -127,7 +127,7 @@ function reportOpen() {
   };
   const field = (label, input) => h('label', {className:'field'}, h('span', {}, h('span', {}, label), ' ', h('span', {className:'meta'}, '(optional)')), input, counter(input));
   const happenedField = field('What happened, and what did you expect?', happened);
-  const sent = relay ? 'It stays on this computer unless you tick the last box.' : 'It stays on this computer.';
+  const sent = 'The report is saved in this workspace.' + (relay ? ' It is sent to the relay admin only if you tick the last box.' : '');
   const intro = h('p', {className:'muted', 'data-key':'report-intro'});
   const pictureRow = h('label', {className:'check-label'}, picture, ' Add a picture of this page');
   const contentRow = h('label', {className:'check-label'}, content, ' Include ticket text and helper conversation');
@@ -139,8 +139,8 @@ function reportOpen() {
   let about = 'problem';
   const words = () => {  // the same dialog for both kinds; only the words and the defaults change
     const wish = about === 'feature';
-    intro.replaceChildren(...(wish ? ['orch saves your wish on this computer. ', sent]
-      : ['orch saves what happened around ', h('strong', {}, scope.label), ' since the helper started, on this computer. ', sent]));
+    intro.replaceChildren(...(wish ? ['', sent]
+      : ['orch saves what happened around ', h('strong', {}, scope.label), ' since the helper started. ', sent]));
     happenedField.firstChild.firstChild.textContent = wish ? 'What do you want, and why would it help?' : 'What happened, and what did you expect?';
     happened.placeholder = wish ? 'For example: a dark look for the dashboard, easier to read at night' : 'For example: stuck since 10:00, nothing happens. I expected the newsletter to be sent.';
     picture.checked = content.checked = !wish;
@@ -210,14 +210,14 @@ function reportReady(d, actions, body, result) {
     window.orch.toast(ok ? 'Copied. Paste it to a helper.' : 'Could not copy. Select the line and copy it.', ok ? undefined : 'error');
   });
   if (result.about === 'feature') {  // a wish: saved (and maybe sent); nobody starts on it from here
-    body.replaceChildren(...[h('p', {role:'status', 'data-key':'report-wish-saved'}, h('span', {className:'dot-ok'}), ' Your feature wish is saved on this computer as ', h('strong', {}, String(result.ref || '')), '.'),
+    body.replaceChildren(...[h('p', {role:'status', 'data-key':'report-wish-saved'}, h('span', {className:'dot-ok'}), ' Your feature wish is saved in this workspace as ', h('strong', {}, String(result.ref || '')), '.'),
       reportShared(result), h('p', {className:'meta'}, folder)].filter(Boolean));  // replaceChildren writes a null as the word
     actions.replaceChildren(button('Close', 'primary', () => window.orch.close(d)));
     actions.querySelector('.btn.primary')?.focus();
     return;
   }
   // Say plainly that it is saved and under which name, first (ORCH-89: a quick look only saw "Collecting…").
-  const saved = h('p', {role:'status', 'data-key':'report-saved'}, h('span', {className:'dot-ok'}), ' Saved on this computer as ', h('strong', {}, String(result.ref || '')), '.');  // not clean(): it drops the ticket id inside a ref
+  const saved = h('p', {role:'status', 'data-key':'report-saved'}, h('span', {className:'dot-ok'}), ' Saved in this workspace as ', h('strong', {}, String(result.ref || '')), '.');  // not clean(): it drops the ticket id inside a ref
   body.replaceChildren(...[saved, reportChecks(array(result.checks)), reportShared(result),
     h('p', {className:'report-sub'}, h('strong', {}, 'Give it to a helper')), h('p', {className:'muted'}, 'Paste this into a helper chat:'),
     h('div', {className:'row'}, h('input', {type:'text', className:'input grow', readOnly:true, value:line, 'aria-label':'Line for a helper', 'data-key':'report-line'}), copy),
@@ -241,7 +241,7 @@ function reportShared(result) {
     if (out?.shared) box.replaceWith(reportShared(out));
     else { box.firstChild.textContent = 'Not sent: ' + why; again.disabled = false; }
   });
-  box.append(h('p', {className:'bad', role:'alert'}, 'Not sent: ' + clean(result.share_error)), h('div', {className:'row'}, again, h('span', {className:'meta'}, 'The report is saved on this computer.')));
+  box.append(h('p', {className:'bad', role:'alert'}, 'Not sent: ' + clean(result.share_error)), h('div', {className:'row'}, again, h('span', {className:'meta'}, 'The report is saved in this workspace.')));
   return box;
 }
 // The same in-page hand-off as Factory's idea box: the line lands in the helper chat's message box (an empty one; a
