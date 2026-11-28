@@ -2141,7 +2141,7 @@ function appSettings(app) {
   });
   stop.hidden = stopped;
   renew.hidden = !app.auth;
-  if (down) { [restart, stop, del, renew].forEach(b => { b.disabled = true; }); note.textContent = "Publish can't be reached. Try again in a few minutes."; }
+  if (down) { [restart, stop, del, renew].forEach(b => { b.disabled = true; }); note.textContent = "Sharing can't be reached right now. Try again in a few minutes."; }
   const run = h('div', {className:'row'}, renew, restart, stop, del);
   const fields = h('div', {className:'form-fields'},
     h('label', {className:'field'}, 'Who can reach it', reach), h('label', {className:'field'}, 'Link', auth), h('label', {className:'field'}, 'Keep it', keep), run);
