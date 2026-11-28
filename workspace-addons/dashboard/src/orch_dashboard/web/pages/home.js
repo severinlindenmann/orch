@@ -171,7 +171,8 @@ function stoppedRow(row) {
     control.dataset.key = key + '-act-' + label;
     return control;
   };
-  const action = row.kind === 'helper:unmerged' ? (snapshot ? null : click('Merge', 'Merged', () => act('pull.merge', {ticket:row.ticket, url:pull.url, head:pull.head})))
+  const pullNumber = (/\/pull\/(\d+)(?:[/?#]|$)/.exec(String(pull.url || '')) || [])[1];
+  const action = row.kind === 'helper:unmerged' ? (snapshot ? null : click(pullNumber ? 'Merge #' + pullNumber : 'Merge pull request', 'Merged', () => act('pull.merge', {ticket:row.ticket, url:pull.url, head:pull.head})))
     : row.kind === 'helper:idle' ? (snapshot ? null : click('Remind', 'Message sent', () => nudgeHelper(row.ticket, NUDGE)))
     : t ? h('a', {className:'btn outline sm', href:href(t.id), 'data-key':key + '-open'}, 'Open') : null;
   const link = row.kind === 'helper:unmerged' && /^https:\/\/github\.com\//.test(String(pull.url || '')) ? h('a', {href:pull.url, target:'_blank', rel:'noopener noreferrer'}, 'Pull request') : null;
@@ -230,11 +231,11 @@ function openLists(all, waits) {
   const begun = t => !['open', 'ready'].includes(shown(t).status) || array(t.checklist).some(x => window.DashHelpers.resolved(x));
   return {inProgress:open.filter(begun), notStarted:open.filter(t => !begun(t))};
 }
-function homeNumbers(inProgress, notStarted, finishedToday, working) {
+function homeNumbers(inProgress, notStarted, finishedToday, working, stuck = 0) {
   const part = (key, n, words, to) => h(to ? 'a' : 'span', {className:'home-number', 'data-key':'tile-' + key, ...(to ? {href:to} : {})}, h('strong', {}, String(n)), ' ' + words);
   return h('div', {className:'row home-numbers', 'data-key':'tiles'},
     part('in-progress', inProgress, 'in progress', '#tickets'),
-    part('helpers', working, working === 1 ? 'helper working' : 'helpers working'),
+    h('span', {className:'row'}, part('helpers', working, working === 1 ? 'helper working' : 'helpers working'), ' · ', part('stuck', stuck, 'stuck', '#tickets?view=stuck')),
     part('not-started', notStarted, 'not started', '#tickets'),
     part('finished-today', finishedToday, 'finished today', '#tickets?view=done-today'));
 }
@@ -406,10 +407,11 @@ function autoUpdateNote() {
       'orch could not update itself to ' + to + (n.reason ? ': ' + clean(n.reason).replace(/[.\s]+$/, '') : '') + '. ' +
       (rel(n.from) ? 'It is still ' + rel(n.from) : 'It keeps the version it has') + ' and tries again later.'), got);
   }
-  const changes = array(n.changes);
-  return h('section', {className:'card home-card', 'data-key':'auto-update-note'},
-    h('div', {className:'card-h row between'}, h('h2', {}, 'orch updated itself to ' + to), got),
-    h('div', {className:'pad'}, changes.length ? h('ul', {className:'upd-changes', 'data-key':'auto-update-changes'}, changes.map(c => h('li', {}, clean(c)))) : h('p', {className:'muted'}, rel(n.from) ? 'Updated from ' + rel(n.from) + '.' : 'The update is done.')));
+  const changes = array(n.changes).filter(c => typeof c === 'string' && c.trim()).slice(0, 3);
+  return h('section', {className:'banner info', 'data-key':'auto-update-note', role:'status'},
+    h('div', {className:'grow'}, h('p', {}, 'orch updated itself to ' + to),
+      changes.length ? h('ul', {className:'upd-changes', 'data-key':'auto-update-changes'}, changes.map(c => h('li', {className:'truncate', title:clean(c)}, clean(c)))) : null),
+    h('a', {className:'btn ghost sm', href:'#settings/about'}, 'All changes'), got);
 }
 // After an update whose short self-check failed (ORCH-551): what does not work, and one button to go back to the
 // release the update came from. "Not now" clears it.
@@ -477,7 +479,7 @@ function finishedRow(t) {
   const at = finishedAt(t), said = finishedSaid(t);
   return h('div', {className:'card-row home-finished', 'data-key':'ticket-' + t.id},
     h('div', {className:'grow'}, h('h3', {className:'truncate'}, h('a', {href:href(t.id), title:clean(t.title)}, window.DashHelpers.keyTag(t, h), clean(t.title)), titleTag(t)),
-      h('p', {className:'meta truncate', 'data-key':'finished-result-' + t.id, title:said || null}, said || 'No result written yet')),
+      h('p', {className:'meta tile-t', 'data-key':'finished-result-' + t.id, title:said || null}, said || 'No result written yet')),
     at ? h('span', {className:'meta nowrap'}, time(at)) : null);
 }
 function finishedCard(all) {
@@ -609,7 +611,7 @@ function home() {
     blockedCard || h('section', {className:'card home-card', 'data-key':'blocked', 'data-empty':''}, h('div', {className:'card-row muted'}, 'Nothing is blocked.')),
     // one filled button on the page: a blocked row's own filled one (Renew a sign-in) is the main thing while it shows
     snapshot && !waiting ? null : reviewLine(waiting, questions, results, !snapshot && !blocked.some(holdsFilled)),
-    homeNumbers(inProgress.length, notStarted.length, finishedToday, window.DashHelpers.helpersWorking(helpers)),
+    homeNumbers(inProgress.length, notStarted.length, finishedToday, window.DashHelpers.helpersWorking(helpers), all.filter(isStuck).length),
     helpersEl ? h('div', {className:'columns home-columns', 'data-key':'columns'}, h('div', {className:'stack', 'data-key':'left'}, finished), h('aside', {className:'stack', 'data-key':'right'}, helpersEl)) : finished,
     alsoCard);
 }

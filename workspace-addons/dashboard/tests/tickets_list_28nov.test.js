@@ -243,3 +243,30 @@ test('O-16 C: a Board card is two lines: title on one line with the state icon t
   card.listeners.click[0]({target:{closest:() => ({})}});
   assert.equal(c.location.hash, '#tickets');
 });
+
+ test('W-026: an empty month says so once and retains its grid and navigation', () => {
+  const c = listCtx([{id:'no-date', status:'open'}], {now:() => new Date(2026, 10, 20, 12)});
+  vm.runInContext("calMode = 'month'; calDay = '2026-11-20'", c);
+  const view = c.calendarView(c.state.tickets);
+  assert.equal((text(view).match(/Nothing due/g) || []).length, 1);
+  assert.match(text(view), /Nothing due in November/);
+  for (const key of ['cal-grid', 'cal-today', 'cal-step--1', 'cal-step-1']) assert.ok(byKey(view, key));
+  const occupied = helpers.calendar.plan([{due:'2026-11-02', status:'open'}], {now:new Date(2026, 10, 20)});
+  c.plan = occupied; assert.equal(vm.runInContext('calEmptyMonth(plan)', c), false);
+});
+ test('W-023: Start in a menu uses the canonical Start control and excludes notices and running work', () => {
+  const t = {id:'work', status:'open'}, starts = [];
+  const c = listCtx([t], {snapshot:false, startHost:(ticket, key, opts) => { starts.push({ticket,key,opts}); return h('span', {}, 'Start helper'); }});
+  assert.match(text(c.ticketMenuStart(t, 'tree')), /Start helper/);
+  assert.equal(starts[0].opts.style, 'outline');
+  c.state.runs.work = {running:true}; assert.equal(c.ticketMenuStart(t, 'tree'), null);
+  c.state.runs = {}; c.needsList = () => [{ticket:'work', source:'automation', tone:'warn'}];
+  assert.equal(c.ticketMenuStart(t, 'tree'), null);
+});
+
+ test('W-027: a missing ticket has the selected message and one way back', () => {
+  const c = listCtx([]), view = c.ticketNotFound();
+  assert.match(text(view), /^This ticket is not hereGo to Tickets$/);
+  const links = nodes(view).filter(n => n.tag === 'a');
+  assert.equal(links.length, 1); assert.equal(links[0].attrs.href, '#tickets');
+});

@@ -114,9 +114,9 @@ const full = t => h('a', {class:'cal-card', href:href(t), 'data-tone':tone(t)},
   h('span', {class:'cal-card-due'}, dueTag(t)));
 const dayHead = (day, ln) => h('header', {class:'cal-dhead'},
   h('span', {class:'cal-num', text:num(day) === 1 ? num(day) + ' ' + MON[D(day).getMonth()] : String(num(day))}),
-  day === TODAY && h('span', {class:'cal-tag', text:'Today'}), ln ? h('span', {class:'cal-late', text:ln + ' late'}) : null);
+  day === TODAY && h('span', {class:'cal-tag nobreak', text:'Today'}), ln ? h('span', {class:'cal-late', text:ln + ' late'}) : null);
 const dateBlock = day => h('header', {class:'cal-date'}, h('span', {class:'cal-dow', text:DOW[dow(day)]}), h('span', {class:'cal-dnum', text:String(num(day))}),
-  day === TODAY ? h('span', {class:'cal-rel', text:'Today'}) : day === add(TODAY, 1) ? h('span', {class:'cal-rel', text:'Tomorrow'}) : null);
+  day === TODAY ? h('span', {class:'cal-rel nobreak', text:'Today'}) : day === add(TODAY, 1) ? h('span', {class:'cal-rel nobreak', text:'Tomorrow'}) : null);
 const moreBtn = (n, go) => h('button', {class:'btn ghost xs cal-more', type:'button', onclick:go, text:'+' + n + ' more'});
 const none = text => h('p', {class:'meta cal-none', text:text || 'Nothing due'});
 const emptyState = text => h('div', {class:'empty'}, h('p', {text}));
@@ -138,6 +138,7 @@ const group = (title, ts, o = {}) => { const body = h('div', {class:'cal-gbody',
   return h('section', {class:'card short-group' + (o.cls ? ' ' + o.cls : '')}, h('header', {class:'card-h'}, b), body); };
 
 const draw = () => { const solo = S.view === 'week', thisMon = monday(TODAY), mons = solo ? [monday(S.cur)] : monthWeeks(S.cur), lates = lateList();
+  const emptyMonth = !solo && !mons.some(mon => week(mon).some(day => dueOn(day).length));
   const when = mon => mon < thisMon ? 'past' : mon === thisMon ? 'now' : mon === add(thisMon, 7) ? 'next' : 'later';
   const name = mon => mon === thisMon ? 'This week' : mon === add(thisMon, 7) ? 'Next week' : mon === add(thisMon, -7) ? 'Last week' : range(mon);
   const onDay = notLate;                                           // late tickets sit in the Late list, not on their day
@@ -148,7 +149,7 @@ const draw = () => { const solo = S.view === 'week', thisMon = monday(TODAY), mo
   const cell = (day, w) => { const c = h('div', {class:'cal-cell', 'data-today':day === TODAY, 'aria-label':dayLong(day)}, dayHead(day, 0)); dayBody(c, day, w); return c; };
   // Saturday and Sunday share one cell
   const weekend = (a, b, w) => { const c = h('div', {class:'cal-cell cal-we', 'data-today':a === TODAY || b === TODAY, 'aria-label':dayLong(a) + ' and ' + dayLong(b)},
-      h('header', {class:'cal-dhead'}, h('span', {class:'cal-num', text:'Sat ' + num(a) + ' · Sun ' + num(b)}), (a === TODAY || b === TODAY) && h('span', {class:'cal-tag', text:'Today'})));
+      h('header', {class:'cal-dhead'}, h('span', {class:'cal-num', text:'Sat ' + num(a) + ' · Sun ' + num(b)}), (a === TODAY || b === TODAY) && h('span', {class:'cal-tag nobreak', text:'Today'})));
     dayBody(c, a, w); dayBody(c, b, w); return c; };
   const counts = mon => { const ts = week(mon).flatMap(dueOn), l = ts.filter(late).length, d = ts.filter(t => t.status === 'done').length, o = ts.length - l - d;
     return [l && l + ' late', o && o + ' open', d && d + ' done'].filter(Boolean).join(', ') || 'Nothing due'; };
@@ -163,7 +164,7 @@ const draw = () => { const solo = S.view === 'week', thisMon = monday(TODAY), mo
     : h('div', {class:'card cal-grid wide-only'},
     h('div', {class:'cal-head', 'aria-hidden':'true'}, h('span'), DOW.slice(0, 5).map(d => h('span', {text:d})), h('span', {text:'Weekend'})),
     mons.map(mon => { const w = when(mon), days = week(mon);
-      const head = [h('strong', {text:name(mon)}), name(mon) === range(mon) ? null : h('span', {class:'meta', text:range(mon)}), h('span', {class:'meta', text:counts(mon)})];
+      const head = [h('strong', {text:name(mon)}), name(mon) === range(mon) ? null : h('span', {class:'meta', text:range(mon)}), h('span', {class:'meta', text:emptyMonth ? '' : counts(mon)})];
       return h('section', {class:'cal-row', 'data-when':w, 'aria-label':name(mon)},
         h('button', {class:'cal-wk', type:'button', title:'Show this week', onclick:() => { S.view = 'week'; S.cur = mon === thisMon ? TODAY : mon; render(); }}, head),
         days.slice(0, 5).map(d => cell(d, w)), weekend(days[5], days[6], w)); }));
@@ -173,11 +174,11 @@ const draw = () => { const solo = S.view === 'week', thisMon = monday(TODAY), mo
   mons.forEach(mon => { const w = when(mon), days = week(mon).filter(d => onDay(d).length);
     if (w === 'past' && !solo) { const ts = week(mon).flatMap(onDay); if (ts.length) put(phone, group(name(mon) === range(mon) ? range(mon) : name(mon) + ', ' + range(mon), ts, {folded:true, date:true})); return; }
     put(phone, h('div', {class:'cal-pwk'}, h('h3', {text:name(mon)}), name(mon) === range(mon) ? null : h('span', {class:'meta', text:range(mon)})));
-    if (!days.length) { put(phone, none('Nothing due')); return; }
+    if (!days.length) { if (!emptyMonth) put(phone, none('Nothing due')); return; }
     put(phone, h('div', {class:'card cal-pdays'}, days.map(day => { const ts = onDay(day), show = cut(ts);
       return h('section', {class:'cal-prow', 'data-today':day === TODAY, 'aria-label':dayLong(day)}, dateBlock(day),
         h('div', {class:'cal-plist'}, show.map(t => chip(t, {word:true})), more(day, ts, show))); }))); });
-  return [lane, grid, phone]; };
+  return [emptyMonth ? none('Nothing due in ' + MONL[D(S.cur).getMonth()]) : null, lane, grid, phone].filter(Boolean); };
 
 /* ---------- the page ---------- */
 const $ = s => document.querySelector(s);

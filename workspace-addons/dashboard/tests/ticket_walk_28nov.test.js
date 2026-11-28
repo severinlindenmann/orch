@@ -257,3 +257,16 @@ test('O-08: + Add opens a choice at once; the box of Done when is named "Done wh
   vm.runInContext('propChoiceOpen', c)({id:'t_one'}, 'kind', {closest:() => null, focus() { focused++; }});
   assert.equal(timers, 10); assert.equal(focused, 1);
 });
+
+ test('O-11: Move to groups states, marks and disables the current state, and explains questions', () => {
+  const c = ctx(), t = {...base, status:'active'};
+  const groups = c.ticketMoveItems(t);
+  assert.deepEqual(Array.from(groups, n => n.attrs['aria-label']), ['Open', 'Closing']);
+  const all = groups.flatMap(nodes), current = keyed(all, 'ticket-move-active');
+  assert.equal(current.attrs['aria-checked'], 'true');
+  assert.equal(current.attrs.disabled, '');
+  current.onclick({}); assert.deepEqual(c.moves, []);
+  assert.match(text(keyed(all, 'ticket-move-blocked')), /Asks when and why/);
+  assert.match(text(keyed(all, 'ticket-move-superseded')), /Asks which ticket replaces it/);
+  assert.deepEqual(nodes(groups[1]).filter(n => n.attrs.role === 'menuitemradio').map(n => n.attrs['data-key']), ['ticket-move-done', 'ticket-move-dropped', 'ticket-move-superseded']);
+});
