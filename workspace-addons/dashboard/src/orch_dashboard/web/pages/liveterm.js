@@ -150,8 +150,11 @@ function liveTermClose(t, wait) {
 const LIVE_LOG_WINDOWS = 'On Windows helpers run in one step; the live screen is not there yet. This is the helper’s log.';
 const LIVE_LOG_ONESTEP = 'This helper runs in one step, so it has no live screen. This is the helper’s log.';
 const LIVE_LOG_EMPTY = ' Nothing is in it yet.';
+// The run's own reason when core gave one (no_live, r-1128-1616-ws), else the general line.
 function liveLogNote(live, windows) {
-  return (windows ? LIVE_LOG_WINDOWS : LIVE_LOG_ONESTEP) + (Array.isArray(live?.lines) && live.lines.length ? '' : LIVE_LOG_EMPTY);
+  const why = (typeof window === 'object' && window.DashHelpers?.noLiveWhy) ? window.DashHelpers.noLiveWhy(live?.no_live) : '';
+  const head = why ? why + ' This is the helper’s log.' : (windows ? LIVE_LOG_WINDOWS : LIVE_LOG_ONESTEP);
+  return head + (Array.isArray(live?.lines) && live.lines.length ? '' : LIVE_LOG_EMPTY);
 }
 // Called by liveLayerFill for every pane body with its live session (null: no helper, then the pane says so itself):
 // puts the session's terminal in the body when it shows Terminal, and hides the plain last lines there. The same

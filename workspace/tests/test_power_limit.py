@@ -9,6 +9,7 @@ import os
 import re
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -142,7 +143,12 @@ def test_a_start_that_fails_gives_its_slot_back(ws, monkeypatch):
 def test_an_old_slot_whose_pid_now_belongs_to_another_program_is_free(ws, monkeypatch):
     slot = procs.bg_claim(ws)
     assert slot is not None and procs.bg_count(ws) == 1  # this test process holds it
-    old = time.time() - procs.BG_OLD - 60
+    # The slot must look written before this process started. A long run keeps one test worker for many
+    # minutes (45 on the Windows VM), so "BG_OLD ago" alone can be after the worker's start.
+    started = procs.pid_started(os.getpid())
+    assert started, "this platform reports no process start time"
+    born = datetime.strptime(started, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+    old = min(time.time() - procs.BG_OLD - 60, born - procs.APPROX_SECONDS - 60)
     os.utime(slot, (old, old))
     assert procs.bg_count(ws) == 0  # this process started after the slot was written: not the holder
     monkeypatch.setattr(procs, "pid_started", lambda pid: None)

@@ -320,6 +320,23 @@ def test_a_background_helper_says_why_it_has_no_screen_and_what_to_do():
 
 
 @node
+def test_every_reason_a_helper_has_no_live_terminal_has_its_own_line():
+    """r-1128-1616-ws: every reason core keeps on a one-step run (runs.NO_LIVE) has one plain sentence, so
+    Live/Focus says why there is no terminal for every start mode and platform, never one line for all."""
+    from orch import runs
+
+    seen = set()
+    for why in runs.NO_LIVE:
+        line = call("noLiveWhy", why)
+        assert line and line.endswith(".") and len(line.split()) <= 28, why
+        assert "this computer" not in line.lower() and "this machine" not in line.lower()
+        assert call("backgroundWhy", {"mode": "oneshot", "no_live": why}) == line
+        seen.add(line)
+    assert len(seen) == len(runs.NO_LIVE)
+    assert call("noLiveWhy", "nonsense") == "" and call("noLiveWhy", None) == ""
+
+
+@node
 def test_agent_line_with_the_status_shapes_core_really_returns():
     now = 1793923200000
     t = {**T, "sessions": [{"agent": "claude", "last_used": "2026-11-06T00:00:00Z"}]}

@@ -841,3 +841,16 @@ test('W-039: the keyboard moves only when the ticket panel opens or closes, and 
   vm.runInContext('reviewKeepY = {y:99, at:Date.now() - 5000}', c); c.reviewKeepPlace(main); run();
   assert.equal(focused.length, 3, 'an old one is dropped');
 });
+
+test('W-039: the card beside the ticket glides to its new place when the ticket opens or closes, and the group row keeps to one line', () => {
+  const src = read('pages/review.js');
+  // where the card stood is taken at the click and at Esc, in page coordinates
+  assert.match(src, /function reviewMainTake\(\) \{[\s\S]*?top:r\.top \+ \(window\.scrollY \|\| 0\)/);
+  assert.match(src, /reviewKeepY = \{y:window\.scrollY \|\| 0, at:Date\.now\(\)\}; reviewMainTake\(\); \}/);
+  assert.match(src, /reviewPanelTake\(\); reviewMainTake\(\);/);
+  // only when the panel really opens or closes, with the master's flip (it is still with reduced motion), slide only
+  assert.match(src, /!!open !== !!was\.open && from && Date\.now\(\) - from\.at < 1500 && o\.flip && !reviewNarrow\(\)/);
+  assert.match(src, /o\.flip\(main\.querySelector\('\[data-key="review-main"\]'\), \{[^}]*\}, \{scale:false\}\)/);
+  const css = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(css, /\.review-layout\.with-ticket \[data-review-nav\] \.segmented \.btn\{padding-inline:8px;gap:4px\}/);
+});
