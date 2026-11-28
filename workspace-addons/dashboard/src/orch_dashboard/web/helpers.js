@@ -916,9 +916,20 @@
      has nothing to watch or stop, even when its live session is still open. */
   // The ticket page's line for a helper that works without a screen (ORCH-2391): why, and what to do (R8.4).
   // The core says why on the run (no_live); words that fit from any computer, never "this computer" (R4.1a).
-  const backgroundWhy = claim => claim && claim.no_live === 'no-tmux'
-    ? 'The helper works in the background with no screen because tmux is not installed; install it (on a Mac: brew install tmux) and start the helper again.'
-    : 'The helper works in the background; its screen is not shown here.';
+  // One line per reason core keeps on the run (runs.NO_LIVE, r-1128-1616-ws): Focus puts it above the helper's log.
+  const NO_LIVE_WORDS = {
+    'windows': 'On Windows helpers work one step at a time, so there is no live terminal yet.',
+    'no-tmux': 'No live terminal because tmux is not installed; install it (on a Mac: brew install tmux) and start the helper again.',
+    'agent': 'This tool works one step at a time, so it has no live terminal.',
+    'api-key': 'A helper on an API key works one step at a time, so it has no live terminal.',
+    'retry': 'The live terminal did not take the last message, so the helper works one step at a time now.',
+    'scheduled': 'The automation started this helper to work one step at a time, so it has no live terminal.',
+    'asked': 'This start asked for one step at a time, so there is no live terminal.',
+    'prepare': 'Preparing the ticket runs in one step, with no live terminal.',
+  };
+  const noLiveWhy = why => (typeof why === 'string' && Object.prototype.hasOwnProperty.call(NO_LIVE_WORDS, why) ? NO_LIVE_WORDS[why] : '');
+  const backgroundWhy = claim => noLiveWhy(claim && claim.no_live)
+    || 'The helper works in the background; its screen is not shown here.';
   const helperAlive = (ticket, run) => !!run && run.running === true && !['review', 'done'].includes(ticket && ticket.status);
   const needsYou = n => n + (n === 1 ? ' needs you' : ' need you');  // same words as the phone
   const columnChipLabel = (label, n) => n > 0 ? label + ' ' + n : label;
@@ -1116,5 +1127,5 @@
     next.tickets = order.map(id => byId.get(id));
     return next;
   }
-  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, mobileOn, personName, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needStoppedWord, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO};
+  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, mobileOn, personName, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needStoppedWord, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS};
 });

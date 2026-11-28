@@ -580,6 +580,9 @@ def log_tail(root: Path, rec: dict, lines: int = SCREEN_LINES) -> list[str]:
     raw = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if start:
         raw = raw[1:]  # the first line was cut by the read
+    from orch import logview
+
+    raw = logview.readable(raw)  # a tool's JSON event lines as a terminal shows them (r-1128-1616-ws)
     rows = [runs_live.clean(_ANSI.sub("", ln)).rstrip() for ln in raw]
     rows = [r for i, r in enumerate(rows) if r.strip() or (i and rows[i - 1].strip())]
     while rows and not rows[-1].strip():
@@ -608,7 +611,7 @@ def screen(root: Path, tid: str, lines: int = SCREEN_LINES) -> dict:
             **describe(root, tid, rec),
         }
     if not rec or not runs_live.session_exists(root, tid):
-        why = "" if shutil.which("tmux") else " Live sessions need tmux, which is not installed here."
+        why = "" if runs_live.tmux_bin() else " Live sessions need tmux, which is not installed here."
         raise Refused(f"No live session on {name}.{why}")
     n = max(1, min(int(lines), SCREEN_MAX_LINES))
     r = runs_live.tmux(
@@ -736,7 +739,7 @@ def tails(root: Path, tids: list[str], lines: int = SCREEN_LINES) -> dict[str, d
             todo.append(tid)
         elif rec.get("log"):
             out[tid] = {"lines": log_tail(root, rec, n), "log": True}
-    if not todo or not shutil.which("tmux"):
+    if not todo or not runs_live.tmux_bin():
         return out
     for _ in range(len(todo)):  # tmux stops a chain at the first session that is gone: drop it, read the rest
         args: list[str] = []

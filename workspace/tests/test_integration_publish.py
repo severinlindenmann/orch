@@ -9,6 +9,7 @@ import time
 import urllib.request
 
 import pytest
+from conftest import turn_on
 
 from orch import publish
 
@@ -58,6 +59,7 @@ def test_file_roundtrip_against_real_server(proj, run, tmp_path):
             headers={"X-Orch-Admin": admin, "Content-Type": "application/json"},
         )
         ws = json.load(urllib.request.urlopen(req))
+        turn_on(proj, "publish")
         assert run("publish", "connect", base, "--workspace", ws["id"], "--token", ws["token"])[0] == 0
         (proj / "r.txt").write_bytes(b"real server roundtrip")
         res = json.loads(run("publish", "file", "r.txt", "--json")[1])
@@ -65,6 +67,91 @@ def test_file_roundtrip_against_real_server(proj, run, tmp_path):
         header, content = publish.decrypt(blob, publish.b64u_decode(res["link"].split("#k=")[1]))
         assert content == b"real server roundtrip" and header["name"] == "r.txt"
         assert run("publish", "delete", res["id"])[0] == 0
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+ENV_APP = """import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = ("ok" if self.path == "/health" else os.environ.get("API_TOKEN", "-")).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a): pass
+HTTPServer((os.environ["HOST"], int(os.environ["PORT"])), H).serve_forever()
+"""
+
+
+def test_app_variables_against_real_server(proj, run, tmp_path, monkeypatch):
+    """ORCH-2484: orch publish env set reaches the running app; list and the log never show the value."""
+    import io
+    import sys
+
+    port, aport, admin = free_port(), free_port(), "adm" + "x" * 40
+    data = tmp_path / "data"
+    env = {
+        **os.environ,
+        "PUBLISH_DATA_DIR": str(data),
+        "PUBLISH_ADMIN_TOKEN": admin,
+        "PUBLISH_LISTEN": f"127.0.0.1:{port}",
+        "PUBLISH_ADMIN_LISTEN": f"127.0.0.1:{aport}",
+        "PUBLISH_PUBLIC_URL": f"http://127.0.0.1:{port}",
+    }
+    proc = subprocess.Popen([BIN], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        base = f"http://127.0.0.1:{port}"
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(base + "/health", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{aport}/admin/api/workspaces",
+            method="POST",
+            data=json.dumps(
+                {
+                    "name": "T",
+                    "description": "t",
+                    "tags": [],
+                    "rights": {"files": True, "apps": True, "permanent": True, "public": True},
+                }
+            ).encode(),
+            headers={"X-Orch-Admin": admin, "Content-Type": "application/json"},
+        )
+        ws = json.load(urllib.request.urlopen(req))
+        turn_on(proj, "publish")
+        code, out, err = run("publish", "connect", base, "--workspace", ws["id"], "--token", ws["token"])
+        assert code == 0, out + err
+        app = proj / "envdemo"
+        app.mkdir()
+        (app / "app.toml").write_text(
+            'name = "envdemo"\nstack = "python"\nstart = "python3 main.py"\nhealth = "/health"\n'
+        )
+        (app / "main.py").write_text(ENV_APP)
+        code, out, err = run("publish", "app", "envdemo", "--no-auth")
+        assert code == 0, out + err
+
+        class Pipe(io.StringIO):
+            def isatty(self):
+                return False
+
+        secret = "tok_" + "Q7w" * 8
+        monkeypatch.setattr(sys, "stdin", Pipe(secret + "\n"))
+        code, out, err = run("publish", "env", "set", "envdemo", "API_TOKEN")
+        assert code == 0, out + err
+        assert secret not in out + err
+        assert urllib.request.urlopen(f"{base}/a/envdemo/").read().decode() == secret
+        code, out, _ = run("publish", "env", "list", "envdemo", "--json")
+        assert code == 0 and secret not in out and "API_TOKEN" in out
+        log = (data / "logs" / "envdemo.log").read_text(errors="replace")
+        assert secret not in log
+        assert run("publish", "env", "unset", "envdemo", "API_TOKEN")[0] == 0
+        assert urllib.request.urlopen(f"{base}/a/envdemo/").read().decode() == "-"
+        assert run("publish", "delete", "envdemo")[0] == 0
+        assert not (data / "app-env" / "envdemo.json").exists()
     finally:
         proc.terminate()
         proc.wait(timeout=10)

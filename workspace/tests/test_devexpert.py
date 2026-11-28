@@ -422,6 +422,23 @@ def test_nightly_cancelled_late_or_stuck_is_missed_and_an_on_time_one_is_not():
     assert de.missed_nightlies(on_time, B, now) == []
 
 
+def test_a_workflow_scheduled_more_than_once_a_day_is_no_late_nightly():
+    # ORCH-2468: live-check runs hourly; GitHub makes its scheduled runs at random hours, and the earliest
+    # minute of day among them (01:48) read as the usual time of a nightly, so 13:08 was "11 h 20 min late"
+    now = datetime(2026, 11, 28, 18, 10, tzinfo=UTC)
+    hourly = [
+        _night(at, i, wf="live-check")
+        for i, at in enumerate(
+            ["2026-11-27T01:48:00Z", "2026-11-27T12:35:24Z", "2026-11-27T22:02:25Z",
+             "2026-11-28T03:57:19Z", "2026-11-28T13:08:23Z"]
+        )
+    ]  # fmt: skip
+    assert de.missed_nightlies(hourly, B, now) == []
+    past = [_night("2026-11-27T01:04:00Z", 1), _night("2026-11-26T01:06:00Z", 2)]
+    late = [_night("2026-11-28T08:10:00Z", 9), *past]  # a real nightly is still checked beside it
+    assert [m["key"] for m in de.missed_nightlies([*hourly, *late], B, now)] == ["missed-ci"]
+
+
 def test_a_missed_nightly_opens_one_top_ticket_and_each_new_night_is_a_line(proj, role, starts):
     gh = FakeGH()
     gh.runs_ = [_night("2026-11-16T01:05:00Z", 1), _night("2026-11-15T01:05:00Z", 0)]

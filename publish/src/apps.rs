@@ -236,7 +236,7 @@ async fn start_and_check(
     } else {
         None
     };
-    let spec = Spec {
+    let mut spec = Spec {
         stack: m.stack.clone(),
         image,
         dir: dir.to_path_buf(),
@@ -246,7 +246,16 @@ async fn start_and_check(
         data_dir: st.cfg.app_data_dir(name),
         store: m.store.clone(),
         log: st.cfg.log_path(name),
+        env: Vec::new(),
+        env_file: None,
     };
+    spec.env = crate::appenv::for_process(&st.cfg, name);
+    if crate::runner::sandboxed() || container_mode() {
+        // systemd / the engine client read the values from a private file: none on a command line,
+        // and none in the engine client's own environment (where a name could change its settings)
+        spec.env_file = crate::appenv::write_env_file(&st.cfg, name, &spec.env, container_mode())
+            .map_err(|_| "The app's variables could not be prepared.".to_string())?;
+    }
     st.runner
         .spawn(key, &spec)
         .await
@@ -326,6 +335,12 @@ async fn deploy_now(
     let existing = db::get_app(&st.db.lock().unwrap(), name)?;
     if existing.as_ref().is_some_and(|e| e.workspace != w.id) {
         return Err(ApiError::conflict("This app name is already taken."));
+    }
+    if existing.is_none() {
+        // a new app never inherits the variables of an older app with the same name (fail closed)
+        crate::appenv::remove(&st.cfg, name).map_err(|_| {
+            ApiError::internal("The old variables of this name could not be cleared.")
+        })?;
     }
     let root = st.cfg.app_root(name);
     let vroot = root.join(format!("v{}", util::rand_id(8)));
@@ -568,6 +583,72 @@ async fn deploy_inner(
     }))
 }
 
+/// New settings for a deployed app, no upload (PATCH /v1/apps/<name>). The row is written under the app lock with
+/// the same rules as a deploy: a new private link when one is asked for, when the link is turned on, or when the
+/// app moves between the private network and the internet; a new secret address when reach or auth changes.
+/// Access is read from the row on every request, so the change holds from the next request on.
+pub async fn settings(
+    st: &State,
+    w: &Workspace,
+    name: &str,
+    reach: Option<String>,
+    needs_link: Option<bool>,
+    new_token: bool,
+    expires_at: Option<Option<String>>,
+) -> ApiResult<Value> {
+    let _g = st.app_lock.lock().await;
+    let e = match db::get_app(&st.db.lock().unwrap(), name)? {
+        Some(a) if a.workspace == w.id => a,
+        _ => return Err(ApiError::not_found("No such app.")),
+    };
+    let reach = reach.unwrap_or_else(|| e.reach.clone());
+    let auth = needs_link.unwrap_or(!e.public);
+    if reach == "private" && st.cfg.private_url.is_none() {
+        return Err(ApiError::invalid(
+            "This server has no private-network address.",
+        ));
+    }
+    if reach != "private" && !auth && !w.rights.public {
+        return Err(ApiError::forbidden(
+            "This workspace may not make public apps.",
+        ));
+    }
+    if new_token && !auth {
+        return Err(ApiError::invalid(
+            "This app opens without a private link, so it has no link to renew.",
+        ));
+    }
+    let moved = e.reach != reach;
+    let mut view_token = None;
+    let mut hash = e.view_token_hash.clone().filter(|h| !h.is_empty());
+    if auth && (hash.is_none() || new_token || moved) {
+        let t = util::rand_token("apv_", 16);
+        hash = Some(util::sha256_hex(&t));
+        view_token = Some(t);
+    }
+    if !auth {
+        hash = None;
+    }
+    let cap_nonce = if e.reach == reach && e.public == !auth {
+        e.cap_nonce.clone()
+    } else {
+        util::rand_token("", 16)
+    };
+    let row = AppRow {
+        public: !auth,
+        reach,
+        view_token_hash: hash,
+        cap_nonce,
+        expires_at: expires_at.unwrap_or_else(|| e.expires_at.clone()),
+        updated_at: util::now(),
+        ..e
+    };
+    db::put_app(&st.db.lock().unwrap(), &row, &util::now())?;
+    let mut out = app_json(st, &row);
+    out["view_token"] = json!(view_token);
+    Ok(out)
+}
+
 pub fn status_of(st: &State, a: &AppRow) -> &'static str {
     if a.status == "stopped" {
         "stopped"
@@ -604,6 +685,39 @@ pub fn app_json(st: &State, a: &AppRow) -> Value {
         "status": status_of(st, a), "awake": is_awake(st, a), "url": app_url(st, &a.reach, &a.name),
         "expires_at": a.expires_at, "updated_at": a.updated_at,
     })
+}
+
+/// The app's own variables (ORCH-2484): names and set times only, never values.
+pub fn env_names(st: &State, name: &str) -> Value {
+    let v = crate::appenv::load(&st.cfg, name);
+    json!({"name": name, "vars": crate::appenv::names(&v)})
+}
+
+/// Sets and removes variables in one go (all or nothing), then restarts a running app so it sees them.
+/// The answer and every refusal name variables at most, never a value.
+pub async fn env_change(
+    st: &State,
+    w: &Workspace,
+    name: &str,
+    set: &std::collections::BTreeMap<String, String>,
+    unset: &[String],
+    replace: bool,
+) -> ApiResult<Value> {
+    let _g = st.app_lock.lock().await;
+    // checked again under the lock: the app may have been deleted and re-made by another workspace
+    let a = db::get_app(&st.db.lock().unwrap(), name)?
+        .filter(|a| a.workspace == w.id)
+        .ok_or_else(|| ApiError::not_found("No such app."))?;
+    let mut v = crate::appenv::load(&st.cfg, name);
+    crate::appenv::change(&mut v, set, unset, replace, &util::now()).map_err(ApiError::invalid)?;
+    crate::appenv::save(&st.cfg, name, &v)
+        .map_err(|_| ApiError::internal("The variables could not be saved."))?;
+    let status = if a.status == "running" {
+        start_existing(st, &a).await
+    } else {
+        "stopped"
+    };
+    Ok(json!({"name": name, "vars": crate::appenv::names(&v), "status": status}))
 }
 
 /// (re)starts the stored version of an app. Caller holds app_lock.
@@ -685,6 +799,7 @@ pub async fn remove(st: &State, name: &str) {
     }
     rm_tree(&st.cfg.app_root(name)).await;
     let _ = std::fs::remove_file(st.cfg.log_path(name));
+    let _ = crate::appenv::remove(&st.cfg, name);
     let _ = db::delete_app(&st.db.lock().unwrap(), name);
 }
 
