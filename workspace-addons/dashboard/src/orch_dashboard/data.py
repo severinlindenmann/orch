@@ -2360,11 +2360,14 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
         # the app's own address (publish list adds the view token saved on this computer when the app needs it).
         # Unlike a file key, the view token is the server's own (it made it), so the server's address is fine here;
         # only an address that ends in /a/<this app>, so a copied link points at this app and nothing else
-        link = a.get("link") or a.get("url")
+        # (no /a/ segment before it: /a/other/a/<name> would open the other app). An app that needs its private
+        # link and has no saved key here gets no Copy link: the plain address would not open it.
+        auth = bool(a["auth"]) if "auth" in a else not a.get("public", False)
+        link = a.get("link") if auth else a.get("url")
         ok = isinstance(link, str) and re.fullmatch(
-            r"https?://[A-Za-z0-9.:\[\]-]+(/[A-Za-z0-9._~-]+)*/a/"
+            r"https?://[A-Za-z0-9.:\[\]-]+(/(?!a/)[A-Za-z0-9._~-]+)*/a/"
             + re.escape(name)
-            + r"(/\?token=[A-Za-z0-9_-]{16,128})?",
+            + (r"/\?token=[A-Za-z0-9_-]{16,128}" if auth else ""),
             link,
         )
         apps.append(
@@ -2373,7 +2376,7 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
                 "status": a.get("status") if isinstance(a.get("status"), str) else None,
                 "awake": a.get("awake") if isinstance(a.get("awake"), bool) else None,
                 "reach": "private" if a.get("reach") == "private" else "public",
-                "auth": bool(a["auth"]) if "auth" in a else not a.get("public", False),
+                "auth": auth,
                 "expires_at": a.get("expires_at") if isinstance(a.get("expires_at"), str) else None,
                 "link": link if ok else None,
                 "copy": bool(ok),
