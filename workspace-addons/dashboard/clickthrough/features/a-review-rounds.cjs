@@ -15,7 +15,7 @@ module.exports = {
     }
     await open('#review');
     const nav = page.locator('[data-review-nav] .segmented');
-    await nav.locator('button[data-group="quick"]').waitFor();
+    await nav.locator('button[data-group="time"]').waitFor();  // every question of the ticket is in
     const row = await nav.locator('button:visible').allInnerTexts();
     const words = row.map(t => t.replace(/\s+\d+$/, '').trim());
     // W-038: a group with nothing in it has no button (here: no Short decision); Waiting first, Answered last

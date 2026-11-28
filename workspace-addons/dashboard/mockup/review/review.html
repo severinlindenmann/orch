@@ -105,7 +105,7 @@ const DF=new URLSearchParams(location.search).has('decide'),deckHost=document.ge
 const GN=UI.review.GROUPS,gOf=it=>(it.attention&&it.attention.group)||'short',left=()=>items.filter(it=>!doneIds.has(it.id));
 const mkB=(cls,text,fn)=>{const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=text;b.onclick=fn;return b};
 const navEl=document.querySelector('.review-main nav.segmented'),bWait=navEl.querySelector('[data-show="deck"]'),bAns=navEl.querySelector('[data-show="answered"]');
-const bGroups=Object.keys(GN).map(g=>{const b=mkB('btn sm',GN[g]+' ',()=>round&&round.group===g?toStart():startRound(g));b.dataset.show='deck';b.dataset.group=g;b.hidden=true;const m=document.createElement('span');m.className='meta';b.append(m);bAns.before(b);return b});
+const bGroups=Object.keys(GN).map(g=>{const b=mkB('btn sm',GN[g]+' ',()=>round&&round.group===g?toStart():startRound(g));b.dataset.group=g;b.hidden=true;const m=document.createElement('span');m.className='meta';b.append(m);bAns.before(b);return b});
 function drawAttn(){const all=left(),ans=!document.getElementById('answered').hidden;bGroups.forEach(b=>{const n=all.filter(i=>gOf(i)===b.dataset.group).length;b.hidden=!n&&!(round&&round.group===b.dataset.group);b.lastChild.textContent=n?String(n):'';b.setAttribute('aria-pressed',String(!ans&&!!round&&round.group===b.dataset.group))});
  bWait.setAttribute('aria-pressed',String(!ans&&!round));bAns.setAttribute('aria-pressed',String(ans))}
 function roundEnd(){const d=document.createElement('div'),h=document.createElement('h3');d.className='swipe-done attn-end';h.textContent='What you decided';d.append(h);

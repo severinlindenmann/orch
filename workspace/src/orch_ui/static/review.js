@@ -253,7 +253,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const mkBtn=(label,view)=>{const b=el('button','btn sm');b.type='button';b.dataset.show=view;b.append(label,' ',el('span','meta',''));return b};
  const bWait=mkBtn('Waiting','deck'),bAns=mkBtn('Answered','answered'),nav=el('nav','segmented');nav.setAttribute('aria-label','Show');
  /* W-038 (owner 28 Nov): the attention groups stand between Waiting and Answered; a group with 0 has no button */
- const bGroups=GROUP_ORDER.map(g=>{const b=mkBtn(GROUPS[g],'deck');b.dataset.group=g;b.hidden=true;b.onclick=()=>pickGroup(g);return b});
+ const bGroups=GROUP_ORDER.map(g=>{const b=mkBtn(GROUPS[g],'deck');delete b.dataset.show;b.dataset.group=g;/* [data-show] stays Waiting and Answered */b.hidden=true;b.onclick=()=>pickGroup(g);return b});
  nav.append(bWait,...bGroups,bAns);
  if(o.nav)o.nav.append(nav);else host.append(nav);host.append(deckEl,ansEl);
  let deck=null,view='deck',timer=null,alive=true,dirty=false,loading=false;const gone=new Set();/* id@digest answered here */
