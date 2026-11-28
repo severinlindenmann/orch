@@ -886,6 +886,110 @@ def app_action(root: Path, name: str, action: str) -> dict:
     return _api(root, "POST", f"/v1/apps/{_app_name(name)}/{action}")
 
 
+# ---- an app's own variables (ORCH-2484) ------------------------------------------------------------
+# API keys, tokens and settings for an app. Values are secrets: they go to the server in the request body
+# only, never on a command line, in an answer, a log or --json output. Names may be shown.
+
+ENV_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
+ENV_ON_ARGV = (
+    "Never put a value on the command line (it lands in the shell history). Type it when asked, pipe it "
+    "in (orch publish env set <app> NAME < file) or read a .env file with --from."
+)
+
+
+def _env_name(n: str) -> str:
+    if "=" in n:
+        raise Refused(ENV_ON_ARGV)
+    if not ENV_NAME_RE.match(n):
+        raise Refused(
+            f"{n!r} is not a variable name: 1 to 64 characters A-Z, 0-9 and _, not starting with a digit."
+        )
+    return n
+
+
+def _dotenv_value(raw: str) -> str:
+    v = raw.strip()
+    if len(v) >= 2 and v[0] == v[-1] == "'":
+        return v[1:-1]
+    if len(v) >= 2 and v[0] == v[-1] == '"':
+        out, i, body = [], 0, v[1:-1]
+        while i < len(body):
+            c = body[i]
+            if c == "\\" and i + 1 < len(body):
+                n = body[i + 1]
+                out.append({"n": "\n", "r": "\r", "t": "\t"}.get(n, n))
+                i += 2
+                continue
+            out.append(c)
+            i += 1
+        return "".join(out)
+    # unquoted: a ` #` starts a comment
+    return re.split(r"\s+#", v, maxsplit=1)[0].strip()
+
+
+def parse_dotenv(text: str) -> dict[str, str]:
+    """NAME=value lines of a .env file: blank lines and # comments skipped, an `export ` prefix allowed,
+    '...' kept as written, "..." with \\n \\" \\\\ escapes. Nothing is expanded or run. A bad line is refused
+    by its number only (it may hold a value)."""
+    out: dict[str, str] = {}
+    for no, line in enumerate(text.splitlines(), 1):
+        t = line.strip()
+        if not t or t.startswith("#"):
+            continue
+        if t.startswith("export "):
+            t = t[len("export ") :].lstrip()
+        name, eq, raw = t.partition("=")
+        name = name.strip()
+        if not eq or not ENV_NAME_RE.match(name):
+            raise Refused(f"Line {no} of the .env file is not NAME=value.")
+        out[name] = _dotenv_value(raw)
+    return out
+
+
+def env_list(root: Path, app: str) -> dict:
+    return _api(root, "GET", f"/v1/apps/{_app_name(app)}/env")
+
+
+def env_change(
+    root: Path, app: str, set_: dict[str, str] | None = None, unset: list[str] | None = None
+) -> dict:
+    body = {
+        "set": {_env_name(k): v for k, v in (set_ or {}).items()},
+        "unset": [_env_name(n) for n in unset or []],
+    }
+    if not body["set"] and not body["unset"]:
+        raise Refused("Name at least one variable.")
+    return _api(root, "PATCH", f"/v1/apps/{_app_name(app)}/env", body)
+
+
+def env_values(names: list[str], from_file: str | None, stdin, ask) -> dict[str, str]:
+    """The values for `orch publish env set`: from a .env file (only the named ones when names are given),
+    else one piped value for one name, else asked for each name without echo (`ask(prompt)`)."""
+    for n in names:
+        _env_name(n)
+    if from_file:
+        p = Path(from_file)
+        if not p.is_file():
+            raise Refused(f"{from_file} is not a file.")
+        vals = parse_dotenv(p.read_text(encoding="utf-8"))
+        if names:
+            missing = [n for n in names if n not in vals]
+            if missing:
+                raise Refused(f"{from_file} has no {', '.join(missing)}.")
+            vals = {n: vals[n] for n in names}
+        if not vals:
+            raise Refused(f"{from_file} has no NAME=value lines.")
+        return vals
+    if not names:
+        raise Refused("Name the variable: orch publish env set <app> NAME (or --from .env).")
+    if not stdin.isatty():
+        if len(names) != 1:
+            raise Refused("A piped value is for one variable: set them one by one, or use --from .env.")
+        v = stdin.read()
+        return {names[0]: v[:-1] if v.endswith("\n") else v}
+    return {n: ask(f"Value for {n} (not shown): ") for n in names}
+
+
 # ---- apps ---------------------------------------------------------------------------------------
 
 

@@ -190,6 +190,32 @@ def make_publish() -> Fake:
         return 200, {"name": m.group(1), "status": f.apps[m.group(1)]["status"]}
 
     f.route("POST", r"/v1/apps/([a-z0-9-]+)/(restart|stop)", act)
+
+    # an app's own variables (ORCH-2484): the fake keeps values to check what was sent; answers: names only
+    f.env = {}
+
+    def env_answer(name):
+        vars_ = [{"name": k, "set_at": "2026-11-28T09:00:00Z"} for k in sorted(f.env.get(name, {}))]
+        return {"name": name, "vars": vars_, "status": f.apps[name]["status"]}
+
+    def env_get(m, q, b):
+        if m.group(1) not in f.apps:
+            return 404, {"error": "not_found", "message": "No such app."}
+        return 200, env_answer(m.group(1))
+
+    def env_patch(m, q, body):
+        name = m.group(1)
+        if name not in f.apps:
+            return 404, {"error": "not_found", "message": "No such app."}
+        req = json.loads(body)
+        cur = f.env.setdefault(name, {})
+        for n in req.get("unset", []):
+            cur.pop(n, None)
+        cur.update(req.get("set", {}))
+        return 200, env_answer(name)
+
+    f.route("GET", r"/v1/apps/([a-z0-9-]+)/env", env_get)
+    f.route("PATCH", r"/v1/apps/([a-z0-9-]+)/env", env_patch)
     f.route("DELETE", r"/v1/apps/([a-z0-9-]+)", lambda m, q, b: (f.apps.pop(m.group(1)) and 204, None))
     return f.start()
 

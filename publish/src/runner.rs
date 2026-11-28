@@ -19,6 +19,10 @@ pub struct Spec {
     pub stack: String,
     /// docker stack: the built image (`orch-app-<name>:<version>`)
     pub image: Option<String>,
+    /// the app's own variables (ORCH-2484): secrets, never on a command line or in a log
+    pub env: Vec<(String, String)>,
+    /// systemd sandbox: the private EnvironmentFile that holds `env` (systemd reads it as root)
+    pub env_file: Option<PathBuf>,
 }
 
 /// What a build/test step runs in, in container mode.
@@ -79,7 +83,7 @@ fn env_list(
 }
 
 /// ORCH_PUBLISH_SANDBOX=systemd: apps and their build/test steps run as transient systemd units.
-fn sandboxed() -> bool {
+pub(crate) fn sandboxed() -> bool {
     std::env::var("ORCH_PUBLISH_SANDBOX").is_ok_and(|v| v == "systemd")
 }
 
@@ -390,6 +394,9 @@ struct RunOpts<'a> {
     user: &'a str,
     /// seconds for the in-container `timeout` backstop (steps)
     timeout_secs: Option<u64>,
+    /// names of the app's own variables: `-e NAME` only, the value comes from the engine command's own
+    /// environment so it never shows on a command line (`ps`)
+    env_names: &'a [String],
 }
 
 /// Arguments of `docker run` for one app or step container.
@@ -462,6 +469,9 @@ fn container_run_args(o: &RunOpts) -> Vec<String> {
     }
     for (k, v) in env {
         kv!("-e", format!("{k}={v}"));
+    }
+    for k in o.env_names {
+        kv!("-e", k.clone());
     }
     // an image ENTRYPOINT must not swallow `start` / `test`: scripts run through sh
     if docker && o.script.is_some() {
@@ -872,6 +882,35 @@ fn make_cmd(
     store: &str,
     max_secs: Option<u64>,
 ) -> Command {
+    make_cmd_env(
+        script,
+        unit,
+        dir,
+        port,
+        base_path,
+        data_dir,
+        store,
+        max_secs,
+        &[],
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+/// `make_cmd` with the app's own variables: plain = in the child's environment (after orch's own, whose
+/// names cannot be set); sandbox = `EnvironmentFile=` (only the path is on the command line).
+fn make_cmd_env(
+    script: &str,
+    unit: &str,
+    dir: &Path,
+    port: u16,
+    base_path: &str,
+    data_dir: &Path,
+    store: &str,
+    max_secs: Option<u64>,
+    own: &[(String, String)],
+    env_file: Option<&Path>,
+) -> Command {
     let env = env_list(dir, port, base_path, data_dir, store);
     if sandboxed() {
         use std::os::unix::fs::PermissionsExt;
@@ -910,6 +949,9 @@ fn make_cmd(
         if let Some(n) = max_secs {
             props.push(format!("RuntimeMaxSec={n}"));
         }
+        if let Some(f) = env_file {
+            props.push(format!("EnvironmentFile={}", f.display()));
+        }
         // the same app keeps the same user across versions (its data files stay writable);
         // systemd limits user names to 31 characters, so the name is a short hash
         if let Some(i) = unit.strip_prefix("orch-app-").and_then(|u| u.rfind('-')) {
@@ -928,6 +970,9 @@ fn make_cmd(
         let mut c = Command::new("sh");
         c.arg("-c").arg(script);
         c.env_clear().current_dir(dir);
+        for (k, v) in own {
+            c.env(k, v);
+        }
         for (k, v) in env {
             c.env(k, v);
         }
@@ -1013,6 +1058,7 @@ impl Runner {
             .await
             .map_err(std::io::Error::other)??;
             let script = (!s.start.is_empty()).then(|| format!("umask 002; exec {}", s.start));
+            let names: Vec<String> = s.env.iter().map(|(k, _)| k.clone()).collect();
             let args = container_run_args(&RunOpts {
                 name: &unit,
                 app: app_of(name),
@@ -1028,12 +1074,16 @@ impl Runner {
                 step: false,
                 user: &app_user(),
                 timeout_secs: None,
+                env_names: &names,
             });
             let mut c = Command::from(docker_std());
             c.args(args);
+            for (k, v) in &s.env {
+                c.env(k, v);
+            }
             c
         } else {
-            make_cmd(
+            make_cmd_env(
                 &format!("exec {}", s.start),
                 &unit,
                 &s.dir,
@@ -1042,6 +1092,8 @@ impl Runner {
                 &s.data_dir,
                 &s.store,
                 None,
+                &s.env,
+                s.env_file.as_deref(),
             )
         };
         cmd.stdin(Stdio::null())
@@ -1186,6 +1238,7 @@ pub async fn run_step(cmd: &str, dir: &Path, ctx: &StepCtx<'_>) -> (bool, String
             step: true,
             user: &app_user(),
             timeout_secs: Some(secs + 5),
+            env_names: &[],
         });
         let mut c = Command::from(docker_std());
         c.args(args);
@@ -1282,7 +1335,32 @@ mod tests {
             user_of(&unit_name("demo", 9100)),
             user_of(&unit_name("demo~new", 9101)),
         );
+        // the app's own variables: only the private file's path on the command line (ORCH-2484)
+        let own = vec![("TOKEN".to_string(), "s3cr3t".to_string())];
+        let envf = d.join("app-env/demo.env");
+        let withenv = make_cmd_env(
+            "true",
+            "u",
+            &dir,
+            1,
+            "/a/x",
+            &data,
+            "files",
+            None,
+            &own,
+            Some(&envf),
+        );
+        let wargs: Vec<String> = withenv
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         std::env::remove_var("ORCH_PUBLISH_SANDBOX");
+        assert!(wargs.contains(&format!("EnvironmentFile={}", envf.display())));
+        assert!(!wargs
+            .iter()
+            .any(|a| a.contains("s3cr3t") || a.contains("TOKEN")));
+        assert!(withenv.as_std().get_envs().all(|(k, _)| k != "TOKEN"));
         assert!(ua.is_some() && ua == ub, "versions of one app share a user");
         let std_cmd = c.as_std();
         assert_eq!(std_cmd.get_program(), "systemd-run");
@@ -1331,11 +1409,47 @@ mod tests {
             step: false,
             user: "61000:1002",
             timeout_secs: None,
+            env_names: &[],
         }
     }
 
     fn pair(a: &[String], k: &str, v: &str) -> bool {
         a.windows(2).any(|w| w[0] == k && w[1] == v)
+    }
+
+    #[test]
+    fn container_args_name_the_app_variables_without_values() {
+        let d = PathBuf::from("/srv/code");
+        let names = vec!["TOKEN".to_string()];
+        let mut o = opts("python", None, &d);
+        o.env_names = &names;
+        let a = container_run_args(&o);
+        assert!(pair(&a, "-e", "TOKEN"));
+        assert!(!a.iter().any(|x| x.starts_with("TOKEN=")));
+    }
+
+    #[test]
+    fn plain_child_gets_the_app_variables_but_orch_wins() {
+        let d = std::env::temp_dir();
+        let own = vec![
+            ("TOKEN".to_string(), "s3cr3t".to_string()),
+            ("PORT".to_string(), "1".to_string()),
+        ];
+        let c = make_cmd_env("true", "u", &d, 9100, "/a/x", &d, "files", None, &own, None);
+        if c.as_std().get_program() != "sh" {
+            return; // another test switched the sandbox on for a moment
+        }
+        let envs: Vec<(String, String)> = c
+            .as_std()
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_string_lossy().into(), v?.to_string_lossy().into())))
+            .collect();
+        assert!(envs.contains(&("TOKEN".into(), "s3cr3t".into())));
+        assert!(envs.contains(&("PORT".into(), "9100".into())));
+        assert!(!c
+            .as_std()
+            .get_args()
+            .any(|a| a.to_string_lossy().contains("s3cr3t")));
     }
 
     #[test]
