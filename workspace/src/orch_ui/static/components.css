@@ -818,3 +818,11 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
   .trust-act{text-align:left}
   .trust-again{justify-items:start}
 }
+/* c304 (28 Nov): a thin divider between groups of side-menu entries (no heading, no new word), and a card row that is one link (the whole row opens the item). */
+.sidebar nav hr,.nav-divider{border:0;border-top:1px solid var(--border);height:0;margin:6px 10px}
+a.card-row.row-link{color:var(--text);text-decoration:none}
+a.card-row.row-link:hover{background:var(--surface-2)}
+a.card-row.row-link .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.compact-list .card-row{min-height:36px;padding:2px 12px;flex-wrap:nowrap}
+.compact-list .card-row>.grow{min-width:0}
+.compact-list .chip{flex:none;white-space:nowrap}

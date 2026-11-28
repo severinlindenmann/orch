@@ -27,7 +27,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  check('P-002 phone sends never claim workspace pickup',()=>{
   for(const to of ['phones','ph_removed','ph_demo'])assert.equal(api.deliveryLabel({to,acked:false}),'Sent to phone');
   assert.match(d.querySelector('[data-msg=m_phone]').textContent,/Sent to phone/);
-  assert.match(d.querySelector('[data-msg=m_wait]').textContent,/Waiting since/);
+  assert.match(d.querySelector('[data-msg=m_wait]').textContent,/Waiting since \d+ (min|h|d)$/);
+  assert.match(d.querySelector('[data-msg=m_wait] .status').title,/Waiting since .*\d{4}/);
   assert.match(d.querySelector('[data-msg=m_pickup]').textContent,/Picked up/);
   assert.doesNotMatch(text(),/Waiting to be picked up/);
  });
@@ -37,7 +38,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  });
  await go('problems');
  check('P-009 whole report is a link with its state inside the text column',()=>{
-  const row=d.querySelector('[data-problem]');assert.equal(row.tagName,'A');assert.ok(row.querySelector('.grow .chip'));assert.equal(row.querySelector('button'),null);
+  const row=d.querySelector('[data-problem]');assert.equal(row.tagName,'A');assert.ok(row.classList.contains('row-link'));assert.ok(row.querySelector('.grow .meta .chip'),'state chip sits in the grey line');assert.equal(row.querySelector('button'),null);
  });
  click(d.querySelector('[data-problem]'));await new Promise(r=>setTimeout(r,10));
  check('P-009 row opens the report panel with a close action',()=>{assert.ok(d.querySelector('dialog[open]'));assert.match(w.location.hash,/open=pb_demo/)});
@@ -49,15 +50,15 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  check('PFX-01 an open form prevents refresh',()=>assert.equal(api.refreshAllowed(),false));
  await go('groups');
  check('P-019 explanation and empty sentence once; all sharing controls remain',()=>{
-  assert.equal(text().split('No shared tools yet.').length-1,1);assert.equal(text().split('Leaving a group takes nothing away.').length-1,1);
+  assert.equal(text().split('No shared tools yet.').length-1,1);assert.equal(text().split('Leaving a group takes nothing away.').length-1,1);assert.equal(d.querySelectorAll('#app .page-intro').length,1);
   assert.equal(d.querySelectorAll('.defaults input').length,6);assert.equal(d.querySelectorAll('select[aria-label^="Move "]').length,2);
  });
  await go('signatures');
  check('P-020 compact rows, nonvalid first, full code hidden until open',()=>{
-  const rows=d.querySelectorAll('button[aria-label^="Open "]');assert.match(rows[0].textContent,/Studio/);assert.doesNotMatch(text(),/DEMO DEMO/);
+  assert.ok(d.querySelector('.compact-list button[aria-label^="Open "]'),'rows live in a compact list');const rows=d.querySelectorAll('button[aria-label^="Open "]');assert.match(rows[0].textContent,/Studio/);assert.doesNotMatch(text(),/DEMO DEMO/);
  });
  click(d.querySelector('button[aria-label="Open Marketing"]'));
- check('P-020 opening exposes full code without changing policy',()=>{assert.match(d.querySelector('dialog[open]').textContent,/DEMO DEMO DEMO/);assert.equal(w.portalDemo.require_signed,false)});
+ check('P-020 opening exposes full code without changing policy',()=>{assert.match(d.querySelector('dialog[open]').textContent,/DEMO DEMO DEMO/);assert.ok(d.querySelector('dialog[open] .row > .chip'),'state chip keeps its own width');assert.equal(w.portalDemo.require_signed,false)});
  await go('signatures');const search=d.querySelector('[name=signatureSearch]');search.value='marketing';search.dispatchEvent(new w.Event('input',{bubbles:true}));
  check('P-020 name search filters rows and persists in address',()=>{assert.equal(d.querySelectorAll('button[aria-label^="Open "]').length,1);assert.match(w.location.hash,/q=marketing/)});
  api.workspaceSheet(w.portalDemo.workspaces[0]);

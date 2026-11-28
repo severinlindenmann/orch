@@ -143,21 +143,41 @@ as c304 work. Only c304's portal markup/behavior, mockup and targeted DOM test a
 - No local full suite, browser, server, simulator or VM. No F1 delivery/schema/auth changes. Deterministic real
   fake-agent e2e, full CI, screenshots and owner review remain manager work on the integrated SHA; **not claimed passed**.
 
-### Shared components required from b301
+### Master integration and browser check (finish, 28 Nov)
 
-The inherited portal still uses its existing `style.css`/`kit.js`, not the master component sheet. This consumer adds
-**no CSS, colour literal or new component implementation**. Before calling these items visually complete, b301 must
-supply/load the portal-compatible master compact actionable row (wrapping name/status and full-width text area), muted
-phone delivery/amber workspace waiting status, sidebar divider, wrapping full-code panel and intrinsic-width action
-container, with gallery states. Reuse existing master equivalents where available. Native `<hr>` currently supplies
-the two structural separators. No consumer styles or master files were changed here. c305 owns Publish refresh parity.
+The master now has the missing parts (components.css, gallery `#g-nav-divider`, DESIGN.md "Menu groups and one-link
+rows"): `.sidebar nav hr` (thin menu divider), `a.card-row.row-link` (the whole row opens the item, chip in the grey
+`.meta` line) and `.compact-list` (one short line per row, chip and "…" never wrap or leave the card). The relay portal
+sheet `relay/web/style.css` takes the same sizes, plus field placeholders at the master `--text-faint`.
+
+Checked in a real browser on a local relay (b307 map harness, scenario s6: 40 workspaces, 10,000 messages, problem
+reports, three phones; the harness now also seeds four texts to the phones and real Ed25519 signatures with one
+blocked) at 1440x900, 1920x1080, 1024x800, 768x900 (Problems) and 390x844 (menu open, Signatures search). Found and
+fixed in that check:
+
+- PFX-06: the `hr` drew a stray dot instead of a line (no style) → thin divider at every width, also in the 390 menu.
+- P-002: "Waiting since Nov 28, 2026, 6:07 PM" in every row → "Waiting since 3 min / 2 h / 1 d", the full time in the
+  title, as the chosen option says. Phone texts read "Sent to phone" in grey with no dot.
+- P-009: the report rows were underlined brand-coloured links and the chip sat on its own line → plain row, hover
+  surface, chip in the grey line. At 768 the text keeps the full width; the row opens the report panel.
+- P-020: rows were 45 px with a doubled border, and the "…" (Block this signature) sat outside the card, unreachable →
+  37 px rows in `.compact-list`, "…" inside the row; at 390 the chips no longer break ("Vali d") and the names are not
+  indented. The opened panel shows the full code (grouped in fours) and keeps the chip at its own width.
+- P-018: the JSON example looked like typed text → grey placeholder.
+- P-019: three loose paragraphs → the two-line explanation plus the footnote once (`.page-intro`).
+
+Also checked, no change needed: P-021 ("6 messages waiting", the phone listed under Connections; the zero case
+"No messages waiting" is covered by the DOM test because every s6 workspace has a waiting message), PFX-01 (a focus
+event reloads the visible page with five API calls; with a message panel open it makes none), P-019 move → Undo
+(toast stays about 6 s, Undo puts the workspace back), P-022 (form still above the list at 1920), P-014 (map code
+untouched). The relay portal has no bottom Live bar or Focus panel, so those layouts are n.a. here.
 
 ### UX checklist — all 61 recorded; not a visual pass
 
 “Yes” below means the named source/DOM evidence establishes that item for this delta. “No” includes a known inherited
 issue or missing measurement; these are not invented screenshot results. All viewport checks (1280x800, 1440x900,
 1920x1080, 390x844, 320 reflow; menu open/closed, bottom Live/40% Focus where applicable), loading/empty/error/stale/long
-states, keyboard focus and click pairs remain for the manager's one-browser preview. No screenshots were captured here.
+states, keyboard focus and click pairs remain for the manager's one-browser preview. The finish pass above checked these screens in a browser; the per-item list below is the earlier source-only record.
 
 | IDs | Result | Evidence or outstanding check |
 | --- | --- | --- |

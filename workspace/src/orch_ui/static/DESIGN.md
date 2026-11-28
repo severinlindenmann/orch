@@ -253,6 +253,8 @@ One inverted L: sidebar plus topbar, at most one contextual detail panel (BP-02)
 
 Core links: Home, Tickets, Review, Chat, Contacts (Notes live on Home). Below them the eyebrow "Add-ons": the add-ons the person pinned, then "Show more (n)" that unfolds the rest in place (ORCH-1184, owner picked draft A). Every add-on row has a pin button (`.nav-row` + `.nav-pin`, faint until the row is pointed at or focused, always shown on a phone, filled while pinned); nothing pinned yet = the first six. The open page stays in the menu even when it is not pinned. From 1280 px a button beside the orch name (`.side-toggle`) closes the menu to the 64 px icon rail (`.shell[data-side=rail]`) and opens it again; Show more on the closed rail opens the menu unfolded. Settings is anchored at the bottom. The default menu never scrolls at 1280x800; an unfolded Show more may. This preserves the full route map without eleven undifferentiated top-level destinations (BP-50). Ticket views are chips on the Tickets page (All, Needs me, Working, Done this week, + Save view), not a sidebar group (owner 14 Nov). In the application, the pins, Show more and the closed menu are kept in the browser (`orch.nav.pins`, `orch.nav.more`, `orch.nav.side`); these static pages deliberately do not store anything.
 
+**Menu groups and one-link rows (c304, 28 Nov; gallery `#g-nav-divider`).** A flat menu with daily and set-once entries is split into groups by a thin `hr` inside the `nav` (no heading, no new word; the relay portal: Overview, Messages, Report a problem · Groups, Who can do what, Phones and browsers, Shared tools · Webhooks, Subscribers and the last set-once page). A card row that only opens its item is one link (`a.card-row.row-link`): no separate Open button, and its state chip sits in the grey `.meta` line under the text so the text keeps the full width at every size. A list that grows with the number of workspaces uses `.compact-list` (one short line per row, chip and "…" never wrap or leave the card).
+
 Only Home carries an attention count. Do not give every destination a badge. A ticket view query (`?view=needs-you`, `?view=working`, `?view=done-week`) is the proposed area contract. The board designer must implement those queries; the links are integration targets, not local filter implementations.
 
 **Contacts is a core link** (no longer under Add-ons). It manages devices and workspace access. The bottom sidebar switch “Send questions to my phone” is a quick control, not a navigation shortcut. Settings contains notification preferences and the timeout, saved in place. Never give Settings a tab that silently redirects. If a Settings section needs device management, show an explicit link “Manage devices in Contacts →” while leaving the Settings section open (BP-47–49).
@@ -463,9 +465,11 @@ motion). Nothing goes out while watching; a paste with a line end shows `.term-a
 screen?" Paste / Cancel) first; Ctrl+C or Cmd+C with a selection copies. The screen is xterm.js on a canvas (WebGL,
 loaded before the terminal opens so no inline style is added); its colours are read from the tokens. A program's
 clipboard writes and title changes are ignored; links open only for http and https, with noopener. While watching the
-screen keeps the helper's size and scrolls; while typing it follows its box. Text is never under 11 px (W-002,
-owner 28 Nov: 8 px was unreadable in a 40 % panel): a helper's wider screen keeps its size, scrolls sideways and follows
-the cursor; your own plain terminal is never drawn smaller than the page's 13 px. States: loading (skeleton), live,
+screen follows its box too when typing is allowed and no other page types (the box size goes out again after a
+reconnect and when the page is looked at again); while typing it always does. The terminal always fits its pane and
+never scrolls sideways (W-002, owner 28 Nov: "it should fit to the screen it has"): a helper's wider screen is drawn
+smaller, never under 11 px (8 px was unreadable in a 40 % panel), and one that does not fit even then is drawn at the
+page font and wraps at the pane's width; your own plain terminal is never drawn smaller than the page's 13 px. States: loading (skeleton), live,
 reconnecting (the last screen stays, typing off until the person turns it on again), typing off, closed, no screen
 (one sentence why), no WebGL (one sentence, the chat view instead).
 

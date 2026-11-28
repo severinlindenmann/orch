@@ -32,13 +32,13 @@ class Node_ {
 }
 const terms = [];
 class FakeTerminal {
-  constructor(options) { this.options = {...options}; this.written = []; this.sizes = []; this.pasted = []; this.sel = ''; terms.push(this); }
+  constructor(options) { this.options = {...options}; this.cols = options.cols; this.rows = options.rows; this.written = []; this.sizes = []; this.pasted = []; this.sel = ''; terms.push(this); }
   loadAddon(a) { a.term = this; (this.addons ||= []).push(a); }
   open(host) { this.host = host; this.textarea = new Node_('textarea'); host.append(this.textarea); }
   onData(f) { this.data = f; }
   attachCustomKeyEventHandler(f) { this.keys = f; }
   reset() { this.written = []; }
-  resize(c, r) { this.sizes.push([c, r]); }
+  resize(c, r) { this.sizes.push([c, r]); this.cols = c; this.rows = r; }
   write(b) { this.written.push(Buffer.from(b).toString('utf8')); }
   focus() { this.textarea.focus(); }
   paste(t) { this.pasted.push(t); if (!this.options.disableStdin) this.data(t); }
@@ -425,24 +425,74 @@ test('watching fits the helper\'s whole width in the box with a smaller font; ty
     ui.size({cols: 130, rows: 40});
     assert.ok(xt.options.fontSize < 13, 'a wider screen is drawn smaller');
     assert.ok(globalThis.fitSize(xt).cols >= 130, 'and its whole width fits: ' + xt.options.fontSize);
+    assert.equal(xt.cols, 130, 'drawn at the helper\'s own columns while they fit');
     ui.size({cols: 600, rows: 40});
-    assert.equal(xt.options.fontSize, 11, 'a very wide screen stops at 11 px and scrolls sideways (W-002)');
-    // your own terminal (plain) is never drawn smaller than the page font: it scrolls sideways at 13 px
+    assert.equal(xt.options.fontSize, 13, 'a screen too wide even at 11 px is drawn at the page font (W-002 improve)');
+    assert.equal(xt.cols, globalThis.fitSize(xt).cols, 'and wraps at the box\'s width: never wider than its pane');
+    assert.ok(xt.cols < 600);
+    ui.size({cols: 100, rows: 40});
+    assert.equal(xt.cols, 100, 'a screen that fits again is drawn at its own columns');
+    // your own terminal (plain) is never drawn smaller than the page font: it wraps at the box at 13 px
     const mine = T({label: 'Plain terminal', plain: true, onInput: async () => ({ok: true})});
     mine.hello({typing_allowed: false});
     mine.screen({cols: 600, rows: 40, data: b64('wide')});
-    assert.equal(terms[terms.length - 1].options.fontSize, 13);
+    const own = terms[terms.length - 1];
+    assert.equal(own.options.fontSize, 13);
+    assert.equal(own.cols, globalThis.fitSize(own).cols, 'wrapped at the box');
   } finally { delete globalThis.fitSize; }
 });
 
-test('W-002: a screen wider than its box follows the cursor sideways', () => {
-  // 200 columns at 7 px in a box 560 px wide: the cursor in the first view keeps the start in view
-  assert.equal(T.followLeft({cursorCol: 10, colPx: 7, pad: 12, view: 560, width: 1424}), 0);
-  // the cursor at column 150: it sits four columns before the right edge
-  assert.equal(T.followLeft({cursorCol: 150, colPx: 7, pad: 12, view: 560, width: 1424}), 12 + 150 * 7 + 28 - 560);
-  // never past the end, and no scroll when the screen fits
-  assert.equal(T.followLeft({cursorCol: 199, colPx: 7, pad: 12, view: 560, width: 1424}), 864);
-  assert.equal(T.followLeft({cursorCol: 150, colPx: 7, pad: 12, view: 1500, width: 1424}), 0);
+test('W-002 improve: the box size goes out again after a reconnect, and when the page is looked at again', async () => {
+  globalThis.fitSize = t => ({cols: Math.floor(960 / Math.ceil(t.options.fontSize * 0.6)), rows: Math.floor(468 / (t.options.fontSize * 1.2))});
+  const listeners = {}, docListeners = {};
+  const addW = globalThis.addEventListener, remW = globalThis.removeEventListener;
+  globalThis.addEventListener = (t, f) => { (listeners[t] ||= []).push(f); };
+  globalThis.removeEventListener = (t, f) => { listeners[t] = (listeners[t] || []).filter(x => x !== f); };
+  document.addEventListener = (t, f) => { (docListeners[t] ||= []).push(f); };
+  document.removeEventListener = (t, f) => { docListeners[t] = (docListeners[t] || []).filter(x => x !== f); };
+  try {
+    const sizes = [];
+    const ui = T({label: 'ORCH-1', onInput: async () => ({ok: true}), onSize: z => { sizes.push(z); return {ok: true}; }});
+    ui.hello({typing_allowed: true});
+    ui.screen({cols: 200, rows: 50, data: b64('wide')});
+    await wait(5);
+    assert.equal(sizes.length, 1);
+    ui.size(sizes[0]);
+    const xt = terms[terms.length - 1];
+    assert.equal(xt.cols, sizes[0].cols, 'the helper took the box size');
+    // the stream drops (the dashboard restarted) and the helper is back at its own 200 x 50: the new stream's hello
+    // and screen send the same box size again (it was dropped as "already sent" before W-002 improve)
+    ui.show('loading');
+    ui.hello({typing_allowed: true});
+    ui.screen({cols: 200, rows: 50, data: b64('back')});
+    assert.ok(xt.cols < 200, 'until then it wraps at the box');
+    await wait(5);
+    assert.equal(sizes.length, 2, 'the box size went out again after the reconnect');
+    assert.deepEqual(sizes[1], sizes[0]);
+    ui.size(sizes[1]);
+    // another page (another tab) set its size; this page is looked at again: it sends its own box size
+    ui.size({cols: 160, rows: 45});
+    assert.equal(sizes.length, 2, 'a size from another page is drawn here, nothing sent yet');
+    (listeners.focus || []).forEach(f => f());
+    await wait(5);
+    assert.equal(sizes.length, 3, 'focus sends this page\'s box size');
+    ui.size(sizes[2]);
+    ui.size({cols: 160, rows: 45});
+    document.visibilityState = 'hidden';
+    (docListeners.visibilitychange || []).forEach(f => f());
+    await wait(5);
+    assert.equal(sizes.length, 3, 'a hidden tab sends nothing');
+    document.visibilityState = 'visible';
+    (docListeners.visibilitychange || []).forEach(f => f());
+    await wait(5);
+    assert.equal(sizes.length, 4, 'a tab shown again sends its box size');
+    ui.dispose();
+    assert.equal((listeners.focus || []).length, 0, 'dispose lets go of the window');
+    assert.equal((docListeners.visibilitychange || []).length, 0);
+  } finally {
+    delete globalThis.fitSize; delete document.visibilityState; delete document.addEventListener; delete document.removeEventListener;
+    globalThis.addEventListener = addW; globalThis.removeEventListener = remW;
+  }
 });
 
 test('watching sizes the helper\'s screen to the box when typing is allowed and no other page types (ORCH-1758)', async () => {
@@ -457,10 +507,10 @@ test('watching sizes the helper\'s screen to the box when typing is allowed and 
     const xt = terms[terms.length - 1];
     const opts = xt.options; let f = opts.fontSize;
     Object.defineProperty(opts, 'fontSize', {get: () => f, set: v => { f = v; fonts.push(v); }, configurable: true});
-    assert.ok(opts.fontSize < 13, 'drawn smaller until the helper takes the box size');
+    assert.equal(opts.fontSize, 13, 'too wide even at 11 px: the page font (W-002 improve)');
+    assert.equal(xt.cols, 120, 'wrapped at the box until the helper takes the box size');
     await wait(5);
     assert.equal(sizes.length, 1, 'the box size goes to the helper while watching');
-    // (this fake has no drawn cell to measure, so the columns are scaled by the font: 137 columns at 11 px are 115 at 13)
     assert.ok(Math.abs(sizes[0].cols - 120) <= 5 && sizes[0].rows >= 28, 'the columns at the page font: ' + JSON.stringify(sizes[0]));
     assert.deepEqual(fonts, [], 'measuring never changes the font (no flicker)');
     ui.size(sizes[0]);  // the bridge answers with the new size
@@ -469,7 +519,10 @@ test('watching sizes the helper\'s screen to the box when typing is allowed and 
     ui.screen({cols: sizes[0].cols, rows: sizes[0].rows, data: b64('again')});  // sent again after a gap
     ui.typingBy('other');  // another page types: its size wins, this one draws smaller and sends nothing
     ui.size({cols: 200, rows: 50});
-    assert.ok(opts.fontSize < 13);
+    assert.equal(xt.cols, 120, 'drawn wrapped at the box');
+    ui.size({cols: 130, rows: 50});
+    assert.ok(opts.fontSize < 13, 'a screen a little wider is drawn smaller');
+    assert.equal(xt.cols, 130, 'whole, not wrapped');
     await wait(5);
     assert.equal(sizes.length, 1, 'no size after a screen sent again, none while another page types');
     ui.typingBy('none');  // nobody types: this page sizes the window again
