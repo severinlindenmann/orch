@@ -17,7 +17,7 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from orch import net, secretscan
+from orch import net, secretscan, term
 from orch.errors import Refused
 
 MAGIC = b"OPF1"
@@ -987,7 +987,7 @@ def env_values(names: list[str], from_file: str | None, stdin, ask) -> dict[str,
         return vals
     if not names:
         raise Refused("Name the variable: orch publish env set <app> NAME (or --from .env).")
-    if not stdin.isatty():
+    if not term.is_terminal(stdin):
         if len(names) != 1:
             raise Refused("A piped value is for one variable: set them one by one, or use --from .env.")
         v = stdin.read()
