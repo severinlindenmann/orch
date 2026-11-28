@@ -38,6 +38,7 @@ function context({runs = {}, results = {}, snapshot = false} = {}) {
     act:async (op, args) => { calls.push(JSON.parse(JSON.stringify([op, args]))); return results[op] || {ok:true}; },
   });
   vm.runInContext(fs.readFileSync(path.join(PAGES, 'home.js'), 'utf8'), c);
+  vm.runInContext(fs.readFileSync(path.join(PAGES, 'tickets.js'), 'utf8').match(/function isStuck\(t\) \{[\s\S]*?\n\}/)[0], c);
   vm.runInContext(fs.readFileSync(path.join(PAGES, 'start.js'), 'utf8'), c);  // the one Start button (ORCH-475)
   return {c, calls, toasts};
 }
@@ -47,7 +48,7 @@ test('pull request left open: Merge merges exactly the shown commit in one click
   assert.match(text(row), /passed its checks but was not merged/);
   assert.match(text(row), /Invoice export/);
   assert.deepEqual(all(row, x => x.tag === 'a').map(a => a.attrs.href), ['#ticket/' + TID, PR]);
-  assert.deepEqual(buttons(row).map(text), ['Merge']);
+  assert.deepEqual(buttons(row).map(text), ['Merge #12']);
   assert.match(buttons(row)[0].attrs.className, /outline/);
   await click(buttons(row)[0]);
   assert.deepEqual(calls, [['pull.merge', {ticket:TID, url:PR, head:HEAD}]]);
