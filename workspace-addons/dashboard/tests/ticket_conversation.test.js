@@ -213,5 +213,8 @@ test('a task step by a helper orch could not name shows the helper, never "Unkno
   t.history[1].by = 'human:Anna';
   assert.match(line(ctxWith()), /^Helper · Finished a task: Ask the team who comes/);
   assert.equal(run(ctxWith(), 'ticketActor("agent:unknown")'), 'Helper');
+  // the Files tab's "Added by" names the helper the same way
+  t.history.push({at:'2026-11-28T10:03:00Z', by:'agent:unknown', text:'Added file out.md'}, {at:'2026-11-28T10:04:00Z', by:'agent:demo-helper', text:'Done.', chat_message:true});
+  assert.equal(run(ctxWith(), 'fileOrigin(t, f).who', {t, f:{name:'out.md', kind:'artifacts', role:'Result'}}), 'Demo-helper');
   assert.equal(run(ctxWith(), 'ticketActor("agent:claude")'), 'Claude');
 });

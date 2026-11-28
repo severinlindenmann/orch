@@ -810,7 +810,7 @@ function fileOrigin(t, f) {
   at = at ?? timeOf(f.mtime);
   const mine = f.role === 'Attached by you';
   const run = mine || at == null ? null : array(t.runs).filter(r => { const a = timeOf(r.started), b = r.ended ? timeOf(r.ended) : Date.now(); return a != null && a - 60000 <= at && at <= (b ?? a) + 120000; }).pop() || null;
-  const who = (by ? ticketActor(by) : '') || (mine ? 'You' : 'Helper');
+  const who = (by ? ticketActor(by, undefined, t) : '') || (mine ? 'You' : 'Helper');
   return {who, run, at};
 }
 const fileRunWords = o => o.run ? 'Helper run of ' + localStamp(new Date(timeOf(o.run.started)).toISOString()) : '';
