@@ -102,7 +102,7 @@ test('Dash 20/23/34/02: Tasks tab, Resume when paused, Properties without Detail
   assert.ok(all.some(n => n.attrs.id === 'ticket-tab-tasks'), 'Tasks tab exists');
   assert.equal(text(all.find(n => n.attrs.id === 'ticket-tab-tasks')).replace(/\d+/g, '').trim(), 'Tasks', 'owner 17 Nov (ORCH-240): the to-do lines are tasks everywhere, the tab too');
   assert.ok(!/\bTasks\b/.test(body), 'no "Tasks" word on the ticket page');
-  assert.deepEqual(all.filter(n => n.attrs.role === 'tab').map(n => n.attrs['data-tab']), ['overview', 'tasks', 'files', 'activity']);
+  assert.deepEqual(all.filter(n => n.attrs.role === 'tab').map(n => n.attrs['data-tab']), ['overview', 'conversation', 'tasks', 'files', 'activity']);
   assert.equal(all.filter(n => n.attrs['data-key'] === 'parts').length, 0);
   assert.ok(all.find(n => n.attrs['data-key'] === 'ticket-start') && /Continue/.test(body) && !/Start helper/.test(body))  // ORCH-475: the one Start button says Continue;
   // ORCH-415 (UX D2): a start is outlined, never filled; its cost is one line under the title (ORCH-2155)
@@ -135,13 +135,13 @@ test('ORCH-49: Properties shows the Model with Sonnet / Opus / Auto, and a chang
   const picked = pick(field);
   assert.equal(picked.tag, 'select');
   assert.deepEqual(picked.children.map(o => o.attrs.value), ['auto', 'haiku', 'sonnet', 'opus', 'fable']);
-  // ORCH-300 item 31: plain choices, the model names only behind More
+  // ORCH-300 item 31: plain choices; W-031 (owner, 28 Nov): which model each one is reads plainly under them, no "More"
   assert.deepEqual(picked.children.map(text), ['Auto', 'Fastest', 'Faster', 'Stronger', 'Drafts to pick from']);
   assert.equal(picked.value, 'auto');
   const more = field.children[1];
-  assert.equal(more.tag, 'details');
-  assert.equal(text(more.children[0]), 'More');
-  assert.match(text(more), /Opus \(picked by orch: it mentions design\)/);
+  assert.equal(more.tag, 'p');
+  assert.match(text(more), /^Model: Opus \(picked by orch: it mentions design\)\. Fastest is Haiku, Faster is Sonnet, Stronger is Opus/);
+  assert.doesNotMatch(ticketSrc, /h\('summary', \{\}, 'More'\)|className:'disclosure'/, 'no fold in Properties');
   const mine = pick(ctx.modelField({id:'t1', model:{name:'sonnet', by:'human:severin'}}));
   assert.equal(mine.value, 'sonnet');
   mine.value = 'opus'; await mine.onchange();
@@ -308,13 +308,13 @@ test('ORCH-236 (owner, 17 Nov): no saved views: only the built-in chips, no + Sa
   assert.deepEqual(keys, ['view-chips', 'view-chip-all', 'view-chip-needs-you', 'view-chip-this-week', 'view-chip-stuck', 'view-chip-working', 'view-chip-waiting', 'view-chip-backlog', 'view-chip-done-week']);
   assert.doesNotMatch(listSrc, /Save view|orch\.tickets\.saved/);
 });
-test('ORCH-236: a task menu offers Rename, Move up, Move down and Remove; an empty Add says so', () => {
-  assert.match(ticketSrc, /act\('check\.edit', \{ticket:t\.id, check:task\.id, text, was:task\.text\}\)/);
-  assert.match(ticketSrc, /taskAct\('check\.move', \{ticket:t\.id, check:before\.id, after:task\.id\}\)/, 'up = the one above moves after this one');
-  assert.match(ticketSrc, /taskAct\('check\.move', \{ticket:t\.id, check:task\.id, after:after\.id\}\)/);
-  assert.match(ticketSrc, /taskAct\('check\.remove', \{ticket:t\.id, check:task\.id\}\)/);
+test('ORCH-236 / O-12 improved: a task is edited in place, moved up and down (menu, Alt+arrows, drag) and removed; an empty Add says so', () => {
+  assert.match(ticketSrc, /act\('check\.edit', \{ticket:tid, check:cid, text:value, was:task\.text\}\)/);
+  assert.match(ticketSrc, /taskAct\('check\.move', \{ticket:tid, check:list\[j\]\.id, after:cid\}\)/, 'up = the one above moves after this one');
+  assert.match(ticketSrc, /taskAct\('check\.move', \{ticket:tid, check:cid, after:list\[j\]\.id\}\)/);
+  assert.match(ticketSrc, /taskAct\('check\.remove', \{ticket:tid, check:cid\}\)/);
   assert.match(ticketSrc, /if \(!text\) \{ window\.orch\.toast\('Type the task first\.', 'error'\)/);
-  assert.match(ticketSrc, /\['activity', 'Activity', ticketHistoryEntries\(t, 'All'\)\.length\]/, 'the tab count is every entry, not the People/Helper choice');
+  assert.match(ticketSrc, /\['activity', 'Activity', activityRows\(t, 'All'\)\.length\]/, 'the tab count is every entry, not the People/Helper choice');
 });
 test('ORCH-1716: the Needs you button counts tickets like its group, even when one ticket holds two questions', () => {
   const c = listCtx();
