@@ -241,7 +241,7 @@ function reportShared(result) {
     if (out?.shared) box.replaceWith(reportShared(out));
     else { box.firstChild.textContent = 'Not sent: ' + why; again.disabled = false; }
   });
-  box.append(h('p', {className:'bad', role:'alert'}, 'Not sent: ' + clean(result.share_error)), h('div', {className:'row'}, again, h('span', {className:'meta'}, 'The report is saved on this computer.')));
+  box.append(h('p', {className:'bad', role:'alert'}, 'Not sent: ' + clean(result.share_error)), h('div', {className:'row'}, again, h('span', {className:'meta'}, 'The report is saved in this workspace.')));
   return box;
 }
 // The same in-page hand-off as Factory's idea box: the line lands in the helper chat's message box (an empty one; a

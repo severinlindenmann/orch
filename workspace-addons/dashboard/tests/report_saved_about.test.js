@@ -59,6 +59,9 @@ test('O-03: connected sharing starts ticked, one untick saves locally, and no re
     vm.createContext(ctx);
     vm.runInContext(read('pages/report.js') + '\nreportPageSnapshot=()=>"demo page"; reportFiles=()=>({nodes:[],count:()=>0}); reportOpen();', ctx);
     assert.equal(nodes.get('report-share').checked, connected);
+    // the line under the box says what goes along, and only when there is a box (no relay: no relay words)
+    assert.equal(/goes with the files you added; the admin/.test(nodes.get('report-hint').textContent || ''), connected);
+    assert.equal(/relay/.test(JSON.stringify(nodes.get('report-intro').children)), connected);
     if (untick) nodes.get('report-share').checked = false;
     await submit();
     assert.equal(payload.share === true, connected && !untick);
