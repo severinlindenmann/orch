@@ -147,7 +147,7 @@ let reviewNotes={};
 async function refreshRow(id,note,focus,warn){
  const v=epoch,ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;
  if(focus&&note)reviewNotes[id]={text:note,warn:!!warn};
- const w=workspaces.find(x=>x.id===id);if($('#network-host'))$('#network-host').replaceChildren(network());
+ const w=workspaces.find(x=>x.id===id);if($('#network-host'))$('#network-host').replaceChildren(networkView());
  renderReviews();updateBanner();
  if(focus){const t=document.querySelector('#reviews [data-ws="'+id+'"] .review-note');if(t)t.focus();else if(w&&!hasChange(w)){const n=document.querySelector('#reviews [data-ws="'+id+'"] .review-note');if(n)n.focus()}}
 }
@@ -175,7 +175,7 @@ async function overview(v){
  const [recent,r,pr]=await Promise.all([api('/messages?limit=40&progress=hide'),api('/rules'),api('/problems').catch(()=>({items:[]}))]);if(v!==epoch)return;networkRules=r.rules||[];newProblems=(pr.items||[]).filter(p=>p.status==='new').length;
  const feed=[];for(const m of (recent.items||[]).filter(m=>!noise(m)&&isKnown(m.from)&&isKnown(m.to))){const k=readable(m).split('\n')[0]+'|'+m.from+'|'+m.to+'|'+m.type,p=feed[feed.length-1];if(p&&p.k===k){p.n++;continue}if(feed.length<5)feed.push({m,k,n:1});else break}
  reviewNotes={};const on=workspaces.filter(w=>w.online).length;
- const net=panel('Your network',el('div',{id:'network-host'},network()));net.firstChild.append(el('span',{class:'meta muted'},workspaces.length+(workspaces.length===1?' workspace':' workspaces')+' · '+on+' online · '+phoneList.length+(phoneList.length===1?' phone':' phones')+(subList.length?' · '+subList.length+(subList.length===1?' subscriber':' subscribers'):'')),button('Add connection',()=>edgeSheet(),'outline'));
+ const net=panel('Your network',el('div',{id:'network-host'},networkView()));net.firstChild.append(el('span',{class:'meta muted'},workspaces.length+(workspaces.length===1?' workspace':' workspaces')+' · '+on+' online · '+phoneList.length+(phoneList.length===1?' phone':' phones')+(subList.length?' · '+subList.length+(subList.length===1?' subscriber':' subscribers'):'')),button('Add connection',()=>edgeSheet(),'outline'));
  show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Overview'),workspaces.length?el('p',{class:'sub meta',id:'needs-line'}):null),el('section',{class:'card',id:'reviews',hidden:true}),workspaces.length||subList.length?net:panel('Your network',empty('No workspaces yet','',el('a',{class:'button primary',href:'#add'},'Add workspace'))),panel('Recent activity',...(feed.length?feed.map(f=>feedRow(f.m,f.n)):[empty('Nothing yet','Messages between your workspaces show up here.')]),el('div',{class:'form-body'},link('All messages →','#messages'))));renderReviews();updateBanner();
 }
 // ---------- groups ----------
@@ -653,7 +653,7 @@ function networkTextWidth(text,size=12){const canvas=networkTextWidth.canvas||(n
 function networkShort(text,width,size=13){text=String(text||'');if(networkTextWidth(text,size)<=width)return text;while(text.length&&networkTextWidth(text+'…',size)>width)text=text.slice(0,-1);return text+'…'}
 function networkStatus(w){return w.online?'Online':w.last_seen?'Last seen '+ago(w.last_seen):'Not connected yet'}
 function networkStatusLines(text,width=190){const lines=[''];for(const word of text.split(' ')){const i=lines.length-1,next=lines[i]?lines[i]+' '+word:word;if(lines[i]&&networkTextWidth(next)>width)lines.push(word);else lines[i]=next}return lines}
-function network(){
+function network(sel=''){
  const root=el('div',{class:'network-wrap'}),pairs=networkPairs(),cards=workspaces.length<=6&&phoneList.length<=3;
  const list=el('section',{class:'mobile-connections'});
  if(groupList.length){list.append(el('div',{class:'card-h'},'Workspaces by group'));for(const g of [...groupList,null]){const ms=workspaces.filter(w=>g?w.group===g.id:!groupById(w.group));if(!ms.length)continue;
@@ -695,7 +695,16 @@ function network(){
   function interactive(g,ids,label,fn,key){g.setAttribute('tabindex','0');g.setAttribute('role','button');g.setAttribute('aria-label',label);g.dataset.links=JSON.stringify(ids);g.dataset.key=key;g.addEventListener('click',fn);g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}});return g}
   const wsKey=id=>'w:'+id,phKey=id=>'p:'+id;
   function texts(p,a,b){const forward=p.rules.find(r=>r.from===p.a),reverse=p.rules.find(r=>r.from===p.b);if(!forward||!reverse||permissionLabel(forward)===permissionLabel(reverse))return [permissionLabel(forward||reverse)];const horizontal=Math.abs(b.x-a.x)>Math.abs(b.y-a.y),positive=horizontal?b.x>=a.x:b.y>=a.y,arrows=horizontal?['→','←']:['↓','↑'];return [(positive?arrows[0]:arrows[1])+' '+permissionLabel(forward),(positive?arrows[1]:arrows[0])+' '+permissionLabel(reverse)]}
-  const ringLabels=new Map();
+  const ringLabels=new Map(),groupLabels=[];
+  // P-013: a group with one member gets no label (its chip names it); other labels sit outside their band, in the gap
+  // between the two middle members, and count as obstacles for the workspace names.
+  function placeGroupLabels(){
+   groupLabels.length=0;if(!grouped)return;
+   for(const b of blocks()){if(!b.g||b.ws.length<2)continue;const A=b.ws.map(w=>positions.get(w.id).angle);for(let i=1;i<A.length;i++)while(A[i]<A[i-1])A[i]+=2*Math.PI;
+    const k=Math.floor((A.length-1)/2),ang=(A[k]+A[k+1])/2,c=Math.cos(ang),sn=Math.sin(ang),out=radius+16,x=cx+(rx+out)*c,y0=cy+(ry+out)*sn;
+    const text=b.g.name+(b.g.talk?' ⇄':''),w=networkTextWidth(text,12),anchor=Math.abs(c)<.35?'middle':c>0?'start':'end',y=Math.abs(c)<.35?(sn<0?y0-4:y0+12):y0+4;
+    groupLabels.push({g:b.g,text,anchor,x,y,box:{x:x-(anchor==='end'?w:anchor==='middle'?w/2:0),y:y-12,w,h:16}})}
+  }
   // Open segment/box intersection: touching the label at its attachment is allowed.
   function segmentHits(box,{a,b}){
    let lo=0,hi=1;
@@ -708,7 +717,7 @@ function network(){
     const status=networkStatus(w),count=Math.max(0,Number(w.unread)||0);
     const cos=Math.cos(p.angle),sin=Math.sin(p.angle),vertical=Math.abs(cos)<=.5,two=workspaces.length<=12,suffix=count?' · '+count+(two?' waiting':''):'';
     const preferred=vertical?'middle':cos>0?'start':'end',variants=[preferred,...['start','end','middle'].filter(a=>a!==preferred)];
-    const obstacles=[...placed.map(v=>v.box),...[...positions.values()].map(p=>({x:p.x-radius,y:p.y-radius,w:radius*2,h:radius*2})),...phones.values()];
+    const obstacles=[...placed.map(v=>v.box),...[...positions.values()].map(p=>({x:p.x-radius,y:p.y-radius,w:radius*2,h:radius*2})),...phones.values(),...groupLabels.map(g=>g.box)];
     let chosen,best,least=Infinity;
     const forms=[{label:w.name,lines:two?2:1,suffix},{label:w.name,lines:1,suffix:''},{label:Array.from(w.name).slice(0,12).join('')+(Array.from(w.name).length>12?'…':''),lines:1,suffix:''}];
     for(const form of shorten?forms:forms.slice(0,1)){
@@ -797,6 +806,7 @@ function network(){
      rows.forEach((row,i)=>{let x=(W-row.reduce((n,b)=>n+b.w,0)-(row.length-1)*12)/2;for(const b of row){phones.set(b.p.id,{x,y:top+i*56,w:b.w,h:44});x+=b.w+12}});
      H=top+rows.length*56;
     }else phoneList.forEach((p,i)=>phones.set(p.id,{x:W-188,y:(H-phoneList.length*64+20)/2+i*64,w:176,h:44}));
+    placeGroupLabels();
     if(placeRingLabels())break;
     if(attempt===8){placeRingLabels(true);break}
     ry+=24;
@@ -805,6 +815,7 @@ function network(){
   }
   svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
   nodeBoxes.push(...phones.values());
+  const outside=[];
   if(grouped)for(const b of blocks()){
    const links=JSON.stringify(b.ws.map(w=>wsKey(w.id))),talk=!!b.g?.talk,title=(b.g?b.g.name:'No group')+': '+b.ws.length+(b.ws.length===1?' workspace':' workspaces')+(talk?', members may message each other':'');
    const g=svgEl('g',{class:'group-outline '+gClass(b.g)+(talk?' talk':''),'data-links':links},svgEl('title',{},title));
@@ -813,7 +824,7 @@ function network(){
     const label=svgEl('text',{class:'group-label',x:x+12,y:y+19},networkShort(b.g?b.g.name:'No group',talk?w*.42:w-24,12));if(talk)label.append(svgEl('tspan',{class:'group-talk'},' · ⇄ '+(networkTextWidth(b.g.name,12)+networkTextWidth(' · ⇄ may message each other',11)<=w-24?'may message each other':'message each other')));g.append(label);
    }else if(b.g){const right=b.ws.map(w=>positions.get(w.id)).reduce((a,b)=>a.x>b.x?a:b);groupAnchors.set(b.g.id,{x:right.x+radius+7,y:right.y});const a0=positions.get(b.ws[0].id).angle,a1=positions.get(b.ws[b.ws.length-1].id).angle+(positions.get(b.ws[b.ws.length-1].id).angle<a0?2*Math.PI:0),pad=Math.min(.12,Math.PI/Math.max(ordered.length,3)*.55),n=Math.max(8,Math.ceil((a1-a0+2*pad)*40));
     const d=Array.from({length:n+1},(_,i)=>{const a=a0-pad+(a1-a0+2*pad)*i/n;return (i?'L':'M')+(cx+rx*Math.cos(a)).toFixed(1)+' '+(cy+ry*Math.sin(a)).toFixed(1)}).join(' ');
-    g.append(svgEl('path',{class:'group-band',d,'stroke-width':2*radius+14}));if(talk)g.append(svgEl('path',{class:'group-talk-line',d}));const mid=(a0+a1)/2,inset=radius+30,lx=cx+(rx-inset)*Math.cos(mid),ly=cy+(ry-inset)*Math.sin(mid)+4,anchor=Math.abs(Math.cos(mid))<.35?'middle':Math.cos(mid)>0?'end':'start';g.append(svgEl('text',{class:'group-label ring-group-label',x:lx,y:ly,'text-anchor':anchor},b.g.name+(talk?' ⇄':'')))}
+    g.append(svgEl('path',{class:'group-band',d,'stroke-width':2*radius+14}));if(talk)g.append(svgEl('path',{class:'group-talk-line',d}));const gl=groupLabels.find(x=>x.g===b.g);if(gl){g.append(svgEl('text',{class:'group-label ring-group-label',x:gl.x,y:gl.y,'text-anchor':gl.anchor},gl.text));outside.push(gl.box)}}
    groupLayer.append(g);
   }
   const degree=new Map(ordered.map(w=>[w.id,pairs.filter(p=>p.a===w.id||p.b===w.id).length]));
@@ -826,7 +837,6 @@ function network(){
     phoneLayer.append(svgEl('path',{class:'phone-link graph-item'+(p.paired===false?' unpaired':''),'data-links':JSON.stringify([phKey(p.id),wsKey(id)]),d:below?`M${a.x+a.w/2} ${a.y} C${a.x+a.w/2} ${(a.y+end.y)/2} ${end.x} ${(a.y+end.y)/2} ${end.x} ${end.y}`:`M${a.x} ${startY} C${mid} ${startY} ${mid} ${end.y} ${end.x} ${end.y}`}));
    }}
   function badge(g,x,y,text,review=false){const w=networkTextWidth(text,11)+16;g.append(svgEl('rect',{class:review?'review-badge':'waiting-badge',x,y,width:w,height:18,rx:9}),svgEl('text',{class:review?'review-text':'waiting-count',x:x+8,y:y+13},text))}
-  const outside=[];
   for(const [i,w]of ordered.entries()){const p=positions.get(w.id),status=networkStatus(w),count=Math.max(0,Number(w.unread)||0),review=hasChange(w),g=svgEl('g',{class:'graph-item graph-node'},svgEl('title',{},w.name+': '+status+(count?' · '+count+' waiting':'')+(review?' · needs review':'')));
    if(cards){let countText=count+' waiting',countWidth=count?networkTextWidth(countText,11)+24:0;if(count&&networkTextWidth(w.name,13)>p.w-28-countWidth){countText=String(count);countWidth=networkTextWidth(countText,11)+24}g.append(svgEl('rect',{class:'node-shape',x:p.x,y:p.y,width:p.w,height:p.h,rx:12}),svgEl('rect',{class:'focus-ring',x:p.x-4,y:p.y-4,width:p.w+8,height:p.h+8,rx:16}),svgEl('text',{class:'node-name',x:p.x+14,y:p.y+23},networkShort(w.name,p.w-28-countWidth)),svgEl('circle',{class:w.online?'online':'offline',cx:p.x+18,cy:p.y+43,r:4}),...networkStatusLines(status,p.w-42).map((line,i)=>svgEl('text',{class:'node-status',x:p.x+30,y:p.y+47+i*16},line)));if(count)badge(g,p.x+p.w-countWidth,p.y+9,countText);if(review)badge(g,p.x+12,p.y+p.h-24,'Needs your review',true);
    }else{g.append(svgEl('circle',{class:'node-shape '+(w.online?'online-ring':'offline-ring'),cx:p.x,cy:p.y,r:radius}),svgEl('circle',{class:'focus-ring',cx:p.x,cy:p.y,r:radius+4}));
@@ -843,7 +853,9 @@ function network(){
   function highlight(target){const ids=target?JSON.parse(target.dataset.links):[];if(target?.classList.contains('phone-node')){const phone=phoneList.find(p=>phKey(p.id)===ids[0]);ids.push(...(phone?.workspaces||[]).map(wsKey))}const related=new Set(ids),items=[...svg.querySelectorAll('.graph-item')];for(const g of items){const links=JSON.parse(g.dataset.links||'[]');if(links.length>1&&links.some(id=>ids.includes(id)))links.forEach(id=>related.add(id))}svg.classList.toggle('is-highlighting',!!target);for(const g of items){const links=JSON.parse(g.dataset.links||'[]');g.classList.toggle('highlight',links.length===1?related.has(links[0]):links.some(id=>ids.includes(id)))}
    if(!cards){const used=[];for(const e of edges){if(!e.chip.classList.contains('highlight'))continue;let found=false;for(const t of [.5,.4,.6,.3,.7]){const q=e.point(t),box={...e.box,x:q.x-e.box.w/2,y:q.y-e.box.h/2};if([...nodeBoxes,...outside,...used].some(b=>overlaps(box,b)))continue;e.box=box;used.push(box);found=true;break}e.chip.classList.toggle('chip-blocked',!found);e.chip.setAttribute('transform',`translate(${e.box.x} ${e.box.y})`)}}
   }
-  svg.addEventListener('mouseover',e=>highlight(e.target.closest('[role=button]')||svg.querySelector(':focus')));svg.addEventListener('mouseleave',()=>highlight(svg.querySelector(':focus')));svg.addEventListener('focusin',e=>highlight(e.target.closest('[role=button]')));svg.addEventListener('focusout',e=>highlight(e.relatedTarget?.closest?.('.network [role=button]')));
+  // O-32 Map: the chosen workspace keeps its lines highlighted when the pointer or focus leaves.
+  const selNode=()=>sel?svg.querySelector('[data-key="w:'+CSS.escape(sel)+'"]'):null;
+  svg.addEventListener('mouseover',e=>highlight(e.target.closest('[role=button]')||svg.querySelector(':focus')||selNode()));svg.addEventListener('mouseleave',()=>highlight(svg.querySelector(':focus')||selNode()));svg.addEventListener('focusin',e=>highlight(e.target.closest('[role=button]')));svg.addEventListener('focusout',e=>highlight(e.relatedTarget?.closest?.('.network [role=button]')||selNode()));if(sel)highlight(selNode());
   const legend=el('div',{class:'network-legend'});
   function sample(kind){const s=svgEl('svg',{width:28,height:20,viewBox:'0 0 42 20','aria-hidden':'true'});if(kind==='online'||kind==='offline')s.append(svgEl('circle',{class:cards?kind:'node-shape '+kind+'-ring',cx:21,cy:10,r:cards?4:6}));else{s.append(svgEl('path',{class:kind==='phone'||kind==='unpaired'?'legend-phone '+kind:'edge-line',d:'M4 10 H38'}));if(kind==='one'||kind==='both')s.append(svgEl('path',{class:'network-arrow',d:'M32 6 L39 10 L32 14 Z'}));if(kind==='both')s.append(svgEl('path',{class:'network-arrow',d:'M10 6 L3 10 L10 14 Z'}))}return s}
   for(const [kind,label]of [['one','One way'],['both','Both ways'],['allowed','What is allowed'],['phone','Phone can reach'],['unpaired','Phone not set up yet'],['online','Online'],['offline','Offline']]){const art=kind==='allowed'?svgEl('svg',{width:158,height:24,viewBox:'0 0 158 24',class:'edge-label','aria-hidden':'true'},svgEl('rect',{x:1,y:1,width:156,height:22,rx:10}),svgEl('text',{x:79,y:16,'text-anchor':'middle'},'Messages · Tasks · Start')):sample(kind);legend.append(el('span',{class:'network-legend-item'},art,label))}if(grouped){const box=svgEl('svg',{width:28,height:20,viewBox:'0 0 28 20','aria-hidden':'true',class:'g-violet'},svgEl('rect',{class:'group-box',x:1,y:2,width:26,height:16,rx:6}));legend.append(el('span',{class:'network-legend-item'},box,'Group'));if(groupList.some(g=>g.talk))legend.append(el('span',{class:'network-legend-item'},el('span',{class:'talk-key'},'⇄'),'Members of the group may message each other'))}if(!cards)legend.append(el('span',{},'Point at a workspace to see its connections'));
@@ -884,6 +896,55 @@ function network(){
  return root;
 }
 
+// ---------- O-32: three ways to read the network, to compare (view= and sel= in the address) ----------
+const NET_VIEWS=[['map','Map'],['focus','Focus'],['table','Table']];
+function degreeOf(id){return networkPairs().filter(p=>p.a===id||p.b===id).length}
+function networkView(){
+ const P=hashState().params,view=NET_VIEWS.some(([k])=>k===P.get('view'))?P.get('view'):'map';
+ let sel=workspaces.some(w=>w.id===P.get('sel'))?P.get('sel'):'';
+ if(view==='focus'&&!sel&&workspaces.length)sel=[...workspaces].sort((a,b)=>degreeOf(b.id)-degreeOf(a.id))[0].id;
+ const host=el('div',{class:'stack net-view'});
+ const go=(patch)=>{setParams(patch);const n=$('#network-host');if(n){n.replaceChildren(networkView());n.querySelector('.tabs [aria-pressed=true]')?.focus()}};
+ const tabs=el('div',{class:'tabs',role:'group','aria-label':'How to show the network'},NET_VIEWS.map(([k,l])=>el('button',{type:'button','aria-pressed':String(k===view),onclick:()=>go({view:k==='map'?'':k})},l)));
+ const pick=el('select',{'aria-label':'Show the connections of one workspace'},el('option',{value:''},view==='focus'?'Choose a workspace':'All workspaces'),[...workspaces].sort((a,b)=>a.name.localeCompare(b.name)).map(w=>el('option',{value:w.id,selected:w.id===sel},w.name+' · '+degreeOf(w.id))));
+ pick.onchange=()=>{go({sel:pick.value});$('#network-host select')?.focus()};
+ const body=view==='focus'?egoView(sel,id=>go({sel:id})):view==='table'?matrixView(sel):network(sel);
+ const rows=sel?el('section',{class:'net-rows'},el('div',{class:'card-h'},el('h3',{},'Connections of '+name(sel))),...connectionList(sel)):null;
+ host.append(el('div',{class:'row net-controls'},tabs,el('div',{class:'grow'}),field('Workspace',pick)),body,rows);
+ return host;
+}
+// Focus: the chosen workspace in the middle, who can reach it on the left, whom it can reach on the right.
+function egoView(sel,choose){
+ const root=el('div',{class:'ego-wrap'});if(!sel)return empty('Choose a workspace','Its incoming and outgoing connections show here.');
+ const rules=networkRules.filter(r=>permissionLabel(r)&&workspaces.some(w=>w.id===r.from)&&workspaces.some(w=>w.id===r.to));
+ const inc=rules.filter(r=>r.to===sel).sort((a,b)=>name(a.from).localeCompare(name(b.from))),out=rules.filter(r=>r.from===sel).sort((a,b)=>name(a.to).localeCompare(name(b.to)));
+ const W=Math.max(640,Math.min(1100,(document.querySelector('#network-host')?.getBoundingClientRect().width)||900)),colW=Math.min(260,W*.28),rowH=52,n=Math.max(inc.length,out.length,1),H=Math.max(160,n*rowH+48),cw=Math.min(220,W*.22),ch=64,cxm=W/2,cym=H/2;
+ const svg=svgEl('svg',{class:'network ego','viewBox':`0 0 ${W} ${H}`,'aria-label':'Connections of '+name(sel)});
+ svg.append(svgEl('defs',{},svgEl('marker',{id:'ego-arrow',viewBox:'0 0 10 10',refX:10,refY:5,markerUnits:'userSpaceOnUse',markerWidth:8,markerHeight:8,orient:'auto'},svgEl('path',{class:'network-arrow',d:'M0 0 L10 5 L0 10 Z'}))));
+ const lines=svgEl('g'),nodes=svgEl('g');svg.append(lines,nodes);
+ const card=(x,y,w,h,title,line,fn,label)=>{const g=svgEl('g',{class:'graph-item graph-node',tabindex:'0',role:'button','aria-label':label},svgEl('rect',{class:'node-shape',x,y,width:w,height:h,rx:12}),svgEl('rect',{class:'focus-ring',x:x-4,y:y-4,width:w+8,height:h+8,rx:16}),svgEl('text',{class:'node-name',x:x+12,y:y+20},networkShort(title,w-24,13)),line?svgEl('text',{class:'node-status',x:x+12,y:y+37},networkShort(line,w-24,11)):null);g.addEventListener('click',fn);g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}});return g};
+ const side=(list,left)=>{const top=(H-list.length*rowH)/2+4;list.forEach((r,i)=>{const other=left?r.from:r.to,w=workspaces.find(x=>x.id===other),y=top+i*rowH,x=left?16:W-16-colW,label=(left?name(other)+' to '+name(sel):name(sel)+' to '+name(other))+': '+permissionLabel(r);
+   const x1=left?x+colW:cxm+cw/2,x2=left?cxm-cw/2:x,y1=left?y+20:cym,y2=left?cym:y+20,mx=(x1+x2)/2;
+   lines.append(svgEl('g',{class:'graph-item graph-edge'},svgEl('path',{class:'edge-line',d:`M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`,'marker-end':'url(#ego-arrow)'})));
+   nodes.append(card(x,y,colW,40,name(other),permissionLabel(r)+(w&&!w.online?' · offline':''),()=>edgeSheet(r.from,r.to),label+'. Opens the connection.'))})};
+ side(inc,true);side(out,false);
+ const me=workspaces.find(w=>w.id===sel);nodes.append(card(cxm-cw/2,cym-ch/2,cw,ch,name(sel),networkStatus(me),()=>workspaceSheet(me),name(sel)+': '+networkStatus(me)+'. Opens the workspace.'));
+ nodes.append(svgEl('text',{class:'phone-lane-title',x:16,y:20},'CAN REACH '+networkShort(name(sel).toUpperCase(),colW-90,11)),svgEl('text',{class:'phone-lane-title',x:W-16,y:20,'text-anchor':'end'},networkShort(name(sel).toUpperCase(),colW-90,11)+' CAN REACH'));
+ if(!inc.length)nodes.append(svgEl('text',{class:'node-status',x:16+colW/2,y:cym,'text-anchor':'middle'},'Nobody yet'));
+ if(!out.length)nodes.append(svgEl('text',{class:'node-status',x:W-16-colW/2,y:cym,'text-anchor':'middle'},'Nobody yet'));
+ const others=[...new Set([...inc.map(r=>r.from),...out.map(r=>r.to)])];
+ root.append(el('div',{class:'network-viewport'},svg),el('p',{class:'meta muted'},others.length?others.length+(others.length===1?' workspace is':' workspaces are')+' connected with '+name(sel)+'. Choose a card to open that connection; pick another workspace above to move the middle.':name(sel)+' is not connected to other workspaces yet.'));
+ return root;
+}
+// Table: one row per sender, one column per receiver, grouped like the map; a cell opens that connection.
+function matrixView(sel){
+ const order=[...workspaces].sort((a,b)=>{const ga=groupList.findIndex(g=>g.id===a.group),gb=groupList.findIndex(g=>g.id===b.group);return (ga<0?999:ga)-(gb<0?999:gb)||a.name.localeCompare(b.name)});
+ const mark=r=>[r.text||r.files?'M':'',r.delegate?'T':'',r.start?'S':''].join('');
+ const t=el('table',{class:'net-matrix'},el('caption',{class:'meta muted'},'Rows send, columns receive. M = messages and files · T = give tasks · S = start work. Choose a cell to change it.'),
+  el('thead',{},el('tr',{},el('th',{scope:'col'},el('span',{class:'meta muted'},'From ↓ · To →')),order.map(w=>el('th',{scope:'col',class:'col-name'+(w.id===sel?' is-sel':'')},el('span',{class:'gdot '+gClass(groupById(w.group))}),el('span',{},w.name))))),
+  el('tbody',{},order.map(f=>el('tr',{class:f.id===sel?'is-sel':''},el('th',{scope:'row'},el('span',{class:'gdot '+gClass(groupById(f.group))}),' '+f.name),order.map(to=>{if(f.id===to.id)return el('td',{class:'self'},'');const r=networkRules.find(x=>x.from===f.id&&x.to===to.id)||{},m=mark(r);const b=el('button',{type:'button',class:'ghost cell'+(m?' on':''),'aria-label':f.name+' to '+to.name+': '+(permissionLabel(r)||'nothing allowed'),title:f.name+' → '+to.name+(m?': '+permissionLabel(r):''),onclick:()=>edgeSheet(f.id,to.id)},m||'·');b.classList.remove('btn','sm');return el('td',{class:to.id===sel?'is-sel':''},b)})))));
+ return el('div',{class:'net-matrix-wrap',tabindex:'0','aria-label':'Connections table, scrolls sideways'},t);
+}
 let lastRoute=null,loadingTimer;
 async function route(){
 document.body.classList.remove('menu-open');$('#menu').setAttribute('aria-expanded','false');
