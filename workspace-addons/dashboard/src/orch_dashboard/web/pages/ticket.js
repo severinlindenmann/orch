@@ -804,8 +804,9 @@ function filesHead() {
   return h('div', {className:'files-head', 'data-key':'files-head-row'}, FILE_COLS.map(([key, label, cls]) => {
     const on = filesUI.sort === key;
     const b = h('button', {type:'button', className:cls || null, 'aria-sort':on ? (filesUI.dir > 0 ? 'ascending' : 'descending') : 'none', 'aria-label':'Sort by ' + label.toLowerCase(), 'data-key':'files-sort-' + key}, label, window.UI?.chevron ? window.UI.chevron() : null);
-    // a first click sorts the way that column reads best (newest and biggest first, names from A)
-    b.onclick = () => { filesUI.dir = on ? -filesUI.dir : (key === 'changed' || key === 'size' ? -1 : 1); filesUI.sort = key; render(); };
+    // a first click sorts the way that column reads best (newest and biggest first, names from A); read at the click,
+    // because the page keeps this button and its first handler across redraws
+    b.onclick = () => { filesUI.dir = filesUI.sort === key ? -filesUI.dir : (key === 'changed' || key === 'size' ? -1 : 1); filesUI.sort = key; render(); };
     return b;
   }), h('span', {}));
 }
@@ -2342,7 +2343,7 @@ function ticketTurnSentence(t, m) {
     if (ticketSelectedTab(t) !== 'overview') selectTicketTab(t.id, 'overview');
     const actions = document.querySelector('[data-key="review-actions-' + t.id + '"]');
     actions?.scrollIntoView?.({block:'center', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
-    (actions?.querySelector('button:not([disabled])') || actions?.querySelector('button'))?.focus?.({preventScroll:true});
+    (actions?.querySelector('button:not([disabled])') || actions?.querySelector('button'))?.focus({preventScroll:true});
   };
   return [text.slice(0, at), jump, text.slice(at + YOUR_TURN.length)];
 }
@@ -2473,7 +2474,7 @@ function ticketDoneClick(t) {
   selectTicketTab(t.id, 'overview');
   const card = typeof document === 'object' ? document.querySelector?.('[data-key="review-card-' + t.id + '"]') : null;
   card?.scrollIntoView?.({block:'nearest'});
-  (card?.querySelector('[data-key^="ticket-button-Accept"]:not([disabled])') || card?.querySelector('button'))?.focus?.({preventScroll:true});
+  (card?.querySelector('[data-key^="ticket-button-Accept"]:not([disabled])') || card?.querySelector('button'))?.focus({preventScroll:true});
 }
 // ORCH-235: the ticket page offers the same places as the board and the list (Waiting asks for a date and a reason,
 // Superseded for the ticket that replaces it, so both end in "…"). The lane it is in now is ticked (draft A).
@@ -2483,7 +2484,7 @@ function ticketMoveItems(t, prefix = 'ticket-move-') {
     const on = lane === here;
     const node = h('button', {type:'button', className:'menu-item', role:'menuitemradio', 'aria-checked':String(on), 'data-key':prefix + lane},
       h('span', {className:'menu-tick', 'aria-hidden':'true'}, on ? iconEl('check') : null), h('span', {className:'grow'}, label + (['blocked', 'superseded'].includes(lane) ? '…' : '')));
-    node.onclick = e => { e?.currentTarget?.closest?.('details')?.removeAttribute('open'); return on ? undefined : lane === 'done' ? ticketDoneClick(t) : moveToLane(t.id, lane); };
+    node.onclick = e => { e?.currentTarget?.closest?.('details')?.removeAttribute('open'); return on ? undefined : lane === 'done' ? ticketDoneClick(ticketOf(t.id) || t) : moveToLane(t.id, lane); };  // the ticket as it is now: the page keeps this handler across redraws
     return node;
   });
 }

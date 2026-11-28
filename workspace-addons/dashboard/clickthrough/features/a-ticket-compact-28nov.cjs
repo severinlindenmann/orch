@@ -119,6 +119,11 @@ module.exports = {
     await page.locator('[data-key="files-sort-name"]').click();
     const names = await files.evaluateAll(els => els.map(e => e.dataset.key.replace('file-item-artifacts-', '')));
     want(names.join() === 'deck.pptx,report.md,sources.json', 'sorted by name the list reads: ' + names.join(', '));
+    // a second click on the same head turns the order (the page keeps the head it drew first)
+    await page.locator('[data-key="files-sort-name"]').click();
+    const back = await files.evaluateAll(els => els.map(e => e.dataset.key.replace('file-item-artifacts-', '')));
+    want(back.join() === 'sources.json,report.md,deck.pptx' && (await page.locator('[data-key="files-sort-name"]').getAttribute('aria-sort')) === 'descending', 'a second click on Name reads: ' + back.join(', '));
+    await page.locator('[data-key="files-sort-name"]').click();
     await shot('files', page.locator('#ticket-panel-files'));
     const got = await page.evaluate(async id => {
       const r = await fetch('/api/file?t=' + id + '&k=artifacts&n=deck.pptx&dl=1');
