@@ -61,7 +61,13 @@ function fieldCheck(inp){const m=inp._check?inp._check(inp):'';const old=inp.par
 const needs=(msg)=>i=>i.value.trim()?'':msg;
 function busy(b,on,label){if(on){b.disabled=true;b.setAttribute('aria-busy','true');b._t=b.textContent;if(label)b.textContent=label}else{b.disabled=false;b.removeAttribute('aria-busy');if(b._t!==undefined){b.textContent=b._t}}}
 function button(t,fn,cls='',busyLabel){return el('button',{type:'button',class:cls,onclick:async e=>{const b=e.currentTarget;busy(b,true,busyLabel);const scope=b.closest('form,section,article')||null;try{await fn(b)}catch(err){showError(scope&&scope.tagName==='FORM'?scope:null,err);if(b.isConnected){busy(b,false);b.focus()}}finally{if(b.isConnected){busy(b,false);if(document.activeElement===document.body)b.focus()}}}},t)}
-function form(fn,...children){return el('form',{novalidate:true,oninput:e=>{if(e.target._check&&e.target.getAttribute('aria-invalid'))fieldCheck(e.target)},onfocusout:e=>{if(e.relatedTarget&&e.relatedTarget.type==='submit')return;if(!document.hasFocus())return;if(e.target._check&&e.target.value!==undefined)fieldCheck(e.target)},onsubmit:async e=>{e.preventDefault();const f=e.currentTarget;if(f.dataset.busy)return;f.dataset.busy='1';clearToast();clearErrors(f);const sb=f.querySelector('button[type=submit]');if(sb)busy(sb,true,'Working…');try{await fn(f)}catch(err){showError(f,err);if(sb&&sb.isConnected){busy(sb,false);if(!err.field)sb.focus()}if(err.field&&f.elements?.[err.field])setTimeout(()=>{if(f.isConnected)f.elements[err.field].focus()},0)}finally{delete f.dataset.busy;if(sb&&sb.isConnected)busy(sb,false)}}},...children)}
+function form(fn,...children){return el('form',{novalidate:true,oninput:e=>{if(e.target._check&&e.target.getAttribute('aria-invalid'))fieldCheck(e.target)},onfocusout:e=>{if(e.relatedTarget&&e.relatedTarget.type==='submit')return;if(!document.hasFocus())return;if(e.target._check&&e.target.value!==undefined)fieldCheck(e.target)},onsubmit:async e=>{e.preventDefault();const f=e.currentTarget;if(f.dataset.busy)return;f.dataset.busy='1';clearToast();clearErrors(f);const sb=f.querySelector('button[type=submit]');if(sb)busy(sb,true,'Working…');try{await fn(f);f._saved?.()}catch(err){showError(f,err);if(sb&&sb.isConnected){busy(sb,false);if(!err.field)sb.focus()}if(err.field&&f.elements?.[err.field])setTimeout(()=>{if(f.isConnected)f.elements[err.field].focus()},0)}finally{delete f.dataset.busy;if(sb&&sb.isConnected)busy(sb,false);f._updateDirty?.()}}},...children)}
+// Save only a changed form; returning to the saved values turns it off again.
+function dirtySave(f,snapshot){
+ let saved=snapshot();const b=f.querySelector('button[type=submit]'),hint=el('p',{class:'meta muted',role:'status'});b.before(hint);
+ const update=()=>{const dirty=snapshot()!==saved;b.disabled=!dirty||!!f.dataset.busy;b.classList.toggle('primary',dirty);b.classList.toggle('outline',!dirty);hint.textContent=dirty?'Unsaved changes.':'No changes to save.'};
+ f._updateDirty=update;f._saved=()=>{saved=snapshot()};f.addEventListener('input',update);f.addEventListener('change',update);update();return f;
+}
 const submit=t=>el('button',{type:'submit',class:'primary'},t);
 let fieldId=0;
 const field=(label,input,hint)=>{if(!input.id)input.id='field-'+(++fieldId);return el('div',{class:'field'},el('label',{htmlFor:input.id},label),input,hint?el('small',{class:'hint'},hint):null)};
@@ -388,6 +394,7 @@ async function config(v){
  let voice={set:false};try{const vr=await api('/voice');voice=Object.assign({},vr.deepgram,{tts_enabled:vr.tts_enabled})}catch(e){}if(v!==epoch)return;
  const voiceForm=form(async f=>{const k=f.elements.deepgramKey.value.trim();if(!k)throw new FieldError('Enter the key.','deepgramKey');await api('/voice','PUT',{deepgram_key:k});f.reset();toast('Voice key saved');await route();focusMain()},el('p',{class:'voice-status'},el('span',{class:'badge'+(voice.set?'':' neutral')},voice.set?'On':'Off'),' '+(voice.set?'Key ending in '+voice.last4+(voice.tts_enabled===false?' (reading aloud is off)':'')+'. Paste a new key to replace it.':'')),field('Voice typing key',chk(input('deepgramKey','',{type:'password',autocomplete:'new-password'}),needs('Enter the key.'))),submit(voice.set?'Replace key':'Save key'),voice.set?button(voice.tts_enabled===false?'Turn reading aloud on':'Turn reading aloud off',async()=>{await api('/voice','PUT',{tts_enabled:voice.tts_enabled===false});toast(voice.tts_enabled===false?'Reading aloud is on':'Reading aloud is off');await route();focusMain()},'small'):null,voice.set?button('Remove key',async()=>{if(!await confirmDialog('Turn off voice typing?','The phone app goes back to speech on the phone itself.','Remove key'))return;await api('/voice','DELETE');toast('Voice key removed');await route();focusMain()},'small danger'):null);
  const section=(title,description,kind,f)=>{f.classList.add('compact-add');const card=panel(title,...(cards[kind].length?cards[kind]:[el('div',{class:'card-row muted'},'None yet')]),f);card.firstChild.append(el('span',{class:'section-description'},description));return card};
+ for(const f of [skillForm,mcpForm,credForm,voiceForm]){const b=f.querySelector('button[type=submit]');b.classList.remove('primary');b.classList.add('outline')}
  const voiceCard=panel('Voice typing',el('div',{class:'form-body'},voiceForm));voiceCard.firstChild.append(el('span',{class:'section-description'},'One key for voice typing in the phone app.'));
  show(...head('','Shared tools'),section('Secrets','Private values your workspaces can use.','credentials',credForm),section('Connections','Connections to tools and services.','mcp',mcpForm),section('Skills','Instructions your workspaces can follow.','skills',skillForm),voiceCard);
 }
@@ -569,7 +576,7 @@ async function problemSheet(p,onDone){
   d.problems.length?el('div',{},el('h3',{},'Checks that found a problem'),el('div',{class:'checks'},d.problems.map(n=>el('span',{class:'chip'},n)))):null,
   el('div',{},el('h3',{},'Summary'),el('pre',{class:'copy-box full',tabindex:0},d.summary||'')),
   el('div',{class:'actions'},button(open?'Mark done':'Reopen',()=>change(open?'done':'new'),open?'primary':''),
-   button('Download',()=>downloadProblem(d)),
+   button('Download',()=>downloadProblem(d),'outline'),
    button('Delete',async()=>{if(!await confirmDialog('Delete this problem?','The report and its files are removed from the relay.','Delete'))return;await api('/problems/'+enc(p.id),'DELETE');toast('Problem deleted');await orch.close(dlg);await onDone()},'ghost danger')));
  return dlg;
 }
@@ -586,7 +593,7 @@ function receiverLine(readers,onSaved){
   if(!several)sel.value=known[0]||'__nobody';
   const f=form(async f=>{if(!sel.value)throw new FieldError('Choose a workspace, or Nobody.','receiver');const ws=sel.value==='__nobody'?[]:[sel.value];const r=await api('/problems/readers','PUT',{workspaces:ws});toast(ws.length?name(ws[0])+' now picks problems up.':'Nobody picks problems up now.');onSaved(r.readers||ws)},
    field('Who may pick problems up',sel,explain+(several?' The others stop seeing reports; no report is deleted.':'')),el('div',{class:'actions'},submit('Save'),button('Cancel',()=>{line();box.querySelector('button')?.focus()},'ghost')));
-  box.replaceChildren(el('div',{class:'form-body'},f));sel.focus()}
+  dirtySave(f,()=>sel.value);box.replaceChildren(el('div',{class:'form-body'},f));sel.focus()}
  line();return box;
 }
 async function problemsPage(v){
@@ -667,7 +674,7 @@ function edgeSheet(from,to){
  draw();d=sheet(title(),f);draw();
 }
 async function removePhone(p){if(!await confirmDialog('Remove '+p.name+'?','It will be signed out.',p.kind==='browser'?'Remove browser':'Remove phone'))return;await api('/phones/'+enc(p.id),'DELETE');toast(p.name+' removed');await route();focusMain()}
-function phoneEditor(p,after){return form(async f=>{await api('/phones/'+enc(p.id),'PATCH',{workspaces:selected(f)});p.workspaces=selected(f);toast('Saved');if(after)await after()},checks(p.workspaces||[]),submit('Save access'))}
+function phoneEditor(p,after){const f=form(async f=>{await api('/phones/'+enc(p.id),'PATCH',{workspaces:selected(f)});p.workspaces=selected(f);toast('Saved');if(after)await after()},checks(p.workspaces||[]),submit('Save access'));return dirtySave(f,()=>JSON.stringify(selected(f).sort()))}
 function phoneSheet(p){let d;d=sheet(p.name,sub(phoneState(p)),phoneEditor(p,async()=>{await orch.close(d);await route()}),button('Remove phone',()=>removePhone(p),'danger'))}
 function removeText(n){const c=(k,one,many)=>{const v=Number(n[k])||0;return v?v.toLocaleString()+' '+(v===1?one:many):null};const parts=[c('messages','message','messages'),c('files','file','files'),c('problems','problem report','problem reports')].filter(Boolean);const what=parts.length?parts.length>1?parts.slice(0,-1).join(', ')+' and '+parts[parts.length-1]:parts[0]:'';return (what?'This removes its '+what+', and its permissions.':'This removes its permissions. It has no messages or files.')+' This cannot be undone.'}
 function workspaceSheet(w){let d;const gsel=groupOptions(el('select',{name:'group'}),w.group,false);if(!w.group)gsel.prepend(el('option',{value:'',selected:true},'No group'));const edit=form(async f=>{checkName(f);const data=wsData(f);if(gsel.value&&gsel.value!==w.group)data.group=gsel.value;await api('/workspaces/'+enc(w.id),'PATCH',data);if(data.group)await route();toast('Saved');await refreshRow(w.id,'Saved. The new details are in use.',false);await orch.close(d)},...wsFields(w),groupList.length?field('Group',gsel,'Moving keeps the tools it has and adds the new group’s tools.'):null,window.OrchLookAdmin?OrchLookAdmin.row(w,b=>api('/workspaces/'+enc(w.id),'PATCH',b)):null,submit('Save changes'));
