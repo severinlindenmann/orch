@@ -329,7 +329,7 @@ function messages(v){
  }
  ws.onchange=typeSel.onchange=past.onchange=hideP.onchange=day.onchange=apply;search.oninput=()=>{clearTimeout(typing);typing=setTimeout(apply,300)};search.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(typing);apply()}};
  fromParams(start);lastKey=filterKey(start);
- show(...head('Conversations','Messages','What your workspaces and phones are saying.'),el('div',{class:'filters'},field('Search',search),field('Workspace',ws),field('Kind',typeSel),el('div',{class:'field'},el('label',{htmlFor:'msg-day'},'Day'),el('div',{class:'row'},Object.assign(day,{id:'msg-day'}),earlier,later))),el('div',{class:'row'},el('label',{class:'check'},hideP,'Hide progress updates'),el('label',{class:'check'},past,'Show past connections')),note,list,el('div',{class:'actions'},more),el('footer',{class:'portal-footer'},'Messages and files sent through the relay are stored encrypted; the relay admin can read them. Only share links are end-to-end encrypted.'));
+ show(...head('Conversations','Messages','What your workspaces and phones are saying.'),el('div',{class:'filters'},field('Search',search),field('Workspace',ws),field('Kind',typeSel),field('Day',day),el('div',{class:'row day-step'},earlier,later)),el('div',{class:'row'},el('label',{class:'check'},hideP,'Hide progress updates'),el('label',{class:'check'},past,'Show past connections')),note,list,el('div',{class:'actions'},more),el('footer',{class:'portal-footer'},'Messages and files sent through the relay are stored encrypted; the relay admin can read them. Only share links are end-to-end encrypted.'));
  onParams=sync;const first=load(true);sync(start);return first;
 }
 function checks(selected=[]){return el('fieldset',{},el('legend',{},'Can reach'),el('div',{class:'checks workspace-pills'},workspaces.map(w=>el('label',{},input('workspace',w.id,{type:'checkbox',checked:selected.includes(w.id)}),w.name))))}
@@ -910,7 +910,7 @@ function networkView(){
  pick.onchange=()=>{go({sel:pick.value});$('#network-host select')?.focus()};
  const body=view==='focus'?egoView(sel,id=>go({sel:id})):view==='table'?matrixView(sel):network(sel);
  const rows=sel?el('section',{class:'net-rows'},el('div',{class:'card-h'},el('h3',{},'Connections of '+name(sel))),...connectionList(sel)):null;
- host.append(el('div',{class:'row net-controls'},tabs,el('div',{class:'grow'}),field('Workspace',pick)),body,rows);
+ host.append(el('div',{class:'row net-controls'},tabs,el('div',{class:'grow'}),field('Workspace',pick)),body,...(rows?[rows]:[]));
  return host;
 }
 // Focus: the chosen workspace in the middle, who can reach it on the left, whom it can reach on the right.
@@ -924,9 +924,9 @@ function egoView(sel,choose){
  const lines=svgEl('g'),nodes=svgEl('g');svg.append(lines,nodes);
  const card=(x,y,w,h,title,line,fn,label)=>{const g=svgEl('g',{class:'graph-item graph-node',tabindex:'0',role:'button','aria-label':label},svgEl('rect',{class:'node-shape',x,y,width:w,height:h,rx:12}),svgEl('rect',{class:'focus-ring',x:x-4,y:y-4,width:w+8,height:h+8,rx:16}),svgEl('text',{class:'node-name',x:x+12,y:y+20},networkShort(title,w-24,13)),line?svgEl('text',{class:'node-status',x:x+12,y:y+37},networkShort(line,w-24,11)):null);g.addEventListener('click',fn);g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}});return g};
  const side=(list,left)=>{const top=(H-list.length*rowH)/2+4;list.forEach((r,i)=>{const other=left?r.from:r.to,w=workspaces.find(x=>x.id===other),y=top+i*rowH,x=left?16:W-16-colW,label=(left?name(other)+' to '+name(sel):name(sel)+' to '+name(other))+': '+permissionLabel(r);
-   const x1=left?x+colW:cxm+cw/2,x2=left?cxm-cw/2:x,y1=left?y+20:cym,y2=left?cym:y+20,mx=(x1+x2)/2;
+   const x1=left?x+colW:cxm+cw/2,x2=left?cxm-cw/2:x,y1=left?y+22:cym,y2=left?cym:y+22,mx=(x1+x2)/2;
    lines.append(svgEl('g',{class:'graph-item graph-edge'},svgEl('path',{class:'edge-line',d:`M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`,'marker-end':'url(#ego-arrow)'})));
-   nodes.append(card(x,y,colW,40,name(other),permissionLabel(r)+(w&&!w.online?' · offline':''),()=>edgeSheet(r.from,r.to),label+'. Opens the connection.'))})};
+   nodes.append(card(x,y,colW,44,name(other),permissionLabel(r)+(w&&!w.online?' · offline':''),()=>edgeSheet(r.from,r.to),label+'. Opens the connection.'))})};
  side(inc,true);side(out,false);
  const me=workspaces.find(w=>w.id===sel);nodes.append(card(cxm-cw/2,cym-ch/2,cw,ch,name(sel),networkStatus(me),()=>workspaceSheet(me),name(sel)+': '+networkStatus(me)+'. Opens the workspace.'));
  nodes.append(svgEl('text',{class:'phone-lane-title',x:16,y:20},'CAN REACH '+networkShort(name(sel).toUpperCase(),colW-90,11)),svgEl('text',{class:'phone-lane-title',x:W-16,y:20,'text-anchor':'end'},networkShort(name(sel).toUpperCase(),colW-90,11)+' CAN REACH'));

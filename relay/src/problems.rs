@@ -487,7 +487,9 @@ async fn put_readers(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> 
     }
     // O-33: nobody or exactly one workspace receives and picks up shared problems.
     if ids.len() > 1 {
-        return Err(invalid("Choose one workspace to pick problems up, or nobody."));
+        return Err(invalid(
+            "Choose one workspace to pick problems up, or nobody.",
+        ));
     }
     let tx = c.transaction()?;
     tx.execute("DELETE FROM problem_readers", [])?;

@@ -767,7 +767,8 @@ async fn admin_messages_search_day_progress_and_id() {
     t.rules(json!([rule(&a, &b, [true, true, false, false])]))
         .await;
     let text = |s: &str| json!({ "text": s });
-    let ping = |k: &str, s: &str| json!({"text": s, "update": {"kind": k, "title": "Weekly report"}});
+    let ping =
+        |k: &str, s: &str| json!({"text": s, "update": {"kind": k, "title": "Weekly report"}});
     for body in [
         text("The invoice for March is attached"),
         ping("note", "Tasks: 0 of 6 done"),
@@ -804,13 +805,32 @@ async fn admin_messages_search_day_progress_and_id() {
     let v = get("limit=40&progress=hide").await;
     assert_eq!(
         texts(&v),
-        ["Lunch?", "Done: the report is ready", "The invoice for March is attached"]
+        [
+            "Lunch?",
+            "Done: the report is ready",
+            "The invoice for March is attached"
+        ]
     );
-    assert_eq!((v["hidden"].as_i64(), v["next"].clone()), (Some(3), Value::Null));
+    assert_eq!(
+        (v["hidden"].as_i64(), v["next"].clone()),
+        (Some(3), Value::Null)
+    );
     // search: text, case-insensitive, and a workspace name
-    assert_eq!(texts(&get("q=INVOICE").await), ["The invoice for March is attached"]);
-    assert_eq!(get("q=pilatus&limit=40").await["items"].as_array().unwrap().len(), 6);
-    assert!(get("q=nothing-like-this").await["items"].as_array().unwrap().is_empty());
+    assert_eq!(
+        texts(&get("q=INVOICE").await),
+        ["The invoice for March is attached"]
+    );
+    assert_eq!(
+        get("q=pilatus&limit=40").await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+    assert!(get("q=nothing-like-this").await["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
     // a search page that is full answers `next`; the next page goes on from there
     let p1 = get("q=pilatus&limit=2").await;
     assert_eq!(p1["items"].as_array().unwrap().len(), 2);
@@ -832,7 +852,11 @@ async fn admin_messages_search_day_progress_and_id() {
     let (_, v) = t
         .admin_json(
             "GET",
-            &format!("/admin/api/messages?since={}&until={}", now - 3600, now + 3600),
+            &format!(
+                "/admin/api/messages?since={}&until={}",
+                now - 3600,
+                now + 3600
+            ),
             None,
         )
         .await;
@@ -840,7 +864,11 @@ async fn admin_messages_search_day_progress_and_id() {
     let (_, v) = t
         .admin_json(
             "GET",
-            &format!("/admin/api/messages?since={}&until={}", now - 90000, now - 3600),
+            &format!(
+                "/admin/api/messages?since={}&until={}",
+                now - 90000,
+                now - 3600
+            ),
             None,
         )
         .await;
@@ -884,8 +912,14 @@ async fn admin_phone_list_has_last_seen() {
             .clone()
     };
     let s = find(&spare);
-    assert_eq!((s["paired"].clone(), s["last_seen"].clone()), (json!(false), Value::Null));
+    assert_eq!(
+        (s["paired"].clone(), s["last_seen"].clone()),
+        (json!(false), Value::Null)
+    );
     let p = find(&paired);
-    assert_eq!((p["paired"].clone(), p["online"].clone()), (json!(true), json!(true)));
+    assert_eq!(
+        (p["paired"].clone(), p["online"].clone()),
+        (json!(true), json!(true))
+    );
     assert!(p["last_seen"].as_str().unwrap().contains('T'));
 }

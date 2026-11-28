@@ -705,7 +705,9 @@ fn is_progress(typ: &str, body: &Value) -> bool {
     typ == "refresh-hint"
         || (typ == "text"
             && matches!(
-                body.get("update").and_then(|u| u.get("kind")).and_then(Value::as_str),
+                body.get("update")
+                    .and_then(|u| u.get("kind"))
+                    .and_then(Value::as_str),
                 Some("ack" | "working" | "note")
             ))
 }
@@ -764,7 +766,9 @@ async fn messages(
         .map(|t| t.trim().to_lowercase())
         .filter(|t| !t.is_empty());
     if needle.as_ref().is_some_and(|t| t.chars().count() > 200) {
-        return Err(invalid("The search is too long. Use at most 200 characters."));
+        return Err(invalid(
+            "The search is too long. Use at most 200 characters.",
+        ));
     }
     let hide = q.get("progress").map(String::as_str) == Some("hide");
     let c = app.db.lock().unwrap();
@@ -792,7 +796,7 @@ async fn messages(
             let j = item(m);
             if hide && is_progress(&m.typ, &j["body"]) {
                 hidden += 1;
-            } else if needle.as_ref().map_or(true, |n| {
+            } else if needle.as_ref().is_none_or(|n| {
                 let mut text = String::new();
                 body_text(&j["body"], &mut text, 0);
                 for id in [&m.from, &m.to] {

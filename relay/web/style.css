@@ -217,6 +217,9 @@ pre.sub-code{min-width:0;width:100%;max-width:100%;white-space:pre;overflow:auto
 .sheet .copy-box.full{max-height:none}
 .msg-line{display:grid;grid-template-columns:3.5rem minmax(8rem,18rem) minmax(0,1fr) auto;align-items:center;gap:12px;min-height:40px;padding:6px 16px;border-top:1px solid var(--border);color:var(--text);text-decoration:none}
 .msg-line:hover{background:var(--surface-2)}
+a.msg-line:not(.btn):not(.brand):not(.nav-item){color:var(--text)}
+.msg-line .msg-who{color:var(--text-muted)}
+.filters .day-step{align-self:end}
 .msg-line>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .msg-line .msg-tail{display:flex;gap:6px;align-items:center;justify-content:flex-end}
 .msg-line .msg-ticket{max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block}
