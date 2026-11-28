@@ -45,9 +45,9 @@ module.exports = {
       // a second click on New starts nothing while one runs
       await page.locator('#live-bar [data-lbar-new]').click();
       must(!(await page.locator('#live-bar [data-key="lbar-new-menu"]').count()), 'New opened its menu again while a start runs');
-      box0 = await page.locator('#live-dock .live-pane[data-starting]').boundingBox();
       await page.locator('#live-dock .pane-starting[data-state="slow"]').waitFor({ timeout: 4000 });
       must((await starting.textContent()).includes('Still starting'), 'a slow start does not say it still works');
+      box0 = await page.locator('#live-dock .live-pane[data-starting]').boundingBox();  // after its slide-in: where it rests
     });
     await page.locator('#live-dock .live-pane:not([data-starting]) .live-pt', { hasText: 'Plain terminal' }).first().waitFor({ timeout: 20000 });
     must(!(await starting.count()), 'the starting pane stays after the session is there');

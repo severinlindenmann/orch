@@ -276,7 +276,7 @@ if (typeof module === 'object' && module.exports) {
       // W-047: while a start runs New shows the spinner in place of its plus (same width, no jump) and says so
       return h('span', {className:'live-end', 'data-key':'lbar-new-wrap'},
         h('button', {type:'button', className:'btn sm ghost', 'data-lbar-new':'1', 'data-key':'lbar-new', 'aria-expanded':String(bar.menu),
-          'aria-haspopup':'true', 'aria-busy':bar.busy ? 'true' : null, 'aria-label':bar.busy ? 'Starting a session' : tiny ? 'New session without a ticket' : null,
+          'aria-haspopup':'true', 'aria-busy':bar.busy ? 'true' : null, 'aria-label':bar.busy ? (tiny ? 'Starting a session' : 'New: starting a session') : tiny ? 'New session without a ticket' : null,
           title:bar.busy ? 'Starting…' : 'New session without a ticket'},
         bar.busy ? h('span', {className:'spinner', 'aria-hidden':'true', 'data-key':'lbar-new-spinner'}) : iconEl('plus'), tiny ? null : h('span', {className:'live-word'}, 'New')),
         bar.menu ? newMenu() : null);
