@@ -106,6 +106,17 @@ module.exports = {
     await row(epic).locator('a').first().click();
     await page.waitForFunction(() => /^#ticket\//.test(location.hash), null, { timeout: 10000 });
     await page.getByText('Walk list: book the garden').first().waitFor({ timeout: 15000 });  // the epic's own page lists its sub-tickets
+    // improved 28 Nov: a switch at the end of the view row with the number it hides, kept for the person; Space turns it off
+    await open('#tickets?layout=list');
+    await row(epic).waitFor({ timeout: 15000 });
+    must(await row(kids[0]).count() === 0, 'Top tickets only was not kept for the person (an address without top=)');
+    must(await page.locator('[data-key="view-chips"] [data-key="ticket-top-field"]').count() === 1, 'Top tickets only is not in the view row');
+    must(/^\d+ hidden$/.test((await page.locator('[data-key="ticket-top-count"]').innerText()).trim()), 'the switch does not say how many it hides');
+    await page.locator('[data-key="ticket-top"]').focus();
+    await page.keyboard.press('Space');
+    await row(kids[0]).waitFor({ timeout: 10000 });
+    must(await page.locator('[data-key="ticket-top"]').getAttribute('aria-checked') === 'false', 'Space did not turn Top tickets only off');
+    must(/^hides \d+$/.test((await page.locator('[data-key="ticket-top-count"]').innerText()).trim()), 'off, the switch does not say what it would hide');
 
     // O-16 C: the Board, still Top tickets only, then all
     await open('#tickets?layout=board&top=1');

@@ -122,7 +122,7 @@
   live.className = 'sr-only'; live.setAttribute('aria-live', 'polite'); root.after(live);
   partOf.innerHTML = '<option value="">Any ticket</option>' + D.t.filter(t => kids(t.k).length).sort((a, b) => (b.kind === 'release') - (a.kind === 'release') || (b.kind === 'epic') - (a.kind === 'epic')).map(t => `<option value="${t.k}">${esc((t.kind ? KIND[t.kind] + ': ' : '') + t.title)}</option>`).join('');
   partOf.addEventListener('change', () => { if (!partOf.value) return clearHl(); showParts(partOf.value); });
-  { const chip = document.querySelector('[data-top]'); if (chip) { chip.setAttribute('aria-checked', String(st.top)); chip.classList.toggle('active', st.top); chip.href = st.top ? 'board.html' : 'board.html?top=1'; } }
+  { const chip = document.querySelector('[data-top]'), count = document.querySelector('[data-top-count]'); if (chip) { chip.setAttribute('aria-checked', String(st.top)); chip.onclick = () => { location.search = st.top ? '' : '?top=1'; }; } if (count) count.textContent = (st.top ? '' : 'hides ') + D.t.filter(t => t.pk).length + (st.top ? ' hidden' : ''); }
   document.getElementById('q').addEventListener('input', e => flip(() => { st.q = e.target.value.trim().toLowerCase(); }));
   const jump = () => phone() ? `<div class="row wrap" role="group" aria-label="Jump to a row">${ORDER.map(id => `<button class="chip outline" type="button" data-jump="${id}">${esc(lane(id).name)} <span class="tile-num">${lane(id).total}</span></button>`).join('')}</div>` : '';
   function banner() {

@@ -5,6 +5,8 @@ const treeExpanded = new Set(), treeSeen = new Set(), treeAll = new Set(), ticke
 let ticketSearch = '', ticketMine = false, ticketPerson = '', ticketGroup = '';
 // O-14 D (ORCH-2439): "Top tickets only", off until the person turns it on: the list and the Board show the tickets
 // that are part of no other ticket (epics, releases and tickets that stand alone). On the address as top=1.
+// Improved 28 Nov (owner: "should be a ticker"): a labelled switch at the end of the view row, with the number it hides;
+// the last choice is kept for the person in this browser (an address without top= uses it, as the layout does).
 let ticketTop = false;
 // ORCH-1081: the Calendar layout shows a month or a week; calDay is a day in it ('' = today).
 let calMode = 'month', calDay = '';
@@ -55,7 +57,7 @@ function syncTicketAddress() {
   if (ticketSearch !== (p.get('q') || '')) { ticketSearch = p.get('q') || ''; searchFolds.clear(); }
   ticketPerson = p.get('who') || '';
   ticketGroup = p.get('part') || '';
-  ticketTop = p.get('top') === '1';
+  ticketTop = p.has('top') ? p.get('top') === '1' : storedTop();
   if (['board', 'calendar', 'list'].includes(p.get('layout'))) ticketView = p.get('layout');
   else if (at < 0 || !p.has('layout')) { try { ticketView = storedTicketView(); } catch (_) { ticketView = 'list'; } }
   calMode = p.get('cal') === 'week' ? 'week' : 'month';
@@ -63,6 +65,10 @@ function syncTicketAddress() {
 }
 // The layout last picked on this computer: list, board or calendar.
 function storedTicketView() { const v = localStorage.getItem('orch.tickets.view'); return v === 'board' || v === 'calendar' ? v : 'list'; }
+// O-14: Top tickets only, kept per person (the picked name) in this browser.
+const topStoreKey = () => 'orch.tickets.top' + (typeof state === 'object' && typeof state?.who === 'string' && state.who ? ':' + String(state.who).toLowerCase() : '');
+function storedTop() { try { return localStorage.getItem(topStoreKey()) === '1'; } catch (_) { return false; } }
+function storeTop(on) { try { localStorage.setItem(topStoreKey(), on ? '1' : '0'); } catch (_) { /* fine without storage */ } }
 // ORCH-523: with 10,000 tickets the page can neither hold nor draw every ticket. /api/state carries the open and
 // recently finished ones (ORCH-522); /api/tickets brings older finished tickets a page at a time and searches every
 // ticket on the server. Each group and lane draws its first rows and the next ones when its end scrolls into view.
@@ -294,15 +300,19 @@ function ticketAttentionChip(t, section) {
 const localDay = at => window.UI?.stamp ? window.UI.stamp(at, {time:false}) : '';
 // A helper worked on it before (sessions) but it is not running now: paused, not new. Typed tasks alone are not.
 const ticketIsPaused = t => array(t.sessions).length > 0;
-function filteredTickets() {
+// The tickets the search, person, Part of and view leave, before Top tickets only.
+function shownBeforeTop() {
   const me = typeof state?.who === 'string' ? state.who : '';
   wantSearch();
   if (searchServed()) {  // the server searched every ticket for these words, person and group; the view is chosen here
     const own = new Map(tickets().map(t => [t.id, t]));
-    return topOnly(filterTickets(ticketParents(hits.rows.map(t => own.get(t.id) || t)), '', false, me, '', savedView(), ''));
+    return filterTickets(ticketParents(hits.rows.map(t => own.get(t.id) || t)), '', false, me, '', savedView(), '');
   }
-  return topOnly(filterTickets(ticketParents(pageRows()), ticketSearch, ticketMine, me, ticketPerson, savedView(), ticketGroup));
+  return filterTickets(ticketParents(pageRows()), ticketSearch, ticketMine, me, ticketPerson, savedView(), ticketGroup);
 }
+function filteredTickets() { return topOnly(shownBeforeTop()); }
+// How many shown tickets Top tickets only takes away (the sub-tickets of what the other filters leave).
+function topHidden() { const all = shownBeforeTop(); return all.length - topTickets(all).length; }
 // A native select styled with the kit's input class (the kit has no custom select yet).
 function ticketSelect(label, key, choices, value, onChange) {
   const select = h('select', {className:'input ticket-select', 'aria-label':label, 'data-key':key}, choices.map(([id, text]) => h('option', {value:id, selected:id === value ? '' : null}, text)));
@@ -313,10 +323,31 @@ function ticketSelect(label, key, choices, value, onChange) {
 // Views as chips on the Tickets page: All, Needs you, Working, To do, Done this week. ORCH-236 (owner, 17 Nov): no
 // saved views of one's own.
 function viewChips() {
-  const current = savedView(), filtered = !!(ticketSearch || ticketPerson || ticketGroup || ticketTop);
+  const current = savedView(), filtered = !!(ticketSearch || ticketPerson || ticketGroup), top = topSwitch();
   const chip = (label, active, attrs) => h('a', Object.assign({className:'chip view-chip' + (active ? ' active' : ''), 'aria-current':active ? 'true' : null}, attrs), label);
   return h('div', {className:'view-chips row', role:'group', 'aria-label':'Ticket views', 'data-key':'view-chips'},
-    TICKET_VIEWS.map(([id, text]) => chip(id ? (id === 'stuck' ? stuckLabel() : text) : 'All', id === current && !filtered, {href:ticketAddress({view:id}), 'data-key':'view-chip-' + (id || 'all')})));
+    TICKET_VIEWS.map(([id, text]) => chip(id ? (id === 'stuck' ? stuckLabel() : text) : 'All', id === current && !filtered, {href:ticketAddress({view:id}), 'data-key':'view-chip-' + (id || 'all')})),
+    top ? [h('span', {className:'grow'}), top] : null);
+}
+// O-14, improved 28 Nov: a how-to-show choice, not a filter value, so it is a switch (the master's .switch) with its
+// words, at the end of the view row on the list and the Board alike. It says how many tickets it hides. Only where a
+// ticket has sub-tickets (or while it is on, so it can be turned off).
+function topSwitch() {
+  const all = tickets(), parents = new Set(all.map(c => c.parent).filter(Boolean));
+  if (!ticketTop && !all.some(t => parents.has(t.id) || (t.key && parents.has(t.key)))) return null;
+  const n = topHidden();
+  const sw = h('button', {type:'button', className:'switch', role:'switch', id:'ticket-top', 'aria-checked':String(ticketTop), 'aria-labelledby':'ticket-top-label',
+    'aria-describedby':'ticket-top-count', 'data-key':'ticket-top', title:ticketTop ? 'Show sub-tickets again' : 'Show only tickets that are part of no other ticket'});
+  sw.addEventListener('click', toggleTop);
+  return h('label', {className:'row top-switch', 'data-key':'ticket-top-field'}, sw,
+    h('span', {id:'ticket-top-label'}, 'Top tickets only'),
+    h('span', {className:'meta muted', id:'ticket-top-count', 'data-key':'ticket-top-count'}, n ? (ticketTop ? n + ' hidden' : 'hides ' + n) : ticketTop ? 'none hidden' : 'hides none'));
+}
+function toggleTop(event) {
+  event?.preventDefault?.();
+  ticketTop = !ticketTop; storeTop(ticketTop);
+  writeTicketAddress(); render();
+  if (typeof document === 'object') document.querySelector('[data-key="ticket-top"]')?.focus();  // the keyboard stays on the switch after the redraw
 }
 function stuckLabel() {
   const n = ticketParents(tickets()).filter(isStuck).length;
@@ -342,10 +373,7 @@ function ticketFilters() {
   const person = people.length > 1 || ticketPerson ? ticketSelect('Person', 'ticket-person', [['', 'Everyone'], ...people], picked, value => { ticketPerson = value; writeTicketAddress(); render(); }) : null;
   const all = tickets(), parents = new Set(all.map(c => c.parent).filter(Boolean)), heads = all.filter(t => parents.has(t.id) || (t.key && parents.has(t.key))).sort((a, b) => String(a.title).localeCompare(String(b.title)));
   const group = heads.length || ticketGroup ? ticketSelect('Part of', 'ticket-group', [['', 'Any ticket'], ...heads.map(t => [t.id, boardShort(t.title, 40)])], ticketGroup, value => { ticketGroup = value; writeTicketAddress(); render(); }) : null;
-  // a link, so the choice has an address (Back, reload and a shared link keep it) and the page keeps one filled button
-  const top = heads.length || ticketTop ? h('a', {className:'chip view-chip' + (ticketTop ? ' active' : ''), role:'switch', 'aria-checked':String(ticketTop), href:ticketAddress({top:!ticketTop}),
-    title:ticketTop ? 'Show sub-tickets again' : 'Show only tickets that are part of no other ticket', 'data-key':'ticket-top'}, 'Top tickets only') : null;
-  return [group, top, person, h('span', {className:'grow'}), h('label', {className:'search-field'}, input)];
+  return [group, person, h('span', {className:'grow'}), h('label', {className:'search-field'}, input)];
 }
 // The Person choices: one [key, name] per person (ownerKey), named as "You: ..." says when it is the person, else the
 // first spelling that starts with a capital letter.
@@ -360,7 +388,7 @@ function ticketOwners(list) {
   return [...byKey].sort((a, b) => a[1].localeCompare(b[1]));
 }
 function clearTicketFilters() {
-  ticketSearch = ''; ticketMine = false; ticketPerson = ''; ticketGroup = ''; ticketTop = false;
+  ticketSearch = ''; ticketMine = false; ticketPerson = ''; ticketGroup = ''; if (ticketTop) storeTop(false); ticketTop = false;
   if (savedView()) location.hash = ticketAddress({view:''}); else writeTicketAddress();
   const input = document.querySelector('[data-key="ticket-search"]');
   if (input) input.value = '';

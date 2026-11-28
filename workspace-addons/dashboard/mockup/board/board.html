@@ -40,8 +40,8 @@
   <button class="btn ghost sm" type="button" id="clear" hidden>Clear filters</button>
   <label class="filter">Part of <select id="group"><option value="">Any ticket</option><option value="epic">Autumn newsletter</option></select></label>
   <label class="filter">Person <select id="person"><option value="">Everyone</option><option value="Anna">Anna</option><option value="Ben">Ben</option></select></label>
-  <a class="chip view-chip" role="switch" aria-checked="false" href="board.html?top=1" data-top title="Show only tickets that are part of no other ticket">Top tickets only</a>
   <div class="search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" id="q" placeholder="Search tickets" aria-label="Search tickets"><kbd aria-hidden="true">/</kbd></div>
+  <label class="row top-switch" data-top-field><button type="button" class="switch" role="switch" aria-checked="false" data-top aria-labelledby="top-label" aria-describedby="top-count" title="Show only tickets that are part of no other ticket"></button><span id="top-label">Top tickets only</span><span class="meta muted" id="top-count" data-top-count></span></label>
  </div>
 
  <!-- LOADED: status rows (ORCH-576), drawn by board-rows.js with kit classes -->
