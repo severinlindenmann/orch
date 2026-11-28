@@ -473,7 +473,7 @@ function treeBranch(rows, index, section) {
   const sub = partsLine(t) || changesLine(t) || waitsLine(t) || (nextText ? h('p', {className:'meta ticket-sub truncate', title:nextText}, nextText) : null) || (helper?.line ? h('p', {className:'meta ticket-sub'}, helper.line) : null);
   const at = shown(t).status === 'done' ? window.DashHelpers.doneAt(t) : t.updated_at;
   const node = h('tr', {className:'ticket-row' + (row.depth ? ' child' : '') + (picked.has(t.id) ? ' is-picked' : ''), 'data-key':'tree-' + t.id},
-    pickCell(t), h('td', {className:'ticket-cell'}, h('div', {className:'ticket-line'},
+    pickCell(t), h('td', {className:'ticket-cell title-cell'}, h('div', {className:'ticket-line'},
       row.children ? h('button', {type:'button', className:'btn ghost icon sm', 'data-action':'tree', 'data-ticket':t.id, 'aria-expanded':open, 'aria-label':(open ? 'Collapse ' : 'Expand ') + clean(t.title)}, iconEl('down')) : null,
       h('a', {href:ticketOpenHref(t), className:'truncate', title:clean(t.title)}, window.DashHelpers.keyTag(t, h), clean(t.title)), window.DashHelpers.kindTag(t, h), titleTag(t), prepareWord(t), row.parentMissing && !inRelease ? partOfTag(t) : null), sub),
     h('td', {className:'due-cell'}, dueCell(t)),

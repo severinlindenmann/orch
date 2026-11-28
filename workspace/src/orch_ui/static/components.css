@@ -61,7 +61,14 @@ kbd{display:inline-grid;place-items:center;min-width:24px;padding:2px 4px;border
 .teal{color:var(--brand)}
 .grid-2,.grid-3{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
-.truncate{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.truncate{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+/* FX-02 (owner, 28 Nov): a long title never widens its row, list or table. A cut title shrinks in a flex or grid row
+   (.truncate has min-width:0), and the table cell that holds it (.title-cell) takes the room the other columns leave,
+   not its text's width. The full title goes in the title attribute; the ticket itself shows it whole. */
+td.title-cell,th.title-cell{width:100%;max-width:0}
+.title-cell>*{min-width:0}
+.card-row,.list-row{min-width:0}  /* a row link in a card shrinks to the card, so its cut title gets the … and its state stays in view */
+.title-cell .truncate~*{flex:none;white-space:nowrap}  /* the short pieces beside it (kind, Part of …) keep their words on one line; the title gives way */
 .nobreak{white-space:nowrap}
 .numeric{text-align:right;font-variant-numeric:tabular-nums}
 /* App shell. Covers the new markup (.shell-body, details.workspace, .nav-label, .phone-toggle) and the

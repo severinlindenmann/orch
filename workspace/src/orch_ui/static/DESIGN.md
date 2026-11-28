@@ -350,6 +350,14 @@ Two levels only. Level 1 answers “What is happening, why does it matter, what 
 | Settings | Workspace name, helpers, notifications, dark appearance, access. Save feedback in place. | Technical and advanced settings under one “More settings” heading at the end of the tab, shown plainly (no fold, ORCH-1693). No redirecting tabs. |
 | Results | Typed visual preview, name, type, size, age; Open / Download / Copy link. | Full viewer, source view, remaining files. |
 
+**Long titles in rows (FX-02, owner 28 Nov).** A long title never widens a table, list, board or card row and never makes it scroll
+sideways. Every row that names a ticket cuts its title on one line with … (two lines only where a decision says so: Home's
+Finished outcome) and puts the full title in the `title` attribute; the ticket shows it whole. Use the master pieces, never a
+page rule: `.truncate` (it shrinks in a flex or grid row), `td.title-cell` for the table cell that holds the title (it takes the
+room the other columns leave; the short pieces beside the title keep their words), `.card-row` (shrinks to its card), and
+`UI.shortRow` (sets the tooltip itself). Gallery: `#g-long-title`. Click-through: `a-long-title.cjs` (a 199-character title on
+every page, 1440 / 1920 / 390 and beside the Focus panel at 40 % with the menu open and closed).
+
 ## File and result previews (BP-30–37)
 
 Every type gets a real, useful representation, not merely a filename. `.preview-body` reserves 192 px in the reference collection; area pages can use `aspect-ratio` for their known media dimensions. Board thumbnails are at least 64×64. One file gets a larger inline frame; more than six files gets six thumbnails plus a “+N more files” tile and a type filter. The reference gallery deliberately shows all types at once for inspection.
