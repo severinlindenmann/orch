@@ -60,6 +60,8 @@ const MEASURE = head => {
     const tall = (box || e).getBoundingClientRect().height;
     if (!whole && tall > line * 2 + 6) problems.push(`the title in ${where(e)} takes ${Math.round(tall / line)} lines`);
     if (box && (box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1)) {
+      // the title comes first in its row: the pieces beside it give way before it shrinks to "P…"
+      if (box.clientWidth < 96) problems.push(`the title in ${where(e)} keeps only ${box.clientWidth} px`);
       let tip = null;
       for (let p = e; p && p !== root; p = p.parentElement) if (p.getAttribute('title')) { tip = p.getAttribute('title'); break; }
       if (!tip || !tip.includes(head)) problems.push(`the cut title in ${where(e)} has no tooltip with the full title`);

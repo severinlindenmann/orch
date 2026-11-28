@@ -355,7 +355,7 @@ Two levels only. Level 1 answers “What is happening, why does it matter, what 
 sideways. Every row that names a ticket cuts its title on one line with … (two lines only where a decision says so: Home's
 Finished outcome) and puts the full title in the `title` attribute; the ticket shows it whole. Use the master pieces, never a
 page rule: `.truncate` (it shrinks in a flex or grid row), `td.title-cell` for the table cell that holds the title (it takes the
-room the other columns leave; the short pieces beside the title keep their words), `.card-row` (shrinks to its card), and
+room the other columns leave; chips beside the title stay whole, a `.meta` text beside it such as Part of … gives way first), `.card-row` (shrinks to its card), and
 `UI.shortRow` (sets the tooltip itself). Gallery: `#g-long-title`. Click-through: `a-long-title.cjs` (a 199-character title on
 every page, 1440 / 1920 / 390 and beside the Focus panel at 40 % with the menu open and closed).
 

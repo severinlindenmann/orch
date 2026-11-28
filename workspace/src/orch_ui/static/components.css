@@ -68,7 +68,8 @@ kbd{display:inline-grid;place-items:center;min-width:24px;padding:2px 4px;border
 td.title-cell,th.title-cell{width:100%;max-width:0}
 .title-cell>*{min-width:0}
 .card-row,.list-row{min-width:0}  /* a row link in a card shrinks to the card, so its cut title gets the … and its state stays in view */
-.title-cell .truncate~*{flex:none;white-space:nowrap}  /* the short pieces beside it (kind, Part of …) keep their words on one line; the title gives way */
+.title-cell .truncate~*{flex:none;white-space:nowrap}  /* the chips beside it (Epic, Prepared) stay whole */
+.title-cell .truncate~.meta{flex:0 4 auto;min-width:48px;max-width:45%;overflow:hidden;text-overflow:ellipsis}  /* a text beside it (Part of …) gives way first, as .tile-part-of */
 .nobreak{white-space:nowrap}
 .numeric{text-align:right;font-variant-numeric:tabular-nums}
 /* App shell. Covers the new markup (.shell-body, details.workspace, .nav-label, .phone-toggle) and the
