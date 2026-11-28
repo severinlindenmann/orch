@@ -2384,6 +2384,8 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
    ticket reads in one column, its properties stay on the full page, and the deck keeps the one filled button. A phone
    shows the panel in the card's place; Close or Back brings the card back. */
 .review-layout.with-ticket>.review-rail{display:none}
+/* beside an open ticket the card's column is narrower: the Waiting / groups / Answered row keeps to one line, so the card under it stays at its height */
+.review-layout.with-ticket [data-review-nav] .segmented .btn{padding-inline:8px;gap:4px}
 @media (min-width:721px){.review-layout.with-ticket,.review-layout.with-ticket:has(.swipe.pairing){grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s5)}
  .review-ticket{position:sticky;top:calc(var(--topbar-height) + var(--s4));max-height:calc(100dvh - var(--topbar-height) - var(--s6))}}
 @media (max-width:720px){.review-layout.with-ticket>.review-main{display:none}}

@@ -982,7 +982,7 @@ function mountReview(main) {
     const empty = () => reviewExtraRows().length ? {title:'No other cards', text:'What waits for you is listed above.'} : null;
     // nav: the switch stands above the Reviewer's blocks of Answered; compare:false: no Compare in the kit's own lists (O-06)
     const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, compare:false, empty, extra:() => reviewExtraRows().length, startId:want ? decodeURIComponent(want[1]) : null, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), notNow:snapshot ? undefined : reviewNotNow, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
-    mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListOpen.clear(); reviewPanelWas = null; reviewMotionWas = null; reviewPanelGoing = null; reviewGroup = ''; page.destroy(); }, page});
+    mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListOpen.clear(); reviewPanelWas = null; reviewMotionWas = null; reviewPanelGoing = null; reviewMainFrom = null; reviewGroup = ''; page.destroy(); }, page});
   });
   mountReviewPanel(main);
 }
@@ -1010,6 +1010,15 @@ function reviewKeepPlace(main) {
 // beside the card, a panel tab (Ticket / Chat / What the helper does) and the blocks of Answered fade in a few px.
 // Only after a click or a key (never on the page's first paint, a refresh or a poll); still with reduced motion.
 let reviewPanelGoing = null, reviewMotionWas = null;  // {node, rect, x, y}: the panel a Close or Esc is taking away
+// The card beside it (improved again 28 Nov): the ticket is wider than the list, so the card's column moves when the
+// ticket opens or closes. It glides from where it stood to where it stands now (the master's flip, slide only) and
+// never jumps. Where it stood is measured at the click or key, in page coordinates (the shell scrolls while it paints).
+let reviewMainFrom = null;  // {left, top, width, height, at}
+function reviewMainTake() {
+  const m = typeof document === 'object' && document.querySelector ? document.querySelector('[data-key="review-main"]') : null;
+  const r = m?.getBoundingClientRect?.();
+  reviewMainFrom = r?.width ? {left:r.left, top:r.top + (window.scrollY || 0), width:r.width, height:r.height, at:Date.now()} : null;
+}
 function reviewPanelWay() { return reviewNarrow() ? {x:0, y:8} : {x:-16, y:0}; }
 function reviewPanelTake() {
   const p = typeof document === 'object' && document.querySelector ? document.querySelector('[data-key="review-ticket"]') : null;
@@ -1022,6 +1031,9 @@ function reviewMotion(main, open) {
   const o = window.orch;
   if (!was || !o?.reveal) return false;
   const panel = main.querySelector('[data-key="review-ticket"]'), side = main.querySelector('[data-key="review-side"]');
+  const from = reviewMainFrom; reviewMainFrom = null;
+  if (!!open !== !!was.open && from && Date.now() - from.at < 1500 && o.flip && !reviewNarrow())
+    o.flip(main.querySelector('[data-key="review-main"]'), {left:from.left, top:from.top - (window.scrollY || 0), width:from.width, height:from.height}, {scale:false});
   if (open && !was.open && panel) o.reveal(panel, {panel:true, ...reviewPanelWay()});
   else if (open && panel && (open !== was.open || now.tab !== was.tab)) o.reveal(panel.querySelector('.review-ticket-b') || panel, {y:4});
   if (!open && was.open) {
@@ -1034,7 +1046,7 @@ function reviewMotion(main, open) {
 }
 function reviewCloseTicket() {
   if (typeof location === 'undefined' || !reviewTicketId()) return false;
-  reviewPanelTake();
+  reviewPanelTake(); reviewMainTake();
   reviewKeepY = {y:typeof window !== 'undefined' ? window.scrollY || 0 : 0, at:Date.now()};
   location.hash = reviewTicketHref('');
   return true;
@@ -1043,7 +1055,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   // a click that opens, closes or changes the ticket beside the card: remember where the page stands
   document.addEventListener('click', e => {
     const a = e.target.closest?.('a[href^="#review"]');
-    if (a && typeof route === 'function' && route().kind === 'review' && (/[?&]ticket=/.test(a.getAttribute('href')) || reviewTicketId())) reviewKeepY = {y:window.scrollY || 0, at:Date.now()};
+    if (a && typeof route === 'function' && route().kind === 'review' && (/[?&]ticket=/.test(a.getAttribute('href')) || reviewTicketId())) { reviewKeepY = {y:window.scrollY || 0, at:Date.now()}; reviewMainTake(); }
     if (a && a.closest('[data-key="review-ticket-close"]')) reviewPanelTake();  // W-039: it leaves the way it came
     // Waiting / Answered (also the empty page's "See answers"): the page's own blocks follow the view on screen
     if (e.target.closest?.('[data-review-nav],[data-review-host]')) setTimeout(() => { if (reviewViewNow() !== reviewView && typeof route === 'function' && route().kind === 'review') render(); }, 0);
