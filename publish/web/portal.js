@@ -283,7 +283,7 @@
     const files = items.reduce((n, w) => n + (Number(w.files) || 0), 0);
     const apps = items.reduce((n, w) => n + (Number(w.apps) || 0), 0);
     const pending = items.filter(w => w.pending);
-    view.innerHTML = head('Your workspaces', items.length ? `${plural(items.length, 'workspace', 'workspaces')} · ${plural(files, 'encrypted file', 'encrypted files')} · ${plural(apps, 'app', 'apps')}` : '') +
+    view.innerHTML = head('Workspaces', items.length ? `${plural(items.length, 'workspace', 'workspaces')} · ${plural(files, 'encrypted file', 'encrypted files')} · ${plural(apps, 'app', 'apps')}` : '') +
       (pending.length ? `<section class="card"><div class="card-h"><h2>Waiting for your approval<span class="muted"> · ${pending.length}</span></h2></div>${items.map((w,i) => w.pending ? reviewCard(w,i) : '').join('')}</section>` : '') +
       (items.length ? `<section class="card"><div class="card-h"><h2>Workspaces<span class="muted"> · ${items.length}</span></h2></div>${items.map((w,i) => {
         const r = w.rights || {};
@@ -312,7 +312,7 @@
     const editor = document.createElement('div'); editor.id = 'editor'; editor.className = 'editor';
     button.closest('.workspace-entry').append(editor); button.setAttribute('aria-expanded', 'true');
     editingId = workspace.id;
-    editor.innerHTML = `<form class="form workspace-edit" novalidate><div class="field-spaced">${fields(workspace)}</div><div class="actions"><button class="primary" type="submit">Save changes</button><button class="quiet" type="button" data-cancel>Cancel</button></div><section class="danger-zone"><h3>Danger zone</h3><div class="actions"><button class="small" type="button" data-new-token>Make a new access key</button><button class="danger small" type="button" data-delete>Delete workspace</button></div></section></form>`;
+    editor.innerHTML = `<form class="form workspace-edit" novalidate><div class="field-spaced">${fields(workspace)}</div><div class="actions"><button class="primary" type="submit">Save changes</button><button class="quiet" type="button" data-cancel>Cancel</button></div><section class="danger-zone"><h3>Danger zone</h3><div class="actions"><button class="small" type="button" data-new-token>Replace access key</button><button class="danger small" type="button" data-delete>Remove workspace</button></div></section></form>`;
     const form = editor.querySelector('form');
     form.elements.name.focus();
     form.scrollIntoView({ block: 'nearest' });
@@ -325,7 +325,7 @@
       await render(); notify('Workspace saved.');
     });
     form.querySelector('[data-new-token]').addEventListener('click', async () => {
-      if (!await confirmDialog('Make a new access key?', 'The current key stops working and you must reconnect this workspace.', 'Make new key')) return;
+      if (!await confirmDialog('Replace the access key?', 'The current key stops working and you must reconnect this workspace.', 'Replace access key')) return;
       void run(form, async () => {
         const result = await api(`${path('workspaces', workspace.id)}/token`, 'POST');
         readyData = { ...result, id: workspace.id, name: workspace.name, renewed: true };
@@ -333,8 +333,8 @@
       });
     });
     form.querySelector('[data-delete]').addEventListener('click', async () => {
-      if (!await confirmDialog(`Delete “${workspace.name}”?`, 'Its files and apps are removed. This cannot be undone.', 'Delete workspace')) return;
-      void run(form, async () => { await api(path('workspaces', workspace.id), 'DELETE'); editingId = ''; await render(); notify('Workspace deleted.'); });
+      if (!await confirmDialog(`Remove “${workspace.name}”?`, 'Its files and apps are removed. This cannot be undone.', 'Remove workspace')) return;
+      void run(form, async () => { await api(path('workspaces', workspace.id), 'DELETE'); editingId = ''; await render(); notify('Workspace removed.'); });
     });
   }
 
@@ -406,7 +406,7 @@
     list.sort((a, b) => expMs(a.rows[0]) - expMs(b.rows[0]));
     const all = !next;
     const row = f => `<article class="item card-row" data-row>${icon('lock')}<div class="grow"><h3>${esc(size(f.size))} · ${esc(expiry(f.expires_at))}</h3><p class="meta">${esc(shared(f.created_at))}</p></div>${menu(`Manage this file from ${workspaceName(f.workspace)}`, `<button class="danger" data-delete="${esc(f.id)}">Delete…</button>`)}</article>`;
-    view.innerHTML = head('Encrypted files', '') + (items.length ? `<p class="meta">${all ? plural(items.length, 'file', 'files') : `Showing ${items.length} of ${total}`} · soonest to expire first</p>` : '') +
+    view.innerHTML = head('Files', '') + (items.length ? `<p class="meta">${all ? plural(items.length, 'file', 'files') : `Showing ${items.length} of ${total}`} · soonest to expire first</p>` : '') +
       (items.length ? `<section class="card">${list.map(g => {
         const count = all ? g.rows.length : Math.max(g.rows.length, Number(workspaces.find(w => w.id === g.id)?.files) || 0);
         const bytes = g.rows.reduce((n, f) => n + (Number(f.size) || 0), 0);
@@ -547,7 +547,7 @@ export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">$
       if (route === 'api') showApi();
       if (route === 'workspaces') showWorkspaces(workspaces);
       if (route === 'add') {
-        view.innerHTML = head('Add a workspace', '') + `<form class="card form form-body" novalidate>${fields({}, true)}<div class="actions"><button class="primary" type="submit">Create workspace</button><a class="button quiet" href="#workspaces">Cancel</a></div></form>`;
+        view.innerHTML = head('Add workspace', '') + `<form class="card form form-body" novalidate>${fields({}, true)}<div class="actions"><button class="primary" type="submit">Create workspace</button><a class="button quiet" href="#workspaces">Cancel</a></div></form>`;
         const form = view.querySelector('form');
         form.elements.name.focus();
         bindSave(form, async body => {
