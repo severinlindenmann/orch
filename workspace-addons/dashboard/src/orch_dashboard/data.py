@@ -2364,11 +2364,17 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
         # link and has no saved key here gets no Copy link: the plain address would not open it.
         auth = bool(a["auth"]) if "auth" in a else not a.get("public", False)
         link = a.get("link") if auth else a.get("url")
-        ok = isinstance(link, str) and re.fullmatch(
-            r"https?://[A-Za-z0-9.:\[\]-]+(/(?!a/)[A-Za-z0-9._~-]+)*/a/"
-            + re.escape(name)
-            + (r"/\?token=[A-Za-z0-9_-]{16,128}" if auth else ""),
-            link,
+        # a public app lives under the saved publish address (as files do); the private address is not saved here
+        public = a.get("reach") != "private"
+        ok = (
+            (not public or (bool(base) and isinstance(link, str) and link.startswith(f"{base}/a/{name}")))
+            and isinstance(link, str)
+            and re.fullmatch(
+                r"https?://[A-Za-z0-9.:\[\]-]+(/(?!a/)[A-Za-z0-9._~-]+)*/a/"
+                + re.escape(name)
+                + (r"/\?token=[A-Za-z0-9_-]{16,128}" if auth else ""),
+                link,
+            )
         )
         apps.append(
             {
