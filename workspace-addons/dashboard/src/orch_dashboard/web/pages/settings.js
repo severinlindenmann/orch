@@ -2058,7 +2058,12 @@ async function loadSharedLinks() {
 async function appAction(control) {
   if (snapshot || control.disabled) return;
   const app = sharedApps?.find(a => a.name === control.dataset.appName);
-  if (!app) { window.orch.toast('That app is not in the list any more. Reload the page.', 'error'); return; }
+  if (!app) {   // the list changed since it was drawn: read it again, then say so
+    await loadSharedLinks();
+    if (shownAddon()) await loadAddon(shownAddon());
+    window.orch.toast('That app is not in the list any more.', 'error');
+    return;
+  }
   if (control.dataset.native === 'app-copy') {
     if (!app.copy) { window.orch.toast('This app has no link saved on this computer.', 'error'); return; }
     if (await window.UI.copyText(app.link)) window.orch.toast('Link copied.', 'ok'); else window.UI.showLink(app.link);
