@@ -97,6 +97,9 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
    place. No row edits the list: every row is dragged in place and has its own '…' (.nav-row-menu), quiet until the row
    is pointed at or holds the keyboard. A dragged row fades; a line marks the place. */
 .nav-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px}
+/* The grip of a row a person can drag (a ticket's task rows, O-12): quiet, and not shown where nothing hovers. */
+.menu-grip{display:grid;place-items:center;flex:none;width:18px;color:var(--text-faint)}
+@media(hover:none){.menu-grip{display:none}}
 .nav-row-own>.nav-item{padding-right:40px}
 .nav-row>.nav-row-menu{position:absolute;right:4px;top:0;bottom:0;margin-block:auto;height:28px}
 .nav-row-more{cursor:pointer}
