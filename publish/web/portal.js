@@ -197,7 +197,7 @@
   }
 
   const checks = {
-    name: v => (v.trim() ? '' : 'Enter a name for this workspace.'),
+    name: v => (v.trim() ? '' : 'Enter a workspace name.'),
     description: v => (v.length > 280 ? 'Use at most 280 characters.' : /[\r\n]/.test(v) ? 'Keep it on one line.' : ''),
     tags: v => {
       const list = v.split(',').map(t => t.trim()).filter(Boolean);
@@ -289,8 +289,8 @@
       (pending.length ? `<section class="card" id="approvals"><div class="card-h"><h2 tabindex="-1">Needs your OK<span class="muted"> · ${pending.length}</span></h2></div>${items.map((w,i) => w.pending ? reviewCard(w,i) : '').join('')}</section>` : '') +
       (items.length ? `<section class="card"><div class="card-h"><h2>Workspaces<span class="muted"> · ${items.length}</span></h2><span class="meta muted">${esc(plural(files, 'encrypted file', 'encrypted files'))} · ${esc(plural(apps, 'app', 'apps'))}</span></div>${items.map((w,i) => {
         const r = w.rights || {};
-        const labels = [w.description || 'No description yet.', plural(Number(w.files)||0,'file','files'), plural(Number(w.apps)||0,'app','apps'), r.permanent && 'Permanent files', r.files && 'Temporary files', r.apps && 'Apps', r.public ? 'Internet apps may open without an access link' : 'Internet apps require an access link'].filter(Boolean);
-        return `<div class="workspace-entry"><div class="card-row" data-row>${icon('workspace')}<div class="grow"><h3>${esc(w.name)} ${w.pending ? '<span class="chip outline">Needs your OK</span>' : ''}</h3><p class="meta">${esc(labels.join(' · '))}</p><div class="row">${(w.tags || []).map(t => `<span class="chip outline">${esc(t)}</span>`).join('')}</div>${!w.pending && flash[w.id] ? `<p class="review-done" role="status" tabindex="-1">${esc(flash[w.id])}</p>` : ''}</div><button class="small" data-edit="${i}" data-edit-id="${esc(w.id)}" aria-expanded="false" aria-label="Edit ${esc(w.name)}">Edit</button></div></div>`;
+        const labels = [plural(Number(w.files)||0,'file','files'), plural(Number(w.apps)||0,'app','apps'), r.permanent && 'Permanent files', r.files && 'Temporary files', r.apps && 'Apps', r.public ? 'Internet apps may open without an access link' : 'Internet apps require an access link'].filter(Boolean);
+        return `<div class="workspace-entry"><div class="card-row" data-row>${icon('workspace')}<div class="grow"><h3>${esc(w.name)} ${w.pending ? '<span class="chip outline">Needs your OK</span>' : ''}</h3><p class="meta">${esc(w.description || 'No description yet.')}</p><div class="row">${labels.map((label, index) => `<span class="chip ${r.public && index === labels.length - 1 ? 'warning' : 'outline'}">${esc(label)}</span>`).join('')}</div><div class="row">${(w.tags || []).map(t => `<span class="chip outline">${esc(t)}</span>`).join('')}</div>${!w.pending && flash[w.id] ? `<p class="review-done" role="status" tabindex="-1">${esc(flash[w.id])}</p>` : ''}</div><button class="small" data-edit="${i}" data-edit-id="${esc(w.id)}" aria-expanded="false" aria-label="Edit ${esc(w.name)}">Edit</button></div></div>`;
       }).join('')}</section>` : '<section class="card empty"><h2>No workspaces yet</h2><div class="actions space-top"><a class="button primary" href="#add">Add your first workspace</a></div></section>');
     view.querySelector('[data-jump-approvals]')?.addEventListener('click', e => { e.preventDefault(); const h = view.querySelector('#approvals h2'); h?.scrollIntoView({ block: 'start' }); h?.focus(); });
     view.querySelectorAll('[data-review]').forEach(box => bindReview(box, items[Number(box.dataset.review)]));
@@ -315,8 +315,9 @@
     const editor = document.createElement('div'); editor.id = 'editor'; editor.className = 'editor';
     button.closest('.workspace-entry').append(editor); button.setAttribute('aria-expanded', 'true');
     editingId = workspace.id;
-    editor.innerHTML = `<form class="form workspace-edit" novalidate><div class="field-spaced">${fields(workspace)}</div><div class="actions"><button class="primary" type="submit">Save changes</button><button class="quiet" type="button" data-cancel>Cancel</button></div><section class="danger-zone"><h3>Danger zone</h3><div class="actions"><button class="small" type="button" data-new-token>Replace access key</button><button class="danger small" type="button" data-delete>Remove workspace</button></div></section></form>`;
+    editor.innerHTML = `<form class="form workspace-edit" novalidate><div class="field-spaced"><div class="field"><label for="workspace-id">Workspace ID</label><div class="row"><input id="workspace-id" readonly value="${esc(workspace.id)}"><button class="small" type="button" data-copy-id>Copy</button></div></div>${fields(workspace)}</div><div class="actions"><button class="primary" type="submit">Save changes</button><button class="quiet" type="button" data-cancel>Cancel</button></div><section class="danger-zone"><h3>Danger zone</h3><div class="actions"><button class="small" type="button" data-new-token>Replace access key</button><button class="danger small" type="button" data-delete>Remove workspace</button></div></section></form>`;
     const form = editor.querySelector('form');
+    form.querySelector('[data-copy-id]').addEventListener('click', () => copy(workspace.id));
     form.elements.name.focus();
     form.scrollIntoView({ block: 'nearest' });
     form.querySelector('[data-cancel]').addEventListener('click', () => closeEditor(workspace.id));
@@ -357,7 +358,7 @@
 
   function showReady() {
     if (!readyData) {
-      view.innerHTML = head('This setup link was already used', '') + '<p><a href="#workspaces">Back to workspaces</a></p>';
+      view.innerHTML = head('Setup details are no longer shown here', '') + '<p><a href="#workspaces">Back to workspaces</a></p>';
       return;
     }
     const name = readyData.name || 'Your workspace';
@@ -383,7 +384,7 @@
   function shared(value) {
     const date = new Date(value);
     if (!value || Number.isNaN(date.getTime())) return '';
-    return 'Shared ' + date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    return 'Shared ' + date.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
   }
   function size(bytes) {
     const value = Number(bytes);
@@ -409,12 +410,12 @@
     list.sort((a, b) => expMs(a.rows[0]) - expMs(b.rows[0]));
     const all = !next;
     const row = f => `<article class="item card-row" data-row>${icon('lock')}<div class="grow"><h3>${esc(size(f.size))} · ${esc(expiry(f.expires_at))}</h3><p class="meta">${esc(shared(f.created_at))}</p></div>${menu(`Manage this file from ${workspaceName(f.workspace)}`, `<button class="danger" data-delete="${esc(f.id)}">Delete…</button>`)}</article>`;
-    view.innerHTML = head('Files', '') + (items.length ? `<p class="meta">${all ? plural(items.length, 'file', 'files') : `Showing ${items.length} of ${total}`} · soonest to expire first</p>` : '') +
+    view.innerHTML = head('Files', 'File names and contents are encrypted. Not even the admin can read them.') + (items.length ? `<p class="meta">${all ? plural(items.length, 'file', 'files') : `Showing ${items.length} of ${total}`} · soonest to expire first</p>` : '') +
       (items.length ? `<section class="card">${list.map(g => {
         const count = all ? g.rows.length : Math.max(g.rows.length, Number(workspaces.find(w => w.id === g.id)?.files) || 0);
         const bytes = g.rows.reduce((n, f) => n + (Number(f.size) || 0), 0);
         return `<section class="flat-section"><div class="card-h"><h2>${esc(workspaceName(g.id))} <span class="meta">${esc(plural(count, 'file', 'files'))}${all ? ` · ${esc(size(bytes))}` : ''} · ${esc(expiry(g.rows[0].expires_at))}</span></h2></div><div class="fold-body">${g.rows.map(row).join('')}</div></section>`;
-      }).join('')}</section>${all ? '' : `<p class="load-more"><button class="small" id="more-files">Load more</button></p>`}` : '<section class="card empty"><h2>No files yet</h2></section>') + '<p class="section-note">File names and contents are encrypted. Not even the admin can read them.</p>';
+      }).join('')}</section>${all ? '' : `<p class="load-more"><button class="small" id="more-files">Load more</button></p>`}` : '<section class="card empty"><h2>No files yet</h2></section>');
     decorate(view);
     view.querySelector('#more-files')?.addEventListener('click', e => run(e.currentTarget.parentElement, async () => {
       const current = generation;
@@ -458,7 +459,7 @@
         return `<article class="app-card card-row" data-row>${icon('app')}<div class="grow"><h3>${esc(app.name)}</h3><p class="meta">${esc([workspaceName(app.workspace), app.reach === 'private' ? 'Private network' : 'Public', app.public ? 'open' : 'needs link', STACK[app.stack], STORE[app.store], expiry(app.expires_at)].filter(Boolean).join(' · '))}</p></div><span class="status ${app.status === 'running' ? 'running' : app.status === 'failed' ? 'failed' : ''}"><span class="dot" aria-hidden="true"></span>${esc(label)}</span>${main}${menu(`Manage ${app.name}`, `${app.status === 'stopped' ? '' : `<button data-app="${i}" data-action="restart">Restart</button>`}${app.status === 'running' ? `<button data-app="${i}" data-action="stop">Stop</button>` : ''}<button class="danger" data-app="${i}" data-action="delete">Delete…</button>`)}</article>`;
     };
     view.innerHTML = head('Apps', items.length ? summary : '') +
-      (items.length ? `<section class="card">${active.map(card).join('')}${stopped.length ? `<div class="card-h">Stopped · ${stopped.length}</div>${stopped.map(card).join('')}` : ''}</section>${next ? '<p class="load-more"><button id="more-apps">Load more</button></p>' : ''}` : '<section class="card empty"><h2>No apps yet</h2></section>');
+      (items.length ? `<section class="card">${active.map(card).join('')}${stopped.length ? `<div class="card-h">Stopped · ${stopped.length}</div>${stopped.map(card).join('')}` : ''}</section>${next ? '<p class="load-more"><button id="more-apps">Load more</button></p>' : ''}` : '<section class="card empty"><h2>No apps yet</h2><p>Apps published by your workspaces appear here.</p></section>');
     decorate(view);
     view.querySelector('#more-apps')?.addEventListener('click', e => run(e.currentTarget.parentElement, async () => {
       const current = generation;
@@ -507,7 +508,8 @@
     ];
     view.innerHTML = head('API reference', '') +
       `<section class="card"><div class="card-h"><h2>Server address</h2></div><div class="form-body"><code>${esc(address)}</code><pre>export ORCH_WORKSPACE='your-workspace-id'
-export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">${examples.map(([method,label,code]) => `<div class="flat-section"><div class="card-h"><span class="chip outline mono">${esc(method)}</span>${esc(label)}</div><div class="fold-body"><pre>${esc(code)}</pre></div></div>`).join('')}</section>`;
+export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">${examples.map(([method,label,code], i) => `<div class="flat-section"><div class="card-h"><span class="chip outline mono">${esc(method)}</span>${esc(label)}</div><div class="fold-body copy-wrap"><pre>${esc(code)}</pre><button class="small" data-example="${i}" aria-label="Copy ${esc(label.toLowerCase())} example">Copy</button></div></div>`).join('')}</section>`;
+    view.querySelectorAll('[data-example]').forEach(button => button.addEventListener('click', () => copy(examples[Number(button.dataset.example)][2])));
   }
 
   function loadingMarkup(route) {
