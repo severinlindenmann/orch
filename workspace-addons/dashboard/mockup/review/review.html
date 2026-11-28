@@ -96,30 +96,30 @@ function showEmpty(){productRail();document.querySelector('.page-heading p').tex
  document.querySelector('[data-show=deck] .meta').textContent='';
  document.getElementById('deck').replaceChildren(UI.pageEmpty({title:"You're up to date",text:'New cards appear here when a helper needs you.',step:{label:'See answers',onClick:()=>document.querySelector('[data-show="answered"]').click()}}));
  document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.nav-item .count,.tabbar .count').forEach(n=>n.remove());document.querySelector('.tabbar [aria-current]').setAttribute('aria-label','Review')})}
-/* ?decide=1 (ORCH-2182..2184): the decision-first card, and with more than 5 cards the three tiles over the deck (Quick
-   look, Short decision, Take your time); a tile starts a round of up to 5 that ends on "What you decided", as the product's
-   UI.reviewPage does. Nothing is saved in the mockup: answered cards only leave the tiles' counts. */
-const DF=new URLSearchParams(location.search).has('decide'),deckHost=document.getElementById('deck'),attn=document.createElement('div'),doneIds=new Set();let round=null,deckOpts=null;
-attn.className='review-attn';attn.hidden=true;
+/* W-038 improved 28 Nov (owner: "still add Waiting / Answered and add Quick look, Short decision and Take your time as
+   well"; ORCH-2184's groups): the three groups stand between Waiting and Answered with their counts, a group with 0 has
+   no button; a click shows only that group's cards (card and list), Waiting or Esc all again; the group's last answer
+   ends on "What you decided", as the product's UI.reviewPage does. ?decide=1: the decision-first card (ORCH-2182).
+   Nothing is saved in the mockup: answered cards only leave the counts. */
+const DF=new URLSearchParams(location.search).has('decide'),deckHost=document.getElementById('deck'),doneIds=new Set();let round=null,deckOpts=null;
 const GN=UI.review.GROUPS,gOf=it=>(it.attention&&it.attention.group)||'short',left=()=>items.filter(it=>!doneIds.has(it.id));
 const mkB=(cls,text,fn)=>{const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=text;b.onclick=fn;return b};
-function drawAttn(){if(!attn.isConnected)deckHost.before(attn);attn.replaceChildren();const all=left();if(!DF||(!round&&all.length<=UI.review.ROUND)){attn.hidden=true;return}attn.hidden=false;
- if(round){const b=document.createElement('div'),h=document.createElement('h2'),k=document.createElement('p');b.className='attn-round';h.className='attn-round-h';h.textContent=GN[round.group];
-  const g=document.createElement('span');g.className='grow';b.append(h,g,mkB('btn ghost sm','Back to the start',toStart));k.className='meta attn-keys';k.textContent='Keys: the numbers answer, J next card, K card before, U undo, Esc close';attn.append(b,k)}
- else{const h=document.createElement('h2');h.className='attn-h';h.textContent='Pick where to start';const due=all.filter(i=>i.due).sort((a,b)=>a.due.localeCompare(b.due))[0];
-  attn.append(h,UI.attentionTiles(Object.keys(GN).map(g=>{const m=all.filter(i=>gOf(i)===g);return {group:g,name:GN[g],count:m.length,hold:m.filter(i=>i.lane==='holds_up').length,deadline:due&&gOf(due)===g?'Next deadline: '+due.title.slice(0,48)+' · '+UI.review.fmtDue(due.due):''}}),{onPick:startRound}))}
- if(window.orch&&window.orch.enter)window.orch.enter(attn)}
+const navEl=document.querySelector('.review-main nav.segmented'),bWait=navEl.querySelector('[data-show="deck"]'),bAns=navEl.querySelector('[data-show="answered"]');
+const bGroups=Object.keys(GN).map(g=>{const b=mkB('btn sm',GN[g]+' ',()=>round&&round.group===g?toStart():startRound(g));b.dataset.show='deck';b.dataset.group=g;b.hidden=true;const m=document.createElement('span');m.className='meta';b.append(m);bAns.before(b);return b});
+function drawAttn(){const all=left(),ans=!document.getElementById('answered').hidden;bGroups.forEach(b=>{const n=all.filter(i=>gOf(i)===b.dataset.group).length;b.hidden=!n&&!(round&&round.group===b.dataset.group);b.lastChild.textContent=n?String(n):'';b.setAttribute('aria-pressed',String(!ans&&!!round&&round.group===b.dataset.group))});
+ bWait.setAttribute('aria-pressed',String(!ans&&!round));bAns.setAttribute('aria-pressed',String(ans))}
 function roundEnd(){const d=document.createElement('div'),h=document.createElement('h3');d.className='swipe-done attn-end';h.textContent='What you decided';d.append(h);
  if(round.decided.length){const ul=document.createElement('ul');ul.className='attn-decided';round.decided.forEach(x=>{const li=document.createElement('li'),t=document.createElement('span'),w=document.createElement('span');li.className='attn-decided-row';t.className='grow';t.textContent=x.title;w.className='meta';w.textContent=x.word;li.append(t,w);ul.append(li)});d.append(ul)}
  const rest=left(),l=Object.keys(GN).map(g=>[g,rest.filter(i=>gOf(i)===g).length]).filter(x=>x[1]);
  if(l.length){const p=document.createElement('p');p.className='attn-still';p.textContent='Still waiting: '+l.map(([g,n])=>n+' in '+GN[g]).join(', ');d.append(p)}
- const row=document.createElement('div'),nx=l.find(x=>x[0]===round.group)||l[0];row.className='row attn-end-acts';
- if(nx)row.append(mkB('btn primary','Next '+Math.min(UI.review.ROUND,nx[1])+' in '+GN[nx[0]],()=>startRound(nx[0])));row.append(mkB('btn outline','Back to the start',toStart));d.append(row);
- setTimeout(()=>{if(window.orch&&window.orch.enter)window.orch.enter(d)});return d}
+ const row=document.createElement('div'),nx=l[0];row.className='row attn-end-acts';
+ if(nx)row.append(mkB('btn primary','Next: '+GN[nx[0]],()=>startRound(nx[0])));row.append(mkB('btn outline','All waiting',toStart));d.append(row);
+ drawAttn();setTimeout(()=>{if(window.orch&&window.orch.enter)window.orch.enter(d)});return d}
 function mkDeck(list){deckHost.replaceChildren();deck=UI.swipeDeck(deckHost,list,{...deckOpts,...(round?{endView:roundEnd,onEscape:toStart}:{})});drawAttn();setTimeout(()=>{drawSide();drawTicket()});deckHost.focus({preventScroll:true})}
-function startRound(g){round={group:g,decided:[]};mkDeck(left().filter(i=>gOf(i)===g).slice(0,UI.review.ROUND))}
+function showDeck(){document.getElementById('deck').hidden=false;document.getElementById('answered').hidden=true;['review-accepted','review-closed'].forEach(id=>{document.getElementById(id).hidden=true})}
+function startRound(g){round={group:g,decided:[]};showDeck();mkDeck(left().filter(i=>gOf(i)===g))}
 function toStart(){round=null;mkDeck(left())}
-const decided=(it,v,note)=>{doneIds.add(it.id);if(round)round.decided.push({title:it.title,word:v==='ok'?(note&&note.ideas?UI.ideasWord(note.ideas,it.ideas.length):it.okLabel||'Looks good'):v==='no'?(it.noLabel||(it.kind==='check'?'Send back':"Don't do")):'Comment'})};
+const decided=(it,v,note)=>{doneIds.add(it.id);setTimeout(drawAttn);if(round)round.decided.push({title:it.title,word:v==='ok'?(note&&note.ideas?UI.ideasWord(note.ideas,it.ideas.length):it.okLabel||'Looks good'):v==='no'?(it.noLabel||(it.kind==='check'?'Send back':"Don't do")):'Comment'})};
 if(new URLSearchParams(location.search).has('empty'))showEmpty();else{if(items.length===1){productRail();document.querySelector('.page-heading p').textContent='1 thing needs you.';document.querySelector('[data-show=deck] .meta').textContent='1'}if(DF&&items.length>1)productRail();/* as the product: the deck in the wide column, the All cards list beside it */deckOpts={mode:'desk',listTitle:'Needs you',compare:false,/* O-06: no Compare in the deck's own lists either */onDecide:decided,decisionFirst:new URLSearchParams(location.search).has('decide'),/* ?decide=1: the decision-first card (ORCH-2182) */attach:{voice:true,accept:['png','jpg','jpeg','gif','webp','txt','md','csv','webm','ogg','m4a'],maxFiles:10,maxBytes:25*1024*1024,attachLabel:'Add file'},onNote:async()=>({ok:true}),onRun:it=>it.run&&it.run.class==='login'?Promise.resolve({ok:true,in_terminal:true,terminal:'t_term01'}):new Promise(r=>setTimeout(()=>r({ok:true,exit:0,output:'workflow.reviewer_look = on (was off)'}),1200)),onShowTerminal:()=>{},ticketLink:it=>it.ticketId?(DF?'?decide=1&':'?')+'ticket='+encodeURIComponent(it.ticketId):'',/* ORCH-2185 (?decide=1): Ask about this and Watch the helper in More open the panel's Chat / helper tab */moreItems:DF?it=>it.ticketId?[{label:'Ask about this',icon:'comment',href:'?decide=1&ticket='+encodeURIComponent(it.ticketId)+'&tab=chat&ask='+encodeURIComponent(it.text||it.title||'')},{label:'Watch the helper',icon:'code',href:'?decide=1&ticket='+encodeURIComponent(it.ticketId)+'&tab=helper'}]:[]:undefined,onChange:()=>setTimeout(()=>{drawSide();drawTicket()})};deck=UI.swipeDeck(deckHost,items,deckOpts);drawAttn()}
 /* Answered (ORCH-172): records from the master (UI.answerRecord): ticket key and title on every card, tiles about 344x216, a click or Enter opens one large */
 const ans=document.getElementById('answered'),fu=(e,r)=>'assets/'+String(r).split('/').pop(),tk=()=>'../ticket/ticket.html',ago=h=>Date.now()-h*36e5;
@@ -127,9 +127,9 @@ const ans=document.getElementById('answered'),fu=(e,r)=>'assets/'+String(r).spli
  {id:'a2',ticket:'DT-51',ticket_key:'DT-51',ticket_title:'Weekly report for the café',text:'Is the weekly report ready to send to the team? It covers sales, the survey and the new opening hours.',by:'Severin',via:'phone',at:ago(3),card:{kind:'check',preview:{type:'doc',heading:'What was done',paras:['Read all 48 survey answers from 1 to 12 November and grouped them by topic. 40 praise the friendly team; 29 ask for Sunday opening.','Wrote the weekly report with sales, the survey and a proposal to try Sunday 9 to 13 for four weeks.','Smaller points: waiting time on Saturday, oat milk, a second card reader.']}},decision:{action:'approve',summary:'Looks good'}},
  {id:'a3',ticket:'DT-52',ticket_key:'DT-52',ticket_title:'Export button name',text:'Which name for the export button?',by:'Severin',via:'dashboard',at:ago(26),card:{kind:'choice',preview:{type:'options',options:[{id:'Export',title:'Export'},{id:'Download',title:'Download'}]}},decision:{action:'use',picked:'Download'}}
 ].forEach(e=>ans.append(UI.answerRecord(e,{fileUrl:fu,ticketHref:tk})));
-document.querySelectorAll('[data-show]').forEach(b=>b.onclick=()=>{const v=b.dataset.show;document.querySelectorAll('[data-show]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));document.getElementById('deck').hidden=v!=='deck';ans.hidden=v!=='answered';
+[bWait,bAns].forEach(b=>b.onclick=()=>{const v=b.dataset.show;if(round){round=null;mkDeck(left())}document.getElementById('deck').hidden=v!=='deck';ans.hidden=v!=='answered';drawAttn();
  /* W-036: Answered starts with what the Reviewer did, then what closed by itself (W-043), then your own answers */
- ['review-accepted','review-closed'].forEach(id=>{document.getElementById(id).hidden=v!=='answered'});attn.hidden=v!=='deck'||!attn.childElementCount;drawSide()});
+ ['review-accepted','review-closed'].forEach(id=>{document.getElementById(id).hidden=v!=='answered'});drawSide()});
 /* ORCH-1804 draft (?ticket=<id>): "Open ticket" on a card shows its ticket beside the deck, in place of All cards. The product
    draws the ticket page itself (dashboard detail()) in the panel; the mockup shows its top lines. It follows the card on screen. */
 const tp=new URLSearchParams(location.search).get('ticket'),lay=document.querySelector('.review-layout');let tpanel=null;
