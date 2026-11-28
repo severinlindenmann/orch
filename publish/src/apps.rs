@@ -568,6 +568,72 @@ async fn deploy_inner(
     }))
 }
 
+/// New settings for a deployed app, no upload (PATCH /v1/apps/<name>). The row is written under the app lock with
+/// the same rules as a deploy: a new private link when one is asked for, when the link is turned on, or when the
+/// app moves between the private network and the internet; a new secret address when reach or auth changes.
+/// Access is read from the row on every request, so the change holds from the next request on.
+pub async fn settings(
+    st: &State,
+    w: &Workspace,
+    name: &str,
+    reach: Option<String>,
+    needs_link: Option<bool>,
+    new_token: bool,
+    expires_at: Option<Option<String>>,
+) -> ApiResult<Value> {
+    let _g = st.app_lock.lock().await;
+    let e = match db::get_app(&st.db.lock().unwrap(), name)? {
+        Some(a) if a.workspace == w.id => a,
+        _ => return Err(ApiError::not_found("No such app.")),
+    };
+    let reach = reach.unwrap_or_else(|| e.reach.clone());
+    let auth = needs_link.unwrap_or(!e.public);
+    if reach == "private" && st.cfg.private_url.is_none() {
+        return Err(ApiError::invalid(
+            "This server has no private-network address.",
+        ));
+    }
+    if reach != "private" && !auth && !w.rights.public {
+        return Err(ApiError::forbidden(
+            "This workspace may not make public apps.",
+        ));
+    }
+    if new_token && !auth {
+        return Err(ApiError::invalid(
+            "This app opens without a private link, so it has no link to renew.",
+        ));
+    }
+    let moved = e.reach != reach;
+    let mut view_token = None;
+    let mut hash = e.view_token_hash.clone().filter(|h| !h.is_empty());
+    if auth && (hash.is_none() || new_token || moved) {
+        let t = util::rand_token("apv_", 16);
+        hash = Some(util::sha256_hex(&t));
+        view_token = Some(t);
+    }
+    if !auth {
+        hash = None;
+    }
+    let cap_nonce = if e.reach == reach && e.public == !auth {
+        e.cap_nonce.clone()
+    } else {
+        util::rand_token("", 16)
+    };
+    let row = AppRow {
+        public: !auth,
+        reach,
+        view_token_hash: hash,
+        cap_nonce,
+        expires_at: expires_at.unwrap_or_else(|| e.expires_at.clone()),
+        updated_at: util::now(),
+        ..e
+    };
+    db::put_app(&st.db.lock().unwrap(), &row, &util::now())?;
+    let mut out = app_json(st, &row);
+    out["view_token"] = json!(view_token);
+    Ok(out)
+}
+
 pub fn status_of(st: &State, a: &AppRow) -> &'static str {
     if a.status == "stopped" {
         "stopped"
