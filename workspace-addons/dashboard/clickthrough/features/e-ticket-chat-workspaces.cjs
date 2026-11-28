@@ -9,7 +9,7 @@ const path = require('node:path');
 
 module.exports = {
   name: 'Ticket chat: add a workspace, member chips, names on messages, chat info and remove',
-  covers: ['group.add', 'group.remove', 'group.say', 'page:chat'],
+  covers: ['group.add', 'group.remove', 'group.say', 'chat.read', 'page:chat'],
   async run({ page, open, reload, act, must, text, orch, orchAsPerson, python, workspace, standins, until, addonOff, shot }) {
     const r = standins.relay;
     // on every time: an earlier click-through on this lane may have turned the relay off and kept its connection

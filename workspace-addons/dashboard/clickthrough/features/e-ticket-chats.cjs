@@ -1,28 +1,30 @@
 // Chats page, Ticket chats (team chat step 1, ORCH-1168): a ticket of its own gets a helper's line and a question
 // (written with orch as the stand-in helper). The person opens Chats, sees the ticket under Ticket chats with its
-// unread count, opens the chat (it is marked read), writes to the helper, answers the question in the chat and sees
+// open question (no number: only what another workspace wrote is unread, O-18 of 28 Nov), opens the chat, writes to the helper, answers the question in the chat and sees
 // the answer under Decided in the ticket beside the chat. At phone width the list comes first, then the chat with a
 // back button. The ticket page's Ticket chat leads to the same chat. Everything survives a reload.
 module.exports = {
   name: 'Chats page: ticket chats, answer a question, Decided',
-  covers: ['page:chat', 'chat.read', 'chat.say', 'answer'],
+  covers: ['page:chat', 'chat.say', 'answer'],
   async run({ page, open, reload, act, must, text, orch, until, shot }) {
     await open('#chat');
     const tid = JSON.parse(orch('ticket', 'new', 'Launch the trail shoe', '--json')).id;
     orch('ticket', 'tidy', tid, 'Launch the trail shoe', '--description', 'New trail shoe in shops on 3 March.', '--done-when', 'Shoe in shops, campaign live');
     orch('chat', 'reply', 'The poster draft is ready. One choice before the print:', '--ticket', tid);
     orch('ask', tid, 'Which colour leads the campaign?', '--option', 'Glacier blue', '--option', 'Moss', '--recommend', 'Glacier blue');
-    await until(s => (s.ticket_chats || []).some(r => r.id === tid && r.unread >= 2), 'the ticket chat with 2 unread');
+    await until(s => (s.ticket_chats || []).some(r => r.id === tid && r.open_questions >= 1 && r.unread === 0), 'the ticket chat with its open question and nothing unread');
 
-    // the list: the ticket under Ticket chats, with its unread count
+    // the list: the ticket under Ticket chats; its question says Needs you, and this workspace's own helper lines are
+    // no unread number (O-18: the number is what another workspace wrote; e-ticket-chat-workspaces has that)
     await reload();
     const row = page.locator(`.chat-list-row[data-id="${tid}"]`);
     await row.waitFor();
     must(/^tickets$/i.test((await page.locator('[data-key="ticket-chats-heading"]').innerText()).trim()), 'there is no Tickets heading in the list');
-    must(/2/.test(await row.locator('.count').innerText()), 'the row does not show 2 unread');
+    must(/Needs you/.test(await row.innerText()), 'the row does not say Needs you for its open question');
+    must(!(await row.locator('.count').count()), "the row counts this workspace's own helper lines as unread");
 
-    // open it: the helper's line, the question card, the ticket beside the chat; it is marked read
-    await act('chat.read', () => row.click());
+    // open it: the helper's line, the question card, the ticket beside the chat
+    await row.click();
     must(/#chat\/t_/.test(await page.evaluate(() => location.hash)), 'the address is not the ticket chat');
     const main = await text();
     must(main.includes('The poster draft is ready.'), "the helper's line is not in the chat");
