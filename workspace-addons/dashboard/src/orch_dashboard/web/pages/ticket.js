@@ -2046,7 +2046,7 @@ function ticketParts(t, children) {
   if (!children.length) return add && holds && !window.DashHelpers.parentOf(tickets(), t) ? h('div', {className:'row', 'data-key':'parts-add'}, add) : null;
   // ORCH-37: in a release, an epic's row says how far its own tickets are ("Epic · 2 of 4 done").
   const epicLine = child => { if (!t.release || !child.epic) return null; const kids = window.DashHelpers.childrenOf(tickets(), child); return h('span', {className:'meta'}, kids.filter(k => k.status === 'done').length + ' of ' + kids.length + ' parts done'); };
-  return card('parts', t.release ? 'Tickets in this release' : t.epic ? 'Parts' : 'Sub-tickets', children.filter(c => c.status === 'done').length + ' of ' + children.length + ' done', [children.map(child => h('a', {className:'card-row ticket-part', href:href(child.id)}, h('span', {className:'grow'}, window.DashHelpers.keyTag(child, h), clean(child.title)), epicLine(child), statusChip(child), h('span', {'aria-hidden':'true'}, '›'))), add]);
+  return card('parts', t.release ? 'Tickets in this release' : t.epic ? 'Parts' : 'Sub-tickets', children.filter(c => c.status === 'done').length + ' of ' + children.length + ' done', [children.map(child => h('a', {className:'card-row ticket-part', href:href(child.id)}, h('span', {className:'grow truncate', title:clean((child.key ? child.key + ' ' : '') + child.title)}, window.DashHelpers.keyTag(child, h), clean(child.title)), epicLine(child), statusChip(child), h('span', {'aria-hidden':'true'}, '›'))), add]);
 }
 const ticketPlanEditing = new Set();
 function ticketRenameStep(child) {
@@ -2937,13 +2937,20 @@ function ticketDoneClick(t) {
 // Superseded for the ticket that replaces it, so both end in "…"). The lane it is in now is ticked (draft A).
 function ticketMoveItems(t, prefix = 'ticket-move-') {
   const here = window.DashHelpers.laneOf(t, t.status, questions(t).length > 0);
-  return MOVE_CHOICES.map(([lane, label]) => {
-    const on = lane === here;
-    const node = h('button', {type:'button', className:'menu-item', role:'menuitemradio', 'aria-checked':String(on), 'data-key':prefix + lane},
-      h('span', {className:'menu-tick', 'aria-hidden':'true'}, on ? iconEl('check') : null), h('span', {className:'grow'}, label + (['blocked', 'superseded'].includes(lane) ? '…' : '')));
-    node.onclick = e => { e?.currentTarget?.closest?.('details')?.removeAttribute('open'); return on ? undefined : lane === 'done' ? ticketDoneClick(ticketOf(t.id) || t) : moveToLane(t.id, lane); };  // the ticket as it is now: the page keeps this handler across redraws
-    return node;
-  });
+  const closing = new Set(['done', 'dropped', 'superseded']);
+  return ['Open', 'Closing'].map(group => h('div', {role:'group', 'aria-label':group},
+    h('p', {className:'eyebrow'}, group),
+    MOVE_CHOICES.filter(([lane]) => closing.has(lane) === (group === 'Closing')).map(([lane, label]) => {
+      const on = lane === here;
+      const hint = on ? 'Current state' : lane === 'blocked' ? 'Asks when and why' : lane === 'superseded' ? 'Asks which ticket replaces it' : '';
+      const tone = {active:'working', blocked:'idle', review:'needs', done:'ok', dropped:'idle', superseded:'idle'}[lane] || 'idle';
+      const node = h('button', {type:'button', className:'menu-item', role:'menuitemradio', 'aria-checked':String(on), disabled:on ? '' : null, 'data-key':prefix + lane},
+        h('span', {className:'dot ' + tone, 'aria-hidden':'true'}),
+        h('span', {className:'grow'}, h('span', {}, label), hint ? h('span', {className:'meta'}, ' · ' + hint) : null),
+        h('span', {className:'menu-tick', 'aria-hidden':'true'}, on ? iconEl('check') : null));
+      node.onclick = e => { if (on) return; e?.currentTarget?.closest?.('details')?.removeAttribute('open'); return lane === 'done' ? ticketDoneClick(ticketOf(t.id) || t) : moveToLane(t.id, lane); };
+      return node;
+    })));
 }
 // The one Actions menu (draft A): "Move to" and "This ticket" side by side; "For developers" under them while a helper runs.
 function ticketActionsMenu(t, run) {
@@ -3175,7 +3182,7 @@ function inlineField(t, field) {
   const plain = field !== 'title', setDue = field === 'due' && !shown;
   const node = el('button', 'ed' + (plain ? ' ed-plain' : '') + (setDue ? ' ed-link' : shown ? '' : ' empty-v') + (MULTILINE.includes(field) ? ' preserve-lines' : '') + (field === 'title' ? ' ed-title' : ''), setDue ? 'Set a due date' : shown || FIELD_HINT[field]);
   if (plain && !setDue) node.append(iconEl('pencil'));
-  Object.assign(node, {type:'button', title:MULTILINE.includes(field) ? 'Click to change · Enter saves, Shift+Enter new line' : 'Click to change'});
+  Object.assign(node, {type:'button', title:(field === 'title' && shown ? shown + ' · ' : '') + (MULTILINE.includes(field) ? 'Click to change · Enter saves, Shift+Enter new line' : 'Click to change')});
   node.append(el('span', 'sr-only', ', change ' + FIELD_LABEL[field]));  // spoken after the words on screen (label in name, #2243)
   Object.assign(node.dataset, {action:'inline', field, ticket:t.id});
   host.append(node);

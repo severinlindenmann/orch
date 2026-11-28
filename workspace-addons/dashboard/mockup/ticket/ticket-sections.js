@@ -170,4 +170,31 @@
   });
 
   window.ticketRefresh(new URLSearchParams(location.search).get('state')||'loaded');
+
+  // O-11: the same grouped Move to choices as the product. Only this demo's mark changes.
+  const statePill = document.querySelector('.strip-kicker .pill');
+  if (statePill) {
+    const menu = el('details', 'menu ticket-pill-menu'), summary = el('summary', statePill.className, statePill.textContent);
+    summary.setAttribute('aria-label', 'Move this ticket'); summary.setAttribute('aria-haspopup', 'menu');
+    const pop = el('div', 'menu-pop'); pop.setAttribute('role', 'menu'); pop.setAttribute('aria-label', 'Move to');
+    const choices = [['open','Backlog','idle'], ['ready','To do','idle'], ['active','Working','working'], ['blocked','Waiting','idle','Asks when and why'], ['review','Review','needs'], ['done','Done','ok'], ['dropped',"Won't do",'idle'], ['superseded','Superseded','idle','Asks which ticket replaces it']];
+    let current = choices.find(c => c[1] === statePill.textContent.trim())?.[0] || 'active';
+    function drawMove() {
+      pop.replaceChildren();
+      for (const [label, rows] of [['Open', choices.slice(0,5)], ['Closing', choices.slice(5)]]) {
+        const group = el('div'); group.setAttribute('role','group'); group.setAttribute('aria-label',label); group.append(el('p','eyebrow',label));
+        rows.forEach(([id, word, tone, hint]) => {
+          const b = el('button','menu-item'); b.type='button'; b.setAttribute('role','menuitemradio'); b.setAttribute('aria-checked',String(id === current)); b.disabled=id === current;
+          const dot=el('span','dot '+tone); dot.setAttribute('aria-hidden','true'); b.append(dot,el('span','grow',word));
+          if (id === current || hint) b.append(el('span','meta',id === current ? 'Current state ✓' : hint));
+          b.onclick=()=>{if(hint){UI.toast(hint+'. Open the running product to complete this change.');return;}current=id;summary.textContent=word;menu.open=false;drawMove();};group.append(b);
+        }); pop.append(group);
+      }
+    }
+    statePill.replaceWith(menu);menu.append(summary,pop);drawMove();
+  }
+  if (new URLSearchParams(location.search).has('missing')) {
+    const main=document.querySelector('main'), section=el('section','not-found');
+    section.append(el('h1','','This ticket is not here')); const link=el('a','btn primary','Go to Tickets');link.href='../board/list.html';section.append(link);main?.replaceChildren(section);
+  }
 })();

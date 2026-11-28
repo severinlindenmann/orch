@@ -2701,6 +2701,7 @@ button.status-row-none{color:var(--text-muted)}
 .status-rows .ticket-tile:hover,.status-rows .ticket-tile:focus-within{border-color:var(--border-strong);border-left-color:var(--c)}
 .status-rows .ticket-tile:has(.menu[open]){z-index:5}
 .status-rows .tile-title{margin:0;font-size:14px;font-weight:500;line-height:20px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.status-rows .tile-title>.truncate{display:block}  /* FX-02: a one-line title inside the clamp gets its … (text-overflow needs a block box) */
 .status-rows .tile-title a{color:var(--text);text-decoration:none}
 .status-rows .tile-title a:hover{text-decoration:underline;text-underline-offset:2px}
 .status-rows .tile-title .key{font-size:11px;line-height:1;margin-right:6px;color:var(--text-faint)}

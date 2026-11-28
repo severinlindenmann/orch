@@ -447,10 +447,16 @@ function ticketNext(t) {
 }
 function ticketMenu(t, scope) {
   if (snapshot) return null;
-  const menu = statusControl(t, scope), summary = menu.querySelector('summary');
-  summary.replaceChildren(iconEl('more'));
-  summary.className = 'btn ghost icon sm move-button';
-  return menu;
+  return h('details', {className:'menu status-menu', 'data-key':'status-menu-' + scope + '-' + t.id},
+    h('summary', {className:'btn ghost icon sm move-button', 'aria-label':'Actions for ' + clean(t.title)}, iconEl('more')),
+    h('div', {className:'menu-pop', role:'menu', 'aria-label':'Ticket actions'}, ticketMenuStart(t, scope), h('a', {className:'menu-item', role:'menuitem', href:href(t.id)}, 'Open ticket'), statusItems(t, scope)));
+}
+// Use the same Start control and cost words as the ticket, inside the menu only.
+function ticketMenuStart(t, scope) {
+  if (snapshot || !['open', 'ready'].includes(shown(t).status) || needsList().some(row => row.ticket === t.id && window.DashHelpers.isNotice(row)) || state?.runs?.[t.id]?.running || typeof startHost !== 'function') return null;
+  return h('div', {role:'group', 'aria-label':'Start helper'},
+    h('p', {className:'meta'}, window.DashHelpers.startCostWords(t)),
+    startHost(t, 'menu-start-' + scope + '-' + t.id));
 }
 // Status badge of a table row: icon + the shared word (Backlog, To do, Working, Needs you, Waiting, Check, Done, ...).
 const STATUS_BADGE = {open:['○', 'todo'], ready:['○', 'todo'], active:['◉', 'working'], waiting:['!', 'needs'], blocked:['◷', 'todo'], review:['◇', 'review'], done:['✓', 'done'], dropped:['–', 'todo'], superseded:['→', 'todo']};
@@ -492,12 +498,12 @@ function treeBranch(rows, index, section) {
   const inRelease = String(section || '').startsWith('release:');
   // O-14 D: with Top tickets only a ticket says what is inside it; a sub-ticket whose parent sits in another group
   // always names that parent beside its title (never only when nothing else was to say)
-  const sub = partsLine(t) || changesLine(t) || waitsLine(t) || (nextText ? h('p', {className:'meta ticket-sub'}, nextText) : null) || (helper?.line ? h('p', {className:'meta ticket-sub'}, helper.line) : null);
+  const sub = partsLine(t) || changesLine(t) || waitsLine(t) || (nextText ? h('p', {className:'meta ticket-sub truncate', title:nextText}, nextText) : null) || (helper?.line ? h('p', {className:'meta ticket-sub'}, helper.line) : null);
   const at = shown(t).status === 'done' ? window.DashHelpers.doneAt(t) : t.updated_at;
   const node = h('tr', {className:'ticket-row' + (row.depth ? ' child' : '') + (picked.has(t.id) ? ' is-picked' : ''), 'data-key':'tree-' + t.id},
-    pickCell(t), h('td', {className:'ticket-cell'}, h('div', {className:'ticket-line'},
+    pickCell(t), h('td', {className:'ticket-cell title-cell'}, h('div', {className:'ticket-line'},
       row.children ? h('button', {type:'button', className:'btn ghost icon sm', 'data-action':'tree', 'data-ticket':t.id, 'aria-expanded':open, 'aria-label':(open ? 'Collapse ' : 'Expand ') + clean(t.title)}, iconEl('down')) : null,
-      h('a', {href:ticketOpenHref(t)}, window.DashHelpers.keyTag(t, h), clean(t.title)), window.DashHelpers.kindTag(t, h), titleTag(t), prepareWord(t), row.parentMissing && !inRelease ? partOfTag(t) : null), sub),
+      h('a', {href:ticketOpenHref(t), className:'truncate', title:clean(t.title)}, window.DashHelpers.keyTag(t, h), clean(t.title)), window.DashHelpers.kindTag(t, h), titleTag(t), prepareWord(t), row.parentMissing && !inRelease ? partOfTag(t) : null), sub),
     h('td', {className:'due-cell'}, dueCell(t)),
     h('td', {className:'steps'}, stepsCell(t, row)),
     h('td', {className:'numeric spend-cell'}, spendCell(t)),
@@ -662,7 +668,7 @@ function boardCard(t, lane = '') {
       (kind && parts.length) ? boardPartsBar(t, parts, open) : tasks.length ? h('span', {className:'tile-num', title:window.DashHelpers.stepsText(done, tasks.length)}, done + '/' + tasks.length + ' tasks') : null,
       late ? h('span', {className:'tile-late', title:dueText(t), 'aria-label':dueText(t)}, iconEl('clock')) : null,
       boardSignal(t, lane, parts), partOf, h('span', {className:'grow'}),
-      snapshot ? null : h('details', {className:'menu', 'data-key':'card-menu-' + t.id}, h('summary', {className:'tile-icon move-button', 'aria-label':'Move ' + clean(t.title) + ' to another column'}, iconEl('more')), h('div', {className:'menu-pop', role:'menu'}, statusItems(t, 'card', BOARD_MOVES), laneOrderItems(t, lane)))),
+      snapshot ? null : h('details', {className:'menu', 'data-key':'card-menu-' + t.id}, h('summary', {className:'tile-icon move-button', 'aria-label':'Move ' + clean(t.title) + ' to another column'}, iconEl('more')), h('div', {className:'menu-pop', role:'menu'}, ticketMenuStart(t, 'card'), statusItems(t, 'card', BOARD_MOVES), laneOrderItems(t, lane)))),
     open ? h('div', {className:'tile-parts', 'data-key':'tile-parts-' + t.id}, parts.map(p => h('a', {className:'tile-part', href:href(p.id)},
       boardDot(boardLane(p)), window.DashHelpers.keyTag(p, h), h('span', {className:'grow tile-part-title'}, clean(p.title)), h('span', {className:'meta'}, boardLaneName(boardLane(p))))),
       h('button', {type:'button', className:'tile-link', 'data-action':'board-scope', 'data-ticket':t.id}, 'Show them on the board')) : null);
@@ -1201,10 +1207,15 @@ function phoneList(visible, always = false) {
       rows:cut.map(row => ({key:typeof row.ticket.key === 'string' ? row.ticket.key : '', title:clean(row.ticket.title), href:ticketOpenHref(row.ticket), child:row.depth > 0,
         fact:[window.DashHelpers.kindWord(row.ticket), partsWords(row.ticket), shortFact(row.ticket, row), row.parentMissing && !isRel ? partOfWords(row.ticket) : ''].filter(Boolean).join(' · '), side:shortSide(row.ticket), dataKey:'short-' + row.ticket.id})),
       more:!all && (cut.length < shownRows.length || fetchMore) ? {label:Math.max(shownRows.length - cut.length, total - cut.length) + ' more', onClick:() => { phoneMore.add(status); render(); }} : null});
-    sec.querySelectorAll('.short-row').forEach(rowEl => rowEl.addEventListener('click', e => {
-      if (e.target.closest('a,button')) return;
+    sec.querySelectorAll('.short-title').forEach(title => title.classList.add('truncate'));
+    sec.querySelectorAll('.short-row').forEach(rowEl => {
+      const t = cut.find(row => 'short-' + row.ticket.id === rowEl.dataset.key)?.ticket;
+      if (t && !snapshot) rowEl.querySelector('.short-side')?.append(ticketMenu(t, 'short'));
+      rowEl.addEventListener('click', e => {
+      if (e.target.closest('a,button,summary,details')) return;
       const link = rowEl.querySelector('a.short-title'); if (link) location.hash = link.getAttribute('href');
-    }));
+      });
+    });
     sec.querySelector('.card-h button')?.setAttribute('data-key', 'short-toggle-' + status);
     out.push(sec);
     if (all && !folded && (cut.length < shownRows.length || fetchMore)) out.push(moreMark('phone-' + status, shownRows.length - cut.length, fetchMore));
@@ -1247,11 +1258,11 @@ const calDueRow = t => calRow(t, [name(t.owner), calWord(t), CAL().time(t.due) ?
   calTone(t) === 'today' ? chip('Today', 'warning') : null);
 const calMore = (day, n) => h('button', {type:'button', className:'btn ghost xs cal-more', 'data-action':'cal-day', 'data-day':day, 'data-key':'cal-more-' + day}, '+' + n + ' more');
 const calNumText = day => CAL().num(day) === 1 ? '1 ' + CAL().dayShort(day).split(' ')[2] : String(CAL().num(day));
-const calDayHead = (text, isToday) => h('header', {className:'cal-dhead'}, h('span', {className:'cal-num'}, text), isToday ? h('span', {className:'cal-tag'}, 'Today') : null);
+const calDayHead = (text, isToday) => h('header', {className:'cal-dhead'}, h('span', {className:'cal-num'}, text), isToday ? h('span', {className:'cal-tag nobreak'}, 'Today') : null);
 // The date beside a day's list (week rows and phone): Fri / 20 / Today.
 function calDate(day, plan) {
   const rel = day === plan.today ? 'Today' : day === CAL().add(plan.today, 1) ? 'Tomorrow' : '';
-  return h('header', {className:'cal-date'}, h('span', {className:'cal-dow'}, CAL().DOW[CAL().dow(day)]), h('span', {className:'cal-dnum'}, String(CAL().num(day))), rel ? h('span', {className:'cal-rel'}, rel) : null);
+  return h('header', {className:'cal-date'}, h('span', {className:'cal-dow'}, CAL().DOW[CAL().dow(day)]), h('span', {className:'cal-dnum'}, String(CAL().num(day))), rel ? h('span', {className:'cal-rel nobreak'}, rel) : null);
 }
 function calDayBody(d, when) {
   if (when === 'past') return d.items.length ? h('button', {type:'button', className:'btn ghost xs cal-done', 'data-action':'cal-day', 'data-day':d.day, 'data-key':'cal-done-' + d.day}, window.UI.statusIcon('done'), d.items.length + ' done') : null;
@@ -1268,7 +1279,7 @@ function calMonthGrid(plan) {
     h('div', {className:'cal-head', 'aria-hidden':'true'}, h('span', {}), CAL().DOW.slice(0, 5).map(d => h('span', {}, d)), h('span', {}, 'Weekend')),
     plan.weeks.map(w => h('section', {className:'cal-row', 'data-when':w.when, 'aria-label':w.name, 'data-key':'cal-row-' + w.mon},
       h('button', {type:'button', className:'cal-wk', title:'Show this week', 'data-action':'cal-week', 'data-day':w.mon, 'data-key':'cal-wk-' + w.mon},
-        h('strong', {}, w.name), w.name === w.range ? null : h('span', {className:'meta'}, w.range), h('span', {className:'meta'}, w.counts)),
+        h('strong', {}, w.name), w.name === w.range ? null : h('span', {className:'meta'}, w.range), h('span', {className:'meta'}, calEmptyMonth(plan) ? '' : w.counts)),
       w.days.slice(0, 5).map(d => calCell(d, w.when)), calWeekend(w.days[5], w.days[6], w.when))));
 }
 function calWeekRows(plan) {
@@ -1302,16 +1313,17 @@ function calPhone(plan) {
     out.push(days.length ? h('div', {className:'card cal-pdays', 'data-key':'cal-pdays-' + w.mon}, days.map(d => { const show = CAL().cut(d.items);
       return h('section', {className:'cal-prow', 'data-today':d.today ? '' : null, 'aria-label':CAL().dayLong(d.day), 'data-key':'cal-prow-' + d.day}, calDate(d.day, plan),
         h('div', {className:'cal-plist'}, show.map(t => calChip(t, {word:true, at:'p'})), d.items.length > show.length ? calMore(d.day, d.items.length - show.length) : null)); }))
-      : h('p', {className:'meta cal-none', 'data-key':'cal-pnone-' + w.mon}, 'Nothing due'));
+      : calEmptyMonth(plan) ? null : h('p', {className:'meta cal-none', 'data-key':'cal-pnone-' + w.mon}, 'Nothing due'));
   }
   return h('div', {className:'phone-only cal-phone', 'data-key':'cal-phone'}, out);
 }
+const calEmptyMonth = plan => plan.mode === 'month' && !plan.weeks.some(w => w.days.some(d => d.all));
 const calPlan = visible => CAL().plan(visible, {now:now(), mode:calMode, day:calDay, statusOf:t => shown(t).status});
 function calendarView(visible) {
   const plan = calPlan(visible), unit = plan.mode === 'week' ? 'week' : 'month';
   const step = (dir, label, glyph) => h('button', {type:'button', className:'btn outline icon sm', 'aria-label':label + ' ' + unit, 'data-action':'cal-step', 'data-dir':String(dir), 'data-key':'cal-step-' + dir}, iconEl(glyph));
   const bar = h('div', {className:'cal-bar', 'data-key':'cal-bar'},
-    h('div', {className:'cal-nav'}, step(-1, 'Previous', 'chevron-left'), step(1, 'Next', 'chevron-right'), h('button', {type:'button', className:'btn outline sm', 'data-action':'cal-today', 'data-key':'cal-today'}, 'Today')),
+    h('div', {className:'cal-nav'}, step(-1, 'Previous', 'chevron-left'), step(1, 'Next', 'chevron-right'), h('button', {type:'button', className:'btn outline sm nobreak', 'data-action':'cal-today', 'data-key':'cal-today'}, h('span', {className:'nobreak'}, 'Today'))),
     h('h2', {className:'t-sect cal-title', 'aria-live':'polite', 'data-key':'cal-title'}, plan.title), h('span', {className:'grow'}),
     h('div', {className:'view-toggle', role:'group', 'aria-label':'How much to show', 'data-key':'cal-modes'}, [['month', 'Month'], ['week', 'Week']].map(([id, label]) =>
       h('button', {type:'button', className:'btn ghost seg', 'aria-pressed':plan.mode === id, 'data-action':'cal-mode', 'data-mode':id, 'data-key':'cal-mode-' + id}, label))));
@@ -1319,6 +1331,7 @@ function calendarView(visible) {
   const nodate = n ? h('p', {className:'cal-nodate', 'data-key':'cal-nodate'}, h('span', {}, (n === 1 ? '1 ticket has' : n + ' tickets have') + ' no due date, so ' + (n === 1 ? 'it is' : 'they are') + ' not on the calendar.'),
     h('button', {type:'button', className:'btn ghost sm', 'data-action':'view', 'data-view':'list', 'data-key':'cal-to-list'}, 'Show them in the list')) : null;
   return h('div', {className:'cal-page', 'data-key':'calendar'}, bar,
+    calEmptyMonth(plan) ? h('p', {className:'meta cal-none', 'data-key':'cal-empty-month'}, 'Nothing due in ' + plan.title.replace(/ \d{4}$/, '')) : null,
     h('div', {className:'cal-body', 'data-key':'cal-body'}, calLane(plan), plan.mode === 'week' ? calWeekRows(plan) : calMonthGrid(plan), calPhone(plan)), nodate);
 }
 // "+N more", a past day's "1 done": that day's whole list in a side sheet (full width on the phone).
@@ -1480,7 +1493,6 @@ async function startTriage(e) {
     : 'The Triage ticket is open, but the helper did not start: ' + run.text, run.ok || run.queued ? 'ok' : 'error');
 }
 function ticketNotFound() {
-  return fragment(h('section', {className:'not-found', 'data-key':'not-found'}, iconEl('search'), heading("We couldn't find that ticket", 'It may have been dropped or the link is old.'), h('div', {className:'row ticket-not-found'},
-    h('a', {className:'btn primary', href:'#tickets'}, 'Go to Tickets'), snapshot ? null : button('New ticket', 'outline', () => openNewTicket()),
-    button('Search', 'outline', () => { location.hash = '#tickets'; render(); document.querySelector('[data-key="ticket-search"]')?.focus(); }))));
+  return fragment(h('section', {className:'not-found', 'data-key':'not-found'}, iconEl('search'), heading('This ticket is not here'),
+    h('a', {className:'btn primary', href:'#tickets'}, 'Go to Tickets')));
 }

@@ -21,7 +21,8 @@ function ctx(extra = {}) {
     button:(label, cls, fn) => { const b = h('button', {className:'btn ' + cls}, label); b.onclick = fn; return b; }, heading:(t, s) => h('header', {}, t, s), href:id => '#ticket/' + id, render(){}, time:v => kit.UI.stamp(v), parse:v => new Date(v), now:() => new Date('2026-11-14T12:00:00Z'), today:() => '2026-11-14',
     act:async (op, args) => { acts.push([op, args]); return {ok:true}; }, ...extra};
   c.toasts = toasts; c.acts = acts;
-  vm.createContext(c); vm.runInContext(read('pages/ticket.js'), c); vm.runInContext(read('pages/home.js'), c); return c;
+  vm.createContext(c); vm.runInContext(read('pages/ticket.js'), c); vm.runInContext(read('pages/home.js'), c);
+  vm.runInContext(read('pages/tickets.js').match(/function isStuck\(t\) \{[\s\S]*?\n\}/)[0], c); return c;
 }
 const done = (id, title, at, note, by = 'agent:claude') => ({id, title, status:'done', done_at:at, history:[{at, by, text:'Status review -> done'}],
   checklist:[{id:'c1', text:'Do it', done:true, evidence:[{type:'note', summary:note, text:'', at}]}]});
@@ -109,7 +110,7 @@ test('O-01 D: Home lists blocked work first, one line and one action each; quest
   assert.deepEqual(kinds, ['login', 'addon', 'start', 'stopped', 'stopped', 'stopped'], 'a tool that stopped, a service work needs, a helper that cannot start, then the work that stopped');
   // each row: one line and exactly one action
   const actions = n => nodes(n).filter(x => x.tag === 'button' || (x.tag === 'a' && /\bbtn\b/.test(x.attrs.className || ''))).map(text);
-  assert.deepEqual(nodes(blocked).filter(n => n.attrs?.['data-blocked']).map(actions), [['Sign in'], ['Restart'], ['Try again'], ['Open'], ['Merge'], ['Remind']]);
+  assert.deepEqual(nodes(blocked).filter(n => n.attrs?.['data-blocked']).map(actions), [['Sign in'], ['Restart'], ['Try again'], ['Open'], ['Merge #131'], ['Remind']]);
   assert.match(text(key(page, 'need-core:permission:t3')), /waits for your OK on its screen\.PIL-3 ?Book the room/);
   assert.match(text(key(page, 'start-failed-t7')), /could not start: .*PIL-7 ?Translate the flyer/);
   assert.match(text(key(page, 'need-services:failing-web')), /Shop preview keeps stopping\. It is needed for: PIL-3\./, 'W-054 A: a failing service that work depends on is said on Home, with Restart');
@@ -134,7 +135,7 @@ test('O-01 D: Home lists blocked work first, one line and one action each; quest
   // the order of the page
   const order = ['blocked', 'review-line', 'tiles', 'finished-today', 'needs-notes-card'].map(k => nodes(page).findIndex(n => n.attrs?.['data-key'] === k));
   assert.deepEqual(order, order.slice().sort((a, b) => a - b)); assert.ok(order.every(i => i > -1));
-  assert.equal(text(key(page, 'tiles')), '2 in progress0 helpers working1 not started0 finished today', 'the numbers are one row');
+  assert.equal(text(key(page, 'tiles')), '2 in progress0 helpers working · 0 stuck1 not started0 finished today', 'the numbers are one row');
 });
 test('O-01 D: with nothing blocked Home says so in one line; Open Review is the one filled button; nothing waiting says that too', () => {
   const {tickets, rows, state} = BUSY();
@@ -154,13 +155,13 @@ test('O-01 D: with nothing blocked Home says so in one line; Open Review is the 
 test('O-01 D: the blocked rows act: Merge merges that pull request, Remind sends the fixed words, Try again starts the helper', async () => {
   const {tickets, rows, state} = BUSY(), c = homeCtx(tickets, rows, state), page = c.home();
   const btn = (row, label) => nodes(key(page, row)).find(n => n.tag === 'button' && text(n) === label);
-  await btn('need-core:unmerged:t4', 'Merge').onclick();
+  await btn('need-core:unmerged:t4', 'Merge #131').onclick();
   assert.equal(JSON.stringify(c.acts.at(-1)), JSON.stringify(['pull.merge', {ticket:'t4', url:'https://github.com/acme/shop/pull/131', head:'a'.repeat(40)}]));
   await btn('need-core:idle:t5', 'Remind').onclick();
   assert.equal(c.acts.at(-2)[0], 'run.send'); assert.equal(c.acts.at(-1)[0], 'run.start');
   await btn('start-failed-t7', 'Try again').onclick();
   assert.equal(JSON.stringify(c.acts.at(-1)), JSON.stringify(['run.start', {ticket:'t7'}]));
-  assert.match(btn('need-core:unmerged:t4', 'Merge').attrs.className, /outline/, 'a merge is never the filled button of the overview');
+  assert.match(btn('need-core:unmerged:t4', 'Merge #131').attrs.className, /outline/, 'a merge is never the filled button of the overview');
   // a read-only copy offers no change, only the way to the ticket
   const copy = homeCtx(tickets, rows, state, {snapshot:true}).home();
   assert.ok(!nodes(key(copy, 'blocked')).some(n => n.tag === 'button'));
@@ -180,7 +181,7 @@ test('O-01 D: Finished is the five newest finished tickets, each one title and o
   assert.equal(text(key(fin, 'finished-result-kp2')), 'Entwurf liegt in start.md', 'the summary stands in for a missing outcome (ORCH-2297)');
   const said = key(fin, 'finished-result-long');
   assert.ok(text(said).length <= 111 && /^Sales are up eight percent/.test(text(said)), 'one short result');
-  assert.match(said.attrs.className, /truncate/, 'one line');
+  assert.match(said.attrs.className, /tile-t/, 'the master two-line text clamp');
   assert.match(text(key(fin, 'finished-done')), /Done tickets/);
   assert.ok(!key(page, 'what-changed'), 'no second list of finished work below');
   assert.match(text(key(page, 'tile-finished-today')), /^4 finished today$/);
@@ -250,4 +251,11 @@ test('W-054 A: Home names a service only through the add-on’s own row (work de
   const svc = homeCtx(tickets, [], {services:[{addon:'sync', running:false}, {addon:'mail', running:false, idle:true}]}, {addons:() => [{name:'sync', dashboard:{label:'sync'}}]}).home();
   assert.equal(text(key(svc, 'background')), 'Sync has stopped.Its work waits. Your tickets and everything else still work.Start Sync');
   assert.equal(key(svc, 'background').attrs['data-blocked'], 'service');
+});
+
+ test('W-021: the count names working helpers even at zero and links Stuck to its list', () => {
+  const c = ctx(), row = c.homeNumbers(19, 4, 2, 0, 8);
+  assert.match(text(row), /0 helpers working · 8 stuck/);
+  assert.equal(nodes(row).find(n => n.attrs['data-key'] === 'tile-stuck').attrs.href, '#tickets?view=stuck');
+  assert.match(text(c.homeNumbers(1, 0, 0, 1, 0)), /1 helper working · 0 stuck/);
 });

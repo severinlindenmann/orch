@@ -279,3 +279,16 @@ test('a live row cut short while the page shows the ticket keeps the last whole 
   // a ticket never drawn whole still waits behind the skeleton
   assert.ok(keyed(nodes(c.detail({id:'t_two', title:'Other', status:'active', slim:true})), 'skeleton'));
 });
+
+test('O-11: Move to groups states, marks and disables the current state, and explains questions', () => {
+  const c = ctx(), t = {...base, status:'active'};
+  const groups = c.ticketMoveItems(t);
+  assert.deepEqual(Array.from(groups, n => n.attrs['aria-label']), ['Open', 'Closing']);
+  const all = groups.flatMap(nodes), current = keyed(all, 'ticket-move-active');
+  assert.equal(current.attrs['aria-checked'], 'true');
+  assert.equal(current.attrs.disabled, '');
+  current.onclick({}); assert.deepEqual(c.moves, []);
+  assert.match(text(keyed(all, 'ticket-move-blocked')), /Asks when and why/);
+  assert.match(text(keyed(all, 'ticket-move-superseded')), /Asks which ticket replaces it/);
+  assert.deepEqual(nodes(groups[1]).filter(n => n.attrs.role === 'menuitemradio').map(n => n.attrs['data-key']), ['ticket-move-done', 'ticket-move-dropped', 'ticket-move-superseded']);
+});

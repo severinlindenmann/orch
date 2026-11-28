@@ -72,7 +72,13 @@ test('Home: a development build names no branch or commit id (report r-1118-0907
 
 test('Home: an update with no changes never says "Nothing to do for you" (report r-1124-0536)', () => {
   const t = text(homeNote({state:'updated', from:'orch develop 1', to:'orch develop 2', changes:[]}));
-  assert.doesNotMatch(t, /Nothing to do/); assert.match(t, /The update is done\./);
+  assert.doesNotMatch(t, /Nothing to do|The update is done/); assert.match(t, /All changes/);
 });
 
 test('Home: nothing when there is no note', () => { assert.equal(homeNote(null), null); });
+
+ test('W-020: at most three nonempty release highlights with a link to all changes', () => {
+  const view = homeNote({state:'updated', to:'orch 17', changes:['One', '', 'Two', 'Three', 'Four']});
+  assert.deepEqual(all(view, n => n.tag === 'li').map(text), ['One', 'Two', 'Three']);
+  assert.equal(all(view, n => n.tag === 'a' && text(n) === 'All changes')[0].attrs.href, '#settings/about');
+});

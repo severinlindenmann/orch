@@ -719,7 +719,7 @@ function livePane(key, where, s, o) {
       n > 1 && !on
         ? h('button', {type:'button', className:'live-pt', 'data-live':'select', 'data-session':key, title, 'aria-label':'Select the pane of ' + label}, title)
         : sess && liveRen === key ? liveRenForm(key, title)
-        : sess?.live ? h('button', {type:'button', className:'live-pt', 'data-live':'rename', 'data-session':key, 'data-key':'live-rename', title:'Click to rename', 'aria-label':'Rename ' + title}, title)
+        : sess?.live ? h('button', {type:'button', className:'live-pt', 'data-live':'rename', 'data-session':key, 'data-key':'live-rename', title:title + ' · Click to rename', 'aria-label':'Rename ' + title}, title)
         : h('span', {className:'live-pt', title}, title),
       plain && state?.workspace ? h('span', {className:'meta live-pfolder', title:String(state.workspace)}, '\u00b7 ' + state.workspace) : null,
       o.phone || typeof liveViewSwitch !== 'function' ? null : liveViewSwitch(sess),
