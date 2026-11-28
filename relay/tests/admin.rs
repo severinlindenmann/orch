@@ -857,3 +857,35 @@ async fn admin_messages_search_day_progress_and_id() {
     assert_eq!(v["items"].as_array().unwrap().len(), 1);
     assert_eq!(v["items"][0]["id"], id.as_str());
 }
+
+/// PCX-02: the phone list says when a phone was last seen (null before pairing), so the portal never calls a paired
+/// phone that is not online 'Connected'.
+#[tokio::test]
+async fn admin_phone_list_has_last_seen() {
+    let t = start().await;
+    let w = t.add_ws("W").await;
+    let (_, v) = t
+        .admin_json(
+            "POST",
+            "/admin/api/phones",
+            Some(json!({"name": "Spare", "workspaces": [w.id]})),
+        )
+        .await;
+    let spare = v["phone_id"].as_str().unwrap().to_string();
+    let (paired, _) = t.pair_phone(&[&w]).await;
+    let (_, l) = t.admin_json("GET", "/admin/api/phones", None).await;
+    let find = |id: &str| {
+        l["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let s = find(&spare);
+    assert_eq!((s["paired"].clone(), s["last_seen"].clone()), (json!(false), Value::Null));
+    let p = find(&paired);
+    assert_eq!((p["paired"].clone(), p["online"].clone()), (json!(true), json!(true)));
+    assert!(p["last_seen"].as_str().unwrap().contains('T'));
+}

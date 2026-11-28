@@ -1193,7 +1193,7 @@ async fn list_phones(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Valu
             let last: Option<i64> = r.get(4)?;
             Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "kind": r.get::<_, String>(5)?,
                 "workspaces": store::parse_ws_list(&r.get::<_, String>(2)?), "paired": r.get::<_, bool>(3)?,
-                "online": store::online(last)}))
+                "online": store::online(last), "last_seen": last.map(fmt_time)}))
         })?
         .collect::<Result<_, _>>()?;
     Ok(Json(json!({"items": items, "next": null})))
