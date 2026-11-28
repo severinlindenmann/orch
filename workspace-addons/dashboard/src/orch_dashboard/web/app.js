@@ -392,6 +392,7 @@ function sync(target, source) {
   if (target.dataset.resultsHost !== undefined && target.dataset.resultsHost === source.dataset?.resultsHost) return;  // result widgets fill themselves (pages/results-feed.js)
   for (const attr of [...target.attributes]) {
     if (attr.name === 'open' && target.tagName === 'DETAILS') continue;
+    if (target.hasAttribute('popover') && ['popover', 'style', 'data-side'].includes(attr.name)) continue;  // a menu in the top layer keeps its place (kit menu-layer, O-08)
     if (target.classList.contains('ui-native-select') && ['class', 'tabindex', 'aria-hidden'].includes(attr.name)) continue;  // set by kit/select.js
     if (!source.hasAttribute(attr.name)) target.removeAttribute(attr.name);
   }

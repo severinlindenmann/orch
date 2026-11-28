@@ -178,7 +178,7 @@ module.exports = {
       if (!(await card.count()) && !(await offered('links'))) note('Reference', 'after Cancel + Add no longer offers it');
       if (await card.count()) await card.locator('[data-action="link-add"]').click(); else await add('links');
       await win.getByPlaceholder(/Search tickets/).fill('Team day in June');
-      await win.getByRole('button', { name: /Team day in June/ }).click();
+      await win.getByRole('button', { name: /Team day in June/ }).first().click();
       await act('ref.add', () => win.getByRole('button', { name: 'Add', exact: true }).click());
     }
 

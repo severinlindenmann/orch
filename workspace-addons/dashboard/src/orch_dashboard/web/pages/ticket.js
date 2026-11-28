@@ -2160,7 +2160,7 @@ function propertiesAddMenu(t, parent) {
     .map(a => item('addon:' + a.name, clean(a.ticket_fields.section) || addonLabel(a)));
   if (repeatsAddon() && !repeatsSet(t)) fromAddons.push(item('repeat', 'Repeat…'));
   if (!props.length && !fromAddons.length) return null;
-  return h('details', {className:'menu props-add', 'data-key':'props-add-' + t.id},
+  return h('details', {className:'menu menu-layer props-add', 'data-key':'props-add-' + t.id},
     h('summary', {className:'btn ghost xs', 'aria-label':'Add a property'}, iconEl('plus'), 'Add'),
     h('div', {className:'menu-pop', role:'menu'}, props.length ? [h('p', {className:'eyebrow'}, 'Properties'), props] : null,
       fromAddons.length ? [h('p', {className:'eyebrow'}, 'From add-ons'), fromAddons] : null));
