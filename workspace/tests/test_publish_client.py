@@ -1190,6 +1190,14 @@ def test_env_from_a_dotenv_file(proj, run, pub):
     assert pub.env["weekly-report"] == {"RAW": "x$Y #z"}
 
 
+def test_dotenv_quoted_values_with_comments_and_broken_quotes():
+    assert publish.parse_dotenv("A=\"x y\" # note\nB='z'  #c\n") == {"A": "x y", "B": "z"}
+    for bad in ('A="open-s3cr3t\n', "A='x' tail-s3cr3t\n"):
+        with pytest.raises(Refused) as e:
+            publish.parse_dotenv(bad)
+        assert "Line 1" in str(e.value) and "s3cr3t" not in str(e.value)
+
+
 def test_dotenv_bad_line_names_only_its_number():
     with pytest.raises(Refused) as e:
         publish.parse_dotenv("OK=1\nsecret-without-equals-s3cr3t\n")

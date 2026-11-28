@@ -66,6 +66,12 @@ fn check_value(n: &str, v: &str) -> Result<(), String> {
     if v.contains('\0') {
         return Err(format!("The value of {n} has a zero byte."));
     }
+    // one line: the container engine reads `--env-file` line by line (a PEM key: base64 it first)
+    if v.contains('\n') || v.contains('\r') {
+        return Err(format!(
+            "The value of {n} has a line break: give it as one line."
+        ));
+    }
     Ok(())
 }
 
@@ -226,11 +232,22 @@ pub fn env_file_text(vars: &[(String, String)]) -> String {
     s
 }
 
-/// Writes (or removes, for no variables) the EnvironmentFile; Some(path) when there is one.
+/// The container engine's `--env-file`: `NAME=value` lines, the value taken as written (no quotes, no
+/// expansion). Values have no line breaks (`check_value`); a stray one from an older file is dropped here.
+pub fn docker_env_file_text(vars: &[(String, String)]) -> String {
+    vars.iter()
+        .filter(|(_, v)| !v.contains('\n') && !v.contains('\r'))
+        .map(|(k, v)| format!("{k}={v}\n"))
+        .collect()
+}
+
+/// Writes (or removes, for no variables) the private env file the runner points at (systemd's
+/// `EnvironmentFile=` or the engine's `--env-file`); Some(path) when there is one.
 pub fn write_env_file(
     cfg: &Config,
     app: &str,
     vars: &[(String, String)],
+    docker: bool,
 ) -> std::io::Result<Option<PathBuf>> {
     let p = env_file(cfg, app).ok_or_else(|| std::io::Error::other("bad app name"))?;
     if vars.is_empty() {
@@ -249,8 +266,12 @@ pub fn write_env_file(
     let r = o
         .open(&tmp)
         .and_then(|mut f| {
-            f.write_all(env_file_text(vars).as_bytes())
-                .and_then(|_| f.sync_all())
+            let text = if docker {
+                docker_env_file_text(vars)
+            } else {
+                env_file_text(vars)
+            };
+            f.write_all(text.as_bytes()).and_then(|_| f.sync_all())
         })
         .and_then(|_| std::fs::rename(&tmp, &p));
     if r.is_err() {
@@ -303,6 +324,7 @@ mod tests {
         let big = m(&[("BIG", &"x".repeat(MAX_VALUE + 1))]);
         assert!(change(&mut v, &big, &[], false, "t2").is_err());
         assert!(change(&mut v, &m(&[("Z", "a\0b")]), &[], false, "t2").is_err());
+        assert!(change(&mut v, &m(&[("Z", "a\nb")]), &[], false, "t2").is_err());
         change(&mut v, &m(&[("B", "2")]), &["TOKEN".into()], false, "t3").unwrap();
         assert_eq!(v.vars.keys().collect::<Vec<_>>(), ["B"]);
         change(&mut v, &m(&[("C", "3")]), &[], true, "t4").unwrap();
@@ -326,6 +348,11 @@ mod tests {
     fn env_file_escapes() {
         let t = env_file_text(&[("A".into(), "a\"b$c`d\\e\nf".into())]);
         assert_eq!(t, "A=\"a\\\"b\\$c\\`d\\\\e\nf\"\n");
+        let d = docker_env_file_text(&[
+            ("A".into(), "x \"$y\" #z".into()),
+            ("B".into(), "l1\nl2".into()),
+        ]);
+        assert_eq!(d, "A=x \"$y\" #z\n");
     }
 
     #[test]
@@ -347,7 +374,7 @@ mod tests {
             let dm = std::fs::metadata(d.path().join("app-env")).unwrap();
             assert_eq!(dm.permissions().mode() & 0o777, 0o700);
         }
-        write_env_file(&cfg, "my-app", &for_process(&cfg, "my-app")).unwrap();
+        write_env_file(&cfg, "my-app", &for_process(&cfg, "my-app"), false).unwrap();
         assert!(d.path().join("app-env/my-app.env").exists());
         remove(&cfg, "my-app").unwrap();
         assert!(for_process(&cfg, "my-app").is_empty());

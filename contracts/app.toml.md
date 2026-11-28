@@ -72,11 +72,11 @@ it). Set them on the server instead; the app reads them like the variables above
 
 - Names: `[A-Z_][A-Z0-9_]{0,63}`; the names above (`PATH`, `HOME`, `LANG`, `HOST`, `PORT`, `BASE_PATH`, `DATA_DIR`,
   `STORE`) and names starting `ORCH_`, `LD_`, `DOCKER_`, `SYSTEMD_` are orch's own and refused. At most 50
-  variables, 8 KB per value, 64 KB in all.
+  variables, 8 KB per value, 64 KB in all. A value is one line (base64 a PEM key or a file first).
 - A running app restarts by itself and uses the new values; a stopped app gets them when it starts. They stay across
   new uploads and go when the app is deleted (a new app under the same name starts with none).
 - The server keeps them in its own private folder (`<data>/app-env/`, 0700, files 0600) and hands them to the app
-  process only: never on a command line, in its answers, the admin page or orch's logs. The build and `test` steps do
+  process only (systemd and the container engine read them from a private file): never on a command line, in its answers, the admin page or orch's logs. The build and `test` steps do
   not get them. What the app itself prints or serves is up to the app: never log or show a key.
 - Setting variables is as powerful as uploading the app (the same workspace may do both). On a server without a
   sandbox (`ORCH_PUBLISH_SANDBOX` unset) apps run as the server user and could read each other's files: such a

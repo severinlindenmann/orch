@@ -907,21 +907,22 @@ def _env_name(n: str) -> str:
     return n
 
 
-def _dotenv_value(raw: str) -> str:
+def _dotenv_value(raw: str) -> str | None:
+    """The value part of a .env line; None when its quotes are broken (the caller names the line only)."""
     v = raw.strip()
-    if len(v) >= 2 and v[0] == v[-1] == "'":
-        return v[1:-1]
-    if len(v) >= 2 and v[0] == v[-1] == '"':
-        out, i, body = [], 0, v[1:-1]
-        while i < len(body):
-            c = body[i]
-            if c == "\\" and i + 1 < len(body):
-                n = body[i + 1]
+    if v[:1] in ("'", '"'):
+        q, out, i = v[0], [], 1
+        while i < len(v) and v[i] != q:
+            if q == '"' and v[i] == "\\" and i + 1 < len(v):
+                n = v[i + 1]
                 out.append({"n": "\n", "r": "\r", "t": "\t"}.get(n, n))
                 i += 2
                 continue
-            out.append(c)
+            out.append(v[i])
             i += 1
+        rest = v[i + 1 :].strip()
+        if i >= len(v) or (rest and not rest.startswith("#")):
+            return None
         return "".join(out)
     # unquoted: a ` #` starts a comment
     return re.split(r"\s+#", v, maxsplit=1)[0].strip()
@@ -940,9 +941,10 @@ def parse_dotenv(text: str) -> dict[str, str]:
             t = t[len("export ") :].lstrip()
         name, eq, raw = t.partition("=")
         name = name.strip()
-        if not eq or not ENV_NAME_RE.match(name):
-            raise Refused(f"Line {no} of the .env file is not NAME=value.")
-        out[name] = _dotenv_value(raw)
+        value = _dotenv_value(raw) if eq and ENV_NAME_RE.match(name) else None
+        if value is None:
+            raise Refused(f"Line {no} of the .env file is not NAME=value (or its quotes do not close).")
+        out[name] = value
     return out
 
 

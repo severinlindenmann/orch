@@ -394,9 +394,9 @@ struct RunOpts<'a> {
     user: &'a str,
     /// seconds for the in-container `timeout` backstop (steps)
     timeout_secs: Option<u64>,
-    /// names of the app's own variables: `-e NAME` only, the value comes from the engine command's own
-    /// environment so it never shows on a command line (`ps`)
-    env_names: &'a [String],
+    /// the app's own variables: a private `--env-file` (only its path on the command line; the engine
+    /// client reads the values as written and never takes them as its own settings)
+    env_file: Option<&'a Path>,
 }
 
 /// Arguments of `docker run` for one app or step container.
@@ -470,8 +470,8 @@ fn container_run_args(o: &RunOpts) -> Vec<String> {
     for (k, v) in env {
         kv!("-e", format!("{k}={v}"));
     }
-    for k in o.env_names {
-        kv!("-e", k.clone());
+    if let Some(f) = o.env_file {
+        kv!("--env-file", f.display().to_string());
     }
     // an image ENTRYPOINT must not swallow `start` / `test`: scripts run through sh
     if docker && o.script.is_some() {
@@ -1058,7 +1058,6 @@ impl Runner {
             .await
             .map_err(std::io::Error::other)??;
             let script = (!s.start.is_empty()).then(|| format!("umask 002; exec {}", s.start));
-            let names: Vec<String> = s.env.iter().map(|(k, _)| k.clone()).collect();
             let args = container_run_args(&RunOpts {
                 name: &unit,
                 app: app_of(name),
@@ -1074,13 +1073,10 @@ impl Runner {
                 step: false,
                 user: &app_user(),
                 timeout_secs: None,
-                env_names: &names,
+                env_file: s.env_file.as_deref(),
             });
             let mut c = Command::from(docker_std());
             c.args(args);
-            for (k, v) in &s.env {
-                c.env(k, v);
-            }
             c
         } else {
             make_cmd_env(
@@ -1238,7 +1234,7 @@ pub async fn run_step(cmd: &str, dir: &Path, ctx: &StepCtx<'_>) -> (bool, String
             step: true,
             user: &app_user(),
             timeout_secs: Some(secs + 5),
-            env_names: &[],
+            env_file: None,
         });
         let mut c = Command::from(docker_std());
         c.args(args);
@@ -1409,7 +1405,7 @@ mod tests {
             step: false,
             user: "61000:1002",
             timeout_secs: None,
-            env_names: &[],
+            env_file: None,
         }
     }
 
@@ -1420,12 +1416,11 @@ mod tests {
     #[test]
     fn container_args_name_the_app_variables_without_values() {
         let d = PathBuf::from("/srv/code");
-        let names = vec!["TOKEN".to_string()];
+        let f = PathBuf::from("/srv/data/app-env/de.env");
         let mut o = opts("python", None, &d);
-        o.env_names = &names;
+        o.env_file = Some(&f);
         let a = container_run_args(&o);
-        assert!(pair(&a, "-e", "TOKEN"));
-        assert!(!a.iter().any(|x| x.starts_with("TOKEN=")));
+        assert!(pair(&a, "--env-file", "/srv/data/app-env/de.env"));
     }
 
     #[test]

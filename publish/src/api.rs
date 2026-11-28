@@ -414,14 +414,15 @@ pub async fn apps_env_patch(
         return Err(ApiError::forbidden("This workspace may not publish apps."));
     }
     own_app(&st, &w, &name)?;
-    let bytes = axum::body::to_bytes(body, 2 * crate::appenv::MAX_TOTAL)
+    // JSON may escape a byte as `\u0000` (6 bytes): room for the worst case, the real limits come after
+    let bytes = axum::body::to_bytes(body, 8 * crate::appenv::MAX_TOTAL)
         .await
         .map_err(|_| ApiError::too_large("The variables are larger than 64 KB."))?;
     // serde's message could quote a piece of the body (a value): a fixed sentence instead
     let b: EnvBody = serde_json::from_slice(&bytes).map_err(|_| {
         ApiError::invalid("Send {\"set\": {\"NAME\": \"value\"}, \"unset\": [\"NAME\"]}.")
     })?;
-    apps::env_change(&st, &name, &b.set, &b.unset, b.replace)
+    apps::env_change(&st, &w, &name, &b.set, &b.unset, b.replace)
         .await
         .map(Json)
 }

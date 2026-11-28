@@ -250,9 +250,10 @@ async fn start_and_check(
         env_file: None,
     };
     spec.env = crate::appenv::for_process(&st.cfg, name);
-    if crate::runner::sandboxed() {
-        // systemd reads the values from a private file: none on the command line
-        spec.env_file = crate::appenv::write_env_file(&st.cfg, name, &spec.env)
+    if crate::runner::sandboxed() || container_mode() {
+        // systemd / the engine client read the values from a private file: none on a command line,
+        // and none in the engine client's own environment (where a name could change its settings)
+        spec.env_file = crate::appenv::write_env_file(&st.cfg, name, &spec.env, container_mode())
             .map_err(|_| "The app's variables could not be prepared.".to_string())?;
     }
     st.runner
@@ -336,8 +337,10 @@ async fn deploy_now(
         return Err(ApiError::conflict("This app name is already taken."));
     }
     if existing.is_none() {
-        // a new app never inherits the variables of an older app with the same name
-        let _ = crate::appenv::remove(&st.cfg, name);
+        // a new app never inherits the variables of an older app with the same name (fail closed)
+        crate::appenv::remove(&st.cfg, name).map_err(|_| {
+            ApiError::internal("The old variables of this name could not be cleared.")
+        })?;
     }
     let root = st.cfg.app_root(name);
     let vroot = root.join(format!("v{}", util::rand_id(8)));
@@ -694,13 +697,16 @@ pub fn env_names(st: &State, name: &str) -> Value {
 /// The answer and every refusal name variables at most, never a value.
 pub async fn env_change(
     st: &State,
+    w: &Workspace,
     name: &str,
     set: &std::collections::BTreeMap<String, String>,
     unset: &[String],
     replace: bool,
 ) -> ApiResult<Value> {
     let _g = st.app_lock.lock().await;
+    // checked again under the lock: the app may have been deleted and re-made by another workspace
     let a = db::get_app(&st.db.lock().unwrap(), name)?
+        .filter(|a| a.workspace == w.id)
         .ok_or_else(|| ApiError::not_found("No such app."))?;
     let mut v = crate::appenv::load(&st.cfg, name);
     crate::appenv::change(&mut v, set, unset, replace, &util::now()).map_err(ApiError::invalid)?;

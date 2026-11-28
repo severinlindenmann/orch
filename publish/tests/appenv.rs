@@ -50,7 +50,7 @@ async fn set_list_unset_and_the_app_sees_them() {
     assert_eq!(r.status, 200, "{}", r.text());
     assert!(page(&t, "envapp").await.starts_with("-|"));
 
-    let secret = "tok-\"$`\\-s3cr3t\nline2";
+    let secret = "tok-\"$`\\-s3cr3t #x line2";
     let r = env(
         &t,
         &ws,
@@ -89,6 +89,9 @@ async fn set_list_unset_and_the_app_sees_them() {
     .await;
     assert_eq!(r.status, 422, "{}", r.text());
     assert!(!r.text().contains("s3cr3t"));
+    let r = env(&t, &ws, "envapp", json!({"set": {"PEM": "l1-s3cr3t\nl2"}})).await;
+    assert_eq!(r.status, 422);
+    assert!(r.text().contains("PEM") && !r.text().contains("s3cr3t"));
     let r = env(&t, &ws, "envapp", json!({"set": {"A": 1}})).await;
     assert_eq!(r.status, 422);
     assert_eq!(
