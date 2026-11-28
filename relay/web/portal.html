@@ -270,20 +270,27 @@ function workspaceSelect(label='All workspaces'){return el('select',{'aria-label
 const clock=v=>{const d=new Date(v);return isNaN(d)?'':d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})};
 // O-31 (B): one list of one-line rows, loaded page by page and by day, with search; P-015: progress hidden by default.
 const ticketLabel=m=>{const t=body(m)?.update?.title;return typeof t==='string'&&t.trim()?t.trim():m.ticket||''};
+// The admin API supplies only the acknowledgement flag, not a pickup timestamp.
+function deliveryLabel(m){
+ if(m.to==='phones'||/^ph_/.test(m.to)||phoneList.some(p=>p.id===m.to))return 'Sent to phone';
+ if(m.acked)return 'Picked up';
+ return 'Waiting since '+time(m.created_at);
+}
+function deliveryState(m){const label=deliveryLabel(m),waiting=label.startsWith('Waiting');return el('span',{class:'status'+(waiting?'':' muted'),title:label},waiting?el('span',{class:'dot needs'}):null,label)}
 function messageLine(m){
  const first=readable(m).split('\n')[0],kind=!['text','file'].includes(m.type)?typeLabel[m.type]||'Update':'',tl=ticketLabel(m);
  const a=el('a',{href:'#messages?open='+enc(m.id),class:'msg-line','data-msg':m.id,onclick:e=>{e.preventDefault();setParams({open:m.id},true)}},
   el('time',{class:'meta muted',datetime:m.created_at||'',title:time(m.created_at)},clock(m.created_at)),
   el('span',{class:'msg-who'},name(m.from)+' → '+name(m.to)),
   el('span',{class:'msg-text'},first),
-  el('span',{class:'msg-tail'},kind?el('span',{class:'chip'},kind):null,tl?el('span',{class:'chip msg-ticket',title:tl},tl):null,m.acked?null:el('span',{class:'status',title:'Waiting to be picked up'},el('span',{class:'dot needs'}),el('span',{class:'msg-wait'},'Waiting'))));
- a.setAttribute('aria-label',name(m.from)+' to '+name(m.to)+', '+clock(m.created_at)+': '+first+(kind?', '+kind:'')+(m.acked?'':', waiting to be picked up'));
+  el('span',{class:'msg-tail'},kind?el('span',{class:'chip'},kind):null,tl?el('span',{class:'chip msg-ticket',title:tl},tl):null,deliveryState(m)));
+ a.setAttribute('aria-label',name(m.from)+' to '+name(m.to)+', '+clock(m.created_at)+': '+first+(kind?', '+kind:'')+', '+deliveryLabel(m));
  return a;
 }
 function messageSheet(m){
  const b=body(m),tl=ticketLabel(m),files=m.type==='file'?(Array.isArray(b?.files)?b.files:[b]):[];
  return sheet(name(m.from)+' → '+name(m.to),
-  sub(time(m.created_at)+' · '+(typeLabel[m.type]||'Update')+(m.acked?' · Picked up':' · Waiting to be picked up')),
+  sub(time(m.created_at)+' · '+(typeLabel[m.type]||'Update')+' · '+deliveryLabel(m)),
   tl?el('p',{},el('span',{class:'chip',title:m.ticket||''},tl)):null,
   files.length?el('div',{class:'row'},files.map(f=>el('span',{class:'chip file-chip'},uiIcon('file'),(f?.name||f?.filename||'A file')+(f?.size!==undefined?' · '+bytes(f.size):'')))):el('p',{class:'message-text expanded'},m.type==='question'?(typeof b==='string'?b:b?.text||'A question'):readable(m)),
   m.type==='question'&&Array.isArray(b?.options)?el('div',{class:'row'},b.options.map(o=>el('span',{class:'chip'},typeof o==='string'?o:o?.label||o?.text||''))):null);
