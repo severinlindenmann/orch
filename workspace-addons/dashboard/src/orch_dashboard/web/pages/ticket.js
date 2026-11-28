@@ -1248,23 +1248,260 @@ function ticketDecided(t) {
   const answers = ticketReviewAnswers(t);
   return window.UI?.appliesNow && answers.length ? window.UI.appliesNow(answers, {fileUrl:(typeof reviewApi === 'function' ? reviewApi() : null)?.fileUrl || (() => ''), now:new Date(), showTicket:false}) : null;
 }
-// O-07 (owner, 28 Nov): the Overview shows the last three things that happened, one line each, and one button that
-// opens the whole history on the Activity tab ("Show all 32 in Activity").
+// O-07 (owner, 28 Nov): the Overview shows the last three things that happened, one line each. Improved 28 Nov (way A of
+// the Conversation): they are the conversation's last three, newest at the bottom as there, and one clear button opens
+// the whole conversation on its own tab beside Overview.
 const OVERVIEW_EVENTS = 3;
+function convLine(t, x) {
+  if (x.kind === 'asked') return !oneLine(x.text, 140) ? 'Files came with the request' : (x.by && !isPerson({by:x.by}) ? 'Helper wrote what to do: ' : (ticketActor(x.by) || 'You') + ' asked: ') + oneLine(x.text, 140);
+  if (x.kind === 'answer') return 'Helper asked: ' + oneLine(x.q.text, 80) + ' · ' + (x.q.taken_back ? 'taken back' : 'answer: ' + oneLine(x.q.answer ?? '', 60));
+  if (x.kind === 'attached') return (ticketActor(x.by) || 'Someone') + ' added ' + (x.files.length === 1 ? shortName(x.files[0]) : x.files.length + ' files');
+  if (x.kind === 'files') return 'Helper added ' + (x.files.length === 1 ? shortName(x.files[0].file) : x.files.length + ' files') + (x.label ? ' · ' + x.label : '');
+  if (x.kind === 'run') return runLine(x.run);
+  const e = x.entry;
+  return e.chat_message === true ? (isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') : 'Helper') + ': ' + oneLine(e.text, 140) : overviewSentence(e, x.view);
+}
 function overviewLatest(t) {
-  const rows = activityRows(t, 'All');
-  if (!rows.length) return null;
+  const list = conversationList(t).filter(x => x.kind !== 'asked');  // what was asked has its own block on the Overview
+  if (!list.length) return null;
+  const last = list.slice(-OVERVIEW_EVENTS);
   return h('section', {className:'history-list', 'aria-label':'Latest', 'data-key':'overview-latest-' + t.id},
     h('div', {className:'section-head'}, h('h2', {}, 'Latest'),
-      rows.length > OVERVIEW_EVENTS ? tabJump(t, 'activity', 'Show all ' + rows.length + ' in Activity', 'overview-all-activity') : null),
-    rows.slice(0, OVERVIEW_EVENTS).map((x, i) => h('div', {className:'history-event', 'data-key':'overview-event-' + i},
+      snapshot ? null : ticketButton([iconEl('chat'), 'Open the conversation'], 'outline sm', null, {'data-action':'ticket-tab', 'data-ticket':t.id, 'data-tab':'conversation', 'data-key':'overview-open-conversation'})),
+    last.map((x, i) => h('div', {className:'history-event', 'data-key':'overview-event-' + i},
       h('div', {className:'history-event-line'}, h('span', {className:'history-dot', 'aria-hidden':'true'}),
-        h('p', {className:'grow'}, x.run ? runLine(x.run) : overviewSentence(x.entry, x.view)), x.run ? null : overviewPhone(x.entry.via), x.run ? null : addonTag(x.entry),
-        h('time', {className:'meta', datetime:x.iso}, time(x.iso))))),
-    snapshot && rows.length > OVERVIEW_EVENTS ? h('p', {className:'meta'}, (rows.length - OVERVIEW_EVENTS) + ' more under Activity.') : null);
+        h('p', {className:'grow'}, convLine(t, x)), x.entry ? overviewPhone(x.entry.via) : null, x.entry ? addonTag(x.entry) : null, convTime(x)))),
+    snapshot && list.length > OVERVIEW_EVENTS ? h('p', {className:'meta'}, (list.length - OVERVIEW_EVENTS) + ' more in the Conversation.') : null);
 }
-// ORCH-777's Overview history is gone (O-07, owner 28 Nov: the history is on the Activity tab only). What stays of it
-// is the rule for the files that came with the request.
+// ---- Conversation (O-07 improved; owner, 28 Nov after the preview: "the ticket history like a chat is not there
+// anymore, why"). The first build of O-07 took ORCH-777's chat-like history off the Overview and kept only the plain
+// list on Activity, so it was gone. It is back as the ticket's conversation: what was asked, the helper's questions with
+// their answers, what a person or the helper said, the files they added, the tasks finished, oldest at the top and
+// newest at the bottom, in its own area that scrolls (the page does not grow) and opens at the newest line.
+// Two ways are built for the owner to pick one:
+//   A (default)  its own tab "Conversation" right beside Overview; the Overview stays compact and ends with the last
+//                three events and "Open the conversation";
+//   B            the Overview's lower half (the compact state on top, the conversation under it, scrolling inside).
+// ?conversation=a or ?conversation=b in the address chooses for this browser (as ?menu=a|b does for the menu, O-34).
+const CONV_KEY = 'orch.ticket.conversation', convMemory = {way:null};
+try { const want = typeof location === 'object' ? new URLSearchParams(location.search).get('conversation') : null; if (want === 'a' || want === 'b') { convMemory.way = want; localStorage.setItem(CONV_KEY, want); } } catch (_) { /* no address or no storage */ }
+function conversationWay() {
+  if (snapshot) return 'a';
+  let kept = convMemory.way;
+  try { kept = localStorage.getItem(CONV_KEY) || kept; } catch (_) { /* no storage: this page view's choice */ }
+  return kept === 'b' ? 'b' : 'a';
+}
+const QUESTION_LINE = /^(?:Asked|Answered) (q\d+)\b/, RESULT_LINE = /^Added file (.+)$/, TASK_DONE_LINE = /^Check (c\d+) done\b/, FILE_GROUP_MS = 10 * 60000;
+function convStoryLine(e) {
+  const text = String(e?.text || '').trim();
+  if (e?.chat_message === true && text) return true;  // #1782: what the helper (or a person) said on the ticket
+  if (/^(Created\b|Check c\d+ done\b|Marked c\d+ as won't do|Reopened c\d+|Sent back\b|Summary\b)/.test(text)) return true;
+  const status = /^(?:Patched status \(status|Status) \w+ -> (\w+)/.exec(text);
+  if (status) return isPerson(e) || ['review', 'done'].includes(status[1]);
+  return isPerson(e);
+}
+function conversationEntries(t, files = []) {
+  const history = array(t.history), checklist = array(t.checklist), owned = new Set(), out = [], request = [];
+  const present = new Map(array(files).filter(f => f && f.name).map(f => [f.name, f])), created = overviewCreated(t);
+  const drop = new Set(), asked = Array.isArray(t.request?.files) ? new Set(t.request.files) : null, added = new Map();
+  history.forEach(e => {  // a result file's "Added file" line is that file's message (5.), never a line of its own
+    const m = RESULT_LINE.exec(String(e?.text || '').trim());
+    if (!m) return;
+    drop.add(e);
+    if (!added.has(m[1])) added.set(m[1], timeOf(e.at));
+  });
+  // 1. files a person attached: the request's own, or a message of their own later on
+  history.forEach((e, idx) => {
+    const m = isPerson(e) && ATTACHED_LINE.exec(String(e.text || '').trim());
+    if (!m || !present.has(m[1])) return;  // a deleted file keeps its row "Attached <name>"
+    drop.add(e);
+    const key = 'artifacts/' + m[1];
+    if (owned.has(key)) return;
+    owned.add(key);
+    const at = timeOf(e.at), file = present.get(m[1]);
+    if (asked ? asked.has(m[1]) : created == null || at == null || at <= created + REQUEST_MS) request.push(file);
+    else out.push({kind:'attached', at, rank:1, idx, by:e.by, via:e.via, files:[file]});
+  });
+  // 2. answered (or taken back) questions own their Asked/Answered lines; an open question is on top already
+  const shownQ = new Set(), openQ = new Set();
+  array(t.questions).forEach((q, idx) => {
+    if (!q || !q.id) return;
+    if (q.answer == null && !q.taken_back) { if (t.status !== 'done') openQ.add(q.id); return; }  // a Done ticket shows no open question on top
+    shownQ.add(q.id);
+    out.push({kind:'answer', at:timeOf(q.answered_at) ?? timeOf(q.at) ?? timeOf(q.asked_at), rank:0, idx, q});
+  });
+  history.forEach(e => { const m = QUESTION_LINE.exec(String(e?.text || '').trim()); if (m && (shownQ.has(m[1]) || openQ.has(m[1]))) drop.add(e); });
+  // 3. the other story lines, as the kit words them (same dedupe as Activity)
+  const views = window.DashHelpers.historyView(history, checklist, state?.me);
+  const events = [];
+  for (const view of views) {
+    const e = view.entry;
+    if (!e || drop.has(e) || !convStoryLine(e)) continue;
+    const task = TASK_DONE_LINE.exec(String(e.text || '').trim())?.[1] || null;
+    events.push({kind:'event', at:timeOf(e.at), rank:2, idx:history.indexOf(e), entry:e, view, task, files:[]});
+  }
+  // 4. evidence files: inside their task's newest "Finished a task" line, else a message of their own
+  for (const task of checklist) {
+    const found = [];
+    array(task?.evidence).forEach(ev => {
+      const file = evidenceFile(t, ev), key = file && 'evidence/' + file.name;
+      if (!file || owned.has(key) || owned.has('artifacts/' + file.name)) return;  // a file a person attached, used as evidence
+      owned.add(key); found.push({file, at:timeOf(ev.at)});
+    });
+    if (!found.length) continue;
+    const line = events.filter(x => x.task === task.id).sort((a, b) => (b.at ?? -1) - (a.at ?? -1) || b.idx - a.idx)[0];
+    if (line) { line.files.push(...found.map(x => ({kind:'evidence', file:x.file}))); continue; }
+    const at = found.map(x => x.at).filter(v => v != null).sort((a, b) => b - a)[0] ?? null;
+    out.push({kind:'files', at, rank:1, idx:checklist.indexOf(task), label:clean(changeTask(task.text, task.origin)?.title || task.text), files:found.map(x => ({kind:'evidence', file:x.file}))});
+  }
+  out.push(...events);
+  // 4b. the helper's runs (#1781), one line each
+  ticketRuns(t).forEach((r, idx) => out.push({kind:'run', at:runAt(r), rank:2, idx, run:r}));
+  // 5. result files (not attached by a person): one message per 10 minutes, counted from the newest file of the group
+  // the Files tab's rule: a result file that is also a task's evidence (same name) is that evidence
+  // the time is the file's "Added file" line (#1812), so a rewrite never moves it; an older ticket: the file's time
+  const results = array(files).filter(f => f && f.name && !owned.has('artifacts/' + f.name) && !owned.has('evidence/' + f.name) && !attachedNames(t).has(f.name))
+    .map((file, idx) => ({file, at:added.get(file.name) ?? timeOf(file.mtime), idx})).sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity) || a.idx - b.idx);
+  let group = null;
+  for (const r of results) {
+    owned.add('artifacts/' + r.file.name);
+    const fits = group && (r.at == null ? group.at == null : group.at != null && group.at - r.at <= FILE_GROUP_MS);
+    if (!fits) { group = {kind:'files', at:r.at, rank:1, idx:r.idx, files:[]}; out.push(group); }
+    group.files.push({kind:'artifacts', file:r.file});
+  }
+  // newest first; undated entries last in the order they were written; same time: answer, file, line, later first
+  out.sort((a, b) => a.at == null || b.at == null ? (a.at == null) - (b.at == null) || a.rank - b.rank || a.idx - b.idx
+    : b.at - a.at || a.rank - b.rank || b.idx - a.idx);
+  return {entries:out, request};
+}
+const attachedNames = t => new Set(array(t.history).filter(e => isPerson(e) && ATTACHED_LINE.test(String(e.text || '').trim())).map(e => ATTACHED_LINE.exec(String(e.text).trim())[1]));
+function convDay(entry) { return entry.at == null ? 'Earlier' : ticketHistoryDay(new Date(entry.at).toISOString()); }
+const convTime = entry => entry.at == null ? null : h('time', {className:'meta', datetime:new Date(entry.at).toISOString()},
+  (iso => entry.at > Date.now() + 86400000 || !window.UI?.clock ? time(iso) : window.UI.clock(iso))(new Date(entry.at).toISOString()));
+// "lume · <tool> started" reads as a sentence: "lume started the helper (<tool>)"
+function convFiles(t, files, max = 3) {
+  return [files.slice(0, max).map(f => ticketFileRow(t, f.kind, f.file)),
+    files.length > max ? h('p', {className:'meta'}, '+ ' + (files.length - max) + ' more on the Files tab') : null];
+}
+function convEntry(t, x) {
+  if (x.kind === 'answer') {
+    const q = x.q, api = typeof reviewApi === 'function' ? reviewApi() : null;
+    if (q.decision && typeof q.decision === 'object' && window.UI?.answerRecord) {
+      const record = ticketReviewAnswers(t).find(r => r.key === q.id);
+      if (record) return h('div', {className:'history-msg', 'data-key':'history-answer-' + q.id}, window.UI.answerRecord(record, {fileUrl:api ? api.fileUrl : () => '', now:new Date(), showTicket:false}));
+    }
+    const who = (window.DashHelpers.listedName && window.DashHelpers.listedName(q.answered_by))  // a person of the list (ORCH-1164)
+      || (typeof chatDmName === 'function' && chatDmName(q.answered_by)) || name(q.answered_by);
+    return h('article', {className:'history-msg history-answer', 'data-key':'history-answer-' + q.id},
+      h('div', {className:'history-msg-h'}, h('b', {}, 'Helper asked'), overviewPhone(q.via), h('span', {className:'grow'}), convTime(x)),
+      h('p', {}, clean(q.text)),
+      h('blockquote', {className:'history-reply' + (q.taken_back ? ' muted' : '')}, h('b', {className:'preserve-lines'}, clean(q.answer ?? '')),
+        h('span', {className:'meta'}, ' · ' + [q.taken_back ? 'Taken back' : 'Answered', who, q.via === 'phone' ? 'on the phone' : surface(q.via)].filter(Boolean).join(' · '))));
+  }
+  if (x.kind === 'attached') {
+    return h('article', {className:'history-msg mine', 'data-key':'history-attached-' + x.files[0].name},
+      h('div', {className:'history-msg-h'}, h('b', {}, ticketActor(x.by) || 'Someone'), overviewPhone(x.via), h('span', {className:'grow'}), convTime(x)),
+      h('p', {}, 'Added a file'), convFiles(t, x.files.map(file => ({kind:'artifacts', file}))));
+  }
+  if (x.kind === 'files') {
+    const n = x.files.length;
+    return h('article', {className:'history-msg', 'data-key':'history-files-' + x.files[0].file.name},
+      h('div', {className:'history-msg-h'}, h('b', {}, 'Helper'), h('span', {className:'grow'}), convTime(x)),
+      h('p', {}, x.label ? 'Added ' + (n === 1 ? 'a file' : n + ' files') + ' · ' + x.label : 'Added ' + (n === 1 ? 'a file' : n + ' files')), convFiles(t, x.files));
+  }
+  if (x.kind === 'run') {
+    return h('div', {className:'history-event', 'data-key':'history-run-' + x.run.id},
+      h('div', {className:'history-event-line'}, h('span', {className:'history-dot', 'aria-hidden':'true'}), h('p', {className:'grow'}, runLine(x.run)), convTime(x)));
+  }
+  const e = x.entry, change = window.DashHelpers.historyChange(e);
+  if (e.chat_message === true) {
+    return h('article', {className:'history-msg' + (isPerson(e) ? ' mine' : ''), 'data-key':'history-said-' + x.idx},
+      h('div', {className:'history-msg-h'}, h('b', {}, isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') : 'Helper'), overviewPhone(e.via), addonTag(e), h('span', {className:'grow'}), convTime(x)),
+      h('p', {className:'preserve-lines'}, clean(e.text)));
+  }
+  return h('div', {className:'history-event' + (x.files.length ? ' with-files' : ''), 'data-key':'history-event-' + x.idx},
+    h('div', {className:'history-event-line'}, h('span', {className:'history-dot', 'aria-hidden':'true'}),
+      h('p', {className:'grow'}, overviewSentence(e, x.view)), overviewPhone(e.via), addonTag(e), convTime(x)),
+    e.via === 'phone' ? phoneEntry(t.id, e) : null,
+    change ? h('p', {className:'meta ticket-change'}, 'Was: ' + clean(change.was) + '  →  Now: ' + clean(change.now)) : null,
+    x.files.length ? convFiles(t, x.files) : null);
+}
+// Worked out on the click itself: the page keeps a button with the same key across renders, and with it the handler
+// of its first render, so the handler must not carry counts from the render that made it.
+// What was asked opens the conversation: the person's note (or the description a helper wrote) and the files that came
+// with it, as the first message. It stands for the "Created" line, which then does not show as well.
+function conversationAsked(t, request) {
+  const text = hasValue(t, 'note') ? String(t.note) : t.description ? String(t.description) : '';
+  if (!text.trim() && !request.length) return null;
+  const made = array(t.history).find(e => /^Created\b/.test(String(e?.text || '').trim()));
+  return {kind:'asked', at:overviewCreated(t), rank:3, idx:-1, by:made?.by || t.description_by || '', text, files:request};
+}
+// Oldest first (newest at the bottom, as a chat reads); undated entries first, in the order they were written.
+function conversationList(t) {
+  const files = allArtifactFiles(t), r = conversationEntries(t, files), asked = conversationAsked(t, r.request);
+  const list = asked ? r.entries.filter(x => !(x.kind === 'event' && /^Created\b/.test(String(x.entry?.text || '').trim()))) : r.entries.slice();
+  if (asked) list.push(asked);
+  return list.reverse();
+}
+const conversationCount = t => conversationList(t).length;
+function convAskedEntry(t, x) {
+  const mine = !x.by || isPerson({by:x.by});
+  return h('article', {className:'history-msg' + (mine ? ' mine' : ''), 'data-key':'history-asked'},
+    h('div', {className:'history-msg-h'}, h('b', {}, mine ? (ticketActor(x.by) || 'You') + ' asked' : 'Helper wrote what to do'), h('span', {className:'grow'}), convTime(x)),
+    x.text.trim() ? h('p', {className:'preserve-lines'}, linkRefs(t, String(x.text).slice(0, 4000))) : null,
+    x.files.length ? convFiles(t, x.files.map(file => ({kind:'artifacts', file}))) : null);
+}
+function conversationDays(t, list) {
+  const days = [];
+  for (const x of list) {
+    const day = convDay(x);
+    if (!days.length || days[days.length - 1].day !== day) days.push({day, rows:[]});
+    days[days.length - 1].rows.push(x.kind === 'asked' ? convAskedEntry(t, x) : convEntry(t, x));
+  }
+  return days.map(d => h('section', {className:'history-day'}, h('h3', {className:'history-day-h'}, d.day), d.rows));
+}
+// The conversation in its own scrolling area, as tall as the room left under it in the window, above the Live bar (its
+// own tab, A; the Overview's lower half, B): the page ends at the window's foot. `fill` (A) has no heading of its own
+// (the tab names it). Under it one way to write: the ticket's chat.
+function conversationPane(t, fill) {
+  const list = fill ? conversationList(t) : conversationList(t).filter(x => x.kind !== 'asked');  // B: "What was asked" is right above it
+  const chat = !snapshot && typeof ticketChatButton === 'function' && ticketChatButton(t) && typeof tcHash === 'function'
+    ? h('a', {className:'btn ghost sm', href:tcHash(t.id), 'data-key':'conversation-chat'}, iconEl('chat'), 'Write in Ticket chat') : null;
+  const body = list.length ? conversationDays(t, list) : [emptyRow('Nothing said or done on this ticket yet.')];
+  if (snapshot) return h('section', {className:'history-list', 'aria-label':'Conversation', 'data-key':'conversation-' + t.id}, body);
+  if (list.length && typeof setTimeout === 'function') setTimeout(() => conversationStick(t.id, list.length), 0);
+  return h('section', {className:'stack conversation', 'data-key':'conversation-wrap-' + t.id},
+    fill ? null : h('div', {className:'section-head'}, h('h2', {}, 'Conversation'), h('span', {className:'meta'}, list.length + (list.length === 1 ? ' entry' : ' entries'))),
+    h('div', {className:'history-list history-scroll fill', role:'log', tabindex:'0', 'aria-label':'Conversation, newest at the bottom', 'data-key':'conversation-' + t.id}, body),
+    chat ? h('div', {className:'history-foot', 'data-key':'conversation-foot'}, h('span', {className:'meta'}, 'Newest at the bottom.'), chat) : null);
+}
+// Where the area starts in the page (with the page scrolled to the top) and the line under it: the master's
+// .history-scroll.fill takes the rest of the window (--conv-top on the body, which no redraw replaces; the Live bar's
+// room is --live-pad). Measured again when the window changes size.
+function conversationFit(box) {
+  const top = box.getBoundingClientRect().top + (window.scrollY || 0), foot = box.nextElementSibling?.offsetHeight || 0;
+  document.body.style.setProperty('--conv-top', Math.round(top + foot + 24) + 'px');
+  if (!conversationFit.bound) {
+    conversationFit.bound = true;
+    window.addEventListener('resize', () => { const b = document.querySelector('.history-scroll.fill'); if (b && b.getClientRects().length) conversationFit(b); }, {passive:true});
+  }
+}
+// It opens at the newest line, and stays there when a new entry arrives, unless the person scrolled up to read.
+const convSeen = new Map();  // ticket id -> {n, up}
+function conversationStick(tid, n) {
+  const box = typeof document === 'object' && document.querySelector('[data-key="conversation-' + CSS.escape(tid) + '"].history-scroll');
+  if (!box || !box.getClientRects().length) return;
+  conversationFit(box);
+  const seen = convSeen.get(tid) || {n:0, up:false};
+  if (!box._convBound) {
+    box._convBound = true;
+    box.addEventListener('scroll', () => { const s = convSeen.get(tid); if (s) s.up = box.scrollHeight - box.scrollTop - box.clientHeight > 24; }, {passive:true});
+  }
+  if (!box._convPlaced || seen.n !== n && !seen.up) { box.scrollTop = box.scrollHeight; box._convPlaced = true; }
+  convSeen.set(tid, {n, up:seen.up});
+}
+// ORCH-777's Overview history moved to the Conversation (above); what stays here is the rule for the files that came
+// with the request.
 const REQUEST_MS = 2 * 60000;
 const timeOf = v => { const n = typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(n) ? n : null; };
 const ATTACHED_LINE = /^Attached (.+)$/;
@@ -1587,8 +1824,9 @@ function ticketAddStep(t) {
 }
 function ticketParts(t, children) {
   const holds = t.epic || t.release, add = snapshot ? null : ticketButton(holds ? '+ Add a ticket' : '+ Add a sub-ticket', 'ghost add-row', () => ticketAddStep(t));
-  // No steps yet: only the add button, so a top-level ticket can get its first step (a step itself gets none).
-  if (!children.length) return add && !window.DashHelpers.parentOf(tickets(), t) ? h('div', {className:'row', 'data-key':'parts-add'}, add) : null;
+  // No steps yet: an epic or a release shows its add button, so it can get its first ticket (a step itself gets none).
+  // A plain ticket shows nothing (improve 28 Nov, the Overview fits one screen): Actions › Add a sub-ticket does it.
+  if (!children.length) return add && holds && !window.DashHelpers.parentOf(tickets(), t) ? h('div', {className:'row', 'data-key':'parts-add'}, add) : null;
   // ORCH-37: in a release, an epic's row says how far its own tickets are ("Epic · 2 of 4 done").
   const epicLine = child => { if (!t.release || !child.epic) return null; const kids = window.DashHelpers.childrenOf(tickets(), child); return h('span', {className:'meta'}, kids.filter(k => k.status === 'done').length + ' of ' + kids.length + ' parts done'); };
   return card('parts', t.release ? 'Tickets in this release' : t.epic ? 'Parts' : 'Sub-tickets', children.filter(c => c.status === 'done').length + ' of ' + children.length + ' done', [children.map(child => h('a', {className:'card-row ticket-part', href:href(child.id)}, h('span', {className:'grow truncate', title:clean((child.key ? child.key + ' ' : '') + child.title)}, window.DashHelpers.keyTag(child, h), clean(child.title)), epicLine(child), statusChip(child), h('span', {'aria-hidden':'true'}, '›'))), add]);
@@ -2022,7 +2260,7 @@ function ticketRequestCard(t) {
 const TAB_ALIAS = {questions:'overview', history:'activity', artifacts:'files'};
 function ticketSelectedTab(t) {
   const raw = tabFromAddress(t.id) || ticketTabs.get(t.id), tab = TAB_ALIAS[raw] || raw;
-  return ['overview', 'tasks', 'files', 'activity'].includes(tab) ? tab : 'overview';
+  return ['overview', 'tasks', 'files', 'activity', ...(conversationWay() === 'a' ? ['conversation'] : [])].includes(tab) ? tab : 'overview';  // way B: the conversation is on the Overview
 }
 // The answers given through the Review stack (a question answered there carries a `decision`), newest first, in the
 // shape of the kit's answer record. They show under the ticket's questions, not on a tab of their own.
@@ -2031,7 +2269,7 @@ function ticketReviewAnswers(t) {
     .map(q => ({id:'core:q:' + t.id + ':' + q.id, ticket:t.id, key:q.id, text:q.text, by:(window.DashHelpers.listedName && window.DashHelpers.listedName(q.answered_by)) || q.answered_by, via:q.via, at:q.at, card:q.card || {}, shown:q.shown, decision:q.decision}))
     .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
 }
-const ticketTabList = t => [['overview', 'Overview', null], ['tasks', 'Tasks', array(t.checklist).length], ['files', 'Files', ticketFileCount(t)], ['activity', 'Activity', activityRows(t, 'All').length]];
+const ticketTabList = t => [['overview', 'Overview', null], ...(conversationWay() === 'a' ? [['conversation', 'Conversation', conversationCount(t)]] : []), ['tasks', 'Tasks', array(t.checklist).length], ['files', 'Files', ticketFileCount(t)], ['activity', 'Activity', activityRows(t, 'All').length]];
 // ORCH-581 (owner picked draft E, 19 Nov): Properties shows only what is filled in. Everything empty, and every add-on
 // this ticket has not used yet, comes back from one "+ Add" menu; a pick shows its row and opens its editor. Human
 // review needed always shows (a safety switch, ORCH-424). Below 1100 px the same rail is a sheet behind a
@@ -2571,7 +2809,8 @@ function detail(t) {
   const review = t.status === 'review' || ticketDoneAsked(t);
   // O-07 (owner chose A, 28 Nov; this reverses ORCH-777): the Overview is one compact screen. State and whose turn it
   // is (the header), In short, the result files as rows, the tasks as one line, the last three events, and Looks good /
-  // Send back under the result. The full history is on Activity only, the chat on Ticket chat only.
+  // Send back under the result. The full history is on Activity, the chat on Ticket chat; the conversation (O-07
+  // improved) on its own tab (A) or as the Overview's lower half (B).
   const overview = [
     ticketBringBackRow(t),
     fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
@@ -2592,8 +2831,8 @@ function detail(t) {
     ticketProgressBeside(t, review || planQ ? null : overviewTasksLine(t)),
     planQ ? null : ticketParts(t, children),
     addonRows(t), ticketLinks(t),
-    overviewLatest(t),
-    request];
+    // O-07 improved: way A ends with the last three and "Open the conversation"; way B has the conversation as its lower half
+    conversationWay() === 'b' ? [request, conversationPane(t, false)] : [overviewLatest(t), request]];
   return fragment(h('div', {className:'ticket-page', 'data-key':'ticket-page-' + t.id},
     parent ? h('a', {href:href(parent.id), className:'muted ticket-parent'}, (parent.release ? 'Part of the release ' : parent.epic ? 'Part of ' : 'Sub-ticket of ') + partName(parent)) : null,
     ticketStrip(t, run, fresh, planQ, menu, snapshot ? null : h('div', {className:'tabs ticket-tabs', role:'tablist', 'aria-label':'Ticket'}, tabs.map(([id, label, count]) =>
@@ -2602,6 +2841,7 @@ function detail(t) {
     h('div', {className:'columns ticket-layout' + (selected === 'files' ? ' wide' : '')},
       h('div', {className:'stack story'},
         panel('overview', 'Overview', overview),
+        conversationWay() === 'a' ? panel('conversation', 'Conversation', conversationPane(t, true)) : null,
         panel('tasks', 'Tasks', ticketTasksPanel(t)),
         panel('files', 'Files', artifactsPanel(t)),
         panel('activity', 'Activity', [ticketDecided(t), ticketHistoryPanel(t)])),

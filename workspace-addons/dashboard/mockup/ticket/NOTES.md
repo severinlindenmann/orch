@@ -314,3 +314,21 @@ Every ticket page here draws its tabs through `ticket-sections.js`, so the four 
 Properties › + Add is a `details.menu.menu-layer` (master, `UI.placeMenu`): the menu opens in the top layer, never cut
 by the Properties column (which scrolls by itself), no extra scroll bar, above the Live bar. Every ticket page here
 carries the class. Click-through: `clickthrough/features/a-ticket-add-menu-layer.cjs`.
+
+## O-07 improved (28 Nov, owner after the preview: "the ticket history like a chat is not there anymore, why")
+The first build of O-07 removed ORCH-777's chat-like history from the Overview and left only the plain list on
+Activity. It is back as the **Conversation** (master `.history-scroll.fill`, `.history-msg.mine`): oldest at the top,
+newest at the bottom, in its own scrolling area that ends at the window foot. Way A (default): a Conversation tab beside
+Overview; the Overview's Latest shows the last three (newest at the bottom) and "Open the conversation". Way B
+(`?conversation=b`, in the mockup and in the product): the conversation is the Overview's lower half. Mockup:
+`ticket-review.html` (tab) and `ticket-review.html?conversation=b`. Click-through: `a-ticket-conversation.cjs`.
+
+## Fits one screen again (improve 28 Nov, owner: "the ticket detail page does now not fit anymore on a screen size, it is auto really big and has a vertical scroll, why")
+Measured in the running page at 1440x900 with the Live bar: a finished ticket was 1181 px tall (header 259 px, every
+button 44 px tall, the Overview's Latest spaced like the Activity list, 185 px of empty room under the page), a
+result with five files 1704 px with Looks good under the fold. Now: buttons of a desk window are the desktop size (44 px
+only on a touch screen or a phone-wide window, W-006), the page reserves the Live bar's room once, Latest is three
+short lines, the Result's extra file rows scroll inside their own area (about two rows show) and the one file that
+shows itself is 168 px high, and a plain ticket without sub-tickets has no "+ Add a sub-ticket" row (Actions has it;
+an epic or a release keeps "+ Add a ticket"). The static pages here follow (the row is gone from the three prepared
+states; sizes come from `pages/ticket.css`).

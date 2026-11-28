@@ -39,11 +39,14 @@
     const mine=kind==='change'&&!empty?1:0;  // the change page has a file you attached
     const tabs=el('nav','ticket-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Ticket sections');header.after(tabs);
     const panels={Overview:overview};
-    for(const name of ['Tasks','Files','Activity']) {
+    // O-07 improved (owner, 28 Nov: "the ticket history like a chat is not there anymore"): the Conversation. Way A
+    // (default) is its own tab beside Overview; ?conversation=b puts it under the compact Overview instead.
+    const wayB=new URLSearchParams(location.search).get('conversation')==='b';
+    for(const name of [...(wayB?[]:['Conversation']),'Tasks','Files','Activity']) {
       const panel=el('section','ticket-tab-panel stack');panel.id='ticket-'+name.toLowerCase();panel.hidden=true;overview.after(panel);panels[name]=panel;
     }
     const more=empty?[]:(extra[kind]||[]);
-    const counts={Tasks:empty?0:rows.length,Files:empty?0:(files[kind]?1:0)+mine+more.length,Activity:empty?0:activityCount};
+    const counts={Conversation:empty?0:activityCount,Tasks:empty?0:rows.length,Files:empty?0:(files[kind]?1:0)+mine+more.length,Activity:empty?0:activityCount};
     Object.entries(panels).forEach(([name,panel],i)=>{
       const b=el('button','btn ghost',name+(name==='Overview'?'':' '+counts[name]));b.type='button';b.id='tab-'+name.toLowerCase();b.dataset.ticketTab=panel.id;b.setAttribute('role','tab');b.setAttribute('aria-controls',panel.id);b.setAttribute('aria-selected',String(i===0));b.tabIndex=i===0?0:-1;tabs.append(b);
       panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',b.id);panel.tabIndex=0;
@@ -94,6 +97,21 @@
       const seg=el('div','segmented');seg.setAttribute('role','group');seg.setAttribute('aria-label','Show');
       ['All','People','Helper'].forEach((w,j)=>{const n=items.filter(d=>w==='All'||d.dataset.who===w).length;const b=el('button','btn',w+' ');b.type='button';b.setAttribute('aria-pressed',String(j===0));b.append(el('span','seg-count',String(n)));b.onclick=()=>{seg.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));items.forEach(d=>d.hidden=w!=='All'&&d.dataset.who!==w);};seg.append(b);});
       const ah=el('div','tab-head');ah.append(seg);panels.Activity.append(ah,list);}else panels.Activity.append(el('p','muted','No activity yet.'));
+    // The conversation: the same events read as a chat, oldest at the top and newest at the bottom, in its own area that
+    // scrolls; a person's message on the right (.history-msg.mine), the helper's messages and the events on the left.
+    const convBox=el('div','history-list history-scroll fill');convBox.setAttribute('role','log');convBox.tabIndex=0;convBox.setAttribute('aria-label','Conversation, newest at the bottom');
+    if(!empty&&activity){const day=el('section','history-day');day.append(el('h3','history-day-h','Today'));
+      const lines=[...activity.children].map(d=>d.textContent.replace(/\s+/g,' ').trim()).filter(Boolean).reverse();
+      lines.forEach(line=>{const m=/^(\d+:\d+)\s*(.*)$/.exec(line)||[null,'',line],text=m[2],who=/^(You|Anna|Ben)\b/.test(text)?'person':/^Helper\b/.test(text)?'helper':'';
+        if(who){const a=el('article','history-msg'+(who==='person'?' mine':''));const hd=el('div','history-msg-h');hd.append(el('b','',text.split(/\s/)[0]),el('span','grow'),el('time','meta',m[1]));a.append(hd,el('p','',text.replace(/^\S+\s*/,'')));day.append(a);}
+        else{const ev=el('div','history-event'),ln=el('div','history-event-line');const dot=el('span','history-dot');dot.setAttribute('aria-hidden','true');ln.append(dot,el('p','grow',text),el('time','meta',m[1]));ev.append(ln);day.append(ev);}});
+      convBox.append(day);}else convBox.append(el('p','muted','Nothing said or done on this ticket yet.'));
+    const convFoot=el('div','history-foot');convFoot.append(el('span','meta','Newest at the bottom.'));const write=el('a','btn ghost sm','Write in Ticket chat');write.href='#chat';convFoot.append(write);
+    const convWrap=el('section','stack conversation');
+    if(wayB){const ch=el('div','section-head');ch.append(el('h2','','Conversation'),el('span','meta',activityCount+' entries'));convWrap.append(ch);}
+    convWrap.append(convBox,convFoot);
+    if(wayB)overview.append(convWrap);else panels.Conversation.append(convWrap);
+    requestAnimationFrame(()=>{convBox.scrollTop=convBox.scrollHeight;});
     // O-07 (owner chose A, 28 Nov): the Overview is one compact screen. The task list and the history are harvested
     // above for their tabs; here they become one tasks line and the last three events with one button to Activity.
     const jump=(label,tab)=>{const b=el('button','btn ghost sm',label);b.type='button';b.onclick=()=>document.getElementById('tab-'+tab).click();return b;};
@@ -104,7 +122,9 @@
       line.append(jump('Open tasks','tasks'));taskBox.replaceWith(line);}
     if(activity&&!empty){const box=activity.closest('.story-section, section')||activity;const head=box.querySelector('.section-head');
       [...activity.children].slice(3).forEach(n=>n.remove());extraActivity?.remove();
-      if(head){head.replaceChildren(el('h2','','Latest'));if(activityCount>3)head.append(jump('Show all '+activityCount+' in Activity','activity'));}}
+      // improved 28 Nov: the last three (newest at the bottom) and one clear button to the Conversation (way A); way B shows the conversation itself
+      if(wayB)box.remove();else{[...activity.children].reverse().forEach(n=>activity.append(n));
+        if(head){head.replaceChildren(el('h2','','Latest'));const b=jump('Open the conversation','conversation');b.className='btn outline sm';head.append(b);}}}
     // All entry points use the same viewer and the actual ticket file.
     overview.querySelectorAll('a[href="../previews/viewer.html"], .preview-expand, a[href="#open"]').forEach(a=>{a.dataset.ticketPreview='';a.href=files[kind]?.path||'#';});
     overview.querySelectorAll('a[href="#download"]').forEach(a=>{a.href=files[kind].path;a.download='';});

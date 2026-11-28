@@ -86,13 +86,13 @@ module.exports = {
     await page.locator('[data-key="ticket-turn-jump"]').click();
     await page.waitForTimeout(500);
     want(await looks.evaluate(b => b === document.activeElement), '"Your turn: look at the result." does not put the keyboard on Looks good');
-    // Show all N in Activity opens the tab with the same number of lines
-    const all = over.locator('[data-key="overview-all-activity"]');
-    const n = Number((/Show all (\d+) in Activity/.exec(await all.innerText()) || [])[1]);
-    await all.click();
-    await page.waitForFunction(() => /tab=activity/.test(location.hash));
-    const lines = await page.locator('#ticket-panel-activity .ticket-event').count();
-    want(n > 3 && lines === n, `Show all says ${n}, the Activity tab lists ${lines}`);
+    // O-07 improved: "Open the conversation" opens the Conversation tab (beside Overview), as many entries as its tab says
+    const conv = over.locator('[data-key="overview-open-conversation"]');
+    await conv.click();
+    await page.waitForFunction(() => /tab=conversation/.test(location.hash));
+    const n = Number(await page.locator('#ticket-tab-conversation .tab-count').innerText());
+    const entries = await page.locator('#ticket-panel-conversation .history-scroll').locator('.history-msg, .history-event').count();
+    want(n > 3 && entries === n, `the Conversation tab says ${n}, its list shows ${entries}`);
 
     // ---- O-12: the one compact task list
     await page.locator('#ticket-tab-tasks').click();
@@ -177,6 +177,28 @@ module.exports = {
     want(await ask2.count() === 0, 'Not yet did not take the card away');
     await reload();
     want(!/^Done/.test((await page.locator('[data-key="ticket-sentence"]').innerText()).trim()), 'Not yet closed the ticket');
+
+    // ---- improve 28 Nov ("the ticket page does not fit on a screen anymore"): a normal ticket (one task done, a short
+    // result; "I review the result" stays on, so it waits in Review) fits a 1440x900 and a 1920x1080 window with no page
+    // scroll, and a desk window keeps the desktop button size (the preview's demo measured it with the Live bar too)
+    const plainId = idOf(orch('ticket', 'new', 'Monthly sales report for October'));
+    orch('check', 'add', plainId, 'Collect the numbers');
+    orch('check', 'done', plainId, 'c1', '--summary', 'Sales up 8% on September.', '--note', 'From the shop export.');
+    orch('ticket', 'summary', plainId, 'The October report is ready: sales up 8%, two new customers.');
+    orch('ticket', 'status', plainId, 'done');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open('#ticket/' + plainId);
+    await page.locator(`[data-key="overview-latest-${plainId}"]`).waitFor({ timeout: 15000 });
+    await page.waitForTimeout(600);
+    for (const [w, h] of [[1440, 900], [1920, 1080]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(400);
+      const fit = await page.evaluate(() => ({ scroll: document.documentElement.scrollHeight - window.innerHeight,
+        bar: Math.max(0, ...[...document.querySelectorAll('.ticket-strip .ticket-bar .btn')].map(b => Math.round(b.getBoundingClientRect().height))) }));
+      want(fit.scroll <= 1, `at ${w}x${h} a normal ticket still scrolls by ${fit.scroll} px`);
+      want(fit.bar > 0 && fit.bar < 44, `at ${w}x${h} the buttons under the title are ${fit.bar} px tall (44 px is the touch size)`);
+    }
+    await shot('overview-fits', page.locator('main'));
 
     must(!bad.length, bad.length + (bad.length === 1 ? ' thing is' : ' things are') + ' not as decided on 28 Nov:\n        - ' + bad.join('\n        - '));
   },

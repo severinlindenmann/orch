@@ -2632,6 +2632,17 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .history-msg-h{display:flex;align-items:center;gap:var(--s2);font-size:var(--fs-meta)}
 .history-reply{margin:0;padding-left:var(--s3);border-left:2px solid var(--brand);overflow-wrap:anywhere}
 .history-more{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--s2);padding-top:var(--s2);border-top:1px dashed var(--border)}
+/* Conversation (O-07 improved, 28 Nov; ticket page): the same history read as a chat, oldest at the top and newest at the
+   bottom, in its own area that scrolls (.history-scroll, role=log; the page does not grow; it opens at the newest line).
+   .fill: the rest of the window under it, above the Live bar (the page sets --conv-top, where it starts). A person's
+   own message sits on the right (.history-msg.mine), the helper's messages and the event lines on the left.
+   .history-foot: one quiet line under it (where to write). */
+.history-scroll{max-height:var(--history-h);overflow-y:auto;overscroll-behavior:contain;padding:var(--s3) var(--s2) var(--s3) 0;border-block:1px solid var(--border);scrollbar-gutter:stable}
+.history-scroll.fill{--history-h:max(280px,calc(100dvh - var(--conv-top,420px) - var(--live-pad,0px)))}
+.history-scroll:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.history-msg:not(.mine){max-width:min(680px,100%)}
+.history-msg.mine{justify-self:end;max-width:min(560px,88%);background:var(--surface-2)}
+.history-foot{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);flex-wrap:wrap}
 .ticket-talk.talk-line{display:grid;gap:var(--s2)}
 
 /* Login door and profile picker (ORCH-1035): a full-page screen over the app before it can be used. .door covers the
