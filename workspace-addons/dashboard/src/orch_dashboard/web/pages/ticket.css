@@ -127,6 +127,8 @@
 .ticket-page .task-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
 .ticket-page .task-row{display:flex;gap:12px;align-items:flex-start;min-height:40px;padding:8px 0;border-bottom:1px solid var(--border)}
 .ticket-page .task-row>.grow{min-width:0}
+/* a finger needs 44 px: on a touch screen or a phone-wide window the tick keeps the touch size (desktop: 24 px) */
+@media (hover:none),(max-width:720px){.ticket-page .task-row .task-check{width:44px;height:44px;min-width:44px}}
 .ticket-page .task-row:last-child{border-bottom:0}
 .ticket-page .task-mark{width:20px;text-align:center;color:var(--text-muted);flex:none}
 .ticket-page .task-mark.good{color:var(--done)}
