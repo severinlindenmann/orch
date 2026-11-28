@@ -96,3 +96,8 @@ test('re-check: a result waiting for review fits one screen, the big preview sta
   // Review's ticket panel: the buttons keep their words on one line
   assert.match(css, /\.review-ticket \.ticket-page \.ticket-strip \.ticket-bar\{grid-template-columns:repeat\(auto-fit,minmax\(152px,1fr\)\)\}/);
 });
+
+test('re-check: the Conversation leaves room for the phone tab bar too, so its last line and "Write in Ticket chat" are never under the bars', () => {
+  assert.match(source, /const tabs = document\.querySelector\('\.tabbar'\), under = tabs && tabs\.getClientRects\(\)\.length \? tabs\.offsetHeight : 0;/);
+  assert.match(source, /setProperty\('--conv-top', Math\.round\(top \+ foot \+ 40 \+ under\) \+ 'px'\)/);
+});
