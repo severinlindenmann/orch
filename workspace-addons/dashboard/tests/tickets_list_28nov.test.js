@@ -170,20 +170,41 @@ test('O-14 D: Top tickets only is off at first; on, the list holds the epics and
   const c = listCtx(FAMILY);
   assert.equal(vm.runInContext('ticketTop', c), false, 'off until the person turns it on');
   assert.equal(c.filteredTickets().length, 37);
-  const chip = nodes(h('div', {}, c.ticketFilters())).find(n => n.attrs?.['data-key'] === 'ticket-top');
-  assert.equal(text(chip), 'Top tickets only');
-  assert.equal(chip.attrs['aria-checked'], 'false');
-  assert.equal(chip.attrs.href, '#tickets?top=1', 'the choice is a link: it has an address');
-  c.location.hash = chip.attrs.href; c.syncTicketAddress();
+  // improved 28 Nov: a switch with its words and the number it hides, at the end of the view row (not among the filters)
+  assert.equal(byKey(h('div', {}, c.ticketFilters()), 'ticket-top'), undefined, 'no longer among Part of and Person');
+  const field = byKey(c.viewChips(), 'ticket-top-field'), sw = byKey(field, 'ticket-top');
+  assert.equal(field.tag, 'label'); assert.equal(sw.tag, 'button'); assert.equal(sw.attrs.role, 'switch'); assert.match(sw.attrs.className, /\bswitch\b/);
+  assert.equal(sw.attrs['aria-checked'], 'false');
+  assert.equal(text(field), 'Top tickets onlyhides 30', 'its words and what it would hide: 30 sub-tickets');
+  sw.click();
   assert.equal(vm.runInContext('ticketTop', c), true);
+  assert.equal(c.location.hash, '#tickets?top=1', 'the choice is on the address too (Back, a shared link)');
   assert.deepEqual(c.filteredTickets().map(t => t.id).sort(), ['e0', 'e1', 'e2', 'e3', 'e4', 'x1', 'x2']);
   const table = c.ticketTable(c.filteredTickets());
   assert.deepEqual(keys(table, 'tree-').sort(), ['tree-e0', 'tree-e1', 'tree-e2', 'tree-e3', 'tree-e4', 'tree-x1', 'tree-x2']);
   assert.equal(text(byKey(table, 'parts-line-e0')), '6 tickets · 2 need you', 'one question and one result wait inside it');
   assert.equal(byKey(table, 'parts-line-x1'), undefined, 'a ticket that stands alone stays as it is');
   assert.equal(nodes(byKey(table, 'tree-e0')).find(n => n.tag === 'a').attrs.href, '#ticket/e0', 'the epic opens its ticket, with its sub-tickets');
-  const on = nodes(h('div', {}, c.ticketFilters())).find(n => n.attrs?.['data-key'] === 'ticket-top');
-  assert.equal(on.attrs['aria-checked'], 'true'); assert.equal(on.attrs.href, '#tickets', 'one more click turns it off');
+  const on = byKey(c.viewChips(), 'ticket-top');
+  assert.equal(on.attrs['aria-checked'], 'true'); assert.equal(text(byKey(c.viewChips(), 'ticket-top-count')), '30 hidden');
+  assert.equal(byKey(c.viewChips(), 'view-chip-all').attrs['aria-current'], 'true', 'a how-to-show choice: All stays the view');
+  on.click();
+  assert.equal(vm.runInContext('ticketTop', c), false, 'one more click turns it off'); assert.equal(c.location.hash, '#tickets');
+});
+test('O-14, improved 28 Nov: the last choice is kept for the person; an address with top= still wins', () => {
+  const store = new Map(), c = listCtx(FAMILY, {localStorage:{getItem:k => store.get(k) ?? null, setItem:(k, v) => store.set(k, v)}});
+  c.state = {...c.state, who:'Anna'};
+  byKey(c.viewChips(), 'ticket-top').click();
+  assert.equal(store.get('orch.tickets.top:anna'), '1', 'kept for Anna');
+  c.location.hash = '#tickets?layout=board'; c.syncTicketAddress();
+  assert.equal(vm.runInContext('ticketTop', c), true, 'an address without top= opens as she left it');
+  c.location.hash = '#tickets?top=0'; c.syncTicketAddress();
+  assert.equal(vm.runInContext('ticketTop', c), false, 'a link that says otherwise wins, without changing what is kept');
+  assert.equal(store.get('orch.tickets.top:anna'), '1');
+  c.state = {...c.state, who:'Ben'}; c.location.hash = '#tickets?view=working'; c.syncTicketAddress();
+  assert.equal(vm.runInContext('ticketTop', c), false, 'Ben has his own choice');
+  const plain = listCtx(FAMILY.filter(t => !t.parent));
+  assert.equal(byKey(plain.viewChips(), 'ticket-top-field'), undefined, 'no switch where no ticket has sub-tickets');
 });
 test('O-14 D: it holds through a search, a status view and a refresh, and on the Board; a scoped Board still shows the parts', () => {
   const c = listCtx(FAMILY);
