@@ -368,9 +368,13 @@
     ['place', 'model', 'more', 'end', 'stat', 'splitr', 'splitd'].forEach(function (kd) { if (pmOpen(s.k, kd)) h += paneMenu(s, kd, o); });
     /* ORCH-2199 (owner picks A a, H a): no second row: model, step, open time and Open ticket sit in the status pill's popover */
     h += '</header><div class="mw-pb">' + (qOut ? '<div class="mw-qwrap">' + qHTML(s, o.quiet) + '</div>' : '') + '<div class="mw-pmain">';
-    if (asking) h += startHTML(s, o.mk);
+    /* W-047 (owner, 28 Nov: "a loading animation, then open"): the pane opens at the click with the master's starting
+       pane; the session then fades in where it was (.pane-settle), the pane keeps its size */
+    if (s.boot) h += '<div class="pane-starting" data-state="starting" role="status" aria-busy="true"><span class="spinner" aria-hidden="true"></span><strong class="pane-starting-t">Starting ' + esc(s.k) + '…</strong><p class="meta pane-starting-m">It opens here in a moment.</p></div>';
+    else if (asking) h += startHTML(s, o.mk);
     else if (s.s === 'queue') h += '<div class="mw-start"><h2>In line</h2><p class="meta">All ' + max() + ' helper places are in use. This one starts by itself when a place is free. Idle helpers close after about an hour.</p></div>';
     else h += (s.q && !qOut && !qSide ? qHTML(s, o.quiet) : '') + idleHTML(s) + (term ? termHTML(s) : chatHTML(s, o.prim && !s.q, o.mk));
+    if (s.settle) { h = h.replace('<div class="mw-pmain">', '<div class="mw-pmain pane-settle">'); }
     h += '</div>' + (size === 'sm' || o.noshelf ? '' : shelf(s, o.mk, qSide ? qHTML(s, o.quiet) : '')) + '</div></section>';
     return h;
   }
@@ -769,6 +773,8 @@
         S.push({ k: k, t: t[0], kind: 'free', tool: st.nt, model: st.nm, perm: st.np || PERM_TOP, s: fullUp ? 'queue' : 'run', up: 0, pin: true, now: fullUp ? 'Waits in line for a free helper place.' : t[1], lines: [t[2]], chat: [['h', t[2].slice(2), 'now']], files: [] });
       }
       say(k + ' opened and pinned.');
+      var nb = by(k); nb.boot = true;  /* W-047: about a second of starting, as the real start takes */
+      setTimeout(function () { nb.boot = false; nb.settle = true; render(''); setTimeout(function () { nb.settle = false; }, 400); }, 1200);
     } else if (by(k).s === 'none') { var gs = by(k); gs.lines.push('', '⏺ Started again. Picking up the same conversation.'); gs.s = 'run'; gs.sl = ''; gs.now = 'Started again.'; say(k + ' started again.'); }
     st.menu = '';
     if (st.page === 'focus') zoom(k); else { openSess(k); render('.mw-panel input, .mw-panel pre'); }

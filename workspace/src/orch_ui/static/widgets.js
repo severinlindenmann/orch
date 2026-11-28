@@ -262,6 +262,18 @@ UI.launch=o=>{o=o||{};const box=el('div','launch');box.setAttribute('role','stat
   finish(t){rows.forEach(li=>mark_(li,'done'));box.dataset.done='true';if(t)title.textContent=t;box.classList.add('launch-out')},
   fail(){box.remove()}};
  api.step(0);return api};
+/* Starting pane (W-047, owner 28 Nov: "a loading animation, then open"): what a pane shows between the click that starts
+   a session and the session itself. The pane is already in its place and size; this fills it, and the session's own
+   body replaces it (it fades in with .pane-settle, never a jump). UI.startingPane({name, state, text, onRetry}):
+   state 'starting' (spinner, "Starting <name>…"), 'slow' (over about 3 s: it still works), 'failed' (the reason and
+   Try again, role=alert). role=status for the other two. Text only (textContent). Reduced motion: no spin (motion.css). */
+UI.startingPane=o=>{o=o||{};const st=['slow','failed'].includes(o.state)?o.state:'starting',name=String(o.name||'the session');
+ const box=el('div','pane-starting');box.dataset.state=st;box.setAttribute('role',st==='failed'?'alert':'status');if(st!=='failed')box.setAttribute('aria-busy','true');
+ if(st!=='failed'){const sp=el('span','spinner');sp.setAttribute('aria-hidden','true');box.append(sp)}else box.append(el('span','dot-err'));
+ box.append(el('strong','pane-starting-t',st==='failed'?name+' did not start':(st==='slow'?'Still starting '+name+'…':'Starting '+name+'…')));
+ box.append(el('p','meta pane-starting-m',o.text||(st==='failed'?'Try again, or close this pane.':st==='slow'?'This takes longer than usual. It opens here when it is ready.':'It opens here in a moment.')));
+ if(st==='failed'&&typeof o.onRetry==='function'){const b=el('button','btn sm primary','Try again');b.type='button';b.dataset.key='pane-starting-again';b.onclick=o.onRetry;box.append(b)}
+ return box};
 /* Stat tile: UI.stat('Done this week', '12', {delta:'+3 vs last week', dir:'up'}) */
 UI.stat=(label,value,o)=>{o=o||{};const t=el('div','stat-tile');t.append(el('span','stat-label',label),el('span','stat-value',String(value)));if(o.delta)t.append(el('span','stat-delta'+(o.dir?' '+o.dir:''),o.delta));return t};
 /* 7-day line: UI.spark([3,5,4,0,2,6,4], {label:'Last 7 days: …', tone:1..7}); an svg with one line, highest value at the top */

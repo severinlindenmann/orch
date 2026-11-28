@@ -392,6 +392,12 @@ bar sits at the top in full screen) and scrolls there. On a phone New is an icon
 Starting from New (W-047): the row says "Starting…" with a spinner and every row is off, so a second click starts
 nothing; the menu stays open until the pane opens with the session. A start that did not work stays under its row
 (`.lbar-newfail`: the reason and **Try again**), never a toast that goes away.
+With the layer there (improved after the owner's check, 28 Nov: "a loading animation, then open") the click opens the
+pane at once in its final place and size, filled with the **starting pane** (`UI.startingPane`, `.pane-starting`):
+spinner and "Starting <name>…", "Still starting <name>…" after about 3 s, or the reason and **Try again** (role
+alert) when it did not start. New spins in place of its plus while the start runs; the menu closes. The session then
+takes the starting pane's place in the split (same size) and its body fades in (`.pane-settle`, `--dur-settle`), so
+nothing jumps. Reduced motion: no slide, spin or fade, only the words change. Gallery: Starting pane.
 The pinned mark is the `pinned` icon (a thumbtack); `pin` is a place.
 At its right end **New** opens a `.live-pop` of four `.live-opt` choices for a session without a ticket (Empty helper,
 Chat helper, Plain terminal, Manager), each a `.live-opt-t`: the name, then what it does as `.meta`; one already open
