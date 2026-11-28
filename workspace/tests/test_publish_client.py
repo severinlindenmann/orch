@@ -1121,3 +1121,106 @@ def test_a_token_after_a_manifest_comment_or_flag_is_refused(tmp_path):
         with pytest.raises(Refused) as e:
             publish.pack(d, None, None, None)
         assert PLANT not in str(e.value), tail
+
+
+# ---- an app's own variables (ORCH-2484) ---------------------------------------------------------------
+
+
+def _deployed(proj, run, pub):
+    connect(run, pub)
+    make_app(proj)
+    assert run("publish", "app", "myapp")[0] == 0
+
+
+class _Pipe(io.StringIO):
+    def isatty(self):
+        return False
+
+
+def test_env_set_from_a_pipe_list_and_unset_never_show_the_value(proj, run, pub, monkeypatch):
+    _deployed(proj, run, pub)
+    monkeypatch.setattr(sys, "stdin", _Pipe("tok-s3cr3t-value\n"))
+    code, out, err = run("publish", "env", "set", "weekly-report", "API_TOKEN")
+    assert code == 0, err
+    assert pub.env["weekly-report"] == {"API_TOKEN": "tok-s3cr3t-value"}  # one trailing newline dropped
+    assert "API_TOKEN" in out and "restarted" in out and "s3cr3t" not in out
+    code, out, _ = run("publish", "env", "list", "weekly-report", "--json")
+    assert code == 0 and "s3cr3t" not in out
+    assert [v["name"] for v in json.loads(out)["vars"]] == ["API_TOKEN"]
+    code, out, _ = run("publish", "env", "unset", "weekly-report", "API_TOKEN")
+    assert code == 0 and "no variables" in out
+    assert pub.env["weekly-report"] == {}
+
+
+def test_env_value_on_the_command_line_is_refused(proj, run, pub):
+    _deployed(proj, run, pub)
+    code, out, err = run("publish", "env", "set", "weekly-report", "API_TOKEN=s3cr3t")
+    assert code == 2 and "command line" in out + err
+    assert "s3cr3t" not in out + err
+    assert not any(c[0] == "PATCH" and "/env" in c[1] for c in pub.calls)
+
+
+def test_env_typed_value_is_asked_without_echo(proj, run, pub, monkeypatch):
+    _deployed(proj, run, pub)
+
+    class Tty(io.StringIO):
+        def isatty(self):
+            return True
+
+    asked = []
+    monkeypatch.setattr(sys, "stdin", Tty(""))
+    monkeypatch.setattr("getpass.getpass", lambda prompt: asked.append(prompt) or "typed-value")
+    assert run("publish", "env", "set", "weekly-report", "A", "B")[0] == 0
+    assert pub.env["weekly-report"] == {"A": "typed-value", "B": "typed-value"}
+    assert len(asked) == 2 and "not shown" in asked[0]
+
+
+def test_env_from_a_dotenv_file(proj, run, pub):
+    _deployed(proj, run, pub)
+    (proj / "app.env").write_text(
+        '# keys\n\nexport API_KEY=abc  # comment\nQUOTED="a b\\t\\"c\\""\nRAW=\'x$Y #z\'\nEMPTY=\n'
+    )
+    code, out, err = run("publish", "env", "set", "weekly-report", "--from", "app.env")
+    assert code == 0, err
+    assert pub.env["weekly-report"] == {"API_KEY": "abc", "QUOTED": 'a b\t"c"', "RAW": "x$Y #z", "EMPTY": ""}
+    assert "abc" not in out
+    # only the named ones
+    pub.env.clear()
+    assert run("publish", "env", "set", "weekly-report", "RAW", "--from", "app.env")[0] == 0
+    assert pub.env["weekly-report"] == {"RAW": "x$Y #z"}
+
+
+def test_dotenv_quoted_values_with_comments_and_broken_quotes():
+    assert publish.parse_dotenv("A=\"x y\" # note\nB='z'  #c\n") == {"A": "x y", "B": "z"}
+    for bad in ('A="open-s3cr3t\n', "A='x' tail-s3cr3t\n"):
+        with pytest.raises(Refused) as e:
+            publish.parse_dotenv(bad)
+        assert "Line 1" in str(e.value) and "s3cr3t" not in str(e.value)
+
+
+def test_dotenv_bad_line_names_only_its_number():
+    with pytest.raises(Refused) as e:
+        publish.parse_dotenv("OK=1\nsecret-without-equals-s3cr3t\n")
+    assert "Line 2" in str(e.value) and "s3cr3t" not in str(e.value)
+
+
+def test_env_bad_names_are_refused_before_sending(proj, run, pub):
+    _deployed(proj, run, pub)
+    for bad in ("lower", "1A", "A-B"):
+        assert run("publish", "env", "unset", "weekly-report", bad)[0] == 2
+    assert not any(c[0] == "PATCH" and "/env" in c[1] for c in pub.calls)
+
+
+def test_env_multi_line_value_is_refused_before_sending(proj, run, pub, monkeypatch):
+    _deployed(proj, run, pub)
+    monkeypatch.setattr(sys, "stdin", _Pipe("l1-s3cr3t\nl2\n"))
+    code, out, err = run("publish", "env", "set", "weekly-report", "PEM")
+    assert code == 2 and "one line" in out + err and "s3cr3t" not in out + err
+    assert not any(c[0] == "PATCH" and "/env" in c[1] for c in pub.calls)
+
+
+def test_env_piped_value_is_for_one_name(proj, run, pub, monkeypatch):
+    _deployed(proj, run, pub)
+    monkeypatch.setattr(sys, "stdin", _Pipe("v"))
+    code, out, err = run("publish", "env", "set", "weekly-report", "A", "B")
+    assert code == 2 and "one variable" in out + err
