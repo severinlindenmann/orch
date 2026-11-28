@@ -22,7 +22,7 @@ The shape (the wall builds on it; keep it in step with the PR text):
                                                                    # oneshot run: its log's last lines (ORCH-1797)
       "tool": "<the tool's name>" | null, "model": "Opus" | null,
       "mode": "live" | "oneshot" | null,
-      "no_live": "windows" | "no-tmux" | "agent" | "api-key" | "retry" | "automation" | "asked" | "prepare" | null,
+      "no_live": "windows" | "no-tmux" | "agent" | "api-key" | "retry" | "scheduled" | "asked" | "prepare" | null,
       "opened_at": "<ISO>" | null, "open_seconds": int | null,     # when the session opened
       "idle_seconds": int | null, "closes_in_seconds": int | null, # idle close countdown (live sessions)
       "last_at": "<ISO>" | null,                                   # the ticket's last history line

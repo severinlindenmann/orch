@@ -1836,7 +1836,7 @@ def _credit_allowed(root: Path, tid: str, by: str, name: str, credit: dict) -> N
         raise Refused(f"Not started on {credit['account']}: {w.why}") from None
 
 
-NO_LIVE = ("windows", "no-tmux", "agent", "api-key", "retry", "automation", "asked", "prepare")
+NO_LIVE = ("windows", "no-tmux", "agent", "api-key", "retry", "scheduled", "asked", "prepare")
 
 
 def no_live_reason(
@@ -1857,7 +1857,7 @@ def no_live_reason(
     if credit:
         return "api-key"
     if asked == "oneshot":
-        return "automation" if by == runs_live.AUTOMATION_BY else "asked"
+        return "scheduled" if by == runs_live.AUTOMATION_BY else "asked"
     if live_ok:
         return "retry"  # the machine and the tool could: a live session did not take the last input
     if os.name == "nt":

@@ -914,7 +914,7 @@
     'agent': 'This tool works one step at a time, so it has no live terminal.',
     'api-key': 'A helper on an API key works one step at a time, so it has no live terminal.',
     'retry': 'The live terminal did not take the last message, so the helper works one step at a time now.',
-    'automation': 'The automation started this helper to work one step at a time, so it has no live terminal.',
+    'scheduled': 'The automation started this helper to work one step at a time, so it has no live terminal.',
     'asked': 'This start asked for one step at a time, so there is no live terminal.',
     'prepare': 'Preparing the ticket runs in one step, with no live terminal.',
   };

@@ -218,7 +218,7 @@ test('ORCH-1797: a one-step helper (Windows has no live screen) shows its log un
 });
 
 test('r-1128-1616-ws: a one-step helper says its own reason (no_live) above its log, on any platform', () => {
-  const words = {'no-tmux': 'No live terminal because tmux is not installed.', 'automation': 'The automation started it.'};
+  const words = {'no-tmux': 'No live terminal because tmux is not installed.', 'scheduled': 'The automation started it.'};
   for (const [why, text] of Object.entries(words)) {
     const {api, made, ctx} = load(), note = new N(), {b} = body('t_c', {sel: {'[data-live-log-note]': note}});
     ctx.window.DashHelpers = {noLiveWhy: w => words[w] || ''};

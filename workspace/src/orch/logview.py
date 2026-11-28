@@ -1,6 +1,6 @@
 """A one-step run's log as a terminal shows it (report r-1128-1616-ws). Tools that stream their work as JSON
-lines (Claude `--output-format stream-json`, Codex `exec --json`) write one machine line per event, and Focus
-showed those raw. readable() turns each into what a person reads in a terminal: the helper's words,
+lines (the `stream-json` message format, the `exec --json` item format) write one machine line per event;
+Focus showed those raw. readable() turns each into what a person reads in a terminal: the helper's words,
 `● Tool(what)` for each tool it runs, `  ⎿ first line of the result`, and the end. Other lines stay as they
 are (plain output, the generic tool). Pure: no files, no clock; the caller cleans and hides keys (runwatch).
 """
@@ -32,7 +32,7 @@ def _cut(text: str, n: int) -> str:
 
 
 def _first_line(value: object) -> str:
-    if isinstance(value, list):  # Claude tool results: [{"type": "text", "text": ...}, ...]
+    if isinstance(value, list):  # message-format tool results: [{"type": "text", "text": ...}, ...]
         value = " ".join(
             str(x.get("text") or "") for x in value if isinstance(x, dict) and x.get("type") == "text"
         )
@@ -60,7 +60,7 @@ def _text_lines(text: object) -> list[str]:
     return [ln.rstrip() for ln in text.strip("\n").splitlines()]
 
 
-def _claude(ev: dict) -> list[str] | None:
+def _messages(ev: dict) -> list[str] | None:
     kind = ev.get("type")
     msg = ev.get("message") if isinstance(ev.get("message"), dict) else None
     if kind == "assistant" and msg is not None:
@@ -93,7 +93,7 @@ def _claude(ev: dict) -> list[str] | None:
     return None
 
 
-def _codex(ev: dict) -> list[str] | None:
+def _items(ev: dict) -> list[str] | None:
     item = ev.get("item") if isinstance(ev.get("item"), dict) else None
     if ev.get("type") == "item.completed" and item is not None:
         kind = item.get("type") or item.get("item_type")
@@ -132,9 +132,9 @@ def line(raw: str) -> list[str] | None:
         return None
     if ev["type"] in _QUIET:
         return []
-    got = _claude(ev)
+    got = _messages(ev)
     if got is None:
-        got = _codex(ev)
+        got = _items(ev)
     return got
 
 

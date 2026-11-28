@@ -61,7 +61,7 @@ def test_windows_never_looks_for_tmux(monkeypatch, tmp_path):
         ("Start with a tool that cannot run live", "posix", False, ONE_STEP_TOOL, {}, "agent"),
         ("a live session did not take the input", "posix", True, LIVE_TOOL, {}, "retry"),
         ("scheduled automation start", "posix", True, LIVE_TOOL,
-         {"asked": "oneshot", "by": runs_live.AUTOMATION_BY}, "automation"),
+         {"asked": "oneshot", "by": runs_live.AUTOMATION_BY}, "scheduled"),
         ("CLI --mode oneshot", "posix", True, LIVE_TOOL, {"asked": "oneshot", "by": "human:a"}, "asked"),
         ("API key start", "posix", True, LIVE_TOOL, {"credit": True}, "api-key"),
         ("API key start on Windows", "nt", False, LIVE_TOOL, {"credit": True}, "api-key"),
@@ -93,7 +93,7 @@ def test_an_automation_one_step_start_records_why(proj, run, gen, monkeypatch): 
     code, out, err = run("run", "start", tid, "--mode", "oneshot", "--by", runs_live.AUTOMATION_BY)
     assert code == 0, out + err
     rec = runs.read(proj, tid)
-    assert rec["mode"] == "oneshot" and rec["no_live"] == "automation"
+    assert rec["mode"] == "oneshot" and rec["no_live"] == "scheduled"
     run("run", "stop", tid)
 
 
