@@ -541,7 +541,7 @@ function navAddons(pages, here, navLink) {
   const url = a => '#addon/' + encodeURIComponent(a.name), own = navEditB() && !snapshot;
   const item = (label, attrs) => h('button', {type:'button', className:'menu-item', role:'menuitem', ...attrs}, label);
   const row = a => {
-    const label = addonLabel(a), link = navLink(url(a), label, a.dashboard.icon || a.icon, stageTag(a));
+    const label = addonLabel(a), link = navLink(url(a), label, a.dashboard.icon || a.icon, a.name === 'files' ? null : stageTag(a));
     if (!own) return h('div', {className:'nav-row', 'data-key':'nav-row-' + a.name}, link);
     const at = pinned.indexOf(a), on = at >= 0;
     return h('div', {className:'nav-row nav-row-own', 'data-key':'nav-row-' + a.name, 'data-menu-row':a.name, draggable:on ? 'true' : null}, link,
