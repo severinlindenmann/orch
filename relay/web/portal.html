@@ -580,9 +580,9 @@ async function problemsPage(v){
   const f=filterNow(),rows=items.filter(p=>f==='all'||p.status===f).sort((a,b)=>(PROBLEM_ORDER[a.status]??3)-(PROBLEM_ORDER[b.status]??3));
   tabs.replaceChildren(...PROBLEM_FILTERS.map(([k,l])=>el('button',{type:'button','aria-pressed':String(k===f),onclick:()=>{setParams({f:k==='new'?'':k,open:''});draw()}},l,el('sup',{},String(count(k))))));
   const other=PROBLEM_FILTERS.filter(([k])=>k!==f&&k!=='all'&&count(k));
-  list.replaceChildren(el('div',{class:'card-h'},el('h2',{tabindex:'-1'},PROBLEM_FILTERS.find(([k])=>k===f)[1]+' · '+rows.length)),...(rows.length?rows.map(p=>el('div',{class:'card-row','data-row':'','data-problem':p.id},el('div',{class:'grow'},el('h3',{},p.note||'No description'),
-   sub('From '+p.from_name+' · '+time(p.shared_at)+(p.attachments?' · '+p.attachments+(p.attachments===1?' added file':' added files'):''))),
-   p.about==='feature'?el('span',{class:'chip'},FEATURE_LABEL):null,el('span',{class:'chip'+(p.status==='new'?' active':'')},problemState(p)),button('View',()=>setParams({open:p.id},true)))):
+  list.replaceChildren(el('div',{class:'card-h'},el('h2',{tabindex:'-1'},PROBLEM_FILTERS.find(([k])=>k===f)[1]+' · '+rows.length)),...(rows.length?rows.map(p=>el('a',{class:'card-row quiet-link',href:'#problems?open='+enc(p.id),'data-row':'','data-problem':p.id,onclick:e=>{e.preventDefault();setParams({open:p.id},true)}},el('div',{class:'grow'},el('h3',{},p.note||'No description'),
+   sub('From '+p.from_name+' · '+time(p.shared_at)+(p.attachments?' · '+p.attachments+(p.attachments===1?' added file':' added files'):'')),
+   el('div',{class:'row meta muted'},p.about==='feature'?el('span',{class:'chip'},FEATURE_LABEL):null,el('span',{class:'chip'+(p.status==='new'?' active':'')},problemState(p)))))):
    [items.length?empty(f==='new'?'No new problems':'Nothing here',f==='new'?'Every shared problem is taken or done.':'',other.length?el('div',{class:'actions'},other.map(([k,l])=>button('Show '+l.toLowerCase()+' · '+count(k),()=>{setParams({f:k});draw()},'outline'))):null)
     :empty('No problems shared yet.','A problem gets here when someone presses Report a problem in their dashboard and chooses to share it.')]));
  }
