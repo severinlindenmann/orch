@@ -1695,7 +1695,7 @@ function conversationPane(t) {
 // room is --live-pad). Measured again when the window changes size.
 function conversationFit(box) {
   const top = box.getBoundingClientRect().top + (window.scrollY || 0), foot = box.nextElementSibling?.offsetHeight || 0;
-  document.body.style.setProperty('--conv-top', Math.round(top + foot + 24) + 'px');
+  document.body.style.setProperty('--conv-top', Math.round(top + foot + 40) + 'px');
   if (!conversationFit.bound) {
     conversationFit.bound = true;
     window.addEventListener('resize', () => { const b = document.querySelector('.history-scroll.fill'); if (b && b.getClientRects().length) conversationFit(b); }, {passive:true});
