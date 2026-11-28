@@ -1537,7 +1537,41 @@ def _app(verb):
     return build
 
 
-APP_OPS = ("app.restart", "app.stop", "app.delete")
+def _app_set(a):
+    """New settings for a published app (`orch publish settings <name>`): reach, link, how long, a new link."""
+    _only(a, ("name", "reach", "auth", "days", "permanent", "new_token"))
+    name = a.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+        raise BadRequest("That is not an app name.")
+    flags = []
+    if "reach" in a:
+        if a["reach"] not in ("public", "private"):
+            raise BadRequest("Choose public or private.")
+        flags.append("--" + a["reach"])
+    if "auth" in a:
+        if type(a["auth"]) is not bool:
+            raise BadRequest("Say whether the app needs its private link.")
+        flags.append("--auth" if a["auth"] else "--no-auth")
+    if "days" in a and "permanent" in a:
+        raise BadRequest("Choose a number of days or until you delete it, not both.")
+    if "days" in a:
+        if type(a["days"]) is not int or not 1 <= a["days"] <= 90:
+            raise BadRequest("Choose a whole number of days from 1 to 90.")
+        flags += ["--days", str(a["days"])]
+    if a.get("permanent") is True:
+        flags.append("--permanent")
+    elif "permanent" in a:
+        raise BadRequest("Until you delete it is a yes, or leave it out.")
+    if a.get("new_token") is True:
+        flags.append("--new-token")
+    elif "new_token" in a:
+        raise BadRequest("A new link is a yes, or leave it out.")
+    if not flags:
+        raise BadRequest("Nothing to change.")
+    return ["publish", "settings", name], flags, []
+
+
+APP_OPS = ("app.restart", "app.stop", "app.delete", "app.set")
 
 # op -> function(args) -> (words incl. ids, flags, free text after "--")
 OPS = {
@@ -1546,6 +1580,7 @@ OPS = {
     "app.restart": _app("restart"),
     "app.stop": _app("stop"),
     "app.delete": _app("delete"),
+    "app.set": _app_set,
     "answer": _answer,
     "review.answer": _review_answer,
     "card.run": _card_run,

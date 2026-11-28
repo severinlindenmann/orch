@@ -105,6 +105,9 @@ def test_published_apps_copy_their_link_and_have_settings():
         "send('app.restart'",
         "send('app.stop'",
         "act('app.delete', {name:app.name})",
+        "act('app.set', {name:app.name, ...what})",
+        "act('app.set', {name:app.name, new_token:true})",
+        "'The old link stops working. People need the new one.'",
         "'Delete app'",
     ):
         assert text in src

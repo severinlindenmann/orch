@@ -1347,6 +1347,32 @@ def test_app_commands_and_validation():
             actions.build_argv("app.delete", args)
 
 
+def test_app_settings_command_and_validation():
+    common = ["--by", actions.actor(), "--json"]
+    argv = actions.build_argv("app.set", {"name": "rust-test", "reach": "private", "auth": False, "days": 30})
+    assert argv == ["publish", "settings", "rust-test", "--private", "--no-auth", "--days", "30", *common]
+    assert actions.build_argv("app.set", {"name": "rust-test", "new_token": True, "permanent": True}) == [
+        "publish",
+        "settings",
+        "rust-test",
+        "--permanent",
+        "--new-token",
+        *common,
+    ]
+    for args in [
+        {"name": "rust-test"},
+        {"name": "rust-test", "reach": "moon"},
+        {"name": "rust-test", "auth": "yes"},
+        {"name": "rust-test", "days": 0},
+        {"name": "rust-test", "days": 7, "permanent": True},
+        {"name": "rust-test", "new_token": False},
+        {"name": "rust-test", "command": "x"},
+        {"name": "../x", "auth": True},
+    ]:
+        with pytest.raises(actions.BadRequest):
+            actions.build_argv("app.set", args)
+
+
 def test_app_actions_fail_closed_and_are_audited(ws, monkeypatch):
     import subprocess
 

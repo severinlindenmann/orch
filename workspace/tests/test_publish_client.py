@@ -914,6 +914,30 @@ def test_publish_view_with_a_running_app_passes_the_view_check(tmp_path, monkeyp
     )
 
 
+def test_app_settings_change_without_upload_and_keep_the_link(proj, run, pub):
+    """ORCH-2465: `orch publish settings <app>` changes reach, auth, days and the private link on the server
+    without a new upload; a new private link is saved here, an app opened up forgets its saved one."""
+    connect(run, pub)
+    make_app(proj)
+    assert run("publish", "app", "myapp")[0] == 0
+    code, out, err = run("publish", "settings", "weekly-report", "--new-token", "--days", "3", "--json")
+    assert code == 0, err
+    assert pub.patched == {"new_token": ["1"], "days": ["3"]}
+    assert json.loads(out)["link"].endswith("/a/weekly-report/?token=apv_New9Token8Fresh7Link6")
+    assert "view_token" not in out
+    tokens = json.loads(publish._tokens_path(proj).read_text())
+    assert tokens["weekly-report"] == "apv_New9Token8Fresh7Link6"
+    code, out, err = run("publish", "settings", "weekly-report", "--no-auth", "--private", "--json")
+    assert code == 0, err
+    assert pub.patched == {"reach": ["private"], "auth": ["0"]}
+    assert "weekly-report" not in json.loads(publish._tokens_path(proj).read_text())
+    assert run("publish", "settings", "weekly-report")[0] == 2  # nothing to change
+    assert run("publish", "settings", "weekly-report", "--days", "3", "--permanent")[0] == 2
+    pub.no_patch = True
+    code, out, err = run("publish", "settings", "weekly-report", "--auth")
+    assert code == 2 and "update" in err + out
+
+
 def test_publish_has_a_shared_tab():
     import tomllib
 

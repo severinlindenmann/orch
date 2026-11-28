@@ -914,6 +914,52 @@ def _app_name(name: str, new: bool = False) -> str:
     return name
 
 
+def app_settings(
+    root: Path,
+    name: str,
+    reach: str | None = None,
+    auth: bool | None = None,
+    days: int | None = None,
+    permanent: bool = False,
+    new_token: bool = False,
+) -> dict:
+    """Change a deployed app's settings without a new upload (PATCH /v1/apps/<name>). A new private link the
+    server returns is saved on this computer, like a deploy's; an app opened up forgets its saved link."""
+    _app_name(name)
+    q = [
+        x
+        for x in (
+            f"reach={reach}" if reach in ("public", "private") else "",
+            {True: "auth=1", False: "auth=0"}.get(auth, ""),
+            "new_token=1" if new_token else "",
+            _life(days, permanent),
+        )
+        if x
+    ]
+    if not q:
+        raise Refused(
+            "Say what to change: --public/--private, --auth/--no-auth, --days/--permanent or --new-token."
+        )
+    try:
+        res = _api(root, "PATCH", f"/v1/apps/{name}?{'&'.join(q)}")
+    except Refused as e:
+        if getattr(e, "status", 0) == 405:  # an older server: the call is not there yet
+            raise Refused(
+                "Your publish server can't change app settings yet. Ask your admin to update it."
+            ) from None
+        raise
+    tokens = net.read_json(_tokens_path(root), {})
+    if res.get("view_token"):
+        tokens[name] = res["view_token"]
+        net.write_json(_tokens_path(root), tokens, True)
+    elif res.get("auth") is False and tokens.pop(name, None) is not None:
+        net.write_json(_tokens_path(root), tokens, True)
+    res.pop("view_token", None)
+    _app_links(root, [res])
+    res["link"] = res.get("link") or res.get("url")
+    return res
+
+
 def app_action(root: Path, name: str, action: str) -> dict:
     return _api(root, "POST", f"/v1/apps/{_app_name(name)}/{action}")
 

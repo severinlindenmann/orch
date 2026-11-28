@@ -2075,34 +2075,79 @@ function appSettings(app) {
   const sleeping = app.status === 'running' && app.awake === false;
   const state = app.status == null ? 'State unknown right now' : sleeping ? 'Sleeping, starts on the next visit' : {running:'Running', stopped:'Stopped', failed:'Failed'}[app.status] || 'Not running';
   const ends = app.expires_at ? 'Ends ' + new Date(app.expires_at).toLocaleString([], {day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : 'Kept until you delete it';
-  const facts = [['State', state], ['Who can reach it', app.reach === 'private' ? 'Only your private network' : 'Anyone on the internet'], ['Link', app.auth ? 'Needs its private link' : 'Opens without a key'], ['End', ends]];
-  const list = h('dl', {className:'facts'}, ...facts.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
+  const list = h('dl', {className:'facts'}, ...[['State', state], ['End', ends]].flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
+  const opt = (value, label) => h('option', {value}, label);
+  const reach = h('select', {className:'input', 'aria-label':'Who can reach it', 'data-key':'app-reach'},
+    opt('public', 'Anyone on the internet'), opt('private', 'Only your private network'));
+  const auth = h('select', {className:'input', 'aria-label':'Link', 'data-key':'app-auth'},
+    opt('1', 'Needs its private link'), opt('0', 'Opens without a key'));
+  const keep = h('select', {className:'input', 'aria-label':'Keep it', 'data-key':'app-keep'},
+    opt('', app.expires_at ? 'As now (' + ends.toLowerCase() + ')' : 'Until you delete it'),
+    ...(app.expires_at ? [opt('permanent', 'Until you delete it')] : []),
+    opt('7', 'For 7 days from today'), opt('30', 'For 30 days from today'), opt('90', 'For 90 days from today'));
+  reach.value = app.reach === 'private' ? 'private' : 'public'; auth.value = app.auth ? '1' : '0'; keep.value = '';
   const note = h('p', {className:'meta', role:'status'});
   const down = sharedLinksDown;
-  const send = async (op, done) => {
-    actions.querySelectorAll('button').forEach(b => { b.disabled = true; });
-    const result = await act(op, {name:app.name});
+  const changes = () => {
+    const out = {};
+    if (reach.value !== (app.reach === 'private' ? 'private' : 'public')) out.reach = reach.value;
+    if ((auth.value === '1') !== !!app.auth) out.auth = auth.value === '1';
+    if (keep.value === 'permanent') out.permanent = true; else if (keep.value) out.days = Number(keep.value);
+    return out;
+  };
+  let busy = false;   // one change at a time: every control of the window waits while one is sent
+  const lock = () => { busy = true; d.querySelectorAll('button, select').forEach(x => { x.disabled = true; }); };
+  const after = async (result, done) => {
     window.orch.toast(result.ok ? done : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
     await loadSharedLinks();
     if (shownAddon()) await loadAddon(shownAddon());
+  };
+  const send = async (op, done) => {
+    if (busy) return;
+    lock();
+    await after(await act(op, {name:app.name}), done);
     await window.orch.close(d);
   };
+  const save = button('Save changes', 'primary', async () => {
+    const what = changes();
+    if (busy || !Object.keys(what).length) return;
+    lock();
+    const result = await act('app.set', {name:app.name, ...what});
+    await after(result, 'Saved. ' + app.name + ' has its new settings.');
+    // a new private link (turned on, or moved between networks): copy it at once, the old one stopped working
+    const fresh = result.ok && sharedApps?.find(a => a.name === app.name);
+    if (fresh && fresh.copy && (what.auth === true || (what.reach && fresh.auth)) && await window.UI.copyText(fresh.link)) window.orch.toast('The new link is copied.', 'ok');
+    await window.orch.close(d);
+  });
+  const renew = button('New private link', 'outline', async () => {
+    await window.orch.close(d);
+    settingsConfirm('Make a new private link for ' + app.name + '?', 'The old link stops working. People need the new one.', '', 'Make new link', async () => {
+      const result = await act('app.set', {name:app.name, new_token:true});
+      await after(result, 'New link made.');
+      const fresh = result.ok && sharedApps?.find(a => a.name === app.name);
+      if (fresh && fresh.copy && await window.UI.copyText(fresh.link)) window.orch.toast('The new link is copied.', 'ok');
+    });
+  });
+  const refresh = () => { if (!busy) save.disabled = down || !Object.keys(changes()).length; };
+  [reach, auth, keep].forEach(x => x.addEventListener('change', refresh));
   const stopped = app.status === 'stopped' || app.status === 'failed';
   const restart = button(stopped ? 'Start' : 'Restart', 'outline', () => send('app.restart', app.name + (stopped ? ' started.' : ' restarted.')));
   const stop = button('Stop', 'outline', () => send('app.stop', app.name + ' stopped.'));
   const del = button('Delete', 'outline danger', async () => {
     await window.orch.close(d);
     settingsConfirm('Delete ' + app.name + '?', 'The app and its link stop working. Its files on this computer stay.', '', 'Delete app', async () => {
-      const result = await act('app.delete', {name:app.name});
-      window.orch.toast(result.ok ? app.name + ' deleted.' : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
-      await loadSharedLinks();
-      if (shownAddon()) await loadAddon(shownAddon());
+      await after(await act('app.delete', {name:app.name}), app.name + ' deleted.');
     });
   });
   stop.hidden = stopped;
-  if (down) { [restart, stop, del].forEach(b => { b.disabled = true; }); note.textContent = "Publish can't be reached. Try again in a few minutes."; }
-  actions.append(del, stop, restart);
-  d.append(list, note, actions);
+  renew.hidden = !app.auth;
+  if (down) { [restart, stop, del, renew].forEach(b => { b.disabled = true; }); note.textContent = "Publish can't be reached. Try again in a few minutes."; }
+  const run = h('div', {className:'row'}, renew, restart, stop, del);
+  const fields = h('div', {className:'form-fields'},
+    h('label', {className:'field'}, 'Who can reach it', reach), h('label', {className:'field'}, 'Link', auth), h('label', {className:'field'}, 'Keep it', keep), run);
+  actions.append(save);
+  refresh();
+  d.append(list, fields, note, actions);
   window.orch.open(d);
 }
 const SHARE_MAX = 3 * 1024 * 1024;  // the same limit as the server (actions.share_file)
