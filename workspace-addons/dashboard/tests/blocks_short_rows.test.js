@@ -93,7 +93,7 @@ test('W-051: Show more works in the narrow form and stays open over a repaint; a
 
 const shared = {type: 'list', title: 'Shared now', meta: '1 link', compact: true, more: 0, items: [{
   title: 'ace-report', subtitle: 'No note', meta: [' ', 'Ends in 23 days'],
-  actions: [{label: 'Copy link', action: {op: 'link.copy', args: {id: 'f_abc123'}}}, {label: 'Extend', action: {op: 'link.extend', args: {id: 'f_abc123'}}}, {label: 'Stop sharing', action: {op: 'link.stop', args: {id: 'f_abc123'}}}],
+  actions: [{label: 'Copy link', action: {op: 'link.copy', args: {id: 'f_abc123'}}}, {label: 'Extend', action: {op: 'link.extend', args: {id: 'f_abc123'}}}, {label: 'Stop sharing', tone: 'bad', action: {op: 'link.stop', args: {id: 'f_abc123'}}}],
 }, {title: 'old-plan.pdf', subtitle: '“for the board”', meta: ['MAR-1 Spring campaign'], chips: [{label: 'Ends tomorrow', tone: 'warn'}], actions: []}]};
 
 test('O-25: beside the Focus panel a shared file is its name, one quiet line and a line of whole buttons', () => {
@@ -129,4 +129,15 @@ test('O-25: a wide page and a phone keep the compact row; an empty list keeps it
   const empty = B.render([{...shared, items: [], empty: {title: 'No shared links', text: 'Share a file to create a private link.'}}], {self: 'publish'});
   assert.equal(empty.cls('short-row').length, 0);
   assert.match(empty.textContent, /No shared links/);
+});
+
+
+test('W-058f: all file actions stay visible and only Stop sharing uses danger', () => {
+  for (const [width, room] of [[1920, 1100], [1440, 785], [1440, 617], [1280, 1048], [390, 390], [320, 320]]) {
+    at(width, room);
+    const buttons = draw(shared, {links:true}).find('button');
+    assert.deepEqual(buttons.map(b => b.textContent), ['Open', 'Copy link', 'Extend', 'Stop sharing']);
+    assert.deepEqual(buttons.filter(b => b.className.split(' ').includes('danger')).map(b => b.textContent), ['Stop sharing']);
+    assert.ok(buttons.every(b => !b.hidden));
+  }
 });
