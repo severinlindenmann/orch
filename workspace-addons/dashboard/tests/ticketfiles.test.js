@@ -16,7 +16,7 @@ const FileViewer = {kindOf:name => EXT[String(name).split('.').pop()] || 'other'
   parseDelimited:(t, sep) => { const rows = t.split('\n').filter(Boolean).map(r => r.split(sep)); return {columns:rows.shift(), rows}; },
   renderMd:src => h('article', {className:'fv-md'}, h('h2', {}, src.split('\n')[0].replace(/^#+\s*/, '')))};
 function ctx() {
-  const c = {addEventListener(){}, document:{addEventListener(){}}, h, array:v => Array.isArray(v) ? v : [], iconEl:n => n, clean:String, window:{DashHelpers:helpers, UI:kit.UI, FileViewer, orch:{}}, snapshot:false,
+  const c = {addEventListener(){}, document:{addEventListener(){}}, h, name:v => String(v ?? '').replace(/^(human|agent):/, ''), array:v => Array.isArray(v) ? v : [], iconEl:n => n, clean:String, window:{DashHelpers:helpers, UI:kit.UI, FileViewer, orch:{}}, snapshot:false,
     route:() => ({kind:'ticket'}), state:{}, render(){}, ticketTabs:new Map(), fetch:() => new Promise(() => {}), URL, TextDecoder, locks:new Set(),
     ticketButton:(label, cls, click) => { const b = h('button', {className:'btn ' + cls}, label); b.onclick = click; return b; }, previewFile(){}};
   vm.createContext(c); vm.runInContext(source, c); return c;
@@ -57,7 +57,9 @@ test('O-10: a row says name, tags, kind, size and date; a click, Enter or Space 
   const row = by('cups.csv');
   assert.deepEqual(row.children.slice(1, 4).map(text), ['Table', '1 KB', kit.UI.stamp('2026-11-14T10:20:00Z')], 'kind, size, date in their columns');
   assert.equal(row.attrs.role, 'button'); assert.equal(row.attrs.tabindex, '0');
-  assert.equal(row.attrs['aria-label'], 'Open cups.csv, Table, Result');
+  assert.equal(row.attrs['aria-label'], 'Open cups.csv, Table, Result, added by Helper');
+  assert.equal(text(row.children[4]), 'Helper', 'O-10 improved: who added it, in its own column');
+  assert.equal(text(by('brief.png').children[4]), 'lume');
   row.onclick();
   let stopped = 0;
   row.onkeydown({key:'Enter', preventDefault(){ stopped++; }}); row.onkeydown({key:' ', preventDefault(){ stopped++; }}); row.onkeydown({key:'a', preventDefault(){ stopped++; }});
@@ -90,7 +92,12 @@ test('O-09: a presentation a helper attached is listed on Files and in the Resul
   const deck = rows.find(r => r.attrs['data-key'] === 'file-item-artifacts-deck.pptx');
   assert.ok(deck, 'the original is on the Files tab');
   assert.equal(text(deck.children[1]), 'Presentation');
-  assert.deepEqual(nodes(deck).filter(x => x.attrs.className === 'tag').map(text), ['Result']);
+  assert.deepEqual(nodes(deck).filter(x => x.attrs.className === 'tag').map(text), ['Result', '1 picture'], 'O-10 improved: its pictures are counted on it');
+  const all = nodes(h('div', {}, c.artifactsPanel(t))), at = all.findIndex(x => x === deck || x.attrs?.['data-key'] === 'file-item-artifacts-deck.pptx');
+  const slide = all.find(x => x.attrs?.className === 'files-row files-child');
+  assert.equal(slide.attrs['data-key'], 'file-item-artifacts-slide-1.png', 'the slide sits under the presentation, indented');
+  assert.ok(all.indexOf(slide) > at);
+  assert.match(text(slide), /From deck\.pptx/);
   const card = nodes(c.ticketReviewCard(t));
   const inCard = card.find(x => x.attrs['data-key'] === 'file-artifacts-deck.pptx');
   assert.ok(inCard, 'and in the Result card, as a row');

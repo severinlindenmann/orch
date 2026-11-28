@@ -93,15 +93,29 @@
     if(helperFiles){const f=files[kind];
       const listed=[{name:f.name,kind:f.meta.split(' · ')[0],size:'12 KB',when:'12:26',tag:f.tasks.length?'Evidence for task '+(f.tasks[f.tasks.length-1]+1):'Result',who:'Helper',opens:true},
         ...more.map(x=>({...x,tag:'Result',who:'Helper'})),...(mine?[{name:'Shipping costs.png',kind:'Picture',size:'210 KB',when:'12:28',tag:'Added by you',who:'You'}]:[])];
+      // O-10 improved (owner, 28 Nov): grouped like an explorer (Result, Evidence for tasks, Added by you), who added each
+      // file and from which helper run, and a List / Big preview switch (?files=preview opens the big preview here)
       const mid=el('div','files-mid'),head=el('div','files-head'),rowsBox=el('div','files-list');
-      const draw=()=>{rowsBox.replaceChildren(...listed.map(x=>{const r=el('div','files-row');r.setAttribute('role','button');r.tabIndex=0;r.dataset.who=x.who;if(x.opens)r.dataset.ticketPreview='';
-        const nm=el('div','files-name'),title=el('span','',x.name);title.append(el('span','tag',x.tag));nm.append(title,el('span','sub phone',[x.kind,x.size,x.when].join(' · ')));
-        r.append(nm,el('span','kindcol cut',x.kind),el('span','num',x.size),el('span','cut',x.when),el('span'));
-        r.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();r.click();}};return r;}));};
+      const group=x=>x.tag==='Result'?'Result':x.tag==='Added by you'?'Added by you':'Evidence for tasks';
+      const draw=()=>{const out=[];['Result','Evidence for tasks','Added by you'].forEach(g=>{const inG=listed.filter(x=>group(x)===g);if(!inG.length)return;const gh=el('h3','files-group-h',g);gh.append(el('span','meta',String(inG.length)));out.push(gh);
+        inG.forEach(x=>{const r=el('div','files-row');r.setAttribute('role','button');r.tabIndex=0;r.dataset.who=x.who;if(x.opens)r.dataset.ticketPreview='';
+        const nm=el('div','files-name'),title=el('span','',x.name);title.append(el('span','tag',x.tag));nm.append(el('span','','▫'),title,el('span','sub',x.who==='You'?'You added it':'Helper run of today 12:20'),el('span','sub phone',[x.kind,x.size,x.when,x.who].join(' · ')));
+        r.append(nm,el('span','kindcol cut',x.kind),el('span','num',x.size),el('span','cut',x.when),el('span','cut',x.who));
+        r.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();r.click();}};out.push(r);});});rowsBox.replaceChildren(...out);};
       let sorted='changed',dir=-1;
-      [['name','Name',''],['kind','Kind','kindcol'],['size','Size',''],['changed','Changed','']].forEach(([key,label,cls])=>{const b=el('button',cls,label);b.type='button';b.setAttribute('aria-sort',key===sorted?'descending':'none');b.setAttribute('aria-label','Sort by '+label.toLowerCase());const c=el('span','chev');c.setAttribute('aria-hidden','true');b.append(c);
+      [['name','Name',''],['kind','Kind','kindcol'],['size','Size',''],['changed','Changed',''],['by','Added by','']].forEach(([key,label,cls])=>{const b=el('button',cls,label);b.type='button';b.setAttribute('aria-sort',key===sorted?'descending':'none');b.setAttribute('aria-label','Sort by '+label.toLowerCase());const c=el('span','chev');c.setAttribute('aria-hidden','true');b.append(c);
         b.onclick=()=>{dir=sorted===key?-dir:(key==='changed'||key==='size'?-1:1);sorted=key;const val=x=>key==='name'?x.name:key==='kind'?x.kind:key==='size'?parseInt(x.size,10):x.when;listed.sort((a,z)=>dir*(val(a)>val(z)?1:val(a)<val(z)?-1:0));head.querySelectorAll('button').forEach(o=>o.setAttribute('aria-sort',o===b?(dir>0?'ascending':'descending'):'none'));draw();};head.append(b);});
-      head.append(el('span'));draw();mid.append(head,rowsBox);panels.Files.append(mid);
+      draw();
+      const sw=el('div','segmented');sw.setAttribute('role','group');sw.setAttribute('aria-label','View');
+      const big=new URLSearchParams(location.search).get('files')==='preview';
+      [['List',!big],['Big preview',big]].forEach(([w,on])=>{const b=el('button','btn',w);b.type='button';b.setAttribute('aria-pressed',String(on));b.onclick=()=>{const u=new URL(location.href);if(w==='List')u.searchParams.delete('files');else u.searchParams.set('files','preview');location.href=u.toString();};sw.append(b);});
+      const top=el('div','tab-head');top.append(sw);panels.Files.append(top);
+      if(big){const pair=el('div','files files-pair');mid.append(rowsBox);const pv=el('section','files-preview'),ph=el('div','files-preview-h');ph.append(el('h3','',listed[0].name),el('span','tag',listed[0].tag));
+        const stage=el('div','fv-stage fv-inline');if(previewContent)stage.append(previewContent.cloneNode(true));else stage.append(el('p','meta','A preview of the picked file shows here.'));
+        const acts=el('div','files-acts');['Open big','Download','Copy link'].forEach((w,j)=>{const b=el('button','btn '+(j?'ghost':'outline')+' sm',w);b.type='button';if(!j)b.dataset.ticketPreview='';acts.append(b);});
+        const facts=el('dl','split-facts');[['Kind',listed[0].kind],['Size',listed[0].size],['Changed','today '+listed[0].when],['Added by',listed[0].who],['Helper run','today 12:20']].forEach(([k,v])=>{const d=el('div');d.append(el('dt','',k),el('dd','',v));facts.append(d);});
+        pv.append(ph,stage,acts,facts);pair.append(mid,pv);panels.Files.append(pair);}
+      else{mid.append(head,rowsBox);panels.Files.append(mid);}
     }else panels.Files.append(el('p','muted','No files attached yet. Files your helper attaches appear here.'));
     // Draft E: the master segmented filter with counts; a Phone tag on what came from the phone.
     if(!empty && activity){const list=activity.cloneNode(true);if(extraActivity)list.append(...[...extraActivity.querySelectorAll('p.meta')].filter(p=>/·/.test(p.textContent)).map(p=>{const d=el('div');const [t,...rest]=p.textContent.split(' · ');d.append(el('time','',t),el('span','',rest.join(' · ')));return d;}));list.removeAttribute('id');

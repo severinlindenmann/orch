@@ -95,3 +95,5 @@ dialog.fv>.ui-overlay-close{position:absolute;top:16px;right:24px;margin:0;z-ind
 @keyframes fv-shimmer{to{background-position:-200% 0}}
 @media(max-width:760px){dialog.fv,dialog.fv[data-kind=page],dialog.fv[data-kind=pdf]{width:calc(100vw - 16px);height:calc(100dvh - 16px)}.fv-head,.fv-actions,.fv-foot,.fv-bar,.fv-tablebar,.fv-note{padding-left:16px;padding-right:16px}.fv-eyebrow{display:none}.fv-head{padding-right:16px;padding-top:56px}.fv-fs{top:12px;right:auto;left:16px}.fv-foot{display:none}}
 @media(prefers-reduced-motion:reduce){dialog.fv[open],.fv-body,.fv-skeleton{animation:none}.fv-pthumb{transition:none}}
+/* O-10 improved: the viewer in an area of a page (FileViewer.inline; the ticket's Files › Big preview): as tall as the window allows, above the Live bar */
+.fv-inline{height:clamp(320px,calc(100dvh - var(--fv-inline-top,360px) - var(--live-pad,0px)),860px);border:1px solid var(--border);border-radius:var(--radius-card)}

@@ -470,5 +470,23 @@
     (d.querySelector('.ui-overlay-close') || d).focus();
     return d;
   }
-  window.FileViewer = {open: show, thumb, kindOf, word: k => WORD[k], urlOf, stampOf, extOf, parseDelimited, renderMd};
+  // O-10 improved (owner, 28 Nov: "an option to big preview or list"): the same renderers in an area of a page (the
+  // ticket's Files › Big preview), no dialog. opts.files and opts.index as for open(); a picture shows the strip of the
+  // other pictures in files, and a click there calls opts.onGo(index). A later call on the same host wins.
+  function inline(host, opts) {
+    const files = opts.files || [], f = files[Math.max(0, Math.min(opts.index || 0, files.length - 1))];
+    const mine = host._fvToken = (host._fvToken || 0) + 1;
+    host.classList.add('fv-stage', 'fv-inline');
+    if (!f) { host.replaceChildren(); delete host.dataset.kind; return; }
+    const kind = kindOf(f.name);
+    host.dataset.kind = kind;
+    host.replaceChildren(el('div', 'fv-skeleton'));
+    const body = el('div', 'fv-body');
+    const ctx = {files, go: i => { if (i >= 0 && i < files.length && opts.onGo) opts.onGo(i); }, facts: t => { if (host._fvToken === mine && t && opts.onFacts) opts.onFacts(t); }};
+    const ready = () => { if (host._fvToken === mine) host.replaceChildren(body); };
+    const render = R[kind];
+    if (!render) { fail(body, f, f.size > 25 * 1048576, true); ready(); return; }
+    Promise.resolve().then(() => render(f, body, ctx)).then(ready).catch(e => { if (host._fvToken !== mine) return; const b = el('div', 'fv-body'); fail(b, f, e && e.large); host.replaceChildren(b); });
+  }
+  window.FileViewer = {open: show, inline, thumb, kindOf, word: k => WORD[k], urlOf, stampOf, extOf, parseDelimited, renderMd};
 })();

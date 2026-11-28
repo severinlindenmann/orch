@@ -767,30 +767,75 @@ function ticketFileGroups(t) {
   return groups;
 }
 const ticketFileCount = t => ticketFileEntries(t).length;
-// ---- Files tab (O-10, owner chose B, 28 Nov): a compact list like a file explorer, built from the master's file list
-// (.files-mid / .files-head / .files-row, the Files page's own rows). One row per file: its name with tags that say
-// what it is ("Result", "Evidence for task 2", "Added by you"), kind, size and date; the column heads sort. A click on
-// a row opens the existing file viewer (Open in new tab, Download and Copy link are there). No preview pane, no tiles.
-const filesUI = {q:'', sort:'changed', dir:-1, who:'All'};
-// Draft E (ORCH-778): who added a file. "You" = files a person attached; "Helper" = results and the files tasks proved.
+// ---- Files tab (O-10; owner chose B, 28 Nov: a list with tags, a click opens the viewer. Improved 28 Nov after the
+// preview: "there should still be an option to big preview or list; challenge the view itself, it's not good enough
+// and also not detailed enough"; his earlier wish stands: it should feel like a solid file explorer).
+// The question the tab answers: where is the file the helper made? So the list is grouped like an explorer's "group by":
+// Result first (what the helper made as the result), then Evidence for each task, then Added by you. A row says what a
+// file is at a glance: its kind icon, name and tags, size, when it changed and who added it, with the helper run it
+// came from under the name. Pictures made from an original (the slides of a .pptx) sit right under the original,
+// indented, each with its small picture. Two views, one switch: List (a click opens the existing file viewer) and Big
+// preview (the list as a narrow column, the picked file large beside it, drawn by the same viewer, FileViewer.inline).
+// Built from the master's file explorer (.files, .files-mid, .files-head, .files-row, .files-preview).
+// Who added a file, in one word: You (a person attached it) or Helper (results and the files tasks proved).
 const fileWho = f => f.role === 'Attached by you' ? 'You' : 'Helper';
-// All / Helper / You with counts, only when both kinds are there (one kind needs no filter).
-function filesWhoFilter(all) {
-  const n = who => all.filter(f => who === 'All' || fileWho(f) === who).length;
-  if (!n('Helper') || !n('You')) return null;
-  return h('div', {className:'segmented', role:'group', 'aria-label':'Who added it', 'data-key':'files-who'}, ['All', 'Helper', 'You'].map(who =>
-    ticketButton([who, ' ', h('span', {className:'seg-count'}, String(n(who)))], '', () => { filesUI.who = who; render(); }, {'aria-pressed':String(filesWho(all) === who), 'data-key':'files-who-' + who})));
+const FILES_VIEW_KEY = 'orch.ticket.files.view';
+const filesUI = {q:'', sort:'changed', dir:-1, view:null, pick:new Map(), sub:new Map()};
+function filesView() {
+  if (snapshot) return 'list';
+  if (!filesUI.view) { try { filesUI.view = localStorage.getItem(FILES_VIEW_KEY) === 'preview' ? 'preview' : 'list'; } catch (_) { filesUI.view = 'list'; } }
+  return filesUI.view;
 }
-// The filter only counts while both kinds exist; otherwise every file shows.
-const filesWho = all => all.some(f => fileWho(f) === 'You') && all.some(f => fileWho(f) === 'Helper') ? filesUI.who : 'All';
+function filesSetView(view) {
+  filesUI.view = view;
+  try { localStorage.setItem(FILES_VIEW_KEY, view); } catch (_) { /* this page view only */ }
+  render();
+}
 const FILES_SEARCH_FROM = 7;
 // The kind in words: the viewer's word, and a presentation or a document by its own name (O-09: the original is a file to download).
 const fileKindWord = f => f.fileKind === 'other' ? kindWord(f.name) : viewerWord(f.fileKind);
-const FILE_COLS = [['name', 'Name', ''], ['kind', 'Kind', 'kindcol'], ['size', 'Size', ''], ['changed', 'Changed', '']];
-function sortedEntries(list) {
+const FILE_COLS = [['name', 'Name', ''], ['kind', 'Kind', 'kindcol'], ['size', 'Size', ''], ['changed', 'Changed', ''], ['by', 'Added by', '']];
+// Who added a file and when, and the helper run it came from: the ticket's own history ("Added file …", "Attached …",
+// the task's "Check … done") and its runs (#1781). A file whose line is gone keeps its file time and says Helper.
+const FILE_LINE = /^(?:Added file|Attached) (.+)$/;
+function fileOrigin(t, f) {
+  const short = shortName(f), line = array(t.history).filter(e => { const m = FILE_LINE.exec(String(e?.text || '').trim()); return m && (m[1] === f.name || m[1] === short); }).pop();
+  let by = line?.by || '', at = timeOf(line?.at);
+  if (!line && f.kind === 'evidence') {
+    const task = array(t.checklist).find(c => array(c.evidence).some(ev => evidenceFile(t, ev)?.name === f.name));
+    const ev = array(task?.evidence).find(x => evidenceFile(t, x)?.name === f.name);
+    const done = task && array(t.history).filter(e => new RegExp('^Check ' + task.id + ' done\\b').test(String(e?.text || ''))).pop();
+    by = ev?.by || done?.by || task?.by || ''; at = timeOf(ev?.at) ?? timeOf(done?.at);
+  }
+  at = at ?? timeOf(f.mtime);
+  const mine = f.role === 'Attached by you';
+  const run = mine || at == null ? null : array(t.runs).filter(r => { const a = timeOf(r.started), b = r.ended ? timeOf(r.ended) : Date.now(); return a != null && a - 60000 <= at && at <= (b ?? a) + 120000; }).pop() || null;
+  const who = (by ? ticketActor(by) : '') || (mine ? 'You' : 'Helper');
+  return {who, run, at};
+}
+const fileRunWords = o => o.run ? 'Helper run of ' + localStamp(new Date(timeOf(o.run.started)).toISOString()) : '';
+// Pictures made from an original: named after it ("Deck 1.png" under "Deck.pptx"), or "slide-1.png" / "page-2.png"
+// when the ticket has exactly one presentation, document or PDF. A person's own pictures are never put under one.
+const ORIGINAL_FILE = /\.(pptx?|key|odp|docx?|odt|pages|pdf|xlsx?|ods|numbers)$/i;
+const fileStem = f => shortName(f).replace(/\.[^.]+$/, '').toLowerCase().replace(/[\s_.-]+/g, ' ').trim();
+function filePictureGroups(all) {
+  const originals = all.filter(f => ORIGINAL_FILE.test(f.name)), kids = new Map();
+  if (!originals.length) return kids;
+  for (const p of all.filter(f => f.fileKind === 'image' && f.role !== 'Attached by you')) {
+    const s = fileStem(p);
+    const owner = originals.find(o => { const os = fileStem(o); return os && s !== os && s.startsWith(os + ' ') && /^(slide |page |folie |seite )?\d+$/.test(s.slice(os.length + 1)); })
+      || (originals.length === 1 && /^(slide|page|folie|seite) ?\d+$/.test(s) ? originals[0] : null);
+    if (!owner) continue;
+    if (!kids.has(owner)) kids.set(owner, []);
+    kids.get(owner).push(p);
+  }
+  for (const list of kids.values()) list.sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric:true}));
+  return kids;
+}
+function sortedEntries(list, origin) {
   const time = f => Date.parse(f.mtime) || 0, size = f => Number.isFinite(f.size) ? f.size : -1;
-  const by = {name:(a, b) => a.title.localeCompare(b.title), kind:(a, b) => fileKindWord(a).localeCompare(fileKindWord(b)) || a.title.localeCompare(b.title),
-    size:(a, b) => size(a) - size(b), changed:(a, b) => time(a) - time(b)};
+  const by = {name:(a, b) => a.title.localeCompare(b.title, undefined, {numeric:true}), kind:(a, b) => fileKindWord(a).localeCompare(fileKindWord(b)) || a.title.localeCompare(b.title),
+    size:(a, b) => size(a) - size(b), changed:(a, b) => time(a) - time(b), by:(a, b) => origin(a).who.localeCompare(origin(b).who) || time(a) - time(b)};
   const cmp = by[filesUI.sort] || by.changed, dir = filesUI.dir < 0 ? -1 : 1;
   return list.map((f, i) => [f, i]).sort((a, b) => dir * cmp(a[0], b[0]) || a[1] - b[1]).map(x => x[0]);
 }
@@ -800,6 +845,23 @@ function fileTags(f) {
   if (f.kind === 'evidence') return [[f.taskN ? 'Evidence for task ' + f.taskN : 'Evidence', f.task ? 'Task: ' + f.task : '']];
   return [['Result', '']];
 }
+// The groups of the list, in the order a person looks for them, and each file's pictures under it.
+function fileSections(t, all) {
+  const origin = memoOrigin(t), kids = filePictureGroups(all), under = new Set([...kids.values()].flat());
+  const q = filesUI.q.trim().toLowerCase();
+  const hit = f => !q || (f.title + ' ' + f.name).toLowerCase().includes(q);
+  const top = all.filter(f => !under.has(f) && (hit(f) || (kids.get(f) || []).some(hit)));
+  const loose = q ? [...under].filter(f => hit(f) && !top.some(o => (kids.get(o) || []).includes(f))) : [];
+  const sections = [['Result', f => f.role === 'Result'], ['Evidence for tasks', f => f.kind === 'evidence' && f.role !== 'Attached by you'], ['Added by you', f => f.role === 'Attached by you']]
+    .map(([label, fits]) => ({label, files:sortedEntries([...top, ...loose].filter(fits), origin)})).filter(s => s.files.length);
+  return {sections, kids:f => q ? (kids.get(f) || []).filter(hit) : kids.get(f) || [], origin, count:sections.reduce((n, s) => n + s.files.length + s.files.reduce((m, f) => m + (q ? (kids.get(f) || []).filter(hit).length : (kids.get(f) || []).length), 0), 0)};
+}
+const memoOrigin = t => { const seen = new Map(); return f => seen.get(f) || seen.set(f, fileOrigin(t, f)).get(f); };
+// The files in the order the list shows them (the viewer steps through them in this order too).
+function visibleFileEntries(t, all) {
+  const s = fileSections(t, all);
+  return s.sections.flatMap(x => x.files.flatMap(f => [f, ...s.kids(f)]));
+}
 function filesHead() {
   return h('div', {className:'files-head', 'data-key':'files-head-row'}, FILE_COLS.map(([key, label, cls]) => {
     const on = filesUI.sort === key;
@@ -808,37 +870,111 @@ function filesHead() {
     // because the page keeps this button and its first handler across redraws
     b.onclick = () => { filesUI.dir = filesUI.sort === key ? -filesUI.dir : (key === 'changed' || key === 'size' ? -1 : 1); filesUI.sort = key; render(); };
     return b;
-  }), h('span', {}));
+  }));
 }
-function fileListRow(t, f) {
-  const tags = fileTags(f), kind = fileKindWord(f), size = Number.isFinite(f.size) && f.size >= 0 ? sizeText(f.size) : '', when = f.mtime ? localStamp(f.mtime) : '';
-  const row = h('div', {className:'files-row', role:'button', tabindex:'0', 'data-key':'file-item-' + f.kind + '-' + f.name,
-    'aria-label':['Open ' + f.title, kind, ...tags.map(x => x[0])].join(', ')},
-    h('div', {className:'files-name'}, iconEl(fileIcon(f.name)),
-      h('span', {}, f.title, tags.map(([word, title]) => h('span', {className:'tag', title:title || null}, word))),
+const filePickKey = f => f.kind + '/' + f.name;
+function filePicked(t, list) {
+  const key = filesUI.pick.get(t.id);
+  return list.find(f => filePickKey(f) === key) || list[0] || null;
+}
+function filePick(tid, f) {
+  filesUI.pick.set(tid, filePickKey(f)); filesUI.sub.delete(tid);
+  render();
+  setTimeout(() => document.querySelector('[data-key="file-item-' + CSS.escape(f.kind + '-' + f.name) + '"]')?.focus(), 0);
+}
+function fileListRow(t, f, s, child = null) {
+  s = s || {origin:memoOrigin(t), kids:() => [], picked:''};
+  const tags = child ? [] : fileTags(f), kind = fileKindWord(f), size = Number.isFinite(f.size) && f.size >= 0 ? sizeText(f.size) : '', when = f.mtime ? localStamp(f.mtime) : '';
+  const o = s.origin(f), from = child ? 'From ' + shortName(child) : [f.kind === 'evidence' && f.task ? 'Task ' + (f.taskN || '') + ': ' + f.task : '', fileRunWords(o)].filter(Boolean).join(' · ');
+  const preview = filesView() === 'preview', picked = preview && s.picked === filePickKey(f);
+  const row = h('div', {className:'files-row' + (child ? ' files-child' : ''), role:'button', tabindex:'0', 'data-key':'file-item-' + f.kind + '-' + f.name, 'aria-selected':preview ? String(picked) : null,
+    'aria-label':[(preview ? 'Show ' : 'Open ') + f.title, kind, ...tags.map(x => x[0]), child ? from : '', 'added by ' + o.who].filter(Boolean).join(', ')},
+    h('div', {className:'files-name'}, child && f.fileKind === 'image' && !snapshot ? h('img', {className:'files-pic', src:fileUrl(t.id, f.kind, f.name, false, f), alt:'', loading:'lazy'}) : iconEl(fileIcon(f.name)),
+      h('span', {title:f.title}, f.title, tags.map(([word, title]) => h('span', {className:'tag', title:title || null}, word)),
+        !child && s.kids(f).length ? h('span', {className:'tag'}, s.kids(f).length + (s.kids(f).length === 1 ? ' picture' : ' pictures')) : null),
       f.named ? h('span', {className:'sub'}, shortName(f)) : null,
-      h('span', {className:'sub phone'}, [kind, size, when].filter(Boolean).join(' · '))),
-    h('span', {className:'kindcol cut'}, kind), h('span', {className:'num'}, size), h('span', {className:'cut'}, when), h('span', {}));
-  // Read the list when clicked: a redraw keeps this row, so a list captured now could be out of date.
-  const open = () => previewFile(t.id, f.kind, f.name);
-  row.onclick = open;
-  row.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+      from ? h('span', {className:'sub', 'data-key':'file-from-' + f.name}, from) : null,
+      h('span', {className:'sub phone'}, [kind, size, when, o.who].filter(Boolean).join(' · '))),
+    h('span', {className:'kindcol cut'}, kind), h('span', {className:'num'}, size), h('span', {className:'cut', title:when}, when), h('span', {className:'cut', title:o.who}, o.who));
+  // Read the page when clicked: a redraw keeps this row, so what was captured now could be out of date.
+  const go = () => filesView() === 'preview' ? filePick(t.id, f) : previewFile(t.id, f.kind, f.name);
+  row.onclick = go;
+  row.ondblclick = () => previewFile(t.id, f.kind, f.name);
+  row.onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();  // ↑ ↓ step through the list as in a file explorer (and pick, in Big preview)
+    const rows = [...row.closest('.files-list').querySelectorAll('.files-row')], next = rows[rows.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1)];
+    if (!next) return;
+    next.focus();
+    if (filesView() === 'preview') next.click();
+  };
   return row;
 }
-function visibleFileEntries(t, all) {
-  const q = filesUI.q.trim().toLowerCase(), who = filesWho(all);
-  return sortedEntries(all.filter(f => (who === 'All' || fileWho(f) === who) && (!q || (f.title + ' ' + f.name).toLowerCase().includes(q))));
+function filesListBody(t, s) {
+  return h('div', {className:'files-list', role:'group', 'aria-label':'Files'}, s.sections.flatMap(sec => [
+    h('h3', {className:'files-group-h', 'data-key':'files-group-' + sec.label}, sec.label, h('span', {className:'meta'}, String(sec.files.length + sec.files.reduce((n, f) => n + s.kids(f).length, 0)))),
+    ...sec.files.flatMap(f => [fileListRow(t, f, s), ...s.kids(f).map(k => fileListRow(t, k, s, f))])]));
+}
+// Big preview: the picked file large beside the list. An original with pictures shows its pictures (a strip to step
+// through) and its own Download; a file the viewer cannot show says so with Download (the viewer's own message).
+function filesBigPreview(t, s, list) {
+  const f = filePicked(t, list);
+  if (!f) return null;
+  const o = s.origin(f), kids = s.kids(f), shown = kids.length ? kids : [f], at = Math.min(filesUI.sub.get(t.id) || 0, shown.length - 1);
+  const host = h('div', {className:'fv-stage fv-inline', 'data-key':'files-big-' + t.id, role:'region', 'aria-label':'Preview of ' + f.title});
+  if (!snapshot && typeof setTimeout === 'function') setTimeout(() => filesBigDraw(t.id, shown, at), 0);
+  const facts = [['Kind', fileKindWord(f) + (kids.length ? ' · ' + kids.length + (kids.length === 1 ? ' picture made from it' : ' pictures made from it') : '')],
+    ['Size', Number.isFinite(f.size) ? sizeText(f.size) : ''], ['Changed', f.mtime ? localStamp(f.mtime) : ''], ['Added by', o.who], ['Helper run', o.run ? localStamp(new Date(timeOf(o.run.started)).toISOString()) : ''],
+    ['For', f.kind === 'evidence' && f.task ? 'Task ' + (f.taskN || '') + ': ' + f.task : ''], ['File name', f.named ? shortName(f) : '']].filter(x => x[1]);
+  return h('section', {className:'files-preview', 'aria-label':'Big preview', 'data-key':'files-preview-' + t.id},
+    // the file's name and what to do with it on one line above the preview (as an explorer's preview pane): always in view
+    h('div', {className:'files-preview-h'}, iconEl(fileIcon(f.name)), h('h3', {}, f.title), fileTags(f).map(([w, title]) => h('span', {className:'tag', title:title || null}, w)),
+      h('div', {className:'files-acts'},
+        ticketButton('Open big', 'outline sm', () => previewFile(t.id, f.kind, f.name), {'data-key':'files-open-big'}),
+        h('a', {className:'btn ghost sm', href:fileUrl(t.id, f.kind, f.name, true), download:shortName(f), 'data-key':'files-download'}, 'Download'),
+        ticketButton('Copy link', 'ghost sm', () => copyFileLink(fileUrl(t.id, f.kind, f.name)), {'data-key':'files-copy'}))),
+    host,
+    h('dl', {className:'split-facts'}, facts.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v)))));
+}
+// The preview area draws itself (the page's redraw leaves it alone: `mounts`); it is drawn again only for another file.
+function filesBigDraw(tid, shown, at) {
+  const host = document.querySelector('[data-key="files-big-' + CSS.escape(tid) + '"]');
+  if (!host || !window.FileViewer?.inline) return;
+  const t = ticketOf(tid);
+  const files = shown.map(f => fileEntry(t || {id:tid}, {kind:f.kind}, f)).map((x, i) => ({...x, title:shown[i].title}));
+  const key = files.map(f => f.kind + '/' + f.name + '@' + (f.mtime || '')).join('|') + '#' + at;
+  const top = host.getBoundingClientRect().top + (window.scrollY || 0);
+  document.body.style.setProperty('--fv-inline-top', Math.round(top + 24) + 'px');
+  if (host._filesKey === key) return;
+  host._filesKey = key;
+  if (typeof mounts === 'object' && !mounts.has(host)) mounts.set(host, {destroy() {}});
+  window.FileViewer.inline(host, {files, index:at, onGo:i => { filesUI.sub.set(tid, i); filesBigDraw(tid, shown, i); }});
 }
 function filesPanelBody(t, all) {
-  const entries = visibleFileEntries(t, all);
-  if (!entries.length) return h('p', {className:'muted', 'data-key':'files-none'}, all.length ? (filesUI.q.trim() ? 'No files match. Clear the search.' : 'No files here. Choose All.') : 'No files attached yet. Files your helper attaches appear here.');
-  return h('div', {className:'files-mid', 'data-key':'files-collection'}, filesHead(), h('div', {className:'files-list', role:'group', 'aria-label':'Files'}, entries.map(f => fileListRow(t, f))));
+  const s = fileSections(t, all);
+  if (!s.count) return h('p', {className:'muted', 'data-key':'files-none'}, all.length ? 'No files match. Clear the search.' : 'No files attached yet. Files your helper attaches appear here.');
+  if (filesView() === 'preview') {
+    const list = visibleFileEntries(t, all), first = filePicked(t, list);
+    s.picked = first ? filePickKey(first) : '';
+    return h('div', {className:'files files-pair', 'data-key':'files-pair'},
+      h('div', {className:'files-mid', 'data-key':'files-collection'}, filesListBody(t, s)), filesBigPreview(t, s, list));
+  }
+  return h('div', {className:'files-mid', 'data-key':'files-collection'}, filesHead(), filesListBody(t, s));
 }
 function filesSearch() {
   const search = h('input', {type:'search', className:'input files-search', placeholder:'Search files', 'aria-label':'Search files', 'data-key':'files-search', value:filesUI.q});
   search.value = filesUI.q;
   search.oninput = () => { filesUI.q = search.value; render(); };
   return search;
+}
+function filesViewSwitch() {
+  const view = filesView();
+  return h('div', {className:'segmented', role:'group', 'aria-label':'View', 'data-key':'files-view'}, [['list', 'List'], ['preview', 'Big preview']].map(([id, label]) => {
+    const b = ticketButton(label, '', null, {'aria-pressed':String(view === id), 'data-key':'files-view-' + id});
+    b.onclick = () => filesSetView(id);
+    return b;
+  }));
 }
 function artifactsPanel(t) {
   if (snapshot) {  // a saved copy cannot read files: names only, no controls
@@ -852,8 +988,8 @@ function artifactsPanel(t) {
   if (!all.length && hit && hit.data === null) return [stateNote('The files did not load', 'The dashboard could not read them just now.', 'error', {label:'Try again', onClick:() => { artifactData.delete(t.id); render(); }})];
   if (!all.length && !hit?.data) return [h('div', {className:'sk-stack', 'aria-busy':'true', 'aria-label':'Loading files', 'data-key':'files-skeleton'},
     [0, 1, 2].map(i => h('span', {className:'skeleton sk-row', 'data-key':'skeleton-' + i})))];
-  const who = filesWhoFilter(all), search = all.length >= FILES_SEARCH_FROM ? filesSearch() : null;
-  return [who || search ? h('div', {className:'tab-head', 'data-key':'files-head'}, who, search) : null, filesPanelBody(t, all)];
+  const search = all.length >= FILES_SEARCH_FROM ? filesSearch() : null;
+  return [all.length ? h('div', {className:'tab-head', 'data-key':'files-head'}, filesViewSwitch(), search) : null, filesPanelBody(t, all)];
 }
 function ticketActor(by, person) {
   // a line stamped with a person of the list (a phone's line, ORCH-1164) reads as that person, as on the Activity tab

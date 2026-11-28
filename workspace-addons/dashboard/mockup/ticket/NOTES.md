@@ -328,3 +328,10 @@ Tasks tab: one line per task (grip, the tick at the left, the title, one grey sn
 "…"). Drag a row to its place (`[data-drag-row]`, master drag states); Alt+↑/↓ on the title or Move up / Move down in
 "…". A click on the title edits it in place (Enter saves, Esc cancels); "Won't do…" asks its reason in the same place.
 The field to add a task is always under the list. Click-through: `a-ticket-tasks-manage.cjs`.
+
+## O-10 improved (28 Nov, owner after the preview: "an option to big preview or list; challenge the view, not detailed enough")
+Files tab: List / Big preview. The list is grouped like an explorer (Result, Evidence for tasks, Added by you) with
+the kind icon, name, tags, size, changed and "Added by", the helper run under the name, and the pictures made from an
+original (the slides of a .pptx) indented under it. Big preview: the list as a narrow column, the picked file large
+beside it (master `FileViewer.inline`, the same renderers as the viewer), Open big / Download / Copy link above it.
+Mockup: `ticket-review.html` (Files tab; `?files=preview` for Big preview). Click-through: `a-ticket-files-explorer.cjs`.

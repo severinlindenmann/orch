@@ -2857,6 +2857,30 @@ button.status-row-none{color:var(--text-muted)}
 .files-mid.searching .files-row>:nth-child(3){display:none}
 .files-mid.searching .files-row{align-items:start}
 .files-row .num{text-align:right;white-space:nowrap}
+/* O-10 improved (ticket Files tab): groups in the list (.files-group-h: Result, Evidence for tasks, Added by you), the
+   pictures made from an original right under it (.files-child: indented, a small picture instead of the icon), and the
+   Big preview pair (.files.files-pair: the list as a narrow column beside .files-preview with FileViewer.inline). */
+.files-group-h{display:flex;align-items:center;gap:var(--s2);margin:0;padding:var(--s3) var(--s4) var(--s1);font-size:var(--fs-meta);line-height:16px;font-weight:600;color:var(--text-muted)}
+.files-group-h+.files-row{border-top:0}
+.files-row+.files-group-h{border-top:1px solid var(--border);margin-top:var(--s1)}
+.files-row.files-child>.files-name{padding-left:var(--s5)}
+.files-name .files-pic{width:var(--s5);height:var(--s4);object-fit:cover;border-radius:var(--r1);border:1px solid var(--border)}
+.files.files-pair{grid-template-columns:minmax(220px,300px) minmax(0,1fr)}
+.files-pair .files-head{display:none}
+.files-pair .files-row{grid-template-columns:minmax(0,1fr)}
+.files-pair .files-row>:not(.files-name){display:none}
+.files-pair .files-name .sub.phone{display:block}
+.files-pair .files-list{max-height:calc(100dvh - var(--fv-inline-top,360px) - var(--live-pad,0px) + var(--s9));overflow:auto}
+@media(max-width:720px){.files.files-pair{display:flex;flex-direction:column}.files-pair>.files-preview{order:-1;border-bottom:1px solid var(--border)}.files-pair .files-list{max-height:min(240px,40dvh);overflow:auto}}
+.files-pair>.files-preview{display:grid;gap:var(--s3);align-content:start;min-width:0;padding:var(--s4)}
+.files-preview-h{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;min-width:0}
+.files-preview-h h3{margin:0;font-size:var(--fs-4);line-height:28px;overflow-wrap:anywhere;min-width:0}
+.files-preview-h>.files-acts{margin-left:auto}
+/* stacked (beside the Focus panel, a phone): the picked file first, the list under it scrolls inside its own 240 px */
+body[data-live-narrow] .files.files-pair{display:flex;flex-direction:column}
+body[data-live-narrow] .files-pair .files-list{max-height:min(240px,40dvh);overflow:auto}
+body[data-live-narrow] .files-pair>*+*{border-left:0}
+body[data-live-narrow] .files-pair>.files-preview{order:-1;border-bottom:1px solid var(--border)}
 .files-row .cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .files mark{background:var(--warning-soft);color:var(--warning);border-radius:var(--space-0)}
 .files-note{margin:0;padding:var(--s2) var(--s4);border-bottom:1px solid var(--border);color:var(--text-faint);font-size:var(--fs-meta)}
