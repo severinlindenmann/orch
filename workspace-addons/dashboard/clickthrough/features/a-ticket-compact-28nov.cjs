@@ -94,27 +94,6 @@ module.exports = {
     const entries = await page.locator('#ticket-panel-conversation .history-scroll').locator('.history-msg, .history-event').count();
     want(n > 3 && entries === n, `the Conversation tab says ${n}, its list shows ${entries}`);
 
-    // ---- improve 28 Nov ("the ticket page does not fit on a screen anymore"): a normal finished ticket fits a 1440x900
-    // and a 1920x1080 window with no page scroll (Live bar on), and a desk window keeps the desktop button size
-    const plainId = idOf(orch('ticket', 'new', 'Monthly sales report for October'));
-    orch('check', 'add', plainId, 'Collect the numbers');
-    orch('check', 'done', plainId, 'c1', '--summary', 'Sales up 8% on September.', '--note', 'From the shop export.');
-    orch('ticket', 'summary', plainId, 'The October report is ready: sales up 8%, two new customers.');
-    orch('ticket', 'status', plainId, 'done');
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await open('#ticket/' + plainId);
-    await page.locator(`[data-key="overview-latest-${plainId}"]`).waitFor({ timeout: 15000 });
-    await page.waitForTimeout(600);
-    for (const [w, h] of [[1440, 900], [1920, 1080]]) {
-      await page.setViewportSize({ width: w, height: h });
-      await page.waitForTimeout(400);
-      const fit = await page.evaluate(() => ({ scroll: document.documentElement.scrollHeight - window.innerHeight,
-        bar: Math.max(0, ...[...document.querySelectorAll('.ticket-strip .ticket-bar .btn')].map(b => Math.round(b.getBoundingClientRect().height))) }));
-      want(fit.scroll <= 1, `at ${w}x${h} a normal finished ticket still scrolls by ${fit.scroll} px`);
-      want(fit.bar > 0 && fit.bar < 44, `at ${w}x${h} the buttons under the title are ${fit.bar} px tall (44 px is the touch size)`);
-    }
-    await shot('overview-fits', page.locator('main'));
-
     // ---- O-12: the one compact task list
     await page.locator('#ticket-tab-tasks').click();
     const rows = page.locator('#ticket-panel-tasks ol.tasks-list > li.task-row');
@@ -198,6 +177,28 @@ module.exports = {
     want(await ask2.count() === 0, 'Not yet did not take the card away');
     await reload();
     want(!/^Done/.test((await page.locator('[data-key="ticket-sentence"]').innerText()).trim()), 'Not yet closed the ticket');
+
+    // ---- improve 28 Nov ("the ticket page does not fit on a screen anymore"): a normal ticket (one task done, a short
+    // result; "I review the result" stays on, so it waits in Review) fits a 1440x900 and a 1920x1080 window with no page
+    // scroll, and a desk window keeps the desktop button size (the preview's demo measured it with the Live bar too)
+    const plainId = idOf(orch('ticket', 'new', 'Monthly sales report for October'));
+    orch('check', 'add', plainId, 'Collect the numbers');
+    orch('check', 'done', plainId, 'c1', '--summary', 'Sales up 8% on September.', '--note', 'From the shop export.');
+    orch('ticket', 'summary', plainId, 'The October report is ready: sales up 8%, two new customers.');
+    orch('ticket', 'status', plainId, 'done');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open('#ticket/' + plainId);
+    await page.locator(`[data-key="overview-latest-${plainId}"]`).waitFor({ timeout: 15000 });
+    await page.waitForTimeout(600);
+    for (const [w, h] of [[1440, 900], [1920, 1080]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(400);
+      const fit = await page.evaluate(() => ({ scroll: document.documentElement.scrollHeight - window.innerHeight,
+        bar: Math.max(0, ...[...document.querySelectorAll('.ticket-strip .ticket-bar .btn')].map(b => Math.round(b.getBoundingClientRect().height))) }));
+      want(fit.scroll <= 1, `at ${w}x${h} a normal ticket still scrolls by ${fit.scroll} px`);
+      want(fit.bar > 0 && fit.bar < 44, `at ${w}x${h} the buttons under the title are ${fit.bar} px tall (44 px is the touch size)`);
+    }
+    await shot('overview-fits', page.locator('main'));
 
     must(!bad.length, bad.length + (bad.length === 1 ? ' thing is' : ' things are') + ' not as decided on 28 Nov:\n        - ' + bad.join('\n        - '));
   },
