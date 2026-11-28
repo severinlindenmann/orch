@@ -2042,15 +2042,68 @@ function promptDialog(control) {
   window.orch.open(d);
   input.focus();
 }
-let sharedLinks = null, sharedLinksDown = false;
+let sharedLinks = null, sharedLinksDown = false, sharedApps = null;
 async function loadSharedLinks() {
   try {
     const res = await fetch('/api/links', {cache:'no-store'});
-    if (res.status !== 200) { sharedLinks = null; sharedLinksDown = false; return; }
+    if (res.status !== 200) { sharedLinks = null; sharedApps = null; sharedLinksDown = false; return; }
     const data = await res.json();
     sharedLinks = Array.isArray(data.links) ? data.links : null;
+    sharedApps = Array.isArray(data.apps) ? data.apps : null;
     sharedLinksDown = data.unreachable === true;
-  } catch (_) { sharedLinks = null; sharedLinksDown = false; }
+  } catch (_) { sharedLinks = null; sharedApps = null; sharedLinksDown = false; }
+}
+// A published app (ORCH-2465): Copy link gives its link (with the private link's key when it needs one, read from
+// this computer like a file key); Settings shows who can open it and offers restart (start), stop and delete.
+async function appAction(control) {
+  if (snapshot || control.disabled) return;
+  const app = sharedApps?.find(a => a.name === control.dataset.appName);
+  if (!app) { window.orch.toast('That app is not in the list any more. Reload the page.', 'error'); return; }
+  if (control.dataset.native === 'app-copy') {
+    if (!app.copy) { window.orch.toast('This app has no link saved on this computer.', 'error'); return; }
+    if (await window.UI.copyText(app.link)) window.orch.toast('Link copied.', 'ok'); else window.UI.showLink(app.link);
+    return;
+  }
+  if (control.dataset.native === 'app-open') {
+    if (app.link) window.open(app.link, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  appSettings(app);
+}
+function appSettings(app) {
+  const {d, actions} = dialog(app.name, 'dialog app-settings');
+  const sleeping = app.status === 'running' && app.awake === false;
+  const state = app.status == null ? 'State unknown right now' : sleeping ? 'Sleeping, starts on the next visit' : {running:'Running', stopped:'Stopped', failed:'Failed'}[app.status] || 'Not running';
+  const ends = app.expires_at ? 'Ends ' + new Date(app.expires_at).toLocaleString([], {day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : 'Kept until you delete it';
+  const facts = [['State', state], ['Who can reach it', app.reach === 'private' ? 'Only your private network' : 'Anyone on the internet'], ['Link', app.auth ? 'Needs its private link' : 'Opens without a key'], ['End', ends]];
+  const list = h('dl', {className:'facts'}, ...facts.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
+  const note = h('p', {className:'meta', role:'status'});
+  const down = sharedLinksDown;
+  const send = async (op, done) => {
+    actions.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    const result = await act(op, {name:app.name});
+    window.orch.toast(result.ok ? done : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+    await loadSharedLinks();
+    if (shownAddon()) await loadAddon(shownAddon());
+    await window.orch.close(d);
+  };
+  const stopped = app.status === 'stopped' || app.status === 'failed';
+  const restart = button(stopped ? 'Start' : 'Restart', 'outline', () => send('app.restart', app.name + (stopped ? ' started.' : ' restarted.')));
+  const stop = button('Stop', 'outline', () => send('app.stop', app.name + ' stopped.'));
+  const del = button('Delete', 'outline danger', async () => {
+    await window.orch.close(d);
+    settingsConfirm('Delete ' + app.name + '?', 'The app and its link stop working. Its files on this computer stay.', '', 'Delete app', async () => {
+      const result = await act('app.delete', {name:app.name});
+      window.orch.toast(result.ok ? app.name + ' deleted.' : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+      await loadSharedLinks();
+      if (shownAddon()) await loadAddon(shownAddon());
+    });
+  });
+  stop.hidden = stopped;
+  if (down) { [restart, stop, del].forEach(b => { b.disabled = true; }); note.textContent = "Publish can't be reached. Try again in a few minutes."; }
+  actions.append(del, stop, restart);
+  d.append(list, note, actions);
+  window.orch.open(d);
 }
 const SHARE_MAX = 3 * 1024 * 1024;  // the same limit as the server (actions.share_file)
 // "Share a file": pick a file here (or start from a ticket file: `start` = {name, url}); the dashboard hands it to the
@@ -2134,7 +2187,7 @@ function bindAddonControls(host) {
   host.querySelectorAll('[data-native]').forEach(control => {
     if (down && ['link-share', 'link-extend', 'link-stop'].includes(control.dataset.native)) control.disabled = true;
     if (control.dataset.native === 'link-text') { control.oninput = () => { linkUi.text = control.value; }; return; }
-    control.onclick = () => control.dataset.native === 'repeat' ? repeatsDialog() : control.dataset.native === 'link-connect' ? linkConnect(shownAddon()) : sharedLinkAction(control);
+    control.onclick = () => control.dataset.native === 'repeat' ? repeatsDialog() : control.dataset.native === 'link-connect' ? linkConnect(shownAddon()) : control.dataset.native.startsWith('app-') ? appAction(control) : sharedLinkAction(control);
   });
 }
 

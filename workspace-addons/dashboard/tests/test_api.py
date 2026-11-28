@@ -921,7 +921,7 @@ def test_a_saved_sub_path_is_kept_and_odd_addresses_are_refused(act_server, act_
 
 
 def test_links_off(server):
-    assert json.loads(get(server + "/api/links")[1]) == {"links": []}
+    assert json.loads(get(server + "/api/links")[1]) == {"links": [], "apps": []}
 
 
 def test_state_preserves_started(ws):
@@ -952,9 +952,59 @@ def test_links_say_so_when_the_sharing_server_cannot_be_reached(monkeypatch, tmp
 
     monkeypatch.setattr(data, "publish_connected", lambda root, orch_bin: True)
     monkeypatch.setattr(data, "run_orch", lambda *a, **k: None)  # `orch publish list` failed
-    assert data.load_links(tmp_path, "orch") == {"links": [], "unreachable": True}
+    assert data.load_links(tmp_path, "orch") == {"links": [], "apps": [], "unreachable": True}
     monkeypatch.setattr(data, "run_orch", lambda *a, **k: {"files": []})
-    assert data.load_links(tmp_path, "orch") == {"links": []}
+    assert data.load_links(tmp_path, "orch") == {"links": [], "apps": []}
+
+
+TOKEN = "viewtokenviewtoken12"
+
+
+def test_links_carry_each_app_with_its_private_link(monkeypatch, tmp_path):
+    """ORCH-2465: the Publish page lists apps too; an app that needs its private link carries it (the view token
+    saved on this computer), so Copy link gives a link that opens. Only an address of this app is kept."""
+    from orch_dashboard import data
+
+    apps = [
+        {
+            "name": "rust-test",
+            "stack": "docker",
+            "status": "running",
+            "awake": False,
+            "reach": "public",
+            "auth": True,
+            "expires_at": None,
+            "url": "https://pub.example.test/a/rust-test",
+            "link": f"https://pub.example.test/a/rust-test/?token={TOKEN}",
+        },
+        {
+            "name": "open-app",
+            "status": "stopped",
+            "reach": "private",
+            "auth": False,
+            "expires_at": "2026-12-01T00:00:00Z",
+            "url": "https://private.example.test/a/open-app",
+        },
+        {"name": "steered", "status": "running", "auth": False, "url": "https://evil.example/x"},
+        {"name": "Bad Name", "url": "https://pub.example.test/a/Bad Name"},
+        "not a row",
+    ]
+    monkeypatch.setattr(data, "publish_connected", lambda root, orch_bin: True)
+    monkeypatch.setattr(data, "run_orch", lambda *a, **k: {"files": [], "apps": apps})
+    out = data.load_links(tmp_path, "orch")["apps"]
+    assert [a["name"] for a in out] == ["rust-test", "open-app", "steered"]
+    assert out[0] == {
+        "name": "rust-test",
+        "status": "running",
+        "awake": False,
+        "reach": "public",
+        "auth": True,
+        "expires_at": None,
+        "link": f"https://pub.example.test/a/rust-test/?token={TOKEN}",
+        "copy": True,
+    }
+    assert out[1]["link"] == "https://private.example.test/a/open-app" and out[1]["reach"] == "private"
+    assert out[2]["link"] is None and out[2]["copy"] is False  # not an address of this app
 
 
 def test_page_csp_allows_blob_pictures(server):

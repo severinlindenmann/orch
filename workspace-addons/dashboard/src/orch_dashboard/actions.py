@@ -1524,10 +1524,28 @@ def _link(a, extend=False):
     )
 
 
+def _app(verb):
+    """Restart, stop or delete a published app by its name (the Publish page's app settings)."""
+
+    def build(a):
+        _only(a, ("name",))
+        name = a.get("name")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+            raise BadRequest("That is not an app name.")
+        return ["publish", verb, name], [], []
+
+    return build
+
+
+APP_OPS = ("app.restart", "app.stop", "app.delete")
+
 # op -> function(args) -> (words incl. ids, flags, free text after "--")
 OPS = {
     "link.extend": lambda a: _link(a, True),
     "link.stop": _link,
+    "app.restart": _app("restart"),
+    "app.stop": _app("stop"),
+    "app.delete": _app("delete"),
     "answer": _answer,
     "review.answer": _review_answer,
     "card.run": _card_run,
@@ -2017,7 +2035,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     forget_static()  # a change may alter what the cached read-only answers say
     if not orch_bin:
         raise Unavailable("The orch command is not available here.")
-    if op in ("link.extend", "link.stop") and not publish_connected(root, orch_bin):
+    if op in ("link.extend", "link.stop", *APP_OPS) and not publish_connected(root, orch_bin):
         raise BadRequest("Sharing is not set up here.")
     if op in MOBILE_REQUIRED_ADDONS and not _addon_is_on(root, orch_bin, MOBILE_REQUIRED_ADDONS[op]):
         raise BadRequest("That add-on is not on in this workspace. Turn it on in Settings > Add-ons first.")
@@ -2104,6 +2122,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if op in (
             "link.extend",
             "link.stop",
+            *APP_OPS,
             "config.agent.add",
             "addon.set",
             "addon.uninstall",

@@ -1338,6 +1338,31 @@ def test_link_commands_and_validation():
             actions.build_argv(op, args)
 
 
+def test_app_commands_and_validation():
+    common = ["--by", actions.actor(), "--json"]
+    for op, verb in [("app.restart", "restart"), ("app.stop", "stop"), ("app.delete", "delete")]:
+        assert actions.build_argv(op, {"name": "rust-test"}) == ["publish", verb, "rust-test", *common]
+    for args in [{"name": "f_abc"}, {"name": "A"}, {"name": "-x; rm"}, {"name": "ok-app", "extra": 1}, {}]:
+        with pytest.raises(actions.BadRequest):
+            actions.build_argv("app.delete", args)
+
+
+def test_app_actions_fail_closed_and_are_audited(ws, monkeypatch):
+    import subprocess
+
+    from orch_dashboard import data
+
+    monkeypatch.setattr(data, "run_orch", lambda *a, **kw: None)
+    with pytest.raises(actions.BadRequest, match="Sharing is not set up here."):
+        actions.run_op(ws, "orch", "app.stop", {"name": "rust-test"})
+    monkeypatch.setattr(actions, "publish_connected", lambda *a: True)
+    monkeypatch.setattr(actions, "human_env", lambda *a: {})
+    monkeypatch.setattr(actions, "_run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, "{}", ""))
+    assert actions.run_op(ws, "orch", "app.delete", {"name": "rust-test"})[0] == 200
+    rows = [json.loads(line) for line in (ws / ".orch/run/dashboard/actions.log").read_text().splitlines()]
+    assert [(r["op"], r["name"]) for r in rows] == [("app.delete", "rust-test")]
+
+
 def test_links_fail_closed(ws, monkeypatch):
     from orch_dashboard import data
 
