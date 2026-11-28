@@ -598,32 +598,28 @@ fn portal_blur_validation_skips_submit_button() {
 }
 
 #[test]
-fn portal_narrow_network_uses_connections_list() {
-    let css = include_str!("../web/style.css");
-    let narrow = css
-        .split("@media(max-width:599px){")
-        .skip(1)
-        .filter_map(|block| block.split("}}").next())
-        .find(|block| block.contains(".network{display:none}"))
-        .expect("hide the network diagram inside the narrow-screen media rule");
-    assert!(narrow.contains(".network-legend{display:none}"));
-    assert!(narrow.contains(".mobile-connections{display:block"));
-    assert!(css.contains(".mobile-connections{display:none}"));
-}
-
-#[test]
-fn portal_network_map_draws_one_edge_per_pair() {
+fn portal_overview_network_is_the_table_only() {
+    // O-32 (owner, 28 Nov): the Overview shows connections as one table (rows send, columns receive) with a
+    // workspace picker kept in the address as sel=; the Map and Focus variants and the view switch are gone.
     let page = include_str!("../web/portal.html");
     let css = include_str!("../web/style.css");
-    // Rules are grouped per workspace pair; both directions share one line and one chip.
-    assert!(page.contains("function networkPairs()"));
-    assert!(page.contains("marker-start"));
-    // Phones have their own lane; the map lays out to the real width and the focus ring follows the node shape.
-    assert!(page.contains("'PHONES'") || page.contains("\"PHONES\"") || page.contains(">PHONES<"));
-    assert!(page.contains("ResizeObserver"));
-    assert!(css.contains(".focus-ring"));
-    // Many workspaces get the ring map instead of the list-only fallback.
-    assert!(!page.contains("compact=workspaces.length>9"));
+    assert!(page.contains("function matrixView(sel)") && page.contains("class:'net-matrix'"));
+    assert!(page.contains("P.get('sel')") && page.contains("setParams({sel:pick.value})"));
+    // Connection rows are grouped per workspace pair (one row for both directions).
+    assert!(page.contains("function networkPairs()") && page.contains("function connectionList(id)"));
+    for gone in [
+        "function network(",
+        "function egoView(",
+        "NET_VIEWS",
+        "P.get('view')",
+        "How to show the network",
+        "skip-map",
+    ] {
+        assert!(!page.contains(gone), "{gone} should be gone");
+    }
+    for gone in [".network{", ".mobile-connections", ".skip-map", ".net-controls .tabs"] {
+        assert!(!css.contains(gone), "{gone} should be gone");
+    }
 }
 
 #[test]

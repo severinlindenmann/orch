@@ -16,7 +16,7 @@ const PROBLEMS_LABEL='Report a problem';
 const screens=[['overview','Overview'],['add','Add workspace'],['groups','Groups'],['rules','Who can do what'],['messages','Messages'],['config','Shared tools'],['webhooks','Webhooks'],['subscribers','Subscribers'],['phones','Phones and browsers'],['signatures','Signatures'],['problems',PROBLEMS_LABEL]];
 function uiIcon(k){const span=document.createElement('span');span.innerHTML=window.icon(({overview:'home',add:'plus',groups:'group',rules:'swap',messages:'message',config:'tools',webhooks:'webhook',subscribers:'antenna',phones:'phone',signatures:'lock',problems:'file'})[k]||k,16);return span.firstElementChild}
 const $=s=>document.querySelector(s), app=$('#app'), enc=encodeURIComponent;
-let token='', epoch=0, workspaces=[], phoneList=[], subList=[], groupList=[], mapGroup='', toastTimer;
+let token='', epoch=0, workspaces=[], phoneList=[], subList=[], groupList=[], toastTimer;
 try{token=sessionStorage.getItem('orch_admin')||''}catch{}
 // All API text goes through text nodes. SVG pairing codes use a restricted SVG parser below.
 function el(tag,attrs={},...children){
@@ -614,14 +614,13 @@ function networkPairs(){
  }return [...pairs.values()];
 }
 function networkPairLabel(p){return name(p.a)+' and '+name(p.b)+': '+p.rules.map(r=>name(r.from)+' to '+name(r.to)+' '+permissionLabel(r)).join('; ')}
-function networkPhoneStatus(p){const n=workspaces.filter(w=>(p.workspaces||[]).includes(w.id)).length;return p.paired===false?phoneState(p):(p.online?'Online':'Not online')+' · '+(n===workspaces.length&&n?'reaches all workspaces':'reaches '+n+(n===1?' workspace':' workspaces'))}
-function connectionList(id,badges=false){
+function connectionList(id){
  const pairs=networkPairs().filter(p=>!id||p.a===id||p.b===id);
  const rows=pairs.map(p=>{
   const both=p.rules.some(r=>r.from===p.a)&&p.rules.some(r=>r.from===p.b),r=p.rules[0];
   return el('button',{type:'button',class:'ghost connection-row network-pair-row','data-ws-pair':p.a+' '+p.b,'aria-label':networkPairLabel(p),onclick:()=>edgeSheet(p.a,p.b)},
    el('span',{class:'connection-names'},both?name(p.a)+' ⇄ '+name(p.b):name(r.from)+' → '+name(r.to)),
-   (badges&&both&&p.rules.every(v=>['text','files','delegate','start'].every(k=>!!v[k]===!!r[k]))?[el('span',{class:'connection-direction'},el('span',{},'Both ways'),el('span',{class:'badge active'},permissionLabel(r)))]:p.rules.map(r=>el('span',{class:'connection-direction'},both?el('span',{},name(r.from)+' → '+name(r.to)):null,el('span',{class:'badge active'},permissionLabel(r))))))
+   p.rules.map(r=>el('span',{class:'connection-direction'},both?el('span',{},name(r.from)+' → '+name(r.to)):null,el('span',{class:'badge active'},permissionLabel(r)))))
  });
  for(const s of subList.filter(s=>!id||subscriberMembers(s).includes(id)))rows.push(el('button',{type:'button',class:'ghost connection-row subscriber-connection','data-ws-pair':subscriberMembers(s).join(' '),onclick:()=>{location.hash='subscribers'}},el('span',{class:'connection-names'},uiIcon('antenna'),' '+s.name),el('span',{class:'connection-direction'},subscriberScope(s),s.can_answer?' ↔ ':' → ',subscriberKindsText(s)),el('span',{class:'connection-direction'+(s.push&&s.push.state!=='ok'?' sub-warn':'')},subscriberStatus(s,true))));
  return rows.length?rows:[sub('No connections yet')];
@@ -647,296 +646,21 @@ function workspaceSheet(w){let d;const gsel=groupOptions(el('select',{name:'grou
  const connections=el('div',{},networkRules.filter(r=>(r.from===w.id||r.to===w.id)&&permissionLabel(r)).map(r=>button(name(r.from)+' → '+name(r.to),async()=>{await orch.close(d);edgeSheet(r.from,r.to)},'ghost connection-row')));
  d=sheet(w.name,status(w),sub((Number(w.unread)||0)+' waiting'),el('h3',{},'Connections'),connections,edit,el('div',{class:'danger-zone'},button('Replace access key',async()=>{if(!await confirmDialog('Replace the access key?','The current key for '+w.name+' stops working and you must reconnect it.','Replace access key'))return;const r=await api('/workspaces/'+enc(w.id)+'/token','POST');await orch.close(d);promptResult(r,'New access key')}),button('Remove workspace',async()=>{let n;try{n=(await api('/workspaces/'+enc(w.id)+'/removal')||{}).removes||{}}catch(e){showError(null,e);return}if(!await confirmDialog('Remove “'+w.name+'”?',removeText(n),'Remove workspace'))return;await api('/workspaces/'+enc(w.id),'DELETE');await orch.close(d);toast(w.name+' removed');await route();focusMain()},'danger')));
 }
-function svgEl(tag,attrs={},...children){const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v]of Object.entries(attrs))n.setAttribute(k,String(v));for(const c of children.flat())if(c!==null&&c!==undefined)n.append(typeof c==='object'?c:document.createTextNode(String(c)));return n}
-// Layout uses measured text at its final size; SVG coordinates are CSS pixels.
-function networkTextWidth(text,size=12){const canvas=networkTextWidth.canvas||(networkTextWidth.canvas=document.createElement('canvas')),ctx=canvas.getContext('2d');ctx.font=size+'px '+getComputedStyle(document.body).fontFamily;return ctx.measureText(String(text)).width}
-function networkShort(text,width,size=13){text=String(text||'');if(networkTextWidth(text,size)<=width)return text;while(text.length&&networkTextWidth(text+'…',size)>width)text=text.slice(0,-1);return text+'…'}
 function networkStatus(w){return w.online?'Online':w.last_seen?'Last seen '+ago(w.last_seen):'Not connected yet'}
-function networkStatusLines(text,width=190){const lines=[''];for(const word of text.split(' ')){const i=lines.length-1,next=lines[i]?lines[i]+' '+word:word;if(lines[i]&&networkTextWidth(next)>width)lines.push(word);else lines[i]=next}return lines}
-function network(sel=''){
- const root=el('div',{class:'network-wrap'}),pairs=networkPairs(),cards=workspaces.length<=6&&phoneList.length<=3;
- const list=el('section',{class:'mobile-connections'});
- if(groupList.length){list.append(el('div',{class:'card-h'},'Workspaces by group'));for(const g of [...groupList,null]){const ms=workspaces.filter(w=>g?w.group===g.id:!groupById(w.group));if(!ms.length)continue;
-  list.append(el('div',{class:'list-group-head '+gClass(g),'data-ws-group':g?g.id:'none'},uiIcon('group'),el('span',{class:'grow'},(g?g.name:'No group')+' · '+ms.length+(ms.length===1?' workspace':' workspaces')),g?.talk?el('span',{class:'talk-note'},'⇄ may message each other'):null),
-   ...ms.map(w=>el('button',{type:'button',class:'ghost connection-row list-ws-row','data-ws':w.id,onclick:()=>workspaceSheet(w)},uiIcon('workspace'),el('span',{class:'connection-names'},w.name),el('span',{class:'connection-direction'},networkStatus(w)))))}}
- list.append(el('div',{class:'card-h'},'Connections'),...[connectionList(undefined,true)].flat());
- if(phoneList.length)list.append(el('div',{class:'card-h'},'Phones'),...phoneList.map(p=>el('button',{type:'button',class:'ghost connection-row network-phone-row',onclick:()=>phoneSheet(p)},el('span',{class:'connection-names'},p.name),el('span',{class:'connection-direction'},networkPhoneStatus(p)))));
- const isolated=workspaces.filter(w=>!pairs.some(p=>p.a===w.id||p.b===w.id));
- if(isolated.length)list.append(el('p',{class:'network-note'},'Not connected to others: '+isolated.map(w=>w.name).join(', ')));
- // Groups: each group's workspaces stay together, with a soft outline (cards) or band (ring) in the group colour.
- const gIndex=w=>{const i=groupList.findIndex(g=>g.id===w.group);return i<0?groupList.length:i},grouped=groupList.length>0&&workspaces.some(w=>groupById(w.group));
- const groupBreaks=list=>grouped?list.reduce((n,w,i)=>n+(i&&gIndex(w)!==gIndex(list[i-1])?1:0),0):0,GROUP_HEAD=30;
- const blocks=()=>{const out=[];for(const w of ordered){const g=groupById(w.group)||null,last=out[out.length-1];if(last&&last.g===g)last.ws.push(w);else out.push({g,ws:[w]})}return out};
- const chips=groupList.length?el('div',{class:'group-filter',role:'group','aria-label':'Show one group'},[{id:'',name:'All'},...groupList,...(workspaces.some(w=>!groupById(w.group))?[{id:'none',name:'No group'}]:[])].map(g=>el('button',{type:'button',class:'ghost '+(g.id&&g.id!=='none'?gClass(g):g.id?'g-none':''),'aria-pressed':String(mapGroup===g.id),onclick:e=>{mapGroup=g.id;e.currentTarget.parentElement.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===e.currentTarget)));applyGroupFilter()}},g.id?el('span',{class:'gdot'}):null,g.name,g.talk?el('span',{class:'talk-mark',title:'Members may message each other','aria-label':', members may message each other'},' ⇄'):null))):null;
- function applyGroupFilter(){
-  const members=new Set(workspaces.filter(w=>mapGroup==='none'?!groupById(w.group):w.group===mapGroup).map(w=>'w:'+w.id));
-  for(const p of phoneList)if((p.workspaces||[]).some(id=>members.has('w:'+id)))members.add('p:'+p.id);
-  root.querySelectorAll('.network .graph-item,.network .group-outline').forEach(g=>{const links=JSON.parse(g.dataset.links||'[]');g.classList.toggle('group-out',!!mapGroup&&!links.some(k=>members.has(k)))});
-  root.querySelectorAll('.mobile-connections [data-ws]').forEach(r=>{r.hidden=!!mapGroup&&!members.has('w:'+r.dataset.ws)});
-  root.querySelectorAll('.mobile-connections [data-ws-group]').forEach(r=>{r.hidden=!!mapGroup&&r.dataset.wsGroup!==mapGroup});
-  root.querySelectorAll('.mobile-connections [data-ws-pair]').forEach(r=>{r.hidden=!!mapGroup&&!r.dataset.wsPair.split(' ').some(id=>members.has('w:'+id))});
- }
- const ordered=[],remaining=[...workspaces];
- while(remaining.length){const score=w=>pairs.reduce((n,p)=>n+((p.a===w.id||p.b===w.id)&&(!ordered.length||ordered.some(v=>v.id===(p.a===w.id?p.b:p.a)))?p.rules.length:0),0);let best=0;for(let i=1;i<remaining.length;i++)if(score(remaining[i])>score(remaining[best]))best=i;ordered.push(remaining.splice(best,1)[0])}
- // With at most six cards, choose the stable order with the shortest pair spans.
- if(cards&&ordered.length>1){let best=Infinity,bestOrder=ordered.slice();function visit(prefix,rest){if(rest.length){for(let i=0;i<rest.length;i++)visit([...prefix,rest[i]],rest.filter((_,j)=>i!==j));return}const at=new Map(prefix.map((w,i)=>[w.id,i])),score=pairs.reduce((sum,p)=>sum+(at.get(p.a)-at.get(p.b))**2,0)+groupBreaks(prefix)*1e6;if(score<best){best=score;bestOrder=prefix}}visit([],ordered);ordered.splice(0,ordered.length,...bestOrder)}
- if(grouped){const at=new Map(ordered.map((w,i)=>[w.id,i]));ordered.sort((a,b)=>gIndex(a)-gIndex(b)||at.get(a.id)-at.get(b.id))}
- const emptyNote=()=>!pairs.length&&workspaces.length?el('p',{class:'network-note'},'No connections yet. Use Add connection to let two workspaces work together.'):null;
- const overlaps=(a,b)=>a.x<b.x+b.w+6&&a.x+a.w>b.x-6&&a.y<b.y+b.h+6&&a.y+a.h>b.y-6;
- let lastWidth=0,timer,observer;
- function draw(width){
-  lastWidth=width;if(window.innerWidth<=599){root.replaceChildren(...(chips?[chips]:[]),list);const note=emptyNote();if(note)root.append(note);if(subList.length)root.append(el('p',{class:'network-note subscriber-legend'},'Dashed card = subscriber (another system) · one arrow = read-only · two arrows = may answer'));applyGroupFilter();return}const W=subList.length?Math.max(600,width-424):width,positions=new Map(),phones=new Map(),groupAnchors=new Map(),edges=[],labelBoxes=[],nodeBoxes=[];
-  const below=!cards&&W<900,radius=below&&workspaces.length>20?7:workspaces.length>16?9:12,laneWidth=phoneList.length&&!below?212:0;
-  const rx=Math.max(156,Math.min((W-laneWidth-280)/2,520));let ry=Math.max(120,Math.min(rx/1.3,workspaces.length>12?240:260,150+Math.max(0,workspaces.length-7)*7));
-  let H=2*ry+112,cx=(W-laneWidth)/2,cy=H/2;
-  const svg=svgEl('svg',{class:'network '+(cards?'network-cards':'network-ring'),viewBox:`0 0 ${W} ${H}`,'aria-label':'Workspace and phone connections'});
-  svg.append(svgEl('defs',{},svgEl('marker',{id:'network-arrow',viewBox:'0 0 10 10',refX:10,refY:5,markerUnits:'userSpaceOnUse',markerWidth:8,markerHeight:8,orient:'auto-start-reverse'},svgEl('path',{class:'network-arrow',d:'M0 0 L10 5 L0 10 Z'}))));
-  const groupLayer=svgEl('g',{class:'group-layer'}),lineLayer=svgEl('g'),phoneLayer=svgEl('g'),nodeLayer=svgEl('g'),chipLayer=svgEl('g');svg.append(groupLayer,lineLayer,phoneLayer,nodeLayer,chipLayer);
-  function interactive(g,ids,label,fn,key){g.setAttribute('tabindex','0');g.setAttribute('role','button');g.setAttribute('aria-label',label);g.dataset.links=JSON.stringify(ids);g.dataset.key=key;g.addEventListener('click',fn);g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}});return g}
-  const wsKey=id=>'w:'+id,phKey=id=>'p:'+id;
-  function texts(p,a,b){const forward=p.rules.find(r=>r.from===p.a),reverse=p.rules.find(r=>r.from===p.b);if(!forward||!reverse||permissionLabel(forward)===permissionLabel(reverse))return [permissionLabel(forward||reverse)];const horizontal=Math.abs(b.x-a.x)>Math.abs(b.y-a.y),positive=horizontal?b.x>=a.x:b.y>=a.y,arrows=horizontal?['→','←']:['↓','↑'];return [(positive?arrows[0]:arrows[1])+' '+permissionLabel(forward),(positive?arrows[1]:arrows[0])+' '+permissionLabel(reverse)]}
-  const ringLabels=new Map(),groupLabels=[];
-  // P-013: a group with one member gets no label (its chip names it); other labels sit outside their band, in the gap
-  // between the two middle members, and count as obstacles for the workspace names.
-  function placeGroupLabels(){
-   groupLabels.length=0;if(!grouped)return;
-   for(const b of blocks()){if(!b.g||b.ws.length<2)continue;const A=b.ws.map(w=>positions.get(w.id).angle);for(let i=1;i<A.length;i++)while(A[i]<A[i-1])A[i]+=2*Math.PI;
-    const k=Math.floor((A.length-1)/2),ang=(A[k]+A[k+1])/2,c=Math.cos(ang),sn=Math.sin(ang),out=radius+16,x=cx+(rx+out)*c,y0=cy+(ry+out)*sn;
-    const text=b.g.name+(b.g.talk?' ⇄':''),w=networkTextWidth(text,12),anchor=Math.abs(c)<.35?'middle':c>0?'start':'end',y=Math.abs(c)<.35?(sn<0?y0-4:y0+12):y0+4;
-    groupLabels.push({g:b.g,text,anchor,x,y,box:{x:x-(anchor==='end'?w:anchor==='middle'?w/2:0),y:y-12,w,h:16}})}
-  }
-  // Open segment/box intersection: touching the label at its attachment is allowed.
-  function segmentHits(box,{a,b}){
-   let lo=0,hi=1;
-   for(const [axis,size]of [['x','w'],['y','h']]){const d=b[axis]-a[axis],min=box[axis]+.01,max=box[axis]+box[size]-.01;if(Math.abs(d)<1e-9){if(a[axis]<=min||a[axis]>=max)return false}else{const t0=(min-a[axis])/d,t1=(max-a[axis])/d;lo=Math.max(lo,Math.min(t0,t1));hi=Math.min(hi,Math.max(t0,t1));if(lo>=hi)return false}}
-   return lo<hi;
-  }
-  function placeRingLabels(shorten=false){
-   ringLabels.clear();const placed=[];
-   for(const w of ordered){const p=positions.get(w.id);
-    const status=networkStatus(w),count=Math.max(0,Number(w.unread)||0);
-    const cos=Math.cos(p.angle),sin=Math.sin(p.angle),vertical=Math.abs(cos)<=.5,two=workspaces.length<=12,suffix=count?' · '+count+(two?' waiting':''):'';
-    const preferred=vertical?'middle':cos>0?'start':'end',variants=[preferred,...['start','end','middle'].filter(a=>a!==preferred)];
-    const obstacles=[...placed.map(v=>v.box),...[...positions.values()].map(p=>({x:p.x-radius,y:p.y-radius,w:radius*2,h:radius*2})),...phones.values(),...groupLabels.map(g=>g.box)];
-    let chosen,best,least=Infinity;
-    const forms=[{label:w.name,lines:two?2:1,suffix},{label:w.name,lines:1,suffix:''},{label:Array.from(w.name).slice(0,12).join('')+(Array.from(w.name).length>12?'…':''),lines:1,suffix:''}];
-    for(const form of shorten?forms:forms.slice(0,1)){
-     for(let step=0;step<=2&&!chosen;step++)for(const anchor of variants){
-      const dist=Math.min(40,radius+8+step*10),lw=Math.max(networkTextWidth(form.label,12)+(form.lines===1?networkTextWidth(form.suffix,12):0),form.lines>1?networkTextWidth(status+form.suffix,11):0),lh=form.lines*16;
-      // Side anchors stay vertically centred; top/bottom anchors stay above/below the dot.
-      const x=p.x+(anchor==='middle'?0:anchor==='start'?dist:-dist),top=anchor==='middle'?(sin<0?p.y-dist-lh:p.y+dist):p.y-lh/2;
-      const box={x:x-(anchor==='end'?lw:anchor==='middle'?lw/2:0),y:top,w:lw,h:lh};
-      const collision=obstacles.reduce((n,b)=>n+Math.max(0,Math.min(box.x+box.w,b.x+b.w+2)-Math.max(box.x,b.x-2))*Math.max(0,Math.min(box.y+box.h,b.y+b.h+2)-Math.max(box.y,b.y-2)),0),overflow=Math.max(0,8-box.x)+Math.max(0,box.x+box.w-W+8);
-      const link={a:p,b:{x:Math.max(box.x,Math.min(p.x,box.x+box.w)),y:Math.max(box.y,Math.min(p.y,box.y+box.h))}};
-      const crossed=placed.some(v=>segmentHits(box,v.link)||segmentHits(v.box,link));
-      const candidate={...form,anchor,x,y:top+12,box,link},score=collision+overflow*1000+(crossed?100000:0);
-      if((!shorten||form===forms[2])&&score<least){least=score;best=candidate}
-      if(!score){chosen=candidate;break}
-     }
-     if(chosen)break;
-    }
-    const result=chosen||best;ringLabels.set(w.id,result);placed.push(result);
-   }
-   // Verify the complete placement, independent of hover/highlight state.
-   const dots=[...positions.values()].map(p=>({x:p.x-radius,y:p.y-radius,w:radius*2,h:radius*2}));
-   const touches=(a,b)=>a.x<b.x+b.w+2&&a.x+a.w>b.x-2&&a.y<b.y+b.h+2&&a.y+a.h>b.y-2;
-   return placed.every((v,i)=>v.box.x>=8&&v.box.x+v.box.w<=W-8&&![...dots,...phones.values()].some(b=>touches(v.box,b))&&!segmentHits(v.box,v.link)&&!placed.some((other,j)=>i!==j&&(touches(v.box,other.box)||segmentHits(v.box,other.link))));
-  }
-  if(cards){
-   const index=new Map(ordered.map((w,i)=>[w.id,i])),sorted=[...pairs].sort((a,b)=>Math.abs(index.get(a.a)-index.get(a.b))-Math.abs(index.get(b.a)-index.get(b.b))||Math.min(index.get(a.a),index.get(a.b))-Math.min(index.get(b.a),index.get(b.b)));
-   const inset=(box,n)=>({x:box.x-n,y:box.y-n,w:box.w+2*n,h:box.h+2*n}),inside=(q,b)=>q.x>b.x&&q.x<b.x+b.w&&q.y>b.y&&q.y<b.y+b.h,intersects=(a,b)=>a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
-   const clamp=(n,min,max)=>Math.max(min,Math.min(max,n)),cardWidth=clamp(W*.22,188,248),phoneWidth=Math.min(Math.max(150,...phoneList.map(p=>Math.max(networkTextWidth(p.name,13),networkTextWidth(networkPhoneStatus(p),11))+28)),Math.max(150,W-cardWidth-88));
-   // Reserve the right lane first, allowing one chip width plus a bend step per pair on the left.
-   const desiredRoom=Math.max(0,...pairs.flatMap(p=>p.rules.map(r=>networkTextWidth('↓ '+permissionLabel(r))+40)))+Math.max(0,pairs.length-1)*16;
-   const gap=phoneList.length?clamp(W-cardWidth-phoneWidth-desiredRoom-12,64,260):0,room=W-cardWidth-(phoneList.length?phoneWidth+gap:0)-12;
-   let y=24;
-   let prevGroup;for(const [i,w]of ordered.entries()){if(grouped&&(!i||(groupById(w.group)||null)!==prevGroup)){y+=GROUP_HEAD;prevGroup=groupById(w.group)||null}const h=(hasChange(w)?84:64)+(networkStatusLines(networkStatus(w),cardWidth-42).length-1)*16;positions.set(w.id,{x:0,y,w:cardWidth,h});y+=h+20}
-   const columnHeight=ordered.length?y-44:0,phoneHeight=phoneList.length?phoneList.length*72-20:0;
-   H=Math.max(columnHeight,phoneHeight)+76;
-   for(const p of positions.values())p.y+=(H-columnHeight)/2-24;
-   const attachments=new Map();for(const w of ordered){const p=positions.get(w.id),neighbors=sorted.filter(e=>e.a===w.id||e.b===w.id).sort((a,b)=>{const ay=positions.get(a.a===w.id?a.b:a.a).y,by=positions.get(b.a===w.id?b.b:b.a).y;return Number(ay>p.y)-Number(by>p.y)||by-ay});for(const above of [true,false]){const group=neighbors.filter(e=>(positions.get(e.a===w.id?e.b:e.a).y<p.y)===above);group.forEach((e,i)=>{const start=above?12:p.h/2+4,end=above?p.h/2-4:p.h-12,t=group.length===1?(above?0:1):i/(group.length-1);attachments.set(w.id+':'+sorted.indexOf(e),p.y+start+(end-start)*t)})}}
-   for(const [i,p]of sorted.entries()){
-    const a=positions.get(p.a),b=positions.get(p.b),ay=attachments.get(p.a+':'+i),by=attachments.get(p.b+':'+i),full=texts(p,a,b),short=full.length>1?['⇅ '+[...new Set(p.rules.flatMap(r=>permissionLabel(r).split(' · ')))].join(' · ')]:full;
-    const visible=edges.filter(e=>!e.blocked),enclosed=visible.filter(e=>Math.min(e.ay,e.by)>=Math.min(ay,by)&&Math.max(e.ay,e.by)<=Math.max(ay,by));
-    function candidate(lines,bend,t=.5){
-     const w=Math.max(...lines.map(t=>networkTextWidth(t)))+24,h=lines.length*16+12,point=t=>({x:-3*(1-t)*t*bend,y:ay+(by-ay)*(3*t*t-2*t*t*t)}),q=point(t),box={x:q.x-w/2,y:q.y-h/2,w,h},steps=Math.ceil((2*bend+Math.abs(by-ay))/6),samples=Array.from({length:steps+1},(_,j)=>point(j/steps));
-     return {p,lines,box,bend,ay,by,point,samples};
-    }
-    // Ignore only the first/last 10 px at the attachments when checking card clearance.
-    const borderClear=e=>e.samples.every(q=>Math.hypot(q.x,q.y-ay)<=10||Math.hypot(q.x,q.y-by)<=10||q.x<=-10);
-    let minBend=32;while(!borderClear(candidate(short,minBend)))minBend+=16;
-    const curveClear=e=>borderClear(e)&&!visible.some(v=>e.samples.some(q=>inside(q,inset(v.box,4))));
-    const fits=e=>e.box.x>=-room&&!visible.some(v=>intersects(inset(e.box,6),v.box))&&![...positions.values()].some(c=>intersects(inset(e.box,6),c))&&curveClear(e)&&!edges.some(v=>v.samples.some(q=>inside(q,inset(e.box,4))));
-    let chosen,lastBend=minBend;
-    for(const lines of full.length>1?[full,short]:[full]){
-     const w=Math.max(...lines.map(t=>networkTextWidth(t)))+24;
-     // At the midpoint the cubic reaches 3/4 of its control-point bend.
-     const outerBend=Math.max(0,...enclosed.map(e=>-e.box.x+16+w/2))/.75;
-     for(let bend=Math.max(minBend,(w/2+8)/.75,outerBend);.75*bend+w/2<=room;bend+=16){lastBend=Math.max(lastBend,bend);const e=candidate(lines,bend);if(fits(e)){chosen=e;break}}
-     if(chosen)break;
-    }
-    if(!chosen)for(const t of [.35,.65]){const e=candidate(short,lastBend,t);if(fits(e)){chosen=e;break}}
-    if(!chosen){
-     // Hidden chips do not obstruct later curves; every curve still obstructs visible chips.
-     for(let bend=lastBend;;bend=Math.max(minBend,bend-16)){const e=candidate(short,bend);if(curveClear(e)||bend===minBend){chosen={...e,blocked:true};break}}
-    }
-    edges.push(chosen);
-   }
-   const arcRoom=Math.max(0,...edges.flatMap(e=>[...(e.blocked?[]:[-e.box.x]),...e.samples.map(q=>-q.x)])),total=arcRoom+cardWidth+(phoneList.length?gap+phoneWidth:0),x=(W-total)/2+arcRoom;
-   for(const p of positions.values()){p.x=x;p.w=cardWidth;nodeBoxes.push(p)}
-   for(const e of edges){e.box.x+=x;const point=e.point;e.point=t=>{const q=point(t);return {x:q.x+x,y:q.y}};e.d=`M${x} ${e.ay} C${x-e.bend} ${e.ay} ${x-e.bend} ${e.by} ${x} ${e.by}`}
-   phoneList.forEach((p,i)=>phones.set(p.id,{x:x+cardWidth+gap,y:(H-phoneHeight)/2+i*72,w:phoneWidth,h:52}));
-  }else{
-   // Keep full names for the initial placement and all eight height retries.
-   for(let attempt=0;attempt<=8;attempt++){
-    H=Math.max(2*ry+112,below?0:phoneList.length*64+64);cy=H/2;
-    positions.clear();phones.clear();nodeBoxes.length=0;
-    // Integrate ds / w at segment midpoints: w is the required spacing, not dot density.
-    // Start at the top clockwise; high normal weight leaves more room for horizontal labels.
-    const steps=4096,arc=[0],angles=[];
-    let previous={x:0,y:-ry};
-    for(let i=1;i<=steps;i++){const a=-Math.PI/2+2*Math.PI*i/steps,mid=a-Math.PI/steps,q={x:rx*Math.cos(a),y:ry*Math.sin(a)},nx=Math.cos(mid)/rx,ny=Math.sin(mid)/ry,weight=1+4*Math.abs(ny/Math.hypot(nx,ny))**3;arc.push(arc[i-1]+Math.hypot(q.x-previous.x,q.y-previous.y)/weight);previous=q}
-    let segment=1;
-    for(let i=0;i<ordered.length;i++){const target=arc[steps]*i/ordered.length;while(arc[segment]<target)segment++;angles.push(-Math.PI/2+2*Math.PI*(segment-1+(target-arc[segment-1])/(arc[segment]-arc[segment-1]))/steps)}
-    ordered.forEach((w,i)=>{const angle=angles[i],x=cx+rx*Math.cos(angle),y=cy+ry*Math.sin(angle);positions.set(w.id,{x,y,angle});nodeBoxes.push({x:x-radius-4,y:y-radius-4,w:2*radius+8,h:2*radius+8})});
-    if(below&&phoneList.length){
-     const rows=[[]];let used=0;
-     for(const p of phoneList){const w=Math.min(W-24,Math.max(176,networkTextWidth(p.name,13)+28,networkTextWidth(networkPhoneStatus(p),11)+28));if(used&&used+12+w>W-24){rows.push([]);used=0}rows[rows.length-1].push({p,w});used+=(used?12:0)+w}
-     const top=H+24;
-     rows.forEach((row,i)=>{let x=(W-row.reduce((n,b)=>n+b.w,0)-(row.length-1)*12)/2;for(const b of row){phones.set(b.p.id,{x,y:top+i*56,w:b.w,h:44});x+=b.w+12}});
-     H=top+rows.length*56;
-    }else phoneList.forEach((p,i)=>phones.set(p.id,{x:W-188,y:(H-phoneList.length*64+20)/2+i*64,w:176,h:44}));
-    placeGroupLabels();
-    if(placeRingLabels())break;
-    if(attempt===8){placeRingLabels(true);break}
-    ry+=24;
-   }
-   for(const p of pairs){const a=positions.get(p.a),b=positions.get(p.b),control={x:(a.x+b.x)/2*.65+cx*.35,y:(a.y+b.y)/2*.65+cy*.35};const end=(v)=>{const dx=control.x-v.x,dy=control.y-v.y,len=Math.hypot(dx,dy)||1;return {x:v.x+dx/len*(radius+3),y:v.y+dy/len*(radius+3)}};const start=end(a),finish=end(b),lines=texts(p,a,b),box={x:0,y:0,w:Math.max(...lines.map(t=>networkTextWidth(t)))+24,h:lines.length*16+12};edges.push({p,lines,box,d:`M${start.x} ${start.y} Q${control.x} ${control.y} ${finish.x} ${finish.y}`,point:t=>({x:(1-t)**2*start.x+2*(1-t)*t*control.x+t*t*finish.x,y:(1-t)**2*start.y+2*(1-t)*t*control.y+t*t*finish.y})})}
-  }
-  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
-  nodeBoxes.push(...phones.values());
-  const outside=[];
-  if(grouped)for(const b of blocks()){
-   const links=JSON.stringify(b.ws.map(w=>wsKey(w.id))),talk=!!b.g?.talk,title=(b.g?b.g.name:'No group')+': '+b.ws.length+(b.ws.length===1?' workspace':' workspaces')+(talk?', members may message each other':'');
-   const g=svgEl('g',{class:'group-outline '+gClass(b.g)+(talk?' talk':''),'data-links':links},svgEl('title',{},title));
-   if(cards){const f=positions.get(b.ws[0].id),l=positions.get(b.ws[b.ws.length-1].id),x=f.x-10,y=f.y-GROUP_HEAD+2,w=f.w+20,h=l.y+l.h-f.y+GROUP_HEAD+6;
-    if(b.g){g.append(svgEl('rect',{class:'group-box',x,y,width:w,height:h,rx:16}));groupAnchors.set(b.g.id,{x:x+w,y:y+h/2})}
-    const label=svgEl('text',{class:'group-label',x:x+12,y:y+19},networkShort(b.g?b.g.name:'No group',talk?w*.42:w-24,12));if(talk)label.append(svgEl('tspan',{class:'group-talk'},' · ⇄ '+(networkTextWidth(b.g.name,12)+networkTextWidth(' · ⇄ may message each other',11)<=w-24?'may message each other':'message each other')));g.append(label);
-   }else if(b.g){const right=b.ws.map(w=>positions.get(w.id)).reduce((a,b)=>a.x>b.x?a:b);groupAnchors.set(b.g.id,{x:right.x+radius+7,y:right.y});const a0=positions.get(b.ws[0].id).angle,a1=positions.get(b.ws[b.ws.length-1].id).angle+(positions.get(b.ws[b.ws.length-1].id).angle<a0?2*Math.PI:0),pad=Math.min(.12,Math.PI/Math.max(ordered.length,3)*.55),n=Math.max(8,Math.ceil((a1-a0+2*pad)*40));
-    const d=Array.from({length:n+1},(_,i)=>{const a=a0-pad+(a1-a0+2*pad)*i/n;return (i?'L':'M')+(cx+rx*Math.cos(a)).toFixed(1)+' '+(cy+ry*Math.sin(a)).toFixed(1)}).join(' ');
-    g.append(svgEl('path',{class:'group-band',d,'stroke-width':2*radius+14}));if(talk)g.append(svgEl('path',{class:'group-talk-line',d}));const gl=groupLabels.find(x=>x.g===b.g);if(gl){g.append(svgEl('text',{class:'group-label ring-group-label',x:gl.x,y:gl.y,'text-anchor':gl.anchor},gl.text));outside.push(gl.box)}}
-   groupLayer.append(g);
-  }
-  const degree=new Map(ordered.map(w=>[w.id,pairs.filter(p=>p.a===w.id||p.b===w.id).length]));
-  for(const e of edges){const ids=[wsKey(e.p.a),wsKey(e.p.b)],attrs={class:'edge-line',d:e.d};if(e.p.rules.some(r=>r.to===e.p.a))attrs['marker-start']='url(#network-arrow)';if(e.p.rules.some(r=>r.to===e.p.b))attrs['marker-end']='url(#network-arrow)';if(!cards){if(degree.get(e.p.a)>6)attrs.class+=' crowded-start';if(degree.get(e.p.b)>6)attrs.class+=' crowded-end'}const label=networkPairLabel(e.p),key='e:'+JSON.stringify(ids);
-   e.g=interactive(svgEl('g',{class:'graph-item graph-edge'},svgEl('path',{class:'edge-hit',d:e.d}),svgEl('path',attrs)),ids,label,()=>edgeSheet(e.p.a,e.p.b),key);lineLayer.append(e.g);
-   e.chip=interactive(svgEl('g',{class:'graph-item edge-label'+(e.blocked?' chip-blocked':'')},svgEl('title',{},label),svgEl('rect',{width:e.box.w,height:e.box.h,rx:10}),e.lines.map((t,i)=>svgEl('text',{x:e.box.w/2,y:18+i*16,'text-anchor':'middle'},t))),ids,label,()=>edgeSheet(e.p.a,e.p.b),'c:'+key);chipLayer.append(e.chip);
-   if(!cards){const q=e.point(.5);e.box.x=q.x-e.box.w/2;e.box.y=q.y-e.box.h/2}e.chip.setAttribute('transform',`translate(${e.box.x} ${e.box.y})`);
-  }
-  for(const p of phoneList){const a=phones.get(p.id);for(const id of p.workspaces||[]){const b=positions.get(id);if(!b)continue;let end;if(cards){const incoming=phoneList.filter(p=>(p.workspaces||[]).includes(id)),index=incoming.indexOf(p);end={x:b.x+b.w,y:b.y+12+(b.h-24)*(incoming.length===1?.5:index/(incoming.length-1))}}else{const dx=(below?a.x+a.w/2:a.x)-b.x,dy=(below?a.y:a.y+a.h/2)-b.y,len=Math.hypot(dx,dy)||1;end={x:b.x+dx/len*radius,y:b.y+dy/len*radius}}const connected=(p.workspaces||[]).filter(id=>positions.has(id)).sort((x,y)=>positions.get(x).y-positions.get(y).y),j=connected.indexOf(id),startY=cards?a.y+12+(a.h-24)*(connected.length===1?.5:j/(connected.length-1)):a.y+a.h/2,mid=(a.x+end.x)/2;
-    phoneLayer.append(svgEl('path',{class:'phone-link graph-item'+(p.paired===false?' unpaired':''),'data-links':JSON.stringify([phKey(p.id),wsKey(id)]),d:below?`M${a.x+a.w/2} ${a.y} C${a.x+a.w/2} ${(a.y+end.y)/2} ${end.x} ${(a.y+end.y)/2} ${end.x} ${end.y}`:`M${a.x} ${startY} C${mid} ${startY} ${mid} ${end.y} ${end.x} ${end.y}`}));
-   }}
-  function badge(g,x,y,text,review=false){const w=networkTextWidth(text,11)+16;g.append(svgEl('rect',{class:review?'review-badge':'waiting-badge',x,y,width:w,height:18,rx:9}),svgEl('text',{class:review?'review-text':'waiting-count',x:x+8,y:y+13},text))}
-  for(const [i,w]of ordered.entries()){const p=positions.get(w.id),status=networkStatus(w),count=Math.max(0,Number(w.unread)||0),review=hasChange(w),g=svgEl('g',{class:'graph-item graph-node'},svgEl('title',{},w.name+': '+status+(count?' · '+count+' waiting':'')+(review?' · needs review':'')));
-   if(cards){let countText=count+' waiting',countWidth=count?networkTextWidth(countText,11)+24:0;if(count&&networkTextWidth(w.name,13)>p.w-28-countWidth){countText=String(count);countWidth=networkTextWidth(countText,11)+24}g.append(svgEl('rect',{class:'node-shape',x:p.x,y:p.y,width:p.w,height:p.h,rx:12}),svgEl('rect',{class:'focus-ring',x:p.x-4,y:p.y-4,width:p.w+8,height:p.h+8,rx:16}),svgEl('text',{class:'node-name',x:p.x+14,y:p.y+23},networkShort(w.name,p.w-28-countWidth)),svgEl('circle',{class:w.online?'online':'offline',cx:p.x+18,cy:p.y+43,r:4}),...networkStatusLines(status,p.w-42).map((line,i)=>svgEl('text',{class:'node-status',x:p.x+30,y:p.y+47+i*16},line)));if(count)badge(g,p.x+p.w-countWidth,p.y+9,countText);if(review)badge(g,p.x+12,p.y+p.h-24,'Needs your review',true);
-   }else{g.append(svgEl('circle',{class:'node-shape '+(w.online?'online-ring':'offline-ring'),cx:p.x,cy:p.y,r:radius}),svgEl('circle',{class:'focus-ring',cx:p.x,cy:p.y,r:radius+4}));
-    const {label,lines,suffix:shownSuffix,anchor,x,y,box}=ringLabels.get(w.id);
-    outside.push(box);const title=svgEl('text',{class:'ring-name',x,y,'text-anchor':anchor},label);if(lines===1&&shownSuffix)title.append(svgEl('tspan',{class:'ring-waiting'},shownSuffix));g.append(title);
-    if(lines>1){const sub=svgEl('text',{class:'ring-status',x,y:y+16,'text-anchor':anchor},status);if(shownSuffix)sub.append(svgEl('tspan',{class:'ring-waiting'},shownSuffix));g.append(sub)}
-    if(review)g.append(svgEl('circle',{class:'review-dot',cx:p.x+radius*Math.sin(Math.PI/6),cy:p.y-radius*Math.cos(Math.PI/6),r:4}));
-    const hitX=Math.min(p.x-radius-4,box.x),hitY=Math.min(p.y-radius-4,box.y);g.prepend(svgEl('rect',{class:'node-hit',x:hitX,y:hitY,width:Math.max(p.x+radius+4,box.x+box.w)-hitX,height:Math.max(p.y+radius+4,box.y+box.h)-hitY}));
-   }
-   nodeLayer.append(interactive(g,[wsKey(w.id)],w.name+': '+status+(count?', '+count+' waiting':'')+(review?', Needs your review':''),()=>workspaceSheet(w),wsKey(w.id)));
-  }
-  for(const p of phoneList){const b=phones.get(p.id),text=networkPhoneStatus(p),g=svgEl('g',{class:'graph-item graph-node phone-node'+(p.paired===false?' unpaired':'')},svgEl('title',{},p.name+': '+text),svgEl('rect',{class:'node-shape',x:b.x,y:b.y,width:b.w,height:b.h,rx:b.h/2}),svgEl('rect',{class:'focus-ring',x:b.x-4,y:b.y-4,width:b.w+8,height:b.h+8,rx:b.h/2+4}),svgEl('text',{class:'node-name',x:b.x+14,y:b.y+19},networkShort(p.name,b.w-28)),svgEl('text',{class:'phone-status',x:b.x+14,y:b.y+35},networkShort(text,b.w-28,11)));nodeLayer.append(interactive(g,[phKey(p.id)],p.name+': '+text,()=>phoneSheet(p),phKey(p.id)))}
-  if(phoneList.length){const first=phones.get(phoneList[0].id);nodeLayer.append(svgEl('text',{class:'phone-lane-title',x:below?W/2:first.x+14,y:first.y-14,'text-anchor':below?'middle':'start'},'PHONES'))}
-  function highlight(target){const ids=target?JSON.parse(target.dataset.links):[];if(target?.classList.contains('phone-node')){const phone=phoneList.find(p=>phKey(p.id)===ids[0]);ids.push(...(phone?.workspaces||[]).map(wsKey))}const related=new Set(ids),items=[...svg.querySelectorAll('.graph-item')];for(const g of items){const links=JSON.parse(g.dataset.links||'[]');if(links.length>1&&links.some(id=>ids.includes(id)))links.forEach(id=>related.add(id))}svg.classList.toggle('is-highlighting',!!target);for(const g of items){const links=JSON.parse(g.dataset.links||'[]');g.classList.toggle('highlight',links.length===1?related.has(links[0]):links.some(id=>ids.includes(id)))}
-   if(!cards){const used=[];for(const e of edges){if(!e.chip.classList.contains('highlight'))continue;let found=false;for(const t of [.5,.4,.6,.3,.7]){const q=e.point(t),box={...e.box,x:q.x-e.box.w/2,y:q.y-e.box.h/2};if([...nodeBoxes,...outside,...used].some(b=>overlaps(box,b)))continue;e.box=box;used.push(box);found=true;break}e.chip.classList.toggle('chip-blocked',!found);e.chip.setAttribute('transform',`translate(${e.box.x} ${e.box.y})`)}}
-  }
-  // O-32 Map: the chosen workspace keeps its lines highlighted when the pointer or focus leaves.
-  const selNode=()=>sel?svg.querySelector('[data-key="w:'+CSS.escape(sel)+'"]'):null;
-  svg.addEventListener('mouseover',e=>highlight(e.target.closest('[role=button]')||svg.querySelector(':focus')||selNode()));svg.addEventListener('mouseleave',()=>highlight(svg.querySelector(':focus')||selNode()));svg.addEventListener('focusin',e=>highlight(e.target.closest('[role=button]')));svg.addEventListener('focusout',e=>highlight(e.relatedTarget?.closest?.('.network [role=button]')||selNode()));if(sel)highlight(selNode());
-  const legend=el('div',{class:'network-legend'});
-  function sample(kind){const s=svgEl('svg',{width:28,height:20,viewBox:'0 0 42 20','aria-hidden':'true'});if(kind==='online'||kind==='offline')s.append(svgEl('circle',{class:cards?kind:'node-shape '+kind+'-ring',cx:21,cy:10,r:cards?4:6}));else{s.append(svgEl('path',{class:kind==='phone'||kind==='unpaired'?'legend-phone '+kind:'edge-line',d:'M4 10 H38'}));if(kind==='one'||kind==='both')s.append(svgEl('path',{class:'network-arrow',d:'M32 6 L39 10 L32 14 Z'}));if(kind==='both')s.append(svgEl('path',{class:'network-arrow',d:'M10 6 L3 10 L10 14 Z'}))}return s}
-  for(const [kind,label]of [['one','One way'],['both','Both ways'],['allowed','What is allowed'],['phone','Phone can reach'],['unpaired','Phone not set up yet'],['online','Online'],['offline','Offline']]){const art=kind==='allowed'?svgEl('svg',{width:158,height:24,viewBox:'0 0 158 24',class:'edge-label','aria-hidden':'true'},svgEl('rect',{x:1,y:1,width:156,height:22,rx:10}),svgEl('text',{x:79,y:16,'text-anchor':'middle'},'Messages · Tasks · Start')):sample(kind);legend.append(el('span',{class:'network-legend-item'},art,label))}if(grouped){const box=svgEl('svg',{width:28,height:20,viewBox:'0 0 28 20','aria-hidden':'true',class:'g-violet'},svgEl('rect',{class:'group-box',x:1,y:2,width:26,height:16,rx:6}));legend.append(el('span',{class:'network-legend-item'},box,'Group'));if(groupList.some(g=>g.talk))legend.append(el('span',{class:'network-legend-item'},el('span',{class:'talk-key'},'⇄'),'Members of the group may message each other'))}if(!cards)legend.append(el('span',{},'Point at a workspace to see its connections'));
-  if(!cards){const top=Math.min(0,...outside.map(b=>b.y-12)),bottom=Math.max(H,...outside.map(b=>b.y+b.h+12));if(top<0){for(const layer of [groupLayer,lineLayer,phoneLayer,nodeLayer,chipLayer])layer.setAttribute('transform',`translate(0 ${-top})`)}H=bottom-top;svg.setAttribute('viewBox',`0 0 ${W} ${H}`)}
 
-  if(subList.length){
-   const laneX=W+216,cardW=192,top=48,offset=Number((nodeLayer.getAttribute('transform')||'').match(/translate\(0 ([^)]+)\)/)?.[1]||0);
-   svg.querySelector('defs').append(svgEl('marker',{id:'subscriber-arrow',viewBox:'0 0 10 10',refX:10,refY:5,markerUnits:'userSpaceOnUse',markerWidth:7,markerHeight:7,orient:'auto-start-reverse'},svgEl('path',{class:'subscriber-arrow',d:'M0 0 L10 5 L0 10 Z'})));
-   // The existing workspace and phone geometry is unchanged; extend its right edge.
-   const subEdges=svgEl('g'),subNodes=svgEl('g');svg.insertBefore(subEdges,nodeLayer);svg.append(subNodes);
-   subNodes.append(svgEl('text',{class:'phone-lane-title',x:laneX,y:top-16},'OTHER SYSTEMS'));
-   let subscriberY=top;
-   subList.forEach(s=>{
-    const y=subscriberY,key='s:'+s.id,ids=[key,...subscriberMembers(s).map(wsKey)],state=subscriberStatus(s,true);
-    const sources=[...(s.groups||[]).map(id=>({p:groupAnchors.get(id),ids:(groupById(id)?.members||[]).map(wsKey)})),...(s.workspaces||[]).map(id=>{const p=positions.get(id);return {p:p?{x:p.x+(cards?p.w:radius),y:p.y+(cards?p.h/2:0)}:null,ids:[wsKey(id)]}})].filter(x=>x.p);
-    const cardH=Math.max(88,40+sources.length*40);subscriberY+=cardH+48;
-    sources.forEach(({p:source,ids:sourceIds},j)=>{
-     const p={x:source.x,y:source.y+offset};
-     const endY=y+48+j*40,bend=W+12,d='M'+p.x+' '+p.y+' C'+bend+' '+p.y+' '+bend+' '+endY+' '+(W+32)+' '+endY+' H'+laneX;
-     const attrs={class:'subscriber-edge',d,'marker-end':'url(#subscriber-arrow)'};if(s.can_answer)attrs['marker-start']='url(#subscriber-arrow)';
-     subEdges.append(svgEl('g',{class:'graph-item','data-links':JSON.stringify([key,...sourceIds])},svgEl('title',{},subscriberKindsText(s)),svgEl('path',attrs),...networkStatusLines(subscriberKindsText(s),180).map((line,n)=>svgEl('text',{class:'subscriber-flow',x:laneX-10,y:endY-9+n*14,'text-anchor':'end'},line))));
-    });
-    const g=svgEl('g',{class:'graph-item subscriber-node'},svgEl('title',{},s.name+': '+state+' · '+subscriberKindsText(s)),svgEl('rect',{class:'subscriber-shape',x:laneX,y,width:cardW,height:cardH,rx:8}),svgEl('text',{class:'subscriber-label',x:laneX+40,y:y+24},'Subscriber'),svgEl('text',{class:'node-name',x:laneX+12,y:y+47},networkShort(s.name,cardW-24)),svgEl('circle',{cx:laneX+16,cy:y+66,r:3,fill:s.push?(s.push.state==='ok'?'var(--success)':'var(--warning)'):s.streams>0?'var(--success)':'var(--text-faint)'}),svgEl('text',{class:'phone-status'+(s.push&&s.push.state!=='ok'?' subscriber-warning':''),x:laneX+26,y:y+70},networkShort(state,cardW-38,11)));
-    const icon=uiIcon('antenna');icon.setAttribute('x',laneX+12);icon.setAttribute('y',y+9);icon.classList.add('subscriber-label');g.append(icon);
-    subNodes.append(interactive(g,ids,s.name+': '+state,()=>{location.hash='subscribers'},key));
-
-   });
-   H=Math.max(H,subscriberY);svg.setAttribute('viewBox',`0 0 ${laneX+cardW+16} ${H}`);
-   legend.append(el('span',{class:'subscriber-legend'},'Dashed card = subscriber (another system) · one arrow = read-only · two arrows = may answer'));
-  }
-  const viewport=el('div',{class:'network-viewport'},svg);
-  // P-011: one stop jumps over every circle and line (they all stay reachable with Tab).
-  const skipMap=el('a',{href:'#overview',class:'skip-map btn sm',onclick:e=>{e.preventDefault();const next=[...document.querySelectorAll('#app h2')].find(h=>!root.contains(h)&&(root.compareDocumentPosition(h)&Node.DOCUMENT_POSITION_FOLLOWING));focusSoon(next||list.querySelector('button'))}},'Skip the map');
-  const focusKey=root.querySelector(':focus')?.dataset.key;root.replaceChildren(...(chips?[chips]:[]),skipMap,viewport,legend,list);const note=emptyNote();if(note)root.append(note);applyGroupFilter();if(focusKey){const match=[...svg.querySelectorAll('[data-key]')].find(g=>g.dataset.key===focusKey);match?.focus()}
- }
- draw(document.querySelector('#network-host')?.getBoundingClientRect().width||900);
- requestAnimationFrame(()=>{if(!root.isConnected)return;const host=root.closest('#network-host')||root.parentElement,width=host.getBoundingClientRect().width;if(width&&Math.abs(width-lastWidth)>8)draw(width);if(typeof ResizeObserver==='undefined')return;host._networkResizeCleanup?.();host._networkResizeCleanup=()=>{observer?.disconnect();clearTimeout(timer)};observer=new ResizeObserver(entries=>{if(!root.isConnected){observer.disconnect();clearTimeout(timer);return}const width=entries[0].contentRect.width;if(!width||Math.abs(width-lastWidth)<=8)return;clearTimeout(timer);timer=setTimeout(()=>{if(root.isConnected)draw(width);else observer.disconnect()},120)});observer.observe(host)});
- return root;
-}
-
-// ---------- O-32: three ways to read the network, to compare (view= and sel= in the address) ----------
-const NET_VIEWS=[['map','Map'],['focus','Focus'],['table','Table']];
+// ---------- O-32: the network as one table (owner pick, 28 Nov); sel= in the address picks a workspace ----------
+// Old links with view=map|focus|table still open this table: view= is ignored.
 function degreeOf(id){return networkPairs().filter(p=>p.a===id||p.b===id).length}
 function networkView(){
- const P=hashState().params,view=NET_VIEWS.some(([k])=>k===P.get('view'))?P.get('view'):'map';
- let sel=workspaces.some(w=>w.id===P.get('sel'))?P.get('sel'):'';
- if(view==='focus'&&!sel&&workspaces.length)sel=[...workspaces].sort((a,b)=>degreeOf(b.id)-degreeOf(a.id))[0].id;
+ const P=hashState().params,sel=workspaces.some(w=>w.id===P.get('sel'))?P.get('sel'):'';
  const host=el('div',{class:'stack net-view'});
- const go=(patch)=>{setParams(patch);const n=$('#network-host');if(n){n.replaceChildren(networkView());n.querySelector('.tabs [aria-pressed=true]')?.focus()}};
- const tabs=el('div',{class:'tabs',role:'group','aria-label':'How to show the network'},NET_VIEWS.map(([k,l])=>el('button',{type:'button','aria-pressed':String(k===view),onclick:()=>go({view:k==='map'?'':k})},l)));
- const pick=el('select',{'aria-label':'Show the connections of one workspace'},el('option',{value:''},view==='focus'?'Choose a workspace':'All workspaces'),[...workspaces].sort((a,b)=>a.name.localeCompare(b.name)).map(w=>el('option',{value:w.id,selected:w.id===sel},w.name+' · '+degreeOf(w.id))));
- pick.onchange=()=>{go({sel:pick.value});$('#network-host select')?.focus()};
- const body=view==='focus'?egoView(sel,id=>go({sel:id})):view==='table'?matrixView(sel):network(sel);
+ const pick=el('select',{'aria-label':'Show the connections of one workspace'},el('option',{value:''},'All workspaces'),[...workspaces].sort((a,b)=>a.name.localeCompare(b.name)).map(w=>el('option',{value:w.id,selected:w.id===sel},w.name+' · '+degreeOf(w.id))));
+ pick.onchange=()=>{setParams({sel:pick.value});const n=$('#network-host');if(n){n.replaceChildren(networkView());n.querySelector('select')?.focus()}};
  const rows=sel?el('section',{class:'net-rows'},el('div',{class:'card-h'},el('h3',{},'Connections of '+name(sel))),...connectionList(sel)):null;
- host.append(el('div',{class:'row net-controls'},tabs,el('div',{class:'grow'}),field('Workspace',pick)),body,...(rows?[rows]:[]));
+ host.append(el('div',{class:'row net-controls'},el('div',{class:'grow'}),field('Workspace',pick)),matrixView(sel),...(rows?[rows]:[]));
  return host;
 }
-// Focus: the chosen workspace in the middle, who can reach it on the left, whom it can reach on the right.
-function egoView(sel,choose){
- const root=el('div',{class:'ego-wrap'});if(!sel)return empty('Choose a workspace','Its incoming and outgoing connections show here.');
- const rules=networkRules.filter(r=>permissionLabel(r)&&workspaces.some(w=>w.id===r.from)&&workspaces.some(w=>w.id===r.to));
- const inc=rules.filter(r=>r.to===sel).sort((a,b)=>name(a.from).localeCompare(name(b.from))),out=rules.filter(r=>r.from===sel).sort((a,b)=>name(a.to).localeCompare(name(b.to)));
- const W=Math.max(640,Math.min(1100,(document.querySelector('#network-host')?.getBoundingClientRect().width)||900)),colW=Math.min(260,W*.28),rowH=52,n=Math.max(inc.length,out.length,1),H=Math.max(160,n*rowH+48),cw=Math.min(220,W*.22),ch=64,cxm=W/2,cym=H/2;
- const svg=svgEl('svg',{class:'network ego','viewBox':`0 0 ${W} ${H}`,'aria-label':'Connections of '+name(sel)});
- svg.append(svgEl('defs',{},svgEl('marker',{id:'ego-arrow',viewBox:'0 0 10 10',refX:10,refY:5,markerUnits:'userSpaceOnUse',markerWidth:8,markerHeight:8,orient:'auto'},svgEl('path',{class:'network-arrow',d:'M0 0 L10 5 L0 10 Z'}))));
- const lines=svgEl('g'),nodes=svgEl('g');svg.append(lines,nodes);
- const card=(x,y,w,h,title,line,fn,label)=>{const g=svgEl('g',{class:'graph-item graph-node',tabindex:'0',role:'button','aria-label':label},svgEl('rect',{class:'node-shape',x,y,width:w,height:h,rx:12}),svgEl('rect',{class:'focus-ring',x:x-4,y:y-4,width:w+8,height:h+8,rx:16}),svgEl('text',{class:'node-name',x:x+12,y:y+20},networkShort(title,w-24,13)),line?svgEl('text',{class:'node-status',x:x+12,y:y+37},networkShort(line,w-24,11)):null);g.addEventListener('click',fn);g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}});return g};
- const side=(list,left)=>{const top=(H-list.length*rowH)/2+4;list.forEach((r,i)=>{const other=left?r.from:r.to,w=workspaces.find(x=>x.id===other),y=top+i*rowH,x=left?16:W-16-colW,label=(left?name(other)+' to '+name(sel):name(sel)+' to '+name(other))+': '+permissionLabel(r);
-   const x1=left?x+colW:cxm+cw/2,x2=left?cxm-cw/2:x,y1=left?y+22:cym,y2=left?cym:y+22,mx=(x1+x2)/2;
-   lines.append(svgEl('g',{class:'graph-item graph-edge'},svgEl('path',{class:'edge-line',d:`M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`,'marker-end':'url(#ego-arrow)'})));
-   nodes.append(card(x,y,colW,44,name(other),permissionLabel(r)+(w&&!w.online?' · offline':''),()=>edgeSheet(r.from,r.to),label+'. Opens the connection.'))})};
- side(inc,true);side(out,false);
- const me=workspaces.find(w=>w.id===sel);nodes.append(card(cxm-cw/2,cym-ch/2,cw,ch,name(sel),networkStatus(me),()=>workspaceSheet(me),name(sel)+': '+networkStatus(me)+'. Opens the workspace.'));
- nodes.append(svgEl('text',{class:'phone-lane-title',x:16,y:20},'CAN REACH '+networkShort(name(sel).toUpperCase(),colW-90,11)),svgEl('text',{class:'phone-lane-title',x:W-16,y:20,'text-anchor':'end'},networkShort(name(sel).toUpperCase(),colW-90,11)+' CAN REACH'));
- if(!inc.length)nodes.append(svgEl('text',{class:'node-status',x:16+colW/2,y:cym,'text-anchor':'middle'},'Nobody yet'));
- if(!out.length)nodes.append(svgEl('text',{class:'node-status',x:W-16-colW/2,y:cym,'text-anchor':'middle'},'Nobody yet'));
- const others=[...new Set([...inc.map(r=>r.from),...out.map(r=>r.to)])];
- root.append(el('div',{class:'network-viewport'},svg),el('p',{class:'meta muted'},others.length?others.length+(others.length===1?' workspace is':' workspaces are')+' connected with '+name(sel)+'. Choose a card to open that connection; pick another workspace above to move the middle.':name(sel)+' is not connected to other workspaces yet.'));
- return root;
-}
-// Table: one row per sender, one column per receiver, grouped like the map; a cell opens that connection.
+// Table: one row per sender, one column per receiver, grouped; a cell opens that connection.
 function matrixView(sel){
  const order=[...workspaces].sort((a,b)=>{const ga=groupList.findIndex(g=>g.id===a.group),gb=groupList.findIndex(g=>g.id===b.group);return (ga<0?999:ga)-(gb<0?999:gb)||a.name.localeCompare(b.name)});
  const mark=r=>[r.text||r.files?'M':'',r.delegate?'T':'',r.start?'S':''].join('');

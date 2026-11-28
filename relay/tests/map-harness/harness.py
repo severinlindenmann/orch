@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local harness for the relay admin network map (visual checks only, not part of `cargo test`).
+"""Local harness for the relay admin Overview and its connections table (visual checks only, not part of `cargo test`).
 
 Starts one real relay per scenario (seeded through the admin and public APIs, plus a few direct
 `last_seen` / phone pairing updates in its SQLite file) and serves them behind one small proxy:
@@ -281,12 +281,12 @@ class Relay:
 
 
 def index_html(relays):
-    rows = "".join(f'<li><a href="/s/{k}">{r.spec["title"]}</a> · <a href="/s/{k}?narrow=1">390 px list</a></li>'
+    rows = "".join(f'<li><a href="/s/{k}">{r.spec["title"]}</a> · <a href="/s/{k}?narrow=1">390 px</a></li>'
                    for k, r in relays.items())
     return f"""<!doctype html><meta charset=utf-8><title>Relay map harness</title>
-<link rel=stylesheet href="/admin/style.css"><body><main class="page"><h1>Relay network map: scenarios</h1>
+<link rel=stylesheet href="/admin/style.css"><body><main class="page"><h1>Relay Overview: scenarios</h1>
 <p class="muted">Each link opens the real relay admin for that scenario (seeded data, local only).
-Make the window narrower than 600 px to see the list view.</p><ul class="stack">{rows}</ul></main></body>"""
+Make the window narrow to check the phone width.</p><ul class="stack">{rows}</ul></main></body>"""
 
 
 def go_html(key):
