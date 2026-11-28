@@ -139,3 +139,8 @@ test('with reduced motion reveal moves nothing', () => {
   assert.equal(el.calls.length, 0);
 });
 
+
+test('after a reload the first click or key ends the still time before the page handles it, so what that click opens moves (W-039)', () => {
+  const js = readFileSync(new URL('../static/motion.js', import.meta.url), 'utf8');
+  assert.match(js, /\['pointerdown','keydown'\]\.forEach\(type => document\.addEventListener\(type, resume, \{once:true, capture:true\}\)\)/);
+});

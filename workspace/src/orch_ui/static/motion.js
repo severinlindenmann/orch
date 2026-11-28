@@ -4,7 +4,8 @@
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const resume = () => delete document.documentElement.dataset.refresh;
   if (performance.getEntriesByType('navigation')[0]?.type === 'reload') document.documentElement.dataset.refresh = '';
-  ['pointerdown','keydown'].forEach(type => document.addEventListener(type, resume, {once:true}));
+  // capture: the mark goes before the page's own handlers run, so the very click that opens something after a reload moves too (W-039)
+  ['pointerdown','keydown'].forEach(type => document.addEventListener(type, resume, {once:true, capture:true}));
   const overlayState = new WeakMap();
   const loading = new WeakMap();
   const api = window.orch = {
