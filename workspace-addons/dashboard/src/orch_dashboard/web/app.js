@@ -324,18 +324,13 @@ const viewsOpen = () => { try { return localStorage.getItem(VIEWS_OPEN) === 'ope
 // The menu's add-ons (ORCH-1184, tidied by owner D2 A, ORCH-2283): the person keeps the ones they use in the menu, in
 // their own order; the rest wait under More. Kept in this browser; a browser that refuses storage still shows the menu
 // with the first add-ons in the list.
-// O-34 (owner, 28 Nov): no menu row edits the list. Two ways to edit it are built for the owner to pick one:
-//   A (default)  Settings › General › Menu (show or hide, drag or arrows for the order), reached from a quiet '…' beside
-//                'Add-ons' in the menu (#settings/menu);
-//   B            in the menu itself: drag a row, or its '…' (Move up, Move down, Hide from menu; Show in menu under More).
-// ?menu=a or ?menu=b in the address chooses for this browser. Both write the same list (NAV_PINS, in menu order).
-const NAV_PINS = 'orch.nav.pins', NAV_KNOWN = 'orch.nav.known', NAV_MORE = 'orch.nav.more', NAV_SIDE = 'orch.nav.side', NAV_EDIT = 'orch.nav.edit', PINNED_FIRST = 6;
+// O-34 (owner, 28 Nov): no menu row edits the list; the list is changed in the menu itself: drag a row, or use its '…'
+// (Move up, Move down, Hide from menu; Show in menu under More). Saved as NAV_PINS, in menu order.
+const NAV_PINS = 'orch.nav.pins', NAV_KNOWN = 'orch.nav.known', NAV_MORE = 'orch.nav.more', NAV_SIDE = 'orch.nav.side', PINNED_FIRST = 6;
 const navMemory = new Map();  // the same choices for this page view when the browser refuses storage
 const navRead = key => { try { const v = localStorage.getItem(key); if (v != null) return v; } catch (_) { /* no storage */ } return navMemory.has(key) ? navMemory.get(key) : null; };
 const navWrite = (key, value) => { navMemory.set(key, value); try { localStorage.setItem(key, value); } catch (_) { /* fine without storage */ } };
 const navList = key => { try { const v = JSON.parse(navRead(key) || 'null'); return Array.isArray(v) ? v : null; } catch (_) { return null; } };
-try { const want = new URLSearchParams(location.search).get('menu'); if (want === 'a' || want === 'b') navWrite(NAV_EDIT, want); } catch (_) { /* no address to read */ }
-const navEditB = () => navRead(NAV_EDIT) === 'b';
 // The add-ons in the menu, in the person's order. The first time: the first PINNED_FIRST. An add-on turned on later
 // arrives in the list (the person just chose it); only one the person moved out waits under More. A page that lives in
 // Settings (manifest place = "settings") starts under More and goes into the list only when the person puts it there.
@@ -465,8 +460,8 @@ function pageRoute() {
   }
   if (hash === '#new') { if (!snapshot) return {kind:'new', hash:'#new'}; history.replaceState(null, '', '#home'); return {kind:'home', hash:'#home'}; }
   // #settings is General; #settings/<tab> opens that tab (r.hash stays #settings so switching tabs is not a page change).
-  const settingsHash = /^#settings(?:\/(general|menu|people|agent|helper|phone|contacts|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
-  if (settingsHash && !snapshot && state?.settings) { const [named, addon] = (settingsHash[1] || 'general').split('/'), tab = {helper:'agent', contacts:'phone', menu:'general'}[named] || named; return {kind:'settings', hash:'#settings', tab, addon:addon || null, ...(named === 'menu' ? {at:'menu'} : {})}; }  // #settings/menu: General, at its Menu section (O-34)
+  const settingsHash = /^#settings(?:\/(general|people|agent|helper|phone|contacts|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
+  if (settingsHash && !snapshot && state?.settings) { const [named, addon] = (settingsHash[1] || 'general').split('/'), tab = {helper:'agent', contacts:'phone'}[named] || named; return {kind:'settings', hash:'#settings', tab, addon:addon || null}; }
   // the Documentation page (book icon next to Settings, pages/docs.js): #docs, #docs/<page>, #docs/g-<group>
   const docsHash = /^#docs(?:\/([a-z][a-z0-9-]{1,41}))?$/.exec(hash);
   if (docsHash && !snapshot) return {kind:'docs', at:docsHash[1] || '', hash};
@@ -532,13 +527,13 @@ function followAddress(hash) {
   renderedRoute = route().hash;
 }
 // Add-ons in the menu (ORCH-1184, D2 A; O-34): the ones the person keeps, in their order, then More (n) that unfolds
-// the rest in place. No row edits the list. Way A: a quiet '…' beside 'Add-ons' opens Settings › Menu. Way B: each row
-// can be dragged and has its own '…'. The page that is open stays in the menu even when it is under More and More is closed.
+// the rest in place. No row edits the list: each row can be dragged and has its own '…' (a snapshot shows plain rows).
+// The page that is open stays in the menu even when it is under More and More is closed.
 // stage = "preview" in the add-on's manifest: not finished yet, a small Preview tag beside its name
 const stageTag = a => a.dashboard?.stage === 'preview' ? h('span', {className:'badge', title:'Not finished yet'}, 'Preview') : null;
 function navAddons(pages, here, navLink) {
   const pinned = navPinned(pages), rest = pages.filter(a => !pinned.includes(a)), open = navMoreOpen();
-  const url = a => '#addon/' + encodeURIComponent(a.name), own = navEditB() && !snapshot;
+  const url = a => '#addon/' + encodeURIComponent(a.name), own = !snapshot;
   const item = (label, attrs) => h('button', {type:'button', className:'menu-item', role:'menuitem', ...attrs}, label);
   const row = a => {
     const label = addonLabel(a), link = navLink(url(a), label, a.dashboard.icon || a.icon, stageTag(a));
@@ -555,32 +550,10 @@ function navAddons(pages, here, navLink) {
   const shownRest = open ? rest : rest.filter(a => here === url(a));
   const word = open ? 'Fewer' : 'More (' + rest.length + ')';
   return h('div', {className:'nav-addons', 'data-key':'nav-addons'},
-    h('div', {className:'nav-head'}, h('p', {className:'eyebrow'}, 'Add-ons'),
-      own || snapshot || !state?.settings ? null : h('a', {className:'btn ghost icon xs nav-edit', href:'#settings/menu', 'data-key':'nav-edit', 'aria-label':'Edit menu', title:'Edit menu'}, iconEl('more'))),
+    h('div', {className:'nav-head'}, h('p', {className:'eyebrow'}, 'Add-ons')),
     pinned.length ? h('nav', {'aria-label':'Add-ons', 'data-key':'nav-pinned'}, pinned.map(row)) : null,
     rest.length ? h('button', {type:'button', className:'nav-item nav-more', 'data-key':'nav-more', 'aria-expanded':String(open), 'aria-controls':open ? 'nav-rest' : null, 'aria-label':word}, navIcon(open ? 'less' : 'more'), h('span', {className:'nav-label'}, word)) : null,
     shownRest.length ? h('nav', {id:'nav-rest', 'aria-label':'More add-ons', 'data-key':'nav-rest'}, shownRest.map(row)) : null);
-}
-// Settings › General › Menu (O-34, way A): one row per add-on page. The switch keeps it in the menu or under More; a row
-// in the menu is dragged to its place, or moved with its two arrows (keyboard). Saved at once, in this browser.
-function menuSettingsCard() {
-  const pages = menuPages();
-  if (snapshot || navEditB() || !pages.length) return null;
-  const pinned = navPinned(pages), rows = [...pinned, ...pages.filter(a => !pinned.includes(a))];
-  // the first page has no way up and the last no way down: an empty place of the same size, never a dead button
-  const arrow = (a, dir, none) => none ? h('span', {className:'btn ghost icon sm menu-no-arrow', 'aria-hidden':'true'})
-    : h('button', {type:'button', className:'btn ghost icon sm', 'aria-label':'Move ' + addonLabel(a) + (dir < 0 ? ' up' : ' down'), title:dir < 0 ? 'Move up' : 'Move down', 'data-menu-step':String(dir), 'data-name':a.name, 'data-key':'settings-menu-' + (dir < 0 ? 'up-' : 'down-') + a.name}, iconEl(dir < 0 ? 'chevron-up' : 'chevron-down'));
-  return h('div', {className:'stack', 'data-key':'settings-menu'}, h('h2', {className:'set-sub', id:'settings-menu', tabindex:'-1'}, 'Menu'),
-    h('p', {className:'meta'}, 'Choose the add-on pages in the menu and their order. Drag a row or use its arrows. A page you turn off waits under More. Kept in this browser.'),
-    h('div', {className:'card menu-order', role:'list', 'aria-label':'Add-on pages in the menu'}, rows.map(a => {
-      const at = pinned.indexOf(a), on = at >= 0, label = addonLabel(a);
-      return h('div', {className:'card-row menu-order-row' + (on ? '' : ' off'), role:'listitem', 'data-key':'settings-menu-row-' + a.name, 'data-menu-row':a.name, draggable:on ? 'true' : null},
-        h('span', {className:'menu-grip', 'aria-hidden':'true'}, on ? iconEl('grip') : null),
-        h('div', {className:'grow'}, h('h3', {}, label, stageTag(a) ? ' ' : null, stageTag(a))),
-        on ? arrow(a, -1, at === 0) : null, on ? arrow(a, 1, at === pinned.length - 1) : null,
-        h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'),
-        h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':String(on), 'aria-label':label + ' in the menu', 'data-menu-pin':a.name, 'data-key':'settings-menu-pin-' + a.name}));
-    })));
 }
 function render(arrived = new Set()) {
   if (!state) return;
@@ -711,13 +684,7 @@ function render(arrived = new Set()) {
   window.scrollTo(...(changed ? (soft ? soft.scrollAfterChange() : [0, 0]) : scroll));
   if (soft) { soft.hold(false); if (changed || first) soft.said(first ? '' : was, r.hash, r.kind); }
   warmAddons();
-  // #settings/menu (the menu's 'Edit menu'): the Menu section comes into view once and takes the keyboard position
-  if (r.kind === 'settings' && r.at === 'menu') {
-    const head = menuAt === location.hash ? null : document.getElementById('settings-menu');
-    if (head) { menuAt = location.hash; head.scrollIntoView({block:'start'}); head.focus({preventScroll:true}); }
-  } else menuAt = '';
 }
-let menuAt = '';
 // Pointing at an add-on in the menu starts fetching its view, so the click finds it ready.
 document.addEventListener('pointerover', event => {
   const link = event.target.closest?.('.sidebar a[href^="#addon/"]');
@@ -1489,9 +1456,9 @@ document.getElementById('side-addons')?.addEventListener('click', event => {
   render();
   document.querySelector('#side-addons .nav-more')?.focus({preventScroll:true});
 });
-// Editing the menu (O-34): in the menu or under More, one step up or down, or dragged to a place. The same three moves
-// for Settings › Menu (way A) and for the rows of the menu itself (way B). Each is saved at once and said aloud; the
-// keyboard stays on the control used, or on the nearest one when that is gone.
+// Editing the menu (O-34), from a row's own '…' or by dragging the row: in the menu or under More, one step up or down,
+// or dragged to a place. Each is saved at once and said aloud; the keyboard stays on the row's '…', or on More when
+// the row is gone.
 function menuSay(text) { const said = document.getElementById('page-said'); if (said) said.textContent = text; }
 function menuChanged(text, keys) {
   render();
@@ -1503,20 +1470,19 @@ function menuChanged(text, keys) {
 }
 document.addEventListener('click', event => {
   const pin = event.target.closest?.('[data-menu-pin]'), step = event.target.closest?.('[data-menu-step]');
-  if (!pin && !step) return;
+  if ((!pin && !step) || !event.target.closest('#side-addons')) return;
   const pages = menuPages(), name = pin ? pin.dataset.menuPin : step.dataset.name, page = pages.find(a => a.name === name);
   if (!page) return;
-  const label = addonLabel(page), inMenu = !!event.target.closest('#side-addons');
+  const label = addonLabel(page);
   event.target.closest('details.menu')?.removeAttribute('open');
   if (pin) {
     const on = menuToggle(pages, name);
-    if (inMenu && !on) navWrite(NAV_MORE, 'open');  // the hidden page stays in sight, under More, with Show in menu
-    return menuChanged(label + (on ? ' is in the menu.' : ' waits under More.'), inMenu ? ['nav-row-more-' + name, 'nav-more'] : [pin.dataset.key]);
+    if (!on) navWrite(NAV_MORE, 'open');  // the hidden page stays in sight, under More, with Show in menu
+    return menuChanged(label + (on ? ' is in the menu.' : ' waits under More.'), ['nav-row-more-' + name, 'nav-more']);
   }
-  const dir = Number(step.dataset.menuStep) < 0 ? -1 : 1;
-  menuMoveStep(pages, name, dir);
+  menuMoveStep(pages, name, Number(step.dataset.menuStep) < 0 ? -1 : 1);
   const at = navPinned(pages).findIndex(a => a.name === name) + 1;
-  menuChanged(label + ' is number ' + at + ' in the menu.', inMenu ? ['nav-row-more-' + name] : [step.dataset.key, 'settings-menu-' + (dir < 0 ? 'down-' : 'up-') + name]);
+  menuChanged(label + ' is number ' + at + ' in the menu.', ['nav-row-more-' + name]);
 });
 let menuDrag = '';
 const menuDropAt = event => {

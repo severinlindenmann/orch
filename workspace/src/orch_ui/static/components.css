@@ -94,32 +94,20 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 .nav-addons{display:grid;gap:4px}
 .nav-row{position:relative;display:grid}
 /* The menu's add-ons (D2 A, ORCH-2283; O-34): plain rows in the person's order, More (n) / Fewer unfolds the rest in
-   place. No row edits the list. Way A: .nav-edit, a quiet '…' beside 'Add-ons' that shows when the menu is pointed at or
-   holds the keyboard, opens Settings › Menu (.menu-order: one row per page with a grip, two arrows and the switch; the
-   first page has no arrow up and the last none down, .menu-no-arrow keeps the place).
-   Way B: every row is dragged in place and has its own '…' (.nav-row-menu). A dragged row fades; a line marks the place. */
+   place. No row edits the list: every row is dragged in place and has its own '…' (.nav-row-menu), quiet until the row
+   is pointed at or holds the keyboard. A dragged row fades; a line marks the place. */
 .nav-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px}
-.nav-head>.nav-edit{margin-right:4px}
 .nav-row-own>.nav-item{padding-right:40px}
 .nav-row>.nav-row-menu{position:absolute;right:4px;top:0;bottom:0;margin-block:auto;height:28px}
 .nav-row-more{cursor:pointer}
 @media(hover:hover){
-.nav-edit,.nav-row-menu:not([open])>.nav-row-more{opacity:0;transition:opacity var(--dur-fast) var(--ease-move)}
-.nav-addons:is(:hover,:focus-within) .nav-edit,.nav-row:is(:hover,:focus-within) .nav-row-more{opacity:1}
+.nav-row-menu:not([open])>.nav-row-more{opacity:0;transition:opacity var(--dur-fast) var(--ease-move)}
+.nav-row:is(:hover,:focus-within) .nav-row-more{opacity:1}
 }
 [data-menu-row][draggable=true]{cursor:grab}
 [data-menu-row].dragging{opacity:.35}
 [data-menu-row].drop-before{box-shadow:0 -2px 0 var(--brand)}
 [data-menu-row].drop-after{box-shadow:0 2px 0 var(--brand)}
-.menu-order>.menu-order-row{display:flex;align-items:center;flex-wrap:nowrap;gap:8px}
-.menu-order>.menu-order-row>.grow{flex:1 1 0;min-width:0}
-.card.menu-order>.card-row.menu-order-row>.btn{margin-left:0}
-@media(max-width:360px){.menu-order-row>.switch-text{display:none}}
-.menu-order-row h3{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.menu-no-arrow{visibility:hidden}
-.menu-grip{display:grid;place-items:center;flex:none;width:18px;color:var(--text-faint)}
-.menu-order-row.off h3{color:var(--text-muted)}
-@media(hover:none){.menu-grip{display:none}}
 .nav-more{width:100%;font:inherit;font-size:14px;cursor:pointer}
 @media(min-width:1280px){.side-head>.side-toggle{display:inline-flex}}
 .saved-views{padding-left:28px;margin-top:4px}
@@ -508,7 +496,7 @@ dialog.sheet{position:fixed;inset:0 0 0 auto;margin:0;width:min(480px,calc(100% 
 .shell:has(.nav-label){--sidebar-width:64px}
 .sidebar:has(.nav-label){padding:16px 8px}
 .sidebar:has(.nav-label) .brand{padding:0 12px}
-.sidebar:has(.nav-label) :is(.brand-word,.ws-text,.ws-chev,.nav-label,.phone-toggle>span,.saved-views,.eyebrow,.nav-edit,.nav-row-menu){display:none}
+.sidebar:has(.nav-label) :is(.brand-word,.ws-text,.ws-chev,.nav-label,.phone-toggle>span,.saved-views,.eyebrow,.nav-row-menu){display:none}
 .sidebar:has(.nav-label) .side-head{flex-direction:column;gap:12px}
 .sidebar:has(.nav-label) .ws-switch{padding:8px;justify-content:center}
 .sidebar:has(.nav-label) .nav-item{justify-content:center;padding:8px}
@@ -545,7 +533,7 @@ dialog.sheet{position:fixed;inset:0 0 0 auto;margin:0;width:min(480px,calc(100% 
 .shell:is([data-side=rail],[data-live-rail]){--sidebar-width:64px}
 .shell:is([data-side=rail],[data-live-rail]) .sidebar{padding:16px 8px}
 .shell:is([data-side=rail],[data-live-rail]) .brand{padding:0 12px}
-.shell:is([data-side=rail],[data-live-rail]) .sidebar :is(.brand-word,.ws-text,.ws-chev,.nav-label,.phone-toggle>span,.saved-views,.eyebrow,.nav-edit,.nav-row-menu){display:none}
+.shell:is([data-side=rail],[data-live-rail]) .sidebar :is(.brand-word,.ws-text,.ws-chev,.nav-label,.phone-toggle>span,.saved-views,.eyebrow,.nav-row-menu){display:none}
 .shell:is([data-side=rail],[data-live-rail]) .side-head{flex-direction:column;gap:12px}
 .shell:is([data-side=rail],[data-live-rail]) .ws-switch{padding:8px;justify-content:center}
 .shell:is([data-side=rail],[data-live-rail]) .sidebar .nav-item{justify-content:center;padding:8px}
