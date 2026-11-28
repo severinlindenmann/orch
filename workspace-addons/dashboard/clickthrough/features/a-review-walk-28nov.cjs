@@ -149,8 +149,10 @@ module.exports = {
     await shot('phone-list');
     await over.getByRole('button', {name:'Close'}).click();
     await over.waitFor({state:'detached'});
-    // the keyboard reaches the card before the list (W-036): the first stops inside the page are the switch and the card
-    const firstStops = await page.evaluate(() => [...document.querySelectorAll('[data-key="review-layout"] :is(button,a[href],summary,[tabindex="0"])')].filter(n => n.offsetParent && !n.disabled).slice(0, 3).map(n => n.closest('[data-review-next]') ? 'list' : n.closest('[data-review-nav]') ? 'switch' : n.closest('#deck') ? 'card' : 'other'));
+    // the keyboard reaches the card before the list (W-036): the first stops inside the page are the switch (Waiting,
+    // the groups of W-038, Answered) and then the card
+    const allStops = await page.evaluate(() => [...document.querySelectorAll('[data-key="review-layout"] :is(button,a[href],summary,[tabindex="0"])')].filter(n => n.offsetParent && !n.disabled).map(n => n.closest('[data-review-next]') ? 'list' : n.closest('[data-review-nav]') ? 'switch' : n.closest('#deck') ? 'card' : 'other'));
+    const firstStops = allStops.filter((x, i) => x !== 'switch' || i === 0).slice(0, 3);
     must(firstStops[0] === 'switch' && firstStops.includes('card') && !firstStops.includes('list'), 'the keyboard meets the list before the card: ' + firstStops);
     // reflow at 320 px: no sideways scroll
     await page.setViewportSize({width:320, height:700});
