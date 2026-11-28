@@ -309,3 +309,8 @@ Every ticket page here draws its tabs through `ticket-sections.js`, so the four 
 - **W-029** has no page of its own: choosing Done in Actions (or on the state word) on a ticket that is not in Review
   shows this same Result card first, with "You chose Done. Look at the result first: Looks good finishes the ticket."
   and the buttons Looks good / Not yet.
+
+## O-08 improved (28 Nov, owner after the preview: "a scroll bar and then the menu hidden behind if you click Add")
+Properties › + Add is a `details.menu.menu-layer` (master, `UI.placeMenu`): the menu opens in the top layer, never cut
+by the Properties column (which scrolls by itself), no extra scroll bar, above the Live bar. Every ticket page here
+carries the class. Click-through: `clickthrough/features/a-ticket-add-menu-layer.cjs`.
