@@ -2,6 +2,7 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>orch relay · Admin</title><meta name="color-scheme" content="dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/admin/style.css"><link rel="stylesheet" href="/admin/look.css"><script src="/admin/look.js"></script></head>
 <body class="has-shell">
+<a class="skip-link btn primary sm" href="#app" id="skip-link">Skip to content</a>
 <div class="shell"><aside class="sidebar">
 <a href="#overview" class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-label="orch"><circle cx="32" cy="32" r="20" fill="none" stroke="var(--text)" stroke-width="6"/><circle cx="32" cy="32" r="6" fill="var(--brand)"/><circle cx="47" cy="17" r="7" fill="var(--brand)" stroke="var(--sidebar)" stroke-width="3"/></svg>orch <em>relay</em></a>
 <button type="button" class="btn mobile-menu" id="menu" aria-expanded="false" aria-controls="nav">Menu</button><nav class="side-nav" id="nav" aria-label="Admin"></nav><footer class="side-foot meta"><span data-icon="lock"></span> Private network only<br>Admin</footer></aside>
@@ -874,7 +875,9 @@ function network(){
    legend.append(el('span',{class:'subscriber-legend'},'Dashed card = subscriber (another system) · one arrow = read-only · two arrows = may answer'));
   }
   const viewport=el('div',{class:'network-viewport'},svg);
-  const focusKey=root.querySelector(':focus')?.dataset.key;root.replaceChildren(...(chips?[chips]:[]),viewport,legend,list);const note=emptyNote();if(note)root.append(note);applyGroupFilter();if(focusKey){const match=[...svg.querySelectorAll('[data-key]')].find(g=>g.dataset.key===focusKey);match?.focus()}
+  // P-011: one stop jumps over every circle and line (they all stay reachable with Tab).
+  const skipMap=el('a',{href:'#overview',class:'skip-map btn sm',onclick:e=>{e.preventDefault();const next=[...document.querySelectorAll('#app h2')].find(h=>!root.contains(h)&&(root.compareDocumentPosition(h)&Node.DOCUMENT_POSITION_FOLLOWING));focusSoon(next||list.querySelector('button'))}},'Skip the map');
+  const focusKey=root.querySelector(':focus')?.dataset.key;root.replaceChildren(...(chips?[chips]:[]),skipMap,viewport,legend,list);const note=emptyNote();if(note)root.append(note);applyGroupFilter();if(focusKey){const match=[...svg.querySelectorAll('[data-key]')].find(g=>g.dataset.key===focusKey);match?.focus()}
  }
  draw(document.querySelector('#network-host')?.getBoundingClientRect().width||900);
  requestAnimationFrame(()=>{if(!root.isConnected)return;const host=root.closest('#network-host')||root.parentElement,width=host.getBoundingClientRect().width;if(width&&Math.abs(width-lastWidth)>8)draw(width);if(typeof ResizeObserver==='undefined')return;host._networkResizeCleanup?.();host._networkResizeCleanup=()=>{observer?.disconnect();clearTimeout(timer)};observer=new ResizeObserver(entries=>{if(!root.isConnected){observer.disconnect();clearTimeout(timer);return}const width=entries[0].contentRect.width;if(!width||Math.abs(width-lastWidth)<=8)return;clearTimeout(timer);timer=setTimeout(()=>{if(root.isConnected)draw(width);else observer.disconnect()},120)});observer.observe(host)});
@@ -892,6 +895,8 @@ document.body.classList.remove('menu-open');$('#menu').setAttribute('aria-expand
  try{const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await ({overview,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,signatures:signaturesPage,problems:problemsPage}[key])(v);if(v===epoch){touched();if(changed)orch.enter(app)}}catch(e){if(v!==epoch||!token)return;show(panel('This page could not be loaded',empty('Could not load this page',e.message,button('Try again',()=>route()))))}finally{clearTimeout(slow)}
 }
 for(const [key,title,hidden]of screens)if(!hidden)$('#nav').append(el('a',{href:'#'+key,class:'nav-item'},uiIcon(key),title));
+// P-011: the skip link moves focus past the menu to the page title without changing the address.
+$('#skip-link').addEventListener('click',e=>{e.preventDefault();focusMain()});
 $('#menu').addEventListener('click',()=>{const o=document.body.classList.toggle('menu-open');$('#menu').setAttribute('aria-expanded',String(o))});
 document.addEventListener('click',e=>{document.querySelectorAll('.more-menu').forEach(menu=>{if(!menu.contains(e.target)){menu.querySelector('.menu-items').hidden=true;menu.querySelector('button').setAttribute('aria-expanded','false')}})});
 document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;document.querySelectorAll('.more-menu [aria-expanded=true]').forEach(b=>{b.setAttribute('aria-expanded','false');b.parentElement.querySelector('.menu-items').hidden=true;b.focus()});if(document.body.classList.contains('menu-open')){document.body.classList.remove('menu-open');$('#menu').setAttribute('aria-expanded','false');$('#menu').focus()}});

@@ -603,6 +603,8 @@ export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">$
     if (b) { const open = b.getAttribute('aria-expanded') !== 'true'; closeMenus(); b.setAttribute('aria-expanded', String(open)); b.nextElementSibling.hidden = !open; }
     else closeMenus(e);
   });
+  // P-011: skip past the menu to the page title without changing the address.
+  document.querySelector('[data-skip]')?.addEventListener('click', e => { e.preventDefault(); const h = view.querySelector('h1'); (h || view).focus(); });
   document.querySelector('#menu-toggle').addEventListener('click', e => {
     const open = e.currentTarget.getAttribute('aria-expanded') !== 'true';
     e.currentTarget.setAttribute('aria-expanded', String(open)); document.querySelector('.sidebar').dataset.open = String(open);

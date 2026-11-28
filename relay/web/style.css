@@ -228,3 +228,7 @@ pre.sub-code{min-width:0;width:100%;max-width:100%;white-space:pre;overflow:auto
 .pair-card .pair:last-of-type{border-bottom:0}
 .pair-card .actions{padding:0 12px 12px}
 .pair-card .actions:has(> [hidden]:only-child){display:none}
+/* P-011 (b307): the master's skip link (components.css), for the portal sheets that do not load it; plus Skip the map */
+.skip-link{position:fixed;top:8px;left:8px;z-index:200;transform:translateY(-200%)}
+.skip-link:focus,.skip-link:focus-visible{transform:none}
+.skip-map:not(:focus):not(:focus-visible){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
