@@ -71,6 +71,7 @@
       throw unauthorized;
     }
     const data = response.status === 204 ? null : await response.json().catch(() => null);
+    if (requestToken !== token) throw unauthorized;
     if (response.status >= 500) throw Object.assign(new Error('Something went wrong on our side. Try again in a moment.'), { status: response.status });
     if (!response.ok) throw Object.assign(new Error(data?.message || 'Something went wrong. Try again.'), { status: response.status });
     return data;
@@ -386,7 +387,7 @@
   function shared(value) {
     const date = new Date(value);
     if (!value || Number.isNaN(date.getTime())) return '';
-    return 'Shared ' + date.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+    return 'Shared ' + (window.UI?.stamp ? UI.stamp(value) : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }));
   }
   function size(bytes) {
     const value = Number(bytes);

@@ -224,3 +224,7 @@ states, keyboard focus and click pairs remain for the manager's one-browser prev
 | M4 | n.a. | No helper decision change. |
 
 Out of scope: shared master edits, unselected alternatives, production, persistent preview processes, queue/merge.
+
+## c305 portal polish
+
+Product-source preview also covers the chosen c305 wording, field errors, dirty saves and Sign out. Use `portal.html?pending&peer#overview` for pending profile and configured peer-link fixtures. Full item status, tests and all 61 checklist answers: [PORTAL-POLISH.md](../publish/PORTAL-POLISH.md). Visual/owner review remains with the manager.
