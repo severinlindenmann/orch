@@ -595,7 +595,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(pr){acts.hidden=true;stage.append(pairView(pr));change();return}acts.hidden=false;
   cur=card(items[idx]);const a=ans[items[idx].id];
   if(a){const t=el('div','swipe-was');t.append(ic('check',14),'You answered: '+ansWord(a)+'. A new answer is added, the old one stays on the ticket.');const sf=cur.querySelector('.swipe-foot');sf.classList.remove('empty');sf.prepend(t)}
-  stage.append(cur);syncWords();numKeys();wire(cur);if(commenting===items[idx].id)markComment(items[idx]);else commenting=null;if(decisionFirst()&&shownId!==items[idx].id&&window.orch&&window.orch.enter)window.orch.enter(cur);shownId=items[idx].id;change()};
+  stage.append(cur);syncWords();numKeys();wire(cur);if(commenting===items[idx].id)markComment(items[idx]);else commenting=null;/* W-039 (owner 28 Nov): a card a person opens (the next one, a row of the list) comes in with the kit's motion, in every mode; the deck's first card stays still */if(shownId!=null&&shownId!==items[idx].id&&window.orch&&window.orch.enter)window.orch.enter(cur);shownId=items[idx].id;change()};
  /* ORCH-2184: with decisionFirst the answers in the bar are 1 2 3 (left to right) and their digits show on them */
  let shownId=null;const keyed=()=>acts.hidden?[]:[talkBtn,noBtn,okBtn,...(ownRow.hidden?[]:ownRow.children)].filter(b=>!b.hidden&&!b.disabled);
  const numKeys=()=>{if(!decisionFirst())return;keyed().forEach((b,i)=>{let k=b.querySelector('.act-label kbd');if(!k){k=el('kbd');b.querySelector('.act-label').append(k)}k.textContent=String(i+1)})};
