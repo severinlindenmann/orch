@@ -388,6 +388,7 @@ async function webhooks(v){
 }
 
 // ---------- signatures (signed messages, ORCH-1201) ----------
+const unsignedLabel='Not signed';
 const SIG_STATE={active:['Valid','success'],withdrawn:['Withdrawn by the workspace','danger'],blocked:['Blocked by you','danger'],replaced:['Replaced','outline']};
 function sigChip(st){const [t,c]=SIG_STATE[st]||[st,'outline'];return el('span',{class:'chip '+c},t)}
 function fp(k){return el('span',{class:'mono'},k&&k.fingerprint?k.fingerprint:'—')}
@@ -402,11 +403,11 @@ async function signaturesPage(v){
  function draw(){
   const matches=rows.filter(w=>w.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())).sort((a,b)=>Number(a.key?.state==='active')-Number(b.key?.state==='active')||a.name.localeCompare(b.name));
   list.replaceChildren(...(matches.length?matches.map(w=>{const k=w.key;
-   const open=()=>sheet(w.name,k?sigChip(k.state):sub('Not signed'),k?el('pre',{class:'copy-box full'},k.fingerprint||'—'):sub('No signature yet: this workspace has not updated orch.'),k?sub('Since '+time(k.registered_at)):null,
+   const open=()=>sheet(w.name,k?sigChip(k.state):sub(unsignedLabel),k?el('pre',{class:'copy-box full'},k.fingerprint||'—'):sub('No signature yet: this workspace has not updated orch.'),k?sub('Since '+time(k.registered_at)):null,
     ...(w.ended||[]).map(e=>el('div',{},sub('Earlier · '+(SIG_STATE[e.state]||[e.state])[0]+' · '+time(e.at)),el('pre',{class:'copy-box full'},e.fingerprint||'—'))));
-   return el('div',{class:'card-row'},el('button',{type:'button',class:'ghost connection-row grow','aria-label':'Open signature for '+w.name,onclick:open},el('span',{class:'grow'},w.name),k?sigChip(k.state):el('span',{class:'chip outline'},'Not signed')),
+   return el('div',{class:'card-row'},el('button',{type:'button',class:'ghost connection-row grow','aria-label':'Open '+w.name,onclick:open},el('span',{class:'grow'},w.name),k?sigChip(k.state):el('span',{class:'chip outline'},unsignedLabel)),
     k&&k.state==='active'?moreMenu(w.name,button('Block this signature',async()=>{if(!await confirmDialog('Block the signature of '+w.name+'?','Its messages are refused until you approve a new signature. Use this when its computer is lost or taken over.','Block'))return;await api('/signing-keys/'+enc(w.workspace)+'/block','POST',{key_id:k.key_id});toast('Signature blocked');await route();focusMain()},'ghost danger')):null)
-  }):[empty(rows.length?'No matching workspaces':'No workspaces yet',rows.length?'Try another name or clear the search.':'Add a workspace first.',rows.length?button('Clear search',()=>{search.value='';setParams({q:''});draw()},'outline'):link('Add workspace','#add'))]));
+  }):[empty(rows.length?'No matching workspaces':'No workspaces yet',rows.length?'Try another name or clear the search.':'Add a workspace first.',rows.length?button('Clear search',()=>{search.value='';setParams({q:''});draw()},'outline'):el('a',{href:'#add',class:'quiet-link'},'Add workspace'))]));
  }
  search.oninput=()=>{setParams({q:search.value});draw()};draw();
  const unsigned=rows.filter(w=>!w.key||w.key.state!=='active').length;
