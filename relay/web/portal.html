@@ -156,16 +156,26 @@ function renderReviews(){const box=$('#reviews');if(!box)return;
  box.replaceChildren(...(box.hidden?[]:[el('div',{class:'card-h'},el('h2',{tabindex:'-1'},'Waiting for your approval · '+items.length)),
   ...items.map(w=>reviewCard(w)),
   ...done.map(id=>el('div',{class:'review-done','data-ws':id},el('p',{class:'review-note'+(reviewNotes[id].warn?' warn':''),role:'status',tabindex:'-1'},name(id)+': '+reviewNotes[id].text)))]))}
-function updateBanner(){const b=$('#review-banner');if(!b)return;const n=workspaces.filter(hasChange).length;b.hidden=!n;b.replaceChildren(el('a',{href:'#reviews',class:'quiet-link',onclick:e=>{e.preventDefault();const h=document.querySelector('#reviews h2');if(h){h.scrollIntoView({block:'start'});h.focus()}}},n+(n===1?' change is':' changes are')+' waiting for your approval'))}
+// P-001: the line under the title says only what needs the admin, each part a link; empty: Nothing needs you.
+let newProblems=0;
+function needsParts(){
+ const parts=[],waiting=workspaces.filter(w=>!w.online&&Number(w.unread)>0).sort((a,b)=>Number(b.unread)-Number(a.unread)),n=workspaces.filter(hasChange).length;
+ if(n)parts.push(el('a',{href:'#reviews',class:'quiet-link',onclick:e=>{e.preventDefault();const h=document.querySelector('#reviews h2');if(h){h.scrollIntoView({block:'start'});h.focus()}}},n+(n===1?' change needs':' changes need')+' your OK'));
+ for(const w of waiting.slice(0,3)){const u=Number(w.unread);parts.push(el('a',{href:'#overview',class:'quiet-link',onclick:e=>{e.preventDefault();workspaceSheet(w)}},u+(u===1?' message waits':' messages wait')+' for '+w.name+', '+(w.last_seen?'last seen '+ago(w.last_seen):'not connected yet')))}
+ if(waiting.length>3){const rest=waiting.slice(3).reduce((s,w)=>s+Number(w.unread),0);parts.push(el('a',{href:'#messages',class:'quiet-link'},rest+(rest===1?' more message waits':' more messages wait')+' for '+(waiting.length-3)+' other offline '+(waiting.length===4?'workspace':'workspaces')))}
+ if(newProblems)parts.push(el('a',{href:'#problems',class:'quiet-link'},newProblems+(newProblems===1?' new problem report':' new problem reports')));
+ return parts;
+}
+function updateBanner(){const b=$('#needs-line');if(!b)return;const parts=needsParts();b.classList.toggle('muted',!parts.length);b.replaceChildren(...(parts.length?parts.flatMap((p,i)=>i?[' · ',p]:[p]):['Nothing needs you']))}
 function hasChange(w){const p=w.pending;if(!p)return false;const dd=p.description!==null&&p.description!==undefined&&p.description!==w.description,tt=p.tags&&JSON.stringify(p.tags)!==JSON.stringify(w.tags||[]);return !!(dd||tt)}
 function feedRow(m,n){return el('div',{class:'card-row feed'},el('span',{class:'feed-icon'},uiIcon('send')),el('div',{},el('h3',{},readable(m).split('\n')[0]+(n>1?' ×'+n:'')),el('p',{},name(m.from)+' → '+name(m.to)),el('p',{},ago(m.created_at)+' · '+(typeLabel[m.type]||'Update'))))}
 let networkRules=[];
 async function overview(v){
- const [recent,r]=await Promise.all([api('/messages?limit=40&progress=hide'),api('/rules')]);if(v!==epoch)return;networkRules=r.rules||[];
+ const [recent,r,pr]=await Promise.all([api('/messages?limit=40&progress=hide'),api('/rules'),api('/problems').catch(()=>({items:[]}))]);if(v!==epoch)return;networkRules=r.rules||[];newProblems=(pr.items||[]).filter(p=>p.status==='new').length;
  const feed=[];for(const m of (recent.items||[]).filter(m=>!noise(m)&&isKnown(m.from)&&isKnown(m.to))){const k=readable(m).split('\n')[0]+'|'+m.from+'|'+m.to+'|'+m.type,p=feed[feed.length-1];if(p&&p.k===k){p.n++;continue}if(feed.length<5)feed.push({m,k,n:1});else break}
- reviewNotes={};const off=workspaces.filter(w=>!w.online).length,wait=workspaces.reduce((s,w)=>s+(Number(w.unread)||0),0);
- const net=panel('Your network',el('div',{id:'network-host'},network()));net.firstChild.append(el('span',{class:'meta muted'},workspaces.length+' workspaces · '+phoneList.length+' phones · '+subList.length+' subscribers'),button('Add connection',()=>edgeSheet(),'outline'));
- show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Overview'),workspaces.length?sub((off?off+(off===1?' workspace is':' workspaces are')+' offline':'All workspaces are online')+' · '+wait+(wait===1?' message':' messages')+' waiting'):null),el('section',{class:'card',id:'reviews',hidden:true}),workspaces.length||subList.length?net:panel('Your network',empty('No workspaces yet','',el('a',{class:'button primary',href:'#add'},'Add workspace'))),panel('Recent activity',...(feed.length?feed.map(f=>feedRow(f.m,f.n)):[empty('Nothing yet','Messages between your workspaces show up here.')]),el('div',{class:'form-body'},link('All messages →','#messages'))));renderReviews();
+ reviewNotes={};const on=workspaces.filter(w=>w.online).length;
+ const net=panel('Your network',el('div',{id:'network-host'},network()));net.firstChild.append(el('span',{class:'meta muted'},workspaces.length+(workspaces.length===1?' workspace':' workspaces')+' · '+on+' online · '+phoneList.length+(phoneList.length===1?' phone':' phones')+(subList.length?' · '+subList.length+(subList.length===1?' subscriber':' subscribers'):'')),button('Add connection',()=>edgeSheet(),'outline'));
+ show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Overview'),workspaces.length?el('p',{class:'sub meta',id:'needs-line'}):null),el('section',{class:'card',id:'reviews',hidden:true}),workspaces.length||subList.length?net:panel('Your network',empty('No workspaces yet','',el('a',{class:'button primary',href:'#add'},'Add workspace'))),panel('Recent activity',...(feed.length?feed.map(f=>feedRow(f.m,f.n)):[empty('Nothing yet','Messages between your workspaces show up here.')]),el('div',{class:'form-body'},link('All messages →','#messages'))));renderReviews();updateBanner();
 }
 // ---------- groups ----------
 const KIND_WORDS={skills:['skill','skills'],credentials:['secret','secrets'],mcp:['connection','connections']};
