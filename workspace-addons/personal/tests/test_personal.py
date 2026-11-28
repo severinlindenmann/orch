@@ -173,6 +173,7 @@ def test_view_is_a_valid_dashboard_view(cli, vault):
     for step in (lambda: None, lambda: setup_notes(cli, vault)):
         step()
         _, out, _ = cli("view")
+        assert "orch personal" not in out
         jsonschema.Draft202012Validator(schema).validate(json.loads(out))
 
 
