@@ -45,7 +45,13 @@ module.exports = {
       return route.continue();
     });
     const failing = (op, fn) => { failOp = op; return act(op, fn, { refused: true }); };
-    const toastShown = async () => page.getByText('That could not be saved just now. Try again.').first().waitFor({ timeout: 5000 }).then(() => true, () => false);
+    // the error stays until it is dismissed (master toast rule); read, it is dismissed as a person does, so it never
+    // lies over the column's + Add near the foot of the window
+    const toastShown = async () => {
+      const seen = await page.getByText('That could not be saved just now. Try again.').first().waitFor({ timeout: 5000 }).then(() => true, () => false);
+      if (seen) await page.locator('#ui-toasts .ui-toast.error').getByRole('button', { name: 'Dismiss' }).first().click({ timeout: 2000 }).catch(() => {});
+      return seen;
+    };
     const words = async key => (await row(key).count()) ? (await row(key).innerText()).replace(/\s+/g, ' ').trim() : '';
     // a choice (the master select): open it, pick the option by its words
     const choose = async (key, label, option) => {
