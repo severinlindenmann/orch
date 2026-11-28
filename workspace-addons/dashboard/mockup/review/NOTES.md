@@ -236,3 +236,13 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 - The deck is made with `compare:false` (O-06): no Compare in the list beside it or in the phone's "Needs you" list.
 - No progress row before the first answer, no tile for a group with 0 (`?decide=1`), one right edge for tiles, card and
   answer bar, and a phone card in the desk's reading order (W-038, FX-06, W-042): all from the master, nothing page-local.
+
+## Improve round after the owner clicked the preview (28 Nov, ~18:40)
+
+- **W-038, groups beside Waiting / Answered** (owner: "can we still add like Waiting / Answered (what is right now) and
+  add something like Quick Look, Short Dec and Take Time as well"): one row `Waiting N · Quick look N · Short decision N ·
+  Take your time N · Answered`, the product's names for the groups (ORCH-2184; "Take your time", not "Take time"). A
+  group with 0 has no button. A click shows only that group's cards in the card and the list; Waiting, a second click or
+  Esc shows all; the group's last answer ends on "What you decided" with "Next: <group>" and "All waiting". No tiles block
+  over the card any more (the "Pick where to start" tiles of `?decide=1` are gone), so the card does not move down.
+

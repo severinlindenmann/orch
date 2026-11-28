@@ -741,8 +741,18 @@ function reviewOneClick(r) {
   const q = liveAskModel(r.t);
   return !!q && q.plain && q.options.length >= 2 && q.options.length <= 3;
 }
+// W-038: a group on screen (Quick look, Short decision, Take your time) shows only its cards; what has no card of its
+// own belongs to Waiting (all) and stays out of the group
+let reviewGroup = '';
+function reviewGroupFollow(page) {
+  const g = page?.group || '';
+  if (g === reviewGroup) return false;
+  reviewGroup = g;
+  if (reviewExtraRows().length) setTimeout(render, 0);
+  return true;
+}
 function reviewExtraCard() {
-  const rows = reviewExtraRows();
+  const rows = reviewGroup ? [] : reviewExtraRows();
   if (!rows.length) return null;
   const live = typeof window.LiveLayer?.open === 'function' && typeof liveFocusOn === 'function' && liveFocusOn();
   const act = r => r.what === 'screen' && live
@@ -971,8 +981,8 @@ function mountReview(main) {
     // ORCH-1643: never "No cards to check" beside things that wait: the list above says it all
     const empty = () => reviewExtraRows().length ? {title:'No other cards', text:'What waits for you is listed above.'} : null;
     // nav: the switch stands above the Reviewer's blocks of Answered; compare:false: no Compare in the kit's own lists (O-06)
-    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, compare:false, empty, extra:() => reviewExtraRows().length, startId:want ? decodeURIComponent(want[1]) : null, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), notNow:snapshot ? undefined : reviewNotNow, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
-    mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListOpen.clear(); reviewPanelWas = null; page.destroy(); }, page});
+    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, compare:false, empty, extra:() => reviewExtraRows().length, startId:want ? decodeURIComponent(want[1]) : null, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), notNow:snapshot ? undefined : reviewNotNow, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
+    mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListOpen.clear(); reviewPanelWas = null; reviewGroup = ''; page.destroy(); }, page});
   });
   mountReviewPanel(main);
 }

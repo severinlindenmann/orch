@@ -309,7 +309,7 @@ UI.table=(cols,rows,o)=>{o=o||{};const wrap=el('div','table-wrap'),table=el('tab
        With it, item.said ({who: you|person|rule, name, src, day, words, stale}, ORCH-2183) draws one line under the box:
        "You said on 21 Nov: “…” · open" (open = o.ticketLink), "This may be out of date" when stale
        With it (ORCH-2184, Focused review C) the keys are 1 2 3 (the answers in the bar, left to right, the digits show
-       on the buttons), J next card, K card before, M opens More, U undo, Esc o.onEscape (a round: back to the start);
+       on the buttons), J next card, K card before, M opens More, U undo; Esc o.onEscape in every mode (a group on Review: every card again);
        the arrow keys stay. A new card comes in with the kit's page motion (orch.enter). o.endView(): the element shown
        when every card is answered, in place of the summary (a round's "What you decided")
        With it (ORCH-2186, Focused review E), item.ideas (2 to 12 lines) draws one row per idea with Keep / Later / No in
@@ -884,7 +884,9 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
    if(/^[1-9]$/.test(k)){const b=keyed()[+k-1];if(b){e.preventDefault();b.click()}return}
    if(lk==='j'){e.preventDefault();step(1);return}if(lk==='k'){e.preventDefault();step(-1);return}if(lk==='u'){e.preventDefault();undo();return}
    if(lk==='m'){const sm=cur&&cur.querySelector('.swipe-more summary');if(sm){e.preventDefault();sm.click();sm.focus()}return}
-   if(k==='Escape'&&typeof o.onEscape==='function'){e.preventDefault();o.onEscape();return}}
+}
+  /* Esc: o.onEscape (a group on Review shows every card again, W-038), with the decision-first card or without */
+  if(k==='Escape'&&typeof o.onEscape==='function'){e.preventDefault();o.onEscape();return}
   if(k==='ArrowRight'){e.preventDefault();fly('ok')}else if(k==='ArrowLeft'){e.preventDefault();fly('no')}else if(k==='ArrowDown'){e.preventDefault();fly('talk')}else if(k==='ArrowUp'){e.preventDefault();fly('later')}
   else if(k===' '){e.preventDefault();cur&&visual(items[idx])&&openViewer()}else if(k==='z'||k==='Z'){e.preventDefault();undo()}else if(k==='o'||k==='O'){e.preventDefault();openOverview()}
   else if((k==='b'||k==='B')&&cur){const w=cur.querySelector('.swipe-compare');if(w){e.preventDefault();w.cycle()}}});
