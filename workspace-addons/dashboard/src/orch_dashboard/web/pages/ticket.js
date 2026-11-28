@@ -2404,7 +2404,9 @@ function propertiesAddMenu(t, parent) {
 }
 // A pick from + Add: Release and Repeat act at once; every other pick shows its row and opens its editor.
 async function propAdd(t, key, trigger) {
-  trigger?.closest('details')?.removeAttribute('open');
+  // the + Add menu leaves at once (kit menu-layer, O-08), before the editor opens and takes the keyboard
+  const menu = trigger?.closest('details');
+  if (menu) { menu.removeAttribute('open'); menu._uiLayerSync?.(); }
   if (key === 'repeat') return repeatsDialog(t.id, repeatsAddon());
   if (key === 'release') {
     const result = await act('ticket.edit', {ticket:t.id, release:true, if_revision:(ticketOf(t.id) || t).revision});

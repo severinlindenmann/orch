@@ -22,8 +22,9 @@ const LOOK = tid => {
   // every corner and the middle of the menu: the top element there belongs to the menu (nothing lies over it)
   const pts = [[r.left + 6, r.top + 6], [r.right - 6, r.top + 6], [r.left + 6, r.bottom - 6], [r.right - 6, r.bottom - 6], [(r.left + r.right) / 2, (r.top + r.bottom) / 2]];
   const covered = pts.filter(([x, y]) => !pop.contains(document.elementFromPoint(x, y))).length;
+  const s = d.querySelector('summary').getBoundingClientRect(), onButton = d.querySelector('summary').contains(document.elementFromPoint(s.left + s.width / 2, s.top + s.height / 2));
   return { open: true, layer: pop.matches(':popover-open'), top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right),
-    w: innerWidth, h: innerHeight, floor: Math.round(bar), covered, inner: pop.scrollHeight > pop.clientHeight + 1,
+    w: innerWidth, h: innerHeight, floor: Math.round(bar), covered, onButton, inner: pop.scrollHeight > pop.clientHeight + 1,
     railScroll: rail ? rail.scrollHeight - rail.clientHeight : 0, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
 };
 
@@ -92,6 +93,7 @@ module.exports = {
       if (m.top < 0 || m.left < 0 || m.right > m.w || m.bottom > m.h) problems.push(at + `the menu reaches out of the window ${JSON.stringify(m)}`);
       if (m.bottom > m.floor + 1) problems.push(at + `the menu reaches under the Live bar (${m.bottom} > ${m.floor})`);
       if (m.covered) problems.push(at + `something lies over the menu at ${m.covered} of 5 points`);
+      if (!m.onButton) problems.push(at + 'the menu lies over its own + Add button');
       if (m.railScroll > Math.max(before, 0) + 1) problems.push(at + `the column grew a scroll bar (${before} -> ${m.railScroll})`);
       if (m.sideways > 1) problems.push(at + `the window scrolls sideways by ${m.sideways} px`);
       if (process.env.ADD_MENU_SHOTS) await page.screenshot({ path: `${process.env.ADD_MENU_SHOTS}/${where.replace(/[^a-z0-9]+/gi, '-')}.png` });
