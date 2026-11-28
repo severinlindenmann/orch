@@ -12,8 +12,13 @@
    itself (its last line ends are dropped). The helper's screen follows the size of its box (onSize):
    while typing, and while watching too when typing is allowed and no other page types (ORCH-1758, owner: the last
    page opened or resized sets the size). A screen of another size (another page set it, or typing is off in
-   Settings) is drawn with a smaller font so its whole width fits (down to MIN_FONT, then it scrolls sideways), and
-   the box follows the newest line and the cursor until the person scrolls away (ORCH-882). One page types at a time: when another page takes the typing,
+   Settings) is drawn with a smaller font so its whole width fits, but never under MIN_FONT (11 px, W-002: it was 8 px
+   and unreadable in a 40 % panel); a plain terminal (your own) never under the page's 13 px. A screen that does not
+   fit even then is drawn at the page font and wraps at the box's width (W-002 improve, owner: "it should fit to the
+   screen it has"): the terminal is never wider than its pane and never scrolls sideways. The box size goes out again on a new stream (a reconnect: the
+   helper may be back at its own size) and when the page comes back into view (focus, a tab shown again), so the
+   page the person looks at sizes the screen. The box follows the newest line and the cursor until the person scrolls
+   away (ORCH-882). One page types at a time: when another page takes the typing,
    this one goes back to watching and says so (typingBy, ORCH-883).
      UI.term({label, plain, toolsOut, next, onInput(data) -> Promise<{ok, status, text}>, onSize({cols, rows}), onTyping(on)})  -> handle
        plain                              true for a plain terminal (no helper): the words say "this terminal"
@@ -76,7 +81,7 @@
   }
   /* The font size that lets a screen of `cols` columns fit its box while watching (ORCH-1758): `fitCols` columns
      fit at font size `cur`; never larger than the page's font `base`, never under `min`, in half pixels. */
-  const MIN_FONT = 8;
+  const MIN_FONT = 11;
   function fitFont(f) {
     const base = +f.base || 13, min = Math.min(base, +f.min || MIN_FONT), cur = +f.cur || base;
     if (!(f.cols > 0) || !(f.fitCols > 0)) return base;
@@ -286,7 +291,8 @@
       copy.hidden = !live;
       copyWord();
     }
-    function hello(h) { allowed = !!(h && h.typing_allowed === true); taken = false; fresh = true; sizeNo = false; if (typing && !allowed) setTyping(false); words(); }
+    function hello(h) { allowed = !!(h && h.typing_allowed === true); taken = false; fresh = true; sizeNo = false; sent = '';  // a new stream: the size goes out again (W-002)
+      if (typing && !allowed) setTyping(false); words(); }
     /* who types into this session now: another page took it, so this one goes back to watching (ORCH-883) */
     function typingBy(by) {
       taken = by === 'other';
@@ -430,28 +436,41 @@
     const trimSel = t => String(t).split('\n').map(l => l.replace(/[ \t\u00a0]+$/, '')).join('\n');
     copy.addEventListener('click', () => copyText(xt && xt.hasSelection() ? trimSel(xt.getSelection()) : allText()));
     /* while watching, the helper's whole width fits the box: a smaller font (ORCH-1758); typing uses the page's font,
-       and its size then follows the box (measure) */
+       and its size then follows the box (measure). What still does not fit wraps at the box's width (W-002). */
     function setFont(f) { if (xt.options.fontSize !== f) xt.options.fontSize = f; }
     /* one cell as drawn now (xterm rounds it to whole pixels, so it does not scale with the font) */
     function cell() {
-      const scr = host.querySelector && host.querySelector('.xterm-screen');
-      return scr && scr.offsetWidth && cols && rows ? {w: scr.offsetWidth / cols, h: scr.offsetHeight / rows} : null;
+      const scr = host.querySelector && host.querySelector('.xterm-screen'), c = xt && xt.cols;
+      return scr && scr.offsetWidth && c && rows ? {w: scr.offsetWidth / c, h: scr.offsetHeight / rows} : null;
+    }
+    /* the columns the page's terminal draws: the helper's own, or fewer when they do not fit the box even at the
+       smallest font (W-002 improve: drawn at the page font and wrapped at the box's width, never a sideways scroll). The helper keeps its size;
+       only this page draws it narrower, until the box size reaches the helper (measure) or its screen gets smaller. */
+    function wrapAt(n) {
+      const c = Math.max(10, Math.min(cols, n | 0));
+      if (xt.cols !== c || xt.rows !== rows) xt.resize(c, rows);
     }
     function fitWidth() {
       if (!xt) return;
       if (xt.options.fontSize === baseFont) baseCell = cell() || baseCell;
-      if (typing || !fit) { setFont(baseFont); return; }
-      const min = Math.min(baseFont, MIN_FONT);
+      if (!fit) { setFont(baseFont); return; }
+      const min = typing || o.plain ? baseFont : Math.min(baseFont, MIN_FONT);  // typing and your own terminal: the page's 13 px
       let p = fit.proposeDimensions();
       if (!p || !(p.cols > 0)) return;  // the box is not shown now; fitted again when it is (ResizeObserver)
-      let f = fitFont({base: baseFont, cur: xt.options.fontSize, fitCols: p.cols, cols});
+      let f = typing ? baseFont : fitFont({base: baseFont, min, cur: xt.options.fontSize, fitCols: p.cols, cols});
       setFont(f);
       for (let i = 0; i < 6 && f > min; i++) {  // a cell's width is rounded to whole pixels: smaller until it fits
         p = fit.proposeDimensions();
-        if (!p || p.cols >= cols) return;
+        if (!p || p.cols >= cols) break;
         f = Math.max(min, f - 0.5);
         setFont(f);
       }
+      p = fit.proposeDimensions();
+      if (p && p.cols > 0 && p.cols < cols && f !== baseFont) {  // it wraps anyway: then at the page font, easier to read
+        setFont(baseFont);
+        p = fit.proposeDimensions();
+      }
+      if (p && p.cols > 0) wrapAt(p.cols);
     }
     /* the size: the helper's screen follows the box (sent once it stays the same for a moment) while typing, and
        while watching when typing is allowed and no other page types (ORCH-1758) */
@@ -479,7 +498,12 @@
         });
       }, now ? 0 : 250);
     }
-    if (typeof ResizeObserver === 'function') { watcher = new ResizeObserver(() => { measure(false); if (!typing) { fitWidth(); follow(); } }); watcher.observe(screen, {box: 'border-box'}); }  // a scroll bar coming or going is no new size
+    if (typeof ResizeObserver === 'function') { watcher = new ResizeObserver(() => { measure(false); fitWidth(); if (!typing) follow(); }); watcher.observe(screen, {box: 'border-box'}); }  // a scroll bar coming or going is no new size
+    /* the page the person looks at sizes the helper's screen (ORCH-1758: the last page opened or resized; W-002: or
+       shown again): a tab shown again or the window focused sends its box size when another page had set another */
+    const seen = () => { if (typeof document !== 'object' || document.visibilityState !== 'hidden') measure(true); };
+    if (typeof window === 'object' && typeof window.addEventListener === 'function') window.addEventListener('focus', seen);
+    if (typeof document === 'object' && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', seen);
     root.addEventListener('focusin', e => { lastFocus = e.target; });  // the screen's own text area
     root.addEventListener('focusout', e => { if (e.relatedTarget && !root.contains(e.relatedTarget)) lastFocus = null; });
     words();
@@ -497,11 +521,13 @@
         setTyping(false);
         if (typeof document === 'object' && typeof document.removeEventListener === 'function') document.removeEventListener('pointerdown', outside, true);
         if (watcher) watcher.disconnect();
+        if (typeof window === 'object' && typeof window.removeEventListener === 'function') window.removeEventListener('focus', seen);
+        if (typeof document === 'object' && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', seen);
         unmake();
       }
     };
   }
-  term.followTop = followTop; term.plainText = plainText; term.fitFont = fitFont; term.domSheet = domSheet;
+  term.followTop = followTop; term.MIN_FONT = MIN_FONT; term.plainText = plainText; term.fitFont = fitFont; term.domSheet = domSheet;
   term.pasteText = pasteText; term.cleanPaste = cleanPaste; term.lineCount = lineCount; term.bytes = bytes; term.clamp = clamp; term.WORDS = WORDS;
   UI.term = term;
   if (typeof module === 'object' && module.exports) module.exports = term;
