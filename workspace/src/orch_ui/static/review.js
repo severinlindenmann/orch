@@ -253,7 +253,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const mkBtn=(label,view)=>{const b=el('button','btn sm');b.type='button';b.dataset.show=view;b.append(label,' ',el('span','meta',''));return b};
  const bWait=mkBtn('Waiting','deck'),bAns=mkBtn('Answered','answered'),nav=el('nav','segmented');nav.setAttribute('aria-label','Show');
  /* W-038 (owner 28 Nov): the attention groups stand between Waiting and Answered; a group with 0 has no button */
- const bGroups=GROUP_ORDER.map(g=>{const b=mkBtn(GROUPS[g],'deck');b.dataset.group=g;b.hidden=true;b.onclick=()=>pickGroup(g);return b});
+ const bGroups=GROUP_ORDER.map(g=>{const b=mkBtn(GROUPS[g],'deck');delete b.dataset.show;b.dataset.group=g;/* [data-show] stays Waiting and Answered */b.hidden=true;b.onclick=()=>pickGroup(g);return b});
  nav.append(bWait,...bGroups,bAns);
  if(o.nav)o.nav.append(nav);else host.append(nav);host.append(deckEl,ansEl);
  let deck=null,view='deck',timer=null,alive=true,dirty=false,loading=false;const gone=new Set();/* id@digest answered here */
@@ -268,7 +268,9 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
    /* the group on screen keeps its button while its end view shows (its count is then empty) */
    b.hidden=!n&&!(round&&round.group===b.dataset.group);b.lastChild.textContent=n?String(n):''});pressed()};
  const setView=v=>{if(v==='answered'&&round){flushAll();round=null;deck=null;apply(lastCards,true)}/* Answered leaves the group */
-  view=v;pressed();deckEl.hidden=v!=='deck';ansEl.hidden=v!=='answered';if(v==='answered')drawAnswered();else if(deck)deckEl.focus({preventScroll:true})};
+  const was=view;view=v;pressed();deckEl.hidden=v!=='deck';ansEl.hidden=v!=='answered';if(v==='answered')drawAnswered();else if(deck)deckEl.focus({preventScroll:true});
+  /* W-039: Waiting / Answered opens with the kit's motion (never on the first draw) */if(was!==v&&enterNow)enterNow(v==='answered'?ansEl:deckEl)};
+ const enterNow=el=>{if(alive&&window.orch&&window.orch.enter)window.orch.enter(el)};
  const signIn=()=>{deck=null;deckEl.replaceChildren(UI.state({kind:'empty',title:'Sign in',text:'Run orch review in your terminal. It opens this page signed in.'}));waitCount(0)};
  const isAuth=e=>e&&(e.code==='needs_person'||e.status===401||e.status===403);
  const err=e=>{if(isAuth(e))return signIn();deck=null;deckEl.replaceChildren(UI.state({kind:'error',title:"Can't reach orch",text:'Is the review page still running in your terminal?',action:{label:'Try again',onClick:()=>load(true)}}));waitCount(0)};
@@ -330,11 +332,11 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const groupOf=it=>(it.attention&&it.attention.group)||'short';
  const waitingNow=()=>lastItems.filter(i=>!gone.has(sig(i)));
  const startRound=g=>{if(!waitingNow().some(i=>groupOf(i)===g))return;
-  flushAll();round={group:g,decided:[]};deck=null;view='deck';deckEl.hidden=false;ansEl.hidden=true;apply(lastCards,true);pressed();
+  flushAll();round={group:g,decided:[]};deck=null;view='deck';deckEl.hidden=false;ansEl.hidden=true;apply(lastCards,true);pressed();enterNow(deckEl);
   if(deck){deckEl.classList.add('quiet-focus');deckEl.focus({preventScroll:true})}};
  /* a click on the group on screen, or on Waiting, shows every waiting card again */
  const pickGroup=g=>{if(round&&round.group===g&&view==='deck')toStart();else startRound(g)};
- const toStart=()=>{const was=round;flushAll();round=null;deck=null;apply(lastCards,true);setView('deck');
+ const toStart=()=>{const was=round;flushAll();round=null;deck=null;apply(lastCards,true);setView('deck');if(was)enterNow(deckEl);
   const b=was&&bGroups.find(x=>x.dataset.group===was.group&&!x.hidden);(b||bWait).focus({preventScroll:true})};
  const roundEnd=()=>{const d=el('div','swipe-done attn-end'),h=el('h3','','What you decided');h.tabIndex=-1;d.append(h);
   if(round&&round.decided.length){const ul=el('ul','attn-decided');round.decided.forEach(x=>{const li=el('li','attn-decided-row');li.dataset.row='';li.append(el('span','grow',x.title),el('span','meta',x.word));ul.append(li)});d.append(ul)}

@@ -105,7 +105,7 @@ const DF=new URLSearchParams(location.search).has('decide'),deckHost=document.ge
 const GN=UI.review.GROUPS,gOf=it=>(it.attention&&it.attention.group)||'short',left=()=>items.filter(it=>!doneIds.has(it.id));
 const mkB=(cls,text,fn)=>{const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=text;b.onclick=fn;return b};
 const navEl=document.querySelector('.review-main nav.segmented'),bWait=navEl.querySelector('[data-show="deck"]'),bAns=navEl.querySelector('[data-show="answered"]');
-const bGroups=Object.keys(GN).map(g=>{const b=mkB('btn sm',GN[g]+' ',()=>round&&round.group===g?toStart():startRound(g));b.dataset.show='deck';b.dataset.group=g;b.hidden=true;const m=document.createElement('span');m.className='meta';b.append(m);bAns.before(b);return b});
+const bGroups=Object.keys(GN).map(g=>{const b=mkB('btn sm',GN[g]+' ',()=>round&&round.group===g?toStart():startRound(g));b.dataset.group=g;b.hidden=true;const m=document.createElement('span');m.className='meta';b.append(m);bAns.before(b);return b});
 function drawAttn(){const all=left(),ans=!document.getElementById('answered').hidden;bGroups.forEach(b=>{const n=all.filter(i=>gOf(i)===b.dataset.group).length;b.hidden=!n&&!(round&&round.group===b.dataset.group);b.lastChild.textContent=n?String(n):'';b.setAttribute('aria-pressed',String(!ans&&!!round&&round.group===b.dataset.group))});
  bWait.setAttribute('aria-pressed',String(!ans&&!round));bAns.setAttribute('aria-pressed',String(ans))}
 function roundEnd(){const d=document.createElement('div'),h=document.createElement('h3');d.className='swipe-done attn-end';h.textContent='What you decided';d.append(h);
@@ -133,10 +133,15 @@ const ans=document.getElementById('answered'),fu=(e,r)=>'assets/'+String(r).spli
 /* ORCH-1804 draft (?ticket=<id>): "Open ticket" on a card shows its ticket beside the deck, in place of All cards. The product
    draws the ticket page itself (dashboard detail()) in the panel; the mockup shows its top lines. It follows the card on screen. */
 const tp=new URLSearchParams(location.search).get('ticket'),lay=document.querySelector('.review-layout');let tpanel=null;
+const tway=()=>innerWidth<=720?{x:0,y:8}:{x:-16,y:0};
 function drawTicket(){if(!tp||!deck)return;const it=deck.items[deck.index]||deck.items[0];if(!tpanel){lay.classList.add('with-ticket');
-  tpanel=document.createElement('aside');tpanel.className='card review-ticket';tpanel.setAttribute('aria-label','Ticket');lay.prepend(tpanel)}
+  tpanel=document.createElement('aside');tpanel.className='card review-ticket';tpanel.setAttribute('aria-label','Ticket');lay.prepend(tpanel);
+  /* W-039 (owner 28 Nov): opened from a card it slides into the list's place (as the product, master orch.reveal) */
+  if(/review\.html/.test(document.referrer)&&window.orch&&window.orch.reveal)window.orch.reveal(tpanel,{panel:true,...tway()})}
  const e=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n};
  const head=e('div','review-ticket-h'),full=e('a','btn ghost sm','Open full page'),close=e('a','btn ghost icon sm');full.href='../ticket/ticket.html';close.href=DF?'review.html?decide=1':'review.html';close.setAttribute('aria-label','Close ticket');close.title='Close';close.innerHTML=icon('x',16);
+ /* W-039: Close takes it back the way it came (orch.leave), then the page without the ticket opens */
+ close.onclick=ev=>{if(!window.orch||!window.orch.leave)return;ev.preventDefault();const r=tpanel.getBoundingClientRect();window.orch.leave(tpanel.cloneNode(true),r,lay,tway());tpanel.style.visibility='hidden';setTimeout(()=>{location.href=close.href},130)};
  /* ORCH-2185 (Focused review D, ?decide=1): tabs Ticket / Chat / What the helper does in place of the heading; ?tab=chat|helper, &term=1 the "Terminal" word (plain terminal typing on) */
  const qs=new URLSearchParams(location.search),tab=DF?(qs.get('tab')||'ticket'):'ticket';
  if(DF){const nav=e('nav','segmented review-ticket-tabs');nav.setAttribute('aria-label','Show');[['ticket','Ticket'],['chat','Chat'],['helper',qs.has('term')?'Terminal':'What the helper does']].forEach(([k,w])=>{const a=e('a','btn sm',w);a.href='?decide=1&ticket='+encodeURIComponent(tp)+(k==='ticket'?'':'&tab='+k)+(qs.has('term')?'&term=1':'');if(k===tab)a.setAttribute('aria-current','true');nav.append(a)});
