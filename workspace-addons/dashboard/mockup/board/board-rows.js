@@ -74,7 +74,7 @@
   }
   function menuItems(t) {
     const same = D.t.filter(x => x.lane === t.lane), i = same.indexOf(t);
-    return `<a class="menu-item" role="menuitem" href="${OPEN}">Open ticket</a><div class="sep"></div><p class="eyebrow">Move to</p>` +
+    return (['todo','backlog'].includes(t.lane) ? `<div role="group" aria-label="Start helper"><p class="meta">Helper time and cost not known.</p><button class="btn outline sm" type="button" onclick="UI.toast('Helper started in this preview.')">Start helper</button></div>` : '') + `<a class="menu-item" role="menuitem" href="${OPEN}">Open ticket</a><div class="sep"></div><p class="eyebrow">Move to</p>` +
       ORDER.filter(id => id !== 'needs').map(id => `<button class="menu-item" type="button" role="menuitemradio" aria-checked="${t.lane === id}" data-to="${id}" ${t.lane === id ? 'disabled' : ''}>${esc(lane(id).name)}${t.lane === id ? ' ✓' : ''}</button>`).join('') +
       `<div class="sep"></div>` + (i > 0 ? `<button class="menu-item" type="button" role="menuitem" data-step="-1">Move up</button>` : '') + (i < same.length - 1 ? `<button class="menu-item" type="button" role="menuitem" data-step="1">Move down</button>` : '');
   }
