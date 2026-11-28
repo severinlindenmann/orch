@@ -65,7 +65,7 @@ test('O-07: an empty ticket shows no empty blocks on the Overview', () => {
   assert.ok(keyed(over, 'brief'), 'what was asked is still there');
 });
 
-test('O-12: the Tasks tab holds the one compact list: a tick, the title, one grey line, the state word, one small more button', () => {
+test('O-12: the Tasks tab holds the one compact list: a tick, the title, one grey line, one quiet …; improved: drag, edit in place', () => {
   const c = ctx();
   const tree = c.detail({...base, status:'active', checklist:tasks});
   const list = keyed(nodes(panelOf(tree, 'tasks')), 'tasks');
@@ -77,11 +77,18 @@ test('O-12: the Tasks tab holds the one compact list: a tick, the title, one gre
   const first = nodes(rows[0]);
   assert.equal(keyed(first, 'task-check-c1').attrs['aria-checked'], 'true');
   assert.match(text(keyed(first, 'task-result-c1')), /^Read all three pages · /, 'one grey line: what came out and when');
-  assert.equal(text(first.find(n => /task-word/.test(n.attrs.className || ''))), 'Done');
+  // O-12 improved: the state is at the left (the tick); a state word only for Working / Check failed
+  assert.equal(first.find(n => /task-word/.test(n.attrs.className || '')), undefined, 'a done task needs no word: its tick says it');
+  assert.equal(first.find(n => n.tag === 'form'), undefined, 'no menu form in the row');
   const more = keyed(first, 'task-more-c1');
+  assert.equal(more.tag, 'summary');
   assert.equal(more.attrs['aria-label'], 'More for Read the page');
   assert.match(more.attrs.className, /ghost icon xs/);
-  assert.equal(first.find(n => n.tag === 'form').hidden ?? first.find(n => n.tag === 'form').attrs.hidden, true, 'its choices stay closed until asked for');
+  const menu = keyed(first, 'task-menu-c1');
+  assert.match(menu.attrs.className, /menu-layer/, 'the "…" opens in the top layer');
+  assert.deepEqual(nodes(menu).filter(n => n.attrs.role === 'menuitem').map(text), ['Edit', 'Move down', 'Open again', 'Remove'], 'the first done task: no Move up, Open again instead of Won\'t do');
+  assert.equal(rows[0].attrs.draggable, 'true', 'a row is dragged to its place');
+  assert.equal(keyed(first, 'task-title-c1').tag, 'button', 'a click on the title edits it in place');
 });
 
 test('W-030 (B): a text or a picture shows itself; code or data only when it is the only result; the others are rows', () => {
@@ -256,4 +263,19 @@ test('O-08: + Add opens a choice at once; the box of Done when is named "Done wh
   c.setTimeout = fn => { timers++; fn(); };
   vm.runInContext('propChoiceOpen', c)({id:'t_one'}, 'kind', {closest:() => null, focus() { focused++; }});
   assert.equal(timers, 10); assert.equal(focused, 1);
+});
+
+test('a live row cut short while the page shows the ticket keeps the last whole copy, never a loading skeleton (ORCH-522)', () => {
+  const loads = [];
+  const c = ctx({loadFullTicket:id => { loads.push(id); }, skeletonFor:() => h('div', {'data-key':'skeleton'}), fullMissing:new Set()});
+  const whole = {...base, status:'active', checklist:tasks};
+  const first = nodes(c.detail(whole));
+  assert.ok(keyed(first, 'ticket-page-t_one'));
+  // a helper starts: the live row turns slim before the whole copy was read
+  const again = nodes(c.detail({id:'t_one', title:base.title, status:'active', slim:true}));
+  assert.deepEqual(loads, ['t_one'], 'the whole ticket is read');
+  assert.ok(keyed(again, 'ticket-page-t_one') && !keyed(again, 'skeleton'), 'the page stays, with its open menus and edits');
+  assert.ok(keyed(again, 'task-c1'), 'drawn from the last whole copy');
+  // a ticket never drawn whole still waits behind the skeleton
+  assert.ok(keyed(nodes(c.detail({id:'t_two', title:'Other', status:'active', slim:true})), 'skeleton'));
 });

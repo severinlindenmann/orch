@@ -19,8 +19,7 @@ module.exports = {
     await tasksTab();
 
     const add = async t => {
-      // draft E Tasks tab (ORCH-778): with tasks there, "+ Add a task" opens the box first
-      if (!(await page.getByLabel('Add a task').first().isVisible())) await page.locator('[data-key^="tasks-add-"]').first().click();
+      // O-12 improved: the one field to add a task is always there, under the list
       await page.getByLabel('Add a task').first().fill(t);
       await act('check.add', () => page.getByLabel('Add a task').first().press('Enter'));
     };
@@ -33,21 +32,27 @@ module.exports = {
     must(['Choose the paper', 'Send to the printer', 'Pick them up'].every(s => body.includes(s)), 'added steps are missing after a reload');
 
     const row = name => page.locator('.tasks-list > .task-row', { hasText: name }).first();  // O-12: the one compact task list
-    const more = name => row(name).getByRole('button', { name: /^More for / });
+    // O-12 improved: a quiet "…" per row (a menu in the top layer); the title edits in place
+    const more = name => row(name).locator('summary[aria-label^="More for "]');
+    // a menu can close again while the page fills in after a reload (as in a-ticket-properties): open it until its item shows
+    const pick = async (name, item) => {
+      const it = row(name).getByRole('menuitem', { name: item });
+      for (let i = 0; i < 4 && !(await it.isVisible()); i++) { if (!(await more(name).evaluate(s => s.parentElement.open))) await more(name).click(); await it.waitFor({ timeout: 1500 }).catch(() => {}); }
+      return it;
+    };
 
     // rename
-    await more('Choose the paper').click();
-    await row('Choose the paper').getByRole('button', { name: 'Rename' }).click();
-    const d = page.locator('dialog[open]');
-    await d.getByLabel('Task').fill('Choose the glossy paper');
-    await act('check.edit', () => d.getByRole('button', { name: 'Save' }).click());
+    await row('Choose the paper').locator('.task-title-btn').click();
+    const box = page.locator('.tasks-list input.task-edit');  // the row's text is in the field now
+    await box.fill('Choose the glossy paper');
+    await act('check.edit', () => box.press('Enter'));
     await reload();
     await tasksTab();
     must((await seen(['Choose the glossy paper'])).includes('Choose the glossy paper'), 'the new step name is gone after a reload');
 
     // move "Pick them up" up one place
-    await more('Pick them up').click();
-    await act('check.move', () => row('Pick them up').getByRole('button', { name: 'Move up' }).click());
+    const up = await pick('Pick them up', 'Move up');
+    await act('check.move', () => up.click());
     await reload();
     await tasksTab();
     const order = (await page.locator('.tasks-list > .task-row .task-title').allInnerTexts()).map(s => s.trim());
@@ -60,21 +65,22 @@ module.exports = {
     must((await row('Choose the glossy paper').getByRole('checkbox').getAttribute('aria-checked')) === 'true', 'the ticked step is not ticked after a reload');
 
     // won't do with a reason, then open again
-    await more('Send to the printer').click();
-    await row('Send to the printer').getByPlaceholder('Reason (optional)').fill('We print at the office');
-    await act('check.wont_do', () => row('Send to the printer').getByRole('button', { name: "Won't do" }).click());
+    await (await pick('Send to the printer', "Won't do…")).click();
+    const why = page.locator('.tasks-list').getByPlaceholder(/Why not\?/);
+    await why.fill('We print at the office');
+    await act('check.wont_do', () => why.press('Enter'));
     await reload();
     await tasksTab();
     must((await seen(["Won't do: We print at the office"])).includes("Won't do: We print at the office"), "the Won't do reason is not shown after a reload");
-    await more('Send to the printer').click();
-    await act('check.reopen', () => row('Send to the printer').locator('form button[type=submit]').click());
+    const again = await pick('Send to the printer', 'Open again');
+    await act('check.reopen', () => again.click());
     await reload();
     await tasksTab();
     must(!(await seen(t => !t.includes("Won't do: We print at the office"))).includes("Won't do: We print at the office"), "the step is still Won't do after Open again and a reload");
 
     // remove
-    await more('Pick them up').click();
-    await act('check.remove', () => row('Pick them up').getByRole('button', { name: 'Remove' }).click());
+    const gone = await pick('Pick them up', 'Remove');
+    await act('check.remove', () => gone.click());
     await reload();
     await tasksTab();
     must(!(await seen(t => !t.includes('Pick them up'))).includes('Pick them up'), 'the removed step is back after a reload');

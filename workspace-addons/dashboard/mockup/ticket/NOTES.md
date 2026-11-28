@@ -322,3 +322,9 @@ newest at the bottom, in its own scrolling area that ends at the window foot. Wa
 Overview; the Overview's Latest shows the last three (newest at the bottom) and "Open the conversation". Way B
 (`?conversation=b`, in the mockup and in the product): the conversation is the Overview's lower half. Mockup:
 `ticket-review.html` (tab) and `ticket-review.html?conversation=b`. Click-through: `a-ticket-conversation.cjs`.
+
+## O-12 improved (28 Nov, owner after the preview: "the menu to manage the asks is not nice, maybe some more drag and drop, compacter, nicer to edit")
+Tasks tab: one line per task (grip, the tick at the left, the title, one grey snippet, a word only for Working, a quiet
+"…"). Drag a row to its place (`[data-drag-row]`, master drag states); Alt+↑/↓ on the title or Move up / Move down in
+"…". A click on the title edits it in place (Enter saves, Esc cancels); "Won't do…" asks its reason in the same place.
+The field to add a task is always under the list. Click-through: `a-ticket-tasks-manage.cjs`.

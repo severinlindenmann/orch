@@ -60,16 +60,29 @@
     const addBtn=el('button','btn ghost sm','+ Add a task');addBtn.type='button';
     const addForm=el('form','row add-task');addForm.hidden=!!states.length||kind==='done';const addIn=el('input','input');addIn.placeholder='New task';addIn.setAttribute('aria-label','Add a task');const addGo=el('button','btn outline sm','Add');addForm.append(addIn,addGo);addForm.onsubmit=e=>e.preventDefault();
     addBtn.onclick=()=>{addForm.hidden=false;addIn.focus();};
-    if(states.length&&kind!=='done')head.append(addBtn);
-    panels.Tasks.append(head,addForm);
+    // O-12 improved (owner, 28 Nov): no "+ Add a task" button; the one field to add a task waits under the list
+    addForm.hidden=kind==='done';addIn.placeholder='Add a task · Enter';
+    if(states.length&&kind!=='done'){const hint=el('span','meta task-hint','Drag a task to move it · click its text to change it');head.append(hint);}
+    panels.Tasks.append(head);
     // O-12 (owner, 28 Nov): the one compact task list lives here: a mark, the title, one grey line of evidence, the state word.
-    if(states.length){const list=el('div','task-list tasks-list');rows.forEach((row,i)=>{
-      const r=el('div','task-row');const box=el('span','grow');box.append(el('span',states[i]==='skipped'?'task-wont':'',taskNames[i]));
-      const line=states[i]==='done'?((notes[kind]?.[i]||'').replace(/^No evidence yet.*$/,'')||'12:26 · Helper'):states[i]==='doing'?'The helper is on it.':states[i]==='skipped'?(notes[kind]?.[i]||"Won't do."):'';
-      if(line)box.append(el('span','task-note meta',line));
-      if(states[i]==='done'&&files[kind]?.tasks.includes(i))box.append(fileButton());
-      r.append(el('span','task-mark'+(states[i]==='done'?' good':states[i]==='doing'?' working':''),states[i]==='done'?'✓':states[i]==='doing'?'◉':states[i]==='skipped'?'–':'○'),box,el('span','meta task-word',{done:'Done',doing:'Working',skipped:"Won't do"}[states[i]]||'To do'));list.append(r);});
+    // O-12 improved: one line per task: grip (drag), the tick (its state) at the left, the title (a click edits it in
+    // place), one grey snippet, a word only for Working, and a quiet … (Edit, Move up / down, Won't do / Open again, Remove)
+    if(states.length){const list=el('ol','task-list tasks-list');rows.forEach((row,i)=>{
+      const r=el('li','task-row'+(states[i]==='skipped'?' skipped':''));r.draggable=kind!=='done';r.dataset.dragRow='';
+      const grip=el('span','menu-grip','⋮⋮');grip.setAttribute('aria-hidden','true');
+      const tick=el('button','task-check'+(states[i]==='done'?' on':''),states[i]==='done'?'✓':states[i]==='skipped'?'–':'');tick.type='button';
+      const line=el('div','grow task-line');const title=el('button','task-title task-title-btn'+(states[i]==='skipped'?' task-wont':''),taskNames[i]);title.type='button';
+      title.onclick=()=>{const box=el('input','input task-edit');box.value=taskNames[i];box.onkeydown=e=>{if(e.key==='Enter'||e.key==='Escape'){if(e.key==='Enter')title.textContent=box.value;box.replaceWith(title);}};title.replaceWith(box);box.focus();box.select();};
+      line.append(title);
+      const snippet=states[i]==='done'?((notes[kind]?.[i]||'').replace(/^No evidence yet.*$/,'')||'12:26 · Helper'):states[i]==='doing'?'The helper is on it.':states[i]==='skipped'?(notes[kind]?.[i]||"Won't do."):'';
+      if(snippet)line.append(el('p','meta task-snippet',snippet));
+      if(states[i]==='done'&&files[kind]?.tasks.includes(i))line.append(fileButton());
+      const menu=el('details','menu menu-layer task-menu'),sum=el('summary','btn ghost icon xs','…');sum.setAttribute('aria-label','More for '+taskNames[i]);
+      const pop=el('div','menu-pop');pop.setAttribute('role','menu');['Edit',...(i>0?['Move up']:[]),...(i<rows.length-1?['Move down']:[]),states[i]==='done'||states[i]==='skipped'?'Open again':"Won't do…",'Remove'].forEach(w=>{const b=el('button','menu-item',w);b.type='button';b.setAttribute('role','menuitem');pop.append(b);});
+      menu.append(sum,pop);
+      r.append(grip,tick,line);if(states[i]==='doing')r.append(el('span','meta task-word','Working'));if(kind!=='done')r.append(menu);list.append(r);});
       panels.Tasks.append(list);}
+    panels.Tasks.append(addForm);
     // Draft E: All / Helper / You with counts when both kinds are there (the change page has a file you attached).
     const helperFiles=counts.Files-mine;
     if(helperFiles&&mine){const seg=el('div','segmented');seg.setAttribute('role','group');seg.setAttribute('aria-label','Who added it');

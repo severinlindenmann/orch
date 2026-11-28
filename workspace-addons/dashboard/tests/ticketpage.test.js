@@ -361,91 +361,111 @@ test('agent bar shows the hold reason as plain text and hides it when absent', (
   assert.doesNotMatch(bare, /Waiting:/);
 });
 
-test('an open task menu and its typed reason survive render() until submit, Escape or close', async () => {
-  const calls = [];
-  const h = (tag, attrs = {}, ...kids) => ({tag, attrs, hidden:!!attrs.hidden, children:kids.flat(Infinity).filter(x => x != null && x !== false), listeners:{}, setAttribute(k,v){this.attrs[k]=v;}, addEventListener(type, fn){this.listeners[type] = fn;}, focus(){}, contains(){return false;}});
-  const t = {id:'t_test', checklist:[{id:'c1', text:'Try this', done:false}]};
+test('O-12 improved: a task is edited in place; what was typed survives render() until Enter, Esc or a click elsewhere', async () => {
+  const calls = [], errors = [];
+  const h = (tag, attrs = {}, ...kids) => ({tag, attrs, hidden:!!attrs.hidden, children:kids.flat(Infinity).filter(x => x != null && x !== false), listeners:{}, setAttribute(k,v){this.attrs[k]=v;}, addEventListener(type, fn){this.listeners[type] = fn;}, focus(){}, select(){}, contains(){return false;}});
+  const t = {id:'t_test', checklist:[{id:'c1', text:'Try this', done:false}, {id:'c2', text:'Then that', done:false}]};
   const locks = new Set();
-  const c = context({h, clean:String, ticketActor:() => '', taskProofChips:() => null, state:{runs:{}}, locks, ticketOf:() => t, render(){}, act:async (op,args) => {calls.push([op,args]); return {ok:true};}});
-  vm.runInContext(source.slice(source.indexOf('// Open task menus and their typed reason'), source.indexOf('// "+ Add task"')), c);
-  const nodes = n => n && typeof n === 'object' ? [n,...n.children.flatMap(nodes)] : [];
-  const draw = () => { const all = c.taskRows(t).flatMap(nodes); return {more:all.find(n => n.attrs['data-key'] === 'task-more-c1'), form:all.find(n => n.tag === 'form'), input:all.find(n => n.tag === 'input')}; };
+  let reply = {ok:true};
+  const c = context({h, clean:String, ticketActor:() => '', taskProofChips:() => null, state:{runs:{}}, locks, ticketOf:() => t, render(){}, setTimeout:() => 0,
+    document:{querySelector:() => null, querySelectorAll:() => [], addEventListener(){}}, act:async (op, args) => { calls.push([op, args]); return reply; }});
+  c.window.orch.toast = (text, kind) => { if (kind === 'error') errors.push(text); };
+  vm.runInContext(source.slice(source.indexOf('// A change request (origin'), source.indexOf('// "+ Add task"')), c);
+  const nodes = n => n && typeof n === 'object' ? [n, ...n.children.flatMap(nodes)] : [];
+  const draw = () => { const all = c.taskRows(t).flatMap(nodes); return {all, title:all.find(n => n.attrs['data-key'] === 'task-title-c1'), input:all.find(n => n.tag === 'input'), row:all.find(n => n.attrs['data-key'] === 'task-c1')}; };
   let ui = draw();
-  assert.equal(ui.form.hidden, true);
-  ui.more.onclick();
-  ui.input.value = 'Not needed any more';
-  ui.input.listeners.input();
-  ui.form.listeners.focusin();
-  assert.ok(locks.has('task-menu-c1'), 'the row is not redrawn while focus is inside its form');
-  // the background refresh redraws the row: the menu is still open and the text is still there
+  assert.equal(ui.title.tag, 'button');
+  assert.equal(ui.row.attrs.draggable, 'true');
+  ui.title.onclick();
   ui = draw();
-  assert.equal(ui.form.hidden, false);
-  assert.equal(ui.more.attrs['aria-expanded'], 'true');
-  assert.equal(ui.input.value, 'Not needed any more');
-  // Escape closes it and forgets the draft
-  ui.form.listeners.keydown({key:'Escape', preventDefault(){}});
-  assert.equal(draw().form.hidden, true);
-  assert.equal(draw().input.value, '');
-  assert.ok(!locks.has('task-menu-c1'));
-  // a task removed while its menu was open leaves no lock or draft behind
-  ui = draw(); ui.more.onclick(); ui.input.value = 'draft'; ui.input.listeners.input(); ui.form.listeners.focusin();
-  assert.ok(locks.has('task-menu-c1'));
-  t.checklist = [];
+  assert.equal(ui.input.attrs['data-key'], 'task-edit-t_test-c1');
+  assert.equal(ui.input.value, 'Try this');
+  assert.equal(ui.row.attrs.draggable, null, 'a row being edited is not dragged');
+  ui.input.value = 'Try that'; ui.input.listeners.input(); ui.input.listeners.focus();
+  assert.ok(locks.has('task-edit-t_test-c1'), 'the field is not redrawn while it is used');
+  ui = draw();  // the background refresh
+  assert.equal(ui.input.value, 'Try that');
+  // a save that fails keeps the field and what was typed
+  reply = {ok:false, text:'Could not save'};
+  ui.input.listeners.keydown({key:'Enter', preventDefault(){}});
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(errors, ['Could not save']);
+  assert.equal(draw().input.value, 'Try that');
+  // Enter saves
+  reply = {ok:true};
+  draw().input.listeners.keydown({key:'Enter', preventDefault(){}});
+  await new Promise(r => setImmediate(r));
+  assert.equal(JSON.stringify(calls.pop()), JSON.stringify(['check.edit', {ticket:'t_test', check:'c1', text:'Try that', was:'Try this'}]));
+  assert.equal(draw().input, undefined);
+  assert.ok(!locks.has('task-edit-t_test-c1'));
+  calls.length = 0;
+  // Esc goes back without saving
+  draw().title.onclick(); ui = draw(); ui.input.value = 'Nope'; ui.input.listeners.input();
+  ui.input.listeners.keydown({key:'Escape', preventDefault(){}, stopPropagation(){}});
+  assert.equal(draw().input, undefined);
+  assert.equal(calls.length, 0);
+  // a click elsewhere saves what was typed
+  draw().title.onclick(); ui = draw(); ui.input.value = 'Try it twice'; ui.input.listeners.input();
+  ui.input.listeners.blur();
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls.pop()[1].text, 'Try it twice');
+  // a task removed while it was edited leaves no lock behind
+  draw().title.onclick(); ui = draw(); ui.input.listeners.focus();
+  t.checklist = [{id:'c2', text:'Then that', done:false}];
   c.taskRows(t);
-  assert.ok(!locks.has('task-menu-c1'));
-  t.checklist = [{id:'c1', text:'Try this', done:false}];
-  assert.equal(draw().form.hidden, true);
-  // submit clears it too
-  ui = draw(); ui.more.onclick(); ui.input.value = 'Changed plans'; ui.input.listeners.input();
-  await ui.form.onsubmit({preventDefault(){}});
-  const sent = calls.pop();
-  assert.equal(sent[0], 'check.wont_do');
-  assert.equal(sent[1].reason, 'Changed plans');
-  assert.equal(draw().form.hidden, true);
+  assert.ok(!locks.has('task-edit-t_test-c1'));
 });
 
-test("won't-do tasks render resolved, hide activity and reasons, and reopen", async () => {
-  const calls = [], errors = [];
-  const h = (tag, attrs = {}, ...kids) => ({tag, attrs, hidden:!!attrs.hidden, children:kids.flat(Infinity).filter(x => x != null && x !== false), listeners:{}, setAttribute(k,v){this.attrs[k]=v;}, addEventListener(type, fn){this.listeners[type] = fn;}, focus(){}, contains(){return false;}});
-  const t = {id:'t_test', checklist:[{id:'c1', text:'Skip this', done:false, wont_do:true, state:'doing', reason:'No longer needed'}]};
-  const c = context({h, clean:String, ticketActor:() => '', taskProofChips:() => null, state:{runs:{}}, locks:new Set(), ticketOf:() => t, render(){}, act:async (op,args) => {calls.push([op,args]); return {ok:true};}});
-  c.window.orch.toast = (text) => errors.push(text);
+test("O-12 improved: the quiet … holds Edit, Move up / down, Won't do (its reason asked in place) or Open again, and Remove", async () => {
+  const calls = [];
+  const h = (tag, attrs = {}, ...kids) => ({tag, attrs, hidden:!!attrs.hidden, children:kids.flat(Infinity).filter(x => x != null && x !== false), listeners:{}, setAttribute(k,v){this.attrs[k]=v;}, addEventListener(type, fn){this.listeners[type] = fn;}, focus(){}, select(){}, contains(){return false;}});
+  const t = {id:'t_test', checklist:[{id:'c1', text:'First', done:true}, {id:'c2', text:'Second', done:false}, {id:'c3', text:'Skip this', wont_do:true, state:'doing', reason:'No longer needed'}]};
+  const c = context({h, clean:String, ticketActor:() => '', taskProofChips:() => null, state:{runs:{}}, locks:new Set(), ticketOf:() => t, render(){}, setTimeout:() => 0,
+    document:{querySelector:() => null, querySelectorAll:() => [], addEventListener(){}}, oneLine:(v, n) => String(v ?? '').slice(0, n), act:async (op, args) => { calls.push([op, args]); return {ok:true}; }});
   vm.runInContext(source.slice(source.indexOf('async function toggleTask'), source.indexOf('function localUrl')), c);
-  vm.runInContext(source.slice(source.indexOf('// Open task menus and their typed reason'), source.indexOf('// "+ Add task"')), c);
-  const nodes = n => n && typeof n === 'object' ? [n,...n.children.flatMap(nodes)] : [];
-  let all = c.taskRows(t).flatMap(nodes);
-  assert.ok(all.some(n => n.attrs.className === 'task-title task-wont' && n.children.includes('Skip this')));
-  assert.ok(all.some(n => n.tag === 'li' && n.attrs.className === 'task-row skipped'), 'O-12: the compact row');
-  assert.ok(all.some(n => n.attrs.className === 'meta task-word' && n.children.includes("Won't do")), "ORCH-476: one word, the button's");
-  assert.ok(all.some(n => JSON.stringify(n.children).includes("Won't do: No longer needed")), 'the reason shows plainly, no disclosure');
-  assert.ok(!all.some(n => n.tag === 'details'));
+  vm.runInContext(source.slice(source.indexOf('// A change request (origin'), source.indexOf('// "+ Add task"')), c);
+  const nodes = n => n && typeof n === 'object' ? [n, ...n.children.flatMap(nodes)] : [];
+  const items = cid => c.taskRows(t).flatMap(nodes).filter(n => n.attrs.role === 'menuitem' && n.attrs['data-key'].endsWith(cid));
+  const word = n => n.children.join('');
+  assert.deepEqual(items('c2').map(word), ['Edit', 'Move up', 'Move down', "Won't do…", 'Remove'], 'a task in the middle');
+  assert.deepEqual(items('c3').map(word), ['Edit', 'Move up', 'Open again', 'Remove'], 'the last one, left out');
+  // Move up: the one above moves after this one
+  await items('c2').find(n => word(n) === 'Move up').onclick({});
+  assert.equal(JSON.stringify(calls.pop()), JSON.stringify(['check.move', {ticket:'t_test', check:'c1', after:'c2'}]));
+  await items('c2').find(n => word(n) === 'Move down').onclick({});
+  assert.equal(JSON.stringify(calls.pop()), JSON.stringify(['check.move', {ticket:'t_test', check:'c2', after:'c3'}]));
+  // Won't do asks its reason in the row: Enter marks it
+  items('c2').find(n => word(n) === "Won't do…").onclick({});
+  const box = c.taskRows(t).flatMap(nodes).find(n => n.tag === 'input');
+  assert.match(box.attrs.placeholder, /Why not\? \(optional\)/);
+  assert.equal(box.attrs.maxlength, '200');
+  box.value = 'Changed plans'; box.listeners.input();
+  box.listeners.keydown({key:'Enter', preventDefault(){}});
+  await new Promise(r => setImmediate(r));
+  assert.equal(JSON.stringify(calls.pop()), JSON.stringify(['check.wont_do', {ticket:'t_test', check:'c2', reason:'Changed plans'}]));
+  // a left-out task: its reason shows plainly, Open again and the tick bring it back
+  const all = c.taskRows(t).flatMap(nodes);
+  assert.ok(all.some(n => n.tag === 'li' && n.attrs.className === 'task-row skipped'));
+  assert.ok(all.some(n => /task-snippet/.test(n.attrs.className || '') && n.children.includes("Won't do: No longer needed")), 'the reason shows plainly, no disclosure');
   assert.doesNotMatch(JSON.stringify(all), /ticket-spinner|Not started yet|Working on this task/);
-  assert.equal(t.checklist.filter(helpers.resolved).length, 1);
-  assert.equal(helpers.outcome(t.checklist[0]), '');
-  assert.equal(helpers.historyLine({text:"Marked c1 as won't do"}, t.checklist), "Marked as won't do: Skip this");
-  assert.equal(c.ticketHistoryIsTechnical({kind:'check', text:"Marked c1 as won't do"}), false);
-  await all.find(n => n.attrs['data-key'] === 'task-check-c1').onclick();
-  assert.equal(JSON.stringify(calls.pop()), JSON.stringify(['check.reopen',{ticket:t.id,check:'c1'}]));
-  await all.find(n => n.tag === 'form').onsubmit({preventDefault(){}});
-  assert.equal(JSON.stringify(calls.pop()), JSON.stringify(['check.reopen',{ticket:t.id,check:'c1'}]));
-  t.checklist[0] = {id:'c1',text:'Try this',done:false};
-  all = c.taskRows(t).flatMap(nodes);
-  const form = all.find(n => n.tag === 'form'), input = all.find(n => n.tag === 'input');
-  assert.equal(form.hidden, true);
-  all.find(n => n.attrs['data-key'] === 'task-more-c1').onclick();
-  assert.equal(form.hidden, false);
-  assert.equal(input.attrs.maxlength, 200);
-  input.value = 'Changed plans';
-  await form.onsubmit({preventDefault(){}});
-  assert.equal(JSON.stringify(calls.pop()), JSON.stringify(['check.wont_do',{ticket:t.id,check:'c1',reason:'Changed plans'}]));
-  c.act = async () => ({ok:false,text:'Failed'});
-  await form.onsubmit({preventDefault(){}});
-  assert.deepEqual(errors, ['Failed']);
+  await items('c3').find(n => word(n) === 'Open again').onclick({});
+  assert.equal(JSON.stringify(calls.pop()), JSON.stringify(['check.reopen', {ticket:'t_test', check:'c3'}]));
+  await all.find(n => n.attrs['data-key'] === 'task-check-c3').onclick();
+  assert.equal(JSON.stringify(calls.pop()), JSON.stringify(['check.reopen', {ticket:'t_test', check:'c3'}]));
+  await items('c2').find(n => word(n) === 'Remove').onclick({});
+  assert.equal(JSON.stringify(calls.pop()), JSON.stringify(['check.remove', {ticket:'t_test', check:'c2'}]));
+  // a drop at the top: one move per task above, nearest first, each after the dragged one
+  t.checklist = [{id:'a'}, {id:'b'}, {id:'c'}, {id:'d'}];
+  await c.taskPlaceBefore('t_test', 'c', 'a');
+  assert.deepEqual(calls.splice(0).map(x => x[1].check + '>' + x[1].after), ['b>c', 'a>c']);
+  await c.taskPlaceBefore('t_test', 'a', 'd');  // before d: after c
+  assert.deepEqual(calls.splice(0).map(x => x[1].check + '>' + x[1].after), ['a>c']);
+  await c.taskPlaceBefore('t_test', 'b', null);  // to the end
+  assert.deepEqual(calls.splice(0).map(x => x[1].check + '>' + x[1].after), ['b>d']);
+  // a read-only copy: no buttons, no menu, nothing to drag
   c.snapshot = true;
-  t.checklist[0].wont_do = true;
-  all = c.taskRows(t).flatMap(nodes);
-  assert.ok(!all.some(n => n.tag === 'button' || n.tag === 'form'));
-  assert.ok(all.some(n => n.children.includes('–')));
+  const ro = c.taskRows(t).flatMap(nodes);
+  assert.ok(!ro.some(n => n.tag === 'button' || n.tag === 'details' || n.attrs.draggable));
 });
 
 

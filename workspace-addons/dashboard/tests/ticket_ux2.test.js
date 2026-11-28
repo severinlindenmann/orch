@@ -308,11 +308,11 @@ test('ORCH-236 (owner, 17 Nov): no saved views: only the built-in chips, no + Sa
   assert.deepEqual(keys, ['view-chips', 'view-chip-all', 'view-chip-needs-you', 'view-chip-this-week', 'view-chip-stuck', 'view-chip-working', 'view-chip-waiting', 'view-chip-backlog', 'view-chip-done-week']);
   assert.doesNotMatch(listSrc, /Save view|orch\.tickets\.saved/);
 });
-test('ORCH-236: a task menu offers Rename, Move up, Move down and Remove; an empty Add says so', () => {
-  assert.match(ticketSrc, /act\('check\.edit', \{ticket:t\.id, check:task\.id, text, was:task\.text\}\)/);
-  assert.match(ticketSrc, /taskAct\('check\.move', \{ticket:t\.id, check:before\.id, after:task\.id\}\)/, 'up = the one above moves after this one');
-  assert.match(ticketSrc, /taskAct\('check\.move', \{ticket:t\.id, check:task\.id, after:after\.id\}\)/);
-  assert.match(ticketSrc, /taskAct\('check\.remove', \{ticket:t\.id, check:task\.id\}\)/);
+test('ORCH-236 / O-12 improved: a task is edited in place, moved up and down (menu, Alt+arrows, drag) and removed; an empty Add says so', () => {
+  assert.match(ticketSrc, /act\('check\.edit', \{ticket:tid, check:cid, text:value, was:task\.text\}\)/);
+  assert.match(ticketSrc, /taskAct\('check\.move', \{ticket:tid, check:list\[j\]\.id, after:cid\}\)/, 'up = the one above moves after this one');
+  assert.match(ticketSrc, /taskAct\('check\.move', \{ticket:tid, check:cid, after:list\[j\]\.id\}\)/);
+  assert.match(ticketSrc, /taskAct\('check\.remove', \{ticket:tid, check:cid\}\)/);
   assert.match(ticketSrc, /if \(!text\) \{ window\.orch\.toast\('Type the task first\.', 'error'\)/);
   assert.match(ticketSrc, /\['activity', 'Activity', activityRows\(t, 'All'\)\.length\]/, 'the tab count is every entry, not the People/Helper choice');
 });

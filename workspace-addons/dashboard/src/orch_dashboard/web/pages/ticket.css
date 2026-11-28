@@ -3,7 +3,7 @@
 .ticket-page .ticket-columns{display:grid;align-items:start;grid-template-columns:minmax(0,1fr) 248px;gap:24px}
 .ticket-page .ticket-main,.ticket-page .ticket-side{min-width:0}
 /* O-12: the tick, the small more button and the evidence chips of the compact task row keep their own size */
-.ticket-page :is(button:not(.switch,.task-check,.chip,.task-row .btn.xs),summary,.ticket-part,.ab-actions a){min-height:44px}
+.ticket-page :is(button:not(.switch,.task-check,.chip,.task-row .btn.xs,.task-title-btn),summary,.ticket-part,.ab-actions a){min-height:44px}
 .ticket-page :is(button,summary,a,input,textarea):focus-visible{outline:2px solid var(--brand);outline-offset:3px}
 .ticket-page .btn.icon{min-width:44px}
 .ticket-page .tabs{overflow-x:auto;flex-wrap:nowrap}
@@ -213,3 +213,19 @@
 .ticket-page .file-thumb .ticket-preview .mini-table{margin:8px 12px}
 /* O-07 improved: five tabs (Conversation beside Overview) fit a phone: the two history counts step back, the padding tightens */
 @media(max-width:480px){.ticket-page .ticket-tabs :is([data-tab=conversation],[data-tab=activity]) .tab-count{display:none}.ticket-page .ticket-tabs button{padding-inline:6px}}
+/* O-12 improved: one line per task. The grip (drag, master [data-drag-row]), the tick, the title that edits in place,
+   one grey snippet cut with …, the evidence chips, the state word only for Working / Check failed, a quiet … */
+.ticket-page .tasks-list .task-row{align-items:center;gap:8px;min-height:40px;padding:4px 0}
+.ticket-page .tasks-list .task-line{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 0;overflow:hidden}
+.ticket-page .tasks-list .task-title-btn{flex:0 1 auto;min-width:48px;min-height:32px;max-width:100%;margin:0 0 0 -6px;padding:4px 6px;border:0;border-radius:6px;background:none;color:var(--text);font:inherit;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:text}
+.ticket-page .tasks-list .task-title-btn:hover{background:var(--surface-2)}
+.ticket-page .tasks-list .task-title-btn.task-wont{color:var(--text-muted);text-decoration:line-through}
+.ticket-page .tasks-list .task-snippet{flex:1 1 0;min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ticket-page .tasks-list .task-edit{flex:1 1 auto;min-width:0;min-height:32px}
+.ticket-page .tasks-list .task-proofs{flex:none;flex-wrap:nowrap;margin:0}
+.ticket-page .tasks-list .task-row>.menu-grip{align-self:center;cursor:grab}
+.ticket-page .tasks-list .task-row>.task-menu{flex:none}
+.ticket-page .tasks-list .task-row>.task-menu>summary.btn{min-height:28px}  /* the quiet … keeps the row one line on a computer (the 44 px rule above is for touch) */
+.ticket-page .task-hint{margin-left:auto}
+.ticket-page .add-task.task-add-end{margin-top:8px}
+@media (hover:none),(max-width:720px){.ticket-page .tasks-list .task-title-btn,.ticket-page .tasks-list .task-row>.task-menu>summary.btn{min-height:44px}.ticket-page .task-hint{display:none}.ticket-page .tasks-list .task-line{flex-wrap:wrap;row-gap:0}.ticket-page .tasks-list .task-snippet{flex-basis:100%}}

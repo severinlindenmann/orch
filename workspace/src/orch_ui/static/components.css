@@ -107,10 +107,11 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 .nav-edit,.nav-row-menu:not([open])>.nav-row-more{opacity:0;transition:opacity var(--dur-fast) var(--ease-move)}
 .nav-addons:is(:hover,:focus-within) .nav-edit,.nav-row:is(:hover,:focus-within) .nav-row-more{opacity:1}
 }
-[data-menu-row][draggable=true]{cursor:grab}
-[data-menu-row].dragging{opacity:.35}
-[data-menu-row].drop-before{box-shadow:0 -2px 0 var(--brand)}
-[data-menu-row].drop-after{box-shadow:0 2px 0 var(--brand)}
+/* a row dragged to its place (the menu's pages; [data-drag-row]: any list, e.g. a ticket's tasks, O-12) */
+:is([data-menu-row],[data-drag-row])[draggable=true]{cursor:grab}
+:is([data-menu-row],[data-drag-row]).dragging{opacity:.35}
+:is([data-menu-row],[data-drag-row]).drop-before{box-shadow:0 -2px 0 var(--brand)}
+:is([data-menu-row],[data-drag-row]).drop-after{box-shadow:0 2px 0 var(--brand)}
 .menu-order>.menu-order-row{display:flex;align-items:center;flex-wrap:nowrap;gap:8px}
 .menu-order>.menu-order-row>.grow{flex:1 1 0;min-width:0}
 .card.menu-order>.card-row.menu-order-row>.btn{margin-left:0}

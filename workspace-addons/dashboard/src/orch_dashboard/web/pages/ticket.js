@@ -874,8 +874,6 @@ function taskProofChips(t, task) {
   }).filter(Boolean);
   return chips.length ? h('div', {className:'task-proofs row'}, chips.slice(0, 4)) : null;
 }
-// Open task menus and their typed reason, keyed tid:check; kept across render() until submit, Escape or close.
-const taskMenus = new Map();
 // A change request (origin "change_request", text = the note; older ones are stored as "Change: <note>" without origin) is shown as a
 // task title with what you asked below it.
 function changeTask(text, origin) {
@@ -885,63 +883,176 @@ function changeTask(text, origin) {
   const first = asked.split(/\r?\n/)[0].replace(/^(?:please|pls|can you|could you|would you)\s+(?:please\s+)?/i, '').replace(/[.!?\s]+$/, '').slice(0, 80);
   return {title:first ? first.charAt(0).toUpperCase() + first.slice(1) : asked, asked};
 }
-function taskRows(t) {
-  // a task that is gone (removed while its menu was open) must not leave its redraw lock or draft behind
-  if (!snapshot) {
-    const ids = new Set(array(t.checklist).map(c => c.id));
-    for (const key of [...locks]) if (String(key).startsWith('task-menu-') && !ids.has(String(key).slice(10))) locks.delete(key);
-    for (const key of [...taskMenus.keys()]) if (key.startsWith(t.id + ':') && !ids.has(key.slice(t.id.length + 1))) taskMenus.delete(key);
+// ---- Tasks tab (O-12 improved; owner, 28 Nov after the preview: "the menu to manage the asks is not nice, maybe some
+// more drag and drop, compacter, nicer to edit, feels overall not nice"). One line per task: the tick (its state) at
+// the left, the title, one grey snippet of what came out, a tag only for Working / Check failed / Won't do, the
+// evidence chips, and a quiet "…" (Edit, Move up, Move down, Won't do / Open again, Remove) that opens in the top layer.
+// A row is dragged to its place (keyboard: Alt+↑ / Alt+↓ on its title, or Move up / Move down in "…"); a click on the
+// title edits it in place (Enter saves, Esc cancels, a click elsewhere saves what was typed); "Won't do" asks its
+// optional reason in the same place. One field at the bottom adds a task. No separate menu form, no window.
+// Every handler reads the ticket as it is at the click: the page keeps a button it drew once, with its first handler.
+const taskEdit = {tid:null, cid:null, mode:'', value:'', busy:false};  // the one task edited in place ('text' or 'reason')
+const taskEditKey = (tid, cid) => 'task-edit-' + tid + '-' + cid;
+function taskNow(tid, cid) {
+  const t = typeof ticketOf === 'function' ? ticketOf(tid) : null, list = array(t?.checklist), i = list.findIndex(c => c.id === cid);
+  return {t, list, i, task:list[i] || null};
+}
+// the keyboard goes back to the task only when it has nowhere else to be (the edit box it was in is gone): a person who
+// already went on (opened another task's "…") keeps where they are
+const taskFocus = cid => setTimeout(() => { const at = document.activeElement; if (at && at !== document.body && at.isConnected) return; document.querySelector('[data-key="task-title-' + cid + '"]')?.focus(); }, 0);
+function taskEditStart(tid, cid, mode) {
+  const {task} = taskNow(tid, cid);
+  if (!task) return;
+  Object.assign(taskEdit, {tid, cid, mode, value:mode === 'text' ? String(task.text || '') : '', busy:false});
+  render();
+  setTimeout(() => { const box = document.querySelector('[data-key="' + taskEditKey(tid, cid) + '"]'); if (box) { box.focus(); if (mode === 'text') box.select(); } }, 0);
+}
+function taskEditEnd(back = true) {
+  const cid = taskEdit.cid;
+  locks.delete(taskEditKey(taskEdit.tid, cid));
+  Object.assign(taskEdit, {tid:null, cid:null, mode:'', value:'', busy:false});
+  render();
+  if (back && cid) taskFocus(cid);
+}
+async function taskEditSave(tid, cid) {
+  const {task} = taskNow(tid, cid), mode = taskEdit.mode, value = taskEdit.value.trim();
+  if (!task || taskEdit.busy || taskEdit.cid !== cid) return;
+  if (mode === 'text' && (!value || value === task.text)) { taskEditEnd(); return; }
+  taskEdit.busy = true;
+  const r = mode === 'reason' ? await act('check.wont_do', {ticket:tid, check:cid, reason:value}) : await act('check.edit', {ticket:tid, check:cid, text:value, was:task.text});
+  taskEdit.busy = false;
+  if (!r.ok) { window.orch.toast(changeError(r), 'error'); return; }  // the field stays, with what was typed
+  taskEditEnd();
+}
+function taskEditBox(t, task) {
+  const key = taskEditKey(t.id, task.id), reason = taskEdit.mode === 'reason', tid = t.id, cid = task.id;
+  const box = h('input', {type:'text', className:'input task-edit', 'data-key':key, maxlength:reason ? '200' : '500',
+    'aria-label':reason ? "Why not? Optional. Enter marks it Won't do, Esc goes back" : 'Task. Enter saves, Esc cancels', placeholder:reason ? "Why not? (optional) · Enter: Won't do · Esc: back" : 'Task'});
+  box.value = taskEdit.value;
+  box.addEventListener('input', () => { taskEdit.value = box.value; });
+  box.addEventListener('focus', () => locks.add(key));
+  box.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); taskEditSave(tid, cid); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); taskEditEnd(); }
+  });
+  // a click elsewhere saves what was typed (a reason only counts with Enter: elsewhere goes back)
+  box.addEventListener('blur', () => { if (taskEdit.cid !== cid || taskEdit.busy) return; if (taskEdit.mode === 'text') taskEditSave(tid, cid); else taskEditEnd(false); });
+  return box;
+}
+async function taskMove(tid, cid, dir) {
+  const {list, i, task} = taskNow(tid, cid), j = i + dir;
+  if (!task || j < 0 || j >= list.length || !list[j]?.id) return;
+  const r = dir < 0 ? await taskAct('check.move', {ticket:tid, check:list[j].id, after:cid}) : await taskAct('check.move', {ticket:tid, check:cid, after:list[j].id});
+  if (r.ok) { window.orch.toast(taskPlaceWords(tid, cid), 'ok'); taskFocus(cid); }
+}
+function taskPlaceWords(tid, cid) {
+  const {list, i, task} = taskNow(tid, cid);
+  return task ? 'Moved: ' + oneLine(changeTask(task.text, task.origin)?.title || task.text, 40) + ' is task ' + (i + 1) + ' of ' + list.length + '.' : 'Moved.';
+}
+// A drop puts the task right before another (or at the end): `orch check move` knows "after", so the top takes one
+// move per task above it (each nearest first, after the dragged one).
+async function taskPlaceBefore(tid, cid, beforeId) {
+  const {list, i} = taskNow(tid, cid), ids = list.map(c => c.id), rest = ids.filter(x => x !== cid);
+  if (i < 0 || beforeId === cid) return;
+  let ok = true;
+  if (beforeId == null) { if (ids[ids.length - 1] !== cid) ok = (await taskAct('check.move', {ticket:tid, check:cid, after:rest[rest.length - 1]})).ok; }
+  else {
+    const at = rest.indexOf(beforeId);
+    if (at < 0 || ids[i + 1] === beforeId) return;
+    if (at > 0) ok = (await taskAct('check.move', {ticket:tid, check:cid, after:rest[at - 1]})).ok;
+    else for (const above of ids.slice(0, i).reverse()) { if (!(ok = (await taskAct('check.move', {ticket:tid, check:above, after:cid})).ok)) break; }
   }
-  return array(t.checklist).map((task, i) => {
-    const doing = !task.wont_do && task.state === 'doing', change = changeTask(task.text, task.origin), live = ticketRunLive(t);
-    const mark = snapshot || !task.id ? (task.wont_do ? h('span', {className:'muted'}, '–') : task.done ? h('span', {className:'good'}, iconEl('check')) : h('span', {className:'dot ' + (doing && live ? 'working' : 'idle')}))
-      : h('button', {type:'button', className:'task-check' + (task.wont_do ? ' muted' : task.done ? ' on' : ''), role:task.wont_do ? null : 'checkbox', 'aria-checked':task.wont_do ? null : String(!!task.done), 'aria-label':task.wont_do ? 'Open again' : clean(task.text), 'data-key':'task-check-' + task.id}, task.wont_do ? '–' : task.done ? iconEl('check') : null);
-    if (!snapshot && task.id) mark.onclick = () => toggleTask(t.id, task.id);
-    let menu = null;
-    if (!snapshot && task.id) {
-      // The open menu and the typed reason survive render() (the background refresh redraws the row): kept in
-      // taskMenus under tid:check until it is submitted, closed or Escaped; never redrawn while the cursor is inside it.
-      const menuKey = t.id + ':' + task.id, formKey = 'task-menu-' + task.id;
-      const isOpen = taskMenus.has(menuKey);
-      const reason = h('input', {type:'text', className:'input', placeholder:'Reason (optional)', 'aria-label':'Reason (optional)', maxlength:200});
-      reason.value = taskMenus.get(menuKey) || '';
-      const form = h('form', {className:'stack', hidden:!isOpen, 'data-key':formKey},
-        window.DashHelpers.resolved(task) ? null : reason,
-        h('button', {type:'submit', className:'btn outline sm'}, window.DashHelpers.resolved(task) ? 'Open again' : "Won't do"),
-        taskEditRow(t, task, i));
-      const closeMenu = () => { taskMenus.delete(menuKey); locks.delete(formKey); form.hidden = true; more.setAttribute('aria-expanded', 'false'); more.focus(); };
-      reason.addEventListener('input', () => taskMenus.set(menuKey, reason.value));
-      form.addEventListener('focusin', () => locks.add(formKey));
-      form.addEventListener('focusout', event => { if (!form.contains(event.relatedTarget)) locks.delete(formKey); });
-      form.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); closeMenu(); } });
-      form.onsubmit = async event => {
-        event.preventDefault();
-        if (window.DashHelpers.resolved(task)) { taskMenus.delete(menuKey); const r = await act('check.reopen', {ticket:t.id, check:task.id}); render(); if (!r.ok) window.orch.toast(r.text, 'error'); return; }
-        const lock = 'task-' + t.id + '-' + task.id;
-        if (locks.has(lock)) return;
-        locks.add(lock);
-        const result = await act('check.wont_do', {ticket:t.id, check:task.id, reason:reason.value || ''});
-        locks.delete(lock);
-        if (result.ok) { taskMenus.delete(menuKey); locks.delete(formKey); }
-        render();
-        if (!result.ok) window.orch.toast(result.text, 'error');
-      };
-      const more = h('button', {type:'button', className:'btn ghost icon xs', 'aria-label':'More for ' + clean(change ? change.title : task.text), 'aria-expanded':String(isOpen), 'data-key':'task-more-' + task.id}, iconEl('more'));
-      more.onclick = () => {
-        if (taskMenus.has(menuKey)) closeMenu();
-        else { taskMenus.set(menuKey, reason.value); form.hidden = false; more.setAttribute('aria-expanded', 'true'); (window.DashHelpers.resolved(task) ? form.querySelector('button') : reason)?.focus(); }
-      };
-      menu = {more, form};
-    }
-    // O-12 (owner, 28 Nov): one compact form of the task list, the one the Overview had: the title on one line, one
-    // grey line of evidence under it, the state word and one small "more" button; its choices open under the title.
-    return h('li', {className:'task-row' + (task.wont_do ? ' skipped' : ''), 'data-key':'task-' + (task.id || i)}, mark,
-      h('div', {className:'grow'}, h('p', {className:'task-title' + (task.wont_do ? ' task-wont' : '')}, doing && live ? h('span', {className:'ticket-spinner', title:'Helper is working', 'aria-label':'Helper is working'}) : null, clean(change ? change.title : task.text)),
-        change ? h('p', {className:'meta preserve-lines task-asked'}, 'You asked: ' + clean(change.asked)) : null,
-        task.wont_do ? h('p', {className:'meta task-note'}, task.reason ? window.DashHelpers.WONT_DO + ': ' + clean(task.reason) : window.DashHelpers.WONT_DO + '. No reason was given.') : null,
-        ticketTaskLine(t, task, doing),
-        taskProofChips(t, task), menu?.form),
-      h('span', {className:'meta task-word' + (taskCheckFailed(t, task) ? ' bad' : '')}, taskCheckFailed(t, task) ? 'Check failed' : taskWord(task, live)), menu?.more);
+  if (ok) { window.orch.toast(taskPlaceWords(tid, cid), 'ok'); taskFocus(cid); }
+}
+let taskDrag = null;  // {tid, cid} while a task row is dragged
+function taskDragBind() {
+  if (taskDragBind.done || typeof document !== 'object') return;
+  taskDragBind.done = true;
+  const rowAt = e => e.target.closest?.('[data-drag-row][data-task-row]');
+  const clear = () => document.querySelectorAll('[data-drag-row]:is(.dragging,.drop-before,.drop-after)').forEach(n => n.classList.remove('dragging', 'drop-before', 'drop-after'));
+  document.addEventListener('dragstart', e => {
+    const row = rowAt(e);
+    if (!row || row.getAttribute('draggable') !== 'true') return;
+    taskDrag = {tid:row.dataset.ticket, cid:row.dataset.taskRow};
+    e.dataTransfer.setData('text/plain', taskDrag.cid);
+    e.dataTransfer.effectAllowed = 'move';
+    row.classList.add('dragging');
+  });
+  document.addEventListener('dragover', e => {
+    const row = rowAt(e);
+    if (!row || !taskDrag || row.dataset.ticket !== taskDrag.tid) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const box = row.getBoundingClientRect(), after = e.clientY > box.top + box.height / 2;
+    document.querySelectorAll('[data-drag-row]:is(.drop-before,.drop-after)').forEach(n => { if (n !== row) n.classList.remove('drop-before', 'drop-after'); });
+    row.classList.toggle('drop-before', !after);
+    row.classList.toggle('drop-after', after);
+  });
+  document.addEventListener('drop', e => {
+    const row = rowAt(e);
+    if (!row || !taskDrag || row.dataset.ticket !== taskDrag.tid) return;
+    e.preventDefault();
+    const {tid, cid} = taskDrag, after = row.classList.contains('drop-after'), target = row.dataset.taskRow;
+    taskDrag = null; clear();
+    if (target === cid) return;
+    const rest = taskNow(tid, cid).list.map(c => c.id).filter(x => x !== cid);
+    taskPlaceBefore(tid, cid, after ? (rest[rest.indexOf(target) + 1] ?? null) : target);
+  });
+  document.addEventListener('dragend', () => { taskDrag = null; clear(); });
+}
+// The quiet "…" of a row: everything else a task can do, in a menu in the top layer (kit menu-layer, O-08).
+function taskMenu(t, task, i, list) {
+  const tid = t.id, cid = task.id, label = clean(changeTask(task.text, task.origin)?.title || task.text);
+  const item = (text, key, run, cls = '') => ticketButton(text, 'menu-item' + cls, e => { e?.currentTarget?.closest?.('details')?.removeAttribute('open'); run(); }, {role:'menuitem', 'data-key':key + cid});
+  const resolved = window.DashHelpers.resolved(task);
+  return h('details', {className:'menu menu-layer task-menu', 'data-key':'task-menu-' + cid},
+    h('summary', {className:'btn ghost icon xs', 'aria-label':'More for ' + label, 'data-key':'task-more-' + cid}, iconEl('more')),
+    h('div', {className:'menu-pop', role:'menu'},
+      item('Edit', 'task-rename-', () => taskEditStart(tid, cid, 'text')),
+      i > 0 ? item('Move up', 'task-up-', () => taskMove(tid, cid, -1)) : null,
+      i < list.length - 1 ? item('Move down', 'task-down-', () => taskMove(tid, cid, 1)) : null,
+      resolved ? item('Open again', 'task-reopen-', async () => { const r = await act('check.reopen', {ticket:tid, check:cid}); render(); if (!r.ok) window.orch.toast(r.text, 'error'); else taskFocus(cid); })
+        : item("Won't do…", 'task-wont-', () => taskEditStart(tid, cid, 'reason')),
+      item('Remove', 'task-remove-', () => taskAct('check.remove', {ticket:tid, check:cid}).then(r => { if (r.ok) window.orch.toast('Removed. It stays in the Activity.', 'ok'); }))));
+}
+// The grey snippet after the title: what came out (a done task), who is on it, or the reason it is left out.
+function taskSnippet(t, task, doing, change) {
+  if (task.wont_do) return {text:task.reason ? window.DashHelpers.WONT_DO + ': ' + clean(task.reason) : window.DashHelpers.WONT_DO + '. No reason was given.', key:'task-note-' + (task.id || '')};
+  const line = ticketTaskLine(t, task, doing), key = line ? line.dataset?.key || line.attrs?.['data-key'] || null : null;
+  return {text:[change ? 'You asked: ' + clean(change.asked) : '', line ? taskLineText(line) : ''].filter(Boolean).join(' · '), key};
+}
+const taskLineText = node => node == null ? '' : typeof node === 'string' ? node : node.textContent ?? (Array.isArray(node.children) ? node.children.map(taskLineText).join('') : '');
+function taskRows(t) {
+  // a task that is gone (removed while it was edited) leaves no edit behind
+  if (!snapshot && taskEdit.tid === t.id && !array(t.checklist).some(c => c.id === taskEdit.cid)) { locks.delete(taskEditKey(t.id, taskEdit.cid)); Object.assign(taskEdit, {tid:null, cid:null, mode:'', value:'', busy:false}); }
+  if (!snapshot) taskDragBind();
+  const list = array(t.checklist), live = ticketRunLive(t);
+  return list.map((task, i) => {
+    const doing = !task.wont_do && task.state === 'doing', change = changeTask(task.text, task.origin), failed = taskCheckFailed(t, task);
+    const tid = t.id, cid = task.id, own = !snapshot && !!cid, editing = own && taskEdit.tid === tid && taskEdit.cid === cid;
+    const mark = snapshot || !cid ? (task.wont_do ? h('span', {className:'muted'}, '–') : task.done ? h('span', {className:'good'}, iconEl('check')) : h('span', {className:'dot ' + (doing && live ? 'working' : 'idle')}))
+      : h('button', {type:'button', className:'task-check' + (task.wont_do ? ' muted' : task.done ? ' on' : ''), role:task.wont_do ? null : 'checkbox', 'aria-checked':task.wont_do ? null : String(!!task.done), 'aria-label':task.wont_do ? 'Open again' : clean(task.text), 'data-key':'task-check-' + cid}, task.wont_do ? '–' : task.done ? iconEl('check') : null);
+    if (own) mark.onclick = () => toggleTask(tid, cid);
+    const words = clean(change ? change.title : task.text);
+    let title;
+    if (editing) title = taskEditBox(t, task);
+    else if (own) {
+      title = h('button', {type:'button', className:'task-title task-title-btn' + (task.wont_do ? ' task-wont' : ''), title:words, 'aria-label':words + '. Change the text; Alt+arrow keys move it', 'data-key':'task-title-' + cid},
+        doing && live ? h('span', {className:'ticket-spinner', 'aria-hidden':'true'}) : null, words);
+      title.onclick = () => taskEditStart(tid, cid, 'text');
+      title.onkeydown = e => { if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); taskMove(tid, cid, e.key === 'ArrowUp' ? -1 : 1); } };
+    } else title = h('p', {className:'task-title' + (task.wont_do ? ' task-wont' : '')}, doing && live ? h('span', {className:'ticket-spinner', title:'Helper is working', 'aria-label':'Helper is working'}) : null, words);
+    const snippet = editing ? {text:''} : taskSnippet(t, task, doing, change);
+    const state = failed ? 'Check failed' : doing ? taskWord(task, live) : '';
+    return h('li', {className:'task-row' + (task.wont_do ? ' skipped' : ''), 'data-key':'task-' + (cid || i), 'data-task-row':own ? cid : null, 'data-ticket':own ? tid : null,
+      'data-drag-row':own ? '' : null, draggable:own && !editing ? 'true' : null},
+      own ? h('span', {className:'menu-grip', 'aria-hidden':'true', title:'Drag to move'}, iconEl('grip')) : null,
+      mark,
+      h('div', {className:'grow task-line'}, title,
+        snippet.text ? h('p', {className:'meta task-snippet', title:snippet.text, 'data-key':snippet.key || null}, snippet.text) : null,
+        editing ? null : taskProofChips(t, task)),
+      state ? h('span', {className:'meta task-word' + (failed ? ' bad' : '')}, state) : null,
+      own && !editing ? taskMenu(t, task, i, list) : null);
   });
 }
 // The one task list (Tasks tab, a role's All tasks).
@@ -953,28 +1064,6 @@ async function taskAct(op, args) {
   if (!result.ok) window.orch.toast(changeError(result), 'error');
   render();
   return result;
-}
-function taskRename(t, task) {
-  const {d, actions} = dialog('Rename task');
-  const input = h('input', {className:'input', 'aria-label':'Task', maxlength:500, 'data-key':'task-rename-input'});
-  input.value = task.text || '';
-  const save = ticketButton('Save', 'primary', async () => {
-    const text = input.value.trim(); if (!text || save.disabled) { input.focus(); return; }
-    if (text === task.text) { window.orch.close(d); return; }
-    save.disabled = true;
-    const result = await act('check.edit', {ticket:t.id, check:task.id, text, was:task.text});
-    if (result.ok) window.orch.close(d); else { save.disabled = false; window.orch.toast(changeError(result), 'error'); }
-  });
-  input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } };
-  actions.append(save); d.append(input, actions); window.orch.open(d); input.focus();
-}
-function taskEditRow(t, task, i) {
-  const list = array(t.checklist), before = list[i - 1], after = list[i + 1];
-  return h('div', {className:'row wrap', 'data-key':'task-edit-' + task.id},
-    ticketButton('Rename', 'ghost sm', () => taskRename(t, task), {'data-key':'task-rename-' + task.id}),
-    before?.id ? ticketButton('Move up', 'ghost sm', () => taskAct('check.move', {ticket:t.id, check:before.id, after:task.id}), {'data-key':'task-up-' + task.id}) : null,
-    after?.id ? ticketButton('Move down', 'ghost sm', () => taskAct('check.move', {ticket:t.id, check:task.id, after:after.id}), {'data-key':'task-down-' + task.id}) : null,
-    ticketButton('Remove', 'ghost sm', () => { taskMenus.delete(t.id + ':' + task.id); locks.delete('task-menu-' + task.id); taskAct('check.remove', {ticket:t.id, check:task.id}).then(r => { if (r.ok) window.orch.toast('Removed. It stays in the Activity.', 'ok'); }); }, {'data-key':'task-remove-' + task.id}));
 }
 // Draft E (ORCH-778): one line under a task. A done task says what came out (its summary or the last evidence) and
 // when; the task the helper is on says so; a task still to do shows nothing.
@@ -991,9 +1080,8 @@ function ticketTaskLine(t, task, doing) {
   // ORCH-1850: a mark with no live run says who marked it and when, never that a helper is on it
   return h('p', {className:'meta task-proof', 'data-key':'task-marked-' + (task.id || '')}, ticketRunLive(t) ? 'The helper is on it.' : taskMarkedLine(task, t));
 }
-// Draft E (ORCH-778): the Tasks tab opens with one line: a bar with one step per task, "N of M tasks done" and
-// "+ Add a task" (it opens the add box under the line; a ticket without tasks shows the box at once). Then the tasks.
-const taskAddOpen = new Set();
+// Draft E (ORCH-778): the Tasks tab opens with one line: a bar with one step per task and "N of M tasks done".
+// O-12 improved: the tasks follow, one line each; the field to add one is at the bottom, always there.
 function ticketTaskBar(list) {
   const done = list.filter(c => c.done && !c.wont_do).length, open = list.filter(c => !c.wont_do).length;
   return h('div', {className:'progress-steps', role:'progressbar', 'aria-label':'Tasks done', 'aria-valuemin':'0', 'aria-valuemax':String(open), 'aria-valuenow':String(done), 'data-key':'tasks-bar'},
@@ -1003,28 +1091,27 @@ function ticketTasksPanel(t) {
   // the count leaves won't-do tasks out and names them (owner words: "7 of 9 tasks done"); the bar still shows them.
   // ORCH-476: the numbers come from the one count source (core progress), the same as Progress and Home.
   const list = array(t.checklist), p = window.DashHelpers.progressOf(state?.counts, t), total = p.total, skipped = p.wont_do, done = p.done;
-  const canAdd = !snapshot && t.status !== 'done', open = canAdd && (!total || taskAddOpen.has(t.id) || locks.has('add-task-tasks-' + t.id));
-  const add = canAdd && total ? ticketButton([iconEl('plus'), 'Add a task'], 'ghost sm', () => { taskAddOpen.add(t.id); render(); setTimeout(() => document.querySelector('[data-key="add-task-tasks-' + t.id + '"] input')?.focus(), 0); },
-    {'aria-expanded':String(open), 'data-key':'tasks-add-' + t.id}) : null;
+  const canAdd = !snapshot && t.status !== 'done';
   return [h('div', {className:'tab-head', 'data-key':'tasks-head'}, total ? ticketTaskBar(list) : null,
-    h('strong', {}, total ? done + ' of ' + (total - skipped) + ' tasks done' : 'No tasks yet.'), skipped ? h('span', {className:'meta'}, skipped + ' ' + window.DashHelpers.WONT_DO.toLowerCase()) : null, add),
-  open ? addTaskRow(t, 'tasks') : null,
-  total ? taskList(t) : null];
+    h('strong', {}, total ? done + ' of ' + (total - skipped) + ' tasks done' : 'No tasks yet.'), skipped ? h('span', {className:'meta'}, skipped + ' ' + window.DashHelpers.WONT_DO.toLowerCase()) : null,
+    !snapshot && list.length > 1 ? h('span', {className:'meta task-hint'}, 'Drag a task to move it · click its text to change it') : null),
+  total ? taskList(t) : null,
+  canAdd ? addTaskRow(t, 'tasks') : null];
 }
 // "+ Add task": one line, Enter adds it (orch check add). The draft is kept while the page refreshes.
 function addTaskRow(t, scope) {
   if (snapshot) return null;
   const key = 'add-task-' + scope + '-' + t.id;
   const input = el('input', 'input');
-  Object.assign(input, {type:'text', placeholder:'New task', maxLength:500, name:'task'});
+  Object.assign(input, {type:'text', placeholder:'Add a task · Enter', maxLength:500, name:'task'});
   input.setAttribute('aria-label', 'Add a task');
-  const form = el('form', 'row add-task');
+  const form = el('form', 'row add-task task-add-end');
   form.dataset.key = key;
   const send = button('Add', 'outline sm', null);
   send.type = 'submit';
   form.append(input, send);
   input.addEventListener('focusin', () => locks.add(key));
-  input.addEventListener('blur', () => { if (!input.value.trim()) { locks.delete(key); taskAddOpen.delete(t.id); setTimeout(render, 0); } });
+  input.addEventListener('blur', () => { if (!input.value.trim()) locks.delete(key); });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const text = input.value.trim();
@@ -2777,10 +2864,17 @@ async function ticketMakeCopy(t) {
   window.orch.toast(failed.length ? 'The copy was made. Not copied: ' + failed.length + (failed.length === 1 ? ' task.' : ' tasks.') : 'Copy made', failed.length ? 'error' : 'ok');
   location.hash = href(id);
 }
+const ticketLastWhole = new Map();  // ticket id -> the last whole ticket this page drew
 function detail(t) {
   if (!t) return missingTicket(route().id);
-  // a live row cut short (ORCH-522): read the whole ticket once, the row itself only when that read failed
-  if (t.slim && !snapshot && !fullMissing.has(String(t.id))) { loadFullTicket(t.id); return skeletonFor('ticket'); }
+  // a live row cut short (ORCH-522): read the whole ticket once, the row itself only when that read failed. Meanwhile
+  // the last whole copy this page drew stays (a helper that starts turns the row slim): a loading skeleton in its place
+  // would take the page away under the person, an open menu and a half-typed edit with it.
+  if (t.slim && !snapshot && !fullMissing.has(String(t.id))) {
+    loadFullTicket(t.id);
+    if (!ticketLastWhole.has(t.id)) return skeletonFor('ticket');
+    t = ticketLastWhole.get(t.id);
+  } else if (!t.slim && !snapshot) ticketLastWhole.set(t.id, t);
   ticketLookups.delete(t.id);
   const openQuestions = questions(t), selected = ticketSelectedTab(t);
   const run = state.runs?.[t.id], sessions = array(t.sessions);

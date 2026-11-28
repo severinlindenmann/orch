@@ -36,10 +36,10 @@ const checklist = () => [
   {id:'c3', text:'Check the board on a phone once it is in', done:false},
   {id:'c4', text:'Old idea', done:false, wont_do:true, reason:'Not needed'}];
 
-test('Tasks: a stepped bar, "N of M tasks done" and Add a task on one line; the add box opens on click', () => {
+test('Tasks: a stepped bar and "N of M tasks done" on one line; O-12 improved: the add field waits at the bottom, always there', () => {
   const t = {id:'t_tasks', title:'Tasks', status:'active', checklist:checklist()};
   const ctx = page(t);
-  let tree = nodes(ctx.detail(t));
+  const tree = nodes(ctx.detail(t));
   const head = byKey(tree, 'tasks-head');
   assert.ok(head, 'the head line');
   const bar = nodes(head).find(n => n.attrs.className === 'progress-steps');
@@ -47,13 +47,10 @@ test('Tasks: a stepped bar, "N of M tasks done" and Add a task on one line; the 
   assert.equal(bar.attrs['aria-valuenow'], '1');
   assert.equal(bar.attrs['aria-valuemax'], '3');
   assert.match(text(head), /1 of 3 tasks done1 won't do/, 'the task that will not be done is named, not counted as done');
-  const add = byKey(tree, 'tasks-add-t_tasks');
-  assert.ok(add && nodes(head).includes(add), 'Add a task sits on the same line');
-  assert.equal(byKey(tree, 'add-form'), undefined, 'the add box waits for the click');
-  ctx.document.querySelector = () => null; ctx.setTimeout = () => {};
-  add.onclick();
-  tree = nodes(ctx.detail(t));
-  assert.ok(byKey(tree, 'add-form'), 'the add box opens');
+  assert.equal(byKey(tree, 'tasks-add-t_tasks'), undefined, 'no button to open the add box');
+  const panel = tree.find(n => n.attrs?.id === 'ticket-panel-tasks'), inPanel = nodes(panel);
+  const list = inPanel.findIndex(n => n.attrs['data-key'] === 'tasks'), add = inPanel.findIndex(n => n.attrs['data-key'] === 'add-form');
+  assert.ok(list >= 0 && add > list, 'the add field is under the list');
 });
 
 test('Tasks: a done task shows what came out; the task the helper is on says so; a task to do shows nothing', () => {
@@ -78,10 +75,8 @@ test('Tasks: without tasks the add box shows at once; a Done ticket has no Add',
   let tree = nodes(page(t).detail(t));
   assert.match(text(byKey(tree, 'tasks-head')), /No tasks yet\./);
   assert.ok(byKey(tree, 'add-form'));
-  assert.equal(byKey(tree, 'tasks-add-t_none'), undefined);
   const done = {id:'t_fin', title:'Fin', status:'done', checklist:checklist()};
   tree = nodes(page(done).detail(done));
-  assert.equal(byKey(tree, 'tasks-add-t_fin'), undefined);
   assert.equal(byKey(tree, 'add-form'), undefined);
 });
 
