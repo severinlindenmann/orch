@@ -955,6 +955,9 @@ def env_list(root: Path, app: str) -> dict:
 def env_change(
     root: Path, app: str, set_: dict[str, str] | None = None, unset: list[str] | None = None
 ) -> dict:
+    for k, v in (set_ or {}).items():
+        if "\n" in v or "\r" in v:
+            raise Refused(f"The value of {k} has a line break: give it as one line (base64 a PEM key first).")
     body = {
         "set": {_env_name(k): v for k, v in (set_ or {}).items()},
         "unset": [_env_name(n) for n in unset or []],

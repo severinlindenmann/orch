@@ -1178,11 +1178,11 @@ def test_env_typed_value_is_asked_without_echo(proj, run, pub, monkeypatch):
 def test_env_from_a_dotenv_file(proj, run, pub):
     _deployed(proj, run, pub)
     (proj / "app.env").write_text(
-        '# keys\n\nexport API_KEY=abc  # comment\nQUOTED="a b\\n\\"c\\""\nRAW=\'x$Y #z\'\nEMPTY=\n'
+        '# keys\n\nexport API_KEY=abc  # comment\nQUOTED="a b\\t\\"c\\""\nRAW=\'x$Y #z\'\nEMPTY=\n'
     )
     code, out, err = run("publish", "env", "set", "weekly-report", "--from", "app.env")
     assert code == 0, err
-    assert pub.env["weekly-report"] == {"API_KEY": "abc", "QUOTED": 'a b\n"c"', "RAW": "x$Y #z", "EMPTY": ""}
+    assert pub.env["weekly-report"] == {"API_KEY": "abc", "QUOTED": 'a b\t"c"', "RAW": "x$Y #z", "EMPTY": ""}
     assert "abc" not in out
     # only the named ones
     pub.env.clear()
@@ -1208,6 +1208,14 @@ def test_env_bad_names_are_refused_before_sending(proj, run, pub):
     _deployed(proj, run, pub)
     for bad in ("lower", "1A", "A-B"):
         assert run("publish", "env", "unset", "weekly-report", bad)[0] == 2
+    assert not any(c[0] == "PATCH" and "/env" in c[1] for c in pub.calls)
+
+
+def test_env_multi_line_value_is_refused_before_sending(proj, run, pub, monkeypatch):
+    _deployed(proj, run, pub)
+    monkeypatch.setattr(sys, "stdin", _Pipe("l1-s3cr3t\nl2\n"))
+    code, out, err = run("publish", "env", "set", "weekly-report", "PEM")
+    assert code == 2 and "one line" in out + err and "s3cr3t" not in out + err
     assert not any(c[0] == "PATCH" and "/env" in c[1] for c in pub.calls)
 
 
