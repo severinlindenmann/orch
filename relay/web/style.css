@@ -165,12 +165,12 @@ a.msg-line:not(.btn):not(.brand):not(.nav-item){color:var(--text)}
 .skip-link{position:fixed;top:8px;left:8px;z-index:200;transform:translateY(-200%)}
 .skip-link:focus,.skip-link:focus-visible{transform:none}
 /* O-32 (b307): the network as one table, with a workspace picker (owner picked the table, 28 Nov) */
-.net-controls{align-items:end}
+.net-controls{align-items:end;flex-wrap:wrap;gap:8px 16px;padding:8px 12px 0}.net-controls .net-legend{margin:0;min-width:0;flex:1 1 260px;padding-bottom:8px}
 .net-controls .field{min-width:200px;flex:0 1 280px}
 .net-rows{border-top:1px solid var(--border)}
 .net-matrix-wrap{overflow:auto;max-height:70vh;border:1px solid var(--border);border-radius:var(--radius)}
 .net-matrix{border-collapse:separate;border-spacing:0;font-size:12px}
-.net-matrix caption{text-align:left;padding:8px 12px;caption-side:top}
+
 .net-matrix th,.net-matrix td{border-bottom:1px solid var(--border);border-right:1px solid var(--border);padding:0;text-align:center;background:var(--bg)}
 .net-matrix thead th{position:sticky;top:0;z-index:2;vertical-align:bottom;padding:8px 4px}
 .net-matrix thead th.col-name{writing-mode:vertical-rl;transform:rotate(180deg);max-height:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}

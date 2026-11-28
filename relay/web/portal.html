@@ -657,14 +657,15 @@ function networkView(){
  const pick=el('select',{'aria-label':'Show the connections of one workspace'},el('option',{value:''},'All workspaces'),[...workspaces].sort((a,b)=>a.name.localeCompare(b.name)).map(w=>el('option',{value:w.id,selected:w.id===sel},w.name+' · '+degreeOf(w.id))));
  pick.onchange=()=>{setParams({sel:pick.value});const n=$('#network-host');if(n){n.replaceChildren(networkView());n.querySelector('select')?.focus()}};
  const rows=sel?el('section',{class:'net-rows'},el('div',{class:'card-h'},el('h3',{},'Connections of '+name(sel))),...connectionList(sel)):null;
- host.append(el('div',{class:'row net-controls'},el('div',{class:'grow'}),field('Workspace',pick)),matrixView(sel),...(rows?[rows]:[]));
+ host.append(el('div',{class:'row net-controls'},field('Workspace',pick),el('p',{class:'meta muted grow net-legend',id:'net-legend'},NET_LEGEND)),matrixView(sel),...(rows?[rows]:[]));
  return host;
 }
 // Table: one row per sender, one column per receiver, grouped; a cell opens that connection.
+const NET_LEGEND='Rows send, columns receive. M = messages and files · T = give tasks · S = start work. Choose a cell to change it.';
 function matrixView(sel){
  const order=[...workspaces].sort((a,b)=>{const ga=groupList.findIndex(g=>g.id===a.group),gb=groupList.findIndex(g=>g.id===b.group);return (ga<0?999:ga)-(gb<0?999:gb)||a.name.localeCompare(b.name)});
  const mark=r=>[r.text||r.files?'M':'',r.delegate?'T':'',r.start?'S':''].join('');
- const t=el('table',{class:'net-matrix'},el('caption',{class:'meta muted'},'Rows send, columns receive. M = messages and files · T = give tasks · S = start work. Choose a cell to change it.'),
+ const t=el('table',{class:'net-matrix','aria-describedby':'net-legend'},
   el('thead',{},el('tr',{},el('th',{scope:'col'},el('span',{class:'meta muted'},'From ↓ · To →')),order.map(w=>el('th',{scope:'col',class:'col-name'+(w.id===sel?' is-sel':'')},el('span',{class:'gdot '+gClass(groupById(w.group))}),el('span',{},w.name))))),
   el('tbody',{},order.map(f=>el('tr',{class:f.id===sel?'is-sel':''},el('th',{scope:'row'},el('span',{class:'gdot '+gClass(groupById(f.group))}),' '+f.name),order.map(to=>{if(f.id===to.id)return el('td',{class:'self'},'');const r=networkRules.find(x=>x.from===f.id&&x.to===to.id)||{},m=mark(r);const b=el('button',{type:'button',class:'ghost cell'+(m?' on':''),'aria-label':f.name+' to '+to.name+': '+(permissionLabel(r)||'nothing allowed'),title:f.name+' → '+to.name+(m?': '+permissionLabel(r):''),onclick:()=>edgeSheet(f.id,to.id)},m||'·');b.classList.remove('btn','sm');return el('td',{class:to.id===sel?'is-sel':''},b)})))));
  return el('div',{class:'net-matrix-wrap',tabindex:'0','aria-label':'Connections table, scrolls sideways'},t);
