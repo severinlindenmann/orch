@@ -151,12 +151,7 @@
   };
   function badge(it) {
     if (needs(it)) return h('span', {className: 'badge needs', text: 'Needs a look'});
-    if (it.removed) return h('span', {className: 'badge paused', text: it.newer ? 'Newer version' : 'Removed'});
-    if (!it.on) return h('span', {className: 'badge paused', text: 'Off'});
-    const st = it.fields?.status;
-    if (st === 'draft') return h('span', {className: 'badge dashed', text: 'Draft'});
-    if (st === 'retired' || st === 'deprecated') return h('span', {className: 'badge paused', text: STATUS[st]});
-    return h('span', {className: 'badge done', text: 'On'});
+    return null;
   }
   const from = it => it.from || WHERE[it.where] || '';
   function control(it) {
