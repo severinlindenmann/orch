@@ -67,12 +67,37 @@ def waiting_input(key: tuple[str, str], screen: str, now: float | None = None) -
     return now - old[1] >= QUIET and bool(_ASK.search(tail))
 
 
+TMUX_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")  # as core's launchenv.TMUX_DIRS
+
+
+def tmux_bin() -> str | None:
+    """tmux on PATH, else an installed one where a person's tmux sits (as core runs_live.tmux_bin): a dashboard
+    started with a short PATH must still show the terminal of a helper core started (report r-1128-1616-ws)."""
+    import os
+
+    if os.name == "nt":
+        return None
+    found = shutil.which("tmux")
+    if found:
+        return found
+    for d in TMUX_DIRS:
+        cand = os.path.join(d, "tmux")
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
 def _tmux(socket: str, *args: str, timeout: float = TIMEOUT) -> subprocess.CompletedProcess:
     import os
 
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
     return subprocess.run(
-        ["tmux", "-L", socket, *args], capture_output=True, text=True, timeout=timeout, env=env, check=False
+        [tmux_bin() or "tmux", "-L", socket, *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=env,
+        check=False,
     )
 
 
@@ -103,7 +128,7 @@ def ref_kind(
     sock, sess = t.get("socket"), t.get("session")
     if not (isinstance(sock, str) and SOCKET.fullmatch(sock) and isinstance(sess, str) and sess == tid):
         return "none", shell
-    return ((sock, sess) if shutil.which("tmux") else "notmux"), shell
+    return ((sock, sess) if tmux_bin() else "notmux"), shell
 
 
 def _plain_terminal(root: Path, orch_bin: str | None, tid: str) -> dict | None:

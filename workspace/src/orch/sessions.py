@@ -15,7 +15,6 @@ One of each per workspace: a second New of the same kind goes to the one that is
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
 from orch import adapters, manager, runs, runs_live, sessionmode, tickets
@@ -83,7 +82,7 @@ def shell_on(root: Path, tid: str) -> bool:
 def start_shell(root: Path, tid: str) -> bool:
     """Start the plain terminal's shell (a login shell in the workspace folder, 200 x 50 like a helper's
     session) unless it runs. False: this machine has no tmux, or tmux could not start it."""
-    if os.name == "nt" or not shutil.which("tmux"):
+    if os.name == "nt" or not runs_live.tmux_bin():
         return False
     if runs_live.session_exists(root, tid):
         return True

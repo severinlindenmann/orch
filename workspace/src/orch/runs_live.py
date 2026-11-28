@@ -40,6 +40,7 @@ from pathlib import Path
 
 from orch import adapters, brake, diag, history, modelpick, people, procs, runhooks, runs, tickets
 from orch.errors import Refused
+from orch.launchenv import TMUX_DIRS  # where a person's tmux sits (Homebrew on a Mac, /usr/local)
 
 CROWDED_AT = 4  # with no limit set: this many open sessions make idle ones on finished tickets close early
 IDLE_SECONDS = 60 * 60
@@ -77,11 +78,29 @@ def idle_seconds(root: Path | None = None) -> float:
         return config.live_idle_minutes(root) * 60.0
 
 
+def tmux_bin() -> str | None:
+    """The tmux program: the one PATH leads to, else an installed one in a folder a person's tmux sits in.
+    Whatever starts a helper (the dashboard, the automation, a phone message, cron or a terminal) may have a
+    short PATH; looking only at PATH made every such start work in one step with no terminal to watch
+    although tmux is installed (report r-1128-1616-ws, after ORCH-2367 fixed it only for services). None on
+    Windows (no tmux) or when it is not installed."""
+    if os.name == "nt":
+        return None
+    found = shutil.which("tmux")
+    if found:
+        return found
+    for d in TMUX_DIRS:
+        cand = os.path.join(d, "tmux")
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
 def available(adapter: dict) -> bool:
     """A live run needs a machine with tmux (not Windows) and an agent that can run interactively."""
     return bool(
         os.name != "nt"
-        and shutil.which("tmux")
+        and tmux_bin()
         and adapter.get("live")
         and adapter["capabilities"].get("interactive_tmux")
     )
@@ -109,7 +128,7 @@ def tmux(
 ) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}  # never nest in the person's own tmux
     return subprocess.run(
-        ["tmux", "-L", socket_name(root), *args],
+        [tmux_bin() or "tmux", "-L", socket_name(root), *args],
         input=input,
         capture_output=True,
         text=True,
@@ -119,7 +138,7 @@ def tmux(
 
 
 def session_exists(root: Path, tid: str) -> bool:
-    return shutil.which("tmux") is not None and tmux(root, "has-session", "-t", target(tid)).returncode == 0
+    return tmux_bin() is not None and tmux(root, "has-session", "-t", target(tid)).returncode == 0
 
 
 def records(root: Path) -> list[dict]:
@@ -1863,11 +1882,11 @@ def attach(root: Path, tid: str, watch: bool) -> None:
             f"Watch it in Focus: orch focus open {tid}.{log}"
         )
     if not rec or rec.get("mode") != "live" or not session_exists(root, tid):
-        why = "" if shutil.which("tmux") else " Live sessions need tmux, which is not installed here."
+        why = "" if tmux_bin() else " Live sessions need tmux, which is not installed here."
         raise Refused(f"No live session on {tid}.{why} Start one: orch run start {tid}")
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
     argv = ["tmux", "-L", socket_name(root), "attach", "-t", target(tid)] + (["-r"] if watch else [])
-    os.execvpe("tmux", argv, env)
+    os.execvpe(tmux_bin() or "tmux", argv, env)  # the program found also off PATH; its name stays tmux
 
 
 def _close(root: Path, rec: dict, interrupt: bool) -> None:
@@ -2015,7 +2034,7 @@ def stop_hidden(root: Path) -> list[str]:
     """`orch stop`: also end the live sessions a person can not see in the ticket list: the hidden Chat
     (General) ticket's and those of tickets with waiting input (run/pending). Only an exact session name of
     such a ticket, on this workspace's own socket. Best effort: returns the ids stopped."""
-    if shutil.which("tmux") is None:
+    if tmux_bin() is None:
         return []
     ids: list[str] = []
     with contextlib.suppress(Exception):
@@ -2065,7 +2084,7 @@ def stop_all(root: Path) -> list[str]:
                 names.append(_session_name(root, tid))
         except Exception:  # noqa: BLE001 - one stuck run never keeps the others running
             continue
-    if inside or shutil.which("tmux") is None:
+    if inside or tmux_bin() is None:
         return names
     with contextlib.suppress(Exception):  # sessions without a run record, then the program that held them
         left = tmux(root, "list-sessions", "-F", "#{session_name}")
