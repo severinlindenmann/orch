@@ -211,7 +211,10 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "publish restart": ("orch publish restart myapp",),
     "publish stop": ("orch publish stop myapp",),
     "publish delete": ("orch publish delete f_ab12", "orch publish delete myapp"),
-    "publish settings": ("orch publish settings myapp --private --auth", "orch publish settings myapp --days 30"),
+    "publish settings": (
+        "orch publish settings myapp --private --auth",
+        "orch publish settings myapp --days 30",
+    ),
     "relay": ('orch relay send Design "The report is ready"', "orch relay inbox"),
     "relay invite": (
         "orch relay invite web --folder ~/work/web --admin-url https://relay-admin.example.com",
