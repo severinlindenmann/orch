@@ -14,6 +14,8 @@ Everything lives in one temp folder (`--dir`, made with mktemp by the caller); d
 """
 
 import argparse
+import base64
+import hashlib
 import http.client
 import http.server
 import json
@@ -41,6 +43,17 @@ def ws_names(n):
         "Analytics", "Security Review", "Events", "Content Team", "Product Planning", "Archive",
     ]
     return (base + [f"Project {i}" for i in range(len(base) + 1, n + 1)])[:n]
+
+
+def ed25519_public():
+    """A throwaway Ed25519 public key in base64url (the relay checks it is a real point), or None without openssl."""
+    try:
+        pem = subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519"], capture_output=True, check=True).stdout
+        der = subprocess.run(["openssl", "pkey", "-pubout", "-outform", "DER"], input=pem, capture_output=True,
+                             check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return base64.urlsafe_b64encode(der[-32:]).rstrip(b"=").decode()
 
 
 def r(a, b, mf=True, tasks=False, start=False):
@@ -94,7 +107,8 @@ SCENARIOS = {
         offline={2: 9, 7: 26, 14: 3, 19: 72, 21: 30, 33: 5}, never=[39], unread={1: 3, 2: 4, 21: 2}, pending=[6],
         groups=[("Work", list(range(0, 12)), True), ("Marketing team", list(range(12, 24)), False),
                 ("Private", list(range(24, 36)), True), ("Archive", [36], False)],
-        messages=10000, days=6, problems=(3, 9, 24), legacy_readers=[0, 1],
+        messages=10000, days=6, problems=(3, 9, 24), legacy_readers=[0, 1], phone_messages=4,
+        signed=list(range(0, 34)), blocked=[7],
     ),
 }
 
@@ -190,6 +204,13 @@ class Relay:
         phones = [(call(self.admin, "POST", "/admin/api/phones",
                         {"name": n, "workspaces": [ws[i]["id"] for i in idx]})["phone_id"], paired)
                   for n, idx, paired in s["phones"]]
+        # c304 P-002: a few texts to the phones (a phone never confirms pickup, so they read "Sent to phone").
+        for i in range(s.get("phone_messages", 0)):
+            src = s["phones"][0][1][i % len(s["phones"][0][1])]
+            m = {"schema": "orch.msg/1", "id": "m_" + secrets.token_hex(8), "from": ws[src]["id"], "to": "phones",
+                 "type": "text", "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                 "body": {"text": f"Question for you: may I send offer {i + 1} to the customer?"}}
+            call(f"http://127.0.0.1:{self.pub}", "POST", "/v1/messages", m, token=ws[src]["token"], ws=ws[src]["id"])
         now = int(time.time())
         offline, never, pending = s.get("offline", {}), s.get("never", []), s.get("pending", [])
         c = self.db()
@@ -209,6 +230,16 @@ class Relay:
             elif paired:
                 c.execute("UPDATE phones SET token_hash='harness' WHERE id=?", (pid,))
                 self.online.append(("phones", pid))
+        # c304 P-020: signatures for most workspaces (a random throwaway public key), one blocked, the rest unsigned.
+        for i in s.get("signed", []):
+            key = ed25519_public()
+            if not key:
+                break
+            c.execute("UPDATE workspaces SET sign_key=?, sign_key_at=? WHERE id=?", (key, now - 86400 * (i % 9 + 1), ws[i]["id"]))
+            if i in s.get("blocked", []):
+                kid = hashlib.sha256(key.encode()).hexdigest()[:16]
+                c.execute("INSERT OR IGNORE INTO sign_key_ended(ws, public_key, key_id, state, at) VALUES(?,?,?,?,?)",
+                          (ws[i]["id"], key, kid, "blocked", now - 3600))
         if s.get("legacy_readers"):  # a reader list from before the one-receiver rule (O-33): written straight in
             for i in s["legacy_readers"]:
                 c.execute("INSERT OR IGNORE INTO problem_readers(ws) VALUES(?)", (ws[i]["id"],))

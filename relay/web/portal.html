@@ -13,7 +13,7 @@
 'use strict';
 // The visible name of the problems page lives only here; rename it in this one line.
 const PROBLEMS_LABEL='Report a problem';
-const screens=[['overview','Overview'],['add','Add workspace'],['groups','Groups'],['rules','Who can do what'],['messages','Messages'],['config','Shared tools'],['webhooks','Webhooks'],['subscribers','Subscribers'],['phones','Phones and browsers'],['signatures','Signatures'],['problems',PROBLEMS_LABEL]];
+const screens=[['overview','Overview'],['messages','Messages'],['problems',PROBLEMS_LABEL],['groups','Groups'],['rules','Who can do what'],['phones','Phones and browsers'],['config','Shared tools'],['webhooks','Webhooks'],['subscribers','Subscribers'],['signatures','Signatures'],['add','Add workspace',true]];
 function uiIcon(k){const span=document.createElement('span');span.innerHTML=window.icon(({overview:'home',add:'plus',groups:'group',rules:'swap',messages:'message',config:'tools',webhooks:'webhook',subscribers:'antenna',phones:'phone',signatures:'lock',problems:'file'})[k]||k,16);return span.firstElementChild}
 const $=s=>document.querySelector(s), app=$('#app'), enc=encodeURIComponent;
 let token='', epoch=0, workspaces=[], phoneList=[], subList=[], groupList=[], toastTimer;
@@ -68,7 +68,7 @@ const input=(name,value='',extra={})=>el('input',{name,value,...extra});
 const details=(title,...body)=>el('details',{},el('summary',{},title),el('div',{},...body));
 function panel(title,...body){return el('section',{class:'card'},el('div',{class:'card-h'},el('h2',{tabindex:'-1'},title)),...body)}
 function head(k,t,p,action){return [el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},t))]}
-function show(...nodes){clearTimeout(loadingTimer);app.replaceChildren(...nodes.flat().filter(Boolean));document.body.classList.toggle('signedout',!token);document.body.classList.toggle('has-shell',!!token);enhance(app)}
+function show(...nodes){if(refreshDraft){refreshDraft.root.replaceChildren(...nodes.flat().filter(Boolean));return}clearTimeout(loadingTimer);app.replaceChildren(...nodes.flat().filter(Boolean));document.body.classList.toggle('signedout',!token);document.body.classList.toggle('has-shell',!!token);enhance(app)}
 function skeleton(){return el('div',{'aria-busy':'true','aria-label':'Loading',class:'stack'},el('div',{class:'loading-bar'}),el('div',{class:'skeleton skeleton-heading'}),el('section',{class:'card form-body'},el('div',{class:'skeleton skeleton-line'}),...Array.from({length:3},()=>el('div',{class:'skeleton skeleton-row'}))))}
 const isKnown=id=>!id||id==='admin'||id==='phones'||/^sub_/.test(id)||/^(webhook|human|agent):/.test(id)||workspaces.some(w=>w.id===id)||phoneList.some(p=>p.id===id);
 function name(id){if(!id)return '—';if(/^sub_/.test(id))return subList.find(s=>s.id===id)?.name||'A removed subscriber';if(id==='admin')return 'Admin';if(id==='phones')return 'Your phones';if(/^webhook:/.test(id))return 'Webhook';if(/^human:/.test(id))return id.slice(6)||'A person';const w=workspaces.find(w=>w.id===id)||phoneList.find(p=>p.id===id);if(w)return w.name;return /^ph_/.test(id)?'A removed phone':/^ws_/.test(id)?'A removed workspace':id}
@@ -95,11 +95,12 @@ function readable(m){const b=body(m);
 // Filters replace the address; opening an item adds one, so Back closes the panel and keeps the filters.
 function hashState(){const h=location.hash.slice(1),i=h.indexOf('?');return {key:i<0?h:h.slice(0,i),params:new URLSearchParams(i<0?'':h.slice(i+1))}}
 let onParams=null,openPushed=false;
+function pageParams(fn){if(refreshDraft)refreshDraft.onParams=fn;else onParams=fn}
 function setParams(patch,push){const {key,params}=hashState();for(const [k,v] of Object.entries(patch)){if(v===''||v===null||v===undefined||v===false)params.delete(k);else params.set(k,String(v))}const q=params.toString(),h='#'+(key||'overview')+(q?'?'+q:'');if(h===location.hash)return;if(push){openPushed=true;location.hash=h}else history.replaceState(null,'',h)}
 function closeOpen(){if(!hashState().params.get('open'))return;if(openPushed){openPushed=false;history.back()}else setParams({open:''})}
 function persist(){try{sessionStorage.setItem('orch_admin',token)}catch{}}
 function auth(msg){
- epoch++;document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));workspaces=[];phoneList=[];subList=[];$('#crumb').textContent='Sign in';
+ refreshDraft=null;epoch++;document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));workspaces=[];phoneList=[];subList=[];$('#crumb').textContent='Sign in';
  const f=form(async f=>{const t=f.elements.token.value.trim();if(!t)throw new FieldError('Enter your access key.','token');token=t;api.quiet=1;try{await api('/workspaces')}catch(e){token='';if(e.status===401)throw new FieldError('That access key didn’t work. Check it and try again.','token');throw e}finally{api.quiet=0}persist();await route()},
   field('Access key',chk(input('token','',{type:'password',autocomplete:'current-password'}),needs('Enter your access key.'))),submit('Sign in'));
  show(el('section',{class:'card auth-page'},el('div',{class:'card-h'},el('h2',{},'Sign in')),el('div',{class:'form-body'},el('p',{},'Sign in to manage your workspaces and phones.'),f)));
@@ -151,7 +152,7 @@ async function refreshRow(id,note,focus,warn){
  renderReviews();updateBanner();
  if(focus){const t=document.querySelector('#reviews [data-ws="'+id+'"] .review-note');if(t)t.focus();else if(w&&!hasChange(w)){const n=document.querySelector('#reviews [data-ws="'+id+'"] .review-note');if(n)n.focus()}}
 }
-function renderReviews(){const box=$('#reviews');if(!box)return;
+function renderReviews(){const box=refreshDraft?refreshDraft.root.querySelector('#reviews'):$('#reviews');if(!box)return;
  const items=workspaces.filter(hasChange),done=Object.keys(reviewNotes).filter(id=>!items.some(w=>w.id===id)&&workspaces.some(w=>w.id===id));
  box.hidden=!(items.length||done.length);
  box.replaceChildren(...(box.hidden?[]:[el('div',{class:'card-h'},el('h2',{tabindex:'-1'},'Waiting for your approval · '+items.length)),
@@ -167,7 +168,7 @@ function needsParts(){
  if(newProblems)parts.push(el('a',{href:'#problems',class:'quiet-link'},newProblems+(newProblems===1?' new problem report':' new problem reports')));
  return parts;
 }
-function updateBanner(){const b=$('#needs-line');if(!b)return;const parts=needsParts();b.classList.toggle('muted',!parts.length);b.replaceChildren(...(parts.length?parts.flatMap((p,i)=>i?[' · ',p]:[p]):['Nothing needs you']))}
+function updateBanner(){const b=refreshDraft?refreshDraft.root.querySelector('#needs-line'):$('#needs-line');if(!b)return;const parts=needsParts();b.classList.toggle('muted',!parts.length);b.replaceChildren(...(parts.length?parts.flatMap((p,i)=>i?[' · ',p]:[p]):['Nothing needs you']))}
 function hasChange(w){const p=w.pending;if(!p)return false;const dd=p.description!==null&&p.description!==undefined&&p.description!==w.description,tt=p.tags&&JSON.stringify(p.tags)!==JSON.stringify(w.tags||[]);return !!(dd||tt)}
 function feedRow(m,n){return el('div',{class:'card-row feed'},el('span',{class:'feed-icon'},uiIcon('send')),el('div',{},el('h3',{},readable(m).split('\n')[0]+(n>1?' ×'+n:'')),el('p',{},name(m.from)+' → '+name(m.to)),el('p',{},ago(m.created_at)+' · '+(typeLabel[m.type]||'Update'))))}
 let networkRules=[];
@@ -217,10 +218,10 @@ async function groupsPage(v){
   const menu=moreMenu(g.name,el('div',{},button('Rename or colour',()=>{rename.hidden=false;nameIn.focus();menu.querySelector('.menu-items').hidden=true},'ghost'),button('Delete group',async()=>{if(!await confirmDialog('Delete the group '+g.name+'?',members.length?'Its '+members.length+(members.length===1?' workspace stays':' workspaces stay')+' and keeps the tools it has. Only the group goes.':'It has no workspaces.','Delete group'))return;await api('/groups/'+enc(g.id),'DELETE');toast('Group deleted');await route();focusMain()},'ghost danger')));
   return el('section',{class:'card group-card '+gClass(g)},el('div',{class:'card-h'},el('h2',{tabindex:'-1'},uiIcon('group'),g.name,el('span',{class:'gcount'},'· '+members.length+(members.length===1?' workspace':' workspaces'))),menu),rename,
    el('div',{class:'group-body'},el('section',{},el('h3',{},'Members'),members.length?members.map(w=>el('div',{class:'member-row'},uiIcon('workspace'),el('span',{class:'grow'},w.name),moveSel(w))):el('p',{class:'meta muted'},'No workspaces yet.'),addSel.options.length>1?addSel:null),
-    el('section',{},el('h3',{},'Members get'),el('div',{class:'defaults'},kinds),el('p',{class:'meta muted'},'Now: '+givesText(g.gives)),el('label',{class:'talk-row'},talk,el('span',{},'Workspaces in this group may message each other',el('small',{},'Messages and files, both ways. Tasks and Start work stay under Who can do what.'))))),
-   el('div',{class:'group-foot'},'A tool you add later goes to every member when its kind is ticked. Leaving a group takes nothing away.'))};
+    el('section',{},el('h3',{},'Members get'),el('div',{class:'defaults'},kinds),Object.values(g.gives||{}).some(n=>Number(n)>0)?el('p',{class:'meta muted'},'Now: '+givesText(g.gives)):null,el('label',{class:'talk-row'},talk,el('span',{},'Workspaces in this group may message each other',el('small',{},'Messages and files, both ways.'))))))};
  const loose=workspaces.filter(w=>!w.group);
- show(...head('','Groups'),sub('Put workspaces together, like Private, Work or Marketing team. Members get the group’s shared tools.'),
+ show(...head('','Groups'),el('div',{class:'page-intro'},sub('Put workspaces together, like Private, Work or Marketing team. Members get the group’s shared tools. Tasks and Start work stay under Who can do what.'),
+   el('p',{class:'meta muted'},'A tool you add later goes to every member when its kind is ticked. Leaving a group takes nothing away.'+(groupList.some(g=>Object.values(g.gives||{}).some(n=>Number(n)>0))?'':' No shared tools yet.'))),
   el('section',{class:'card'},newForm),...(groupList.length?groupList.map(card):[panel('Groups',empty('No groups yet','A new workspace always goes into a group. Create one here or when you add a workspace.'))]),
   loose.length?panel('Not in a group · '+loose.length,...loose.map(w=>{const s=el('select',{'aria-label':'Move '+w.name+' to a group'},el('option',{value:''},'Move to group…'),groupList.map(x=>el('option',{value:x.id},x.name)));s.onchange=async()=>{if(!s.value)return;s.disabled=true;try{await api('/workspaces/'+enc(w.id),'PATCH',{group:s.value});toastUndo(w.name+' moved to '+groupById(s.value).name+'.');await route()}catch(e){s.disabled=false;showError(null,e)}};return el('div',{class:'card-row member-row'},uiIcon('workspace'),el('span',{class:'grow'},w.name),groupList.length?s:null)})):null);
 }
@@ -270,20 +271,29 @@ function workspaceSelect(label='All workspaces'){return el('select',{'aria-label
 const clock=v=>{const d=new Date(v);return isNaN(d)?'':d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})};
 // O-31 (B): one list of one-line rows, loaded page by page and by day, with search; P-015: progress hidden by default.
 const ticketLabel=m=>{const t=body(m)?.update?.title;return typeof t==='string'&&t.trim()?t.trim():m.ticket||''};
+// The admin API supplies only the acknowledgement flag, not a pickup timestamp.
+// How long a message has waited, short: '4 min', '3 h', '1 d' (the full time stays in the row's title).
+function since(v){const d=new Date(typeof v==='number'&&v<1e12?v*1000:v);if(isNaN(d))return time(v);const s=Math.max(0,(Date.now()-d)/1000);if(s<3600)return Math.max(1,Math.round(s/60))+' min';if(s<86400)return Math.round(s/3600)+' h';return Math.round(s/86400)+' d'}
+function deliveryLabel(m){
+ if(m.to==='phones'||/^ph_/.test(m.to)||phoneList.some(p=>p.id===m.to))return 'Sent to phone';
+ if(m.acked)return 'Picked up';
+ return 'Waiting since '+since(m.created_at);
+}
+function deliveryState(m){const label=deliveryLabel(m),waiting=label.startsWith('Waiting');return el('span',{class:'status'+(waiting?'':' muted'),title:waiting?'Waiting since '+time(m.created_at):label},waiting?el('span',{class:'dot needs'}):null,label)}
 function messageLine(m){
  const first=readable(m).split('\n')[0],kind=!['text','file'].includes(m.type)?typeLabel[m.type]||'Update':'',tl=ticketLabel(m);
  const a=el('a',{href:'#messages?open='+enc(m.id),class:'msg-line','data-msg':m.id,onclick:e=>{e.preventDefault();setParams({open:m.id},true)}},
   el('time',{class:'meta muted',datetime:m.created_at||'',title:time(m.created_at)},clock(m.created_at)),
   el('span',{class:'msg-who'},name(m.from)+' → '+name(m.to)),
   el('span',{class:'msg-text'},first),
-  el('span',{class:'msg-tail'},kind?el('span',{class:'chip'},kind):null,tl?el('span',{class:'chip msg-ticket',title:tl},tl):null,m.acked?null:el('span',{class:'status',title:'Waiting to be picked up'},el('span',{class:'dot needs'}),el('span',{class:'msg-wait'},'Waiting'))));
- a.setAttribute('aria-label',name(m.from)+' to '+name(m.to)+', '+clock(m.created_at)+': '+first+(kind?', '+kind:'')+(m.acked?'':', waiting to be picked up'));
+  el('span',{class:'msg-tail'},kind?el('span',{class:'chip'},kind):null,tl?el('span',{class:'chip msg-ticket',title:tl},tl):null,deliveryState(m)));
+ a.setAttribute('aria-label',name(m.from)+' to '+name(m.to)+', '+clock(m.created_at)+': '+first+(kind?', '+kind:'')+', '+deliveryLabel(m));
  return a;
 }
 function messageSheet(m){
  const b=body(m),tl=ticketLabel(m),files=m.type==='file'?(Array.isArray(b?.files)?b.files:[b]):[];
  return sheet(name(m.from)+' → '+name(m.to),
-  sub(time(m.created_at)+' · '+(typeLabel[m.type]||'Update')+(m.acked?' · Picked up':' · Waiting to be picked up')),
+  sub(time(m.created_at)+' · '+(typeLabel[m.type]||'Update')+' · '+deliveryLabel(m)),
   tl?el('p',{},el('span',{class:'chip',title:m.ticket||''},tl)):null,
   files.length?el('div',{class:'row'},files.map(f=>el('span',{class:'chip file-chip'},uiIcon('file'),(f?.name||f?.filename||'A file')+(f?.size!==undefined?' · '+bytes(f.size):'')))):el('p',{class:'message-text expanded'},m.type==='question'?(typeof b==='string'?b:b?.text||'A question'):readable(m)),
   m.type==='question'&&Array.isArray(b?.options)?el('div',{class:'row'},b.options.map(o=>el('span',{class:'chip'},typeof o==='string'?o:o?.label||o?.text||''))):null);
@@ -318,7 +328,7 @@ function messages(v){
     for(const m of (r.items||[])){if(!past.checked&&!(isKnown(m.from)&&isKnown(m.to))){hiddenPast++;continue}render(m);got++}
     next=r.next;if(next&&seenPages.has(next))throw Error('The relay repeated a page. Try again.');if(next)seenPages.add(next)}while(next&&got<40&&++guard<40);
    if(!shown)list.append(empty(search.value.trim()?'Nothing found':day.value?'No messages on this day':'No messages',search.value.trim()?'No message matches “'+search.value.trim()+'”'+(day.value?' on this day':'')+'. Check the spelling or clear the search.':hiddenPast?'Everything here is from past connections.':hiddenProgress?'Only progress updates here. Untick Hide progress updates to see them.':'Nothing matches yet. Messages between your workspaces and phones show up here.',search.value.trim()||day.value?button('Clear search and day',()=>{search.value='';day.value='';apply()},'outline'):null));
-   summary();more.hidden=!next}catch(e){if(v!==epoch||rev!==revision)return;if(reset)list.replaceChildren(empty('Messages could not be loaded',e.message,button('Try again',()=>load(true))));else showError(null,e)}}
+   summary();more.hidden=!next}catch(e){if(v!==epoch||rev!==revision)return;if(refreshDraft)throw e;if(reset)list.replaceChildren(empty('Messages could not be loaded',e.message,button('Try again',()=>load(true))));else showError(null,e)}}
  let openId='',typing;
  async function sync(p){
   if(filterKey(p)!==lastKey){fromParams(p);lastKey=filterKey(p);load(true)}
@@ -330,7 +340,7 @@ function messages(v){
  ws.onchange=typeSel.onchange=past.onchange=hideP.onchange=day.onchange=apply;search.oninput=()=>{clearTimeout(typing);typing=setTimeout(apply,300)};search.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(typing);apply()}};
  fromParams(start);lastKey=filterKey(start);
  show(...head('Conversations','Messages','What your workspaces and phones are saying.'),el('div',{class:'filters'},field('Search',search),field('Workspace',ws),field('Kind',typeSel),field('Day',day),el('div',{class:'row day-step'},earlier,later)),el('div',{class:'row'},el('label',{class:'check'},hideP,'Hide progress updates'),el('label',{class:'check'},past,'Show past connections')),note,list,el('div',{class:'actions'},more),el('footer',{class:'portal-footer'},'Messages and files sent through the relay are stored encrypted; the relay admin can read them. Only share links are end-to-end encrypted.'));
- onParams=sync;const first=load(true);sync(start);return first;
+ pageParams(sync);const first=load(true);sync(start);return first;
 }
 function checks(selected=[]){return el('fieldset',{},el('legend',{},'Can reach'),el('div',{class:'checks workspace-pills'},workspaces.map(w=>el('label',{},input('workspace',w.id,{type:'checkbox',checked:selected.includes(w.id)}),w.name))))}
 const selected=f=>[...f.querySelectorAll('input[name="workspace"]:checked')].map(c=>c.value);
@@ -363,11 +373,11 @@ async function config(v){
  }
  // One small form per card: a problem in one never blocks the others.
  const skillForm=form(async f=>{const n=f.elements.skillName.value.trim();if(!n)throw new FieldError('Give the skill a name.','skillName');const file=f.elements.archive.files[0];if(!file)throw new FieldError('Choose a .tar.gz file.','archive');if(!file.name.endsWith('.tar.gz'))throw new FieldError('This needs to be a .tar.gz file.','archive');await api('/shared/skills/'+enc(n),'PUT',file,true);f.reset();toast('Skill saved');await route();focusMain()},field('Name',chk(input('skillName'),needs('Give the skill a name.'))),field('Skill file',input('archive','',{type:'file',accept:'.tar.gz,application/gzip'})),submit('Add skill'));
- const mcpForm=form(async f=>{const n=f.elements.mcpName.value.trim();if(!n)throw new FieldError('Give the connection a name.','mcpName');let cfg;try{cfg=JSON.parse(f.elements.config.value||'')}catch{throw new FieldError('This isn’t valid. Check brackets and quotes.','config')}await api('/shared/mcp/'+enc(n),'PUT',{config:cfg});f.reset();toast('Connection saved');await route();focusMain()},field('Name',chk(input('mcpName'),needs('Give the connection a name.'))),field('Server config (JSON)',chk(el('textarea',{name:'config',placeholder:'{ }'}),i=>{if(!i.value.trim())return '';try{JSON.parse(i.value);return ''}catch{return 'This isn’t valid. Check brackets and quotes.'}})),submit('Add connection'));
+ const mcpForm=form(async f=>{const n=f.elements.mcpName.value.trim();if(!n)throw new FieldError('Give the connection a name.','mcpName');let cfg;try{cfg=JSON.parse(f.elements.config.value||'')}catch{throw new FieldError('This isn’t valid. Check brackets and quotes.','config')}await api('/shared/mcp/'+enc(n),'PUT',{config:cfg});f.reset();toast('Connection saved');await route();focusMain()},field('Name',chk(input('mcpName'),needs('Give the connection a name.'))),field('Server config (JSON)',chk(el('textarea',{name:'config',placeholder:'{ "command": "example-tool", "args": [] }' }),i=>{if(!i.value.trim())return '';try{JSON.parse(i.value);return ''}catch{return 'This isn’t valid. Check brackets and quotes.'}})),submit('Add connection'));
  const credForm=form(async f=>{const n=f.elements.credName.value.trim();if(!n)throw new FieldError('Give the secret a name.','credName');if(!f.elements.secret.value)throw new FieldError('Enter the value.','secret');await api('/shared/credentials/'+enc(n),'PUT',{value:f.elements.secret.value});f.reset();toast('Secret saved');await route();focusMain()},field('Name',chk(input('credName'),needs('Give the secret a name.'))),field('Secret value',input('secret','',{type:'password',autocomplete:'new-password'})),submit('Add secret'));
  let voice={set:false};try{const vr=await api('/voice');voice=Object.assign({},vr.deepgram,{tts_enabled:vr.tts_enabled})}catch(e){}if(v!==epoch)return;
  const voiceForm=form(async f=>{const k=f.elements.deepgramKey.value.trim();if(!k)throw new FieldError('Enter the key.','deepgramKey');await api('/voice','PUT',{deepgram_key:k});f.reset();toast('Voice key saved');await route();focusMain()},el('p',{class:'voice-status'},el('span',{class:'badge'+(voice.set?'':' neutral')},voice.set?'On':'Off'),' '+(voice.set?'Key ending in '+voice.last4+(voice.tts_enabled===false?' (reading aloud is off)':'')+'. Paste a new key to replace it.':'')),field('Voice typing key',chk(input('deepgramKey','',{type:'password',autocomplete:'new-password'}),needs('Enter the key.'))),submit(voice.set?'Replace key':'Save key'),voice.set?button(voice.tts_enabled===false?'Turn reading aloud on':'Turn reading aloud off',async()=>{await api('/voice','PUT',{tts_enabled:voice.tts_enabled===false});toast(voice.tts_enabled===false?'Reading aloud is on':'Reading aloud is off');await route();focusMain()},'small'):null,voice.set?button('Remove key',async()=>{if(!await confirmDialog('Turn off voice typing?','The phone app goes back to speech on the phone itself.','Remove key'))return;await api('/voice','DELETE');toast('Voice key removed');await route();focusMain()},'small danger'):null);
- const section=(title,description,kind,f)=>{f.classList.add('compact-add');const card=panel(title,...cards[kind],f);card.firstChild.append(el('span',{class:'section-description'},description));return card};
+ const section=(title,description,kind,f)=>{f.classList.add('compact-add');const card=panel(title,...(cards[kind].length?cards[kind]:[el('div',{class:'card-row muted'},'None yet')]),f);card.firstChild.append(el('span',{class:'section-description'},description));return card};
  const voiceCard=panel('Voice typing',el('div',{class:'form-body'},voiceForm));voiceCard.firstChild.append(el('span',{class:'section-description'},'One key for voice typing in the phone app.'));
  show(...head('','Shared tools'),section('Secrets','Private values your workspaces can use.','credentials',credForm),section('Connections','Connections to tools and services.','mcp',mcpForm),section('Skills','Instructions your workspaces can follow.','skills',skillForm),voiceCard);
 }
@@ -378,6 +388,7 @@ async function webhooks(v){
 }
 
 // ---------- signatures (signed messages, ORCH-1201) ----------
+const unsignedLabel='Not signed';
 const SIG_STATE={active:['Valid','success'],withdrawn:['Withdrawn by the workspace','danger'],blocked:['Blocked by you','danger'],replaced:['Replaced','outline']};
 function sigChip(st){const [t,c]=SIG_STATE[st]||[st,'outline'];return el('span',{class:'chip '+c},t)}
 function fp(k){return el('span',{class:'mono'},k&&k.fingerprint?k.fingerprint:'—')}
@@ -388,18 +399,24 @@ async function signaturesPage(v){
   return el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},w.name),sub('New signature '),fp(p),sub(lost?'Not confirmed with its old signature: a lost computer, or someone else. Check with the workspace owner before you approve.':'Confirmed with its old signature. Requested '+ago(p.requested_at)+'.')),
    lost?el('span',{class:'chip danger'},'Without the old signature'):el('span',{class:'chip warning'},'Changed'),
    el('div',{class:'actions'},sigAct(w,'approve','Approve','Approving…','Approved. The new signature is now in use.',main?'primary':'small',p),sigAct(w,'reject','Keep current','Keeping…','Kept the current signature.','small',p)))});
- const list=rows.map(w=>{const k=w.key;
-  const earlier=(w.ended||[]).map(e=>sub('Earlier: '+(e.fingerprint||'—')+' · '+(SIG_STATE[e.state]||[e.state])[0]+' '+time(e.at)));
-  return el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},w.name),k?fp(k):sub('No signature yet: this workspace has not updated orch.'),k?sub('Since '+time(k.registered_at)):null,...earlier),
-   k?sigChip(k.state):el('span',{class:'chip outline'},'Not signed'),
-   k&&k.state==='active'?moreMenu(w.name,button('Block this signature',async()=>{if(!await confirmDialog('Block the signature of '+w.name+'?','Its messages are refused until you approve a new signature. Use this when its computer is lost or taken over.','Block'))return;await api('/signing-keys/'+enc(w.workspace)+'/block','POST',{key_id:k.key_id});toast('Signature blocked');await route();focusMain()},'ghost danger')):null)});
+ const search=input('signatureSearch',hashState().params.get('q')||'',{type:'search',autocomplete:'off',placeholder:'Workspace name'}),list=el('div',{class:'compact-list'});
+ function draw(){
+  const matches=rows.filter(w=>w.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())).sort((a,b)=>Number(a.key?.state==='active')-Number(b.key?.state==='active')||a.name.localeCompare(b.name));
+  list.replaceChildren(...(matches.length?matches.map(w=>{const k=w.key;
+   const open=()=>sheet(w.name,el('div',{class:'row'},k?sigChip(k.state):el('span',{class:'chip outline'},unsignedLabel)),k?el('pre',{class:'copy-box full'},k.fingerprint||'—'):sub('No signature yet: this workspace has not updated orch.'),k?sub('Since '+time(k.registered_at)):null,
+    ...(w.ended||[]).map(e=>el('div',{},sub('Earlier · '+(SIG_STATE[e.state]||[e.state])[0]+' · '+time(e.at)),el('pre',{class:'copy-box full'},e.fingerprint||'—'))));
+   return el('div',{class:'card-row'},el('button',{type:'button',class:'ghost connection-row grow','aria-label':'Open '+w.name,onclick:open},el('span',{class:'grow'},w.name),k?sigChip(k.state):el('span',{class:'chip outline'},unsignedLabel)),
+    k&&k.state==='active'?moreMenu(w.name,button('Block this signature',async()=>{if(!await confirmDialog('Block the signature of '+w.name+'?','Its messages are refused until you approve a new signature. Use this when its computer is lost or taken over.','Block'))return;await api('/signing-keys/'+enc(w.workspace)+'/block','POST',{key_id:k.key_id});toast('Signature blocked');await route();focusMain()},'ghost danger')):null)
+  }):[empty(rows.length?'No matching workspaces':'No workspaces yet',rows.length?'Try another name or clear the search.':'Add a workspace first.',rows.length?button('Clear search',()=>{search.value='';setParams({q:''});draw()},'outline'):el('a',{href:'#add',class:'quiet-link'},'Add workspace'))]));
+ }
+ search.oninput=()=>{setParams({q:search.value});draw()};draw();
  const unsigned=rows.filter(w=>!w.key||w.key.state!=='active').length;
  const sw=panel('Signed messages only',el('div',{class:'form-body'},el('p',{class:'voice-status'},el('span',{class:'badge'+(on?' success':' neutral')},on?'On':'Off'),' '+(on?'The relay refuses every message without a valid signature.':'Messages without a signature still go through. Turn this on once every workspace shows a valid signature.')),
-  on?button('Turn off',async()=>{if(!await confirmDialog('Let unsigned messages through again?','Messages without a signature will be delivered again.','Turn off'))return;await api('/signing-keys/settings','PUT',{require_signed:false});toast('Unsigned messages go through again');await route();focusMain()},'small danger')
-   :button('Turn on',async()=>{if(unsigned&&!await confirmDialog('Turn on signed messages only?',unsigned+(unsigned===1?' workspace has':' workspaces have')+' no valid signature. Their messages will be refused.','Turn on'))return;await api('/signing-keys/settings','PUT',{require_signed:true});toast('Only signed messages go through now');await route();focusMain()},'small')));
+  el('div',{class:'actions'},on?button('Turn off',async()=>{if(!await confirmDialog('Let unsigned messages through again?','Messages without a signature will be delivered again.','Turn off'))return;await api('/signing-keys/settings','PUT',{require_signed:false});toast('Unsigned messages go through again');await route();focusMain()},'small danger')
+   :button('Turn on',async()=>{if(unsigned&&!await confirmDialog('Turn on signed messages only?',unsigned+(unsigned===1?' workspace has':' workspaces have')+' no valid signature. Their messages will be refused.','Turn on'))return;await api('/signing-keys/settings','PUT',{require_signed:true});toast('Only signed messages go through now');await route();focusMain()},'small'))));
  show(el('header',{class:'page-heading'},el('h1',{tabindex:-1},'Signatures'),el('p',{class:'muted'},'Each workspace signs what it sends. The relay passes on only messages that match the workspace’s signature.')),
   pend.length?panel('Waiting for your approval · '+pend.length,...pend):null,
-  panel('Workspaces · '+rows.length,...(list.length?list:[empty('No workspaces yet','Add a workspace first.')])),sw);
+  panel('Workspaces · '+rows.length,el('div',{class:'form-body'},field('Search workspaces',search)),list),sw);
 }
 // ---------- subscribers ----------
 const subscriberKinds=[['updates','Updates','Started, working, notes — can be a lot'],['questions','Questions','Asked by helpers'],['results','Results','Done, failed, stopped'],['files','Files','Evidence files attached to results']];
@@ -573,9 +590,9 @@ async function problemsPage(v){
   const f=filterNow(),rows=items.filter(p=>f==='all'||p.status===f).sort((a,b)=>(PROBLEM_ORDER[a.status]??3)-(PROBLEM_ORDER[b.status]??3));
   tabs.replaceChildren(...PROBLEM_FILTERS.map(([k,l])=>el('button',{type:'button','aria-pressed':String(k===f),onclick:()=>{setParams({f:k==='new'?'':k,open:''});draw()}},l,el('sup',{},String(count(k))))));
   const other=PROBLEM_FILTERS.filter(([k])=>k!==f&&k!=='all'&&count(k));
-  list.replaceChildren(el('div',{class:'card-h'},el('h2',{tabindex:'-1'},PROBLEM_FILTERS.find(([k])=>k===f)[1]+' · '+rows.length)),...(rows.length?rows.map(p=>el('div',{class:'card-row','data-row':'','data-problem':p.id},el('div',{class:'grow'},el('h3',{},p.note||'No description'),
-   sub('From '+p.from_name+' · '+time(p.shared_at)+(p.attachments?' · '+p.attachments+(p.attachments===1?' added file':' added files'):''))),
-   p.about==='feature'?el('span',{class:'chip'},FEATURE_LABEL):null,el('span',{class:'chip'+(p.status==='new'?' active':'')},problemState(p)),button('View',()=>setParams({open:p.id},true)))):
+  list.replaceChildren(el('div',{class:'card-h'},el('h2',{tabindex:'-1'},PROBLEM_FILTERS.find(([k])=>k===f)[1]+' · '+rows.length)),...(rows.length?rows.map(p=>el('a',{class:'card-row row-link',href:'#problems?open='+enc(p.id),'data-row':'','data-problem':p.id,onclick:e=>{e.preventDefault();setParams({open:p.id},true)}},el('div',{class:'grow'},el('h3',{},p.note||'No description'),
+   el('p',{class:'meta muted'},el('span',{},'From '+p.from_name+' · '+time(p.shared_at)+(p.attachments?' · '+p.attachments+(p.attachments===1?' added file':' added files'):'')),
+    p.about==='feature'?el('span',{class:'chip'},FEATURE_LABEL):null,el('span',{class:'chip'+(p.status==='new'?' active':'')},problemState(p)))))):
    [items.length?empty(f==='new'?'No new problems':'Nothing here',f==='new'?'Every shared problem is taken or done.':'',other.length?el('div',{class:'actions'},other.map(([k,l])=>button('Show '+l.toLowerCase()+' · '+count(k),()=>{setParams({f:k});draw()},'outline'))):null)
     :empty('No problems shared yet.','A problem gets here when someone presses Report a problem in their dashboard and chooses to share it.')]));
  }
@@ -589,7 +606,7 @@ async function problemsPage(v){
  const redrawReceiver=r=>{readers=r;host.replaceChildren(receiverLine(readers,redrawReceiver));host.querySelector('button')?.focus()};
  host.replaceChildren(receiverLine(readers,redrawReceiver));
  show(...head('',PROBLEMS_LABEL),tabs,list,host);
- onParams=sync;await sync(hashState().params);
+ pageParams(sync);await sync(hashState().params);
 }
 // Direct controls shared by the route views and network sheets.
 function enhance(root){
@@ -644,7 +661,9 @@ function phoneSheet(p){let d;d=sheet(p.name,sub(phoneState(p)),phoneEditor(p,asy
 function removeText(n){const c=(k,one,many)=>{const v=Number(n[k])||0;return v?v.toLocaleString()+' '+(v===1?one:many):null};const parts=[c('messages','message','messages'),c('files','file','files'),c('problems','problem report','problem reports')].filter(Boolean);const what=parts.length?parts.length>1?parts.slice(0,-1).join(', ')+' and '+parts[parts.length-1]:parts[0]:'';return (what?'This removes its '+what+', and its permissions.':'This removes its permissions. It has no messages or files.')+' This cannot be undone.'}
 function workspaceSheet(w){let d;const gsel=groupOptions(el('select',{name:'group'}),w.group,false);if(!w.group)gsel.prepend(el('option',{value:'',selected:true},'No group'));const edit=form(async f=>{checkName(f);const data=wsData(f);if(gsel.value&&gsel.value!==w.group)data.group=gsel.value;await api('/workspaces/'+enc(w.id),'PATCH',data);if(data.group)await route();toast('Saved');await refreshRow(w.id,'Saved. The new details are in use.',false);await orch.close(d)},...wsFields(w),groupList.length?field('Group',gsel,'Moving keeps the tools it has and adds the new group’s tools.'):null,window.OrchLookAdmin?OrchLookAdmin.row(w,b=>api('/workspaces/'+enc(w.id),'PATCH',b)):null,submit('Save changes'));
  const connections=el('div',{},networkRules.filter(r=>(r.from===w.id||r.to===w.id)&&permissionLabel(r)).map(r=>button(name(r.from)+' → '+name(r.to),async()=>{await orch.close(d);edgeSheet(r.from,r.to)},'ghost connection-row')));
- d=sheet(w.name,status(w),sub((Number(w.unread)||0)+' waiting'),el('h3',{},'Connections'),connections,edit,el('div',{class:'danger-zone'},button('Replace access key',async()=>{if(!await confirmDialog('Replace the access key?','The current key for '+w.name+' stops working and you must reconnect it.','Replace access key'))return;const r=await api('/workspaces/'+enc(w.id)+'/token','POST');await orch.close(d);promptResult(r,'New access key')}),button('Remove workspace',async()=>{let n;try{n=(await api('/workspaces/'+enc(w.id)+'/removal')||{}).removes||{}}catch(e){showError(null,e);return}if(!await confirmDialog('Remove “'+w.name+'”?',removeText(n),'Remove workspace'))return;await api('/workspaces/'+enc(w.id),'DELETE');await orch.close(d);toast(w.name+' removed');await route();focusMain()},'danger')));
+ for(const p of phoneList.filter(p=>(p.workspaces||[]).includes(w.id)))connections.append(button(p.name+' → '+w.name,async()=>{await orch.close(d);phoneSheet(p)},'ghost connection-row'));
+ if(!connections.childElementCount)connections.append(sub('No connections yet'));
+ d=sheet(w.name,status(w),sub(Number(w.unread)?Number(w.unread)+(Number(w.unread)===1?' message waiting':' messages waiting'):'No messages waiting'),el('h3',{},'Connections'),connections,edit,el('div',{class:'danger-zone'},button('Replace access key',async()=>{if(!await confirmDialog('Replace the access key?','The current key for '+w.name+' stops working and you must reconnect it.','Replace access key'))return;const r=await api('/workspaces/'+enc(w.id)+'/token','POST');await orch.close(d);promptResult(r,'New access key')}),button('Remove workspace',async()=>{let n;try{n=(await api('/workspaces/'+enc(w.id)+'/removal')||{}).removes||{}}catch(e){showError(null,e);return}if(!await confirmDialog('Remove “'+w.name+'”?',removeText(n),'Remove workspace'))return;await api('/workspaces/'+enc(w.id),'DELETE');await orch.close(d);toast(w.name+' removed');await route();focusMain()},'danger')));
 }
 function networkStatus(w){return w.online?'Online':w.last_seen?'Last seen '+ago(w.last_seen):'Not connected yet'}
 
@@ -670,17 +689,45 @@ function matrixView(sel){
   el('tbody',{},order.map(f=>el('tr',{class:f.id===sel?'is-sel':''},el('th',{scope:'row'},el('span',{class:'gdot '+gClass(groupById(f.group))}),' '+f.name),order.map(to=>{if(f.id===to.id)return el('td',{class:'self'},'');const r=networkRules.find(x=>x.from===f.id&&x.to===to.id)||{},m=mark(r);const b=el('button',{type:'button',class:'ghost cell'+(m?' on':''),'aria-label':f.name+' to '+to.name+': '+(permissionLabel(r)||'nothing allowed'),title:f.name+' → '+to.name+(m?': '+permissionLabel(r):''),onclick:()=>edgeSheet(f.id,to.id)},m||'·');b.classList.remove('btn','sm');return el('td',{class:to.id===sel?'is-sel':''},b)})))));
  return el('div',{class:'net-matrix-wrap',tabindex:'0','aria-label':'Connections table, scrolls sideways'},t);
 }
+// A refresh builds off screen. Only a still-idle page may accept its result.
+// Forms, panels, menus, focused content, in-flight work and later interaction keep the current page intact.
+let refreshDraft=null,refreshRunning=false,pageLoading=false,activity=0;
+for(const event of ['pointerdown','keydown','input','change'])document.addEventListener(event,()=>{activity++},true);
+window.addEventListener('scroll',()=>{activity++},{passive:true});
+function refreshAllowed(){
+ return !!token&&!pageLoading&&!document.hidden&&lastRoute!==null&&!hashState().params.get('open')&&
+  !document.querySelector('dialog[open],.more-menu [aria-expanded=true],[aria-busy=true],[data-busy]')&&
+  ![...app.querySelectorAll('form')].some(f=>f.getClientRects().length)&&
+  !app.contains(document.activeElement)&&!document.body.classList.contains('menu-open');
+}
+async function loadPage(v){const key=lastRoute;const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await ({overview,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,signatures:signaturesPage,problems:problemsPage}[key])(v);}
+async function refreshVisible(){
+ if(refreshRunning||!refreshAllowed())return;
+ const v=epoch,hash=location.hash,seen=activity,x=window.scrollX,y=window.scrollY;
+ const draft={onParams:null,root:el('div')};refreshRunning=true;refreshDraft=draft;
+ try{
+  await loadPage(v);
+  if(refreshDraft!==draft||v!==epoch||hash!==location.hash||seen!==activity||!refreshAllowed())return;
+  refreshDraft=null;
+  if(draft.root.childElementCount){show(...draft.root.childNodes);onParams=draft.onParams;window.scrollTo(x,y);touched()}
+ }catch(e){if(v===epoch&&token&&refreshDraft===draft){$('#upd').textContent='Could not refresh. Try again when connected.'}}
+ finally{if(refreshDraft===draft)refreshDraft=null;refreshRunning=false}
+}
+window.addEventListener('focus',refreshVisible);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshVisible()});
+setInterval(refreshVisible,60000);
 let lastRoute=null,loadingTimer;
 async function route(){
+ refreshDraft=null;
 document.body.classList.remove('menu-open');$('#menu').setAttribute('aria-expanded','false');
  onParams=null;const hk=hashState().key,key=screens.some(([k])=>k===hk)?hk:'overview',title=screens.find(([k])=>k===key)[1];
  document.title='orch relay · '+title;$('#crumb').textContent=title;for(const a of $('#nav').children){a.classList.toggle('active',a.hash==='#'+key);if(a.hash==='#'+key)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
  if(!token){auth();return}document.body.classList.remove('signedout');const v=++epoch;
  const topAdd=$('#top-add');topAdd.hidden=!['overview','subscribers'].includes(key);topAdd.textContent=key==='subscribers'?'Add subscriber':'Add workspace';topAdd.href=key==='subscribers'?'#subscribers':'#add';topAdd.onclick=key==='subscribers'?e=>{e.preventDefault();subscriberDialog()}:null;document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));const changed=lastRoute!==null&&lastRoute!==key;lastRoute=key;
- const slow=loadingTimer=setTimeout(()=>{if(v===epoch)app.replaceChildren(skeleton())},300);
- try{const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await ({overview,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,signatures:signaturesPage,problems:problemsPage}[key])(v);if(v===epoch){touched();if(changed)orch.enter(app)}}catch(e){if(v!==epoch||!token)return;show(panel('This page could not be loaded',empty('Could not load this page',e.message,button('Try again',()=>route()))))}finally{clearTimeout(slow)}
+ pageLoading=true;const slow=loadingTimer=setTimeout(()=>{if(v===epoch)app.replaceChildren(skeleton())},300);
+ try{await loadPage(v);if(v===epoch){touched();if(changed)orch.enter(app)}}catch(e){if(v!==epoch||!token)return;show(panel('This page could not be loaded',empty('Could not load this page',e.message,button('Try again',()=>route()))))}finally{clearTimeout(slow);if(v===epoch)pageLoading=false}
 }
-for(const [key,title,hidden]of screens)if(!hidden)$('#nav').append(el('a',{href:'#'+key,class:'nav-item'},uiIcon(key),title));
+for(const [key,title,hidden]of screens)if(!hidden){if(['groups','webhooks'].includes(key))$('#nav').append(el('hr',{'aria-hidden':'true'}));$('#nav').append(el('a',{href:'#'+key,class:'nav-item'},uiIcon(key),title))}
 // P-011: the skip link moves focus past the menu to the page title without changing the address.
 $('#skip-link').addEventListener('click',e=>{e.preventDefault();focusMain()});
 $('#menu').addEventListener('click',()=>{const o=document.body.classList.toggle('menu-open');$('#menu').setAttribute('aria-expanded',String(o))});
