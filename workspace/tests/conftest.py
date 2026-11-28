@@ -242,6 +242,15 @@ def _no_source_catalog(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _tmux_only_on_path(monkeypatch):
+    """runs_live.tmux_bin also looks in the folders a person's tmux sits in (Homebrew on a Mac): a test that
+    hides tmux by patching shutil.which must not find it there. The tests of that look set the folders."""
+    from orch import runs_live
+
+    monkeypatch.setattr(runs_live, "TMUX_DIRS", ())
+
+
+@pytest.fixture(autouse=True)
 def _no_bundled_catalogue(request, monkeypatch):
     """The bundled manifests of the shipped add-ons (shipped_addons.json) would list six not-installed
     add-ons in every `addon list` of a test without a source folder. Off by default; the catalogue tests
