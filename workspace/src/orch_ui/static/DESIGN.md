@@ -463,9 +463,11 @@ motion). Nothing goes out while watching; a paste with a line end shows `.term-a
 screen?" Paste / Cancel) first; Ctrl+C or Cmd+C with a selection copies. The screen is xterm.js on a canvas (WebGL,
 loaded before the terminal opens so no inline style is added); its colours are read from the tokens. A program's
 clipboard writes and title changes are ignored; links open only for http and https, with noopener. While watching the
-screen keeps the helper's size and scrolls; while typing it follows its box. Text is never under 11 px (W-002,
-owner 28 Nov: 8 px was unreadable in a 40 % panel): a helper's wider screen keeps its size, scrolls sideways and follows
-the cursor; your own plain terminal is never drawn smaller than the page's 13 px. States: loading (skeleton), live,
+screen follows its box too when typing is allowed and no other page types (the box size goes out again after a
+reconnect and when the page is looked at again); while typing it always does. The terminal always fits its pane and
+never scrolls sideways (W-002, owner 28 Nov: "it should fit to the screen it has"): a helper's wider screen is drawn
+smaller, never under 11 px (8 px was unreadable in a 40 % panel), and one that does not fit even then is drawn at the
+page font and wraps at the pane's width; your own plain terminal is never drawn smaller than the page's 13 px. States: loading (skeleton), live,
 reconnecting (the last screen stays, typing off until the person turns it on again), typing off, closed, no screen
 (one sentence why), no WebGL (one sentence, the chat view instead).
 
