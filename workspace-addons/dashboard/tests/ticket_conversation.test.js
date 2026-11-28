@@ -1,7 +1,7 @@
 // O-07 improved (owner, 28 Nov: "the ticket history like a chat is not there anymore, why"): ORCH-777's chat-like history
 // is back as the ticket's Conversation. Its rules (every entry has one owner, nothing twice or missing) are ORCH-777's,
-// tested here as they were on the Overview; it reads oldest first (newest at the bottom), on its own tab (way A) or as
-// the Overview's lower half (way B).
+// tested here as they were on the Overview; it reads oldest first (newest at the bottom), on its own tab beside
+// Overview.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -160,11 +160,10 @@ const chatTicket = () => ({id:'t_chat', created_at:T0, note:'Make the spring dec
     {at:'2026-11-17T09:10:00Z', by:'human:pat', chat_message:true, text:'Use the new logo please.'}, {at:'2026-11-17T09:20:00Z', by:'agent:claude', text:'Asked q1, by hand'},
     {at:'2026-11-17T09:30:00Z', by:'human:pat', text:'Answered q1: Blue'}],
   questions:[{id:'q1', text:'Which colour?', answer:'Blue', answered_at:'2026-11-17T09:30:00Z'}]});
-const ctxWith = (way) => context({allArtifactFiles:() => [], linkRefs:(t, v) => v, emptyRow:v => v, hasValue:(t, f) => t[f] != null && String(t[f]).trim() !== '',
-  localStorage:{getItem:k => k === 'orch.ticket.conversation' ? way : null, setItem(){}}});
+const ctxWith = () => context({allArtifactFiles:() => [], linkRefs:(t, v) => v, emptyRow:v => v, hasValue:(t, f) => t[f] != null && String(t[f]).trim() !== ''});
 
 test('the conversation reads oldest first: what was asked opens it (for the Created line), newest at the bottom', () => {
-  const c = ctxWith(null), t = chatTicket();
+  const c = ctxWith(), t = chatTicket();
   const list = run(c, 'conversationList(t)', {t});
   assert.deepEqual([...list.map(x => x.kind + ':' + (x.q?.id || x.entry?.text || x.text))],
     ['asked:Make the spring deck for Friday.', 'event:Working on it.', 'event:Use the new logo please.', 'answer:q1']);
@@ -172,25 +171,21 @@ test('the conversation reads oldest first: what was asked opens it (for the Crea
 });
 
 test("a person's own message sits on the right (mine); the helper's on the left", () => {
-  const c = ctxWith(null), t = chatTicket(), list = run(c, 'conversationList(t)', {t});
+  const c = ctxWith(), t = chatTicket(), list = run(c, 'conversationList(t)', {t});
   const cls = x => run(c, 'x.kind === "asked" ? convAskedEntry(t, x) : convEntry(t, x)', {t, x}).attrs.className;
   assert.equal(cls(list[0]), 'history-msg mine', 'what the person asked');
   assert.equal(cls(list[1]), 'history-msg', 'the helper said');
   assert.equal(cls(list[2]), 'history-msg mine', 'the person said');
 });
 
-test('way A (default): a Conversation tab right beside Overview; way B: no tab, the address ?tab=conversation shows the Overview', () => {
-  const a = ctxWith(null), b = ctxWith('b'), t = chatTicket();
-  assert.equal(run(a, 'conversationWay()'), 'a');
+test('a Conversation tab right beside Overview; the address ?tab=conversation opens it', () => {
+  const a = ctxWith(), t = chatTicket();
   assert.deepEqual([...run(a, 'ticketTabList(t)', {t, ticketFileCount:() => 0}).map(x => x[0])].slice(0, 2), ['overview', 'conversation']);
-  assert.equal(run(b, 'conversationWay()'), 'b');
-  assert.ok(!run(b, 'ticketTabList(t)', {t, ticketFileCount:() => 0}).some(x => x[0] === 'conversation'));
-  assert.equal(run(b, 'ticketSelectedTab(t)', {t, tabFromAddress:() => 'conversation', ticketTabs:new Map()}), 'overview');
   assert.equal(run(a, 'ticketSelectedTab(t)', {t, tabFromAddress:() => 'conversation', ticketTabs:new Map()}), 'conversation');
 });
 
 test("the Overview's Latest is the conversation's last three, newest at the bottom, with Open the conversation", () => {
-  const c = ctxWith(null), t = chatTicket();
+  const c = ctxWith(), t = chatTicket();
   const node = run(c, 'overviewLatest(t)', {t});
   const lines = node.children[1].map(text);
   assert.equal(lines.length, 3);
@@ -199,7 +194,7 @@ test("the Overview's Latest is the conversation's last three, newest at the bott
   assert.ok(find(node, n => n.attrs?.['data-key'] === 'overview-open-conversation' && n.attrs['data-tab'] === 'conversation'));
 });
 
-test('detail(): way B puts the conversation under the compact Overview; way A gives it its own panel', () => {
-  assert.match(source, /conversationWay\(\) === 'b' \? \[request, conversationPane\(t, false\)\] : \[overviewLatest\(t\), request\]/);
-  assert.match(source, /conversationWay\(\) === 'a' \? panel\('conversation', 'Conversation', conversationPane\(t, true\)\) : null/);
+test('detail(): the Overview ends with Latest; the conversation has its own panel', () => {
+  assert.match(source, /overviewLatest\(t\), request\];/);
+  assert.match(source, /panel\('conversation', 'Conversation', conversationPane\(t\)\),/);
 });

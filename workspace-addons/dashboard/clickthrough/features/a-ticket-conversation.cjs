@@ -1,8 +1,7 @@
 // O-07 improved (owner, 28 Nov after clicking the preview: "the ticket history like a chat is not there anymore, why").
 // The first build of O-07 took ORCH-777's chat-like history off the Overview and left only the plain list on Activity.
-// It is back as the ticket's Conversation, built two ways for the owner to pick one (?conversation=a|b):
-//   A (default) a "Conversation" tab right beside Overview; the Overview ends with the last three and "Open the conversation";
-//   B the Overview's lower half, under the compact state.
+// It is back as the ticket's Conversation: a "Conversation" tab right beside Overview; the Overview ends with the last
+// three and "Open the conversation".
 // Checked on a real ticket: what was asked opens it on the person's side, the helper's question with the answer, what
 // the helper and the person said, newest at the bottom; it scrolls inside its own area and opens at the newest line; a
 // new message arrives at the bottom while the person is there; in every layout (1440, 1920, the Live bar, the Focus panel
@@ -29,7 +28,7 @@ const LOOK = () => {
 };
 
 module.exports = {
-  name: 'Ticket page: the conversation is back, as its own tab (A) or the Overview\'s lower half (B), newest at the bottom',
+  name: 'Ticket page: the conversation is back, as its own tab beside Overview, newest at the bottom',
   covers: ['page:ticket'],
   async run({ page, open, settle, must, orch, orchAsPerson }) {
     const tid = idOf(orchAsPerson('ticket', 'new', 'Make the spring deck'));
@@ -58,7 +57,6 @@ module.exports = {
     await page.route('**/addon/focus/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Focus</title><main>Focus</main>' }));
     const problems = [];
     const want = (ok, why) => { if (!ok) problems.push(why); };
-    const way = async w => { await page.evaluate(x => localStorage.setItem('orch.ticket.conversation', x), w); };
     const layout = async (w, h, mode, side) => {
       await page.setViewportSize({ width: w, height: h });
       await open('#home');
@@ -74,7 +72,7 @@ module.exports = {
     };
     const shots = process.env.CONVERSATION_SHOTS;
     let newest = /Slide 10 is done\./;
-    const look = async (hash, where, half) => {
+    const look = async (hash, where) => {
       await open(hash); await settle(); await page.waitForTimeout(400);
       const m = await page.evaluate(LOOK);
       const at = where + ': ';
@@ -85,16 +83,14 @@ module.exports = {
       want(newest.test(m.lastText), at + `the newest entry is not at the bottom: "${m.lastText.slice(0, 60)}"`);
       want(m.inArea, at + 'the conversation reaches past the page area');
       want(m.sideways <= 1, at + `the window scrolls sideways by ${m.sideways} px`);
-      if (half) want(m.top > 300, at + `the conversation is not under the compact Overview (top ${m.top})`);
       // the page ends at the window's foot, above the Live bar (unless the area is at its smallest, 280 px, and the page scrolls)
       if (m.boxH > 285) want(m.scrolled === 0 && m.footBottom <= m.floor + 2, at + `the page does not end above the window foot (foot ${m.footBottom} > ${m.floor}, scrolled ${m.scrolled})`);
       if (shots) await page.screenshot({ path: `${shots}/${where.replace(/[^a-z0-9]+/gi, '-')}.png` });
       return m;
     };
 
-    // ---- A (default): the Overview ends with the last three and "Open the conversation"; the tab is beside Overview
+    // ---- the Overview ends with the last three and "Open the conversation"; the tab is beside Overview
     await layout(1440, 900, 'none', 'wide');
-    await way('a');
     await open('#ticket/' + tid); await settle();
     const tabs = await page.locator('[role="tab"]').evaluateAll(ns => ns.map(n => n.dataset.tab));
     must(tabs[0] === 'overview' && tabs[1] === 'conversation', 'A: the Conversation tab is not right beside Overview: ' + tabs.join(', '));
@@ -121,24 +117,7 @@ module.exports = {
       for (const side of ['wide', 'rail']) { await layout(w, h, 'right', side); await look('#ticket/' + tid + '?tab=conversation', `${w} A Focus 40% menu ${side === 'wide' ? 'open' : 'closed'}`); }
     }
     await layout(390, 844, 'none', 'wide'); await look('#ticket/' + tid + '?tab=conversation', '390 A');
-
-    // ---- B: the conversation is the Overview's lower half; there is no tab, and ?tab=conversation shows the Overview
-    await layout(1440, 900, 'none', 'wide');
-    await way('b');
-    await page.reload(); await settle();
-    for (const [w, h] of [[1440, 900], [1920, 1080]]) {
-      await layout(w, h, 'none', 'wide'); await look('#ticket/' + tid, `${w} B`, true);
-      await layout(w, h, 'bar', 'wide'); await look('#ticket/' + tid, `${w} B Live bar`, true);
-      for (const side of ['wide', 'rail']) { await layout(w, h, 'right', side); await look('#ticket/' + tid, `${w} B Focus 40% menu ${side === 'wide' ? 'open' : 'closed'}`, true); }
-    }
-    await layout(390, 844, 'none', 'wide'); await look('#ticket/' + tid, '390 B', true);
-    must(!(await page.locator('#ticket-tab-conversation').count()), 'B: there is still a Conversation tab');
-    must(!(await page.locator(`[data-key="overview-latest-${tid}"]`).count()), 'B: the Overview shows the last three as well');
-    // ?conversation=a in the address picks way A again for this browser
-    const url = new URL(page.url()); url.search = '?conversation=a';
-    await page.goto(url.toString()); await settle();
-    must(await page.evaluate(() => localStorage.getItem('orch.ticket.conversation')) === 'a', '?conversation=a did not choose way A');
-    await page.evaluate(() => { try { Object.keys(localStorage).filter(k => k.indexOf('orch.live.layer') === 0 || k === 'orch.nav.side' || k === 'orch.ticket.conversation').forEach(k => localStorage.removeItem(k)); } catch (e) { /* none */ } });
+    await page.evaluate(() => { try { Object.keys(localStorage).filter(k => k.indexOf('orch.live.layer') === 0 || k === 'orch.nav.side').forEach(k => localStorage.removeItem(k)); } catch (e) { /* none */ } });
     must(!problems.length, `${problems.length} problems with the conversation:\n  ${problems.join('\n  ')}`);
   },
 };

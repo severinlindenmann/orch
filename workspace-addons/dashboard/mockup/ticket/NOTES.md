@@ -318,10 +318,9 @@ carries the class. Click-through: `clickthrough/features/a-ticket-add-menu-layer
 ## O-07 improved (28 Nov, owner after the preview: "the ticket history like a chat is not there anymore, why")
 The first build of O-07 removed ORCH-777's chat-like history from the Overview and left only the plain list on
 Activity. It is back as the **Conversation** (master `.history-scroll.fill`, `.history-msg.mine`): oldest at the top,
-newest at the bottom, in its own scrolling area that ends at the window foot. Way A (default): a Conversation tab beside
-Overview; the Overview's Latest shows the last three (newest at the bottom) and "Open the conversation". Way B
-(`?conversation=b`, in the mockup and in the product): the conversation is the Overview's lower half. Mockup:
-`ticket-review.html` (tab) and `ticket-review.html?conversation=b`. Click-through: `a-ticket-conversation.cjs`.
+newest at the bottom, in its own scrolling area that ends at the window foot. It is a Conversation tab beside Overview
+(owner picked this, 28 Nov); the Overview's Latest shows the last three (newest at the bottom) and "Open the
+conversation". Mockup: `ticket-review.html` (Conversation tab). Click-through: `a-ticket-conversation.cjs`.
 
 ## O-12 improved (28 Nov, owner after the preview: "the menu to manage the asks is not nice, maybe some more drag and drop, compacter, nicer to edit")
 Tasks tab: one line per task (grip, the tick at the left, the title, one grey snippet, a word only for Working, a quiet

@@ -24,7 +24,7 @@ module.exports = {
     await open('#ticket/' + links);
     const tabs = page.getByRole('tab');
     const names = (await tabs.allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim());
-    // O-07 improved (way A, the default): the Conversation is right beside Overview
+    // O-07 improved: the Conversation is right beside Overview
     const plain = names.filter(x => !/^Conversation/.test(x));
     must(names.length === 5 && /^Conversation/.test(names[1]) && /^Overview/.test(plain[0]) && /^Tasks 2/.test(plain[1]) && /^Files/.test(plain[2]) && /^Activity/.test(plain[3]), 'the tabs are ' + names.join(', '));
     await page.getByRole('tab', { name: /Tasks/ }).click();

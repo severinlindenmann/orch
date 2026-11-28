@@ -1471,8 +1471,8 @@ function ticketDecided(t) {
   const answers = ticketReviewAnswers(t);
   return window.UI?.appliesNow && answers.length ? window.UI.appliesNow(answers, {fileUrl:(typeof reviewApi === 'function' ? reviewApi() : null)?.fileUrl || (() => ''), now:new Date(), showTicket:false}) : null;
 }
-// O-07 (owner, 28 Nov): the Overview shows the last three things that happened, one line each. Improved 28 Nov (way A of
-// the Conversation): they are the conversation's last three, newest at the bottom as there, and one clear button opens
+// O-07 (owner, 28 Nov): the Overview shows the last three things that happened, one line each. Improved 28 Nov: they
+// are the conversation's last three, newest at the bottom as there, and one clear button opens
 // the whole conversation on its own tab beside Overview.
 const OVERVIEW_EVENTS = 3;
 function convLine(t, x) {
@@ -1500,20 +1500,9 @@ function overviewLatest(t) {
 // anymore, why"). The first build of O-07 took ORCH-777's chat-like history off the Overview and kept only the plain
 // list on Activity, so it was gone. It is back as the ticket's conversation: what was asked, the helper's questions with
 // their answers, what a person or the helper said, the files they added, the tasks finished, oldest at the top and
-// newest at the bottom, in its own area that scrolls (the page does not grow) and opens at the newest line.
-// Two ways are built for the owner to pick one:
-//   A (default)  its own tab "Conversation" right beside Overview; the Overview stays compact and ends with the last
-//                three events and "Open the conversation";
-//   B            the Overview's lower half (the compact state on top, the conversation under it, scrolling inside).
-// ?conversation=a or ?conversation=b in the address chooses for this browser (as ?menu=a|b does for the menu, O-34).
-const CONV_KEY = 'orch.ticket.conversation', convMemory = {way:null};
-try { const want = typeof location === 'object' ? new URLSearchParams(location.search).get('conversation') : null; if (want === 'a' || want === 'b') { convMemory.way = want; localStorage.setItem(CONV_KEY, want); } } catch (_) { /* no address or no storage */ }
-function conversationWay() {
-  if (snapshot) return 'a';
-  let kept = convMemory.way;
-  try { kept = localStorage.getItem(CONV_KEY) || kept; } catch (_) { /* no storage: this page view's choice */ }
-  return kept === 'b' ? 'b' : 'a';
-}
+// newest at the bottom, in its own area that scrolls (the page does not grow) and opens at the newest line. It is its
+// own tab "Conversation" right beside Overview (owner picked this, 28 Nov); the Overview stays compact and ends with the
+// last three events and "Open the conversation".
 const QUESTION_LINE = /^(?:Asked|Answered) (q\d+)\b/, RESULT_LINE = /^Added file (.+)$/, TASK_DONE_LINE = /^Check (c\d+) done\b/, FILE_GROUP_MS = 10 * 60000;
 function convStoryLine(e) {
   const text = String(e?.text || '').trim();
@@ -1683,18 +1672,17 @@ function conversationDays(t, list) {
   }
   return days.map(d => h('section', {className:'history-day'}, h('h3', {className:'history-day-h'}, d.day), d.rows));
 }
-// The conversation in its own scrolling area, as tall as the room left under it in the window, above the Live bar (its
-// own tab, A; the Overview's lower half, B): the page ends at the window's foot. `fill` (A) has no heading of its own
-// (the tab names it). Under it one way to write: the ticket's chat.
-function conversationPane(t, fill) {
-  const list = fill ? conversationList(t) : conversationList(t).filter(x => x.kind !== 'asked');  // B: "What was asked" is right above it
+// The conversation in its own scrolling area, as tall as the room left under it in the window, above the Live bar: the
+// page ends at the window's foot. It has no heading of its own (the tab names it). Under it one way to write: the
+// ticket's chat.
+function conversationPane(t) {
+  const list = conversationList(t);
   const chat = !snapshot && typeof ticketChatButton === 'function' && ticketChatButton(t) && typeof tcHash === 'function'
     ? h('a', {className:'btn ghost sm', href:tcHash(t.id), 'data-key':'conversation-chat'}, iconEl('chat'), 'Write in Ticket chat') : null;
   const body = list.length ? conversationDays(t, list) : [emptyRow('Nothing said or done on this ticket yet.')];
   if (snapshot) return h('section', {className:'history-list', 'aria-label':'Conversation', 'data-key':'conversation-' + t.id}, body);
   if (list.length && typeof setTimeout === 'function') setTimeout(() => conversationStick(t.id, list.length), 0);
   return h('section', {className:'stack conversation', 'data-key':'conversation-wrap-' + t.id},
-    fill ? null : h('div', {className:'section-head'}, h('h2', {}, 'Conversation'), h('span', {className:'meta'}, list.length + (list.length === 1 ? ' entry' : ' entries'))),
     h('div', {className:'history-list history-scroll fill', role:'log', tabindex:'0', 'aria-label':'Conversation, newest at the bottom', 'data-key':'conversation-' + t.id}, body),
     chat ? h('div', {className:'history-foot', 'data-key':'conversation-foot'}, h('span', {className:'meta'}, 'Newest at the bottom.'), chat) : null);
 }
@@ -2483,7 +2471,7 @@ function ticketRequestCard(t) {
 const TAB_ALIAS = {questions:'overview', history:'activity', artifacts:'files'};
 function ticketSelectedTab(t) {
   const raw = tabFromAddress(t.id) || ticketTabs.get(t.id), tab = TAB_ALIAS[raw] || raw;
-  return ['overview', 'tasks', 'files', 'activity', ...(conversationWay() === 'a' ? ['conversation'] : [])].includes(tab) ? tab : 'overview';  // way B: the conversation is on the Overview
+  return ['overview', 'conversation', 'tasks', 'files', 'activity'].includes(tab) ? tab : 'overview';
 }
 // The answers given through the Review stack (a question answered there carries a `decision`), newest first, in the
 // shape of the kit's answer record. They show under the ticket's questions, not on a tab of their own.
@@ -2492,7 +2480,7 @@ function ticketReviewAnswers(t) {
     .map(q => ({id:'core:q:' + t.id + ':' + q.id, ticket:t.id, key:q.id, text:q.text, by:(window.DashHelpers.listedName && window.DashHelpers.listedName(q.answered_by)) || q.answered_by, via:q.via, at:q.at, card:q.card || {}, shown:q.shown, decision:q.decision}))
     .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
 }
-const ticketTabList = t => [['overview', 'Overview', null], ...(conversationWay() === 'a' ? [['conversation', 'Conversation', conversationCount(t)]] : []), ['tasks', 'Tasks', array(t.checklist).length], ['files', 'Files', ticketFileCount(t)], ['activity', 'Activity', activityRows(t, 'All').length]];
+const ticketTabList = t => [['overview', 'Overview', null], ['conversation', 'Conversation', conversationCount(t)], ['tasks', 'Tasks', array(t.checklist).length], ['files', 'Files', ticketFileCount(t)], ['activity', 'Activity', activityRows(t, 'All').length]];
 // ORCH-581 (owner picked draft E, 19 Nov): Properties shows only what is filled in. Everything empty, and every add-on
 // this ticket has not used yet, comes back from one "+ Add" menu; a pick shows its row and opens its editor. Human
 // review needed always shows (a safety switch, ORCH-424). Below 1100 px the same rail is a sheet behind a
@@ -3035,7 +3023,7 @@ function detail(t) {
   // O-07 (owner chose A, 28 Nov; this reverses ORCH-777): the Overview is one compact screen. State and whose turn it
   // is (the header), In short, the result files as rows, the tasks as one line, the last three events, and Looks good /
   // Send back under the result. The full history is on Activity, the chat on Ticket chat; the conversation (O-07
-  // improved) on its own tab (A) or as the Overview's lower half (B).
+  // improved) on its own tab beside Overview.
   const overview = [
     ticketBringBackRow(t),
     fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
@@ -3056,8 +3044,8 @@ function detail(t) {
     ticketProgressBeside(t, review || planQ ? null : overviewTasksLine(t)),
     planQ ? null : ticketParts(t, children),
     addonRows(t), ticketLinks(t),
-    // O-07 improved: way A ends with the last three and "Open the conversation"; way B has the conversation as its lower half
-    conversationWay() === 'b' ? [request, conversationPane(t, false)] : [overviewLatest(t), request]];
+    // O-07 improved: the Overview ends with the last three and "Open the conversation"
+    overviewLatest(t), request];
   return fragment(h('div', {className:'ticket-page', 'data-key':'ticket-page-' + t.id},
     parent ? h('a', {href:href(parent.id), className:'muted ticket-parent'}, (parent.release ? 'Part of the release ' : parent.epic ? 'Part of ' : 'Sub-ticket of ') + partName(parent)) : null,
     ticketStrip(t, run, fresh, planQ, menu, snapshot ? null : h('div', {className:'tabs ticket-tabs', role:'tablist', 'aria-label':'Ticket'}, tabs.map(([id, label, count]) =>
@@ -3066,7 +3054,7 @@ function detail(t) {
     h('div', {className:'columns ticket-layout' + (selected === 'files' ? ' wide' : '')},
       h('div', {className:'stack story'},
         panel('overview', 'Overview', overview),
-        conversationWay() === 'a' ? panel('conversation', 'Conversation', conversationPane(t, true)) : null,
+        panel('conversation', 'Conversation', conversationPane(t)),
         panel('tasks', 'Tasks', ticketTasksPanel(t)),
         panel('files', 'Files', artifactsPanel(t)),
         panel('activity', 'Activity', [ticketDecided(t), ticketHistoryPanel(t)])),

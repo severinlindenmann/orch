@@ -55,11 +55,11 @@ test('the request block: note, the helper-written description and the request fi
   assert.match(text(run(c, 'overviewRequest(t, "EMPTY NOTE", [])', {t:{id:'t', created_at:T0}})), /EMPTY NOTE/);
 });
 
-test('O-07: the Overview order in detail(): the result, one tasks line, the last three events (or the conversation), the request; no write box', () => {
+test('O-07: the Overview order in detail(): the result, one tasks line, the last three events, the request; no write box', () => {
   const body = source.slice(source.indexOf('function detail(t)'), source.indexOf('// ORCH-189'));
   const at = s => { const i = body.indexOf(s); assert.ok(i > 0, s); return i; };
   assert.ok(at('ticketReviewCard(t)') < at('overviewResult(t)') && at('overviewResult(t)') < at('overviewTasksLine(t)'));
-  assert.ok(at('overviewTasksLine(t)') < at('[overviewLatest(t), request]'));
+  assert.ok(at('overviewTasksLine(t)') < at('overviewLatest(t), request]'));
   assert.doesNotMatch(body, /ticketTalkCard|overviewHistory|ticketHelperDid|ticketProgress\(|ticketWidgetsCard/, 'the chat is on Ticket chat, the tasks on Tasks');
   assert.match(body, /panel\('activity', 'Activity', \[ticketDecided\(t\), ticketHistoryPanel\(t\)\]\)/, 'the answers given in Review moved to Activity with the history');
   assert.doesNotMatch(source, /function overviewHistory|function ticketTalkCard|data-ticket-talk'/);

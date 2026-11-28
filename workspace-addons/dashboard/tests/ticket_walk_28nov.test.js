@@ -53,7 +53,7 @@ test('O-07: the Overview is compact: In short, result files as rows, one tasks l
   assert.equal(nodes(latest).filter(n => n.attrs.className === 'history-event').length, 3);
   assert.match(text(keyed(all, 'overview-open-conversation')), /Open the conversation$/, 'O-07 improved: one button opens the Conversation');
   assert.ok(!all.some(n => /ticket-talk|history-msg|history-day/.test(n.attrs.className || '')), 'the chat is on Ticket chat, the history on Activity');
-  // the routes stay, and the Conversation (O-07 improved, way A) is right beside Overview
+  // the routes stay, and the Conversation (O-07 improved) is right beside Overview
   assert.deepEqual(nodes(tree).filter(n => n.attrs?.role === 'tab').map(n => n.attrs['data-tab']), ['overview', 'conversation', 'tasks', 'files', 'activity']);
   assert.equal(nodes(panelOf(tree, 'activity')).filter(n => n.attrs.className === 'ticket-event').length, 6, 'the whole history is on Activity');
 });

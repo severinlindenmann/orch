@@ -39,10 +39,9 @@
     const mine=kind==='change'&&!empty?1:0;  // the change page has a file you attached
     const tabs=el('nav','ticket-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Ticket sections');header.after(tabs);
     const panels={Overview:overview};
-    // O-07 improved (owner, 28 Nov: "the ticket history like a chat is not there anymore"): the Conversation. Way A
-    // (default) is its own tab beside Overview; ?conversation=b puts it under the compact Overview instead.
-    const wayB=new URLSearchParams(location.search).get('conversation')==='b';
-    for(const name of [...(wayB?[]:['Conversation']),'Tasks','Files','Activity']) {
+    // O-07 improved (owner, 28 Nov: "the ticket history like a chat is not there anymore"): the Conversation,
+    // its own tab beside Overview.
+    for(const name of ['Conversation','Tasks','Files','Activity']) {
       const panel=el('section','ticket-tab-panel stack');panel.id='ticket-'+name.toLowerCase();panel.hidden=true;overview.after(panel);panels[name]=panel;
     }
     const more=empty?[]:(extra[kind]||[]);
@@ -135,9 +134,8 @@
       convBox.append(day);}else convBox.append(el('p','muted','Nothing said or done on this ticket yet.'));
     const convFoot=el('div','history-foot');convFoot.append(el('span','meta','Newest at the bottom.'));const write=el('a','btn ghost sm','Write in Ticket chat');write.href='#chat';convFoot.append(write);
     const convWrap=el('section','stack conversation');
-    if(wayB){const ch=el('div','section-head');ch.append(el('h2','','Conversation'),el('span','meta',activityCount+' entries'));convWrap.append(ch);}
     convWrap.append(convBox,convFoot);
-    if(wayB)overview.append(convWrap);else panels.Conversation.append(convWrap);
+    panels.Conversation.append(convWrap);
     requestAnimationFrame(()=>{convBox.scrollTop=convBox.scrollHeight;});
     // O-07 (owner chose A, 28 Nov): the Overview is one compact screen. The task list and the history are harvested
     // above for their tabs; here they become one tasks line and the last three events with one button to Activity.
@@ -149,9 +147,9 @@
       line.append(jump('Open tasks','tasks'));taskBox.replaceWith(line);}
     if(activity&&!empty){const box=activity.closest('.story-section, section')||activity;const head=box.querySelector('.section-head');
       [...activity.children].slice(3).forEach(n=>n.remove());extraActivity?.remove();
-      // improved 28 Nov: the last three (newest at the bottom) and one clear button to the Conversation (way A); way B shows the conversation itself
-      if(wayB)box.remove();else{[...activity.children].reverse().forEach(n=>activity.append(n));
-        if(head){head.replaceChildren(el('h2','','Latest'));const b=jump('Open the conversation','conversation');b.className='btn outline sm';head.append(b);}}}
+      // improved 28 Nov: the last three (newest at the bottom) and one clear button to the Conversation
+      [...activity.children].reverse().forEach(n=>activity.append(n));
+      if(head){head.replaceChildren(el('h2','','Latest'));const b=jump('Open the conversation','conversation');b.className='btn outline sm';head.append(b);}}
     // All entry points use the same viewer and the actual ticket file.
     overview.querySelectorAll('a[href="../previews/viewer.html"], .preview-expand, a[href="#open"]').forEach(a=>{a.dataset.ticketPreview='';a.href=files[kind]?.path||'#';});
     overview.querySelectorAll('a[href="#download"]').forEach(a=>{a.href=files[kind].path;a.download='';});
