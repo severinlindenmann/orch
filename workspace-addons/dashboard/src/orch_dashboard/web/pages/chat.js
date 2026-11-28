@@ -185,8 +185,8 @@ function chatList() {
   const rows = [helperRow, ...dmRows, ...groupRows, ...doneRows];
   rows.forEach(row => { row.hidden = !row.textContent.toLowerCase().includes(query); });
   const heading = (text, list) => list.length && list.some(row => !row.hidden) ? h('h2', {}, text) : null;
-  return h('aside', {className:'chat-list', 'aria-label':'Chats', 'data-key':'chat-list'},
-    h('div', {className:'chat-list-head'}, h('h1', {className:'chat-list-title', 'data-key':'chat-list-title'}, 'Chats'),
+  return h('aside', {className:'chat-list', 'aria-label':'Chat', 'data-key':'chat-list'},
+    h('div', {className:'chat-list-head'}, h('h1', {className:'chat-list-title', 'data-key':'chat-list-title'}, 'Chat'),
       snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-chat-action':'contacts', 'data-key':'new-chat'}, iconEl('plus'), 'New chat')),
     chatSearch(), helperRow, h('hr', {className:'chat-list-rule'}),
     heading('Workspaces', dmRows), dmRows, dmRows.length ? null : chatDmPending(), heading('Groups', groupRows), groupRows,
@@ -257,7 +257,7 @@ function chatHeader(g) {
   const title = g?.title || (!g && chatUi.filter === 'phone' ? 'Your phone' : (agent && !chatConversation().length ? 'New conversation with your helper' : CHAT_HELPER));
   const helper = !g, others = g ? chatObjects(g.members).filter(m => m.ws !== 'you').length : 0;
   return h('header', {className:'chat-thread-head', 'data-key':'thread-head'},
-    h('div', {className:'chat-head-top'}, chatButton('‹ Chats', 'back', {className:'chat-button chat-back'}),
+    h('div', {className:'chat-head-top'}, chatButton('‹ Chat', 'back', {className:'chat-button chat-back'}),
       helper ? chatHelperPic() : null,
       h('div', {className:'chat-head-text'}, h('h2', {'data-key':'chat-title', tabindex:'-1'}, clean(title)),
         g ? chatText('p', 'chat-head-meta', 'Group · ' + others + (others === 1 ? ' workspace' : ' workspaces')) : chatPresenceLine()),
@@ -1039,7 +1039,7 @@ function chatDmLine(m, prev, c, title, last) {
 function chatDmThread() {
   const ws = chatUi.open, c = chatDmContact(ws), title = c?.name || chatDmNames.get(ws) || 'Workspace', messages = chatDmMessages(ws);
   return h('div', {className:'chat-main', 'data-key':'dm-' + ws},
-    h('header', {className:'chat-thread-head'}, h('div', {className:'chat-head-top'}, chatButton('‹ Chats', 'back', {className:'chat-button chat-back'}), chatAvatar(c || title),
+    h('header', {className:'chat-thread-head'}, h('div', {className:'chat-head-top'}, chatButton('‹ Chat', 'back', {className:'chat-button chat-back'}), chatAvatar(c || title),
       // The name once; under it ONE line about the workspace (its description, then small tags). No repeated name.
       h('div', {className:'chat-head-text'}, h('h2', {'data-key':'chat-title', tabindex:'-1'}, clean(title)),
         c?.description ? chatText('p', 'chat-muted chat-head-meta chat-desc', clean(c.description)) : null,

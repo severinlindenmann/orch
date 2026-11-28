@@ -116,7 +116,7 @@ function linkRow(t, link, removable) {
   const v = link.view, url = safeHref(link.url);
   return h('div', {className:'lk-row', 'data-key':'link-' + link.url},
     h('a', {className:'lk', href:url, target:'_blank', rel:'noopener noreferrer', title:url}, linkTile(v), h('span', {className:'t'}, h('b', {}, oneLine(clean(v.title), 200)), linkSub(v, url)), linkStatus(v.status), artMark(t, link.url), h('span', {className:'ext'}, iconEl('external'))),
-    removable && !snapshot ? h('button', {type:'button', className:'btn ghost icon xs lk-x', title:'Remove this reference', 'aria-label':'Remove reference ' + clean(v.title), 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':link.n || array(t.refs).indexOf(link) + 1}, iconEl('x')) : null);
+    removable && !snapshot ? h('button', {type:'button', className:'btn ghost icon xs lk-x', title:'Remove this link', 'aria-label':'Remove link ' + clean(v.title), 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':link.n || array(t.refs).indexOf(link) + 1}, iconEl('x')) : null);
 }
 // add-ons that are on, have a refresh act and own a link on this ticket
 const refreshers = t => addons().filter(a => array(a.acts).includes('refresh') && webLinks(t).some(l => l.view.addon === a.name));
@@ -170,7 +170,7 @@ function refRow(t, link, sep) {
     if (!snapshot && !link.local) { tag = 'button'; Object.assign(attrs, {type:'button', 'data-action':link.kind === 'artifact' ? 'file-preview' : 'ref-preview', 'data-ticket':link.kind === 'artifact' ? link.ticket : t.id, 'data-kind':'artifacts', 'data-name':link.name, 'data-n':n}); }
   } else { const url = safeHref(link.url); if (url) Object.assign(attrs, {href:url, target:'_blank', rel:'noopener noreferrer'}), tag = 'a'; }
   const row = h(tag, attrs, refMark(link, link.view), m.key ? h('span', {className:'ref-key'}, m.key) : null, h('span', {className:'ref-text'}, m.title), h('span', {className:'ref-state' + (m.tone ? ' ' + m.tone : '')}, m.state));
-  const x = snapshot ? null : h('button', {type:'button', className:'ref-x', title:'Remove this reference', 'aria-label':'Remove reference ' + m.title, 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':n}, iconEl('x'));
+  const x = snapshot ? null : h('button', {type:'button', className:'ref-x', title:'Remove this link', 'aria-label':'Remove link ' + m.title, 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':n}, iconEl('x'));
   return h('li', {className:sep ? 'ref-sep' : '', 'data-key':'ref-' + n}, row, x);
 }
 function refRows(t) {
@@ -182,10 +182,10 @@ function linksCard(t) {
   if (!rows.length && !adding(t, 'links')) return null;
   const refresh = snapshot ? [] : refreshers(t);
   return h('section', {className:'links-card', 'data-key':'links-card'},
-    h('h2', {className:'ref-head'}, 'References', rows.length ? h('span', {}, '· ' + rows.length) : null,
+    h('h2', {className:'ref-head'}, 'Links', rows.length ? h('span', {}, '· ' + rows.length) : null,
       refresh.map(a => h('button', {type:'button', className:'btn ghost xs', title:'Update titles and state (' + addonLabel(a) + ')', 'data-action':'link-refresh', 'data-addon':a.name, 'data-ticket':t.id, 'data-key':'link-refresh-' + a.name}, iconEl('refresh'), refresh.length > 1 ? addonLabel(a) : 'Refresh'))),
     h('ul', {className:'ref-list'}, refRows(t),
-      snapshot ? null : h('li', {'data-key':'add-link-' + t.id}, h('button', {type:'button', className:'ref-row ref-add', 'data-action':'link-add', 'data-ticket':t.id}, iconEl('plus'), h('span', {className:'ref-text'}, 'Add reference')))));
+      snapshot ? null : h('li', {'data-key':'add-link-' + t.id}, h('button', {type:'button', className:'ref-row ref-add', 'data-action':'link-add', 'data-ticket':t.id}, iconEl('plus'), h('span', {className:'ref-text'}, 'Add link')))));
 }
 function referenceRow(t, ref, removable) {
   const other = ticketOf(ref.ticket), n = ref.n || array(t.refs).indexOf(ref) + 1;
@@ -198,12 +198,12 @@ function referenceRow(t, ref, removable) {
     tag = 'button'; Object.assign(attrs, {type:'button', 'data-action':ref.kind === 'artifact' ? 'file-preview' : 'ref-preview', 'data-ticket':ref.kind === 'artifact' ? ref.ticket : t.id, 'data-kind':'artifacts', 'data-name':ref.name, 'data-n':n});
   }
   return h('div', {className:'lk-row'}, h(tag, attrs, iconEl(ref.kind === 'ticket' ? 'ticket' : 'file'), h('span', {className:'t'}, h('b', {}, title), h('span', {className:'lk-sub'}, sub))),
-    removable && !snapshot ? h('button', {type:'button', className:'btn ghost xs', 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':n, 'aria-label':'Remove reference'}, '×') : null);
+    removable && !snapshot ? h('button', {type:'button', className:'btn ghost xs', 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':n, 'aria-label':'Remove link'}, '×') : null);
 }
 async function startLinkAdd(control) {
   const t = ticketOf(control.dataset.ticket);
   if (!t) return;
-  const {d, actions} = dialog('Add reference', 'dialog');
+  const {d, actions} = dialog('Add link', 'dialog');
   const tabs = el('div', 'tabs'), body = el('div', 'stack'), err = el('p', 'bad');
   let target = '', mode = 'Ticket';
   const draw = async label => {
@@ -248,7 +248,7 @@ async function startLinkAdd(control) {
   tabs.setAttribute('role', 'tablist'); tabs.classList.add('ref-tabs');
   ['Ticket', 'Web address', 'File', 'Result'].forEach(label => { const tab = button(label, 'ghost', () => draw(label)); tab.setAttribute('role', 'tab'); tabs.append(tab); });
   const addBtn = button('Add', 'primary', async () => {
-    if (!target) { err.textContent = 'Choose a reference first.'; return; }
+    if (!target) { err.textContent = 'Choose a link first.'; return; }
     const result = await act('ref.add', {ticket:t.id, target});
     if (!result.ok) { err.textContent = result.text; return; }
     window.orch.close(d);
@@ -276,7 +276,7 @@ async function showProjectFile(url, heading) {
   try {
     const r = await fetch(url);
     if (!r.ok) { stage.textContent = await r.text(); return; }
-    if ((r.headers.get('Content-Type') || '').startsWith('image/')) { const img = el('img'); img.src = url; img.alt = 'Reference'; stage.append(img); }
+    if ((r.headers.get('Content-Type') || '').startsWith('image/')) { const img = el('img'); img.src = url; img.alt = 'Link'; stage.append(img); }
     else { const pre = el('pre'); pre.textContent = await r.text(); stage.append(pre); }
   } catch (_) { stage.textContent = 'This file could not be loaded. Close it and open it again.'; }
 }
@@ -521,11 +521,11 @@ const artifactCount = t => artifactEntries(t).length + linkRows(t).length;
 function linkGroups(links) {
   const groups = new Map();
   for (const l of links.slice().sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))) {
-    const g = 'References';
+    const g = 'Links';
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g).push(l);
   }
-  return [...groups].sort(([a], [b]) => Number(a === 'References') - Number(b === 'References'));
+  return [...groups].sort(([a], [b]) => Number(a === 'Links') - Number(b === 'Links'));
 }
 // Preview text is cached by file revision; snapshot copies never request local files.
 const ticketPreviewText = new Map(), ticketPreviewDone = new Map(), ticketPreviewPending = new Set();
@@ -2154,7 +2154,7 @@ function propertiesAddMenu(t, parent) {
   const props = [
     [!parent, 'partOf', 'Part of'], [!hasValue(t, 'owner'), 'owner', 'Owner'], [!hasValue(t, 'due'), 'due', 'Due'],
     [!hasValue(t, 'done_when'), 'done_when', 'Done when'], [!t.release, 'release', 'Mark as a release'],
-    [!prioritySet(t), 'priority', 'Priority'], [!modelChoice(t), 'model', 'Helper strength'], [!t.kind?.name, 'kind', 'Kind'], [!referenceRows(t).length, 'links', 'Reference']]
+    [!prioritySet(t), 'priority', 'Priority'], [!modelChoice(t), 'model', 'Helper strength'], [!t.kind?.name, 'kind', 'Kind'], [!referenceRows(t).length, 'links', 'Link']]
     .filter(([missing, key]) => missing && !adding(t, key)).map(([, key, label]) => item(key, label));
   const fromAddons = addons().filter(a => addonEditable(a) && !addonUsed(t, a) && !adding(t, 'addon:' + a.name))
     .map(a => item('addon:' + a.name, clean(a.ticket_fields.section) || addonLabel(a)));
