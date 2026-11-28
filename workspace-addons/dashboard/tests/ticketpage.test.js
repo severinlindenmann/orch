@@ -381,7 +381,7 @@ test('O-12 improved: a task is edited in place; what was typed survives render()
   assert.equal(ui.input.attrs['data-key'], 'task-edit-t_test-c1');
   assert.equal(ui.input.value, 'Try this');
   assert.equal(ui.row.attrs.draggable, null, 'a row being edited is not dragged');
-  ui.input.value = 'Try that'; ui.input.listeners.input(); ui.input.listeners.focus();
+  ui.input.value = 'Try that'; ui.input.listeners.input(); ui.input.listeners.focusin();
   assert.ok(locks.has('task-edit-t_test-c1'), 'the field is not redrawn while it is used');
   ui = draw();  // the background refresh
   assert.equal(ui.input.value, 'Try that');
@@ -410,7 +410,7 @@ test('O-12 improved: a task is edited in place; what was typed survives render()
   await new Promise(r => setImmediate(r));
   assert.equal(calls.pop()[1].text, 'Try it twice');
   // a task removed while it was edited leaves no lock behind
-  draw().title.onclick(); ui = draw(); ui.input.listeners.focus();
+  draw().title.onclick(); ui = draw(); ui.input.listeners.focusin();
   t.checklist = [{id:'c2', text:'Then that', done:false}];
   c.taskRows(t);
   assert.ok(!locks.has('task-edit-t_test-c1'));

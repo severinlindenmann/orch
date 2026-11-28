@@ -2156,7 +2156,7 @@ def test_a_new_tickets_files_are_kept_as_the_request_and_a_later_file_is_not(ws,
 
 
 def test_w043_turn_on_is_orch_resume_by_the_person_and_takes_no_arguments():
-    argv = actions.build_argv("automation.resume", {})
+    argv = actions.build_argv("pause.resume", {})
     assert argv[0] == "resume" and argv[argv.index("--by") + 1].startswith("human:")
     with pytest.raises(actions.BadRequest):
-        actions.build_argv("automation.resume", {"ticket": "t_abcdef"})
+        actions.build_argv("pause.resume", {"ticket": "t_abcdef"})

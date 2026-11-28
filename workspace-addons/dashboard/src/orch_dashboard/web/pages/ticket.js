@@ -1079,7 +1079,7 @@ function taskEditBox(t, task) {
     'aria-label':reason ? "Why not? Optional. Enter marks it Won't do, Esc goes back" : 'Task. Enter saves, Esc cancels', placeholder:reason ? "Why not? (optional) · Enter: Won't do · Esc: back" : 'Task'});
   box.value = taskEdit.value;
   box.addEventListener('input', () => { taskEdit.value = box.value; });
-  box.addEventListener('focus', () => locks.add(key));
+  box.addEventListener('focusin', () => locks.add(key));  // focusin, as the rule test of the page code wants (test_views)
   box.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); taskEditSave(tid, cid); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); taskEditEnd(); }

@@ -190,7 +190,7 @@ test('W-043: a paused automation is one line on top with Turn on (one click, orc
   assert.equal(page.children[1], line, 'right under the heading, above every card');
   assert.doesNotMatch(text(line), /orch resume/, 'no command to type');
   await buttons(line)[0].onclick();
-  assert.deepEqual(JSON.parse(JSON.stringify(c.acts)), [['automation.resume', {}]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(c.acts)), [['pause.resume', {}]]);
   assert.equal(nodes(c.reviewPage()).find(n => n.attrs?.['data-key'] === 'review-paused'), undefined, 'gone at once');
   assert.equal(ctx({review:{cards:[]}}).reviewPausedLine(), null);
   assert.equal(ctx({paused:{reason:''}, review:{cards:[]}}, {snapshot:true}).reviewPausedLine(), null, 'never in a shared copy');

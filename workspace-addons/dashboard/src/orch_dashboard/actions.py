@@ -697,8 +697,8 @@ def _reviewer_mode_set(a):
     return ["config", "set", "workflow.reviewer_mode", "propose" if a["on"] else "accept"], [], []
 
 
-def _automation_resume(a):
-    """Review > "Automation is paused" > Turn on (W-043): `orch resume`; a plain click, nothing typed."""
+def _pause_resume(a):
+    """Review > the paused line > Turn on (W-043): `orch resume`; a plain click, nothing typed."""
     _only(a, ())
     return ["resume"], [], []
 
@@ -1604,7 +1604,7 @@ OPS = {
     "auto_reviewer.set": _auto_reviewer_set,
     "reviewer_mode.set": _reviewer_mode_set,
     "away.set": _away_set,
-    "automation.resume": _automation_resume,
+    "pause.resume": _pause_resume,
     "review.undo": _review_undo,
     "live.set": _live_set,
     "diag.set": _diag_set,

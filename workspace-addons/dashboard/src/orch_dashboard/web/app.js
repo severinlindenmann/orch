@@ -506,7 +506,7 @@ globalThis.addEventListener?.('message', e => {
   if ((e.origin !== location.origin && !chan) || e.data?.orch !== 'needs-count' || !state) return;
   if (e.source && e.source === needsCountFrame()) postNeedsCount(needsYouTotal());
 });
-// Touch sizes follow the window, never the frame (W-001, W-006): a framed add-on page beside the Focus panel is narrower
+// Touch sizes follow the window, never the frame (W-001, W-006): a framed add-on page beside the right panel is narrower
 // than a phone, but the window is a wide one with a mouse. The dashboard tells each frame whether the window is wide
 // (kit/frame.js marks its page, the kit's 44 px touch rules stand down there): when the frame asks, when it has
 // loaded, and when the window crosses the phone width. A yes or no only, to this page's own frames.

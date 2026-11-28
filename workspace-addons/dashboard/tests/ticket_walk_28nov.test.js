@@ -261,8 +261,15 @@ test('O-08: + Add opens a choice at once; the box of Done when is named "Done wh
   // opening tries a bounded number of times while the master select wraps the new select, then gives up to plain focus
   let focused = 0, timers = 0;
   c.setTimeout = fn => { timers++; fn(); };
-  vm.runInContext('propChoiceOpen', c)({id:'t_one'}, 'kind', {closest:() => null, focus() { focused++; }});
+  vm.runInContext('propChoiceOpen', c)({id:'t_one'}, 'kind', {value:'', closest:() => null, focus() { focused++; }});
   assert.equal(timers, 10); assert.equal(focused, 1);
+  // a choice made while it waited (or a row that is gone): the list is not opened late over + Add
+  timers = 0; focused = 0;
+  const picked = {value:'', closest:() => null, focus() { focused++; }};
+  c.setTimeout = fn => { timers++; picked.value = 'small_bug'; fn(); };
+  vm.runInContext('propChoiceOpen', c)({id:'t_one'}, 'kind', picked);
+  assert.equal(timers, 1); assert.equal(focused, 0);
+  vm.runInContext('propChoiceOpen', c)({id:'t_one'}, 'kind', {value:'', isConnected:false, closest:() => { throw new Error('a row that is gone was asked'); }});
 });
 
 test('a live row cut short while the page shows the ticket keeps the last whole copy, never a loading skeleton (ORCH-522)', () => {

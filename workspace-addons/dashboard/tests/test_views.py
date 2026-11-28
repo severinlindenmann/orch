@@ -357,6 +357,11 @@ def test_page_code_names_no_addon_and_has_no_blinking_needs():
     js = (webjs.all_js() + (WEBDIR / "style.css").read_text()).replace(".focus(", ".(").replace(":focus", ":")
     # the one named exception: shared-link controls are for the built-in publish add-on only (security review)
     js = re.sub(r"const isPublish = .*\n", "", js)
+    # W-043 (owner, 28 Nov): the core's brake (`orch pause`, AGENTS R8.6 "stops all automation") is shown in those plain
+    # words on Review. These two sentences are the page's words for the core, never the add-on's name
+    for words in ("'Automation is paused'", "'Automation is on again'"):
+        assert words in js, words
+        js = js.replace(words, "''")
     for name in ("scheduler", "automation", "focus", "publish", "wiki"):
         assert not re.search(rf"\b{name}\b", js, re.IGNORECASE), name
     # "relay" is plain product wording on the Phone & workspaces tab (accepted draft): the code never names the add-on

@@ -517,7 +517,7 @@ function reviewDrawList() {
   const queue = typeof document === 'object' && document.querySelector ? document.querySelector('[data-review-queue]') : null;
   reviewDrawSide(queue, reviewDeck, false);  // a click in the list itself: the rows stay where the person put them
 }
-// O-04 D: under 721 px, or beside the Focus panel when the page area is tight, the list comes after the card in the
+// O-04 D: under 721 px, or beside the right panel when the page area is tight, the list comes after the card in the
 // page's own scroll (the shell marks those with data-live-narrow / data-live-stack); wider, it stands beside the card.
 function reviewNarrow() {
   if (typeof document !== 'object' || !document.body) return false;
@@ -619,7 +619,7 @@ function reviewAcceptedCard() {
   if (!rows.length) return null;
   return card('review-accepted', 'What the Reviewer did', '', rows.map(reviewAcceptedRow));
 }
-// W-043: questions that closed by themselves today because their cause is gone (a helper or the automation took its
+// W-043: questions that closed by themselves today because their cause is gone (a helper or orch itself took its
 // own question back, with the reason): Answered says so in one line each.
 function reviewClosedRows() {
   const day = v => { const d = new Date(v); return Number.isNaN(d.getTime()) ? '' : d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); };
@@ -635,12 +635,12 @@ function reviewClosedCard() {
       h('p', {className:'meta'}, clean(q.text || '')),
       h('p', {className:'meta'}, 'Closed by itself · ' + clean(q.taken_back.reason || 'its cause is gone'))))));
 }
-// W-043: a paused automation is one line on top (never a card per ticket), with the click that turns it on again.
+// W-043: a paused workspace (orch pause) is one line on top (never a card per ticket), with the click that turns it on again.
 let reviewResuming = false;
 async function reviewResume() {
   if (snapshot || reviewResuming) return null;
   reviewResuming = true; render();
-  const r = await act('automation.resume', {});
+  const r = await act('pause.resume', {});
   reviewResuming = false;
   window.orch.toast(r.ok ? 'Automation is on again' : String(r.text || 'Could not turn it on. Try again.').slice(0, 200), r.ok ? 'ok' : 'error');
   if (r.ok && state) state.paused = null;
@@ -969,7 +969,7 @@ function reviewSetWaiting(main, deck) {
 function mountReview(main) {
   // the list's place and the place of the Waiting / Answered switch are filled once and left alone by the paint
   main.querySelectorAll('[data-review-side],[data-review-nav]').forEach(s => { if (!mounts.has(s)) mounts.set(s, {destroy() {}}); });
-  // a list place the paint just made (the window crossed a width, the Focus panel opened) is drawn from the deck on screen
+  // a list place the paint just made (the window crossed a width, the right panel opened) is drawn from the deck on screen
   main.querySelectorAll('[data-review-queue]').forEach(q => { if (!q.childNodes?.length && reviewDeck) reviewDrawSide(q, reviewDeck); });
   reviewKeepPlace(main);
   // the one-click question rows: the paint leaves a mounted host alone; its card redraws only when the question changes
@@ -1006,7 +1006,7 @@ function reviewKeepPlace(main) {
     // the keyboard moves only when the panel opens or closes; a panel that follows the next card leaves it on the deck
     const to = reviewPanelWas == null ? '' : open && !reviewPanelWas ? '[data-key="review-ticket-close"]' : !open && reviewPanelWas ? '[data-review-host] .swipe-more summary' : '';
     reviewPanelWas = open;
-    if (to) setTimeout(() => (main.querySelector(to) || main.querySelector('#deck'))?.focus?.({preventScroll:true}), 0);
+    if (to) setTimeout(() => (main.querySelector(to) || main.querySelector('#deck'))?.focus({preventScroll:true}), 0);
   }
 }
 // W-039 improved 28 Nov (owner: "add some animation when open something"): what a person opens on Review comes in
@@ -1072,7 +1072,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
     if (reviewCloseTicket()) e.preventDefault();
   });
 }
-// The list changes its place when the page area crosses a width or the Focus panel opens beside it. The shell writes
+// The list changes its place when the page area crosses a width or the right panel opens beside it. The shell writes
 // its marks again at every paint (pages/live-layer.js liveLayerPad), and a watcher sees every write: the page is drawn
 // again only when the layout really differs from the one on screen, so a paint can never start the next paint.
 function reviewLayoutChanged() {

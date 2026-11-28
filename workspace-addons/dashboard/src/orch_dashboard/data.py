@@ -1867,7 +1867,7 @@ def _answered_newest(root: Path, orch_bin: str | None):
 
 
 def load_paused(root: Path) -> dict | None:
-    """W-043: {"reason": str} while automation is paused in this workspace (`orch pause`, core's brake), else
+    """W-043: {"reason": str} while the workspace is paused (`orch pause`, core's brake), else
     None. The Review page says it in one line on top with Turn on. A plain file read, never an error."""
     try:
         from orch import brake

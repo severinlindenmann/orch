@@ -51,7 +51,8 @@ function check(cond, msg) { if (!cond) throw new Error(msg); }
 
     // O-07 (owner, 28 Nov): the whole history is on the Activity tab
     await p.goto(base + '/#ticket/' + tid + '?tab=activity');
-    await p.getByText('Book the table at Rossi', { exact: false }).first().waitFor({ timeout: T });
+    // the question's words are also in the tabs that are not shown: wait for the Activity lines themselves
+    await p.locator('#ticket-panel-activity .ticket-event').filter({ hasText: 'Answered a question' }).first().waitFor({ timeout: T });
     await p.waitForTimeout(800);
     const text = await p.locator('body').innerText();
     // each name on its own line: Max on the answer to the card, Lea on the line her text made

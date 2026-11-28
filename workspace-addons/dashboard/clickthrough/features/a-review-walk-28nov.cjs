@@ -8,7 +8,7 @@
 // - W-043: a paused automation is one line on top; "Turn on" turns it on again (orch resume) with one click.
 module.exports = {
   name: 'Review: card first, five rows with Next five and All, no Compare, the paused line with Turn on',
-  covers: ['automation.resume', 'page:review'],
+  covers: ['pause.resume', 'page:review'],
   async run({page, open, reload, act, orch, orchAsPerson, python, until, must, shot}) {
     const made = [];
     try { await walk(); } finally { tidy(); }
@@ -171,7 +171,7 @@ module.exports = {
     must(words.includes('Automation is paused: Disk almost full.') && !/orch resume/.test(words), 'the paused line: ' + words);
     must(await page.evaluate(() => { const l = document.querySelector('[data-key="review-paused"]'), m = document.querySelector('[data-key="review-layout"]'); return l.getBoundingClientRect().bottom <= m.getBoundingClientRect().top; }), 'the line is not on top');
     await shot('paused');
-    await act('automation.resume', () => line.getByRole('button', {name:'Turn on'}).click());
+    await act('pause.resume', () => line.getByRole('button', {name:'Turn on'}).click());
     await line.waitFor({state:'detached'});
     must(JSON.parse(orchAsPerson('resume', '--json')).was_paused === false, 'automation is still paused after Turn on');
     await reload();
