@@ -220,10 +220,8 @@ async function groupsPage(v){
    el('div',{class:'group-body'},el('section',{},el('h3',{},'Members'),members.length?members.map(w=>el('div',{class:'member-row'},uiIcon('workspace'),el('span',{class:'grow'},w.name),moveSel(w))):el('p',{class:'meta muted'},'No workspaces yet.'),addSel.options.length>1?addSel:null),
     el('section',{},el('h3',{},'Members get'),el('div',{class:'defaults'},kinds),Object.values(g.gives||{}).some(n=>Number(n)>0)?el('p',{class:'meta muted'},'Now: '+givesText(g.gives)):null,el('label',{class:'talk-row'},talk,el('span',{},'Workspaces in this group may message each other',el('small',{},'Messages and files, both ways.'))))))};
  const loose=workspaces.filter(w=>!w.group);
- show(...head('','Groups'),sub('Put workspaces together, like Private, Work or Marketing team. Members get the group’s shared tools.'),
-  sub('A tool you add later goes to every member when its kind is ticked. Leaving a group takes nothing away.'),
-  sub('Tasks and Start work stay under Who can do what.'),
-  groupList.some(g=>Object.values(g.gives||{}).some(n=>Number(n)>0))?null:sub('No shared tools yet.'),
+ show(...head('','Groups'),el('div',{class:'page-intro'},sub('Put workspaces together, like Private, Work or Marketing team. Members get the group’s shared tools. Tasks and Start work stay under Who can do what.'),
+   el('p',{class:'meta muted'},'A tool you add later goes to every member when its kind is ticked. Leaving a group takes nothing away.'+(groupList.some(g=>Object.values(g.gives||{}).some(n=>Number(n)>0))?'':' No shared tools yet.'))),
   el('section',{class:'card'},newForm),...(groupList.length?groupList.map(card):[panel('Groups',empty('No groups yet','A new workspace always goes into a group. Create one here or when you add a workspace.'))]),
   loose.length?panel('Not in a group · '+loose.length,...loose.map(w=>{const s=el('select',{'aria-label':'Move '+w.name+' to a group'},el('option',{value:''},'Move to group…'),groupList.map(x=>el('option',{value:x.id},x.name)));s.onchange=async()=>{if(!s.value)return;s.disabled=true;try{await api('/workspaces/'+enc(w.id),'PATCH',{group:s.value});toastUndo(w.name+' moved to '+groupById(s.value).name+'.');await route()}catch(e){s.disabled=false;showError(null,e)}};return el('div',{class:'card-row member-row'},uiIcon('workspace'),el('span',{class:'grow'},w.name),groupList.length?s:null)})):null);
 }
@@ -274,12 +272,14 @@ const clock=v=>{const d=new Date(v);return isNaN(d)?'':d.toLocaleTimeString([], 
 // O-31 (B): one list of one-line rows, loaded page by page and by day, with search; P-015: progress hidden by default.
 const ticketLabel=m=>{const t=body(m)?.update?.title;return typeof t==='string'&&t.trim()?t.trim():m.ticket||''};
 // The admin API supplies only the acknowledgement flag, not a pickup timestamp.
+// How long a message has waited, short: '4 min', '3 h', '1 d' (the full time stays in the row's title).
+function since(v){const d=new Date(typeof v==='number'&&v<1e12?v*1000:v);if(isNaN(d))return time(v);const s=Math.max(0,(Date.now()-d)/1000);if(s<3600)return Math.max(1,Math.round(s/60))+' min';if(s<86400)return Math.round(s/3600)+' h';return Math.round(s/86400)+' d'}
 function deliveryLabel(m){
  if(m.to==='phones'||/^ph_/.test(m.to)||phoneList.some(p=>p.id===m.to))return 'Sent to phone';
  if(m.acked)return 'Picked up';
- return 'Waiting since '+time(m.created_at);
+ return 'Waiting since '+since(m.created_at);
 }
-function deliveryState(m){const label=deliveryLabel(m),waiting=label.startsWith('Waiting');return el('span',{class:'status'+(waiting?'':' muted'),title:label},waiting?el('span',{class:'dot needs'}):null,label)}
+function deliveryState(m){const label=deliveryLabel(m),waiting=label.startsWith('Waiting');return el('span',{class:'status'+(waiting?'':' muted'),title:waiting?'Waiting since '+time(m.created_at):label},waiting?el('span',{class:'dot needs'}):null,label)}
 function messageLine(m){
  const first=readable(m).split('\n')[0],kind=!['text','file'].includes(m.type)?typeLabel[m.type]||'Update':'',tl=ticketLabel(m);
  const a=el('a',{href:'#messages?open='+enc(m.id),class:'msg-line','data-msg':m.id,onclick:e=>{e.preventDefault();setParams({open:m.id},true)}},
@@ -399,11 +399,11 @@ async function signaturesPage(v){
   return el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},w.name),sub('New signature '),fp(p),sub(lost?'Not confirmed with its old signature: a lost computer, or someone else. Check with the workspace owner before you approve.':'Confirmed with its old signature. Requested '+ago(p.requested_at)+'.')),
    lost?el('span',{class:'chip danger'},'Without the old signature'):el('span',{class:'chip warning'},'Changed'),
    el('div',{class:'actions'},sigAct(w,'approve','Approve','Approving…','Approved. The new signature is now in use.',main?'primary':'small',p),sigAct(w,'reject','Keep current','Keeping…','Kept the current signature.','small',p)))});
- const search=input('signatureSearch',hashState().params.get('q')||'',{type:'search',autocomplete:'off',placeholder:'Workspace name'}),list=el('div');
+ const search=input('signatureSearch',hashState().params.get('q')||'',{type:'search',autocomplete:'off',placeholder:'Workspace name'}),list=el('div',{class:'compact-list'});
  function draw(){
   const matches=rows.filter(w=>w.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())).sort((a,b)=>Number(a.key?.state==='active')-Number(b.key?.state==='active')||a.name.localeCompare(b.name));
   list.replaceChildren(...(matches.length?matches.map(w=>{const k=w.key;
-   const open=()=>sheet(w.name,k?sigChip(k.state):sub(unsignedLabel),k?el('pre',{class:'copy-box full'},k.fingerprint||'—'):sub('No signature yet: this workspace has not updated orch.'),k?sub('Since '+time(k.registered_at)):null,
+   const open=()=>sheet(w.name,el('div',{class:'row'},k?sigChip(k.state):el('span',{class:'chip outline'},unsignedLabel)),k?el('pre',{class:'copy-box full'},k.fingerprint||'—'):sub('No signature yet: this workspace has not updated orch.'),k?sub('Since '+time(k.registered_at)):null,
     ...(w.ended||[]).map(e=>el('div',{},sub('Earlier · '+(SIG_STATE[e.state]||[e.state])[0]+' · '+time(e.at)),el('pre',{class:'copy-box full'},e.fingerprint||'—'))));
    return el('div',{class:'card-row'},el('button',{type:'button',class:'ghost connection-row grow','aria-label':'Open '+w.name,onclick:open},el('span',{class:'grow'},w.name),k?sigChip(k.state):el('span',{class:'chip outline'},unsignedLabel)),
     k&&k.state==='active'?moreMenu(w.name,button('Block this signature',async()=>{if(!await confirmDialog('Block the signature of '+w.name+'?','Its messages are refused until you approve a new signature. Use this when its computer is lost or taken over.','Block'))return;await api('/signing-keys/'+enc(w.workspace)+'/block','POST',{key_id:k.key_id});toast('Signature blocked');await route();focusMain()},'ghost danger')):null)
@@ -590,9 +590,9 @@ async function problemsPage(v){
   const f=filterNow(),rows=items.filter(p=>f==='all'||p.status===f).sort((a,b)=>(PROBLEM_ORDER[a.status]??3)-(PROBLEM_ORDER[b.status]??3));
   tabs.replaceChildren(...PROBLEM_FILTERS.map(([k,l])=>el('button',{type:'button','aria-pressed':String(k===f),onclick:()=>{setParams({f:k==='new'?'':k,open:''});draw()}},l,el('sup',{},String(count(k))))));
   const other=PROBLEM_FILTERS.filter(([k])=>k!==f&&k!=='all'&&count(k));
-  list.replaceChildren(el('div',{class:'card-h'},el('h2',{tabindex:'-1'},PROBLEM_FILTERS.find(([k])=>k===f)[1]+' · '+rows.length)),...(rows.length?rows.map(p=>el('a',{class:'card-row quiet-link',href:'#problems?open='+enc(p.id),'data-row':'','data-problem':p.id,onclick:e=>{e.preventDefault();setParams({open:p.id},true)}},el('div',{class:'grow'},el('h3',{},p.note||'No description'),
-   sub('From '+p.from_name+' · '+time(p.shared_at)+(p.attachments?' · '+p.attachments+(p.attachments===1?' added file':' added files'):'')),
-   el('div',{class:'row meta muted'},p.about==='feature'?el('span',{class:'chip'},FEATURE_LABEL):null,el('span',{class:'chip'+(p.status==='new'?' active':'')},problemState(p)))))):
+  list.replaceChildren(el('div',{class:'card-h'},el('h2',{tabindex:'-1'},PROBLEM_FILTERS.find(([k])=>k===f)[1]+' · '+rows.length)),...(rows.length?rows.map(p=>el('a',{class:'card-row row-link',href:'#problems?open='+enc(p.id),'data-row':'','data-problem':p.id,onclick:e=>{e.preventDefault();setParams({open:p.id},true)}},el('div',{class:'grow'},el('h3',{},p.note||'No description'),
+   el('p',{class:'meta muted'},el('span',{},'From '+p.from_name+' · '+time(p.shared_at)+(p.attachments?' · '+p.attachments+(p.attachments===1?' added file':' added files'):'')),
+    p.about==='feature'?el('span',{class:'chip'},FEATURE_LABEL):null,el('span',{class:'chip'+(p.status==='new'?' active':'')},problemState(p)))))):
    [items.length?empty(f==='new'?'No new problems':'Nothing here',f==='new'?'Every shared problem is taken or done.':'',other.length?el('div',{class:'actions'},other.map(([k,l])=>button('Show '+l.toLowerCase()+' · '+count(k),()=>{setParams({f:k});draw()},'outline'))):null)
     :empty('No problems shared yet.','A problem gets here when someone presses Report a problem in their dashboard and chooses to share it.')]));
  }
