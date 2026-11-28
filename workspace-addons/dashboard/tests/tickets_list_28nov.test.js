@@ -258,7 +258,8 @@ test('O-16 C: a Board card is two lines: title on one line with the state icon t
   const t = {id:'work', status:'open'}, starts = [];
   const c = listCtx([t], {snapshot:false, startHost:(ticket, key, opts) => { starts.push({ticket,key,opts}); return h('span', {}, 'Start helper'); }});
   assert.match(text(c.ticketMenuStart(t, 'tree')), /Start helper/);
-  assert.equal(starts[0].opts.style, 'outline');
+  // the canonical control's own look (outlined: a start costs); the menu passes no style of its own (CSP lint)
+  assert.equal((starts[0].opts || {}).style, undefined);
   c.state.runs.work = {running:true}; assert.equal(c.ticketMenuStart(t, 'tree'), null);
   c.state.runs = {}; c.needsList = () => [{ticket:'work', source:'automation', tone:'warn'}];
   assert.equal(c.ticketMenuStart(t, 'tree'), null);

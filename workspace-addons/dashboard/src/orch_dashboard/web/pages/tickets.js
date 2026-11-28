@@ -428,7 +428,7 @@ function ticketMenuStart(t, scope) {
   if (snapshot || !['open', 'ready'].includes(shown(t).status) || needsList().some(row => row.ticket === t.id && window.DashHelpers.isNotice(row)) || state?.runs?.[t.id]?.running || typeof startHost !== 'function') return null;
   return h('div', {role:'group', 'aria-label':'Start helper'},
     h('p', {className:'meta'}, window.DashHelpers.startCostWords(t)),
-    startHost(t, 'menu-start-' + scope + '-' + t.id, {style:'outline'}));
+    startHost(t, 'menu-start-' + scope + '-' + t.id));
 }
 // Status badge of a table row: icon + the shared word (Backlog, To do, Working, Needs you, Waiting, Check, Done, ...).
 const STATUS_BADGE = {open:['○', 'todo'], ready:['○', 'todo'], active:['◉', 'working'], waiting:['!', 'needs'], blocked:['◷', 'todo'], review:['◇', 'review'], done:['✓', 'done'], dropped:['–', 'todo'], superseded:['→', 'todo']};
