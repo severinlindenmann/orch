@@ -306,11 +306,14 @@ function renderLost(view) {
   note.textContent = view && view.lost ? view.lost.text : '';
 }
 // The last 7 days from ticket history (`orch insights week`): done, time to done, stuck now, each by name.
-function weeklyRow(key, title, side) {
+function weeklyRow(key, title, side, compact = false) {
   const item = node('div', undefined, 'list-row');
   item.setAttribute('role', 'listitem');
-  const name = node('div', undefined, 'grow');
-  name.append(node('strong', key), node('div', title, 'meta truncate'));
+  const name = node('div', undefined, compact ? 'grow truncate' : 'grow');
+  if (compact) {
+    name.append(node('strong', title), node('span', ` · ${key}`, 'meta'));
+    name.title = `${title} · ${key}`;
+  } else name.append(node('strong', key), node('div', title, 'meta truncate'));
   item.append(name);
   if (side) item.append(node('span', side, 'badge attn'));
   return item;
@@ -318,7 +321,8 @@ function weeklyRow(key, title, side) {
 function weeklyList(id, title, rows, more, side) {
   byId(`${id}-title`).textContent = title;
   const list = byId(id);
-  list.replaceChildren(...rows.map(r => weeklyRow(r.key, r.title, side ? r.why : '')));
+  if (!side) list.dataset.density = 'compact';
+  list.replaceChildren(...rows.map(r => weeklyRow(r.key, r.title, side ? r.why : '', !side)));
   if (more) list.append(node('p', `and ${more} more`, 'meta'));
 }
 function renderWeekly(view) {

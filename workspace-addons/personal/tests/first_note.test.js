@@ -22,7 +22,7 @@ const all = (n, ok, out = []) => { if (n && typeof n === 'object') { if (ok(n)) 
 async function home(parts) {
   const ids = {}, posts = [];
   const document = {documentElement: {dataset: {prefix: ''}}, getElementById: id => ids[id] || (ids[id] = node(id)), createElement: node};
-  const today = {parts, needs_you: [], activity: [], ways: [], soon: [], later: []};
+  const today = {parts, can_add: ['notes', 'meetings', 'mail', 'messages', 'calendar'].filter(part => !parts.some(p => p.part === part)).map(part => ({part})), needs_you: [], activity: [], ways: [], soon: [], later: []};
   const fetch = async (url, init) => {
     if (init && init.method === 'POST') posts.push(init.body);
     return {ok: true, status: 200, json: async () => today};
@@ -52,4 +52,12 @@ test('a part added: Home keeps its tiles and the Add a part tile', async () => {
   const {view} = await home([TILE]);
   assert.equal(all(view, n => /part-tile-add/.test(n.className)).length, 1);
   assert.doesNotMatch(view.text, /Use a note in a ticket/);
+});
+
+
+test('W-058b: all available parts added: no unavailable tile, header action or command', async () => {
+  const {view, ids} = await home(['notes', 'meetings', 'mail', 'messages', 'calendar'].map(part => ({...TILE, part})));
+  assert.equal(all(view, n => /part-tile-add/.test(n.className)).length, 0);
+  assert.equal(ids['add-link'].hidden, true);
+  assert.doesNotMatch(view.text, /orch personal|come later/);
 });

@@ -19,4 +19,15 @@ document.addEventListener('change',e=>{if(e.target.hasAttribute('data-save')){if
 document.querySelectorAll('dialog form[data-demo-form]').forEach(f=>f.onsubmit=e=>{e.preventDefault();f.closest('dialog').close();announce('Preview only · no changes sent to the workspace')});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('details[open]').forEach(d=>d.open=false)});
 state(new URLSearchParams(location.search).get('state')||'loaded');
-</script><script src="settings-revision.js"></script><script src="../../../../workspace/src/orch_ui/static/state-controls.js"></script></body></html>
+</script><script src="settings-revision.js"></script><script src="../../../../workspace/src/orch_ui/static/state-controls.js"></script><script>
+// W-062: deterministic successful-update / failed-check fixture, using the master date formatter.
+if(new URLSearchParams(location.search).get('state')==='check-failed'){
+  const installed=document.getElementById('build-release');
+  const at=document.createElement('p');at.className='meta';at.textContent='Updated '+UI.stamp('2026-11-28T10:44:00');installed.append(at);
+  const box=document.getElementById('upd-ready');box.replaceChildren();
+  const message=document.createElement('p');message.className='meta';message.textContent='Could not check for a newer version; last checked '+UI.stamp('2026-11-28T10:45:00')+'.';
+  const retry=document.createElement('button');retry.type='button';retry.className='btn outline';retry.textContent='Check again';
+  retry.addEventListener('click',()=>{message.textContent='You have the newest version.';retry.remove();});
+  box.append(message,retry);
+}
+</script></body></html>

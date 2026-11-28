@@ -39,7 +39,7 @@ setTimeout(() => {
   process.stdout.write(JSON.stringify({
     tabs: nodes.filter(n => n.attrs.role === 'tab').map(n => n.textContent),
     filters: nodes.filter(n => n.tag === 'button' && n.attrs['aria-pressed']).map(n => n.textContent),
-    rows: rows.map(r => ({name: r.attrs['aria-label'], text: r.textContent, switch: r.all().some(n => n.attrs.role === 'switch')})),
+    rows: rows.map(r => ({name: r.attrs['aria-label'], text: r.textContent, switch: r.all().some(n => n.attrs.role === 'switch'), badges: r.all().filter(n => n.className.split(' ').includes('badge')).map(n => n.textContent)})),
   }));
 }, 50);
 """
@@ -134,7 +134,7 @@ WIDE_DOM = DOM.replace(
 
 def _list_at(width, page):
     js = str(resources.files("orch_skills").joinpath("web", "skills.js"))
-    dom = WIDE_DOM.replace("window: {}", "window: {innerWidth: %d}" % width)
+    dom = WIDE_DOM.replace("window: {}", f"window: {{innerWidth: {width}}}")
     assert dom != WIDE_DOM
     out = subprocess.run(
         ["node", "-e", dom, json.dumps(page), js], check=False, capture_output=True, text=True, timeout=30
@@ -168,7 +168,7 @@ def test_beside_the_focus_panel_from_sits_under_the_name_and_state_keeps_its_wid
     assert text["text"].endswith("…") and LONG_LINE.startswith(text["text"][:-1])
     per_line = (width - (130 if cards else 300)) / 6.5
     assert len(text["text"]) <= 2 * per_line and (len(text["text"]) > per_line or width > 720)  # at most two lines
-    assert state["cls"] == "nowrap" and state["lines"][0]["text"] == "On"
+    assert state["cls"] == "nowrap" and state["lines"] == []
     assert by["Pass tool"][-1]["lines"][0]["text"] == "Needs a look"
 
 
@@ -177,5 +177,14 @@ def test_a_wide_page_keeps_the_from_column_and_one_line(width):
     page = {"skills": [{**_skill("weekly-summary", LONG_LINE + "."), "from": "Your workspace"}]}
     got = _list_at(width, page)
     assert got["heads"] == ["On", "Name", "From", "State"]
-    switch, name, where, state = got["cells"][0]
+    _switch, name, where, _state = got["cells"][0]
     assert where["cls"] == "nowrap" and "truncate" in name["lines"][1]["cls"]
+
+
+def test_only_needs_a_look_has_a_pill():
+    good = _skill("daily-report", "Summarises the day.")
+    off = {**_skill("off-report", "Summarises the week."), "on": False}
+    problem = _skill("missing-tool", "Needs a program.", ["A required program is missing."])
+    rows = list(_run({"skills": [good, off, problem]}).values())
+    assert sorted(b for row in rows for b in row["badges"]) == ["Needs a look"]
+    assert sum(row["switch"] for row in rows) == 2
