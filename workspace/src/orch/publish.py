@@ -249,9 +249,14 @@ def _ledger(root: Path) -> dict:
     reached. No key and no secret in it; a missing or odd file reads as empty."""
     d = net.read_json(_ledger_path(root), {})
     files = d.get("files") if isinstance(d, dict) else None
+    apps = d.get("apps") if isinstance(d, dict) else None
     return {
         "synced_at": d.get("synced_at") if isinstance(d, dict) else None,
         "files": {k: v for k, v in files.items() if isinstance(v, dict)} if isinstance(files, dict) else {},
+        # the apps as last seen (no link key), so the page still lists them when publish can't be reached
+        "apps": [a for a in apps if isinstance(a, dict) and NAME_RE.match(str(a.get("name", "")))]
+        if isinstance(apps, list)
+        else [],
     }
 
 
@@ -269,7 +274,10 @@ def _forget(root: Path, ident: str) -> None:
         net.write_json(_ledger_path(root), led, True)
 
 
-def _sync_ledger(root: Path, files: list) -> None:
+APP_KEEP = ("name", "stack", "reach", "auth", "public", "url", "expires_at", "updated_at")
+
+
+def _sync_ledger(root: Path, files: list, apps: list | None = None) -> None:
     """The server's list is the truth: the record follows it (new files in, stopped or ended files out)."""
     import datetime as dt
 
@@ -290,8 +298,15 @@ def _sync_ledger(root: Path, files: list) -> None:
         fresh = last and (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(last)).total_seconds() < 60
     except ValueError:
         fresh = False
-    if rows != led["files"] or not fresh:
-        net.write_json(_ledger_path(root), {"synced_at": _now_iso(), "files": rows}, True)
+    seen = led["apps"]
+    if apps is not None:
+        seen = [
+            {k: a[k] for k in APP_KEEP if k in a}
+            for a in apps
+            if isinstance(a, dict) and NAME_RE.match(str(a.get("name", "")))
+        ]
+    if rows != led["files"] or seen != led["apps"] or not fresh:
+        net.write_json(_ledger_path(root), {"synced_at": _now_iso(), "files": rows, "apps": seen}, True)
 
 
 def _is_past(iso) -> bool:
@@ -636,13 +651,15 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
         seen = [v["shared_at"] for v in led["files"].values() if v.get("shared_at")]
         return {
             "files": local_files(root),
-            "apps": [],
+            "apps": _app_links(
+                root, [{**a, "status": None} for a in led["apps"] if not _is_past(a.get("expires_at"))]
+            ),
             "unreachable": True,
             "as_of": led["synced_at"] or max(seen, default=None),
         }
     keys = net.read_json(_keys_path(root), {})
     names = net.read_json(_names_path(root), {})
-    _sync_ledger(root, files)
+    _sync_ledger(root, files, apps)
     mine = _ledger(root)["files"]
     for f in files:
         if f["id"] in keys:
@@ -652,11 +669,20 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
         for k in ("note", "ticket", "shared_at"):
             if mine.get(f["id"], {}).get(k):
                 f[k] = mine[f["id"]][k]
+    return {"files": files, "apps": _app_links(root, apps)}
+
+
+def _app_links(root: Path, apps: list) -> list:
+    """An app that needs its private link gets it ("link", with the view token saved on this computer)."""
     tokens = net.read_json(_tokens_path(root), {})
     for a in apps:
-        if ("auth" in a and a["auth"] or "auth" not in a and not a.get("public")) and a["name"] in tokens:
+        if (
+            ("auth" in a and a["auth"] or "auth" not in a and not a.get("public"))
+            and a.get("url")
+            and a["name"] in tokens
+        ):
             a["link"] = f"{a['url']}/?token={tokens[a['name']]}"
-    return {"files": files, "apps": apps}
+    return apps
 
 
 def _plain(text: str, limit: int = 200) -> str:
@@ -724,8 +750,6 @@ def view(root: Path) -> dict:
     When publish gives no answer the rows come from the workspace's local record, at once, with a notice."""
     import datetime as dt
 
-    from orch.cli_clients import _exp
-
     stamp = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         net.load_service(root, "publish")
@@ -787,22 +811,31 @@ def view(root: Path) -> dict:
                 ],
             }
         )
-    apps = [
-        {
-            "title": _plain(a["name"]),
-            "meta": [
-                _app_state(a),
-                _app_access(a),
-                _exp(a["expires_at"]) if a.get("expires_at") else "Kept until you delete it",
-            ],
-            **(
-                {"actions": [{"label": "Open", "link": a["url"]}]}
-                if str(a.get("url", "")).startswith("https://") and a.get("status") == "running"
-                else {}
-            ),
-        }
-        for a in r["apps"]
-    ]
+    apps = []
+    for a in r["apps"]:
+        if not isinstance(a, dict) or not NAME_RE.match(str(a.get("name", ""))):
+            continue
+        end, soon = ends(a.get("expires_at"))
+        when = f"Published {net.when(a['updated_at'])}" if a.get("updated_at") else None
+        # Copy link and Settings act on the app's name; the link itself (with its key) never enters the view
+        acts = [
+            {"label": "Copy link", "action": {"op": "app.copy", "args": {"name": a["name"]}}},
+            {"label": "Settings", "action": {"op": "app.settings", "args": {"name": a["name"]}}},
+        ]
+        # Open is a page op too: a row action carries no plain link (the dashboard refused the whole view
+        # for it and kept showing the last view without the app, ORCH-2465); the page opens it with its key
+        if a.get("status") == "running":
+            acts.insert(1, {"label": "Open", "action": {"op": "app.open", "args": {"name": a["name"]}}})
+        apps.append(
+            {
+                "title": _plain(a["name"]),
+                "subtitle": _plain(" · ".join(x for x in (_app_stack(a), when) if x)),
+                # at most three: who can open it says both the reach and whether it needs its private link
+                "meta": [_app_state(a), _app_access(a)] + ([] if soon else [end]),
+                **({"chips": [{"label": end, "tone": "warn"}]} if soon else {}),
+                "actions": acts,
+            }
+        )
     if down:
         as_of = f"As of {net.when(r['as_of'])}" if r.get("as_of") else "From this workspace's record"
         count = None
@@ -839,8 +872,7 @@ def view(root: Path) -> dict:
     blocks.append(
         {
             "type": "footnote",
-            "text": LINK_NOTE_WORDS
-            + (" To stop, restart or delete an app, ask a helper on a ticket." if apps else ""),
+            "text": LINK_NOTE_WORDS,
             "link": {"label": "Publish settings", "to": "app:settings/addons"},
         }
     )
@@ -880,6 +912,52 @@ def _app_name(name: str, new: bool = False) -> str:
             + (", and starts and ends with a letter or digit." if new else ".")
         )
     return name
+
+
+def app_settings(
+    root: Path,
+    name: str,
+    reach: str | None = None,
+    auth: bool | None = None,
+    days: int | None = None,
+    permanent: bool = False,
+    new_token: bool = False,
+) -> dict:
+    """Change a deployed app's settings without a new upload (PATCH /v1/apps/<name>). A new private link the
+    server returns is saved on this computer, like a deploy's; an app opened up forgets its saved link."""
+    _app_name(name)
+    q = [
+        x
+        for x in (
+            f"reach={reach}" if reach in ("public", "private") else "",
+            {True: "auth=1", False: "auth=0"}.get(auth, ""),
+            "new_token=1" if new_token else "",
+            _life(days, permanent),
+        )
+        if x
+    ]
+    if not q:
+        raise Refused(
+            "Say what to change: --public/--private, --auth/--no-auth, --days/--permanent or --new-token."
+        )
+    try:
+        res = _api(root, "PATCH", f"/v1/apps/{name}?{'&'.join(q)}")
+    except Refused as e:
+        if getattr(e, "status", 0) == 405:  # an older server: the call is not there yet
+            raise Refused(
+                "Your publish server can't change app settings yet. Ask your admin to update it."
+            ) from None
+        raise
+    tokens = net.read_json(_tokens_path(root), {})
+    if res.get("view_token"):
+        tokens[name] = res["view_token"]
+        net.write_json(_tokens_path(root), tokens, True)
+    elif res.get("auth") is False and tokens.pop(name, None) is not None:
+        net.write_json(_tokens_path(root), tokens, True)
+    res.pop("view_token", None)
+    _app_links(root, [res])
+    res["link"] = res.get("link") or res.get("url")
+    return res
 
 
 def app_action(root: Path, name: str, action: str) -> dict:
@@ -992,9 +1070,19 @@ def manifest_auth(m: dict) -> bool:
 
 
 def _app_state(a: dict) -> str:
+    # the server stops an idle app and starts it on the next visit: "running" but not awake
+    if a.get("status") is None:  # publish gave no answer: this computer's record knows the app, not its state
+        return "State unknown right now"
+    if a.get("status") == "running" and a.get("awake") is False:
+        return "Sleeping, starts on the next visit"
     return {"running": "Running", "stopped": "Stopped", "failed": "Failed"}.get(
         str(a.get("status")), "Not running"
     )
+
+
+def _app_stack(a: dict) -> str | None:
+    s = a.get("stack")
+    return s.capitalize() + " app" if isinstance(s, str) and re.fullmatch(r"[a-z]{2,20}", s) else None
 
 
 def _app_access(a: dict) -> str:

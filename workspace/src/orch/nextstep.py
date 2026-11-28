@@ -553,6 +553,7 @@ HINTS = {
     "publish file": "orch publish list  (your shared links and when they end)",
     "publish extend": "orch publish list",
     "publish app": "orch publish list",
+    "publish settings": "orch publish list  (the app's link and settings now)",
     "publish list": "share another file: orch publish file <path>",
     "publish view": "orch publish list",
     "publish restart": "orch publish list",

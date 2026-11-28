@@ -380,6 +380,35 @@ def test_compact_list_has_row_actions_for_shared_links(tmp_path):
 
 
 @node
+def test_app_rows_get_copy_link_and_settings_by_checked_name(tmp_path):
+    """ORCH-2465: a published app's Copy link and Settings, only on the page with the links panel."""
+
+    def page(name):
+        acts = [
+            {"label": "x", "action": {"op": "app.copy", "args": {"name": name}}},
+            {"label": "y", "action": {"op": "app.settings", "args": {"name": name}}},
+        ]
+        return {
+            "blocks": [
+                {
+                    "type": "list",
+                    "title": "Apps",
+                    "compact": True,
+                    "items": [{"title": name, "actions": acts}],
+                }
+            ]
+        }
+
+    btns = [x for x in walk(run(tmp_path, page("rust-test"), links=True)) if x["data"].get("native")]
+    assert [(x["data"]["native"], x["data"]["appName"], x["text"]) for x in btns] == [
+        ("app-copy", "rust-test", "Copy link"),
+        ("app-settings", "rust-test", "Settings"),
+    ]
+    assert not [x for x in walk(run(tmp_path, page("rust-test"))) if x["data"].get("native")]  # not that page
+    assert not [x for x in walk(run(tmp_path, page("../etc"), links=True)) if x["data"].get("native")]
+
+
+@node
 def test_unsafe_ops_and_links_are_not_drawn(tmp_path):
     v = {
         "blocks": [
