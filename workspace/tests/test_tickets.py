@@ -474,7 +474,7 @@ def test_a_nameless_lock_frees_in_seconds_not_half_a_minute(proj, run, new_ticke
     with pytest.raises(Refused, match="busy"):  # just made: its writer is naming itself right now
         with tickets._locked(proj, tid, wait=0.3):
             pass
-    old = lock.stat().st_mtime - 10
+    old = time.time() - 10  # the clock the lock code reads, not the kernel's file time (they differ at a fake clock)
     os.utime(lock, (old, old))
     assert run("log", tid, "x")[0] == 0 and not lock.exists()
 
