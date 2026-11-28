@@ -30,6 +30,15 @@ const LIVE_PANE_MIN = 480, LIVE_RIGHT_MAX = 2, LIVE_PAGE_MIN = 600;  // a single
 // keeps its place in the tree when its session changes or a status changes (the bar's order no longer moves panes);
 // splitting right or down puts the new pane beside the one it was split from. s.panes is always the tree's leaves.
 const LIVE_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+// W-047 (owner, 28 Nov: "a loading animation, then open"): a session started from New gets its pane at the click, under
+// a key of its own, filled with the master's starting pane (UI.startingPane). When the session is there it takes that
+// pane's place in the tree (step swap), so the pane keeps its size and only its inside changes. The key is never kept
+// over a reload (liveLayerRead drops it).
+const LIVE_BOOT_PRE = '_starting.', LIVE_BOOT_SLOW = 3000;  // after this many ms the pane says it still works
+const liveBooting = new Map();  // pane key -> {kind, name, state:'starting'|'slow'|'failed', text, retry, at}
+const liveSettle = new Set();   // sessions whose body replaces a starting pane on the next paint: they fade in, no slide
+const liveBootKey = kind => LIVE_BOOT_PRE + String(kind || '').replace(/[^A-Za-z0-9_-]/g, '');
+const liveBootPaintKey = () => JSON.stringify([...liveBooting].map(([k, x]) => [k, x.state, x.text, !!x.retry]));
 const LIVE_SHARE_MIN = 0.15;  // a pane keeps at least this share of its split while a divider moves
 const liveTreeLeaves = t => !t ? [] : typeof t === 'string' ? [t] : t.k.flatMap(liveTreeLeaves);
 const liveTreeShares = z => { const sum = z.reduce((a, b) => a + b, 0) || 1; return z.map(x => Math.round(x / sum * 10000) / 10000); };
@@ -189,7 +198,7 @@ function liveLayerRead(store, ws = '', first = 'bottom') {
   if (LIVE_PLACES.includes(saved.last)) s.last = saved.last;
   s.back = s.mode === 'full' && LIVE_PLACES.includes(saved.back) ? saved.back : s.last;
   for (const k of ['height', 'width']) if (Number.isFinite(saved[k]) && saved[k] > 0) s[k] = Math.round(saved[k]);
-  if (Array.isArray(saved.panes)) s.panes = saved.panes.filter((k, i, a) => typeof k === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(k) && a.indexOf(k) === i).slice(0, LIVE_MAX);
+  if (Array.isArray(saved.panes)) s.panes = saved.panes.filter((k, i, a) => typeof k === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(k) && !k.startsWith(LIVE_BOOT_PRE) && a.indexOf(k) === i).slice(0, LIVE_MAX);
   s.tree = liveTreeSync(saved.tree || liveTreeFrom(s.panes, s.last), s.panes, s.last);  // ORCH-2200: the layout survives a reload
   s.panes = liveTreeLeaves(s.tree);
   s.cur = s.panes.includes(saved.cur) ? saved.cur : s.panes[0] || '';
@@ -685,6 +694,7 @@ const liveEndHere = (key, label) => typeof window.liveEndButtons !== 'function' 
 // ORCH-2199: a pane narrower than this folds Pin and Split into More (owner pick G a; widgets.css container query)
 const LIVE_FOLD_W = 720;  // owner's drawing: 480 px; the header here also has Split down, Copy and (typing off) Turn typing on: the layer beside a ticket at 1280 is 615 px (ORCH-2314). Chat | Terminal folds under 600
 function livePane(key, where, s, o) {
+  if (liveBooting.has(key)) return liveBootPane(key, s, o);
   const sess = liveLayerSession(key), name = liveLayerName(), n = o.n, compact = o.compact;
   const title = sess ? sess.title : 'This session has ended', label = sess?.key || title, on = key === s.cur;
   const pinned = o.pins.includes(key), placeMenu = 'pane:' + key, moreMenu = 'more:' + key, besideMenu = 'beside:' + key;
@@ -729,6 +739,22 @@ function livePane(key, where, s, o) {
         s.menu === moreMenu ? liveMoreMenu(key, label, where, pinned, o.phone, besideMenu) : null)), true),
     group ? h('div', {className:'live-gwrap', 'data-key':'live-gwrap'}, liveFoldable(liveGroupSwitcher(group, key, o.narrow), o.narrow), liveShelfWrap(livePaneBody(key, sess, label), sess, label, n))
       : liveShelfWrap(livePaneBody(key, sess, label), sess, label, n));
+}
+// W-047: the pane of a session that is starting: the header the session's pane will have (a plain terminal's >_ icon,
+// its name, the folder) with Close, and the master's starting pane inside (spinner, Still starting, or the reason and
+// Try again). It has the place and size the session's pane gets.
+function liveBootPane(key, s, o) {
+  const x = liveBooting.get(key), plain = x.kind === 'terminal';
+  return h('section', {className:'live-pane', 'data-key':'live-pane', 'data-session':key, 'data-starting':x.state, 'data-on':key === s.cur && o.n > 1 ? '' : null,
+    'data-new':o.fresh ? '' : null, tabindex:'-1', 'aria-label':x.name},
+  liveIconRow(h('header', {className:'live-ph', 'data-compact':''},
+    plain ? h('span', {className:'live-plain-ic', 'aria-hidden':'true'}, liveIc('terminal')) : null,
+    h('span', {className:'live-pt', title:x.name}, x.name),
+    plain && state?.workspace ? h('span', {className:'meta live-pfolder', title:String(state.workspace)}, '\u00b7 ' + state.workspace) : null,
+    h('span', {className:'live-ctl'}, livePaneBtn('close', o.total > 1 ? 'Close this pane' : 'Close (the bar stays)', 'x', 'Close', {'data-session':key, 'data-key':'live-close'}))), true),
+  h('div', {className:'live-pb', 'data-key':'live-starting'}, typeof window.UI?.startingPane === 'function'
+    ? window.UI.startingPane({name:x.name, state:x.state, text:x.text, onRetry:x.retry ? () => x.retry() : null})
+    : h('p', {role:'status'}, x.state === 'failed' ? x.text : 'Starting ' + x.name + '…')));
 }
 // The group switcher of a wide pane gets its fold button (ORCH-1600); a narrow pane shows it as a strip on top.
 function liveFoldable(sw, narrow) { if (!narrow && sw) sw.prepend(liveFoldBtn('left')); return sw; }
@@ -1036,7 +1062,7 @@ function liveLayerTree(s, where) {
     where === 'full' ? null : h('div', {className:'live-grip', role:'separator', tabindex:'0', 'data-live-grip':dim,
       'aria-orientation':dim === 'width' ? 'vertical' : 'horizontal', 'aria-label':dim === 'width' ? 'Width of the panel' : 'Height of the panel',
       ...liveGripValues(dim, px), title:'Drag or use the arrow keys to resize'}),
-    liveTreeDraw(v.tree, '', k => livePane(k, where, s, {...v, fresh:!!liveLayerWasPanes.length && !liveLayerWasPanes.includes(k)})));
+    liveTreeDraw(v.tree, '', k => livePane(k, where, s, {...v, fresh:!!liveLayerWasPanes.length && !liveLayerWasPanes.includes(k) && !liveSettle.has(k)})));
   return fragment(panel, bar);
 }
 // ORCH-2200: the split tree drawn: a node is a row or column of its children with a 1 px divider between two (drag it,
@@ -1106,7 +1132,7 @@ function liveLayerPaint() {
   const host = liveDockHost(), s = liveLayerModel(), where = liveLayerWhere(s, liveLayerPhone());
   const shown = s.panes.map(liveLayerSession).map(x => x && [x.key, x.title, x.running, x.pill?.textContent || '', !!x.ended, x.live?.status || '', typeof liveEndModel === 'function' ? (m => [m.busy, m.hung])(liveEndModel(x.live)) : null, x.ended && typeof liveHistData === 'object' ? JSON.stringify(liveHistData.get(x.id)?.data || null) : '']);
   const v = s.panes.length && where !== 'bar' && where !== 'side' ? liveLayerView(s, where) : null;
-  const key = JSON.stringify([where, s.menu, s.panes, s.tree, s.cur, shown, liveRen, v && [v.shown, v.narrow, v.compact, v.tight, v.crowded, v.pins.filter(k => s.panes.includes(k)), v.others], liveLayerName(), liveLayerPage()?.name, typeof liveHistKey === 'function' ? liveHistKey() : null, typeof window.liveStartKey === 'function' ? window.liveStartKey() : null, typeof window.liveModelKey === 'function' ? window.liveModelKey(s.panes) : null, typeof window.livePermKey === 'function' ? window.livePermKey() : null, typeof liveGroupKey === 'function' ? liveGroupKey(s.panes) : null, typeof window.liveVoiceKey === 'function' ? window.liveVoiceKey() : null, typeof window.liveEndKey === 'function' ? window.liveEndKey() : null]);
+  const key = JSON.stringify([where, s.menu, s.panes, s.tree, s.cur, shown, liveRen, v && [v.shown, v.narrow, v.compact, v.tight, v.crowded, v.pins.filter(k => s.panes.includes(k)), v.others], liveLayerName(), liveLayerPage()?.name, typeof liveHistKey === 'function' ? liveHistKey() : null, typeof window.liveStartKey === 'function' ? window.liveStartKey() : null, typeof window.liveModelKey === 'function' ? window.liveModelKey(s.panes) : null, typeof window.livePermKey === 'function' ? window.livePermKey() : null, typeof liveGroupKey === 'function' ? liveGroupKey(s.panes) : null, typeof window.liveVoiceKey === 'function' ? window.liveVoiceKey() : null, typeof window.liveEndKey === 'function' ? window.liveEndKey() : null, liveBootPaintKey()]);
   host.dataset.mode = where;
   const cap = where === 'bottom' && !s.height && !liveLayerPhone() ? liveLayerBottomCap(window.innerHeight, liveLayerAnswering()) : null;
   host.style.setProperty('--live-h', s.height ? s.height + 'px' : cap ? cap + 'px' : '');
@@ -1126,6 +1152,9 @@ function liveLayerPaint() {
     const was = liveLayerMotionBefore(host, where);
     host.replaceChildren(...[liveLayerTree(s, where)].filter(Boolean), ...(keepBar ? [keepBar] : []));
     liveShelfKeep(shelves, host);
+    // W-047: a session that took a starting pane's place settles in: its body fades in where the starting pane was
+    for (const k of liveSettle) host.querySelector('.live-pane[data-session="' + String(k).replace(/["\\]/g, '') + '"] .live-pb')?.classList.add('pane-settle');
+    liveSettle.clear();
     if (shelfFocus?.isConnected) shelfFocus.focus({preventScroll:true});  // a taken-out node loses the keyboard; give it back
     if (renaming) host.querySelector('[data-live-ren] input')?.focus({preventScroll:true});
     if (shared) {
@@ -1246,9 +1275,13 @@ function liveLayerPad() {
   // ORCH-1616: beside the right panel a page under 900 px takes its narrow rules (top bar icons only, one column),
   // so its header and rows read normally instead of being squeezed
   const pageRoom = where === 'right' && panel ? document.documentElement.clientWidth - liveLayerSide() - panel.offsetWidth : Infinity;
+  const marksWas = liveRoomMarks();
   if (pageRoom < 900) document.body.dataset.liveNarrow = ''; else delete document.body.dataset.liveNarrow;
   // ORCH-1643: under 1100 px (the side split at 1920) a page with a rail beside its list stacks the rail above it
   if (pageRoom < 1100) document.body.dataset.liveStack = ''; else delete document.body.dataset.liveStack;
+  // W-001: these two marks are the page-room contract of the kit (DESIGN.md, "The room a page really has"); a page whose
+  // code draws two different things (not only CSS) hears of a change here
+  if (liveRoomMarks() !== marksWas) window.dispatchEvent(new CustomEvent('orch:page-room', {detail:{narrow:pageRoom < 900, stack:pageRoom < 1100}}));
   // Tab scrolls the next link of the page clear of the layer, never under it (ORCH-1360).
   const root = document.documentElement.style;
   root.setProperty('scroll-padding-bottom', (pad + tb + (pad ? 12 : 0)) + 'px');  // the phone's tab bar sits under the layer; the grip sticks out 8 px above it
@@ -1260,6 +1293,7 @@ function liveLayerPad() {
   }
   window.UI?.toastPlace?.();  // a toast already shown moves with the bar and the message box (ORCH-1359)
 }
+const liveRoomMarks = () => (document.body.dataset.liveNarrow === undefined ? '' : 'n') + (document.body.dataset.liveStack === undefined ? '' : 's');
 function liveLayerRail(right) {
   const shell = document.querySelector('.shell');
   if (!shell) return;
@@ -1276,8 +1310,10 @@ function liveLayerOff() {
   delete document.body.dataset.liveLayer;
   document.body.style.removeProperty('--live-pad');
   document.body.style.removeProperty('--live-padr');
+  const hadMarks = liveRoomMarks();
   delete document.body.dataset.liveNarrow;
   delete document.body.dataset.liveStack;
+  if (hadMarks) window.dispatchEvent(new CustomEvent('orch:page-room', {detail:{narrow:false, stack:false}}));
   document.documentElement.style.removeProperty('scroll-padding-bottom');
   document.documentElement.style.removeProperty('scroll-padding-right');
   liveLayerPainted = '';
@@ -1302,6 +1338,34 @@ window.LiveLayer = {
     if (want && !liveLayerModel().panes.includes(id)) liveLayerDo({type:'split', at:want.at, dir:want.dir, key:id}, liveSel(id, 'live-close'));  // a plain terminal from Split (ORCH-2200)
     else liveLayerDo({type:'open', key:id});
     if (into) { liveLayerWant = {id, until:Date.now() + 5000}; liveLayerTake(); }
+  },
+  // W-047: New (pages/livebar.js) opens the pane at the click: starting(kind, name, retry) shows the master's starting
+  // pane at once (Still starting after LIVE_BOOT_SLOW, one timer per start, never repeated); started(kind, id) puts the
+  // session in its place (false when the person closed the pane meanwhile: nothing is opened against their click);
+  // failed(kind, name, text, retry) keeps the reason in the pane with Try again (retry null: no Try again).
+  starting(kind, name, retry) {
+    const key = liveBootKey(kind), at = Date.now();
+    liveBooting.set(key, {kind, name:String(name || 'Session'), state:'starting', text:'', retry:null, at});
+    setTimeout(() => { const x = liveBooting.get(key); if (x && x.at === at && x.state === 'starting') { x.state = 'slow'; liveLayerPaint(); } }, LIVE_BOOT_SLOW);
+    if (liveLayerModel().panes.includes(key)) { liveLayerDo({type:'select', key}); liveLayerPaint(); }
+    else this.open(key);
+    liveLayerWant = {id:key, until:Date.now() + 5000}; liveLayerTake();
+  },
+  started(kind, id) {
+    const key = liveBootKey(kind), had = liveLayerModel().panes.includes(key);
+    liveBooting.delete(key);
+    if (!had) { liveLayerPaint(); return false; }
+    liveSettle.add(id);
+    liveLayerDo({type:'swap', from:key, key:id});
+    liveSettle.delete(id);  // used by that paint only (an unchanged paint key leaves it to nobody)
+    liveLayerWant = {id, until:Date.now() + 5000}; liveLayerTake();
+    return true;
+  },
+  failed(kind, name, text, retry) {
+    const key = liveBootKey(kind), x = liveBooting.get(key);
+    liveBooting.set(key, {kind, name:String(x?.name || name || 'Session'), state:'failed', text:String(text || ''), retry:typeof retry === 'function' ? retry : null, at:Date.now()});
+    if (liveLayerModel().panes.includes(key)) liveLayerPaint(); else this.open(key);
+    document.querySelector('#live-dock ' + liveSel(key, 'pane-starting-again'))?.focus({preventScroll:true});
   },
   place(mode) { liveLayerDo({type:'place', mode}); },
   beside(key) { const id = liveLayerSession(key)?.id || key; liveLayerFromTile(id); liveLayerDo({type:liveLayerPhone() ? 'open' : 'beside', key:id}); },  // a wall tile's Add beside
@@ -1346,6 +1410,7 @@ document.addEventListener('click', e => {
   else if (act === 'min') liveLayerDo({type:'min'}, '[data-key="live-open"]');
   else if (act === 'close') {
     const s = liveLayerModel(), at = s.panes.indexOf(b.dataset.session);
+    liveBooting.delete(b.dataset.session);  // W-047: a starting pane closed: its session, when it comes, opens no pane
     liveLayerDo({type:'close', key:b.dataset.session}, s.panes.length > 1 ? liveSel(s.panes[at + 1] || s.panes[at - 1], 'live-close') : '[data-key="live-open"]');
   }
   else if (act === 'beside-pick') liveLayerDo({type:'beside', key:b.dataset.session}, liveSel(b.dataset.session, 'live-close'));

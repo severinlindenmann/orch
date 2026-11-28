@@ -416,6 +416,7 @@ Must be seen:
 - Selecting and copying works like on any page; Copy copies the selection or the screen.
 - While typing the screen follows the size of its pane.
 - It can only be reached from this computer (the bridge, ORCH-743).
+- The terminal fits its pane: no sideways scroll at any width, with the menu open or closed, also while the helper's screen is wider (it wraps at the pane, W-002).
 
 ## 23. Opening, zooming, pinning and splitting animate
 
