@@ -12,4 +12,23 @@ function state(s){document.documentElement.classList.toggle('is-loading',s==='lo
 document.querySelectorAll('.state-frame').forEach(f=>{const clone=f.querySelector('.loaded-view').cloneNode(true);clone.className='loading-copy';clone.setAttribute('aria-hidden','true');clone.setAttribute('inert','');clone.querySelectorAll('[id]').forEach(n=>n.removeAttribute('id'));f.append(clone)});
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b.hasAttribute('data-refresh')){announce('Refreshing · showing the last saved view');b.disabled=true;setTimeout(()=>{announce('Refreshed · content stayed visible');b.disabled=false},1200)}});
 state(new URLSearchParams(location.search).get('state')||'loaded');
-</script><script src="../../../../workspace/src/orch_ui/static/state-controls.js"></script></body></html>
+</script><script src="../../../../workspace/src/orch_ui/static/state-controls.js"></script><script>
+// W-058e: keep the queue first; a real needs-attention row also has a short Needs you block.
+const loaded=document.querySelector('.loaded-view');
+const attention=[...loaded.querySelectorAll('tbody tr')].filter(row=>/Checks failed|Has a conflict/.test(row.textContent));
+if(attention.length){
+ const section=document.createElement('section');section.className='card';
+ const header=document.createElement('header');header.className='card-h';
+ const title=document.createElement('h2');title.textContent='Needs you';header.append(title);section.append(header);
+ attention.forEach(source=>{const row=document.createElement('div');row.className='list-row';const main=document.createElement('div');main.className='grow';const link=source.querySelector('.cell-main a');if(link)main.append(link.cloneNode(true));const words=document.createElement('p');words.className='meta';words.textContent=source.querySelector('.cell-long').textContent;main.append(words);row.append(main);section.append(row);});
+ const queues=loaded.querySelectorAll('.blk-flow');queues[queues.length-1].after(section);
+}
+if(new URLSearchParams(location.search).get('checking')==='1'){
+ const stage=loaded.querySelector('.flow-stage.active');stage.querySelector('.flow-value').textContent='Checking 1 pull request';
+ const links=stage.querySelectorAll('.flow-items a');links.forEach((a,i)=>{if(i)a.remove();});
+ const duplicate=[...loaded.querySelectorAll('tbody tr')].find(r=>r.querySelector('[data-label="#"]')?.title?.slice(1)==='422');duplicate?.remove();
+ loaded.querySelectorAll('[aria-label="Being checked 2"]').forEach(b=>{b.setAttribute('aria-label','Being checked 1');b.querySelector('sup').textContent='1';});
+ loaded.querySelectorAll('[aria-label="All 6"]').forEach(b=>{b.setAttribute('aria-label','All 5');b.querySelector('sup').textContent='5';});
+ const count=[...loaded.querySelectorAll('.blk-head .meta')].find(n=>n.textContent.startsWith('6 open'));if(count)count.textContent='5 open · 2 repositories';
+}
+</script></body></html>

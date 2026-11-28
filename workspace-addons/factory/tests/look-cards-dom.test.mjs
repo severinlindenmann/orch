@@ -84,3 +84,58 @@ test('a bad picture name never becomes an address, and one look alone is no choi
   assert.equal(out[1].all(n => n.tag === 'img').length, 0);
   assert.deepEqual(lookCards({id: ORDER}, {...item, looks: [item.looks[0]]}), []);
 });
+
+// Exercise the real loading/retry path without a browser, server or helper.
+function loadingKit() {
+  const view = new Node_('main'), notices = new Node_('aside'), said = new Node_('span');
+  notices.contains = child => notices.children.includes(child);
+  view.querySelector = () => null;
+  view.querySelectorAll = () => [];
+  let fail = true;
+  const node = (tag, words, cls) => { const n = new Node_(tag); n.textContent = words || ''; n.className = cls || ''; return n; };
+  const group = (cls, ...children) => { const n = node('div', '', cls); n.append(...children); return n; };
+  const bits = js.slice(js.indexOf('  let titles = new Map()'), js.indexOf("  document.querySelector('.skip-link')"));
+  const follow = js.slice(js.indexOf('  async function follow()'), js.indexOf('  setInterval(follow,'));
+  const make = new Function('env', `
+    const {view, notices, said, node, group, read} = env;
+    const location = {hash:'#/'}, document = {visibilityState:'visible'};
+    let request = 0, controller, lastHome = null;
+    const array = x => x || [], validId = () => true, busy = () => false;
+    const heading = title => node('h1', title), theIdea = () => node('p', 'Your idea'), settingsButton = () => [];
+    const p = t => node('p', t), card = (title, ...kids) => group('card', heading(title), ...kids);
+    const home = () => view.append(node('article', 'Last good page'));
+    const showNotices = () => notices.replaceChildren(), placeNow = () => ({}), putBack = () => {};
+    ${bits}
+    ${follow}
+    return {render, follow};
+  `);
+  const api = make({view, notices, said, node, group, read:async () => {
+    if (fail) throw new Error('fixture read failure');
+    return {orders:[]};
+  }});
+  return {...api, view, notices, setFail:v => { fail = v; }};
+}
+
+test('W-056: initial failure has one Try again; later failures keep content and recover', async () => {
+  const k = loadingKit();
+  await k.render();
+  const buttons = k.view.all(n => n.tag === 'button');
+  assert.deepEqual(buttons.map(b => b.textContent), ['Try again']);
+  assert.doesNotMatch(k.view.words(), /Back to Factory|go back/);
+  k.setFail(false);
+  await buttons[0].listeners.click[0]();
+  assert.match(k.view.words(), /Last good page/);
+  const kept = k.view.children[0];
+  k.setFail(true);
+  await k.render(true);
+  assert.equal(k.view.children[0], kept);
+  assert.equal(k.notices.words(), 'Updating…');
+  assert.equal(k.notices.children[0].attrs.role, 'status');
+  await k.follow();
+  assert.equal(k.notices.children.length, 1, 'one status after repeated failures');
+  k.setFail(false);
+  await k.follow();
+  await new Promise(r => setImmediate(r));
+  assert.equal(k.notices.children.length, 0, 'unchanged home data still clears a failed refresh');
+  assert.match(k.view.words(), /Last good page/);
+});
