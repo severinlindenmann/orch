@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local harness for the relay admin network map (visual checks only, not part of `cargo test`).
+"""Local harness for the relay admin Overview and its connections table (visual checks only, not part of `cargo test`).
 
 Starts one real relay per scenario (seeded through the admin and public APIs, plus a few direct
 `last_seen` / phone pairing updates in its SQLite file) and serves them behind one small proxy:
@@ -40,7 +40,7 @@ def ws_names(n):
         "Hiring", "Sales Desk", "Infrastructure", "Docs", "Partners", "Billing", "QA Team",
         "Analytics", "Security Review", "Events", "Content Team", "Product Planning", "Archive",
     ]
-    return base[:n]
+    return (base + [f"Project {i}" for i in range(len(base) + 1, n + 1)])[:n]
 
 
 def r(a, b, mf=True, tasks=False, start=False):
@@ -82,6 +82,19 @@ SCENARIOS = {
         offline={2: 9, 7: 26, 14: 3, 19: 72}, never=[24], unread={0: 5, 12: 1, 20: 9}, pending=[6],
         groups=[("Work", list(range(0, 10)), True), ("Marketing team", list(range(10, 18)), False),
                 ("Private", [18, 19, 20, 21], True)],
+    ),
+    # b307 (28 Nov): the owner's scale question. 40 workspaces, ~10,000 messages over six days (most of them
+    # progress pings), shared problem reports with a reader setting from before the one-receiver rule (O-33),
+    # phones not paired / paired and offline / online (PCX-02), one one-member group (P-013).
+    "s6": dict(
+        title="S6: 40 workspaces, 10,000 messages, problems with two readers from before", n=40,
+        rules=[r(i, (i + 1) % 40, tasks=i % 4 == 0) for i in range(40)] + [r((i + 1) % 40, i) for i in range(0, 40, 3)]
+        + [r(0, i, tasks=True) for i in range(2, 12)] + [r(i, 0) for i in range(12, 20)] + [r(20, 25, start=True)],
+        phones=[(PHONE, list(range(10)), True), ("Office iPad", [0, 12, 20], "offline"), ("Spare phone", [5], False)],
+        offline={2: 9, 7: 26, 14: 3, 19: 72, 21: 30, 33: 5}, never=[39], unread={1: 3, 2: 4, 21: 2}, pending=[6],
+        groups=[("Work", list(range(0, 12)), True), ("Marketing team", list(range(12, 24)), False),
+                ("Private", list(range(24, 36)), True), ("Archive", [36], False)],
+        messages=10000, days=6, problems=(3, 9, 24), legacy_readers=[0, 1],
     ),
 }
 
@@ -172,6 +185,8 @@ class Relay:
                      "type": "text", "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                      "body": {"text": f"Update {i + 1}: the weekly numbers are ready."}}
                 call(f"http://127.0.0.1:{self.pub}", "POST", "/v1/messages", m, token=ws[src]["token"], ws=ws[src]["id"])
+        self.seed_messages(ws)
+        self.seed_problems(ws)
         phones = [(call(self.admin, "POST", "/admin/api/phones",
                         {"name": n, "workspaces": [ws[i]["id"] for i in idx]})["phone_id"], paired)
                   for n, idx, paired in s["phones"]]
@@ -189,12 +204,72 @@ class Relay:
                 c.execute("UPDATE workspaces SET pending_description=?, pending_tags=?, pending_at=?, pending_rev=? WHERE id=?",
                           ("Builds the weekly report.", '["reports"]', now, "r1", w["id"]))
         for pid, paired in phones:
-            if paired:
+            if paired == "offline":  # set up, not online: seen two days ago
+                c.execute("UPDATE phones SET token_hash='harness', last_seen=? WHERE id=?", (now - 48 * 3600, pid))
+            elif paired:
                 c.execute("UPDATE phones SET token_hash='harness' WHERE id=?", (pid,))
                 self.online.append(("phones", pid))
+        if s.get("legacy_readers"):  # a reader list from before the one-receiver rule (O-33): written straight in
+            for i in s["legacy_readers"]:
+                c.execute("INSERT OR IGNORE INTO problem_readers(ws) VALUES(?)", (ws[i]["id"],))
         c.commit()
         c.close()
         self.touch()
+
+    def seed_messages(self, ws):
+        """Messages along the allowed pairs, spread over `days` days (stored and created time moved in SQLite)."""
+        total = self.spec.get("messages", 0)
+        if not total:
+            return
+        pairs = [(a, b) for a, b, mf, *_ in self.spec["rules"] if mf]
+        texts = ["The invoice for March is attached.", "Can you check the draft before Friday?",
+                 "Here are the numbers for the weekly report.", "Lunch at 12?",
+                 "The customer asked for a second offer; I attached the notes from the call."]
+        pings = [("note", "Tasks: {} of 6 done"), ("working", "Status: review"), ("ack", "Got it"), ("note", "Status: working")]
+        pub = f"http://127.0.0.1:{self.pub}"
+        sent = []
+        for i in range(total):
+            a, b = pairs[i % len(pairs)]
+            body = {"text": texts[i % len(texts)]}
+            if i % 10 < 8:  # most traffic is progress pings, as on the owner's relay (P-015)
+                kind, text = pings[i % len(pings)]
+                body = {"text": text.format(i % 7), "update": {"kind": kind, "title": f"Weekly report {i % 13 + 1}"}}
+            m = {"schema": "orch.msg/1", "id": "m_" + secrets.token_hex(8), "from": ws[a]["id"], "to": ws[b]["id"],
+                 "type": "text", "created_at": "2026-11-28T10:00:00Z", "ticket": f"t_demo{i % 13:02d}", "body": body}
+            call(pub, "POST", "/v1/messages", m, token=ws[a]["token"], ws=ws[a]["id"])
+            sent.append(m["id"])
+        span, now = self.spec.get("days", 1) * 86400, int(time.time())
+        c = self.db()
+        for n, mid in enumerate(sent):  # oldest first, newest now; created_at follows the stored time
+            t = now - span + span * (n + 1) // len(sent)
+            iso = datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            c.execute("UPDATE messages SET stored_at=?, created_at=?, acked_at=? WHERE id=?",
+                      (t, iso, t + 5 if n < len(sent) - 30 else None, mid))
+        c.commit()
+        c.close()
+
+    def seed_problems(self, ws):
+        """Shared problem reports: (new, taken, done) counts."""
+        counts = self.spec.get("problems")
+        if not counts:
+            return
+        pub, n = f"http://127.0.0.1:{self.pub}", 0
+        for status, count in zip(("new", "taken", "done"), counts):
+            for _ in range(count):
+                n += 1
+                src = ws[n % len(ws)]
+                req = urllib.request.Request(pub + "/v1/blobs", method="POST", data=b"harness report archive")
+                req.add_header("Authorization", "Bearer " + src["token"])
+                req.add_header("X-Orch-Workspace", src["id"])
+                with urllib.request.urlopen(req) as res:
+                    blob = json.loads(res.read())
+                p = call(pub, "POST", "/v1/problems", {
+                    "ref": f"r-1128-{1000 + n}-dash", "created_at": "2026-11-28T10:00:00Z", "scope": {"ticket": None, "addon": None},
+                    "note": f"Report {n}: the ticket list stayed empty after the update", "expected": "My tickets",
+                    "summary": "# Summary\nThe list stayed empty.", "blob_id": blob["blob_id"], "size": len(b"harness report archive"),
+                    "sha256": blob["sha256"], "files": 3}, token=src["token"], ws=src["id"])
+                if status != "new":
+                    call(self.admin, "PATCH", f"/admin/api/problems/{p['id']}", {"status": status})
 
     def touch(self):
         # Keep "online" nodes online: the relay counts a node online for two minutes after its last call.
@@ -206,12 +281,12 @@ class Relay:
 
 
 def index_html(relays):
-    rows = "".join(f'<li><a href="/s/{k}">{r.spec["title"]}</a> · <a href="/s/{k}?narrow=1">390 px list</a></li>'
+    rows = "".join(f'<li><a href="/s/{k}">{r.spec["title"]}</a> · <a href="/s/{k}?narrow=1">390 px</a></li>'
                    for k, r in relays.items())
     return f"""<!doctype html><meta charset=utf-8><title>Relay map harness</title>
-<link rel=stylesheet href="/admin/style.css"><body><main class="page"><h1>Relay network map: scenarios</h1>
+<link rel=stylesheet href="/admin/style.css"><body><main class="page"><h1>Relay Overview: scenarios</h1>
 <p class="muted">Each link opens the real relay admin for that scenario (seeded data, local only).
-Make the window narrower than 600 px to see the list view.</p><ul class="stack">{rows}</ul></main></body>"""
+Make the window narrow to check the phone width.</p><ul class="stack">{rows}</ul></main></body>"""
 
 
 def go_html(key):
@@ -245,7 +320,7 @@ def serve(port, relays, web):
                 k, _, v = part.strip().partition("=")
                 if k == "scenario" and v in relays:
                     return relays[v]
-            return relays["s2"]
+            return relays.get("s2") or next(iter(relays.values()))
 
         def handle_any(self):
             path = self.path.split("?")[0]
@@ -257,7 +332,10 @@ def serve(port, relays, web):
                 return self.send(200, GO_JS.encode(), "text/javascript; charset=utf-8")
             if web and path in web_files and self.command == "GET":
                 name, ctype = web_files[path]
-                return self.send(200, (web / name).read_bytes(), ctype)
+                data = (web / name).read_bytes()
+                if name == "style.css":  # the relay serves the master tokens first (admin.rs); so does the harness
+                    data = (web.parent.parent / "workspace/src/orch_ui/static/tokens.css").read_bytes() + b"\n" + data
+                return self.send(200, data, ctype)
             rel = self.scenario()
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else None
@@ -280,9 +358,11 @@ def main():
     ap.add_argument("--bin", required=True)
     ap.add_argument("--dir", required=True)
     ap.add_argument("--web")
+    ap.add_argument("--only", help="comma-separated scenario keys, e.g. s6,s3 (default: all)")
     a = ap.parse_args()
     root = Path(a.dir)
-    relays = {k: Relay(k, spec, a.bin, root) for k, spec in SCENARIOS.items()}
+    keys = a.only.split(",") if a.only else list(SCENARIOS)
+    relays = {k: Relay(k, SCENARIOS[k], a.bin, root) for k in keys}
 
     def keep_online():
         while True:
