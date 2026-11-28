@@ -263,3 +263,10 @@ test('O-16 C: a Board card is two lines: title on one line with the state icon t
   c.state.runs = {}; c.needsList = () => [{ticket:'work', source:'automation', tone:'warn'}];
   assert.equal(c.ticketMenuStart(t, 'tree'), null);
 });
+
+ test('W-027: a missing ticket has the selected message and one way back', () => {
+  const c = listCtx([]), view = c.ticketNotFound();
+  assert.match(text(view), /^This ticket is not hereGo to Tickets$/);
+  const links = nodes(view).filter(n => n.tag === 'a');
+  assert.equal(links.length, 1); assert.equal(links[0].attrs.href, '#tickets');
+});
