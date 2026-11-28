@@ -230,7 +230,7 @@ module.exports = {
     }
     await act('ticket.edit', () => rail.getByRole('switch', { name: 'This ticket is a release' }).click());
     await act('ticket.edit', () => rail.getByRole('switch', { name: 'I review the result' }).click());
-    await act('ref.rm', () => rail.getByRole('button', { name: /Remove reference/ }).first().click());
+    await act('ref.rm', () => rail.getByRole('button', { name: /Remove link/ }).first().click());
     await reload();
     await rail.waitFor();
     await page.waitForTimeout(500);
@@ -239,7 +239,7 @@ module.exports = {
       else if (!(await offered(key))) note(label, 'taken off, but + Add does not offer it again');
     }
     if ((await rail.getByRole('switch', { name: 'I review the result' }).getAttribute('aria-checked')) !== 'true') note('I review the result', 'did not turn on again');
-    if (await rail.getByRole('button', { name: /Remove reference/ }).count()) note('Reference', 'still there after it was removed and the page reloaded');
+    if (await rail.getByRole('button', { name: /Remove link/ }).count()) note('Reference', 'still there after it was removed and the page reloaded');
     void parent;
     must(!found.length, found.length + (found.length === 1 ? ' thing breaks' : ' things break') + ' when properties are added and removed:\n        - ' + found.join('\n        - '));
   },

@@ -56,7 +56,7 @@ module.exports = {
     must(/Twelve chairs ordered, they arrive on Friday\. From the supplier\./.test(await fin.innerText()), 'the finished row has no result: ' + await fin.innerText());
     must(await page.locator('[data-key="finished-today"] [data-key^="ticket-"]').count() <= 5, 'Finished shows more than five tickets');
     must(await page.locator('[data-key="what-changed"], [data-key="in-progress"], [data-key="not-started"]').count() === 0, 'Home still has a card the walk removed');
-    must(await page.locator('[data-key="tiles"] .stat-tile').count() === 0 && await page.locator('[data-key="tiles"] [data-key^="tile-"]').count() === 4, 'the numbers are not one row of four');
+    must(await page.locator('[data-key="tiles"] .stat-tile').count() === 0 && await page.locator('[data-key="tiles"] [data-key^="tile-"]').count() === 5, 'the numbers are not one row of five (in progress, helpers working, stuck, not started, finished today)');  // O-16: stuck beside the helpers
 
     const order = await page.evaluate(() => ['blocked', 'review-line', 'tiles', 'finished-today'].map(k => document.querySelector(`main [data-key="${k}"]`).getBoundingClientRect().top));
     must(order.every((y, i) => !i || y > order[i - 1]), 'the order is not blocked work, Review line, numbers, Finished: ' + order.join(', '));

@@ -2559,6 +2559,9 @@ const PROP_UNSET = {partOf:'', priority:'normal', model:'auto', kind:''};
 // + Add picked a choice: its list opens at once, as Owner opens its box (before, the row only showed "Normal" or
 // "Auto" and read as already set). Closed without a choice, the row goes away again.
 function propChoiceOpen(t, key, select, tries = 10) {
+  // a choice made (or the row drawn anew) while this waited for the master select: nothing to open any more, else the
+  // list opened after the pick and lay over + Add (the click-through's "+ Add > kind did not take the click")
+  if (select.isConnected === false || (tries < 10 && select.value !== PROP_UNSET[key])) return;
   // the master select (kit/select.js) wraps a select a moment after it is drawn
   const trigger = select.closest?.('.ui-select')?.querySelector('.ui-select-trigger');
   if (!trigger) { if (tries > 0) setTimeout(() => propChoiceOpen(t, key, select, tries - 1), 30); else select.focus(); return; }

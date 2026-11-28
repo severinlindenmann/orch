@@ -10,7 +10,7 @@ module.exports = {
     await page.waitForTimeout(500);
     must(!(await text()).includes('We couldn’t find that page'), 'the way back did not leave the not-found page');
     await open('#ticket/t_doesnotexist');
-    must((await text()).includes('find that ticket'), 'a bad ticket address does not say the ticket was not found');
+    must((await text()).includes('This ticket is not here'), 'a bad ticket address does not say the ticket is not here');  // words of the 28 Nov walk
     await page.getByRole('link', { name: 'Go to Tickets' }).click();
     await page.waitForFunction(() => location.hash === '#tickets');
   },
