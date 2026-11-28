@@ -3342,7 +3342,10 @@ function pickDate(anchor, current, cb, withTime = false) {
   const r = anchor.getBoundingClientRect(), vw = document.documentElement.clientWidth || innerWidth, vh = document.documentElement.clientHeight || innerHeight;
   pop.style.top = Math.min(r.bottom + 6, Math.max(8, vh - pop.offsetHeight - 8)) + 'px';
   pop.style.left = Math.max(8, Math.min(r.left, vw - pop.offsetWidth - 8)) + 'px';
-  setTimeout(() => { document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', key, true); }, 0);
+  // Esc closes it from the moment it shows (it waited a tick with the outside click: a fast Esc found no listener and
+  // the calendar stayed open over + Add); only the outside click waits, so the click that opened it does not close it
+  document.addEventListener('keydown', key, true);
+  setTimeout(() => { if (!closed) document.addEventListener('mousedown', outside, true); }, 0);
   (pop.querySelector('.today, .sel') || pop.querySelector('.cal-x'))?.focus();
 }
 

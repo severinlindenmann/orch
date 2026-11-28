@@ -103,6 +103,7 @@ module.exports = {
     if (!(await cal.isVisible().catch(() => false))) note('Due', '+ Add did not open the calendar');
     else {
       await page.keyboard.press('Escape');
+      if (!(await cal.waitFor({ state: 'hidden', timeout: 3000 }).then(() => true, () => false))) note('Due', 'Esc did not close the calendar');
       await page.waitForTimeout(300);
       if (await row('due').count()) note('Due', 'after Cancel an empty row stays in the column');
       if (!(await offered('due'))) note('Due', 'after Cancel + Add no longer offers it');
