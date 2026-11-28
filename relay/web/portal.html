@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>orch relay · Admin</title><meta name="color-scheme" content="dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/admin/style.css"><link rel="stylesheet" href="/admin/look.css"><script src="/admin/look.js"></script></head>
+<head><meta name="publish-admin-url" content=""><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>orch relay · Admin</title><meta name="color-scheme" content="dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/admin/style.css"><link rel="stylesheet" href="/admin/look.css"><script src="/admin/look.js"></script></head>
 <body class="has-shell">
 <a class="skip-link btn primary sm" href="#app" id="skip-link">Skip to content</a>
 <div class="shell"><aside class="sidebar">
 <a href="#overview" class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-label="orch"><circle cx="32" cy="32" r="20" fill="none" stroke="var(--text)" stroke-width="6"/><circle cx="32" cy="32" r="6" fill="var(--brand)"/><circle cx="47" cy="17" r="7" fill="var(--brand)" stroke="var(--sidebar)" stroke-width="3"/></svg>orch <em>relay</em></a>
-<button type="button" class="btn mobile-menu" id="menu" aria-expanded="false" aria-controls="nav">Menu</button><nav class="side-nav" id="nav" aria-label="Admin"></nav><footer class="side-foot meta"><span data-icon="lock"></span> Private network only<br>Admin</footer></aside>
+<button type="button" class="btn mobile-menu" id="menu" aria-expanded="false" aria-controls="nav">Menu</button><nav class="side-nav" id="nav" aria-label="Admin"></nav><footer class="side-foot meta"><span data-icon="lock"></span> Private network only<br>Admin · <button type="button" class="btn ghost sm" id="sign-out">Sign out</button><br><a class="quiet-link" id="other-portal" hidden>Open publish admin</a></footer></aside>
 <div><header class="topbar"><span id="crumb">Overview</span><span id="upd" class="updated muted"></span><a id="top-add" class="btn primary sm" href="#add">Add workspace</a></header><main id="app" class="page" aria-live="polite"></main></div></div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <script src="/admin/kit.js"></script>
@@ -47,8 +47,9 @@ function errBody(e,retry){return [el('span',{},e.message||'Something went wrong.
 function showError(scope,e,retry){
  if(e.name==='AbortError')return;
  if(!scope){orch.toast(e.message||'Something went wrong. Try again.','error');return}
- let box=scope.querySelector(':scope > .form-error');
- if(!box){box=el('div',{class:'form-error',role:'alert',id:'err-'+Math.random().toString(36).slice(2,8)});const s=scope.querySelector('button[type=submit]');s?s.before(box):scope.append(box)}
+ const target=e.field&&scope.elements?.[e.field];
+ let box=target?target.closest('.field')?.querySelector('.field-error'):scope.querySelector(':scope > .form-error');
+ if(!box){box=el('div',{class:'form-error',role:'alert',id:'err-'+Math.random().toString(36).slice(2,8)});const s=scope.querySelector('button[type=submit]');if(target){box.className='field-error';target.closest('.field').append(box)}else s?s.before(box):scope.append(box)}
  box.replaceChildren(...errBody(e,retry));
  if(e.field&&scope.elements?.[e.field]){const f=scope.elements[e.field];f.setAttribute('aria-invalid','true');f.setAttribute('aria-describedby',box.id);f.focus()}
 }
@@ -60,7 +61,13 @@ function fieldCheck(inp){const m=inp._check?inp._check(inp):'';const old=inp.par
 const needs=(msg)=>i=>i.value.trim()?'':msg;
 function busy(b,on,label){if(on){b.disabled=true;b.setAttribute('aria-busy','true');b._t=b.textContent;if(label)b.textContent=label}else{b.disabled=false;b.removeAttribute('aria-busy');if(b._t!==undefined){b.textContent=b._t}}}
 function button(t,fn,cls='',busyLabel){return el('button',{type:'button',class:cls,onclick:async e=>{const b=e.currentTarget;busy(b,true,busyLabel);const scope=b.closest('form,section,article')||null;try{await fn(b)}catch(err){showError(scope&&scope.tagName==='FORM'?scope:null,err);if(b.isConnected){busy(b,false);b.focus()}}finally{if(b.isConnected){busy(b,false);if(document.activeElement===document.body)b.focus()}}}},t)}
-function form(fn,...children){return el('form',{novalidate:true,oninput:e=>{if(e.target._check&&e.target.getAttribute('aria-invalid'))fieldCheck(e.target)},onfocusout:e=>{if(e.relatedTarget&&e.relatedTarget.type==='submit')return;if(!document.hasFocus())return;if(e.target._check&&e.target.value!==undefined)fieldCheck(e.target)},onsubmit:async e=>{e.preventDefault();const f=e.currentTarget;if(f.dataset.busy)return;f.dataset.busy='1';clearToast();clearErrors(f);const sb=f.querySelector('button[type=submit]');if(sb)busy(sb,true,'Working…');try{await fn(f)}catch(err){showError(f,err);if(sb&&sb.isConnected){busy(sb,false);if(!err.field)sb.focus()}if(err.field&&f.elements?.[err.field])setTimeout(()=>{if(f.isConnected)f.elements[err.field].focus()},0)}finally{delete f.dataset.busy;if(sb&&sb.isConnected)busy(sb,false)}}},...children)}
+function form(fn,...children){return el('form',{novalidate:true,oninput:e=>{if(e.target._check&&e.target.getAttribute('aria-invalid'))fieldCheck(e.target)},onfocusout:e=>{if(e.relatedTarget&&e.relatedTarget.type==='submit')return;if(!document.hasFocus())return;if(e.target._check&&e.target.value!==undefined)fieldCheck(e.target)},onsubmit:async e=>{e.preventDefault();const f=e.currentTarget;if(f.dataset.busy)return;f.dataset.busy='1';clearToast();clearErrors(f);const sb=f.querySelector('button[type=submit]');if(sb)busy(sb,true,'Working…');try{await fn(f);f._saved?.()}catch(err){showError(f,err);if(sb&&sb.isConnected){busy(sb,false);if(!err.field)sb.focus()}if(err.field&&f.elements?.[err.field])setTimeout(()=>{if(f.isConnected)f.elements[err.field].focus()},0)}finally{delete f.dataset.busy;if(sb&&sb.isConnected)busy(sb,false);f._updateDirty?.()}}},...children)}
+// Save only a changed form; returning to the saved values turns it off again.
+function dirtySave(f,snapshot){
+ let saved=snapshot();const b=f.querySelector('button[type=submit]'),hint=el('p',{class:'meta muted',role:'status'});b.before(hint);
+ const update=()=>{const dirty=snapshot()!==saved;b.disabled=!dirty||!!f.dataset.busy;b.classList.toggle('primary',dirty);b.classList.toggle('outline',!dirty);hint.textContent=dirty?'Unsaved changes.':'No changes to save.'};
+ f._updateDirty=update;f._saved=()=>{saved=snapshot()};f.addEventListener('input',update);f.addEventListener('change',update);update();return f;
+}
 const submit=t=>el('button',{type:'submit',class:'primary'},t);
 let fieldId=0;
 const field=(label,input,hint)=>{if(!input.id)input.id='field-'+(++fieldId);return el('div',{class:'field'},el('label',{htmlFor:input.id},label),input,hint?el('small',{class:'hint'},hint):null)};
@@ -99,10 +106,19 @@ function pageParams(fn){if(refreshDraft)refreshDraft.onParams=fn;else onParams=f
 function setParams(patch,push){const {key,params}=hashState();for(const [k,v] of Object.entries(patch)){if(v===''||v===null||v===undefined||v===false)params.delete(k);else params.set(k,String(v))}const q=params.toString(),h='#'+(key||'overview')+(q?'?'+q:'');if(h===location.hash)return;if(push){openPushed=true;location.hash=h}else history.replaceState(null,'',h)}
 function closeOpen(){if(!hashState().params.get('open'))return;if(openPushed){openPushed=false;history.back()}else setParams({open:''})}
 function persist(){try{sessionStorage.setItem('orch_admin',token)}catch{}}
+function signOut(){
+ token='';persist();try{sessionStorage.removeItem('orch_admin')}catch{}
+ document.cookie='orch_admin=; path=/; SameSite=Strict; Max-Age=0';
+ clearTimeout(loadingTimer);clearToast();groupList=[];networkRules=[];reviewNotes={};lastOk=0;$('#upd').textContent='';auth();
+}
+$('#sign-out').addEventListener('click',signOut);
+// Optional deployment metadata; do not guess another portal's host.
+try{const u=new URL(document.querySelector('meta[name="publish-admin-url"]')?.content);if(['https:','http:'].includes(u.protocol)&&!u.username&&!u.password){const a=$('#other-portal');a.href=u.href;a.hidden=false}}catch{}
 function auth(msg){
  refreshDraft=null;epoch++;document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));workspaces=[];phoneList=[];subList=[];$('#crumb').textContent='Sign in';
  const f=form(async f=>{const t=f.elements.token.value.trim();if(!t)throw new FieldError('Enter your access key.','token');token=t;api.quiet=1;try{await api('/workspaces')}catch(e){token='';if(e.status===401)throw new FieldError('That access key didn’t work. Check it and try again.','token');throw e}finally{api.quiet=0}persist();await route()},
   field('Access key',chk(input('token','',{type:'password',autocomplete:'current-password'}),needs('Enter your access key.'))),submit('Sign in'));
+ f.querySelector('button[type=submit]').classList.remove('sm');
  show(el('section',{class:'card auth-page'},el('div',{class:'card-h'},el('h2',{},'Sign in')),el('div',{class:'form-body'},el('p',{},'Sign in to manage your workspaces and phones.'),f)));
  if(msg)showError(f,new FieldError(msg,'token'));else f.elements.token.focus();
 }
@@ -117,8 +133,8 @@ async function api(path,method='GET',body,raw=false){
 }
 async function all(path){let items=[],next=null;const seen=new Set();do{const r=await api(path+(next?(path.includes('?')?'&':'?')+'after='+enc(next):''));items.push(...(r.items||[]));next=r.next;if(next&&seen.has(next))throw Error('The relay repeated a page. Try again.');seen.add(next)}while(next);return items}
 function wsData(f){return {name:f.elements.name.value.trim(),description:f.elements.description.value.trim(),tags:f.elements.tags.value.split(',').map(t=>t.trim().toLowerCase()).filter(Boolean)}}
-function wsFields(w={}){return [field('Workspace name',chk(input('name',w.name||'',{maxLength:100,placeholder:'e.g. Studio',autocomplete:'off'}),needs('Give the workspace a name.'))),field('Description (optional)',el('textarea',{name:'description',value:w.description||'',maxLength:280})),field('Tags',input('tags',(w.tags||[]).join(', ')))]}
-function checkName(f){if(!f.elements.name.value.trim())throw new FieldError('Give the workspace a name.','name')}
+function wsFields(w={}){return [field('Workspace name',chk(input('name',w.name||'',{maxLength:100,placeholder:'e.g. Studio',autocomplete:'off'}),needs('Enter a workspace name.'))),field('Description (optional)',el('textarea',{name:'description',value:w.description||'',maxLength:280})),field('Tags',input('tags',(w.tags||[]).join(', ')))]}
+function checkName(f){if(!f.elements.name.value.trim())throw new FieldError('Enter a workspace name.','name')}
 async function copy(value){try{await navigator.clipboard.writeText(value)}catch{const t=el('textarea',{value,readOnly:true});document.body.append(t);t.select();const ok=document.execCommand('copy');t.remove();if(!ok)throw Error('Copy is not available here. Select the text and copy it.')}toast('Copied')}
 function promptResult(r,title,extra){
  document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));
@@ -129,17 +145,17 @@ function status(w){let t='Online';if(!w.online){t=w.last_seen?'Last seen '+ago(w
 function reviewCard(w){
  const p=w.pending,tagText=t=>(t&&t.length)?t.join(', '):'none';
  const line=(label,cur,next)=>[el('span',{class:'diff-label'},label),el('span',{class:'muted'},cur),el('span',{},next)];
- const box=el('section',{class:'review-body','data-ws':w.id,role:'group','aria-label':'Change waiting for your approval for '+w.name},el('h3',{tabindex:'-1'},w.name+' wants to change how it is described'),
-  el('div',{class:'review-diff'},el('span',{class:'diff-corner'}),el('span',{class:'diff-head'},'Now'),el('span',{class:'diff-head'},'Proposed'),p.description!==null&&p.description!==w.description?line('Description',w.description||'none (approving removes it)',p.description||'none (approving removes it)'):null,p.tags&&JSON.stringify(p.tags)!==JSON.stringify(w.tags||[])?line('Tags',tagText(w.tags),tagText(p.tags)):null),/[^\x00-\x7f]/.test(p.description||'')?el('p',{class:'sub'},'Contains special characters.'):null,
-  el('p',{class:'sub'},'The old text stays in use until you approve.'));
+ const box=el('section',{class:'review-body','data-ws':w.id,role:'group','aria-label':'Change needing your OK for '+w.name},el('h3',{tabindex:'-1'},w.name+' wants to change how it is described'),el('span',{class:'chip warning'},'Needs your OK'),
+  el('div',{class:'review-diff'},el('span',{class:'diff-corner'}),el('span',{class:'diff-head'},'Now'),el('span',{class:'diff-head'},'Proposed'),p.description!==null&&p.description!==w.description?line('Description',w.description||'none (confirming removes it)',p.description||'none (confirming removes it)'):null,p.tags&&JSON.stringify(p.tags)!==JSON.stringify(w.tags||[])?line('Tags',tagText(w.tags),tagText(p.tags)):null),/[^\x00-\x7f]/.test(p.description||'')?el('p',{class:'sub'},'Contains special characters.'):null,
+  el('p',{class:'sub'},'The old text stays in use until you confirm.'));
  const rn=reviewNotes[w.id],result=el('p',{class:'review-note'+(rn&&rn.warn?' warn':''),role:'alert',tabindex:'-1'},rn?rn.text:'');
  const act=(label,busyLabel,path,done,cls)=>{const b=el('button',{type:'button',class:cls,onclick:async()=>{if(box.dataset.busy)return;box.dataset.busy='1';result.className='review-note';result.textContent='';delete reviewNotes[w.id];box.querySelectorAll('.actions button').forEach(x=>{if(x!==b)x.disabled=true});busy(b,true,busyLabel);let handled=false;
   try{await api('/workspaces/'+enc(w.id)+'/profile/'+path,'POST',{rev:p.rev});handled=true;await refreshRow(w.id,done,true)}
   catch(e){
-   if(!handled&&(e.status===409||e.status===404)){try{await refreshRow(w.id,e.status===409?w.name+' sent a newer version while you were looking. Check the text, then approve or keep the current text.':'This change was already handled.',true,true);return}catch{}}
+   if(!handled&&(e.status===409||e.status===404)){try{await refreshRow(w.id,e.status===409?w.name+' sent a newer version while you were looking. Check the text, then confirm or keep the current text.':'This change was already handled.',true,true);return}catch{}}
    box.querySelectorAll('.actions button').forEach(x=>{x.disabled=false});result.className='review-note form-error';result.textContent=/try again[.!]?$/i.test(e.message||'')?e.message:(e.message||'Something went wrong.')+' Try again.';busy(b,false);b.focus()}
   finally{delete box.dataset.busy}}},label);return b};
- box.append(result,el('div',{class:'actions'},act('Approve','Approving…','approve','Approved by you. The new text is now in use.','primary'),act('Keep current','Keeping…','reject','Kept the current text.','small')));
+ box.append(result,el('div',{class:'actions'},act('Confirm','Confirming…','approve','Confirmed. The new text is now in use.','primary'),act('Keep current','Keeping…','reject','Kept the current text.','small')));
  return box;
 }
 // Re-render one workspace row from fresh data; recompute the banner and the review section.
@@ -155,7 +171,7 @@ async function refreshRow(id,note,focus,warn){
 function renderReviews(){const box=refreshDraft?refreshDraft.root.querySelector('#reviews'):$('#reviews');if(!box)return;
  const items=workspaces.filter(hasChange),done=Object.keys(reviewNotes).filter(id=>!items.some(w=>w.id===id)&&workspaces.some(w=>w.id===id));
  box.hidden=!(items.length||done.length);
- box.replaceChildren(...(box.hidden?[]:[el('div',{class:'card-h'},el('h2',{tabindex:'-1'},'Waiting for your approval · '+items.length)),
+ box.replaceChildren(...(box.hidden?[]:[el('div',{class:'card-h'},el('h2',{tabindex:'-1'},'Needs your OK · '+items.length)),
   ...items.map(w=>reviewCard(w)),
   ...done.map(id=>el('div',{class:'review-done','data-ws':id},el('p',{class:'review-note'+(reviewNotes[id].warn?' warn':''),role:'status',tabindex:'-1'},name(id)+': '+reviewNotes[id].text)))]))}
 // P-001: the line under the title says only what needs the admin, each part a link; empty: Nothing needs you.
@@ -378,6 +394,7 @@ async function config(v){
  let voice={set:false};try{const vr=await api('/voice');voice=Object.assign({},vr.deepgram,{tts_enabled:vr.tts_enabled})}catch(e){}if(v!==epoch)return;
  const voiceForm=form(async f=>{const k=f.elements.deepgramKey.value.trim();if(!k)throw new FieldError('Enter the key.','deepgramKey');await api('/voice','PUT',{deepgram_key:k});f.reset();toast('Voice key saved');await route();focusMain()},el('p',{class:'voice-status'},el('span',{class:'badge'+(voice.set?'':' neutral')},voice.set?'On':'Off'),' '+(voice.set?'Key ending in '+voice.last4+(voice.tts_enabled===false?' (reading aloud is off)':'')+'. Paste a new key to replace it.':'')),field('Voice typing key',chk(input('deepgramKey','',{type:'password',autocomplete:'new-password'}),needs('Enter the key.'))),submit(voice.set?'Replace key':'Save key'),voice.set?button(voice.tts_enabled===false?'Turn reading aloud on':'Turn reading aloud off',async()=>{await api('/voice','PUT',{tts_enabled:voice.tts_enabled===false});toast(voice.tts_enabled===false?'Reading aloud is on':'Reading aloud is off');await route();focusMain()},'small'):null,voice.set?button('Remove key',async()=>{if(!await confirmDialog('Turn off voice typing?','The phone app goes back to speech on the phone itself.','Remove key'))return;await api('/voice','DELETE');toast('Voice key removed');await route();focusMain()},'small danger'):null);
  const section=(title,description,kind,f)=>{f.classList.add('compact-add');const card=panel(title,...(cards[kind].length?cards[kind]:[el('div',{class:'card-row muted'},'None yet')]),f);card.firstChild.append(el('span',{class:'section-description'},description));return card};
+ for(const f of [skillForm,mcpForm,credForm,voiceForm]){const b=f.querySelector('button[type=submit]');b.classList.remove('primary');b.classList.add('outline')}
  const voiceCard=panel('Voice typing',el('div',{class:'form-body'},voiceForm));voiceCard.firstChild.append(el('span',{class:'section-description'},'One key for voice typing in the phone app.'));
  show(...head('','Shared tools'),section('Secrets','Private values your workspaces can use.','credentials',credForm),section('Connections','Connections to tools and services.','mcp',mcpForm),section('Skills','Instructions your workspaces can follow.','skills',skillForm),voiceCard);
 }
@@ -559,7 +576,7 @@ async function problemSheet(p,onDone){
   d.problems.length?el('div',{},el('h3',{},'Checks that found a problem'),el('div',{class:'checks'},d.problems.map(n=>el('span',{class:'chip'},n)))):null,
   el('div',{},el('h3',{},'Summary'),el('pre',{class:'copy-box full',tabindex:0},d.summary||'')),
   el('div',{class:'actions'},button(open?'Mark done':'Reopen',()=>change(open?'done':'new'),open?'primary':''),
-   button('Download',()=>downloadProblem(d)),
+   button('Download',()=>downloadProblem(d),'outline'),
    button('Delete',async()=>{if(!await confirmDialog('Delete this problem?','The report and its files are removed from the relay.','Delete'))return;await api('/problems/'+enc(p.id),'DELETE');toast('Problem deleted');await orch.close(dlg);await onDone()},'ghost danger')));
  return dlg;
 }
@@ -576,7 +593,7 @@ function receiverLine(readers,onSaved){
   if(!several)sel.value=known[0]||'__nobody';
   const f=form(async f=>{if(!sel.value)throw new FieldError('Choose a workspace, or Nobody.','receiver');const ws=sel.value==='__nobody'?[]:[sel.value];const r=await api('/problems/readers','PUT',{workspaces:ws});toast(ws.length?name(ws[0])+' now picks problems up.':'Nobody picks problems up now.');onSaved(r.readers||ws)},
    field('Who may pick problems up',sel,explain+(several?' The others stop seeing reports; no report is deleted.':'')),el('div',{class:'actions'},submit('Save'),button('Cancel',()=>{line();box.querySelector('button')?.focus()},'ghost')));
-  box.replaceChildren(el('div',{class:'form-body'},f));sel.focus()}
+  dirtySave(f,()=>sel.value);box.replaceChildren(el('div',{class:'form-body'},f));sel.focus()}
  line();return box;
 }
 async function problemsPage(v){
@@ -656,13 +673,13 @@ function edgeSheet(from,to){
  draw();d=sheet(title(),f);draw();
 }
 async function removePhone(p){if(!await confirmDialog('Remove '+p.name+'?','It will be signed out.',p.kind==='browser'?'Remove browser':'Remove phone'))return;await api('/phones/'+enc(p.id),'DELETE');toast(p.name+' removed');await route();focusMain()}
-function phoneEditor(p,after){return form(async f=>{await api('/phones/'+enc(p.id),'PATCH',{workspaces:selected(f)});p.workspaces=selected(f);toast('Saved');if(after)await after()},checks(p.workspaces||[]),submit('Save access'))}
+function phoneEditor(p,after){const f=form(async f=>{await api('/phones/'+enc(p.id),'PATCH',{workspaces:selected(f)});p.workspaces=selected(f);toast('Saved');if(after)await after()},checks(p.workspaces||[]),submit('Save access'));return dirtySave(f,()=>JSON.stringify(selected(f).sort()))}
 function phoneSheet(p){let d;d=sheet(p.name,sub(phoneState(p)),phoneEditor(p,async()=>{await orch.close(d);await route()}),button('Remove phone',()=>removePhone(p),'danger'))}
 function removeText(n){const c=(k,one,many)=>{const v=Number(n[k])||0;return v?v.toLocaleString()+' '+(v===1?one:many):null};const parts=[c('messages','message','messages'),c('files','file','files'),c('problems','problem report','problem reports')].filter(Boolean);const what=parts.length?parts.length>1?parts.slice(0,-1).join(', ')+' and '+parts[parts.length-1]:parts[0]:'';return (what?'This removes its '+what+', and its permissions.':'This removes its permissions. It has no messages or files.')+' This cannot be undone.'}
-function workspaceSheet(w){let d;const gsel=groupOptions(el('select',{name:'group'}),w.group,false);if(!w.group)gsel.prepend(el('option',{value:'',selected:true},'No group'));const edit=form(async f=>{checkName(f);const data=wsData(f);if(gsel.value&&gsel.value!==w.group)data.group=gsel.value;await api('/workspaces/'+enc(w.id),'PATCH',data);if(data.group)await route();toast('Saved');await refreshRow(w.id,'Saved. The new details are in use.',false);await orch.close(d)},...wsFields(w),groupList.length?field('Group',gsel,'Moving keeps the tools it has and adds the new group’s tools.'):null,window.OrchLookAdmin?OrchLookAdmin.row(w,b=>api('/workspaces/'+enc(w.id),'PATCH',b)):null,submit('Save changes'));
+function workspaceSheet(w){let d;const gsel=groupOptions(el('select',{name:'group'}),w.group,false);if(!w.group)gsel.prepend(el('option',{value:'',selected:true},'No group'));const edit=form(async f=>{checkName(f);const data=wsData(f);if(gsel.value&&gsel.value!==w.group)data.group=gsel.value;await api('/workspaces/'+enc(w.id),'PATCH',data);if(data.group)await route();toast('Saved');await refreshRow(w.id,'Saved. The new details are in use.',false);await orch.close(d)},...wsFields(w),groupList.length?field('Group',gsel,'Moving keeps the tools it has and adds the new group’s tools.'):null,window.OrchLookAdmin?OrchLookAdmin.row(w,b=>api('/workspaces/'+enc(w.id),'PATCH',b)):null,el('div',{class:'actions'},button('Cancel',()=>orch.close(d),'ghost'),submit('Save changes')));
  const connections=el('div',{},networkRules.filter(r=>(r.from===w.id||r.to===w.id)&&permissionLabel(r)).map(r=>button(name(r.from)+' → '+name(r.to),async()=>{await orch.close(d);edgeSheet(r.from,r.to)},'ghost connection-row')));
  for(const p of phoneList.filter(p=>(p.workspaces||[]).includes(w.id)))connections.append(button(p.name+' → '+w.name,async()=>{await orch.close(d);phoneSheet(p)},'ghost connection-row'));
- if(!connections.childElementCount)connections.append(sub('No connections yet'));
+ if(!connections.childElementCount)connections.append(sub('No workspace connections'));
  d=sheet(w.name,status(w),sub(Number(w.unread)?Number(w.unread)+(Number(w.unread)===1?' message waiting':' messages waiting'):'No messages waiting'),el('h3',{},'Connections'),connections,edit,el('div',{class:'danger-zone'},button('Replace access key',async()=>{if(!await confirmDialog('Replace the access key?','The current key for '+w.name+' stops working and you must reconnect it.','Replace access key'))return;const r=await api('/workspaces/'+enc(w.id)+'/token','POST');await orch.close(d);promptResult(r,'New access key')}),button('Remove workspace',async()=>{let n;try{n=(await api('/workspaces/'+enc(w.id)+'/removal')||{}).removes||{}}catch(e){showError(null,e);return}if(!await confirmDialog('Remove “'+w.name+'”?',removeText(n),'Remove workspace'))return;await api('/workspaces/'+enc(w.id),'DELETE');await orch.close(d);toast(w.name+' removed');await route();focusMain()},'danger')));
 }
 function networkStatus(w){return w.online?'Online':w.last_seen?'Last seen '+ago(w.last_seen):'Not connected yet'}
