@@ -993,7 +993,18 @@ function artifactsPanel(t) {
   const search = all.length >= FILES_SEARCH_FROM ? filesSearch() : null;
   return [all.length ? h('div', {className:'tab-head', 'data-key':'files-head'}, filesViewSwitch(), search) : null, filesPanelBody(t, all)];
 }
-function ticketActor(by, person) {
+// A helper orch could not name ("agent:unknown": a helper's own command with no tool name in its environment) is never
+// shown as "Unknown": it is the helper working on the ticket (its run), else the helper that last wrote on the ticket
+// with a name, else plainly "Helper". Without a ticket: "Helper".
+const NO_NAME_HELPER = /^agent:unknown$/i;
+function ticketHelperName(t) {
+  const claim = t && state.runs?.[t.id]?.claim;
+  if (claim && (claim.label || (claim.agent && !/^unknown$/i.test(claim.agent)))) return window.DashHelpers.agentLabel(state.settings, claim);
+  const named = array(t && t.history).slice().reverse().find(e => /^agent:[A-Za-z0-9_.@-]{1,64}$/.test(e?.by || '') && !NO_NAME_HELPER.test(e.by));
+  return named ? window.DashHelpers.agentLabel(state.settings, {agent:named.by.slice(6)}) : 'Helper';
+}
+function ticketActor(by, person, t) {
+  if (NO_NAME_HELPER.test(by || '')) return ticketHelperName(t);
   // a line stamped with a person of the list (a phone's line, ORCH-1164) reads as that person, as on the Activity tab
   const listed = window.DashHelpers.listedName && window.DashHelpers.listedName(person || by);
   if (listed) return listed;
@@ -1457,7 +1468,7 @@ function ticketHistoryPanel(t) {
     const entry = row.entry, view = row.view;
     const node = row.run ? h('div', {className:'ticket-event', 'data-key':'run-' + row.run.id}, h('p', {}, runLine(row.run)), h('time', {className:'meta', datetime:row.iso}, time(row.iso)))
       : h('div', {className:'ticket-event'}, entry.via === 'phone' ? phoneEntry(t.id, entry) : null,
-        h('p', {}, view.sentence ? clean(view.sentence) : [ticketActor(entry.by, entry.person), clean(view.line)].filter(Boolean).join(' · '), entry.via === 'phone' ? [' ', h('span', {className:'tag'}, 'Phone')] : null, (tag => tag ? [' ', tag] : null)(addonTag(entry))),
+        h('p', {}, view.sentence ? clean(view.sentence) : [ticketActor(entry.by, entry.person, t), clean(view.line)].filter(Boolean).join(' · '), entry.via === 'phone' ? [' ', h('span', {className:'tag'}, 'Phone')] : null, (tag => tag ? [' ', tag] : null)(addonTag(entry))),
         (change => change ? h('p', {className:'meta ticket-change'}, 'Was: ' + clean(change.was) + '  →  Now: ' + clean(change.now)) : null)(window.DashHelpers.historyChange(entry)), h('time', {className:'meta', datetime:entry.at}, time(entry.at)));
     const day = ticketHistoryDay(row.iso);
     if (!groups.has(day)) groups.set(day, []);
@@ -1486,7 +1497,7 @@ function convLine(t, x) {
   if (x.kind === 'files') return 'Helper added ' + (x.files.length === 1 ? shortName(x.files[0].file) : x.files.length + ' files') + (x.label ? ' · ' + x.label : '');
   if (x.kind === 'run') return runLine(x.run);
   const e = x.entry;
-  return e.chat_message === true ? (isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') : 'Helper') + ': ' + cutLine(e.text, 140) : overviewSentence(e, x.view);
+  return e.chat_message === true ? (isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') : 'Helper') + ': ' + cutLine(e.text, 140) : overviewSentence(e, x.view, t);
 }
 function overviewLatest(t) {
   const list = conversationList(t).filter(x => x.kind !== 'asked');  // what was asked has its own block on the Overview
@@ -1637,7 +1648,7 @@ function convEntry(t, x) {
   }
   return h('div', {className:'history-event' + (x.files.length ? ' with-files' : ''), 'data-key':'history-event-' + x.idx},
     h('div', {className:'history-event-line'}, h('span', {className:'history-dot', 'aria-hidden':'true'}),
-      h('p', {className:'grow'}, overviewSentence(e, x.view)), overviewPhone(e.via), addonTag(e), convTime(x)),
+      h('p', {className:'grow'}, overviewSentence(e, x.view, t)), overviewPhone(e.via), addonTag(e), convTime(x)),
     e.via === 'phone' ? phoneEntry(t.id, e) : null,
     change ? h('p', {className:'meta ticket-change'}, 'Was: ' + clean(change.was) + '  →  Now: ' + clean(change.now)) : null,
     x.files.length ? convFiles(t, x.files) : null);
@@ -1742,9 +1753,9 @@ function requestFiles(t, files = []) {
   return out;
 }
 // "lume · <tool> started" reads as a sentence: "lume started the helper (<tool>)"
-const overviewSentence = (e, view) => view.sentence ? clean(view.sentence)
+const overviewSentence = (e, view, t) => view.sentence ? clean(view.sentence)
   : (m => m && isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') + ' started the helper (' + clean(m[1]) + ')' : null)(/^(\S+) started$/.exec(String(e.text || '').trim()))
-  || [ticketActor(e.by, e.person), clean(view.line)].filter(Boolean).join(' · ');
+  || [ticketActor(e.by, e.person, t), clean(view.line)].filter(Boolean).join(' · ');
 const overviewPhone = via => via === 'phone' ? h('span', {className:'tag'}, 'Phone') : null;
 // What was asked (one heading for the ask, ORCH-415): the person's note (editable in place), the description a helper wrote, and the files that came with it.
 // Always the last block of the Overview, so it never folds away.

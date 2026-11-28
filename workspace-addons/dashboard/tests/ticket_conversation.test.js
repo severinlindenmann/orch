@@ -198,3 +198,20 @@ test('detail(): the Overview ends with Latest; the conversation has its own pane
   assert.match(source, /overviewLatest\(t\), request\];/);
   assert.match(source, /panel\('conversation', 'Conversation', conversationPane\(t\)\),/);
 });
+
+// 28 Nov re-check (O-07 shot): a helper's own command with no tool name is stored as "agent:unknown"; the Conversation
+// read "Unknown · Finished a task: …". It names the helper: the ticket's run, else the last named helper, else "Helper".
+test('a task step by a helper orch could not name shows the helper, never "Unknown"', () => {
+  const t = {id:'t1', checklist:[{id:'c1', text:'Ask the team who comes', done:true}], history:[
+    {at:'2026-11-28T10:00:00Z', by:'human:Anna', text:'Created'},
+    {at:'2026-11-28T10:01:00Z', by:'agent:demo-helper', text:'Working on it.', chat_message:true},
+    {at:'2026-11-28T10:02:00Z', by:'agent:unknown', text:'Check c1 done'}]};
+  const line = c => { const x = run(c, 'conversationList(t)', {t}).find(x => x.entry?.text === 'Check c1 done'); return text(run(c, 'convEntry(t, x)', {t, x})); };
+  const running = ctxWith(); running.state.runs = {t1:{running:true, claim:{agent:'claude', label:'Claude'}}};
+  assert.match(line(running), /^Claude · Finished a task: Ask the team who comes/);
+  assert.match(line(ctxWith()), /^Demo-helper · Finished a task: Ask the team who comes/);   // no run: the last named helper
+  t.history[1].by = 'human:Anna';
+  assert.match(line(ctxWith()), /^Helper · Finished a task: Ask the team who comes/);
+  assert.equal(run(ctxWith(), 'ticketActor("agent:unknown")'), 'Helper');
+  assert.equal(run(ctxWith(), 'ticketActor("agent:claude")'), 'Claude');
+});
