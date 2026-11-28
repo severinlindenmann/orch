@@ -86,13 +86,13 @@ module.exports = {
     await page.locator('[data-key="ticket-turn-jump"]').click();
     await page.waitForTimeout(500);
     want(await looks.evaluate(b => b === document.activeElement), '"Your turn: look at the result." does not put the keyboard on Looks good');
-    // Show all N in Activity opens the tab with the same number of lines
-    const all = over.locator('[data-key="overview-all-activity"]');
-    const n = Number((/Show all (\d+) in Activity/.exec(await all.innerText()) || [])[1]);
-    await all.click();
-    await page.waitForFunction(() => /tab=activity/.test(location.hash));
-    const lines = await page.locator('#ticket-panel-activity .ticket-event').count();
-    want(n > 3 && lines === n, `Show all says ${n}, the Activity tab lists ${lines}`);
+    // O-07 improved: "Open the conversation" opens the Conversation tab (beside Overview), as many entries as its tab says
+    const conv = over.locator('[data-key="overview-open-conversation"]');
+    await conv.click();
+    await page.waitForFunction(() => /tab=conversation/.test(location.hash));
+    const n = Number(await page.locator('#ticket-tab-conversation .tab-count').innerText());
+    const entries = await page.locator('#ticket-panel-conversation .history-scroll').locator('.history-msg, .history-event').count();
+    want(n > 3 && entries === n, `the Conversation tab says ${n}, its list shows ${entries}`);
 
     // ---- O-12: the one compact task list
     await page.locator('#ticket-tab-tasks').click();

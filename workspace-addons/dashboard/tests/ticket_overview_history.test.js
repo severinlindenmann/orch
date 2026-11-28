@@ -1,6 +1,6 @@
 // O-07 (owner chose A, 28 Nov; this reverses ORCH-777's Overview history): the Overview is one compact screen. It shows
-// the last three things that happened and one button to the Activity tab, which holds the whole history. What stays of
-// ORCH-777 is the rule for the files that came with the request.
+// the last three things that happened. Improved 28 Nov (owner: "the ticket history like a chat is not there anymore"):
+// they are the Conversation's last three, and one button opens the Conversation (tests/ticket_conversation.test.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -55,12 +55,12 @@ test('the request block: note, the helper-written description and the request fi
   assert.match(text(run(c, 'overviewRequest(t, "EMPTY NOTE", [])', {t:{id:'t', created_at:T0}})), /EMPTY NOTE/);
 });
 
-test('O-07: the Overview order in detail(): the result, one tasks line, the last three events, the request last; no write box, no history', () => {
+test('O-07: the Overview order in detail(): the result, one tasks line, the last three events (or the conversation), the request; no write box', () => {
   const body = source.slice(source.indexOf('function detail(t)'), source.indexOf('// ORCH-189'));
   const at = s => { const i = body.indexOf(s); assert.ok(i > 0, s); return i; };
   assert.ok(at('ticketReviewCard(t)') < at('overviewResult(t)') && at('overviewResult(t)') < at('overviewTasksLine(t)'));
-  assert.ok(at('overviewTasksLine(t)') < at('overviewLatest(t)') && at('overviewLatest(t)') < at('    request];'));
-  assert.doesNotMatch(body, /ticketTalkCard|overviewHistory|ticketHelperDid|ticketProgress\(|ticketWidgetsCard/, 'the chat is on Ticket chat, the history on Activity, the tasks on Tasks');
+  assert.ok(at('overviewTasksLine(t)') < at('[overviewLatest(t), request]'));
+  assert.doesNotMatch(body, /ticketTalkCard|overviewHistory|ticketHelperDid|ticketProgress\(|ticketWidgetsCard/, 'the chat is on Ticket chat, the tasks on Tasks');
   assert.match(body, /panel\('activity', 'Activity', \[ticketDecided\(t\), ticketHistoryPanel\(t\)\]\)/, 'the answers given in Review moved to Activity with the history');
   assert.doesNotMatch(source, /function overviewHistory|function ticketTalkCard|data-ticket-talk'/);
 });
@@ -73,43 +73,23 @@ const storyTicket = () => ({id:'t_said', created_at:T0, checklist:[{id:'c1', tex
   runs:[{id:'r_aaaa1111', agent:'claude', started:T1, ended:T2, minutes:52, tasks:['c1', 'c2']}, {id:'r_bbbb2222', agent:'claude', started:'2026-11-20T08:00:00Z'},
     {id:'r_cccc3333', agent:'claude', started:T1, ended:T1, minutes:0}]});
 
-test('O-07: the Overview shows the last three events, one line each, and "Show all N in Activity"', () => {
-  const c = context({state:{me:'human:pat'}});
+test('O-07 improved: the Overview shows the conversation\'s last three, one line each, newest at the bottom, and "Open the conversation"', () => {
+  const c = context({state:{me:'human:pat'}, allArtifactFiles:() => [], hasValue:(t, f) => t[f] != null && String(t[f]).trim() !== ''});
   const t = storyTicket(), node = run(c, 'overviewLatest(t)', {t});
   const lines = []; const walk = n => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(walk); if (n.attrs?.className === 'history-event') lines.push(text(find(n.children, x => x.tag === 'p'))); else walk(n.children); }; walk(node);
   assert.equal(lines.length, 3);
-  assert.equal(lines[0], 'Helper started working', 'newest first; a run is one line');
-  const all = run(c, "activityRows(t, 'All').length", {t});
-  assert.ok(all > 3);
-  const jump = find(node, n => n.attrs?.['data-key'] === 'overview-all-activity');
-  assert.equal(text(jump), 'Show all ' + all + ' in Activity');
-  assert.deepEqual([jump.attrs['data-action'], jump.attrs['data-tab'], jump.attrs['data-ticket']], ['ticket-tab', 'activity', 't_said'], 'the page\'s own tab click opens Activity');
-  assert.equal(run(c, 'ticketTabList(t)', {t}).find(x => x[0] === 'activity')[2], all, 'the tab shows the same number');
-  // three or fewer: no button; nothing at all: no block
-  const few = {id:'t_few', history:[{at:T0, by:'human:pat', text:'Created'}]};
-  assert.equal(find(run(c, 'overviewLatest(t)', {t:few}), n => n.attrs?.['data-key'] === 'overview-all-activity'), null);
+  assert.equal(lines[2], 'Helper started working', 'newest at the bottom; a run is one line');
+  const jump = find(node, n => n.attrs?.['data-key'] === 'overview-open-conversation');
+  assert.match(text(jump), /Open the conversation/);
+  assert.deepEqual([jump.attrs['data-action'], jump.attrs['data-tab'], jump.attrs['data-ticket']], ['ticket-tab', 'conversation', 't_said'], 'the page\'s own tab click opens the Conversation');
+  assert.equal(run(c, 'ticketTabList(t)', {t, ticketFileCount:() => 0}).find(x => x[0] === 'conversation')[2], run(c, 'conversationCount(t)', {t}), 'the tab shows the same number');
+  // nothing at all: no block
   assert.equal(run(c, 'overviewLatest(t)', {t:{id:'t_none'}}), null);
 });
 
-test('O-07: a read-only copy has no tab button; it says the rest is under Activity', () => {
-  const c = context({snapshot:true, state:{me:'human:pat'}});
+test('O-07: a read-only copy has no tab button; it says the rest is in the Conversation', () => {
+  const c = context({snapshot:true, state:{me:'human:pat'}, allArtifactFiles:() => [], hasValue:(t, f) => t[f] != null && String(t[f]).trim() !== ''});
   const node = run(c, 'overviewLatest(t)', {t:storyTicket()});
   assert.equal(find(node, n => n.tag === 'button'), null);
-  assert.match(text(node), /more under Activity\./);
+  assert.match(text(node), /more in the Conversation\./);
 });
-
-test('the Activity tab lists the runs with the helper lines, under All and Helper, never under People', () => {
-  const c = context({emptyRow:s => ({tag:'p', attrs:{}, children:[s]}), state:{me:'human:pat'}});
-  const t = storyTicket();
-  const panel = () => run(c, 'ticketHistoryPanel(t)', {t});
-  const lines = () => { const out = []; const walk = n => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(walk); if (n.attrs?.className === 'ticket-event') out.push(text(find(n.children, x => x.tag === 'p'))); else walk(n.children); }; walk(panel()); return out; };
-  const all = lines();
-  assert.equal(all[0], 'Helper started working');
-  assert.ok(all.includes('Helper worked for 52 minutes · finished 2 tasks'));
-  assert.ok(all.some(l => /Updated the summary Automation$/.test(l.replace(/\s+/g, ' '))), 'the add-on tag on its line');
-  assert.match(text(find(panel(), n => n.attrs?.['data-key'] === 'history-show-Helper')), /Helper 4/, 'the count holds the runs');
-  run(c, "ticketHistoryActor = 'People'");
-  assert.ok(!lines().some(l => /^Helper (worked|started)/.test(l)));
-  run(c, "ticketHistoryActor = 'All'");
-});
-

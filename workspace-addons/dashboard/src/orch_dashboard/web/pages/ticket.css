@@ -211,3 +211,5 @@
 .ticket-page .file-thumb .ticket-preview .fv-md :is(h2,h3,h4,h5){font-size:13px;line-height:18px;margin:0 0 4px;color:var(--text)}
 .ticket-page .file-thumb .ticket-preview .fv-md :is(p,ul,ol,table){margin:0 0 4px;font-size:12px;line-height:18px}
 .ticket-page .file-thumb .ticket-preview .mini-table{margin:8px 12px}
+/* O-07 improved: five tabs (Conversation beside Overview) fit a phone: the two history counts step back, the padding tightens */
+@media(max-width:480px){.ticket-page .ticket-tabs :is([data-tab=conversation],[data-tab=activity]) .tab-count{display:none}.ticket-page .ticket-tabs button{padding-inline:6px}}
