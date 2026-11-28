@@ -925,7 +925,7 @@ def test_a_start_without_tmux_keeps_why_it_has_no_screen_on_the_run(proj, run, g
     assert got["start_note"] == rec["start_note"]
     assert run("run", "stop", tid)[0] == 0
     tid2 = _new(run, "Asked for one step at a time")
-    assert run("run", "start", tid2, "--mode", "oneshot")[0] == 0  # asked for: nothing to explain
+    assert run("run", "start", tid2, "--mode", "oneshot")[0] == 0  # asked for: no note, only the reason
     rec = runs.read(proj, tid2)
-    assert "no_live" not in rec and "start_note" not in rec
+    assert rec["no_live"] == "asked" and "start_note" not in rec  # Focus says why (r-1128-1616-ws)
     assert run("run", "stop", tid2)[0] == 0

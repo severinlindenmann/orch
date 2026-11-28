@@ -217,6 +217,23 @@ test('ORCH-1797: a one-step helper (Windows has no live screen) shows its log un
   assert.equal(note2.hidden, true, 'the Chat view keeps its own look');
 });
 
+test('r-1128-1616-ws: a one-step helper says its own reason (no_live) above its log, on any platform', () => {
+  const words = {'no-tmux': 'No live terminal because tmux is not installed.', 'scheduled': 'The automation started it.'};
+  for (const [why, text] of Object.entries(words)) {
+    const {api, made, ctx} = load(), note = new N(), {b} = body('t_c', {sel: {'[data-live-log-note]': note}});
+    ctx.window.DashHelpers = {noLiveWhy: w => words[w] || ''};
+    ctx.window.LiveSessions = {windows: true};  // the run's own reason wins over the platform guess
+    api.liveTermApply(b, {id: 't_c', mode: 'oneshot', no_live: why, lines: ['● Bash(ls)']});
+    assert.equal(made.length, 0);
+    assert.equal(note.hidden, false);
+    assert.equal(note.textContent, text + ' This is the helper’s log.');
+  }
+  const {api, ctx} = load(), note = new N(), {b} = body('t_d', {sel: {'[data-live-log-note]': note}});
+  ctx.window.DashHelpers = {noLiveWhy: () => ''};
+  api.liveTermApply(b, {id: 't_d', mode: 'oneshot', no_live: 'unknown', lines: ['x']});
+  assert.equal(note.textContent, 'This helper runs in one step, so it has no live screen. This is the helper’s log.', 'an unknown reason: the general line');
+});
+
 test('ORCH-2203: liveTermSend types the text without Enter into a shown terminal, helper or plain', async () => {
   for (const plain of [false, true]) {
     const {api, streams, posts, ctx} = load();
