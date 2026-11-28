@@ -46,6 +46,7 @@
   setInterval(tickUpdated, 20000);
 
   async function api(url, method = 'GET', body) {
+    const requestToken = token;
     let response;
     try {
       response = await fetch(url, {
@@ -54,6 +55,7 @@
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
       });
     } catch (_) { throw new Error('Could not connect. Check your connection and try again.'); }
+    if (requestToken !== token) throw unauthorized;
     if (response.status === 401) {
       const expired = verified;
       const hadToken = Boolean(token);
@@ -605,6 +607,25 @@ export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">$
     if (b) { const open = b.getAttribute('aria-expanded') !== 'true'; closeMenus(); b.setAttribute('aria-expanded', String(open)); b.nextElementSibling.hidden = !open; }
     else closeMenus(e);
   });
+  function signOut() {
+    token = ''; verified = false; generation++; clearTimeout(skTimer);
+    readyData = null; workspaces = []; flash = {}; editingId = ''; afterRender = null;
+    lastUpdated = 0; document.querySelector('#updated').textContent = '';
+    try { sessionStorage.removeItem('orch_admin'); } catch (_) {}
+    document.cookie = 'orch_admin=; path=/; SameSite=Strict; Max-Age=0';
+    document.querySelectorAll('dialog[open]').forEach(d => orch.close(d));
+    document.querySelectorAll('.toast').forEach(t => t.remove());
+    login();
+  }
+  document.querySelector('#sign-out').addEventListener('click', signOut);
+  // Optional deployment metadata; never infer a sibling host or send it our key.
+  try {
+    const address = document.querySelector('meta[name="relay-admin-url"]')?.content;
+    const url = new URL(address);
+    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
+      const link = document.querySelector('#other-portal'); link.href = url.href; link.hidden = false;
+    }
+  } catch (_) { /* No configured admin address. */ }
   // P-011: skip past the menu to the page title without changing the address.
   document.querySelector('[data-skip]')?.addEventListener('click', e => { e.preventDefault(); const h = view.querySelector('h1'); (h || view).focus(); });
   document.querySelector('#menu-toggle').addEventListener('click', e => {
