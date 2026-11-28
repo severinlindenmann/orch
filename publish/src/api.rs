@@ -16,6 +16,8 @@ pub struct Q {
     pub size: Option<i64>,
     pub permanent: Option<String>,
     pub new_token: Option<String>,
+    pub reach: Option<String>,
+    pub auth: Option<String>,
     pub limit: Option<usize>,
     pub after: Option<String>,
 }
@@ -278,6 +280,49 @@ pub async fn apps_put(
     apps::deploy(&st, &w, &name, bytes, expires, q.want_new_token())
         .await
         .map(Json)
+}
+
+/// Change an app's settings without a new upload: who can reach it (`reach=public|private`), whether it needs
+/// its private link (`auth=1|0`), a new private link (`new_token=1`) and how long it stays (`days=N` or
+/// `permanent=1`). Settings left out stay as they are. The same rules as a deploy apply.
+pub async fn apps_patch(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+    Query(q): Query<Q>,
+) -> ApiResult<Json<Value>> {
+    let w = auth(&st, &h)?;
+    if !w.rights.apps {
+        return Err(ApiError::forbidden("This workspace may not publish apps."));
+    }
+    own_app(&st, &w, &name)?;
+    let reach = match q.reach.as_deref() {
+        None => None,
+        Some(r @ ("public" | "private")) => Some(r.to_string()),
+        Some(_) => return Err(ApiError::invalid("reach must be public or private.")),
+    };
+    let needs_link = match q.auth.as_deref() {
+        None => None,
+        Some("1" | "true") => Some(true),
+        Some("0" | "false") => Some(false),
+        Some(_) => return Err(ApiError::invalid("auth must be 1 or 0.")),
+    };
+    let expires = if q.is_permanent() || q.days.is_some() {
+        Some(expiry(&st, &w, &q, "apps")?)
+    } else {
+        None
+    };
+    apps::settings(
+        &st,
+        &w,
+        &name,
+        reach,
+        needs_link,
+        q.want_new_token(),
+        expires,
+    )
+    .await
+    .map(Json)
 }
 
 pub async fn apps_list(
