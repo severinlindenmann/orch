@@ -27,7 +27,7 @@ function ctx({snapshot = false} = {}) {
     starting:new Set(), needsList:() => [], name:v => String(v || ''), location:{hash:'#tickets'}, snapshot, href:id => '#t/' + id,
     render() {}, iconEl:() => null, now:() => Date.now(), titleTag:() => null, parentLine:() => null, localStorage:{getItem:() => null, setItem() {}},
     button:(label, cls) => h('button', {className:'btn ' + cls}, label), changeUnavailable:() => false,
-    statusControl:t => h('details', {}, h('summary', {}, 'Move to')), sorted:list => [...list],
+    statusControl:t => h('details', {}, h('summary', {}, 'Move to')), statusItems:() => [], sorted:list => [...list],
     activeTicket:t => !['done', 'dropped'].includes(t.status), MOVE_CHOICES:helpers.MOVE_CHOICES, STATUS_CHOICES:helpers.STATUS_CHOICES,
     window:{DashHelpers:helpers, UI:{bulkBar:o => ({...h('div', {className:'bulk-bar'}, o.actions, o.clear), opts:o})},
       orch:{toast:(text, kind) => { toasts.push([kind, text]); return {querySelector:() => null, remove() {}}; }}}};

@@ -137,6 +137,7 @@ test('Home: the Helpers side card replaces Working now, with Remind on idle rows
     card:(key, title, count, body) => h('section', {'data-key':key}, title, count, body), chip:t => t, statusChip:() => null, titleTag:() => null,
     STATUS_CHOICES:helpers.STATUS_CHOICES});
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/home.js'), 'utf8'), c);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/tickets.js'), 'utf8').match(/function isStuck\(t\) \{[\s\S]*?\n\}/)[0], c); // Home's "stuck" number (O-16)
   const text = JSON.stringify(c.home());
   assert.match(text, /"data-key":"helpers"/); assert.doesNotMatch(text, /Working now/);
   assert.deepEqual(seen.map(r => [r.key, r.word, r.meta, r.actions.map(a => a.label).join()]), [

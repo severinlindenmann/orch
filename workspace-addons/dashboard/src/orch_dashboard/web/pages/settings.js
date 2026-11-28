@@ -1633,7 +1633,7 @@ function addonBody(a, res) {
 const noticeParts = text => { const t = clean(text), m = /^(.+?[.!?])\s+(.+)$/.exec(t); return m ? {what:m[1], still:m[2]} : {what:t}; };
 const noticeTakesLink = view => !!view?.notice && !view.button && ['warn', 'needs-you', 'bad'].includes(view.notice_tone) && !!OrchBlocks.appHash(view.header?.link?.to);
 // W-052 (owner 28 Nov): a heading link that leads to the add-on's own page, on a view whose list comes in pages, is the
-// way to the next page ("Show older lessons"): a button here, never a link that leaves the page. On the last page
+// way to the next page ("Show older …"): a button here, never a link that leaves the page. On the last page
 // there is nothing older to show, so the notice stands without a button.
 const noticeOlder = view => noticeTakesLink(view) && OrchBlocks.appHash(view.header.link.to) === '#addon/' + shownAddon();
 function addonPageTurn(id) {

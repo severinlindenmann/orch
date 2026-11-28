@@ -120,6 +120,7 @@ test('every Focus page error goes through liveFail with a button, not a bare err
     const src = fs.readFileSync(path.join(web, 'pages', f), 'utf8');
     const bare = src.split('\n').filter(l => /toast\?\.\([^;]*'error'\)/.test(l) && !l.includes('window.liveFail'));
     assert.deepEqual(bare, [], f + ' has a bare error toast');
-    assert.match(src, /window\.liveFail/, f);
+    // W-047 (28 Nov): the bar keeps a failed start in its pane (or under the row) with Try again; it shows no toast
+    assert.match(src, f === 'livebar.js' ? /liveFailText\(r\.text, 'It did not start\.'\)/ : /window\.liveFail/, f);
   }
 });
