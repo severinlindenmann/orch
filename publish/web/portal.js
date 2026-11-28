@@ -110,7 +110,7 @@
     setSignedIn(false);
     showAlert('');
     document.querySelector('#crumb').textContent = 'Sign in';
-    view.innerHTML = `<form id="login-form" class="card pad login" novalidate><header class="page-heading"><h1>Sign in</h1><p class="muted">Enter your admin access key to manage workspaces, files and apps.</p></header><div class="field"><label for="admin-token">Admin access key</label><div class="password"><input id="admin-token" name="token" type="password" autocomplete="current-password" aria-describedby="login-error" ${message ? 'class="invalid" aria-invalid="true"' : ''}><button type="button" class="small quiet" id="pw-toggle" aria-pressed="false">Show</button></div><p class="field-error" id="login-error" role="alert" ${message ? '' : 'hidden'}>${esc(message)}</p></div><button class="primary" type="submit">Sign in</button></form>`;
+    view.innerHTML = `<form id="login-form" class="card pad login" novalidate><header class="page-heading"><h1>Sign in</h1><p class="muted">Enter your admin access key to manage workspaces, files and apps.</p></header><div class="field"><label for="admin-token">Access key</label><div class="password"><input id="admin-token" name="token" type="password" autocomplete="current-password" aria-describedby="login-error" ${message ? 'class="invalid" aria-invalid="true"' : ''}><button type="button" class="small quiet" id="pw-toggle" aria-pressed="false">Show</button></div><p class="field-error" id="login-error" role="alert" ${message ? '' : 'hidden'}>${esc(message)}</p></div><button class="primary" type="submit">Sign in</button></form>`;
     decorate(view);
     const input = document.querySelector('#admin-token');
     input.value = keep;
@@ -129,7 +129,7 @@
       if (!candidate) {
         input.classList.add('invalid'); input.setAttribute('aria-invalid', 'true');
         const err = document.querySelector('#login-error');
-        err.textContent = 'Enter your admin access key.'; err.hidden = false;
+        err.textContent = 'Enter your access key.'; err.hidden = false;
         input.focus();
         return;
       }
@@ -240,7 +240,7 @@
     const p = w.pending, list = t => (t && t.length ? t.join(', ') : 'none');
     const line = (label, now, next) => `<span class="diff-label">${label}</span><span class="muted">${esc(now)}</span><span class="proposed">${esc(next)}</span>`;
     const special = /[^\x00-\x7f]/.test(p.description || '') ? '<p class="muted">Contains special characters.</p>' : '';
-    return `<section class="review review-body" data-review="${i}" role="group" aria-label="Change waiting for your approval for ${esc(w.name)}"><h3 tabindex="-1">${esc(w.name)} wants to change how it is described</h3><div class="review-diff"><span class="diff-corner"></span><span class="diff-head">Now</span><span class="diff-head">Proposed</span>${p.description !== null && p.description !== undefined && p.description !== (w.description || '') ? line('Description', w.description || 'none', p.description) : ''}${p.tags && list(p.tags) !== list(w.tags) ? line('Tags', list(w.tags), list(p.tags)) : ''}</div>${special}<p class="meta">The old text stays in use until you approve.</p><div class="actions"><button class="primary small" data-act="approve">Approve</button><button class="small" data-act="reject">Keep current</button></div><p class="review-result" role="alert">${esc(flash[w.id] || '')}</p></section>`;
+    return `<section class="review review-body" data-review="${i}" role="group" aria-label="Change needing your OK for ${esc(w.name)}"><h3 tabindex="-1">${esc(w.name)} wants to change how it is described</h3><div class="review-diff"><span class="diff-corner"></span><span class="diff-head">Now</span><span class="diff-head">Proposed</span>${p.description !== null && p.description !== undefined && p.description !== (w.description || '') ? line('Description', w.description || 'none', p.description) : ''}${p.tags && list(p.tags) !== list(w.tags) ? line('Tags', list(w.tags), list(p.tags)) : ''}</div>${special}<p class="meta">The old text stays in use until you confirm.</p><div class="actions"><button class="primary small" data-act="approve">Confirm</button><button class="small" data-act="reject">Keep current</button></div><p class="review-result" role="alert">${esc(flash[w.id] || '')}</p></section>`;
   }
 
   function bindReview(box, w) {
@@ -249,19 +249,19 @@
       if (box.dataset.busy) return;
       box.dataset.busy = '1';
       const label = button.textContent;
-      button.textContent = button.dataset.act === 'approve' ? 'Approving…' : 'Keeping…';
+      button.textContent = button.dataset.act === 'approve' ? 'Confirming…' : 'Keeping…';
       button.setAttribute('aria-busy', 'true');
       box.querySelectorAll('button').forEach(b => { b.disabled = true; });
       result.classList.remove('field-error');
       try {
         await api(`${path('workspaces', w.id)}/profile/${button.dataset.act}`, 'POST', { rev: w.pending.rev });
-        flash[w.id] = button.dataset.act === 'approve' ? 'Approved by you. The new text is now in use.' : 'Kept the current text.';
+        flash[w.id] = button.dataset.act === 'approve' ? 'Confirmed. The new text is now in use.' : 'Kept the current text.';
         await render();
         return;
       } catch (error) {
         if (error === unauthorized) return;
         if (error.status === 409) {
-          flash[w.id] = `${w.name} sent a newer version while you were looking. Check the text, then approve or reject.`;
+          flash[w.id] = `${w.name} sent a newer version while you were looking. Check the text, then confirm or keep the current text.`;
           await render();
           return;
         }
@@ -286,11 +286,11 @@
     // P-001: the line over the list says only what needs the admin, as a link; empty: Nothing needs you.
     const needs = !items.length ? '' : pending.length ? `<p class="meta" id="needs-line"><a href="#workspaces" class="quiet-link" data-jump-approvals>${pending.length === 1 ? '1 change needs' : `${pending.length} changes need`} your OK</a></p>` : '<p class="meta muted" id="needs-line">Nothing needs you</p>';
     view.innerHTML = head('Workspaces', '') + needs +
-      (pending.length ? `<section class="card" id="approvals"><div class="card-h"><h2 tabindex="-1">Waiting for your approval<span class="muted"> · ${pending.length}</span></h2></div>${items.map((w,i) => w.pending ? reviewCard(w,i) : '').join('')}</section>` : '') +
+      (pending.length ? `<section class="card" id="approvals"><div class="card-h"><h2 tabindex="-1">Needs your OK<span class="muted"> · ${pending.length}</span></h2></div>${items.map((w,i) => w.pending ? reviewCard(w,i) : '').join('')}</section>` : '') +
       (items.length ? `<section class="card"><div class="card-h"><h2>Workspaces<span class="muted"> · ${items.length}</span></h2><span class="meta muted">${esc(plural(files, 'encrypted file', 'encrypted files'))} · ${esc(plural(apps, 'app', 'apps'))}</span></div>${items.map((w,i) => {
         const r = w.rights || {};
         const labels = [w.description || 'No description yet.', plural(Number(w.files)||0,'file','files'), plural(Number(w.apps)||0,'app','apps'), r.permanent && 'Permanent files', r.files && 'Temporary files', r.apps && 'Apps', r.public ? 'Internet apps may open without an access link' : 'Internet apps require an access link'].filter(Boolean);
-        return `<div class="workspace-entry"><div class="card-row" data-row>${icon('workspace')}<div class="grow"><h3>${esc(w.name)} ${w.pending ? '<span class="chip outline">Waiting for your approval</span>' : ''}</h3><p class="meta">${esc(labels.join(' · '))}</p><div class="row">${(w.tags || []).map(t => `<span class="chip outline">${esc(t)}</span>`).join('')}</div>${!w.pending && flash[w.id] ? `<p class="review-done" role="status" tabindex="-1">${esc(flash[w.id])}</p>` : ''}</div><button class="small" data-edit="${i}" data-edit-id="${esc(w.id)}" aria-expanded="false" aria-label="Edit ${esc(w.name)}">Edit</button></div></div>`;
+        return `<div class="workspace-entry"><div class="card-row" data-row>${icon('workspace')}<div class="grow"><h3>${esc(w.name)} ${w.pending ? '<span class="chip outline">Needs your OK</span>' : ''}</h3><p class="meta">${esc(labels.join(' · '))}</p><div class="row">${(w.tags || []).map(t => `<span class="chip outline">${esc(t)}</span>`).join('')}</div>${!w.pending && flash[w.id] ? `<p class="review-done" role="status" tabindex="-1">${esc(flash[w.id])}</p>` : ''}</div><button class="small" data-edit="${i}" data-edit-id="${esc(w.id)}" aria-expanded="false" aria-label="Edit ${esc(w.name)}">Edit</button></div></div>`;
       }).join('')}</section>` : '<section class="card empty"><h2>No workspaces yet</h2><div class="actions space-top"><a class="button primary" href="#add">Add your first workspace</a></div></section>');
     view.querySelector('[data-jump-approvals]')?.addEventListener('click', e => { e.preventDefault(); const h = view.querySelector('#approvals h2'); h?.scrollIntoView({ block: 'start' }); h?.focus(); });
     view.querySelectorAll('[data-review]').forEach(box => bindReview(box, items[Number(box.dataset.review)]));
