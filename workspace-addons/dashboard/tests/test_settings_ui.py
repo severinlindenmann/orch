@@ -77,9 +77,9 @@ def test_shared_links_are_optional_and_use_plain_actions():
     src = webjs.all_js()
     for text in (
         "fetch('/api/links', {cache:'no-store'})",
-        "if (res.status !== 200) { sharedLinks = null; sharedLinksDown = false; return; }",
+        "if (res.status !== 200) { sharedLinks = null; sharedApps = null; sharedLinksDown = false; return; }",
         "Array.isArray(data.links)",
-        "catch (_) { sharedLinks = null; sharedLinksDown = false; }",
+        "catch (_) { sharedLinks = null; sharedApps = null; sharedLinksDown = false; }",
         "if (!link.copy) return;",
         "window.UI.copyText(link.link)",
         "act('link.extend', {id:link.id, days:7})",
@@ -88,6 +88,27 @@ def test_shared_links_are_optional_and_use_plain_actions():
         "'Stop sharing', send",
         "bindAddonControls(host)",
         "'data-native':'link-share'",  # the page heading's "Share a file"
+    ):
+        assert text in src
+
+
+def test_published_apps_copy_their_link_and_have_settings():
+    """ORCH-2465: an app row's Copy link uses the link from /api/links (with its private key, never in the view);
+    Settings offers restart or start, stop and delete (with a confirm) by the checked app name."""
+    src = webjs.all_js()
+    for text in (
+        "sharedApps = Array.isArray(data.apps) ? data.apps : null;",
+        "control.dataset.native.startsWith('app-') ? appAction(control)",
+        "sharedApps?.find(a => a.name === control.dataset.appName)",
+        "window.UI.copyText(app.link)",
+        "act(op, {name:app.name})",
+        "send('app.restart'",
+        "send('app.stop'",
+        "act('app.delete', {name:app.name})",
+        "act('app.set', {name:app.name, ...what})",
+        "act('app.set', {name:app.name, new_token:true})",
+        "'The old link stops working. People need the new one.'",
+        "'Delete app'",
     ):
         assert text in src
 

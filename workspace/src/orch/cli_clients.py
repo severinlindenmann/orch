@@ -160,6 +160,17 @@ def add_parsers(sub, common) -> None:
         help="try once; when publish can't be reached, list what this computer recorded",
     )
     pub.add_parser("view", parents=[common], help="the Publish page of the dashboard (read-only, no keys)")
+    x = pub.add_parser(
+        "settings", parents=[common, life], help="change a deployed app's settings without a new upload"
+    )
+    x.add_argument("name")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--public", action="store_true", help="reachable on the internet")
+    g.add_argument("--private", action="store_true", help="only reachable on the private network")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--auth", action="store_true", help="needs the app's private link")
+    g.add_argument("--no-auth", action="store_true", help="opens without a private link")
+    x.add_argument("--new-token", action="store_true", help="a new private link (the old one stops working)")
     for n in ("restart", "stop"):
         x = pub.add_parser(n, parents=[common], help=f"{n} a deployed app")
         x.add_argument("name")
@@ -650,6 +661,21 @@ def _run_publish(args, root: Path, out) -> None:
             link = a.get("link") or a["url"]
             lines.append(f"app   {a['name']}  {a['status']}, {vis}, {_exp(a['expires_at'])}\n      {link}")
         out(args, r, "\n".join(lines) or "Nothing shared yet. Try: orch publish file <path>")
+    elif sub == "settings":
+        r = publish.app_settings(
+            root,
+            args.name,
+            "public" if args.public else "private" if args.private else None,
+            True if args.auth else False if args.no_auth else None,
+            args.days,
+            args.permanent,
+            args.new_token,
+        )
+        out(
+            args,
+            r,
+            f"{r['name']}: {publish.describe(r)}, {_exp(r.get('expires_at'))}. Open this link:\n{r['link']}",
+        )
     elif sub in ("restart", "stop"):
         r = publish.app_action(root, args.name, sub)
         out(args, r, f"{r['name']} is now {r['status']}.")

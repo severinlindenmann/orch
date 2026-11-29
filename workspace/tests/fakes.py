@@ -189,6 +189,30 @@ def make_publish() -> Fake:
         f.apps[m.group(1)]["status"] = "running" if m.group(2) == "restart" else "stopped"
         return 200, {"name": m.group(1), "status": f.apps[m.group(1)]["status"]}
 
+    def patch_app(m, q, b):  # ORCH-2465: settings without a new upload; f.no_patch = an older server (405)
+        if f.no_patch:
+            return 405, None
+        a = f.apps.get(m.group(1))
+        if a is None:
+            return 404, {"error": "not_found", "message": "No such app."}
+        f.patched = q
+        ex = a.setdefault("extra", {"reach": "public", "auth": True})
+        if "reach" in q:
+            ex["reach"] = q["reach"][0]
+        if "auth" in q:
+            ex["auth"] = q["auth"][0] == "1"
+        turned_on = q.get("auth") == ["1"]
+        token = "apv_New9Token8Fresh7Link6" if q.get("new_token") or turned_on else None
+        row = {
+            "name": m.group(1),
+            "status": a["status"],
+            "url": f"{f.url}/a/{m.group(1)}",
+            "expires_at": None,
+        }
+        return 200, {**row, **ex, "public": not ex["auth"], "view_token": token if ex["auth"] else None}
+
+    f.no_patch = False
+    f.route("PATCH", r"/v1/apps/([a-z0-9-]+)", patch_app)
     f.route("POST", r"/v1/apps/([a-z0-9-]+)/(restart|stop)", act)
 
     # an app's own variables (ORCH-2484): the fake keeps values to check what was sent; answers: names only
