@@ -1,0 +1,272 @@
+"""An open tab that nobody looks at costs (almost) nothing (ORCH-2507).
+
+Measured on 29 Nov: a dashboard process at 90 to 110% of a processor for hours. A tab kept its event stream open,
+so the watcher looked at every file about once a second, and each changed file (helpers write several a second)
+started a full build of the state, one after the other, for a page nobody saw. Now:
+- the watcher stops looking when nobody has asked for the state for a while, and looks again at the next request;
+- while nothing changes it looks less often;
+- builds have a budget: a quarter of the time in the long run, a short burst free.
+The share of a processor itself is measured on a real dashboard at 10,000 tickets by e2e/perf/check_limits.py
+(limits.json: idle_cpu_percent)."""
+
+import itertools
+import threading
+import time
+
+import pytest
+
+from orch_dashboard import events, state_cache
+from orch_dashboard.events import Revisions
+
+
+def _ws(tmp_path):
+    root = tmp_path / "ws"
+    (root / ".orch" / "tickets").mkdir(parents=True)
+    (root / ".orch" / "tickets" / "t_aaaaaa.json").write_text("{}")
+    return root
+
+
+class Counted(Revisions):
+    def __init__(self, root):
+        super().__init__(root)
+        self.looks = []
+
+    def fingerprint(self, ticket_files=None):
+        self.looks.append(time.monotonic())
+        return super().fingerprint(ticket_files)
+
+
+def _until(what, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while not what() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return what()
+
+
+@pytest.fixture
+def watched(tmp_path, monkeypatch):
+    """A watcher with one open stream and a state cache's change hook; nobody has asked after 0.4 s."""
+    monkeypatch.setattr(events, "ATTENTION", 0.4)
+    rev = Counted(_ws(tmp_path))
+    rev.changes = []
+    rev.on_change = rev.changes.append
+    assert rev.join()
+    yield rev
+    rev.leave()
+    rev.close()
+
+
+def test_the_watcher_stops_looking_when_nobody_asks(watched):
+    assert _until(lambda: watched.resting), "the watcher rests once nobody asked for a while"
+    n = len(watched.looks)
+    (watched.root / ".orch" / "tickets" / "t_bbbbbb.json").write_text("{}")
+    time.sleep(1.0)
+    assert len(watched.looks) == n, "no look at the files while nobody asks"
+    assert watched.changes == [], "and no build for a page nobody sees"
+
+
+def test_the_next_request_wakes_the_watcher_and_finds_the_change(watched):
+    assert _until(lambda: watched.resting)
+    (watched.root / ".orch" / "tickets" / "t_bbbbbb.json").write_text("{}")
+    watched.touch()  # a page asks for the state again (a hidden tab is shown)
+    assert _until(lambda: watched.changes), "the change made meanwhile starts a build now"
+    assert watched.changes == ["t_bbbbbb"]
+
+
+def test_a_request_while_the_watcher_rests_gets_a_new_look(watched):
+    assert _until(lambda: watched.resting)
+    old = watched.seen
+    (watched.root / ".orch" / "tickets" / "t_bbbbbb.json").write_text("{}")
+    with watched.condition:  # the watcher cannot wake in between: this is the request's own look
+        resting = watched.resting
+    assert resting
+    assert watched.current() != old, "never the watcher's old look"
+
+
+def test_a_newly_opened_page_wakes_the_watcher(watched):
+    assert _until(lambda: watched.resting)
+    n = len(watched.looks)
+    assert watched.join()  # its own look, then the watcher's
+    try:
+        assert _until(lambda: len(watched.looks) >= n + 2)
+    finally:
+        watched.leave()
+
+
+def test_without_a_state_cache_the_watcher_keeps_looking(tmp_path, monkeypatch):
+    """The streams alone carry the changes then (nothing ever asks for a state), as before."""
+    monkeypatch.setattr(events, "ATTENTION", 0.2)
+    rev = Counted(_ws(tmp_path))
+    assert rev.join()
+    try:
+        time.sleep(0.6)
+        n = len(rev.looks)
+        assert _until(lambda: len(rev.looks) > n, 3)
+        assert not rev.resting
+    finally:
+        rev.leave()
+        rev.close()
+
+
+def test_the_watcher_looks_less_often_while_nothing_changes(tmp_path, monkeypatch):
+    """One look costs 20 ms here (a big workspace): after a change the watcher rests 8 times that, after a few
+    looks that found nothing 24 times that, so quiet looks stay a few percent of a processor."""
+
+    class Slow(Counted):
+        def fingerprint(self, ticket_files=None):
+            time.sleep(0.02)
+            return super().fingerprint(ticket_files)
+
+    monkeypatch.setattr(events, "ATTENTION", 60)
+    rev = Slow(_ws(tmp_path))
+    rev.on_change = lambda _tid: None
+    assert rev.join()
+    try:
+        assert _until(lambda: len(rev.looks) >= events.QUIET_LOOKS + 4, 10)
+        gaps = [b - a for a, b in itertools.pairwise(rev.looks[-3:])]
+        assert min(gaps) >= events.QUIET_FACTOR * 0.02, f"quiet looks {gaps} apart"
+        (rev.root / ".orch" / "tickets" / "t_bbbbbb.json").write_text("{}")
+        n = len(rev.looks)
+        assert _until(lambda: len(rev.looks) >= n + 3, 10)
+        after = rev.looks[n + 2] - rev.looks[n + 1]  # the look after the one that saw the change
+        assert after < events.QUIET_FACTOR * 0.02, (
+            f"after a change the next look comes sooner ({after:.2f} s)"
+        )
+    finally:
+        rev.leave()
+        rev.close()
+
+
+def test_a_state_request_counts_as_asked(tmp_path, monkeypatch):
+    rev = Revisions(_ws(tmp_path))
+    cache = state_cache.StateCache(rev.root, None, rev)
+    monkeypatch.setattr(state_cache, "load_state", lambda *a, **kw: {"tickets": [], "rev": "r"})
+    try:
+        rev.asked = 0.0
+        cache.get()
+        assert time.monotonic() - rev.asked < 5
+        rev.asked = 0.0
+        cache.fresh()
+        assert time.monotonic() - rev.asked < 5
+    finally:
+        cache.close()
+        rev.close()
+
+
+def _churn(cache):
+    """Changes all the time, as helpers at work make them; returns the function that ends them."""
+    stop = threading.Event()
+
+    def changes():
+        while not stop.wait(0.02):
+            cache.kick()
+
+    t = threading.Thread(target=changes, daemon=True)
+    t.start()
+    return lambda: (stop.set(), t.join())
+
+
+def test_builds_get_a_quarter_of_the_time_once_the_burst_is_used(tmp_path, monkeypatch):
+    """Changes all the time and a build that takes 0.2 s: builds do not run back to back for good (ORCH-2507: one
+    changed file a second kept a 4,000-ticket workspace at 100% of a processor). Once the free burst is used,
+    each build is followed by a rest of three times its cost."""
+    builds = []
+
+    def slow(*a, **kw):
+        builds.append(time.monotonic())
+        time.sleep(0.2)
+        return {"tickets": [], "rev": f"r{len(builds)}"}
+
+    monkeypatch.setattr(state_cache, "load_state", slow)
+    monkeypatch.setattr(state_cache, "BUILD_BURST", 0.0)
+    cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    cache.credit = 0.0
+    cache.get()  # the first build, in the request
+    end = _churn(cache)
+    try:
+        assert _until(lambda: len(builds) >= 5, 20)
+    finally:
+        end()
+        cache.close()
+    gaps = [b - a for a, b in itertools.pairwise(builds[2:])]  # between background builds
+    assert min(gaps) >= 0.2 / state_cache.BUILD_SHARE - 0.1, f"builds {gaps} apart"
+
+
+def test_a_burst_of_changes_builds_as_fast_as_before(tmp_path, monkeypatch):
+    """A few changes in a row after a quiet time (commands in the terminal, a helper finishing a step) do not
+    wait for the budget: the page lagged seconds behind them otherwise (click-throughs a-ticket-tasks-manage and
+    a-ticket-compact-28nov failed on exactly that)."""
+    builds = []
+
+    def slow(*a, **kw):
+        builds.append(time.monotonic())
+        time.sleep(0.2)
+        return {"tickets": [], "rev": f"r{len(builds)}"}
+
+    monkeypatch.setattr(state_cache, "load_state", slow)
+    cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    cache.get()
+    end = _churn(cache)
+    try:
+        assert _until(lambda: len(builds) >= 4, 20)
+    finally:
+        end()
+        cache.close()
+    gaps = [b - a for a, b in itertools.pairwise(builds[1:4])]
+    assert max(gaps) < 0.2 + state_cache.MIN_GAP + 0.4, f"builds {gaps} apart within the free burst"
+
+
+def test_a_cheap_build_keeps_the_short_rest(tmp_path, monkeypatch):
+    """A small workspace is as quick as before: the rest between two builds stays MIN_GAP."""
+    builds = []
+
+    def quick(*a, **kw):
+        builds.append(time.monotonic())
+        return {"tickets": [], "rev": f"r{len(builds)}"}
+
+    monkeypatch.setattr(state_cache, "load_state", quick)
+    cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    cache.get()
+    try:
+        began = time.monotonic()
+        cache.kick()
+        assert _until(lambda: len(builds) >= 2)
+        cache.kick()
+        assert _until(lambda: len(builds) >= 3)
+        assert time.monotonic() - began < state_cache.MIN_GAP + 1.0
+    finally:
+        cache.close()
+
+
+def test_a_click_does_not_wait_for_the_budget(tmp_path, monkeypatch):
+    """The build after a person's click (the rest of the page) starts after MIN_GAP, whatever the budget says,
+    and the click fills the budget up again: the build for the files it changed (the watcher sees them as a
+    change of their own) comes promptly too, not seconds later under the person's next click."""
+    builds = []
+
+    def slow(*a, **kw):
+        builds.append(time.monotonic())
+        time.sleep(0.4)
+        return {"tickets": [], "rev": f"r{len(builds)}"}
+
+    monkeypatch.setattr(state_cache, "load_state", slow)
+    monkeypatch.setattr(state_cache, "BUILD_BURST", 0.5)
+    cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    cache.credit = 0.0
+    cache.get()
+    try:
+        cache.kick()
+        assert _until(lambda: len(builds) == 2 and cache.credit < 0), "one background build uses the budget"
+        cache.kick()  # a helper's change: it waits about 1.6 s for the budget
+        time.sleep(0.1)
+        clicked = time.monotonic()
+        cache.quick({"tickets": [], "rev": "click"})
+        assert _until(lambda: len(builds) == 3, 3)
+        assert builds[2] - clicked < state_cache.MIN_GAP + 0.3, "the click's build waited for the budget"
+        assert _until(lambda: not cache.busy, 3)
+        again = time.monotonic()
+        cache.kick()
+        assert _until(lambda: len(builds) == 4, 3)
+        assert builds[3] - again < state_cache.MIN_GAP + 0.3, "the build after a click waited for the budget"
+    finally:
+        cache.close()

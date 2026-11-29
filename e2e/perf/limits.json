@@ -3,5 +3,6 @@
  "tickets": 10000,
  "command_seconds": {"ticket list": 1.0, "needs": 1.0},
  "page_seconds": 2.0,
- "idle_minute_bytes": 204800
+ "idle_minute_bytes": 204800,
+ "idle_cpu_percent": {"no_page": 5, "one_page": 15}
 }
