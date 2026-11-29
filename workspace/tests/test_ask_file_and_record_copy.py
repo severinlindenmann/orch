@@ -45,8 +45,9 @@ def test_a_plain_question_refuses_what_it_would_not_show(proj, run, tid, flags, 
     assert not read(proj, tid).get("questions")  # nothing was asked
 
 
-def test_the_same_file_is_shown_on_a_card(proj, run, tid):
-    (proj / "steps.md").write_text("1. one\n2. two\n", encoding="utf-8")
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])  # a file saved on Windows was refused: "control characters"
+def test_the_same_file_is_shown_on_a_card(proj, run, tid, eol):
+    (proj / "steps.md").write_bytes(f"1. one{eol}2. two{eol}".encode())
     code, out, err = run(
         "ask", tid, "Go on with these steps?", "--draft", "The 5 steps", "--file", "steps.md",
         "--then", "I start with step 1", "--json",

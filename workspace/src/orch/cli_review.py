@@ -258,7 +258,8 @@ def _file_preview(root: Path, src: str, where: str, tid: str | None = None) -> d
         return {"type": kind, "src": _card_path(root, tid, src)}
     if ext in (".md", ".txt"):
         data = _read_small(root, tid, src, where)
-        text = data.decode("utf-8", "replace")
+        # a file saved on Windows (CRLF) reads like any other: its line ends are no control characters
+        text = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
         paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()][:50]
         return {
             "type": "doc",
