@@ -278,7 +278,8 @@ def test_a_text_that_quotes_code_lines_passes(proj, line):
     text = f"In mac.rs the check is wrong:\n\n{line}\n\nCan you take a look?"
     secretscan.refuse_if_secret_in(proj, {"text": text}, "message")  # a relay send
     secretscan.refuse_if_secret_in(proj, {"note": text}, "ticket", verb="saved", strict=True)  # a ticket note
-    secretscan.refuse_if_secret(text.encode(), "file", proj, verb="saved", name="review.md")  # an evidence file
+    # an evidence file
+    secretscan.refuse_if_secret(text.encode(), "file", proj, verb="saved", name="review.md")
 
 
 def test_a_fenced_code_block_in_a_text_is_read_as_code(proj):
@@ -297,6 +298,9 @@ def test_a_fenced_code_block_in_a_text_is_read_as_code(proj):
             proj, {"text": f'Look:\n```rust\n{block}\nlet token = "hunter2";\n```'}, "message"
         )
     assert "in its text on line 7" in str(e.value) and "hunter2" not in str(e.value)
+    for line in ("password = hunter2", "PASSWORD: hunter2", "token = tok3n;"):  # stricter than a code file
+        with pytest.raises(Refused):
+            secretscan.refuse_if_secret_in(proj, {"text": f"```python\n{line}\n```"}, "message")
 
 
 @pytest.mark.parametrize(
@@ -316,6 +320,13 @@ def test_a_fenced_code_block_in_a_text_is_read_as_code(proj):
         "password: Vec<u8>hunter2",  # a type ends at , ; ) { } = or the line's end
         "password: Option<String> hunter2",
         "password: a.b",
+        "def login(password: hunter2)",  # a bare word with a digit is a value, also in a signature
+        "def login(user, password: hunter2 = None)",
+        "fn f(a: u8) and then password: Welcome",  # a parameter starts after ( or ,
+        "fn f(token: `hunter2`)",  # a backtick string is a literal
+        "token: `hunter2`",
+        "token = make_token(&s) hunter2",  # only code after a call
+        "token = a.b(c) + hunter2",
         "the function (password: hunter2)",  # no named function
         "undefined (password: hunter2)",  # `def` only as a word
     ],

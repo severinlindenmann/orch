@@ -988,7 +988,11 @@ def _remaining_parsers(sub, common):
     x.add_argument("check")
     x.add_argument("--cmd", required=True, metavar="TEXT", dest="ran", help="what ran, as text")
     x.add_argument("--exit", type=int, metavar="N", dest="exit_code", help="its exit code")
-    x.add_argument("--output", metavar="FILE", help="a plain log file in this workspace with its output")
+    x.add_argument(
+        "--output",
+        metavar="FILE",
+        help="a plain log file with its output, in this workspace or this ticket's own working copy",
+    )
     x = c.add_parser("done", parents=[common], help="a task is done, with its evidence")
     x.add_argument("id")
     x.add_argument("check")
@@ -1959,6 +1963,15 @@ def run(args: argparse.Namespace) -> None:
             raise Refused(
                 "--group, --ref and --describe go with a card (--draft, --choose, --plan or --link)."
             )
+        if not card and (shown := [f for f in ("file", "before", "after", "open") if getattr(args, f)]):
+            # ORCH-2511: a plain question shows only its text; the file was dropped without a word
+            flags = " and ".join(f"--{f}" for f in shown)
+            raise Refused(
+                f"A plain question shows only its text, so {flags} would not be seen. Put it on a card: "
+                f'orch ask {args.id} "<question>" --draft "<title>" --{shown[0]} <{_ASK_SHOWN[shown[0]]}> '
+                '--then "<what happens after the answer>"'
+                + (" (--before goes with --after)." if shown == ["before"] else ".")
+            )
         if args.merge and not card:
             raise Refused("--merge goes with a link card: --link TITLE --open <pull request address>.")
         if args.ci_shots and not card:
@@ -2406,6 +2419,9 @@ def _sub_word(argv: list[str]) -> str:
     """The second word of a command if it is a plain word (`orch ticket list` -> list); never a value."""
     w = argv[1] if len(argv) > 1 else ""
     return w if re.fullmatch(r"[a-z][a-z-]{0,30}", w) else ""
+
+
+_ASK_SHOWN = {"file": "file", "before": "file", "after": "file", "open": "address"}
 
 
 def _asking_ticket(root) -> str | None:
