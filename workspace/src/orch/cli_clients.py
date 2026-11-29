@@ -176,6 +176,26 @@ def add_parsers(sub, common) -> None:
         x.add_argument("name")
     x = pub.add_parser("delete", parents=[common], help="delete a file (f_...) or an app (name)")
     x.add_argument("id")
+    env = pub.add_parser(
+        "env",
+        parents=[common],
+        help="an app's own variables: API keys, tokens and settings (values never shown)",
+    ).add_subparsers(dest="esub", required=True)
+    x = env.add_parser(
+        "set",
+        parents=[common],
+        help="set variables: the value is typed (not shown), piped in, or read from --from",
+    )
+    x.add_argument("app")
+    x.add_argument("names", nargs="*", metavar="NAME")
+    x.add_argument(
+        "--from", dest="from_file", metavar="FILE", help="read NAME=value lines of a local .env file"
+    )
+    x = env.add_parser("list", parents=[common], help="the names of an app's variables (never the values)")
+    x.add_argument("app")
+    x = env.add_parser("unset", parents=[common], help="remove variables")
+    x.add_argument("app")
+    x.add_argument("names", nargs="+", metavar="NAME")
 
     rel = sub.add_parser("relay", help="messages between workspaces and phones").add_subparsers(
         dest="sub", required=True
@@ -662,6 +682,33 @@ def _run_publish(args, root: Path, out) -> None:
     elif sub == "delete":
         kind = publish.delete(root, args.id)
         out(args, {"ok": True, "deleted": args.id}, f"Deleted the {kind} {args.id}.")
+    elif sub == "env":
+        _run_env(args, root, out)
+
+
+def _env_text(r: dict, did: str) -> str:
+    names = [v["name"] for v in r.get("vars", [])]
+    now = f"{r['name']} has " + (", ".join(names) if names else "no variables") + "."
+    if r.get("status") == "running":
+        now += " It restarted and uses them now."
+    elif did and r.get("status"):
+        now += f" It is {r['status']}: they apply when it starts."
+    return f"{did} {now}".strip()
+
+
+def _run_env(args, root: Path, out) -> None:
+    """orch publish env set|list|unset: the answer lists names only; values never reach the output."""
+    if args.esub == "list":
+        r = publish.env_list(root, args.app)
+        out(args, r, _env_text(r, ""))
+        return
+    if args.esub == "unset":
+        r = publish.env_change(root, args.app, unset=args.names)
+        out(args, r, _env_text(r, f"Removed {', '.join(args.names)}."))
+        return
+    vals = publish.env_values(args.names, args.from_file, sys.stdin, getpass.getpass)
+    r = publish.env_change(root, args.app, set_=vals)
+    out(args, r, _env_text(r, f"Set {', '.join(vals)}."))
 
 
 def _add_contacts(rel, common) -> None:

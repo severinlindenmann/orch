@@ -375,3 +375,54 @@ pub async fn apps_delete(
     apps::remove(&st, &name).await;
     Ok(StatusCode::NO_CONTENT)
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnvBody {
+    #[serde(default)]
+    set: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    unset: Vec<String>,
+    #[serde(default)]
+    replace: bool,
+}
+
+/// The app's own variables: names and when each was set, never values.
+pub async fn apps_env_get(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let w = auth(&st, &h)?;
+    if !w.rights.apps {
+        return Err(ApiError::forbidden("This workspace may not publish apps."));
+    }
+    own_app(&st, &w, &name)?;
+    Ok(Json(apps::env_names(&st, &name)))
+}
+
+/// Set and remove variables: `{"set": {"NAME": "value"}, "unset": ["NAME"], "replace": false}`. The
+/// body is never logged or echoed; a running app restarts with the new values.
+pub async fn apps_env_patch(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+    body: Body,
+) -> ApiResult<Json<Value>> {
+    let w = auth(&st, &h)?;
+    if !w.rights.apps {
+        return Err(ApiError::forbidden("This workspace may not publish apps."));
+    }
+    own_app(&st, &w, &name)?;
+    // JSON may escape a byte as `\u0000` (6 bytes): room for the worst case, the real limits come after
+    let bytes = axum::body::to_bytes(body, 8 * crate::appenv::MAX_TOTAL)
+        .await
+        .map_err(|_| ApiError::too_large("The variables are larger than 64 KB."))?;
+    // serde's message could quote a piece of the body (a value): a fixed sentence instead
+    let b: EnvBody = serde_json::from_slice(&bytes).map_err(|_| {
+        ApiError::invalid("Send {\"set\": {\"NAME\": \"value\"}, \"unset\": [\"NAME\"]}.")
+    })?;
+    apps::env_change(&st, &w, &name, &b.set, &b.unset, b.replace)
+        .await
+        .map(Json)
+}
