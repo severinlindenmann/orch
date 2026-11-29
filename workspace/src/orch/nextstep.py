@@ -216,6 +216,8 @@ def _ask(data, args) -> str:
 def _needs(data, args) -> str:
     """ORCH-2140: the rows wait for a person; a Next line never fills in the person's answer."""
     d = data if isinstance(data, dict) else {"rows": data or [], "more": 0}
+    if "parked" in d:  # orch needs --parked
+        return "a parked ticket asks nothing until it comes back: orch needs"
     n = len(d.get("rows") or []) + int(d.get("more") or 0)
     if n == 1:
         return "this one waits for a person, not for a helper."
@@ -551,11 +553,15 @@ HINTS = {
     "publish file": "orch publish list  (your shared links and when they end)",
     "publish extend": "orch publish list",
     "publish app": "orch publish list",
+    "publish settings": "orch publish list  (the app's link and settings now)",
     "publish list": "share another file: orch publish file <path>",
     "publish view": "orch publish list",
     "publish restart": "orch publish list",
     "publish stop": "orch publish list",
     "publish delete": "orch publish list",
+    "publish env set": lambda d, a: f"orch publish env list {getattr(a, 'app', '<app>')}",
+    "publish env list": lambda d, a: f"set one: orch publish env set {getattr(a, 'app', '<app>')} NAME",
+    "publish env unset": lambda d, a: f"orch publish env list {getattr(a, 'app', '<app>')}",
     "relay connect": lambda d, a: (
         _relay_paired(a)
         or (

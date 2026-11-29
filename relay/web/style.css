@@ -82,61 +82,10 @@ input[type=file]::file-selector-button{font:inherit;color:var(--text);background
  input[type=file]::file-selector-button{min-height:44px}
 }
 
-/* Network map v2 */
-.network-wrap{padding:0 0 8px}
-.network-viewport{min-width:0}
-.node-hit{fill:transparent;pointer-events:all}
-.ring-waiting{fill:var(--brand)}
-.network{display:block;width:100%;height:auto;min-width:0;min-height:0;max-height:none;padding:0;overflow:visible}
-.network g:focus{outline:none;box-shadow:none}
-.graph-item{transition:opacity 160ms ease-out;cursor:pointer}
-.network.is-highlighting .graph-item{opacity:.3}
-.network.is-highlighting .graph-item.highlight{opacity:1}
-.node-shape{fill:var(--surface-2);stroke:var(--border-strong);stroke-width:1}
-.graph-node:hover .node-shape{stroke:var(--brand)}
-.graph-node text{pointer-events:none}
-.node-name{fill:var(--text);font-size:13px}
-.node-status{fill:var(--text-muted);font-size:12px}
-.ring-name{fill:var(--text);font-size:12px}
-.ring-status,.phone-status{fill:var(--text-muted);font-size:11px}
-.network .online,.network-legend .online{fill:var(--success)}.network .offline,.network-legend .offline{fill:var(--text-faint)}
-.online-ring{stroke:var(--success);stroke-width:2}.offline-ring{stroke:var(--text-faint);stroke-width:2}
-.focus-ring{fill:none;stroke:var(--brand);stroke-width:2;visibility:hidden;pointer-events:none}
-.graph-node:focus-visible .focus-ring{visibility:visible}
-.waiting-badge{fill:var(--brand-soft);stroke:var(--brand)}
-.waiting-count{fill:var(--brand);font-size:11px}
-.review-badge{fill:var(--warning-soft);stroke:var(--warning)}
-.review-text{fill:var(--warning);font-size:11px}.review-dot{fill:var(--warning);stroke:var(--surface);stroke-width:1.5}
-.edge-line{fill:none;stroke:var(--brand);stroke-width:1.5}
-.network-ring .graph-edge:not(.highlight) .crowded-start{marker-start:none}
-.network-ring .graph-edge:not(.highlight) .crowded-end{marker-end:none}
-.network-arrow{fill:var(--brand)}
-.edge-hit{fill:none;stroke:transparent;stroke-width:20}
-.graph-edge:hover .edge-line,.graph-edge:focus .edge-line,.graph-edge.highlight .edge-line{stroke-width:2.5}
-.edge-label rect{fill:var(--surface);stroke:var(--border)}
-.edge-label text{fill:var(--text-muted);font-size:12px;pointer-events:none}
-.edge-label:focus-visible rect{stroke:var(--brand);stroke-width:2}
-.phone-link,.legend-phone{fill:none;stroke:var(--text-faint);stroke-width:1}
-.phone-link{pointer-events:none}
-.unpaired.phone-link,.unpaired .node-shape,.legend-phone.unpaired{stroke-dasharray:5 5}
-.phone-lane-title{fill:var(--text-muted);font-size:11px;letter-spacing:1.3px}
-.network-ring .edge-label,.network-ring .phone-link{visibility:hidden}
-.network-ring .edge-label.highlight,.network-ring .phone-link.highlight{visibility:visible}
-.network-ring .edge-label.chip-blocked{visibility:hidden}
-.network-cards .edge-label.chip-blocked{visibility:hidden}
-.network-cards .edge-label.chip-blocked.highlight{visibility:visible}
-.network-legend{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;padding:12px 16px;font-size:12px;color:var(--text-muted)}
-.network-legend-item{display:inline-flex;align-items:center;gap:8px}
-.network-legend svg{flex:none}
-.network-note{padding:12px 16px;font-size:12px;color:var(--text-muted)}
-.mobile-connections{display:none}
-.mobile-connections .connection-row{min-height:44px;padding:12px;min-width:0;gap:8px}
-.network-pair-row,.network-phone-row{flex-direction:column;align-items:flex-start}
+/* Connection rows (Overview "Connections of …", workspace sheet) */
+.network-pair-row{flex-direction:column;align-items:flex-start}
 .connection-direction{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:var(--text-muted)}
-.connection-names{color:var(--text);font-size:13px}
-.mobile-connections .badge,.connection-names{max-width:100%;white-space:normal;overflow-wrap:anywhere}
-@media(max-width:599px){.network-viewport{display:none}.network{display:none}.network-legend{display:none}.mobile-connections{display:block}}
-@media(prefers-reduced-motion:reduce){.graph-item{transition:none}}
+.connection-names{color:var(--text);font-size:13px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 /* Workspace groups: colour per group from a fixed palette */
 .g-teal{--g:color-mix(in srgb,var(--tok-tag) 50%,var(--tok-const))}.g-violet{--g:var(--chart-4)}.g-amber{--g:var(--warning)}.g-blue{--g:var(--info)}.g-pink{--g:color-mix(in srgb,var(--chart-4) 50%,var(--danger))}.g-none{--g:var(--text-faint)}
 .gdot{display:inline-block;width:9px;height:9px;border-radius:50%;flex:none;background:var(--g,var(--text-faint))}
@@ -171,25 +120,6 @@ input[type=file]::file-selector-button{font:inherit;color:var(--text);background
 .used-ws label{display:flex;align-items:center;gap:8px;min-height:30px;font-size:13px}.used-ws label .ic{color:var(--text-muted)}
 .tool-row.with-groups{align-items:flex-start}.tool-row.with-groups>.grow{align-items:flex-start}
 @media(max-width:720px){.group-body{grid-template-columns:1fr}.group-body>section+section{border-left:0;border-top:1px solid var(--border)}.used-ws label,.used-group>summary{min-height:44px}.used-block>input{top:14px}}
-/* Groups on the network map */
-.group-filter{display:flex;gap:6px;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--border)}
-.group-filter .btn{border-radius:999px;font-size:12px;min-height:30px;padding:3px 10px;gap:6px;border:1px solid var(--border-strong);color:var(--text-muted);margin:0}
-.group-filter .btn[aria-pressed=true]{color:var(--text);border-color:var(--g,var(--brand));background:color-mix(in srgb,var(--g,var(--brand)) 14%,transparent)}
-.group-filter .talk-mark{color:var(--g)}
-.group-box{fill:color-mix(in srgb,var(--g) 7%,transparent);stroke:color-mix(in srgb,var(--g) 50%,transparent);stroke-width:1.2}
-.group-label{fill:var(--g);font-size:12px;font-weight:600}.group-talk{fill:var(--text-muted);font-weight:400;font-size:11px}
-.group-band{fill:none;stroke:var(--g);stroke-opacity:.16;stroke-linecap:round;stroke-linejoin:round}
-.group-talk-line{fill:none;stroke:var(--g);stroke-width:1.5;stroke-dasharray:3 5;stroke-linecap:round;opacity:.9}
-.network .group-out{opacity:.12}
-.network.is-highlighting .group-outline{opacity:.5}
-.talk-key{color:var(--brand);font-size:14px}
-.list-group-head{display:flex;align-items:center;gap:8px;padding:10px 12px 4px;font-size:13px;font-weight:600;border-top:1px solid var(--border)}
-.list-group-head .ic{color:var(--g)}.list-group-head .talk-note{font-size:11px;font-weight:400;color:var(--text-muted)}
-.list-ws-row{flex-direction:row!important;align-items:center!important;padding-left:24px!important}.list-ws-row .ic{color:var(--text-muted);flex:none}
-.list-ws-row .connection-direction{margin-left:auto;font-size:12px;color:var(--text-muted)}
-@media(max-width:720px){.group-filter .btn{min-height:44px}}
-.ring-group-label{paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
-
 /* Subscribers: scoped additions to the existing portal. */
 .subscriber-row{padding:18px 16px;display:flex;gap:16px;align-items:flex-start;border-bottom:1px solid var(--border)}
 .subscriber-row:last-child{border-bottom:0}.subscriber-row .stack{gap:9px;min-width:0}.subscriber-row h3{font-size:14px;font-weight:600;overflow-wrap:anywhere}.subscriber-row .row{flex-wrap:wrap}.subscriber-row .meta{overflow-wrap:anywhere}.subscriber-row .grow>.btn{align-self:flex-start}
@@ -201,5 +131,66 @@ input[type=file]::file-selector-button{font:inherit;color:var(--text);background
 pre.sub-code{min-width:0;width:100%;max-width:100%;white-space:pre;overflow:auto;overflow-wrap:normal;padding:16px;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;font:12px/1.75 var(--font-mono)}.sub-try-body{min-width:0;display:grid;gap:12px}.sub-try>.sub-try-body{padding:0 16px 16px}.sub-try>summary{padding:14px 16px;cursor:pointer}.sub-try-body .tabs{border:0}.sub-try-body .tabs button[aria-pressed=true]{color:var(--brand);border-bottom-color:var(--brand)}
 #subscriber-activity .card-h{justify-content:space-between;flex-wrap:wrap}#subscriber-activity .card>.sub{padding:16px}#subscriber-activity button[aria-pressed=true]{background:var(--brand-soft);border-color:var(--brand);color:var(--brand)}
 .sub-log{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}.sub-log th{text-align:left;font-size:12px;font-weight:500;color:var(--text-muted)}.sub-log td,.sub-log th{padding:12px;border-bottom:1px solid var(--border);vertical-align:top;overflow-wrap:anywhere}.sub-log tr:last-child td{border:0}
-.network .subscriber-shape{fill:var(--info-soft);stroke:var(--info);stroke-dasharray:6 4}.network .subscriber-edge{fill:none;stroke:var(--info);stroke-width:1.2;stroke-dasharray:3 5}.network .subscriber-arrow{fill:var(--info)}.network .subscriber-label,.network .subscriber-flow{fill:var(--info);color:var(--info);font-size:11px}.network .subscriber-warning{fill:var(--warning)}.network .subscriber-flow{paint-order:stroke;stroke:var(--surface);stroke-width:3px;stroke-linejoin:round}.network .subscriber-node:focus-visible .subscriber-shape{stroke:var(--text);stroke-width:2}.subscriber-legend{color:var(--info)}.subscriber-connection{margin:12px;border:1px dashed var(--info)!important;background:var(--info-soft)!important;border-radius:8px;flex-direction:column;align-items:flex-start;width:calc(100% - 24px)}
+.subscriber-connection{margin:12px;border:1px dashed var(--info)!important;background:var(--info-soft)!important;border-radius:8px;flex-direction:column;align-items:flex-start;width:calc(100% - 24px)}
 @media(max-width:720px){.subscriber-row{flex-wrap:wrap;gap:10px}.subscriber-icon{display:none}.sub-actions{width:100%;justify-content:flex-end}.dialog.sub-dialog{padding:18px}.secret-line{align-items:stretch;flex-direction:column}.sub-dialog .pill-check{min-height:36px}.sub-dialog .row>.grow{min-width:0}.sub-log thead{display:none}.sub-log,.sub-log tbody,.sub-log tr,.sub-log td{display:block;width:100%}.sub-log tr{padding:10px 12px;border-bottom:1px solid var(--border)}.sub-log td{padding:3px 0;border:0;display:grid;grid-template-columns:85px minmax(0,1fr);gap:10px}.sub-log td:before{content:attr(data-label);color:var(--text-muted);font-size:12px}.topbar:has(a[href='#subscribers']){gap:8px}.topbar:has(a[href='#subscribers']) .updated{margin-left:auto;font-size:11px}.topbar:has(a[href='#subscribers'])>.btn{margin-left:0}}
+/* b307 (28 Nov): relay admin layouts built from tokens; candidates for the master (listed in the PR for b301) */
+.tabs button[aria-pressed=true]{color:var(--text);border-bottom-color:var(--brand)}
+.sheet .copy-box.full{max-height:none}
+.msg-line{display:grid;grid-template-columns:3.5rem minmax(8rem,18rem) minmax(0,1fr) auto;align-items:center;gap:12px;min-height:40px;padding:6px 16px;border-top:1px solid var(--border);color:var(--text);text-decoration:none}
+.msg-line:hover{background:var(--surface-2)}
+a.msg-line:not(.btn):not(.brand):not(.nav-item){color:var(--text)}
+.msg-line .msg-who{color:var(--text-muted)}
+.filters .day-step{align-self:end}
+.msg-line>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg-line .msg-tail{display:flex;gap:6px;align-items:center;justify-content:flex-end}
+.msg-line .msg-ticket{max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block}
+.day-group .card-h h2{font-size:inherit;font-weight:inherit;display:inline}
+@media(max-width:899px){.msg-line{grid-template-columns:3.5rem minmax(0,1fr) auto;row-gap:2px}.msg-line .msg-text{grid-column:2/-1;grid-row:2}.msg-line .msg-wait{display:none}}
+.pair-cards{display:grid;gap:12px;padding:12px 16px}
+.pair-card{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+.pair-card .pair-title{padding:12px 12px 0;font-weight:600}
+.pair-card .pair:last-of-type{border-bottom:0}
+.pair-card .actions{padding:0 12px 12px}
+.pair-card .actions:has(> [hidden]:only-child){display:none}
+/* P-011 (b307): the master's skip link (components.css), for the portal sheets that do not load it */
+.skip-link{position:fixed;top:8px;left:8px;z-index:200;transform:translateY(-200%)}
+.skip-link:focus,.skip-link:focus-visible{transform:none}
+/* O-32 (b307): the network as one table, with a workspace picker (owner picked the table, 28 Nov) */
+.net-controls{align-items:end;flex-wrap:wrap;gap:8px 16px;padding:8px 12px 0}.net-controls .net-legend{margin:0;min-width:0;flex:1 1 260px;padding-bottom:8px}
+.net-controls .field{min-width:200px;flex:0 1 280px}
+.net-rows{border-top:1px solid var(--border)}
+.net-matrix-wrap{overflow:auto;max-height:70vh;border:1px solid var(--border);border-radius:var(--radius)}
+.net-matrix{border-collapse:separate;border-spacing:0;font-size:12px}
+
+.net-matrix th,.net-matrix td{border-bottom:1px solid var(--border);border-right:1px solid var(--border);padding:0;text-align:center;background:var(--bg)}
+.net-matrix thead th{position:sticky;top:0;z-index:2;vertical-align:bottom;padding:8px 4px}
+.net-matrix thead th.col-name{writing-mode:vertical-rl;transform:rotate(180deg);max-height:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+.net-matrix tbody th{position:sticky;left:0;z-index:1;text-align:left;padding:4px 12px;white-space:nowrap;font-weight:500;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.net-matrix thead th:first-child{left:0;z-index:3}
+.net-matrix .cell{width:36px;min-height:32px;height:32px;border:0;background:transparent;color:var(--text-faint);font:500 11px var(--font-mono);cursor:pointer}
+.net-matrix .cell.on{color:var(--brand-chip-text);background:var(--brand-soft)}
+.net-matrix .cell:hover{background:var(--surface-3)}
+.net-matrix .self{background:var(--surface-2)}
+.net-matrix .is-sel,.net-matrix tr.is-sel th{background:var(--surface-2)}
+.net-matrix tr.is-sel .cell.on,.net-matrix td.is-sel .cell.on{outline:1px solid var(--brand);outline-offset:-1px}
+/* c304 (28 Nov): master sizes for the side-menu divider, one-link rows, compact lists and field placeholders (components.css) */
+.sidebar nav hr{border:0;border-top:1px solid var(--border);height:0;margin:6px 10px}
+a.card-row.row-link,a.card-row.row-link:not(.btn):not(.brand):not(.nav-item){color:var(--text);text-decoration:none}
+a.card-row.row-link:hover{background:var(--surface-2)}
+a.card-row.row-link .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.compact-list .card-row{min-height:36px;padding:2px 12px;flex-wrap:nowrap}
+.compact-list .card-row>.connection-row{border-top:0!important;width:auto;flex:1 1 auto;min-width:0;padding:4px 0;gap:8px}
+.compact-list .card-row>.connection-row,.compact-list .card-row>.more-menu{margin-left:0}
+.compact-list .chip{flex:none;white-space:nowrap;overflow-wrap:normal}
+@media(min-width:721px){.compact-list .card-row>.connection-row{min-height:32px}}
+input::placeholder,textarea::placeholder,.input::placeholder{color:var(--text-faint)}
+.page-intro{display:grid;gap:4px}
+/* P-006 (owner, 28 Nov, option A): master sizes. This portal was a size smaller than the dashboard (text 13 px, page title
+   20 px, top bar 48 px, filled button 32 px). <html data-size="master"> turns the master's sizes on, read from the
+   tokens the server puts before this sheet: text 14 px, page title 28/36, top bar 56 px, a filled button 36 px. It is a
+   switch so that the long lists (P-012, P-016) change first; when every page carries it, the page-scoped sizes at the
+   top of this sheet go. Phone width keeps its own touch sizes. The accent stays one colour per portal: it says which
+   server you are on (kit DESIGN.md, "One accent per place"). The same block is in the relay and the publish portal. */
+:root[data-size=master]{--fs-body:var(--fs-3)}
+:root[data-size=master] h1{font-size:var(--fs-title);line-height:36px;letter-spacing:-.025em}
+@media(min-width:721px){:root[data-size=master] .topbar{min-height:var(--topbar-height)}:root[data-size=master] .btn.primary,:root[data-size=master] .btn.primary.sm{min-height:var(--control-height)}}

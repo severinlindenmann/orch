@@ -255,6 +255,10 @@ test('ORCH-2063: a search opens a folded band that holds the match, for that sea
   const type = value => on.input({target:{matches:() => true, value}});
   const fold = (id, open) => on.click({target:{closest:sel => sel === '[data-wall-fold]' ? {dataset:{wallFold:id}, getAttribute:() => String(open)} : null}});
   const saved = mem.get('orch.live.wall');
+  c.window.LiveSessions.pins = [];
+  assert.equal(band('pin').sec, undefined, 'FX-08: no empty Pinned block');
+  c.window.LiveSessions.pins = ['t_5003'];
+  assert.ok(band('pin').sec, 'FX-08: first pin brings the block back');
   let b = band('idle');
   assert.deepEqual(b.root.children.map(x => x.attrs['data-key']), ['wall-head', 'wall-tools', 'wall-body'], 'summary, filter, bands: Tab goes from the filter to the bands');
   assert.equal(b.open, 'false');

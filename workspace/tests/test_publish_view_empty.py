@@ -25,3 +25,25 @@ def test_the_cli_view_answers_instead_of_refusing(proj, run):
     code, out, err = run("publish", "view", "--json")
     assert code == 0, (out, err)
     assert json.loads(out)["blocks"][0]["empty"]["title"] == "Publish isn't connected yet"
+
+
+def test_shared_file_keeps_actions_with_stop_sharing_in_danger_tone(proj, monkeypatch):
+    monkeypatch.setattr(publish.net, "load_service", lambda *a: {})
+    monkeypatch.setattr(
+        publish,
+        "list_all",
+        lambda *a, **kw: {
+            "files": [{"id": "f_demo123", "name": "Workshop agenda.pdf", "expires_at": None}],
+            "apps": [],
+        },
+    )
+    v = publish.view(proj)
+    row = v["blocks"][0]["items"][0]
+    assert [(a["label"], a["action"]["op"]) for a in row["actions"]] == [
+        ("Copy link", "link.copy"),
+        ("Extend", "link.extend"),
+        ("Stop sharing", "link.stop"),
+    ]
+    assert row["actions"][-1]["tone"] == "bad"
+    assert all(a.get("tone") != "bad" for a in row["actions"][:-1])
+    assert all(a["action"]["args"] == {"id": "f_demo123"} for a in row["actions"])

@@ -62,7 +62,7 @@ function loadMotion(reduce) {
   const ctx = {
     performance: {getEntriesByType: () => [{type: 'navigate'}]},
     matchMedia: () => ({matches: reduce}),
-    getComputedStyle: () => ({getPropertyValue: n => ({'--dur-slow': '240ms', '--dur-exit': '120ms', '--ease-move': ' cubic-bezier(0.4, 0, 0, 1)', '--ease-exit': 'cubic-bezier(0.6, 0, 0.8, 0.6)'})[n] || ''}),
+    getComputedStyle: () => ({getPropertyValue: n => ({'--dur-slow': '240ms', '--dur-base': '150ms', '--ease-enter': 'cubic-bezier(0, 0.4, 0, 1)', '--dur-exit': '120ms', '--ease-move': ' cubic-bezier(0.4, 0, 0, 1)', '--ease-exit': 'cubic-bezier(0.6, 0, 0.8, 0.6)'})[n] || ''}),
     setTimeout, clearTimeout, document: {
       documentElement: {dataset: {}}, body: {append() {}}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [],
     },
@@ -113,4 +113,34 @@ test('with reduced motion flip and leave move nothing', () => {
   assert.equal(orch.flip(el, R(50, 20, 100, 50)), null);
   assert.equal(orch.leave(el, R(0, 0, 10, 10), {append() { throw new Error('kept on screen'); }}), null);
   assert.equal(el.calls.length, 0);
+});
+
+// W-039 (owner 28 Nov: "add some animation when open something"): reveal slides an opened thing into its place and
+// fades it in; leave with the same numbers takes it back the way it came
+test('reveal slides in and fades in with transform and opacity only: a panel on the slow token, the rest on the base one', () => {
+  const orch = loadMotion(false), panel = fakeEl(R(0, 0, 300, 600)), tab = fakeEl(R(0, 0, 300, 400));
+  orch.reveal(panel, {panel: true, x: -16, y: 0});
+  const {frames, timing} = panel.calls[0];
+  assert.deepEqual({...frames[0]}, {opacity: 0, transform: 'translate(-16px,0px)'});
+  assert.deepEqual({...frames[1]}, {opacity: 1, transform: 'none'});
+  assert.equal(timing.duration, 240);
+  assert.equal(timing.easing, 'cubic-bezier(0, 0.4, 0, 1)');
+  orch.reveal(tab);
+  assert.equal(tab.calls[0].frames[0].transform, 'translate(0px,8px)', 'by default 8 px from below');
+  assert.equal(tab.calls[0].timing.duration, 150);
+  const going = fakeEl(R(0, 0, 10, 10));
+  orch.leave(going, R(0, 0, 300, 600), {append() {}}, {x: -16, y: 0});
+  assert.equal(going.calls[0].frames[1].transform, 'translate(-16px,0px)', 'it leaves the way it came');
+});
+
+test('with reduced motion reveal moves nothing', () => {
+  const still = loadMotion(true), el = fakeEl(R(0, 0, 200, 100));
+  assert.equal(still.reveal(el, {panel: true, x: -16}), null);
+  assert.equal(el.calls.length, 0);
+});
+
+
+test('after a reload the first click or key ends the still time before the page handles it, so what that click opens moves (W-039)', () => {
+  const js = readFileSync(new URL('../static/motion.js', import.meta.url), 'utf8');
+  assert.match(js, /\['pointerdown','keydown'\]\.forEach\(type => document\.addEventListener\(type, resume, \{once:true, capture:true\}\)\)/);
 });

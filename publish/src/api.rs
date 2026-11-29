@@ -16,6 +16,8 @@ pub struct Q {
     pub size: Option<i64>,
     pub permanent: Option<String>,
     pub new_token: Option<String>,
+    pub reach: Option<String>,
+    pub auth: Option<String>,
     pub limit: Option<usize>,
     pub after: Option<String>,
 }
@@ -280,6 +282,49 @@ pub async fn apps_put(
         .map(Json)
 }
 
+/// Change an app's settings without a new upload: who can reach it (`reach=public|private`), whether it needs
+/// its private link (`auth=1|0`), a new private link (`new_token=1`) and how long it stays (`days=N` or
+/// `permanent=1`). Settings left out stay as they are. The same rules as a deploy apply.
+pub async fn apps_patch(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+    Query(q): Query<Q>,
+) -> ApiResult<Json<Value>> {
+    let w = auth(&st, &h)?;
+    if !w.rights.apps {
+        return Err(ApiError::forbidden("This workspace may not publish apps."));
+    }
+    own_app(&st, &w, &name)?;
+    let reach = match q.reach.as_deref() {
+        None => None,
+        Some(r @ ("public" | "private")) => Some(r.to_string()),
+        Some(_) => return Err(ApiError::invalid("reach must be public or private.")),
+    };
+    let needs_link = match q.auth.as_deref() {
+        None => None,
+        Some("1" | "true") => Some(true),
+        Some("0" | "false") => Some(false),
+        Some(_) => return Err(ApiError::invalid("auth must be 1 or 0.")),
+    };
+    let expires = if q.is_permanent() || q.days.is_some() {
+        Some(expiry(&st, &w, &q, "apps")?)
+    } else {
+        None
+    };
+    apps::settings(
+        &st,
+        &w,
+        &name,
+        reach,
+        needs_link,
+        q.want_new_token(),
+        expires,
+    )
+    .await
+    .map(Json)
+}
+
 pub async fn apps_list(
     St(st): St<State>,
     h: HeaderMap,
@@ -329,4 +374,55 @@ pub async fn apps_delete(
     let _g = st.app_lock.lock().await;
     apps::remove(&st, &name).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnvBody {
+    #[serde(default)]
+    set: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    unset: Vec<String>,
+    #[serde(default)]
+    replace: bool,
+}
+
+/// The app's own variables: names and when each was set, never values.
+pub async fn apps_env_get(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let w = auth(&st, &h)?;
+    if !w.rights.apps {
+        return Err(ApiError::forbidden("This workspace may not publish apps."));
+    }
+    own_app(&st, &w, &name)?;
+    Ok(Json(apps::env_names(&st, &name)))
+}
+
+/// Set and remove variables: `{"set": {"NAME": "value"}, "unset": ["NAME"], "replace": false}`. The
+/// body is never logged or echoed; a running app restarts with the new values.
+pub async fn apps_env_patch(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+    body: Body,
+) -> ApiResult<Json<Value>> {
+    let w = auth(&st, &h)?;
+    if !w.rights.apps {
+        return Err(ApiError::forbidden("This workspace may not publish apps."));
+    }
+    own_app(&st, &w, &name)?;
+    // JSON may escape a byte as `\u0000` (6 bytes): room for the worst case, the real limits come after
+    let bytes = axum::body::to_bytes(body, 8 * crate::appenv::MAX_TOTAL)
+        .await
+        .map_err(|_| ApiError::too_large("The variables are larger than 64 KB."))?;
+    // serde's message could quote a piece of the body (a value): a fixed sentence instead
+    let b: EnvBody = serde_json::from_slice(&bytes).map_err(|_| {
+        ApiError::invalid("Send {\"set\": {\"NAME\": \"value\"}, \"unset\": [\"NAME\"]}.")
+    })?;
+    apps::env_change(&st, &w, &name, &b.set, &b.unset, b.replace)
+        .await
+        .map(Json)
 }

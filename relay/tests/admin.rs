@@ -598,32 +598,35 @@ fn portal_blur_validation_skips_submit_button() {
 }
 
 #[test]
-fn portal_narrow_network_uses_connections_list() {
-    let css = include_str!("../web/style.css");
-    let narrow = css
-        .split("@media(max-width:599px){")
-        .skip(1)
-        .filter_map(|block| block.split("}}").next())
-        .find(|block| block.contains(".network{display:none}"))
-        .expect("hide the network diagram inside the narrow-screen media rule");
-    assert!(narrow.contains(".network-legend{display:none}"));
-    assert!(narrow.contains(".mobile-connections{display:block"));
-    assert!(css.contains(".mobile-connections{display:none}"));
-}
-
-#[test]
-fn portal_network_map_draws_one_edge_per_pair() {
+fn portal_overview_network_is_the_table_only() {
+    // O-32 (owner, 28 Nov): the Overview shows connections as one table (rows send, columns receive) with a
+    // workspace picker kept in the address as sel=; the Map and Focus variants and the view switch are gone.
     let page = include_str!("../web/portal.html");
     let css = include_str!("../web/style.css");
-    // Rules are grouped per workspace pair; both directions share one line and one chip.
-    assert!(page.contains("function networkPairs()"));
-    assert!(page.contains("marker-start"));
-    // Phones have their own lane; the map lays out to the real width and the focus ring follows the node shape.
-    assert!(page.contains("'PHONES'") || page.contains("\"PHONES\"") || page.contains(">PHONES<"));
-    assert!(page.contains("ResizeObserver"));
-    assert!(css.contains(".focus-ring"));
-    // Many workspaces get the ring map instead of the list-only fallback.
-    assert!(!page.contains("compact=workspaces.length>9"));
+    assert!(page.contains("function matrixView(sel)") && page.contains("class:'net-matrix'"));
+    assert!(page.contains("P.get('sel')") && page.contains("setParams({sel:pick.value})"));
+    // Connection rows are grouped per workspace pair (one row for both directions).
+    assert!(
+        page.contains("function networkPairs()") && page.contains("function connectionList(id)")
+    );
+    for gone in [
+        "function network(",
+        "function egoView(",
+        "NET_VIEWS",
+        "P.get('view')",
+        "How to show the network",
+        "skip-map",
+    ] {
+        assert!(!page.contains(gone), "{gone} should be gone");
+    }
+    for gone in [
+        ".network{",
+        ".mobile-connections",
+        ".skip-map",
+        ".net-controls .tabs",
+    ] {
+        assert!(!css.contains(gone), "{gone} should be gone");
+    }
 }
 
 #[test]
@@ -756,4 +759,170 @@ async fn admin_root_goes_to_the_portal() {
     let r = c.get(format!("{}/", t.admin)).send().await.unwrap();
     assert!(r.status().is_redirection());
     assert_eq!(r.headers()["location"], "/admin");
+}
+
+/// O-31 / P-015: the admin message list searches the opened text and names, hides progress pings with a count,
+/// loads one day by `since`/`until`, finds one message by `id`, and pages a search with `next`.
+#[tokio::test]
+async fn admin_messages_search_day_progress_and_id() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("Studio Alpha").await, t.add_ws("Pilatus").await);
+    t.rules(json!([rule(&a, &b, [true, true, false, false])]))
+        .await;
+    let text = |s: &str| json!({ "text": s });
+    let ping =
+        |k: &str, s: &str| json!({"text": s, "update": {"kind": k, "title": "Weekly report"}});
+    for body in [
+        text("The invoice for March is attached"),
+        ping("note", "Tasks: 0 of 6 done"),
+        ping("working", "Status: review"),
+        ping("ack", "Got it"),
+        ping("result", "Done: the report is ready"),
+        text("Lunch?"),
+    ] {
+        assert_eq!(t.send(&a, &b.id, "text", body).await.0, 201);
+    }
+    let get = |q: &'static str| {
+        let t = &t;
+        async move {
+            let (s, v) = t
+                .admin_json("GET", &format!("/admin/api/messages?{q}"), None)
+                .await;
+            assert_eq!(s, 200, "{q}: {v}");
+            v
+        }
+    };
+    let texts = |v: &Value| -> Vec<String> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["body"]["text"].as_str().unwrap_or("").to_string())
+            .collect()
+    };
+    // unchanged without the new fields: all six, no `hidden`
+    let all = get("limit=40").await;
+    assert_eq!(all["items"].as_array().unwrap().len(), 6);
+    assert!(all.get("hidden").is_none());
+    // progress hidden, with the count; a result update stays
+    let v = get("limit=40&progress=hide").await;
+    assert_eq!(
+        texts(&v),
+        [
+            "Lunch?",
+            "Done: the report is ready",
+            "The invoice for March is attached"
+        ]
+    );
+    assert_eq!(
+        (v["hidden"].as_i64(), v["next"].clone()),
+        (Some(3), Value::Null)
+    );
+    // search: text, case-insensitive, and a workspace name
+    assert_eq!(
+        texts(&get("q=INVOICE").await),
+        ["The invoice for March is attached"]
+    );
+    assert_eq!(
+        get("q=pilatus&limit=40").await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+    assert!(get("q=nothing-like-this").await["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    // a search page that is full answers `next`; the next page goes on from there
+    let p1 = get("q=pilatus&limit=2").await;
+    assert_eq!(p1["items"].as_array().unwrap().len(), 2);
+    let cur = p1["next"].as_str().unwrap().to_string();
+    let (_, p2) = t
+        .admin_json(
+            "GET",
+            &format!("/admin/api/messages?q=pilatus&limit=10&after={cur}"),
+            None,
+        )
+        .await;
+    assert_eq!(p2["items"].as_array().unwrap().len(), 4);
+    assert_eq!(p2["next"], Value::Null);
+    // one day by stored time: today has everything, the day before nothing; a bad time is refused
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let (_, v) = t
+        .admin_json(
+            "GET",
+            &format!(
+                "/admin/api/messages?since={}&until={}",
+                now - 3600,
+                now + 3600
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 6);
+    let (_, v) = t
+        .admin_json(
+            "GET",
+            &format!(
+                "/admin/api/messages?since={}&until={}",
+                now - 90000,
+                now - 3600
+            ),
+            None,
+        )
+        .await;
+    assert!(v["items"].as_array().unwrap().is_empty());
+    let (s, _) = t
+        .admin_json("GET", "/admin/api/messages?since=yesterday", None)
+        .await;
+    assert_eq!(s, 422);
+    // one message by id (the address of an open message)
+    let id = all["items"][3]["id"].as_str().unwrap().to_string();
+    let (_, v) = t
+        .admin_json("GET", &format!("/admin/api/messages?id={id}"), None)
+        .await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 1);
+    assert_eq!(v["items"][0]["id"], id.as_str());
+}
+
+/// PCX-02: the phone list says when a phone was last seen (null before pairing), so the portal never calls a paired
+/// phone that is not online 'Connected'.
+#[tokio::test]
+async fn admin_phone_list_has_last_seen() {
+    let t = start().await;
+    let w = t.add_ws("W").await;
+    let (_, v) = t
+        .admin_json(
+            "POST",
+            "/admin/api/phones",
+            Some(json!({"name": "Spare", "workspaces": [w.id]})),
+        )
+        .await;
+    let spare = v["phone_id"].as_str().unwrap().to_string();
+    let (paired, _) = t.pair_phone(&[&w]).await;
+    let (_, l) = t.admin_json("GET", "/admin/api/phones", None).await;
+    let find = |id: &str| {
+        l["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let s = find(&spare);
+    assert_eq!(
+        (s["paired"].clone(), s["last_seen"].clone()),
+        (json!(false), Value::Null)
+    );
+    let p = find(&paired);
+    assert_eq!(
+        (p["paired"].clone(), p["online"].clone()),
+        (json!(true), json!(true))
+    );
+    assert!(p["last_seen"].as_str().unwrap().contains('T'));
 }

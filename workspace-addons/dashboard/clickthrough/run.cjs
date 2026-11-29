@@ -209,7 +209,7 @@ function recorder(page, base) {
     if (m[1]) rec.pages.add(`session:${m[1]}`);
     else if (/"login"/.test(r.request().postData() || '')) rec.pages.add('session:login');
   });
-  page.on('pageerror', e => rec.errors.push(`uncaught exception: ${String(e.message).slice(0, 300)}`));
+  page.on('pageerror', e => rec.errors.push(`uncaught exception: ${String(e.stack || e.message).slice(0, 1000)}`));
   page.on('console', m => {
     if (m.type() !== 'error') return;
     const t = m.text();

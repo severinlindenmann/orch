@@ -205,13 +205,13 @@ test('Change in Chat from Factory opens Chat, keeps a typed draft and never send
 });
 
 // ORCH-2171, lane chat-messenger option A: the list, the status line, files, message states, earlier days, empty chat.
-test('the list: Chats with New chat, your helper pinned on top with its dot, then groups and finished groups', () => {
+test('the list: Chat with New chat, your helper pinned on top with its dot, then groups and finished groups', () => {
   const c = context();
   c.state.chat.messages = [{id:'m1', by:'helper', text:'Draft for the invitation: Thursday 3 December', at:new Date().toISOString()}];
   c.state.groups = {hosted:[], joined:[{id:'g1', title:'Launch', members:[{ws:'ws_a', name:'Sales'}], log:[{id:'x', text:'hi', at:'2026-11-01T10:00:00Z'}]},
     {id:'g2', title:'Old', closed:true, members:[], log:[]}]};
   const list = c.chatList(), text = list.textContent;
-  assert.match(text, /^ChatsNew chat/);
+  assert.match(text, /^ChatNew chat/);
   const rows = nodes(list, n => /chat-list-row/.test(n.attrs?.className || ''));
   assert.equal(rows[0].attrs['data-id'], 'chat', 'your helper is the first row');
   assert.match(rows[0].attrs.className, /chat-pinned/);

@@ -160,11 +160,42 @@ def add_parsers(sub, common) -> None:
         help="try once; when publish can't be reached, list what this computer recorded",
     )
     pub.add_parser("view", parents=[common], help="the Publish page of the dashboard (read-only, no keys)")
+    x = pub.add_parser(
+        "settings", parents=[common, life], help="change a deployed app's settings without a new upload"
+    )
+    x.add_argument("name")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--public", action="store_true", help="reachable on the internet")
+    g.add_argument("--private", action="store_true", help="only reachable on the private network")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--auth", action="store_true", help="needs the app's private link")
+    g.add_argument("--no-auth", action="store_true", help="opens without a private link")
+    x.add_argument("--new-token", action="store_true", help="a new private link (the old one stops working)")
     for n in ("restart", "stop"):
         x = pub.add_parser(n, parents=[common], help=f"{n} a deployed app")
         x.add_argument("name")
     x = pub.add_parser("delete", parents=[common], help="delete a file (f_...) or an app (name)")
     x.add_argument("id")
+    env = pub.add_parser(
+        "env",
+        parents=[common],
+        help="an app's own variables: API keys, tokens and settings (values never shown)",
+    ).add_subparsers(dest="esub", required=True)
+    x = env.add_parser(
+        "set",
+        parents=[common],
+        help="set variables: the value is typed (not shown), piped in, or read from --from",
+    )
+    x.add_argument("app")
+    x.add_argument("names", nargs="*", metavar="NAME")
+    x.add_argument(
+        "--from", dest="from_file", metavar="FILE", help="read NAME=value lines of a local .env file"
+    )
+    x = env.add_parser("list", parents=[common], help="the names of an app's variables (never the values)")
+    x.add_argument("app")
+    x = env.add_parser("unset", parents=[common], help="remove variables")
+    x.add_argument("app")
+    x.add_argument("names", nargs="+", metavar="NAME")
 
     rel = sub.add_parser("relay", help="messages between workspaces and phones").add_subparsers(
         dest="sub", required=True
@@ -630,12 +661,54 @@ def _run_publish(args, root: Path, out) -> None:
             link = a.get("link") or a["url"]
             lines.append(f"app   {a['name']}  {a['status']}, {vis}, {_exp(a['expires_at'])}\n      {link}")
         out(args, r, "\n".join(lines) or "Nothing shared yet. Try: orch publish file <path>")
+    elif sub == "settings":
+        r = publish.app_settings(
+            root,
+            args.name,
+            "public" if args.public else "private" if args.private else None,
+            True if args.auth else False if args.no_auth else None,
+            args.days,
+            args.permanent,
+            args.new_token,
+        )
+        out(
+            args,
+            r,
+            f"{r['name']}: {publish.describe(r)}, {_exp(r.get('expires_at'))}. Open this link:\n{r['link']}",
+        )
     elif sub in ("restart", "stop"):
         r = publish.app_action(root, args.name, sub)
         out(args, r, f"{r['name']} is now {r['status']}.")
     elif sub == "delete":
         kind = publish.delete(root, args.id)
         out(args, {"ok": True, "deleted": args.id}, f"Deleted the {kind} {args.id}.")
+    elif sub == "env":
+        _run_env(args, root, out)
+
+
+def _env_text(r: dict, did: str) -> str:
+    names = [v["name"] for v in r.get("vars", [])]
+    now = f"{r['name']} has " + (", ".join(names) if names else "no variables") + "."
+    if r.get("status") == "running":
+        now += " It restarted and uses them now."
+    elif did and r.get("status"):
+        now += f" It is {r['status']}: they apply when it starts."
+    return f"{did} {now}".strip()
+
+
+def _run_env(args, root: Path, out) -> None:
+    """orch publish env set|list|unset: the answer lists names only; values never reach the output."""
+    if args.esub == "list":
+        r = publish.env_list(root, args.app)
+        out(args, r, _env_text(r, ""))
+        return
+    if args.esub == "unset":
+        r = publish.env_change(root, args.app, unset=args.names)
+        out(args, r, _env_text(r, f"Removed {', '.join(args.names)}."))
+        return
+    vals = publish.env_values(args.names, args.from_file, sys.stdin, getpass.getpass)
+    r = publish.env_change(root, args.app, set_=vals)
+    out(args, r, _env_text(r, f"Set {', '.join(vals)}."))
 
 
 def _add_contacts(rel, common) -> None:

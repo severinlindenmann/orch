@@ -956,7 +956,7 @@ def start_failure_reason(root: Path, rec: dict) -> str:
     if rec.get("mode") == "live":
         from orch import runs_live
 
-        if not shutil.which("tmux"):
+        if not runs_live.tmux_bin():
             return "tmux is not installed"
         with contextlib.suppress(Exception):
             if not runs_live.session_exists(root, rec["ticket"]):
@@ -1836,6 +1836,37 @@ def _credit_allowed(root: Path, tid: str, by: str, name: str, credit: dict) -> N
         raise Refused(f"Not started on {credit['account']}: {w.why}") from None
 
 
+NO_LIVE = ("windows", "no-tmux", "agent", "api-key", "retry", "scheduled", "asked", "prepare")
+
+
+def no_live_reason(
+    a: dict,
+    live_ok: bool,
+    *,
+    credit: bool = False,
+    asked: str | None = None,
+    by: str = "",
+    prepare: bool = False,
+) -> str:
+    """Why a run works one step at a time with no terminal (one of NO_LIVE, contracts/run.schema.json): the
+    machine first (Windows has no tmux; tmux is not installed), then the tool, then the start's own choice."""
+    from orch import runs_live
+
+    if prepare:
+        return "prepare"
+    if credit:
+        return "api-key"
+    if asked == "oneshot":
+        return "scheduled" if by == runs_live.AUTOMATION_BY else "asked"
+    if live_ok:
+        return "retry"  # the machine and the tool could: a live session did not take the last input
+    if os.name == "nt":
+        return "windows"
+    if not (a.get("live") and a["capabilities"].get("interactive_tmux")):
+        return "agent"
+    return "no-tmux"
+
+
 def start(
     root: Path,
     tid: str,
@@ -1896,11 +1927,14 @@ def start(
             _credit_allowed(root, tid, by, name, credit)
         if mode == "live":
             notes.append("A start on an API key works one step at a time; it does not open a live session.")
-        mode = "oneshot"
+    said = len(notes)  # what is said from here on is about how the run works (kept on its record, ORCH-2391)
     live_ok = runs_live.available(a)
-    if mode is None and any(i.get("live_retry") for i in undelivered(root, tid)):
+    asked = mode
+    if credit is not None:
+        mode = "oneshot"
+    elif mode is None and any(i.get("live_retry") for i in undelivered(root, tid)):
         mode = "oneshot"  # a live session did not take this input (check_submit): one step at a time now
-    if mode is None:
+    elif mode is None:
         mode = "live" if live_ok else "oneshot"
         if not live_ok and a["capabilities"].get("interactive_tmux") and os.name != "nt":
             notes.append(
@@ -1912,6 +1946,13 @@ def start(
             "A live session needs tmux and an agent that can run interactively; working one turn at a time."
         )
         mode = "oneshot"
+    # why a one-step run has no terminal to watch, on its record for every start (dashboard, CLI, Focus,
+    # automation, phone; any computer): Focus says it instead of one line for all (report r-1128-1616-ws)
+    no_live = (
+        None
+        if mode == "live"
+        else no_live_reason(a, live_ok, credit=credit is not None, asked=asked, by=by, prepare=_prepare)
+    )
     if mode == "live":
         notice = adapters.command_notice(name, mode, root)
         r = runs_live.start_live(
@@ -1965,8 +2006,14 @@ def start(
         # Start replaces it, instead of looking alive for the whole lease (ORCH-2362)
         pid=os.getpid(),
     )
+    mode_notes = notes[said:]
     notes += copy_notes
     try:
+        if mode_notes or no_live:
+            # why this run has no screen to open, on its record: the ticket page says it and a problem report
+            # carries it (ORCH-2391: the words were only printed by the start, lost for a start from a page)
+            kept = {"start_note": " ".join(mode_notes)[:400]} if mode_notes else {}
+            set_process_fields(root, tid, rec["run"], **kept, **({"no_live": no_live} if no_live else {}))
         if (
             credit is not None
         ):  # on the run record before the wrapper starts: names and words only, never a value

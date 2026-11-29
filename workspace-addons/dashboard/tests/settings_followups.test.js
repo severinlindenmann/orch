@@ -30,10 +30,10 @@ test('an add-on is named by its menu label (Relay), not its folder name (relay),
 test('the report dialog keeps what was typed when it closes without a report, and every field shows its limit', () => {
   const report = read('pages/report.js');
   assert.ok(report.includes('reportUi.draft = null'), 'a made report clears the draft');
-  assert.ok(report.includes('happened.value = draft.happened') && report.includes('more.value = draft.more'));
+  assert.ok(report.includes('happened.value = draft.happened') && report.includes('about = draft.about'));
   assert.ok(report.includes("input.value.length + ' / ' + input.maxLength"), 'a counter shows used / limit');
   assert.ok(!report.includes('Nothing is sent'), 'the words do not contradict the ticked boxes');
-  assert.ok(report.includes('These two boxes only decide what goes into the saved report.'));
+  assert.ok(report.includes('The picture can show ticket text.'));
 });
 
 test('the workspace profile names its limits: name 60, description 280, tags 4 of 24', () => {

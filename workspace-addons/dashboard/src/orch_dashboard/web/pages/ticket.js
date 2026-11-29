@@ -79,7 +79,7 @@ function addonPropertyRows(t) {
     const v = typeof v0 === 'string' ? v0.charAt(0).toUpperCase() + v0.slice(1) : v0;  // a stage word reads 'Running', not 'running'
     const editable = !snapshot && addon === repeatsAddon();
     const value = editable ? ticketButton([v, iconEl('pencil')], 'ed ed-plain', () => repeatsDialog(t.id, addon), {title:'Click to change', 'data-key':'property-' + addon + '-' + r.field}) : v;
-    return h('div', {}, h('dt', {}, r.label), h('dd', {}, value));
+    return h('div', {className:'rail-long', 'data-key':'prop-' + addon + '-' + r.field + '-' + t.id}, h('dt', {}, r.label), h('dd', {}, value));
   });
 }
 // ---- Ticket links and add-on fields. Each web link carries `view` from the core's one link module (orch/refs.py):
@@ -116,7 +116,7 @@ function linkRow(t, link, removable) {
   const v = link.view, url = safeHref(link.url);
   return h('div', {className:'lk-row', 'data-key':'link-' + link.url},
     h('a', {className:'lk', href:url, target:'_blank', rel:'noopener noreferrer', title:url}, linkTile(v), h('span', {className:'t'}, h('b', {}, oneLine(clean(v.title), 200)), linkSub(v, url)), linkStatus(v.status), artMark(t, link.url), h('span', {className:'ext'}, iconEl('external'))),
-    removable && !snapshot ? h('button', {type:'button', className:'btn ghost icon xs lk-x', title:'Remove this reference', 'aria-label':'Remove reference ' + clean(v.title), 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':link.n || array(t.refs).indexOf(link) + 1}, iconEl('x')) : null);
+    removable && !snapshot ? h('button', {type:'button', className:'btn ghost icon xs lk-x', title:'Remove this link', 'aria-label':'Remove link ' + clean(v.title), 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':link.n || array(t.refs).indexOf(link) + 1}, iconEl('x')) : null);
 }
 // add-ons that are on, have a refresh act and own a link on this ticket
 const refreshers = t => addons().filter(a => array(a.acts).includes('refresh') && webLinks(t).some(l => l.view.addon === a.name));
@@ -170,7 +170,7 @@ function refRow(t, link, sep) {
     if (!snapshot && !link.local) { tag = 'button'; Object.assign(attrs, {type:'button', 'data-action':link.kind === 'artifact' ? 'file-preview' : 'ref-preview', 'data-ticket':link.kind === 'artifact' ? link.ticket : t.id, 'data-kind':'artifacts', 'data-name':link.name, 'data-n':n}); }
   } else { const url = safeHref(link.url); if (url) Object.assign(attrs, {href:url, target:'_blank', rel:'noopener noreferrer'}), tag = 'a'; }
   const row = h(tag, attrs, refMark(link, link.view), m.key ? h('span', {className:'ref-key'}, m.key) : null, h('span', {className:'ref-text'}, m.title), h('span', {className:'ref-state' + (m.tone ? ' ' + m.tone : '')}, m.state));
-  const x = snapshot ? null : h('button', {type:'button', className:'ref-x', title:'Remove this reference', 'aria-label':'Remove reference ' + m.title, 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':n}, iconEl('x'));
+  const x = snapshot ? null : h('button', {type:'button', className:'ref-x', title:'Remove this link', 'aria-label':'Remove link ' + m.title, 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':n}, iconEl('x'));
   return h('li', {className:sep ? 'ref-sep' : '', 'data-key':'ref-' + n}, row, x);
 }
 function refRows(t) {
@@ -182,10 +182,10 @@ function linksCard(t) {
   if (!rows.length && !adding(t, 'links')) return null;
   const refresh = snapshot ? [] : refreshers(t);
   return h('section', {className:'links-card', 'data-key':'links-card'},
-    h('h2', {className:'ref-head'}, 'References', rows.length ? h('span', {}, '· ' + rows.length) : null,
+    h('h2', {className:'ref-head'}, 'Links', rows.length ? h('span', {}, '· ' + rows.length) : null,
       refresh.map(a => h('button', {type:'button', className:'btn ghost xs', title:'Update titles and state (' + addonLabel(a) + ')', 'data-action':'link-refresh', 'data-addon':a.name, 'data-ticket':t.id, 'data-key':'link-refresh-' + a.name}, iconEl('refresh'), refresh.length > 1 ? addonLabel(a) : 'Refresh'))),
     h('ul', {className:'ref-list'}, refRows(t),
-      snapshot ? null : h('li', {'data-key':'add-link-' + t.id}, h('button', {type:'button', className:'ref-row ref-add', 'data-action':'link-add', 'data-ticket':t.id}, iconEl('plus'), h('span', {className:'ref-text'}, 'Add reference')))));
+      snapshot ? null : h('li', {'data-key':'add-link-' + t.id}, h('button', {type:'button', className:'ref-row ref-add', 'data-action':'link-add', 'data-ticket':t.id}, iconEl('plus'), h('span', {className:'ref-text'}, 'Add link')))));
 }
 function referenceRow(t, ref, removable) {
   const other = ticketOf(ref.ticket), n = ref.n || array(t.refs).indexOf(ref) + 1;
@@ -198,12 +198,12 @@ function referenceRow(t, ref, removable) {
     tag = 'button'; Object.assign(attrs, {type:'button', 'data-action':ref.kind === 'artifact' ? 'file-preview' : 'ref-preview', 'data-ticket':ref.kind === 'artifact' ? ref.ticket : t.id, 'data-kind':'artifacts', 'data-name':ref.name, 'data-n':n});
   }
   return h('div', {className:'lk-row'}, h(tag, attrs, iconEl(ref.kind === 'ticket' ? 'ticket' : 'file'), h('span', {className:'t'}, h('b', {}, title), h('span', {className:'lk-sub'}, sub))),
-    removable && !snapshot ? h('button', {type:'button', className:'btn ghost xs', 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':n, 'aria-label':'Remove reference'}, '×') : null);
+    removable && !snapshot ? h('button', {type:'button', className:'btn ghost xs', 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':n, 'aria-label':'Remove link'}, '×') : null);
 }
 async function startLinkAdd(control) {
   const t = ticketOf(control.dataset.ticket);
   if (!t) return;
-  const {d, actions} = dialog('Add reference', 'dialog');
+  const {d, actions} = dialog('Add link', 'dialog');
   const tabs = el('div', 'tabs'), body = el('div', 'stack'), err = el('p', 'bad');
   let target = '', mode = 'Ticket';
   const draw = async label => {
@@ -248,13 +248,15 @@ async function startLinkAdd(control) {
   tabs.setAttribute('role', 'tablist'); tabs.classList.add('ref-tabs');
   ['Ticket', 'Web address', 'File', 'Result'].forEach(label => { const tab = button(label, 'ghost', () => draw(label)); tab.setAttribute('role', 'tab'); tabs.append(tab); });
   const addBtn = button('Add', 'primary', async () => {
-    if (!target) { err.textContent = 'Choose a reference first.'; return; }
+    if (!target) { err.textContent = 'Choose a link first.'; return; }
     const result = await act('ref.add', {ticket:t.id, target});
     if (!result.ok) { err.textContent = result.text; return; }
     window.orch.close(d);
   });
   addBtn.disabled = true; actions.append(addBtn);
   d.append(tabs, body, err, actions); window.orch.open(d); draw('Ticket');
+  // O-08: closed without adding one, the empty References block picked from + Add goes away again
+  d.addEventListener?.('close', () => { if (!referenceRows(ticketOf(t.id) || t).length) propDrop(t.id, 'links'); }, {once:true});
 }
 async function removeLink(control) {
   control.disabled = true;
@@ -274,7 +276,7 @@ async function showProjectFile(url, heading) {
   try {
     const r = await fetch(url);
     if (!r.ok) { stage.textContent = await r.text(); return; }
-    if ((r.headers.get('Content-Type') || '').startsWith('image/')) { const img = el('img'); img.src = url; img.alt = 'Reference'; stage.append(img); }
+    if ((r.headers.get('Content-Type') || '').startsWith('image/')) { const img = el('img'); img.src = url; img.alt = 'Link'; stage.append(img); }
     else { const pre = el('pre'); pre.textContent = await r.text(); stage.append(pre); }
   } catch (_) { stage.textContent = 'This file could not be loaded. Close it and open it again.'; }
 }
@@ -309,7 +311,7 @@ function fieldSections(t) {
         const node = h('button', {type:'button', className:'ed ed-plain' + (shown ? '' : ' empty-v'), title:'Click to change', 'data-action':'field', 'data-ticket':t.id, 'data-addon':a.name, 'data-field':f.key}, shown || 'Add', shown ? iconEl('pencil') : null);
         value = h('span', {className:'inline-host', 'data-key':'field-' + a.name + '-' + f.key + '-' + t.id}, node);
       }
-      return h('div', {}, h('dt', {}, clean(f.title)), h('dd', {}, value));
+      return h('div', {className:'rail-long'}, h('dt', {}, clean(f.title)), h('dd', {}, value));
     });
     return h('section', {className:'rail-group addon-fields', 'data-key':'fields-' + a.name},
       h('div', {className:'rail-sheet-h'}, h('h2', {}, clean(tf.section)), h('span', {className:'addon-pill'}, 'add-on')),
@@ -519,11 +521,11 @@ const artifactCount = t => artifactEntries(t).length + linkRows(t).length;
 function linkGroups(links) {
   const groups = new Map();
   for (const l of links.slice().sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))) {
-    const g = 'References';
+    const g = 'Links';
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g).push(l);
   }
-  return [...groups].sort(([a], [b]) => Number(a === 'References') - Number(b === 'References'));
+  return [...groups].sort(([a], [b]) => Number(a === 'Links') - Number(b === 'Links'));
 }
 // Preview text is cached by file revision; snapshot copies never request local files.
 const ticketPreviewText = new Map(), ticketPreviewDone = new Map(), ticketPreviewPending = new Set();
@@ -586,7 +588,7 @@ function ticketPreviewTile(t, file, kind = 'artifacts') {
   return tile;
 }
 // A real artifact: its name, what kind it is, a preview and Open. A proof without a file shows no "Completed" filler.
-const KIND_WORD = [[/\.(png|jpe?g|gif|webp|svg)$/i, 'Picture'], [/\.pdf$/i, 'PDF'], [/\.xlsx$/i, 'Spreadsheet'], [/\.zip$/i, 'Archive'], [/\.(m4a|aac|mp3|wav|caf|ogg)$/i, 'Sound'], [/\.(mp4|webm|mov|m4v|ogv)$/i, 'Video'], [/\.(csv|tsv)$/i, 'Table'], [/\.md$/i, 'Note'], [/\.html?$/i, 'Page'], [/\.(js|py|css|json|xml|ya?ml|toml|ini)$/i, 'Code'], [/\.(txt|log)$/i, 'Text file']];
+const KIND_WORD = [[/\.(png|jpe?g|gif|webp|svg)$/i, 'Picture'], [/\.pdf$/i, 'PDF'], [/\.xlsx$/i, 'Spreadsheet'], [/\.pptx$/i, 'Presentation'], [/\.docx$/i, 'Document'], [/\.zip$/i, 'Archive'], [/\.(m4a|aac|mp3|wav|caf|ogg)$/i, 'Sound'], [/\.(mp4|webm|mov|m4v|ogv)$/i, 'Video'], [/\.(csv|tsv)$/i, 'Table'], [/\.md$/i, 'Note'], [/\.html?$/i, 'Page'], [/\.(js|py|css|json|xml|ya?ml|toml|ini)$/i, 'Code'], [/\.(txt|log)$/i, 'Text file']];
 const kindWord = fileName => KIND_WORD.find(([re]) => re.test(fileName))?.[1] || 'File';
 const evidenceFile = (t, ev) => {
   const prefix = '.orch/tickets/' + t.id + '/evidence/', ref = String(ev.ref || '');
@@ -690,7 +692,7 @@ function fileEntry(t, group, file) {
   const kind = viewerKind(file.name);
   const role = attachedInput(t).has(file.name) ? 'Attached by you' : group.kind === 'evidence' ? 'Evidence' : 'Result', task = group.kind === 'evidence' ? group.label : '';
   const at = file.mtime ? createdText(file.mtime) : '';
-  return {tid:t.id, kind:group.kind, name:file.name, size:file.size, mtime:file.mtime || '', fileKind:kind, role, task, created:at,
+  return {tid:t.id, kind:group.kind, name:file.name, size:file.size, mtime:file.mtime || '', fileKind:kind, role, task, taskN:group.kind === 'evidence' ? group.n || 0 : 0, created:at,
     title:titleOf(file), named:!!oneLineTitle(file.title),
     meta:[viewerWord(kind), Number.isFinite(file.size) && file.size >= 0 ? sizeText(file.size) : '', at, task ? 'Task: ' + task : '', role].filter(Boolean).join(' · ')};
 }
@@ -758,72 +760,223 @@ function ticketFileGroups(t) {
   for (const task of array(t.checklist)) {
     const files = uniqueBy(array(task.evidence).map(ev => evidenceFile(t, ev)).filter(Boolean), f => f.name).filter(f => !owned.has(f.name));
     files.forEach(f => owned.add(f.name));
-    if (files.length) groups.push({label:clean(changeTask(task.text, task.origin)?.title || task.text), kind:'evidence', files});
+    if (files.length) groups.push({label:clean(changeTask(task.text, task.origin)?.title || task.text), kind:'evidence', files, n:array(t.checklist).indexOf(task) + 1});
   }
   const rest = artifactFiles(t).filter(f => !owned.has(f.name));
   if (rest.length) groups.unshift({label:'Results', kind:'artifacts', files:rest});
   return groups;
 }
 const ticketFileCount = t => ticketFileEntries(t).length;
-// ---- Files tab: one card per file (thumbnail, name, kind · size · date); a toolbar (find, sort, cards/list) only above 6 files.
-const filesUI = {q:'', sort:'newest', view:'cards', who:'All'};
-// Draft E (ORCH-778): who added a file. "You" = files a person attached; "Helper" = results and the files tasks proved.
+// ---- Files tab (O-10; owner chose B, 28 Nov: a list with tags, a click opens the viewer. Improved 28 Nov after the
+// preview: "there should still be an option to big preview or list; challenge the view itself, it's not good enough
+// and also not detailed enough"; his earlier wish stands: it should feel like a solid file explorer).
+// The question the tab answers: where is the file the helper made? So the list is grouped like an explorer's "group by":
+// Result first (what the helper made as the result), then Evidence for each task, then Added by you. A row says what a
+// file is at a glance: its kind icon, name and tags, size, when it changed and who added it, with the helper run it
+// came from under the name. Pictures made from an original (the slides of a .pptx) sit right under the original,
+// indented, each with its small picture. Two views, one switch: List (a click opens the existing file viewer) and Big
+// preview (the list as a narrow column, the picked file large beside it, drawn by the same viewer, FileViewer.inline).
+// Built from the master's file explorer (.files, .files-mid, .files-head, .files-row, .files-preview).
+// Who added a file, in one word: You (a person attached it) or Helper (results and the files tasks proved).
 const fileWho = f => f.role === 'Attached by you' ? 'You' : 'Helper';
-// All / Helper / You with counts, only when both kinds are there (one kind needs no filter).
-function filesWhoFilter(all) {
-  const n = who => all.filter(f => who === 'All' || fileWho(f) === who).length;
-  if (!n('Helper') || !n('You')) return null;
-  return h('div', {className:'segmented', role:'group', 'aria-label':'Who added it', 'data-key':'files-who'}, ['All', 'Helper', 'You'].map(who =>
-    ticketButton([who, ' ', h('span', {className:'seg-count'}, String(n(who)))], '', () => { filesUI.who = who; render(); }, {'aria-pressed':String(filesWho(all) === who), 'data-key':'files-who-' + who})));
+const FILES_VIEW_KEY = 'orch.ticket.files.view';
+const filesUI = {q:'', sort:'changed', dir:-1, view:null, pick:new Map(), sub:new Map()};
+function filesView() {
+  if (snapshot) return 'list';
+  if (!filesUI.view) { try { filesUI.view = localStorage.getItem(FILES_VIEW_KEY) === 'preview' ? 'preview' : 'list'; } catch (_) { filesUI.view = 'list'; } }
+  return filesUI.view;
 }
-// The filter only counts while both kinds exist; otherwise every file shows.
-const filesWho = all => all.some(f => fileWho(f) === 'You') && all.some(f => fileWho(f) === 'Helper') ? filesUI.who : 'All';
-const FILES_TOOLBAR_FROM = 7;
-const SORTS = [['newest', 'Newest'], ['oldest', 'Oldest'], ['name', 'Name']];
-function sortedEntries(list) {
-  const time = f => Date.parse(f.mtime) || 0;
-  const by = {newest:(a, b) => time(b) - time(a), oldest:(a, b) => time(a) - time(b), name:(a, b) => a.title.localeCompare(b.title)};
-  return list.slice().sort(by[filesUI.sort] || by.newest);
+function filesSetView(view) {
+  filesUI.view = view;
+  try { localStorage.setItem(FILES_VIEW_KEY, view); } catch (_) { /* this page view only */ }
+  render();
 }
-function fileThumb(t, f) {
-  const thumb = h('div', {className:'file-thumb', 'data-kind':f.fileKind, 'aria-hidden':'true'});
-  if (f.fileKind === 'image') { thumb.append(h('img', {src:fileUrl(f.tid, f.kind, f.name, false, f), alt:'', loading:'lazy'})); return thumb; }
-  if (['md', 'text', 'code', 'table'].includes(f.fileKind) && !(f.size > 2 * 1048576)) {  // size unknown: still draw the capped snippet
-    const p = ticketPreviewTile(t, {name:f.name, mtime:f.mtime}, f.kind);
-    p.classList.add('file-snippet'); thumb.append(p); return thumb;
+const FILES_SEARCH_FROM = 7;
+// The kind in words: the viewer's word, and a presentation or a document by its own name (O-09: the original is a file to download).
+const fileKindWord = f => f.fileKind === 'other' ? kindWord(f.name) : viewerWord(f.fileKind);
+const FILE_COLS = [['name', 'Name', ''], ['kind', 'Kind', 'kindcol'], ['size', 'Size', ''], ['changed', 'Changed', ''], ['by', 'Added by', '']];
+// Who added a file and when, and the helper run it came from: the ticket's own history ("Added file …", "Attached …",
+// the task's "Check … done") and its runs (#1781). A file whose line is gone keeps its file time and says Helper.
+const FILE_LINE = /^(?:Added file|Attached) (.+)$/;
+function fileOrigin(t, f) {
+  const short = shortName(f), line = array(t.history).filter(e => { const m = FILE_LINE.exec(String(e?.text || '').trim()); return m && (m[1] === f.name || m[1] === short); }).pop();
+  let by = line?.by || '', at = timeOf(line?.at);
+  if (!line && f.kind === 'evidence') {
+    const task = array(t.checklist).find(c => array(c.evidence).some(ev => evidenceFile(t, ev)?.name === f.name));
+    const ev = array(task?.evidence).find(x => evidenceFile(t, x)?.name === f.name);
+    const done = task && array(t.history).filter(e => new RegExp('^Check ' + task.id + ' done\\b').test(String(e?.text || ''))).pop();
+    by = ev?.by || done?.by || task?.by || ''; at = timeOf(ev?.at) ?? timeOf(done?.at);
   }
-  thumb.append(h('span', {className:'file-sym'}, iconEl(fileIcon(f.name)), h('span', {}, viewerWord(f.fileKind))));
-  const live = shownThumb(t, f.kind, f);
-  if (live) thumb.append(live);
-  return thumb;
+  at = at ?? timeOf(f.mtime);
+  const mine = f.role === 'Attached by you';
+  const run = mine || at == null ? null : array(t.runs).filter(r => { const a = timeOf(r.started), b = r.ended ? timeOf(r.ended) : Date.now(); return a != null && a - 60000 <= at && at <= (b ?? a) + 120000; }).pop() || null;
+  const who = (by ? ticketActor(by, undefined, t) : '') || (mine ? 'You' : 'Helper');
+  return {who, run, at};
 }
-function fileTile(t, f) {
-  // Read the list when clicked: a redraw keeps this button, so a list captured now could be out of date.
-  const open = () => previewFile(t.id, f.kind, f.name);
-  const meta = [viewerWord(f.fileKind), Number.isFinite(f.size) && f.size >= 0 ? sizeText(f.size) : '', f.mtime ? localStamp(f.mtime) : ''].filter(Boolean).join(' · ');
-  // The name is the words on the card after a hidden "Preview"; the picture is decoration (label in name, #2243)
-  const link = h('button', {type:'button', className:'file-preview-link', 'data-key':'file-open-' + f.kind + '-' + f.name},
-    h('span', {className:'sr-only'}, 'Preview '), fileThumb(t, f), h('span', {className:'tile-copy'}, h('strong', {}, f.title), f.named ? h('span', {className:'meta file-real-name'}, shortName(f)) : null, h('span', {className:'meta'}, meta)));
-  link.onclick = open;
-  return h('article', {className:'file-tile', 'data-key':'file-tile-' + f.kind + '-' + f.name}, link);
+const fileRunWords = o => o.run ? 'Helper run of ' + localStamp(new Date(timeOf(o.run.started)).toISOString()) : '';
+// Pictures made from an original: named after it ("Deck 1.png" under "Deck.pptx"), or "slide-1.png" / "page-2.png"
+// when the ticket has exactly one presentation, document or PDF. A person's own pictures are never put under one.
+const ORIGINAL_FILE = /\.(pptx?|key|odp|docx?|odt|pages|pdf|xlsx?|ods|numbers)$/i;
+const fileStem = f => shortName(f).replace(/\.[^.]+$/, '').toLowerCase().replace(/[\s_.-]+/g, ' ').trim();
+function filePictureGroups(all) {
+  const originals = all.filter(f => ORIGINAL_FILE.test(f.name)), kids = new Map();
+  if (!originals.length) return kids;
+  for (const p of all.filter(f => f.fileKind === 'image' && f.role !== 'Attached by you')) {
+    const s = fileStem(p);
+    const owner = originals.find(o => { const os = fileStem(o); return os && s !== os && s.startsWith(os + ' ') && /^(slide |page |folie |seite )?\d+$/.test(s.slice(os.length + 1)); })
+      || (originals.length === 1 && /^(slide|page|folie|seite) ?\d+$/.test(s) ? originals[0] : null);
+    if (!owner) continue;
+    if (!kids.has(owner)) kids.set(owner, []);
+    kids.get(owner).push(p);
+  }
+  for (const list of kids.values()) list.sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric:true}));
+  return kids;
 }
+function sortedEntries(list, origin) {
+  const time = f => Date.parse(f.mtime) || 0, size = f => Number.isFinite(f.size) ? f.size : -1;
+  const by = {name:(a, b) => a.title.localeCompare(b.title, undefined, {numeric:true}), kind:(a, b) => fileKindWord(a).localeCompare(fileKindWord(b)) || a.title.localeCompare(b.title),
+    size:(a, b) => size(a) - size(b), changed:(a, b) => time(a) - time(b), by:(a, b) => origin(a).who.localeCompare(origin(b).who) || time(a) - time(b)};
+  const cmp = by[filesUI.sort] || by.changed, dir = filesUI.dir < 0 ? -1 : 1;
+  return list.map((f, i) => [f, i]).sort((a, b) => dir * cmp(a[0], b[0]) || a[1] - b[1]).map(x => x[0]);
+}
+// What a file is on this ticket, as small tags after its name.
+function fileTags(f) {
+  if (f.role === 'Attached by you') return [['Added by you', '']];
+  if (f.kind === 'evidence') return [[f.taskN ? 'Evidence for task ' + f.taskN : 'Evidence', f.task ? 'Task: ' + f.task : '']];
+  return [['Result', '']];
+}
+// The groups of the list, in the order a person looks for them, and each file's pictures under it.
+function fileSections(t, all) {
+  const origin = memoOrigin(t), kids = filePictureGroups(all), under = new Set([...kids.values()].flat());
+  const q = filesUI.q.trim().toLowerCase();
+  const hit = f => !q || (f.title + ' ' + f.name).toLowerCase().includes(q);
+  const top = all.filter(f => !under.has(f) && (hit(f) || (kids.get(f) || []).some(hit)));
+  const loose = q ? [...under].filter(f => hit(f) && !top.some(o => (kids.get(o) || []).includes(f))) : [];
+  const sections = [['Result', f => f.role === 'Result'], ['Evidence for tasks', f => f.kind === 'evidence' && f.role !== 'Attached by you'], ['Added by you', f => f.role === 'Attached by you']]
+    .map(([label, fits]) => ({label, files:sortedEntries([...top, ...loose].filter(fits), origin)})).filter(s => s.files.length);
+  return {sections, kids:f => q ? (kids.get(f) || []).filter(hit) : kids.get(f) || [], origin, count:sections.reduce((n, s) => n + s.files.length + s.files.reduce((m, f) => m + (q ? (kids.get(f) || []).filter(hit).length : (kids.get(f) || []).length), 0), 0)};
+}
+const memoOrigin = t => { const seen = new Map(); return f => seen.get(f) || seen.set(f, fileOrigin(t, f)).get(f); };
+// The files in the order the list shows them (the viewer steps through them in this order too).
 function visibleFileEntries(t, all) {
-  const q = filesUI.q.trim().toLowerCase(), who = filesWho(all);
-  return sortedEntries(all.filter(f => (who === 'All' || fileWho(f) === who) && (!q || (f.title + ' ' + f.name).toLowerCase().includes(q))));
+  const s = fileSections(t, all);
+  return s.sections.flatMap(x => x.files.flatMap(f => [f, ...s.kids(f)]));
+}
+function filesHead() {
+  return h('div', {className:'files-head', 'data-key':'files-head-row'}, FILE_COLS.map(([key, label, cls]) => {
+    const on = filesUI.sort === key;
+    const b = h('button', {type:'button', className:cls || null, 'aria-sort':on ? (filesUI.dir > 0 ? 'ascending' : 'descending') : 'none', 'aria-label':'Sort by ' + label.toLowerCase(), 'data-key':'files-sort-' + key}, label, window.UI?.chevron ? window.UI.chevron() : null);
+    // a first click sorts the way that column reads best (newest and biggest first, names from A); read at the click,
+    // because the page keeps this button and its first handler across redraws
+    b.onclick = () => { filesUI.dir = filesUI.sort === key ? -filesUI.dir : (key === 'changed' || key === 'size' ? -1 : 1); filesUI.sort = key; render(); };
+    return b;
+  }));
+}
+const filePickKey = f => f.kind + '/' + f.name;
+function filePicked(t, list) {
+  const key = filesUI.pick.get(t.id);
+  return list.find(f => filePickKey(f) === key) || list[0] || null;
+}
+function filePick(tid, f) {
+  filesUI.pick.set(tid, filePickKey(f)); filesUI.sub.delete(tid);
+  render();
+  setTimeout(() => document.querySelector('[data-key="file-item-' + CSS.escape(f.kind + '-' + f.name) + '"]')?.focus(), 0);
+}
+function fileListRow(t, f, s, child = null) {
+  s = s || {origin:memoOrigin(t), kids:() => [], picked:''};
+  const tags = child ? [] : fileTags(f), kind = fileKindWord(f), size = Number.isFinite(f.size) && f.size >= 0 ? sizeText(f.size) : '', when = f.mtime ? localStamp(f.mtime) : '';
+  const o = s.origin(f), from = child ? 'From ' + shortName(child) : [f.kind === 'evidence' && f.task ? 'Task ' + (f.taskN || '') + ': ' + f.task : '', fileRunWords(o)].filter(Boolean).join(' · ');
+  const preview = filesView() === 'preview', picked = preview && s.picked === filePickKey(f);
+  const row = h('div', {className:'files-row' + (child ? ' files-child' : ''), role:'button', tabindex:'0', 'data-key':'file-item-' + f.kind + '-' + f.name, 'aria-selected':preview ? String(picked) : null,
+    'aria-label':[(preview ? 'Show ' : 'Open ') + f.title, kind, ...tags.map(x => x[0]), child ? from : '', 'added by ' + o.who].filter(Boolean).join(', ')},
+    h('div', {className:'files-name'}, child && f.fileKind === 'image' && !snapshot ? h('img', {className:'files-pic', src:fileUrl(t.id, f.kind, f.name, false, f), alt:'', loading:'lazy'}) : iconEl(fileIcon(f.name)),
+      h('span', {title:f.title}, f.title, tags.map(([word, title]) => h('span', {className:'tag', title:title || null}, word)),
+        !child && s.kids(f).length ? h('span', {className:'tag'}, s.kids(f).length + (s.kids(f).length === 1 ? ' picture' : ' pictures')) : null),
+      f.named ? h('span', {className:'sub'}, shortName(f)) : null,
+      from ? h('span', {className:'sub', 'data-key':'file-from-' + f.name}, from) : null,
+      h('span', {className:'sub phone'}, [kind, size, when, o.who].filter(Boolean).join(' · '))),
+    h('span', {className:'kindcol cut'}, kind), h('span', {className:'num'}, size), h('span', {className:'cut', title:when}, when), h('span', {className:'cut', title:o.who}, o.who));
+  // Read the page when clicked: a redraw keeps this row, so what was captured now could be out of date.
+  const go = () => filesView() === 'preview' ? filePick(t.id, f) : previewFile(t.id, f.kind, f.name);
+  row.onclick = go;
+  row.ondblclick = () => previewFile(t.id, f.kind, f.name);
+  row.onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();  // ↑ ↓ step through the list as in a file explorer (and pick, in Big preview)
+    const rows = [...row.closest('.files-list').querySelectorAll('.files-row')], next = rows[rows.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1)];
+    if (!next) return;
+    next.focus();
+    if (filesView() === 'preview') next.click();
+  };
+  return row;
+}
+function filesListBody(t, s) {
+  return h('div', {className:'files-list', role:'group', 'aria-label':'Files'}, s.sections.flatMap(sec => [
+    h('h3', {className:'files-group-h', 'data-key':'files-group-' + sec.label}, sec.label, h('span', {className:'meta'}, String(sec.files.length + sec.files.reduce((n, f) => n + s.kids(f).length, 0)))),
+    ...sec.files.flatMap(f => [fileListRow(t, f, s), ...s.kids(f).map(k => fileListRow(t, k, s, f))])]));
+}
+// Big preview: the picked file large beside the list. An original with pictures shows its pictures (a strip to step
+// through) and its own Download; a file the viewer cannot show says so with Download (the viewer's own message).
+function filesBigPreview(t, s, list) {
+  const f = filePicked(t, list);
+  if (!f) return null;
+  const o = s.origin(f), kids = s.kids(f), shown = kids.length ? kids : [f], at = Math.min(filesUI.sub.get(t.id) || 0, shown.length - 1);
+  const host = h('div', {className:'fv-stage fv-inline', 'data-key':'files-big-' + t.id, role:'region', 'aria-label':'Preview of ' + f.title});
+  if (!snapshot && typeof setTimeout === 'function') setTimeout(() => filesBigDraw(t.id, shown, at), 0);
+  const facts = [['Kind', fileKindWord(f) + (kids.length ? ' · ' + kids.length + (kids.length === 1 ? ' picture made from it' : ' pictures made from it') : '')],
+    ['Size', Number.isFinite(f.size) ? sizeText(f.size) : ''], ['Changed', f.mtime ? localStamp(f.mtime) : ''], ['Added by', o.who], ['Helper run', o.run ? localStamp(new Date(timeOf(o.run.started)).toISOString()) : ''],
+    ['For', f.kind === 'evidence' && f.task ? 'Task ' + (f.taskN || '') + ': ' + f.task : ''], ['File name', f.named ? shortName(f) : '']].filter(x => x[1]);
+  return h('section', {className:'files-preview', 'aria-label':'Big preview', 'data-key':'files-preview-' + t.id},
+    // the file's name and what to do with it on one line above the preview (as an explorer's preview pane): always in view
+    h('div', {className:'files-preview-h'}, iconEl(fileIcon(f.name)), h('h3', {}, f.title), fileTags(f).map(([w, title]) => h('span', {className:'tag', title:title || null}, w)),
+      h('div', {className:'files-acts'},
+        ticketButton('Open big', 'outline sm', () => previewFile(t.id, f.kind, f.name), {'data-key':'files-open-big'}),
+        h('a', {className:'btn ghost sm', href:fileUrl(t.id, f.kind, f.name, true), download:shortName(f), 'data-key':'files-download'}, 'Download'),
+        ticketButton('Copy link', 'ghost sm', () => copyFileLink(fileUrl(t.id, f.kind, f.name)), {'data-key':'files-copy'}))),
+    host,
+    h('dl', {className:'split-facts'}, facts.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v)))));
+}
+// The preview area draws itself (the page's redraw leaves it alone: `mounts`); it is drawn again only for another file.
+function filesBigDraw(tid, shown, at) {
+  const host = document.querySelector('[data-key="files-big-' + CSS.escape(tid) + '"]');
+  if (!host || !window.FileViewer?.inline) return;
+  const t = ticketOf(tid);
+  const files = shown.map(f => fileEntry(t || {id:tid}, {kind:f.kind}, f)).map((x, i) => ({...x, title:shown[i].title}));
+  const key = files.map(f => f.kind + '/' + f.name + '@' + (f.mtime || '')).join('|') + '#' + at;
+  const top = host.getBoundingClientRect().top + (window.scrollY || 0);
+  document.body.style.setProperty('--fv-inline-top', Math.round(top + 24) + 'px');
+  const pair = host.closest('.files-pair');
+  if (pair) document.body.style.setProperty('--files-pair-top', Math.round(pair.getBoundingClientRect().top + (window.scrollY || 0)) + 'px');
+  if (host._filesKey === key) return;
+  host._filesKey = key;
+  if (typeof mounts === 'object' && !mounts.has(host)) mounts.set(host, {destroy() {}});
+  window.FileViewer.inline(host, {files, index:at, onGo:i => { filesUI.sub.set(tid, i); filesBigDraw(tid, shown, i); }});
 }
 function filesPanelBody(t, all) {
-  const entries = visibleFileEntries(t, all);
-  if (!entries.length) return h('p', {className:'muted', 'data-key':'files-none'}, all.length ? (filesUI.q.trim() ? 'No files match. Clear the search.' : 'No files here. Choose All.') : 'No files attached yet. Files your helper attaches appear here.');
-  return h('div', {className:'files-collection', 'data-view-mode':filesUI.view === 'list' ? 'list' : 'grid', 'data-key':'files-collection'}, h('div', {className:'file-grid'}, entries.map(f => fileTile(t, f))));
+  const s = fileSections(t, all);
+  if (!s.count) return h('p', {className:'muted', 'data-key':'files-none'}, all.length ? 'No files match. Clear the search.' : 'No files attached yet. Files your helper attaches appear here.');
+  if (filesView() === 'preview') {
+    const list = visibleFileEntries(t, all), first = filePicked(t, list);
+    s.picked = first ? filePickKey(first) : '';
+    return h('div', {className:'files files-pair', 'data-key':'files-pair'},
+      h('div', {className:'files-mid', 'data-key':'files-collection'}, filesListBody(t, s)), filesBigPreview(t, s, list));
+  }
+  return h('div', {className:'files-mid', 'data-key':'files-collection'}, filesHead(), filesListBody(t, s));
 }
-function filesToolbar(count) {
-  const sort = h('select', {'aria-label':'Sort', 'data-key':'files-sort', 'data-label':'Sort', 'data-prefix':'Sort'}, SORTS.map(([v, text]) => h('option', {value:v}, text)));
-  sort.value = filesUI.sort; sort.onchange = () => { filesUI.sort = sort.value; render(); };
-  const search = h('input', {type:'search', className:'files-search', placeholder:'Search files', 'aria-label':'Search files', 'data-key':'files-search', value:filesUI.q});
+function filesSearch() {
+  const search = h('input', {type:'search', className:'input files-search', placeholder:'Search files', 'aria-label':'Search files', 'data-key':'files-search', value:filesUI.q});
   search.value = filesUI.q;
   search.oninput = () => { filesUI.q = search.value; render(); };
-  const view = (id, label) => { const b = h('button', {type:'button', className:'btn sm', 'aria-pressed':String(filesUI.view === id), 'data-key':'files-view-' + id}, label); b.onclick = () => { filesUI.view = id; render(); }; return b; };
-  return h('div', {className:'files-toolbar', 'data-key':'files-toolbar'}, search, h('div', {className:'row'}, sort, h('div', {className:'segmented', role:'group', 'aria-label':'File view'}, view('cards', 'Cards'), view('list', 'List'))));
+  return search;
+}
+function filesViewSwitch() {
+  const view = filesView();
+  return h('div', {className:'segmented', role:'group', 'aria-label':'View', 'data-key':'files-view'}, [['list', 'List'], ['preview', 'Big preview']].map(([id, label]) => {
+    const b = ticketButton(label, '', null, {'aria-pressed':String(view === id), 'data-key':'files-view-' + id});
+    b.onclick = () => filesSetView(id);
+    return b;
+  }));
 }
 function artifactsPanel(t) {
   if (snapshot) {  // a saved copy cannot read files: names only, no controls
@@ -833,14 +986,25 @@ function artifactsPanel(t) {
         : h('p', {className:'muted'}, 'No files attached yet.')];
   }
   const all = ticketFileEntries(t), hit = artifactData.get(t.id);
-  // the list did not load (no answer, an error): say so with one Try again instead of the loading tiles for ever
+  // the list did not load (no answer, an error): say so with one Try again instead of the loading rows for ever
   if (!all.length && hit && hit.data === null) return [stateNote('The files did not load', 'The dashboard could not read them just now.', 'error', {label:'Try again', onClick:() => { artifactData.delete(t.id); render(); }})];
-  if (!all.length && !hit?.data) return [h('div', {className:'file-grid file-skeleton', 'aria-busy':'true', 'aria-label':'Loading files', 'data-key':'files-skeleton'},
-    [0, 1, 2].map(i => h('div', {className:'file-tile skeleton-tile', 'data-key':'skeleton-' + i})))];
-  const who = filesWhoFilter(all);
-  return [who ? h('div', {className:'tab-head', 'data-key':'files-head'}, who) : null, all.length >= FILES_TOOLBAR_FROM ? filesToolbar(all.length) : null, filesPanelBody(t, all)];
+  if (!all.length && !hit?.data) return [h('div', {className:'sk-stack', 'aria-busy':'true', 'aria-label':'Loading files', 'data-key':'files-skeleton'},
+    [0, 1, 2].map(i => h('span', {className:'skeleton sk-row', 'data-key':'skeleton-' + i})))];
+  const search = all.length >= FILES_SEARCH_FROM ? filesSearch() : null;
+  return [all.length ? h('div', {className:'tab-head', 'data-key':'files-head'}, filesViewSwitch(), search) : null, filesPanelBody(t, all)];
 }
-function ticketActor(by, person) {
+// A helper orch could not name ("agent:unknown": a helper's own command with no tool name in its environment) is never
+// shown as "Unknown": it is the helper working on the ticket (its run), else the helper that last wrote on the ticket
+// with a name, else plainly "Helper". Without a ticket: "Helper".
+const NO_NAME_HELPER = /^agent:unknown$/i;
+function ticketHelperName(t) {
+  const claim = t && state.runs?.[t.id]?.claim;
+  if (claim && (claim.label || (claim.agent && !/^unknown$/i.test(claim.agent)))) return window.DashHelpers.agentLabel(state.settings, claim);
+  const named = array(t && t.history).slice().reverse().find(e => /^agent:[A-Za-z0-9_.@-]{1,64}$/.test(e?.by || '') && !NO_NAME_HELPER.test(e.by));
+  return named ? window.DashHelpers.agentLabel(state.settings, {agent:named.by.slice(6)}) : 'Helper';
+}
+function ticketActor(by, person, t) {
+  if (NO_NAME_HELPER.test(by || '')) return ticketHelperName(t);
   // a line stamped with a person of the list (a phone's line, ORCH-1164) reads as that person, as on the Activity tab
   const listed = window.DashHelpers.listedName && window.DashHelpers.listedName(person || by);
   if (listed) return listed;
@@ -859,8 +1023,6 @@ function taskProofChips(t, task) {
   }).filter(Boolean);
   return chips.length ? h('div', {className:'task-proofs row'}, chips.slice(0, 4)) : null;
 }
-// Open task menus and their typed reason, keyed tid:check; kept across render() until submit, Escape or close.
-const taskMenus = new Map();
 // A change request (origin "change_request", text = the note; older ones are stored as "Change: <note>" without origin) is shown as a
 // task title with what you asked below it.
 function changeTask(text, origin) {
@@ -870,62 +1032,180 @@ function changeTask(text, origin) {
   const first = asked.split(/\r?\n/)[0].replace(/^(?:please|pls|can you|could you|would you)\s+(?:please\s+)?/i, '').replace(/[.!?\s]+$/, '').slice(0, 80);
   return {title:first ? first.charAt(0).toUpperCase() + first.slice(1) : asked, asked};
 }
-function taskRows(t) {
-  // a task that is gone (removed while its menu was open) must not leave its redraw lock or draft behind
-  if (!snapshot) {
-    const ids = new Set(array(t.checklist).map(c => c.id));
-    for (const key of [...locks]) if (String(key).startsWith('task-menu-') && !ids.has(String(key).slice(10))) locks.delete(key);
-    for (const key of [...taskMenus.keys()]) if (key.startsWith(t.id + ':') && !ids.has(key.slice(t.id.length + 1))) taskMenus.delete(key);
+// ---- Tasks tab (O-12 improved; owner, 28 Nov after the preview: "the menu to manage the asks is not nice, maybe some
+// more drag and drop, compacter, nicer to edit, feels overall not nice"). One line per task: the tick (its state) at
+// the left, the title, one grey snippet of what came out, a tag only for Working / Check failed / Won't do, the
+// evidence chips, and a quiet "…" (Edit, Move up, Move down, Won't do / Open again, Remove) that opens in the top layer.
+// A row is dragged to its place (keyboard: Alt+↑ / Alt+↓ on its title, or Move up / Move down in "…"); a click on the
+// title edits it in place (Enter saves, Esc cancels, a click elsewhere saves what was typed); "Won't do" asks its
+// optional reason in the same place. One field at the bottom adds a task. No separate menu form, no window.
+// Every handler reads the ticket as it is at the click: the page keeps a button it drew once, with its first handler.
+const taskEdit = {tid:null, cid:null, mode:'', value:'', busy:false};  // the one task edited in place ('text' or 'reason')
+const taskEditKey = (tid, cid) => 'task-edit-' + tid + '-' + cid;
+function taskNow(tid, cid) {
+  const t = typeof ticketOf === 'function' ? ticketOf(tid) : null, list = array(t?.checklist), i = list.findIndex(c => c.id === cid);
+  return {t, list, i, task:list[i] || null};
+}
+// the keyboard goes back to the task only when it has nowhere else to be (the edit box it was in is gone): a person who
+// already went on (opened another task's "…") keeps where they are
+const taskFocus = cid => setTimeout(() => { const at = document.activeElement; if (at && at !== document.body && at.isConnected) return; document.querySelector('[data-key="task-title-' + cid + '"]')?.focus(); }, 0);
+function taskEditStart(tid, cid, mode) {
+  const {task} = taskNow(tid, cid);
+  if (!task) return;
+  Object.assign(taskEdit, {tid, cid, mode, value:mode === 'text' ? String(task.text || '') : '', busy:false});
+  render();
+  setTimeout(() => { const box = document.querySelector('[data-key="' + taskEditKey(tid, cid) + '"]'); if (box) { box.focus(); if (mode === 'text') box.select(); } }, 0);
+}
+function taskEditEnd(back = true) {
+  const cid = taskEdit.cid;
+  locks.delete(taskEditKey(taskEdit.tid, cid));
+  Object.assign(taskEdit, {tid:null, cid:null, mode:'', value:'', busy:false});
+  render();
+  if (back && cid) taskFocus(cid);
+}
+async function taskEditSave(tid, cid) {
+  const {task} = taskNow(tid, cid), mode = taskEdit.mode, value = taskEdit.value.trim();
+  if (!task || taskEdit.busy || taskEdit.cid !== cid) return;
+  if (mode === 'text' && (!value || value === task.text)) { taskEditEnd(); return; }
+  taskEdit.busy = true;
+  const r = mode === 'reason' ? await act('check.wont_do', {ticket:tid, check:cid, reason:value}) : await act('check.edit', {ticket:tid, check:cid, text:value, was:task.text});
+  taskEdit.busy = false;
+  if (!r.ok) { window.orch.toast(changeError(r), 'error'); return; }  // the field stays, with what was typed
+  taskEditEnd();
+}
+function taskEditBox(t, task) {
+  const key = taskEditKey(t.id, task.id), reason = taskEdit.mode === 'reason', tid = t.id, cid = task.id;
+  const box = h('input', {type:'text', className:'input task-edit', 'data-key':key, maxlength:reason ? '200' : '500',
+    'aria-label':reason ? "Why not? Optional. Enter marks it Won't do, Esc goes back" : 'Task. Enter saves, Esc cancels', placeholder:reason ? "Why not? (optional) · Enter: Won't do · Esc: back" : 'Task'});
+  box.value = taskEdit.value;
+  box.addEventListener('input', () => { taskEdit.value = box.value; });
+  box.addEventListener('focusin', () => locks.add(key));  // focusin, as the rule test of the page code wants (test_views)
+  box.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); taskEditSave(tid, cid); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); taskEditEnd(); }
+  });
+  // a click elsewhere saves what was typed (a reason only counts with Enter: elsewhere goes back)
+  box.addEventListener('blur', () => { if (taskEdit.cid !== cid || taskEdit.busy) return; if (taskEdit.mode === 'text') taskEditSave(tid, cid); else taskEditEnd(false); });
+  return box;
+}
+async function taskMove(tid, cid, dir) {
+  const {list, i, task} = taskNow(tid, cid), j = i + dir;
+  if (!task || j < 0 || j >= list.length || !list[j]?.id) return;
+  const r = dir < 0 ? await taskAct('check.move', {ticket:tid, check:list[j].id, after:cid}) : await taskAct('check.move', {ticket:tid, check:cid, after:list[j].id});
+  if (r.ok) { window.orch.toast(taskPlaceWords(tid, cid), 'ok'); taskFocus(cid); }
+}
+function taskPlaceWords(tid, cid) {
+  const {list, i, task} = taskNow(tid, cid);
+  return task ? 'Moved: ' + oneLine(changeTask(task.text, task.origin)?.title || task.text, 40) + ' is task ' + (i + 1) + ' of ' + list.length + '.' : 'Moved.';
+}
+// A drop puts the task right before another (or at the end): `orch check move` knows "after", so the top takes one
+// move per task above it (each nearest first, after the dragged one).
+async function taskPlaceBefore(tid, cid, beforeId) {
+  const {list, i} = taskNow(tid, cid), ids = list.map(c => c.id), rest = ids.filter(x => x !== cid);
+  if (i < 0 || beforeId === cid) return;
+  let ok = true;
+  if (beforeId == null) { if (ids[ids.length - 1] !== cid) ok = (await taskAct('check.move', {ticket:tid, check:cid, after:rest[rest.length - 1]})).ok; }
+  else {
+    const at = rest.indexOf(beforeId);
+    if (at < 0 || ids[i + 1] === beforeId) return;
+    if (at > 0) ok = (await taskAct('check.move', {ticket:tid, check:cid, after:rest[at - 1]})).ok;
+    else for (const above of ids.slice(0, i).reverse()) { if (!(ok = (await taskAct('check.move', {ticket:tid, check:above, after:cid})).ok)) break; }
   }
-  return array(t.checklist).map((task, i) => {
-    const doing = !task.wont_do && task.state === 'doing', change = changeTask(task.text, task.origin), live = ticketRunLive(t);
-    const mark = snapshot || !task.id ? (task.wont_do ? h('span', {className:'muted'}, '–') : task.done ? h('span', {className:'good'}, iconEl('check')) : h('span', {className:'dot ' + (doing && live ? 'working' : 'idle')}))
-      : h('button', {type:'button', className:'task-check' + (task.wont_do ? ' muted' : task.done ? ' on' : ''), role:task.wont_do ? null : 'checkbox', 'aria-checked':task.wont_do ? null : String(!!task.done), 'aria-label':task.wont_do ? 'Open again' : clean(task.text), 'data-key':'task-check-' + task.id}, task.wont_do ? '–' : task.done ? iconEl('check') : null);
-    if (!snapshot && task.id) mark.onclick = () => toggleTask(t.id, task.id);
-    let menu = null;
-    if (!snapshot && task.id) {
-      // The open menu and the typed reason survive render() (the background refresh redraws the row): kept in
-      // taskMenus under tid:check until it is submitted, closed or Escaped; never redrawn while the cursor is inside it.
-      const menuKey = t.id + ':' + task.id, formKey = 'task-menu-' + task.id;
-      const isOpen = taskMenus.has(menuKey);
-      const reason = h('input', {type:'text', className:'input', placeholder:'Reason (optional)', 'aria-label':'Reason (optional)', maxlength:200});
-      reason.value = taskMenus.get(menuKey) || '';
-      const form = h('form', {className:'stack', hidden:!isOpen, 'data-key':formKey},
-        window.DashHelpers.resolved(task) ? null : reason,
-        h('button', {type:'submit', className:'btn outline sm'}, window.DashHelpers.resolved(task) ? 'Open again' : "Won't do"),
-        taskEditRow(t, task, i));
-      const closeMenu = () => { taskMenus.delete(menuKey); locks.delete(formKey); form.hidden = true; more.setAttribute('aria-expanded', 'false'); more.focus(); };
-      reason.addEventListener('input', () => taskMenus.set(menuKey, reason.value));
-      form.addEventListener('focusin', () => locks.add(formKey));
-      form.addEventListener('focusout', event => { if (!form.contains(event.relatedTarget)) locks.delete(formKey); });
-      form.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); closeMenu(); } });
-      form.onsubmit = async event => {
-        event.preventDefault();
-        if (window.DashHelpers.resolved(task)) { taskMenus.delete(menuKey); const r = await act('check.reopen', {ticket:t.id, check:task.id}); render(); if (!r.ok) window.orch.toast(r.text, 'error'); return; }
-        const lock = 'task-' + t.id + '-' + task.id;
-        if (locks.has(lock)) return;
-        locks.add(lock);
-        const result = await act('check.wont_do', {ticket:t.id, check:task.id, reason:reason.value || ''});
-        locks.delete(lock);
-        if (result.ok) { taskMenus.delete(menuKey); locks.delete(formKey); }
-        render();
-        if (!result.ok) window.orch.toast(result.text, 'error');
-      };
-      const more = h('button', {type:'button', className:'btn outline sm', 'aria-label':'More', 'aria-expanded':String(isOpen)}, '...');
-      more.onclick = () => {
-        if (taskMenus.has(menuKey)) closeMenu();
-        else { taskMenus.set(menuKey, reason.value); form.hidden = false; more.setAttribute('aria-expanded', 'true'); reason.focus(); }
-      };
-      menu = h('div', {className:'stack'}, more, form);
-    }
-    return h('div', {className:'card-row ticket-task-row', 'data-key':'task-' + (task.id || i)}, mark,
-      h('div', {className:'grow'}, h('h3', {className:task.wont_do ? 'task-wont' : ''}, doing && live ? h('span', {className:'ticket-spinner', title:'Helper is working', 'aria-label':'Helper is working'}) : null, clean(change ? change.title : task.text)),
-        change ? h('p', {className:'meta preserve-lines task-asked'}, 'You asked: ' + clean(change.asked)) : null,
-        task.wont_do ? h('p', {className:'meta task-note'}, task.reason ? window.DashHelpers.WONT_DO + ': ' + clean(task.reason) : window.DashHelpers.WONT_DO + '. No reason was given.') : null,
-        ticketTaskLine(t, task, doing),
-        taskProofChips(t, task)), h('span', {className:'meta task-word' + (taskCheckFailed(t, task) ? ' bad' : '')}, taskCheckFailed(t, task) ? 'Check failed' : taskWord(task, live)), menu);
+  if (ok) { window.orch.toast(taskPlaceWords(tid, cid), 'ok'); taskFocus(cid); }
+}
+let taskDrag = null;  // {tid, cid} while a task row is dragged
+function taskDragBind() {
+  if (taskDragBind.done || typeof document !== 'object') return;
+  taskDragBind.done = true;
+  const rowAt = e => e.target.closest?.('[data-drag-row][data-task-row]');
+  const clear = () => document.querySelectorAll('[data-drag-row]:is(.dragging,.drop-before,.drop-after)').forEach(n => n.classList.remove('dragging', 'drop-before', 'drop-after'));
+  document.addEventListener('dragstart', e => {
+    const row = rowAt(e);
+    if (!row || row.getAttribute('draggable') !== 'true') return;
+    taskDrag = {tid:row.dataset.ticket, cid:row.dataset.taskRow};
+    e.dataTransfer.setData('text/plain', taskDrag.cid);
+    e.dataTransfer.effectAllowed = 'move';
+    row.classList.add('dragging');
+  });
+  document.addEventListener('dragover', e => {
+    const row = rowAt(e);
+    if (!row || !taskDrag || row.dataset.ticket !== taskDrag.tid) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const box = row.getBoundingClientRect(), after = e.clientY > box.top + box.height / 2;
+    document.querySelectorAll('[data-drag-row]:is(.drop-before,.drop-after)').forEach(n => { if (n !== row) n.classList.remove('drop-before', 'drop-after'); });
+    row.classList.toggle('drop-before', !after);
+    row.classList.toggle('drop-after', after);
+  });
+  document.addEventListener('drop', e => {
+    const row = rowAt(e);
+    if (!row || !taskDrag || row.dataset.ticket !== taskDrag.tid) return;
+    e.preventDefault();
+    const {tid, cid} = taskDrag, after = row.classList.contains('drop-after'), target = row.dataset.taskRow;
+    taskDrag = null; clear();
+    if (target === cid) return;
+    const rest = taskNow(tid, cid).list.map(c => c.id).filter(x => x !== cid);
+    taskPlaceBefore(tid, cid, after ? (rest[rest.indexOf(target) + 1] ?? null) : target);
+  });
+  document.addEventListener('dragend', () => { taskDrag = null; clear(); });
+}
+// The quiet "…" of a row: everything else a task can do, in a menu in the top layer (kit menu-layer, O-08).
+function taskMenu(t, task, i, list) {
+  const tid = t.id, cid = task.id, label = clean(changeTask(task.text, task.origin)?.title || task.text);
+  const item = (text, key, run, cls = '') => ticketButton(text, 'menu-item' + cls, e => { e?.currentTarget?.closest?.('details')?.removeAttribute('open'); run(); }, {role:'menuitem', 'data-key':key + cid});
+  const resolved = window.DashHelpers.resolved(task);
+  return h('details', {className:'menu menu-layer task-menu', 'data-key':'task-menu-' + cid},
+    h('summary', {className:'btn ghost icon xs', 'aria-label':'More for ' + label, 'data-key':'task-more-' + cid}, iconEl('more')),
+    h('div', {className:'menu-pop', role:'menu'},
+      item('Edit', 'task-rename-', () => taskEditStart(tid, cid, 'text')),
+      i > 0 ? item('Move up', 'task-up-', () => taskMove(tid, cid, -1)) : null,
+      i < list.length - 1 ? item('Move down', 'task-down-', () => taskMove(tid, cid, 1)) : null,
+      resolved ? item('Open again', 'task-reopen-', async () => { const r = await act('check.reopen', {ticket:tid, check:cid}); render(); if (!r.ok) window.orch.toast(r.text, 'error'); else taskFocus(cid); })
+        : item("Won't do…", 'task-wont-', () => taskEditStart(tid, cid, 'reason')),
+      item('Remove', 'task-remove-', () => taskAct('check.remove', {ticket:tid, check:cid}).then(r => { if (r.ok) window.orch.toast('Removed. It stays in the Activity.', 'ok'); }))));
+}
+// The grey snippet after the title: what came out (a done task), who is on it, or the reason it is left out.
+function taskSnippet(t, task, doing, change) {
+  if (task.wont_do) return {text:task.reason ? window.DashHelpers.WONT_DO + ': ' + clean(task.reason) : window.DashHelpers.WONT_DO + '. No reason was given.', key:'task-note-' + (task.id || '')};
+  const line = ticketTaskLine(t, task, doing), key = line ? line.dataset?.key || line.attrs?.['data-key'] || null : null;
+  return {text:[change ? 'You asked: ' + clean(change.asked) : '', line ? taskLineText(line) : ''].filter(Boolean).join(' · '), key};
+}
+const taskLineText = node => node == null ? '' : typeof node === 'string' ? node : node.textContent ?? (Array.isArray(node.children) ? node.children.map(taskLineText).join('') : '');
+function taskRows(t) {
+  // a task that is gone (removed while it was edited) leaves no edit behind
+  if (!snapshot && taskEdit.tid === t.id && !array(t.checklist).some(c => c.id === taskEdit.cid)) { locks.delete(taskEditKey(t.id, taskEdit.cid)); Object.assign(taskEdit, {tid:null, cid:null, mode:'', value:'', busy:false}); }
+  if (!snapshot) taskDragBind();
+  const list = array(t.checklist), live = ticketRunLive(t);
+  return list.map((task, i) => {
+    const doing = !task.wont_do && task.state === 'doing', change = changeTask(task.text, task.origin), failed = taskCheckFailed(t, task);
+    const tid = t.id, cid = task.id, own = !snapshot && !!cid, editing = own && taskEdit.tid === tid && taskEdit.cid === cid;
+    const mark = snapshot || !cid ? (task.wont_do ? h('span', {className:'muted'}, '–') : task.done ? h('span', {className:'good'}, iconEl('check')) : h('span', {className:'dot ' + (doing && live ? 'working' : 'idle')}))
+      : h('button', {type:'button', className:'task-check' + (task.wont_do ? ' muted' : task.done ? ' on' : ''), role:task.wont_do ? null : 'checkbox', 'aria-checked':task.wont_do ? null : String(!!task.done), 'aria-label':task.wont_do ? 'Open again' : clean(task.text), 'data-key':'task-check-' + cid}, task.wont_do ? '–' : task.done ? iconEl('check') : null);
+    if (own) mark.onclick = () => toggleTask(tid, cid);
+    const words = clean(change ? change.title : task.text);
+    let title;
+    if (editing) title = taskEditBox(t, task);
+    else if (own) {
+      title = h('button', {type:'button', className:'task-title task-title-btn' + (task.wont_do ? ' task-wont' : ''), title:words, 'aria-label':words + '. Change the text; Alt+arrow keys move it', 'data-key':'task-title-' + cid},
+        doing && live ? h('span', {className:'ticket-spinner', 'aria-hidden':'true'}) : null, words);
+      title.onclick = () => taskEditStart(tid, cid, 'text');
+      title.onkeydown = e => { if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); taskMove(tid, cid, e.key === 'ArrowUp' ? -1 : 1); } };
+    } else title = h('p', {className:'task-title' + (task.wont_do ? ' task-wont' : '')}, doing && live ? h('span', {className:'ticket-spinner', title:'Helper is working', 'aria-label':'Helper is working'}) : null, words);
+    const snippet = editing ? {text:''} : taskSnippet(t, task, doing, change);
+    const state = failed ? 'Check failed' : doing ? taskWord(task, live) : '';
+    return h('li', {className:'task-row' + (task.wont_do ? ' skipped' : ''), 'data-key':'task-' + (cid || i), 'data-task-row':own ? cid : null, 'data-ticket':own ? tid : null,
+      'data-drag-row':own ? '' : null, draggable:own && !editing ? 'true' : null},
+      own ? h('span', {className:'menu-grip', 'aria-hidden':'true', title:'Drag to move'}, iconEl('grip')) : null,
+      mark,
+      h('div', {className:'grow task-line'}, title,
+        snippet.text ? h('p', {className:'meta task-snippet', title:snippet.text, 'data-key':snippet.key || null}, snippet.text) : null,
+        editing ? null : taskProofChips(t, task)),
+      state ? h('span', {className:'meta task-word' + (failed ? ' bad' : '')}, state) : null,
+      own && !editing ? taskMenu(t, task, i, list) : null);
   });
 }
+// The one task list (Tasks tab, a role's All tasks).
+const taskList = t => h('ol', {className:'task-list tasks-list', 'data-key':'tasks'}, taskRows(t));
 // ORCH-236: a task can be renamed, moved up or down and removed from its "..." menu (orch check edit / move / remove;
 // a removed task stays in the history).
 async function taskAct(op, args) {
@@ -933,28 +1213,6 @@ async function taskAct(op, args) {
   if (!result.ok) window.orch.toast(changeError(result), 'error');
   render();
   return result;
-}
-function taskRename(t, task) {
-  const {d, actions} = dialog('Rename task');
-  const input = h('input', {className:'input', 'aria-label':'Task', maxlength:500, 'data-key':'task-rename-input'});
-  input.value = task.text || '';
-  const save = ticketButton('Save', 'primary', async () => {
-    const text = input.value.trim(); if (!text || save.disabled) { input.focus(); return; }
-    if (text === task.text) { window.orch.close(d); return; }
-    save.disabled = true;
-    const result = await act('check.edit', {ticket:t.id, check:task.id, text, was:task.text});
-    if (result.ok) window.orch.close(d); else { save.disabled = false; window.orch.toast(changeError(result), 'error'); }
-  });
-  input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } };
-  actions.append(save); d.append(input, actions); window.orch.open(d); input.focus();
-}
-function taskEditRow(t, task, i) {
-  const list = array(t.checklist), before = list[i - 1], after = list[i + 1];
-  return h('div', {className:'row wrap', 'data-key':'task-edit-' + task.id},
-    ticketButton('Rename', 'ghost sm', () => taskRename(t, task), {'data-key':'task-rename-' + task.id}),
-    before?.id ? ticketButton('Move up', 'ghost sm', () => taskAct('check.move', {ticket:t.id, check:before.id, after:task.id}), {'data-key':'task-up-' + task.id}) : null,
-    after?.id ? ticketButton('Move down', 'ghost sm', () => taskAct('check.move', {ticket:t.id, check:task.id, after:after.id}), {'data-key':'task-down-' + task.id}) : null,
-    ticketButton('Remove', 'ghost sm', () => { taskMenus.delete(t.id + ':' + task.id); locks.delete('task-menu-' + task.id); taskAct('check.remove', {ticket:t.id, check:task.id}).then(r => { if (r.ok) window.orch.toast('Removed. It stays in the Activity.', 'ok'); }); }, {'data-key':'task-remove-' + task.id}));
 }
 // Draft E (ORCH-778): one line under a task. A done task says what came out (its summary or the last evidence) and
 // when; the task the helper is on says so; a task still to do shows nothing.
@@ -971,9 +1229,8 @@ function ticketTaskLine(t, task, doing) {
   // ORCH-1850: a mark with no live run says who marked it and when, never that a helper is on it
   return h('p', {className:'meta task-proof', 'data-key':'task-marked-' + (task.id || '')}, ticketRunLive(t) ? 'The helper is on it.' : taskMarkedLine(task, t));
 }
-// Draft E (ORCH-778): the Tasks tab opens with one line: a bar with one step per task, "N of M tasks done" and
-// "+ Add a task" (it opens the add box under the line; a ticket without tasks shows the box at once). Then the tasks.
-const taskAddOpen = new Set();
+// Draft E (ORCH-778): the Tasks tab opens with one line: a bar with one step per task and "N of M tasks done".
+// O-12 improved: the tasks follow, one line each; the field to add one is at the bottom, always there.
 function ticketTaskBar(list) {
   const done = list.filter(c => c.done && !c.wont_do).length, open = list.filter(c => !c.wont_do).length;
   return h('div', {className:'progress-steps', role:'progressbar', 'aria-label':'Tasks done', 'aria-valuemin':'0', 'aria-valuemax':String(open), 'aria-valuenow':String(done), 'data-key':'tasks-bar'},
@@ -983,28 +1240,27 @@ function ticketTasksPanel(t) {
   // the count leaves won't-do tasks out and names them (owner words: "7 of 9 tasks done"); the bar still shows them.
   // ORCH-476: the numbers come from the one count source (core progress), the same as Progress and Home.
   const list = array(t.checklist), p = window.DashHelpers.progressOf(state?.counts, t), total = p.total, skipped = p.wont_do, done = p.done;
-  const canAdd = !snapshot && t.status !== 'done', open = canAdd && (!total || taskAddOpen.has(t.id) || locks.has('add-task-tasks-' + t.id));
-  const add = canAdd && total ? ticketButton([iconEl('plus'), 'Add a task'], 'ghost sm', () => { taskAddOpen.add(t.id); render(); setTimeout(() => document.querySelector('[data-key="add-task-tasks-' + t.id + '"] input')?.focus(), 0); },
-    {'aria-expanded':String(open), 'data-key':'tasks-add-' + t.id}) : null;
+  const canAdd = !snapshot && t.status !== 'done';
   return [h('div', {className:'tab-head', 'data-key':'tasks-head'}, total ? ticketTaskBar(list) : null,
-    h('strong', {}, total ? done + ' of ' + (total - skipped) + ' tasks done' : 'No tasks yet.'), skipped ? h('span', {className:'meta'}, skipped + ' ' + window.DashHelpers.WONT_DO.toLowerCase()) : null, add),
-  open ? addTaskRow(t, 'tasks') : null,
-  total ? h('section', {className:'card tasks-list', 'data-key':'tasks'}, taskRows(t)) : null];
+    h('strong', {}, total ? done + ' of ' + (total - skipped) + ' tasks done' : 'No tasks yet.'), skipped ? h('span', {className:'meta'}, skipped + ' ' + window.DashHelpers.WONT_DO.toLowerCase()) : null,
+    !snapshot && list.length > 1 ? h('span', {className:'meta task-hint'}, 'Drag a task to move it · click its text to change it') : null),
+  total ? taskList(t) : null,
+  canAdd ? addTaskRow(t, 'tasks') : null];
 }
 // "+ Add task": one line, Enter adds it (orch check add). The draft is kept while the page refreshes.
 function addTaskRow(t, scope) {
   if (snapshot) return null;
   const key = 'add-task-' + scope + '-' + t.id;
   const input = el('input', 'input');
-  Object.assign(input, {type:'text', placeholder:'New task', maxLength:500, name:'task'});
+  Object.assign(input, {type:'text', placeholder:'Add a task · Enter', maxLength:500, name:'task'});
   input.setAttribute('aria-label', 'Add a task');
-  const form = el('form', 'row add-task');
+  const form = el('form', 'row add-task task-add-end');
   form.dataset.key = key;
   const send = button('Add', 'outline sm', null);
   send.type = 'submit';
   form.append(input, send);
   input.addEventListener('focusin', () => locks.add(key));
-  input.addEventListener('blur', () => { if (!input.value.trim()) { locks.delete(key); taskAddOpen.delete(t.id); setTimeout(render, 0); } });
+  input.addEventListener('blur', () => { if (!input.value.trim()) locks.delete(key); });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const text = input.value.trim();
@@ -1198,43 +1454,72 @@ const addonTag = e => {
   if (!id || id === 'dashboard') return null;
   return h('span', {className:'tag'}, typeof addonName === 'function' ? addonName(id) : id.replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()));
 };
+// Every line the Activity tab shows for a choice of All / People / Helper, newest first: the history lines the kit
+// has words for and the helper's runs. The tab's count, the Overview's last three and "Show all N" read this one list.
+function activityRows(t, actor = ticketHistoryActor) {
+  const views = new Map(window.DashHelpers.historyView(array(t.history), t.checklist, state?.me).map(v => [v.entry, v]));
+  const rows = ticketHistoryEntries(t, actor).filter(e => views.has(e)).map(e => ({at:Date.parse(e.at) || 0, iso:e.at, entry:e, view:views.get(e)}));
+  for (const r of ticketRuns(t, actor)) rows.push({at:runAt(r), iso:new Date(runAt(r)).toISOString(), run:r});
+  return rows.sort((a, b) => b.at - a.at);  // stable: the same time keeps the history's order
+}
 function ticketHistoryPanel(t) {
-  const groups = new Map(), rows = [];
-  const views = new Map(window.DashHelpers.historyView(array(t.history), t.checklist, state.me).map(v => [v.entry, v]));
-  for (const entry of ticketHistoryEntries(t)) {
-    const view = views.get(entry);
-    if (!view) continue;
-    rows.push({at:Date.parse(entry.at) || 0, iso:entry.at, node:h('div', {className:'ticket-event'}, entry.via === 'phone' ? phoneEntry(t.id, entry) : null,
-      h('p', {}, view.sentence ? clean(view.sentence) : [ticketActor(entry.by), clean(view.line)].filter(Boolean).join(' · '), entry.via === 'phone' ? [' ', h('span', {className:'tag'}, 'Phone')] : null, (tag => tag ? [' ', tag] : null)(addonTag(entry))),
-      (change => change ? h('p', {className:'meta ticket-change'}, 'Was: ' + clean(change.was) + '  →  Now: ' + clean(change.now)) : null)(window.DashHelpers.historyChange(entry)), h('time', {className:'meta', datetime:entry.at}, time(entry.at)))});
-  }
-  for (const r of ticketRuns(t, ticketHistoryActor)) {
-    const iso = new Date(runAt(r)).toISOString();
-    rows.push({at:runAt(r), iso, node:h('div', {className:'ticket-event', 'data-key':'run-' + r.id}, h('p', {}, runLine(r)), h('time', {className:'meta', datetime:iso}, time(iso)))});
-  }
-  rows.sort((a, b) => b.at - a.at);  // stable: the same time keeps the history's order
-  for (const row of rows) {
+  const groups = new Map();
+  for (const row of activityRows(t)) {
+    const entry = row.entry, view = row.view;
+    const node = row.run ? h('div', {className:'ticket-event', 'data-key':'run-' + row.run.id}, h('p', {}, runLine(row.run)), h('time', {className:'meta', datetime:row.iso}, time(row.iso)))
+      : h('div', {className:'ticket-event'}, entry.via === 'phone' ? phoneEntry(t.id, entry) : null,
+        h('p', {}, view.sentence ? clean(view.sentence) : [ticketActor(entry.by, entry.person, t), clean(view.line)].filter(Boolean).join(' · '), entry.via === 'phone' ? [' ', h('span', {className:'tag'}, 'Phone')] : null, (tag => tag ? [' ', tag] : null)(addonTag(entry))),
+        (change => change ? h('p', {className:'meta ticket-change'}, 'Was: ' + clean(change.was) + '  →  Now: ' + clean(change.now)) : null)(window.DashHelpers.historyChange(entry)), h('time', {className:'meta', datetime:entry.at}, time(entry.at)));
     const day = ticketHistoryDay(row.iso);
     if (!groups.has(day)) groups.set(day, []);
-    groups.get(day).push(row.node);
+    groups.get(day).push(node);
   }
   // Draft E (ORCH-778): the master segmented control, each choice with its count (the entries it would show).
-  const count = label => ticketHistoryEntries(t, label).filter(e => views.has(e)).length + ticketRuns(t, label).length;
   const controls = snapshot ? null : h('div', {className:'tab-head ticket-history-filters', 'data-key':'history-head'}, h('div', {className:'segmented', role:'group', 'aria-label':'Show'},
-    ['All', 'People', 'Helper'].map(label => ticketButton([label, ' ', h('span', {className:'seg-count'}, String(count(label)))], '', () => { ticketHistoryActor = label; render(); }, {'aria-pressed':String(ticketHistoryActor === label), 'data-key':'history-show-' + label}))));
+    ['All', 'People', 'Helper'].map(label => ticketButton([label, ' ', h('span', {className:'seg-count'}, String(activityRows(t, label).length))], '', () => { ticketHistoryActor = label; render(); }, {'aria-pressed':String(ticketHistoryActor === label), 'data-key':'history-show-' + label}))));
   return h('section', {className:'stack ticket-history', 'data-key':'history'}, controls, groups.size ? [...groups].map(([day, rows]) => h('section', {className:'ticket-history-day'}, h('h3', {}, day), rows)) : emptyRow(ticketHistoryActor === 'All' ? 'No history yet.' : 'Nothing here yet. Choose All.'));
 }
-// ORCH-777 (owner picked draft E, 19 Nov): the Overview tells the ticket's story as one history, newest first, by day.
-// Every entry has one owner, so nothing shows twice: an answered question owns its Asked/Answered lines, a file a person
-// attached owns its "Attached" line, a task's evidence files sit in its "Finished a task" line, result files are their
-// own messages. Rules in full: ORCH-777 artifact history-event-rules.md. The Activity tab keeps every line.
-const OVERVIEW_FIRST = 5, OVERVIEW_STEP = 20, OVERVIEW_SNAPSHOT = 50, FILE_GROUP_MS = 10 * 60000, REQUEST_MS = 2 * 60000;
-const overviewOpen = new Map();  // ticket id -> how many entries a person revealed (Infinity = Show all); resets on reload
-const timeOf = v => { const n = typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(n) ? n : null; };
-const QUESTION_LINE = /^(?:Asked|Answered) (q\d+)\b/, ATTACHED_LINE = /^Attached (.+)$/, RESULT_LINE = /^Added file (.+)$/, TASK_DONE_LINE = /^Check (c\d+) done\b/;
-const isPerson = e => /^human:/.test(String(e?.by || ''));
-// The lines that tell the story; a line no rule knows shows when a person wrote it (helper and orch lines stay on Activity).
-function overviewStoryLine(e) {
+// The answers given through the Review stack ("What applies now"): on the Activity tab, above the history (O-07).
+function ticketDecided(t) {
+  const answers = ticketReviewAnswers(t);
+  return window.UI?.appliesNow && answers.length ? window.UI.appliesNow(answers, {fileUrl:(typeof reviewApi === 'function' ? reviewApi() : null)?.fileUrl || (() => ''), now:new Date(), showTicket:false}) : null;
+}
+// O-07 (owner, 28 Nov): the Overview shows the last three things that happened, one line each. Improved 28 Nov: they
+// are the conversation's last three, newest at the bottom as there, and one clear button opens
+// the whole conversation on its own tab beside Overview.
+const OVERVIEW_EVENTS = 3;
+// one line of at most `max` characters; a longer one ends with … (never cut silently mid-word)
+const cutLine = (text, max) => { const all = oneLine(text, max + 1); return all.length > max ? all.slice(0, max).trimEnd() + '…' : all; };
+function convLine(t, x) {
+  if (x.kind === 'asked') return !oneLine(x.text, 1) ? 'Files came with the request' : (x.by && !isPerson({by:x.by}) ? 'Helper wrote what to do: ' : (ticketActor(x.by) || 'You') + ' asked: ') + cutLine(x.text, 140);
+  if (x.kind === 'answer') return 'Helper asked: ' + cutLine(x.q.text, 80) + ' · ' + (x.q.taken_back ? 'taken back' : 'answer: ' + cutLine(x.q.answer ?? '', 60));
+  if (x.kind === 'attached') return (ticketActor(x.by) || 'Someone') + ' added ' + (x.files.length === 1 ? shortName(x.files[0]) : x.files.length + ' files');
+  if (x.kind === 'files') return 'Helper added ' + (x.files.length === 1 ? shortName(x.files[0].file) : x.files.length + ' files') + (x.label ? ' · ' + x.label : '');
+  if (x.kind === 'run') return runLine(x.run);
+  const e = x.entry;
+  return e.chat_message === true ? (isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') : 'Helper') + ': ' + cutLine(e.text, 140) : overviewSentence(e, x.view, t);
+}
+function overviewLatest(t) {
+  const list = conversationList(t).filter(x => x.kind !== 'asked');  // what was asked has its own block on the Overview
+  if (!list.length) return null;
+  const last = list.slice(-OVERVIEW_EVENTS);
+  return h('section', {className:'history-list', 'aria-label':'Latest', 'data-key':'overview-latest-' + t.id},
+    h('div', {className:'section-head'}, h('h2', {}, 'Latest'),
+      snapshot ? null : ticketButton([iconEl('chat'), 'Open the conversation'], 'outline sm', null, {'data-action':'ticket-tab', 'data-ticket':t.id, 'data-tab':'conversation', 'data-key':'overview-open-conversation'})),
+    last.map((x, i) => h('div', {className:'history-event', 'data-key':'overview-event-' + i},
+      h('div', {className:'history-event-line'}, h('span', {className:'history-dot', 'aria-hidden':'true'}),
+        h('p', {className:'grow'}, convLine(t, x)), x.entry ? overviewPhone(x.entry.via) : null, x.entry ? addonTag(x.entry) : null, convTime(x)))),
+    snapshot && list.length > OVERVIEW_EVENTS ? h('p', {className:'meta'}, (list.length - OVERVIEW_EVENTS) + ' more in the Conversation.') : null);
+}
+// ---- Conversation (O-07 improved; owner, 28 Nov after the preview: "the ticket history like a chat is not there
+// anymore, why"). The first build of O-07 took ORCH-777's chat-like history off the Overview and kept only the plain
+// list on Activity, so it was gone. It is back as the ticket's conversation: what was asked, the helper's questions with
+// their answers, what a person or the helper said, the files they added, the tasks finished, oldest at the top and
+// newest at the bottom, in its own area that scrolls (the page does not grow) and opens at the newest line. It is its
+// own tab "Conversation" right beside Overview (owner picked this, 28 Nov); the Overview stays compact and ends with the
+// last three events and "Open the conversation".
+const QUESTION_LINE = /^(?:Asked|Answered) (q\d+)\b/, RESULT_LINE = /^Added file (.+)$/, TASK_DONE_LINE = /^Check (c\d+) done\b/, FILE_GROUP_MS = 10 * 60000;
+function convStoryLine(e) {
   const text = String(e?.text || '').trim();
   if (e?.chat_message === true && text) return true;  // #1782: what the helper (or a person) said on the ticket
   if (/^(Created\b|Check c\d+ done\b|Marked c\d+ as won't do|Reopened c\d+|Sent back\b|Summary\b)/.test(text)) return true;
@@ -1242,13 +1527,7 @@ function overviewStoryLine(e) {
   if (status) return isPerson(e) || ['review', 'done'].includes(status[1]);
   return isPerson(e);
 }
-// The files that came with the request: the names the ticket kept with it (`request.files`, #1812); an older ticket
-// without them: attached by a person up to 2 minutes after the ticket was made (all of them when the ticket has no
-// time at all), so nothing the person sent goes missing from "What you asked".
-function overviewCreated(t) {
-  return timeOf(t.created_at) ?? timeOf(t.created) ?? array(t.history).map(e => timeOf(e?.at)).find(v => v != null) ?? null;
-}
-function overviewEntries(t, files = []) {
+function conversationEntries(t, files = []) {
   const history = array(t.history), checklist = array(t.checklist), owned = new Set(), out = [], request = [];
   const present = new Map(array(files).filter(f => f && f.name).map(f => [f.name, f])), created = overviewCreated(t);
   const drop = new Set(), asked = Array.isArray(t.request?.files) ? new Set(t.request.files) : null, added = new Map();
@@ -1284,7 +1563,7 @@ function overviewEntries(t, files = []) {
   const events = [];
   for (const view of views) {
     const e = view.entry;
-    if (!e || drop.has(e) || !overviewStoryLine(e)) continue;
+    if (!e || drop.has(e) || !convStoryLine(e)) continue;
     const task = TASK_DONE_LINE.exec(String(e.text || '').trim())?.[1] || null;
     events.push({kind:'event', at:timeOf(e.at), rank:2, idx:history.indexOf(e), entry:e, view, task, files:[]});
   }
@@ -1323,27 +1602,15 @@ function overviewEntries(t, files = []) {
   return {entries:out, request};
 }
 const attachedNames = t => new Set(array(t.history).filter(e => isPerson(e) && ATTACHED_LINE.test(String(e.text || '').trim())).map(e => ATTACHED_LINE.exec(String(e.text).trim())[1]));
-function overviewDay(entry) { return entry.at == null ? 'Earlier' : ticketHistoryDay(new Date(entry.at).toISOString()); }
-// What a person can still reveal: the rest of the next hidden day, at most 20 entries at a time.
-function overviewMore(entries, limit) {
-  const rest = entries.slice(limit);
-  if (!rest.length) return null;
-  const day = overviewDay(rest[0]), n = Math.min(OVERVIEW_STEP, rest.findIndex(x => overviewDay(x) !== day) < 0 ? rest.length : rest.findIndex(x => overviewDay(x) !== day));
-  return {day, n, hidden:rest.length};
-}
-// the day is the group's label already: only the time of day (a time in the future keeps its date)
-const overviewTime = entry => entry.at == null ? null : h('time', {className:'meta', datetime:new Date(entry.at).toISOString()},
+function convDay(entry) { return entry.at == null ? 'Earlier' : ticketHistoryDay(new Date(entry.at).toISOString()); }
+const convTime = entry => entry.at == null ? null : h('time', {className:'meta', datetime:new Date(entry.at).toISOString()},
   (iso => entry.at > Date.now() + 86400000 || !window.UI?.clock ? time(iso) : window.UI.clock(iso))(new Date(entry.at).toISOString()));
 // "lume · <tool> started" reads as a sentence: "lume started the helper (<tool>)"
-const overviewSentence = (e, view) => view.sentence ? clean(view.sentence)
-  : (m => m && isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') + ' started the helper (' + clean(m[1]) + ')' : null)(/^(\S+) started$/.exec(String(e.text || '').trim()))
-  || [ticketActor(e.by, e.person), clean(view.line)].filter(Boolean).join(' · ');
-const overviewPhone = via => via === 'phone' ? h('span', {className:'tag'}, 'Phone') : null;
-function overviewFiles(t, files, max = 3) {
+function convFiles(t, files, max = 3) {
   return [files.slice(0, max).map(f => ticketFileRow(t, f.kind, f.file)),
     files.length > max ? h('p', {className:'meta'}, '+ ' + (files.length - max) + ' more on the Files tab') : null];
 }
-function overviewEntry(t, x) {
+function convEntry(t, x) {
   if (x.kind === 'answer') {
     const q = x.q, api = typeof reviewApi === 'function' ? reviewApi() : null;
     if (q.decision && typeof q.decision === 'object' && window.UI?.answerRecord) {
@@ -1353,62 +1620,145 @@ function overviewEntry(t, x) {
     const who = (window.DashHelpers.listedName && window.DashHelpers.listedName(q.answered_by))  // a person of the list (ORCH-1164)
       || (typeof chatDmName === 'function' && chatDmName(q.answered_by)) || name(q.answered_by);
     return h('article', {className:'history-msg history-answer', 'data-key':'history-answer-' + q.id},
-      h('div', {className:'history-msg-h'}, h('b', {}, 'Helper asked'), overviewPhone(q.via), h('span', {className:'grow'}), overviewTime(x)),
+      h('div', {className:'history-msg-h'}, h('b', {}, 'Helper asked'), overviewPhone(q.via), h('span', {className:'grow'}), convTime(x)),
       h('p', {}, clean(q.text)),
       h('blockquote', {className:'history-reply' + (q.taken_back ? ' muted' : '')}, h('b', {className:'preserve-lines'}, clean(q.answer ?? '')),
         h('span', {className:'meta'}, ' · ' + [q.taken_back ? 'Taken back' : 'Answered', who, q.via === 'phone' ? 'on the phone' : surface(q.via)].filter(Boolean).join(' · '))));
   }
   if (x.kind === 'attached') {
-    return h('article', {className:'history-msg', 'data-key':'history-attached-' + x.files[0].name},
-      h('div', {className:'history-msg-h'}, h('b', {}, ticketActor(x.by) || 'Someone'), overviewPhone(x.via), h('span', {className:'grow'}), overviewTime(x)),
-      h('p', {}, 'Added a file'), overviewFiles(t, x.files.map(file => ({kind:'artifacts', file}))));
+    return h('article', {className:'history-msg mine', 'data-key':'history-attached-' + x.files[0].name},
+      h('div', {className:'history-msg-h'}, h('b', {}, ticketActor(x.by) || 'Someone'), overviewPhone(x.via), h('span', {className:'grow'}), convTime(x)),
+      h('p', {}, 'Added a file'), convFiles(t, x.files.map(file => ({kind:'artifacts', file}))));
   }
   if (x.kind === 'files') {
     const n = x.files.length;
     return h('article', {className:'history-msg', 'data-key':'history-files-' + x.files[0].file.name},
-      h('div', {className:'history-msg-h'}, h('b', {}, 'Helper'), h('span', {className:'grow'}), overviewTime(x)),
-      h('p', {}, x.label ? 'Added ' + (n === 1 ? 'a file' : n + ' files') + ' · ' + x.label : 'Added ' + (n === 1 ? 'a file' : n + ' files')), overviewFiles(t, x.files));
+      h('div', {className:'history-msg-h'}, h('b', {}, 'Helper'), h('span', {className:'grow'}), convTime(x)),
+      h('p', {}, x.label ? 'Added ' + (n === 1 ? 'a file' : n + ' files') + ' · ' + x.label : 'Added ' + (n === 1 ? 'a file' : n + ' files')), convFiles(t, x.files));
   }
   if (x.kind === 'run') {
     return h('div', {className:'history-event', 'data-key':'history-run-' + x.run.id},
-      h('div', {className:'history-event-line'}, h('span', {className:'history-dot', 'aria-hidden':'true'}), h('p', {className:'grow'}, runLine(x.run)), overviewTime(x)));
+      h('div', {className:'history-event-line'}, h('span', {className:'history-dot', 'aria-hidden':'true'}), h('p', {className:'grow'}, runLine(x.run)), convTime(x)));
   }
   const e = x.entry, change = window.DashHelpers.historyChange(e);
   if (e.chat_message === true) {
-    return h('article', {className:'history-msg', 'data-key':'history-said-' + x.idx},
-      h('div', {className:'history-msg-h'}, h('b', {}, isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') : 'Helper'), overviewPhone(e.via), addonTag(e), h('span', {className:'grow'}), overviewTime(x)),
+    return h('article', {className:'history-msg' + (isPerson(e) ? ' mine' : ''), 'data-key':'history-said-' + x.idx},
+      h('div', {className:'history-msg-h'}, h('b', {}, isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') : 'Helper'), overviewPhone(e.via), addonTag(e), h('span', {className:'grow'}), convTime(x)),
       h('p', {className:'preserve-lines'}, clean(e.text)));
   }
   return h('div', {className:'history-event' + (x.files.length ? ' with-files' : ''), 'data-key':'history-event-' + x.idx},
     h('div', {className:'history-event-line'}, h('span', {className:'history-dot', 'aria-hidden':'true'}),
-      h('p', {className:'grow'}, overviewSentence(e, x.view)), overviewPhone(e.via), addonTag(e), overviewTime(x)),
+      h('p', {className:'grow'}, overviewSentence(e, x.view, t)), overviewPhone(e.via), addonTag(e), convTime(x)),
     e.via === 'phone' ? phoneEntry(t.id, e) : null,
     change ? h('p', {className:'meta ticket-change'}, 'Was: ' + clean(change.was) + '  →  Now: ' + clean(change.now)) : null,
-    x.files.length ? overviewFiles(t, x.files) : null);
+    x.files.length ? convFiles(t, x.files) : null);
 }
 // Worked out on the click itself: the page keeps a button with the same key across renders, and with it the handler
 // of its first render, so the handler must not carry counts from the render that made it.
-function overviewEarlier(id) {
-  const t = (typeof ticketOf === 'function' && ticketOf(id)) || null;
-  if (!t) return;
-  const shown = overviewOpen.get(id) ?? OVERVIEW_FIRST, more = overviewMore(overviewEntries(t, allArtifactFiles(t)).entries, shown);
-  if (more) overviewOpen.set(id, shown + more.n);
-  render();
+// What was asked opens the conversation: the person's note (or the description a helper wrote) and the files that came
+// with it, as the first message. It stands for the "Created" line, which then does not show as well.
+function conversationAsked(t, request) {
+  const text = hasValue(t, 'note') ? String(t.note) : t.description ? String(t.description) : '';
+  if (!text.trim() && !request.length) return null;
+  const made = array(t.history).find(e => /^Created\b/.test(String(e?.text || '').trim()));
+  return {kind:'asked', at:overviewCreated(t), rank:3, idx:-1, by:made?.by || t.description_by || '', text, files:request};
 }
-function overviewHistory(t, entries) {
-  if (!entries.length) return null;
-  const limit = snapshot ? OVERVIEW_SNAPSHOT : (overviewOpen.get(t.id) ?? OVERVIEW_FIRST), shown = entries.slice(0, limit), more = overviewMore(entries, limit);
+// Oldest first (newest at the bottom, as a chat reads); undated entries first, in the order they were written.
+function conversationList(t) {
+  const files = allArtifactFiles(t), r = conversationEntries(t, files), asked = conversationAsked(t, r.request);
+  const list = asked ? r.entries.filter(x => !(x.kind === 'event' && /^Created\b/.test(String(x.entry?.text || '').trim()))) : r.entries.slice();
+  if (asked) list.push(asked);
+  return list.reverse();
+}
+const conversationCount = t => conversationList(t).length;
+function convAskedEntry(t, x) {
+  const mine = !x.by || isPerson({by:x.by});
+  return h('article', {className:'history-msg' + (mine ? ' mine' : ''), 'data-key':'history-asked'},
+    h('div', {className:'history-msg-h'}, h('b', {}, mine ? (ticketActor(x.by) || 'You') + ' asked' : 'Helper wrote what to do'), h('span', {className:'grow'}), convTime(x)),
+    x.text.trim() ? h('p', {className:'preserve-lines'}, linkRefs(t, String(x.text).slice(0, 4000))) : null,
+    x.files.length ? convFiles(t, x.files.map(file => ({kind:'artifacts', file}))) : null);
+}
+function conversationDays(t, list) {
   const days = [];
-  for (const x of shown) { const day = overviewDay(x); if (!days.length || days[days.length - 1].day !== day) days.push({day, rows:[]}); days[days.length - 1].rows.push(overviewEntry(t, x)); }
-  const tail = !more ? null : snapshot ? h('p', {className:'meta history-more', 'data-key':'history-more'}, more.hidden + (more.hidden === 1 ? ' earlier entry is' : ' earlier entries are') + ' on the Activity tab.')
-    : h('div', {className:'history-more', 'data-key':'history-more'},
-      ticketButton('Show earlier · ' + more.day + ', ' + more.n + ' more', 'ghost sm', () => overviewEarlier(t.id), {'data-key':'history-earlier'}),
-      more.n < more.hidden ? ticketButton('Show all', 'ghost sm', () => { overviewOpen.set(t.id, Infinity); render(); }, {'data-key':'history-all'}) : null);
-  return h('section', {className:'history-list', 'aria-label':'History', 'data-key':'history-' + t.id},
-    days.map(d => h('section', {className:'history-day'}, h('h3', {className:'history-day-h'}, d.day), d.rows)), tail);
+  for (const x of list) {
+    const day = convDay(x);
+    if (!days.length || days[days.length - 1].day !== day) days.push({day, rows:[]});
+    days[days.length - 1].rows.push(x.kind === 'asked' ? convAskedEntry(t, x) : convEntry(t, x));
+  }
+  return days.map(d => h('section', {className:'history-day'}, h('h3', {className:'history-day-h'}, d.day), d.rows));
 }
+// The conversation in its own scrolling area, as tall as the room left under it in the window, above the Live bar: the
+// page ends at the window's foot. It has no heading of its own (the tab names it). Under it one way to write: the
+// ticket's chat.
+function conversationPane(t) {
+  const list = conversationList(t);
+  const chat = !snapshot && typeof ticketChatButton === 'function' && ticketChatButton(t) && typeof tcHash === 'function'
+    ? h('a', {className:'btn ghost sm', href:tcHash(t.id), 'data-key':'conversation-chat'}, iconEl('chat'), 'Write in Ticket chat') : null;
+  const body = list.length ? conversationDays(t, list) : [emptyRow('Nothing said or done on this ticket yet.')];
+  if (snapshot) return h('section', {className:'history-list', 'aria-label':'Conversation', 'data-key':'conversation-' + t.id}, body);
+  if (list.length && typeof setTimeout === 'function') setTimeout(() => conversationStick(t.id, list.length), 0);
+  return h('section', {className:'stack conversation', 'data-key':'conversation-wrap-' + t.id},
+    h('div', {className:'history-list history-scroll fill', role:'log', tabindex:'0', 'aria-label':'Conversation, newest at the bottom', 'data-key':'conversation-' + t.id}, body),
+    chat ? h('div', {className:'history-foot', 'data-key':'conversation-foot'}, h('span', {className:'meta'}, 'Newest at the bottom.'), chat) : null);
+}
+// Where the area starts in the page (with the page scrolled to the top) and the line under it: the master's
+// .history-scroll.fill takes the rest of the window (--conv-top on the body, which no redraw replaces; the Live bar's
+// room is --live-pad). Measured again when the window changes size.
+function conversationFit(box) {
+  const top = box.getBoundingClientRect().top + (window.scrollY || 0), foot = box.nextElementSibling?.offsetHeight || 0;
+  // a phone has the tab bar under the Live bar (--live-pad is the Live bar alone): its height is left free too
+  const tabs = document.querySelector('.tabbar'), under = tabs && tabs.getClientRects().length ? tabs.offsetHeight : 0;
+  document.body.style.setProperty('--conv-top', Math.round(top + foot + 40 + under) + 'px');
+  if (!conversationFit.bound) {
+    conversationFit.bound = true;
+    window.addEventListener('resize', () => { const b = document.querySelector('.history-scroll.fill'); if (b && b.getClientRects().length) conversationFit(b); }, {passive:true});
+  }
+}
+// It opens at the newest line, and stays there when a new entry arrives, unless the person scrolled up to read.
+const convSeen = new Map();  // ticket id -> {n, up}
+function conversationStick(tid, n) {
+  const box = typeof document === 'object' && document.querySelector('[data-key="conversation-' + CSS.escape(tid) + '"].history-scroll');
+  if (!box || !box.getClientRects().length) return;
+  conversationFit(box);
+  const seen = convSeen.get(tid) || {n:0, up:false};
+  if (!box._convBound) {
+    box._convBound = true;
+    box.addEventListener('scroll', () => { const s = convSeen.get(tid); if (s) s.up = box.scrollHeight - box.scrollTop - box.clientHeight > 24; }, {passive:true});
+  }
+  if (!box._convPlaced || seen.n !== n && !seen.up) { box.scrollTop = box.scrollHeight; box._convPlaced = true; }
+  convSeen.set(tid, {n, up:seen.up});
+}
+// ORCH-777's Overview history moved to the Conversation (above); what stays here is the rule for the files that came
+// with the request.
+const REQUEST_MS = 2 * 60000;
+const timeOf = v => { const n = typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(n) ? n : null; };
+const ATTACHED_LINE = /^Attached (.+)$/;
+const isPerson = e => /^human:/.test(String(e?.by || ''));
+// The files that came with the request: the names the ticket kept with it (`request.files`, #1812); an older ticket
+// without them: attached by a person up to 2 minutes after the ticket was made (all of them when the ticket has no
+// time at all), so nothing the person sent goes missing from "What you asked".
+function overviewCreated(t) {
+  return timeOf(t.created_at) ?? timeOf(t.created) ?? array(t.history).map(e => timeOf(e?.at)).find(v => v != null) ?? null;
+}
+function requestFiles(t, files = []) {
+  const present = new Map(array(files).filter(f => f && f.name).map(f => [f.name, f])), created = overviewCreated(t);
+  const asked = Array.isArray(t.request?.files) ? new Set(t.request.files) : null, seen = new Set(), out = [];
+  for (const e of array(t.history)) {
+    const m = isPerson(e) && ATTACHED_LINE.exec(String(e.text || '').trim());
+    if (!m || !present.has(m[1]) || seen.has(m[1])) continue;
+    seen.add(m[1]);
+    const at = timeOf(e.at);
+    if (asked ? asked.has(m[1]) : created == null || at == null || at <= created + REQUEST_MS) out.push(present.get(m[1]));
+  }
+  return out;
+}
+// "lume · <tool> started" reads as a sentence: "lume started the helper (<tool>)"
+const overviewSentence = (e, view, t) => view.sentence ? clean(view.sentence)
+  : (m => m && isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') + ' started the helper (' + clean(m[1]) + ')' : null)(/^(\S+) started$/.exec(String(e.text || '').trim()))
+  || [ticketActor(e.by, e.person, t), clean(view.line)].filter(Boolean).join(' · ');
+const overviewPhone = via => via === 'phone' ? h('span', {className:'tag'}, 'Phone') : null;
 // What was asked (one heading for the ask, ORCH-415): the person's note (editable in place), the description a helper wrote, and the files that came with it.
-// Always the last block of the Overview, right under the history and its Show earlier line, so it never folds away.
+// Always the last block of the Overview, so it never folds away.
 function overviewRequest(t, note, files) {
   if (!note && !t.description && !files.length) return null;
   return h('section', {className:'card asked', 'data-key':'brief'},
@@ -1441,11 +1791,6 @@ const TALK_FILE_MAX = 25 * 1024 * 1024, TALK_FILES = 10, TALK_POLL = 2000;
 // Add note and Add to this ticket alike. Same limits as every ticket file (orch ticket attach decides).
 const FEEDBACK_BOX = {accept:TALK_TYPES, maxFiles:TALK_FILES, maxBytes:TALK_FILE_MAX, voice:true,
   acceptError:'Only text files, pictures and voice recordings can be added.', attachLabel:'Add file'};
-function ticketTalkCard(t) {
-  if (snapshot || !t || t.status === 'done') return null;
-  return h('section', {className:'ticket-talk talk-line', 'aria-label':'Add to this ticket', 'data-key':'ticket-talk-' + t.id},
-    h('div', {className:'stack', 'data-ticket-talk':t.id, 'data-key':'ticket-talk-host-' + t.id}));
-}
 // What the helper is told: the person's words, then one line naming the files (they are on the ticket already).
 // where: a session without a ticket is told the folder its files are in instead (ORCH-1755).
 function ticketTalkText(typed, names, where = 'this ticket') {
@@ -1545,7 +1890,7 @@ function ticketTalk(host, tid) {
     if (!t || busy || document.hidden) return;
     // Any run on the ticket (also one that is starting or could not start) may have a screen worth seeing; no run, no ask.
     if (!run?.claim && !window.DashHelpers.helperAlive(t, run)) { show(false, idle(t)); return; }
-    if (run?.claim?.mode === 'oneshot') { show(false, 'The helper works in the background; its screen is not shown here.'); return; }
+    if (run?.claim?.mode === 'oneshot') { show(false, window.DashHelpers.backgroundWhy(run.claim)); return; }
     busy = true;
     try {
       const res = await fetch('/api/term?ticket=' + encodeURIComponent(tid), {cache:'no-store'});
@@ -1609,14 +1954,16 @@ function ticketChangesEditor(t) {
   // B13g: the tip recorded for this review is shown, and Accept sends that same tip: the core tells when
   // new changes arrived after you looked (the Done still happens; bringing them back then needs your OK).
   const tip = typeof t.review_tip === 'string' && /^[0-9a-f]{40,64}$/.test(t.review_tip) ? t.review_tip : '';
-  const done = ticketButton('Looks good', 'primary sm', () => moveTicket(t.id, 'done', false, tip ? {review_tip:tip} : {}), {'data-key':'ticket-button-Accept-' + (tip ? tip.slice(0, 20) : 'none')}); // keyed by the tip: a refresh never keeps a handler with a stale one
+  const closing = t.status !== 'review';  // W-029: Done was chosen by hand on a ticket that is not in Review
+  const done = ticketButton('Looks good', 'primary sm', () => { doneAsked.delete(t.id); return moveTicket(t.id, 'done', false, tip ? {review_tip:tip} : {}); }, {'data-key':'ticket-button-Accept-' + (tip ? tip.slice(0, 20) : 'none')}); // keyed by the tip: a refresh never keeps a handler with a stale one
   // ORCH-250: with a step still open Looks good is off and says why; Send back is the way on.
   const unfinished = array(t.checklist).filter(c => !c.done && !c.wont_do).length;
   // ORCH-548 (owner 18 Nov): an open question stops it too, with the same words as the Review card
   const asks = array(t.questions).filter(q => q && q.answer == null && !q.taken_back).length;
-  if (unfinished || asks) { done.disabled = true; done.setAttribute('aria-disabled', 'true'); }
+  // W-029: a person who chose Done by hand may finish with tasks open (as Done always did); the line still says so
+  if ((unfinished && !closing) || asks) { done.disabled = true; done.setAttribute('aria-disabled', 'true'); }
   const askNote = asks ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-question'}, '! ' + (asks === 1 ? 'A question on this ticket still waits for your answer. Answer it first, then press Looks good.' : asks + ' questions on this ticket still wait for your answer. Answer them first, then press Looks good.')) : null;
-  const unfinishedNote = unfinished ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-steps'}, '! ' + (unfinished === 1 ? '1 step is' : unfinished + ' steps are') + ' not finished. Send it back to get ' + (unfinished === 1 ? 'it' : 'them') + ' done.') : null;
+  const unfinishedNote = unfinished ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-steps'}, '! ' + (unfinished === 1 ? '1 step is' : unfinished + ' steps are') + ' not finished.' + (closing ? '' : ' Send it back to get ' + (unfinished === 1 ? 'it' : 'them') + ' done.')) : null;
   const row = h('div', {className:'row ticket-review-actions'});
   const open_parts = array(t.proof?.uncovered).length;
   const uncovered = open_parts ? h('span', {className:'meta warn', 'data-key':'ticket-review-uncovered'}, '! ' + (open_parts === 1 ? '1 part' : open_parts + ' parts') + ' of “Done when” ' + (open_parts === 1 ? 'has' : 'have') + ' no task') : null;
@@ -1645,7 +1992,9 @@ function ticketChangesEditor(t) {
     box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
     comp.field.focus();
   });
-  row.append(...[done, open, unfinishedNote, askNote, uncovered, shown].filter(Boolean)); host.append(row); return host;
+  // W-029: not in Review there is nothing to send back; the other way out keeps the ticket where it is
+  const stay = closing ? ticketButton('Not yet', 'outline sm', () => { doneAsked.delete(t.id); render(); }, {'data-key':'ticket-done-not-yet'}) : null;
+  row.append(...[done, closing ? stay : open, unfinishedNote, askNote, uncovered, shown].filter(Boolean)); host.append(row); return host;
 }
 function ticketQuestion(t, q, next = false) {
   const card = q.card && typeof q.card === 'object' ? q.card : null;
@@ -1703,11 +2052,12 @@ function ticketAddStep(t) {
 }
 function ticketParts(t, children) {
   const holds = t.epic || t.release, add = snapshot ? null : ticketButton(holds ? '+ Add a ticket' : '+ Add a sub-ticket', 'ghost add-row', () => ticketAddStep(t));
-  // No steps yet: only the add button, so a top-level ticket can get its first step (a step itself gets none).
-  if (!children.length) return add && !window.DashHelpers.parentOf(tickets(), t) ? h('div', {className:'row', 'data-key':'parts-add'}, add) : null;
+  // No steps yet: an epic or a release shows its add button, so it can get its first ticket (a step itself gets none).
+  // A plain ticket shows nothing (improve 28 Nov, the Overview fits one screen): Actions › Add a sub-ticket does it.
+  if (!children.length) return add && holds && !window.DashHelpers.parentOf(tickets(), t) ? h('div', {className:'row', 'data-key':'parts-add'}, add) : null;
   // ORCH-37: in a release, an epic's row says how far its own tickets are ("Epic · 2 of 4 done").
   const epicLine = child => { if (!t.release || !child.epic) return null; const kids = window.DashHelpers.childrenOf(tickets(), child); return h('span', {className:'meta'}, kids.filter(k => k.status === 'done').length + ' of ' + kids.length + ' parts done'); };
-  return card('parts', t.release ? 'Tickets in this release' : t.epic ? 'Parts' : 'Sub-tickets', children.filter(c => c.status === 'done').length + ' of ' + children.length + ' done', [children.map(child => h('a', {className:'card-row ticket-part', href:href(child.id)}, h('span', {className:'grow'}, window.DashHelpers.keyTag(child, h), clean(child.title)), epicLine(child), statusChip(child), h('span', {'aria-hidden':'true'}, '›'))), add]);
+  return card('parts', t.release ? 'Tickets in this release' : t.epic ? 'Parts' : 'Sub-tickets', children.filter(c => c.status === 'done').length + ' of ' + children.length + ' done', [children.map(child => h('a', {className:'card-row ticket-part', href:href(child.id)}, h('span', {className:'grow truncate', title:clean((child.key ? child.key + ' ' : '') + child.title)}, window.DashHelpers.keyTag(child, h), clean(child.title)), epicLine(child), statusChip(child), h('span', {'aria-hidden':'true'}, '›'))), add]);
 }
 const ticketPlanEditing = new Set();
 function ticketRenameStep(child) {
@@ -1826,19 +2176,32 @@ function stepEvidence(t, task) {
     ran.map(x => h('p', {className:'meta mono'}, 'Ran: ' + clean(x))),
     links.length ? h('div', {className:'task-proofs row'}, links) : null);
 }
-function ticketProofLine(t) {
+// The evidence in one short line ("3 checks passed", "2 notes"), read beside the tasks line of the Result card.
+function reviewEvidence(t) {
+  const p = t.proof;
+  if (!p || typeof p.line !== 'string' || !p.line) return null;
+  const level = ({ok:'ok', note:'none', warn:'warn', fail:'bad'})[p.level] || 'none';
+  return h('span', {className:'ticket-proof-line', 'data-key':'review-evidence-' + t.id}, h('span', {className:'proof-mark proof-' + level}, {ok:'✓', bad:'×', warn:'!', none:'–'}[level]), ' ', p.line);
+}
+// brief (the Result card, O-07 / O-12): the short line sits beside the tasks line (reviewEvidence); here only what
+// needs a look keeps a row: a failed or changed check, a task with no evidence, a part of Done when no task covers.
+// The evidence of every task is on the Tasks tab.
+function ticketProofLine(t, brief = false) {
   const p = t.proof;
   if (!p || typeof p.line !== 'string' || !p.line) return null;
   const per = p.per_item && typeof p.per_item === 'object' ? p.per_item : {};
   const level = ({ok:'ok', note:'none', warn:'warn', fail:'bad'})[p.level] || 'none';
   const mark = {ok:'✓', bad:'×', warn:'!', none:'–'}[level];
-  const rows = array(t.checklist).map(task => { const [cls, glyph] = PROOF_MARK[per[task.id]] || PROOF_MARK.missing;
+  const shown = task => !brief || (!task.wont_do && !['passed', 'note'].includes(per[task.id]));
+  const rows = array(t.checklist).filter(shown).map(task => { const [cls, glyph] = PROOF_MARK[per[task.id]] || PROOF_MARK.missing;
     return h('li', {className:'proof-row'}, h('span', {className:'proof-mark proof-' + cls}, glyph), ' ', clean(task.text), ' ', h('span', {className:'meta'}, PROOF_WORD[per[task.id]] || PROOF_WORD.missing),
       t.status === 'review' ? stepEvidence(t, task) : null); });
+  const recheck = Object.values(per).includes('changed') && t.status === 'review' && !snapshot ? ticketButton('Ask your helper to check again', 'outline sm', () => ticketSendChanges(t, RECHECK_TEXT), {'data-key':'ticket-recheck-' + t.id}) : null;
+  const list = rows.length || array(p.uncovered).length ? h('ul', {className:'ticket-proof-rows'}, rows, array(p.uncovered).map(part => h('li', {className:'proof-row'}, h('span', {className:'proof-mark proof-warn'}, '!'), ' “', linkRefs(t, part), '” ', h('span', {className:'meta'}, 'Nothing in the to-do list covers this yet')))) : null;
+  if (brief && !recheck && !list) return null;
   return h('div', {className:'ticket-proof', 'data-key':'ticket-proof-' + t.id},
-    h('p', {className:'ticket-proof-line'}, h('span', {className:'proof-mark proof-' + level}, mark), ' ', h('span', {className:'grow'}, p.line)),
-    Object.values(per).includes('changed') && t.status === 'review' && !snapshot ? ticketButton('Ask your helper to check again', 'outline sm', () => ticketSendChanges(t, RECHECK_TEXT), {'data-key':'ticket-recheck-' + t.id}) : null,
-    rows.length || array(p.uncovered).length ? h('ul', {className:'ticket-proof-rows'}, rows, array(p.uncovered).map(part => h('li', {className:'proof-row'}, h('span', {className:'proof-mark proof-warn'}, '!'), ' “', linkRefs(t, part), '” ', h('span', {className:'meta'}, 'Nothing in the to-do list covers this yet')))) : null);
+    brief ? null : h('p', {className:'ticket-proof-line'}, h('span', {className:'proof-mark proof-' + level}, mark), ' ', h('span', {className:'grow'}, p.line)),
+    recheck, list);
 }
 
 // Header line: only in review (the card shows it there) and done, only with tasks; never a warning on a finished ticket.
@@ -1988,55 +2351,105 @@ function ticketProgressCounts(t) {
   const p = window.DashHelpers.progressOf(state?.counts, t);
   return [p.done && p.done + ' done', p.wont_do && p.wont_do + " won't do", p.doing && p.doing + ' in progress', p.todo && p.todo + ' to do'].filter(Boolean).join(' · ');
 }
-// "Progress": counts and one row per task; the task the helper works on now is highlighted.
-function ticketProgress(t, run) {
+// A small button that opens another tab of this ticket (the page's own tab click does the work).
+const tabJump = (t, tab, label, key) => snapshot ? null : ticketButton(label, 'ghost sm', null, {'data-action':'ticket-tab', 'data-ticket':t.id, 'data-tab':tab, 'data-key':key});
+// O-07 / O-12 (owner, 28 Nov): on the Overview the tasks are one line ("3 of 3 tasks done · Open tasks"), with the task
+// in progress named beside it. The list itself is on the Tasks tab only, so nothing shows twice.
+function overviewTasksLine(t, evidence = null) {
   const list = array(t.checklist);
   if (!list.length) return null;
-  const current = run?.running ? list.find(c => !c.done && !c.wont_do && c.state === 'doing') : null;
-  const live = ticketRunLive(t), lastDone = ticketLastDone(list);
-  return h('section', {className:'card progress-card', 'data-key':'progress'}, h('div', {className:'section-head'}, h('h2', {}, 'Progress'), h('span', {className:'meta'}, ticketProgressCounts(t))),
-    h('ol', {className:'task-list'}, list.map((c, i) => c === current
-      ? h('li', {className:'current-task', 'data-key':'progress-' + (c.id || i)}, h('span', {className:'task-mark working', 'aria-hidden':'true'}, '◉'), h('div', {className:'grow'}, h('h3', {}, taskTitle(c)), h('p', {className:'meta'}, (hs => ['working', 'starting'].includes(hs?.state) ? 'Your helper is working on this task.' : (hs?.state === 'waiting' && hs.detail ? hs.detail : 'Your helper is on this task.'))(window.DashHelpers.helperState(run, t)))))
-      : h('li', {className:'task-row' + (c.wont_do ? ' skipped' : ''), 'data-key':'progress-' + (c.id || i)}, h('span', {className:'task-mark' + (c.done && !c.wont_do ? ' good' : ''), 'aria-hidden':'true'}, c.wont_do ? '–' : c.done ? '✓' : c.state === 'doing' ? '◐' : '○'),
-        // ORCH-1850: the evidence of the task done last stays in sight, so what is known reads before an empty Results
-        h('div', {className:'grow'}, h('p', {className:'task-title'}, taskTitle(c)), c.wont_do && c.reason ? h('p', {className:'task-note meta'}, clean(c.reason)) : null, c === lastDone ? ticketTaskLine(t, c, false) : null), h('span', {className:'meta'}, taskWord(c, live))))));
+  const p = window.DashHelpers.progressOf(state?.counts, t), open = p.total - p.wont_do;
+  const current = list.find(c => !c.done && !c.wont_do && c.state === 'doing');
+  return h('div', {className:'tab-head', 'data-key':'overview-tasks-' + t.id}, ticketTaskBar(list),
+    h('strong', {}, p.done + ' of ' + open + (open === 1 ? ' task done' : ' tasks done')),
+    p.wont_do ? h('span', {className:'meta'}, p.wont_do + ' ' + window.DashHelpers.WONT_DO.toLowerCase()) : null,
+    current ? h('span', {className:'meta', 'data-key':'overview-task-now'}, (ticketRunLive(t) ? 'The helper is on: ' : 'In progress: ') + taskTitle(current)) : null,
+    evidence, tabJump(t, 'tasks', 'Open tasks', 'overview-open-tasks'));
 }
 // The helper's browser, live, next to the steps (ORCH-1494): only after a click on its small preview (the address
-// says ?browser=open); side by side when the column has room, else on top of the steps (kit .bview-beside).
+// says ?browser=open); side by side when the column has room, else on top of the tasks line (kit .bview-beside).
 function ticketProgressBeside(t, progress) {
   if (snapshot || typeof browseViewIn !== 'function' || !browseViewIn(t.id)) return progress;
   return h('div', {className:'bview-beside', 'data-key':'bview-beside-' + t.id}, h('div', {className:'bview-beside-grid'},
     progress ? h('div', {className:'bview-steps'}, progress) : null,
     h('div', {className:'bview-host', 'data-live-browse':t.id, 'data-key':'bview-host-' + t.id})));
 }
-// ORCH-2140 W4 (owner accepted A): one Result card. The result first (in short, the file, more files), then what was
-// done with its evidence, then Looks good / Send back under it; Send back opens its box right here.
+// W-030 (owner chose B, 28 Nov): which result file shows itself. A text, a note, a picture, a table, a page or a PDF
+// previews; a code or data file previews only when it is the only result. Every other file is one row.
+const SHOWS_ITSELF = ['image', 'pdf', 'page', 'md', 'text', 'table'];
+function resultShown(t) {
+  // ORCH-240: a finished ticket lists newest first, the order the Files tab opens with
+  const at = x => Date.parse(x.file.mtime) || 0, listed = resultFiles(t);
+  const all = t.status === 'done' ? listed.map((x, i) => [x, i]).sort((a, b) => at(b[0]) - at(a[0]) || a[1] - b[1]).map(x => x[0]) : listed;
+  const main = all.find(x => SHOWS_ITSELF.includes(viewerKind(x.file.name))) || (all.length === 1 && viewerKind(all[0].file.name) === 'code' ? all[0] : null);
+  return {all, main, rows:all.filter(x => x !== main)};
+}
+// O-07 (owner, 28 Nov): the result files on the Overview are one row each (name, kind, Open); `preview` puts the one
+// file that shows itself (W-030) above them. More than five rows end in one line that opens the Files tab.
+const RESULT_ROWS = 5;
+function overviewResultFiles(t, preview) {
+  const shown = resultShown(t), main = preview ? shown.main : null, rows = main ? shown.rows : shown.all;
+  return [main ? ticketResultFrame(t, main.kind, main.file) : null,
+    rows.length ? h('div', {className:'result-rows', 'data-key':'result-rows-' + t.id}, rows.slice(0, RESULT_ROWS).map(x => ticketFileRow(t, x.kind, x.file))) : null,
+    rows.length > RESULT_ROWS ? h('p', {className:'meta', 'data-key':'result-more-' + t.id}, '+ ' + (rows.length - RESULT_ROWS) + ' more on the Files tab ', tabJump(t, 'files', 'Open files', 'overview-open-files')) : null];
+}
+// W-033 (owner chose A, 28 Nov): the helper's summary stays as written. Under it one computed line when a linked pull
+// request changed after the helper last touched the ticket: "Since then: pull request 131 merged on 27 Nov." It reads
+// only what the ticket already holds: the pull request references and the history lines an add-on's refresh wrote
+// ("<add-on> refresh: <name> status open -> merged", core tickets.addon_refresh). The ticket's state does not change.
+// Nothing recorded, or a change that cannot be tied to one pull request: no line (never a guess).
+const REFRESH_STATUS = /^[a-z][a-z0-9-]{0,31} refresh: ([\s\S]+) status (.+) -> (.+)$/, REFRESH_TITLE = /^[a-z][a-z0-9-]{0,31} refresh: ([\s\S]+) title ([\s\S]+) -> ([\s\S]+)$/;
+const prRefs = t => webLinks(t).filter(l => /\/(?:pull|pulls|merge_requests)\/\d+/.test((() => { try { return new URL(l.url).pathname; } catch (_) { return ''; } })()));
+function sinceThen(t) {
+  const prs = prRefs(t), history = array(t.history);
+  if (!t.summary || !prs.length) return [];
+  // the helper's last own line on the ticket: the summary is no newer than that (it carries no time of its own)
+  const last = history.filter(e => e && /^agent:/.test(String(e.by || '')) && !/^[a-z][a-z0-9-]{0,31} refresh: /.test(String(e.text || ''))).map(e => timeOf(e.at)).filter(v => v != null).sort((a, b) => b - a)[0];
+  if (last == null) return [];
+  const names = l => [oneLine(clean(l.view?.title), 300), oneLine(clean(l.title), 300)].filter(Boolean);
+  const renamed = new Map(history.map(e => REFRESH_TITLE.exec(String(e?.text || ''))).filter(Boolean).map(m => [m[1], m[3]]));
+  const refOf = name => { for (let n = name, i = 0; n && i < 4; n = renamed.get(n), i++) { const hit = prs.find(l => names(l).includes(n)); if (hit) return hit; } return prs.length === 1 ? prs[0] : null; };
+  const latest = new Map();
+  for (const e of history) {
+    const m = REFRESH_STATUS.exec(String(e?.text || '')), at = timeOf(e?.at);
+    if (!m || at == null || at <= last) continue;
+    const ref = refOf(m[1]);
+    if (ref && (!latest.has(ref) || latest.get(ref).at <= at)) latest.set(ref, {at, word:m[3].trim().toLowerCase()});
+  }
+  // only what the reference still says now: a change that was undone since is not news
+  return [...latest].filter(([ref, x]) => String(ref.view?.status || '').toLowerCase() === x.word).map(([ref, x]) => ({url:ref.url, number:refKey(ref.url).replace(/^#/, ''), word:x.word, at:x.at}));
+}
+function sinceThenLine(t) {
+  const rows = sinceThen(t);
+  if (!rows.length) return null;
+  const said = x => 'pull request ' + x.number + (['merged', 'closed'].includes(x.word) ? ' ' + x.word : ' changed to ' + x.word) + ' on ' + localStamp(new Date(x.at).toISOString(), false);
+  return h('p', {className:'meta', 'data-key':'since-then-' + t.id}, 'Since then: ', rows.flatMap((x, i) => [i ? ', ' : null, h('a', {href:safeHref(x.url), target:'_blank', rel:'noopener noreferrer'}, said(x))]), '.');
+}
+// "In short": the helper's summary as written, whole (no Show more toggle), and under it the computed "Since then"
+// line (W-033).
+function overviewInShort(t) {
+  if (!t.summary) return null;
+  return [h('p', {className:'preserve-lines', 'data-key':'summary'}, h('strong', {}, 'In short. '), linkRefs(t, t.summary)), sinceThenLine(t)];
+}
+// ORCH-2140 W4 (owner accepted A) and O-07 / W-028 (28 Nov): one Result card, short enough that Looks good / Send back
+// are on the first screen. In short, the result (one file shows itself, the others are rows), one tasks line, the
+// evidence line, then the two buttons under it; Send back opens its box right here.
 function ticketReviewCard(t) {
-  const found = reviewFile(t), file = found?.file, count = ticketFileEntries(t).filter(f => fileWho(f) === 'Helper').length;
+  const count = ticketFileEntries(t).filter(f => fileWho(f) === 'Helper').length;
   const moved = ticketMovedBy(t, 'review'), byHelper = moved && (/^agent:/.test(moved.by || '') || moved.by === 'orch');
   const head = [byHelper && moved.at ? 'Finished ' + time(moved.at) : '', count ? count + (count === 1 ? ' file' : ' files') : ''].filter(Boolean).join(' · ');
-  const list = array(t.checklist), done = list.filter(c => c.done && !c.wont_do).length, open = list.filter(c => !c.wont_do).length;
-  const more = file ? resultFiles(t).filter(x => x.file !== file).slice(0, 3) : [];
+  const list = array(t.checklist), closing = t.status !== 'review';
   return h('section', {className:'card attention decision review-card', 'data-key':'review-card-' + t.id},
     h('div', {className:'section-head'}, h('h2', {}, 'Result'), head ? h('span', {className:'meta'}, head) : null),
-    t.summary ? h('p', {className:'preserve-lines', 'data-key':'summary'}, h('strong', {}, 'In short. '), linkRefs(t, t.summary)) : null,
+    closing ? h('p', {className:'meta', 'data-key':'ticket-done-ask'}, 'You chose Done. Look at the result first: Looks good finishes the ticket.') : null,
+    overviewInShort(t),
     t.verdict_needed ? h('p', {className:'meta', 'data-key':'ticket-verdict-needed'}, 'Marked done without your OK. Review the work, then click Looks good.') : null,
-    file ? ticketResultFrame(t, found.kind, file) : list.length ? null : h('p', {className:'meta'}, 'No result file and no tasks are attached.'),
-    more.map(x => ticketFileRow(t, x.kind, x.file)),
+    resultFiles(t).length ? overviewResultFiles(t, true) : list.length ? null : h('p', {className:'meta'}, 'No result file and no tasks are attached.'),
     t.done_when ? h('p', {className:'review-check'}, 'Is this what you asked for? “', linkRefs(t, t.done_when), '”') : null,
-    list.length ? h('div', {className:'section-head', 'data-key':'review-what-done'}, h('h3', {}, 'What was done'), h('span', {className:'meta'}, done + ' of ' + open + (open === 1 ? ' task' : ' tasks'))) : null,
-    ticketProofLine(t),
+    list.length ? overviewTasksLine(t, reviewEvidence(t)) : reviewEvidence(t),
+    ticketProofLine(t, true),
     snapshot ? null : h('div', {className:'stack', 'data-key':'review-actions-' + t.id}, ticketChangesEditor(t),
-      h('p', {className:'meta'}, 'Looks good finishes the ticket. Send back opens a box right here for what should change.')));
-}
-// "What the helper did": the finished tasks as a short plain list on a Done ticket (in Review the Result card holds them); the full list is on the Tasks tab.
-function ticketHelperDid(t) {
-  if (!['review', 'done'].includes(t.status)) return null;
-  const done = array(t.checklist).filter(c => c.done && !c.wont_do);
-  if (!done.length) return null;
-  const shown = done.slice(0, 6);
-  return h('section', {className:'card helper-did', 'data-key':'helper-did'}, h('div', {className:'section-head'}, h('h2', {}, 'What the helper did')),
-    h('ul', {className:'lines'}, shown.map(c => h('li', {}, taskTitle(c))), done.length > shown.length ? h('li', {className:'meta'}, '+ ' + (done.length - shown.length) + ' more on the Tasks tab') : null));
+      closing ? null : h('p', {className:'meta'}, 'Looks good finishes the ticket. Send back opens a box right here for what should change.')));
 }
 // What the helper (or you) said when a task was finished: the note shown in Results of a Done ticket.
 function completionNotes(t) {
@@ -2054,29 +2467,15 @@ function ticketCompletionNote(n, t) {
   return h('article', {className:'completion-note', 'data-key':'completion-note'}, h('p', {className:'meta eyebrow'}, 'Completion note' + (n.at ? ' · ' + time(n.at) : '')),
     h('h2', {}, linkRefs(t, n.head)), n.body ? h('p', {className:'muted preserve-lines'}, linkRefs(t, n.body)) : null);
 }
-function ticketResultsCard(t) {
-  // ORCH-240: newest first, the same order as the Files tab opens with
-  const time = x => Date.parse(x.file.mtime) || 0;
-  const all = resultFiles(t).map((x, i) => [x, i]).sort((a, b) => time(b[0]) - time(a[0]) || a[1] - b[1]).map(x => x[0]), files = all.map(x => x.file), notes = completionNotes(t);
+// O-07 (owner, 28 Nov): the Result card outside Review. The notes of a finished ticket, then its files: one row each
+// while it is worked on; on a finished ticket the one that shows itself (W-030) and the others as rows.
+function overviewResult(t) {
+  const files = resultFiles(t), notes = completionNotes(t);
   if (!files.length && !notes.length) return null;
   const count = [notes.length ? notes.length + (notes.length === 1 ? ' note' : ' notes') : '', files.length ? files.length + (files.length === 1 ? ' file' : ' files') : ''].filter(Boolean).join(' · ');
   return h('section', {className:'card results', 'data-key':'results'}, h('div', {className:'section-head'}, h('h2', {}, 'Result'), h('span', {className:'meta'}, count)),
     notes.map(n => ticketCompletionNote(n, t)),
-    all.length ? (t.status === 'done' ? ticketResultFrame(t, all[0].kind, all[0].file) : ticketFileRow(t, all[0].kind, all[0].file)) : null, all.slice(1, 4).map(x => ticketFileRow(t, x.kind, x.file)), files.length ? headerProof(t) : null);
-}
-// The ticket's results as the same widgets as on the live wall (ORCH-697, draft D), the notes of its finished steps above
-// them; a click opens the big overlay. A read-only copy keeps the Result card above, and so does a ticket that hosts an
-// open group: its file rows carry Share with group, which the widgets do not have yet (bundle ORCH-1185, issue 2280).
-function ticketWidgets(t) {
-  return !snapshot && typeof resultsHost === 'function' && !!window.UI?.result && !ticketHostsOpenGroup(t);
-}
-function ticketWidgetsCard(t) {
-  const notes = t.status === 'review' ? [] : completionNotes(t);
-  // a completion note is a result: no "Nothing yet" under it (mockup ticket-done: "Results · 1 note")
-  return h('section', {className:'card results', 'data-key':'results-widgets'}, h('div', {className:'section-head'}, h('h2', {}, 'Results'),
-    notes.length ? h('span', {className:'meta'}, notes.length + (notes.length === 1 ? ' note' : ' notes')) : null),
-    notes.map(n => ticketCompletionNote(n, t)),
-    resultsHost(t.id, {key:'ticket-results-' + t.id, empty:notes.length ? '' : 'Nothing yet. Pictures, pages and tables show up here.'}));
+    overviewResultFiles(t, t.status === 'done'), files.length && t.status === 'done' ? headerProof(t) : null);
 }
 // A change you asked for: what you asked, and that new changes wait for your OK.
 function ticketRequestCard(t) {
@@ -2089,7 +2488,7 @@ function ticketRequestCard(t) {
 const TAB_ALIAS = {questions:'overview', history:'activity', artifacts:'files'};
 function ticketSelectedTab(t) {
   const raw = tabFromAddress(t.id) || ticketTabs.get(t.id), tab = TAB_ALIAS[raw] || raw;
-  return ['overview', 'tasks', 'files', 'activity'].includes(tab) ? tab : 'overview';
+  return ['overview', 'conversation', 'tasks', 'files', 'activity'].includes(tab) ? tab : 'overview';
 }
 // The answers given through the Review stack (a question answered there carries a `decision`), newest first, in the
 // shape of the kit's answer record. They show under the ticket's questions, not on a tab of their own.
@@ -2098,13 +2497,83 @@ function ticketReviewAnswers(t) {
     .map(q => ({id:'core:q:' + t.id + ':' + q.id, ticket:t.id, key:q.id, text:q.text, by:(window.DashHelpers.listedName && window.DashHelpers.listedName(q.answered_by)) || q.answered_by, via:q.via, at:q.at, card:q.card || {}, shown:q.shown, decision:q.decision}))
     .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
 }
-const ticketTabList = t => [['overview', 'Overview', null], ['tasks', 'Tasks', array(t.checklist).length], ['files', 'Files', ticketFileCount(t)], ['activity', 'Activity', ticketHistoryEntries(t, 'All').length]];
+const ticketTabList = t => [['overview', 'Overview', null], ['conversation', 'Conversation', conversationCount(t)], ['tasks', 'Tasks', array(t.checklist).length], ['files', 'Files', ticketFileCount(t)], ['activity', 'Activity', activityRows(t, 'All').length]];
 // ORCH-581 (owner picked draft E, 19 Nov): Properties shows only what is filled in. Everything empty, and every add-on
 // this ticket has not used yet, comes back from one "+ Add" menu; a pick shows its row and opens its editor. Human
 // review needed always shows (a safety switch, ORCH-424). Below 1100 px the same rail is a sheet behind a
 // Properties button (railOpen), so there is one copy of every control.
 const propsAdding = new Map();  // ticket id -> keys a person picked from + Add (their rows show while still empty)
 const adding = (t, key) => !snapshot && !!propsAdding.get(t.id)?.has(key);
+// O-08 (owner, 28 Nov: "adding a property is buggy"; the click-through a-ticket-property-kinds found the causes).
+// A row picked from + Add and then left empty (Cancel, Esc, a click elsewhere, a save that failed) goes away again and
+// + Add offers it again: before, the empty row stayed until the page was loaded again and + Add no longer listed it.
+function propDrop(tid, key) {
+  if (!propsAdding.get(tid)?.delete(key)) return;
+  const inRail = typeof document === 'object' && !!document.activeElement?.closest?.('#ticket-rail-' + tid);
+  render();
+  // the row the keyboard was on is gone: it goes back to + Add
+  if (inRail && !document.activeElement?.closest?.('#ticket-rail-' + tid)) document.querySelector('[data-key="props-add-' + tid + '"] > summary')?.focus();
+}
+// A choice in Properties (Part of, Priority, Helper strength, Kind). The page keeps the select it drew first, with its
+// first handler, so the handler must not carry the value of that first draw: the value that is saved now rides on
+// the select itself (data-value, set again by every redraw). A save that fails puts the select back to it and tells
+// the master select to show it; before, the row went on showing the choice that was not saved.
+function propChoice(select, now, save, key = '', tid = '') {
+  select.setAttribute?.('data-value', now);
+  select.value = now;
+  select.onchange = async () => {
+    // what the person just picked stays shown until a redraw says the same (an older refresh that lands in between
+    // must not flip the row back); at most 10 s, so a pick can never stick for good
+    const picked = select.value;
+    select.picked = picked;
+    globalThis.setTimeout?.(() => { if (select.picked === picked) select.picked = null; }, 10000);
+    const result = await save(picked);
+    if (result.ok) return;
+    select.picked = null;
+    window.orch.toast(changeError(result), 'error');
+    const saved = select.getAttribute?.('data-value') ?? now;
+    select.value = saved;
+    window.UI?.select?.sync?.();
+    if (key && saved === PROP_UNSET[key]) propDrop(tid, key);  // nothing is saved: the row picked from + Add goes away again
+  };
+  return select;
+}
+// A redraw that says another saved value (data-value) on a kept select: the select takes it. Without this a kept
+// select showed the option at its old position when its list changed (Kind lost "Not set yet" and read "Small bug"
+// for Bug) or when the value changed somewhere else.
+if (typeof MutationObserver === 'function' && typeof document === 'object' && document.documentElement?.nodeType === 1) {
+  new MutationObserver(list => {
+    let changed = false;
+    for (const m of list) {
+      const n = m.target;
+      if (n.tagName !== 'SELECT' || !n.closest('.ticket-side')) continue;
+      if (n.picked != null) { if (n.picked === n.dataset.value) n.picked = null; else continue; }  // a pick being saved wins over an older refresh
+      if (n.value === n.dataset.value) continue;
+      n.value = n.dataset.value; changed = true;
+    }
+    if (changed) window.UI?.select?.sync?.();
+  }).observe(document.documentElement, {attributes:true, attributeFilter:['data-value'], subtree:true});
+}
+// What each choice reads when nothing is set.
+const PROP_UNSET = {partOf:'', priority:'normal', model:'auto', kind:''};
+// + Add picked a choice: its list opens at once, as Owner opens its box (before, the row only showed "Normal" or
+// "Auto" and read as already set). Closed without a choice, the row goes away again.
+function propChoiceOpen(t, key, select, tries = 10) {
+  // a choice made (or the row drawn anew) while this waited for the master select: nothing to open any more, else the
+  // list opened after the pick and lay over + Add (the click-through's "+ Add > kind did not take the click")
+  if (select.isConnected === false || (tries < 10 && select.value !== PROP_UNSET[key])) return;
+  // the master select (kit/select.js) wraps a select a moment after it is drawn
+  const trigger = select.closest?.('.ui-select')?.querySelector('.ui-select-trigger');
+  if (!trigger) { if (tries > 0) setTimeout(() => propChoiceOpen(t, key, select, tries - 1), 30); else select.focus(); return; }
+  trigger.click();
+  if (typeof MutationObserver !== 'function') return;
+  const watch = new MutationObserver(() => {
+    if (trigger.getAttribute('aria-expanded') !== 'false') return;
+    watch.disconnect();
+    if (select.value === PROP_UNSET[key]) propDrop(t.id, key);
+  });
+  watch.observe(trigger, {attributes:true, attributeFilter:['aria-expanded']});
+}
 const hasValue = (t, f) => t[f] != null && String(t[f]).trim() !== '';
 // An add-on is used on a ticket once one of its visible fields holds a value (false and 0 count; '' and [] do not).
 function addonUsed(t, a) {
@@ -2114,8 +2583,12 @@ function addonUsed(t, a) {
 }
 const addonEditable = a => array(a.ticket_fields?.fields).some(f => !f.hidden && !f.read_only);
 const repeatsSet = t => addonViewRows(t, false).some(([, , addon]) => addon === repeatsAddon());
+// W-031 (owner chose B, 28 Nov): the column is rebuilt with every label above its value (the master's .rail-long row),
+// so a value has the whole width of the rail and nothing pushes it sideways. Nothing folds: no "More" under Helper
+// strength, no "Show more" on a long Done when. A switch keeps its label beside it (one line reads as one switch).
+const RAIL_ROW = 'rail-long';
 function ticketProperties(t, parent) {
-  const field = (label, value, key, cls) => h('div', {'data-key':key ? 'prop-' + key + '-' + t.id : null, className:cls || null}, h('dt', {}, label), h('dd', {}, value));
+  const field = (label, value, key, cls = RAIL_ROW) => h('div', {'data-key':key ? 'prop-' + key + '-' + t.id : null, className:cls || null}, h('dt', {}, label), h('dd', {}, value));
   const done = t.status === 'done';
   const show = (key, filled) => filled || adding(t, key);
   return h('aside', {className:'side-panel properties' + (done ? ' compact' : ''), 'aria-labelledby':'ticket-properties-' + t.id, 'data-key':'properties-' + t.id},
@@ -2123,23 +2596,18 @@ function ticketProperties(t, parent) {
       snapshot ? null : ticketButton(iconEl('x'), 'ghost icon sm narrow-only', () => railToggle(t, false), {'aria-label':'Close Properties', 'data-key':'props-close-' + t.id})),
     h('dl', {className:'ticket-details ed-list'},
       show('partOf', !!parent) ? field('Part of', snapshot ? h('a', {href:href(parent.id)}, partName(parent)) : partOfField(t, parent), 'part-of') : null,
-      show('release', !!t.release) ? field('Release', releaseField(t), 'release') : null,
-      field('I review the result', humanReviewField(t)),
+      show('release', !!t.release) ? field('Release', releaseField(t), 'release', '') : null,
+      field('I review the result', humanReviewField(t), 'human-review', ''),
       show('owner', hasValue(t, 'owner')) ? field('Owner', inlineField(t, 'owner'), 'owner') : null,
       show('due', hasValue(t, 'due')) ? field('Due', inlineField(t, 'due'), 'due') : null,
-      show('done_when', hasValue(t, 'done_when')) ? field('Done when', doneWhenField(t), 'done-when', 'rail-long') : null,
-      costValue(t) ? field('Time · cost', costValue(t)) : null, addonPropertyRows(t),
+      show('done_when', hasValue(t, 'done_when')) ? field('Done when', inlineField(t, 'done_when'), 'done-when') : null,
+      costValue(t) ? field('Time · cost', costValue(t), 'cost') : null, addonPropertyRows(t),
       show('priority', prioritySet(t)) ? field('Priority', priorityField(t), 'priority') : null,
-      show('model', !!modelChoice(t)) ? field('Helper strength', modelField(t), 'model', 'rail-top') : null,
+      show('model', !!modelChoice(t)) ? field('Helper strength', modelField(t), 'model') : null,
       show('kind', !!t.kind?.name) ? field('Kind', kindField(t), 'kind') : null),
     propertiesAddMenu(t, parent),
     linksCard(t),
     copyLine(t));
-}
-// ORCH-1696: a long Done when reads three lines, then Show more (the master's UI.moreText); a click on it still edits it.
-function doneWhenField(t) {
-  const field = inlineField(t, 'done_when');
-  return window.UI?.moreText ? window.UI.moreText(clean(t.done_when), {node:field}) : field;
 }
 // Created and updated (or finished) in one quiet line at the foot of the rail.
 function railStamp(t) {
@@ -2155,20 +2623,22 @@ function propertiesAddMenu(t, parent) {
   const props = [
     [!parent, 'partOf', 'Part of'], [!hasValue(t, 'owner'), 'owner', 'Owner'], [!hasValue(t, 'due'), 'due', 'Due'],
     [!hasValue(t, 'done_when'), 'done_when', 'Done when'], [!t.release, 'release', 'Mark as a release'],
-    [!prioritySet(t), 'priority', 'Priority'], [!modelChoice(t), 'model', 'Helper strength'], [!t.kind?.name, 'kind', 'Kind'], [!referenceRows(t).length, 'links', 'Reference']]
+    [!prioritySet(t), 'priority', 'Priority'], [!modelChoice(t), 'model', 'Helper strength'], [!t.kind?.name, 'kind', 'Kind'], [!referenceRows(t).length, 'links', 'Link']]
     .filter(([missing, key]) => missing && !adding(t, key)).map(([, key, label]) => item(key, label));
   const fromAddons = addons().filter(a => addonEditable(a) && !addonUsed(t, a) && !adding(t, 'addon:' + a.name))
     .map(a => item('addon:' + a.name, clean(a.ticket_fields.section) || addonLabel(a)));
   if (repeatsAddon() && !repeatsSet(t)) fromAddons.push(item('repeat', 'Repeat…'));
   if (!props.length && !fromAddons.length) return null;
-  return h('details', {className:'menu props-add', 'data-key':'props-add-' + t.id},
+  return h('details', {className:'menu menu-layer props-add', 'data-key':'props-add-' + t.id},
     h('summary', {className:'btn ghost xs', 'aria-label':'Add a property'}, iconEl('plus'), 'Add'),
     h('div', {className:'menu-pop', role:'menu'}, props.length ? [h('p', {className:'eyebrow'}, 'Properties'), props] : null,
       fromAddons.length ? [h('p', {className:'eyebrow'}, 'From add-ons'), fromAddons] : null));
 }
 // A pick from + Add: Release and Repeat act at once; every other pick shows its row and opens its editor.
 async function propAdd(t, key, trigger) {
-  trigger?.closest('details')?.removeAttribute('open');
+  // the + Add menu leaves at once (kit menu-layer, O-08), before the editor opens and takes the keyboard
+  const menu = trigger?.closest('details');
+  if (menu) { menu.removeAttribute('open'); menu._uiLayerSync?.(); }
   if (key === 'repeat') return repeatsDialog(t.id, repeatsAddon());
   if (key === 'release') {
     const result = await act('ticket.edit', {ticket:t.id, release:true, if_revision:(ticketOf(t.id) || t).revision});
@@ -2182,7 +2652,7 @@ async function propAdd(t, key, trigger) {
   const at = key === 'links' ? '[data-action="link-add"]' : key.startsWith('addon:') ? '[data-action="field"][data-addon="' + CSS.escape(key.slice(6)) + '"]'
     : key === 'partOf' ? 'select[aria-label="Part of"]' : key === 'model' ? 'select[aria-label="Helper strength"]' : key === 'priority' ? 'select[aria-label="Priority"]' : key === 'kind' ? 'select[aria-label="Kind"]' : '[data-action="inline"][data-field="' + key + '"]';
   const target = rail.querySelector(at);
-  if (target?.tagName === 'SELECT') target.focus(); else target?.click();
+  if (target?.tagName === 'SELECT') propChoiceOpen(t, key, target); else target?.click();
 }
 // How many filled things the rail holds besides owner and due (those stay in the line under the title when narrow).
 function railCount(t, parent) {
@@ -2266,7 +2736,7 @@ function ticketFound(t) {
   const attach = !snapshot && t.status !== 'done';
   const row = (s, i, shut) => h('li', {className:'found-src' + (shut ? ' found-closed' : ''), 'data-key':(shut ? 'found-closed-' : 'found-read-') + i},
     h('b', {}, clean(s.name)),
-    shut ? (attach ? ticketButton('Attach it', 'outline sm', () => ticketFocusTalk(t.id), {'data-key':'found-attach-' + i}) : null)
+    shut ? (attach ? ticketFocusTalk(t.id, i) : null)
       : web(s) ? h('a', {className:'btn ghost sm', href:web(s), target:'_blank', rel:'noopener noreferrer'}, 'Open ↗') : null,
     (shut ? s.why : s.lines) ? h('p', {}, clean(shut ? s.why : s.lines)) : null);
   const count = read.length ? read.length + (read.length === 1 ? ' source read' : ' sources read') : 'Nothing could be read';
@@ -2281,11 +2751,10 @@ function ticketFound(t) {
       h('div', {className:'found-body'}, body)),
     closed.length ? h('ul', {className:'found-sources found-closed-list', 'aria-label':'Could not open', 'data-key':'found-closed'}, closed.map((s, i) => row(s, i, true))) : null);
 }
-function ticketFocusTalk(tid) {
-  const host = document.querySelector('[data-ticket-talk="' + CSS.escape(tid) + '"]');
-  if (!host) return;
-  host.scrollIntoView({block:'center', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
-  host.querySelector('textarea, input, button')?.focus({preventScroll:true});
+// "Attach it" on a source that could not be opened: files are added in the ticket's chat (O-07: the Overview has no
+// write box of its own any more).
+function ticketFocusTalk(tid, i) {
+  return typeof tcHash === 'function' ? h('a', {className:'btn outline sm', href:tcHash(tid), 'data-key':'found-attach-' + i}, 'Attach it') : null;
 }
 // ORCH-2155 (owner chose draft A "Bar + one Actions menu", 25 Nov): one header in every state, on one left edge. A line
 // above the title (key, kind, the state word that opens Move to), the title, one sentence, then one bar on one grid:
@@ -2330,9 +2799,24 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
       h('div', {className:'grow ticket-strip-text'}, ticketBack(),
         h('div', {className:'t-meta strip-kicker', 'data-key':'ticket-state-line'}, head),
         h('h1', {className:'t-title title-clamp'}, inlineField(t, 'title')),
-        h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketPrepareSentence(m)), cost, railFacts(t),
+        h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), cost, railFacts(t),
         ticketBar(t, run, main, menu, filled))),
     tabs);
+}
+// W-028: "Your turn: look at the result." in the header is a link that jumps to Looks good / Send back under the result.
+const YOUR_TURN = 'Your turn: look at the result.';
+function ticketTurnSentence(t, m) {
+  const text = String(m.sentence || ''), at = text.indexOf(YOUR_TURN);
+  if (snapshot || t.status !== 'review' || at < 0) return ticketPrepareSentence(m);
+  const jump = h('a', {className:'link-quiet', href:href(t.id), 'data-key':'ticket-turn-jump'}, YOUR_TURN);
+  jump.onclick = e => {
+    e?.preventDefault?.();
+    if (ticketSelectedTab(t) !== 'overview') selectTicketTab(t.id, 'overview');
+    const actions = document.querySelector('[data-key="review-actions-' + t.id + '"]');
+    actions?.scrollIntoView?.({block:'center', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+    (actions?.querySelector('button:not([disabled])') || actions?.querySelector('button'))?.focus({preventScroll:true});
+  };
+  return [text.slice(0, at), jump, text.slice(at + YOUR_TURN.length)];
 }
 // The line above the title: number, kind, state, then what a running helper adds ('ORCH-7 · Epic · Working · Helper · 3 min').
 function stripKicker(t, pill, extra, dataKey) {
@@ -2393,7 +2877,10 @@ function ticketBar(t, run, main, menu, filled) {
     if (first) { first.className = 'btn primary sm'; first.prepend?.(iconEl('target')); }  // the one filled button while a helper runs
   } else if (typeof liveFocusButton === 'function' && liveFocusButton(t)) {
     // owner, ORCH-1466: never a second start; this only opens the ticket's pane in the live layer
-    first = ticketButton([iconEl('target'), 'Open in ' + liveLayerName()], (filled ? 'outline' : 'primary') + ' sm', () => window.LiveLayer.open(t.id, true), {'data-key':'ticket-open-layer'});
+    // W-028 (owner chose A, 28 Nov): while it is your turn (a result waits for Looks good) the filled button is
+    // Looks good under the result, so Open in Live is outlined
+    const yourTurn = t.status === 'review' || ticketDoneAsked(t);
+    first = ticketButton([iconEl('target'), 'Open in ' + liveLayerName()], (filled || yourTurn ? 'outline' : 'primary') + ' sm', () => window.LiveLayer.open(t.id, true), {'data-key':'ticket-open-layer'});
   }
   const chat = typeof ticketChatButton === 'function' ? ticketChatButton(t) : null;
   const cells = [first, ...main, chat, menu].filter(Boolean);
@@ -2444,17 +2931,40 @@ function ticketPlanFirstLine(t, planShown) {
   const planned = array(t.questions).some(q => String(q.text || '').startsWith('Plan ready') && q.answer != null);
   return h('p', {className:'meta ticket-plan-first', 'data-key':'plan-first-' + t.id}, planned ? 'You asked to see the plan first. You have approved it.' : 'You asked to see the plan first. The helper waits for your OK before work starts.');
 }
+// W-029 (owner accepted, 28 Nov): Done from the Actions menu and from the state word go the same way as the command
+// line: with "I review the result" on and a result nobody accepted yet, the person sees the result with Looks good
+// first. No extra confirm step: the Result card shows on the Overview and Looks good is the one click that finishes.
+// With the switch off, or with nothing to look at, Done moves the ticket at once (as before).
+const doneAsked = new Set();
+const ticketResultOpen = t => t.human_review !== false && !['done', 'dropped'].includes(t.status)
+  && (t.status === 'review' || !!t.summary || resultFiles(t).length > 0 || array(t.checklist).some(c => c.done && !c.wont_do));
+const ticketDoneAsked = t => !snapshot && doneAsked.has(t.id) && ticketResultOpen(t);
+function ticketDoneClick(t) {
+  if (!ticketResultOpen(t)) return moveToLane(t.id, 'done');
+  doneAsked.add(t.id);
+  selectTicketTab(t.id, 'overview');
+  const card = typeof document === 'object' ? document.querySelector?.('[data-key="review-card-' + t.id + '"]') : null;
+  card?.scrollIntoView?.({block:'nearest'});
+  (card?.querySelector('[data-key^="ticket-button-Accept"]:not([disabled])') || card?.querySelector('button'))?.focus({preventScroll:true});
+}
 // ORCH-235: the ticket page offers the same places as the board and the list (Waiting asks for a date and a reason,
 // Superseded for the ticket that replaces it, so both end in "…"). The lane it is in now is ticked (draft A).
 function ticketMoveItems(t, prefix = 'ticket-move-') {
   const here = window.DashHelpers.laneOf(t, t.status, questions(t).length > 0);
-  return MOVE_CHOICES.map(([lane, label]) => {
-    const on = lane === here;
-    const node = h('button', {type:'button', className:'menu-item', role:'menuitemradio', 'aria-checked':String(on), 'data-key':prefix + lane},
-      h('span', {className:'menu-tick', 'aria-hidden':'true'}, on ? iconEl('check') : null), h('span', {className:'grow'}, label + (['blocked', 'superseded'].includes(lane) ? '…' : '')));
-    node.onclick = e => { e?.currentTarget?.closest?.('details')?.removeAttribute('open'); return on ? undefined : moveToLane(t.id, lane); };
-    return node;
-  });
+  const closing = new Set(['done', 'dropped', 'superseded']);
+  return ['Open', 'Closing'].map(group => h('div', {role:'group', 'aria-label':group},
+    h('p', {className:'eyebrow'}, group),
+    MOVE_CHOICES.filter(([lane]) => closing.has(lane) === (group === 'Closing')).map(([lane, label]) => {
+      const on = lane === here;
+      const hint = on ? 'Current state' : lane === 'blocked' ? 'Asks when and why' : lane === 'superseded' ? 'Asks which ticket replaces it' : '';
+      const tone = {active:'working', blocked:'idle', review:'needs', done:'ok', dropped:'idle', superseded:'idle'}[lane] || 'idle';
+      const node = h('button', {type:'button', className:'menu-item', role:'menuitemradio', 'aria-checked':String(on), disabled:on ? '' : null, 'data-key':prefix + lane},
+        h('span', {className:'dot ' + tone, 'aria-hidden':'true'}),
+        h('span', {className:'grow'}, h('span', {}, label), hint ? h('span', {className:'meta'}, ' · ' + hint) : null),
+        h('span', {className:'menu-tick', 'aria-hidden':'true'}, on ? iconEl('check') : null));
+      node.onclick = e => { if (on) return; e?.currentTarget?.closest?.('details')?.removeAttribute('open'); return lane === 'done' ? ticketDoneClick(ticketOf(t.id) || t) : moveToLane(t.id, lane); };
+      return node;
+    })));
 }
 // The one Actions menu (draft A): "Move to" and "This ticket" side by side; "For developers" under them while a helper runs.
 function ticketActionsMenu(t, run) {
@@ -2506,10 +3016,17 @@ async function ticketMakeCopy(t) {
   window.orch.toast(failed.length ? 'The copy was made. Not copied: ' + failed.length + (failed.length === 1 ? ' task.' : ' tasks.') : 'Copy made', failed.length ? 'error' : 'ok');
   location.hash = href(id);
 }
+const ticketLastWhole = new Map();  // ticket id -> the last whole ticket this page drew
 function detail(t) {
   if (!t) return missingTicket(route().id);
-  // a live row cut short (ORCH-522): read the whole ticket once, the row itself only when that read failed
-  if (t.slim && !snapshot && !fullMissing.has(String(t.id))) { loadFullTicket(t.id); return skeletonFor('ticket'); }
+  // a live row cut short (ORCH-522): read the whole ticket once, the row itself only when that read failed. Meanwhile
+  // the last whole copy this page drew stays (a helper that starts turns the row slim): a loading skeleton in its place
+  // would take the page away under the person, an open menu and a half-typed edit with it.
+  if (t.slim && !snapshot && !fullMissing.has(String(t.id))) {
+    loadFullTicket(t.id);
+    if (!ticketLastWhole.has(t.id)) return skeletonFor('ticket');
+    t = ticketLastWhole.get(t.id);
+  } else if (!t.slim && !snapshot) ticketLastWhole.set(t.id, t);
   ticketLookups.delete(t.id);
   const openQuestions = questions(t), selected = ticketSelectedTab(t);
   const run = state.runs?.[t.id], sessions = array(t.sessions);
@@ -2527,10 +3044,13 @@ function detail(t) {
   const menu = menuFor();
   const tabs = ticketTabList(t);
   const panel = (id, label, body) => h('section', {id:'ticket-panel-' + id, role:snapshot ? null : 'tabpanel', 'aria-labelledby':snapshot ? null : 'ticket-tab-' + id, className:'stack ticket-panel', hidden:!snapshot && selected !== id, tabindex:'0'}, snapshot ? h('h2', {}, label) : null, body);
-  const story = overviewEntries(t, allArtifactFiles(t)), request = overviewRequest(t, note, story.request);
-  const progress = planQ || ['review', 'done'].includes(t.status) ? null : ticketProgress(t, run);
-  // ORCH-2140 W4: a result to review is all in the one Result card (no second Results or What the helper did card)
-  const results = t.status === 'review' ? null : ticketWidgets(t) ? ticketWidgetsCard(t) : t.status === 'done' ? ticketResultsCard(t) : null, resultsFirst = !progress;
+  const request = overviewRequest(t, note, requestFiles(t, allArtifactFiles(t)));
+  // W-029: Done was chosen (Actions or the state word) on a result nobody accepted yet: the Result card shows first
+  const review = t.status === 'review' || ticketDoneAsked(t);
+  // O-07 (owner chose A, 28 Nov; this reverses ORCH-777): the Overview is one compact screen. State and whose turn it
+  // is (the header), In short, the result files as rows, the tasks as one line, the last three events, and Looks good /
+  // Send back under the result. The full history is on Activity, the chat on Ticket chat; the conversation (O-07
+  // improved) on its own tab beside Overview.
   const overview = [
     ticketBringBackRow(t),
     fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
@@ -2538,28 +3058,23 @@ function detail(t) {
     t.status !== 'done' ? openQuestions.slice(1).map(q => ticketQuestion(t, q)) : null,
     ticketPlanFirstLine(t, !!planQ),
     ticketReleaseLine(t),
-    t.status === 'review' ? ticketReviewCard(t) : null,
+    review ? ticketReviewCard(t) : null,
     ticketRequestCard(t),
     working && !helperLive && !(openQuestions.length && !window.DashHelpers.helperAlive(t, run)) ? agentBar(t) : null, working && !helperLive ? sharedFolderLine(t) : null, working && !helperLive ? liveSessionStrip(t) : null,
     ticketFound(t),
-    t.summary && t.status !== 'review' ? h('p', {className:'muted preserve-lines', 'data-key':'summary'}, 'In short: ', linkRefs(t, t.summary)) : null,
+    review ? null : overviewInShort(t),
     working && helperLive ? sharedFolderLine(t) : null,
-    // a Done ticket keeps its result on top; while it is worked on, its files are messages in the history.
-    // ORCH-1850: while it is open, what is done and what remains (Progress) reads before Results, which is often empty.
-    resultsFirst ? results : null,
-    t.status === 'review' ? null : ticketHelperDid(t),
+    review ? null : overviewResult(t),
     ticketOutcomeCard(t),
-    // the helper's browser, small and live (ORCH-1494): right above the steps, so it shows without scrolling
+    // the helper's browser, small and live (ORCH-1494): right above the tasks line, so it shows without scrolling
     typeof browsePeekHost === 'function' ? browsePeekHost(t.id, 'ticket') : null,
-    ticketProgressBeside(t, progress),
-    resultsFirst ? null : results,
+    ticketProgressBeside(t, review || planQ ? null : overviewTasksLine(t)),
     planQ ? null : ticketParts(t, children),
     addonRows(t), ticketLinks(t),
-    // ORCH-777: the one-line write box, the history newest first, and what you asked always last
-    ticketTalkCard(t),
-    window.UI?.appliesNow && ticketReviewAnswers(t).length ? window.UI.appliesNow(ticketReviewAnswers(t), {fileUrl:(typeof reviewApi === 'function' ? reviewApi() : null)?.fileUrl || (() => ''), now:new Date(), showTicket:false}) : null,
-    overviewHistory(t, story.entries),
-    request];
+    // O-07 improved: the Overview ends with the last three and "Open the conversation"
+    // under a result that waits for the person, Latest would only repeat it (tasks finished, moved to Review): it is left out,
+    // so the result, its two buttons and what was asked fit one screen; the whole story is one click away on Conversation
+    review ? null : overviewLatest(t), request];
   return fragment(h('div', {className:'ticket-page', 'data-key':'ticket-page-' + t.id},
     parent ? h('a', {href:href(parent.id), className:'muted ticket-parent'}, (parent.release ? 'Part of the release ' : parent.epic ? 'Part of ' : 'Sub-ticket of ') + partName(parent)) : null,
     ticketStrip(t, run, fresh, planQ, menu, snapshot ? null : h('div', {className:'tabs ticket-tabs', role:'tablist', 'aria-label':'Ticket'}, tabs.map(([id, label, count]) =>
@@ -2568,9 +3083,10 @@ function detail(t) {
     h('div', {className:'columns ticket-layout' + (selected === 'files' ? ' wide' : '')},
       h('div', {className:'stack story'},
         panel('overview', 'Overview', overview),
+        panel('conversation', 'Conversation', conversationPane(t)),
         panel('tasks', 'Tasks', ticketTasksPanel(t)),
         panel('files', 'Files', artifactsPanel(t)),
-        panel('activity', 'Activity', ticketHistoryPanel(t))),
+        panel('activity', 'Activity', [ticketDecided(t), ticketHistoryPanel(t)])),
       // a read-only copy keeps the rail in the page at every width (it has no Properties button)
       h('div', {className:'stack ticket-side' + (snapshot ? '' : ' rail-sheet'), id:'ticket-rail-' + t.id, 'data-open':String(railOpen.id === t.id), 'aria-label':'Properties', 'data-key':'ticket-rail-' + t.id,
         role:railOpen.id === t.id ? 'dialog' : null, 'aria-modal':railOpen.id === t.id ? 'true' : null},
@@ -2585,6 +3101,7 @@ function costValue(t) {
 }
 const MULTILINE = ['note', 'done_when'];
 const FIELD_LABEL = {title:'title', owner:'owner', due:'due date', note:'what you asked', done_when:'what done looks like'};
+const FIELD_NAME = {title:'Title', owner:'Owner', due:'Due', note:'Note', done_when:'Done when'};  // the box's name (it read "Done_when", O-08)
 const FIELD_HINT = {title:'Untitled', owner:'Not chosen yet', due:'Not set', note:'Add a note', done_when:'Say what should be true when it is done'};
 // A value on the ticket page: a plain click turns it into a field; Enter or leaving it saves, Esc cancels.
 // The model this ticket's helper runs on (ORCH-49): orch picks Sonnet or Opus before each start until a person
@@ -2602,12 +3119,7 @@ function partOfField(t, parent) {
   const select = h('select', {'aria-label':'Part of', 'data-key':'part-of-' + t.id},
     h('option', {value:''}, 'Not part of another ticket'),
     window.DashHelpers.parentChoices(tickets(), t).map(p => h('option', {value:p.id}, [p.key, clean(p.title)].filter(Boolean).join(' ') + (p.release ? ' (release)' : p.epic ? ' (has parts)' : ''))));
-  select.value = was;
-  select.onchange = async () => {
-    const result = await act('ticket.edit', {ticket:t.id, parent:select.value || null, if_revision:(ticketOf(t.id) || t).revision});
-    if (!result.ok) { window.orch.toast(changeError(result), 'error'); select.value = was; }
-  };
-  return select;
+  return propChoice(select, was, value => act('ticket.edit', {ticket:t.id, parent:value || null, if_revision:(ticketOf(t.id) || t).revision}), 'partOf', t.id);
 }
 // ORCH-37 (owner picked B): a release is a ticket of its own; the epics and tickets that ship together sit under it.
 // One switch marks this ticket as a release or takes the mark off; its tickets stay where they are.
@@ -2648,12 +3160,7 @@ function kindField(t) {
   const select = h('select', {'aria-label':'Kind', 'data-key':'kind-' + t.id},
     was ? null : h('option', {value:''}, 'Not set yet'),
     Object.entries(KIND_NAMES).map(([k, label]) => h('option', {value:k}, label)));
-  select.value = was;
-  select.onchange = async () => {
-    const result = await act('ticket.kind', {ticket:t.id, kind:select.value});
-    if (!result.ok) { window.orch.toast(changeError(result), 'error'); select.value = was; }
-  };
-  return select;
+  return propChoice(select, was, value => act('ticket.kind', {ticket:t.id, kind:value}), 'kind', t.id);
 }
 // ORCH-813: the ticket's priority. When helpers wait for a free slot, high tickets start first, low ones last.
 // No field = normal. The same native select as Helper strength.
@@ -2664,31 +3171,21 @@ function priorityField(t) {
   if (snapshot) return el('span', 'ed-ro', PRIORITY_NAMES[was]);
   const select = h('select', {'aria-label':'Priority', 'data-key':'priority-' + t.id, title:'When helpers wait for a free slot, higher priority starts first'},
     ['high', 'normal', 'low'].map(p => h('option', {value:p}, PRIORITY_NAMES[p])));
-  select.value = was;
-  select.onchange = async () => {
-    const result = await act('ticket.edit', {ticket:t.id, priority:select.value, if_revision:(ticketOf(t.id) || t).revision});
-    if (!result.ok) { window.orch.toast(changeError(result), 'error'); select.value = was; }
-  };
-  return select;
+  return propChoice(select, was, value => act('ticket.edit', {ticket:t.id, priority:value, if_revision:(ticketOf(t.id) || t).revision}), 'priority', t.id);
 }
 function modelField(t) {
   const m = modelChoice(t);
   const said = m ? MODEL_NAMES[m.name] + (m.auto ? ' (picked by orch' + (m.why ? ': ' + m.why : '') + ')' : '') : 'orch picks it when work starts';
   if (snapshot) return el('span', 'ed-ro', said);
-  // Plain choices; the model names sit behind "More" (ORCH-300, owner's word list item 31).
+  // Plain choices (ORCH-300, owner's word list item 31); which model each one is reads plainly under them (W-031: no "More").
   const select = h('select', {'aria-label':'Helper strength', 'data-key':'model-' + t.id},
     h('option', {value:'auto'}, 'Auto'),
     h('option', {value:'haiku'}, 'Fastest'), h('option', {value:'sonnet'}, 'Faster'),
     h('option', {value:'opus'}, 'Stronger'),
     h('option', {value:'fable'}, 'Drafts to pick from'));
-  select.value = m && !m.auto ? m.name : 'auto';
-  select.onchange = async () => {
-    const result = await act('ticket.model', {ticket:t.id, model:select.value});
-    if (!result.ok) { window.orch.toast(changeError(result), 'error'); select.value = m && !m.auto ? m.name : 'auto'; }
-  };
-  const more = h('details', {className:'disclosure', 'data-key':'model-more-' + t.id}, h('summary', {}, 'More'),
-    el('p', 'meta', 'Model: ' + said + '. Fastest is Haiku, Faster is Sonnet, Stronger is Opus, Drafts to pick from is Fable.'));
-  return h('div', {className:'stack'}, select, more);
+  propChoice(select, m && !m.auto ? m.name : 'auto', value => act('ticket.model', {ticket:t.id, model:value}), 'model', t.id);
+  const names = h('p', {className:'meta', 'data-key':'model-names-' + t.id}, 'Model: ' + said + '. Fastest is Haiku, Faster is Sonnet, Stronger is Opus, Drafts to pick from is Fable.');
+  return h('div', {}, select, names);
 }
 function inlineField(t, field) {
   const raw = t[field] == null ? '' : String(t[field]);
@@ -2699,7 +3196,7 @@ function inlineField(t, field) {
   const plain = field !== 'title', setDue = field === 'due' && !shown;
   const node = el('button', 'ed' + (plain ? ' ed-plain' : '') + (setDue ? ' ed-link' : shown ? '' : ' empty-v') + (MULTILINE.includes(field) ? ' preserve-lines' : '') + (field === 'title' ? ' ed-title' : ''), setDue ? 'Set a due date' : shown || FIELD_HINT[field]);
   if (plain && !setDue) node.append(iconEl('pencil'));
-  Object.assign(node, {type:'button', title:MULTILINE.includes(field) ? 'Click to change · Enter saves, Shift+Enter new line' : 'Click to change'});
+  Object.assign(node, {type:'button', title:(field === 'title' && shown ? shown + ' · ' : '') + (MULTILINE.includes(field) ? 'Click to change · Enter saves, Shift+Enter new line' : 'Click to change')});
   node.append(el('span', 'sr-only', ', change ' + FIELD_LABEL[field]));  // spoken after the words on screen (label in name, #2243)
   Object.assign(node.dataset, {action:'inline', field, ticket:t.id});
   host.append(node);
@@ -2728,14 +3225,14 @@ function startInline(control) {
   const before = field === 'owner' ? window.DashHelpers.ownerName(t.owner, state) : t[field] == null ? '' : String(t[field]);
   if (field === 'due') {
     locks.add(key);
-    pickDate(control, before, async value => { if (value !== null && value !== before) await saveField(t, 'due', value); locks.delete(key); render(); }, true);
+    pickDate(control, before, async value => { if (value !== null && value !== before) await saveField(t, 'due', value); locks.delete(key); if (propsAdding.get(t.id)?.has('due')) propDrop(t.id, 'due'); else render(); }, true);
     return;
   }
   const input = el(MULTILINE.includes(field) ? 'textarea' : 'input', 'input inline-input');
   if (MULTILINE.includes(field)) input.rows = 3; else input.type = 'text';
   if (field === 'title') input.maxLength = 200;
   input.value = before;
-  input.setAttribute('aria-label', capitalise(field));
+  input.setAttribute('aria-label', FIELD_NAME[field] || capitalise(field));
   locks.add(key);
   const hint = el('span', 'hint', MULTILINE.includes(field) ? 'Enter saves · Shift+Enter new line · Esc cancels' : 'Enter saves · Esc cancels');
   host.replaceChildren(input, hint);
@@ -2760,7 +3257,8 @@ function startInline(control) {
     if (save && field === 'title' && !value && before) window.orch.toast('A ticket needs a title. The old one is kept.', 'error');  // ORCH-185: never restore it silently
     else if (save && value !== before) await saveField(t, field, value);
     locks.delete(key);
-    render();
+    // O-08: a row picked from + Add is only held open while its box is; saved, it shows by its value
+    if (propsAdding.get(t.id)?.has(field)) propDrop(t.id, field); else render();
   };
   input.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !(MULTILINE.includes(field) && event.shiftKey)) { event.preventDefault(); finish(true); }
@@ -2844,7 +3342,10 @@ function pickDate(anchor, current, cb, withTime = false) {
   const r = anchor.getBoundingClientRect(), vw = document.documentElement.clientWidth || innerWidth, vh = document.documentElement.clientHeight || innerHeight;
   pop.style.top = Math.min(r.bottom + 6, Math.max(8, vh - pop.offsetHeight - 8)) + 'px';
   pop.style.left = Math.max(8, Math.min(r.left, vw - pop.offsetWidth - 8)) + 'px';
-  setTimeout(() => { document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', key, true); }, 0);
+  // Esc closes it from the moment it shows (it waited a tick with the outside click: a fast Esc found no listener and
+  // the calendar stayed open over + Add); only the outside click waits, so the click that opened it does not close it
+  document.addEventListener('keydown', key, true);
+  setTimeout(() => { if (!closed) document.addEventListener('mousedown', outside, true); }, 0);
   (pop.querySelector('.today, .sel') || pop.querySelector('.cal-x'))?.focus();
 }
 

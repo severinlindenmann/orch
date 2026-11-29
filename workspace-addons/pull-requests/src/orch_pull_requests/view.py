@@ -335,7 +335,7 @@ def queue_blocks(root, data: dict, alive: bool, now: float, tz: tzinfo | None = 
             mins = taken // 60
             check = {
                 "label": "Being checked",
-                "value": (f"Group of {len(running)}" if len(running) > 1 else "Checked alone")
+                "value": (f"Group of {len(running)}" if len(running) > 1 else "Checking 1 pull request")
                 if n_groups == 1
                 else f"{n_groups} groups · {len(running)} pull requests",
                 "active": True,
@@ -586,7 +586,27 @@ def build(
     flows = [b for b in queue_blocks(root, data, queue_alive, now, tz) if b["type"] == "flow" or every]
     charts = chart_blocks(root, data, now, tz)
     if every or flows or any(v for c in charts for x in c["series"] for v in x["values"]):
-        blocks += flows + charts
+        blocks += flows
+    needs = [row for key, row in rows if key[0] == NEEDS]
+    if needs:
+        blocks.append(
+            {
+                "type": "list",
+                "title": "Needs you",
+                "count": len(needs),
+                "items": [
+                    {
+                        "title": row["cells"]["pr"],
+                        "subtitle": row["cells"]["why"] or row["cells"]["state"],
+                        "link": row["link"],
+                        "tone": "needs-you",
+                    }
+                    for row in needs[:50]
+                ],
+            }
+        )
+    if every or flows or any(v for c in charts for x in c["series"] for v in x["values"]):
+        blocks += charts
     if every:
         nrepos = len({r.get("repo") for r in every})
         block = {

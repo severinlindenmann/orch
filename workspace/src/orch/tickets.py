@@ -449,30 +449,66 @@ def _root_of(p: Path) -> Path:
 _NAMELESS_STALE = 3.0
 
 
-def _break_stale(lock: Path) -> bool:
-    """Claim a stale lock by renaming it to a name only we know (atomic: just one waiter wins), then check
-    that what we took is really stale. If it was a fresh lock a faster waiter had just made, put it back."""
-    mine = lock.with_name(f"{lock.name}.{secrets.token_hex(4)}")
-    try:
-        os.replace(lock, mine)
-    except OSError:
+def _break_stale(lock: Path, _depth: int = 0, after: float | None = None) -> bool:
+    """Remove a lock whose writer is gone; True when this call removed it. Only one waiter at a time may do
+    that: it holds a marker next to the lock (`<lock>.take`, exclusive) and judges the lock again while it
+    holds it. A writer removes only its own lock, so the lock judged is the lock removed, and the lock's name
+    is never free in between: a waiter that judged a dead writer's lock a moment too early finds the next
+    writer's fresh lock under the marker and leaves it alone (ORCH-2369; the lock was renamed away and put
+    back before, and a third writer could make its own in that gap). A waiter killed while it holds the marker
+    leaves it behind; the marker is a lock like any other and is removed by the same rule.
+    after: a lock with an age limit (the relay inbox, the phone view state, ORCH-2411): it is also free once
+    it is older than `after` seconds, whoever is named in it (a holder that hangs never blocks for good)."""
+    marker = lock.with_name(f"{lock.name}.take")
+    for _ in range(2):
+        try:
+            fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except (FileExistsError, PermissionError):  # Windows: a marker being deleted refuses like this
+            if _depth >= 2 or not _break_stale(marker, _depth + 1):
+                return False  # another waiter is at it right now
+        except OSError:
+            return False
+    else:
         return False
     try:
         try:
-            holder = mine.read_text(encoding="utf-8")
-        except OSError:
-            holder = ""
-        named = bool(holder.strip())
-        if named and procs.owner_dead(holder):  # a live or unverifiable holder keeps it
-            return True
-        if not named and time.time() - mine.stat().st_mtime > _NAMELESS_STALE:
-            return True
-        with contextlib.suppress(OSError):
-            os.link(mine, lock)  # no-clobber put-back
+            os.write(fd, procs.own_token().encode())
+        finally:
+            os.close(fd)
+        holder = lock.read_text(encoding="utf-8", errors="replace").strip()
+        age = time.time() - lock.stat().st_mtime
+        if after is not None:
+            stale = age > after or (bool(holder) and procs.owner_dead(holder))
+        elif holder:
+            stale = procs.owner_dead(holder)  # a live or unverifiable holder keeps it
+        else:
+            stale = age > _NAMELESS_STALE
+        if stale:
+            procs.unlink(lock)
+        return stale
+    except OSError:
         return False
     finally:
         with contextlib.suppress(OSError):
-            mine.unlink()
+            procs.unlink(marker)
+
+
+def _left_behind(lock: Path, after: float, looked: dict[str, float]) -> bool:
+    """A cheap first look at a lock with an age limit, before _break_stale judges it again under the marker:
+    older than `after`, or its named holder is verifiably gone (asked at most every 0.5 s per holder: a wait
+    loop turns every 20 ms). A lock that cannot be read right now is not left behind."""
+    try:
+        age = time.time() - lock.stat().st_mtime
+        holder = lock.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return False
+    if age > after:
+        return True
+    if not holder or time.monotonic() - looked.get(holder, -1.0) < 0.5:
+        return False
+    looked[holder] = time.monotonic()
+    return procs.owner_dead(holder)
 
 
 @contextlib.contextmanager
@@ -558,7 +594,19 @@ def _locked(root: Path, tid: str, wait: float = 5.0):
         yield
     finally:
         with contextlib.suppress(OSError):
-            procs.unlink(lock)
+            if _names(lock, token):
+                procs.unlink(lock)
+
+
+def _names(lock: Path, token: bytes) -> bool:
+    """Is this lock still the caller's own? A writer never removes another writer's lock. A lock that can't
+    be read right now counts as its own (it made it, and nobody else removes a live writer's lock)."""
+    try:
+        return lock.read_bytes() == token
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
 
 
 def revision(ticket: dict) -> int:
@@ -1242,6 +1290,22 @@ def clean_by_name(name: str | None) -> str | None:
     return name
 
 
+SUMMARY_MAX = 200
+
+
+def clean_summary(text: str | None) -> str | None:
+    """The short line a helper gives with a long chat message (`--summary`): one line, 1 to 200 characters,
+    or None. Shown in place of the long text, which opens in full; orch never writes one itself."""
+    if text is None:
+        return None
+    line = " ".join(clean_untrusted(str(text)).split())
+    if not line:
+        return None
+    if len(line) > SUMMARY_MAX:
+        raise Refused(f"A short line has 1 to {SUMMARY_MAX} characters.")
+    return line
+
+
 def add_history(
     ticket: dict,
     by: str,
@@ -1252,6 +1316,7 @@ def add_history(
     at: str | None = None,
     mid: str | None = None,
     by_name: str | None = None,
+    summary: str | None = None,
 ) -> None:
     """THE one point where core appends a history line (contracts/history.md). chat=True marks a real Chat or
     group message (`chat_message: true`): the only lines the Chat shows. A chat line also gets a stable `id`
@@ -1266,8 +1331,13 @@ def add_history(
         name = clean_by_name(by_name)
         if name:
             entry["by_name"] = name
-    elif mid is not None or by_name is not None:
-        raise Refused("Only a chat line carries an id and a typed name.")
+        short = clean_summary(summary)
+        if short:
+            entry["summary"] = (
+                short  # the writer's own short line of a long message (O-19); never made by orch
+            )
+    elif mid is not None or by_name is not None or summary is not None:
+        raise Refused("Only a chat line carries an id, a typed name and a short line.")
     addon = _env_addon(by)
     if addon:
         entry["addon"] = addon
@@ -5349,6 +5419,19 @@ def wait(root: Path, tid: str, until: str | None, on: str | None, by: str, clear
             raise Refused("--clear cannot be combined with --until or --on.")
 
         def op(ticket):
+            from orch import parked
+
+            w, still = ticket.get("waiting_on"), _open_questions(ticket)
+            if (
+                still
+                and ticket["status"] == "waiting"
+                and isinstance(w, dict)
+                and w.get("kind") in parked.KINDS
+            ):
+                # ORCH-2431: brought back from parking with a question still open: it waits on that again
+                ticket["waiting_on"] = {"kind": "question", "ref": still[0]}
+                add_history(ticket, by, "Wait cleared")
+                return
             ticket["waiting_on"] = None
             if ticket["status"] == "waiting":
                 ticket["status"] = "active"
@@ -6005,14 +6088,26 @@ ATTACH_AUDIO = {
     "mp3": (b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"),
     "wav": (b"RIFF",),
 }
+# A file a helper made for the person (ORCH-2437): a presentation, a document, a spreadsheet, a PDF.
+# `orch ticket attach` keeps the original as it is, so the ticket shows the file that was asked for and not
+# only pictures of it. Nothing in it runs here: orch never opens it, the dashboard only lists it and hands
+# it out as a download. Only the command line takes these (`originals=True`); what a phone or another
+# workspace sends stays text, pictures and voice.
+ATTACH_ORIGINALS = {
+    "pptx": (b"PK\x03\x04",),
+    "docx": (b"PK\x03\x04",),
+    "xlsx": (b"PK\x03\x04",),
+    "pdf": (b"%PDF-",),
+}
 ATTACH_MAX = 25 * 1024 * 1024  # one attached file: the one limit (dashboard and Focus use it too)
 LONG_TEXT = 1500  # a text longer than this is kept as a file (note.md); the Note stays short
 PASTED_NAME = "note.md"
 
 
-def attach_name(hint) -> str:
+def attach_name(hint, originals: bool = False) -> str:
     """The file name the SERVER keeps: the base name of the hint only, safe characters, an allowed type.
-    A name from a browser or a phone is a hint, never a path."""
+    A name from a browser or a phone is a hint, never a path. `originals`: a file a helper made (a
+    presentation, a document, a spreadsheet, a PDF) is allowed too."""
     base = re.split(r"[\\/]", clean_untrusted(str(hint), 1000))[-1].strip().strip(". ")
     base = re.sub(r"[^A-Za-z0-9._ -]", "_", base)
     base = re.sub(r"\.{2,}", ".", base)
@@ -6020,7 +6115,14 @@ def attach_name(hint) -> str:
     ext = ext.lower()
     stem = stem.strip()[:80].strip(". ")
     allowed = ext in ATTACH_TEXT or ext in ATTACH_IMAGES or ext in ATTACH_AUDIO
+    if originals and ext in ATTACH_ORIGINALS:
+        allowed = True
     if not dot or not stem.strip("._ -") or not allowed:
+        if originals:
+            raise Refused(
+                "That kind of file cannot be attached. Text files, pictures, voice recordings, PDF, "
+                "PowerPoint, Word and Excel files (pptx, docx, xlsx) can."
+            )
         raise Refused("That kind of file cannot be attached. Text files, pictures and voice recordings can.")
     if stem.split(".")[0].lower() in _WIN_RESERVED:
         stem = "_" + stem
@@ -6035,7 +6137,10 @@ def _check_attach(name: str, data) -> str:
         raise Refused(
             f"That file is too big: a file is at most {ATTACH_MAX // (1024 * 1024)} MB. Pick a smaller one."
         )
-    if ext in ATTACH_IMAGES:
+    if ext in ATTACH_ORIGINALS:  # only reached when attach_name allowed it; kept byte for byte
+        if not data.startswith(ATTACH_ORIGINALS[ext]):
+            raise Refused("That file is not what its name says.")
+    elif ext in ATTACH_IMAGES:
         if not data.startswith(ATTACH_IMAGES[ext]) or (ext == "webp" and data[8:12] != b"WEBP"):
             raise Refused("That picture is not what its name says.")
     elif ext in ATTACH_AUDIO:
@@ -6109,6 +6214,7 @@ def attach(
     exact: str | None = None,
     folder: str | None = None,
     request: bool = False,
+    originals: bool = False,
 ) -> dict:
     """The file is written under gate -> ticket lock; the history line (its own lock) comes after.
     Keep `data` as a file in .orch/tickets/<id>/artifacts/ (name picked by attach_name; a clash gets
@@ -6122,7 +6228,7 @@ def attach(
     ticket_path(root, tid)
     with _locked(root, tid):
         _refuse_closed_agent(root, tid, by)  # before the file is written
-        res = _attach_write(root, tid, hint, data, exact, (folder,) if folder else ())
+        res = _attach_write(root, tid, hint, data, exact, (folder,) if folder else (), originals)
     text = f"Attached {res['name']}"
     # done before: only the history line may be missing (an earlier call was refused as busy after the file
     # was written); add it if it is not there
@@ -6183,9 +6289,11 @@ def note_results(root: Path, ticket: dict, by: str) -> None:
         add_history(ticket, by, RESULT_LINE + name, at=at)
 
 
-def _attach_write(root: Path, tid: str, hint, data: bytes, exact: str | None, sub: tuple = ()) -> dict:
+def _attach_write(
+    root: Path, tid: str, hint, data: bytes, exact: str | None, sub: tuple = (), originals: bool = False
+) -> dict:
     load(root, tid)  # the id has the shape of a ticket id and the ticket exists
-    name = attach_name(exact or hint)
+    name = attach_name(exact or hint, originals)
     if exact and name != exact:
         raise Refused("That file name is not allowed.")
     ext = _check_attach(name, data)

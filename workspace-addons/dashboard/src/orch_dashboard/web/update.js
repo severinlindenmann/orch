@@ -14,7 +14,7 @@
     var b = el("div", text, "orch-notice"); b.setAttribute("role", "status");
     b.className = "banner info orch-notice orch-update-banner"; b.style.cssText = "margin:8px 16px 0";
     if (changes) {  // after an update: where the list of changes is (Settings > About & updates)
-      var a = el("a", "What changed"); a.href = "#settings/about"; a.style.cssText = "margin-left:12px"; a.setAttribute("data-key", "update-changes-link");
+      var a = el("a", "All changes"); a.href = "#settings/about"; a.style.cssText = "margin-left:12px"; a.setAttribute("data-key", "update-changes-link");
       b.appendChild(a);
     }
     var x = el("button", "Got it"); x.type = "button"; x.style.cssText = "margin-left:12px"; x.onclick = function () { b.remove(); };

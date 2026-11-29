@@ -296,22 +296,11 @@ def _mark_seen(root: Path, mid: str) -> bool:
 
 
 def _break_stale(lock: Path) -> bool:
-    """Claim a stale lock by renaming it to a name only we know (atomic: one waiter wins), then check that
-    what we took is really old. A fresh lock a faster waiter just made is put back."""
-    mine = lock.with_name(f"{lock.name}.{secrets.token_hex(4)}")
-    try:
-        os.replace(lock, mine)
-    except OSError:
-        return False
-    try:
-        if time.time() - mine.stat().st_mtime > LOCK_STALE:
-            return True
-        with contextlib.suppress(OSError):
-            os.link(mine, lock)  # no-clobber put-back
-        return False
-    finally:
-        with contextlib.suppress(OSError):
-            mine.unlink()
+    """A lock left behind (its holder is gone, or it is older than LOCK_STALE) is taken over the way the
+    core's ticket lock is (tickets._break_stale, ORCH-2369): under a marker, judged again there, removed in
+    place. Before (ORCH-2411) it was renamed away and put back, and in that gap another writer could make a
+    lock of its own, so two held it."""
+    return tickets._break_stale(lock, after=LOCK_STALE)
 
 
 _WINDOWS = os.name == "nt"
@@ -323,7 +312,10 @@ def locked(root: Path, wait: float = 10.0, name: str = "relay.lock"):
     Only the owner removes it again (a token in the file), so a slow holder never frees a successor's lock."""
     lock = root / ".orch" / name
     lock.parent.mkdir(parents=True, exist_ok=True)
-    token = secrets.token_hex(8).encode()
+    from orch import procs
+
+    token = procs.lock_token()  # names its holder: a holder that died frees the lock at once
+    looked: dict[str, float] = {}
     end = time.monotonic() + wait
     while True:
         try:
@@ -340,11 +332,7 @@ def locked(root: Path, wait: float = 10.0, name: str = "relay.lock"):
                 raise Refused("The relay inbox is busy right now. Try again in a moment.") from None
             time.sleep(0.02)
         except FileExistsError:
-            try:
-                stale = time.time() - lock.stat().st_mtime > LOCK_STALE
-            except OSError:
-                continue
-            if stale and _break_stale(lock):
+            if tickets._left_behind(lock, LOCK_STALE, looked) and _break_stale(lock):
                 continue
             if time.monotonic() > end:
                 raise Refused("The relay inbox is busy right now. Try again in a moment.") from None
@@ -354,7 +342,7 @@ def locked(root: Path, wait: float = 10.0, name: str = "relay.lock"):
     finally:
         with contextlib.suppress(OSError):
             if lock.read_bytes() == token:
-                lock.unlink()
+                procs.unlink(lock)
 
 
 def _allows_path(root: Path) -> Path:
@@ -4138,6 +4126,8 @@ def _answered_ticket(root: Path, msg: dict) -> tuple[str, bool] | None:
             return t["id"], True
         if t.get("status") != "dropped" and _linked_to(root, t, frm):
             return t["id"], False
+    if topic := _open_topic(root, msg):
+        return topic, False
     # an answer (a reply link, or the sender's own ticket key) that reached none of ours: the one ticket
     # waiting on this workspace; a fresh message with neither stays in General (ORCH-1762)
     if msg.get("reply_to") or msg.get("ticket"):
@@ -4145,6 +4135,22 @@ def _answered_ticket(root: Path, msg: dict) -> tuple[str, bool] | None:
         if asked:
             return asked, False
     return None
+
+
+def _open_topic(root: Path, msg: dict) -> str | None:
+    """ORCH-2354 (owner 28 Nov: allow per ticket): the ticket here that stays open to the sender for the
+    sender's own ticket named in this message (chat._open_to, made when the person pressed Make ticket for
+    its request, or a task it handed over). Done tickets count: the next weekly request opens it again.
+    Dropped ones never. The newest one when there are several."""
+    pt = _peer_ticket(msg)
+    if pt is None:
+        return None
+    found = None
+    for t in tickets.list_all(root, ext="relay"):
+        r = (t.get("ext") or {}).get("relay") or {}
+        if r.get("peer_ticket") == pt[0] and r.get("from") == msg["from"] and t.get("status") != "dropped":
+            found = t["id"]
+    return found
 
 
 WAITING_ON_DAYS = 3

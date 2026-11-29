@@ -17,6 +17,8 @@ nothing is stored.
   #2385: plus one per row of work that stopped (stuck.rows: a pull request left open, an idle helper, a stuck
   ticket, a ticket the Reviewer was not sure about), as Home lists them; a "Reviewer not sure" row stands in
   for that ticket's Check card, so the ticket is counted once.
+  ORCH-2431: a parked ticket (parked.py: in Backlog, or waiting on a time, a ticket or something outside) is
+  never counted; it is In progress or Not started until it comes back.
 - progress / step: every task counts, a won't-do task too (it is finished, never "skipped"); the step is the
   task being done, else the first open one, "Step n of total".
 - helper / working: the helper state of a LIVE run only (runwatch's one helper state); a ticket marked Working
@@ -89,7 +91,8 @@ def _counts(ticket: dict) -> bool:
 def quiet(root, tickets: list[dict]) -> dict:
     """ORCH-1741: {"queue": [ids], "folded": [ids]}: the tickets in Review whose Check card does not show.
     queue = a linked pull request is open and waits or runs in the merge queue, or a helper is at work on it
-    (the queue woke it to repair the pull request); it comes back once the queue gives up on it. folded = the
+    (the queue woke it to repair the pull request), or its checks only just passed (FX-04: it waits to be
+    merged); it comes back once the queue gives up on it or the usual wait is over. folded = the
     ticket has another card already: an open question (the Check card follows once it is answered) or the
     "passed its checks but was not merged" row. Never raises: what cannot be read shows its card."""
     from orch import mergequeue, stuck
@@ -101,6 +104,10 @@ def quiet(root, tickets: list[dict]) -> dict:
         ready = stuck.unmerged_ids(root, tickets, queue)
     except Exception:  # noqa: BLE001 - no cache, no row: the Check card shows
         ready = set()
+    try:
+        merging = stuck.merging_ids(root, tickets, queue)  # FX-04: checks only just passed, on its way in
+    except Exception:  # noqa: BLE001 - as above
+        merging = set()
     for t in tickets:
         if not isinstance(t, dict) or not _counts(t) or t.get("status") != "review":
             continue
@@ -111,7 +118,7 @@ def quiet(root, tickets: list[dict]) -> dict:
             )
         except Exception:  # noqa: BLE001 - a broken run record or ref: the Check card shows
             held = False
-        if held:
+        if held or t["id"] in merging:
             out["queue"].append(t["id"])
         elif t["id"] in ready or core._open_questions(t):
             out["folded"].append(t["id"])
@@ -140,20 +147,24 @@ def needs_you_items(
     (the Review page's cards, review.stack) and [{ticket, question: None, start: True}] per failed start, in
     ticket order. hidden: `quiet` (the Check cards not shown)."""
     skip = set((hidden or {}).get("queue") or ()) | set((hidden or {}).get("folded") or ())
+    from orch import parked
+
+    awake = {t["id"] for t in parked.without([t for t in tickets if isinstance(t, dict) and _counts(t)])}
     by_ticket: dict[str, list[dict]] = {}
     for r in stopped_rows(stopped):
         by_ticket.setdefault(r["ticket"], []).append(r)
     out = []
     for t in tickets:
-        if not isinstance(t, dict) or not _counts(t):
-            continue
+        if not isinstance(t, dict) or not _counts(t) or t["id"] not in awake:
+            continue  # ORCH-2431: a parked ticket asks nothing now; its questions come back with it
         asked = 0
         if t.get("status") not in OPEN_DONE:
             for q in t.get("questions") or []:
                 if isinstance(q, dict) and q.get("answer") is None and isinstance(q.get("id"), str):
                     out.append({"ticket": t["id"], "question": q["id"]})
                     asked += 1
-        rows = by_ticket.get(t["id"], []) if t.get("status") not in OPEN_DONE else []
+        # ORCH-2431, one row per ticket: its own question is the row; else its first row of work that stopped
+        rows = by_ticket.get(t["id"], [])[:1] if t.get("status") not in OPEN_DONE and not asked else []
         for r in rows:
             out.append({"ticket": t["id"], "question": None, "stopped": r["kind"], "row": r["id"]})
         unsure = any(r["kind"] == "reviewer:unsure" for r in rows)  # that row is its Check card

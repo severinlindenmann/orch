@@ -567,3 +567,39 @@ def test_a_refused_row_says_where_and_the_report_can_go_without_content(proj, ru
     tf.write_text(json.dumps({"note": f"token {GH_TOKEN}"}))
     code, _, err = run("relay", "problem", "share", other["ref"])
     assert code == 2 and "--without-content" in err
+
+
+def _dash_report(proj, **body):
+    """The dashboard's Report a problem dialog, server side (diagapi.make_report), as the page sends it."""
+    import base64
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "workspace-addons" / "dashboard" / "src"))
+    diagapi = pytest.importorskip("orch_dashboard.diagapi")
+    tid = stuck(proj, title="Send the newsletter")
+    files = [{"name": n, "data": base64.b64encode(b).decode()} for n, b in body.pop("files", [])]
+    return diagapi.make_report(proj, {"ticket": tid, "note": "stuck since 10:00", "files": files, **body})
+
+
+def test_dashboard_report_ticked_by_default_goes_to_the_relay(proj, srv):
+    """ORCH-2434 O-03: with a relay connected the box starts ticked, so the page sends share=true."""
+    code, out = _dash_report(proj, share=True)
+    assert code == 200 and "share_error" not in out and out["shared"]["to"]
+    assert len(srv.problems) == 1 and srv.problems[0]["ref"] == out["ref"]
+
+
+def test_dashboard_report_unticked_stays_here(proj, srv):
+    """ORCH-2434 O-03: the person unticked the box: the page sends no share flag and nothing leaves."""
+    code, out = _dash_report(proj)
+    assert code == 200 and "shared" not in out and "share_error" not in out
+    assert Path(out["path"]).is_dir() and not srv.problems and not srv.blobs
+
+
+def test_dashboard_report_ticked_is_still_stopped_by_a_secret(proj, srv):
+    """ORCH-2434 O-03 / R5.2: ticked by default must not skip the secret check. The report stays here,
+    the person sees why, nothing reaches the relay and the secret is not echoed."""
+    key = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    code, out = _dash_report(proj, share=True, files=[("notes.txt", f"token {key}\n".encode())])
+    assert code == 200 and "shared" not in out and "nothing was sent" in out["share_error"]
+    assert key not in json.dumps(out) and Path(out["path"]).is_dir()
+    assert not srv.problems and not srv.blobs

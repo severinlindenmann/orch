@@ -46,6 +46,7 @@
   setInterval(tickUpdated, 20000);
 
   async function api(url, method = 'GET', body) {
+    const requestToken = token;
     let response;
     try {
       response = await fetch(url, {
@@ -54,6 +55,7 @@
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
       });
     } catch (_) { throw new Error('Could not connect. Check your connection and try again.'); }
+    if (requestToken !== token) throw unauthorized;
     if (response.status === 401) {
       const expired = verified;
       const hadToken = Boolean(token);
@@ -69,6 +71,7 @@
       throw unauthorized;
     }
     const data = response.status === 204 ? null : await response.json().catch(() => null);
+    if (requestToken !== token) throw unauthorized;
     if (response.status >= 500) throw Object.assign(new Error('Something went wrong on our side. Try again in a moment.'), { status: response.status });
     if (!response.ok) throw Object.assign(new Error(data?.message || 'Something went wrong. Try again.'), { status: response.status });
     return data;
@@ -110,7 +113,7 @@
     setSignedIn(false);
     showAlert('');
     document.querySelector('#crumb').textContent = 'Sign in';
-    view.innerHTML = `<form id="login-form" class="card pad login" novalidate><header class="page-heading"><h1>Sign in</h1><p class="muted">Enter your admin access key to manage workspaces, files and apps.</p></header><div class="field"><label for="admin-token">Admin access key</label><div class="password"><input id="admin-token" name="token" type="password" autocomplete="current-password" aria-describedby="login-error" ${message ? 'class="invalid" aria-invalid="true"' : ''}><button type="button" class="small quiet" id="pw-toggle" aria-pressed="false">Show</button></div><p class="field-error" id="login-error" role="alert" ${message ? '' : 'hidden'}>${esc(message)}</p></div><button class="primary" type="submit">Sign in</button></form>`;
+    view.innerHTML = `<form id="login-form" class="card pad login" novalidate><header class="page-heading"><h1>Sign in</h1><p class="muted">Enter your admin access key to manage workspaces, files and apps.</p></header><div class="field"><label for="admin-token">Access key</label><div class="password"><input id="admin-token" name="token" type="password" autocomplete="current-password" aria-describedby="login-error" ${message ? 'class="invalid" aria-invalid="true"' : ''}><button type="button" class="small quiet" id="pw-toggle" aria-pressed="false">Show</button></div><p class="field-error" id="login-error" role="alert" ${message ? '' : 'hidden'}>${esc(message)}</p></div><button class="primary" type="submit">Sign in</button></form>`;
     decorate(view);
     const input = document.querySelector('#admin-token');
     input.value = keep;
@@ -129,7 +132,7 @@
       if (!candidate) {
         input.classList.add('invalid'); input.setAttribute('aria-invalid', 'true');
         const err = document.querySelector('#login-error');
-        err.textContent = 'Enter your admin access key.'; err.hidden = false;
+        err.textContent = 'Enter your access key.'; err.hidden = false;
         input.focus();
         return;
       }
@@ -139,13 +142,16 @@
     });
   }
 
+  // PCX-01 (owner 28 Nov): the right `public` only lets this workspace put an app on the internet that opens without
+  // its access link. Where an app can be reached (internet or private network) is the app's own choice, a separate
+  // thing; "public" and "private" are words for reach, so this choice never uses them.
   function fields(workspace = {}, isNew = false) {
     const rights = workspace.rights || { permanent: false, files: true, apps: true, public: false };
     return `<div class="field"><label for="name">Workspace name</label><input id="name" name="name" value="${esc(workspace.name)}" maxlength="60" autocomplete="off" aria-describedby="name-error"><p class="field-error" id="name-error" role="alert" hidden></p></div>
       <div class="field"><label for="description">Description <span class="muted">(optional)</span></label><textarea id="description" name="description" maxlength="280" aria-describedby="description-error">${esc(workspace.description)}</textarea><p class="field-error" id="description-error" role="alert" hidden></p></div>
       <div class="field"><label for="tag-entry">Tags</label><input id="tags" name="tags" value="${esc((workspace.tags || []).join(', '))}" aria-describedby="tags-error"><p class="field-error" id="tags-error" role="alert" hidden></p></div>
       <fieldset><legend>What it can publish</legend>${[['permanent','Permanent files','kept until you remove them'],['files','Temporary files','removed after 7 days by default'],['apps','Apps','small web pages and tools']].map(([key,label,help]) => `<label class="check"><input name="${key}" type="checkbox" ${rights[key] ? 'checked' : ''}><span>${label}<small class="muted"> · ${help}</small></span></label>`).join('')}</fieldset>
-      <div class="field"><label for="sharing">Sharing</label><select id="sharing" name="public"><option value="false" ${!rights.public ? 'selected' : ''}>Private only</option><option value="true" ${rights.public ? 'selected' : ''}>Public links allowed</option></select><small class="muted">Private apps open only with their access link. Public apps can be opened by anyone.</small></div><p class="field-error form-error" role="alert" hidden></p>`;
+      <div class="field"><label for="sharing">Internet apps without an access link</label><select id="sharing" name="public" aria-describedby="sharing-help"><option value="false" ${!rights.public ? 'selected' : ''}>Not allowed</option><option value="true" ${rights.public ? 'selected' : ''}>Allowed</option></select><small class="muted" id="sharing-help">An app's network reach is chosen separately.</small></div><p class="field-error form-error" role="alert" hidden></p>`;
   }
 
   function bindTags(form) {
@@ -194,7 +200,7 @@
   }
 
   const checks = {
-    name: v => (v.trim() ? '' : 'Enter a name for this workspace.'),
+    name: v => (v.trim() ? '' : 'Enter a workspace name.'),
     description: v => (v.length > 280 ? 'Use at most 280 characters.' : /[\r\n]/.test(v) ? 'Keep it on one line.' : ''),
     tags: v => {
       const list = v.split(',').map(t => t.trim()).filter(Boolean);
@@ -237,7 +243,7 @@
     const p = w.pending, list = t => (t && t.length ? t.join(', ') : 'none');
     const line = (label, now, next) => `<span class="diff-label">${label}</span><span class="muted">${esc(now)}</span><span class="proposed">${esc(next)}</span>`;
     const special = /[^\x00-\x7f]/.test(p.description || '') ? '<p class="muted">Contains special characters.</p>' : '';
-    return `<section class="review review-body" data-review="${i}" role="group" aria-label="Change waiting for your approval for ${esc(w.name)}"><h3 tabindex="-1">${esc(w.name)} wants to change how it is described</h3><div class="review-diff"><span class="diff-corner"></span><span class="diff-head">Now</span><span class="diff-head">Proposed</span>${p.description !== null && p.description !== undefined && p.description !== (w.description || '') ? line('Description', w.description || 'none', p.description) : ''}${p.tags && list(p.tags) !== list(w.tags) ? line('Tags', list(w.tags), list(p.tags)) : ''}</div>${special}<p class="meta">The old text stays in use until you approve.</p><div class="actions"><button class="primary small" data-act="approve">Approve</button><button class="small" data-act="reject">Keep current</button></div><p class="review-result" role="alert">${esc(flash[w.id] || '')}</p></section>`;
+    return `<section class="review review-body" data-review="${i}" role="group" aria-label="Change needing your OK for ${esc(w.name)}"><h3 tabindex="-1">${esc(w.name)} wants to change how it is described</h3><div class="review-diff"><span class="diff-corner"></span><span class="diff-head">Now</span><span class="diff-head">Proposed</span>${p.description !== null && p.description !== undefined && p.description !== (w.description || '') ? line('Description', w.description || 'none', p.description) : ''}${p.tags && list(p.tags) !== list(w.tags) ? line('Tags', list(w.tags), list(p.tags)) : ''}</div>${special}<p class="meta">The old text stays in use until you confirm.</p><div class="actions"><button class="primary small" data-act="approve">Confirm</button><button class="small" data-act="reject">Keep current</button></div><p class="review-result" role="alert">${esc(flash[w.id] || '')}</p></section>`;
   }
 
   function bindReview(box, w) {
@@ -246,19 +252,19 @@
       if (box.dataset.busy) return;
       box.dataset.busy = '1';
       const label = button.textContent;
-      button.textContent = button.dataset.act === 'approve' ? 'Approving…' : 'Keeping…';
+      button.textContent = button.dataset.act === 'approve' ? 'Confirming…' : 'Keeping…';
       button.setAttribute('aria-busy', 'true');
       box.querySelectorAll('button').forEach(b => { b.disabled = true; });
       result.classList.remove('field-error');
       try {
         await api(`${path('workspaces', w.id)}/profile/${button.dataset.act}`, 'POST', { rev: w.pending.rev });
-        flash[w.id] = button.dataset.act === 'approve' ? 'Approved by you. The new text is now in use.' : 'Kept the current text.';
+        flash[w.id] = button.dataset.act === 'approve' ? 'Confirmed. The new text is now in use.' : 'Kept the current text.';
         await render();
         return;
       } catch (error) {
         if (error === unauthorized) return;
         if (error.status === 409) {
-          flash[w.id] = `${w.name} sent a newer version while you were looking. Check the text, then approve or reject.`;
+          flash[w.id] = `${w.name} sent a newer version while you were looking. Check the text, then confirm or keep the current text.`;
           await render();
           return;
         }
@@ -280,13 +286,16 @@
     const files = items.reduce((n, w) => n + (Number(w.files) || 0), 0);
     const apps = items.reduce((n, w) => n + (Number(w.apps) || 0), 0);
     const pending = items.filter(w => w.pending);
-    view.innerHTML = head('Your workspaces', items.length ? `${plural(items.length, 'workspace', 'workspaces')} · ${plural(files, 'encrypted file', 'encrypted files')} · ${plural(apps, 'app', 'apps')}` : '') +
-      (pending.length ? `<section class="card"><div class="card-h"><h2>Waiting for your approval<span class="muted"> · ${pending.length}</span></h2></div>${items.map((w,i) => w.pending ? reviewCard(w,i) : '').join('')}</section>` : '') +
-      (items.length ? `<section class="card"><div class="card-h"><h2>Workspaces<span class="muted"> · ${items.length}</span></h2></div>${items.map((w,i) => {
+    // P-001: the line over the list says only what needs the admin, as a link; empty: Nothing needs you.
+    const needs = !items.length ? '' : pending.length ? `<p class="meta" id="needs-line"><a href="#workspaces" class="quiet-link" data-jump-needs-ok>${pending.length === 1 ? '1 change needs' : `${pending.length} changes need`} your OK</a></p>` : '<p class="meta muted" id="needs-line">Nothing needs you</p>';
+    view.innerHTML = head('Workspaces', '') + needs +
+      (pending.length ? `<section class="card" id="needs-ok"><div class="card-h"><h2 tabindex="-1">Needs your OK<span class="muted"> · ${pending.length}</span></h2></div>${items.map((w,i) => w.pending ? reviewCard(w,i) : '').join('')}</section>` : '') +
+      (items.length ? `<section class="card"><div class="card-h"><h2>Workspaces<span class="muted"> · ${items.length}</span></h2><span class="meta muted">${esc(plural(files, 'encrypted file', 'encrypted files'))} · ${esc(plural(apps, 'app', 'apps'))}</span></div>${items.map((w,i) => {
         const r = w.rights || {};
-        const labels = [w.description || 'No description yet.', plural(Number(w.files)||0,'file','files'), plural(Number(w.apps)||0,'app','apps'), r.permanent && 'Permanent files', r.files && 'Temporary files', r.apps && 'Apps', r.public ? 'Public links allowed' : 'Private only'].filter(Boolean);
-        return `<div class="workspace-entry"><div class="card-row" data-row>${icon('workspace')}<div class="grow"><h3>${esc(w.name)} ${w.pending ? '<span class="chip outline">Waiting for your approval</span>' : ''}</h3><p class="meta">${esc(labels.join(' · '))}</p><div class="row">${(w.tags || []).map(t => `<span class="chip outline">${esc(t)}</span>`).join('')}</div>${!w.pending && flash[w.id] ? `<p class="review-done" role="status" tabindex="-1">${esc(flash[w.id])}</p>` : ''}</div><button class="small" data-edit="${i}" data-edit-id="${esc(w.id)}" aria-expanded="false" aria-label="Edit ${esc(w.name)}">Edit</button></div></div>`;
+        const labels = [plural(Number(w.files)||0,'file','files'), plural(Number(w.apps)||0,'app','apps'), r.permanent && 'Permanent files', r.files && 'Temporary files', r.apps && 'Apps', r.public ? 'Internet apps may open without an access link' : 'Internet apps require an access link'].filter(Boolean);
+        return `<div class="workspace-entry"><div class="card-row" data-row>${icon('workspace')}<div class="grow"><h3>${esc(w.name)} ${w.pending ? '<span class="chip outline">Needs your OK</span>' : ''}</h3><p class="meta">${esc(w.description || 'No description yet.')}</p><div class="row">${labels.map((label, index) => `<span class="chip ${r.public && index === labels.length - 1 ? 'warning' : 'outline'}">${esc(label)}</span>`).join('')}</div><div class="row">${(w.tags || []).map(t => `<span class="chip outline">${esc(t)}</span>`).join('')}</div>${!w.pending && flash[w.id] ? `<p class="review-done" role="status" tabindex="-1">${esc(flash[w.id])}</p>` : ''}</div><button class="small" data-edit="${i}" data-edit-id="${esc(w.id)}" aria-expanded="false" aria-label="Edit ${esc(w.name)}">Edit</button></div></div>`;
       }).join('')}</section>` : '<section class="card empty"><h2>No workspaces yet</h2><div class="actions space-top"><a class="button primary" href="#add">Add your first workspace</a></div></section>');
+    view.querySelector('[data-jump-needs-ok]')?.addEventListener('click', e => { e.preventDefault(); const h = view.querySelector('#needs-ok h2'); h?.scrollIntoView({ block: 'start' }); h?.focus(); });
     view.querySelectorAll('[data-review]').forEach(box => bindReview(box, items[Number(box.dataset.review)]));
     view.querySelectorAll('[data-edit]').forEach(button => button.addEventListener('click', () => edit(items[Number(button.dataset.edit)])));
     const done = view.querySelector('.review-done');
@@ -309,8 +318,9 @@
     const editor = document.createElement('div'); editor.id = 'editor'; editor.className = 'editor';
     button.closest('.workspace-entry').append(editor); button.setAttribute('aria-expanded', 'true');
     editingId = workspace.id;
-    editor.innerHTML = `<form class="form workspace-edit" novalidate><div class="field-spaced">${fields(workspace)}</div><div class="actions"><button class="primary" type="submit">Save changes</button><button class="quiet" type="button" data-cancel>Cancel</button></div><section class="danger-zone"><h3>Danger zone</h3><div class="actions"><button class="small" type="button" data-new-token>Make a new access key</button><button class="danger small" type="button" data-delete>Delete workspace</button></div></section></form>`;
+    editor.innerHTML = `<form class="form workspace-edit" novalidate><div class="field-spaced"><div class="field"><label for="workspace-id">Workspace ID</label><div class="row"><input id="workspace-id" readonly value="${esc(workspace.id)}"><button class="small" type="button" data-copy-id>Copy</button></div></div>${fields(workspace)}</div><div class="actions"><button class="primary" type="submit">Save changes</button><button class="quiet" type="button" data-cancel>Cancel</button></div><section class="danger-zone"><h3>Danger zone</h3><div class="actions"><button class="small" type="button" data-new-token>Replace access key</button><button class="danger small" type="button" data-delete>Remove workspace</button></div></section></form>`;
     const form = editor.querySelector('form');
+    form.querySelector('[data-copy-id]').addEventListener('click', () => copy(workspace.id));
     form.elements.name.focus();
     form.scrollIntoView({ block: 'nearest' });
     form.querySelector('[data-cancel]').addEventListener('click', () => closeEditor(workspace.id));
@@ -322,7 +332,7 @@
       await render(); notify('Workspace saved.');
     });
     form.querySelector('[data-new-token]').addEventListener('click', async () => {
-      if (!await confirmDialog('Make a new access key?', 'The current key stops working and you must reconnect this workspace.', 'Make new key')) return;
+      if (!await confirmDialog('Replace the access key?', 'The current key stops working and you must reconnect this workspace.', 'Replace access key')) return;
       void run(form, async () => {
         const result = await api(`${path('workspaces', workspace.id)}/token`, 'POST');
         readyData = { ...result, id: workspace.id, name: workspace.name, renewed: true };
@@ -330,8 +340,8 @@
       });
     });
     form.querySelector('[data-delete]').addEventListener('click', async () => {
-      if (!await confirmDialog(`Delete “${workspace.name}”?`, 'Its files and apps are removed. This cannot be undone.', 'Delete workspace')) return;
-      void run(form, async () => { await api(path('workspaces', workspace.id), 'DELETE'); editingId = ''; await render(); notify('Workspace deleted.'); });
+      if (!await confirmDialog(`Remove “${workspace.name}”?`, 'Its files and apps are removed. This cannot be undone.', 'Remove workspace')) return;
+      void run(form, async () => { await api(path('workspaces', workspace.id), 'DELETE'); editingId = ''; await render(); notify('Workspace removed.'); });
     });
   }
 
@@ -351,7 +361,7 @@
 
   function showReady() {
     if (!readyData) {
-      view.innerHTML = head('This setup link was already used', '') + '<p><a href="#workspaces">Back to workspaces</a></p>';
+      view.innerHTML = head('Setup details are no longer shown here', '') + '<p><a href="#workspaces">Back to workspaces</a></p>';
       return;
     }
     const name = readyData.name || 'Your workspace';
@@ -377,7 +387,7 @@
   function shared(value) {
     const date = new Date(value);
     if (!value || Number.isNaN(date.getTime())) return '';
-    return 'Shared ' + date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    return 'Shared ' + (window.UI?.stamp ? UI.stamp(value) : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }));
   }
   function size(bytes) {
     const value = Number(bytes);
@@ -403,12 +413,12 @@
     list.sort((a, b) => expMs(a.rows[0]) - expMs(b.rows[0]));
     const all = !next;
     const row = f => `<article class="item card-row" data-row>${icon('lock')}<div class="grow"><h3>${esc(size(f.size))} · ${esc(expiry(f.expires_at))}</h3><p class="meta">${esc(shared(f.created_at))}</p></div>${menu(`Manage this file from ${workspaceName(f.workspace)}`, `<button class="danger" data-delete="${esc(f.id)}">Delete…</button>`)}</article>`;
-    view.innerHTML = head('Encrypted files', '') + (items.length ? `<p class="meta">${all ? plural(items.length, 'file', 'files') : `Showing ${items.length} of ${total}`} · soonest to expire first</p>` : '') +
+    view.innerHTML = head('Files', 'File names and contents are encrypted. Not even the admin can read them.') + (items.length ? `<p class="meta">${all ? plural(items.length, 'file', 'files') : `Showing ${items.length} of ${total}`} · soonest to expire first</p>` : '') +
       (items.length ? `<section class="card">${list.map(g => {
         const count = all ? g.rows.length : Math.max(g.rows.length, Number(workspaces.find(w => w.id === g.id)?.files) || 0);
         const bytes = g.rows.reduce((n, f) => n + (Number(f.size) || 0), 0);
         return `<section class="flat-section"><div class="card-h"><h2>${esc(workspaceName(g.id))} <span class="meta">${esc(plural(count, 'file', 'files'))}${all ? ` · ${esc(size(bytes))}` : ''} · ${esc(expiry(g.rows[0].expires_at))}</span></h2></div><div class="fold-body">${g.rows.map(row).join('')}</div></section>`;
-      }).join('')}</section>${all ? '' : `<p class="load-more"><button class="small" id="more-files">Load more</button></p>`}` : '<section class="card empty"><h2>No files yet</h2></section>') + '<p class="section-note">File names and contents are encrypted. Not even the admin can read them.</p>';
+      }).join('')}</section>${all ? '' : `<p class="load-more"><button class="small" id="more-files">Load more</button></p>`}` : '<section class="card empty"><h2>No files yet</h2></section>');
     decorate(view);
     view.querySelector('#more-files')?.addEventListener('click', e => run(e.currentTarget.parentElement, async () => {
       const current = generation;
@@ -452,7 +462,7 @@
         return `<article class="app-card card-row" data-row>${icon('app')}<div class="grow"><h3>${esc(app.name)}</h3><p class="meta">${esc([workspaceName(app.workspace), app.reach === 'private' ? 'Private network' : 'Public', app.public ? 'open' : 'needs link', STACK[app.stack], STORE[app.store], expiry(app.expires_at)].filter(Boolean).join(' · '))}</p></div><span class="status ${app.status === 'running' ? 'running' : app.status === 'failed' ? 'failed' : ''}"><span class="dot" aria-hidden="true"></span>${esc(label)}</span>${main}${menu(`Manage ${app.name}`, `${app.status === 'stopped' ? '' : `<button data-app="${i}" data-action="restart">Restart</button>`}${app.status === 'running' ? `<button data-app="${i}" data-action="stop">Stop</button>` : ''}<button class="danger" data-app="${i}" data-action="delete">Delete…</button>`)}</article>`;
     };
     view.innerHTML = head('Apps', items.length ? summary : '') +
-      (items.length ? `<section class="card">${active.map(card).join('')}${stopped.length ? `<div class="card-h">Stopped · ${stopped.length}</div>${stopped.map(card).join('')}` : ''}</section>${next ? '<p class="load-more"><button id="more-apps">Load more</button></p>' : ''}` : '<section class="card empty"><h2>No apps yet</h2></section>');
+      (items.length ? `<section class="card">${active.map(card).join('')}${stopped.length ? `<div class="card-h">Stopped · ${stopped.length}</div>${stopped.map(card).join('')}` : ''}</section>${next ? '<p class="load-more"><button id="more-apps">Load more</button></p>' : ''}` : '<section class="card empty"><h2>No apps yet</h2><p>Apps published by your workspaces appear here.</p></section>');
     decorate(view);
     view.querySelector('#more-apps')?.addEventListener('click', e => run(e.currentTarget.parentElement, async () => {
       const current = generation;
@@ -501,7 +511,8 @@
     ];
     view.innerHTML = head('API reference', '') +
       `<section class="card"><div class="card-h"><h2>Server address</h2></div><div class="form-body"><code>${esc(address)}</code><pre>export ORCH_WORKSPACE='your-workspace-id'
-export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">${examples.map(([method,label,code]) => `<div class="flat-section"><div class="card-h"><span class="chip outline mono">${esc(method)}</span>${esc(label)}</div><div class="fold-body"><pre>${esc(code)}</pre></div></div>`).join('')}</section>`;
+export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">${examples.map(([method,label,code], i) => `<div class="flat-section"><div class="card-h"><span class="chip outline mono">${esc(method)}</span>${esc(label)}</div><div class="fold-body copy-wrap"><pre>${esc(code)}</pre><button class="small" data-example="${i}" aria-label="Copy ${esc(label.toLowerCase())} example">Copy</button></div></div>`).join('')}</section>`;
+    view.querySelectorAll('[data-example]').forEach(button => button.addEventListener('click', () => copy(examples[Number(button.dataset.example)][2])));
   }
 
   function loadingMarkup(route) {
@@ -544,7 +555,7 @@ export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">$
       if (route === 'api') showApi();
       if (route === 'workspaces') showWorkspaces(workspaces);
       if (route === 'add') {
-        view.innerHTML = head('Add a workspace', '') + `<form class="card form form-body" novalidate>${fields({}, true)}<div class="actions"><button class="primary" type="submit">Create workspace</button><a class="button quiet" href="#workspaces">Cancel</a></div></form>`;
+        view.innerHTML = head('Add workspace', '') + `<form class="card form form-body" novalidate>${fields({}, true)}<div class="actions"><button class="primary" type="submit">Create workspace</button><a class="button quiet" href="#workspaces">Cancel</a></div></form>`;
         const form = view.querySelector('form');
         form.elements.name.focus();
         bindSave(form, async body => {
@@ -597,6 +608,27 @@ export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">$
     if (b) { const open = b.getAttribute('aria-expanded') !== 'true'; closeMenus(); b.setAttribute('aria-expanded', String(open)); b.nextElementSibling.hidden = !open; }
     else closeMenus(e);
   });
+  function signOut() {
+    token = ''; verified = false; generation++; clearTimeout(skTimer);
+    readyData = null; workspaces = []; flash = {}; editingId = ''; afterRender = null;
+    lastUpdated = 0; document.querySelector('#updated').textContent = '';
+    try { sessionStorage.removeItem('orch_admin'); } catch (_) {}
+    document.cookie = 'orch_admin=; path=/; SameSite=Strict; Max-Age=0';
+    document.querySelectorAll('dialog[open]').forEach(d => orch.close(d));
+    document.querySelectorAll('.toast').forEach(t => t.remove());
+    login();
+  }
+  document.querySelector('#sign-out').addEventListener('click', signOut);
+  // Optional deployment metadata; never infer a sibling host or send it our key.
+  try {
+    const address = document.querySelector('meta[name="relay-admin-url"]')?.content;
+    const url = new URL(address);
+    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
+      const link = document.querySelector('#other-portal'); link.href = url.href; link.hidden = false;
+    }
+  } catch (_) { /* No configured admin address. */ }
+  // P-011: skip past the menu to the page title without changing the address.
+  document.querySelector('[data-skip]')?.addEventListener('click', e => { e.preventDefault(); const h = view.querySelector('h1'); (h || view).focus(); });
   document.querySelector('#menu-toggle').addEventListener('click', e => {
     const open = e.currentTarget.getAttribute('aria-expanded') !== 'true';
     e.currentTarget.setAttribute('aria-expanded', String(open)); document.querySelector('.sidebar').dataset.open = String(open);

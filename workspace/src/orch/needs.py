@@ -10,6 +10,8 @@ next call; saved rows come back with stale = true when the pull failed or the sa
 STALE_AFTER. An add-on that was late is not waited for the next time (ORCH-2289): its saved answer is shown
 at once and the background refresh alone asks it, until one refresh gets its answer quickly again. So
 `orch needs` takes about as long as its core part, however many add-ons are on.
+A parked ticket (parked.py: in Backlog, or waiting on a time, a ticket or something outside) gives no row at
+all, from the core or an add-on (ORCH-2431); `orch needs --parked` lists those.
 The core names no add-on.
 """
 
@@ -100,9 +102,9 @@ def _may_need(r: dict, live: set[str]) -> bool:
     )
 
 
-def _candidates(root: Path) -> list[dict]:
+def _candidates(root: Path, skip: set[str] | frozenset = frozenset()) -> list[dict]:
     """The tickets core_rows looks at, read in full, in list_all order: only those the index says may
-    need a person (ORCH-521: with 10,000 tickets reading every file took seconds)."""
+    need a person (ORCH-521: with 10,000 tickets reading every file took seconds). skip: the parked ones."""
     try:
         live = {
             e.name[:-5] for e in os.scandir(root / ".orch" / "run" / "tickets") if e.name.endswith(".json")
@@ -111,7 +113,7 @@ def _candidates(root: Path) -> list[dict]:
         live = set()
     out = []
     for r in ticketindex.rows(root):
-        if not _may_need(r, live):
+        if r["id"] in skip or not _may_need(r, live):
             continue
         try:
             t = tickets.load(root, r["id"])
@@ -125,8 +127,11 @@ def _candidates(root: Path) -> list[dict]:
 def core_rows(root: Path, now: str | None = None) -> list[dict]:
     now = now or _now()
     rows = []
-    seen = set()
-    shown = history.shown_json(root, _candidates(root))  # every person field as proven here
+    from orch import parked
+
+    resting = parked.ids(root, now)  # ORCH-2431: no row for these, whatever they hold
+    seen = set(resting)
+    shown = history.shown_json(root, _candidates(root, resting))  # every person field as proven here
     for t in shown:
         seen.add(t["id"])
         back = (t.get("work") or {}).get("bring_back") or {}
@@ -186,7 +191,11 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
             rows.append(_bring_back_row(item["ticket"], item["ticket"], item, now))
     from orch import stuck
 
-    rows += stuck.rows(root, shown)  # a pull request left open, a helper idle at its prompt
+    halted = stuck.rows(root, shown)  # a pull request left open, a helper idle at its prompt
+    # ORCH-2431, one row per ticket at most: a wait past its time gives way to the ticket's question or to
+    # its row of work that stopped (ORCH-1205 showed "check failed" and "wake time passed" side by side)
+    has_row = {r["ticket"] for r in [*rows, *halted] if r["kind"] != "overdue-wait"}
+    rows = [r for r in rows if r["kind"] != "overdue-wait" or r["ticket"] not in has_row] + halted
     from orch import health
 
     health.soon(root)  # tool logins: a stale result is checked again in the background (ORCH-44)
@@ -296,6 +305,9 @@ def _parse(name: str, out: str) -> list[dict] | None:
     return [x for x in (_valid_row(name, y) for y in data) if x]
 
 
+_OWN_SLOT = Path()  # marks: no slot of its own, the process already holds one (the background refresh)
+
+
 class _Pull(threading.Thread):
     """One add-on's `needs --json` in its own child, read by a daemon thread, so all add-ons and the core
     rows are made at the same time. `rows` is None until a good answer came; `stop()` ends a late child."""
@@ -308,9 +320,40 @@ class _Pull(threading.Thread):
         self._lock = threading.Lock()
         self._stopped = False
 
+    def _slot(self) -> Path | None:
+        """A slot of the workspace's background budget for this child (ORCH-2407), waited for until one is
+        free or this pull is stopped (its caller then answers from the saved rows). None: not started."""
+        from orch import procs
+
+        if procs.bg_depth() >= 2:  # the child of background work never starts one more
+            return None
+        if procs.bg_depth() == 1:  # the background refresh: its one child runs in the refresh's own slot
+            return _OWN_SLOT
+        end = time.monotonic() + PULL_TIMEOUT
+        while True:
+            slot = procs.bg_claim(self.root, "ask")
+            if slot is not None or self._stopped or time.monotonic() > end:
+                return slot
+            time.sleep(0.05)
+
     def run(self) -> None:
+        from orch import procs
+
+        slot = self._slot()
+        if slot is None:
+            return
+        try:
+            self._run(slot)
+        finally:
+            if slot is not _OWN_SLOT:
+                procs.bg_release(slot, self.proc.pid if self.proc is not None else None)
+
+    def _run(self, slot: Path) -> None:
+        from orch import procs
+
         env = {
             **os.environ,
+            procs.BG_DEPTH: str(procs.bg_depth() + 1),
             "ORCH_ADDON": self.name_,
             INSIDE: "1",
             "ORCH_ROOT": str(self.root),
@@ -338,6 +381,8 @@ class _Pull(threading.Thread):
                     errors="replace",
                     **own_group,
                 )
+                if slot is not _OWN_SLOT:
+                    procs.bg_bind(slot, self.proc.pid)
             out, _ = self.proc.communicate(timeout=PULL_TIMEOUT)
         except subprocess.TimeoutExpired:
             self.stop()
@@ -423,20 +468,27 @@ def _spawn_refresh(root: Path, name: str) -> bool:
                 mark.unlink()  # left by a refresh that never finished
         except OSError:
             pass
+        from orch import procs
+
+        if procs.bg_depth() >= 1:  # inside background work (ORCH-2407): no mark, no start
+            return False
         try:
             os.close(os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))  # one caller wins
         except FileExistsError:
             return False
-        from orch import procs
-
-        subprocess.Popen(
+        started = procs.background_start(
+            root,
             procs.orch_python_argv("needs", "--refresh-addon", name),
+            light=True,
             cwd=Path(os.path.realpath(tempfile.gettempdir())),
             env={**os.environ, "ORCH_ROOT": str(root)},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             **procs.background_popen_kwargs(),
         )
+        if not started:  # the pool of asked add-ons is used up: a later needs starts it
+            mark.unlink(missing_ok=True)
+            return False
         return True
     except Exception:  # noqa: BLE001  a refresh that cannot start never holds up needs
         return False
@@ -557,11 +609,19 @@ def needs(root: Path) -> list[dict]:
                 p.stop()
         raise
     seen = {r["id"] for r in core}
+    from orch import parked
+
+    resting: set[str] | None = None  # read only when an add-on names a ticket (not once per caller)
     answered = {(r["ticket"], r["answer"]["question"]) for r in core if "answer" in r}
     rows = list(core)
     for name, p in pulls.items():
         budget = FAST_BUDGET if _cache_path(root, name).is_file() else PULL_TIMEOUT + 1
         for r in _saved(root, name, p) if isinstance(p, list) else _settle(root, name, p, start + budget):
+            if r["ticket"] is not None:
+                if resting is None:
+                    resting = parked.ids(root)
+                if r["ticket"] in resting:
+                    continue  # ORCH-2431: an add-on's row on a parked ticket waits with it
             ans = r.get("answer")
             same_q = isinstance(ans, dict) and (r["ticket"], ans.get("question")) in answered
             if r["id"] in seen or same_q:

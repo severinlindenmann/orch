@@ -15,7 +15,7 @@ background = true
 
 [dashboard]
 label = "Skills"
-icon = "list"
+icon = "spark"
 order = 32
 
 [page]

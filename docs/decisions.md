@@ -106,3 +106,44 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   answers to pick (R2.4), with the next step; it was a hint since 25 Nov. Ideas to sort, cards and an add-on's own
   question (`--kind`) are not touched. A person's own question without answers keeps the hint: Factory's question to
   another workspace is asked by a person's click and answered in free words.
+- 2026-11-28 (ORCH-2407, owner: orch never overloads its computer): every background start of orch's own goes through
+  `procs.background_start`: at most `workspace.background_max` (default 4) at once per workspace, none while the
+  1-minute load per processor core is over `workspace.background_load` (default 1.5; Windows has no load, there only
+  the count), and a background process (`ORCH_BG_DEPTH` set) never starts another one. A skipped start is not an
+  error; a later command starts it. A start a person asked for is counted, never skipped. `orch doctor` names both.
+  The add-ons a command asks for their needs, and the refresh of a late one, are bounded by a pool of their own
+  (eight times `background_max`) and not by the load, so `orch needs` never waits behind background work.
+- 2026-11-28 (ORCH-2431, owner): a parked ticket (in Backlog, or waiting on a time, a ticket or something
+  outside) gives no row in `orch needs`, on Home or Review and is not in the Needs you number; its questions are kept
+  and come back when the wait ends, a person brings it back or it moves to To do. One rule (`orch/parked.py`) for
+  every surface; `orch needs --parked` and Home list what is parked. One row per ticket at most.
+- 2026-11-28 (ORCH-2409, follow-up of ORCH-2407): an add-on's long-running process (its service loop, the merge
+  queue's runner, sync's loop) starts through `procs.service_start`: never from inside orch's own background work,
+  and at most 32 at once per workspace. It is not held back by the load and is no task of the budget (a person's
+  `orch start` asked for it and nothing would start it later). Every other detached start of an add-on is named in
+  `workspace/tests/test_addon_power_limit.py` with the rule that bounds it; a new one fails that test.
+- 2026-11-28 (ORCH-2410): an `ORCH_HOME` that is not trusted (outside the account's home, inside the current folder
+  or a repo) is refused with what to do, in every mode. Before, a note went to stderr and the command ran on the
+  real `~/.orch-tool`; a folder that was asked for is used or refused, never replaced. `orch doctor` still answers
+  and names it as a problem. The Mac runner's wheel smoke gets its orch folder under the runner account's home.
+- 2026-11-28 (walk-28nov O-07, owner chose A): the ticket Overview is one compact screen: whose turn it is, In short,
+  the result files as rows, the tasks as one line, the last three events, Looks good / Send back under the result.
+  The full history is on the Activity tab only, the chat on Ticket chat only. This reverses the Overview history of
+  ORCH-777 (20 Nov).
+- 2026-11-28 (walk-28nov O-12 A, O-10 B, W-031 B): one compact task list, on the Tasks tab only; the Files tab is a
+  list with tags (Result, Evidence for task N, Added by you) and a click opens the file viewer, no tiles and no
+  preview pane; Properties has every label above its value and nothing folds (no "More", no "Show more").
+- 2026-11-28 (walk-28nov W-029, W-030 B, W-033 A, O-09 D): Done from the ticket's Actions menu or state word shows
+  the result with Looks good first when "I review the result" is on and a result is there (no confirm step); in the
+  Result a text, picture, table, page or PDF shows itself, code or data only when it is the only result, the rest
+  are rows; under a summary one computed line says when a linked pull request changed since ("Since then: …"), the
+  ticket's state never changes by it; `orch ticket attach` keeps a pptx, docx, xlsx or pdf as it is and the page
+  lists it and hands it out unchanged (no picture heuristic, nothing converted).
+- 2026-11-28 (owner's walk, O-01 D / ORCH-2433, CX-01, W-017, W-054 A): Home shows blocked work first (one line and
+  one action each), one line that opens Review instead of question and result cards, the numbers as one row and the
+  five newest finished titles; a paused automation and a full start line are calm notices, not blocked rows. A
+  Helpers row on a finished ticket is read once (Finished / still running / not known). A failing service shows on
+  Home only when work depends on it.
+- 2026-11-28 (owner's walk, O-13 / ORCH-2438, O-14 D / ORCH-2439, O-15 C, O-16 C, W-022 C): no button on a ticket row,
+  a group line or a Board card; each ends in one state mark. "Top tickets only" is a filter, off at first. Under
+  900 px of page area the list is the compact two-line rows. Board cards are two lines.

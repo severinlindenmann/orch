@@ -18,21 +18,24 @@ module.exports = {
     orch('ref', 'add', tid, PULL);
     orch('ticket', 'summary', tid, 'The poll is built; its pull request passed every check.');
     orch('ticket', 'status', tid, 'done');
-    // what orch last saw of the pull request (the stand-in gh answers the same when orch looks again)
+    // what orch last saw of the pull request (the stand-in gh answers the same when orch looks again). Its checks
+    // passed a day ago: one that only just passed still "waits to be merged" and is no row yet (FX-04, 28 Nov)
     const now = Date.now() / 1000;
     fs.writeFileSync(path.join(workspace, '.orch', 'run', 'pull-checks.json'), JSON.stringify({
-      pulls: { [PULL]: { state: 'OPEN', head: standins.head, green: true, at: now, green_since: now } }, asked_at: now }));
+      pulls: { [PULL]: { state: 'OPEN', head: standins.head, green: true, at: now, green_since: now - 86400 } }, asked_at: now }));
 
     await open('#home');
     await until(s => (s.needs || []).some(r => r.kind === 'helper:unmerged' && r.ticket === tid), 'the pull request waiting to be merged');
     await reload();
-    const merge = page.locator(`[data-key$="-act-Merge"]`).first();
+    // O-01 D (28 Nov): the row is in Home's "Blocked now" and its one button names the pull request ("Merge #7")
+    const merges = page.locator('main [data-key="blocked"]').getByRole('button', { name: /^Merge\b/ });
+    const merge = merges.first();
     await merge.waitFor({ timeout: 20000 }).catch(async () => { throw new Error('no Merge button on Home:\n' + (await text()).slice(0, 600)); });
     await act('pull.merge', () => merge.click());
     must(fs.existsSync(path.join(home, 'standin-merged')), 'the stand-in gh was never asked to merge');
     await until(s => !(s.needs || []).some(r => r.kind === 'helper:unmerged' && r.ticket === tid), 'the merged pull request leaving Home');
     await reload();
-    must(await page.locator(`[data-key$="-act-Merge"]`).count() === 0, 'the Merge row is still on Home after a reload');
+    must(await merges.count() === 0, 'the Merge row is still on Home after a reload');
     const refs = JSON.parse(orch('ticket', 'show', tid, '--json')).refs || [];
     must(refs.some(r => r.url === PULL && /merged/.test(JSON.stringify(r))), 'the ticket does not say its pull request is merged');
 

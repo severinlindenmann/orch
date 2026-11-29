@@ -1,5 +1,5 @@
 /* The shared file viewer: one wide dialog for every kind of ticket file (picture, PDF, web page, table, spreadsheet,
-   note, code, text or log, sound, video, archive). × Close, Esc and a click outside close it; ← → move between the
+   note, code, text or log, sound, video, archive). × Close and Esc close it (a click beside it does nothing, O-02); ← → move between the
    files of the list; Open in new tab, Download and Copy link are always there. Text is only ever added with
    textContent, a web page only inside a sandboxed frame. */
 (() => {
@@ -394,7 +394,7 @@
     const prev = btn('← Prev', 'outline sm', () => go(index - 1)), next = btn('Next →', 'outline sm', () => go(index + 1));
     right.append(prev, next); actions.append(left, right);
     // Full screen: the same dialog fills the window. The button says what it does; Esc leaves full screen first,
-    // and × Close, Esc (when not full screen) and a click outside still close the viewer.
+    // and × Close, Esc (when not full screen) still close the viewer.
     const fs = btn('Full screen', 'outline sm fv-fs', () => setFull(!d.classList.contains('fs')), {'aria-pressed': 'false'});
     head.append(fs);
     const setFull = on => {
@@ -420,7 +420,7 @@
     document.body.append(d);
 
     const go = i => { if (i >= 0 && i < files.length && i !== index) { index = i; draw(); } };
-    // × Close, Esc, a click outside, the focus trap and the focus going back to the opener come from the one shared
+    // × Close, Esc, the focus trap and the focus going back to the opener come from the one shared
     // close lifecycle (kit/overlay.js, ORCH-2060); the viewer only tidies up once that has settled.
     function close(restore = true) {
       if (done) return;
@@ -470,5 +470,23 @@
     (d.querySelector('.ui-overlay-close') || d).focus();
     return d;
   }
-  window.FileViewer = {open: show, thumb, kindOf, word: k => WORD[k], urlOf, stampOf, extOf, parseDelimited, renderMd};
+  // O-10 improved (owner, 28 Nov: "an option to big preview or list"): the same renderers in an area of a page (the
+  // ticket's Files › Big preview), no dialog. opts.files and opts.index as for open(); a picture shows the strip of the
+  // other pictures in files, and a click there calls opts.onGo(index). A later call on the same host wins.
+  function inline(host, opts) {
+    const files = opts.files || [], f = files[Math.max(0, Math.min(opts.index || 0, files.length - 1))];
+    const mine = host._fvToken = (host._fvToken || 0) + 1;
+    host.classList.add('fv-stage', 'fv-inline');
+    if (!f) { host.replaceChildren(); delete host.dataset.kind; return; }
+    const kind = kindOf(f.name);
+    host.dataset.kind = kind;
+    host.replaceChildren(el('div', 'fv-skeleton'));
+    const body = el('div', 'fv-body');
+    const ctx = {files, go: i => { if (i >= 0 && i < files.length && opts.onGo) opts.onGo(i); }, facts: t => { if (host._fvToken === mine && t && opts.onFacts) opts.onFacts(t); }};
+    const ready = () => { if (host._fvToken === mine) host.replaceChildren(body); };
+    const render = R[kind];
+    if (!render) { fail(body, f, f.size > 25 * 1048576, true); ready(); return; }
+    Promise.resolve().then(() => render(f, body, ctx)).then(ready).catch(e => { if (host._fvToken !== mine) return; const b = el('div', 'fv-body'); fail(b, f, e && e.large); host.replaceChildren(b); });
+  }
+  window.FileViewer = {open: show, inline, thumb, kindOf, word: k => WORD[k], urlOf, stampOf, extOf, parseDelimited, renderMd};
 })();

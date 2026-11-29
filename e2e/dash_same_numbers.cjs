@@ -71,6 +71,7 @@ function makeState() {
   const failing = s.tickets.find(t => t.key === 'PIL-55');
   const run = at => ({type: 'command', ref: 'make check', exit: 1, at});
   failing.checklist = [{id: 'c1', text: 'Check the backups', evidence: [run('2026-11-13T08:00:00Z'), run('2026-11-13T08:05:00Z')]}];
+  failing.status = 'active';  // ORCH-2431: in Backlog it would be parked and give no row (the core then counts none)
   s.needs.push({id: `core:failing:${failing.id}`, source: 'core', kind: 'helper:failing', ticket: failing.id, title: failing.title,
     text: 'The check failed 2 times in a row on the step "Check the backups".', tone: 'bad', since: '2026-11-13T08:05:00Z', cli: `orch ticket show ${failing.key}`});
   s.counts = coreCounts(s.tickets, s.runs, s.needs);
@@ -154,9 +155,11 @@ test('same numbers: every page shows the same count, date and state for the same
         card: card ? (card.querySelector('h2') || card).innerText.split('\n')[0] : '',
         all: (/All (\d+) tickets/.exec(t) || [])[1] || '',
         rows: [...main.querySelectorAll('[data-need-row]')].length,
-        // ORCH-476: every row of "Needs you" says how much of the number it carries; added up they are the title
-        weights: [...(card ? card.querySelectorAll('[data-counts]') : [])].map(e => Number(e.getAttribute('data-counts'))),
-        unweighed: card ? [...card.querySelectorAll('[data-need-row]')].filter(e => !e.closest('[data-counts]')).length : 0,
+        // ORCH-476, O-01 D (28 Nov): every row of "Blocked now" and the one Review line say how much of the number
+        // they carry; added up they are the Review badge
+        weights: [...main.querySelectorAll('[data-counts]')].map(e => Number(e.getAttribute('data-counts'))),
+        unweighed: [...main.querySelectorAll('[data-blocked]')].filter(e => !e.closest('[data-counts]')).length + (main.querySelector('[data-key="review-line"][data-counts]') ? 0 : 1),
+        asked: main.querySelectorAll('[data-need-row^="core:q:"], .answer-option').length,
         helperSum: document.querySelector('.helper-list .helper-sum')?.innerText.trim() || '',
         helperRows: [...document.querySelectorAll('.helper-list .helper-row')].map(r => ({
           title: r.querySelector('.helper-title')?.getAttribute('title') || '', meta: r.querySelector('.meta')?.innerText.trim() || '', state: r.dataset.state})),
@@ -167,7 +170,7 @@ test('same numbers: every page shows the same count, date and state for the same
     // ORCH-1616 (owner, less noise): the number shows in ONE place, the Review badge; Home's heading, the top bar,
     // the menu button and the Tickets header never repeat it
     noise('Home title', home.title);
-    noise('Home "Needs you" card', /\d/.test(home.card) ? home.card : '');
+    noise('Home "Blocked now" card', /\d/.test(home.card) ? home.card : '');
     noise('Home line under the heading', home.line[0] || '');  // ORCH-1616: the date alone, no counts
     noise('top bar', homeChrome.topBar);
     noise('menu button', /\d/.test(homeChrome.menuButton) ? homeChrome.menuButton : '');
@@ -176,22 +179,23 @@ test('same numbers: every page shows the same count, date and state for the same
 
     // ---- Review
     await visit('#review');
-    await page.waitForSelector('[data-review-queue] .review-row', {timeout: 10_000}).catch(() => null);
+    await page.waitForSelector('[data-review-queue][data-review-total]', {timeout: 10_000}).catch(() => null);
     const review = await page.evaluate(() => {
       const main = document.querySelector('main');
       // ORCH-2316 (R2 A): the line reads "N things need you."; older builds said "N things wait on you"
       return {line: (/(\d+) things? (?:needs?|waits?) (?:on )?you/.exec(main.innerText) || [])[0] || '', chrome: null,
         waiting: (document.querySelector('button[data-show="deck"] .meta')?.innerText || '').trim(),
-        queue: document.querySelectorAll('[data-review-queue] .review-row:not(.is-done)').length,
-        // ORCH-1616/1687: what the number counts but has no card (a helper that could not start) is listed above
+        // O-05 (28 Nov): the list shows five rows at a time and folds one cause into a row; its count is every waiting card
+        queue: Number(document.querySelector('[data-review-queue]')?.dataset.reviewTotal || 0),
+        // ORCH-1616/1687: what the number counts but has no card (a helper that could not start) is listed after the card
         extra: document.querySelectorAll('[data-key="review-extra"] [data-what]').length};
     });
     const reviewChrome = await page.evaluate(chrome);
     await page.screenshot({path: path.join(OUT, 'review.png')});
     note('needs you', 'Review line', int(review.line));
     note('needs you', 'Review Waiting tab (cards + rows listed above them, ORCH-2339)', int(review.waiting));
-    note('needs you', 'Review "All cards" rows waiting + rows listed above the cards', review.queue + review.extra);
-    note('needs you', 'Home "Needs you" rows added up', home.weights.reduce((a, b) => a + b, 0));
+    note('needs you', 'Review list count + rows listed after the card', review.queue + review.extra);
+    note('needs you', 'Home: blocked rows and the Review line added up', home.weights.reduce((a, b) => a + b, 0));
     noise('top bar (on Review)', reviewChrome.topBar);
     note('needs you', 'side menu Review badge (on Review)', int(reviewChrome.sideBadge));
 
@@ -261,10 +265,13 @@ test('same numbers: every page shows the same count, date and state for the same
     // ---- ORCH-476: the ticket page of the working helper: its progress line against its task rows and the words
     await visit('#ticket/' + state.tickets.find(t => t.key === 'PIL-2').id);
     const tasksPage = await page.evaluate(() => {
-      const card = document.querySelector('[data-key="progress"]');
-      // a task row ends with its word; the task the helper is on is its own row ("Your helper is working on this task")
-      const words = [...(card ? card.querySelectorAll('ol.task-list > li') : [])].map(li => li.classList.contains('current-task') ? 'Working' : (li.querySelector(':scope > .meta')?.innerText || '').trim());
-      return {line: card?.querySelector('.section-head .meta')?.innerText.trim() || '', words, skipped: /skipped/i.test(document.querySelector('main').innerText)};
+      // O-07 / O-12 (owner, 28 Nov): the Overview says the tasks in one line; the rows are on the Tasks tab (in the page, not shown)
+      const line = document.querySelector('[data-key^="overview-tasks-"]');
+      // O-12 improved (28 Nov, compact rows): a done task is its ticked box, a left-out one its struck row ("Won't do: why"
+      // in the grey line); only a task being worked on, or one whose check failed, still carries a word
+      const words = [...document.querySelectorAll('ol.tasks-list > li.task-row')].map(li => li.classList.contains('skipped') && /^Won't do/.test(li.querySelector('.task-snippet')?.textContent || '') ? "Won't do"
+        : li.querySelector(':scope > .task-check[aria-checked="true"]') ? 'Done' : (li.querySelector(':scope > .task-word')?.textContent || '').trim());
+      return {line: [...(line ? line.querySelectorAll(':scope > strong, :scope > .meta:not([data-key])') : [])].map(n => n.textContent.trim()).join(' · '), words, skipped: /skipped/i.test(document.querySelector('main').innerText)};
     });
     await page.screenshot({path: path.join(OUT, 'ticket-PIL-2-tasks.png')});
     // tabbar (phone bottom bar) is checked at 390 below
@@ -329,7 +336,8 @@ test('same numbers: every page shows the same count, date and state for the same
     }
     for (const key of Object.keys(SAMPLE)) if (!tickets.rows[key]) problems.push(`${key}: not in the Tickets list`);
     // ORCH-476: the number against the rows it stands for
-    if (home.unweighed) problems.push(`Home: ${home.unweighed} "Needs you" rows say nothing about the number`);
+    if (home.unweighed) problems.push(`Home: ${home.unweighed} blocked rows (or the Review line) say nothing about the number`);
+    if (home.asked) problems.push(`Home: ${home.asked} question cards or answer buttons; questions are on Review only (O-01 D)`);
     if (needs.value !== state.counts.needs_you.count) problems.push(`needs you: the pages show ${needs.value}, the core counts ${state.counts.needs_you.count}`);
     const pil2 = state.tickets.find(t => t.key === 'PIL-2'), pil80 = state.tickets.find(t => t.key === 'PIL-80');
     const step = state.counts.tickets[pil2.id].step, prog = state.counts.tickets[pil2.id].progress;
@@ -339,7 +347,8 @@ test('same numbers: every page shows the same count, date and state for the same
     else if (!row2.meta.startsWith(`Step ${step.n} of ${step.of}`)) problems.push(`Helpers: PIL-2 says "${row2.meta}", the core says Step ${step.n} of ${step.of}`);
     if (home.helperRows.some(r => r.title.startsWith('PIL-80'))) problems.push('Helpers: PIL-80 is listed as a helper but no process runs');
     if (int(home.helperSum) !== home.helperRows.length || home.helperRows.length !== state.counts.running) problems.push(`Helpers: the summary says "${home.helperSum}", ${home.helperRows.length} rows, the core counts ${state.counts.running} running`);
-    const want = [prog.done && prog.done + ' done', prog.wont_do && prog.wont_do + " won't do", prog.doing && prog.doing + ' in progress', prog.todo && prog.todo + ' to do'].filter(Boolean).join(' · ');
+    const openTasks = prog.done + prog.doing + prog.todo;
+    const want = [prog.done + ' of ' + openTasks + (openTasks === 1 ? ' task done' : ' tasks done'), prog.wont_do && prog.wont_do + " won't do"].filter(Boolean).join(' · ');
     if (tasksPage.line !== want) problems.push(`ticket page PIL-2: progress says "${tasksPage.line}", the core says "${want}"`);
     const byWord = w => tasksPage.words.filter(x => x === w).length;
     if (byWord('Done') !== prog.done || byWord("Won't do") !== prog.wont_do || byWord('Working') !== prog.doing) problems.push(`ticket page PIL-2: task rows ${JSON.stringify(tasksPage.words)} do not match its progress "${tasksPage.line}"`);

@@ -35,6 +35,9 @@ MAX_PULLS = 10  # pull requests per look
 FINISHED = ("review", "done", "dropped")
 GONE = ("merged", "closed", "not found")
 UNMERGED = "The pull request passed its checks but was not merged, and no helper is working on it."
+# FX-04 (owner, 28 Nov): a pull request that only just passed its checks is still on its way in (the helper or
+# the queue merges it within this time on a normal day): no row and no card until it is older than this.
+UNMERGED_WAIT = 30 * 60  # seconds since its checks passed (a default, not a setting)
 
 
 def _cache_path(root: Path) -> Path:
@@ -148,7 +151,8 @@ def _spawn_look(root: Path) -> None:
     from orch import procs
 
     env = {**os.environ, "ORCH_ROOT": str(root)}
-    subprocess.Popen(
+    procs.background_start(  # False = not now (busy, budget used up): the next needs starts the look
+        root,
         procs.orch_python_argv("needs", "--look-at-pulls"),
         cwd=Path(os.path.realpath(tempfile.gettempdir())),
         env=env,
@@ -167,11 +171,41 @@ def _ready(seen) -> bool:
     return isinstance(seen, dict) and seen.get("green") is True and seen.get("state") == "OPEN"
 
 
-def unmerged_ids(root: Path, tickets_: list[dict], queue: mergequeue.Queue | None = None) -> set[str]:
-    """ORCH-1741: the tickets that have the "passed its checks but was not merged" row, from the last look
-    only (GitHub is not asked). Their Check card gives way to that row: one card per ticket."""
+def _young(seen, now: float) -> bool:
+    """Its checks passed less than UNMERGED_WAIT ago (the time is known): it still waits to be merged."""
+    since = seen.get("green_since") if isinstance(seen, dict) else None
+    known = isinstance(since, (int, float)) and not isinstance(since, bool)
+    return known and 0 <= now - since < UNMERGED_WAIT
+
+
+def merging_ids(
+    root: Path, tickets_: list[dict], queue: mergequeue.Queue | None = None, now: float | None = None
+) -> set[str]:
+    """FX-04: the tickets whose open pull request passed its checks less than UNMERGED_WAIT ago, with no
+    older one left open: they wait to be merged and need nobody yet. From the last look only."""
+    now = time.time() if now is None else now
     pulls = _read(root).get("pulls") or {}
-    return {t["id"] for t, _, url in _left_open(root, tickets_, queue) if _ready(pulls.get(url))}
+    young, old = set(), set()
+    for t, _, url in _left_open(root, tickets_, queue):
+        seen = pulls.get(url)
+        if _ready(seen):
+            (young if _young(seen, now) else old).add(t["id"])
+    return young - old
+
+
+def unmerged_ids(
+    root: Path, tickets_: list[dict], queue: mergequeue.Queue | None = None, now: float | None = None
+) -> set[str]:
+    """ORCH-1741: the tickets that have the "passed its checks but was not merged" row, from the last look
+    only (GitHub is not asked). Their Check card gives way to that row: one card per ticket. FX-04: not one
+    whose checks only just passed (merging_ids)."""
+    now = time.time() if now is None else now
+    pulls = _read(root).get("pulls") or {}
+    return {
+        t["id"]
+        for t, _, url in _left_open(root, tickets_, queue)
+        if _ready(pulls.get(url)) and not _young(pulls.get(url), now)
+    }
 
 
 def _unmerged_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
@@ -185,8 +219,8 @@ def _unmerged_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
         seen = pulls.get(url) if isinstance(pulls.get(url), dict) else None
         if seen is None or now - float(seen.get("at") or 0) >= CHECK_EVERY:
             due = True
-        if not _ready(seen):
-            continue
+        if not _ready(seen) or _young(seen, now):
+            continue  # FX-04: checks that only just passed still wait to be merged: no row yet
         tid = t["id"]
         if any(r["ticket"] == tid for r in rows):
             continue  # one row per ticket: its first pull request that is ready
@@ -202,7 +236,8 @@ def _unmerged_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
                 "tone": "needs-you",
                 "since": _iso(float(seen.get("green_since") or seen.get("at") or now)),
                 "cli": f"orch run start {key}",
-                "pull": {"url": url, "head": seen["head"]},
+                # W-040: when GitHub was last asked (the card says how fresh its "checks passed" is)
+                "pull": {"url": url, "head": seen["head"], "checked_at": _iso(float(seen.get("at") or now))},
                 "helper": helper,
             }
         )
@@ -370,25 +405,50 @@ def _unsure_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
     return rows
 
 
+def _not_parked(tickets_: list[dict]) -> list[dict]:
+    from orch import parked
+
+    try:
+        return parked.without(tickets_)
+    except Exception:  # noqa: BLE001 - what waits for a person must always be listed
+        return tickets_
+
+
+def _one_per_ticket(rows_: list[dict], tickets_: list[dict]) -> list[dict]:
+    """ORCH-2431: one row per ticket at most. A ticket whose own question waits has that question as its
+    row; of several rows of work that stopped the first stays (a helper waiting for an OK, a failing step,
+    the Reviewer not sure, a pull request left open, an idle helper)."""
+    asked = {t.get("id") for t in tickets_ if isinstance(t, dict) and _open_question(t)}
+    out, seen = [], set(asked)
+    for r in rows_:
+        if r["ticket"] not in seen:
+            seen.add(r["ticket"])
+            out.append(r)
+    return out
+
+
 def stuck_rows(root: Path, tickets_: list[dict], now: float | None = None) -> list[dict]:
-    """Only the stuck tickets (STUCK_KINDS), for the phone. Never raises."""
+    """Only the stuck tickets (STUCK_KINDS), for the phone. Never raises. A parked ticket (parked.py) gives
+    no row (ORCH-2431)."""
     now = time.time() if now is None else now
+    tickets_ = _not_parked(tickets_)
     out: list[dict] = []
     for make in (_permission_rows, _failing_rows, _unsure_rows):
         try:
             out += make(root, tickets_, now)
         except Exception:  # noqa: BLE001, S112 - what waits for a person must always be listed
             continue
-    return out
+    return _one_per_ticket(out, tickets_)
 
 
 def rows(root: Path, tickets_: list[dict], now: float | None = None) -> list[dict]:
     """The rows for `orch needs`. A broken run record or cache never breaks the list."""
     now = time.time() if now is None else now
+    tickets_ = _not_parked(tickets_)
     out: list[dict] = stuck_rows(root, tickets_, now)
     for make in (_unmerged_rows, _idle_rows):
         try:
             out += make(root, tickets_, now)
         except Exception:  # noqa: BLE001, S112 - what waits for a person must always be listed
             continue
-    return out
+    return _one_per_ticket(out, tickets_)
