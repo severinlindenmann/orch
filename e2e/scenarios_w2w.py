@@ -610,6 +610,27 @@ def sim(e):
     info = {"link": r.json()["link"], "relay": e.rel.url, "ws": n.ids[M], "ids": n.ids, "tmp": str(e.tmp),
             "pid": os.getpid()}
     (ctl / "info.json").write_text(json.dumps(info))
+
+    def diag(ws: str = M) -> str:
+        """What a failed step of the walk needs to be understood from its message alone: the workspace's
+        tickets, its contacts (accepted or not), what its last pull said and the newest messages at the relay."""
+        d: dict = {"tickets": [(t["id"], t.get("title"), t.get("status"), bool(t.get("general"))) for t in n.tickets(ws)]}
+        for key, args in (("inbox", ("relay", "inbox")), ("contacts", ("relay", "contacts", "list", "--json"))):
+            try:
+                rc, out, err = e.orch(ws, *args)
+                d[key] = (out + err)[-900:]
+            except Exception as x:  # noqa: BLE001 - a diagnosis never fails the step that asks for it
+                d[key] = f"failed: {x}"
+        try:
+            items = e.rel.admin.call("GET", "/admin/api/messages").json()
+            items = items.get("items", items) if isinstance(items, dict) else items
+            d["relay"] = [{k: m.get(k) for k in ("id", "from", "to", "type", "ticket", "state", "status") if m.get(k)}
+                          | {"text": str((m.get("body") or {}).get("text"))[:60]} for m in (list(items)[:6] + list(items)[6:][-6:])]
+        except Exception as x:  # noqa: BLE001
+            d["relay"] = f"failed: {x}"
+        return json.dumps(d)[:4000]
+
     scope = {"e": e, "S": {}, "n": n, "ids": n.ids, "M": M, "F": F, "P": P, "info": info, "tick": n.tick, "json": json,
+             "diag": diag,
              "hand_over": lambda ticket, title, *checks: _hand_over(n, ticket, title, *checks)}
     return serve(ctl, scope)

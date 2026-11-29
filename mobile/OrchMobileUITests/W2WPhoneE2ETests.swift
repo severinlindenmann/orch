@@ -162,6 +162,7 @@ final class W2WPhoneE2ETests: XCTestCase {
         let title = "Get the plant list \(Int(Date().timeIntervalSince1970) % 100000)"
         type(app, "topic-field", title, send: "topic-start")
         _ = text(app, "Getting started").waitForExistence(timeout: 30)   // the topic left the phone
+        shot("03b-topic-sent")
         let tid = host("""
         import time
         ts = []
@@ -172,7 +173,7 @@ final class W2WPhoneE2ETests: XCTestCase {
                 break
             time.sleep(3)
         S['t'] = ts[0]['id'] if len(ts) == 1 else ''
-        out = S['t'] or ('none: ' + str(len(ts)))
+        out = S['t'] or ('none: ' + str(len(ts)) + ' ' + diag())
         """)
         XCTAssertTrue(tid.hasPrefix("t_"), "the topic became exactly one ticket in Management: \(tid)")
         let handed = host("""
