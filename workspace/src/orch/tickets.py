@@ -4065,13 +4065,20 @@ def _wont_do_yes(q: dict, ans: str) -> bool:
     return bool(canon.fullmatch(text.strip())) and bool(yeses) and (said in yeses or said == "yes")
 
 
-def _output_tail(root: Path, source: str | None) -> str | None:
-    """The last TAIL_MAX characters of a plain log file inside the workspace, control characters removed. Only
-    read as text, never run. All file rules live in saferead.safe_read_tail (no stdin, no dotfiles, no
-    links)."""
+def _output_tail(root: Path, source: str | None, tid: str | None = None) -> str | None:
+    """The last TAIL_MAX characters of a plain log file inside the workspace, or inside this ticket's own
+    working copy (ORCH-2511: a helper that works in the copy writes its logs there; the copy only, never
+    another ticket's), control characters removed. Only read as text, never run. All file rules live in
+    saferead.safe_read_tail (no stdin, no dotfiles, no links) and hold inside the copy as well."""
     if source is None:
         return None
-    data = saferead.safe_read_tail(root, source, 8192)
+    base = root
+    own = _own_copy(root, tid) if tid else None
+    if own is not None:
+        real = Path(os.path.realpath(Path.cwd() / source))  # where the file really is (a link is followed)
+        if real.is_relative_to(own) and not real.is_relative_to(Path(root).resolve()):
+            base = own
+    data = saferead.safe_read_tail(base, source, 8192)
     return clean_untrusted(data.decode("utf-8", "replace"), 100_000)[-TAIL_MAX:]
 
 
@@ -4102,7 +4109,7 @@ def check_record(
     sig = filesig.files_sig(root)
     if sig:
         ev["files_sig"] = sig
-    tail = _output_tail(root, output)
+    tail = _output_tail(root, output, tid)
     if tail:
         ev["output_tail"] = tail
     refuse_secret_in_evidence(root, [{"type": "command", "ref": cmd}, ev])  # as given and as it would be kept
