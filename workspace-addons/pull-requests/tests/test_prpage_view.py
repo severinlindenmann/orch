@@ -341,11 +341,22 @@ def test_an_empty_queue_still_says_where_it_is(prws):
     assert "up to 10 pull requests" in v["blocks"][-1]["text"]
 
 
-def test_a_queue_that_does_not_run_says_so(prws):
+def test_a_queue_that_does_not_run_says_so_once_someone_waited(prws):
+    from orch_pull_requests import store
+
+    _queue(prws, 1)
+    rows = store.read(prws)
+    late = _t(rows[0]["added"]) + view.START_GRACE + 5
+    v = valid(view.build(prws, running=True, queue_alive=False, now=late))
+    check = v["blocks"][0]["stages"][0]
+    assert check["tone"] == "warn" and check["text"] == view.STOPPED
+
+
+def test_a_pull_request_that_just_joined_is_no_warning(prws):
     _queue(prws, 1)
     v = valid(view.build(prws, running=True, queue_alive=False))
     check = v["blocks"][0]["stages"][0]
-    assert check["tone"] == "warn" and check["text"].startswith("The merge queue is not running")
+    assert "tone" not in check and check["text"] == "The next group starts by itself."
 
 
 def test_no_raw_address_in_the_reasons(prws):
