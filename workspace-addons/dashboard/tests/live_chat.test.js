@@ -158,14 +158,14 @@ test('a Chat line a person wrote shows once, though orch also queued it for the 
   assert.equal(rows.length, 1);
 });
 
-test('ORCH-2203: one-line code blocks, code lines and !commands become commands; several lines stay text', () => {
+test('ORCH-2203: one-line code blocks, code lines and !commands become commands; several lines retain Markdown code fences', () => {
   const p = x => plain(C.liveChatParts(x));
   assert.deepEqual(p('Start it with:\n```\ndatabricks jobs run-now 5 --profile x\n```\nThen wait.'),
     [{t: 'text', text: 'Start it with:'}, {t: 'cmd', text: 'databricks jobs run-now 5 --profile x'}, {t: 'text', text: 'Then wait.'}]);
   assert.deepEqual(p('Run\n`npm test`'), [{t: 'text', text: 'Run'}, {t: 'cmd', text: 'npm test'}]);
   assert.deepEqual(p('!git status'), [{t: 'cmd', text: '!git status'}]);
   assert.deepEqual(p('Use `npm test` here'), [{t: 'text', text: 'Use `npm test` here'}]);
-  assert.deepEqual(p('```\na\nb\n```'), [{t: 'text', text: 'a\nb'}]);
+  assert.deepEqual(p('```\na\nb\n```'), [{t: 'text', text: '```\na\nb\n```'}]);
   assert.deepEqual(p('plain words'), [{t: 'text', text: 'plain words'}]);
   assert.deepEqual(p('```\nunclosed'), [{t: 'text', text: '```\nunclosed'}]);
 });

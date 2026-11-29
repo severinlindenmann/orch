@@ -2367,11 +2367,13 @@ function deviceLinkCard() {
         h('p', {}, 'Scan the code or copy the link to your other device. Both devices need access to this workspace’s network.'),
         h('p', {className:'meta'}, 'Valid for ' + Math.ceil(data.valid_seconds / 60) + ' minutes, once. Creating another link replaces this one.'), link);
       const svg = window.OrchQR?.svg(url.href);
-      if (svg) { const qr = h('div', {className:'device-qr', role:'img', 'aria-label':'Scan to open the dashboard'}); qr.innerHTML = svg; body.append(qr); }
-      const dialog = h('dialog', {className:'dialog dialog-fit'}, h('h2', {}, 'Open on another device'), body,
-        h('div', {className:'dialog-actions'}, close, copy));
+      if (svg) { const qr = h('div', {className:'device-qr', role:'img', 'aria-label':'Scan to open the dashboard'}); qr.append(svg); body.append(qr); }
+      const dialog = h('dialog', {className:'dialog dialog-fit', 'aria-labelledby':'device-link-title'}, h('h2', {id:'device-link-title'}, 'Open on another device'), body,
+        h('div', {className:'actions'}, close, copy));
       close.onclick = () => window.orch.close(dialog);
       dialog.addEventListener('close', () => dialog.remove(), {once:true});
+      button.disabled = false; button.textContent = 'Create sign-in link';
+      button.focus();
       document.body.append(dialog); window.orch.open(dialog);
     } catch (error) { window.orch.toast(error.message, 'error'); }
     finally { button.disabled = false; button.textContent = 'Create sign-in link'; }

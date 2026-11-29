@@ -1942,10 +1942,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(503, b"The link could not be made. Try again.", "text/plain")
         return self._send(
             200,
-            json.dumps({"fragment": "#launch=" + token,
-                        "base": pagelaunch.remote_base(self.root, "dashboard"),
-                        "valid_seconds": pagelaunch.PRINTED_LIFE}).encode(),
-            "application/json", {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+            json.dumps(
+                {
+                    "fragment": "#launch=" + token,
+                    "base": pagelaunch.remote_base(self.root, "dashboard"),
+                    "valid_seconds": pagelaunch.PRINTED_LIFE,
+                }
+            ).encode(),
+            "application/json",
+            {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 
     def _session_post(self):

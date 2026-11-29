@@ -154,3 +154,5 @@ document.addEventListener('click', e => {
  q('#g-bulk-busy').append(UI.bulkBar({label:'Selected tickets, saving (sample)',busy:'Saving 2 of 5…',actions:acts(),clear:{label:'Clear'}}))}}
 
 if(document.getElementById('safe-prose-sample')) document.getElementById('safe-prose-sample').append(FileViewer.renderMd('## Preview ready\n\n- **Open** https://example.org/preview\n- [Read the notes](https://example.org/notes)\n\n`orch services list`\n\n<script> is text, never code.'));
+
+if(document.getElementById('device-qr-sample')) document.getElementById('device-qr-sample').append(OrchQR.svg('https://example.org/'));

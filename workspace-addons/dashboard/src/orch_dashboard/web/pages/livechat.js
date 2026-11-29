@@ -88,7 +88,7 @@ function liveChatParts(text) {
       const inner = lines.slice(i + 1, end).map(x => x.trim()).filter(Boolean);
       flush();
       if (inner.length === 1 && liveCmdOk(inner[0])) out.push({t:'cmd', text:inner[0]});
-      else if (inner.length) out.push({t:'text', text:inner.join('\n')});
+      else if (inner.length) out.push({t:'text', text:lines.slice(i, end + 1).join('\n')});
       i = end;
       continue;
     }
