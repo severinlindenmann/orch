@@ -2452,7 +2452,7 @@ def main(argv: list[str] | None = None, watchdog=None) -> int:
         diag.new_trace(os.environ.get("TRACEPARENT"))
         from orch import holders
 
-        holders.cli_mode()  # ORCH-2510: a ticket write by an agent outside a run notes its session
+        holders.cli_mode(holders.works_ticket(argv))  # ORCH-2510: an outside session working a ticket
         help_requested = "-h" in argv or "--help" in argv or not argv
         lines = addons.help_lines(root) if help_requested else None
         on = (

@@ -84,6 +84,12 @@ def _live(proj, tid, pid, idle_for=50, state="idle", run="r_test1234", agent="ge
     )
 
 
+def _note(proj, tid, by="agent:copilot"):
+    """The outside session works the ticket (as its `orch check …` would)."""
+    holders.cli_mode(True)
+    holders.touch(proj, tid, by)
+
+
 def _person(monkeypatch):
     """From here on the caller is the person on the dashboard (no agent tool)."""
     monkeypatch.setattr(tickets, "agent_tool", lambda: None)
@@ -120,7 +126,7 @@ def test_the_session_itself_may_hand_its_ticket_to_a_helper(proj, run, new_ticke
 def test_no_note_inside_a_run_or_without_a_visible_agent_process(proj, run, new_ticket, outside, monkeypatch):
     tid = new_ticket()
     monkeypatch.setenv("ORCH_RUN", "r_abc12345")
-    holders.touch(proj, tid, "agent:claude")
+    _note(proj, tid, "agent:claude")
     monkeypatch.delenv("ORCH_RUN")
     monkeypatch.setattr(holders, "agent_process", lambda tool, table=None: None)
     holders.touch(proj, tid, "agent:claude")
@@ -129,7 +135,7 @@ def test_no_note_inside_a_run_or_without_a_visible_agent_process(proj, run, new_
 
 def test_a_note_older_than_the_hold_time_holds_nothing(proj, new_ticket, outside, monkeypatch):
     tid = new_ticket()
-    holders.touch(proj, tid, "agent:copilot")
+    _note(proj, tid)
     _person(monkeypatch)
     assert holders.holder(proj, tid) is not None
     assert holders.holder(proj, tid, now=time.time() + holders.HOLD_SECONDS + 1) is None
@@ -137,7 +143,7 @@ def test_a_note_older_than_the_hold_time_holds_nothing(proj, new_ticket, outside
 
 def test_a_reused_pid_is_not_the_session(proj, new_ticket, outside, monkeypatch):
     tid = new_ticket()
-    holders.touch(proj, tid, "agent:copilot")
+    _note(proj, tid)
     _person(monkeypatch)
     data = holders._read(proj)
     data[tid]["pid_started"] = "2001-01-01T00:00:00Z"
@@ -147,7 +153,7 @@ def test_a_reused_pid_is_not_the_session(proj, new_ticket, outside, monkeypatch)
 
 def test_the_waiting_line_skips_a_held_ticket(proj, new_ticket, outside, monkeypatch, starts):
     tid = new_ticket()
-    holders.touch(proj, tid, "agent:copilot")
+    _note(proj, tid)
     _person(monkeypatch)
     runs.pending_add(proj, tid, "human:tester", "event", "start", "slots")
     assert runs_live.start_waiting(proj) == []
@@ -329,7 +335,7 @@ def test_a_helper_that_stood_down_for_a_live_session_gets_no_reminders(
     proj, run, new_ticket, child, outside, monkeypatch
 ):
     tid = _open_step(proj, run, new_ticket, child)
-    holders.touch(proj, tid, "agent:copilot")
+    _note(proj, tid)
     _person(monkeypatch)
     assert tend.tend_own(proj, tid, "r_test1234") is None
     assert tend.run(proj)["actions"] == []
@@ -377,3 +383,20 @@ def test_the_start_prompt_names_related_tickets_a_helper_works_on(proj, run, new
     text = runs.fresh_prompt(tickets.load(proj, b), [], proj)
     assert "Related tickets that a helper works on right now" in text
     assert "on c1 Upload the build" in text
+
+
+def test_looking_after_other_work_holds_no_ticket(proj, run, new_ticket, outside, monkeypatch):
+    """A session that only starts, sends to or makes tickets (a person's own Manager-like session, a sprint
+    runner) never blocks the helpers it starts."""
+    tid = new_ticket()
+    assert holders.works_ticket(["check", "add", tid, "x"]) and holders.works_ticket(
+        ["ticket", "summary", tid, "x"]
+    )
+    assert not holders.works_ticket(["run", "start", tid]) and not holders.works_ticket(
+        ["ticket", "new", "x"]
+    )
+    assert not holders.works_ticket(["answer", tid, "q1", "Yes"])
+    code, out, _ = run("ticket", "new", "Made by a session", "--json", "--by", "agent:copilot")
+    assert code == 0
+    _person(monkeypatch)
+    assert holders.holder(proj, json.loads(out)["id"]) is None

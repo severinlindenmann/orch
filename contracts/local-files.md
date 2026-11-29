@@ -153,7 +153,8 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   processes its tool started (MCP servers and their browsers) are ended with it. `orch doctor` names the limit and
   the current count. Set it with `orch config set workspace.auto_max 2`.
 - **Sessions outside orch's runs** (ORCH-2510): a ticket write by `orch` for an agent tool with no orch run (a person's
-  own terminal session, a job a script started) leaves one note in `.orch/run/holders.json` (`{<ticket id>: {by, tool,
+  own terminal session, a job a script started), made by a command that works the ticket (`check`, `ask`, `log`,
+  `ref`, `wait`, `ticket summary|outcome|status|wait|plan|found`; never `run …`, `answer` or `ticket new`), leaves one note in `.orch/run/holders.json` (`{<ticket id>: {by, tool,
   pid, pid_started, at}}`, runtime state): the tool's own process, found among the command's parent processes by its
   binary name. While that process runs (same pid and start time) and wrote on the ticket in the last 4 hours, no
   helper starts on the ticket (`orch run start` refuses with one line, the line of waiting starts skips it, an answer

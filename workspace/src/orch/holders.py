@@ -6,12 +6,13 @@ would start a helper next to it (the dashboard's Start, automation, an answer th
 sessions would do the same work.
 
 Every ticket write the `orch` CLI makes for an agent outside a run (an agent tool in the environment, no
-ORCH_RUN) leaves one note in `.orch/run/holders.json` (runtime state, never in git): the ticket, who wrote
-(the actor label), and the agent tool's own process (its pid and start time, found among this command's
-parent processes by the tool's binary name). The session holds the ticket while that process still runs
-(same pid AND the same start time, so a reused pid never counts) and it wrote to the ticket in the last
-HOLD_SECONDS. A note whose process cannot be found is never written: orch only says "a live session holds
-it" when it can see that session.
+ORCH_RUN) with a command that works the ticket (WORK: steps, questions, history, links, waits, its summary or
+status; never `orch run …`, `orch answer` or `orch ticket new`) leaves one note in `.orch/run/holders.json`
+(runtime state, never in git): the ticket, who wrote (the actor label), and the agent tool's own process (its
+pid and start time, found among this command's parent processes by the tool's binary name). The session holds
+the ticket while that process still runs (same pid AND the same start time, so a reused pid never counts) and
+it wrote to the ticket in the last HOLD_SECONDS. A note whose process cannot be found is never written: orch
+only says "a live session holds it" when it can see that session.
 
 One note per ticket (the latest writer). Reading is cheap (one small file, one process start lookup)."""
 
@@ -30,6 +31,21 @@ HOLD_SECONDS = 4 * 3600  # a session that wrote nothing on the ticket this long 
 TOUCH_AGAIN_SECONDS = 60  # the same writer within this keeps its note (no process lookup on every write)
 MAX_NOTES = 500
 _CLI = False  # set by the `orch` CLI: only its writes are notes (never a dashboard or automation server)
+
+
+# The commands with which a session works a ticket itself. Starting, sending, tending, answering or making
+# tickets (`orch run …`, `orch answer`, `orch ticket new`) is looking after other work, never holding it.
+WORK = {"check", "ask", "log", "ref", "wait"}
+WORK_TICKET = {"summary", "outcome", "status", "wait", "plan", "found"}
+
+
+def works_ticket(argv: list[str]) -> bool:
+    words = [a for a in argv if not a.startswith("-")]
+    if not words:
+        return False
+    if words[0] == "ticket":
+        return len(words) > 1 and words[1] in WORK_TICKET
+    return words[0] in WORK
 
 
 def cli_mode(on: bool = True) -> None:
