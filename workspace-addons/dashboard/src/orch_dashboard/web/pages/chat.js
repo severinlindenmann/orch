@@ -126,7 +126,7 @@ function chatAvatar(member, helper = false) {
   const hash = [...label].reduce((n, c) => n + c.charCodeAt(0), 0);
   const initials = member?.look?.letter ? clean(member.look.letter).slice(0, 1) : label.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
   // your own helper is a sparkle (option A pictures); another workspace's helper keeps its letters and look
-  if (label === 'Helper') return h('span', {className:'avatar chat-avatar chat-helper-pic', 'aria-hidden':'true'}, iconEl('spark'));
+  if (label === 'Helper') return h('span', {className:'avatar chat-avatar chat-helper-pic', 'aria-hidden':'true'}, iconEl('comment'));
   const badge = h('span', {className:'avatar chat-avatar', 'aria-hidden':'true'}, initials, helper ? h('span', {className:'avatar-spark'}, '✦') : null);
   const color = member?.look?.color;
   badge.style.color = palette[hash % palette.length];
