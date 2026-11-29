@@ -150,3 +150,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-11-28 (owner, report r-1128-1616-ws / ORCH-2474, ORCH-2482): tmux is required on a Mac and on Linux. The install
   line installs it (Homebrew, apt, dnf) or stops with one line that says how; with Focus on, a start that would open a
   live terminal is refused while tmux is missing (no silent one-step run). Windows stays one step until ORCH-2483.
+- 2026-11-29 (ORCH-2502, owner: orch never overloads the computer it runs on): a helper start no person made (a
+  repeat, a wait that is over, a role of orch's own, a problem report, the dispatcher) passes one check in core
+  (`runs_live.auto_hold`): at most `workspace.auto_max` such helpers at once (default 2, 1 to 10), none while the
+  5-minute load per processor core is over `workspace.background_load`, and one at a time, 30 seconds apart. The rest
+  keeps its place in the line and starts by itself; a person's own start is never held by it. The dispatcher's
+  target is bounded by the same number and it no longer picks tickets in Backlog (people park work there on purpose;
+  the work of a Factory run a person started is the exception). A new problem report still gets its helper
+  (`diag.report_tickets` is the person's choice), now under the same limit. When a helper ends or is stopped, the
+  processes its tool started (MCP servers, their browsers) end with it. `orch doctor` names the limit and the count.

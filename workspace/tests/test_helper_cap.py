@@ -23,7 +23,7 @@ AUTO = runs_live.AUTOMATION_BY
 
 @pytest.fixture
 def sleeper(proj, monkeypatch, subprocess_home, child_trust):
-    """A helper that just stays at work (one-step, no tmux), a quiet computer; every run is ended afterwards."""
+    """A helper that just stays at work (one step, no tmux), a quiet computer; every run ends afterwards."""
     cmd = f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(120)' {{prompt}}"
     config.add_agent(proj, "sleeper", cmd, approve=True)
     config.set_key(proj, "workspace", "agent", "sleeper")
@@ -63,7 +63,7 @@ def _alive(proj):
     return sorted(r["ticket"] for r in runs_live.auto_alive(proj))
 
 
-def test_resume_with_20_due_tickets_starts_at_most_the_cap(sleeper, new_ticket, monkeypatch):
+def test_resume_with_20_due_tickets_starts_at_most_the_cap(sleeper, new_ticket, run, monkeypatch):
     proj = sleeper
     monkeypatch.setattr(runs_live, "AUTO_PACE_SECONDS", 0)  # the pace has its own test below
     tids = _due(proj, new_ticket, 20)
@@ -76,6 +76,10 @@ def test_resume_with_20_due_tickets_starts_at_most_the_cap(sleeper, new_ticket, 
     assert _alive(proj) == sorted(tids[:2])
     assert [t for t, _ in runs_live.waiting_line(proj)] == tids[2:]  # nothing due is lost: it waits in line
     assert runs_live.start_waiting(proj) == [] and len(_alive(proj)) == 2  # the line starts none over the cap
+    out = run("run", "status", tids[5])[1]  # the person reads why it waits
+    assert "waits in line for a free helper place (number 4 of 18)" in out
+    assert "2 helpers that orch started by itself are working at once" in out
+    assert "that orch started by itself" in runs_live.line_status(proj)["why"]
     # a second pass asks again for everything still due: still two, and one place each in the line
     assert _start_all(proj, tids[2:]) == ([], tids[2:])
     assert len(runs_live.waiting_line(proj)) == 18

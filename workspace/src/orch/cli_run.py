@@ -334,6 +334,8 @@ def _line_place(root: Path, tid: str, line: list[str]) -> dict:
         why = runs_live._held(root)
         if not why and (hit := runs_live._full(root)):
             why = f"{hit} helpers are working at once, the most you allowed"
+        if not why:
+            why = runs_live.line_hold(root, tid)  # ORCH-2502: a start no person made, held by orch itself
     return {
         "at": line.index(tid) + 1,
         "of": len(line),

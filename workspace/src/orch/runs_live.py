@@ -481,6 +481,15 @@ def auto_hold(root: Path, tid: str, by: str) -> str | None:
     return None
 
 
+def line_hold(root: Path, tid: str) -> str | None:
+    """Why the start waiting in line on this ticket is held by auto_hold right now (it was no person's), else
+    None: `orch run status` and Home say it instead of "a place is free now"."""
+    with contextlib.suppress(Exception):
+        items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
+        return auto_hold(root, tid, str(items[0].get("by") or "")) if items else None
+    return None
+
+
 @contextlib.contextmanager
 def auto_gate(root: Path, tid: str, by: str, queue, skip: bool = False):
     """Around the claim of a start: for a start no person made, one process at a time looks at auto_hold
@@ -2636,6 +2645,8 @@ def line_status(root: Path) -> dict | None:
     if why is None:
         limit = _full(root)
         why = f"{limit} helpers are working at once, the most you allowed" if limit else None
+    if why is None:  # ORCH-2502: orch's own limit, load check and pace for the starts no person made
+        why = line_hold(root, waiting[0])
     return {"waiting": waiting, "why": why, "limit": limit}
 
 
