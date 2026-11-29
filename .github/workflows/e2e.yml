@@ -43,11 +43,13 @@ jobs:
           EDGE_RUNNER: ${{ vars.EDGE_RUNNER }}
           STATUS_TOKEN: ${{ secrets.MAC_RUNNER_STATUS_TOKEN }}
         run: python3 scripts/edge_route.py
-  # ORCH-2530: the phone walk of the workspace-to-workspace suite (iOS Simulator, w2w-phone.yml) by name: scenario
+  # ORCH-2530: the phone walk of the workspace-to-workspace suite (iOS Simulator, mobile.yml with w2w) by name: scenario
   # MSG-PHONE. Nightly it runs from its own workflow; here it can be started on any branch.
   phone:
     if: ${{ inputs.scenario == 'MSG-PHONE' }}
-    uses: ./.github/workflows/w2w-phone.yml
+    uses: ./.github/workflows/mobile.yml
+    with:
+      w2w: true
   e2e:
     needs: route
     # a failed route (checkout, timeout) never skips the run: GitHub's machines
