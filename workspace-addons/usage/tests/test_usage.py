@@ -431,6 +431,8 @@ def test_a_limit_past_80_percent_is_one_warning_with_the_fix_on_the_command_line
     jrun(
         cli, "limit", "TEAMCO", "50", "--period", "week", "--by", "human:owner"
     )  # 44 of 50 = 88% of its own limit
-    assert jrun(cli, "list")[1]["near"] == (
-        "TEAMCO is at 88% of its weekly limit. Fix: raise it with orch usage limit TEAMCO 100% --period week"
+    got = jrun(cli, "list")[1]
+    assert got["near"] == (
+        "TEAMCO used 44% of its own weekly limit of 50%. Fix: raise it with orch usage limit TEAMCO 100% --period week"
     )
+    assert got["near_fix"]["period"] == "week" and got["near_fix"]["value"] == "100%"  # the page's button (ORCH-2522)
