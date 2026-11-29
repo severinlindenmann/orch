@@ -306,7 +306,7 @@ def test_a_fenced_code_block_in_a_text_is_read_as_code(proj):
 @pytest.mark.parametrize(
     "line",
     [
-        'fn mac(secret: &str = "hunter2")',  # a literal in a signature
+        'fn mac(secret: &str = "hunter2")',  # a literal in a function head
         f"fn mac(secret: {LIT})",  # a random-looking word
         'let token = make_token("' + LIT + '");',
         'let secret = std::env::var("APP_SECRET").unwrap_or("hunter2");',
@@ -320,7 +320,7 @@ def test_a_fenced_code_block_in_a_text_is_read_as_code(proj):
         "password: Vec<u8>hunter2",  # a type ends at , ; ) { } = or the line's end
         "password: Option<String> hunter2",
         "password: a.b",
-        "def login(password: hunter2)",  # a bare word with a digit is a value, also in a signature
+        "def login(password: hunter2)",  # a bare word with a digit is a value, also in a function head
         "def login(user, password: hunter2 = None)",
         "fn f(a: u8) and then password: Welcome",  # a parameter starts after ( or ,
         "fn f(token: `hunter2`)",  # a backtick string is a literal
