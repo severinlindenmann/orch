@@ -212,6 +212,11 @@ final class W2WPhoneE2ETests: XCTestCase {
         q = t['questions'][0]
         back = any(h['text'].startswith('Message from Fernscout: Finished: Make the plant list') for h in t['history'])
         out = json.dumps({'status': t['status'], 'answer': q.get('answer'), 'via': q.get('via'), 'back': back})
+        if not back:  # say what each side holds, so the failure can be read from its message
+            fts = [x for x in n.tickets(F) if 'plant list' in x.get('title', '')]
+            out += ' ' + json.dumps({'M': [h['text'][:140] for h in t['history']][-12:],
+                                     'F': [(x['title'], x['status'], [h['text'][:120] for h in x['history']][-8:]) for x in fts],
+                                     'F log': [l[:260] for l in n.log(F)][-6:], 'M log': [l[:260] for l in n.log(M)][-6:]})[:5000]
         """)
         XCTAssertTrue(state.contains("\"answer\": \"Yes\"") && state.contains("\"via\": \"phone\""), "the phone's answer is on the ticket: \(state)")
         XCTAssertTrue(state.contains("\"back\": true"), "Fernscout's result came back to Management's ticket: \(state)")
