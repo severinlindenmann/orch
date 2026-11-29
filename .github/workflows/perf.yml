@@ -2,7 +2,8 @@ name: perf
 # orch at 10,000 tickets (ORCH-518, ORCH-525): a throwaway workspace seeded with 10,000 realistic tickets
 # (e2e/perf/seed.py), then e2e/perf/check_limits.py measures `orch ticket list`, `orch needs`, every dashboard page and
 # an idle minute on Home, and fails when one is slower or costlier than the owner's limit (e2e/perf/limits.json:
-# commands under 1 s, pages usable under 2 s, an idle Home minute under 200 KB). The table goes in the job summary.
+# commands under 1 s, pages usable under 2 s, an idle Home minute under 200 KB, the idle dashboard under 15% of one
+# processor with Home open and under 5% with no page open, ORCH-2507). The table goes in the job summary.
 # Nightly and by hand on develop: the owner's limits decide, and the numbers are kept as develop's (artifact perf-10000).
 # Merge queue groups that touch orch call it from ci.yml with against_develop (ORCH-1609, R8.3): there the limits are
 # only shown, and it fails only when a row is more than 30% slower than develop's newest numbers

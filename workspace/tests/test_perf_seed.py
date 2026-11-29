@@ -246,9 +246,12 @@ def test_a_page_time_is_the_middle_of_three_fresh_loads(tmp_path, monkeypatch):
 
     stops: list[list[str]] = []
 
-    def fake_dash(ws, orch, idle, out, stop=True):
+    closed_for: list[int] = []
+
+    def fake_dash(ws, orch, idle, out, stop=True, closed=None):
         assert stop is False  # a restart reads every ticket again: not the page's time (run 46080088904)
         idles.append(idle)
+        closed_for.append(closed)
         return runs[len(idles) - 1]
 
     monkeypatch.setattr(mod.baseline, "dash", fake_dash)
@@ -256,6 +259,7 @@ def test_a_page_time_is_the_middle_of_three_fresh_loads(tmp_path, monkeypatch):
     out = tmp_path / "dash.json"
     assert mod.dash_pages(tmp_path, "orch", 60, out) == got
     assert idles == [60, 0, 0] and json.loads(out.read_text()) == got
+    assert closed_for == [0, 0, 60]  # the minute with no page open: once, after the last page (ORCH-2507)
     assert stops == [["orch", "stop"]]  # stopped once, after the last measurement
 
 
