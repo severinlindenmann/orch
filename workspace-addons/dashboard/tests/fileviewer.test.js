@@ -100,3 +100,14 @@ test('ORCH-2508: lists, code blocks and raw HTML render as safe nodes', () => {
   assert.equal(md.all('img').length, 0);
   assert.equal(md.all('script').length, 0);
 });
+
+test('ORCH-2512: dynamically appended helper replies link URLs inside emphasis too', () => {
+  const md = markdownDom().renderMd('**https://example.org/bold** and *https://example.org/italic*');
+  assert.deepEqual(md.all('a').map(a => a.href), ['https://example.org/bold', 'https://example.org/italic']);
+});
+
+test('ORCH-2512: a preview URL in a Markdown code block opens without interpreting the code as HTML', () => {
+  const md = markdownDom().renderMd('```\nhttps://example.org/preview\n<script>text</script>\n```'.replace(/\\n/g, '\n'));
+  assert.equal(md.all('a')[0].href, 'https://example.org/preview');
+  assert.equal(md.all('script').length, 0);
+});

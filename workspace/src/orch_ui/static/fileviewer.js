@@ -196,7 +196,7 @@
     }
     return root;
   }
-  // Small, safe Markdown: headings, lists, tables, quotes, rules, code, **bold**, *italic*, `code`, ![alt](pic), [text](link) as text.
+  // Small, safe Markdown: headings, lists, tables, quotes, rules, code, emphasis and web links; HTML stays text.
   function inlineMd(text, f) {
     const out = document.createDocumentFragment();
     const re = /!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`/g;
@@ -213,8 +213,8 @@
         if (url) { const a = el('a', 'text-link', m[3]); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; out.append(a); }
         else out.append(m[3]);
       }
-      else if (m[5] !== undefined) out.append(el('strong', '', m[5]));
-      else if (m[6] !== undefined) out.append(el('em', '', m[6]));
+      else if (m[5] !== undefined) { const strong = el('strong'); strong.append(linkText(m[5])); out.append(strong); }
+      else if (m[6] !== undefined) { const em = el('em'); em.append(linkText(m[6])); out.append(em); }
       else { const code = el('code'); code.append(linkText(m[7])); out.append(code); }
       last = m.index + m[0].length;
     }
@@ -231,7 +231,7 @@
       let m;
       if (!line.trim()) { i++; continue; }
       if ((m = /^(#{1,4})\s+(.*)$/.exec(line))) { const hd = el('h' + (m[1].length + 1)); hd.append(inlineMd(m[2], f)); root.append(hd); i++; continue; }
-      if (/^```/.test(line)) { const code = []; i++; while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]); i++; const pre = el('pre'); pre.append(el('code', '', code.join('\n'))); root.append(pre); continue; }
+      if (/^```/.test(line)) { const code = []; i++; while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]); i++; const pre = el('pre'), content = el('code'); content.append(linkText(code.join('\n'))); pre.append(content); root.append(pre); continue; }
       if (/^\s*([-*])\s+/.test(line)) { const ul = el('ul'); while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) { const li = el('li'); li.append(inlineMd(lines[i].replace(/^\s*[-*]\s+/, ''), f)); ul.append(li); i++; } root.append(ul); continue; }
       if (/^\s*\d+\.\s+/.test(line)) { const ol = el('ol'); while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) { const li = el('li'); li.append(inlineMd(lines[i].replace(/^\s*\d+\.\s+/, ''), f)); ol.append(li); i++; } root.append(ol); continue; }
       if (/^>\s?/.test(line)) { const q = el('blockquote'); const t = []; while (i < lines.length && /^>\s?/.test(lines[i])) t.push(lines[i++].replace(/^>\s?/, '')); q.append(inlineMd(t.join(' '), f)); root.append(q); continue; }
