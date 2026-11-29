@@ -23,12 +23,41 @@ module.exports = {
       }
       route.fulfill({ response: res, json: st });
     });
+    // W-047: hold the request until the slow state has been observed; a fixed delay races
+    // the browser on busy runners. Release it in finally, including on a failed assertion.
+    let held = false, releaseStart;
+    const startHeld = new Promise(resolve => { releaseStart = resolve; });
+    await page.route(/\/api\/act$/, async route => {
+      if (route.request().headers()['x-orch-op'] === 'session.new' && !held) { held = true; await startHeld; }
+      route.continue();
+    });
     await open('#home');
     await page.locator('#live-bar [data-lbar-new]').click();
     await page.locator('#live-bar [data-key="lbar-new-menu"]').waitFor();
-    await act('session.new', () => page.locator('#live-bar [data-lbar-kind="terminal"]').click());
-    const pane = page.locator('#live-dock .live-pane .live-pt', { hasText: 'Plain terminal' });
-    await pane.first().waitFor({ timeout: 20000 });
+    const starting = page.locator('#live-dock .live-pane[data-starting] .pane-starting');
+    let box0 = null;
+    await act('session.new', async () => {
+      try {
+        await page.locator('#live-bar [data-lbar-kind="terminal"]').click();
+        // at once: the pane is open in its place, says Starting, New spins, the menu is closed
+        await starting.waitFor({ timeout: 1000 });
+        must((await starting.textContent()).includes('Starting Plain terminal'), 'the starting pane does not say what starts');
+        must(await page.locator('#live-bar [data-key="lbar-new"][aria-busy="true"] [data-key="lbar-new-spinner"]').count(), 'New does not spin while the start runs');
+        must(!(await page.locator('#live-bar [data-key="lbar-new-menu"]').count()), 'the New menu stays open over the starting pane');
+        // a second click on New starts nothing while one runs
+        await page.locator('#live-bar [data-lbar-new]').click();
+        must(!(await page.locator('#live-bar [data-key="lbar-new-menu"]').count()), 'New opened its menu again while a start runs');
+        await page.locator('#live-dock .pane-starting[data-state="slow"]').waitFor({ timeout: 10000 });
+        must((await starting.textContent()).includes('Still starting'), 'a slow start does not say it still works');
+        box0 = await page.locator('#live-dock .live-pane[data-starting]').boundingBox();  // after its slide-in: where it rests
+      } finally { releaseStart(); }
+    });
+    await page.locator('#live-dock .live-pane:not([data-starting]) .live-pt', { hasText: 'Plain terminal' }).first().waitFor({ timeout: 20000 });
+    must(!(await starting.count()), 'the starting pane stays after the session is there');
+    // no jump: the session's pane has the place and size the starting pane had
+    const box1 = await page.locator('#live-dock .live-pane:not([data-starting])').first().boundingBox();
+    must(box0 && box1 && ['x', 'y', 'width', 'height'].every(k => Math.abs(box0[k] - box1[k]) <= 2), 'the pane moved or changed size when the terminal came: ' + JSON.stringify([box0, box1]));
+    must(!(await page.locator('#live-bar [data-key="lbar-new"][aria-busy="true"]').count()), 'New still spins after the start');
     // a plain terminal's header is the >_ icon, its title and the workspace folder: no status pill, no Open ticket
     must(await page.locator('#live-dock .live-pane .live-pfolder').count(), 'the plain terminal does not show its workspace folder');
     must(!(await page.locator('#live-dock .live-pane [data-key="live-status"]').count()), 'a plain terminal has a status pill');

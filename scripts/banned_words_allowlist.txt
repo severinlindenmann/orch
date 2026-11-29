@@ -65,3 +65,10 @@ scripts/mac-runner/setup.sh          # reads GitHub's fork setting; its API path
 companion/mac/*                      # Apple code signing and notarization of the Mac app (Developer ID, ORCH-1497); "gate" = the agreement check
 workspace-addons/personal/tests/test_companion_update.py  # tests the Apple code-signing rule of orch Companion updates (ORCH-1497)
 e2e/scenarios_msgsig.py              # ORCH-1206: the end-to-end test of signed messages (R19)
+# 28 Nov UI walk (owner's lists, P-020 and the relay Overview): tests, harness and mockup demo of the relay admin's
+# EXISTING page for message keys (ORCH-1027). They must use its menu address, its API paths and the relay's column
+# names; no new concept comes with them.
+relay/tests/map-harness/harness.py   # seeds the relay's existing key columns for the Overview pictures
+relay/tests/portal-polish.cjs        # clicks the existing page by its menu address and checks its words
+workspace-addons/dashboard/mockup/relay/portal-demo.js  # the mockup's stand-in for the existing API paths
+workspace-addons/dashboard/mockup/relay/NOTES.md        # names that page in the where-to-click table

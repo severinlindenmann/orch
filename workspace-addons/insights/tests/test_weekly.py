@@ -131,3 +131,39 @@ def test_page_has_the_section():
     assert 'id="weekly"' in web.joinpath("index.html").read_text()
     script = web.joinpath("insights.js").read_text()
     assert "/api/weekly" in script and "renderWeekly" in script
+
+
+def test_done_rows_are_compact_title_first_and_keep_five_with_total():
+    import subprocess
+    from importlib import resources
+
+    js = resources.files("orch_insights").joinpath("web", "insights.js").read_text()
+    # Run the real DOM builder with a tiny DOM; no browser or API is started.
+    code = (
+        r"""
+class N {
+  constructor(tag, text, cls) { this.tag=tag; this.text=text; this.cls=cls; this.children=[]; this.dataset={}; }
+  append(...x) { this.children.push(...x); }
+  replaceChildren(...x) { this.children=x; }
+  setAttribute() {}
+}
+const node=(...args)=>new N(...args), ids={}, byId=id=>ids[id] ||= new N('div');
+"""
+        + js[js.index("function weeklyRow(") : js.index("function renderWeekly(")]
+        + r"""
+const rows=Array.from({length:5}, (_,i)=>({key:'DEMO-'+i,title:i ? 'A'.repeat(200) : '<img src=x>'}));
+weeklyList('weekly-done', 'Done · 1185', rows, 1180, false);
+process.stdout.write(JSON.stringify(ids));
+"""
+    )
+    got = json.loads(subprocess.check_output(["node", "-e", code], text=True))
+    listing = got["weekly-done"]
+    assert listing["dataset"]["density"] == "compact"
+    assert got["weekly-done-title"]["textContent"] == "Done · 1185"
+    assert len(listing["children"]) == 6
+    assert listing["children"][-1]["text"] == "and 1180 more"
+    name = listing["children"][0]["children"][0]
+    assert name["cls"] == "grow truncate"
+    assert name["children"][0]["text"] == "<img src=x>"  # text, never HTML
+    assert name["children"][1]["text"] == " · DEMO-0"
+    assert len(listing["children"][1]["children"][0]["children"][0]["text"]) == 200

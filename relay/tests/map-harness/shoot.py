@@ -1,7 +1,7 @@
 """Screenshots of every harness scenario: `uv run --with playwright==1.64.1 python shoot.py <harness-url> <out-dir> [tag]`.
 
-Per scenario: the Overview page at 1440 and 720 wide (full page), one hover shot at 1440 on the busiest
-node, and the 390 px list for S2 and S3.
+Per scenario: the Overview page (with its connections table) at 1440 and 720 wide (full page), and the
+390 px page for S2 and S3.
 """
 
 import sys
@@ -34,17 +34,6 @@ with sync_playwright() as p:
             page = ctx.new_page()
             open_scenario(page, key)
             page.screenshot(path=OUT / f"{TAG}-{key}-{width}.png", full_page=True)
-            if width == 1440 and key != "empty":
-                node = page.locator(".network .graph-node").first
-                if node.count():
-                    box = node.locator("rect, circle").first.bounding_box()
-                    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-                    page.wait_for_timeout(250)
-                    page.locator(".network").screenshot(path=OUT / f"{TAG}-{key}-{width}-hover.png")
-                    page.mouse.move(0, 0)
-                    node.focus()
-                    page.wait_for_timeout(250)
-                    page.locator(".network").screenshot(path=OUT / f"{TAG}-{key}-{width}-focus.png")
             ctx.close()
         if key in ("s2", "s3"):
             ctx = browser.new_context(viewport={"width": 390, "height": 844}, color_scheme="dark",

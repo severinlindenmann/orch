@@ -63,7 +63,7 @@ test('tickets list: Due and Time · cost columns, stuck chip and line, This week
   if (helpers.helperState(runs.e, items[3])?.state !== 'stuck') c.state.runs = {};
   const table = c.ticketTable(c.filteredTickets());
   const heads = nodes(table, n => n.tag === 'th' && n.attrs?.scope === 'col').map(text);
-  assert.deepEqual(heads.slice(1), ['Due', 'Tasks', 'Time · cost', 'Last change', 'Actions']);
+  assert.deepEqual(heads.slice(1), ['Due', 'Tasks', 'Time · cost', 'Last change', 'State', 'Actions']);
   const row = id => nodes(table, n => n.attrs?.['data-key'] === 'tree-' + id)[0];
   const due = id => nodes(row(id), n => n.attrs?.className === 'due-cell')[0].children[0];
   assert.equal(due('a').attrs.className, 'bad');
@@ -98,7 +98,7 @@ test('ticket page: Time · cost puts the first-run estimate beside what it took 
   assert.equal(helpers.costLine({range:'about 20-40 min', estimate:{minutes:40}}), 'Estimate: about 40 min');
   assert.equal(helpers.costLine({range:'about 20-40 min', spend:{seconds:600, cost:0.3}}), 'So far: 10 min · $0.30');
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/ticket.js'), 'utf8');
-  assert.match(src, /costValue\(t\) \? field\('Time · cost', costValue\(t\)\) : null/);
+  assert.match(src, /costValue\(t\) \? field\('Time · cost', costValue\(t\), 'cost'\) : null/);
 });
 
 test('whole hours read "1 h", not "1 h 0 min"', () => {

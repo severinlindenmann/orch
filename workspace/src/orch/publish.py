@@ -807,7 +807,11 @@ def view(root: Path) -> dict:
                 "actions": [
                     {"label": "Copy link", "action": {"op": "link.copy", "args": {"id": f["id"]}}},
                     {"label": "Extend", "action": {"op": "link.extend", "args": {"id": f["id"]}}},
-                    {"label": "Stop sharing", "action": {"op": "link.stop", "args": {"id": f["id"]}}},
+                    {
+                        "label": "Stop sharing",
+                        "tone": "bad",
+                        "action": {"op": "link.stop", "args": {"id": f["id"]}},
+                    },
                 ],
             }
         )

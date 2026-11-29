@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
+  <meta name="relay-admin-url" content="">
   <meta name="publish-url" content="__PUBLISH_URL__">
   <title>orch publish · Workspaces</title>
   <link rel="icon" href="/_/favicon.svg" type="image/svg+xml">
@@ -15,6 +16,7 @@
   <script src="/admin/portal.js" defer></script>
 </head>
 <body class="has-shell" data-portal="publish">
+  <a class="skip-link btn primary sm" href="#view" data-skip>Skip to content</a>
   <div class="shell">
     <aside class="sidebar">
       <div class="sidebar-top"><a class="brand" href="#workspaces" aria-label="orch publish home">
@@ -26,7 +28,7 @@
         <a class="nav-item" href="#files"><span data-icon="file"></span> Files <span class="nav-total" id="count-files"></span></a>
         <a class="nav-item" href="#apps"><span data-icon="app"></span> Apps <span class="nav-total" id="count-apps"></span></a>
       </nav>
-      <div class="side-foot"><p class="meta"><span data-icon="lock"></span> Private network only</p><p class="meta">Admin</p></div>
+      <div class="side-foot"><p class="meta"><span data-icon="lock"></span> Private network only</p><p class="meta">Admin · <button type="button" class="btn ghost sm" id="sign-out">Sign out</button></p><a class="quiet-link" id="other-portal" hidden>Open relay admin</a></div>
     </aside>
     <div>
       <header class="topbar"><span id="crumb">Workspaces</span><span id="updated" class="muted updated" role="status"></span><a id="add-workspace" class="btn primary sm" href="#add" hidden>Add workspace</a></header>

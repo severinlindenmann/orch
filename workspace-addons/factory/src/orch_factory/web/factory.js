@@ -996,7 +996,13 @@
     else if (place.top !== null) window.scrollBy(0, target.getBoundingClientRect().top - place.top);
     if (words) said.textContent = words;  // said once; an update that keeps your place says nothing
   }
-  let titles = new Map(), following = false;
+  let titles = new Map(), following = false, refreshFailed = false;
+  const updating = node('p', 'Updating…', 'meta');
+  updating.setAttribute('role', 'status');
+  function keepWhileUpdating() {
+    refreshFailed = true;
+    if (!notices.contains(updating)) notices.append(updating);
+  }
   // render() is a deliberate visit (a link, Back, Try again): the loading frame, the motion, focus on the heading.
   // render(true) is a background update: the page stays as it is while it reads, then changes in place (ORCH-2046).
   async function render(quiet) {
@@ -1061,6 +1067,7 @@
       const before = titles;
       titles = new Map(array(homeData.orders).filter(o => validId(o?.id)).map(o => [o.id, o.title]));
       if (!quiet) {
+        refreshFailed = false;
         view.replaceChildren(); draw(); view.classList.add('page-enter');
         if (serial > 1) view.querySelector('h1')?.focus({preventScroll:true});
         return;
@@ -1068,13 +1075,15 @@
       // an update waits while you type, write or have a dialog open (you may have started while it read): next tick
       if (busy()) { titles = before; return; }
       const place = placeNow();
+      refreshFailed = false;
       lastHome = seen; showNotices(...noticeData);
       view.replaceChildren(); draw();  // no loading frame, no entry motion, no focus on the heading
       putBack(place, before);
     } catch (error) {
-      if (serial !== request || quiet) return;  // an update that could not read keeps the page as it is; the next tick tries again
+      if (serial !== request) return;
+      if (quiet) { keepWhileUpdating(); return; }
       const retry = node('button', 'Try again', 'btn primary'); retry.type = 'button'; retry.addEventListener('click', render);
-      const box = card('Factory could not load this page', p('Factory did not answer in time, or this page no longer exists. Try again, or go back to Factory.'), group('actions', retry, link('Back to Factory', '#/'))); box.setAttribute('role','alert');
+      const box = card('Factory could not load this page', p('Factory did not answer in time, or this page no longer exists. Try again.'), group('actions', retry)); box.setAttribute('role','alert');
       view.replaceChildren(box);
     } finally {
       clearTimeout(timeout);
@@ -1092,11 +1101,13 @@
     || [...view.querySelectorAll('textarea')].some(t => t.value.trim()) || !!document.querySelector('dialog[open]');
   async function follow() {
     if (document.visibilityState !== 'visible' || busy() || following || view.getAttribute('aria-busy') === 'true') return;
+    const serial = request;
     try {
       const data = await read('/api/home');
+      if (serial !== request) return;
       // a link or button with focus never holds an update back: the update keeps you on it (ORCH-2046)
-      if (lastHome !== null && JSON.stringify({...data, generated_at: null}) !== lastHome && !busy() && !following && view.getAttribute('aria-busy') !== 'true') render(true);
-    } catch (_) { /* the next tick tries again */ }
+      if (lastHome !== null && (refreshFailed || JSON.stringify({...data, generated_at: null}) !== lastHome) && !busy() && !following && view.getAttribute('aria-busy') !== 'true') render(true);
+    } catch (_) { if (serial === request && lastHome !== null) keepWhileUpdating(); }
   }
   setInterval(follow, 15000);
   render();

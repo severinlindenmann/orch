@@ -24,7 +24,9 @@ module.exports = {
     await open('#ticket/' + links);
     const tabs = page.getByRole('tab');
     const names = (await tabs.allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim());
-    must(names.length === 4 && /^Overview/.test(names[0]) && /^Tasks 2/.test(names[1]) && /^Files/.test(names[2]) && /^Activity/.test(names[3]), 'the tabs are ' + names.join(', '));
+    // O-07 improved: the Conversation is right beside Overview
+    const plain = names.filter(x => !/^Conversation/.test(x));
+    must(names.length === 5 && /^Conversation/.test(names[1]) && /^Overview/.test(plain[0]) && /^Tasks 2/.test(plain[1]) && /^Files/.test(plain[2]) && /^Activity/.test(plain[3]), 'the tabs are ' + names.join(', '));
     await page.getByRole('tab', { name: /Tasks/ }).click();
     must((await page.getByRole('tab', { name: /Tasks/ }).getAttribute('aria-selected')) === 'true', 'Tasks is not selected after a click');
     const tasks = await text();
@@ -42,7 +44,7 @@ module.exports = {
     await page.getByRole('tab', { name: /Overview/ }).click();
     await page.getByRole('tab', { name: /Overview/ }).focus();
     await page.keyboard.press('ArrowRight');
-    must(/^Tasks/.test((await page.evaluate(() => document.activeElement?.innerText || '')).trim()), 'the right arrow does not move to Tasks');
+    must(/^Conversation/.test((await page.evaluate(() => document.activeElement?.innerText || '')).trim()), 'the right arrow does not move to the Conversation (the tab beside Overview)');
 
     // an epic lists its tickets; a sub-ticket says what it is part of
     await open('#ticket/' + epic);

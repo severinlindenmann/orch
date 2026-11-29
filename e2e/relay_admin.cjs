@@ -9,20 +9,6 @@ const fs = require('fs');
 const [admin, tokenFile, A, B, group, shots] = process.argv.slice(2);
 const token = fs.readFileSync(tokenFile, 'utf8').trim();
 
-// mark the select or button that belongs to the element whose own text is `label` (a group header, a rule row)
-async function markNear(p, label, selector, mark) {
-  const ok = await p.evaluate(([label, selector, mark]) => {
-    const own = [...document.querySelectorAll('main *')].find(el => [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim() === label));
-    for (let el = own; el && el.tagName !== 'MAIN'; el = el.parentElement) {
-      const hit = [...el.querySelectorAll(selector)].find(x => x.offsetParent !== null);
-      if (hit) { hit.setAttribute('data-e2e', mark); return true; }
-    }
-    return false;
-  }, [label, selector, mark]);
-  if (!ok) throw new Error(`no ${selector} next to "${label}"`);
-  return `[data-e2e="${mark}"]`;
-}
-
 (async () => {
   const b = await headless.launch(chromium);
   const out = { errors: [], narrow: {} };
@@ -54,11 +40,16 @@ async function markNear(p, label, selector, mark) {
   await shot('groups');
 
   // Who can do what: allow A -> B, save
+  // (P-012: the page lists only pairs with a rule; a new pair goes through Add connection, which starts empty, P-017)
   await p.goto(admin + '/admin#rules');
-  await p.getByText(`${A} → ${B}`, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15000 });
-  await p.click(await markNear(p, `${A} → ${B}`, 'button', 'allow'));
-  await p.getByRole('button', { name: 'Save changes' }).click();
+  await p.getByRole('button', { name: 'Add connection' }).first().click();
+  const sheet = p.locator('dialog.sheet');
+  await sheet.getByLabel('From', { exact: true }).selectOption({ label: A });
+  await sheet.getByLabel('To', { exact: true }).selectOption({ label: B });
+  await sheet.getByRole('switch', { name: `${A} to ${B}: Send messages and files` }).check();
+  await sheet.getByRole('button', { name: 'Save', exact: true }).click();
   await p.getByText('Saved').first().waitFor({ timeout: 15000 });
+  await p.getByText(`${A} → ${B}`, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15000 });
   out.ruleSaved = true;
   await shot('rules');
 

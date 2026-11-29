@@ -161,6 +161,8 @@ test('#settings is General; #settings/<tab> opens that tab on the same Settings 
   assert.deepEqual({...route('#settings/addons/publish', [])}, {kind:'settings', hash:'#settings', tab:'addons', addon:'publish'});  // one add-on's own settings page
   // the address names the tab like its label; the old names still open the same tab
   for (const [name, tab] of [['helper', 'agent'], ['contacts', 'phone']]) assert.deepEqual({...route('#settings/' + name, [])}, {kind:'settings', hash:'#settings', tab, addon:null});
+  // O-34: the menu is changed in the menu itself; Settings has no Menu section and no address for one
+  assert.equal(route('#settings/menu', []).kind, 'notfound');
   assert.equal(route('#settings/phone/publish', []).kind, 'notfound');
   assert.equal(route('#settings/nope', []).kind, 'notfound');  // an unknown tab is an unknown address: Page not found
 });

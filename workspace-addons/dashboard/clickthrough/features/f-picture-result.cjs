@@ -69,7 +69,8 @@ module.exports = {
       await page.waitForFunction(s => {const im = document.querySelector(s); return im?.complete && im.naturalWidth === 390;}, picture);
       await page.locator(tile).scrollIntoViewIfNeeded();
       await open('#ticket/' + tid);
-      await page.waitForFunction(() => [...document.querySelectorAll('.result-pic img')].some(im => im.complete && im.naturalWidth === 390));
+      // the ticket page lists a result as a file row (O-07 A, owner 28 Nov): the picture's small preview loads there
+      await page.waitForFunction(() => [...document.querySelectorAll('main img')].some(im => /portrait\.png/.test(decodeURIComponent(im.currentSrc || im.src)) && im.complete && im.naturalWidth > 0));
       await open('#addon/focus');
       await page.locator(tile).scrollIntoViewIfNeeded();
       await page.waitForFunction(s => {const im = document.querySelector(s); return im?.complete && im.naturalWidth === 390;}, picture);

@@ -36,10 +36,10 @@ const checklist = () => [
   {id:'c3', text:'Check the board on a phone once it is in', done:false},
   {id:'c4', text:'Old idea', done:false, wont_do:true, reason:'Not needed'}];
 
-test('Tasks: a stepped bar, "N of M tasks done" and Add a task on one line; the add box opens on click', () => {
+test('Tasks: a stepped bar and "N of M tasks done" on one line; O-12 improved: the add field waits at the bottom, always there', () => {
   const t = {id:'t_tasks', title:'Tasks', status:'active', checklist:checklist()};
   const ctx = page(t);
-  let tree = nodes(ctx.detail(t));
+  const tree = nodes(ctx.detail(t));
   const head = byKey(tree, 'tasks-head');
   assert.ok(head, 'the head line');
   const bar = nodes(head).find(n => n.attrs.className === 'progress-steps');
@@ -47,13 +47,10 @@ test('Tasks: a stepped bar, "N of M tasks done" and Add a task on one line; the 
   assert.equal(bar.attrs['aria-valuenow'], '1');
   assert.equal(bar.attrs['aria-valuemax'], '3');
   assert.match(text(head), /1 of 3 tasks done1 won't do/, 'the task that will not be done is named, not counted as done');
-  const add = byKey(tree, 'tasks-add-t_tasks');
-  assert.ok(add && nodes(head).includes(add), 'Add a task sits on the same line');
-  assert.equal(byKey(tree, 'add-form'), undefined, 'the add box waits for the click');
-  ctx.document.querySelector = () => null; ctx.setTimeout = () => {};
-  add.onclick();
-  tree = nodes(ctx.detail(t));
-  assert.ok(byKey(tree, 'add-form'), 'the add box opens');
+  assert.equal(byKey(tree, 'tasks-add-t_tasks'), undefined, 'no button to open the add box');
+  const panel = tree.find(n => n.attrs?.id === 'ticket-panel-tasks'), inPanel = nodes(panel);
+  const list = inPanel.findIndex(n => n.attrs['data-key'] === 'tasks'), add = inPanel.findIndex(n => n.attrs['data-key'] === 'add-form');
+  assert.ok(list >= 0 && add > list, 'the add field is under the list');
 });
 
 test('Tasks: a done task shows what came out; the task the helper is on says so; a task to do shows nothing', () => {
@@ -78,37 +75,38 @@ test('Tasks: without tasks the add box shows at once; a Done ticket has no Add',
   let tree = nodes(page(t).detail(t));
   assert.match(text(byKey(tree, 'tasks-head')), /No tasks yet\./);
   assert.ok(byKey(tree, 'add-form'));
-  assert.equal(byKey(tree, 'tasks-add-t_none'), undefined);
   const done = {id:'t_fin', title:'Fin', status:'done', checklist:checklist()};
   tree = nodes(page(done).detail(done));
-  assert.equal(byKey(tree, 'tasks-add-t_fin'), undefined);
   assert.equal(byKey(tree, 'add-form'), undefined);
 });
 
-test('Files: All / Helper / You with counts when both kinds exist, and the filter narrows the list', () => {
+test('Files (O-10 improved): grouped like an explorer: Result first, then Added by you, each with its count; List / Big preview', () => {
   const t = {id:'t_files', title:'Files', status:'active', checklist:[],
     history:[{by:'human:lume', text:'Attached Screenshot 17-16.png', at:'2026-11-16T09:12:00Z'}]};
   const ctx = page(t, [{name:'Screenshot 17-16.png', size:400}, {name:'board-measurements.md', size:20}, {name:'layouts.html', size:30}]);
-  let tree = nodes(ctx.detail(t));
-  const who = byKey(tree, 'files-who');
-  assert.ok(who, 'the filter shows');
-  assert.equal(who.attrs.className, 'segmented');
-  assert.deepEqual(who.children.map(b => text(b)), ['All 3', 'Helper 2', 'You 1']);
-  assert.equal(byKey(tree, 'files-who-All').attrs['aria-pressed'], 'true');
-  byKey(tree, 'files-who-You').onclick();
-  tree = nodes(ctx.detail(t));
-  const tiles = nodes(tree.find(n => n.attrs.id === 'ticket-panel-files')).filter(n => n.attrs.className === 'file-tile');
-  assert.equal(tiles.length, 1);
-  assert.equal(byKey(tree, 'files-who-You').attrs['aria-pressed'], 'true');
+  const tree = nodes(ctx.detail(t));
+  const heads = nodes(tree.find(n => n.attrs.id === 'ticket-panel-files')).filter(n => n.attrs.className === 'files-group-h');
+  assert.deepEqual(heads.map(text), ['Result2', 'Added by you1']);
+  assert.equal(byKey(tree, 'files-who'), undefined, 'the groups say who added it: no All / Helper / You filter');
+  const view = byKey(tree, 'files-view');
+  assert.equal(view.attrs.className, 'segmented');
+  assert.deepEqual(view.children.map(b => text(b)), ['List', 'Big preview']);
+  assert.equal(byKey(tree, 'files-view-list').attrs['aria-pressed'], 'true');
 });
 
-test('Files: one kind only needs no filter and shows every file, whatever was picked before', () => {
+test('Files (O-10 improved): Big preview shows the list as a narrow column and the picked file large beside it', () => {
   const t = {id:'t_one', title:'One', status:'active', checklist:[]};
-  const ctx = page(t, [{name:'a.md', size:1}, {name:'b.md', size:1}]);
-  vm.runInContext("filesUI.who = 'You'", ctx);
+  const ctx = page(t, [{name:'a.md', size:1, mtime:'2026-11-14T09:00:00Z'}, {name:'b.md', size:1, mtime:'2026-11-14T10:00:00Z'}]);
+  vm.runInContext("filesUI.view = 'preview'", ctx);
   const tree = nodes(ctx.detail(t));
-  assert.equal(byKey(tree, 'files-who'), undefined);
-  assert.equal(nodes(tree.find(n => n.attrs.id === 'ticket-panel-files')).filter(n => n.attrs.className === 'file-tile').length, 2);
+  const pair = byKey(tree, 'files-pair');
+  assert.match(pair.attrs.className, /files files-pair/);
+  const rows = nodes(pair).filter(n => n.attrs.className === 'files-row');
+  assert.deepEqual(rows.map(r => r.attrs['aria-selected']), ['true', 'false'], 'the newest file is picked first');
+  const big = byKey(tree, 'files-preview-t_one');
+  assert.match(text(big), /b\.mdResult/);
+  assert.ok(byKey(tree, 'files-big-t_one'), 'the viewer draws the file in its area');
+  assert.ok(byKey(tree, 'files-open-big') && byKey(tree, 'files-download'), 'Open big and Download beside it');
 });
 
 test('Activity: the master segmented filter with counts, and a Phone tag on what came from the phone', () => {

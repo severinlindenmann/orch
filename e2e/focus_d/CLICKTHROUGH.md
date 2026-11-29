@@ -98,14 +98,14 @@ Must be seen:
 
 Do:
 
-1. Open Tickets and press the Focus button of a row.
-2. Press Answer on a waiting row and answer with the keyboard, then Esc.
+1. Open Tickets: the rows have no button. Open a ticket and press its Focus button.
+2. Do the same on a waiting ticket and answer with the keyboard, then Esc.
 3. Open a ticket page and press its Focus button.
 4. In the session press Open ticket, also from full screen.
 
 Must be seen:
 
-- Every ticket row has the button; it says Watch, Answer, Open or Start to fit the ticket. A ticket page with a helper working has Watch in Focus; with no helper, Open in Focus is in its ⋯ menu (one start button, ORCH-1466).
+- A ticket row ends in one state mark and has no button (owner, 28 Nov). A ticket page with a helper working has Watch in Focus; without one, Open in Focus (one start button, ORCH-1466).
 - The session opens in the layer and the page stays.
 - After the answer the keyboard stays in the session; Esc steps back to the bar.
 - Open ticket goes back to the same ticket page; the session stays open.
@@ -416,6 +416,7 @@ Must be seen:
 - Selecting and copying works like on any page; Copy copies the selection or the screen.
 - While typing the screen follows the size of its pane.
 - It can only be reached from this computer (the bridge, ORCH-743).
+- The terminal fits its pane: no sideways scroll at any width, with the menu open or closed, also while the helper's screen is wider (it wraps at the pane, W-002).
 
 ## 23. Opening, zooming, pinning and splitting animate
 

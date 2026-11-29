@@ -126,3 +126,24 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   or a repo) is refused with what to do, in every mode. Before, a note went to stderr and the command ran on the
   real `~/.orch-tool`; a folder that was asked for is used or refused, never replaced. `orch doctor` still answers
   and names it as a problem. The Mac runner's wheel smoke gets its orch folder under the runner account's home.
+- 2026-11-28 (walk-28nov O-07, owner chose A): the ticket Overview is one compact screen: whose turn it is, In short,
+  the result files as rows, the tasks as one line, the last three events, Looks good / Send back under the result.
+  The full history is on the Activity tab only, the chat on Ticket chat only. This reverses the Overview history of
+  ORCH-777 (20 Nov).
+- 2026-11-28 (walk-28nov O-12 A, O-10 B, W-031 B): one compact task list, on the Tasks tab only; the Files tab is a
+  list with tags (Result, Evidence for task N, Added by you) and a click opens the file viewer, no tiles and no
+  preview pane; Properties has every label above its value and nothing folds (no "More", no "Show more").
+- 2026-11-28 (walk-28nov W-029, W-030 B, W-033 A, O-09 D): Done from the ticket's Actions menu or state word shows
+  the result with Looks good first when "I review the result" is on and a result is there (no confirm step); in the
+  Result a text, picture, table, page or PDF shows itself, code or data only when it is the only result, the rest
+  are rows; under a summary one computed line says when a linked pull request changed since ("Since then: …"), the
+  ticket's state never changes by it; `orch ticket attach` keeps a pptx, docx, xlsx or pdf as it is and the page
+  lists it and hands it out unchanged (no picture heuristic, nothing converted).
+- 2026-11-28 (owner's walk, O-01 D / ORCH-2433, CX-01, W-017, W-054 A): Home shows blocked work first (one line and
+  one action each), one line that opens Review instead of question and result cards, the numbers as one row and the
+  five newest finished titles; a paused automation and a full start line are calm notices, not blocked rows. A
+  Helpers row on a finished ticket is read once (Finished / still running / not known). A failing service shows on
+  Home only when work depends on it.
+- 2026-11-28 (owner's walk, O-13 / ORCH-2438, O-14 D / ORCH-2439, O-15 C, O-16 C, W-022 C): no button on a ticket row,
+  a group line or a Board card; each ends in one state mark. "Top tickets only" is a filter, off at first. Under
+  900 px of page area the list is the compact two-line rows. Board cards are two lines.

@@ -528,7 +528,7 @@ def r17(e):
     e.orch("Reports", "chat", "send", i["Pilatus"], back, by=me)
     e.orch("Pilatus", "relay", "inbox")
     t = e.orchj("Pilatus", "chat", "thread", i["Reports"], "--sync", by=me)
-    sides = {m["text"]: m["by"] for m in t["messages"]}
+    sides = {m["text"]: m["by"] for m in t["messages"] if m.get("text")}  # O-26: a file or a handed-over task is a line without text
     check(sides.get(text) == "you" and sides.get(back) == i["Reports"], f"sender thread: {sides}")
 
 
