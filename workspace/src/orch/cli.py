@@ -993,6 +993,10 @@ def _remaining_parsers(sub, common):
         metavar="FILE",
         help="a plain log file with its output, in this workspace or this ticket's own working copy",
     )
+    x = c.add_parser("note", parents=[common], help="a note on a task that is still open (it stays open)")
+    x.add_argument("id")
+    x.add_argument("check")
+    x.add_argument("text")
     x = c.add_parser("done", parents=[common], help="a task is done, with its evidence")
     x.add_argument("id")
     x.add_argument("check")
@@ -1845,6 +1849,11 @@ def run(args: argparse.Namespace) -> None:
         t, c = tickets.check_record(root, args.id, args.check, args.ran, args.exit_code, args.output, by())
         c = history.shown_item(root, t, "checklist", c)
         _out(args, c, f"Recorded for {c['id']}: {c['evidence'][-1]['ref']}")
+    elif cmd == "check" and sub == "note":
+        t, c = tickets.check_note(root, args.id, args.check, args.text, by())
+        c = history.shown_item(root, t, "checklist", c)
+        state = "done" if c.get("done") else "still open"
+        _out(args, c, f"Note kept on {c['id']} ({state}).")
     elif cmd == "check" and sub in ("edit", "move", "remove", "reopen", "start", "stop"):
         who = by()
         if sub == "edit":

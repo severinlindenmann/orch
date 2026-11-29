@@ -199,7 +199,13 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   `%X%`, `/run/secrets/x`; a `${X:-default}` by its default), a placeholder (`changeme`, `<your-token>`, `xxxx`), a
   type, the name of a setting or header (`"FERN_API_TOKEN"`, `X-Fern-Token`), a `pass:` test result and a one-time
   sign-in token (`launch_token=<one-time token>`) are no value; nor is prose after a label. Comments are read by the
-  same rule, so one that names keys passes. In program code only a literal counts. A text that quotes program code
+  same rule, so one that names keys passes. ORCH-2518: `$(command)`, `$name`, `{token}`, an angle placeholder with
+  more in it (`<base64(user:password)>`; not a random-looking word in brackets) and a cut example (`eyJ...`) are
+  references or placeholders too; a `${X:-default}` whose default is letters only with a test word in it (`gps-test`,
+  `dev-token`) is a local test setting; an Authorization scheme (`Bearer`, `Basic`, `Token`, `Reader`, ...) is read
+  past, so `Authorization: Bearer $API_TOKEN` and `"Bearer " + token` name no value. A doc comment line of a code
+  file (`///`, `//!`, `/** ... */`) is documentation: only the token patterns and the stored-key check read it.
+  In program code only a literal counts. A text that quotes program code
   is read as the code file would be, in four narrow places: the parameters of a named function on its line
   (`fn mac(secret: &[u8])`), a value that is a type (`&[u8]`, `Option<String>`, `[u8; 32]`, `auth::Token`), a call
   of a dotted, `::` or snake_case name with only code after it (`make_token(&s)`, `std::env::var("X")`), and the
