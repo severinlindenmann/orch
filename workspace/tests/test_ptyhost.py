@@ -129,6 +129,24 @@ def test_the_session_ends_with_its_program_and_the_host_with_its_last_session(te
     assert ptyhost._connect(term.sock) is None  # no session left: the host ended itself
 
 
+def test_only_who_knows_the_hosts_key_is_answered(term):
+    """Both sides prove they know the key in the user's private folder before anything is said: with another
+    key (a program of another account) nothing is sent and nothing is answered."""
+    term.start()
+    path = Path(ptyhost._key_path(term.sock))
+    key = path.read_bytes()
+    assert len(key) == 32
+    try:
+        path.write_bytes(bytes(32))
+        assert ptyhost._connect(term.sock) is None
+        assert term("has-session", "-t", "t_abc123").returncode == 1
+        path.unlink()
+        assert ptyhost._connect(term.sock) is None
+    finally:
+        path.write_bytes(key)
+    assert term("has-session", "-t", "t_abc123").returncode == 0  # the host itself was never disturbed
+
+
 def test_two_sessions_live_side_by_side(term):
     term.start("t_one111")
     term.start("t_two222")

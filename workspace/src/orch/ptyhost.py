@@ -20,7 +20,10 @@ by that, once per call; it ends itself when its last session ended (or when none
 watcher that leaves never ends the helper, and a page that joins later gets the screen as it is.
 
 It answers on a named pipe (Windows) or a socket in a folder only this user can open (the tests on a Mac and
-Linux), with JSON messages: nothing sent to it is ever run as code, only the commands above."""
+Linux), with JSON messages: nothing sent to it is ever run as code, only the commands above. Both sides first
+prove they know the host's key, a random one per start in a file only this user can read: a program of
+another account that took the pipe's name gets nothing (the environment of a new session least of all), and
+one that connects is not listened to."""
 
 from __future__ import annotations
 
@@ -34,7 +37,8 @@ import subprocess
 import sys
 import threading
 import time
-from multiprocessing.connection import Client, Connection, Listener
+from multiprocessing import AuthenticationError
+from multiprocessing.connection import Client, Connection, Listener, answer_challenge, deliver_challenge
 
 from orch import conpty
 from orch.ptyscreen import Screen
@@ -71,15 +75,56 @@ _LOW = re.compile(rb"[\x00-\x1f\\]")
 def address(name: str) -> str:
     if os.name == "nt":
         return rf"\\.\pipe\orch-term-{name}"
+    return os.path.join(_private_dir(), f"{name}.sock")
+
+
+def _private_dir() -> str:
+    """A folder only this user can open, for the host's key (and on a Mac and Linux its socket)."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        d = os.path.join(base, "orch-term")  # the profile's own folder: this account, SYSTEM and admins only
+        os.makedirs(d, exist_ok=True)
+        return d
     import tempfile
 
+    d = ""
     for base in (tempfile.gettempdir(), "/tmp"):
         d = os.path.join(base, f"orch-term-{os.getuid()}")
-        path = os.path.join(d, f"{name}.sock")
-        if len(path) < 100:  # a socket path has a short limit
+        if len(d) < 60:  # a socket path has a short limit
             break
     os.makedirs(d, mode=0o700, exist_ok=True)
-    return path
+    st = os.lstat(d)
+    import stat
+
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise OSError(f"{d} is not a folder only you can open")
+    return d
+
+
+def _key_path(name: str) -> str:
+    return os.path.join(_private_dir(), f"{name}.key")
+
+
+def _new_key(name: str) -> bytes:
+    import secrets
+
+    key = secrets.token_bytes(32)
+    path = _key_path(name)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(key)
+    os.replace(tmp, path)
+    return key
+
+
+def _read_key(name: str) -> bytes | None:
+    try:
+        with open(_key_path(name), "rb") as f:
+            key = f.read(64)
+    except OSError:
+        return None
+    return key if len(key) == 32 else None
 
 
 def _family() -> str:
@@ -261,16 +306,15 @@ class Host:
 
     def serve(self) -> int:
         addr = address(self.name)
+        if _connect(self.name) is not None:
+            return 0  # another host answers under this name already
         if os.name != "nt" and os.path.exists(addr):
-            try:
-                Client(addr, family=_family()).close()
-                return 0  # another host answers under this name already
-            except OSError:
-                os.unlink(addr)  # left behind by a host that was killed
+            os.unlink(addr)  # left behind by a host that was killed
         try:
             listener = Listener(addr, family=_family())
         except OSError:
             return 0  # another host took the name first
+        self.key = _new_key(self.name)  # only now: the key file always belongs to the host that listens
         t = threading.Timer(START_WAIT, self._leave_if_empty, [True])
         t.daemon = True
         t.start()
@@ -320,6 +364,8 @@ class Host:
 
     def _client(self, conn: Connection) -> None:
         try:
+            deliver_challenge(conn, self.key)  # who talks to this host knows its key ...
+            answer_challenge(conn, self.key)  # ... and hears that this host knows it too
             msg = _recv(conn)
             if not isinstance(msg, dict):
                 return
@@ -330,7 +376,7 @@ class Host:
             if msg.get("argv", [None])[0] == "kill-server":
                 time.sleep(0.2)
                 self._leave_if_empty()
-        except (OSError, EOFError, ValueError):
+        except (OSError, EOFError, ValueError, AuthenticationError):
             pass
         finally:
             try:
@@ -525,9 +571,14 @@ class Host:
 
 
 def _connect(name: str) -> Connection | None:
+    """A connection to this name's host, or None: none runs, or what answers does not know the host's key
+    (then nothing was sent to it)."""
     try:
-        return Client(address(name), family=_family())
-    except OSError:
+        key = _read_key(name)
+        if key is None:
+            return None
+        return Client(address(name), family=_family(), authkey=key)
+    except (OSError, EOFError, AuthenticationError):
         return None
 
 
