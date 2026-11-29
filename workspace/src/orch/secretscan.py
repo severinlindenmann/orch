@@ -255,7 +255,7 @@ _PROSE_WORDS = frozenset(
     "the a an is are was were in on of to from for with when never not no once and or by at it be".split()
 )
 # ORCH-2544 (security review of #3542): words after a label are prose unless the first of them is a value:
-# letters and digits mixed (6+), a symbol inside the word, a number of 6+ digits (4+ after a password word), or
+# letters and digits mixed (6+), a symbol inside the word, a 6+ digit number (4+ after a password word), or
 # after a password word any word that does not read like a sentence (a little word, a word people write there,
 # an -ed, -ing, -ly word with a little word after it: `Password: shown in the log`, `password: rotated in the
 # vault`). `password: hunter2 for the admin account`, `api key: <20 hex> from the vault`, `password: (hunter2)
@@ -265,7 +265,7 @@ _PROSE_WORDS = frozenset(
 _CODE_MARKS = frozenset("()[]{}<>'\"`")  # left inside a word once its outer brackets are off
 _LETTER_PIECES = re.compile(r"\\?+\|")  # on|off, allowed\|locked_off: a choice of words, not a symbol
 _DOTTED = re.compile(r"(?:\$\w++|[A-Za-z_]\w*+)(?:[?!]?+\.[A-Za-z_]\w*+)++")  # this.dataset?.key, m.env!.id
-_SYMBOL_INSIDE = re.compile(r".[!@#$%^&*+=~?|]")  # a symbol inside a word; `&str`, `*ptr` have it only in front
+_SYMBOL_INSIDE = re.compile(r".[!@#$%^&*+=~?|]")  # inside a word; `&str`, `*ptr` have it only in front
 _FILE_PATH = re.compile(r"(?:~|\.{1,2}+)?+/[\w.-]++(?:/[\w.-]++)*+")
 _PATH_PIECE = re.compile(r"[A-Za-z]{1,20}+")  # a piece of a path between / . _ - ~: letters only
 _SENTENCE_WORDS = _PROSE_WORDS | frozenset(
