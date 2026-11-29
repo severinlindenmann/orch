@@ -491,7 +491,7 @@ def line_hold(root: Path, tid: str) -> str | None:
 
 
 @contextlib.contextmanager
-def auto_gate(root: Path, tid: str, by: str, queue, skip: bool = False):
+def auto_place(root: Path, tid: str, by: str, queue, skip: bool = False):
     """Around the claim of a start: for a start no person made, one process at a time looks at auto_hold
     and takes its place, so two starts at the same moment never both pass a limit of 2 (a hard limit).
     `queue(why)` puts the start in line; then runs.Busy says why it waits. A person's start passes, and so
@@ -625,7 +625,7 @@ def start_live(
         raise runs.Busy(busy_words(hit, ref(root, tid)), extra)
     if not mine and session_exists(root, tid):
         tmux(root, "kill-session", "-t", target(tid))  # left over from a crash: the claim is gone
-    with auto_gate(
+    with auto_place(
         root, tid, by,
         lambda why: _queue_for_slot(root, tid, by, slot_text, priority, start=start),
         skip=mine or over_limit or tickets.is_manager(root, tid) or tickets.is_general(root, tid),

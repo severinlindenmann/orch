@@ -2094,7 +2094,7 @@ def start(
         allow = []
     # ORCH-2502: a start no person made waits in line at orch's own limit, on a busy computer, or right
     # behind another such start (runs_live.auto_hold); looked at and claimed by one process at a time
-    with runs_live.auto_gate(root, tid, by, in_line, skip=free):
+    with runs_live.auto_place(root, tid, by, in_line, skip=free):
         rec, copy_notes = claim_routed(
             root,
             tid,
