@@ -1,5 +1,5 @@
 #!/bin/sh
-# orch installer (macOS / Linux): installs uv if missing, then orch.
+# orch installer (macOS / Linux): installs uv and tmux if missing, then orch.
 # ORCH_REPO / ORCH_REF override the source (default: GitHub main).
 # To leave: `orch uninstall` in a project (your tickets stay), then `uv tool uninstall orch-workspace`.
 # ORCH_INSTALL_KIND=test|dev (given by the person running this installer) marks a test or dev install; default normal.
@@ -37,6 +37,42 @@ case "$KIND" in
   normal|dev|test) ;;
   *) echo "ORCH_INSTALL_KIND must be normal, dev or test." >&2; exit 1 ;;
 esac
+# tmux-begin (workspace/tests/test_install_tmux.py runs this part alone)
+# A helper's live terminal runs in tmux, so orch needs it on a Mac and on Linux (ORCH-2482). It is looked for on
+# PATH and where Homebrew puts it; when it is missing it is installed with the package manager that is here
+# (Homebrew, apt, dnf), else the install stops with one line that says how to get it.
+# ORCH_INSTALL_LOOK (tests only) replaces the extra folders.
+LOOK="${ORCH_INSTALL_LOOK-/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin}"
+find_prog() { (PATH="$PATH:$LOOK"; command -v "$1" 2>/dev/null); }
+as_admin() {  # root, or sudo when it needs no password or a person is there to type one
+  if [ "$(id -u)" = 0 ]; then "$@"
+  elif command -v sudo >/dev/null 2>&1 && { sudo -n true 2>/dev/null || [ -t 2 ]; }; then sudo "$@"
+  else return 1
+  fi
+}
+if ! find_prog tmux >/dev/null; then
+  HOW="your package manager"
+  if BREW="$(find_prog brew)" && [ "$(id -u)" != 0 ]; then
+    HOW="brew install tmux"
+    echo "Installing tmux (orch shows a helper's live terminal in it): $HOW"
+    "$BREW" install tmux || true
+  elif command -v apt-get >/dev/null 2>&1; then
+    HOW="sudo apt-get install tmux"
+    echo "Installing tmux (orch shows a helper's live terminal in it): $HOW"
+    as_admin apt-get install -y tmux || { as_admin apt-get update && as_admin apt-get install -y tmux; } || true
+  elif command -v dnf >/dev/null 2>&1; then
+    HOW="sudo dnf install tmux"
+    echo "Installing tmux (orch shows a helper's live terminal in it): $HOW"
+    as_admin dnf install -y tmux || true
+  elif [ "$(uname -s)" = Darwin ]; then
+    HOW="Homebrew (https://brew.sh), then: brew install tmux"
+  fi
+  if ! find_prog tmux >/dev/null; then
+    echo "orch needs tmux and could not install it here. Install it with $HOW. Then run this installer again." >&2
+    exit 1
+  fi
+fi
+# tmux-end
 uv tool install --reinstall --refresh "$SPEC"
 # The install record (orch-install.json) is written here, by this installer, into orch's own tool environment.
 # No orch command writes it: an agent cannot make its own workspace a test or dev install.
