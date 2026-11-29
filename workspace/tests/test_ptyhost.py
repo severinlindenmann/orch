@@ -237,6 +237,35 @@ def test_control_mode_gives_the_screen_then_every_byte_and_leaving_keeps_the_hel
     assert again.has(b"%exit") and again.p.wait(timeout=10) == 0
 
 
+def test_a_persons_own_terminal_shows_the_session_types_into_it_and_leaves_with_ctrl_b_d(term):
+    """`orch run attach` where orch's own host runs: the person's terminal (here a second session of the
+    host, so a real terminal on every system) shows the helper's screen, its keys reach the helper, and
+    Ctrl+B then D leaves while the helper keeps running. With -r (watch only) no key goes through."""
+    term.start()
+    for name, flags in (("t_viewer1", []), ("t_viewer2", ["-r"])):
+        r = term(
+            "new-session", "-d", "-x", "90", "-y", "25", "-s", name, "--",
+            *term.argv("attach", "-t", "=t_abc123:", *flags),
+        )  # fmt: skip
+        assert r.returncode == 0, r.stderr
+        assert term.shows(name, "ready"), term.screen(name)
+    assert term("list-clients", "-F", "#{client_activity}").stdout.split()  # the terminals count as clients
+    term("send-keys", "-t", "t_viewer2", "-l", "from the watcher")
+    term("send-keys", "-t", "t_viewer2", "Enter")
+    term("send-keys", "-t", "t_viewer1", "-l", "from the viewer")
+    term("send-keys", "-t", "t_viewer1", "Enter")
+    assert term.shows("t_abc123", "got:from the viewer")
+    assert term.shows("t_viewer2", "got:from the viewer")  # every terminal on the session sees it live
+    assert "from the watcher" not in term.screen("t_abc123")
+    assert term("display-message", "-p", "-t", "t_abc123", "#{pane_width}").stdout.strip() == "90"
+    for name in ("t_viewer1", "t_viewer2"):
+        term("send-keys", "-t", name, "C-b")
+        term("send-keys", "-t", name, "-l", "d")
+        assert term.gone(name), term.screen(name)
+    assert term("has-session", "-t", "t_abc123").returncode == 0
+    assert "got:from the viewer" in term.screen("t_abc123")
+
+
 def test_the_command_words_are_read_as_tmux_reads_them():
     assert ptyhost.split_commands(["a", "-t", "x", ";", "b", "c;", "d\\;"]) == [
         ["a", "-t", "x"],
