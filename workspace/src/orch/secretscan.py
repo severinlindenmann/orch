@@ -160,13 +160,20 @@ CODE_SUFFIXES = frozenset(
     ".rs .py .pyi .ts .tsx .mts .cts .js .jsx .mjs .cjs .go .swift .kt .kts .java .scala .c .h .cc .cpp"
     " .hpp .cs .rb .php .dart .lua .ex .exs .zig .vue .svelte".split()
 )
-_STR_START = re.compile(r"(?:[rRbBuUfF]{1,2}|[@$])?#*+([\"'`])")
+_STR = r"(?:[rRbBuUfF]{1,2}|[@$])?#*+([\"'`])"  # a string's start: prefix (r b f u @ $), Rust's r#, quote
+_STR_START = re.compile(_STR)
 _OPENERS = re.compile(r"[\s(\[{]*+")
 _IDENT = re.compile(r"[A-Za-z_$][\w$]*+")
 _CODE_NEXT = re.compile(r"\s*+(?:[(<\[.]|::|\?\.|->|!\()")  # a call, a generic, an index, a path
 _BARE = re.compile(r"[A-Za-z0-9+/=_~-]++")
 _DIGIT_RUNS = re.compile(r"\d+")
 _TYPED_VALUE = re.compile(r"[^,;)=\n]*?(?<![=!<>:+*/%&|^-])=(?![=>])")  # the `=` after a type, before , ; )
+_QUOTED = re.compile(_STR + r"((?:(?!\1)[^\\\n]|\\.)*+)")
+_WRAP = re.compile(r"(?:(?:[A-Za-z_]\w*+::)*+(?:from|new)|Some|String|str|bytes|Secret\w*+)\s*+\(\s*+&?")
+_FALLBACK = re.compile(r"(?:\?\?|\|\||\bor\b|\bunwrap_or\()\s*+&?" + _STR + r"(?!\1)")
+_EMPTY_END = re.compile(r"[ \t]*+(?:[,;)\]}:]|\Z|#|//)")
+# a secret name whose value is on the next line: `let token =` / `token: (` (rustfmt, black)
+_DANGLING = re.compile(r"(?<![\w.-])([\w.-]++)\s*+(?:=>|:=|[?+]?=|:)[\s(\[{\\]*+\Z")
 _MAX_HEADS = 50  # secret names on one line looked at one by one; more and the line counts as a hit
 
 
@@ -189,10 +196,18 @@ def _literal(value: str, typed: bool = True) -> bool:
     if typed and (m := _TYPED_VALUE.match(value)) is not None and _literal(value[m.end() :], False):
         return True
     v = value[_OPENERS.match(value).end() :]
+    if (w := _WRAP.match(v)) is not None:
+        v = v[w.end() :]  # String::from("x"), Some("x"), SecretString::new("x"): the literal inside
     if (q := _STR_START.match(v)) is not None:
         rest = v[q.end() :]
         quote = q.group(1)
-        return not (rest.startswith(quote) and not rest.startswith(quote * 2))  # "" is no value; """x is
+        if rest.startswith(quote) and not rest.startswith(quote * 2):  # "" is no value; """x and "" + "x" are
+            return _EMPTY_END.match(rest, 1) is None
+        return True
+    if _FALLBACK.search(v) is not None or any(_looks_secret(m.group(2)) for m in _QUOTED.finditer(v)):
+        return (
+            True  # env("X") ?? "fallback", unwrap_or("x"), or a random-looking literal anywhere in the code
+        )
     if (ident := _IDENT.match(v)) is not None and _CODE_NEXT.match(v, ident.end()):
         return False  # make_token(...), std::env::var, state.secret, Option<String>, args[0]
     bare = _BARE.match(v)
@@ -269,6 +284,15 @@ def find(
         if nxt and not nxt.startswith(("```", "~~~")) and _LABEL_LINE.fullmatch(raw) is not None:
             if line_hit(raw.rstrip() + " " + nxt):
                 found[(n + 1, "secret-value")] = None
+    if code:  # the value on the next line (ORCH-2499), read as one line, reported on the value's line
+        for n, raw in enumerate(lines[:-1], 1):
+            if (n, "secret-value") in found or (n + 1, "secret-value") in found or n + 1 in flagged:
+                continue
+            d = _DANGLING.search(raw)
+            nxt = lines[n].strip()
+            if d is not None and nxt and phone_view.secret_name(d.group(1)):
+                if _kv_literal(raw.rstrip().rstrip("\\") + " " + nxt):
+                    found[(n + 1, "secret-value")] = None
     if root is not None:
         from orch import phone_results
 

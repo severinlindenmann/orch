@@ -128,6 +128,21 @@ LITERALS = [
     ("web/auth.ts", f"const apiKey = `{LIT}`;"),
     ("web/auth.ts", f'  "client_secret":"{LIT}",'),
     ("web/auth.ts", f"const tokens = {{ token: ['{LIT}'] }};"),
+    # a literal inside a wrapper call, as a fallback, or random-looking anywhere in the value
+    ("src/main.rs", 'let token = String::from("hunter2");'),
+    ("src/main.rs", 'let secret = SecretString::new("hunter2".into());'),
+    ("src/main.rs", 'pub token: Some("hunter2"),'),
+    ("src/main.rs", 'let token = env::var("T").unwrap_or("hunter2".into());'),
+    ("src/main.rs", f'let secret = Key::derive(&cfg, "{LIT}");'),
+    ("auth.py", 'token = os.getenv("TOKEN") or "hunter2"'),
+    ("auth.py", f'secret = os.getenv("APP_SECRET", "{LIT}")'),
+    ("auth.py", 'password = "" + "hunter2"'),
+    ("web/auth.ts", 'const secret = process.env.APP_SECRET ?? "hunter2";'),
+    ("web/auth.ts", "const token = process.env.T || 'hunter2';"),
+    # the value on the next line (rustfmt, black, prettier)
+    ("src/main.rs", f'    let token =\n        "{LIT}";'),
+    ("auth.py", 'password = (\n    "hunter2"\n)'),
+    ("web/auth.ts", "const apiToken =\n  'hunter2';"),
 ]
 
 
