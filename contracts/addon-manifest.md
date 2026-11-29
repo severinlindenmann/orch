@@ -255,6 +255,11 @@ A view action `{"op": "addon.act", "args": {"verb", "target"}}` becomes one gene
 
 ## Views (dashboard tab)
 
+Display text should fit the limits in `addon-view.schema.json`. The dashboard clips an overlong
+display field to its limit with a trailing ellipsis, keeping the rest of the view. It checks the
+whole string for markup before clipping. Links, IDs and action arguments retain strict validation.
+The producer data is unchanged; only the dashboard copy is shortened.
+
 The dashboard (itself an optional add-on, the host) never imports add-on code. For each active add-on with `[dashboard]` it
 **pulls** `orch <name> view --json` (timeout 2 s, max 256 KB stdout, validated with `addon-view.schema.json`):
 - ok → render blocks, header "as of HH:MM" from `generated_at`, optional `notice`;
