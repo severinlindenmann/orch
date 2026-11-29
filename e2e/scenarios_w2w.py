@@ -202,10 +202,9 @@ def flow_a(e):
     where = [x for x in n.tickets(M) if any("A4 half way" in h for h in _hist(x))]
     check(len(where) == 1, f"the update note is on no ticket of Management ({len(where)})")
     check(len(n.log(M, "prompt")) == runs, "an update note started a helper run")
-    notes += known(e, any(m["id"] == note for m in n.thread(F, M)), "ORCH-2519",
-                   "an update note is not in the sender's conversation")
-    notes += known(e, any(m["id"] == note for m in n.thread(M, F)), "ORCH-2519",
-                   "an update note is not in the receiver's conversation")
+    # ORCH-2519 (fixed on develop, 29 Nov): the note shows in both conversations
+    check(any(m["id"] == note for m in n.thread(F, M)), "the update note is not in the sender's conversation")
+    check(any(m["id"] == note for m in n.thread(M, F)), "the update note is not in the receiver's conversation")
     return "text (3 lines, quoted code), answer, named ticket, file and update note all arrived by themselves" + notes
 
 
