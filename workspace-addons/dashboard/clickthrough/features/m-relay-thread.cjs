@@ -20,17 +20,19 @@ module.exports = {
     await until(s => (s.addons || []).some(a => a.dashboard?.panel === 'phone'), 'the relay turned on');
 
     const view = '**/api/addon/relay';
-    await page.route(view, async route => {
-      const res = await route.fetch(), body = await res.json();
-      if (Array.isArray(body?.view?.blocks)) body.view.blocks.push({ type: 'conversations', title: 'Workspaces', items: [{ id: ws, name: 'Kitchen', messages: [] }] });
-      await route.fulfill({ response: res, json: body });
-    });
+    // This is a fixed contract fixture, not a live view: fetch it once before intercepting.
+    // Fetching inside each handler races navigation/unroute and can abort the entire runner.
+    const res = await page.request.get(new URL('/api/addon/relay', page.url()).href);
+    const body = await res.json();
+    if (!res.ok() || !Array.isArray(body?.view?.blocks)) throw new Error('Relay view fixture did not load');
+    body.view.blocks.push({ type: 'conversations', title: 'Workspaces', items: [{ id: ws, name: 'Kitchen', messages: [] }] });
+    await page.route(view, route => route.fulfill({ response: res, json: body }));
     await open('#addon/relay?chat=' + ws);
     const box = page.locator(`input[data-conv-input="${ws}"]`);
     await box.waitFor({ timeout: 30000 }).catch(async () => { throw new Error('no thread with Kitchen on the page:\n' + (await text()).slice(0, 800)); });
     await box.fill(words);
     await act('message.send', () => page.locator(`button[data-conv-send="${ws}"]`).click());
-    await page.unroute(view);
+    await page.unrouteAll({ behavior: 'wait' });
     await open('#chat/' + ws);
     await reload();
     await page.locator('.chat-page').getByText(words).first().waitFor({ timeout: 20000 })
