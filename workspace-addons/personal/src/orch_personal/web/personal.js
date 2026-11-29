@@ -106,7 +106,7 @@
     card.append(el('div', 'card-h', ic(PART_ICON[t.part]), el('h2', null, link('#' + t.part, 'part-tile-link', t.label)), el('span', 'grow'), tileStatus(t)));
     const body = el('div', 'part-tile-body');
     if (t.events && t.events.length) t.events.forEach(e => body.append(el('p', 'glance', el('span', 'meta when', e.at), el('strong', 'grow', e.title))));
-    else body.append(el('p', 'glance', el('strong', null, t.line), t.changed ? el('span', 'side meta', (t.changed_word || 'changed') + ' ' + when(t.changed)) : null));
+    else body.append(el('p', t.state && t.state !== 'ok' ? 'glance wraps' : 'glance', el('strong', null, t.line), t.changed ? el('span', 'side meta', (t.changed_word || 'changed') + ' ' + when(t.changed)) : null));
     // Mail and Messages: the top three that need you, a badge where a helper made a reply
     (t.rows || []).forEach(r => body.append(el('p', 'glance', el('strong', null, r.title), el('span', 'side meta', r.ready ? 'Reply ready' : (r.from && r.from !== r.title ? r.from : when(r.when))))));
     if (t.source) body.append(el('p', 'meta', t.source));

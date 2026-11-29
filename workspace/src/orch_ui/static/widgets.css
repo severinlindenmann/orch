@@ -694,10 +694,12 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 @media(min-width:1600px){.blk-pair{grid-template-columns:minmax(0,1fr) 320px}}
 .share-dialog .field{margin-top:16px}
 .blk-pair>.blk{min-width:0}
-.blk-pair .blk-head{border-bottom:1px solid var(--border)}.blk-pair .blk-head .blk-title{padding:16px}.blk-pair .blk-head .meta{padding-right:16px}
+.blk-pair .blk-head{border-bottom:1px solid var(--border);padding:16px;row-gap:4px}.blk-pair .blk-head .blk-title,.blk-pair .blk-head .meta{padding:0}
 .blk-empty.empty{min-height:192px}
 .empty-mark{display:grid;place-items:center;width:40px;height:40px;background:var(--surface-2);color:var(--text-muted);border-radius:10px;font-size:20px}
-.blk-compact .blk-head{border-bottom:1px solid var(--border)}.blk-compact .blk-head .blk-title{padding:16px}.blk-compact .blk-head .meta{padding-right:16px}
+/* compact and paired headings: the padding sits on the row, so quiet text that wraps under the title at phone width
+   keeps the 16 px card edge (ORCH-2526) */
+.blk-compact .blk-head{border-bottom:1px solid var(--border);padding:16px;row-gap:4px}.blk-compact .blk-head .blk-title,.blk-compact .blk-head .meta{padding:0}
 .compact-li+.compact-li{border-top:1px solid var(--border)}
 .compact-row{display:grid;grid-template-columns:minmax(170px,1fr) 150px 180px auto;align-items:center;gap:16px;padding:12px 16px;min-height:60px}
 .compact-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--text);text-decoration:none}
@@ -1681,6 +1683,8 @@ body:has(.swipe-scrim) .ui-toasts{top:max(16px,env(safe-area-inset-top));bottom:
 .glance strong{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .glance .when{flex:none;min-width:var(--s7);font-variant-numeric:tabular-nums}
 .glance .side{flex:none;margin-left:auto}
+/* a how-to line (a part not set up or stopped) wraps instead of being cut (ORCH-2526) */
+.glance.wraps strong{white-space:normal}
 /* a [[link]] between notes, shown as a quiet brand-coloured link */
 .wikilink{color:var(--brand);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
 .wikilink:hover{text-decoration-thickness:2px}
