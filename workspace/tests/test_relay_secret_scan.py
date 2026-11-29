@@ -48,7 +48,7 @@ def test_send_file_refused(proj, run, on):
     (proj / "notes.txt").write_text(f"line one\napi note: {TOKEN}\n", encoding="utf-8")
     code, out, err = run("relay", "send", PEER, "--file", "notes.txt")
     _clean(proj, on, code, out, err)
-    assert "The file has" in err
+    assert "The file 'notes.txt' has a GitHub token on line 2" in err  # file and line (ORCH-2511)
 
 
 def test_send_file_binary_with_token_refused(proj, run, on):
@@ -62,7 +62,7 @@ def test_send_file_dry_run_refused_like_the_real_send(proj, run, on):
     (proj / "notes.txt").write_text(f"api note: {TOKEN}\n", encoding="utf-8")
     code, out, err = run("relay", "send", PEER, "--file", "notes.txt", "--dry-run")
     _clean(proj, on, code, out, err)
-    assert "The file has" in err and "would leave" not in out
+    assert "The file 'notes.txt' has a GitHub token on line 1" in err and "would leave" not in out
 
 
 def test_send_file_clean_still_goes(proj, run, on):
