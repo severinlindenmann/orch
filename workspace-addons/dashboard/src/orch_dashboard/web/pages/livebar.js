@@ -23,10 +23,10 @@ const LIVEBAR_FIND_TRIES = 6, LIVEBAR_FIND_WAIT = 500;  // W-047: how often and 
 
 // The New menu (draft D): sessions without a ticket, in its order; the core starts them (`orch session new <kind>`).
 const LIVEBAR_NEW = [
-  {kind:'empty', title:'Empty helper', what:'A helper with no ticket and no task yet'},
-  {kind:'chat', title:'Chat helper', what:'Ask anything, no ticket'},
-  {kind:'terminal', title:'Plain terminal', what:'An empty terminal in this workspace'},
-  {kind:'manager', title:'Manager', what:'Looks after all helpers'},
+  {kind:'empty', title:'Empty helper', say:'Start a helper', what:'A helper with no ticket and no task yet'},
+  {kind:'chat', title:'Chat helper', say:'Start a chat', what:'Ask anything, no ticket'},
+  {kind:'terminal', title:'Plain terminal', say:'Open a terminal', what:'An empty terminal in this workspace'},
+  {kind:'manager', title:'Manager', say:'Start the manager', what:'Looks after all helpers'},
 ];
 
 // Runs on (draft D features 4 and 12; ORCH-710, ORCH-1660, ORCH-1617): one row in the New menu and on the wall, the tool
@@ -42,6 +42,8 @@ function liveBarRunsOn(sessions, agents, pick) {
   const tools = (Array.isArray(agents) ? agents : []).filter(a => a && typeof a.name === 'string' && a.found !== false)
     .map(a => ({name:a.name, label:String(a.label || a.name), models:a.models === true, chosen:a.chosen === true}));
   if (!tools.length) return null;
+  // ORCH-2528 (owner 29 Nov): only the tool chosen for this workspace is offered, never every tool found on the computer
+  if (tools.some(t => t.chosen)) tools.splice(0, tools.length, ...tools.filter(t => t.chosen));
   const usual = (tools.find(t => t.chosen) || tools[0]).name;
   const tool = tools.find(t => t.name === pick?.tool) || tools.find(t => t.name === usual);
   const s = (Array.isArray(sessions) ? sessions : []).find(x => x && x.kind === 'empty');
@@ -231,12 +233,12 @@ if (typeof module === 'object' && module.exports) {
       const k = where === 'wall' ? 'wall-runs' : 'lbar-runs';
       const opt = (v, word, on, usual) => h('option', {value:v, selected:on ? '' : null}, word + (usual ? ' (usual)' : ''));
       const tool = r.tools.length > 1
-        ? h('select', {'aria-label':'Tool', 'data-lnew-pick':'tool', 'data-key':k + '-tool', disabled:!!bar.busy},
-          r.tools.map(t => opt(t.name, t.label, t.name === r.tool, t.name === r.usual)))
+        ? h('label', {className:'start-pick'}, h('span', {className:'meta'}, 'Tool'), h('select', {'aria-label':'Tool', 'data-lnew-pick':'tool', 'data-key':k + '-tool', disabled:!!bar.busy},
+          r.tools.map(t => opt(t.name, t.label, t.name === r.tool, t.name === r.usual))))
         : h('span', {className:'chip', 'data-key':k + '-tool'}, 'Tool: ' + r.tools[0].label);
       const model = r.takesModel
-        ? h('select', {'aria-label':'Model', 'data-lnew-pick':'model', 'data-key':k + '-model', disabled:!!bar.busy},
-          LIVEBAR_MODELS.map(([v, word]) => opt(v, word, v === r.model, v === r.usualModel)))
+        ? h('label', {className:'start-pick'}, h('span', {className:'meta'}, 'Model'), h('select', {'aria-label':'Model', 'data-lnew-pick':'model', 'data-key':k + '-model', disabled:!!bar.busy},
+          LIVEBAR_MODELS.map(([v, word]) => opt(v, word, v === r.model, v === r.usualModel))))
         : h('span', {className:'meta', 'data-key':k + '-model'}, 'This tool uses its own model.');
       return h('div', {className:where === 'wall' ? 'live-prow wall-runs' : 'live-prow', role:'group', 'aria-label':'Runs on', 'data-key':k},
         h('span', {className:'meta'}, 'Runs on'), h('span', {className:'start-run'}, tool, model));
