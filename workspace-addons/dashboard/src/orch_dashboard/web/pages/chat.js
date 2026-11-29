@@ -757,8 +757,9 @@ let chatSelectedRow = null;
 function chatFollowSelection(list) {
   const row = list?.querySelector('[aria-current="true"]');
   if (row === chatSelectedRow) return;
+  if (!row) { chatSelectedRow = null; return; }
+  if (!list.clientHeight) return;
   chatSelectedRow = row;
-  if (!row || !list.clientHeight) return;
   const bounds = list.getBoundingClientRect(), selected = row.getBoundingClientRect();
   if (selected.top < bounds.top) list.scrollTop += selected.top - bounds.top;
   else if (selected.bottom > bounds.bottom) list.scrollTop += selected.bottom - bounds.bottom;
@@ -770,7 +771,7 @@ new MutationObserver(() => {
   const log = document.querySelector('.chat-page .chat-log');
   if (!log || !log.clientHeight) return;
   chatFollowLog(log);
-}).observe(document.documentElement, {childList:true, subtree:true, characterData:true, attributes:true, attributeFilter:['class']});
+}).observe(document.documentElement, {childList:true, subtree:true, characterData:true, attributes:true, attributeFilter:['class', 'aria-current']});
 
 // Workspace DMs are a separate layer, so group/Chat changes can merge independently.
 const chatDm = {contacts:[], threads:new Map(), pending:new Map(), loading:false, loaded:false, picker:null, error:false, lastFetch:-Infinity, timer:null,

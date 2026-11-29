@@ -323,6 +323,10 @@ test('a conversation opened by link scrolls only its list, once per selection', 
   let selected = {getBoundingClientRect:() => ({top:550, bottom:600})};
   const list = {clientHeight:400, scrollTop:0, querySelector:() => selected,
     getBoundingClientRect:() => ({top:100, bottom:500})};
+  list.clientHeight = 0;
+  c.chatFollowSelection(list);
+  assert.equal(list.scrollTop, 0, 'a hidden phone list waits until it is opened');
+  list.clientHeight = 400;
   c.chatFollowSelection(list);
   assert.equal(list.scrollTop, 100);
   list.scrollTop = 20;
