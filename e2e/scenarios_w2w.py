@@ -520,6 +520,10 @@ def flow_f(e):
           f"the result did not come after the new start: {_hist(n.ticket(M, t3))[-4:]}")
     row = [m for m in n.thread(M, F) if m["id"] == mid]
     check(row and _state(row[0]) == "Finished", f"Management's conversation does not say Finished after the new start: {row}")
+    # 4. no phone is paired with Personal: a message "to the phones" reaches nobody
+    rc, out, err = e.orch(P, "relay", "send", "phones", "F4 hello phone", by="agent:e2e", ok=False)
+    notes += known(e, "Message sent to the phones." not in out, "ORCH-2550",
+                   "a workspace with no paired phone is told its message was sent to the phones")
     return "offline: waits, in order; relay down: Not sent yet, then once; dead helper: person told, Management hears Not started, result after a new start" + notes
 
 
@@ -582,8 +586,8 @@ def flow_g(e):
     check(any(str(c).startswith("Passed on to") for k, v in chips.items() if "G1 the first message" in k for c in v),
           f"the Relay tab does not say where G1 went: {chips}")
     result_text = [m for m in mth if "Finished: G3 sort the list" in str(m.get("text"))]
-    notes += known(e, bool(result_text), "ORCH-2532", "the result's own text is on the ticket and in Show updates, not in the conversation")
-    notes += known(e, "status" in fby[m3] or "note" in fby[m3] and "decide" not in str(fby[m3].get("note", "")), "ORCH-2532",
+    notes += known(e, bool(result_text), "ORCH-2549", "the result's own text is on the ticket and in Show updates, not in the conversation")
+    notes += known(e, "status" in fby[m3] or "note" in fby[m3] and "decide" not in str(fby[m3].get("note", "")), "ORCH-2549",
                    "the receiver's conversation does not say what became of a task it got")
     return "text, answer, file, hand-over and result file on both sides, in order, each with what happened to it" + notes
 
