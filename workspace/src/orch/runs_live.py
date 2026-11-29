@@ -2,6 +2,9 @@
 
   tmux -L orch-<hash8(workspace)> new-session -d -s <ticket id> -- orch run _wrap <run> --live -- <agent argv>
 
+On Windows, which has no tmux, the same commands go to orch's own terminal host (orch.ptyhost, on the Windows
+pseudo console): host_argv() is the one place that knows which program it is (ORCH-2483).
+
 orch owns that tmux server (own socket), so a person's own tmux is never touched. The claim's pid is the pane
 process (the wrapper). Input waits in the pending file and is pasted (bracketed paste, then a separate Enter)
 only when the agent says it is idle (the wrapper then checks that it was submitted: watch_submit): the tool's
@@ -82,13 +85,14 @@ def tmux_bin() -> str | None:
     """The tmux program: the one PATH leads to, else an installed one in a folder a person's tmux sits in.
     Whatever starts a helper (the dashboard, the automation, a phone message, cron or a terminal) may have a
     short PATH; looking only at PATH made every such start work in one step with no terminal to watch
-    although tmux is installed (report r-1128-1616-ws, after ORCH-2367 fixed it only for services). On Windows
-    only PATH counts (live sessions are off there anyway, see available()). None when it is not found."""
+    although tmux is installed (report r-1128-1616-ws, after ORCH-2367 fixed it only for services). Windows
+    has no tmux: orch's own terminal host stands in for it there (BUILTIN, see host_argv; ORCH-2483). None
+    when there is neither."""
     found = shutil.which("tmux")  # PATH first, on every system (as before; tests stand in for it there)
     if found:
         return found
     if os.name == "nt":
-        return None
+        return BUILTIN if builtin_host() else None
     for d in TMUX_DIRS:
         cand = os.path.join(d, "tmux")
         if os.path.isfile(cand) and os.access(cand, os.X_OK):
@@ -99,6 +103,30 @@ def tmux_bin() -> str | None:
 def tmux_prog() -> str:
     """What to run: `tmux` when PATH leads to it (unchanged), else the one found in a person's tmux folder."""
     return "tmux" if shutil.which("tmux") else (tmux_bin() or "tmux")
+
+
+BUILTIN = "orch-terminal"  # tmux_bin()'s answer where orch's own terminal host is what live sessions run in
+
+
+def builtin_host() -> bool:
+    """Live sessions run in orch's own terminal host here (orch.ptyhost on a pseudo console): Windows, which
+    has no tmux. A Mac and Linux always use tmux."""
+    import sys
+
+    from orch import conpty
+
+    return os.name == "nt" and sys.platform == "win32" and conpty.supported()
+
+
+def host_argv() -> list[str]:
+    """The terminal host layer (ORCH-2483): the program every live session command goes to. tmux where
+    there is one; on Windows orch's own host, which takes the same commands (so nothing above this line
+    knows which one runs)."""
+    if tmux_bin() == BUILTIN:
+        import sys
+
+        return [sys.executable, "-I", "-P", "-m", "orch.ptyhost"]
+    return [tmux_prog()]
 
 
 def tmux_how() -> str:
@@ -129,7 +157,8 @@ def live_view_on(root: Path) -> bool:
 
 def tmux_missing(root: Path) -> str | None:
     """Why no helper starts here, or None: the live view is on and this Mac or Linux machine has no tmux, so
-    the helper would work with no terminal to open (ORCH-2482). Windows has no tmux and stays as it is."""
+    the helper would work with no terminal to open (ORCH-2482). Windows has no tmux: orch's own terminal
+    host runs the live terminal there (ORCH-2483), so nothing is missing."""
     if os.name == "nt" or tmux_bin() or not live_view_on(root):
         return None
     return (
@@ -139,13 +168,9 @@ def tmux_missing(root: Path) -> str | None:
 
 
 def available(adapter: dict) -> bool:
-    """A live run needs a machine with tmux (not Windows) and an agent that can run interactively."""
-    return bool(
-        os.name != "nt"
-        and tmux_bin()
-        and adapter.get("live")
-        and adapter["capabilities"].get("interactive_tmux")
-    )
+    """A live run needs a terminal host (tmux; on Windows orch's own) and an agent that can run
+    interactively."""
+    return bool(tmux_bin() and adapter.get("live") and adapter["capabilities"].get("interactive_tmux"))
 
 
 def ref(root: Path, tid: str) -> str:
@@ -170,10 +195,12 @@ def tmux(
 ) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}  # never nest in the person's own tmux
     return subprocess.run(
-        [tmux_prog(), "-L", socket_name(root), *args],
+        [*host_argv(), "-L", socket_name(root), *args],
         input=input,
         capture_output=True,
         text=True,
+        encoding="utf-8",  # what tmux and orch's own host write, whatever this machine's code page is
+        errors="replace",
         timeout=timeout,
         env=env,
     )
@@ -1927,8 +1954,10 @@ def attach(root: Path, tid: str, watch: bool) -> None:
         why = "" if tmux_bin() else " Live sessions need tmux, which is not installed here."
         raise Refused(f"No live session on {tid}.{why} Start one: orch run start {tid}")
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
-    argv = ["tmux", "-L", socket_name(root), "attach", "-t", target(tid)] + (["-r"] if watch else [])
-    os.execvpe(tmux_prog(), argv, env)  # the program found also off PATH; its name stays tmux
+    rest = ["-L", socket_name(root), "attach", "-t", target(tid)] + (["-r"] if watch else [])
+    if tmux_bin() == BUILTIN:  # orch's own host (Windows): Ctrl+B then D leaves, the helper keeps running
+        raise SystemExit(subprocess.call([*host_argv(), *rest], env=env))
+    os.execvpe(tmux_prog(), ["tmux", *rest], env)  # the program found also off PATH; its name stays tmux
 
 
 def _close(root: Path, rec: dict, interrupt: bool) -> None:

@@ -251,6 +251,18 @@ def _tmux_only_on_path(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_own_terminal_host(request, monkeypatch):
+    """On Windows orch's own terminal host stands in for tmux (ORCH-2483), so a test that hides tmux by
+    patching shutil.which would still get a live session there, and a real host process with it. Off by
+    default, as tmux's folders above; the host's own tests (test_ptyhost.py) run the real one."""
+    if request.module.__name__.endswith("test_ptyhost"):
+        return
+    from orch import runs_live
+
+    monkeypatch.setattr(runs_live, "builtin_host", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def _no_bundled_catalogue(request, monkeypatch):
     """The bundled manifests of the shipped add-ons (shipped_addons.json) would list six not-installed
     add-ons in every `addon list` of a test without a source folder. Off by default; the catalogue tests
