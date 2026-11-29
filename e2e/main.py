@@ -47,6 +47,9 @@ class E:
             "UV_TOOL_DIR": str(tmp / "uvtools"), "UV_TOOL_BIN_DIR": str(self.bin),
             "ORCH_REPO": str(repo), "ORCH_HOME": os.environ.get("E2E_ORCH_HOME") or str(tmp / "orch-tool"),
             "ORCH_HOME_STRICT": "1",
+            # as e2e/full and e2e/agents: a busy test machine never holds a helper start back (ORCH-2502's hold
+            # left Fernscout's helper unstarted on the Mac that also builds the phone app, ORCH-2530)
+            "ORCH_NO_LOAD_HOLD": "1",
             "GIT_AUTHOR_NAME": "e2e", "GIT_AUTHOR_EMAIL": "e2e@example.invalid",
             "GIT_COMMITTER_NAME": "e2e", "GIT_COMMITTER_EMAIL": "e2e@example.invalid",
             "GIT_CONFIG_GLOBAL": str(self.home / ".gitconfig"), "GIT_TERMINAL_PROMPT": "0",
