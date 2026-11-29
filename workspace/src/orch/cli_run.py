@@ -614,12 +614,7 @@ def dispatch(args, root: Path) -> bool:
         ctx = runs_live.notice_context(root, tid, run_id, data) if args.kind == "working" else None
         runs_live.event(root, args.kind, run_id, tid, _session_id(args, data), data)
         if ctx:
-            print(
-                json.dumps(
-                    {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ctx}},
-                    ensure_ascii=False,
-                )
-            )
+            print(ctx)  # the tool adds what its prompt-submit hook prints to the agent's context
     elif sub == "done":
         _done(args, root, tid)
     elif sub == "input":

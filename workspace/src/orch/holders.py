@@ -1,6 +1,6 @@
 """An agent session outside orch's runs that works a ticket (ORCH-2510).
 
-A person's own terminal session (Claude Code, Codex, any CLI agent) or a job a script started writes to a
+A person's own terminal session (any agent tool) or a job a script started writes to a
 ticket with plain `orch …` commands, but orch never started it, so it has no run record. Without a note orch
 would start a helper next to it (the dashboard's Start, automation, an answer that wakes the helper) and two
 sessions would do the same work.

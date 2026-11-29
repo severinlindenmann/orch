@@ -152,6 +152,18 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   Chat or the Manager. A ticket in Backlog is never picked by the dispatcher. When a helper ends or is stopped, the
   processes its tool started (MCP servers and their browsers) are ended with it. `orch doctor` names the limit and
   the current count. Set it with `orch config set workspace.auto_max 2`.
+- **Sessions outside orch's runs** (ORCH-2510): a ticket write by `orch` for an agent tool with no orch run (a person's
+  own terminal session, a job a script started) leaves one note in `.orch/run/holders.json` (`{<ticket id>: {by, tool,
+  pid, pid_started, at}}`, runtime state): the tool's own process, found among the command's parent processes by its
+  binary name. While that process runs (same pid and start time) and wrote on the ticket in the last 4 hours, no
+  helper starts on the ticket (`orch run start` refuses with one line, the line of waiting starts skips it, an answer
+  wakes nothing) unless the start says `--take-over`, and the helper watcher sends no reminder to a helper on it.
+- **Answers and input** (ORCH-2509): a question a helper asks on another ticket keeps that helper's ticket
+  (`from_ticket`); the answer goes to that helper's session, never to a helper of the ticket it was asked on. A tool
+  whose adapter has `live.notice_context` gets the waiting input printed by its prompt-submit hook when orch's notice
+  line goes in (it is marked delivered then); any other tool reads it with `orch run input`. A live helper idle with
+  open steps is sent on by its own session's wrapper (the same rules as `orch run tend`, at most 3 times a run, lock
+  `.orch/run/tend.lock`), with no repeat set up.
 - **Permissions**: the mode (ask | auto | full, default auto) is NOT in config.toml (a committed or agent-edited file could raise it; a `permissions` key there is ignored). It is kept per machine in the orch home, `permissions.json`, keyed by the workspace's real path, and set by `orch config set workspace.permissions <mode>`; an agent (`--by agent:*` or an agent tool in the environment) may lower it, never raise it. It is mapped to tool flags only by the adapter's `permissions` data (agents.json). Claude:
   ask = the tool's default mode (it asks), auto = `--permission-mode auto` when the installed tool's `--help` lists it, else
   `--permission-mode acceptEdits`, full = `--dangerously-skip-permissions`. The orch `--allowedTools` list stays in every mode.

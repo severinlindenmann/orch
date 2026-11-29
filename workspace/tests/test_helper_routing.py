@@ -268,9 +268,8 @@ def test_run_event_working_prints_the_hook_context(proj, run, new_ticket, child,
     monkeypatch.setenv("ORCH_TICKET", tid)
     code, out, err = run("run", "event", "--kind", "working")
     assert code == 0, err
-    data = json.loads(out)
-    assert data["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
-    assert "Ship the fix today." in data["hookSpecificOutput"]["additionalContext"]
+    assert out.startswith(f"orch: here is the input for ticket {tid}")
+    assert "Ship the fix today." in out
 
 
 # ---------------------------------------------------------------- ORCH-2509: tended by default

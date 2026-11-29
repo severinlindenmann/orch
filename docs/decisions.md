@@ -163,3 +163,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   the work of a Factory run a person started is the exception). A new problem report still gets its helper
   (`diag.report_tickets` is the person's choice), now under the same limit. When a helper ends or is stopped, the
   processes its tool started (MCP servers, their browsers) end with it. `orch doctor` names the limit and the count.
+- 2026-11-29 (Fernscout reports 2 and 3 / ORCH-2509, ORCH-2510): an answer goes to the session of the helper that
+  asked (`from_ticket` when it asked on another ticket), never to a helper of the ticket it was asked on. A tool that
+  reads its prompt-submit hook's output (Claude Code, `live.notice_context`) gets the person's words with orch's notice
+  line; other tools still read them with `orch run input`. A live helper idle with open steps is sent on by its own
+  session (no repeat needed, at most 3 times a run). An agent session outside orch's runs that writes on a ticket
+  holds it while its process runs (4 h since its last write at most): no helper starts next to it (`--take-over` to
+  start anyway), no reminder goes to a helper on it. `orch check start` and the start prompt name related tickets
+  (parent, sub-tickets) that a helper works on now, with the same step.
