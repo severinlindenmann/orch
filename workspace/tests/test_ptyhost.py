@@ -238,7 +238,7 @@ def test_control_mode_gives_the_screen_then_every_byte_and_leaving_keeps_the_hel
 
 
 def test_the_command_words_are_read_as_tmux_reads_them():
-    assert ptyhost.split_commands(["a", "-t", "x", ";", "b", "c;", "d\;"]) == [
+    assert ptyhost.split_commands(["a", "-t", "x", ";", "b", "c;", "d\\;"]) == [
         ["a", "-t", "x"],
         ["b", "c"],
         ["d;"],

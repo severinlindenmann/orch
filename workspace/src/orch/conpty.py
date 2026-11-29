@@ -73,7 +73,7 @@ class _PosixPty:
     def resize(self, cols: int, rows: int) -> None:
         self._size(self._master, cols, rows)
 
-    def kill(self) -> None:
+    def kill(self) -> None:  # posix-only: this class is the pty of a Mac and Linux (spawn picks it there)
         import signal
 
         for sig in (signal.SIGHUP, signal.SIGKILL):

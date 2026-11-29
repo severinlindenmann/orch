@@ -63,7 +63,9 @@ def _raw():
 
 
 def attach(conn, target: str | None, ro: bool, relay) -> int:
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+    from orch import term
+
+    if not (term.is_terminal(sys.stdin) and term.is_terminal(sys.stdout)):
         sys.stderr.write("Opening a live session needs a terminal.\n")
         return 1
     size = shutil.get_terminal_size()
