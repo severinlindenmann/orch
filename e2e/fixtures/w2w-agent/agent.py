@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 ANSWER = re.compile(
-    r'Answer it: orch relay send (ws_[a-z0-9]+) "<answer>" --ticket (t_[a-z0-9]+) --reply-to (m_[a-z0-9]+)'
+    r'Answer it: orch relay send (ws_[a-z0-9]+) "<answer>"(?: --ticket (t_[a-z0-9]+))? --reply-to (m_[a-z0-9]+)'
 )
 ARRIVED = re.compile(r"arrived by relay \((m_[a-z0-9]+)(, marked ([a-z]+))?\)")
 WORDS = re.compile(r"each line quoted:(.*?)Answer it:", re.S)
@@ -84,7 +84,8 @@ def answer(log: Log, name: str, m: dict) -> None:
         log("continue", f"{m['id']} {m['marked'] or 'answer'}: {m['words'][:300]}")
         return
     text = f'{MARK}{name}: I read "{m["words"][:160]}"'
-    r = orch("relay", "send", m["ws"], text, "--ticket", m["ticket"], "--reply-to", m["id"])
+    on = ["--ticket", m["ticket"]] if m["ticket"] else []  # none in Chat: the line orch gave, word for word
+    r = orch("relay", "send", m["ws"], text, *on, "--reply-to", m["id"])
     log("answer", f"{r.returncode} {m['ws']} {m['id']} {(r.stderr or r.stdout).strip()[-300:]}")
 
 

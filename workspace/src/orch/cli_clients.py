@@ -1102,10 +1102,6 @@ def _run_relay(args, root: Path, out) -> None:
         out(args, _preview_dict(m), _preview_text(m))
     elif sub == "send":
         m = _build_send(root, args, sub, t)
-        if not m.get("dry_run"):
-            from orch import chat
-
-            chat.helper_answered(root, m)  # the Chat helper answers a workspace's message once (ORCH-2530)
         out(args, m, _sent_line(root, m, "Message sent to {}.") + "\n" + _left_line(m))
         _view_hint(m, t, args.update)
     elif sub == "topic":

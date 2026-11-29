@@ -177,5 +177,5 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   on the ticket the task came from and its helper is started; a helper that cannot start there is told once ("Not
   started"). The sender's conversation says Allowed, Not started, Finished. Only for a hand-over message in the
   receiver's own inbox. An allow card answered by a person goes back as that person's allow (before, the other
-  workspace refused it and "Always allow" never held); a card answered at a terminal is applied at once. The Chat
-  helper may answer a workspace's message that was passed on to Chat, once, with a plain text.
+  workspace refused it and "Always allow" never held); a card answered at a terminal is applied at once. A
+  workspace's message passed on to Chat names an answer the Chat helper may send (a plain text, no ticket: ORCH-2513).

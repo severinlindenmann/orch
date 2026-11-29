@@ -258,18 +258,24 @@ def test_a_result_for_a_plain_text_changes_no_task_state(proj, run, rel):
     assert (got.get(mid) or {}).get("state") not in ("result", "allowed", "failed")
 
 
-def test_the_chat_helper_answers_a_workspaces_message_in_chat_once(proj, run, rel, monkeypatch):
+def test_the_chat_helper_may_send_the_answer_its_prompt_names(proj, run, rel, monkeypatch):
+    """A workspace's message that names no ticket is passed on to Chat. The answer line the Chat helper is
+    given must be one it may run: a plain text with --reply-to and no ticket (ORCH-2513's rule). Before, the
+    line named the Chat ticket and the helper was refused."""
+    import re
+
     connect(run, rel)
     rel.inbox.append(msg("m_hello00000000001", "text", {"text": "Hello, are you there?"}))
     assert "picked up in Chat" in run("relay", "inbox")[1]
     gid = json.loads(run("chat", "id", "--json")[1])["ticket"]
+    from orch import runs
+
+    told = runs.pending_path(proj, gid).read_text(encoding="utf-8")
+    line = re.search(r'Answer it: (orch relay send \S+ \\?"<answer>\\?" --reply-to m_hello00000000001)', told)
+    assert line and "--ticket" not in line.group(1), told
     monkeypatch.setenv("CLAUDECODE", "1")
     monkeypatch.setenv("ORCH_TICKET", gid)
-    send = ("relay", "send", PEER, "Yes, here.", "--ticket", gid)
-    assert run(*send)[0] == 2, "no message of theirs is answered: refused"
-    assert run(*send, "--reply-to", "m_notpassedon00001")[0] == 2
-    assert run("relay", "send", OTHER, "x", "--ticket", gid, "--reply-to", "m_hello00000000001")[0] == 2
-    code, out, err = run(*send, "--reply-to", "m_hello00000000001")
+    code, out, err = run("relay", "send", PEER, "Yes, here.", "--reply-to", "m_hello00000000001")
     assert code == 0, err
     back = [
         m
@@ -280,5 +286,3 @@ def test_the_chat_helper_answers_a_workspaces_message_in_chat_once(proj, run, re
         and "update" not in m["body"]
     ]
     assert len(back) == 1 and back[0]["body"]["text"] == "Yes, here."
-    code, out, err = run(*send, "--reply-to", "m_hello00000000001")
-    assert code == 2 and "answered that message already" in err
