@@ -173,3 +173,10 @@ def test_ticket_chats_are_wired_after_the_chat_page():
     assert sent == {"chat.read", "chat.say", "run.start"} and sent <= set(actions.OPS)
     assert "'Tickets'" in tc and "'Decided'" in tc and "'Ticket chat'" in tc
     assert "let chatRich" in JS  # ticketchat.js widens it
+
+
+def test_helper_picture_is_not_a_spinner_look_and_phone_header_stacks():
+    # ORCH-2527: the sunburst "spark" icon read as a busy spinner beside "Not running"
+    assert "iconEl('spark')" not in JS
+    assert "chat-helper-pic', 'aria-hidden':'true'}, iconEl('comment')" in JS
+    assert ".chat-page .chat-head-meta{flex-direction:column;align-items:flex-start}" in CSS
