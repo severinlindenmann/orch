@@ -149,14 +149,100 @@ def unreadable_refusal(root: Path | None) -> str:
     return f"orch could not compare the text with your saved keys, so it stays refused: {why}"
 
 
-def find(text: str, root: Path | None = None, *, strict: bool = True, labels: bool = True) -> list[dict]:
+# ORCH-2499: a file of program code (publish, relay file sends) is full of `name: value` pairs whose value is
+# code, not a secret: `fn mac(secret: &[u8])`, `pub sync_token: String,`, `let token = make_token(&s);`,
+# `let secret = std::env::var("APP_SECRET")`, `def check(token: str)`. In such a file a secret name counts
+# only when its value is a literal: a quoted text (not empty), or a bare word that looks like a secret (long,
+# letters and digits mixed). A type, a call, a path or another identifier is no secret. Every token pattern,
+# the spaced and flag values and the stored-key check stay as they are; files that are not code (config,
+# .env, YAML, TOML, JSON, Markdown, shell) and the phone view keep the full `name: value` rule.
+CODE_SUFFIXES = frozenset(
+    ".rs .py .pyi .ts .tsx .mts .cts .js .jsx .mjs .cjs .go .swift .kt .kts .java .scala .c .h .cc .cpp"
+    " .hpp .cs .rb .php .dart .lua .ex .exs .zig .vue .svelte".split()
+)
+_STR = r"(?:[rRbBuUfF]{1,2}|[@$])?#*+([\"'`])"  # a string's start: prefix (r b f u @ $), Rust's r#, quote
+_STR_START = re.compile(_STR)
+_OPENERS = re.compile(r"[\s(\[{]*+")
+_IDENT = re.compile(r"[A-Za-z_$][\w$]*+")
+_CODE_NEXT = re.compile(r"\s*+(?:[(<\[.]|::|\?\.|->|!\()")  # a call, a generic, an index, a path
+_BARE = re.compile(r"[A-Za-z0-9+/=_~-]++")
+_DIGIT_RUNS = re.compile(r"\d+")
+_TYPED_VALUE = re.compile(r"[^,;)=\n]*?(?<![=!<>:+*/%&|^-])=(?![=>])")  # the `=` after a type, before , ; )
+_QUOTED = re.compile(_STR + r"((?:(?!\1)[^\\\n]|\\.)*+)")
+_WRAP = re.compile(r"(?:(?:[A-Za-z_]\w*+::)*+(?:from|new)|Some|String|str|bytes|Secret\w*+)\s*+\(\s*+&?")
+_FALLBACK = re.compile(r"(?:\?\?|\|\||\bor\b|\bunwrap_or\()\s*+&?" + _STR + r"(?!\1)")
+_EMPTY_END = re.compile(r"[ \t]*+(?:[,;)\]}:]|\Z|#|//)")
+# a secret name whose value is on the next line: `let token =` / `token: (` (rustfmt, black)
+_DANGLING = re.compile(r"(?<![\w.-])([\w.-]++)\s*+(?:=>|:=|[?+]?=|:)[\s(\[{\\]*+\Z")
+_MAX_HEADS = 50  # secret names on one line looked at one by one; more and the line counts as a hit
+
+
+def is_code(name: str | None) -> bool:
+    """Is a file, by its name, program code (CODE_SUFFIXES)?"""
+    return bool(name) and Path(str(name)).suffix.lower() in CODE_SUFFIXES
+
+
+def _looks_secret(word: str) -> bool:
+    """A bare word that is a value, not a name: letters and digits mixed, and long (12+ with digits in two
+    places or more, as random keys have; or 32+)."""
+    if not (any(c.isalpha() for c in word) and any(c.isdigit() for c in word)):
+        return False
+    return len(word) >= 32 or (len(word) >= 12 and len(_DIGIT_RUNS.findall(word)) >= 2)
+
+
+def _literal(value: str, typed: bool = True) -> bool:
+    """Is the code after a secret name's separator a literal secret (see CODE_SUFFIXES)? A type followed by a
+    default or a value is read past the type: `token: str = "x"`, `const SECRET: &str = "x";`."""
+    if typed and (m := _TYPED_VALUE.match(value)) is not None and _literal(value[m.end() :], False):
+        return True
+    v = value[_OPENERS.match(value).end() :]
+    if (w := _WRAP.match(v)) is not None:
+        v = v[w.end() :]  # String::from("x"), Some("x"), SecretString::new("x"): the literal inside
+    if (q := _STR_START.match(v)) is not None:
+        rest = v[q.end() :]
+        quote = q.group(1)
+        if rest.startswith(quote) and not rest.startswith(quote * 2):  # "" is no value; """x and "" + "x" are
+            return _EMPTY_END.match(rest, 1) is None
+        return True
+    if _FALLBACK.search(v) is not None or any(_looks_secret(m.group(2)) for m in _QUOTED.finditer(v)):
+        return (
+            True  # env("X") ?? "fallback", unwrap_or("x"), or a random-looking literal anywhere in the code
+        )
+    if (ident := _IDENT.match(v)) is not None and _CODE_NEXT.match(v, ident.end()):
+        return False  # make_token(...), std::env::var, state.secret, Option<String>, args[0]
+    bare = _BARE.match(v)
+    return bare is not None and _looks_secret(bare.group(0))
+
+
+def _kv_literal(t: str) -> bool:
+    """Does a line of code hold a secret name whose value is a literal? Each secret name is looked at; after
+    one whose value is code the scan goes on inside that value (`f(secret: &[u8], token: "x")`)."""
+    from orch import phone_view
+
+    pos = 0
+    for _ in range(_MAX_HEADS):
+        hit = next(phone_view._SECRET_KV._hits(t[pos:]), None)
+        if hit is None:
+            return False
+        start = hit.end() - len(hit.group(3))  # where the value starts, in t[pos:]
+        if _literal(t[pos + start :]):
+            return True
+        pos += max(start, 1)
+    return True  # a line with that many secret names is not judged one by one: it counts (fail closed)
+
+
+def find(
+    text: str, root: Path | None = None, *, strict: bool = True, labels: bool = True, code: bool = False
+) -> list[dict]:
     """[{kind, line}] (line from 1, one entry per kind and line), in text order. Pattern kinds first, then any
     other line the phone view's scrub would change (key=value, spaced values, flag values), then lines that
     hold a stored key value of the workspace (`root`). A stored-key check that cannot run reports `stored-key`
     on line 1 (fail closed) when `strict`. With strict=False (sends: relay, publish) only that comparison is
     skipped, with a visible note (note_skipped); every other detector still runs and blocks. With labels=False
     the line scrub (key=value, spaced values, flag values) is skipped: only for the raw bytes of a picture
-    whose pixel runs were proven (pngpixels), which then get the full rules in their label_view (passes)."""
+    whose pixel runs were proven (pngpixels), which then get the full rules in their label_view (passes).
+    With code=True (a file of program code in a file scan, is_code) a secret name counts only when its value
+    is a literal (_kv_literal); every other detector is unchanged."""
     from orch import phone_view
 
     found: dict[tuple[int, str], None] = {}
@@ -176,7 +262,13 @@ def find(text: str, root: Path | None = None, *, strict: bool = True, labels: bo
         hit = scrubbed.get(raw)
         if hit is None:
             forms = (raw, phone_view._clean_full(raw), unicodedata.normalize("NFKC", raw))
-            hit = scrubbed[raw] = any(phone_view._scrub_text(f) != f for f in dict.fromkeys(forms))
+            if code:  # ORCH-2499: in program code a secret name counts only with a literal value
+                hit = any(
+                    phone_view._scrub_text(f, kv=False) != f or _kv_literal(f) for f in dict.fromkeys(forms)
+                )
+            else:
+                hit = any(phone_view._scrub_text(f) != f for f in dict.fromkeys(forms))
+            scrubbed[raw] = hit
         return hit
 
     lines = text.split("\n") if labels else []
@@ -192,6 +284,15 @@ def find(text: str, root: Path | None = None, *, strict: bool = True, labels: bo
         if nxt and not nxt.startswith(("```", "~~~")) and _LABEL_LINE.fullmatch(raw) is not None:
             if line_hit(raw.rstrip() + " " + nxt):
                 found[(n + 1, "secret-value")] = None
+    if code:  # the value on the next line (ORCH-2499), read as one line, reported on the value's line
+        for n, raw in enumerate(lines[:-1], 1):
+            if (n, "secret-value") in found or (n + 1, "secret-value") in found or n + 1 in flagged:
+                continue
+            d = _DANGLING.search(raw)
+            nxt = lines[n].strip()
+            if d is not None and nxt and phone_view.secret_name(d.group(1)):
+                if _kv_literal(raw.rstrip().rstrip("\\") + " " + nxt):
+                    found[(n + 1, "secret-value")] = None
     if root is not None:
         from orch import phone_results
 
@@ -409,7 +510,7 @@ def _text_lines(view: str) -> str:
     return "\n".join(out)
 
 
-def _scan_bytes(data: bytes, root: Path | None, strict: bool = False) -> list[dict]:
+def _scan_bytes(data: bytes, root: Path | None, strict: bool = False, code: bool = False) -> list[dict]:
     from orch import pngpixels
 
     step, overlap = MAX_BYTES, 65536
@@ -421,7 +522,7 @@ def _scan_bytes(data: bytes, root: Path | None, strict: bool = False) -> list[di
                 if text_only:
                     found = find(text, root, strict=strict, labels=False) or find(_text_lines(text))
                 else:
-                    found = find(text, root, strict=strict, labels=labels)
+                    found = find(text, root, strict=strict, labels=labels, code=code)
                 if found:
                     return found
             if start + step >= len(blob):
@@ -430,16 +531,23 @@ def _scan_bytes(data: bytes, root: Path | None, strict: bool = False) -> list[di
 
 
 def refuse_if_secret(
-    data: bytes, what: str = "file", root: Path | None = None, *, verb: str = "sent", strict: bool = False
+    data: bytes,
+    what: str = "file",
+    root: Path | None = None,
+    *,
+    verb: str = "sent",
+    strict: bool = False,
+    name: str | None = None,
 ) -> None:
     """The same scanner over a file about to be uploaded: the whole file, in overlapping windows, each window
     read in every encoding (_views) with the full find() including the stored-key check. A PNG's proven pixel
     runs are kept from the label rules only (passes). A zip, gzip or tar is scanned inside as well.
-    strict: as in refuse_if_secret_in."""
+    strict: as in refuse_if_secret_in. name: the file's name; a file of program code (is_code) is read with
+    find(code=True), only the file itself, never what is unpacked from it."""
     found: list[dict] = []
     try:
         for blob in _unpacked(data, [_UNPACK_LIMIT]):
-            found = _scan_bytes(blob, root, strict)
+            found = _scan_bytes(blob, root, strict, code=is_code(name) and blob is data)
             if found:
                 break
     except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass

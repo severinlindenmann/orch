@@ -425,6 +425,7 @@ def scan_files(
     scan_names(root, [n for n, _ in items], outer, what)
     hits: dict[tuple[str, int, str], None] = {}
     for name, data in items:
+        code = secretscan.is_code(name)  # program code: a secret name counts only with a literal (ORCH-2499)
         for blob, labels in secretscan.passes(data):  # a PNG's proven pixel runs skip only the label rules
             for text in _texts_of(blob):
                 # chunks with an overlap, so a big file is scanned in full and no token is cut in two
@@ -432,7 +433,7 @@ def scan_files(
                 while True:
                     end = min(pos + CHUNK, len(text))
                     line0 = text.count("\n", 0, pos)
-                    for f in secretscan.find(text[pos:end], root, strict=False, labels=labels):
+                    for f in secretscan.find(text[pos:end], root, strict=False, labels=labels, code=code):
                         hits[(name, f["line"] + line0, f["kind"])] = None
                     if end >= len(text):
                         break
