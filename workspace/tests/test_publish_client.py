@@ -1218,6 +1218,59 @@ def test_generated_app_templates_pass_the_scan(tmp_path):
         publish.pack(d, None, None, None)
 
 
+# An app with its own sign-in code (report r-1129-0740, ORCH-2499): names like secret, sync_token or auth
+# followed by a type, a call or another name are code, never a secret value.
+SIGN_IN_CODE = {
+    "src/main.rs": (
+        "pub struct State {\n    pub sync_token: String,\n    gps_token: Option<String>,\n"
+        "    auth: AuthState,\n    secret: Vec<u8>,\n}\n"
+        "pub fn sign(secret: &[u8], msg: &[u8]) -> String {\n"
+        "    let token = make_token(&state.secret);\n"
+        '    let secret = std::env::var("APP_SECRET").expect("APP_SECRET");\n'
+        '    Config { sync_token: env::var("SYNC_TOKEN")?, gps_token }\n'
+        "    if token == stored_token { return tok; }\n    token = tok;\n}\n"
+    ),
+    "app.py": (
+        "def check(token: str) -> bool:\n    self.token = token\n"
+        '    secret = os.environ["APP_SECRET"]\n    return token == secret\n'
+    ),
+    "web/auth.ts": "function verify(token: string): boolean {\n  const secret = load(token);\n}\n",
+    "run.sh": "TOKEN=$SYNC_TOKEN ./server\n",
+}
+# literal values next to the same names: still refused
+LITERAL_VALUES = (
+    'let token = "x9fK2mQ7pL4vR8sT1wZ3";',
+    'API_TOKEN = "x9fK2mQ7pL4vR8sT1wZ3"',
+    "password: hunter22",
+    "db_password = Sup3rS3cret!",
+    "token: abcDEF123456ghiJKL",
+    'fn f(secret: &[u8], token: "x9fK2mQ7pL4vR8sT1wZ3") {',
+    'token = ("x9fK2mQ7pL4vR8sT1wZ3")',
+    "password: p@ss(word)123",
+    "credentials: {password: hunter22}",
+    "password: correct.horse.battery.staple",
+    "password: MySecretPassword",
+    "password: my_private_password",
+    "api_token: XqRmVtNyLpWaBcDeFgHjKsUz",
+)
+
+
+def test_sign_in_code_passes_the_scan_and_literal_values_do_not(tmp_path):
+    from orch import phone_view
+
+    d = tmp_path / "app"
+    for rel, text in {**SIGN_IN_CODE, "index.html": "hi", "app.toml": 'name = "x"\n'}.items():
+        (d / rel).parent.mkdir(parents=True, exist_ok=True)
+        (d / rel).write_text(text)
+    publish.pack(d, None, None, None)
+    for line in LITERAL_VALUES:
+        (d / "src/main.rs").write_text(SIGN_IN_CODE["src/main.rs"] + line + "\n")
+        with pytest.raises(Refused, match="main.rs"):
+            publish.pack(d, None, None, None)
+    # the phone view still hides generously: only the file scans read code
+    assert phone_view._scrub_text("    pub sync_token: String,") != "    pub sync_token: String,"
+
+
 def test_a_token_after_a_manifest_comment_or_flag_is_refused(tmp_path):
     d = tmp_path / "app"
     d.mkdir()

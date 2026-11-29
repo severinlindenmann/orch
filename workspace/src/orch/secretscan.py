@@ -149,14 +149,19 @@ def unreadable_refusal(root: Path | None) -> str:
     return f"orch could not compare the text with your saved keys, so it stays refused: {why}"
 
 
-def find(text: str, root: Path | None = None, *, strict: bool = True, labels: bool = True) -> list[dict]:
+def find(
+    text: str, root: Path | None = None, *, strict: bool = True, labels: bool = True, code: bool = False
+) -> list[dict]:
     """[{kind, line}] (line from 1, one entry per kind and line), in text order. Pattern kinds first, then any
     other line the phone view's scrub would change (key=value, spaced values, flag values), then lines that
     hold a stored key value of the workspace (`root`). A stored-key check that cannot run reports `stored-key`
     on line 1 (fail closed) when `strict`. With strict=False (sends: relay, publish) only that comparison is
     skipped, with a visible note (note_skipped); every other detector still runs and blocks. With labels=False
     the line scrub (key=value, spaced values, flag values) is skipped: only for the raw bytes of a picture
-    whose pixel runs were proven (pngpixels), which then get the full rules in their label_view (passes)."""
+    whose pixel runs were proven (pngpixels), which then get the full rules in their label_view (passes).
+    With code=True (the files publish sends: an app's source) a secret name followed by code, such as a type,
+    a call or another name (`sync_token: String`), is no value; quoted texts and random words still are
+    (phone_view._code_value). Token patterns and stored keys are read the same either way."""
     from orch import phone_view
 
     found: dict[tuple[int, str], None] = {}
@@ -176,7 +181,7 @@ def find(text: str, root: Path | None = None, *, strict: bool = True, labels: bo
         hit = scrubbed.get(raw)
         if hit is None:
             forms = (raw, phone_view._clean_full(raw), unicodedata.normalize("NFKC", raw))
-            hit = scrubbed[raw] = any(phone_view._scrub_text(f) != f for f in dict.fromkeys(forms))
+            hit = scrubbed[raw] = any(phone_view._scrub_text(f, code) != f for f in dict.fromkeys(forms))
         return hit
 
     lines = text.split("\n") if labels else []

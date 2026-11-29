@@ -217,12 +217,75 @@ class _Hit:
         return self._span[1]
 
 
+# Source code (code=True, the file scans of publish): a secret name followed by code is no value. Code is
+# only what has a clear code shape at the start of the value: a call, a generic or an index after a name or
+# path (`make_token(x)`, `env::var("X")?`, `Option<String>`, `os.environ["X"]`), a reference or pointer
+# (`&[u8]`, `&mut T`), an env reference (`$TOKEN`, `${TOKEN}`), a comparison (`token == x`), a type name
+# (`str`, `String`), or a plain name the line goes on after (`String,`, `tok;`, `str)`). At the end of a line
+# only a path or name that itself holds a secret word counts (`state.secret`, `self.token = token`), and a
+# bare name only after `=`. Everything else stays a value: a quoted text, a word with other signs
+# (`p@ss(word)123`, base64), a random word (letters and digits, or many capitals),
+# `password: MySecretPassword`, `password: correct.horse.battery`. The scan then goes on after the name,
+# so a second pair on the same line is still read.
+_CODE_START = re.compile(
+    r"(?:&(?:mut[ \t]++)?+|\*(?:const|mut)[ \t]++)(?:\[|[A-Za-z_])|\$\{?+[A-Za-z_]\w*+\}?+(?![^\s,;)])"
+)
+_CODE_PATH = re.compile(r"[A-Za-z_]\w*+(?:(?:\.|::)[A-Za-z_]\w*+)*+")
+_CODE_OWNERS = frozenset(
+    {"self", "this", "cls", "ctx", "state", "config", "settings", "app", "req", "request"}
+)
+_CODE_TYPES = frozenset(
+    "str string bool boolean int integer float double number char bytes bytearray any object void none"
+    " null nil true false self this undefined u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize"
+    " f32 f64".split()
+)
+
+
+def _random_word(word: str) -> bool:
+    """Letters and digits (8+), or many capitals (12+, a third of them): a password or key, never a name."""
+    if len(word) >= 8 and any(c.isdigit() for c in word) and any(c.isalpha() for c in word):
+        return True
+    caps = sum(c.isupper() for c in word)
+    return len(word) >= 12 and caps >= 4 and caps * 10 >= len(word) * 3
+
+
+def _code_value(value: str, sep: str) -> bool:
+    """Is this value (the text after a secret name and its separator `sep`) code rather than a secret?"""
+    v = value.lstrip()
+    if not v or v[0] in "\"'`":
+        return False
+    if v[0] == "=":
+        return True  # `token == other`: a comparison
+    if _CODE_START.match(v) is not None:
+        return True
+    m = _CODE_PATH.match(v)
+    if m is None:
+        return False
+    word, rest = m.group(0), v[m.end() :]
+    if rest.startswith(("(", "<", "[", "!(")):
+        return True  # a call, a generic, an index, a macro
+    rest = rest.lstrip("?")  # `tok?,` reads like `tok,`
+    nxt = rest[:1]
+    if nxt not in ("", " ", "\t", "\r", ",", ";", ")"):
+        return False  # other signs right after the word: no code shape
+    parts = word.replace("::", ".").split(".")
+    if any(_random_word(w) for w in parts):
+        return False
+    if word.lower() in _CODE_TYPES:
+        return True
+    if nxt in (",", ";", ")"):
+        return True  # the line goes on as code: a field type, an argument, a statement
+    if len(parts) > 1:
+        return parts[0] in _CODE_OWNERS or secret_name(parts[-1])
+    return sep != ":" and word == word.lower() and secret_name(word)
+
+
 class _KV:
     """The `name: value` scan (finditer/search/sub like a compiled regex). finditer and search look at the raw
     AND the NFKC form (a fullwidth name is caught); sub works on the text as given (redact normalizes)."""
 
     @staticmethod
-    def _hits(text):
+    def _hits(text, code=False):
         pos = 0
         while (head := _KV_HEAD.search(text, pos)) is not None:
             pos = head.end()
@@ -247,6 +310,8 @@ class _KV:
             ):  # where a key file is: no secret
                 pos = end
                 continue
+            if end > pos and code and _code_value(text[pos:end], head.group("sep")):
+                continue  # code, no value (see _code_value): the scan goes on right after the name
             if end > pos:
                 yield _Hit(text, head, end)
                 pos = end
@@ -263,9 +328,9 @@ class _KV:
         return next(cls.finditer(text), None)
 
     @classmethod
-    def sub(cls, repl, text):
+    def sub(cls, repl, text, code=False):
         out, last = [], 0
-        for hit in cls._hits(text):
+        for hit in cls._hits(text, code):
             out.append(text[last : hit.start()])
             out.append(repl(hit))
             last = hit.end()
@@ -644,10 +709,11 @@ _SPACED_VALUES = (
 #   values still read every byte (#997).
 # Over-redaction is accepted (fail safe): `--token-count 512`, `use --token to set it` hide the next word,
 # `bypass=1`, `compass: north` and the rest of a `token: ...` line are hidden.
-def _scrub_text(t: str) -> str:
+def _scrub_text(t: str, code: bool = False) -> str:
+    """code=True: the text may be source code; a secret name followed by code is no value (_code_value)."""
     for rx in _SECRET_PATTERNS:
         t = rx.sub(HIDDEN, t)
-    t = _SECRET_KV.sub(lambda m: m.group(1) + m.group(2) + HIDDEN, t)
+    t = _SECRET_KV.sub(lambda m: m.group(1) + m.group(2) + HIDDEN, t, code)
     for rx in _SPACED_VALUES:
         t = rx.sub(lambda m: m.group(0)[: m.start("v") - m.start()] + HIDDEN, t)
     return _hide_flag_values(t)

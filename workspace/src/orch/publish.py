@@ -421,7 +421,8 @@ def scan_files(
 ) -> None:
     """Refuse the upload when any name or text file holds a secret (secretscan, the one scanner). Runs on the
     names and plain bytes that are about to be encrypted and sent. Names are checked first, so a content
-    refusal only ever quotes a clean name; it names the kind, the file and the line, never the value."""
+    refusal only ever quotes a clean name; it names the kind, the file and the line, never the value. File
+    texts are read as code (secretscan.find code=True): `secret: &[u8]` in an app's source is no secret."""
     scan_names(root, [n for n, _ in items], outer, what)
     hits: dict[tuple[str, int, str], None] = {}
     for name, data in items:
@@ -432,7 +433,7 @@ def scan_files(
                 while True:
                     end = min(pos + CHUNK, len(text))
                     line0 = text.count("\n", 0, pos)
-                    for f in secretscan.find(text[pos:end], root, strict=False, labels=labels):
+                    for f in secretscan.find(text[pos:end], root, strict=False, labels=labels, code=True):
                         hits[(name, f["line"] + line0, f["kind"])] = None
                     if end >= len(text):
                         break
