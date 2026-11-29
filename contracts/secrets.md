@@ -199,7 +199,12 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   `%X%`, `/run/secrets/x`; a `${X:-default}` by its default), a placeholder (`changeme`, `<your-token>`, `xxxx`), a
   type, the name of a setting or header (`"FERN_API_TOKEN"`, `X-Fern-Token`), a `pass:` test result and a one-time
   sign-in token (`launch_token=<one-time token>`) are no value; nor is prose after a label. Comments are read by the
-  same rule, so one that names keys passes. In program code only a literal counts. `orch secret scan` and the phone
+  same rule, so one that names keys passes. In program code only a literal counts. A text that quotes program code
+  is read as the code file would be, in four narrow places: the parameters of a named function on its line
+  (`fn mac(secret: &[u8])`), a value that is a type (`&[u8]`, `Option<String>`, `[u8; 32]`, `auth::Token`), a call
+  of a dotted, `::` or snake_case name with only code after it (`make_token(&s)`, `std::env::var("X")`), and the
+  lines of a closed fenced block that names a programming language. There a bare word with a digit in it is still a
+  value (`password = hunter2`), stricter than in a code file. `orch secret scan` and the phone
   view keep the full rule. A refusal of a file names the file and the line, of a text the field and the line.
 - Never prints the matched text or a key's value. Kinds: `private-key`, `orch-token`, `api-key`, `github-token`,
   `gitlab-or-slack-token`, `aws-key`, `jwt`, `bearer-token`, `api-token`, `password-in-url`, `webhook-token`,
