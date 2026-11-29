@@ -172,6 +172,15 @@ def _pr_state(r: dict, repair: str = "", has_ticket: bool = True) -> tuple[int, 
     return OTHER, MERGE_TEXT.get(merge, "Not known yet"), ""
 
 
+START_GRACE = 120  # seconds: a pull request that just joined waits for the runner to start, that is no fault
+STOPPED = "The merge queue has stopped. Adding a pull request again starts it."
+
+
+def _stuck(waiting: list[dict], now: float) -> bool:
+    """The runner is down and someone has waited longer than it takes to start."""
+    return any((_since(r.get("added"), now) or 0) >= START_GRACE for r in waiting)
+
+
 def _queue_rows(root) -> list[dict]:
     try:
         rows = store.read(root)
@@ -197,8 +206,8 @@ def _queue_state(rows: list[dict], alive: bool, now: float) -> dict[str, dict]:
             order, state = IN_LINE, "In line"
             where = _nth(place)[:1].upper() + _nth(place)[1:]
             later = float(r.get("not_before") or 0)
-            if not alive:
-                why = "The merge queue is not running; it starts again with the next pull request added."
+            if not alive and (_since(r.get("added"), now) or 0) >= START_GRACE:
+                why = STOPPED
             elif later > now:
                 mins = max(1, round((later - now) / 60))
                 where += ", paused"
@@ -358,11 +367,9 @@ def queue_blocks(root, data: dict, alive: bool, now: float, tz: tzinfo | None = 
                 "value": "Nothing right now",
                 "text": "The next group starts by itself." if waiting else "Nothing waiting.",
             }
-        if not alive:
+        if not alive and _stuck(waiting, now):
             check["tone"] = "warn"
-            check["text"] = (
-                "The merge queue is not running; it starts again with the next pull request added."
-            )
+            check["text"] = STOPPED
         # 2. in line
         line = {"label": "In line", "value": f"{len(waiting)} waiting" if waiting else "Nobody waiting"}
         if waiting:
