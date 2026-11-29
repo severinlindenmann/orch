@@ -295,17 +295,34 @@ def state(rec: dict, at: float | None = None) -> str:
     return "maybe-stale" if idle > lease_seconds() else "alive"
 
 
+_Popen = (
+    subprocess.Popen
+)  # this module's own: a test that replaces subprocess.Popen to count starts keeps its count
+
+
 def _ps_table() -> list[tuple[int, int, int]] | None:
     """(pid, parent pid, process group) of every process, from one `ps` call; None when it cannot be read
     (then only the process group is ended, as before). Tests replace this."""
+    exe = next((p for p in ("/bin/ps", "/usr/bin/ps") if os.path.exists(p)), None)  # never a bare name
+    if exe is None:
+        return None
     try:
-        r = subprocess.run(
-            ["/bin/ps", "-axo", "pid=,ppid=,pgid="], capture_output=True, text=True, timeout=10, check=False
-        )
+        with _Popen(
+            [exe, "-axo", "pid=,ppid=,pgid="],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ) as p:
+            try:
+                out, _ = p.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                return None
     except (OSError, subprocess.SubprocessError):
         return None
     rows = []
-    for line in r.stdout.splitlines():
+    for line in out.splitlines():
         parts = line.split()
         if len(parts) == 3 and all(x.lstrip("-").isdigit() for x in parts):
             rows.append((int(parts[0]), int(parts[1]), int(parts[2])))
