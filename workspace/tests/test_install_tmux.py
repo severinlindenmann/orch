@@ -1,5 +1,6 @@
-"""ORCH-2482: the installer needs tmux on a Mac and on Linux (a helper's live terminal runs in it). It installs
-it with the package manager that is there (Homebrew, apt, dnf), else it stops with one line that says how.
+"""ORCH-2482: the installer needs tmux on a Mac and on Linux (a helper's live terminal runs in it). It
+installs it with the package manager that is there (Homebrew, apt, dnf), else it stops with one line
+that says how.
 
 The tmux part of install.sh runs alone here, with a PATH that holds only stand-in programs: nothing real is
 installed, and the machine's own tmux and Homebrew are never seen (ORCH_INSTALL_LOOK)."""

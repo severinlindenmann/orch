@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import socket
@@ -171,6 +172,20 @@ def install_checks(root: Path) -> list[dict]:
                 has,
                 f"{rel} has the reminder." if has else f"{rel} has no work reminder.",
                 "Run: orch init",
+            )
+        )
+    from orch import runs_live
+
+    if os.name != "nt" and runs_live.live_view_on(root):  # ORCH-2482: Focus is on, so tmux is needed
+        ok = runs_live.tmux_bin() is not None
+        rows.append(
+            _row(
+                "tmux",
+                ok,
+                "tmux is found (a helper's live terminal runs in it)."
+                if ok
+                else "tmux was not found, and Focus shows a helper's live terminal in it: no helper starts.",
+                f"Install it ({runs_live.tmux_how()}), then run orch doctor again.",
             )
         )
     return rows

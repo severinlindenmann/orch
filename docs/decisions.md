@@ -147,3 +147,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-11-28 (owner's walk, O-13 / ORCH-2438, O-14 D / ORCH-2439, O-15 C, O-16 C, W-022 C): no button on a ticket row,
   a group line or a Board card; each ends in one state mark. "Top tickets only" is a filter, off at first. Under
   900 px of page area the list is the compact two-line rows. Board cards are two lines.
+- 2026-11-28 (owner, report r-1128-1616-ws / ORCH-2474, ORCH-2482): tmux is required on a Mac and on Linux. The install
+  line installs it (Homebrew, apt, dnf) or stops with one line that says how; with Focus on, a start that would open a
+  live terminal is refused while tmux is missing (no silent one-step run). Windows stays one step until ORCH-2483.
