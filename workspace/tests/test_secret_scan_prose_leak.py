@@ -43,6 +43,10 @@ LEAKS = [
     "api_key: abc$123xyz9 for prod",
     "token: 12345678 for the login",
     "pin: 1234 for the door",
+    "api_key: abc:def123ghi456 for prod",
+    "password: hunter|cat for root",
+    "api_key: abc|9f8e7d6c5b for prod",
+    "token: aZbYcXdWeVfUgThSiRjQkPl from the vault",
 ]
 
 

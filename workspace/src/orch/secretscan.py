@@ -262,9 +262,10 @@ _PROSE_WORDS = frozenset(
 # for root` and `password: Sunshine for root` are refused. Code and references stay what they were: a dotted
 # name (`key: t.key,`, `$0.key`), brackets, quotes or a colon left inside the word (`sessions: [],`,
 # `playwright-${{ runner.os }}`, `a:b:c`), a path of letter pieces.
-_CODE_MARKS = frozenset("()[]{}<>'\"`:")  # left inside a word once its outer brackets are off
+_CODE_MARKS = frozenset("()[]{}<>'\"`")  # left inside a word once its outer brackets are off
+_LETTER_PIECES = re.compile(r"\\?+\|")  # on|off, allowed\|locked_off: a choice of words, not a sign
 _DOTTED = re.compile(r"(?:\$\w++|[A-Za-z_]\w*+)(?:[?!]?+\.[A-Za-z_]\w*+)++")  # this.dataset?.key, m.env!.id
-_SIGN_INSIDE = re.compile(r".[!@#$%^&*+=~?]")  # a sign inside a word; `&str`, `*ptr` have it only in front
+_SIGN_INSIDE = re.compile(r".[!@#$%^&*+=~?|]")  # a sign inside a word; `&str`, `*ptr` have it only in front
 _FILE_PATH = re.compile(r"(?:~|\.{1,2}+)?+/[\w.-]++(?:/[\w.-]++)*+")
 _PATH_PIECE = re.compile(r"[A-Za-z]{1,20}+")  # a piece of a path between / . _ - ~: letters only
 _SENTENCE_WORDS = _PROSE_WORDS | frozenset(
@@ -291,6 +292,11 @@ def _value_word(word: str, password: bool = False, nxt: str = "") -> bool:
     dotted = _DOTTED.fullmatch(w) is not None and not any(_looks_secret(p) for p in w.split("."))
     if not w or not _CODE_MARKS.isdisjoint(w) or dotted or _path_word(w):
         return False  # [], gid('ORCH-300'), t.key, this.dataset?.key, $0.key, ./secrets/token.txt
+    if ":" in w:  # an id of parts (openai:reviews:$100:2026-11-17): a value only when a part is one
+        return any(_value_word(p, password, nxt) for p in w.split(":") if any(c.isalpha() for c in p))
+    pieces = _LETTER_PIECES.split(w)
+    if len(pieces) > 1 and all(re.fullmatch(r"[A-Za-z_-]++", p) for p in pieces):
+        w = pieces[0]  # on|off
     letters, digits = any(c.isalpha() for c in w), any(c.isdigit() for c in w)
     if letters and digits:
         return len(w) >= 6 and not w.lower().startswith(tuple(_DIGIT_WORDS))  # base64url, sha256sum
@@ -298,6 +304,9 @@ def _value_word(word: str, password: bool = False, nxt: str = "") -> bool:
         return w.isdigit() and len(w) >= (4 if password else 6)
     if letters and _SIGN_INSIDE.search(w):
         return True
+    flips = sum(a.islower() != b.islower() for a, b in zip(w, w[1:], strict=False))
+    if len(w) >= 21 and flips * 3 >= len(w):
+        return True  # random letters flip case often; a camelCase name (contentModificationDateKey) rarely
     if not password:
         return False
     p = w.lstrip("/~").lower()
