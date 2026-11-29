@@ -1683,6 +1683,8 @@ body:has(.swipe-scrim) .ui-toasts{top:max(16px,env(safe-area-inset-top));bottom:
 .glance strong{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .glance .when{flex:none;min-width:var(--s7);font-variant-numeric:tabular-nums}
 .glance .side{flex:none;margin-left:auto}
+/* a how-to line (a part not set up or stopped) wraps instead of being cut (ORCH-2526) */
+.glance.wraps strong{white-space:normal}
 /* a [[link]] between notes, shown as a quiet brand-coloured link */
 .wikilink{color:var(--brand);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
 .wikilink:hover{text-decoration-thickness:2px}
