@@ -126,9 +126,14 @@ def _empty_log(root: Path, r: dict) -> str:
     from .cli import no_log_text
 
     try:
-        return no_log_text(store.get(root, r["id"]))
+        rec = store.get(root, r["id"])
+        text = no_log_text(rec)
     except store.Refused:
-        return f"{r['name']} has not written anything yet."
+        rec, text = None, f"{r['name']} has not written anything yet."
+    if r.get("state") == "failing" and not (rec and _adopted(rec)):
+        # a failing job with an empty log has no reason to show: say so and what to try (ORCH-2525)
+        return f"{r['name']} is not running and wrote no log, so there is no reason to show. Try Restart."
+    return text
 
 
 def _remove_lines(r: dict, depends: list[str]) -> list[str]:
