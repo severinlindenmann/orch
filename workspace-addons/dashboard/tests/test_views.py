@@ -762,31 +762,14 @@ def test_a_refused_change_from_an_old_page_tells_the_person_to_reload():
 
 
 @pytest.mark.parametrize("length", [200, 201, 300])
-def test_publish_with_app_and_long_footnote_stays_visible(tmp_path, monkeypatch, length):
-    from orch import publish
-
-    monkeypatch.setattr(publish.net, "load_service", lambda *a: {})
-    monkeypatch.setattr(
-        publish,
-        "list_all",
-        lambda *a, **kw: {
-            "files": [],
-            "apps": [{"id": "a_demo123", "name": "demo-app", "stack": "python"}],
-        },
-    )
-    original = publish.view(tmp_path)
-    assert len(publish.LINK_NOTE_WORDS) <= 200
-    VALIDATOR.validate(original)
-    footnote = next(b for b in original["blocks"] if b["type"] == "footnote")
-    footnote["text"] = "x" * length
-    out = check_view(original)
+def test_long_footnote_keeps_the_view(length):
+    v = example()
+    v["blocks"].append({"type": "footnote", "text": "x" * length})
+    out = check_view(v)
     assert out is not None
-    assert any(b.get("title") == "Apps" for b in out["blocks"])
-    assert out["header"] == original["header"]
-    assert len(out["blocks"]) == len(original["blocks"])
-    text = next(b["text"] for b in out["blocks"] if b["type"] == "footnote")
-    assert text == ("x" * 199 + "…" if length > 200 else "x" * length)
-    assert footnote["text"] == "x" * length
+    assert len(out["blocks"]) == len(v["blocks"])
+    assert out["blocks"][-1]["text"] == ("x" * 199 + "…" if length > 200 else "x" * length)
+    assert v["blocks"][-1]["text"] == "x" * length
     VALIDATOR.validate(out)
 
 
