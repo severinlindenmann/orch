@@ -150,6 +150,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-11-28 (owner, report r-1128-1616-ws / ORCH-2474, ORCH-2482): tmux is required on a Mac and on Linux. The install
   line installs it (Homebrew, apt, dnf) or stops with one line that says how; with Focus on, a start that would open a
   live terminal is refused while tmux is missing (no silent one-step run). Windows stays one step until ORCH-2483.
+- 2026-11-29 (owner 28 Nov: "tmux, or the Windows and Mac equivalent"; ORCH-2483): on Windows a live helper runs in
+  orch's own terminal host on the pseudo console (ConPTY), with no extra install. One code path: the host takes the
+  same commands orch gives tmux (`runs_live.host_argv`), so core, the dashboard's terminal and Focus do not know which
+  one runs. A Mac and Linux keep tmux (the own host is not used there). No new noun, no new setting.
 - 2026-11-29 (ORCH-2502, owner: orch never overloads the computer it runs on): a helper start no person made (a
   repeat, a wait that is over, a role of orch's own, a problem report, the dispatcher) passes one check in core
   (`runs_live.auto_hold`): at most `workspace.auto_max` such helpers at once (default 2, 1 to 10), none while the

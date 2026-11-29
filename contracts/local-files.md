@@ -124,7 +124,7 @@ background_load = 1.5       # default 1.5: orch starts no background task while 
 [agents.my-agent]
 adapter = "generic"         # whose rules apply (agent-adapter.schema.json)
 command = "my-agent --prompt {prompt}"   # oneshot command; {prompt} is appended after `--` when missing
-interactive = "my-agent"    # optional: start it interactively, so runs can be live in tmux
+interactive = "my-agent"    # optional: start it interactively, so runs can be live (in tmux; on Windows in orch's own terminal)
 prompt = "stdin"            # optional: the task goes on stdin instead of the command line (default "arg")
 ```
 

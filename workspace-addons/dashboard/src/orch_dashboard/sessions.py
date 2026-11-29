@@ -58,7 +58,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import sessionprefs
+from . import sessionprefs, termsession
 from .data import run_orch
 
 LINES = 8  # the last lines a tile or a pane shows by default
@@ -413,8 +413,9 @@ def answer(root: Path, orch_bin: str | None, state: dict, age: float, lines: int
         "sessions": sessions,
         "groups": groups(state, sessions),
         "lines": n,
-        # ORCH-1797: no live screen backend on Windows (no tmux); Focus shows a one-step helper's log and says why
-        "windows": os.name == "nt",
+        # ORCH-1797: a Windows with no live screen backend (before the pseudo console, ORCH-2483); Focus shows a
+        # one-step helper's log and says why
+        "windows": os.name == "nt" and not termsession.tmux_bin(),
         "now": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "age_ms": int(age * 1000),
     }

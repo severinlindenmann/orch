@@ -71,7 +71,7 @@ $ orch run stop <id>
 
 - `run start` starts the chosen agent on the ticket. Only one agent works on a ticket at a time. If one is busy, your text is
   queued and goes in when it is ready. `--agent <name>` uses another agent for this run.
-- `run attach` shows the agent's live screen (a tmux session). `--watch` only watches. Detach with Ctrl+B then D; the agent keeps working.
+- `run attach` shows the agent's live screen (a tmux session; on Windows orch's own terminal). `--watch` only watches. Detach with Ctrl+B then D; the agent keeps working.
 - `run interrupt` stops only the current step (like pressing Esc in the agent); the session stays and waits for your next message.
 - `run stop` ends the session. The work done so far stays on the ticket, and the conversation stays in the ticket's History.
 - Sessions without a ticket (empty helper, chat helper, plain terminal, Manager) have the same two: `orch session stop <kind>` and `orch session end <kind>`.
@@ -99,7 +99,12 @@ same. A helper then never works out of sight because one program is missing.
 
 Without Focus, and for agents that cannot run live, `run start` runs the task once and stops when the agent exits:
 you see its steps in its output file (`.orch/run/logs/<id>-<run>.log`), and `orch run attach` says so instead of
-opening a screen. Windows has no tmux: a helper works one step at a time there, as before.
+opening a screen.
+
+Windows needs nothing extra: it has no tmux, so orch runs the live session in its own terminal there (built on the
+Windows pseudo console, in Windows 10 from version 1809 and Windows 11). It works like the tmux one: Focus shows the
+live terminal, it fits the pane, a page can leave and come back without ending the helper, and `orch run attach`
+opens it in your own terminal. Only a Windows older than that still works one step at a time.
 
 ## A live agent that waits before it starts
 
