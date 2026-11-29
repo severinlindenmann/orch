@@ -383,6 +383,23 @@ def live_max(root: Path | None) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and v in LIVE_MAX_CHOICES else None
 
 
+AUTO_MAX_DEFAULT = 2  # helpers orch starts by itself at once ([workspace] auto_max), ORCH-2502
+AUTO_MAX_CHOICES = range(1, 11)
+
+
+def auto_max(root: Path | None) -> int:
+    """[workspace] auto_max: how many helpers that orch started by itself (a repeat, a wait that is over, a
+    role, a problem report: every start no person made) may work at once in this workspace. Default 2; a
+    value outside 1..10 is the default. A person's own start never waits for it."""
+    if root is None:
+        return AUTO_MAX_DEFAULT
+    try:
+        v = (read(root).get("workspace") or {}).get("auto_max")
+    except Refused:
+        return AUTO_MAX_DEFAULT
+    return v if isinstance(v, int) and not isinstance(v, bool) and v in AUTO_MAX_CHOICES else AUTO_MAX_DEFAULT
+
+
 DEFAULT_FOCUS_LIVE_SESSION = True
 # owner pick B a of ORCH-2188 (26 Nov): typing into a helper's screen is on; watch only is a setting
 DEFAULT_FOCUS_SESSION_TYPING = True
@@ -938,6 +955,15 @@ def set_background_load(root: Path, value: str) -> float:
         raise Refused(f"Give a number from 0.1 to 100 (the default is {procs.BG_LOAD_DEFAULT:g}).")
     set_key(root, "workspace", "background_load", x)
     return x
+
+
+def set_auto_max(root: Path, value: str) -> int:
+    """[workspace] auto_max: how many helpers orch starts by itself at once (1 to 10)."""
+    v = value.strip()
+    if not (v.isascii() and v.isdigit()) or int(v) not in AUTO_MAX_CHOICES:
+        raise Refused(f"Give a whole number from 1 to 10 (the default is {AUTO_MAX_DEFAULT}).")
+    set_key(root, "workspace", "auto_max", int(v))
+    return int(v)
 
 
 def set_live_max(root: Path, value: str) -> int | None:

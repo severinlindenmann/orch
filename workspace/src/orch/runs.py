@@ -295,8 +295,109 @@ def state(rec: dict, at: float | None = None) -> str:
     return "maybe-stale" if idle > lease_seconds() else "alive"
 
 
+_Popen = (
+    subprocess.Popen
+)  # this module's own: a test that replaces subprocess.Popen to count starts keeps its count
+
+
+def _ps_table() -> list[tuple[int, int, int]] | None:
+    """(pid, parent pid, process group) of every process, from one `ps` call; None when it cannot be read
+    (then only the process group is ended, as before). Tests replace this."""
+    exe = next((p for p in ("/bin/ps", "/usr/bin/ps") if os.path.exists(p)), None)  # never a bare name
+    if exe is None:
+        return None
+    try:
+        with _Popen(
+            [exe, "-axo", "pid=,ppid=,pgid="],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ) as p:
+            try:
+                out, _ = p.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    rows = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and all(x.lstrip("-").isdigit() for x in parts):
+            rows.append((int(parts[0]), int(parts[1]), int(parts[2])))
+    return rows or None
+
+
+def _below(pids, table: list[tuple[int, int, int]]) -> list[int]:
+    """Every process started (directly or not) by one of `pids`, parents before children; never 0, 1 or us."""
+    kids: dict[int, list[int]] = {}
+    for p, pp, _ in table:
+        kids.setdefault(pp, []).append(p)
+    out: list[int] = []
+    todo = list(pids)
+    seen = set(todo) | {0, 1, os.getpid()}
+    while todo:
+        for k in kids.get(todo.pop(), []):
+            if k not in seen:
+                seen.add(k)
+                out.append(k)
+                todo.append(k)
+    return out
+
+
+def _end_pids(pids: list[int], grace: float) -> None:
+    """SIGTERM each of these processes, wait up to `grace` for all to go, then SIGKILL what is left. A pid
+    that is gone (or not ours) is skipped. POSIX only."""
+    import signal
+
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        left = []
+        for p in pids:
+            try:
+                os.kill(p, sig)
+                left.append(p)
+            except (ProcessLookupError, PermissionError):
+                pass
+        end = time.monotonic() + grace
+        while left and time.monotonic() < end:
+            left = [p for p in left if services.pid_alive(p)]
+            if left:
+                time.sleep(0.05)
+        pids = left
+        if not pids:
+            return
+
+
+def end_leftovers(pgid: int, grace: float = 2.0) -> list[int]:
+    """ORCH-2502: a helper's agent has ended; end what it left running in its process group, with
+    everything those processes started. The tool starts each MCP server of the person's setup (a browser
+    server through `npm exec`, ...) as a child; a tool that ends without closing them leaves them running
+    for good, each with its own browser (about 60 such processes after ten helpers on 29 Nov). The
+    processes this process started itself (and their children) are never touched, so the caller may share
+    the group (a live run's pane). Returns the pids it ended. POSIX only; never raises."""
+    if os.name == "nt":
+        return []
+    try:
+        table = _ps_table()
+        if not table:
+            return []
+        me = os.getpid()
+        mine = {me, *_below([me], table)}
+        left = [p for p, _, g in table if g == pgid and p not in mine and p > 1]
+        if not left:
+            return []
+        pids = left + [p for p in _below(left, table) if p not in mine]
+        _end_pids(pids, grace)
+        return pids
+    except Exception:  # noqa: BLE001  cleaning up never fails the run
+        return []
+
+
 def kill_tree(pid: int, grace: float = 2.0) -> None:
-    """SIGTERM, then SIGKILL, a process and (when it leads its own group) the group. Windows: taskkill /T."""
+    """SIGTERM, then SIGKILL, a process and (when it leads its own group) the group, and every process they
+    started that left the group (ORCH-2502: an MCP server's browser leads its own; the list is read before
+    anything is ended, while the parents still say whose they are). Windows: taskkill /T."""
     if os.name == "nt":
         from orch import safegit  # late: safegit needs addons
 
@@ -329,14 +430,21 @@ def kill_tree(pid: int, grace: float = 2.0) -> None:
                 return True
         return not services.pid_alive(pid)
 
+    away: list[int] = []  # started by this tree, but in a process group of their own
+    with contextlib.suppress(Exception):
+        table = _ps_table() or []
+        own = os.getpgid(pid) == pid
+        tree = [pid] + ([p for p, _, g in table if g == pid and p != pid] if own else [])
+        groups = {p: g for p, _, g in table}
+        away = [p for p in _below(tree, table) if not (own and groups.get(p) == pid)]
     send(signal.SIGTERM)
     end = time.monotonic() + grace
     while time.monotonic() < end and not gone():
         time.sleep(0.05)
-    if gone():
-        return
-    if services.pid_alive(pid):
+    if not gone() and services.pid_alive(pid):
         send(signal.SIGKILL)
+    if away:
+        _end_pids(away, max(0.5, end - time.monotonic()))
 
 
 def new_run_id() -> str:
@@ -1978,17 +2086,20 @@ def start(
         brake.count_start(root, tid, by)
         return r
     # a one-step helper holds a place too (ORCH-1677): at the limit it waits in line like a live start
-    hit = (
-        None
-        if _prepare or over_limit or running(root, tid)
+    free = (
+        _prepare or over_limit or running(root, tid)
         or tickets.is_general(root, tid) or tickets.is_manager(root, tid)
-        else runs_live._full(root)
     )  # fmt: skip
-    if hit:
+    hit = None if free else runs_live._full(root)
+
+    def in_line(why: str | None = None) -> None:
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
             start=runs_live.again("oneshot", agent, fresh, allow, credit),
         )  # fmt: skip
+
+    if hit:
+        in_line()
         extra = {"pending": True, "limit": hit, "change": runs_live.WHERE_TO_CHANGE}
         raise Busy(runs_live.busy_words(hit, runs_live.ref(root, tid)), extra)
     notice = adapters.command_notice(name, mode, root)
@@ -1998,20 +2109,23 @@ def start(
     if allow and not a["capabilities"]["permission_retry"]:
         notes.append(f"{a['label']} cannot be told which tools to allow; --allow was ignored.")
         allow = []
-    rec, copy_notes = claim_routed(
-        root,
-        tid,
-        by,
-        name,
-        mode,
-        take_over=take_over,
-        busy_text=None if _prepare else text,
-        prepare=_prepare,
-        # until the wrapper is spawned this process holds the claim: when it is killed (the dashboard cuts
-        # a slow Start off; on Windows that gives no clean-up) the claim reads dead at once and the next
-        # Start replaces it, instead of looking alive for the whole lease (ORCH-2362)
-        pid=os.getpid(),
-    )
+    # ORCH-2502: a start no person made waits in line at orch's own limit, on a busy computer, or right
+    # behind another such start (runs_live.auto_hold); looked at and claimed by one process at a time
+    with runs_live.auto_place(root, tid, by, in_line, skip=free):
+        rec, copy_notes = claim_routed(
+            root,
+            tid,
+            by,
+            name,
+            mode,
+            take_over=take_over,
+            busy_text=None if _prepare else text,
+            prepare=_prepare,
+            # until the wrapper is spawned this process holds the claim: when it is killed (the dashboard
+            # cuts a slow Start off; on Windows that gives no clean-up) the claim reads dead at once and the
+            # next Start replaces it, instead of looking alive for the whole lease (ORCH-2362)
+            pid=os.getpid(),
+        )
     mode_notes = notes[said:]
     notes += copy_notes
     try:
@@ -2115,7 +2229,10 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None) ->
     try:
         brake.check_start(root, tid, runs_live.AUTOMATION_BY, count=False)  # like an automatic start (R8.6)
         hit = runs_live._full(root)
-        held = None if hit else runs_live._held(root)  # paced like a start nobody pressed
+        # paced like a start nobody pressed, and held like one on a busy computer or at orch's own limit
+        held = (
+            None if hit else runs_live._held(root) or runs_live.auto_hold(root, tid, runs_live.AUTOMATION_BY)
+        )
         if hit or held:
             runs_live._queue_for_slot(
                 root, tid, by, f"{by} saved the ticket; it is prepared when a helper is free.", "low",
@@ -2328,6 +2445,12 @@ def _run_turn(
                     break
                 time.sleep(0.2)
         rc = proc.wait()
+        if os.name != "nt":
+            # ORCH-2502: the agent leads its own process group; what it left there (its MCP servers and
+            # their browsers) ends with it. Nothing left (the usual case): one cheap look, no `ps`.
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, 0)  # raises when the group is empty
+                end_leftovers(proc.pid)
     if key is not None:
         from orch import keystart
 
@@ -2650,6 +2773,10 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
     current["stop"].set()  # nothing more is checked or written by the watcher from here on
     if watcher is not None:
         watcher.join(30)  # one check at most: run lock wait 10 s + its tmux calls (3 s each)
+    if os.name != "nt" and os.getpgrp() == os.getpid():
+        # ORCH-2502: the MCP servers the tool left in this pane end with it. Only as the pane's own process
+        # (it leads the group): never in a group this process merely shares with whoever started it
+        end_leftovers(os.getpgrp())
     if new_session and rc == 0:
         tickets.record_session(root, tid, name, new_session, host())
     now = read(root, tid)
