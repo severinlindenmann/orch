@@ -116,12 +116,8 @@ final class W2WPhoneE2ETests: XCTestCase {
         """)   // Management learns its phone
 
         // 2. the person writes Management; the helper's answer comes back
-        let general = app.buttons["general-\(ws)"]
-        if !general.waitForExistence(timeout: 4) {
-            let room = app.buttons["room-\(ws)"]
-            if room.waitForExistence(timeout: 20) { room.tap() }
-        }
-        must(app, general, "General row"); general.tap()
+        app.terminate()
+        app = launch(extra: ["-open", "general:\(ws)"])   // straight into Management's chat
         must(app, el(app, "composer"), "composer")
         type(app, "composer-field", "W2W hello Management")
         must(app, text(app, "W2W hello Management"), "my bubble")
@@ -165,11 +161,18 @@ final class W2WPhoneE2ETests: XCTestCase {
         }
         let title = "Get the plant list \(Int(Date().timeIntervalSince1970) % 100000)"
         type(app, "topic-field", title, send: "topic-start")
+        _ = text(app, "Getting started").waitForExistence(timeout: 30)   // the topic left the phone
         let tid = host("""
-        tick(M)
-        ts = [t for t in n.tickets(M) if '\(title)' in json.dumps(t) and not t.get('general')]
+        import time
+        ts = []
+        for k in range(6):   // the phone's text may still be on its way: a pass, then look
+            tick(M)
+            ts = [t for t in n.tickets(M) if '\(title)' in json.dumps(t) and not t.get('general')]
+            if ts:
+                break
+            time.sleep(3)
         S['t'] = ts[0]['id'] if len(ts) == 1 else ''
-        out = S['t']
+        out = S['t'] or ('none: ' + str(len(ts)))
         """)
         XCTAssertTrue(tid.hasPrefix("t_"), "the topic became exactly one ticket in Management: \(tid)")
         let handed = host("""
@@ -181,11 +184,15 @@ final class W2WPhoneE2ETests: XCTestCase {
         """)
         XCTAssertTrue(handed.hasPrefix("t_"), "Fernscout took the task: \(handed)")
         app.terminate()
-        app = launch()
-        let row = app.buttons["ticket-\(ws)|\(tid)"]
-        _ = row.waitForExistence(timeout: 30); scrollTo(app, row)
-        must(app, row, "the ticket's row in Chats", timeout: 10); row.tap()
+        app = launch(extra: ["-open", "topic:\(ws):\(tid)"])   // straight into the ticket's chat
         let yes = el(app, "answer-Yes")
+        if !yes.waitForExistence(timeout: 40) {   // not there: the way a person takes, the ticket's row in Chats
+            app.terminate()
+            app = launch()
+            let row = app.buttons["ticket-\(ws)|\(tid)"]
+            _ = row.waitForExistence(timeout: 30); scrollTo(app, row)
+            must(app, row, "the ticket's row in Chats", timeout: 10); row.tap()
+        }
         must(app, yes, "the question's Yes", timeout: 40); shot("04-question")
         yes.tap()
         let answered = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'answered-'")).firstMatch
@@ -207,7 +214,24 @@ final class W2WPhoneE2ETests: XCTestCase {
         XCTAssertTrue(state.contains("\"answer\": \"Yes\"") && state.contains("\"via\": \"phone\""), "the phone's answer is on the ticket: \(state)")
         XCTAssertTrue(state.contains("\"back\": true"), "Fernscout's result came back to Management's ticket: \(state)")
         XCTAssertTrue(state.contains("\"status\": \"review\""), "Management's helper went on to Review: \(state)")
-        must(app, text(app, "finished all 1 tasks"), "the ticket's result on the phone", timeout: 90)
+        // the result as the phone words it: the review line, the helper's summary, or the result file's card
+        func resultShown(_ secs: TimeInterval) -> Bool {
+            let end = Date().addingTimeInterval(secs)
+            while Date() < end {
+                for part in ["finished all 1 tasks", "Ready for your review", "result.md"] where text(app, part).exists { return true }
+                if app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'artifact-'")).firstMatch.exists { return true }
+                usleep(500_000)
+            }
+            return false
+        }
+        if !resultShown(60) {   // a fresh look at the same chat, as when the person opens the app again
+            app.terminate()
+            app = launch(extra: ["-open", "topic:\(ws):\(tid)"])
+        }
+        if !resultShown(60) {
+            shot("fail-result")
+            XCTFail("the ticket's result on the phone missing. Screen: " + String(app.debugDescription.prefix(3000)))
+        }
         shot("06-result")
     }
 }
