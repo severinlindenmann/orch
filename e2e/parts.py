@@ -11,13 +11,14 @@ from __future__ import annotations
 LONG = ("A24", "QUEUE-1")  # minutes each: they run together as their own part
 PARTS = ("rest", "long")  # together: exactly `all`
 ALONE = "V3-SIM"  # a long-lived harness, only by name
+HARNESSES = (ALONE, "MSG-SIM")  # every harness that never ends by itself (MSG-SIM: the W2W phone run, ORCH-2530)
 ORDER = {"W": 0, "A": 1, "P": 2, "R": 3, "M": 4, "F": 5}  # run order: W A P R M F (A0 before A4/A5)
 
 
 def select(what: str, registry, smoke=(), smoke_offline=()) -> list[str]:
     """The scenario ids for `what`, in run order: smoke, smoke-offline, all, rest (all without LONG), long, or a
     comma list of ids, group letters (W A P R M F) and V2 / V3. An unknown id stays in the list: main.py says so."""
-    known = [k for k in registry if k != ALONE]
+    known = [k for k in registry if k not in HARNESSES]
     if what == "smoke":
         ids = list(smoke)
     elif what == "smoke-offline":
@@ -34,5 +35,5 @@ def select(what: str, registry, smoke=(), smoke_offline=()) -> list[str]:
             if w in ("V2", "V3"):  # every v2 / v3 scenario (V2-*, V3-*)
                 ids += [k for k in known if k.startswith(w + "-")]
             else:
-                ids += [k for k in registry if k[0] == w] if len(w) == 1 else [w]
+                ids += [k for k in known if k[0] == w] if len(w) == 1 else [w]
     return sorted(ids, key=lambda s: (ORDER.get(s[0], 9), int("".join(c for c in s[1:] if c.isdigit()) or 0), s))

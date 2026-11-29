@@ -586,3 +586,26 @@ def flow_g(e):
     notes += known(e, "status" in fby[m3] or "note" in fby[m3] and "decide" not in str(fby[m3].get("note", "")), "ORCH-2532",
                    "the receiver's conversation does not say what became of a task it got")
     return "text, answer, file, hand-over and result file on both sides, in order, each with what happened to it" + notes
+
+
+@scenario("MSG-SIM", local_only=True)
+def sim(e):
+    """The harness of the phone run in the iOS Simulator (W2WPhoneE2ETests, the w2w-phone workflow; never a
+    pass/fail test and only by name). The three workspaces on the local relay plus an invitation for a phone
+    paired with Management, then host steps from the control folder until ctl/stop (scenarios_sim.serve).
+    Host steps see: e, S, n (the Net), ids, M, F, P, tick(ws), hand_over(ticket, title, *checks), info."""
+    import os
+
+    from scenarios_sim import serve
+
+    ctl = Path(os.environ.get("E2E_SIM_CTL") or e.tmp / "ctl")
+    ctl.mkdir(parents=True, exist_ok=True)
+    n = net(e)
+    r = e.rel.admin.call("POST", "/admin/api/phones", {"name": "Simulator phone", "workspaces": [n.ids[M]]})
+    check(r.status == 201, f"add phone: {r}")
+    info = {"link": r.json()["link"], "relay": e.rel.url, "ws": n.ids[M], "ids": n.ids, "tmp": str(e.tmp),
+            "pid": os.getpid()}
+    (ctl / "info.json").write_text(json.dumps(info))
+    scope = {"e": e, "S": {}, "n": n, "ids": n.ids, "M": M, "F": F, "P": P, "info": info, "tick": n.tick, "json": json,
+             "hand_over": lambda ticket, title, *checks: _hand_over(n, ticket, title, *checks)}
+    return serve(ctl, scope)

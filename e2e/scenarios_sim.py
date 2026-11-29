@@ -52,7 +52,6 @@ def sim(e):
     info = {"link": r.json()["link"], "relay": e.rel.url, "ws": ids["Pilatus"], "ids": ids,
             "ws_path": str(e.ws("Pilatus")), "tmp": str(e.tmp), "pid": os.getpid()}
     (ctl / "info.json").write_text(json.dumps(info))
-    done = set()
     S: dict = {}
 
     def ph():
@@ -119,6 +118,12 @@ def sim(e):
              "relay_stop": relay_stop, "relay_start": relay_start, "ids": ids, "info": info,
              "mm_on": mm_on, "mm_off": mm_off, "mm_status": mm_status, "keeper_pid": keeper_pid,
              "ask_question": ask_question, "mk_done_topic": mk_done_topic}
+    return serve(ctl, scope)
+
+
+def serve(ctl: Path, scope: dict) -> str:
+    """Run the host steps written into the control folder until ctl/stop exists (see the module text)."""
+    done = set()
     while not (ctl / "stop").exists():
         for f in sorted(ctl.glob("*.py")):
             if f.name in done:

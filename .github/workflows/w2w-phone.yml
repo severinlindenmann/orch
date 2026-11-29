@@ -1,0 +1,81 @@
+name: w2w-phone
+# ORCH-2530 flow D: the phone app in the iOS Simulator against a real local relay and three real test workspaces
+# (Management, Fernscout, Personal). The harness is e2e/run.sh MSG-SIM (e2e/scenarios_w2w.py), the walk is
+# mobile/OrchMobileUITests/W2WPhoneE2ETests.swift. Manual or nightly, never on a pull request: it builds the relay
+# and the app (about 25 minutes on GitHub's macOS machines). Flows A-G without the app run in the e2e workflow
+# (scenarios MSG-A to MSG-G).
+on:
+  workflow_dispatch:
+  workflow_call:  # e2e.yml, scenario MSG-PHONE
+  schedule:
+    - cron: "47 3 * * *"
+permissions:
+  contents: read
+jobs:
+  phone:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            publish
+            relay
+      - name: Install XcodeGen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+      - name: Start the three workspaces and the relay (MSG-SIM harness)
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/w2w/shots"
+          nohup e2e/run.sh MSG-SIM > "$RUNNER_TEMP/w2w/harness.log" 2>&1 < /dev/null &
+          echo "$!" > "$RUNNER_TEMP/w2w/pid"
+          CTL=""
+          for _ in $(seq 1 600); do   # the first run builds publish and relay: up to 20 minutes
+            TMP=$(sed -n 's/^e2e local: .* scenarios, tmp //p' "$RUNNER_TEMP/w2w/harness.log" | head -n 1)
+            if [ -n "$TMP" ] && [ -f "$TMP/ctl/info.json" ]; then CTL="$TMP/ctl"; break; fi
+            if ! kill -0 "$(cat "$RUNNER_TEMP/w2w/pid")" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          if [ -z "$CTL" ]; then echo "the harness did not come up"; tail -n 60 "$RUNNER_TEMP/w2w/harness.log"; exit 1; fi
+          echo "W2W_CTL=$CTL" >> "$GITHUB_ENV"
+      - name: Generate project
+        working-directory: mobile
+        run: xcodegen generate
+      - name: Pick an iPhone simulator
+        run: |
+          NAME=$(xcrun simctl list devices available | grep -oE 'iPhone [0-9A-Za-z ]+ \(' | head -1 | sed 's/ ($//')
+          echo "SIM_NAME=$NAME" >> "$GITHUB_ENV"
+      - name: The phone walk (W2WPhoneE2ETests)
+        working-directory: mobile
+        run: |
+          set -o pipefail
+          export TEST_RUNNER_ORCH_E2E_CTL="$W2W_CTL" TEST_RUNNER_ORCH_SHOTS="$RUNNER_TEMP/w2w/shots"
+          xcodebuild test -scheme OrchMobile -destination "platform=iOS Simulator,name=$SIM_NAME" \
+            -only-testing:OrchMobileUITests/W2WPhoneE2ETests -parallel-testing-enabled NO \
+            -resultBundlePath "$RUNNER_TEMP/w2w/xcb.xcresult" \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual > "$RUNNER_TEMP/w2w/xcb.log" 2>&1 \
+            || { grep -E ":[0-9]+:[0-9]+: error:|error: |XCTAssert|missing\. Screen|host step failed" "$RUNNER_TEMP/w2w/xcb.log" | sort -u | head -60; tail -n 80 "$RUNNER_TEMP/w2w/xcb.log"; exit 1; }
+          grep -E "Test Case .* (passed|failed|skipped)|Executed [0-9]+ test" "$RUNNER_TEMP/w2w/xcb.log" | tail -n 10
+          # a skipped walk is not a green one: the harness folder must have reached the test
+          grep -q "testThePersonWritesAnswersAndGetsTheResultOfAHandedOverTask.*passed" "$RUNNER_TEMP/w2w/xcb.log"
+      - name: Stop the harness
+        if: always()
+        run: |
+          [ -n "${W2W_CTL:-}" ] && touch "$W2W_CTL/stop" || true
+          for _ in $(seq 1 30); do kill -0 "$(cat "$RUNNER_TEMP/w2w/pid" 2>/dev/null)" 2>/dev/null || break; sleep 1; done
+          tail -n 40 "$RUNNER_TEMP/w2w/harness.log" || true
+      - name: Keep the pictures and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: w2w-phone
+          path: |
+            ${{ runner.temp }}/w2w/shots
+            ${{ runner.temp }}/w2w/harness.log
+            ${{ runner.temp }}/w2w/xcb.log
+          if-no-files-found: ignore
