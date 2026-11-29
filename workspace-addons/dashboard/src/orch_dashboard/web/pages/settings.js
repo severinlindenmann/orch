@@ -2360,7 +2360,7 @@ function deviceLinkCard() {
       const data = await res.json();
       const url = new URL(data.base || location.origin); url.pathname = '/'; url.hash = data.fragment;
       const link = h('a', {className:'text-link', href:url.href, target:'_blank', rel:'noopener noreferrer'}, 'Open dashboard');
-      const copy = h('button', {type:'button', className:'btn outline'}, 'Copy sign-in link');
+      const copy = h('button', {type:'button', className:'btn primary'}, 'Copy sign-in link');
       copy.onclick = () => window.UI.copy(url.href);
       const close = h('button', {type:'button', className:'btn outline'}, 'Close');
       const body = h('div', {className:'dialog-body stack'},
