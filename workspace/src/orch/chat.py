@@ -1448,7 +1448,12 @@ def _dm_sync_contacts(root: Path, peers: list[dict], wait: float = 5.0) -> None:
                 continue
             ws = msg["from"]
             body, mid = msg.get("body"), msg.get("id")
-            if not isinstance(body, dict) or "group" in body or "update" in body:
+            if not isinstance(body, dict) or "group" in body:
+                continue
+            from orch import relay_view
+
+            note = "update" in body and relay_view.shown_update(body)  # ORCH-2519: shown, with its title
+            if "update" in body and not note:
                 continue
             if (
                 not isinstance(mid, str)
@@ -1472,7 +1477,11 @@ def _dm_sync_contacts(root: Path, peers: list[dict], wait: float = 5.0) -> None:
                     "by": ws,
                     # O-19 step 1: the words as they were written (the wire's own limit); Chat shows a long
                     # message short and opens all of it
-                    "text": relay.clean_untrusted(body["text"], MAX_TEXT),
+                    "text": (
+                        relay_view.note_text(body, MAX_TEXT)
+                        if note
+                        else relay.clean_untrusted(body["text"], MAX_TEXT)
+                    ),
                     "state": "delivered",
                 }
             )
