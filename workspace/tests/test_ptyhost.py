@@ -220,8 +220,16 @@ def test_control_mode_gives_the_screen_then_every_byte_and_leaving_keeps_the_hel
     term("send-keys", "-t", pane, "-l", "live")
     term("send-keys", "-t", pane, "Enter")
     assert c.has(b"got:live")
-    out = next(ln for ln in c.lines if ln.startswith(b"%output") and b"got:live" in ln)
-    assert out.split(b" ")[1] == pane.encode() and b"\\015\\012" in out and b"\r" not in out
+
+    # the line end may come in a later %output block (the program's bytes arrive in pieces): read the stream
+    def stream():
+        outs = [ln.split(b" ", 2) for ln in list(c.lines) if ln.startswith(b"%output")]
+        return b"".join(o[2] for o in outs if len(o) == 3 and o[1] == pane.encode())
+
+    end = time.monotonic() + 20
+    while b"got:live\\015\\012" not in stream() and time.monotonic() < end:
+        time.sleep(0.05)
+    assert b"got:live\\015\\012" in stream() and b"\r" not in stream()
     # a resize is told (the bridge reads the size again on this line)
     term("resize-window", "-t", pane, "-x", "70", "-y", "12")
     assert c.has(b"%layout-change")

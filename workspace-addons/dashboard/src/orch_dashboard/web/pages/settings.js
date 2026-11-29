@@ -1013,7 +1013,7 @@ function settingsPage() {
   const detailAddon = settingsTab === 'addons' && settingsAddon ? array(settings.addons).find(a => a.name === settingsAddon && a.name !== 'dashboard') : null;
   return fragment(h('div', {className:'settings stack form-width', 'data-key':'settings-root'}, heading('Settings', 'Make ' + clean(state.workspace || 'this workspace') + ' work your way.'),
     h('div', {className:'settings-layout'}, h('nav', {className:'tabs settings-nav', role:'tablist', 'aria-label':'Settings'}, [['general', 'General'], ['people', 'People'], ['agent', 'Helper'], ...(phoneAddon ? [['phone', phoneAddon.dashboard.label]] : []), ['addons', 'Add-ons'], ['about', 'About & updates']].map(([id, label]) => h('button', {type:'button', id:'settings-tab-' + id, role:'tab', 'aria-selected':settingsTab === id, 'aria-controls':'settings-panel-' + id, tabindex:settingsTab === id ? '0' : '-1', 'data-action':'settings-tab', 'data-tab':id}, label))), h('div', {className:'settings-content'},
-    panel('general', [snapshot ? null : window.OrchLook?.profileCard(), privateCard(settings), h('div', {className:'stack', 'data-key':'settings-workspace'}, h('h2', {className:'set-sub'}, 'Workspace'), h('div', {className:'card'},
+    panel('general', [deviceLinkCard(), snapshot ? null : window.OrchLook?.profileCard(), privateCard(settings), h('div', {className:'stack', 'data-key':'settings-workspace'}, h('h2', {className:'set-sub'}, 'Workspace'), h('div', {className:'card'},
       // Folder: its name plainly and Copy path; the full path only on hover (ORCH-1693: no raw path at first level).
       h('div', {className:'card-row name-row folder-row'}, h('span', {className:'set-label'}, 'Folder'), h('div', {className:'grow set-ctl'},
         settingsText('strong', {title:String(settings.folder || ''), 'data-key':'settings-folder-name'}, folderName(settings.folder) || state.workspace)),
@@ -2347,3 +2347,37 @@ function bindAddonControls(host) {
   host.querySelectorAll('button[data-list-older]').forEach(b => { b.onclick = () => { const id = shownAddon(); if (id && OrchBlocks.listOlder(addonViews[id]?.view?.blocks)) addonPageTurn(id); }; });
 }
 
+
+// Kept only in the open dialog: sign-in links never enter page state, storage or diagnostics.
+function deviceLinkCard() {
+  if (snapshot) return null;
+  const button = h('button', {type:'button', className:'btn outline sm'}, 'Create sign-in link');
+  button.onclick = async () => {
+    button.disabled = true; button.textContent = 'Creating link…';
+    try {
+      const res = await fetch('/session/device-link', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+      if (!res.ok) throw new Error('The sign-in link could not be made. Try again.');
+      const data = await res.json();
+      const url = new URL(data.base || location.origin); url.pathname = '/'; url.hash = data.fragment;
+      const link = h('a', {className:'text-link', href:url.href, target:'_blank', rel:'noopener noreferrer'}, 'Open dashboard');
+      const copy = h('button', {type:'button', className:'btn primary'}, 'Copy sign-in link');
+      copy.onclick = () => window.UI.copy(url.href);
+      const close = h('button', {type:'button', className:'btn outline'}, 'Close');
+      const body = h('div', {className:'dialog-body stack'},
+        h('p', {}, 'Scan the code or copy the link to your other device. Both devices need access to this workspace’s network.'),
+        h('p', {className:'meta'}, 'Valid for ' + Math.ceil(data.valid_seconds / 60) + ' minutes, once. Creating another link replaces this one.'), link);
+      const svg = window.OrchQR?.svg(url.href);
+      if (svg) { const qr = h('div', {className:'device-qr', role:'img', 'aria-label':'Scan to open the dashboard'}); qr.append(svg); body.append(qr); }
+      const dialog = h('dialog', {className:'dialog dialog-fit', 'aria-labelledby':'device-link-title'}, h('h2', {id:'device-link-title'}, 'Open on another device'), body,
+        h('div', {className:'actions'}, close, copy));
+      close.onclick = () => window.orch.close(dialog);
+      dialog.addEventListener('close', () => dialog.remove(), {once:true});
+      button.disabled = false; button.textContent = 'Create sign-in link';
+      button.focus();
+      document.body.append(dialog); window.orch.open(dialog);
+    } catch (error) { window.orch.toast(error.message, 'error'); }
+    finally { button.disabled = false; button.textContent = 'Create sign-in link'; }
+  };
+  return h('section', {className:'stack', 'data-key':'device-link'}, h('h2', {className:'set-sub'}, 'Open on another device'),
+    h('div', {className:'card pad stack-sm'}, h('p', {}, 'Make a one-time sign-in link for your other computer or phone.'), button));
+}

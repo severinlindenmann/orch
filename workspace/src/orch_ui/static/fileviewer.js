@@ -164,28 +164,64 @@
     show(first);
     ctx.facts(first.sheets.length + (first.sheets.length === 1 ? ' sheet' : ' sheets'));
   };
-  // Small, safe Markdown: headings, lists, tables, quotes, rules, code, **bold**, *italic*, `code`, ![alt](pic), [text](link) as text.
+  // Web links only; DOM text nodes keep HTML, quotes and unknown schemes inert.
+  function webUrl(value) {
+    if (!/^https?:\/\//i.test(String(value))) return null;
+    try { const u = new URL(value); return u.hostname && !u.username && !u.password ? u.href : null; } catch (_) { return null; }
+  }
+  function linkText(text) {
+    const out = document.createDocumentFragment();
+    const source = String(text ?? '');
+    const re = /https?:\/\/[^\s<>"'`]+/gi;
+    let last = 0, m;
+    while ((m = re.exec(source))) {
+      let value = m[0].replace(/[.,;:!?]+$/, '');
+      while (value.endsWith(')') && (value.match(/\)/g) || []).length > (value.match(/\(/g) || []).length) value = value.slice(0, -1);
+      const url = webUrl(value);
+      out.append(source.slice(last, m.index));
+      if (url) { const a = el('a', 'text-link', value); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; out.append(a); }
+      else out.append(value);
+      out.append(m[0].slice(value.length));
+      last = m.index + m[0].length;
+    }
+    out.append(source.slice(last));
+    return out;
+  }
+  function linkify(root) {
+    // Never nest links in controls, or change editable/source text. Safe to repeat after a render.
+    if (/^(A|BUTTON|INPUT|TEXTAREA|SELECT|PRE|CODE|SCRIPT|STYLE)$/.test(root.nodeName) || root.isContentEditable) return root;
+    for (const child of [...root.childNodes]) {
+      if (child.nodeType === 3 && /https?:\/\//i.test(child.textContent)) child.replaceWith(linkText(child.textContent));
+      else if (child.nodeType === 1) linkify(child);
+    }
+    return root;
+  }
+  // Small, safe Markdown: headings, lists, tables, quotes, rules, code, emphasis and web links; HTML stays text.
   function inlineMd(text, f) {
     const out = document.createDocumentFragment();
     const re = /!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`/g;
     let last = 0, m;
     while ((m = re.exec(text))) {
-      if (m.index > last) out.append(text.slice(last, m.index));
+      if (m.index > last) out.append(linkText(text.slice(last, m.index)));
       if (m[2] !== undefined) {
-        if (/^[A-Za-z0-9._ \/-]+$/.test(m[2]) && !/^\/|\.\./.test(m[2])) {
+        if (f?.name && /^[A-Za-z0-9._ \/-]+$/.test(m[2]) && !/^\/|\.\./.test(m[2])) {
           const dir = f.name.includes('/') ? f.name.slice(0, f.name.lastIndexOf('/') + 1) : '';
           const img = el('img'); img.alt = m[1]; img.loading = 'lazy'; img.src = urlOf({...f, name: dir + m[2]}); out.append(img);
         } else out.append(m[1]);
-      } else if (m[4] !== undefined) out.append(m[3]);
-      else if (m[5] !== undefined) out.append(el('strong', '', m[5]));
-      else if (m[6] !== undefined) out.append(el('em', '', m[6]));
-      else out.append(el('code', '', m[7]));
+      } else if (m[4] !== undefined) {
+        const url = webUrl(m[4]);
+        if (url) { const a = el('a', 'text-link', m[3]); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; out.append(a); }
+        else out.append(m[3]);
+      }
+      else if (m[5] !== undefined) { const strong = el('strong'); strong.append(linkText(m[5])); out.append(strong); }
+      else if (m[6] !== undefined) { const em = el('em'); em.append(linkText(m[6])); out.append(em); }
+      else { const code = el('code'); code.append(linkText(m[7])); out.append(code); }
       last = m.index + m[0].length;
     }
-    if (last < text.length) out.append(text.slice(last));
+    if (last < text.length) out.append(linkText(text.slice(last)));
     return out;
   }
-  function renderMd(src, f) {
+  function renderMd(src, f = {}) {
     const root = el('article', 'fv-md');
     const lines = src.replace(/\r\n?/g, '\n').split('\n');
     let i = 0;
@@ -195,7 +231,7 @@
       let m;
       if (!line.trim()) { i++; continue; }
       if ((m = /^(#{1,4})\s+(.*)$/.exec(line))) { const hd = el('h' + (m[1].length + 1)); hd.append(inlineMd(m[2], f)); root.append(hd); i++; continue; }
-      if (/^```/.test(line)) { const code = []; i++; while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]); i++; const pre = el('pre'); pre.append(el('code', '', code.join('\n'))); root.append(pre); continue; }
+      if (/^```/.test(line)) { const code = []; i++; while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]); i++; const pre = el('pre'), content = el('code'); content.append(linkText(code.join('\n'))); pre.append(content); root.append(pre); continue; }
       if (/^\s*([-*])\s+/.test(line)) { const ul = el('ul'); while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) { const li = el('li'); li.append(inlineMd(lines[i].replace(/^\s*[-*]\s+/, ''), f)); ul.append(li); i++; } root.append(ul); continue; }
       if (/^\s*\d+\.\s+/.test(line)) { const ol = el('ol'); while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) { const li = el('li'); li.append(inlineMd(lines[i].replace(/^\s*\d+\.\s+/, ''), f)); ol.append(li); i++; } root.append(ol); continue; }
       if (/^>\s?/.test(line)) { const q = el('blockquote'); const t = []; while (i < lines.length && /^>\s?/.test(lines[i])) t.push(lines[i++].replace(/^>\s?/, '')); q.append(inlineMd(t.join(' '), f)); root.append(q); continue; }
@@ -488,5 +524,5 @@
     if (!render) { fail(body, f, f.size > 25 * 1048576, true); ready(); return; }
     Promise.resolve().then(() => render(f, body, ctx)).then(ready).catch(e => { if (host._fvToken !== mine) return; const b = el('div', 'fv-body'); fail(b, f, e && e.large); host.replaceChildren(b); });
   }
-  window.FileViewer = {open: show, inline, thumb, kindOf, word: k => WORD[k], urlOf, stampOf, extOf, parseDelimited, renderMd};
+  window.FileViewer = {open: show, inline, thumb, kindOf, word: k => WORD[k], urlOf, stampOf, extOf, parseDelimited, renderMd, linkText, linkify, webUrl};
 })();

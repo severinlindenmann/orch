@@ -97,3 +97,15 @@ dialog.fv>.ui-overlay-close{position:absolute;top:16px;right:24px;margin:0;z-ind
 @media(prefers-reduced-motion:reduce){dialog.fv[open],.fv-body,.fv-skeleton{animation:none}.fv-pthumb{transition:none}}
 /* O-10 improved: the viewer in an area of a page (FileViewer.inline; the ticket's Files › Big preview): as tall as the window allows, above the Live bar */
 .fv-inline{height:clamp(320px,calc(100dvh - var(--fv-inline-top,360px) - var(--live-pad,0px)),860px);border:1px solid var(--border);border-radius:var(--radius-card)}
+
+/* Shared prose links and chat Markdown retain their reading width. */
+.text-link{display:inline-block;min-width:24px;min-height:24px;max-width:100%;overflow-wrap:anywhere;vertical-align:baseline}
+.chat-message-text:has(.fv-md){white-space:normal}
+.fv-md{min-width:0;overflow-wrap:anywhere}
+.fv-md>:last-child{margin-bottom:0}
+
+/* Replies use the master's chat type scale; document previews retain their reading sizes. */
+.chat-message-text .fv-md,.live-chat .fv-md{font-size:var(--fs-body);line-height:20px}
+.chat-message-text .fv-md :is(p,ul,ol,blockquote),.live-chat .fv-md :is(p,ul,ol,blockquote){line-height:20px}
+.chat-message-text .fv-md h2,.live-chat .fv-md h2{font-size:var(--fs-4);line-height:28px}
+.chat-message-text .fv-md :is(h3,h4,h5),.live-chat .fv-md :is(h3,h4,h5){font-size:16px;line-height:24px}

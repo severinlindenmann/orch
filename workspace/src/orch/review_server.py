@@ -68,6 +68,8 @@ KIT_FILES = (
     "icons.js",
     "widgets.js",
     "review.js",
+    "fileviewer.js",
+    "fileviewer.css",
     "review-boot.js",
 )  # fmt: skip  (every file review.html links)
 TYPES = {
