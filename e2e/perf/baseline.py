@@ -74,16 +74,23 @@ def sync(ws: Path, orch: str) -> dict:
     return out
 
 
-def dash(ws: Path, orch: str, idle: int, out: Path, stop: bool = True) -> dict:
+def dash(ws: Path, orch: str, idle: int, out: Path, stop: bool = True, closed: int | None = None) -> dict:
     """The page times on a new browser (nothing cached, a new sign-in link). stop=False leaves the dashboard
-    running for the next measurement."""
+    running for the next measurement. closed: seconds with no page open at the end, for the dashboard's share of a
+    processor then (default: as long as the idle Home time)."""
+    closed = idle if closed is None else closed
     r = sh([orch, "start", "--print-launch-url", "--no-open", "--json"], ws, timeout=300)
-    launch = next(x["url"] for x in json.loads(r.stdout)["launch"] if x.get("addon") == "dashboard")
+    started = json.loads(r.stdout)
+    launch = next(x["url"] for x in started["launch"] if x.get("addon") == "dashboard")
+    # the dashboard's own process: how much of a processor it uses while nothing happens (ORCH-2507)
+    pid = next((x.get("pid") for x in started.get("addons", []) if x.get("addon") == "dashboard"), None)
     live = sorted((ws / ".orch" / "run" / "tickets").glob("t_*.json"))
     tid = live[0].stem if live else sorted((ws / ".orch" / "tickets").glob("t_*.json"))[0].stem
     try:
         sh(["node", str(HERE / "measure_dash.cjs"), launch, tid, "--idle-seconds", str(idle),
-            "--timeout-ms", "120000", "--out", str(out)], ws, timeout=3600)  # fmt: skip
+            "--timeout-ms", "120000", "--out", str(out),
+            *(["--cpu-pid", str(pid), "--closed-seconds", str(closed)] if pid and (idle or closed) else [])],
+           ws, timeout=3600)  # fmt: skip
     finally:
         if stop:
             sh([orch, "stop"], ws, check=False, timeout=120)
@@ -182,6 +189,15 @@ def table(results: list[dict]) -> str:
         row(f"{name}: fetched", page(name, "bytes"))
     row("Idle Home minute: fetched", page("Idle Home", "bytes"))
     row("Browser memory on Home (idle)", page("Idle Home", "heap"))
+
+    def cpu(key):
+        def cell(r):
+            p = next((x for x in r.get("dash", {}).get("rows", []) if x["page"].startswith("Idle Home")), None)
+            return "-" if not p or p.get(key) is None else f"{p[key]:.1f}%"
+        return cell
+
+    row("Idle dashboard, Home open: share of one processor", cpu("cpuPct"))
+    row("Idle dashboard, no page open: share of one processor", cpu("cpuNoPagePct"))
 
     def phone(key):
         def cell(r):
