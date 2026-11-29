@@ -73,7 +73,7 @@ def test_the_second_measurement_keeps_the_lower_share():
 
 def test_the_minute_with_no_page_comes_after_the_last_page_measurement(tmp_path, monkeypatch):
     """In the first sample it made the state copy older than the dashboard's 120 s safety rebuild: that
-    rebuild ran during the page loads of the samples after it, and the merge queue saw pages a third slower."""
+    rebuild ran during the page loads of the samples after it, and the merge queue saw slower pages."""
     mod = _check_limits()
     asked = []
 
