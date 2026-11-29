@@ -248,3 +248,77 @@ def test_long_lived_tokens_in_a_sign_in_link_are_still_refused():
 )
 def test_the_exceptions_are_narrow(line):
     assert secretscan.find(line, None, strict=False, shape=True), line
+
+
+# ORCH-2511 (29 Nov 14:58): a plain relay message that quoted Rust lines with a typed secret argument was
+# refused ("has a password or secret value in its text"). Quoted program code in a text is read as the code
+# file would be; a literal value in it is still one.
+QUOTED_CODE = [
+    "fn mac(secret: &[u8]) -> Vec<u8> {",
+    "pub fn verify(token: &str, secret: &[u8]) -> bool",
+    "fn login(password: SecretString, user: &str)",
+    "    secret: &[u8],",
+    "    token: Option<String>,",
+    "    password: &'a mut Zeroizing<String>,",
+    "    key_secret: [u8; 32],",
+    "    token: auth::Token,",
+    "    token: impl Into<String>",
+    "the handler takes `secret: &[u8]` and `token: String`, nothing else",
+    "let token = make_token(&s);",
+    'let secret = std::env::var("APP_SECRET")?;',
+    'token := os.Getenv("X_TOKEN")',
+    "let password = args.password.clone();",
+    "def check(token: str, secret: bytes) -> bool:",
+    "function send(token: string, password?: string) {}",
+]
+
+
+@pytest.mark.parametrize("line", QUOTED_CODE)
+def test_a_text_that_quotes_code_lines_passes(proj, line):
+    text = f"In mac.rs the check is wrong:\n\n{line}\n\nCan you take a look?"
+    secretscan.refuse_if_secret_in(proj, {"text": text}, "message")  # a relay send
+    secretscan.refuse_if_secret_in(proj, {"note": text}, "ticket", verb="saved", strict=True)  # a ticket note
+    secretscan.refuse_if_secret(text.encode(), "file", proj, verb="saved", name="review.md")  # an evidence file
+
+
+def test_a_fenced_code_block_in_a_text_is_read_as_code(proj):
+    block = "self.token = token\nif token == expected {\n    let secret = cfg.secret;\n}"
+    secretscan.refuse_if_secret_in(proj, {"text": f"Look:\n```rust\n{block}\n```\nthanks"}, "message")
+    for text in (
+        block,  # not in a fence
+        f"```\n{block}\n```",  # a fence that names no language
+        f"```sh\n{block}\n```",  # shell is no program code here: PASSWORD=x is a value
+        f"```rust\n{block}",  # never closed
+    ):
+        with pytest.raises(Refused):
+            secretscan.refuse_if_secret_in(proj, {"text": text}, "message")
+    with pytest.raises(Refused) as e:  # a literal in the block is a value, and the refusal names its line
+        secretscan.refuse_if_secret_in(
+            proj, {"text": f'Look:\n```rust\n{block}\nlet token = "hunter2";\n```'}, "message"
+        )
+    assert "in its text on line 7" in str(e.value) and "hunter2" not in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'fn mac(secret: &str = "hunter2")',  # a literal in a signature
+        f"fn mac(secret: {LIT})",  # a random-looking word
+        'let token = make_token("' + LIT + '");',
+        'let secret = std::env::var("APP_SECRET").unwrap_or("hunter2");',
+        "password: &hunter2",  # only a type after &
+        "password: &Welcome",
+        "password: &mut hunter2",
+        "password = Summer(2024)",  # a call only of a dotted, :: or snake_case name
+        "password = summer(2024)",
+        "token = my_dog(rex",  # brackets that never close
+        "secret: [hunter2]",
+        "password: Vec<u8>hunter2",  # a type ends at , ; ) { } = or the line's end
+        "password: Option<String> hunter2",
+        "password: a.b",
+        "the function (password: hunter2)",  # no named function
+        "undefined (password: hunter2)",  # `def` only as a word
+    ],
+)
+def test_quoted_code_exceptions_are_narrow(line):
+    assert secretscan.find(line, None, strict=False, shape=True), line
