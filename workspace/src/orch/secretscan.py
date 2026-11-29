@@ -255,16 +255,16 @@ _PROSE_WORDS = frozenset(
     "the a an is are was were in on of to from for with when never not no once and or by at it be".split()
 )
 # ORCH-2544 (security review of #3542): words after a label are prose unless the first of them is a value:
-# letters and digits mixed (6+), a sign inside the word, 21+ letters in mixed case, a number of 4+ digits
-# after a password word, or after a password word any word that does not read like a sentence (a little
-# word, a word people write there, an -ed, -ing, -ly word with a little word after it: `Password: shown in
-# the log`, `password: rotated in the vault`). `password: hunter2 for the admin account`, `api key: <20 hex>
-# from the vault` and `password: Sunshine for root` are refused. Code and references stay what they were: a
-# dotted name (`key: t.key, kind: 'x'`), brackets, quotes or `$` (`sessions: [], parent: null`), a path of
-# letter pieces.
-_CODE_MARKS = frozenset("()[]{}'\"`$<>\\")
-_DOTTED = re.compile(r"[A-Za-z_]\w*+(?:[?!]?+\.[A-Za-z_]\w*+)++")  # t.key, this.dataset?.key, m.env!.id
-_SIGN_INSIDE = re.compile(r".[!@#%^&*+=~|?]")  # a sign inside a word; `&str`, `*ptr` have it only in front
+# letters and digits mixed (6+), a sign inside the word, a number of 6+ digits (4+ after a password word), or
+# after a password word any word that does not read like a sentence (a little word, a word people write there,
+# an -ed, -ing, -ly word with a little word after it: `Password: shown in the log`, `password: rotated in the
+# vault`). `password: hunter2 for the admin account`, `api key: <20 hex> from the vault`, `password: (hunter2)
+# for root` and `password: Sunshine for root` are refused. Code and references stay what they were: a dotted
+# name (`key: t.key,`, `$0.key`), brackets, quotes or a colon left inside the word (`sessions: [],`,
+# `playwright-${{ runner.os }}`, `a:b:c`), a path of letter pieces.
+_CODE_MARKS = frozenset("()[]{}<>'\"`:")  # left inside a word once its outer brackets are off
+_DOTTED = re.compile(r"(?:\$\w++|[A-Za-z_]\w*+)(?:[?!]?+\.[A-Za-z_]\w*+)++")  # this.dataset?.key, m.env!.id
+_SIGN_INSIDE = re.compile(r".[!@#$%^&*+=~?]")  # a sign inside a word; `&str`, `*ptr` have it only in front
 _FILE_PATH = re.compile(r"(?:~|\.{1,2}+)?+/[\w.-]++(?:/[\w.-]++)*+")
 _PATH_PIECE = re.compile(r"[A-Za-z]{1,20}+")  # a piece of a path between / . _ - ~: letters only
 _SENTENCE_WORDS = _PROSE_WORDS | frozenset(
@@ -287,17 +287,16 @@ def _path_word(word: str) -> bool:
 def _value_word(word: str, password: bool = False, nxt: str = "") -> bool:
     """Is the first word after a label a value, so the words after it are no prose (ORCH-2544)? password: the
     label is a password word. nxt: the second word."""
-    w = word.rstrip(".,;:!?")
-    if not w or not _CODE_MARKS.isdisjoint(w) or _DOTTED.fullmatch(w) or _path_word(w):
-        return False
+    w = word.rstrip(".,;:!?").lstrip("([{<'\"`").rstrip(")]}>'\"`").rstrip(".,;:!?")  # (hunter2): hunter2
+    dotted = _DOTTED.fullmatch(w) is not None and not any(_looks_secret(p) for p in w.split("."))
+    if not w or not _CODE_MARKS.isdisjoint(w) or dotted or _path_word(w):
+        return False  # [], gid('ORCH-300'), t.key, this.dataset?.key, $0.key, ./secrets/token.txt
     letters, digits = any(c.isalpha() for c in w), any(c.isdigit() for c in w)
     if letters and digits:
         return len(w) >= 6 and not w.lower().startswith(tuple(_DIGIT_WORDS))  # base64url, sha256sum
-    if digits:
-        return password and len(w) >= 4 and w.isdigit()  # pin: 1234 for the door; pass: 12 of 12
+    if digits:  # pin: 1234 for the door, token: 123456 for the login; pass: 1280, 1920 and 390
+        return w.isdigit() and len(w) >= (4 if password else 6)
     if letters and _SIGN_INSIDE.search(w):
-        return True
-    if len(w) >= 21 and not (w.islower() or w.isupper()):
         return True
     if not password:
         return False

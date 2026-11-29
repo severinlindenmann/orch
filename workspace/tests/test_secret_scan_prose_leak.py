@@ -37,6 +37,12 @@ LEAKS = [
     f"token: /{HEX24} on prod server",
     "password: /hunter for the admin account",
     "password: Amazingly secret words for root",
+    # a value in brackets, a `$` inside a value, a long number (security hook, ORCH-2544)
+    "password: (hunter2) for root",
+    f"api_key: [{HEX20}] from the vault",
+    "api_key: abc$123xyz9 for prod",
+    "token: 12345678 for the login",
+    "pin: 1234 for the door",
 ]
 
 
@@ -82,6 +88,11 @@ PROSE = [
     "// blob: Uint8Array, keyB64: base64url key. Returns {header, content}.",
     "All 3 widths pass: 1280, 1920 and 390.",
     'raise Refused("The line looks like it holds a secret: say it without the value.")',
+    "key: playwright-1.64.1-${{ runner.os }}",
+    "model.ticket(id).map { (key: $0.key, title: $0.displayTitle) }",
+    "includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { return }",
+    "`$defs/policy` `{usage_counts: on\\|off, live_session: allowed\\|locked_off}`; also in GET",
+    'target = "openai:api-key:openai:reviews:$100:2026-11-17:Codex / OpenAI credit"',
 ]
 
 
