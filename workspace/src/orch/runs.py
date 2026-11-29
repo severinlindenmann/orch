@@ -1930,6 +1930,12 @@ def start(
     said = len(notes)  # what is said from here on is about how the run works (kept on its record, ORCH-2391)
     live_ok = runs_live.available(a)
     asked = mode
+    if mode in (None, "live") and credit is None and not _prepare and no_live_reason(a, live_ok) == "no-tmux":
+        # the live view is on: a start that would open a live terminal is never turned into one step with
+        # nothing to open because tmux is missing; it is refused with the line that gets tmux (ORCH-2482)
+        why = runs_live.tmux_missing(root)
+        if why:
+            raise Refused(f"No helper started: {why}")
     if credit is not None:
         mode = "oneshot"
     elif mode is None and any(i.get("live_retry") for i in undelivered(root, tid)):

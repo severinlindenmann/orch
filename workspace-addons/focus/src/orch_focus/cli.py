@@ -1,4 +1,5 @@
-"""`orch focus`: open (Focus for one ticket, in the dashboard) and needs (rows for `orch needs`)."""
+"""`orch focus`: open (Focus for one ticket, in the dashboard), needs (rows for `orch needs`) and setup (what
+Focus needs on this computer: tmux on a Mac and on Linux, ORCH-2482)."""
 
 from __future__ import annotations
 
@@ -119,6 +120,23 @@ def _needs(args, root: Path) -> int:
     return 0
 
 
+def _setup(args, root: Path) -> int:
+    """Run by orch when Focus is turned on and after every update (manifest `setup`): says whether this
+    computer can show a helper's live terminal. Nothing is installed here; the last line is what orch shows."""
+    from orch import runs_live
+
+    why = runs_live.tmux_missing(root)
+    if why is None:
+        print(json.dumps({"ready": True}) if args.json else "ready.")
+        return 0
+    text = f"No helper starts until tmux is installed: {runs_live.tmux_how()}"
+    print(
+        json.dumps({"error": text}) if args.json else f"Refused: {text}",
+        file=None if args.json else sys.stderr,
+    )
+    return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="orch focus", description="Focus: the live page of every helper session."
@@ -132,9 +150,12 @@ def main(argv: list[str] | None = None) -> int:
     op.add_argument("--no-open", action="store_true", help="only print the address")
     op.add_argument("--json", action="store_true")
     sub.add_parser("needs", help="rows for `orch needs`").add_argument("--json", action="store_true")
+    sub.add_parser("setup", help="check what Focus needs on this computer").add_argument(
+        "--json", action="store_true"
+    )
     args = ap.parse_args(argv)
     root = find_workspace(Path(args.dir))
     if root is None:
         print("No orch workspace here (no .orch/ folder). Run `orch init` first.", file=sys.stderr)
         return 2
-    return _open(args, root) if args.cmd == "open" else _needs(args, root)
+    return {"open": _open, "setup": _setup}.get(args.cmd, _needs)(args, root)

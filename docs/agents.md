@@ -85,12 +85,18 @@ $ orch run start <id> --fresh
 
 If the conversation cannot be continued (another agent, another computer, session gone), orch starts fresh and says so.
 
-## tmux is optional
+## tmux: needed for a live session on a Mac and on Linux
 
-A live session needs [tmux](https://github.com/tmux/tmux). Without it, or for agents that cannot run live, `run start` runs the
-task once and stops when the agent exits. Everything else works the same.
-On a Mac: `brew install tmux`. Without it you see the agent's steps in Focus (`orch focus open <id>`) or in its output
-file (`.orch/run/logs/<id>-<run>.log`); `orch run attach` says so instead of opening a screen.
+A live session runs in [tmux](https://github.com/tmux/tmux). The install line gets it for you on a Mac and on Linux:
+with Homebrew, apt or dnf when one of them is there, else it stops with one line that says how to get it.
+
+With Focus on (the live page of every helper), a start that would open a live session is refused while tmux is
+missing, with the line that installs it (`brew install tmux` on a Mac); `orch doctor` and `orch focus setup` say the
+same. A helper then never works out of sight because one program is missing.
+
+Without Focus, and for agents that cannot run live, `run start` runs the task once and stops when the agent exits:
+you see its steps in its output file (`.orch/run/logs/<id>-<run>.log`), and `orch run attach` says so instead of
+opening a screen. Windows has no tmux: a helper works one step at a time there, as before.
 
 ## A live agent that waits before it starts
 

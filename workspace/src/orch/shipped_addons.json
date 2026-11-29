@@ -713,6 +713,9 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup": [
+   "setup"
+  ],
   "skill": "skills/orch-focus",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,

@@ -101,6 +101,43 @@ def tmux_prog() -> str:
     return "tmux" if shutil.which("tmux") else (tmux_bin() or "tmux")
 
 
+def tmux_how() -> str:
+    """The one command that gets tmux on this machine: Homebrew on a Mac, the package manager on Linux."""
+    import sys
+
+    if sys.platform == "darwin" or shutil.which("brew"):
+        return "brew install tmux"
+    if shutil.which("apt-get"):
+        return "sudo apt-get install tmux"
+    if shutil.which("dnf"):
+        return "sudo dnf install tmux"
+    return "install tmux with your package manager"
+
+
+def live_view_on(root: Path) -> bool:
+    """An active add-on shows every helper's live session: [page] live_session of its manifest."""
+    from orch import addons
+
+    try:
+        found = addons.active_manifests(root)
+    except (Refused, OSError, ValueError):
+        return False
+    return any(
+        isinstance(m.get("page"), dict) and m["page"].get("live_session") is True for m in found.values()
+    )
+
+
+def tmux_missing(root: Path) -> str | None:
+    """Why no helper starts here, or None: the live view is on and this Mac or Linux machine has no tmux, so
+    the helper would work with no terminal to open (ORCH-2482). Windows has no tmux and stays as it is."""
+    if os.name == "nt" or tmux_bin() or not live_view_on(root):
+        return None
+    return (
+        "Focus shows every helper in a live terminal, and that needs tmux, which is not installed on this "
+        f"computer. Install it ({tmux_how()}), then start again."
+    )
+
+
 def available(adapter: dict) -> bool:
     """A live run needs a machine with tmux (not Windows) and an agent that can run interactively."""
     return bool(
