@@ -47,7 +47,7 @@ module.exports = {
       await page.evaluate(() => window.scrollTo(0,0));
       await page.waitForTimeout(300);
       for (const label of ['Looks good','Send back']) {
-        const hit = await page.getByRole('button', {name:new RegExp('^'+label)}).first().evaluate(b => {
+        const hit = await page.locator('.swipe-actions').getByRole('button', {name:new RegExp('^'+label)}).first().evaluate(b => {
           const r=b.getBoundingClientRect(), e=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
           return {visible:r.top>=0&&r.bottom<=innerHeight&&b.contains(e),top:r.top,bottom:r.bottom};
         });

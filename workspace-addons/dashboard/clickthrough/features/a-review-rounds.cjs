@@ -6,7 +6,7 @@
 module.exports = {
   name: 'Review: Quick look, Short decision and Take your time filter the cards',
   covers: ['page:review'],
-  async run({ page, open, must, orch, orchAsPerson, shot }) {
+  async run({ page, open, must, orch, orchAsPerson, shot, until }) {
     const tid = JSON.parse(orchAsPerson('ticket', 'new', 'Autumn tidy-up', '--json')).id;
     for (const [i, room] of ['kitchen', 'hall', 'garden', 'cellar', 'attic', 'garage'].entries()) {
       orch('ask', tid, `Move the old boxes from the ${room} to the shed this week?`, '--option', 'Move them',
@@ -14,12 +14,19 @@ module.exports = {
       if (i === 0) orch('ask', tid, 'Buy a new shelf for the shed for 80 EUR?', '--option', 'Buy it', '--option', 'Not now');
     }
     await open('#review');
+    await until(s => (s.review?.cards || []).filter(c => c.id.startsWith('core:q:' + tid + ':')).length === 7, 'all seven new questions');
+    await page.waitForFunction(() => Number(document.querySelector('[data-review-nav] button[data-group="quick"] .meta')?.textContent) >= 6);
     const nav = page.locator('[data-review-nav] .segmented');
     await nav.locator('button[data-group="time"]').waitFor();  // every question of the ticket is in
     const row = await nav.locator('button:visible').allInnerTexts();
     const words = row.map(t => t.replace(/\s+\d+$/, '').trim());
-    // W-038: a group with nothing in it has no button (here: no Short decision); Waiting first, Answered last
-    must(JSON.stringify(words) === JSON.stringify(['Waiting', 'Quick look', 'Take your time', 'Answered']), `the row is ${JSON.stringify(row)}`);
+    // Other click-throughs can leave Short decision cards on this shared workspace.
+    // Keep the ordered groups, allowing that tab only when it has a positive count.
+    const expected = ['Waiting', 'Quick look', ...(words.includes('Short decision') ? ['Short decision'] : []), 'Take your time', 'Answered'];
+    must(JSON.stringify(words) === JSON.stringify(expected), `the row is ${JSON.stringify(row)}`);
+    for (const button of await nav.locator('button[data-group]:visible').all()) {
+      must(Number(await button.locator('.meta').innerText()) > 0, 'an empty group has a button');
+    }
     const count = async g => Number((await nav.locator(`button[data-group="${g}"] .meta`).innerText()) || 0);
     must(await count('time') >= 1, 'the card that costs money is not in Take your time');
     must(await count('quick') >= 6, 'the one-tap questions are not in Quick look');
@@ -28,8 +35,12 @@ module.exports = {
 
     await nav.locator('button[data-group="time"]').click();
     await page.waitForFunction(() => document.querySelector('[data-review-nav] button[data-group="time"]')?.getAttribute('aria-pressed') === 'true');
-    const shown = await page.locator('.swipe-card:not(.under):not(.under2)').first().innerText();
-    must(/shelf/i.test(shown), `Take your time does not show the shelf card: ${shown.slice(0, 120)}`);
+    // Select our shelf question: an earlier test may have left another costly card first.
+    if (!(await page.locator('.swipe-card:not(.under):not(.under2)').first().innerText()).includes('Buy a new shelf')) {
+      if (await page.locator('.review-side [data-review-more="all"]').count()) await page.locator('.review-side [data-review-more="all"]').click();
+      await page.locator('.review-side').getByText('Buy a new shelf for the shed for 80 EUR?', {exact:true}).click();
+    }
+    await page.locator('.swipe-card:not(.under):not(.under2)', {hasText:'Buy a new shelf'}).first().waitFor();
     const listed = await page.locator('[data-review-queue]').getAttribute('data-review-total');
     must(Number(listed) === await count('time'), `the list does not follow the group: ${listed}`);
     must((await nav.locator('button[data-show="deck"]:not([data-group])').getAttribute('aria-pressed')) === 'false', 'Waiting still reads as picked');
