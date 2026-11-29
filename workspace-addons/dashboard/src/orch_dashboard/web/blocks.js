@@ -15,6 +15,7 @@ const OrchBlocks = (() => {
   // a page of the dashboard (hash route); also the conversation with a workspace in Chat, or one message of it (O-26, W-055)
   const APP = /^app:(?:(home|tickets|notes|chat|settings|addon)(\/[a-z][a-z0-9-]{0,31}){0,2}|chat\/ws_[a-z0-9]{10}(\/m_[a-z0-9]{16})?)$/;
   const FILE = /^f_[a-z0-9]+$/;
+  const APP_NAME = /^[a-z0-9-]{2,40}$/;
   const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}\/?$/;
   const shownAll = new Set();   // tables whose "Show more" was pressed (by title), kept while the page is open
   let opts = {};   // {addonUrl(name) -> local page address or null}, set per render()
@@ -125,6 +126,9 @@ const OrchBlocks = (() => {
     // shared-link ops only on the page of the add-on with the `links` panel (opts.links)
     const nat = a && /^link\.(copy|extend|stop)$/.exec(String(a.op));
     if (nat && opts.links === true && FILE.test(String(args.id))) { node.dataset.native = 'link-' + nat[1]; node.dataset.linkId = String(args.id); node.textContent = LINK_LABEL[a.op]; node.setAttribute('aria-label', LINK_LABEL[a.op]); return true; }   // always orch's words
+    // a published app's Copy link and Settings, on the same page: the DOM carries only the checked app name
+    const app = a && /^app\.(copy|open|settings)$/.exec(String(a.op));
+    if (app && opts.links === true && APP_NAME.test(String(args.name))) { node.dataset.native = 'app-' + app[1]; node.dataset.appName = String(args.name); node.textContent = LINK_LABEL[a.op]; node.setAttribute('aria-label', LINK_LABEL[a.op] + ' of ' + String(args.name)); return true; }
     // A schedule that came by sync: "Allow on this computer" (the page signs it with the sync add-on; DOM = ticket id only)
     if (a && a.op === 'addon.allow' && TICKET.test(String(args.target))) { node.dataset.syncAllow = String(args.target); node.textContent = 'Allow on this computer'; node.setAttribute('aria-label', 'Allow on this computer'); return true; }   // always orch's words
     // One text line in a small window (addon.prompt): the dialog is the page's; here only checked plain text goes into the DOM.
@@ -139,9 +143,9 @@ const OrchBlocks = (() => {
     if (label) node.dataset.label = label;
     return true;
   }
-  const LINK_LABEL = {'link.copy': 'Copy link', 'link.extend': 'Extend', 'link.stop': 'Stop sharing'};
+  const LINK_LABEL = {'link.copy': 'Copy link', 'link.extend': 'Extend', 'link.stop': 'Stop sharing', 'app.copy': 'Copy link', 'app.open': 'Open', 'app.settings': 'Settings'};
   const rowButton = (a, cls) => {
-    const ghost = a.action && (a.action.op === 'addon.edit' || a.action.op === 'addon.prompt' || a.action.op === 'link.extend' || a.action.op === 'link.stop');
+    const ghost = a.action && (a.action.op === 'addon.edit' || a.action.op === 'addon.prompt' || a.action.op === 'link.extend' || a.action.op === 'link.stop' || a.action.op === 'app.settings' || a.action.op === 'app.open');
     const fixed = a.action && LINK_LABEL[a.action.op];   // a link op always says what it does, in orch's own words
     const b = el('button', 'btn ' + (ghost && a.tone !== 'bad' ? 'ghost' : 'outline') + ' sm' + (a.tone === 'bad' ? ' danger' : '') + (cls ? ' ' + cls : ''), fixed || a.label); b.type = 'button';
     if (a.confirm) b.dataset.confirm = String(a.confirm);

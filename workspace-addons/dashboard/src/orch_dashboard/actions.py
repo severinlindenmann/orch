@@ -1536,10 +1536,63 @@ def _link(a, extend=False):
     )
 
 
+def _app(verb):
+    """Restart, stop or delete a published app by its name (the Publish page's app settings)."""
+
+    def build(a):
+        _only(a, ("name",))
+        name = a.get("name")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+            raise BadRequest("That is not an app name.")
+        return ["publish", verb, name], [], []
+
+    return build
+
+
+def _app_set(a):
+    """New settings for a published app (`orch publish settings <name>`): reach, link, how long, a new link."""
+    _only(a, ("name", "reach", "auth", "days", "permanent", "new_token"))
+    name = a.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+        raise BadRequest("That is not an app name.")
+    flags = []
+    if "reach" in a:
+        if a["reach"] not in ("public", "private"):
+            raise BadRequest("Choose public or private.")
+        flags.append("--" + a["reach"])
+    if "auth" in a:
+        if type(a["auth"]) is not bool:
+            raise BadRequest("Say whether the app needs its private link.")
+        flags.append("--auth" if a["auth"] else "--no-auth")
+    if "days" in a and "permanent" in a:
+        raise BadRequest("Choose a number of days or until you delete it, not both.")
+    if "days" in a:
+        if type(a["days"]) is not int or not 1 <= a["days"] <= 90:
+            raise BadRequest("Choose a whole number of days from 1 to 90.")
+        flags += ["--days", str(a["days"])]
+    if a.get("permanent") is True:
+        flags.append("--permanent")
+    elif "permanent" in a:
+        raise BadRequest("Until you delete it is a yes, or leave it out.")
+    if a.get("new_token") is True:
+        flags.append("--new-token")
+    elif "new_token" in a:
+        raise BadRequest("A new link is a yes, or leave it out.")
+    if not flags:
+        raise BadRequest("Nothing to change.")
+    return ["publish", "settings", name], flags, []
+
+
+APP_OPS = ("app.restart", "app.stop", "app.delete", "app.set")
+
 # op -> function(args) -> (words incl. ids, flags, free text after "--")
 OPS = {
     "link.extend": lambda a: _link(a, True),
     "link.stop": _link,
+    "app.restart": _app("restart"),
+    "app.stop": _app("stop"),
+    "app.delete": _app("delete"),
+    "app.set": _app_set,
     "answer": _answer,
     "review.answer": _review_answer,
     "card.run": _card_run,
@@ -2030,7 +2083,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     forget_static()  # a change may alter what the cached read-only answers say
     if not orch_bin:
         raise Unavailable("The orch command is not available here.")
-    if op in ("link.extend", "link.stop") and not publish_connected(root, orch_bin):
+    if op in ("link.extend", "link.stop", *APP_OPS) and not publish_connected(root, orch_bin):
         raise BadRequest("Sharing is not set up here.")
     if op in MOBILE_REQUIRED_ADDONS and not _addon_is_on(root, orch_bin, MOBILE_REQUIRED_ADDONS[op]):
         raise BadRequest("That add-on is not on in this workspace. Turn it on in Settings > Add-ons first.")
@@ -2117,6 +2170,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if op in (
             "link.extend",
             "link.stop",
+            *APP_OPS,
             "config.agent.add",
             "addon.set",
             "addon.uninstall",
