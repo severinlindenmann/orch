@@ -20,7 +20,7 @@ function reviewCards() { return [...reviewStuckCards(), ...array(state?.review?.
 // that keep failing, a helper waiting for an OK on its screen, a ticket the Reviewer was not sure about) is a card here
 // too, first in line as on Home, so THE number and the Waiting cards are the same count. The same rows as needsToday()
 // stuck; a ticket the Reviewer was not sure about that waits in Check is its Check card (counted once, as on Home).
-// Its buttons are Home's (helperRow): Merge and Nudge, or Nudge and Start fresh, or none; Open goes to the ticket.
+// Its buttons are Home's (helperRow): Merge and Remind, or Remind and Start fresh, or none; Open goes to the ticket.
 const STUCK_CARD = /^stuck:(.{1,200})$/;
 function reviewStuckRows() {
   if (!state || typeof needsToday !== 'function') return [];
@@ -49,8 +49,8 @@ function reviewStuckLinks(row) {
 }
 function reviewStuckAnswers(row) {
   if (row.kind === 'helper:permission' || row.kind === 'reviewer:unsure') return [];  // the answer is on the ticket page: Open
-  if (row.kind === 'helper:unmerged') return [{label:'Merge', picked:'merge'}, {label:state.runs?.[row.ticket]?.running === true ? 'Nudge' : 'Start helper', picked:'nudge'}];
-  return [{label:'Nudge', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}];
+  if (row.kind === 'helper:unmerged') return [{label:'Merge', picked:'merge'}, {label:state.runs?.[row.ticket]?.running === true ? 'Remind' : 'Start helper', picked:'nudge'}];
+  return [{label:'Remind', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}];
 }
 // A button pressed on a stuck card does not end the stopped work (Home keeps its row too): the card comes back in
 // Waiting with what was done and when, so the number and the cards stay the same count. Kept per page.
@@ -98,8 +98,8 @@ function reviewStuckHint(row) {
   if (row.kind === 'reviewer:unsure') return 'Open the ticket to review the result yourself.';
   // W-040: a button that starts paid helper work says what it costs (the estimate, or that it is not known)
   const cost = reviewCostWords(typeof ticketOf === 'function' ? ticketOf(row.ticket) : null), running = state.runs?.[row.ticket]?.running === true;
-  if (row.kind === 'helper:unmerged') return 'Merge puts the pull request in. ' + (running ? 'Nudge asks the helper' : 'Start helper starts paid helper work (' + cost + ') that asks it') + ' to merge or say why it stays open.';
-  return 'Nudge asks the helper to go on with the next step. Start fresh stops it and starts a new helper on this ticket (' + cost + ').';
+  if (row.kind === 'helper:unmerged') return 'Merge puts the pull request in. ' + (running ? 'Remind asks the helper' : 'Start helper starts paid helper work (' + cost + ') that asks it') + ' to merge or say why it stays open.';
+  return 'Remind asks the helper to go on with the next step. Start fresh stops it and starts a new helper on this ticket (' + cost + ').';
 }
 async function reviewStuckAnswer(id, digest, picked) {
   const m = STUCK_CARD.exec(String(id || '')), row = m && reviewStuckRows().find(r => r.id === m[1]);

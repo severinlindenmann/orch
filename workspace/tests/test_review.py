@@ -170,7 +170,7 @@ def test_check_card_with_uncovered_done_when_says_nothing_is_made(tk):
     t = tickets.load(root, tid)
     t["done_when"] = "A part no task covers."
     card = review.check_card(t, root)
-    assert card.get("need") == "Done when is not fully covered"
+    assert card.get("need") == "A part you asked for may be missing"
     assert card["then"].startswith("The ticket is done as it is. The missing part is dropped")
 
 

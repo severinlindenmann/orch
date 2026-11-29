@@ -1327,12 +1327,14 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
         "then": _accept_then(ticket, root, bool(uncovered)),
         "ok_label": "Looks good",
     }
+    # the need is the Review row's second line: what to look at, in the person's words, never the page's own
+    # words for its buttons or fields (ORCH-2521: "Looks good is off", "Done when is not fully covered")
     if uncovered:
-        card["need"] = "Done when is not fully covered"
+        card["need"] = "A part you asked for may be missing"
     blocked = accept_blocked(ticket)
     if blocked:  # the page turns Looks good off and shows this line instead of "If you approve"
         card["blocked"] = blocked
-        card["need"] = "Looks good is off"
+        card["need"] = blocked.split(". ")[0]  # "1 step is not finished", "A question ... waits for your answer"
     if open_parts:  # R6 A (owner, 25 Nov): "You asked for / You got" for each part still open, on top
         card["open_parts"] = open_parts[:5]
     url = _check_open(ticket)

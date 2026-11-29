@@ -2,7 +2,7 @@
 // to press. Each case on its own ticket, made in Check by the stand-in helper:
 //  1. plain: the ticket shows Done at once (the save waits 6 s for Undo, then takes seconds more), Done after a reload
 //  2. Undo within those seconds: the ticket is back in Check and nothing was saved
-//  3. a step not finished: Looks good is off, the card says why and that Send back is the way on
+//  3. a step not finished: Looks good is off (marked off), the card says why and that Send back is the way on
 //  4. an open question: Looks good is off on the card and on the ticket page until it is answered
 //  5. a pull request not merged yet and a second look by the Reviewer still to come: the card says so, Looks good works
 //  6. the Reviewer sends it back while the page still shows the card: the answer says who, when and why
@@ -64,7 +64,8 @@ print(t["id"])`, title, stepOpen ? 'open' : 'done').trim();
     const stepOpen = inCheck('Looks good walk: a step is open', { stepOpen:true });
     await until(HAS_CARD(stepOpen), 'the Check card of ' + stepOpen); await open('#home'); await open(CARD(stepOpen)); await top().waitFor();
     await top().getByText('1 step is not finished. Send it back to get it done.').waitFor({ timeout:20000 });
-    must((await top().innerText()).includes('Looks good is off'), 'the card does not say Looks good is off');
+    // ORCH-2521: the card's quiet line says what is missing in plain words, not the page's own "Looks good is off"
+    must((await top().locator('.swipe-need').first().innerText()).trim() === '1 step is not finished', 'the card line does not say the step is not finished');
     must((await okButton().getAttribute('aria-disabled')) === 'true', 'Looks good is not marked off with a step open');
     await okButton().click({ force:true });  // a person can still press it: it says why instead of acting
     await page.getByText('1 step is not finished. Send it back to get it done.').last().waitFor();

@@ -626,7 +626,7 @@ def test_an_open_step_turns_looks_good_off_with_the_reason(tk, run):
     _in_review(root, tid, finished=False)
     card = _check_card(run)
     assert card["card"]["blocked"] == "1 step is not finished. Send it back to get it done."
-    assert card["card"]["need"] == "Looks good is off"
+    assert card["card"]["need"] == "1 step is not finished"
     code, out, _ = _ok(run, tid, card["digest"])
     assert code == 2 and out["code"] == "refused" and out["error"] == card["card"]["blocked"], out
     assert tickets.load(root, tid)["status"] == "review"
