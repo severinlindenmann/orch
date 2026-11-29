@@ -27,4 +27,4 @@ def test_ticket_page_shows_the_priority_select():
     assert "field('Priority', priorityField(t), 'priority')" in page
     # Normal hides the row; + Add brings it back (the Properties add menu of develop).
     assert "[!prioritySet(t), 'priority', 'Priority']" in page
-    assert "act('ticket.edit', {ticket:t.id, priority:select.value" in page
+    assert "act('ticket.edit', {ticket:t.id, priority:value" in page  # through propChoice (O-08)

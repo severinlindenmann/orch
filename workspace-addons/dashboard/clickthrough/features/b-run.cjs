@@ -1,9 +1,11 @@
 // The stand-in helper: Start helper on a seeded ticket, Stop it again, and write a message to the helper on another.
+// The ticket page has no write box of its own any more (O-07, owner 28 Nov): its Ticket chat button is the way to
+// write to the helper.
 // The seed makes sure only stand-ins can run here (server.py): the workspace helper is a script, and programs named
 // named like the built-in agent tools are stand-ins too, first on PATH. A Start never runs a real agent.
 module.exports = {
   name: 'Helper: start, stop and send a message',
-  covers: ['run.start', 'run.stop', 'run.send'],
+  covers: ['run.start', 'run.stop', 'chat.say'],
   async run({ page, ids, open, reload, act, must, workspace }) {
     const activity = async () => {
       await page.getByRole('tab', { name: /^Activity/ }).click();
@@ -23,8 +25,10 @@ module.exports = {
 
     // write to the helper (nothing runs on this ticket: the message is saved and a helper starts)
     await open('#ticket/' + ids.table);
-    await page.getByPlaceholder(/Write what is new/).fill('Please use the blue folder');
-    await act('run.send', () => page.getByRole('button', { name: /^Send/ }).click());
+    await page.locator('[data-key="ticket-open-chat"]').click();
+    await page.waitForFunction(() => /^#chat\/t_/.test(location.hash));
+    await page.locator('.chat-page textarea[data-thread]').fill('Please use the blue folder');
+    await act('chat.say', () => page.locator('.chat-page [data-key="send"]').click());
     await reload();
     // The helper got the person's words: the stand-in writes what it was started with into its log.
     const standinLog = require('node:path').join(workspace, '..', 'fake-agent.log');

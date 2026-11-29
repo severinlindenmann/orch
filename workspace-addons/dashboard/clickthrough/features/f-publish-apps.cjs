@@ -50,7 +50,8 @@ module.exports = {
     await openSettings();
     await win.getByRole('button', { name: 'New private link' }).click();
     await act('app.set', () => page.locator('dialog[open]').getByRole('button', { name: 'Make new link' }).click());
-    await page.getByText('New link made.').first().waitFor({ timeout: 10000 });
+    // one message at a time: "The new link is copied." may take the place of "New link made." before it is seen
+    await page.getByText(/New link made\.|The new link is copied\./).first().waitFor({ timeout: 10000 });
 
     await openSettings();
     await act('app.restart', () => win.getByRole('button', { name: 'Restart', exact: true }).click());

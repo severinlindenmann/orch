@@ -431,6 +431,25 @@
      "type": "flow"
     },
     {
+     "count": 2,
+     "items": [
+      {
+       "link": "t_inv012",
+       "subtitle": "billing · lint failed. A helper is running on BIL-1, maybe not on this check.",
+       "title": "Add CSV export for invoices",
+       "tone": "needs-you"
+      },
+      {
+       "link": "t_ren009",
+       "subtitle": "billing · Open the ticket to sort out the conflict.",
+       "title": "Rename customer to client",
+       "tone": "needs-you"
+      }
+     ],
+     "title": "Needs you",
+     "type": "list"
+    },
+    {
      "empty": {
       "text": "Linked pull requests show here by day.",
       "title": "Nothing in the last two weeks"
@@ -875,6 +894,25 @@
      ],
      "title": "Merge queue: acme/website",
      "type": "flow"
+    },
+    {
+     "count": 2,
+     "items": [
+      {
+       "link": "t_inv012",
+       "subtitle": "billing · lint failed. Helper status on BIL-1 could not be checked; tries again by itself.",
+       "title": "Add CSV export for invoices",
+       "tone": "needs-you"
+      },
+      {
+       "link": "t_ren009",
+       "subtitle": "billing · Open the ticket to sort out the conflict.",
+       "title": "Rename customer to client",
+       "tone": "needs-you"
+      }
+     ],
+     "title": "Needs you",
+     "type": "list"
     },
     {
      "empty": {
@@ -1323,6 +1361,25 @@
      "type": "flow"
     },
     {
+     "count": 2,
+     "items": [
+      {
+       "link": "t_inv012",
+       "subtitle": "billing · lint failed. No helper running on BIL-1. Open the ticket to fix it.",
+       "title": "Add CSV export for invoices",
+       "tone": "needs-you"
+      },
+      {
+       "link": "t_ren009",
+       "subtitle": "billing · Open the ticket to sort out the conflict.",
+       "title": "Rename customer to client",
+       "tone": "needs-you"
+      }
+     ],
+     "title": "Needs you",
+     "type": "list"
+    },
+    {
      "empty": {
       "text": "Linked pull requests show here by day.",
       "title": "Nothing in the last two weeks"
@@ -1617,6 +1674,25 @@
      "items": [],
      "meta": "groups of up to 5",
      "title": "Merge queue",
+     "type": "list"
+    },
+    {
+     "count": 2,
+     "items": [
+      {
+       "link": "t_inv012",
+       "subtitle": "billing · lint failed. No helper running on BIL-1. Open the ticket to fix it.",
+       "title": "Add CSV export for invoices",
+       "tone": "needs-you"
+      },
+      {
+       "link": "t_ren009",
+       "subtitle": "billing · Open the ticket to sort out the conflict.",
+       "title": "Rename customer to client",
+       "tone": "needs-you"
+      }
+     ],
+     "title": "Needs you",
      "type": "list"
     },
     {

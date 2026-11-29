@@ -4,7 +4,8 @@
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const resume = () => delete document.documentElement.dataset.refresh;
   if (performance.getEntriesByType('navigation')[0]?.type === 'reload') document.documentElement.dataset.refresh = '';
-  ['pointerdown','keydown'].forEach(type => document.addEventListener(type, resume, {once:true}));
+  // capture: the mark goes before the page's own handlers run, so the very click that opens something after a reload moves too (W-039)
+  ['pointerdown','keydown'].forEach(type => document.addEventListener(type, resume, {once:true, capture:true}));
   const overlayState = new WeakMap();
   const loading = new WeakMap();
   const api = window.orch = {
@@ -105,9 +106,24 @@
       root?.querySelectorAll(sel).forEach(el => { const k = el.getAttribute(attr), r = el.getBoundingClientRect(); if (k && r.width && r.height && !out.has(k)) out.set(k, r); });
       return out;
     },
+    /* Something a person opens (W-039, owner 28 Nov: "add some animation when open something"): it slides into its
+       final place from `x`/`y` px away (default 8 px from below) and fades in, --ease-enter. `panel:true` is a side
+       panel (--dur-slow, 240 ms), else --dur-base (150 ms). The element is in its place already, so nothing else moves
+       and input is never blocked. Still with reduced motion and on a refresh. Close with leave(el, rect, host, {x, y})
+       and the same numbers: it goes back the way it came. */
+    reveal(el, o={}) {
+      if (!el || !el.animate || reduce() || document.documentElement.dataset.refresh !== undefined) return null;
+      el.getAnimations?.().forEach(a => { if (a.id === 'orch-reveal') a.cancel(); });
+      const cs = getComputedStyle(document.documentElement), x = o.x ?? 0, y = o.y ?? 8;
+      const a = el.animate([{opacity:0, transform:`translate(${x}px,${y}px)`}, {opacity:1, transform:'none'}],
+        {duration:parseFloat(cs.getPropertyValue(o.panel ? '--dur-slow' : '--dur-base')) || (o.panel ? 240 : 150), easing:cs.getPropertyValue('--ease-enter').trim() || 'ease-out'});
+      a.id = 'orch-reveal';
+      return a;
+    },
     /* A thing that was just taken out of the page leaves: it stays where it was for --dur-exit, fades and drops 8 px
-       with --ease-exit, then goes (ids and data-key removed; kept in `host`, the body by default, so its styles stay). Inert and hidden from screen readers meanwhile; gone at once with reduced motion. */
-    leave(el, rect, host=document.body) {
+       (or moves `o.x`/`o.y` px: the way a reveal() brought it in) with --ease-exit, then goes (ids and data-key removed;
+       kept in `host`, the body by default, so its styles stay). Inert and hidden from screen readers meanwhile; gone at once with reduced motion. */
+    leave(el, rect, host=document.body, o={}) {
       if (!el || !rect || !rect.width || !el.animate || reduce() || document.documentElement.dataset.refresh !== undefined) return null;
       const cs = getComputedStyle(document.documentElement);
       // only a picture of what was there: no ids or data-key left, so nothing finds it as the real thing
@@ -116,7 +132,7 @@
       Object.assign(el.style, {position:'fixed', left:rect.left + 'px', top:rect.top + 'px', width:rect.width + 'px', height:rect.height + 'px',
         margin:'0', zIndex:'90', pointerEvents:'none', animation:'none'});
       host.append(el);
-      const a = el.animate([{opacity:1, transform:'none'}, {opacity:0, transform:'translateY(8px)'}],
+      const a = el.animate([{opacity:1, transform:'none'}, {opacity:0, transform:`translate(${o.x ?? 0}px,${o.y ?? 8}px)`}],
         {duration:parseFloat(cs.getPropertyValue('--dur-exit')) || 120, easing:cs.getPropertyValue('--ease-exit').trim() || 'ease-in', fill:'forwards'});
       const done = () => el.remove();
       a.onfinish = done; a.oncancel = done;

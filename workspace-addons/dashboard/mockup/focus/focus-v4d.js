@@ -368,9 +368,13 @@
     ['place', 'model', 'more', 'end', 'stat', 'splitr', 'splitd'].forEach(function (kd) { if (pmOpen(s.k, kd)) h += paneMenu(s, kd, o); });
     /* ORCH-2199 (owner picks A a, H a): no second row: model, step, open time and Open ticket sit in the status pill's popover */
     h += '</header><div class="mw-pb">' + (qOut ? '<div class="mw-qwrap">' + qHTML(s, o.quiet) + '</div>' : '') + '<div class="mw-pmain">';
-    if (asking) h += startHTML(s, o.mk);
+    /* W-047 (owner, 28 Nov: "a loading animation, then open"): the pane opens at the click with the master's starting
+       pane; the session then fades in where it was (.pane-settle), the pane keeps its size */
+    if (s.boot) h += '<div class="pane-starting" data-state="starting" role="status" aria-busy="true"><span class="spinner" aria-hidden="true"></span><strong class="pane-starting-t">Starting ' + esc(s.k) + '…</strong><p class="meta pane-starting-m">It opens here in a moment.</p></div>';
+    else if (asking) h += startHTML(s, o.mk);
     else if (s.s === 'queue') h += '<div class="mw-start"><h2>In line</h2><p class="meta">All ' + max() + ' helper places are in use. This one starts by itself when a place is free. Idle helpers close after about an hour.</p></div>';
     else h += (s.q && !qOut && !qSide ? qHTML(s, o.quiet) : '') + idleHTML(s) + (term ? termHTML(s) : chatHTML(s, o.prim && !s.q, o.mk));
+    if (s.settle) { h = h.replace('<div class="mw-pmain">', '<div class="mw-pmain pane-settle">'); }
     h += '</div>' + (size === 'sm' || o.noshelf ? '' : shelf(s, o.mk, qSide ? qHTML(s, o.quiet) : '')) + '</div></section>';
     return h;
   }
@@ -378,7 +382,7 @@
   function pmBtn(s, kind, icon, label) { return btn('btn icon sm ghost', 'pm', icon, { 'data-k': s.k, 'data-kind': kind, 'aria-expanded': String(pmOpen(s.k, kind)), 'aria-label': label, title: label }); }
   function paneMenu(s, kind, o) {
     var it = function (act, label, x) { x = x || {}; x['data-k'] = s.k; return btn('mw-opt', act, label, x); }, m = eff(), segOk = s.kind !== 'shell' && live(s) && s.s !== 'queue';
-    var place = it('mode', I.bottom + '<span>At the bottom</span>', { 'data-m': 'bottom', 'aria-pressed': String(m === 'bottom') }) + '<span class="mw-nophone">' + it('mode', I.right + '<span>On the right</span>', { 'data-m': 'right', 'aria-pressed': String(m === 'right') }) + '</span>' + it('full', I.full + '<span>Full screen</span>', { 'aria-pressed': String(m === 'full') });
+    var place = it('mode', I.bottom + '<span>Bottom panel</span>', { 'data-m': 'bottom', 'aria-pressed': String(m === 'bottom') }) + '<span class="mw-nophone">' + it('mode', I.right + '<span>Right panel</span>', { 'data-m': 'right', 'aria-pressed': String(m === 'right') }) + '</span>' + it('full', I.full + '<span>Full screen</span>', { 'aria-pressed': String(m === 'full') });
     if (kind === 'place') return '<div class="mw-pmenu" role="group" aria-label="Where Focus sits"><p class="mw-poph">Where Focus sits</p>' + place + '</div>';
     if (kind === 'end') return sessMenu(s, 'end');
     if (kind === 'stat') return '<div class="mw-pmenu" role="group" aria-label="About ' + esc(s.k) + '"><p class="mw-poph">' + TOOL[s.tool || 't1'] + '</p>' + it('pm', 'Model: ' + mdl(s), { 'data-kind': 'model' }) + '<p class="meta">Step: ' + esc(s.step || 'No step started yet') + '</p>' + (live(s) && s.up !== undefined ? '<p class="meta">Open ' + dur(s.up) + '</p>' : '') + '<p class="meta">' + warm(s).charAt(0).toUpperCase() + warm(s).slice(1) + '</p>' + (s.kind === 'ticket' ? it('ticket', 'Open ticket') : '') + '</div>';
@@ -488,7 +492,7 @@
     if (st.wall === 'empty') return '<div class="empty-state"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" class="st todo"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/></svg></span><strong>No sessions yet</strong><p>A session shows here as soon as a helper starts work on a ticket.</p></div>';
     if (f && !all.length) return '<div class="empty-state"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" class="st todo"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/></svg></span><strong>No session matches “' + esc(st.f.trim()) + '”</strong><p>Try another word, or show all sessions again.</p>' + btn('btn outline sm', 'wallclear', 'Clear filter') + '</div>';
     // with a filter, a band without a match is left out (its "nothing here" line would not be true)
-    return (pin.length || !f ? band('pin', 'Pinned', pin, tile, 'mw-works', 'Nothing is pinned. Pin a session to keep it here.', mk(9)) : '') + (act.length || !f ? band('run', 'Needs you and working', act, tile, 'mw-works', 'Nothing needs you and no helper is working right now.', mk(2)) : '') + (inl.length ? band('queue', 'In line', inl, line, 'mw-lines', '') : '') + (idle.length || !f ? band('idle', 'Idle and no session', idle, line, 'mw-lines', 'Nothing is idle right now.') : '');
+    return (pin.length ? band('pin', 'Pinned', pin, tile, 'mw-works', 'Nothing is pinned. Pin a session to keep it here.', mk(9)) : '') + (act.length || !f ? band('run', 'Needs you and working', act, tile, 'mw-works', 'Nothing needs you and no helper is working right now.', mk(2)) : '') + (inl.length ? band('queue', 'In line', inl, line, 'mw-lines', '') : '') + (idle.length || !f ? band('idle', 'Idle and no session', idle, line, 'mw-lines', 'Nothing is idle right now.') : '');
   }
   function wallHTML() {
     var c = { wait: 0, run: 0, queue: 0, idle: 0 };
@@ -546,9 +550,10 @@
   /* ---------- the layer: bar on every page, a panel (bottom, right, full) split in up to 3, or closed to the side ---------- */
   function inList(o, l) { var w = o.s === 'wait'; return l === 'helpers' ? true : l === 'wait' ? w : (l === 'pin' ? !!o.pin && !w : (!w && !o.pin && (l === 'more' || grp(o) === l))); }
   var LIST = { helpers: ['', 'helpers', 'Helpers'], wait: ['◆', 'need you', 'Needs you'], pin: ['', 'pinned', 'Pinned'], run: GRP.run, queue: GRP.queue, idle: GRP.idle, more: ['', 'more', 'More sessions'] };
-  /* ORCH-2198 (owner pick J b, "calmer"): the Helpers menu groups every session as Needs you, Working, Quiet (in line, idle) */
-  var HGROUPS = [['wait', 'Needs you'], ['run', 'Working'], ['quiet', 'Quiet']];
-  function hgroup(o) { return o.s === 'wait' ? 'wait' : (grp(o) === 'run' ? 'run' : 'quiet'); }
+  /* ORCH-2198 (owner pick J b, "calmer") and W-049 (owner, 28 Nov, option A): the Helpers menu has two labelled groups:
+     Working helpers (every session that does not wait on you, with its state) and Needs you */
+  var HGROUPS = [['helpers', 'Working helpers'], ['wait', 'Needs you']];
+  function hgroup(o) { return o.s === 'wait' ? 'wait' : 'helpers'; }
   function chip(o) {
     var on = shownIn(o);
     return btn('mw-swb', 'switch', stat(o, true) + '<span class="mw-cn">' + esc(o.name || o.k) + '</span>', { 'data-k': o.k, 'data-s': o.s, 'aria-pressed': String(on), title: nm(o) });
@@ -571,7 +576,8 @@
     if (st.list === 'helpers') {
       var out = HGROUPS.map(function (g) {
         var rows = l.filter(function (o) { return hgroup(o) === g[0]; });
-        return rows.length ? '<div class="lbar-gh" data-g="' + g[0] + '"><span>' + g[1] + '</span><b>' + rows.length + '</b></div>' + rows.map(function (o) { return '<div class="mw-lrw">' + btn('mw-opt mw-lrow mw-hrow', 'switch', '<span class="mw-st" data-s="' + o.s + '"><span class="mw-sym" aria-hidden="true">' + ST[o.s][0] + '</span></span><span class="mw-key">' + esc(o.k) + '</span><span class="mw-rn">' + esc(nm(o)) + (g[0] === 'quiet' ? '<span class="meta"> · ' + esc(word(o)) + '</span>' : '') + '</span><span class="lbar-go">Open</span>', { 'data-k': o.k, 'aria-current': shownIn(o) ? 'true' : null }) + (live(o) ? pmBtn(o, 'bar', I.more, 'Stop or end ' + o.k) : '') + '</div>'; }).join('') : '';
+        var none = g[0] === 'helpers' && !rows.length && !q ? '<p class="meta lbar-none">No helper is working. New starts one.</p>' : '';
+        return rows.length || none ? '<div class="lbar-gh" data-g="' + g[0] + '"><span>' + g[1] + '</span><b>' + rows.length + '</b></div>' + none + rows.map(function (o) { return '<div class="mw-lrw">' + btn('mw-opt mw-lrow mw-hrow', 'switch', '<span class="mw-st" data-s="' + o.s + '"><span class="mw-sym" aria-hidden="true">' + ST[o.s][0] + '</span></span><span class="mw-key">' + esc(o.k) + '</span><span class="mw-rn">' + esc(nm(o)) + (g[0] === 'helpers' ? '<span class="meta"> · ' + esc(word(o)) + '</span>' : '') + '</span><span class="lbar-go">Open</span>', { 'data-k': o.k, 'aria-current': shownIn(o) ? 'true' : null }) + (live(o) ? pmBtn(o, 'bar', I.more, 'Stop or end ' + o.k) : '') + '</div>'; }).join('') : '';
       }).join('');
       return out || '<p class="meta">' + (q ? 'No helper matches.' : 'No helper is open. New starts one.') + '</p>';
     }
@@ -582,8 +588,8 @@
     if (bk && has(bk)) return '<div class="mw-pop mw-pop-sess" role="group" aria-label="Stop or end ' + esc(bk) + '">' + (st.list ? btn('mw-tkl', 'pm', '‹ ' + LIST[st.list][2], { 'data-k': bk, 'data-kind': 'bar' }) : '') + '<p class="mw-poph">' + esc(nm(by(bk))) + ' <span class="mw-key">' + esc(bk) + '</span></p>' + sessItems(by(bk), 'bar') + '</div>';
     if (st.menu === 'new') return '<div class="mw-pop" role="group" aria-label="New session without a ticket"><p class="mw-poph">New session without a ticket</p>' + pickHTML() + '<div class="mw-plist">' + NEW.map(function (o) { var gone = has(o[0]) && by(o[0]).s === 'none'; var b = btn('mw-opt', 'new', '<strong>' + o[0] + '</strong><span class="meta">' + (gone ? 'Ended: start it again' : has(o[0]) ? 'Already open: go to it' : o[1]) + '</span>', { 'data-k': o[0] }); return gone ? '<span class="mw-lrw">' + b + btn('btn sm ghost', 'zoom', 'History', { 'data-k': o[0], 'aria-label': 'History of the ' + o[0] }) + '</span>' : b; }).join('') + '</div><p class="meta">' + used() + ' of ' + max() + ' helpers working</p></div>';
     if (st.menu === 'pos') {
-      var po = function (act, m, icon, label, on, cls) { return btn('mw-opt mw-posopt' + (cls || ''), act, icon + '<span>' + label + '</span>', { 'data-m': m, 'aria-pressed': String(on) }); };
-      return '<div class="mw-pop" role="group" aria-label="Where Focus sits"><p class="mw-poph">Where Focus sits</p><div class="mw-plist">' + po('mode', 'bottom', I.bottom, 'At the bottom', mode === 'bottom') + po('mode', 'right', I.right, 'On the right', mode === 'right', ' mw-nophone') + po('full', '', I.full, 'Full screen', false) + po('mode', 'bar', I.down, 'Bar only', mode === 'bar') + po('mode', 'side', I.side, 'Closed to the side', false) + '</div></div>';
+      var po = function (act, m, icon, label, on) { var reason = !st.panes.length && (act === 'full' || m === 'bottom' || m === 'right') ? 'Open a session first' : m === 'right' && phone() ? 'Use a wider window' : ''; return btn('mw-opt mw-posopt', act, icon + '<span>' + label + (reason ? ' · ' + reason : '') + '</span>', Object.assign({ 'data-m': m, 'aria-pressed': String(on) }, reason ? {disabled: 'disabled'} : {})); };
+      return '<div class="mw-pop" role="group" aria-label="Where Focus sits"><p class="mw-poph">Where Focus sits</p><div class="mw-plist">' + po('mode', 'bottom', I.bottom, 'Bottom panel', mode === 'bottom') + po('mode', 'right', I.right, 'Right panel', mode === 'right', ' mw-nophone') + po('full', '', I.full, 'Full screen', false) + po('mode', 'bar', I.down, 'Bar only', mode === 'bar') + po('mode', 'side', I.side, 'Hide Live', false) + '</div></div>';
     }
     if (st.list) {
       var n = sorted().filter(function (o) { return inList(o, st.list); }).length;
@@ -767,6 +773,8 @@
         S.push({ k: k, t: t[0], kind: 'free', tool: st.nt, model: st.nm, perm: st.np || PERM_TOP, s: fullUp ? 'queue' : 'run', up: 0, pin: true, now: fullUp ? 'Waits in line for a free helper place.' : t[1], lines: [t[2]], chat: [['h', t[2].slice(2), 'now']], files: [] });
       }
       say(k + ' opened and pinned.');
+      var nb = by(k); nb.boot = true;  /* W-047: about a second of starting, as the real start takes */
+      setTimeout(function () { nb.boot = false; nb.settle = true; render(''); setTimeout(function () { nb.settle = false; }, 400); }, 1200);
     } else if (by(k).s === 'none') { var gs = by(k); gs.lines.push('', '⏺ Started again. Picking up the same conversation.'); gs.s = 'run'; gs.sl = ''; gs.now = 'Started again.'; say(k + ' started again.'); }
     st.menu = '';
     if (st.page === 'focus') zoom(k); else { openSess(k); render('.mw-panel input, .mw-panel pre'); }

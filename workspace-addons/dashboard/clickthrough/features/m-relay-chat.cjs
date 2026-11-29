@@ -31,7 +31,8 @@ module.exports = {
     // the Send of this chat's own message box: a second Send button (left by an earlier click-through on the same
     // server; seen in two CI runs) can be on the page too (ORCH-1629)
     await act('chat.send_ws', () => page.locator('.chat-composer-area').filter({ has: box }).getByRole('button', { name: 'Send' }).click());
-    await page.getByText('Delivered').first().waitFor({ timeout: 20000 }).catch(async () => { throw new Error('the message was not delivered:\n' + (await text()).slice(0, 500)); });
+    // O-26 (28 Nov): the line says what orch knows: Sent once the relay took it (Delivered needs the other side's receipt)
+    await page.locator('.chat-delivery').filter({ hasText: /^(Sent|Delivered)$/ }).first().waitFor({ timeout: 20000 }).catch(async () => { throw new Error('the message was not sent:\n' + (await text()).slice(0, 500)); });
     await reload();
     await page.locator('text=Can you cook for twelve on Friday? >> visible=true').first().waitFor({ timeout: 20000 })
       .catch(() => { throw new Error('the message to Kitchen is gone after a reload'); });

@@ -7,16 +7,21 @@
            meta (element whose text becomes "Review · <workspace>" once api.workspace is known),
            poll (ms, default 5000, 0 = off), now (Date, tests),
            onChange (deck: called when the deck is built and after every move or answer; the dashboard's "All cards" list),
+           compare (false: no Compare button, ticks or pair in the deck's lists; O-06, owner 28 Nov),
            startId (open at this card first, e.g. core:q:t_x:q2),
            hold (ms an answer waits before it is saved, default 6000, a little longer than the Undo toast: Undo takes it back for real until then, ORCH-183),
            ticketHref (ticket id -> link; the Answered list links each card's ticket key and title),
            notNow (item -> click handler or null; ORCH-2431: a question card gets "Not now", the page parks its ticket),
            ticketPanel (ticket id -> link; ORCH-1804: every waiting card gets "Open ticket", which shows its ticket beside the deck),
-           decisionFirst (true or a function: the decision-first card, ORCH-2182; see UI.swipeDeck). With it and more than 5
-               cards (ORCH-2184, Focused review C) three tiles sit over the deck: Quick look, Short decision, Take your
-               time (each card's attention.group from orch review list). A tile starts a round of up to 5 cards of that
-               group; the round ends on "What you decided", "Still waiting:", "Next N in <group>" and "Back to the start"
-               (also Esc). Groups only order the cards: nothing is answered by itself.
+           decisionFirst (true or a function: the decision-first card, ORCH-2182; see UI.swipeDeck).
+           The three attention groups (ORCH-2184, Focused review C; W-038 improved 28 Nov, owner: "still add Waiting /
+               Answered and add Quick look, Short decision and Take your time as well") are filters in the same row:
+               Waiting N · Quick look N · Short decision N · Take your time N · Answered (each card's attention.group
+               from orch review list; a card without a known group is a Short decision, never a Quick look). A group
+               with 0 has no button. A group shows only its cards in the deck (and in o.onChange's deck, so the page's
+               list follows); Waiting shows all again (also Esc in the deck). When the group's last card is answered:
+               "What you decided", "Still waiting:", "Next: <group>" and "All waiting". Groups only order the cards:
+               nothing is answered by itself. page.group is the group shown ('' = all).
            moreItems (item -> [{label, icon, href, onClick, key}], ORCH-2185 Focused review D): the page's own rows in a
                decision-first card's More menu (the dashboard: Ask about this, Watch the helper)}
    UI.cardShown(card, o)       the pictures of a card as small tiles (the ticket page shows them with the question). o: {fileUrl}
@@ -159,7 +164,7 @@ const thumbs=(e,o)=>{const k=e.card||{},p=k.preview||{},d=e.decision||{},out=[];
 
 /* UI.reviewViewer(shots, index, o): one picture of a Review card, large (owner 17 Nov: "just use more of the screen").
    shots: [{label, preview, src, open}]; o: {title}. A result's own files open here too (ORCH-477): a PDF in the
-   browser's own view without its toolbar, any other file with a plain line; "Open in new tab" (shot.open) stays inside. A native dialog through the shared overlay (× Close, Esc, a click outside,
+   browser's own view without its toolbar, any other file with a plain line; "Open in new tab" (shot.open) stays inside. A native dialog through the shared overlay (× Close, Esc,
    focus back to the tile). A picture fits the width and a tall one scrolls, so it can be read in full; a page fills the
    dialog in a sandboxed frame; words show in full in short lines. ← → (and Previous / Next) go to the card's other tiles. */
 UI.reviewViewer=(shots,index,o)=>{o=o||{};shots=(shots||[]).filter(Boolean);if(!shots.length||typeof document.body==='undefined')return null;
@@ -246,15 +251,26 @@ UI.reviewFetchApi=(base,f)=>{base=base||'';f=f||((...a)=>window.fetch(...a));
 UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const deckEl=el('section'),ansEl=el('section');deckEl.id='deck';deckEl.setAttribute('aria-label','Review deck');ansEl.id='answered';ansEl.hidden=true;ansEl.setAttribute('aria-label','Answered');
  const mkBtn=(label,view)=>{const b=el('button','btn sm');b.type='button';b.dataset.show=view;b.append(label,' ',el('span','meta',''));return b};
- const bWait=mkBtn('Waiting','deck'),bAns=mkBtn('Answered','answered'),nav=el('nav','segmented');nav.setAttribute('aria-label','Show');nav.append(bWait,bAns);
- const attnEl=el('div','review-attn');attnEl.hidden=true;/* ORCH-2184: the tiles, or the round's bar */
- if(o.nav)o.nav.append(nav);else host.append(nav);host.append(attnEl,deckEl,ansEl);
+ const bWait=mkBtn('Waiting','deck'),bAns=mkBtn('Answered','answered'),nav=el('nav','segmented');nav.setAttribute('aria-label','Show');
+ /* W-038 (owner 28 Nov): the attention groups stand between Waiting and Answered; a group with 0 has no button */
+ const bGroups=GROUP_ORDER.map(g=>{const b=mkBtn(GROUPS[g],'deck');delete b.dataset.show;b.dataset.group=g;/* [data-show] stays Waiting and Answered */b.hidden=true;b.onclick=()=>pickGroup(g);return b});
+ nav.append(bWait,...bGroups,bAns);
+ if(o.nav)o.nav.append(nav);else host.append(nav);host.append(deckEl,ansEl);
  let deck=null,view='deck',timer=null,alive=true,dirty=false,loading=false;const gone=new Set();/* id@digest answered here */
  const holdMs=o.hold==null?6000:o.hold,held=new Map();/* id -> {body, it, t}: answers not saved yet */
  const sig=it=>it.id+'@'+it.digest;
  const extraNow=()=>typeof o.extra==='function'?Math.max(0,o.extra()|0):0;/* ORCH-2339: rows the page lists beside the cards count in the tab, so the tab, the heading and the menu badge are one number */
- const waitCount=(n,withExtra)=>{n=n+(withExtra?extraNow():0);bWait.lastChild.textContent=n?String(n):'';bWait.setAttribute('aria-pressed',String(view==='deck'))};
- const setView=v=>{view=v;bWait.setAttribute('aria-pressed',String(v==='deck'));bAns.setAttribute('aria-pressed',String(v==='answered'));deckEl.hidden=v!=='deck';ansEl.hidden=v!=='answered';attnEl.hidden=v!=='deck'||!attnEl.childElementCount;if(v==='answered')drawAnswered();else if(deck)deckEl.focus({preventScroll:true})};
+ /* in a group the deck holds only that group: Waiting still counts every waiting card */
+ const waitCount=(n,withExtra)=>{if(round)n=waitingNow().length;n=n+(withExtra?extraNow():0);bWait.lastChild.textContent=n?String(n):'';syncGroups()};
+ const pressed=()=>{bWait.setAttribute('aria-pressed',String(view==='deck'&&!round));bAns.setAttribute('aria-pressed',String(view==='answered'));
+  bGroups.forEach(b=>b.setAttribute('aria-pressed',String(view==='deck'&&!!round&&round.group===b.dataset.group)))};
+ const syncGroups=()=>{const rest=waitingNow();if(round){const n=rest.length+extraNow();bWait.lastChild.textContent=n?String(n):''}bGroups.forEach(b=>{const n=rest.filter(i=>groupOf(i)===b.dataset.group).length;
+   /* the group on screen keeps its button while its end view shows (its count is then empty) */
+   b.hidden=!n&&!(round&&round.group===b.dataset.group);b.lastChild.textContent=n?String(n):''});pressed()};
+ const setView=v=>{if(v==='answered'&&round){flushAll();round=null;deck=null;apply(lastCards,true)}/* Answered leaves the group */
+  const was=view;view=v;pressed();deckEl.hidden=v!=='deck';ansEl.hidden=v!=='answered';if(v==='answered')drawAnswered();else if(deck)deckEl.focus({preventScroll:true});
+  /* W-039: Waiting / Answered opens with the kit's motion (never on the first draw) */if(was!==v&&enterNow)enterNow(v==='answered'?ansEl:deckEl)};
+ const enterNow=el=>{if(alive&&window.orch&&window.orch.enter)window.orch.enter(el)};
  const signIn=()=>{deck=null;deckEl.replaceChildren(UI.state({kind:'empty',title:'Sign in',text:'Run orch review in your terminal. It opens this page signed in.'}));waitCount(0)};
  const isAuth=e=>e&&(e.code==='needs_person'||e.status===401||e.status===403);
  const err=e=>{if(isAuth(e))return signIn();deck=null;deckEl.replaceChildren(UI.state({kind:'error',title:"Can't reach orch",text:'Is the review page still running in your terminal?',action:{label:'Try again',onClick:()=>load(true)}}));waitCount(0)};
@@ -266,14 +282,14 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   const w=note&&note.changes,files=w&&Array.isArray(w.files)?w.files:[];if(w&&(w.text||(w.pins||[]).length||files.length))body.note={text:w.text||'',pins:(w.pins||[]).map((p,i)=>({n:p.n||i+1,on:p.on||'',x:p.x,y:p.y,text:p.text}))};
   if(files.length)Object.defineProperty(body,'files',{value:files,enumerable:false});/* uploaded at save time (after Undo), never sent with the answer */
   if(note&&note.ideas)body.note={...(body.note||{}),ideas:note.ideas};/* ORCH-2186: how the ideas were sorted (Keep / Later / No) */
-  if(round&&round.ids.has(it.id)){round.decided=round.decided.filter(x=>x.id!==it.id);round.decided.push({id:it.id,title:it.title,word:verdict==='ok'?(note&&note.ideas?UI.ideasWord(note.ideas,(it.ideas||[]).length):it.okLabel||'Looks good'):verdict==='no'?(it.noLabel||(it.kind==='check'?'Send back':"Don't do")):'Comment'})}
-  gone.add(sig(it));if(api.hold)api.hold(it,verdict);/* ORCH-548: the page shows the outcome at once, not after the save */
+  if(round&&groupOf(it)===round.group){round.decided=round.decided.filter(x=>x.id!==it.id);round.decided.push({id:it.id,title:it.title,word:verdict==='ok'?(note&&note.ideas?UI.ideasWord(note.ideas,(it.ideas||[]).length):it.okLabel||'Looks good'):verdict==='no'?(it.noLabel||(it.kind==='check'?'Send back':"Don't do")):'Comment'})}
+  gone.add(sig(it));syncGroups();if(api.hold)api.hold(it,verdict);/* ORCH-548: the page shows the outcome at once, not after the save */
   /* held for o.hold ms first: Undo in that time takes the answer back for real (nothing was saved); leaving the page
      or a newer answer saves it at once */
   const k=it.id;if(held.has(k))flushOne(k);held.set(k,{body,it,t:setTimeout(()=>flushOne(k),holdMs)})};
  const flushOne=k=>{const h=held.get(k);if(!h)return;held.delete(k);clearTimeout(h.t);post(h.it,h.body);if(deck&&deck.syncUndo)deck.syncUndo()};
  const flushAll=()=>[...held.keys()].forEach(flushOne);
- const unhold=it=>{const h=held.get(it.id);if(!h)return false;held.delete(it.id);if(round)round.decided=round.decided.filter(x=>x.id!==it.id);clearTimeout(h.t);gone.delete(sig(h.it));if(api.release)api.release(h.it);return true};
+ const unhold=it=>{const h=held.get(it.id);if(!h)return false;held.delete(it.id);if(round)round.decided=round.decided.filter(x=>x.id!==it.id);clearTimeout(h.t);gone.delete(sig(h.it));syncGroups();if(api.release)api.release(h.it);return true};
  const named=(text,names)=>{const n=names.length,line='I added '+(n===1?'a file':n+' files')+' to this ticket: '+names.join(', ')+'.';return text?text+'\n\n'+line+' Read '+(n===1?'it':'them')+' first.':line+' Read '+(n===1?'it':'them')+' and carry on.'};
  const upload=(it,body)=>{const files=body.files;if(!files||!files.length||!api.attach)return Promise.resolve({ok:true});
   return Promise.resolve().then(()=>api.attach({ticket:it.ticketId,files})).then(r=>{if(!r||!r.ok)return r||{ok:false};
@@ -294,11 +310,11 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  let dfDrawn=false;const dfNow=()=>!!(typeof o.decisionFirst==='function'?o.decisionFirst():o.decisionFirst);
  const build=(items,start,later,pins)=>{const was=deck?{picking:deck.picking,ticked:deck.ticked}:{};deckEl.replaceChildren();/* a new card arriving keeps Compare mode and its ticks */
   flushAll();/* a new deck has no Undo for the old one's answers: save them now */
-  dfDrawn=dfNow();deck=UI.swipeDeck(deckEl,items,{mode:'desk',voice:false,listTitle:'Needs you',decisionFirst:o.decisionFirst,...(round?{endView:roundEnd,onEscape:toStart}:{}),start,later,pins,picking:was.picking,ticked:was.ticked,onDecide:send,onRun:(it,x)=>api.run?api.run({id:it.id,digest:it.digest,confirmed:!!x.confirmed}):Promise.resolve({ok:false,error:'This page cannot run it.'}),onShowTerminal:api.showTerminal?id=>api.showTerminal(id):undefined,moreItems:typeof o.moreItems==='function'?o.moreItems:undefined,ticketLink:typeof o.ticketPanel==='function'?it=>it.ticketId?o.ticketPanel(it.ticketId):'':undefined,notNow:typeof o.notNow==='function'?o.notNow:undefined,runTyping:api.typing?it=>api.typing(it.raw):undefined,onNote:api.note?(it,text,files)=>api.note({id:it.id,ticket:it.ticketId,text,files:files||[]}):undefined,...(api.attach&&api.box?{attach:api.box}:{}),canUndo:it=>held.has(it.id),onUndo:it=>{unhold(it)},onChange:()=>{if(deck){waitCount(deck.items.length-Object.keys(deck.answers).length,true);if(o.onChange)o.onChange(deck)}}});
+  dfDrawn=dfNow();deck=UI.swipeDeck(deckEl,items,{mode:'desk',voice:false,listTitle:'Needs you',compare:o.compare,decisionFirst:o.decisionFirst,...(round?{endView:roundEnd,onEscape:toStart}:{}),start,later,pins,picking:was.picking,ticked:was.ticked,onDecide:send,onRun:(it,x)=>api.run?api.run({id:it.id,digest:it.digest,confirmed:!!x.confirmed}):Promise.resolve({ok:false,error:'This page cannot run it.'}),onShowTerminal:api.showTerminal?id=>api.showTerminal(id):undefined,moreItems:typeof o.moreItems==='function'?o.moreItems:undefined,ticketLink:typeof o.ticketPanel==='function'?it=>it.ticketId?o.ticketPanel(it.ticketId):'':undefined,notNow:typeof o.notNow==='function'?o.notNow:undefined,runTyping:api.typing?it=>api.typing(it.raw):undefined,onNote:api.note?(it,text,files)=>api.note({id:it.id,ticket:it.ticketId,text,files:files||[]}):undefined,...(api.attach&&api.box?{attach:api.box}:{}),canUndo:it=>held.has(it.id),onUndo:it=>{unhold(it)},onChange:()=>{if(deck){waitCount(deck.items.length-Object.keys(deck.answers).length,true);if(o.onChange)o.onChange(deck)}}});
   waitCount(items.length-Object.keys(deck.answers).length,true);if(o.onChange)o.onChange(deck);
   const ae=document.activeElement;if(view==='deck'&&(!ae||ae===document.body)){deckEl.classList.add('quiet-focus');deckEl.focus({preventScroll:true})}};
  const apply=(cards,force)=>{lastCards=cards;const all=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it))).map((it,i)=>[it,i]).sort((a,b)=>laneRank(a[0])-laneRank(b[0])||a[1]-b[1]).map(x=>x[0]);/* R2 A: the list's groups in order, the stack's own order inside */
-  if(round&&!dfNow())round=null;lastItems=all;const items=round?all.filter(i=>round.ids.has(i.id)):all;drawAttn(all);
+  lastItems=all;const items=round?all.filter(i=>groupOf(i)===round.group):all;syncGroups();
   if(!items.length&&!(deck&&Object.keys(deck.answers).length)){deck=null;/* D4: the one empty page; its step is See answers (ORCH-2094). The heading already says "Nothing waits for you." */
    const e={title:"You're up to date",text:'New cards appear here when a helper needs you.',...(typeof o.empty==='function'?o.empty()||{}:{})},see={label:'See answers',onClick:()=>setView('answered')};
    deckEl.replaceChildren(UI.pageEmpty?UI.pageEmpty({...e,step:see}):UI.state({kind:'empty',...e,action:see}));waitCount(0);if(o.onChange)o.onChange(null);return}
@@ -311,30 +327,24 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   const later=deck?[...deck.later].filter(id=>items.some(i=>i.id===id)):[];
   let first=-1;if(!deck&&o.startId){first=items.findIndex(i=>i.id===o.startId);o.startId=null}/* opened for one card (the ticket page's Look and answer) */
   build(items,at>0?at:first>0?first:0,later,pins)};
- /* ---- ORCH-2184 (Focused review C, behind o.decisionFirst): tiles over the deck, rounds of up to 5 ---- */
- let round=null,lastCards=[],lastItems=[],attnSig='';
+ /* ---- ORCH-2184 (Focused review C) / W-038 (owner 28 Nov): the attention groups filter the deck ---- */
+ let round=null,lastCards=[],lastItems=[];/* round: {group, decided} while a group is shown */
  const groupOf=it=>(it.attention&&it.attention.group)||'short';
  const waitingNow=()=>lastItems.filter(i=>!gone.has(sig(i)));
- const tileData=list=>{const due=list.filter(i=>i.due).sort((a,b)=>String(toDate(a.due).toISOString()).localeCompare(toDate(b.due).toISOString()))[0];
-  return GROUP_ORDER.map(g=>{const mine=list.filter(i=>groupOf(i)===g);return {group:g,name:GROUPS[g],count:mine.length,hold:mine.filter(i=>i.lane==='holds_up').length,
-   deadline:due&&groupOf(due)===g?'Next deadline: '+String(due.title||'').slice(0,48)+' · '+fmtDue(due.due,o.now):''}})};
- const drawAttn=all=>{const on=dfNow()&&(round||all.length>ROUND);
-  const key=!on?'':round?'round:'+round.group:'tiles:'+JSON.stringify(tileData(all));if(key===attnSig)return;const was=attnSig;attnSig=key;
-  attnEl.replaceChildren();attnEl.hidden=!on||view!=='deck';if(!on)return;
-  if(round){const b=el('div','attn-round'),h=el('h2','attn-round-h',GROUPS[round.group]),back=el('button','btn ghost sm','Back to the start');back.type='button';back.onclick=toStart;
-   b.append(h,el('span','grow'),back);attnEl.append(b,el('p','meta attn-keys','Keys: the numbers answer, J next card, K card before, U undo, Esc close'))}
-  else attnEl.append(el('h2','attn-h','Pick where to start'),UI.attentionTiles(tileData(all),{onPick:startRound}));
-  if(was.split(':')[0]!==key.split(':')[0]&&window.orch&&window.orch.enter)window.orch.enter(attnEl)};
- const startRound=g=>{const ids=waitingNow().filter(i=>groupOf(i)===g).slice(0,ROUND).map(i=>i.id);if(!ids.length)return;
-  flushAll();round={group:g,ids:new Set(ids),decided:[]};deck=null;apply(lastCards,true);if(deck){deckEl.classList.add('quiet-focus');deckEl.focus({preventScroll:true})}};
- const toStart=()=>{flushAll();round=null;deck=null;apply(lastCards,true);const t=attnEl.querySelector('.attn-tile:not(.is-empty)');if(t)t.focus({preventScroll:true})};
+ const startRound=g=>{if(!waitingNow().some(i=>groupOf(i)===g))return;
+  flushAll();round={group:g,decided:[]};deck=null;view='deck';deckEl.hidden=false;ansEl.hidden=true;apply(lastCards,true);pressed();enterNow(deckEl);
+  if(deck){deckEl.classList.add('quiet-focus');deckEl.focus({preventScroll:true})}};
+ /* a click on the group on screen, or on Waiting, shows every waiting card again */
+ const pickGroup=g=>{if(round&&round.group===g&&view==='deck')toStart();else startRound(g)};
+ const toStart=()=>{const was=round;flushAll();round=null;deck=null;apply(lastCards,true);setView('deck');if(was)enterNow(deckEl);
+  const b=was&&bGroups.find(x=>x.dataset.group===was.group&&!x.hidden);(b||bWait).focus({preventScroll:true})};
  const roundEnd=()=>{const d=el('div','swipe-done attn-end'),h=el('h3','','What you decided');h.tabIndex=-1;d.append(h);
   if(round&&round.decided.length){const ul=el('ul','attn-decided');round.decided.forEach(x=>{const li=el('li','attn-decided-row');li.dataset.row='';li.append(el('span','grow',x.title),el('span','meta',x.word));ul.append(li)});d.append(ul)}
   const rest=waitingNow(),left=GROUP_ORDER.map(g=>[g,rest.filter(i=>groupOf(i)===g).length]).filter(x=>x[1]);
   if(left.length)d.append(el('p','attn-still','Still waiting: '+left.map(([g,n])=>n+' in '+GROUPS[g]).join(', ')));
   const row=el('div','row attn-end-acts'),nx=left.find(x=>round&&x[0]===round.group)||left[0];
-  if(nx){const b=el('button','btn primary','Next '+Math.min(ROUND,nx[1])+' in '+GROUPS[nx[0]]);b.type='button';b.onclick=()=>startRound(nx[0]);row.append(b)}
-  const back=el('button','btn outline','Back to the start');back.type='button';back.onclick=toStart;row.append(back);d.append(row);
+  if(nx){const b=el('button','btn primary','Next: '+GROUPS[nx[0]]);b.type='button';b.onclick=()=>startRound(nx[0]);row.append(b)}
+  const back=el('button','btn outline','All waiting');back.type='button';back.onclick=toStart;row.append(back);d.append(row);
   setTimeout(()=>{if(window.orch&&window.orch.enter)window.orch.enter(d);if(d.isConnected&&view==='deck')h.focus({preventScroll:true})});return d};
  const load=async force=>{if(loading||!alive)return;loading=true;try{const cards=await api.stack();touchMeta();apply(cards,!!force)}catch(e){if(!deck||isAuth(e))err(e)}finally{loading=false}};
  const ANS_STEP=50;let ansShown=ANS_STEP;
@@ -345,13 +355,13 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
    if(list.length>ansShown){const more=el('p','meta');more.textContent='Loading more…';more.setAttribute('role','status');more.dataset.more='answered';ansEl.append(more);
     if(typeof IntersectionObserver==='function'){const io=new IntersectionObserver(es=>{if(es.some(x=>x.isIntersecting)&&alive){io.disconnect();ansShown+=ANS_STEP;drawAnswered()}},{rootMargin:'400px 0px'});io.observe(more)}}}
   catch(e){ansEl.replaceChildren(isAuth(e)?UI.state({kind:'empty',title:'Sign in',text:'Run orch review in your terminal. It opens this page signed in.'}):UI.state({kind:'error',title:"Can't reach orch",text:'Is the review page still running in your terminal?',action:{label:'Try again',onClick:drawAnswered}}))}};
- bWait.onclick=()=>setView('deck');bAns.onclick=()=>setView('answered');
+ bWait.onclick=()=>{if(round)toStart();else setView('deck')};bAns.onclick=()=>setView('answered');
  deckEl.replaceChildren(UI.state({kind:'loading'}));waitCount(0);setView('deck');
  const tick=()=>{if(typeof document!=='undefined'&&document.visibilityState==='hidden')return;load(dirty);if(view==='answered')drawAnswered()};
  load(false);if(pollMs>0)timer=setInterval(tick,pollMs);
  const onHide=()=>{if(document.visibilityState==='hidden')flushAll()};
  if(typeof window.addEventListener==='function'){window.addEventListener('pagehide',flushAll);window.addEventListener('visibilitychange',onHide)}
- return {reload:()=>load(true),show:setView,destroy:()=>{flushAll();alive=false;clearInterval(timer);if(typeof window.removeEventListener==='function'){window.removeEventListener('pagehide',flushAll);window.removeEventListener('visibilitychange',onHide)}},get deck(){return deck},tick,get held(){return held.size}};
+ return {reload:()=>load(true),show:setView,get group(){return round?round.group:''},pick:pickGroup,destroy:()=>{flushAll();alive=false;clearInterval(timer);if(typeof window.removeEventListener==='function'){window.removeEventListener('pagehide',flushAll);window.removeEventListener('visibilitychange',onHide)}},get deck(){return deck},tick,get held(){return held.size}};
 };
 UI.review={laneOf:c=>cardKindOf(c).lane,mapCard,verdictWord,fmtTime,fmtDue,mapPreview,recordTitle,ticketLine,LANES,laneRank,GROUPS,ROUND};
 })();
