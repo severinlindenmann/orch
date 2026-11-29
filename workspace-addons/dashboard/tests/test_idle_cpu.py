@@ -270,3 +270,33 @@ def test_a_click_does_not_wait_for_the_budget(tmp_path, monkeypatch):
         assert builds[3] - again < state_cache.MIN_GAP + 0.3, "the build after a click waited for the budget"
     finally:
         cache.close()
+
+
+def test_requests_during_the_rebuild_of_an_old_copy_do_not_start_one_more(tmp_path, monkeypatch):
+    """An old copy is built again once. The page's requests that arrive while that build runs each asked for one
+    more before: at 10,000 tickets every safety rebuild (seconds of a dozen `orch` processes) ran twice, and the
+    second one landed in the perf check's next page loads (ORCH-2507, merge queue group of #3566)."""
+    builds = []
+
+    def slow(*a, **kw):
+        builds.append(time.monotonic())
+        time.sleep(0.3)
+        return {"tickets": [], "rev": f"r{len(builds)}"}
+
+    monkeypatch.setattr(state_cache, "load_state", slow)
+    monkeypatch.setattr(state_cache, "MAX_AGE", 0.0)  # every copy counts as old at once
+    cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    try:
+        cache.get()  # the first build, in the request
+        cache.get()  # old: one background build
+        assert _until(lambda: len(builds) == 2)
+        for _ in range(5):  # the page keeps asking while it runs
+            cache.get()
+            time.sleep(0.02)
+        assert _until(lambda: not cache.busy)
+        time.sleep(0.2)
+        assert len(builds) == 2
+        cache.get()  # old again, nothing running: built again
+        assert _until(lambda: len(builds) == 3)
+    finally:
+        cache.close()

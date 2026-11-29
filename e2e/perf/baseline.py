@@ -74,9 +74,11 @@ def sync(ws: Path, orch: str) -> dict:
     return out
 
 
-def dash(ws: Path, orch: str, idle: int, out: Path, stop: bool = True) -> dict:
+def dash(ws: Path, orch: str, idle: int, out: Path, stop: bool = True, closed: int | None = None) -> dict:
     """The page times on a new browser (nothing cached, a new sign-in link). stop=False leaves the dashboard
-    running for the next measurement."""
+    running for the next measurement. closed: seconds with no page open at the end, for the dashboard's share of a
+    processor then (default: as long as the idle Home time)."""
+    closed = idle if closed is None else closed
     r = sh([orch, "start", "--print-launch-url", "--no-open", "--json"], ws, timeout=300)
     started = json.loads(r.stdout)
     launch = next(x["url"] for x in started["launch"] if x.get("addon") == "dashboard")
@@ -86,7 +88,8 @@ def dash(ws: Path, orch: str, idle: int, out: Path, stop: bool = True) -> dict:
     tid = live[0].stem if live else sorted((ws / ".orch" / "tickets").glob("t_*.json"))[0].stem
     try:
         sh(["node", str(HERE / "measure_dash.cjs"), launch, tid, "--idle-seconds", str(idle),
-            "--timeout-ms", "120000", "--out", str(out), *(["--cpu-pid", str(pid)] if pid and idle else [])],
+            "--timeout-ms", "120000", "--out", str(out),
+            *(["--cpu-pid", str(pid), "--closed-seconds", str(closed)] if pid and (idle or closed) else [])],
            ws, timeout=3600)  # fmt: skip
     finally:
         if stop:

@@ -1,12 +1,14 @@
 // Dashboard at size (ORCH-518): per page the time until it is usable, the bytes it fetched, the bytes of an idle
 // minute on Home and the browser memory, on a real dashboard started on a seeded workspace.
 // usage: PW_DIR=<folder holding node_modules/playwright> node e2e/perf/measure_dash.cjs <sign-in link> <ticket id>
-//          [--idle-seconds 60] [--cpu-pid <the dashboard's process id>] [--out result.json]
+//          [--idle-seconds 60] [--cpu-pid <the dashboard's process id> [--closed-seconds 60]] [--out result.json]
 // The sign-in link comes from `orch start --print-launch-url --no-open` in the seeded workspace (throwaway home).
 // "Usable": the page's loading shape is gone and it shows text; for an add-on page the same inside its frame.
 // Bytes: what came over the wire (encoded) and unpacked (decoded), counted with the browser's network events.
 // Processor (ORCH-2507, with --cpu-pid): the share of one processor the dashboard process and its child processes
-// used during the idle Home minute (the tab shown), and during one more idle minute with no page open.
+// used during the idle Home minute (the tab shown), and with --closed-seconds during that long with no page open.
+// The time with no page open comes last, after every page: in the middle it made the state copy older than the
+// dashboard's 120 s safety rebuild, and that rebuild then ran during the page loads measured after it.
 // Prints one table line per page and writes the rows as JSON to --out.
 'use strict';
 const path = require('node:path');
@@ -24,6 +26,7 @@ const [launch, ticketId] = args;
 const IDLE = Number(opt('--idle-seconds', '60'));
 const OUT = opt('--out', '');
 const CPU_PID = Number(opt('--cpu-pid', '0')) || 0;
+const CLOSED = CPU_PID ? Number(opt('--closed-seconds', '0')) || 0 : 0;
 const LIMIT_MS = Number(opt('--timeout-ms', '120000'));
 if (!launch || !ticketId) { console.error('usage: node measure_dash.cjs <sign-in link> <ticket id>'); process.exit(2); }
 const base = launch.split('#')[0].replace(/\/$/, '');
@@ -186,29 +189,33 @@ async function heapMb(cdp) {
     await usable(page, false).catch(() => {});
     await page.waitForTimeout(3000);
     s0 = snap(m);
-    let c0 = cpuSeconds(CPU_PID);
+    const c0 = cpuSeconds(CPU_PID);
     await page.waitForTimeout(IDLE * 1000);
     const withPage = cpuPct(c0, cpuSeconds(CPU_PID), IDLE);
     const idle = diff(s0, snap(m));
     const top = Object.entries(idle.byPath).sort((a, b) => b[1] - a[1]).slice(0, 5);
     const row = { page: `Idle Home ${IDLE} s`, ms: null, ...idle, byPath: Object.fromEntries(top), heapMb: await heapMb(cdp) };
-    if (CPU_PID) {
-      // the same time once more with no page open: the browser is closed first, and a build that was running ends
-      await browser.close();
-      await new Promise(r => setTimeout(r, 10000));
-      c0 = cpuSeconds(CPU_PID);
-      await new Promise(r => setTimeout(r, IDLE * 1000));
-      Object.assign(row, { cpuPct: withPage, cpuNoPagePct: cpuPct(c0, cpuSeconds(CPU_PID), IDLE) });
-    }
+    if (CPU_PID) row.cpuPct = withPage;
     rows.push(row);
   }
-  await browser.close().catch(() => {});
+  await browser.close();
+  let cpuNoPagePct = null;
+  if (CLOSED > 0) {
+    // no page open: the browser is closed, and a build that was running gets 10 s to end first
+    await new Promise(r => setTimeout(r, 10000));
+    const c0 = cpuSeconds(CPU_PID);
+    await new Promise(r => setTimeout(r, CLOSED * 1000));
+    cpuNoPagePct = cpuPct(c0, cpuSeconds(CPU_PID), CLOSED);
+    const idleRow = rows.find(r => r.page.startsWith('Idle Home'));
+    if (idleRow) idleRow.cpuNoPagePct = cpuNoPagePct;  // one run measures both: the idle row carries both
+  }
   const kb = n => (n / 1024).toFixed(0).padStart(8) + ' KB';
   for (const r of rows) {
     console.log(`${r.page.padEnd(18)} ${r.ms == null ? (r.err ? 'FAILED' : '   -   ').padStart(9) : (r.ms / 1000).toFixed(2).padStart(7) + ' s'}  wire ${kb(r.enc)}  unpacked ${kb(r.dec)}  ${String(r.reqs).padStart(4)} req  heap ${r.heapMb} MB${r.err ? '  ' + r.err : ''}`);
   }
-  const cpu = rows.find(r => r.cpuPct != null || r.cpuNoPagePct != null);
-  if (cpu) console.log(`Idle dashboard: ${cpu.cpuPct}% of one processor with Home open, ${cpu.cpuNoPagePct}% with no page open`);
+  const cpu = rows.find(r => r.cpuPct != null);
+  if (cpu) console.log(`Idle dashboard, Home open: ${cpu.cpuPct}% of one processor`);
+  if (cpuNoPagePct != null) console.log(`Idle dashboard, no page open: ${cpuNoPagePct}% of one processor`);
   if (errors.length) console.log('page errors:', [...new Set(errors)].slice(0, 5).join(' | '));
-  if (OUT) fs.writeFileSync(OUT, JSON.stringify({ rows, errors: [...new Set(errors)] }, null, 1));
+  if (OUT) fs.writeFileSync(OUT, JSON.stringify({ rows, errors: [...new Set(errors)], cpuNoPagePct }, null, 1));
 })().catch(e => { console.error(e); process.exit(1); });

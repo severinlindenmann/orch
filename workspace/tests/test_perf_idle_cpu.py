@@ -69,3 +69,32 @@ def test_the_second_measurement_keeps_the_lower_share():
     _cmds2, dash = mod.better({}, first, {}, second)
     row = dash["rows"][0]
     assert (row["cpuPct"], row["cpuNoPagePct"]) == (5.0, 1.0)
+
+
+def test_the_minute_with_no_page_comes_after_the_last_page_measurement(tmp_path, monkeypatch):
+    """In the first sample it made the state copy older than the dashboard's 120 s safety rebuild: that
+    rebuild ran during the page loads of the samples after it, and the merge queue saw pages a third slower."""
+    mod = _check_limits()
+    asked = []
+
+    def dash(ws, orch, idle, out, stop=True, closed=None):
+        asked.append((idle, closed, stop))
+        rows = [{"page": "Home", "ms": 500}]
+        if idle:
+            rows.append({"page": f"Idle Home {idle} s", "ms": None, "enc": 1024, "cpuPct": 4.0})
+        return {"rows": rows, "errors": [], "cpuNoPagePct": 0.2 if closed else None}
+
+    monkeypatch.setattr(mod.baseline, "dash", dash)
+    monkeypatch.setattr(mod.baseline, "sh", lambda *a, **k: None)
+    got = mod.dash_pages(tmp_path, "orch", 60, tmp_path / "dash.json")
+    assert asked == [(60, 0, False), (0, 0, False), (0, 60, False)]
+    idle = next(r for r in got["rows"] if r["page"].startswith("Idle Home"))
+    assert (idle["cpuPct"], idle["cpuNoPagePct"]) == (4.0, 0.2)
+    assert json.loads((tmp_path / "dash.json").read_text(encoding="utf-8")) == got
+
+
+def test_a_last_run_without_the_no_page_number_leaves_the_idle_row_as_it_is():
+    mod = _check_limits()
+    got = _dash(cpuPct=4.0)
+    assert mod.with_no_page(got, {"rows": [], "cpuNoPagePct": None}) == got
+    assert mod.with_no_page(got, {"rows": []}) == got

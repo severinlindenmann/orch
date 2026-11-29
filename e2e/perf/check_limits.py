@@ -14,7 +14,9 @@ ORCH_HOME_STRICT=1, PW_DIR the folder holding node_modules/playwright. <base> mu
   runner is not the page's time). Every row keeps its per-request times (`reads` in out/limits.json; First load
   with every file it fetched, ORCH-2391), and a row over its limit names the requests it waited for last;
 - an idle minute on Home: bytes over the wire, and the share of one processor the dashboard process (with its
-  child processes) used during it and during one more idle minute with no page open (ORCH-2507).
+  child processes) used during it; and its share during one more minute with no page open, after the last page
+  measurement (ORCH-2507; in between, that minute made the state copy old enough for the 120 s safety rebuild,
+  which then ran during the page loads after it and made them look a third slower).
 Prints a table, adds it to the GitHub job summary when there is one, writes <base>/out/limits.json and exits 1 when
 a limit is passed (each one named with its number and limit). A miss is measured once more and the better number
 of the two counts (ORCH-2289): a busy runner is not a slow orch, and a slow orch is slow both times.
@@ -180,17 +182,28 @@ def middle(runs: list[dict]) -> dict:
     return {**runs[0], "rows": rows}
 
 
+def with_no_page(got: dict, last: dict) -> dict:
+    """`got` with the last run's share of a processor with no page open in its idle row (where the limit check and
+    the table read it)."""
+    used = last.get("cpuNoPagePct")
+    if used is None:
+        return got
+    return {**got, "rows": [{**r, "cpuNoPagePct": used} if _idle(r) else r for r in got.get("rows", [])]}
+
+
 def dash_pages(ws: Path, orch: str, idle: int, out: Path) -> dict:
     """The dashboard measured DASH_SAMPLES times, each on a new browser with a new sign-in link; the idle minute
-    only the first time. The dashboard keeps running between them and is stopped once at the end: started again
+    only the first time, the minute with no page open only after the last one (it goes into the idle row).
+    The dashboard keeps running between them and is stopped once at the end: started again
     for each one, it first read all 10,000 tickets again and First load took 6.8 s instead of 1.8 s (run
     46080088904), which is the time of a restart, not of the page."""
     try:
-        runs = [baseline.dash(ws, orch, idle if i == 0 else 0, out.with_name(f"{out.stem}-sample{i + 1}.json"), stop=False)
+        runs = [baseline.dash(ws, orch, idle if i == 0 else 0, out.with_name(f"{out.stem}-sample{i + 1}.json"),
+                              stop=False, closed=idle if i == DASH_SAMPLES - 1 else 0)
                 for i in range(DASH_SAMPLES)]  # fmt: skip
     finally:
         baseline.sh([orch, "stop"], ws, check=False, timeout=120)
-    got = middle(runs)
+    got = with_no_page(middle(runs), runs[-1])
     out.write_text(json.dumps(got, indent=1))
     return got
 

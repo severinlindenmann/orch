@@ -141,9 +141,11 @@ class StateCache:
             served = self._served()
             stale = served[1] >= (MAX_AGE if self.revisions is None else SAFETY_AGE)
             busy = self.busy
-        if stale or (not busy and self.revisions is not None and self._current() != self.sig):
+        if not busy and (stale or (self.revisions is not None and self._current() != self.sig)):
             # Changed or old: build in the background and answer with the copy now. With an open event stream the
-            # page is told when the new copy is ready; without one its next poll gets it.
+            # page is told when the new copy is ready; without one its next poll gets it. Not while a build runs:
+            # it makes the copy new, and a request for an old copy during it started one more build after it
+            # (every safety rebuild ran twice while a page was open, ORCH-2507).
             self.kick()
         return served
 
