@@ -253,6 +253,9 @@ test('waitWords: a date with a reason, another ticket, the outside, nothing', ()
   assert.equal(w({kind:'ticket', ref:'t_abc123'}, [{id:'t_abc123', key:'DM-4'}]), 'Waits for DM-4');
   assert.equal(w({kind:'external', ref:'the supplier'}), 'Waits: the supplier');
   assert.equal(w(null), '');
+  // ORCH-2523: a passed time reads as due now
+  assert.equal(w({kind:'time', until:'2020-01-01T09:00:00Z'}), 'Due now, set for at 2020-01-01T09:00:00Z');
+  assert.equal(w({kind:'time', until:'2999-01-01T09:00:00Z'}), 'Waits until at 2999-01-01T09:00:00Z');
 });
 test('ORCH-255/475: a start (Continue, or Start helper with no earlier session) is on the ticket page in every state but Review while no helper runs', () => {
   const label = (patch, st) => { const cc = st ? ctx({state:st}) : ctx(); const strip = nodes(cc.detail({...base, ...patch})).find(n => /(^| )strip( |$)/.test(n.attrs.className || '')); return nodes(strip).filter(n => n.tag === 'button').map(text); };
