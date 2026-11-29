@@ -67,7 +67,6 @@ def test_notice_button_is_passed_through():
     [
         {**BUTTON, "command": "orch automation start"},
         {**BUTTON, "label": "<b>Start</b>"},
-        {**BUTTON, "label": "x" * 31},
         {"label": "Start", "action": {"op": "addon.start", "command": "rm -rf /"}},
         {"label": "Start", "action": {"op": "addon.start", "args": {"x": 1}}},
     ],
@@ -451,7 +450,6 @@ def test_a_switch_may_say_what_it_turns_on():
         lambda i: i["actions"][0]["action"].update(command="rm"),
         lambda i: i["actions"][0]["action"]["args"].update(x="<b>"),
         lambda i: i["toggle"].update(on="yes"),
-        lambda i: i["toggle"].update(text="x" * 25),
         lambda i: i["toggle"].update(text=""),
         lambda i: i["tickets"][0].update(id="../x"),
         lambda i: i["detail"][0].update(html="<b>"),
@@ -761,3 +759,79 @@ def test_a_refused_change_from_an_old_page_tells_the_person_to_reload():
         "This ticket changed since you opened it. Look at it again, then accept." in err
         and "Read it again" in err
     )
+
+
+@pytest.mark.parametrize("length", [200, 201, 300])
+def test_long_footnote_keeps_the_view(length):
+    v = example()
+    v["blocks"].append({"type": "footnote", "text": "x" * length})
+    out = check_view(v)
+    assert out is not None
+    assert len(out["blocks"]) == len(v["blocks"])
+    assert out["blocks"][-1]["text"] == ("x" * 199 + "…" if length > 200 else "x" * length)
+    assert v["blocks"][-1]["text"] == "x" * length
+    VALIDATOR.validate(out)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda v: v.update(notice="x" * 300, button={**BUTTON, "label": "x" * 100}),
+        lambda v: v["blocks"][0].update(label="x" * 300, value="x" * 300),
+        lambda v: v["blocks"][3]["days"][0]["items"][0].update(title="x" * 300),
+        lambda v: v["blocks"][4]["items"][0].update(title="x" * 300, subtitle="x" * 300),
+        lambda v: v["blocks"][6]["rows"][0]["cells"].update(took="x" * 300),
+    ],
+)
+def test_other_views_clip_display_text_without_losing_blocks(mutate):
+    original = example()
+    mutate(original)
+    before = copy.deepcopy(original)
+    out = check_view(original)
+    assert out is not None
+    assert len(out["blocks"]) == len(original["blocks"])
+    VALIDATOR.validate(out)
+    assert original == before
+    assert check_view(out) == out
+
+
+@pytest.mark.parametrize("text", ["x" * 300 + "<b>", "", 300, None])
+def test_footnote_still_refuses_non_plain_text(text):
+    v = example()
+    v["blocks"].append({"type": "footnote", "text": text})
+    assert check_view(v) is None
+
+
+def test_long_action_argument_is_never_clipped():
+    v = example()
+    v["blocks"] = [
+        {
+            "type": "settings",
+            "title": "Settings",
+            "rows": [
+                {
+                    "label": "Setting",
+                    "value": "Value",
+                    "button": {
+                        "label": "Change",
+                        "action": {"op": "addon.act", "args": {"id": "x" * 300}},
+                    },
+                }
+            ],
+        }
+    ]
+    assert check_view(v) is None
+
+
+def test_long_accordion_text_keeps_the_row_and_actions():
+    v = _acc_view()
+    item = v["blocks"][0]["items"][0]
+    item["toggle"]["text"] = "x" * 300
+    item["detail"][1]["lines"] = ["x" * 300]
+    out = check_view(v)
+    assert out is not None
+    row = out["blocks"][0]["items"][0]
+    assert row["toggle"]["text"] == "x" * 23 + "…"
+    assert row["detail"][1]["lines"] == ["x" * 199 + "…"]
+    assert row["actions"] == item["actions"]
+    VALIDATOR.validate(out)

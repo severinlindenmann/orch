@@ -815,7 +815,6 @@ def test_split_checks_match_the_schema_on_bad_input():
     for mutate in (
         lambda b: b["groups"][0]["items"][0].update(id="Bad Id"),
         lambda b: b["groups"][0]["items"][0]["panel"].update(command="rm -rf"),
-        lambda b: b["groups"][0]["items"][0]["panel"]["log"]["lines"].append("x" * 201),
         lambda b: b["groups"][0]["items"][0]["state"].update(tone="purple"),
         lambda b: b.update(param="svc=1"),
     ):
@@ -991,3 +990,14 @@ def test_conversations_block_is_checked_by_the_view_contract():
     assert ok and ok["blocks"][0]["items"][0]["messages"][0]["state"]["label"] == "Not sent yet"
     bad = {**conv, "messages": [{**msg, "text": "<b>x</b>"}]}
     assert views.check_view({**base, "blocks": [{"type": "conversations", "items": [bad]}]}) is None
+
+
+def test_split_clips_a_long_log_line_without_losing_the_page():
+    from orch_dashboard.views import check_view
+
+    v = _services()
+    v["blocks"][0]["groups"][0]["items"][0]["panel"]["log"]["lines"] = ["x" * 300]
+    out = check_view(v)
+    assert out is not None
+    assert len(out["blocks"]) == len(v["blocks"])
+    assert out["blocks"][0]["groups"][0]["items"][0]["panel"]["log"]["lines"] == ["x" * 199 + "…"]
