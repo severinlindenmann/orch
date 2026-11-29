@@ -6,6 +6,10 @@ on:
         description: "where the job runs, as JSON: \"macos-latest\" or this Mac's runner labels (ci.yml job route, ORCH-1125)"
         type: string
         default: '"macos-latest"'
+      w2w:
+        description: "ORCH-2530: run only the workspace-to-workspace phone walk (W2WPhoneE2ETests) against the MSG-SIM harness (three real test workspaces on a local relay), started here"
+        type: boolean
+        default: false
 jobs:
   test:
     runs-on: ${{ fromJSON(inputs.runs_on) }}
@@ -18,6 +22,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mac-job-home
+      # ORCH-2530 (inputs.w2w): the harness of the workspace-to-workspace phone walk, e2e/run.sh MSG-SIM: a local
+      # relay and the Management, Fernscout and Personal test workspaces; the walk drives them through its folder.
+      - uses: astral-sh/setup-uv@v5
+        if: inputs.w2w
+        with:
+          enable-cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        if: inputs.w2w
+      - uses: Swatinem/rust-cache@v2
+        if: inputs.w2w
+        with:
+          workspaces: |
+            publish
+            relay
+      - name: Start the three workspaces and the relay (MSG-SIM harness)
+        if: inputs.w2w
+        working-directory: .
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/w2w/shots"
+          nohup e2e/run.sh MSG-SIM > "$RUNNER_TEMP/w2w/harness.log" 2>&1 < /dev/null &
+          echo "$!" > "$RUNNER_TEMP/w2w/pid"
+          CTL=""
+          for _ in $(seq 1 600); do   # the first run builds publish and relay: up to 20 minutes
+            TMP=$(sed -n 's/^e2e local: .* scenarios, tmp //p' "$RUNNER_TEMP/w2w/harness.log" | head -n 1)
+            if [ -n "$TMP" ] && [ -f "$TMP/ctl/info.json" ]; then CTL="$TMP/ctl"; break; fi
+            if ! kill -0 "$(cat "$RUNNER_TEMP/w2w/pid")" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          if [ -z "$CTL" ]; then echo "the harness did not come up"; tail -n 60 "$RUNNER_TEMP/w2w/harness.log"; exit 1; fi
+          echo "W2W_CTL=$CTL" >> "$GITHUB_ENV"
       - name: Install XcodeGen
         # this Mac's runner has it already (its user cannot run brew)
         run: command -v xcodegen >/dev/null || brew install xcodegen
@@ -34,10 +69,15 @@ jobs:
       - name: Build and test
         env:
           SMOKE: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && 'yes' || '' }}
+          W2W: ${{ inputs.w2w && 'yes' || '' }}
         run: |
           set -o pipefail
           ONLY=""
-          if [ -n "$SMOKE" ]; then
+          if [ -n "$W2W" ]; then
+            # only the walk; it reads the harness folder and writes its pictures (TEST_RUNNER_ reaches the test)
+            ONLY="-only-testing:OrchMobileUITests/W2WPhoneE2ETests -parallel-testing-enabled NO"
+            export TEST_RUNNER_ORCH_E2E_CTL="$W2W_CTL" TEST_RUNNER_ORCH_SHOTS="$RUNNER_TEMP/w2w/shots"
+          elif [ -n "$SMOKE" ]; then
             ONLY="-only-testing:OrchMobileTests"
             for c in OnboardingFlowUITests ConversationUITests M1ShellUITests AccessibilityIdUITests; do ONLY="$ONLY -only-testing:OrchMobileUITests/$c"; done
           fi
@@ -52,6 +92,25 @@ jobs:
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual > xcb.log 2>&1 \
             || { grep -E ":[0-9]+:[0-9]+: error:|error: " xcb.log | sort -u | head -60; tail -60 xcb.log; exit 1; }
           tail -60 xcb.log
+      - name: The walk ran and passed (a skipped walk is not a green one)
+        if: inputs.w2w
+        run: |
+          grep -E "Test Case .*W2WPhoneE2ETests.* (passed|failed)" xcb.log | tail -n 6
+          grep -q "W2WPhoneE2ETests testThePersonWritesAnswersAndGetsTheResultOfAHandedOverTask\]' passed" xcb.log
+      - name: Stop the harness
+        if: always() && inputs.w2w
+        run: |
+          [ -n "${W2W_CTL:-}" ] && touch "$W2W_CTL/stop" || true
+          for _ in $(seq 1 30); do kill -0 "$(cat "$RUNNER_TEMP/w2w/pid" 2>/dev/null)" 2>/dev/null || break; sleep 1; done
+          tail -n 40 "$RUNNER_TEMP/w2w/harness.log" || true
+          cp xcb.log "$RUNNER_TEMP/w2w/xcb.log" 2>/dev/null || true
+      - name: Keep the walk's pictures and logs
+        if: always() && inputs.w2w
+        uses: actions/upload-artifact@v4
+        with:
+          name: w2w-phone
+          path: ${{ runner.temp }}/w2w
+          if-no-files-found: ignore
       - name: List tests that needed a retry
         if: always()
         run: python3 ../scripts/xcresult_retries.py xcb.xcresult >> "$GITHUB_STEP_SUMMARY" || true

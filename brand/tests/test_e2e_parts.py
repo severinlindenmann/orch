@@ -37,6 +37,10 @@ def test_names_groups_and_the_smoke_sets_select_as_before():
     v3 = parts.select("V3", IDS)
     assert v3 and all(s.startswith("V3-") for s in v3) and parts.ALONE not in v3
     assert parts.select("V3-SIM", IDS) == ["V3-SIM"]
+    # the W2W phone harness (ORCH-2530) is by name only too, never in a group or the full run
+    assert "MSG-SIM" in IDS and parts.select("MSG-SIM", IDS) == ["MSG-SIM"]
+    msg = parts.select("M", IDS)
+    assert "MSG-A" in msg and "MSG-SIM" not in msg and "MSG-SIM" not in parts.select("all", IDS)
     assert parts.select("smoke", IDS, smoke=["W3", "A0"], smoke_offline=["A0"]) == ["W3", "A0"]
     assert parts.select("smoke-offline", IDS, smoke=["W3", "A0"], smoke_offline=["A0"]) == ["A0"]
     assert parts.select("NOPE-1", IDS) == ["NOPE-1"]  # main.py names an unknown scenario

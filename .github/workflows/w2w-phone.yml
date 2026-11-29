@@ -1,0 +1,18 @@
+name: w2w-phone
+# ORCH-2530 flow D: the phone app in the iOS Simulator against a real local relay and three real test workspaces
+# (Management, Fernscout, Personal). The harness is e2e/run.sh MSG-SIM (e2e/scenarios_w2w.py), the walk is
+# mobile/OrchMobileUITests/W2WPhoneE2ETests.swift; mobile.yml builds and runs both (its input w2w). Manual or
+# nightly, never on a pull request: it builds the relay and the app (about 25 minutes on GitHub's macOS machines).
+# On a branch: gh workflow run e2e.yml --ref <branch> -f scenario=MSG-PHONE. Flows A-G without the app run in the
+# e2e workflow (scenarios MSG-A to MSG-G).
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "47 3 * * *"
+permissions:
+  contents: read
+jobs:
+  phone:
+    uses: ./.github/workflows/mobile.yml
+    with:
+      w2w: true

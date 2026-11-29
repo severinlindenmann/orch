@@ -171,3 +171,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   holds it while its process runs (4 h since its last write at most): no helper starts next to it (`--take-over` to
   start anyway), no reminder goes to a helper on it. `orch check start` and the start prompt name related tickets
   (parent, sub-tickets) that a helper works on now, with the same step.
+- 2026-11-29 (owner: workspaces must talk "clearly and automatically" without him passing messages; ORCH-2530): a task
+  handed over to another workspace tells what became of it by itself. When its ticket there reaches Review or Done,
+  that workspace's orch sends the summary and the files marked as result back, answering the hand-over, so they land
+  on the ticket the task came from and its helper is started; a helper that cannot start there is told once ("Not
+  started"). The sender's conversation says Allowed, Not started, Finished. Only for a hand-over message in the
+  receiver's own inbox. An allow card answered by a person goes back as that person's allow (before, the other
+  workspace refused it and "Always allow" never held); a card answered at a terminal is applied at once. A
+  workspace's message passed on to Chat names an answer the Chat helper may send (a plain text, no ticket: ORCH-2513).
