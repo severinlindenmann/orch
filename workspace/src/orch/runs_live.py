@@ -440,6 +440,78 @@ def _held(root: Path, by: str = "agent:tend") -> str | None:
     return "other helpers are just starting" if _too_soon(root) else None
 
 
+AUTO_PACE_SECONDS = 30  # between two helpers orch starts by itself: due work starts one after the other
+
+
+def auto_alive(root: Path) -> list[dict]:
+    """The helpers at work that no person started (a repeat, a wait that was over, a role of orch's own, a
+    problem report): the ones `workspace.auto_max` counts."""
+    return [r for r in helpers_alive(root) if not str(r.get("by") or "").startswith("human:")]
+
+
+def auto_hold(root: Path, tid: str, by: str) -> str | None:
+    """ORCH-2502: why a start no person made must wait in line right now, else None. orch never overloads
+    the computer it runs on, so of the helpers it starts by itself
+      - at most `workspace.auto_max` (default 2) work at once,
+      - none starts while the 5-minute load per processor core is high (procs.helpers_busy),
+      - and one starts at a time, AUTO_PACE_SECONDS apart: after `orch resume` (or a night's worth of due
+        repeats) the work that became due starts one after the other, never all at once.
+    A person's own start is never held by this (R8.6); a start that waits keeps its place in the line
+    (_queue_for_slot) and starts by itself when a place is free."""
+    if brake.is_person(by):
+        return None
+    load = procs.helpers_busy(root)
+    if load is not None:
+        return f"the computer is busy (load {load:.1f} per processor core over the last 5 minutes)"
+    from orch import config
+
+    mine = [r for r in auto_alive(root) if r.get("ticket") != tid]
+    most = config.auto_max(root)
+    if len(mine) >= most:
+        return (
+            f"{most} helper{'' if most == 1 else 's'} that orch started by itself "
+            f"{'is' if most == 1 else 'are'} working at once, the most it starts "
+            "(orch config set workspace.auto_max)"
+        )
+    now = time.time()
+    for r in mine:
+        with contextlib.suppress(ValueError, TypeError, AttributeError):
+            if 0 <= now - runs._parse(r.get("started_at")) < AUTO_PACE_SECONDS:
+                return "another helper that orch started by itself is just starting"
+    return None
+
+
+def line_hold(root: Path, tid: str) -> str | None:
+    """Why the start waiting in line on this ticket is held by auto_hold right now (it was no person's), else
+    None: `orch run status` and Home say it instead of "a place is free now"."""
+    with contextlib.suppress(Exception):
+        items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
+        return auto_hold(root, tid, str(items[0].get("by") or "")) if items else None
+    return None
+
+
+@contextlib.contextmanager
+def auto_place(root: Path, tid: str, by: str, queue, skip: bool = False):
+    """Around the claim of a start: for a start no person made, one process at a time looks at auto_hold
+    and takes its place, so two starts at the same moment never both pass a limit of 2 (a hard limit).
+    `queue(why)` puts the start in line; then runs.Busy says why it waits. A person's start passes, and so
+    does one with `skip` (more input for a helper already at work, the Chat, the Manager, a red develop)."""
+    if skip or brake.is_person(by):
+        yield
+        return
+    with procs.file_lock(runs.run_dir(root) / "auto.lock") as got:
+        why = (
+            auto_hold(root, tid, by) if got else "another helper that orch started by itself is just starting"
+        )
+        if why:
+            queue(why)
+            raise runs.Busy(
+                f"{ref(root, tid)} waits in line: {why}. It starts by itself when that passes.",
+                {"pending": True, "held": why},
+            )
+        yield
+
+
 def busy_words(n: int, ticket: str) -> str:
     return (
         f"{n} helpers are working at once, the most you allowed. {ticket} waits in line and starts when one "
@@ -553,7 +625,14 @@ def start_live(
         raise runs.Busy(busy_words(hit, ref(root, tid)), extra)
     if not mine and session_exists(root, tid):
         tmux(root, "kill-session", "-t", target(tid))  # left over from a crash: the claim is gone
-    rec, copy_notes = runs.claim_routed(root, tid, by, name, "live", take_over=take_over, busy_text=busy_text)
+    with auto_place(
+        root, tid, by,
+        lambda why: _queue_for_slot(root, tid, by, slot_text, priority, start=start),
+        skip=mine or over_limit or tickets.is_manager(root, tid) or tickets.is_general(root, tid),
+    ):  # fmt: skip
+        rec, copy_notes = runs.claim_routed(
+            root, tid, by, name, "live", take_over=take_over, busy_text=busy_text
+        )
     run = rec["run"]
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
     # never blocks a start: a screen the tool still shows is explained by check_starting
@@ -1937,6 +2016,20 @@ def _close(root: Path, rec: dict, interrupt: bool) -> None:
     now = runs.read(root, tid)
     if now and now["run"] != run:
         return  # a new run took over meanwhile: it is not ours to stop
+    # ORCH-2502: everything the run started (the tool's MCP servers, their browsers), read before the
+    # terminal is closed: once the tool is gone nothing says any more whose they were
+    tree: list[int] = []
+    if os.name != "nt":
+        with contextlib.suppress(Exception):
+            roots = [
+                p
+                for p, started in (
+                    (rec.get("pid"), rec.get("pid_started")),
+                    (rec.get("agent_pid"), rec.get("agent_pid_started")),
+                )
+                if runs._running(p, started)
+            ]
+            tree = runs._below(roots, runs._ps_table() or []) if roots else []
     if rec.get("mode") == "live" and session_exists(root, tid):
         if interrupt:
             for k in adapters.load(rec["agent"], root).get("live", {}).get("interrupt_keys") or []:
@@ -1952,6 +2045,9 @@ def _close(root: Path, rec: dict, interrupt: bool) -> None:
             return
         if runs._running(pid, started):
             runs.kill_tree(pid)
+    if tree:
+        with contextlib.suppress(Exception):
+            runs._end_pids([p for p in tree if p not in (rec.get("pid"), rec.get("agent_pid"))], 2.0)
     runs.release(root, tid, run)
     runs.settle(root, tid, f"agent:{rec.get('agent')}", ignore_input=True)  # what waits stays queued
     (runs.run_dir(root) / f"hooks-{run}.json").unlink(missing_ok=True)
@@ -2416,6 +2512,8 @@ def restart_after_give_up(root: Path, tid: str, name: str) -> dict | None:
     try:
         result = runs.start(root, tid, AUTOMATION_BY)
     except Exception as e:  # the ticket then says so; the input stays queued
+        if isinstance(e, runs.Busy) and e.extra.get("held"):
+            return None  # it waits in line (ORCH-2502) and starts by itself: nothing for a person to press
         with contextlib.suppress(Exception):
             tickets.log(
                 root, tid, f"The agent could not be started again by itself: {e}. Press Continue.",
@@ -2508,6 +2606,8 @@ def start_waiting(root: Path) -> list[str]:
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items or runs.read(root, tid):
             continue
+        if auto_hold(root, tid, items[0]["by"]):
+            continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go
         if _status(root, tid) in ("done", "dropped"):
             continue  # a Done ticket never gets a run by itself (ORCH-247); the person starts it by hand
         phone = items[0].get("phone")
@@ -2547,6 +2647,8 @@ def line_status(root: Path) -> dict | None:
     if why is None:
         limit = _full(root)
         why = f"{limit} helpers are working at once, the most you allowed" if limit else None
+    if why is None:  # ORCH-2502: orch's own limit, load check and pace for the starts no person made
+        why = line_hold(root, waiting[0])
     return {"waiting": waiting, "why": why, "limit": limit}
 
 

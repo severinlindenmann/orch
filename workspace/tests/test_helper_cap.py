@@ -1,0 +1,265 @@
+"""ORCH-2502: orch never overloads the computer it runs on with helpers it started by itself.
+
+On 29 Nov an `orch resume` started 10 helpers within 6 minutes on a 12-core Mac (load 44), and each left
+its MCP servers running. Every start no person made now passes one door (runs_live.auto_hold): at most
+`workspace.auto_max` (default 2) at once, none while the 5-minute load per core is high, one after the
+other; the rest keep their place in the line. A helper's process tree ends with it."""
+
+import os
+import shlex
+import signal
+import subprocess
+import sys
+import time
+
+import pytest
+
+from orch import brake, config, procs, runs, runs_live, services
+from orch.errors import Refused
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="starts real one-step helpers through a shell stub")
+AUTO = runs_live.AUTOMATION_BY
+
+
+@pytest.fixture
+def sleeper(proj, monkeypatch, subprocess_home, child_trust):
+    """A helper that just stays at work (one step, no tmux), a quiet computer; every run ends afterwards."""
+    cmd = f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(120)' {{prompt}}"
+    config.add_agent(proj, "sleeper", cmd, approve=True)
+    config.set_key(proj, "workspace", "agent", "sleeper")
+    monkeypatch.setattr(runs_live, "available", lambda adapter: False)
+    monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
+    monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
+    monkeypatch.setattr(procs, "_load5_per_core", lambda: 0.2)
+    yield proj
+    for rec in runs_live.records(proj):
+        _end(proj, rec["ticket"])
+
+
+def _end(proj, tid):
+    rec = runs.read(proj, tid)
+    if rec:
+        runs_live._close(proj, rec, interrupt=False)
+
+
+def _due(proj, new_ticket, n):
+    return [new_ticket(f"Due work {i}") for i in range(n)]
+
+
+def _start_all(proj, tids, by=AUTO):
+    """What a pass of automation does with due work: one start each. -> (started, waiting in line)."""
+    started, waiting = [], []
+    for tid in tids:
+        try:
+            runs.start(proj, tid, by, mode="oneshot")
+            started.append(tid)
+        except runs.Busy as e:
+            assert e.extra.get("pending") is True and e.extra.get("held")
+            waiting.append(tid)
+    return started, waiting
+
+
+def _alive(proj):
+    return sorted(r["ticket"] for r in runs_live.auto_alive(proj))
+
+
+def test_resume_with_20_due_tickets_starts_at_most_the_cap(sleeper, new_ticket, run, monkeypatch):
+    proj = sleeper
+    monkeypatch.setattr(runs_live, "AUTO_PACE_SECONDS", 0)  # the pace has its own test below
+    tids = _due(proj, new_ticket, 20)
+    brake.pause(proj, "human:tester")
+    with pytest.raises(Refused, match="paused"):
+        runs.start(proj, tids[0], AUTO, mode="oneshot")
+    brake.resume(proj)
+    started, waiting = _start_all(proj, tids)
+    assert started == tids[:2] and waiting == tids[2:]  # the default: 2 at once
+    assert _alive(proj) == sorted(tids[:2])
+    assert [t for t, _ in runs_live.waiting_line(proj)] == tids[2:]  # nothing due is lost: it waits in line
+    assert runs_live.start_waiting(proj) == [] and len(_alive(proj)) == 2  # the line starts none over the cap
+    out = run("run", "status", tids[5])[1]  # the person reads why it waits
+    assert "waits in line for a free helper place (number 4 of 18)" in out
+    assert "2 helpers that orch started by itself are working at once" in out
+    assert "that orch started by itself" in runs_live.line_status(proj)["why"]
+    # a second pass asks again for everything still due: still two, and one place each in the line
+    assert _start_all(proj, tids[2:]) == ([], tids[2:])
+    assert len(runs_live.waiting_line(proj)) == 18
+    # a place gets free: exactly one more starts, the first in line
+    _end(proj, tids[0])
+    runs_live.start_waiting(proj)
+    assert _alive(proj) == sorted([tids[1], tids[2]])
+    # the person's own start is never held by orch's limit (R8.6)
+    runs.start(proj, tids[19], "human:tester", mode="oneshot")
+    assert runs.read(proj, tids[19])["by"] == "human:tester" and len(_alive(proj)) == 2
+
+
+def test_the_cap_is_a_setting_and_doctor_names_it_with_the_count(sleeper, new_ticket, run, monkeypatch):
+    proj = sleeper
+    monkeypatch.setattr(runs_live, "AUTO_PACE_SECONDS", 0)
+    assert config.auto_max(proj) == 2 == config.AUTO_MAX_DEFAULT
+    code, out, _ = run("config", "set", "workspace.auto_max", "3")
+    assert code == 0 and "at most 3 helpers by itself" in out
+    assert run("config", "get", "workspace.auto_max")[1].strip() == "3"
+    assert run("config", "set", "workspace.auto_max", "0")[0] != 0  # never "no limit"
+    assert run("config", "set", "workspace.auto_max", "11")[0] != 0
+    tids = _due(proj, new_ticket, 5)
+    started, waiting = _start_all(proj, tids)
+    assert len(started) == 3 and len(waiting) == 2
+    words = procs.power_words(proj)
+    assert "It starts at most 3 helpers by itself at once (3 work now)" in words
+    assert "orch config set workspace.auto_max" in words
+    code, out, _ = run("doctor")  # `orch doctor` names the cap and the current count
+    assert "It starts at most 3 helpers by itself at once (3 work now)" in out
+
+
+def test_under_high_load_no_helper_starts_and_all_start_later(sleeper, new_ticket, monkeypatch):
+    proj = sleeper
+    monkeypatch.setattr(runs_live, "AUTO_PACE_SECONDS", 0)
+    monkeypatch.setattr(procs, "_load5_per_core", lambda: 3.7)  # 29 Nov: load 44 on 12 cores
+    tids = _due(proj, new_ticket, 20)
+    started, waiting = _start_all(proj, tids)
+    assert started == [] and waiting == tids and _alive(proj) == []
+    with pytest.raises(runs.Busy, match="the computer is busy .load 3.7 per processor core over the last 5"):
+        runs.start(proj, tids[0], AUTO, mode="oneshot")
+    assert runs_live.start_waiting(proj) == [] and _alive(proj) == []  # the line waits as well
+    assert "none starts while the 5-minute load per core is 3.7" in procs.power_words(proj)
+    runs.start(proj, tids[5], "human:tester", mode="oneshot")  # a person's own start is theirs to make
+    _end(proj, tids[5])
+    monkeypatch.setattr(procs, "_load5_per_core", lambda: 0.4)  # the computer is quiet again
+    runs_live.start_waiting(proj)
+    assert _alive(proj) == sorted(tids[:2])
+
+
+def test_the_load_limit_is_the_background_works_and_the_runners_switch_turns_it_off(proj, monkeypatch):
+    monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
+    monkeypatch.setattr(procs, "_load5_per_core", lambda: 1.6)
+    assert procs.helpers_busy(proj) == 1.6  # over the default 1.5
+    config.set_background_load(proj, "2")
+    assert procs.helpers_busy(proj) is None
+    monkeypatch.setattr(
+        procs, "_load5_per_core", lambda: None
+    )  # Windows reports no load: only the cap counts
+    assert procs.helpers_busy(proj) is None
+    monkeypatch.setattr(procs, "_load5_per_core", lambda: 9.0)
+    monkeypatch.setenv("ORCH_NO_LOAD_HOLD", "1")
+    assert procs.helpers_busy(proj) is None
+
+
+def test_due_work_starts_one_after_the_other(sleeper, new_ticket, monkeypatch):
+    """After a resume the work that became due starts gradually: the second helper not before the first had
+    AUTO_PACE_SECONDS to show its load, although a place is free."""
+    proj = sleeper
+    config.set_auto_max(proj, "5")
+    tids = _due(proj, new_ticket, 4)
+    started, waiting = _start_all(proj, tids)
+    assert started == tids[:1] and waiting == tids[1:]
+    with pytest.raises(runs.Busy, match="another helper that orch started by itself is just starting"):
+        runs.start(proj, tids[1], AUTO, mode="oneshot")
+    assert runs_live.start_waiting(proj) == [] and _alive(proj) == [tids[0]]
+    rec = runs.read(proj, tids[0])  # the first one started a while ago now
+    rec["started_at"] = runs._iso(time.time() - runs_live.AUTO_PACE_SECONDS - 1)
+    runs._write(proj, rec)
+    runs_live.start_waiting(proj)  # the pace is over: the next one, and only one
+    assert _alive(proj) == sorted(tids[:2])
+
+
+def test_more_input_for_a_helper_at_work_and_the_chat_are_not_held(sleeper, new_ticket, monkeypatch):
+    proj = sleeper
+    monkeypatch.setattr(runs_live, "AUTO_PACE_SECONDS", 0)
+    config.set_auto_max(proj, "1")
+    a, b = new_ticket("a"), new_ticket("b")
+    runs.start(proj, a, AUTO, mode="oneshot")
+    with pytest.raises(runs.Busy) as e:  # its own ticket: the text is queued for the helper, not put in line
+        runs.start(proj, a, AUTO, mode="oneshot", text="more for you")
+    assert "held" not in e.value.extra and runs_live.waiting_line(proj) == []
+    assert runs_live.auto_hold(proj, a, AUTO) is None  # never held by itself
+    assert "1 helper that orch started by itself is working at once" in runs_live.auto_hold(proj, b, AUTO)
+    assert runs_live.auto_hold(proj, b, "human:tester") is None
+
+
+# ---------------------------------------------------------------- a helper's process tree ends with it
+
+
+def _tree_script(tmp_path, own_group: bool):
+    """A stand-in for the tool: starts an "MCP server" child, which starts a "browser" in a process group of
+    its own (as a browser server does), writes their pids, then ends (0) or waits to be stopped."""
+    pids = tmp_path / "pids.txt"
+    browser = "import os,time; os.setsid(); time.sleep(300)" if own_group else "import time; time.sleep(300)"
+    server = (
+        "import subprocess,sys,time;"
+        f"b=subprocess.Popen([sys.executable,'-c',{browser!r}]);"
+        f"open({str(pids)!r},'a').write(f'{{b.pid}}\\n'); time.sleep(300)"
+    )
+    tool = (
+        "import os,subprocess,sys,time;"
+        f"s=subprocess.Popen([sys.executable,'-c',{server!r}]);"
+        f"open({str(pids)!r},'a').write(f'{{s.pid}}\\n');"
+        "time.sleep(float(sys.argv[1]))"
+    )
+    return tool, pids
+
+
+def _pids(path, n=2, timeout=20):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        got = path.read_text().split() if path.exists() else []
+        if len(got) >= n:
+            return [int(x) for x in got]
+        time.sleep(0.05)
+    raise AssertionError(f"the stand-in never wrote its {n} pids: {path}")
+
+
+def _gone(pids, timeout=10):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if not any(services.pid_alive(p) for p in pids):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _reap(pids):
+    for p in pids:
+        try:
+            os.kill(p, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def test_no_mcp_server_outlives_a_helper_that_ends_by_itself(proj, tmp_path):
+    """A one-step helper whose tool ends without closing its MCP servers: orch ends what is left in the tool's
+    process group, and the browser such a server started in a group of its own."""
+    tool, pidfile = _tree_script(tmp_path, own_group=True)
+    log = proj / ".orch" / "run" / "logs" / "t.log"
+    rc, _ = runs._run_turn([sys.executable, "-c", tool, "1.5"], proj, None, log, dict(os.environ))
+    pids = _pids(pidfile)
+    try:
+        assert rc == 0 and _gone(pids), f"left running after the helper ended: {pids}"
+    finally:
+        _reap(pids)
+
+
+def test_stopping_a_helper_ends_its_mcp_servers_and_their_browsers(tmp_path):
+    """`orch run stop`, a time limit, an idle session that is closed: the whole tree goes, also the part that
+    left the process group (before: only the group, so every browser stayed)."""
+    tool, pidfile = _tree_script(tmp_path, own_group=True)
+    proc = subprocess.Popen([sys.executable, "-c", tool, "300"], start_new_session=True)
+    pids = _pids(pidfile)
+    try:
+        runs.kill_tree(proc.pid)
+        proc.wait(10)
+        assert _gone(pids), f"left running after the stop: {pids}"
+    finally:
+        _reap([proc.pid, *pids])
+
+
+def test_cleaning_up_never_touches_what_this_process_started(tmp_path):
+    """A live run's pane shares its group with the wrapper: what the wrapper runs itself is no leftover."""
+    mine = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])  # same group as this test
+    try:
+        ended = runs.end_leftovers(os.getpgrp(), grace=0.2) if os.getpgrp() == os.getpid() else []
+        assert mine.pid not in ended and mine.poll() is None
+        table = runs._ps_table()
+        assert table and mine.pid in runs._below([os.getpid()], table)
+    finally:
+        mine.kill()
+        mine.wait()
