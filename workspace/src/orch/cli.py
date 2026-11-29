@@ -1854,6 +1854,10 @@ def run(args: argparse.Namespace) -> None:
         elif sub == "start":
             t, c = tickets.check_start(root, args.id, args.check, who)
             msg = f"{c['id']}: {who} is on it."
+            from orch import holders
+
+            if warn := holders.family_warnings(root, t, c):  # ORCH-2510: a parent/sub-ticket on the same step
+                msg += "\n" + "\n".join(warn)
         else:
             t, c = tickets.check_stop(root, args.id, args.check, who)
             msg = f"{c['id']}: no longer marked as being worked on."
@@ -1991,6 +1995,7 @@ def run(args: argparse.Namespace) -> None:
                 needs_answers=cardkinds.ASK_NEEDS_ANSWERS
                 if not args.kind and not args.action and tickets._agent_actor(by())
                 else None,
+                from_ticket=_asking_ticket(root),
             )
         if card:
             pass
@@ -2403,6 +2408,17 @@ def _sub_word(argv: list[str]) -> str:
     return w if re.fullmatch(r"[a-z][a-z-]{0,30}", w) else ""
 
 
+def _asking_ticket(root) -> str | None:
+    """ORCH-2509: the ticket of the helper run this question comes from (ORCH_RUN + ORCH_TICKET)."""
+    mine = os.environ.get("ORCH_TICKET")
+    if not os.environ.get("ORCH_RUN") or not mine:
+        return None
+    try:
+        return tickets.resolve(root, mine)
+    except Refused:
+        return None
+
+
 def main(argv: list[str] | None = None, watchdog=None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     if is_record_hook(argv):  # a tool's hook: exit 0 whatever happens (only --strict refuses), no parser
@@ -2434,6 +2450,9 @@ def main(argv: list[str] | None = None, watchdog=None) -> int:
         root = _find_root()  # an invalid ORCH_ROOT is refused here, before anything is read or written
         diag.bind(root, "cli")  # the debug log: one trace per invocation (joins an inherited TRACEPARENT)
         diag.new_trace(os.environ.get("TRACEPARENT"))
+        from orch import holders
+
+        holders.cli_mode(holders.works_ticket(argv))  # ORCH-2510: an outside session working a ticket
         help_requested = "-h" in argv or "--help" in argv or not argv
         lines = addons.help_lines(root) if help_requested else None
         on = (

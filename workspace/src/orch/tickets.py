@@ -836,6 +836,10 @@ def apply_op(
         revision_from=info.get("revision"), revision_to=info.get("revision_to"),
         written=info.get("written", False),
     )  # fmt: skip
+    if info.get("written") and by.startswith("agent:"):  # ORCH-2510: an outside session working the ticket
+        from orch import holders
+
+        holders.touch(root, tid, by)
     return out
 
 
@@ -4724,8 +4728,11 @@ def ask(
     due: str | None = None,
     ideas: list[str] | None = None,
     needs_answers: str | None = None,
+    from_ticket: str | None = None,
 ) -> tuple[dict, dict]:
-    """needs_answers (ORCH-2177): the refusal for a question that has no options and no ideas, said after
+    """from_ticket (ORCH-2509): the ticket of the helper run that asks, when that is another ticket (a
+    sub-ticket's helper asking on its parent, or the other way round); the answer goes to that helper.
+    needs_answers (ORCH-2177): the refusal for a question that has no options and no ideas, said after
     every other check of the question (a secret, a credential) and before anything is written. Only the
     CLI gives it, for a helper's plain question.
     ideas (ORCH-2186, Focused review E): IDEAS_MIN to IDEAS_MAX one-line ideas the person sorts one by one
@@ -4886,6 +4893,8 @@ def ask(
             q["said"] = quoted
         if due_at:  # RULE A (ORCH-2184)
             q["due"] = due_at
+        if from_ticket and from_ticket != ticket["id"]:  # RULE A (ORCH-2509): the asking helper's ticket
+            q["from_ticket"] = from_ticket
         if ideas:  # RULE A (ORCH-2186)
             q["ideas"] = ideas
         if card is not None:  # RULE A: only a card question carries these (old digests stay the same)
@@ -5914,7 +5923,9 @@ def _attach_file(
                 raise Refused(_too_big(cur_src.name))
             from orch import secretscan
 
-            secretscan.refuse_if_secret(data, "evidence file", root, verb="saved", strict=True)  # R5.2 (#942)
+            secretscan.refuse_if_secret(  # R5.2 (#942); the file's name: value shapes, code (ORCH-2511)
+                data, "evidence file", root, verb="saved", strict=True, name=cur_src.name
+            )
             out.write(data)
     except BaseException:
         with contextlib.suppress(OSError):

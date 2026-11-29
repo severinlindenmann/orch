@@ -194,6 +194,13 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   Local evidence writes (`orch check done`, `orch check run`, evidence files) are not sends: they stay strict and refuse
   before the ticket changes or a file is copied, `orch could not compare the evidence with your saved keys, so nothing was
   saved: <reason and way out>`. A readable store with no keys is not unreadable.
+- Sends, ticket writes and evidence (relay texts and files, publish uploads, ticket notes, `orch check done --file`)
+  read a `name=value` secret by the **value's shape** (ORCH-2499, ORCH-2511): a reference (`${API_TOKEN}`, `$X`,
+  `%X%`, `/run/secrets/x`; a `${X:-default}` by its default), a placeholder (`changeme`, `<your-token>`, `xxxx`), a
+  type, the name of a setting or header (`"FERN_API_TOKEN"`, `X-Fern-Token`), a `pass:` test result and a one-time
+  sign-in token (`launch_token=<one-time token>`) are no value; nor is prose after a label. Comments are read by the
+  same rule, so one that names keys passes. In program code only a literal counts. `orch secret scan` and the phone
+  view keep the full rule. A refusal of a file names the file and the line, of a text the field and the line.
 - Never prints the matched text or a key's value. Kinds: `private-key`, `orch-token`, `api-key`, `github-token`,
   `gitlab-or-slack-token`, `aws-key`, `jwt`, `bearer-token`, `api-token`, `password-in-url`, `webhook-token`,
   `secret-value`, `stored-key`.

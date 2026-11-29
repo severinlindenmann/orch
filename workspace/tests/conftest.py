@@ -313,6 +313,7 @@ def _strict_orch_home(monkeypatch, tmp_path_factory):
     from orch import procs
 
     monkeypatch.setattr(procs, "_load_per_core", lambda: None)
+    monkeypatch.setattr(procs, "_load5_per_core", lambda: None)  # nor whether a helper starts (ORCH-2502)
     # a test that turns the fallback trace on writes its own file, never the shared one in the temp folder
     trace = tmp_path_factory.mktemp("trace") / "orch-fallback-trace.log"
     monkeypatch.setattr(addons, "_trace_log_path", lambda: trace)
@@ -420,6 +421,11 @@ def proj(tmp_path, monkeypatch):
     from orch import runs_live, tickets
 
     monkeypatch.setattr(runs_live, "resume_after_answer", lambda *a, **k: None)
+    # ORCH-2510: a test run inside an agent tool (Claude Code) must not note that tool as a live session
+    # holding the test's tickets; test_helper_routing.py sets the agent process itself.
+    from orch import holders
+
+    monkeypatch.setattr(holders, "agent_process", lambda tool, table=None: None)
     # An answer command hands that start to a detached `orch run _resume` (runs_live.resume_soon); tests run
     # it in-process, through the (stubbed) resume_after_answer above. test_cli_review.py checks the detached
     # path.
@@ -625,11 +631,18 @@ def _start_guard_off(request, monkeypatch):
     monkeypatch.setattr("orch.adapters.check_start_folder", lambda *a, **k: None)
 
 
+LOAD_MODULES = ("test_busy_check", "test_tend", "test_power_limit", "test_helper_cap")  # they test the hold
+
+
 @pytest.fixture(autouse=True)
-def _quiet_machine_load(monkeypatch):
+def _quiet_machine_load(monkeypatch, request):
     """A start is held while the real machine is busy (runs_live._load_words), so a test that starts a helper
-    went red on a loaded computer. The load is fake and low here; a test of the load sets its own."""
+    went red on a loaded computer. The load is fake and low here; a test of the load sets its own. An orch a
+    test starts as its own process reads the real load (a start no person made waits over 1.5 per core,
+    ORCH-2502): the test runners' switch turns that off for it, except in the modules that test the hold."""
     monkeypatch.setattr("os.getloadavg", lambda: (0.0, 0.0, 0.0), raising=False)
+    if request.module.__name__.rpartition(".")[2] not in LOAD_MODULES:
+        monkeypatch.setenv("ORCH_NO_LOAD_HOLD", "1")
 
 
 REAL_HOME_MODULES = (

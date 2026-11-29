@@ -53,6 +53,9 @@ conversation up again. Change the hour: `orch config set workspace.live_idle_min
 Any number of helpers may work at once. To allow fewer, pick a number in Settings > Helper > Helpers at
 once (or `orch config set workspace.live_max 3`; `none` is no limit again): the next start waits in line
 until one is finished.
+Of the helpers orch starts by itself (a repeat, a wait that is over, a problem report) at most 2 work at once, and
+none starts while the computer is busy; the next waits in line. Your own starts never wait for this. Change the
+number: `orch config set workspace.auto_max 4` (1 to 10). `orch doctor` shows it and how many work now.
 
 ## Start, watch and stop work
 
