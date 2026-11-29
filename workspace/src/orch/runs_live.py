@@ -2512,6 +2512,8 @@ def restart_after_give_up(root: Path, tid: str, name: str) -> dict | None:
     try:
         result = runs.start(root, tid, AUTOMATION_BY)
     except Exception as e:  # the ticket then says so; the input stays queued
+        if isinstance(e, runs.Busy) and e.extra.get("held"):
+            return None  # it waits in line (ORCH-2502) and starts by itself: nothing for a person to press
         with contextlib.suppress(Exception):
             tickets.log(
                 root, tid, f"The agent could not be started again by itself: {e}. Press Continue.",
