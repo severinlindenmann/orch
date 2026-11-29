@@ -35,7 +35,7 @@ $ orch check stop <id> c1
 $ orch check remove <id> c2
 ```
 
-`start` marks the task someone is working on. `remove` keeps the task in the history. `reopen` opens a done task again. `orch check wont-do <id> c2 [--reason "…"]` is a person's decision that a task will not be done: it counts as resolved, needs no proof, and `reopen` undoes it. Agents cannot set it; they ask.
+`start` marks the task someone is working on. `remove` keeps the task in the history. `reopen` opens a done task again. `orch check wont-do <id> c2 [--reason "…"]` is a person's decision that a task will not be done: it counts as resolved, needs no proof, and `reopen` undoes it. Agents cannot set it; they ask. `orch check note <id> c1 "…"` puts a note on a task that is still open (a hand-over, what is left); the task stays open.
 
 ## Proof
 
@@ -151,7 +151,7 @@ questions and answers, history. Relay and publish ship in the same package as bu
 | `orch init [--code XY]` | Sets up the project folder, asks which agent to use, sets the ticket key code. Safe to run again |
 | `orch ticket new\|list\|show\|tree\|edit\|summary\|status\|wait\|patch` | Tickets. `done` is refused while a ticked task lacks proof |
 | `orch ticket attach <id> --name <hint>` | Keeps a text file, a picture or a file a helper made (pptx, docx, xlsx, pdf: kept as it is) with the ticket in `artifacts/` (read from stdin, at most 25 MB). orch picks the file name; the dashboard uses it for a long pasted text (`note.md`) and dropped files |
-| `orch check add\|edit\|move\|remove\|reopen\|start\|stop\|done\|wont-do` | Tasks and proof |
+| `orch check add\|edit\|move\|remove\|reopen\|start\|stop\|note\|done\|wont-do` | Tasks and proof |
 | `orch ask` / `answer` / `needs` | Questions and the list of what needs a person |
 | `orch ref add\|list\|rm`, `orch ticket set`, `orch log`, `orch ext set\|unset` | References (URLs, tickets, artifacts and files; kind from the active add-ons, else the known-sites table, else Reference), add-on fields, history, add-on data (`ext.<addon>`; `ext unset <id> <addon>[.<key>] [--if-revision N]` removes it) |
 | `orch agents`, `orch config`, `orch run ...` | Agents and runs: [agents.md](agents.md) |

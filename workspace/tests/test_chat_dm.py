@@ -152,7 +152,8 @@ def test_inbox_clean_idempotent_sorted_and_isolated(dm, all_contacts):
             (WS, {"text": text}, "text"),
             (OTHER, {"text": "private"}, "text"),
             (WS, {"text": "group", "group": {"id": "g"}}, "text"),
-            (WS, {"text": "update", "update": {"kind": "note"}}, "text"),
+            (WS, {"text": "working on it", "update": {"kind": "working"}}, "text"),
+            (WS, {"text": "Seen", "update": {"kind": "note"}}, "text"),
             (WS, {"text": "file"}, "file"),
             (WS, {"text": "earlier"}, "text"),
         ]
@@ -164,7 +165,7 @@ def test_inbox_clean_idempotent_sorted_and_isolated(dm, all_contacts):
                 "type": kind,
                 "from": peer,
                 "body": body,
-                "created_at": f"2026-11-09T10:00:0{5 - i}Z",
+                "created_at": f"2026-11-09T10:00:0{6 - i}Z",
             },
             True,
         )
@@ -179,6 +180,29 @@ def test_inbox_clean_idempotent_sorted_and_isolated(dm, all_contacts):
     assert chat.dm_thread(root, WS)["messages"] == msgs
     with pytest.raises(Refused):
         chat.dm_thread(root, "../" + OTHER)
+
+
+def test_an_update_note_shows_in_the_conversation_with_its_title(dm):
+    """ORCH-2519: `orch relay send --update note` (kind note, with the ticket's title) is written for the
+    person: it shows in the conversation like a plain text, its title first."""
+    root, _ = dm
+    body = {"text": "Run 2 still refuses src/auth.rs.", "update": {"kind": "note", "title": "Publish check"}}
+    net.write_json(
+        root / ".orch/inbox/m_0.json",
+        {"id": MID, "type": "text", "from": WS, "body": body, "created_at": "2026-11-29T15:32:00Z"},
+        True,
+    )
+    (msg,) = chat.dm_sync(root, WS)["messages"]
+    assert msg["text"] == "Publish check\nRun 2 still refuses src/auth.rs."
+    from orch import relay_view
+
+    assert relay_view.shown_update(body)
+    for other in (
+        {**body, "update": {"kind": "result"}},
+        {**body, "group": {"id": "g"}},
+        {"text": "Seen", "update": {"kind": "note"}},
+    ):
+        assert not relay_view.shown_update(other)
 
 
 def test_store_cap(dm):
