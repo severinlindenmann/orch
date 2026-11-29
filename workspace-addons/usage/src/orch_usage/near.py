@@ -33,8 +33,10 @@ def _over(row: dict) -> list[tuple[float, str, float, dict | None]]:
     return out
 
 
-def warning(accounts: list[dict], root: Path) -> str | None:
-    """The tightest limit past 80% among the accounts that are on, as one line with the fix; None when none is."""
+def _pick(accounts: list[dict], root: Path) -> tuple[str, str, dict | None] | None:
+    """(the sentence, the fix as words, the raise-the-limit button or None) for the tightest limit past 80%.
+    One way of counting (ORCH-2522): what was used of the limit the person sees, so an own limit of 90% that has
+    100% used reads "100% of its own 90% 5-hour limit", the same as the account card (never 111%)."""
     found = []
     for row in accounts:
         if row.get("removed") or not row.get("on") or row.get("missing"):
@@ -50,21 +52,41 @@ def warning(accounts: list[dict], root: Path) -> str | None:
         what = f"its limit until {str(lim['until'])[:10]}"
     else:
         what = f"its {word} limit" if word else "its limit"
-    text = f"{label} is at {min(share, 999):.0f}% of {what}"
+    used = share * cap / 100.0
+    isp = "pct" in (row.get("use") or {}).get(name, {})
+    if lim and not (isp and cap >= 100):  # an own limit: say how much of it, in the card's words
+        cap_text = f"{cap:g}%" if isp else f"${cap:g}"
+        used_text = f"{used:.0f}%" if isp else f"${used:.2f}"
+        text = f"{label} used {used_text} of {what.replace('its ', 'its own ', 1)} of {cap_text}"
+    else:
+        text = f"{label} is at {min(share, 999):.0f}% of {what}"
     if len(found) > 1:
         text += f" ({len(found) - 1} more past {NEAR_PCT:.0f}%)"
     text += "."
     pct = "pct" in (row.get("use") or {}).get(name, {})
     if lim and not (pct and cap >= 100):
         amount = "100%" if pct else "<dollars>"
-        return f"{text} Fix: raise it with orch usage limit {_arg(label)} {amount} --period {name}"
+        button = {"account": row.get("id"), "period": name, "value": "100%"} if pct else None
+        return text, f"raise it with orch usage limit {_arg(label)} {amount} --period {name}", button
     others = [a for a in accounts if a["type"] == row["type"] and not a.get("on") and not a.get("removed")]
     if others:
-        return f"{text} Fix: turn another account on with orch usage on {_arg(others[0]['label'])}"
+        return text, f"turn another account on with orch usage on {_arg(others[0]['label'])}", None
     resets = (row.get("use") or {}).get(name, {}).get("resets_at")
     if resets:
         try:
-            return f"{text} Fix: wait until it resets ({when.words(resets, when.zone(root))}) or add an API credit with orch usage add"
+            return text, f"wait until it resets ({when.words(resets, when.zone(root))}) or add an API credit with orch usage add", None
         except (TypeError, ValueError):
             pass
-    return f"{text} Fix: wait until it resets or add an API credit with orch usage add"
+    return text, "wait until it resets or add an API credit with orch usage add", None
+
+
+def warning(accounts: list[dict], root: Path) -> str | None:
+    """The tightest limit past 80% among the accounts that are on, as one line with the fix; None when none is."""
+    got = _pick(accounts, root)
+    return f"{got[0]} Fix: {got[1]}" if got else None
+
+
+def button(accounts: list[dict], root: Path) -> dict | None:
+    """The page's one click that raises the limit the warning is about ({account, period, value}), or None."""
+    got = _pick(accounts, root)
+    return got[2] if got and got[2] and got[2]["account"] else None
