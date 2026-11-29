@@ -41,6 +41,7 @@ KEYS = (
     "workspace.permissions",
     "workspace.live_idle_minutes",
     "workspace.live_max",
+    "workspace.auto_max",
     "workspace.background_max",
     "workspace.background_load",
     "workflow.agents_may_finish",
@@ -313,6 +314,7 @@ def _config(args, root: Path) -> None:
             "workspace.permissions": lambda: config.permissions(root),
             "workspace.live_idle_minutes": lambda: config.live_idle_minutes(root),
             "workspace.live_max": lambda: config.live_max(root) or "none",
+            "workspace.auto_max": lambda: config.auto_max(root),
             "workspace.background_max": lambda: procs.bg_limits(root)[0],
             "workspace.background_load": lambda: procs.bg_limits(root)[1],
             "workflow.agents_may_finish": lambda: config.agents_may_finish(root),
@@ -711,6 +713,14 @@ def _config(args, root: Path) -> None:
             "Saved: workspace.live_max = none. Any number of helpers may work at once."
             if n is None
             else f"Saved: workspace.live_max = {n}. When {n} helpers work at once, the next waits in line.",
+        )
+    elif args.sub == "set" and args.key == "workspace.auto_max":
+        n = config.set_auto_max(root, args.value)
+        _out(
+            args,
+            {"workspace.auto_max": n},
+            f"Saved: workspace.auto_max = {n}. orch starts at most {n} helper{'' if n == 1 else 's'} by "
+            "itself at once here; the next waits in line. Your own starts never wait for it.",
         )
     elif args.sub == "set" and args.key == "workspace.background_max":
         n = config.set_background_max(root, args.value)
