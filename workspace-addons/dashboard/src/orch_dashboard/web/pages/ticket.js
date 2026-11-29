@@ -3053,6 +3053,7 @@ function detail(t) {
   // improved) on its own tab beside Overview.
   const overview = [
     ticketBringBackRow(t),
+    ticketPreviewServices(t),
     fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
     t.status !== 'done' && openQuestions.length ? (planQ ? ticketPlan(t, planQ, children) : ticketQuestion(t, openQuestions[0], true)) : null,
     t.status !== 'done' ? openQuestions.slice(1).map(q => ticketQuestion(t, q)) : null,
@@ -3199,7 +3200,11 @@ function inlineField(t, field) {
   Object.assign(node, {type:'button', title:(field === 'title' && shown ? shown + ' · ' : '') + (MULTILINE.includes(field) ? 'Click to change · Enter saves, Shift+Enter new line' : 'Click to change')});
   node.append(el('span', 'sr-only', ', change ' + FIELD_LABEL[field]));  // spoken after the words on screen (label in name, #2243)
   Object.assign(node.dataset, {action:'inline', field, ticket:t.id});
-  host.append(node);
+  if (MULTILINE.includes(field) && /https?:\/\//i.test(raw) && window.FileViewer?.linkText) {
+    const words = h('span', {className:'preserve-lines'}, window.FileViewer.linkText(raw));
+    node.textContent = 'Edit ' + FIELD_LABEL[field];
+    host.append(words, node);
+  } else host.append(node);
   return host;
 }
 async function saveField(t, field, value) {
@@ -3752,3 +3757,29 @@ async function sendAndStart(ticket, text) {
   return {ok:true, delivered, queued, started:!!started?.ok};
 }
 addEventListener('message', e => { const req = embedSendRequest(e); if (req) sendEmbedMessage(req); });
+
+// The Services add-on owns the process state. Read its CLI list; never infer running from a saved port.
+const ticketServiceRead = {at:0, pending:false, rows:[], error:false};
+function ticketPreviewServices(t) {
+  if (snapshot || !array(state.addons).some(a => a.name === 'services' && a.active !== false)) return null;
+  const data = ticketServiceRead;
+  if (!data.pending && Date.now() - data.at > 15000) {
+    data.pending = true;
+    fetch('/api/addon-read?addon=services&verb=list', {cache:'no-store'}).then(r => {
+      if (!r.ok) throw new Error('read');
+      return r.json();
+    }).then(out => { data.rows = array(out.services); data.error = false; })
+      .catch(() => { data.error = true; })
+      .finally(() => { data.pending = false; data.at = Date.now(); render(); });
+  }
+  const rows = data.rows.filter(s => [t.id, t.key].includes(s.made_by?.ticket) && s.state === 'running' && Number.isInteger(s.port) && s.port > 0 && s.port <= 65535);
+  if (!rows.length && !data.error) return null;
+  return h('section', {className:'card pad stack-sm', 'data-key':'ticket-previews'}, h('h2', {}, 'Running previews'),
+    data.error ? h('p', {role:'status'}, 'Could not refresh previews. Open Services to check what is running.') : null,
+    data.error ? h('a', {className:'btn outline sm', href:'#addon/services'}, 'Open Services') : null,
+    rows.map(s => {
+      const url = new URL(s.url || location.origin); if (!s.url) url.protocol = 'http:'; url.port = String(s.port); url.pathname = '/';
+      return h('div', {className:'row between', 'data-key':'preview-' + s.id}, h('span', {}, clean(s.name)),
+        h('a', {className:'btn outline sm', href:url.href, target:'_blank', rel:'noopener noreferrer', 'aria-label':'Open ' + clean(s.name)}, 'Open'));
+    }));
+}

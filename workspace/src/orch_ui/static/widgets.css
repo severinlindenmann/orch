@@ -3220,3 +3220,5 @@ tr.is-picked>td,tr.is-picked:hover>td{background:var(--brand-soft)}
 
 /* ORCH-2486: Chat already subtracts the Live bar from its viewport height. */
 body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
+
+.device-qr svg{display:block;width:200px;max-width:100%;height:auto}

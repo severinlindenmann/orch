@@ -660,6 +660,7 @@ function render(arrived = new Set()) {
       if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', oneTap:true, kind:q.kind, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended}))}, {plain:!!host.closest('.ticket-page .next-question, .ticket-page .ticket-question')});
     }
   });
+  window.FileViewer?.linkify?.(main);
   const shown = shownAddon();
   if (shown) {
     if (activeAddon !== shown) startAddon(shown);

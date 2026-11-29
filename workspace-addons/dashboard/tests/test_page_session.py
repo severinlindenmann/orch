@@ -1110,3 +1110,31 @@ def test_session_state_says_signed_in_view_only_or_helper(live, monkeypatch):
     assert get_state(port, session(root, port)) == (200, {"state": "signed-in"})
     monkeypatch.setattr(SERVERS[port].RequestHandlerClass.keywords["session"], "active", False)
     assert get_state(port) == (200, {"state": "helper"})
+
+
+def test_device_link_requires_session_and_is_single_use(live):
+    root, port = live
+    assert post(port, "/session/device-link", {})[0] == 403
+    cookie = session(root, port)
+    assert post(port, "/session/device-link", {}, {"Cookie": cookie, "X-Orch-Page": None})[0] == 403
+    status, _, body = post(port, "/session/device-link", {}, {"Cookie": cookie})
+    assert status == 200
+    link = json.loads(body)
+    assert link["valid_seconds"] == pagelaunch.PRINTED_LIFE
+    token = link["fragment"].removeprefix("#launch=")
+    assert post(port, "/session", {"token": token})[0] == 200
+    assert post(port, "/session", {"token": token})[0] == 403
+
+
+def test_device_link_works_from_proxy_and_replaces_previous(live):
+    root, port = live
+    cookie = session(root, port)
+    headers = {"Cookie": cookie, "Origin": "https://workspace.example"}
+    first = post(port, "/session/device-link", {}, headers, host="workspace.example")
+    second = post(port, "/session/device-link", {}, headers, host="workspace.example")
+    assert first[0] == second[0] == 200
+    old = json.loads(first[2])["fragment"].removeprefix("#launch=")
+    new = json.loads(second[2])["fragment"].removeprefix("#launch=")
+    assert old != new
+    assert pagelaunch.consume_launch_token(root, "dashboard", new)
+    assert not pagelaunch.consume_launch_token(root, "dashboard", old)
