@@ -628,16 +628,6 @@ def sim(e):
                           | {"text": str((m.get("body") or {}).get("text"))[:60]} for m in (list(items)[:6] + list(items)[6:][-6:])]
         except Exception as x:  # noqa: BLE001
             d["relay"] = f"failed: {x}"
-        try:  # the Simulator phone's own list of what it could not send, with the relay's reason
-            sims = Path.home() / "Library/Developer/CoreSimulator/Devices"
-            boxes = sorted(sims.glob("*/data/Containers/*/*/*/**/outbox/outbox.json"), key=lambda f: f.stat().st_mtime)
-            box = json.loads(boxes[-1].read_text()) if boxes else []
-            box = box.get("items", box) if isinstance(box, dict) else box
-            d["outbox"] = [{k: i.get(k) for k in ("failure", "failureStatus", "kind", "target") if i.get(k) is not None}
-                           for i in box][-4:] if boxes else "no outbox file"
-        except Exception as x:  # noqa: BLE001
-            d["outbox"] = f"failed: {x}"
-        d.pop("contacts", None) if d.get("outbox") and d["outbox"] != "no outbox file" else None
         return json.dumps(d)[:4000]
 
     scope = {"e": e, "S": {}, "n": n, "ids": n.ids, "M": M, "F": F, "P": P, "info": info, "tick": n.tick, "json": json,

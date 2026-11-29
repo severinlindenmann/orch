@@ -163,6 +163,7 @@ final class W2WPhoneE2ETests: XCTestCase {
         type(app, "topic-field", title, send: "topic-start")
         _ = text(app, "Getting started").waitForExistence(timeout: 30)   // the topic left the phone
         shot("03b-topic-sent")
+        XCTAssertFalse(text(app, "Not sent").exists, "the relay took the new topic (a refused one says Not sent)")
         let tid = host("""
         import time
         ts = []
