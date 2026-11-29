@@ -148,6 +148,23 @@ def record_sent(root: Path, msg: dict) -> None:
             Exception
         ):  # who wrote it: a helper's long text is shown short, a person's as written
             entry["by"] = "helper" if tickets.current_actor().startswith("agent:") else "person"
+    if (
+        msg["type"] == "text"
+        and str(msg["to"]).startswith("ws_")
+        and isinstance(upd, dict)
+        and upd.get("kind") == "note"
+        and not {"group", "seen"} & set(body)
+        and not is_update("text", line, None)
+    ):
+        # ORCH-2519: a note sent with `orch relay send --update note` to one workspace is written for the
+        # person there: the sender keeps its words too, so the conversation shows it, its title first.
+        words = str(body.get("text") or "")
+        title = upd.get("title")
+        if isinstance(title, str) and title.strip() and title.strip() not in words:
+            words = f"{title.strip()}\n{words}"
+        entry["text"], entry["shown"] = clean_untrusted(words, SENT_TEXT_MAX), True
+        with contextlib.suppress(Exception):
+            entry["by"] = "helper" if tickets.current_actor().startswith("agent:") else "person"
     path = _sent_path(root)
     if path is None:
         return
@@ -456,7 +473,7 @@ def _peer_items(
         add(m["from"], at, item)
     for e in sent:
         line = plain(e.get("preview") or "-")
-        if is_update(e["type"], line, e.get("update")):
+        if is_update(e["type"], line, e.get("update")) and e.get("shown") is not True:  # ORCH-2519: a note
             continue
         at = str(e.get("at") or "")
         item = {"id": str(e["id"]), "who": "you", "at": _stamp(at) or "-"}

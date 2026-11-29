@@ -124,6 +124,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "check start": (f"orch check start {K} c1",),
     "check stop": (f"orch check stop {K} c1",),
     "check wont-do": (f'orch check wont-do {K} c2 --reason "not needed after all"',),
+    "check note": (f'orch check note {K} c1 "Half done: the import works, the export is left"',),
     "check record": (f'orch check record {K} c1 --cmd "pytest" --exit 0',),
     "check done": (f'orch check done {K} c1 --command "pytest"', f"orch check done {K} c2 --file shot.png"),
     "log": (f'orch log {K} "Tried the old browser too"',),

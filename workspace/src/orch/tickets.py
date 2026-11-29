@@ -4132,6 +4132,27 @@ def check_record(
     return t, item
 
 
+def check_note(root: Path, tid: str, cid: str, text: str, by: str) -> tuple[dict, dict]:
+    """ORCH-2513: a note on a step that is still open (a hand-over, what is left, where to look): ONE `note`
+    evidence. The step is not marked done (that stays `orch check done`), and a done step keeps its state."""
+    if not isinstance(text, str) or not text.strip():
+        raise Refused('Say what the note is, e.g. orch check note <id> <step> "what is left to do".')
+    raw = json.dumps({"type": "note", "ref": text.strip()})
+    _item(load(root, tid), cid)  # a wrong ticket or step is refused before anything else
+    refuse_secret_in_evidence(root, [raw])
+    ev = parse_evidence(raw)  # same checks as every proof
+    ev["by"], ev["at"] = by, now()
+
+    def op(t):
+        item = _item(t, cid)
+        _refuse_if_wont_do(item, tid, cid)
+        add_evidence(item, [ev])
+        add_history(t, by, f"Note on {cid}")
+        return item
+
+    return apply_op(root, tid, op, by=by)
+
+
 def _failed_twice(item: dict) -> bool:
     """The step's last two recorded check runs both failed (a non-zero exit)."""
     runs_ = [e for e in item.get("evidence") or [] if e.get("type") == "command" and "exit" in e]

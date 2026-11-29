@@ -96,6 +96,8 @@ Security review (you were started as one by the release keeper, ticket "Security
 After you ran a check command (tests, a build, a linter), record it: `orch check record <id> c1 --cmd "<what ran>" --exit $?`
 (`--output <file in the project>` adds the last lines of its output). orch only writes it down and never runs it; the
 person then sees whether files changed since the check.
+A step that is not finished can hold a note (a hand-over, what is left): `orch check note <id> c1 "<note>"`. The step
+stays open.
 
 Evidence flags: `--command`, `--note`, `--pr`, `--commit`, `--file <path>`, `--url` (one or more). A file is copied
 into the ticket (files of the workspace or of your own working copy of this ticket, at most 25 MB; never another ticket's copy). Record what really happened. Never invent evidence.
