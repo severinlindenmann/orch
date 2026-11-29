@@ -88,7 +88,7 @@ function liveChatParts(text) {
       const inner = lines.slice(i + 1, end).map(x => x.trim()).filter(Boolean);
       flush();
       if (inner.length === 1 && liveCmdOk(inner[0])) out.push({t:'cmd', text:inner[0]});
-      else if (inner.length) out.push({t:'text', text:inner.join('\n')});
+      else if (inner.length) out.push({t:'text', text:lines.slice(i, end + 1).join('\n')});
       i = end;
       continue;
     }
@@ -262,7 +262,7 @@ function liveChatFiles(tid, names) {
 // A suggested command with its "Run in terminal" menu: it types the command, the person presses Enter.
 function liveCmdBlock(cmd, tid) {
   const item = (to, word) => h('button', {type:'button', className:'btn ghost sm', role:'menuitem', 'data-live-run':to, 'data-ticket':tid, 'data-cmd':cmd, 'data-key':'live-run-' + to}, word);
-  return h('div', {className:'live-cmd'}, h('code', {}, cmd),
+  return h('div', {className:'live-cmd'}, h('code', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(cmd) : cmd),
     h('details', {className:'menu live-run'}, h('summary', {className:'btn primary sm', 'data-key':'live-run'}, 'Run in terminal ▾'),
       h('div', {className:'menu-pop', role:'menu', 'aria-label':'Where to type it'}, item('helper', 'This helper'), item('plain', 'Plain terminal'), item('new', 'New plain terminal'))));
 }
@@ -275,7 +275,7 @@ function liveChatRow(r, tid = '') {
   return h('div', {className:'live-chat-msg', 'data-w':r.w},
     h('span', {className:'meta'}, (r.w === 'y' ? r.who || 'You' : 'Helper') + (stamp ? ' · ' + stamp : '')),
     ...(r.w === 'h' && r.full && typeof chatBody === 'function' ? [chatBody(r.full, {helper:true, summary:r.summary, who:'Your helper', when:stamp, key:'live-' + tid + '-' + r.at})]
-      : (r.w === 'h' && r.text ? liveChatParts(r.text) : r.text ? [{t:'text', text:r.text}] : []).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid) : h('p', {}, p.text))),
+      : (r.w === 'h' && r.text ? liveChatParts(r.text) : r.text ? [{t:'text', text:r.text}] : []).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid) : r.w === 'h' && window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text))),
     liveChatFiles(tid, r.files),
     links.length ? h('div', {className:'live-links'}, links) : null,
     widgets ? resultsHost(tid, {key:'chat-results-' + tid + '-' + r.step, step:r.step, cls:'live-results', label:'Results of this step'}) : null);

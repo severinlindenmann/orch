@@ -98,7 +98,7 @@ test('Settings › General has no Backup card: one row says where the copy goes 
   const link = byKey(row, 'settings-everyday-sync');
   assert.deepEqual([link.tag, link.attrs.href], ['a', '#settings/addons/sync']);
   assert.equal(all(general, n => n.tag === 'h2' && text(n) === 'More settings').length, 0, 'named sections only');
-  assert.deepEqual(all(general, n => n.tag === 'h2').map(text).filter(t => !/^Everyday|^Workspace$/.test(t)), ['Sharing and finished work', 'Working copies', 'Report a problem']);
+  assert.deepEqual(all(general, n => n.tag === 'h2').map(text).filter(t => !/^Everyday|^Workspace$/.test(t)), ['Open on another device', 'Sharing and finished work', 'Working copies', 'Report a problem']);
 });
 
 test('the add-on\u2019s Settings page holds the Backup choice: the line, the three places, the address', () => {

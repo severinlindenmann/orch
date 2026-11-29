@@ -543,7 +543,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(df)moreMenu(row);/* ORCH-2182: the card's links and Open sit in one More menu; the answers stay in the bar */
   ft.append(row);if(row.children.length<2&&!it.blocked&&!it.hint)ft.classList.add('empty');/* nothing in it: no empty strip under a short card */
   const sd=df&&it.said?saidLine(it):null;/* ORCH-2183: what the person said, copied by orch from its record */
-  c.append(...(it.kind==='check'?[h,fx,sd,fl,pv,rb,ft]:[h,fx,sd,ix,pv,rb,fl,ft]).filter(Boolean));return c};
+  c.append(...(it.kind==='check'?[h,fx,sd,fl,pv,rb,ft]:[h,fx,sd,ix,pv,rb,fl,ft]).filter(Boolean));window.FileViewer?.linkify?.(c);return c};
  const decisionFirst=()=>!!(typeof o.decisionFirst==='function'?o.decisionFirst():o.decisionFirst);
  /* ORCH-2183 (Focused review B): "You said on 21 Nov: “…” · open", "<name> wrote ...", "Team rule, 21 Nov: ...";
     orch copied the words from a chat line, a history line or the team rules file. Out of date: one plain line under

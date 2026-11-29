@@ -824,3 +824,14 @@ def test_an_unknown_computer_says_it_is_not_supported(monkeypatch):
     monkeypatch.setattr(drivers.sys, "platform", "freebsd14")
     with pytest.raises(drivers.Unavailable, match="only macOS, Linux and Windows"):
         drivers.get()
+
+
+def test_dashboard_read_uses_same_service_list(cli):
+    code, _ = _add(cli, "web", "--port", "8000", "--ticket", "DM1-12")
+    assert code == 0
+    assert jrun(cli, "start", "web")[0] == 0
+    code, out = jrun(cli, "act", "list", "--", "services")
+    assert code == 0
+    assert out["services"][0]["state"] == "running"
+    assert out["services"][0]["made_by"]["ticket"] == "DM1-12"
+    assert out["services"][0]["port"] == 8000
