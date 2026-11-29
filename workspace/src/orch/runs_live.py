@@ -2,6 +2,9 @@
 
   tmux -L orch-<hash8(workspace)> new-session -d -s <ticket id> -- orch run _wrap <run> --live -- <agent argv>
 
+On Windows, which has no tmux, the same commands go to orch's own terminal host (orch.ptyhost, on the Windows
+pseudo console): host_argv() is the one place that knows which program it is (ORCH-2483).
+
 orch owns that tmux server (own socket), so a person's own tmux is never touched. The claim's pid is the pane
 process (the wrapper). Input waits in the pending file and is pasted (bracketed paste, then a separate Enter)
 only when the agent says it is idle (the wrapper then checks that it was submitted: watch_submit): the tool's

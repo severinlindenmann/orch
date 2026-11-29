@@ -40,6 +40,16 @@ jobs:
           ORCH_REPO: ${{ github.workspace }}
           ORCH_INSTALL_KIND: test
         run: sh install.sh
+      # ORCH-2483: a live helper terminal on Windows (orch's own terminal host on a pseudo console, ConPTY), from
+      # the installed orch with the scripted fake agent: start, type, read, watch, resize, leave, reload, stop.
+      - name: Live terminal (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          ORCH_INSTALL_KIND: test
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          "$(uv tool dir)/orch-workspace/Scripts/python.exe" e2e/windows/live-terminal.py
       - name: Smoke
         shell: bash
         env:
