@@ -211,6 +211,10 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "publish restart": ("orch publish restart myapp",),
     "publish stop": ("orch publish stop myapp",),
     "publish delete": ("orch publish delete f_ab12", "orch publish delete myapp"),
+    "publish settings": (
+        "orch publish settings myapp --private --auth",
+        "orch publish settings myapp --days 30",
+    ),
     "publish env": ("orch publish env set myapp OPENAI_API_KEY", "orch publish env list myapp"),
     "publish env set": (
         "orch publish env set myapp OPENAI_API_KEY",

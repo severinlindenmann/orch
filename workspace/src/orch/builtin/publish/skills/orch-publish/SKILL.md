@@ -59,6 +59,8 @@ It prints the full link on its own line (it ends in `#k=...`). Give the user tha
     orch publish app tracker --no-auth               # an open link, only when the user asks
 {{/public}}
     orch publish app tracker --new-token             # a new view link; the old one stops working
+    orch publish settings tracker --private --days 30  # change a deployed app without a new upload (also
+                                                     # --public, --auth, --no-auth, --permanent, --new-token)
 
 **Give an app its keys and settings** (an API key, a token): never in the folder or the code
 

@@ -807,13 +807,18 @@ def test_view_counts_apps_and_gives_them_open(proj, run, pub, monkeypatch):
             "apps": [
                 {
                     "name": "tracker",
+                    "stack": "docker",
                     "status": "running",
+                    "awake": True,
                     "reach": "public",
                     "auth": True,
                     "url": "https://x.test/a/tracker",
+                    "link": "https://x.test/a/tracker/?token=secrettokensecret1",
                     "expires_at": None,
+                    "updated_at": "2026-11-28T16:00:00Z",
                 },
                 {"name": "old", "status": "stopped", "reach": "private", "auth": False, "expires_at": None},
+                {"name": "napper", "status": "running", "awake": False, "url": "https://x.test/a/napper"},
             ],
         },
     )
@@ -821,10 +826,116 @@ def test_view_counts_apps_and_gives_them_open(proj, run, pub, monkeypatch):
     files = next(b for b in v["blocks"] if b.get("title") == "Shared now")
     apps = next(b for b in v["blocks"] if b.get("title") == "Apps")
     assert "meta" not in files  # the file count only counts files
-    assert "ask a helper" in v["blocks"][-1]["text"] and "portal" not in v["blocks"][-1]["text"]
-    assert apps["items"][0]["actions"] == [{"label": "Open", "link": "https://x.test/a/tracker"}]
-    assert apps["items"][0]["meta"][:2] == ["Running", "Anyone with the link"]
-    assert "actions" not in apps["items"][1] and "needs link" not in str(apps)
+    assert "ask a helper" not in v["blocks"][-1]["text"] and "portal" not in v["blocks"][-1]["text"]
+    copy = {"label": "Copy link", "action": {"op": "app.copy", "args": {"name": "tracker"}}}
+    settings = {"label": "Settings", "action": {"op": "app.settings", "args": {"name": "tracker"}}}
+    opened = {"label": "Open", "action": {"op": "app.open", "args": {"name": "tracker"}}}
+    assert apps["items"][0]["actions"] == [copy, opened, settings]
+    assert apps["items"][0]["meta"] == ["Running", "Anyone with the link", "Kept until you delete it"]
+    assert apps["items"][0]["subtitle"].startswith("Docker app \u00b7 Published ")
+    assert [a["label"] for a in apps["items"][1]["actions"]] == ["Copy link", "Settings"]  # stopped: no Open
+    assert apps["items"][1]["meta"][1] == "People on your private network"
+    assert apps["items"][2]["meta"][0] == "Sleeping, starts on the next visit"
+    assert "token" not in json.dumps(v)  # the private link's key never enters the view
+
+
+def test_view_keeps_listing_apps_when_publish_cannot_be_reached(proj, run, pub, monkeypatch):
+    """ORCH-2465: the short try of the Publish page fell back to this computer's record, which knew no apps,
+    so a running app vanished from the page. The record now keeps the apps as last seen."""
+    connect(run, pub)
+    calls = {"n": 0}
+    real = publish._api
+
+    def api(root, method, path, *a, **kw):
+        if path.startswith("/v1/apps") and method == "GET":
+            calls["n"] += 1
+            if calls["n"] > 1:
+                raise Refused("Publish can't be reached (timed out).")
+            return {
+                "items": [
+                    {
+                        "name": "rust-test",
+                        "status": "running",
+                        "awake": True,
+                        "reach": "public",
+                        "auth": True,
+                        "url": "https://x.test/a/rust-test",
+                        "expires_at": None,
+                    }
+                ],
+                "next": None,
+            }
+        return real(root, method, path, *a, **kw)
+
+    monkeypatch.setattr(publish, "_api", api)
+    monkeypatch.setattr(publish, "unreachable", lambda e: True)
+    assert [a["name"] for a in publish.list_all(proj, quick=True)["apps"]] == ["rust-test"]
+    led = json.loads(publish._ledger_path(proj).read_text())
+    assert led["apps"][0]["name"] == "rust-test" and "status" not in led["apps"][0]
+    v = publish.view(proj)
+    assert v.get("notice_tone") == "warn"
+    apps = next(b for b in v["blocks"] if b.get("title") == "Apps")
+    assert apps["items"][0]["title"] == "rust-test"
+    assert apps["items"][0]["meta"][0] == "State unknown right now"
+
+
+def test_publish_view_with_a_running_app_passes_the_view_check(tmp_path, monkeypatch):
+    """ORCH-2465 root cause: the app row's Open was a row action with a plain link, which the view check
+    refuses: the whole view was dropped and the page kept the last one (files only). It must pass."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "workspace-addons" / "dashboard" / "src"))
+    views = pytest.importorskip("orch_dashboard.views")
+    from orch import net
+
+    app = {
+        "name": "rust-test",
+        "stack": "docker",
+        "status": "running",
+        "awake": True,
+        "reach": "public",
+        "auth": True,
+        "url": "https://pub.example.test/a/rust-test",
+        "expires_at": None,
+        "updated_at": "2026-11-28T16:22:00Z",
+    }
+    file = {"id": "f_abc123", "name": "a.html", "size": 3, "expires_at": "2026-12-04T12:00:00Z"}
+    monkeypatch.setattr(net, "load_service", lambda root, name: {"url": "https://pub.example.test"})
+    monkeypatch.setattr(publish, "list_all", lambda *a, **k: {"files": [dict(file)], "apps": [dict(app)]})
+    (tmp_path / ".orch").mkdir()
+    checked = views.check_view(json.loads(json.dumps(publish.view(tmp_path))))
+    assert checked is not None
+    apps = next(b for b in checked["blocks"] if b.get("title") == "Apps")
+    assert [a["action"]["op"] for a in apps["items"][0]["actions"]] == [
+        "app.copy",
+        "app.open",
+        "app.settings",
+    ]
+    assert (
+        next(b for b in checked["blocks"] if b.get("title") == "Shared now")["items"][0]["title"] == "a.html"
+    )
+
+
+def test_app_settings_change_without_upload_and_keep_the_link(proj, run, pub):
+    """ORCH-2465: `orch publish settings <app>` changes reach, auth, days and the private link on the server
+    without a new upload; a new private link is saved here, an app opened up forgets its saved one."""
+    connect(run, pub)
+    make_app(proj)
+    assert run("publish", "app", "myapp")[0] == 0
+    code, out, err = run("publish", "settings", "weekly-report", "--new-token", "--days", "3", "--json")
+    assert code == 0, err
+    assert pub.patched == {"new_token": ["1"], "days": ["3"]}
+    assert json.loads(out)["link"].endswith("/a/weekly-report/?token=apv_New9Token8Fresh7Link6")
+    assert "view_token" not in out
+    tokens = json.loads(publish._tokens_path(proj).read_text())
+    assert tokens["weekly-report"] == "apv_New9Token8Fresh7Link6"
+    code, out, err = run("publish", "settings", "weekly-report", "--no-auth", "--private", "--json")
+    assert code == 0, err
+    assert pub.patched == {"reach": ["private"], "auth": ["0"]}
+    assert "weekly-report" not in json.loads(publish._tokens_path(proj).read_text())
+    assert run("publish", "settings", "weekly-report")[0] == 2  # nothing to change
+    assert run("publish", "settings", "weekly-report", "--days", "3", "--permanent")[0] == 2
+    pub.no_patch = True
+    code, out, err = run("publish", "settings", "weekly-report", "--auth")
+    assert code == 2 and "update" in err + out
 
 
 def test_publish_has_a_shared_tab():
