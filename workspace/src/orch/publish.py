@@ -739,8 +739,8 @@ def _ticket_label(root: Path, tid) -> str | None:
 
 CANT_REACH = "Publish can't be reached. People may not be able to open your links until it is back."
 LINK_NOTE_WORDS = (
-    "Stopping sharing closes the link and keeps your original file. "
-    "orch checks each file for passwords and keys first and stops if it finds one."
+    "Stop sharing to close the link. Your original file stays. "
+    "Files with passwords or secret keys cannot be shared."
 )
 
 
