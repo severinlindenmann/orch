@@ -15,7 +15,7 @@ from orch import publish, secretscan
 from orch.errors import Refused
 
 LIT = "x9fK2" + "mQ7pL4vR8sT1wZ3"  # a random-looking literal
-LAUNCH = "Zk3p9" + "QwX7aLmN2bVq8rT0uYw"  # a one-time sign-in token's shape (pagelaunch)
+LAUNCH = "Zk3p9" + "QwX7aLmN2bVq8rT0uYw" + "Hc4dEf5g"  # a one-time sign-in token's shape (32, pagelaunch)
 
 # app.toml: line 9 is only a comment that lists which access keys the app checks (FERN-24)
 APP_TOML = """name = "fernscout-mini"
@@ -107,7 +107,7 @@ def test_the_app_toml_comment_was_refused_before():
     """The bug: the line rule read the comment's list of key names as a value."""
     line = APP_TOML.split("\n")[8]
     assert line.startswith("#") and secretscan.find(line, None, strict=False)
-    assert not secretscan.find(line, None, strict=False, shape=True, comments=True)
+    assert not secretscan.find(line, None, strict=False, shape=True)
 
 
 REAL = [
@@ -226,3 +226,25 @@ def test_long_lived_tokens_in_a_sign_in_link_are_still_refused():
     """Only the one-time token passes: a dashboard login token (odt_) keeps its pattern."""
     line = "sign-in link: http://h/#launch=odt_abcdefgh_" + LAUNCH * 2
     assert secretscan.find(line, None, strict=False, shape=True)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "password=my_dog_rex",  # no placeholder: only `your-...` and `insert ... here`
+        "password=$ecret123",  # `$NAME` is a reference only in the env-name shape
+        "token=<s3cr3t99>",  # `<...>` is a placeholder only in letters
+        "secret=[abc123]",
+        "pass: 1234",  # a count is short; a PIN-like number is a value
+        "pass: hunter2",
+        "launch_token=hunter2",  # only a pagelaunch token's shape after launch_token
+        "launch_password=" + LAUNCH,  # only after launch_token
+        "password: password",
+        "token: ${T:+hunter2}",  # an alternative value is a value
+        "/* password: hunter2 */",  # a comment with a value in it
+        "# token: hunter2",
+        "password: correct horse battery staple",  # a passphrase of plain words
+    ],
+)
+def test_the_exceptions_are_narrow(line):
+    assert secretscan.find(line, None, strict=False, shape=True), line

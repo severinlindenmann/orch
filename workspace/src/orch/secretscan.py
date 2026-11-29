@@ -197,21 +197,22 @@ def _looks_secret(word: str) -> bool:
 # by its default), a placeholder (`changeme`, `<your-token>`, `your-token-here`, `xxxx`, `...`), a type
 # (`token: string (required)`), the name of a setting or a header (`token_env = "FERN_API_TOKEN"`,
 # `["FERN_API_TOKEN", "FERN_ADMIN_TOKEN"]`, `X-Fern-Token`), a nested key (`api_token:` then `file: ./x`),
-# a test result after `pass:` (`pass: 12`, `PASS: test_signin`, `PASS: link opens the page`) and the
-# one-time sign-in token of a link (`launch_token=...`, single use, gone in minutes). In a comment of a
-# file (`#`, `//`, `/* */`, `<!-- -->`, `;`, `--`, doc comments) the value is read like code (_literal): a
-# list of names is no value, a quoted text or a random-looking word is. Everything else stays a value:
-# `password: hunter2`, `API_TOKEN=s3cr3t...`, `token = "abc123"`, `# password=hunter2` (a commented-out
-# setting). Every token pattern, the spaced and flag values and the stored-key check are unchanged.
+# a test result after `pass:` (`pass: 12`, `PASS: test_signin`, `PASS: link opens the page`), the
+# one-time sign-in token of a link (`launch_token=<pagelaunch token>`, single use, gone in minutes) and
+# prose (`api_key: read from FERN_API_KEY`, `Password: shown in the log once`). A comment (`#`, `//`, `/* */`,
+# doc comments) is read by the same rule, so a comment that names keys passes and a value in it does not.
+# Everything else stays a value: `password: hunter2`, `API_TOKEN=s3cr3t...`, `token = "abc123"`,
+# `# password=hunter2`, `${X:-hunter2}`. Every token pattern, the spaced and flag values and the stored-key
+# check are unchanged; program code is read by _literal (CODE_SUFFIXES).
 _REF = re.compile(
-    r"\$\{([A-Za-z_]\w*+)(?:(:?[-=?+])([^}\n]*+))?\}|\$[A-Za-z_]\w*+|%[A-Za-z_]\w*+%|\{\{[^}\n]*+\}\}"
-    r"|<[^<>\n]++>|/run/secrets/[\w./-]++"
+    r"\$\{([A-Za-z_]\w*+)(?:(:?[-=?+])([^}\n]*+))?\}|\$[A-Z_][A-Z0-9_]*+(?![\w$])|%[A-Za-z_]\w*+%"
+    r"|\{\{[^}\n]*+\}\}|<[A-Za-z][A-Za-z _-]*+>|/run/secrets/[\w./-]++"
 )
 _REF_AT = re.compile(r"[\"'`]?+(?:" + _REF.pattern + ")")
 _PLACEHOLDER_WORD = re.compile(
     r"(?i)(?:change[-_ ]?me|replace[-_ ]?me|set[-_ ]?me|fill[-_ ]?me[-_ ]?in|x{3,}+|\*{3,}+|\.{3,}+|…"
     r"|todo|tbd|fixme|example[\w-]*+|placeholder|redacted|dummy|n/a|-"
-    r"|(?:your|my|insert|enter|put)[-_ ][\w -]*+|\[[^\]\n]*+\])"
+    r"|your[-_ ][A-Za-z_ -]*+|(?:insert|enter|put)[-_ ][A-Za-z_ -]*+[-_ ]here|\[[A-Za-z _-]++\])"
 )
 _TYPE_WORDS = frozenset(
     "string str text int integer number float bool boolean bytes object array list map dict none null nil"
@@ -221,12 +222,14 @@ _ENV_NAME = r"[\"'`]?+[A-Z][A-Z0-9]*+(?:_[A-Z0-9]++)++[\"'`]?+"
 _NAMES = re.compile(rf"[\[(]?+\s*+{_ENV_NAME}(?:\s*+,\s*+{_ENV_NAME})*+\s*+,?+\s*+[\])]?+")
 _HEADER = re.compile(r"(?i)x-[a-z0-9]++(?:-[a-z0-9]++)*+")
 _NESTED_KEY = re.compile(r"[\w.-]++:(?:\s|\Z)")
-_PASS_RESULT = re.compile(r"\d++(?:\s*+/\s*+\d++)?+(?:\s|,|\Z)|test\w*+|\S++\s++\S")
-_COMMENT = re.compile(r"\A\s*+(?:#|//|/\*|\*|<!--|;|--\s)|(?:\A|\s)(?:#|//|/\*|<!--)")
+# a test result after `pass:`: a small count, a count of all (3/3), a test's name, or three or more words
+_PASS_RESULT = re.compile(
+    r"(?:\d{1,3}+|\d++\s*+/\s*+\d++)(?=[\s,;]|\Z)|test[\w:.\[\]/-]*+(?=\s|\Z)|\S++\s++\S++\s++\S"
+)
+_LAUNCH_TOKEN = re.compile(r"[A-Za-z0-9_-]{32}(?=[\s&\"'`]|\Z)")  # pagelaunch: secrets.token_urlsafe(24)
 _PROSE_WORDS = frozenset(
     "the a an is are was were in on of to from for with when never not no once and or by at it be".split()
 )
-PROSE_SUFFIXES = frozenset(".md .markdown .txt .rst .log .adoc".split())  # `#` is a heading there
 
 
 def _quoted(v: str) -> tuple[str, str] | None:
@@ -246,11 +249,16 @@ def _names_a_value(v: str) -> bool:
     if not v:
         return True
     if (r := _REF.fullmatch(v)) is not None:
-        return r.group(2) not in ("-", ":-", "=", ":=") or not _value_shape(r.group(3) or "")
+        return r.group(2) not in ("-", ":-", "=", ":=", "+", ":+") or not _value_shape(r.group(3) or "")
     if _PLACEHOLDER_WORD.fullmatch(v) or _NAMES.fullmatch(v) or _HEADER.fullmatch(v):
         return True
-    if _IDENT.fullmatch(v) and not any(c.isdigit() for c in v) and phone_view.secret_name(v):
-        return True  # "api_key", "token": the name of a field, not its value
+    if (
+        _IDENT.fullmatch(v)
+        and "_" in v.strip("_")
+        and not any(c.isdigit() for c in v)
+        and phone_view.secret_name(v)
+    ):
+        return True  # "api_key", "auth_token": the name of a field, not its value ("secret" alone is one)
     return re.split(r"[\s,(|]", v, maxsplit=1)[0].lower() in _TYPE_WORDS
 
 
@@ -267,18 +275,16 @@ def _value_shape(value: str) -> bool:
     return not _names_a_value(first.rstrip(",;"))
 
 
-def _judge(t: str, hit, at: int, start: int, code: bool, comments: bool) -> bool:
-    """Is one `name: value` hit of the line t (the name at t[at:], the value at t[start:]) a secret?"""
+def _judge(t: str, hit, start: int, code: bool) -> bool:
+    """Is one `name: value` hit of the line t (the value at t[start:]) a secret?"""
     name, sep = hit.group(1), hit.group(2).strip()
     words = re.split(r"[_.-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
-    if "launch" in words:
+    if words[-2:] == ["launch", "token"] and _LAUNCH_TOKEN.match(t, start + (t[start : start + 1] in "\"'`")):
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
     if name.casefold() == "pass" and sep == ":" and _PASS_RESULT.match(t, start):
         return False  # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens
     if code:
         return _literal(t[start:])
-    if comments and hit.group(2) != "=" and _COMMENT.search(t, 0, at) is not None:
-        return _literal(t[start:])  # a comment that names keys (a commented-out NAME=value is a setting)
     value = hit.group(3)
     words_after = value.split()
     if sep == ":" and len(words_after) >= 3 and _quoted(value.strip()) is None:
@@ -286,12 +292,12 @@ def _judge(t: str, hit, at: int, start: int, code: bool, comments: bool) -> bool
 
         if phone_view._PASSWORD_WORD.search(phone_view._last_word(name)) is None:
             return False  # words after a label that is no password word: prose (api_key: read from X)
-        if len(words_after) >= 4 and not _PROSE_WORDS.isdisjoint(w.lower() for w in words_after):
+        if not _PROSE_WORDS.isdisjoint(w.lower() for w in words_after):
             return False  # a sentence (Password: shown in the log once), not a passphrase of random words
     return _value_shape(value)
 
 
-def _kv_shape(t: str, code: bool = False, comments: bool = False) -> bool:
+def _kv_shape(t: str, code: bool = False) -> bool:
     """Does a line hold a secret name whose value has a value's shape (_judge)? Each secret name is looked
     at; the scan goes on inside a value that is none (`f(secret: &[u8], token: "x")`)."""
     from orch import phone_view
@@ -302,7 +308,7 @@ def _kv_shape(t: str, code: bool = False, comments: bool = False) -> bool:
         if hit is None:
             return False
         start = hit.end() - len(hit.group(3))  # where the value starts, in t[pos:]
-        if _judge(t, hit, pos + hit.start(), pos + start, code, comments):
+        if _judge(t, hit, pos + start, code):
             return True
         ref = None if code else _REF_AT.match(t, pos + start)  # ${API_TOKEN:-}: no new name inside it
         pos = ref.end() if ref is not None else pos + max(start, 1)
@@ -347,7 +353,6 @@ def find(
     labels: bool = True,
     code: bool = False,
     shape: bool = False,
-    comments: bool = False,
 ) -> list[dict]:
     """[{kind, line}] (line from 1, one entry per kind and line), in text order. Pattern kinds first, then any
     other line the phone view's scrub would change (key=value, spaced values, flag values), then lines that
@@ -358,8 +363,8 @@ def find(
     whose pixel runs were proven (pngpixels), which then get the full rules in their label_view (passes).
     With code=True (a file of program code in a file scan, is_code) a secret name counts only when its value
     is a literal (_literal). With shape=True (every file scan and every text saved or sent, ORCH-2511) a
-    secret name counts only when its value has a value's shape (_value_shape); comments=True (a file that is
-    no prose) reads a value inside a comment like code. Every other detector is unchanged."""
+    secret name counts only when its value has a value's shape (_value_shape). Every other detector is
+    unchanged."""
     from orch import phone_view
 
     found: dict[tuple[int, str], None] = {}
@@ -381,7 +386,7 @@ def find(
             forms = (raw, phone_view._clean_full(raw), unicodedata.normalize("NFKC", raw))
             if code or shape:  # ORCH-2499/2511: a secret name counts only with a value of a value's shape
                 hit = any(
-                    phone_view._scrub_text(f, kv=False) != f or _kv_shape(f, code, comments)
+                    phone_view._scrub_text(f, kv=False) != f or _kv_shape(f, code)
                     for f in dict.fromkeys(forms)
                 )
             else:
@@ -631,9 +636,7 @@ def _text_lines(view: str) -> str:
     return "\n".join(out)
 
 
-def _scan_bytes(
-    data: bytes, root: Path | None, strict: bool = False, code: bool = False, comments: bool = False
-) -> list[dict]:
+def _scan_bytes(data: bytes, root: Path | None, strict: bool = False, code: bool = False) -> list[dict]:
     """The hits of the first window and reading that has any, lines counted from the file's start."""
     from orch import pngpixels
 
@@ -646,9 +649,7 @@ def _scan_bytes(
                 if text_only:
                     found = find(text, root, strict=strict, labels=False) or find(_text_lines(text))
                 else:
-                    found = find(
-                        text, root, strict=strict, labels=labels, code=code, shape=True, comments=comments
-                    )
+                    found = find(text, root, strict=strict, labels=labels, code=code, shape=True)
                 if found:
                     line0 = blob.count(b"\n", 0, start)
                     return [{**f, "line": f["line"] + line0} for f in found]
@@ -671,15 +672,14 @@ def refuse_if_secret(
     runs are kept from the label rules only (passes). A zip, gzip or tar is scanned inside as well.
     strict: as in refuse_if_secret_in. name: the file's name; a file of program code (is_code) is read with
     find(code=True), only the file itself, never what is unpacked from it. Every file is read with the
-    value-shape rule (find(shape=True)); one that is no prose (PROSE_SUFFIXES) with its comments read as code.
-    The refusal names the file and the line (ORCH-2511), never the value."""
+    value-shape rule (find(shape=True)). The refusal names the file and the line (ORCH-2511), never the
+    value."""
     found: list[dict] = []
     inside = False
-    named = bool(name) and Path(str(name)).suffix.lower() not in PROSE_SUFFIXES
     try:
         for blob in _unpacked(data, [_UNPACK_LIMIT]):
             own = blob is data
-            found = _scan_bytes(blob, root, strict, code=is_code(name) and own, comments=named and own)
+            found = _scan_bytes(blob, root, strict, code=is_code(name) and own)
             if found:
                 inside = not own
                 break
