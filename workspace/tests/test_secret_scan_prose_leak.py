@@ -29,6 +29,12 @@ LEAKS = [
     f"secret: {HEX24} is the new one",
     f"db_password: {MIXED} on the box",
     f"PASS: {MIXED} for root",
+    # a letters-only password after a password word, and a value dressed as a path (security hook, ORCH-2544)
+    "password: Sunshine for the admin account",
+    "password: summer for root",
+    "password: /hunter2 for the admin account",
+    f"api_key: ./{HEX20[:10]}.{HEX20[10:]} from the vault",
+    f"token: /{HEX24} on prod server",
 ]
 
 
@@ -62,6 +68,10 @@ PROSE = [
     "PASS: test_signin took 2s",
     "password: <your password> for the admin account",
     "token: ${API_TOKEN} for the staging box",
+    "password: rotated in the vault last week",
+    "password: stored in the keychain, never here",
+    "db_password: read from /run/secrets/db_password at start",
+    "password: ./secrets/db_password.txt is mounted at start",
 ]
 
 

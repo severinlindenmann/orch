@@ -199,8 +199,8 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   `%X%`, `/run/secrets/x`; a `${X:-default}` by its default), a placeholder (`changeme`, `<your-token>`, `xxxx`), a
   type, the name of a setting or header (`"FERN_API_TOKEN"`, `X-Fern-Token`), a `pass:` test result and a one-time
   sign-in token (`launch_token=<one-time token>`) are no value; nor is prose after a label. ORCH-2544: words after a label
-  are prose only when the first of them is a plain word (letters, a short number, a file path); a value followed by
-  words (`password: <password> for the admin account`, `pass: <password> for root`) is refused. Comments are read by the
+  are prose only when the first of them is a plain word (letters, a short number, a file path of letter pieces; after
+  a password word only a word that reads like a sentence: `shown`, `stored`, `read`); a value followed by words (`password: <password> for the admin account`, `pass: <password> for root`) is refused. Comments are read by the
   same rule, so one that names keys passes. ORCH-2518: `$(command)`, `$name`, `{token}`, an angle placeholder with
   more in it (`<base64(user:password)>`; not a random-looking word in brackets) and a cut example (`eyJ...`) are
   references or placeholders too; a `${X:-default}` whose default is letters only with a test word in it (`gps-test`,

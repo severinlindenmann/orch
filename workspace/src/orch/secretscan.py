@@ -263,15 +263,35 @@ _PLAIN_WORD = re.compile(
     r"[(\[]?+(?:[A-Za-z][a-z]{0,19}+(?:-[a-z]{1,20}+)*+|[A-Z]{1,12}+|\d{1,2}+)[.,;:!?)\]]*+"
 )
 _FILE_PATH = re.compile(r"(?:~|\.{1,2}+)?+/[\w.-]++(?:/[\w.-]++)*+[.,;:)]*+")
+_PATH_PIECE = re.compile(r"[A-Za-z]{0,20}+")  # a piece of a path between / . _ -: letters only
+# after a password word a letters-only first word is a sentence only when it reads like one: a little word, a
+# word people write there, or an -ed, -ing, -ly word (`Password: shown in the log`); `password: Sunshine for
+# root` is a value
+_SENTENCE_WORDS = _PROSE_WORDS | frozenset(
+    "read shown given written taken hidden seen set sent kept see same only via must should will can comes"
+    " lives goes has needs stays changes also still now then here there this that its your our their".split()
+)
+_SENTENCE_END = re.compile(r"[a-z]{2,}(?:ed|ing|ly)")
 
 
-def _prose_start(word: str) -> bool:
-    """Is the first word after a label a plain word that starts a sentence, not a value (_PLAIN_WORD)?"""
-    if _PLAIN_WORD.fullmatch(word):
-        return True
+def _path_word(word: str) -> bool:
+    """A file path whose pieces are all plain letters (`./secrets/token.txt`); not `/hunter2`."""
     if _FILE_PATH.fullmatch(word) is None:
         return False
-    return not any(_looks_secret(p) for p in re.split(r"[/.]", word))
+    return all(_PATH_PIECE.fullmatch(p) for p in re.split(r"[/._~-]", word.rstrip(".,;:)")))
+
+
+def _prose_start(word: str, password: bool = False) -> bool:
+    """Is the first word after a label a plain word that starts a sentence, not a value (_PLAIN_WORD)?
+    password: the label is a password word, so a letters-only word must read like a sentence too."""
+    if _path_word(word):
+        return True
+    if _PLAIN_WORD.fullmatch(word) is None:
+        return False
+    if not password:
+        return True
+    w = word.strip("()[].,;:!?").lower()
+    return w in _SENTENCE_WORDS or _SENTENCE_END.fullmatch(w) is not None
 
 
 # ORCH-2511 (29 Nov): a text that is saved or sent (relay text, ticket note, evidence, a log or document given
@@ -477,14 +497,16 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "") -> bool:
     if _REF_AT.match(t, start) is not None:  # $(cat .token), <secret from the portal>: the whole reference
         value = t[start:]
     words_after = value.split()
-    prose = len(words_after) >= 3 and _prose_start(words_after[0])  # ORCH-2544: a value then words is a value
-    if sep == ":" and prose and _quoted(value.strip()) is None:
+    if sep == ":" and len(words_after) >= 3 and _quoted(value.strip()) is None:
         from orch import phone_view
 
-        if phone_view._PASSWORD_WORD.search(phone_view._last_word(name)) is None:
-            return False  # words after a label that is no password word: prose (api_key: read from X)
-        if not _PROSE_WORDS.isdisjoint(w.lower() for w in words_after):
-            return False  # a sentence (Password: shown in the log once), not a passphrase of random words
+        # ORCH-2544: only words that start with a plain word are prose; a value followed by words is a value
+        password = phone_view._PASSWORD_WORD.search(phone_view._last_word(name)) is not None
+        if _prose_start(words_after[0], password):
+            if not password:
+                return False  # words after a label that is no password word: prose (api_key: read from X)
+            if not _PROSE_WORDS.isdisjoint(w.lower() for w in words_after):
+                return False  # a sentence (Password: shown in the log once), not a passphrase of random words
     return _value_shape(value)
 
 
