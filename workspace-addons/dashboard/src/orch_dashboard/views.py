@@ -3,6 +3,7 @@ The dashboard never imports add-on code and never shows anything that failed the
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -45,8 +46,23 @@ _KEY = re.compile(r"^[a-z_][a-z0-9_]{0,31}$")
 COL_TYPES = ("text", "number", "duration", "date", "tone")
 
 
-def _text(v, n=200):
-    return isinstance(v, str) and 1 <= len(v) <= n and "<" not in v and ">" not in v
+def _display(container, key, n=200):
+    """Bound display text without letting one long field hide an otherwise useful page.
+
+    Check the entire string before clipping; markup beyond the limit is still refused.
+    Links, identifiers and action arguments use their own strict validators.
+    Only check_view's private copy is changed.
+    """
+    value = container.get(key) if isinstance(container, dict) else container[key]
+    if not isinstance(value, str) or not value or "<" in value or ">" in value:
+        return False
+    if len(value) > n:
+        container[key] = value[: n - 1] + "…"
+    return True
+
+
+def _opt_text(d, key, n=200):
+    return key not in d or _display(d, key, n)
 
 
 def _opt(d, k, ok):
@@ -62,7 +78,7 @@ def _link(v):
 
 
 def _chip(c):
-    return isinstance(c, dict) and _text(c.get("label"), 40) and _opt(c, "tone", _tone)
+    return isinstance(c, dict) and _display(c, "label", 40) and _opt(c, "tone", _tone)
 
 
 _OP = re.compile(r"^[a-z][a-z.]{0,31}$")
@@ -92,18 +108,18 @@ def _action(a):
 
 
 def _pagelink(v, n=40):
-    return _keys_only(v, ("label", "to")) and _text(v.get("label"), n) and _link(v.get("to"))
+    return _keys_only(v, ("label", "to")) and _display(v, "label", n) and _link(v.get("to"))
 
 
 def _meta(b):
-    return _opt(b, "meta", lambda v: _text(v, 60))
+    return _opt_text(b, "meta", 60)
 
 
 def _empty(e):
     return (
         _keys_only(e, ("title", "text", "mark", "button", "link"))
-        and _text(e.get("title"), 60)
-        and _opt(e, "text", _text)
+        and _display(e, "title", 60)
+        and _opt_text(e, "text")
         and e.get("mark", "arrow") in ("arrow", "repeat", "dash")
         and _opt(e, "button", _pagelink)
         and _opt(e, "link", _pagelink)
@@ -122,7 +138,7 @@ def _header(h):
 def _button(b):
     return (
         _keys_only(b, ("label", "action"))
-        and _text(b.get("label"), 30)
+        and _display(b, "label", 30)
         and _action(b.get("action"))
         and not b["action"].get("args")
     )
@@ -134,11 +150,15 @@ def _detail_ok(d):
         return False
     return (
         _keys_only(d, ("label", "value", "lines", "tone", "copy"))
-        and _text(d.get("label"), 30)
-        and _opt(d, "value", _text)
+        and _display(d, "label", 30)
+        and _opt_text(d, "value")
         and _opt(d, "tone", _tone)
         and _opt(d, "copy", lambda v: isinstance(v, bool))
-        and _opt(d, "lines", lambda v: isinstance(v, list) and len(v) <= 5 and all(_text(x) for x in v))
+        and _opt(
+            d,
+            "lines",
+            lambda v: isinstance(v, list) and len(v) <= 5 and all(_display(v, i) for i in range(len(v))),
+        )
     )
 
 
@@ -147,8 +167,8 @@ def _ticket_ref_ok(t):
         _keys_only(t, ("id", "key", "title", "status"))
         and isinstance(t.get("id"), str)
         and bool(re.match(r"^t_[a-z0-9]{6,16}$", t["id"]))
-        and _text(t.get("title"))
-        and _opt(t, "key", lambda v: _text(v, 24))
+        and _display(t, "title")
+        and _opt_text(t, "key", 24)
         and _opt(t, "status", _chip)
     )
 
@@ -157,8 +177,8 @@ def _toggle_ok(t):
     return (
         _keys_only(t, ("on", "label", "text", "action"))
         and isinstance(t.get("on"), bool)
-        and _text(t.get("label"), 60)
-        and ("text" not in t or _text(t.get("text"), 24))
+        and _display(t, "label", 60)
+        and ("text" not in t or _display(t, "text", 24))
         and _action(t.get("action"))
     )
 
@@ -166,9 +186,9 @@ def _toggle_ok(t):
 def _row_action_ok(a):
     return (
         _keys_only(a, ("label", "action", "confirm", "tone"))
-        and _text(a.get("label"), 30)
+        and _display(a, "label", 30)
         and _action(a.get("action"))
-        and _opt(a, "confirm", lambda v: _text(v, 80))
+        and _opt_text(a, "confirm", 80)
         and a.get("tone", "neutral") in ("neutral", "bad")
     )
 
@@ -196,23 +216,23 @@ _SPLIT_ID = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,63}$")
 
 
 def _lines_ok(v, lo, hi):
-    return isinstance(v, list) and lo <= len(v) <= hi and all(_text(x) for x in v)
+    return isinstance(v, list) and lo <= len(v) <= hi and all(_display(v, i) for i in range(len(v)))
 
 
 def _confirm_ok(c):
     """Ask once before a split button is sent (a job marked important, ORCH-641): title, lines, Keep label."""
     return (
         _keys_only(c, ("title", "lines", "keep"))
-        and _text(c.get("title"), 80)
+        and _display(c, "title", 80)
         and _lines_ok(c.get("lines"), 1, 5)
-        and _opt(c, "keep", lambda v: _text(v, 30))
+        and _opt_text(c, "keep", 30)
     )
 
 
 def _split_button_ok(b):
     return (
         _keys_only(b, ("label", "action", "link", "primary", "confirm"))
-        and _text(b.get("label"), 30)
+        and _display(b, "label", 30)
         and _opt(b, "action", _action)
         and _opt(b, "link", _link)
         and _opt(b, "primary", lambda v: isinstance(v, bool))
@@ -227,8 +247,8 @@ def _buttons_ok(v, lo, hi):
 def _fact_ok(f):
     return (
         _keys_only(f, ("label", "value", "tone", "link", "switch"))
-        and _text(f.get("label"), 30)
-        and _opt(f, "value", _text)
+        and _display(f, "label", 30)
+        and _opt_text(f, "value")
         and _opt(f, "tone", _tone)
         and _opt(f, "link", _link)
         and _opt(f, "switch", _toggle_ok)
@@ -240,30 +260,30 @@ def _panel_ok(p):
     conf = danger.get("confirm") if isinstance(danger, dict) else None
     return (
         _keys_only(p, ("text", "buttons", "facts", "note", "log", "danger"))
-        and _opt(p, "text", _text)
+        and _opt_text(p, "text")
         and _opt(p, "buttons", lambda v: _buttons_ok(v, 0, 4))
         and _opt(p, "facts", lambda v: isinstance(v, list) and len(v) <= 12 and all(map(_fact_ok, v)))
-        and _opt(p, "note", _text)
+        and _opt_text(p, "note")
         and (
             log is None
             or (
                 _keys_only(log, ("title", "lines", "empty"))
                 and _lines_ok(log.get("lines"), 0, 100)
-                and _opt(log, "title", lambda v: _text(v, 40))
-                and _opt(log, "empty", _text)
+                and _opt_text(log, "title", 40)
+                and _opt_text(log, "empty")
             )
         )
         and (
             danger is None
             or (
                 _keys_only(danger, ("label", "note", "action", "confirm"))
-                and _text(danger.get("label"), 30)
-                and _opt(danger, "note", _text)
+                and _display(danger, "label", 30)
+                and _opt_text(danger, "note")
                 and _action(danger.get("action"))
                 and _keys_only(conf, ("title", "lines", "keep"))
-                and _text(conf.get("title"), 80)
+                and _display(conf, "title", 80)
                 and _lines_ok(conf.get("lines"), 1, 5)
-                and _opt(conf, "keep", lambda v: _text(v, 30))
+                and _opt_text(conf, "keep", 30)
             )
         )
     )
@@ -275,15 +295,15 @@ def _split_item_ok(it):
         _keys_only(it, ("id", "title", "state", "action", "question", "panel"))
         and isinstance(it.get("id"), str)
         and bool(_SPLIT_ID.match(it["id"]))
-        and _text(it.get("title"), 80)
+        and _display(it, "title", 80)
         and _chip(it.get("state"))
         and _opt(it, "action", _split_button_ok)
         and (
             q is None
             or (
                 _keys_only(q, ("title", "text", "buttons"))
-                and _text(q.get("title"), 80)
-                and _opt(q, "text", _text)
+                and _display(q, "title", 80)
+                and _opt_text(q, "text")
                 and _buttons_ok(q.get("buttons"), 1, 3)
             )
         )
@@ -296,14 +316,14 @@ def _split_ok(b):
     groups = b.get("groups")
     return (
         _keys_only(b, ("type", "title", "param", "empty", "groups"))
-        and _opt(b, "title", lambda v: _text(v, 60))
+        and _opt_text(b, "title", 60)
         and _opt(b, "param", lambda v: isinstance(v, str) and bool(re.match(r"^[a-z]{1,12}$", v)))
         and _opt(b, "empty", _empty)
         and isinstance(groups, list)
         and len(groups) <= 4
         and all(
             _keys_only(g, ("title", "meta", "items"))
-            and _text(g.get("title"), 60)
+            and _display(g, "title", 60)
             and _meta(g)
             and isinstance(g.get("items"), list)
             and len(g["items"]) <= 50
@@ -325,19 +345,19 @@ def _chart_ok(b):
     labels, series = b.get("labels"), b.get("series")
     return (
         _keys_only(b, ("type", "title", "meta", "span", "labels", "series", "stacked", "empty"))
-        and _opt(b, "title", lambda v: _text(v, 60))
+        and _opt_text(b, "title", 60)
         and _meta(b)
         and b.get("span", "half") == "half"
         and _opt(b, "stacked", lambda v: isinstance(v, bool))
         and _opt(b, "empty", _empty)
         and isinstance(labels, list)
         and 1 <= len(labels) <= 31
-        and all(_text(x, 16) for x in labels)
+        and all(_display(labels, i, 16) for i in range(len(labels)))
         and isinstance(series, list)
         and 1 <= len(series) <= 3
         and all(
             _keys_only(x, ("name", "tone", "values"))
-            and _text(x.get("name"), 24)
+            and _display(x, "name", 24)
             and _opt(x, "tone", _tone)
             and isinstance(x.get("values"), list)
             and len(x["values"]) == len(labels)  # one number per label: a short series is not drawn as zeros
@@ -350,9 +370,9 @@ def _chart_ok(b):
 def _flow_item_ok(it):
     return (
         _keys_only(it, ("label", "place", "hint", "tone", "link"))
-        and _text(it.get("label"), 24)
+        and _display(it, "label", 24)
         and _opt(it, "place", lambda v: _int(v) and 1 <= v <= 999)
-        and _opt(it, "hint", _text)
+        and _opt_text(it, "hint")
         and _opt(it, "tone", _tone)
         and _opt(it, "link", _link)
     )
@@ -362,9 +382,9 @@ def _flow_stage_ok(s):
     keys = ("label", "value", "text", "tone", "active", "items", "more", "progress", "bars", "bars_label")
     return (
         _keys_only(s, keys)
-        and _text(s.get("label"), 30)
-        and _text(s.get("value"), 40)
-        and _opt(s, "text", _text)
+        and _display(s, "label", 30)
+        and _display(s, "value", 40)
+        and _opt_text(s, "text")
         and _opt(s, "tone", _tone)
         and _opt(s, "active", lambda v: isinstance(v, bool))
         and _opt(s, "items", lambda v: isinstance(v, list) and len(v) <= 30 and all(map(_flow_item_ok, v)))
@@ -377,7 +397,7 @@ def _flow_stage_ok(s):
                 and _num(p.get("value"))
                 and _num(p.get("max"))
                 and p["max"] > 0
-                and _text(p.get("label"))
+                and _display(p, "label")
             ),
         )
         and _opt(
@@ -390,12 +410,12 @@ def _flow_stage_ok(s):
                     _keys_only(x, ("value", "tone", "hint"))
                     and _num(x.get("value"))
                     and _opt(x, "tone", _tone)
-                    and _opt(x, "hint", _text)
+                    and _opt_text(x, "hint")
                     for x in v
                 )
             ),
         )
-        and _opt(s, "bars_label", _text)
+        and _opt_text(s, "bars_label")
     )
 
 
@@ -403,7 +423,7 @@ def _flow_ok(b):
     stages = b.get("stages")
     return (
         _keys_only(b, ("type", "title", "link", "meta", "stages"))
-        and _text(b.get("title"), 60)
+        and _display(b, "title", 60)
         and _opt(b, "link", _link)
         and _meta(b)
         and isinstance(stages, list)
@@ -417,14 +437,14 @@ def _block_ok(b) -> bool:
     if t == "stat":
         v = b.get("value")
         return (
-            _text(b.get("label"), 40)
-            and (_text(v, 24) or (isinstance(v, (int, float)) and not isinstance(v, bool)))
+            _display(b, "label", 40)
+            and (_display(b, "value", 24) or (isinstance(v, (int, float)) and not isinstance(v, bool)))
             and _opt(b, "tone", _tone)
         )
     if t == "list":
         items = b.get("items")
         return (
-            _text(b.get("title"), 60)
+            _display(b, "title", 60)
             and isinstance(items, list)
             and len(items) <= 50
             and _opt(b, "more", _int)
@@ -439,10 +459,16 @@ def _block_ok(b) -> bool:
                     i,
                     ("title",),
                     lambda i: (
-                        _text(i["title"])
-                        and _opt(i, "subtitle", _text)
+                        _display(i, "title")
+                        and _opt_text(i, "subtitle")
                         and _opt(
-                            i, "meta", lambda m: isinstance(m, list) and len(m) <= 3 and all(map(_text, m))
+                            i,
+                            "meta",
+                            lambda m: (
+                                isinstance(m, list)
+                                and len(m) <= 3
+                                and all(_display(m, i) for i in range(len(m)))
+                            ),
                         )
                         and _opt(
                             i, "chips", lambda c: isinstance(c, list) and len(c) <= 6 and all(map(_chip, c))
@@ -456,7 +482,7 @@ def _block_ok(b) -> bool:
     if t == "calendar":
         days = b.get("days")
         return (
-            _opt(b, "title", lambda v: _text(v, 60))
+            _opt_text(b, "title", 60)
             and _meta(b)
             and isinstance(days, list)
             and len(days) <= 14
@@ -471,10 +497,10 @@ def _block_ok(b) -> bool:
                         i,
                         ("title",),
                         lambda i: (
-                            _text(i["title"], 80)
+                            _display(i, "title", 80)
                             and _opt(i, "time", lambda v: isinstance(v, str) and bool(_HM.match(v)))
-                            and _opt(i, "every", lambda v: _text(v, 24))
-                            and _opt(i, "note", lambda v: _text(v, 60))
+                            and _opt_text(i, "every", 24)
+                            and _opt_text(i, "note", 60)
                         ),
                     )
                     for i in d["items"]
@@ -485,7 +511,7 @@ def _block_ok(b) -> bool:
     if t == "timeline":
         items = b.get("items")
         return (
-            _opt(b, "title", lambda v: _text(v, 60))
+            _opt_text(b, "title", 60)
             and _meta(b)
             and isinstance(items, list)
             and len(items) <= 50
@@ -493,7 +519,7 @@ def _block_ok(b) -> bool:
                 _item_ok(
                     i,
                     ("at", "text"),
-                    lambda i: isinstance(i["at"], str) and bool(_TIME.match(i["at"])) and _text(i["text"]),
+                    lambda i: isinstance(i["at"], str) and bool(_TIME.match(i["at"])) and _display(i, "text"),
                 )
                 for i in items
             )
@@ -501,7 +527,7 @@ def _block_ok(b) -> bool:
     if t == "chips":
         items = b.get("items")
         return (
-            _opt(b, "title", lambda v: _text(v, 60))
+            _opt_text(b, "title", 60)
             and _meta(b)
             and isinstance(items, list)
             and len(items) <= 30
@@ -514,7 +540,7 @@ def _block_ok(b) -> bool:
         ):
             return False
         if not (
-            _opt(b, "title", lambda v: _text(v, 60))
+            _opt_text(b, "title", 60)
             and _opt(b, "more", _int)
             and _meta(b)
             and _opt(b, "compact", lambda v: isinstance(v, bool))
@@ -526,7 +552,7 @@ def _block_ok(b) -> bool:
             isinstance(c, dict)
             and isinstance(c.get("key"), str)
             and _KEY.match(c["key"])
-            and _text(c.get("label"), 24)
+            and _display(c, "label", 24)
             and c.get("type") in COL_TYPES
             for c in cols
         ):
@@ -535,7 +561,7 @@ def _block_ok(b) -> bool:
             isinstance(r, dict)
             and isinstance(r.get("cells"), dict)
             and _opt(r, "link", _link)
-            and _opt(r, "subtitle", _text)
+            and _opt_text(r, "subtitle")
             and _opt(r, "links", lambda v: _by_key(v, _link))
             and _opt(r, "tones", lambda v: _by_key(v, _tone))
             and _opt(r, "toggle", _toggle_ok)
@@ -544,7 +570,11 @@ def _block_ok(b) -> bool:
             )
             and all(
                 _KEY.match(str(k))
-                and (v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)) or _text(v))
+                and (
+                    v is None
+                    or (isinstance(v, (int, float)) and not isinstance(v, bool))
+                    or _display(r["cells"], k)
+                )
                 for k, v in r["cells"].items()
             )
             for r in rows
@@ -554,19 +584,19 @@ def _block_ok(b) -> bool:
     if t == "flow":
         return _flow_ok(b)
     if t == "footnote":
-        return _keys_only(b, ("type", "text", "link")) and _text(b.get("text")) and _opt(b, "link", _pagelink)
+        return _keys_only(b, ("type", "text", "link")) and _display(b, "text") and _opt(b, "link", _pagelink)
     if t == "settings":
         rows = b.get("rows")
         return (
             _keys_only(b, ("type", "title", "rows"))
-            and _text(b.get("title"), 60)
+            and _display(b, "title", 60)
             and isinstance(rows, list)
             and 1 <= len(rows) <= 12
             and all(
                 _keys_only(r, ("label", "value", "note", "tone", "button"))
-                and _text(r.get("label"), 30)
-                and _text(r.get("value"), 120)
-                and _opt(r, "note", _text)
+                and _display(r, "label", 30)
+                and _display(r, "value", 120)
+                and _opt_text(r, "note")
                 and _opt(r, "tone", _tone)
                 and _opt(r, "button", _row_button)
                 for r in rows
@@ -582,12 +612,12 @@ def _block_ok(b) -> bool:
         opts = b.get("options")
         return (
             _keys_only(b, ("type", "title", "options"))
-            and _text(b.get("title"), 60)
+            and _display(b, "title", 60)
             and isinstance(opts, list)
             and 2 <= len(opts) <= 5
             and all(
                 _keys_only(o, ("label", "selected", "action", "link"))
-                and _text(o.get("label"), 60)
+                and _display(o, "label", 60)
                 and isinstance(o.get("selected"), bool)
                 and _opt(o, "action", _action)
                 and _opt(o, "link", _link)
@@ -627,8 +657,8 @@ def _contact_ok(c):
         )
         and isinstance(c.get("id"), str)
         and bool(_PEER.match(c["id"]))
-        and _text(c.get("name"), 60)
-        and _opt(c, "relay_name", lambda v: _text(v, 60))
+        and _display(c, "name", 60)
+        and _opt_text(c, "relay_name", 60)
         and c.get("kind") in ("workspace", "phone")
         and c.get("state") in TRUST_STATES
         and _fp(c.get("fingerprint"))
@@ -646,13 +676,13 @@ def _contacts_ok(b):
     items, own = b.get("items"), b.get("own")
     return (
         _keys_only(b, ("type", "title", "own", "items"))
-        and _opt(b, "title", lambda v: _text(v, 60))
+        and _opt_text(b, "title", 60)
         and (
             own is None
             or (
                 _keys_only(own, ("name", "fingerprint"))
                 and _fp(own.get("fingerprint"))
-                and _opt(own, "name", lambda v: _text(v, 60))
+                and _opt_text(own, "name", 60)
             )
         )
         and isinstance(items, list)
@@ -672,15 +702,13 @@ def _message_ok(m):
         and isinstance(m.get("id"), str)
         and bool(_MID.match(m["id"]))
         and m.get("who") in ("you", "them")
-        and _text(m.get("at"), 40)
-        and _opt(m, "text", _text)
+        and _display(m, "at", 40)
+        and _opt_text(m, "text")
         and _opt(
             m,
             "file",
             lambda f: (
-                _keys_only(f, ("name", "size"))
-                and _text(f.get("name"), 120)
-                and _opt(f, "size", lambda v: _text(v, 20))
+                _keys_only(f, ("name", "size")) and _display(f, "name", 120) and _opt_text(f, "size", 20)
             ),
         )
         and _opt(
@@ -688,13 +716,13 @@ def _message_ok(m):
             "task",
             lambda t: (
                 _keys_only(t, ("title", "from", "note"))
-                and _text(t.get("title"))
-                and _opt(t, "from", lambda v: _text(v, 24))
-                and _opt(t, "note", _text)
+                and _display(t, "title")
+                and _opt_text(t, "from", 24)
+                and _opt_text(t, "note")
             ),
         )
         and _opt(m, "state", _chip)
-        and _opt(m, "note", lambda v: _text(v, 60))
+        and _opt_text(m, "note", 60)
     )
 
 
@@ -704,11 +732,11 @@ def _conversation_ok(c):
         _keys_only(c, ("id", "name", "about", "last", "badge", "offline", "messages"))
         and isinstance(c.get("id"), str)
         and bool(_WS.match(c["id"]))
-        and _text(c.get("name"), 60)
-        and _opt(c, "about", lambda v: _text(v, 80))
-        and _opt(c, "last", lambda v: _text(v, 60))
+        and _display(c, "name", 60)
+        and _opt_text(c, "about", 80)
+        and _opt_text(c, "last", 60)
         and _opt(c, "badge", _chip)
-        and _opt(c, "offline", _text)
+        and _opt_text(c, "offline")
         and isinstance(msgs, list)
         and len(msgs) <= 30
         and all(map(_message_ok, msgs))
@@ -719,7 +747,7 @@ def _conversations_ok(b):
     items = b.get("items")
     return (
         _keys_only(b, ("type", "title", "items"))
-        and _opt(b, "title", lambda v: _text(v, 60))
+        and _opt_text(b, "title", 60)
         and isinstance(items, list)
         and len(items) <= 12
         and all(map(_conversation_ok, items))
@@ -727,7 +755,7 @@ def _conversations_ok(b):
 
 
 def _row_button(b):
-    return _keys_only(b, ("label", "action")) and _text(b.get("label"), 30) and _action(b.get("action"))
+    return _keys_only(b, ("label", "action")) and _display(b, "label", 30) and _action(b.get("action"))
 
 
 def _int(v):
@@ -754,7 +782,8 @@ def _zones(z):
 
 
 def check_view(v) -> dict | None:
-    """Return the view with unknown block types dropped, or None when it breaks the contract."""
+    """Clip display text, drop unknown blocks, or return None for other contract violations."""
+    v = copy.deepcopy(v)
     if not (
         isinstance(v, dict)
         and v.get("schema") == "orch.addon-view/1"
@@ -762,7 +791,7 @@ def check_view(v) -> dict | None:
         and _TIME.match(v["generated_at"])
         and isinstance(v.get("blocks"), list)
         and len(v["blocks"]) <= 20
-        and _opt(v, "notice", _text)
+        and _opt_text(v, "notice")
         and _opt(v, "notice_tone", _tone)
         and _opt(v, "button", _button)
         and _opt(v, "header", _header)

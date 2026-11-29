@@ -1335,3 +1335,38 @@ def test_env_piped_value_is_for_one_name(proj, run, pub, monkeypatch):
     monkeypatch.setattr(sys, "stdin", _Pipe("v"))
     code, out, err = run("publish", "env", "set", "weekly-report", "A", "B")
     assert code == 2 and "one variable" in out + err
+
+
+@pytest.mark.parametrize("length", [200, 201, 300])
+def test_publish_with_app_and_long_footnote_stays_visible(tmp_path, monkeypatch, length):
+    from jsonschema import Draft202012Validator
+
+    repo = Path(__file__).resolve().parents[2]
+    monkeypatch.syspath_prepend(str(repo / "workspace-addons" / "dashboard" / "src"))
+    from orch_dashboard.views import check_view
+
+    validator = Draft202012Validator(json.loads((repo / "contracts" / "addon-view.schema.json").read_text()))
+
+    monkeypatch.setattr(publish.net, "load_service", lambda *a: {})
+    monkeypatch.setattr(
+        publish,
+        "list_all",
+        lambda *a, **kw: {
+            "files": [],
+            "apps": [{"id": "a_demo123", "name": "demo-app", "stack": "python"}],
+        },
+    )
+    original = publish.view(tmp_path)
+    assert len(publish.LINK_NOTE_WORDS) <= 200
+    validator.validate(original)
+    footnote = next(b for b in original["blocks"] if b["type"] == "footnote")
+    footnote["text"] = "x" * length
+    out = check_view(original)
+    assert out is not None
+    assert any(b.get("title") == "Apps" for b in out["blocks"])
+    assert out["header"] == original["header"]
+    assert len(out["blocks"]) == len(original["blocks"])
+    text = next(b["text"] for b in out["blocks"] if b["type"] == "footnote")
+    assert text == ("x" * 199 + "…" if length > 200 else "x" * length)
+    assert footnote["text"] == "x" * length
+    validator.validate(out)
