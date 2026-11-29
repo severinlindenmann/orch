@@ -207,10 +207,34 @@ def _looks_secret(word: str) -> bool:
 _REF = re.compile(
     r"\$\{([A-Za-z_]\w*+)(?:(:?[-=?+])([^}\n]*+))?\}|\$[A-Z_][A-Z0-9_]*+(?![\w$])|%[A-Za-z_]\w*+%"
     r"|\{\{[^}\n]*+\}\}|<[A-Za-z][A-Za-z _-]*+>|/run/secrets/[\w./-]++"
+    # ORCH-2518: $(command), {token} (a format placeholder) and an angle placeholder with more in it
+    # (<base64(user:password)>, <device id>); not one word with a digit (<s3cr3t99>, _names_a_value)
+    r"|\$\([^()\n]*+\)|\{[A-Za-z_][A-Za-z_.-]*+\}"
+    r"|<[A-Za-z][\w .:()/,+-]{0,80}+>"
 )
+# ORCH-2518: the default of a local test setting (`${DEVICE_TOKEN:-gps-test}`, `${X:-dev-token}`): words of
+# letters only, one of them says it is for tests. Only as a ${X:-default}; a bare `password = gps-test` stays.
+_TEST_DEFAULT = re.compile(r"(?i)[a-z]{1,12}+(?:[-_.][a-z]{1,12}+){0,3}+")
+_DIGIT_WORDS = frozenset("base64 base32 sha1 sha256 sha512 utf8 utf-8 x509 2fa".split())  # in <...>
+_TEST_WORDS = frozenset("test testing demo dev local sample fake mock dummy example".split())
+
+
+def _test_default(v: str) -> bool:
+    """A ${X:-default} for local tests (_TEST_DEFAULT)?"""
+    words = re.split(r"[-_.]", v.lower())
+    return _TEST_DEFAULT.fullmatch(v) is not None and not _TEST_WORDS.isdisjoint(words)
+
+
+# ORCH-2518: an Authorization scheme before the value (`Bearer <token>`, `Reader $READER_TOKEN`): the value is
+# what follows it; a scheme alone (`"Bearer "`) is no value
+_AUTH_SCHEME = re.compile(
+    r"(?i)(?:bearer|basic|token|reader|digest|bot|apikey|api-key|jwt|hmac|negotiate|ntlm|key)(?=\s|\Z)\s*+"
+)
+_HEADER_LABEL = re.compile(r"(?i)(?:authorization|proxy-authorization|x-[a-z0-9-]++)[ \t]*+:[ \t]*+")
 _REF_AT = re.compile(r"[\"'`]?+(?:" + _REF.pattern + ")")
 _PLACEHOLDER_WORD = re.compile(
     r"(?i)(?:change[-_ ]?me|replace[-_ ]?me|set[-_ ]?me|fill[-_ ]?me[-_ ]?in|x{3,}+|\*{3,}+|\.{3,}+|…"
+    r"|[\w-]{1,12}+(?:\.{3}|…)"  # a cut example: eyJ..., sk_...
     r"|todo|tbd|fixme|example[\w-]*+|placeholder|redacted|dummy|n/a|-"
     r"|your[-_ ][A-Za-z_ -]*+|(?:insert|enter|put)[-_ ][A-Za-z_ -]*+[-_ ]here|\[[A-Za-z _-]++\])"
 )
@@ -365,7 +389,24 @@ def _names_a_value(v: str) -> bool:
     if not v:
         return True
     if (r := _REF.fullmatch(v)) is not None:
-        return r.group(2) not in ("-", ":-", "=", ":=", "+", ":+") or not _value_shape(r.group(3) or "")
+        if v.startswith("<"):  # <your-token>, <base64(user:password)> name one; <s3cr3t99> in brackets is one
+            return all(w.lower() in _DIGIT_WORDS for w in re.findall(r"[\w-]*\d[\w-]*", v))
+        if v.startswith("$("):  # $(cat .token); not $(echo hunter2) or a quoted text in it
+            inner = v[2:-1].split()
+            return (
+                bool(inner)
+                and inner[0] not in ("echo", "printf")
+                and not any(c in v for c in "\"'`")
+                and not any(_looks_secret(w) for w in inner)
+            )
+        if r.group(2) not in ("-", ":-", "=", ":=", "+", ":+"):
+            return True
+        default = (r.group(3) or "").strip()
+        return _test_default(default) or not _value_shape(default)
+    if (h := _HEADER_LABEL.match(v)) is not None:  # "Authorization: Bearer $API_TOKEN" in a string
+        return _names_a_value(v[h.end() :])
+    if (a := _AUTH_SCHEME.match(v)) is not None:  # "Bearer ", "Bearer ${API_TOKEN}", Reader <token>
+        return a.end() == len(v) or _names_a_value(v[a.end() :])
     if _PLACEHOLDER_WORD.fullmatch(v) or _NAMES.fullmatch(v) or _HEADER.fullmatch(v):
         return True
     if (
@@ -385,8 +426,11 @@ def _value_shape(value: str) -> bool:
         return not _names_a_value(q[0])
     if _NESTED_KEY.match(v):
         return False
-    if (r := _REF.match(v)) is not None and (r.end() == len(v) or v[r.end()].isspace() or v[r.end()] in ",;"):
-        return not _names_a_value(r.group(0))
+    r = _REF.match(v)
+    if r is not None and (r.end() == len(v) or v[r.end()].isspace() or v[r.end()] in ",;\"'`)"):
+        return not _names_a_value(r.group(0))  # also the end of the string it is in: -H "X-Key: $API_KEY"
+    if (a := _AUTH_SCHEME.match(v)) is not None and a.end() < len(v):
+        return _value_shape(v[a.end() :])  # Authorization: Bearer <token>, Reader $READER_TOKEN
     first = v.split(None, 1)[0] if v.split() else ""
     return not _names_a_value(first.rstrip(",;`"))  # `token: String` in backticks: the type, not "String`"
 
@@ -405,9 +449,13 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "") -> bool:
         return False  # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens
     if code is True:
         return _literal(t[start:])
+    if before.endswith("${"):  # `: "${API_TOKEN:=changeme}"`: the name of a reference, judged as one
+        return _value_shape(t[len(before) - 2 :])
     if code == FENCED or _quoted_code(before, t[start:]):
         return _text_code_value(t[start:])
     value = hit.group(3)
+    if _REF_AT.match(t, start) is not None:  # $(cat .token), <secret from the portal>: the whole reference
+        value = t[start:]
     words_after = value.split()
     if sep == ":" and len(words_after) >= 3 and _quoted(value.strip()) is None:
         from orch import phone_view
@@ -452,6 +500,8 @@ def _literal(value: str, typed: bool = True) -> bool:
         if rest.startswith(quote) and not rest.startswith(quote * 2):  # "" is no value; """x and "" + "x" are
             return _EMPTY_END.match(rest, 1) is None
         lit = _quoted(v)
+        if lit is not None and _AUTH_SCHEME.fullmatch(lit[0]):  # "Bearer " + token: only a literal after it
+            return any(_looks_secret(m.group(2)) or _literal(m.group(0)) for m in _QUOTED.finditer(lit[1]))
         if lit is not None and _names_a_value(lit[0]):  # "FERN_API_TOKEN", "${API_TOKEN}", "<your-token>"
             after = lit[1].lstrip()
             if after.startswith(","):  # a list: the next item is judged too
@@ -466,6 +516,26 @@ def _literal(value: str, typed: bool = True) -> bool:
         return False  # make_token(...), std::env::var, state.secret, Option<String>, args[0]
     bare = _BARE.match(v)
     return bare is not None and _looks_secret(bare.group(0))
+
+
+_DOC_LINE = re.compile(r"[ \t]*+(?:///|//!)")
+_DOC_OPEN = re.compile(r"[ \t]*+/\*[*!](?!/)")
+
+
+def doc_comment_lines(lines: list[str]) -> set[int]:
+    """The line numbers (from 1) of the doc comments of a code file: `///`, `//!` and a `/** ... */` or
+    `/*! ... */` block (ORCH-2518). They describe the code (`/// Expects Authorization: Bearer <token>`)."""
+    doc: set[int] = set()
+    inside = False
+    for n, raw in enumerate(lines, 1):
+        if inside or _DOC_OPEN.match(raw) is not None:
+            body = raw if inside else raw.lstrip()[3:]
+            inside = "*/" not in body
+            if inside or not body.split("*/", 1)[1].strip():  # code after the `*/`: the line is scanned
+                doc.add(n)
+        elif _DOC_LINE.match(raw) is not None:
+            doc.add(n)
+    return doc
 
 
 def find(
@@ -486,8 +556,9 @@ def find(
     whose pixel runs were proven (pngpixels), which then get the full rules in their label_view (passes).
     With code=True (a file of program code in a file scan, is_code) a secret name counts only when its value
     is a literal (_literal). With shape=True (every file scan and every text saved or sent, ORCH-2511) a
-    secret name counts only when its value has a value's shape (_value_shape). Every other detector is
-    unchanged."""
+    secret name counts only when its value has a value's shape (_value_shape). In a code file a doc comment
+    line (doc_comment_lines) is documentation: only the token patterns and the stored-key check read it.
+    Every other detector is unchanged."""
     from orch import phone_view
 
     found: dict[tuple[int, str], None] = {}
@@ -520,13 +591,16 @@ def find(
     lines = text.split("\n") if labels else []
     # a closed ```rust block in a text is read as the code file would be (ORCH-2511)
     fenced = code_fence_lines(lines) if shape and not code else set()
+    # ORCH-2518: a doc comment of a code file describes the code (`/// Authorization: Bearer <token>`,
+    # `/// --token <token>`): only the token patterns above and the stored-key check below read it
+    flagged |= doc_comment_lines(lines) if code else set()
     for n, raw in enumerate(lines, 1):
         if n not in flagged and line_hit(raw, FENCED if n in fenced else code):
             found[(n, "secret-value")] = None
     # A label alone on its line, the value on the next one (#1532): read as one line, reported on the value's
     # line. Only a label-only line, so prose that ends in a label word and a colon is no label (#2543).
     for n, raw in enumerate(lines[:-1], 1):
-        if (n, "secret-value") in found or (n + 1, "secret-value") in found or n + 1 in flagged:
+        if (n, "secret-value") in found or (n + 1, "secret-value") in found or {n, n + 1} & flagged:
             continue
         nxt = _BULLET.sub("", lines[n].strip(), count=1)  # a list item is read without its bullet
         if nxt and not nxt.startswith(("```", "~~~")) and _LABEL_LINE.fullmatch(raw) is not None:
@@ -534,7 +608,7 @@ def find(
                 found[(n + 1, "secret-value")] = None
     if code:  # the value on the next line (ORCH-2499), read as one line, reported on the value's line
         for n, raw in enumerate(lines[:-1], 1):
-            if (n, "secret-value") in found or (n + 1, "secret-value") in found or n + 1 in flagged:
+            if (n, "secret-value") in found or (n + 1, "secret-value") in found or {n, n + 1} & flagged:
                 continue
             d = _DANGLING.search(raw)
             nxt = lines[n].strip()

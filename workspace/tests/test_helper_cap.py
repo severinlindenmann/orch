@@ -162,6 +162,26 @@ def test_due_work_starts_one_after_the_other(sleeper, new_ticket, monkeypatch):
     assert _alive(proj) == sorted(tids[:2])
 
 
+def test_a_one_step_helper_that_ends_starts_the_line(sleeper, new_ticket, monkeypatch):
+    """ORCH-2541: a wake-up due in the same minute as a repeat waits in line behind the repeat's start (the
+    pace). When that one-step helper ends, its end starts the line, as a live session's end does: with no
+    helper watcher (the Windows VM's scheduler smoke) the wake-up waited for good."""
+    proj = sleeper
+    monkeypatch.setenv("ORCH_NO_LOAD_HOLD", "1")  # the wrapper is its own process: no load hold there either
+    cmd = f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(1)' {{prompt}}"
+    config.add_agent(proj, "quick", cmd, approve=True)
+    config.set_key(proj, "workspace", "agent", "quick")
+    repeat, wake = new_ticket("Repeat"), new_ticket("Wake-up")
+    started, waiting = _start_all(proj, [repeat, wake])
+    assert started == [repeat] and waiting == [wake]  # held by the pace only: places are free
+    logs = proj / ".orch" / "run" / "logs"
+    end = time.monotonic() + 60
+    while time.monotonic() < end and not list(logs.glob(f"{wake}-*.log")):
+        time.sleep(0.2)
+    assert list(logs.glob(f"{wake}-*.log")), "the repeat's helper ended and the wake-up never started"
+    assert runs_live.waiting_line(proj) == []
+
+
 def test_more_input_for_a_helper_at_work_and_the_chat_are_not_held(sleeper, new_ticket, monkeypatch):
     proj = sleeper
     monkeypatch.setattr(runs_live, "AUTO_PACE_SECONDS", 0)
