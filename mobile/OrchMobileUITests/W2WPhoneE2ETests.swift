@@ -6,7 +6,7 @@ import XCTest
 /// Nobody passes a message by hand: a host step is only what a workspace does by itself (an automation pass,
 /// `tick`) or what its helper does (hand a task to Fernscout, ask a question). One test, in order:
 ///   1. pair the phone with Management (the invitation link),
-///   2. the person writes Management; its helper's answer shows on the phone,
+///   2. the person writes Management; each side accepts the other's key once; the helper's answer shows on the phone,
 ///   3. a new topic from the phone becomes a ticket; Management's helper hands its task to Fernscout and asks the
 ///      person a question; the person answers it on the phone,
 ///   4. Fernscout's result comes back to Management by itself, Management's helper goes on, and the ticket's
@@ -92,7 +92,12 @@ final class W2WPhoneE2ETests: XCTestCase {
         must(app, app.buttons["Not now"], "notification step"); app.buttons["Not now"].tap()
         must(app, app.buttons["room-\(ws)"], "Management in Chats")
         shot("01-chats")
-        host("e.orch(M, 'relay', 'refresh')\nout = 'ok'")   // Management learns its phone
+        host("""
+        e.orch(M, 'relay', 'refresh')
+        items = e.rel.admin.call('GET', '/admin/api/phones').json()['items']
+        S['ph'] = [p['id'] for p in items if p['paired'] and ids[M] in json.dumps(p.get('workspaces'))][-1]
+        out = S['ph']
+        """)   // Management learns its phone
 
         // 2. the person writes Management; the helper's answer comes back
         let general = app.buttons["general-\(ws)"]
@@ -104,9 +109,34 @@ final class W2WPhoneE2ETests: XCTestCase {
         must(app, el(app, "composer"), "composer")
         type(app, "composer-field", "W2W hello Management")
         must(app, text(app, "W2W hello Management"), "my bubble")
-        host("tick(M)\nout = 'ok'")   // Management's automation pass: pull, start the helper, it answers
+        sleep(3)
+        // Once per phone, on each side, a person's own step (message keys, ORCH-1202; SignedTwoWorkspacesE2ETests
+        // checks the fingerprints against what each side shows): Management's person accepts the phone, with
+        // the fingerprint its contact list shows; then Management's automation pass: pull, the helper answers.
+        let accepted = host("""
+        e.orch(M, 'relay', 'inbox')
+        e.orch(M, 'relay', 'refresh')
+        c = [x for x in json.loads(e.orch(M, 'relay', 'contacts', 'list', '--json')[1]).get('items', []) if x.get('id') == S['ph']]
+        assert c and c[0].get('fingerprint'), 'the phone is not in the contact list with its fingerprint: ' + str(c)
+        if c[0].get('state') != 'accepted':
+            rc, o, err = e.at_terminal(['orch', 'relay', 'contacts', 'accept', S['ph'], '--fingerprint', c[0]['fingerprint']], cwd=str(e.ws(M)), env=e.env)
+            assert rc == 0, (o + err)[-300:]
+        tick(M)
+        out = 'ok'
+        """)
+        XCTAssertEqual(accepted, "ok", "Management accepted the phone and made its pass")
+        // ... and the person on the phone accepts Management, on the card its first message waits behind
+        app.terminate()
+        app = launch(extra: ["-open", "workspace:\(ws)"])
+        let card = el(app, "accept-workspace")
+        if card.waitForExistence(timeout: 40) {
+            shot("02-accept-management")
+            card.tap()
+            _ = el(app, "accept-fingerprint").waitForNonExistence(timeout: 10)
+        }
+        if app.buttons["general-\(ws)"].waitForExistence(timeout: 10) { app.buttons["general-\(ws)"].tap() }
         must(app, text(app, "Answer from Management"), "the helper's answer on the phone", timeout: 60)
-        shot("02-answer")
+        shot("03-answer")
 
         // 3. a new topic becomes a ticket; its task goes to Fernscout; a question comes to the phone
         app.terminate()
@@ -140,10 +170,10 @@ final class W2WPhoneE2ETests: XCTestCase {
         _ = row.waitForExistence(timeout: 30); scrollTo(app, row)
         must(app, row, "the ticket's row in Chats", timeout: 10); row.tap()
         let yes = el(app, "answer-Yes")
-        must(app, yes, "the question's Yes", timeout: 40); shot("03-question")
+        must(app, yes, "the question's Yes", timeout: 40); shot("04-question")
         yes.tap()
         let answered = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'answered-'")).firstMatch
-        must(app, answered, "answered card", timeout: 30); shot("04-answered")
+        must(app, answered, "answered card", timeout: 30); shot("05-answered")
 
         // 4. Fernscout's result comes back, Management's helper goes on, the result shows on the phone
         let state = host("""
@@ -162,6 +192,6 @@ final class W2WPhoneE2ETests: XCTestCase {
         XCTAssertTrue(state.contains("\"back\": true"), "Fernscout's result came back to Management's ticket: \(state)")
         XCTAssertTrue(state.contains("\"status\": \"review\""), "Management's helper went on to Review: \(state)")
         must(app, text(app, "finished all 1 tasks"), "the ticket's result on the phone", timeout: 90)
-        shot("05-result")
+        shot("06-result")
     }
 }
