@@ -386,6 +386,11 @@ def p10(e):
     ids, ph = pair2(e, ["Pilatus"], "V3-P10 phone")
     ws = ids["Pilatus"]
     _automation_on(e, "Pilatus")
+    # Turning the add-on on starts its background loop, whose relay listener handles every arrival at once: it could
+    # mark the answer seen before the listing below reads it (nightly 29 Nov, ORCH-2553). This scenario runs every
+    # pass itself (_sched_once), so the background loop stays off (the harness ends add-on servers after each scenario).
+    e.sh(["orch", "automation", "stop"], cwd=e.ws("Pilatus"))
+    check(e.sh(["orch", "automation", "status"], cwd=e.ws("Pilatus"))[0] == 1, "the background automation did not stop")
     log = _fake_agent(e, e.ws("Pilatus"))
     check(send(e, ph, ws, text="Please make the KW47 time report", general=True).status == 201, "phone text")
     inbox(e)
