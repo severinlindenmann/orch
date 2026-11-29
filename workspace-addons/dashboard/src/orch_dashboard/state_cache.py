@@ -21,11 +21,14 @@ SAFETY_AGE = 120.0
 # rest between two background builds: helpers that change files every second do not keep a build running
 # without a pause (one build is a dozen `orch` processes)
 MIN_GAP = 0.5
-# ... and at least this many times as long as the last build took: at 4,000 tickets a build is seconds of a whole
-# processor, and one changed file a second kept builds running back to back (ORCH-2507). A single changed ticket
-# still reaches the page at once (the quick copy in _changed). After a person's click (quick()) the short rest
-# counts: the build that brings the rest of the page up to date is not what waits.
-GAP_FACTOR = 3
+# Background builds get a budget (ORCH-2507): at 4,000 tickets a build is seconds of a whole processor, and one
+# changed file a second kept builds running back to back for hours. In the long run builds may take BUILD_SHARE
+# of the time; after a quiet time BUILD_BURST seconds of building are free, so a handful of changes in a row (a
+# helper finishing a step, a few commands in the terminal) reach the page as fast as before. A single changed
+# ticket reaches the page at once anyway (the quick copy in _changed), and the build after a person's click
+# (quick()) never waits for the budget.
+BUILD_SHARE = 0.25
+BUILD_BURST = 10.0
 
 
 class StateCache:
@@ -43,7 +46,8 @@ class StateCache:
         self.gen = 0  # bumped by every put(): a rebuild started earlier never overwrites a newer copy
         self.dirty = False  # a change arrived: the background builder builds (once more)
         self.ended = 0.0  # when the last background build ended (MIN_GAP)
-        self.cost = 0.0  # how long the last background build took (GAP_FACTOR)
+        self.credit = BUILD_BURST  # seconds of building left in the budget; below 0 the next build waits
+        self.credit_at = time.monotonic()  # when the budget was last filled up
         self.urgent = False  # a person clicked: the next build rests MIN_GAP only
         self.wake = threading.Event()  # ends the builder's rest early (a click, close)
         # fingerprints of the last revisions served (ORCH-517): a poll that holds one of them gets only the change
@@ -217,15 +221,24 @@ class StateCache:
             except Exception:  # noqa: BLE001, S110 - keep the old copy; a later change or request tries again
                 pass
             finally:
-                self.ended = time.monotonic()
-                self.cost = self.ended - began
+                with self.lock:
+                    self.ended = time.monotonic()
+                    self.credit = self._credit() - (self.ended - began)
+
+    def _credit(self):
+        """The budget now (with the lock held): it fills up by BUILD_SHARE of the time that passed."""
+        now = time.monotonic()
+        self.credit = min(BUILD_BURST, self.credit + (now - self.credit_at) * BUILD_SHARE)
+        self.credit_at = now
+        return self.credit
 
     def _rest(self):
-        """The pause before a background build: MIN_GAP after a click, else in proportion to the last build."""
+        """The pause before a background build: MIN_GAP, and until the budget is back at zero unless a person
+        clicked."""
         while True:
             with self.lock:
-                gap = MIN_GAP if self.urgent else max(MIN_GAP, GAP_FACTOR * self.cost)
-                rest = gap - (time.monotonic() - self.ended)
+                owed = 0.0 if self.urgent else max(0.0, -self._credit() / BUILD_SHARE)
+                rest = max(MIN_GAP - (time.monotonic() - self.ended), owed)
                 self.wake.clear()
                 if rest <= 0 or self.closed:
                     self.urgent = False

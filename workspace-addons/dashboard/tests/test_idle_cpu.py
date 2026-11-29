@@ -5,7 +5,7 @@ so the watcher looked at every file about once a second, and each changed file (
 started a full build of the state, one after the other, for a page nobody saw. Now:
 - the watcher stops looking when nobody has asked for the state for a while, and looks again at the next request;
 - while nothing changes it looks less often;
-- builds rest in proportion to what one build costs.
+- builds have a budget: a quarter of the time in the long run, a short burst free.
 The share of a processor itself is measured on a real dashboard at 10,000 tickets by e2e/perf/check_limits.py
 (limits.json: idle_cpu_percent)."""
 
@@ -153,10 +153,49 @@ def test_a_state_request_counts_as_asked(tmp_path, monkeypatch):
         rev.close()
 
 
-def test_builds_rest_in_proportion_to_what_a_build_costs(tmp_path, monkeypatch):
-    """Changes all the time and a build that takes 0.2 s: builds do not run back to back (ORCH-2507: one changed
-    file a second kept a 4,000-ticket workspace at 100% of a processor), each is followed by a rest of
-    GAP_FACTOR times its cost."""
+def _churn(cache):
+    """Changes all the time, as helpers at work make them; returns the function that ends them."""
+    stop = threading.Event()
+
+    def changes():
+        while not stop.wait(0.02):
+            cache.kick()
+
+    t = threading.Thread(target=changes, daemon=True)
+    t.start()
+    return lambda: (stop.set(), t.join())
+
+
+def test_builds_get_a_quarter_of_the_time_once_the_burst_is_used(tmp_path, monkeypatch):
+    """Changes all the time and a build that takes 0.2 s: builds do not run back to back for good (ORCH-2507: one
+    changed file a second kept a 4,000-ticket workspace at 100% of a processor). Once the free burst is used,
+    each build is followed by a rest of three times its cost."""
+    builds = []
+
+    def slow(*a, **kw):
+        builds.append(time.monotonic())
+        time.sleep(0.2)
+        return {"tickets": [], "rev": f"r{len(builds)}"}
+
+    monkeypatch.setattr(state_cache, "load_state", slow)
+    monkeypatch.setattr(state_cache, "BUILD_BURST", 0.0)
+    cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    cache.credit = 0.0
+    cache.get()  # the first build, in the request
+    end = _churn(cache)
+    try:
+        assert _until(lambda: len(builds) >= 5, 20)
+    finally:
+        end()
+        cache.close()
+    gaps = [b - a for a, b in itertools.pairwise(builds[2:])]  # between background builds
+    assert min(gaps) >= 0.2 / state_cache.BUILD_SHARE - 0.1, f"builds {gaps} apart"
+
+
+def test_a_burst_of_changes_builds_as_fast_as_before(tmp_path, monkeypatch):
+    """A few changes in a row after a quiet time (commands in the terminal, a helper finishing a step) do not
+    wait for the budget: the page lagged seconds behind them otherwise (click-throughs a-ticket-tasks-manage and
+    a-ticket-compact-28nov failed on exactly that)."""
     builds = []
 
     def slow(*a, **kw):
@@ -166,23 +205,15 @@ def test_builds_rest_in_proportion_to_what_a_build_costs(tmp_path, monkeypatch):
 
     monkeypatch.setattr(state_cache, "load_state", slow)
     cache = state_cache.StateCache(_ws(tmp_path), None, None)
-    cache.get()  # the first build, in the request
-    stop = threading.Event()
-
-    def changes():
-        while not stop.wait(0.02):
-            cache.kick()
-
-    t = threading.Thread(target=changes, daemon=True)
-    t.start()
+    cache.get()
+    end = _churn(cache)
     try:
-        assert _until(lambda: len(builds) >= 4, 15)
+        assert _until(lambda: len(builds) >= 4, 20)
     finally:
-        stop.set()
-        t.join()
+        end()
         cache.close()
-    gaps = [b - a for a, b in itertools.pairwise(builds[2:])]  # between background builds
-    assert min(gaps) >= 0.2 * (1 + state_cache.GAP_FACTOR) - 0.05, f"builds {gaps} apart"
+    gaps = [b - a for a, b in itertools.pairwise(builds[1:4])]
+    assert max(gaps) < 0.2 + state_cache.MIN_GAP + 0.4, f"builds {gaps} apart within the free burst"
 
 
 def test_a_cheap_build_keeps_the_short_rest(tmp_path, monkeypatch):
@@ -207,8 +238,8 @@ def test_a_cheap_build_keeps_the_short_rest(tmp_path, monkeypatch):
         cache.close()
 
 
-def test_a_click_does_not_wait_for_the_long_rest(tmp_path, monkeypatch):
-    """The build after a person's click (the rest of the page) starts after MIN_GAP, whatever a build costs."""
+def test_a_click_does_not_wait_for_the_budget(tmp_path, monkeypatch):
+    """The build after a person's click (the rest of the page) starts after MIN_GAP, whatever the budget says."""
     builds = []
 
     def slow(*a, **kw):
@@ -217,20 +248,22 @@ def test_a_click_does_not_wait_for_the_long_rest(tmp_path, monkeypatch):
         return {"tickets": [], "rev": f"r{len(builds)}"}
 
     monkeypatch.setattr(state_cache, "load_state", slow)
+    monkeypatch.setattr(state_cache, "BUILD_BURST", 0.0)
     cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    cache.credit = 0.0
     cache.get()
     try:
         cache.kick()
         assert _until(
-            lambda: len(builds) == 2 and cache.cost > 0
-        )  # one background build: the long rest counts now
-        cache.kick()  # a helper's change: it waits GAP_FACTOR * 0.4 s
+            lambda: len(builds) == 2 and cache.credit < 0
+        )  # one background build: the budget is used
+        cache.kick()  # a helper's change: it waits about 1.6 s for the budget
         time.sleep(0.1)
         clicked = time.monotonic()
         cache.quick({"tickets": [], "rev": "click"})
         assert _until(lambda: len(builds) == 3, 3)
         assert builds[2] - clicked < state_cache.MIN_GAP + 0.3, (
-            "the click's build did not wait for the long rest"
+            "the click's build did not wait for the budget"
         )
     finally:
         cache.close()
