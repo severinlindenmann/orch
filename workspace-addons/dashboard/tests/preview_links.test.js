@@ -33,3 +33,8 @@ test('missing Services is hidden and a failed refresh offers Open Services', () 
   c.state.addons = [];
   assert.equal(c.ticketPreviewServices({id:'t_abc123'}), null);
 });
+test('a configured preview address is opened as given, path and port included', () => {
+  const c = context([{id:'shared', name:'shared', made_by:{ticket:'t_abc123'}, state:'running', port:8000, url:'https://preview.example/app/'}]);
+  c.window.FileViewer = {webUrl:u => u};
+  assert.equal(all(c.ticketPreviewServices({id:'t_abc123'}), 'a')[0].attrs.href, 'https://preview.example/app/');
+});

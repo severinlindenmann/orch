@@ -3783,7 +3783,8 @@ function ticketPreviewServices(t) {
     data.error ? h('a', {className:'btn outline sm', href:'#addon/services'}, 'Open Services') : null,
     rows.map(s => {
       const address = window.FileViewer?.webUrl(s.url);
-      const url = new URL(address || location.origin); if (!address) url.protocol = 'http:'; url.port = String(s.port); url.pathname = '/';
+      // A configured address is used as given; otherwise the dashboard host on the service's own port (ORCH-2512).
+      const url = new URL(address || location.origin); if (!address) { url.protocol = 'http:'; url.port = String(s.port); url.pathname = '/'; url.search = ''; url.hash = ''; }
       return h('div', {className:'row between', 'data-key':'preview-' + s.id}, h('span', {}, clean(s.name)),
         h('a', {className:'btn outline sm', href:url.href, target:'_blank', rel:'noopener noreferrer', 'aria-label':'Open ' + clean(s.name)}, 'Open'));
     }));
