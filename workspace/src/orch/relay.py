@@ -1273,9 +1273,10 @@ def send_file(
     text: str | None,
     ticket: str | None = None,
     reply_to: str | None = None,
+    mid: str | None = None,
 ) -> dict:
     """A file (with an optional text). With reply_to it answers that message, and stays in the topic that
-    message started, as a text reply does."""
+    message started, as a text reply does. mid: a fixed message id (a send that may be tried twice)."""
     if not path.is_file():
         raise Refused(f"{path} is not a file.")
     if path.stat().st_size > MAX_BLOB:
@@ -1296,7 +1297,7 @@ def send_file(
         raise Refused("The relay stored something different from the file. Not sent.")
     if text:
         body["text"] = text
-    return _message(root, to, "file", body, ticket, reply_to)
+    return _message(root, to, "file", body, ticket, reply_to, mid)
 
 
 def send_delegate(
@@ -3635,17 +3636,8 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int) -> str:
     sent = 0
     for i, f in enumerate(files):
         try:
-            body_text = f"Result file of: {title}"
-            data = f.read_bytes()
-            blob = _api(root, "POST", "/v1/blobs", data, 300, name=f.name)[1]
-            body = {
-                "blob_id": blob["blob_id"],
-                "name": f.name,
-                "size": len(data),
-                "sha256": blob["sha256"],
-                "text": body_text,
-            }
-            _message(root, to, "file", body, tid, hand_over, _result_id(tid, hand_over, n, f"file{i}"))
+            fid = _result_id(tid, hand_over, n, f"file{i}")
+            send_file(root, to, f, f"Result file of: {title}", tid, hand_over, mid=fid)
             sent += 1
         except Refused as e:
             if getattr(e, "status", None) == 409:
@@ -3693,9 +3685,17 @@ def sync_peer_results(root: Path) -> list[str]:
             and isinstance(r.get("message"), str)
         ):
             continue
+        finished = t.get("status") in ("review", "done")
+        if finished and r.get("result_sent"):
+            continue  # told already (the usual case: no file is read for it)
+        if (
+            not finished
+            and not r.get("result_sent")
+            and (r.get("failure_sent") or not _helper_not_started(t))
+        ):
+            continue  # at work, or waiting: nothing to tell
         if not _handed_over_here(root, r):
             continue
-        finished = t.get("status") in ("review", "done")
         n = r.get("results") if isinstance(r.get("results"), int) else 0
         who = _shown_name(root, r["from"], "the other workspace")
         if not finished:
