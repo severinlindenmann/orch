@@ -68,9 +68,18 @@ final class W2WPhoneE2ETests: XCTestCase {
             XCTFail("\(what) missing. Screen: " + String(app.debugDescription.prefix(3000)))
         }
     }
+    /// Taps until the field really has the keyboard (a slow Simulator drops the first tap), then types.
+    private func focus(_ app: XCUIApplication, _ f: XCUIElement) {
+        for _ in 0..<5 {
+            f.tap()
+            if app.keyboards.firstMatch.waitForExistence(timeout: 3) { return }
+            if (f.value(forKey: "hasKeyboardFocus") as? Bool) == true { return }
+            sleep(1)
+        }
+    }
     private func type(_ app: XCUIApplication, _ id: String, _ s: String, send: String = "composer-send") {
         let f = field(app, id)
-        must(app, f, "field \(id)"); f.tap(); f.typeText(s)
+        must(app, f, "field \(id)"); focus(app, f); f.typeText(s)
         let b = el(app, send)
         must(app, b, "send button \(send)"); b.tap()
     }
@@ -80,12 +89,19 @@ final class W2WPhoneE2ETests: XCTestCase {
     }
 
     func testThePersonWritesAnswersAndGetsTheResultOfAHandedOverTask() {
-        // 1. pair with Management
+        // 1. pair with Management. Its own invitation each time: an invitation works once, and on CI a failed
+        //    walk gets one more try (the app starts from nothing again).
+        let link = host("""
+        a = e.rel.admin.call('POST', '/admin/api/phones', {'name': 'Simulator phone', 'workspaces': [ids[M]]})
+        assert a.status == 201, a
+        out = a.json()['link']
+        """)
+        XCTAssertTrue(link.contains("code="), "an invitation for the phone: \(link)")
         var app = launch(reset: true)
         must(app, app.buttons["invite-paste"], "paste button")
         app.buttons["invite-paste"].tap()
         let f = app.textFields["invite-field"]
-        must(app, f, "invite field"); f.tap(); f.typeText(info["link"] as? String ?? "")
+        must(app, f, "invite field"); focus(app, f); f.typeText(link)
         app.buttons["invite-continue"].tap()
         must(app, app.buttons["Connect this phone"], "Connect this phone")
         app.buttons["Connect this phone"].tap()
