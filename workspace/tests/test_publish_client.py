@@ -1231,7 +1231,8 @@ SIGN_IN_CODE = {
         "    if token == stored_token { return tok; }\n    token = tok;\n}\n"
     ),
     "app.py": (
-        "def check(token: str) -> bool:\n    self.token = token\n"
+        'def check(token: str = "") -> bool:\n    self.token = token\n'
+        "    secret: Optional[str] = None\n"
         '    secret = os.environ["APP_SECRET"]\n    return token == secret\n'
     ),
     "web/auth.ts": "function verify(token: string): boolean {\n  const secret = load(token);\n}\n",
@@ -1252,6 +1253,9 @@ LITERAL_VALUES = (
     "password: MySecretPassword",
     "password: my_private_password",
     "api_token: XqRmVtNyLpWaBcDeFgHjKsUz",
+    'let secret: String = "hunter";',
+    'if token == "hunter" {',
+    'let token = String::from("x9fK2mQ7pL4vR8sT1wZ3");',
 )
 
 
@@ -1267,6 +1271,11 @@ def test_sign_in_code_passes_the_scan_and_literal_values_do_not(tmp_path):
         (d / "src/main.rs").write_text(SIGN_IN_CODE["src/main.rs"] + line + "\n")
         with pytest.raises(Refused, match="main.rs"):
             publish.pack(d, None, None, None)
+    # only source files are read as code: the same lines in a config file are refused
+    (d / "src/main.rs").write_text(SIGN_IN_CODE["src/main.rs"])
+    (d / "config.yaml").write_text("sync_token: String,\n")
+    with pytest.raises(Refused, match="config.yaml"):
+        publish.pack(d, None, None, None)
     # the phone view still hides generously: only the file scans read code
     assert phone_view._scrub_text("    pub sync_token: String,") != "    pub sync_token: String,"
 

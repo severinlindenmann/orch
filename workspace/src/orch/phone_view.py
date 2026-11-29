@@ -225,11 +225,15 @@ class _Hit:
 # only a path or name that itself holds a secret word counts (`state.secret`, `self.token = token`), and a
 # bare name only after `=`. Everything else stays a value: a quoted text, a word with other signs
 # (`p@ss(word)123`, base64), a random word (letters and digits, or many capitals),
-# `password: MySecretPassword`, `password: correct.horse.battery`. The scan then goes on after the name,
-# so a second pair on the same line is still read.
+# `password: MySecretPassword`, `password: correct.horse.battery`; so do a random quoted text anywhere after
+# the name (`String::from("x9f...")`), a quoted text after `==`, and the value after a typed `=`
+# (`secret: String = "..."`). Only source files are read this way (publish.SOURCE_SUFFIXES): in code a real
+# secret is quoted, a bare word is a name; config and text files keep the full rule. The scan then goes on
+# after the name, so a second pair on the same line is still read.
 _CODE_START = re.compile(
     r"(?:&(?:mut[ \t]++)?+|\*(?:const|mut)[ \t]++)(?:\[|[A-Za-z_])|\$\{?+[A-Za-z_]\w*+\}?+(?![^\s,;)])"
 )
+_QUOTED = re.compile(r"\"(?P<d>[^\"\n]*+)\"|'(?P<s>[^'\n]*+)'")
 _CODE_PATH = re.compile(r"[A-Za-z_]\w*+(?:(?:\.|::)[A-Za-z_]\w*+)*+")
 _CODE_OWNERS = frozenset(
     {"self", "this", "cls", "ctx", "state", "config", "settings", "app", "req", "request"}
@@ -252,10 +256,14 @@ def _random_word(word: str) -> bool:
 def _code_value(value: str, sep: str) -> bool:
     """Is this value (the text after a secret name and its separator `sep`) code rather than a secret?"""
     v = value.lstrip()
+    if v.startswith(('""', "''")) and v[2:3] not in ('"', "'"):
+        return True  # an empty text (`token: str = ""`) holds no secret
     if not v or v[0] in "\"'`":
         return False
+    if any(_random_word(q.group("d") or q.group("s") or "") for q in _QUOTED.finditer(v)):
+        return False  # a random quoted text anywhere after the name (`String::from("x9f...")`) is a value
     if v[0] == "=":
-        return True  # `token == other`: a comparison
+        return v.lstrip("=").lstrip()[:1] not in ('"', "'", "`")  # `token == other`; `== "x"` is a value
     if _CODE_START.match(v) is not None:
         return True
     m = _CODE_PATH.match(v)
@@ -271,6 +279,9 @@ def _code_value(value: str, sep: str) -> bool:
     parts = word.replace("::", ".").split(".")
     if any(_random_word(w) for w in parts):
         return False
+    after = rest.lstrip()
+    if after.startswith("=") and not after.startswith("=="):
+        return _code_value(after[1:], "=")  # `secret: String = ...`: the value after the type decides
     if word.lower() in _CODE_TYPES:
         return True
     if nxt in (",", ";", ")"):
@@ -310,7 +321,7 @@ class _KV:
             ):  # where a key file is: no secret
                 pos = end
                 continue
-            if end > pos and code and _code_value(text[pos:end], head.group("sep")):
+            if end > pos and code and _code_value(text[pos : _line_end(text, pos)], head.group("sep")):
                 continue  # code, no value (see _code_value): the scan goes on right after the name
             if end > pos:
                 yield _Hit(text, head, end)

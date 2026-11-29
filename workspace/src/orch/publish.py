@@ -416,16 +416,28 @@ def scan_names(root: Path | None, names: list[str], outer: str | None = None, wh
     raise Refused(f"Nothing was shared: {where} has {kind}{more}. Rename it and share again.")
 
 
+# Source files whose name-and-value lines are read as code (phone_view._code_value): in code a real secret is
+# quoted, a bare word after a name is another name or a type. Config, data and text files are not in it.
+SOURCE_SUFFIXES = (
+    ".rs", ".py", ".pyi", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".vue", ".svelte",
+    ".go", ".java", ".kt", ".kts", ".scala", ".groovy", ".swift", ".m", ".rb", ".php", ".cs", ".fs",
+    ".c", ".h", ".cc", ".cpp", ".hpp", ".dart", ".lua", ".ex", ".exs", ".erl", ".hs", ".clj",
+    ".sh", ".bash", ".zsh", ".ps1",
+)  # fmt: skip
+
+
 def scan_files(
     root: Path | None, items: list[tuple[str, bytes]], outer: str | None = None, what: str = "file"
 ) -> None:
     """Refuse the upload when any name or text file holds a secret (secretscan, the one scanner). Runs on the
     names and plain bytes that are about to be encrypted and sent. Names are checked first, so a content
     refusal only ever quotes a clean name; it names the kind, the file and the line, never the value. File
-    texts are read as code (secretscan.find code=True): `secret: &[u8]` in an app's source is no secret."""
+    texts of source files (SOURCE_SUFFIXES) are read as code (secretscan.find code=True): `secret: &[u8]` in
+    an app's source is no secret. Config and text files (app.toml, .yaml, .json, README) keep every rule."""
     scan_names(root, [n for n, _ in items], outer, what)
     hits: dict[tuple[str, int, str], None] = {}
     for name, data in items:
+        code = name.lower().endswith(SOURCE_SUFFIXES)
         for blob, labels in secretscan.passes(data):  # a PNG's proven pixel runs skip only the label rules
             for text in _texts_of(blob):
                 # chunks with an overlap, so a big file is scanned in full and no token is cut in two
@@ -433,7 +445,7 @@ def scan_files(
                 while True:
                     end = min(pos + CHUNK, len(text))
                     line0 = text.count("\n", 0, pos)
-                    for f in secretscan.find(text[pos:end], root, strict=False, labels=labels, code=True):
+                    for f in secretscan.find(text[pos:end], root, strict=False, labels=labels, code=code):
                         hits[(name, f["line"] + line0, f["kind"])] = None
                     if end >= len(text):
                         break
