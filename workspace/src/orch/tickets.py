@@ -5914,7 +5914,9 @@ def _attach_file(
                 raise Refused(_too_big(cur_src.name))
             from orch import secretscan
 
-            secretscan.refuse_if_secret(data, "evidence file", root, verb="saved", strict=True)  # R5.2 (#942)
+            secretscan.refuse_if_secret(  # R5.2 (#942); the file's name: value shapes, code (ORCH-2511)
+                data, "evidence file", root, verb="saved", strict=True, name=cur_src.name
+            )
             out.write(data)
     except BaseException:
         with contextlib.suppress(OSError):
