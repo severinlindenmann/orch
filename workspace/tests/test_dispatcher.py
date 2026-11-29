@@ -1,5 +1,6 @@
-"""The dispatcher (ORCH-507): a target from the budget pace and the load, then Factory work, Ready and Backlog
-tickets started in order up to it, without an AI call; off unless the owner turned it on."""
+"""The dispatcher (ORCH-507): a target from the budget pace and the load, then Factory work and Ready tickets
+started in order up to it, without an AI call; off unless the owner turned it on. Backlog is never picked
+(ORCH-2502), and the target is never over orch's own limit (workspace.auto_max)."""
 
 import json
 import os
@@ -44,8 +45,10 @@ def calm(monkeypatch):
     return state
 
 
-def _on(proj, helpers=None):
+def _on(proj, helpers=None, auto="10"):
     config.set_dispatcher(proj, True)
+    if auto:  # orch's own limit (workspace.auto_max, default 2) out of the way: these tests set their numbers
+        config.set_auto_max(proj, auto)
     if helpers:
         config.set_dispatcher_helpers(proj, str(helpers))
 
@@ -194,7 +197,9 @@ def test_a_busy_computer_paused_automation_or_a_limit_stop_holds_new_starts(proj
 # ---------------------------------------------------------------- the line
 
 
-def test_factory_work_first_then_ready_then_backlog_by_due_and_age(proj, calm):
+def test_factory_work_first_then_ready_by_due_and_age_and_never_backlog(proj, calm):
+    """ORCH-2502: a ticket in Backlog is kept for later on purpose: the dispatcher never starts it (only the
+    work of a Factory run a person started, which waits there until its turn)."""
     _on(proj)
     old_backlog = _ticket(proj, "Old backlog")
     ready_late = _ticket(proj, "Ready, due late", "ready", due="2026-12-30")
@@ -202,29 +207,31 @@ def test_factory_work_first_then_ready_then_backlog_by_due_and_age(proj, calm):
     ready_none = _ticket(proj, "Ready, no date", "ready")
     crew = _ticket(proj, "Crew task", "open", ext={"factory": {"role": "crew", "order": "t_aaaaaa"}})
     order = _ticket(proj, "Running order", "ready", ext={"factory": {"role": "order", "stage": "running"}})
-    _ticket(proj, "Draft order", "open", ext={"factory": {"role": "order", "stage": "draft"}})  # backlog rank
+    draft = _ticket(proj, "Draft order", "open", ext={"factory": {"role": "order", "stage": "draft"}})
     order_ids = [c["ticket"] for c in dispatcher.candidates(proj)]
-    assert order_ids[:6] == [crew, order, ready_soon, ready_late, ready_none, old_backlog]
+    assert order_ids == [crew, order, ready_soon, ready_late, ready_none]
+    assert old_backlog not in order_ids and draft not in order_ids  # Backlog: not started by itself
     ranks = [c["rank"] for c in dispatcher.candidates(proj)]
-    assert ranks[:2] == ["run", "run"] and ranks[-1] == "backlog"
+    assert ranks == ["run", "run", "ready", "ready", "ready"]
 
 
 def test_ticket_priority_comes_first_and_ties_keep_the_old_order(proj, calm):
     """ORCH-813: a ticket a person set to high starts before Factory work and Ready; low goes last."""
     _on(proj)
     low_ready = _ticket(proj, "Low, ready", "ready", priority="low")
-    backlog = _ticket(proj, "Backlog")
+    _ticket(proj, "Backlog")
     ready = _ticket(proj, "Ready", "ready")
     crew = _ticket(proj, "Crew task", "open", ext={"factory": {"role": "crew", "order": "t_aaaaaa"}})
-    high_backlog = _ticket(proj, "High, backlog", priority="high")
+    _ticket(proj, "High, backlog", priority="high")  # ORCH-2502: even at high, Backlog waits for a person
     high_ready = _ticket(proj, "High, ready", "ready", priority="high")
     order_ids = [c["ticket"] for c in dispatcher.candidates(proj)]
-    assert order_ids == [high_ready, high_backlog, crew, ready, backlog, low_ready]
+    assert order_ids == [high_ready, crew, ready, low_ready]
 
 
 def test_tickets_that_must_not_start_are_skipped(proj, calm, monkeypatch):
     _on(proj)
-    keep = _ticket(proj, "Plain backlog")
+    keep = _ticket(proj, "Plain ready", "ready")
+    _ticket(proj, "Plain backlog")
     _ticket(proj, "Working", "active")
     _ticket(proj, "In review", "review")
     _ticket(proj, "Waits", "ready", waiting_on={"kind": "time", "until": "2030-01-01T00:00:00Z"})
@@ -241,6 +248,19 @@ def test_tickets_that_must_not_start_are_skipped(proj, calm, monkeypatch):
     held.parent.mkdir(parents=True, exist_ok=True)
     held.write_text("[]")
     assert [c["ticket"] for c in dispatcher.candidates(proj)] == [keep]
+
+
+def test_the_target_is_never_over_orchs_own_limit(proj, calm, starts):
+    """ORCH-2502: the dispatcher's helpers are helpers orch starts by itself: workspace.auto_max (default 2)
+    bounds its target, whatever the budget pace says."""
+    _on(proj, 5, auto=None)
+    _budget(proj, [_week(10, 84)])  # far behind pace: the target would rise to 10
+    for i in range(4):
+        _ticket(proj, f"Ready {i}", "ready")
+    res = dispatcher.run(proj, now=NOW)
+    assert res["most"] == 2 and res["target"] == 2 and len(starts) == 2
+    config.set_auto_max(proj, "4")
+    assert dispatcher.target(proj, NOW)["target"] == 4
 
 
 def test_starts_up_to_the_target_and_logs_why(proj, calm, starts):

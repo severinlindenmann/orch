@@ -18,11 +18,11 @@ let companion = {};
 function context(info) {
   const posts = [], listeners = {}, store = {};
   const c = vm.createContext({
-    settingsTab:'about', h:(tag, attrs, ...kids) => node(tag, attrs || {}, kids), array:v => Array.isArray(v) ? v : [], clean:v => String(v ?? ''), snapshot:false,
+    state:{}, settingsTab:'about', h:(tag, attrs, ...kids) => node(tag, attrs || {}, kids), array:v => Array.isArray(v) ? v : [], clean:v => String(v ?? ''), snapshot:false,
     settingsText:(tag, attrs, v) => node(tag, attrs || {}, [v]), render() {}, route:() => ({kind:'settings'}),
     button:(t, cls, fn) => { const b = node('button', {className:'btn ' + cls}, [t]); b.listeners.click = [fn]; return b; },
     sessionStorage:{getItem:k => store[k] ?? null, setItem:(k, v) => { store[k] = v; }},
-    window:{addEventListener:(name, fn) => { listeners[name] = fn; }},
+    window:{UI:{stamp:v => 'stamp:' + v}, addEventListener:(name, fn) => { listeners[name] = fn; }},
     fetch:async (url, opt) => url === '/api/update-info' ? {ok:true, json:async () => info}
       : String(url).startsWith('/api/tool-updates') ? {ok:true, json:async () => ({tools:[]})}
       : url === '/api/companion' ? {ok:true, json:async () => companion}
@@ -55,11 +55,11 @@ test('up to date: no button; unknown newest says so plainly', async () => {
   // the error has a next step: Check again reads the install source once more
   const again = all(c.aboutPanel(), n => n.tag === 'button' && text(n) === 'Check again');
   assert.equal(again.length, 1); assert.equal(again[0].dataset['key'] ?? again[0].dataset.key, 'update-check-again');
-  // a build from a branch: say what it is, no error wording
+  // A test version still checks its source; a failed check must not claim checks are skipped.
   ({c} = context({installed:{label:'orch main f093f5c5', sha:'f093f5c5'.padEnd(40, '0'), release:null}, newest:null, update_available:false, changes:[], ref:'main'}));
   c.aboutPanel(); await new Promise(r => setImmediate(r));
   const branch = text(c.aboutPanel());
-  assert.match(branch, /This is a test version, so there is no release/); assert.doesNotMatch(branch.replace('orch main f093f5c5', ''), /branch|\bmain\b|\bdevelop\b/i); assert.doesNotMatch(branch, /Could not/);
+  assert.match(branch, /Could not check for a newer version/); assert.doesNotMatch(branch, /checks are skipped/i);
 });
 
 test('click posts update.start once, then steps, restart and "Updated 15 → 16"', async () => {
@@ -151,4 +151,28 @@ test('orch Companion card: newest version and its download, the release list whe
   ({c} = context(INFO)); c.aboutPanel(); await new Promise(r => setImmediate(r));
   assert.equal(link(card(c.aboutPanel())).attrs.href, 'https://github.com/severinlindenmann/orch/releases?q=companion');
   companion = {};
+});
+
+
+test('W-062: successful update and failed check are independent facts; outlined retry recovers', async () => {
+  const {c} = context({...INFO, newest:null, checked_at:1800000060});
+  c.state.auto_update_note = {state:'updated', at:1800000000};
+  c.aboutPanel(); await new Promise(r => setImmediate(r));
+  const page = c.aboutPanel();
+  assert.match(text(page), /Updated stamp:1800000000000/);
+  assert.match(text(page), /Could not check for a newer version; last checked stamp:1800000060000/);
+  const retry = all(page, n => n.tag === 'button' && text(n) === 'Check again')[0];
+  assert.equal(retry.attrs.className, 'btn outline');
+  c.fetch = async () => ({ok:true, json:async () => ({...INFO, update_available:false})});
+  retry.listeners.click[0](); await new Promise(r => setImmediate(r));
+  assert.match(text(c.aboutPanel()), /You have the newest version/);
+  assert.match(text(c.aboutPanel()), /Updated stamp:1800000000000/);
+});
+
+test('W-062: failed update is never labelled as updated', async () => {
+  const {c} = context({...INFO, newest:null});
+  c.state.auto_update_note = {state:'failed', at:1800000000};
+  c.aboutPanel(); await new Promise(r => setImmediate(r));
+  assert.doesNotMatch(text(c.aboutPanel()), /Updated stamp/);
+  assert.match(text(c.aboutPanel()), /no check time recorded/);
 });

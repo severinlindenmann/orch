@@ -67,12 +67,56 @@ def waiting_input(key: tuple[str, str], screen: str, now: float | None = None) -
     return now - old[1] >= QUIET and bool(_ASK.search(tail))
 
 
+TMUX_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")  # as core's launchenv.TMUX_DIRS
+
+
+def tmux_bin() -> str | None:
+    """tmux on PATH, else an installed one where a person's tmux sits (as core runs_live.tmux_bin): a dashboard
+    started with a short PATH must still show the terminal of a helper core started (report r-1128-1616-ws)."""
+    import os
+
+    found = shutil.which("tmux")  # PATH first, on every system (as before; tests stand in for it there)
+    if found:
+        return found
+    if os.name == "nt":  # orch's own terminal host stands in for tmux there (ORCH-2483)
+        from orch import runs_live
+
+        return runs_live.BUILTIN if runs_live.builtin_host() else None
+    for d in TMUX_DIRS:
+        cand = os.path.join(d, "tmux")
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def tmux_prog() -> str:
+    """What to run: `tmux` when PATH leads to it (unchanged), else the one found in a person's tmux folder."""
+    return "tmux" if shutil.which("tmux") else (tmux_bin() or "tmux")
+
+
+def host_argv() -> list[str]:
+    """The program a live session's commands go to (as core runs_live.host_argv): tmux, or on Windows orch's
+    own terminal host, which takes the same commands."""
+    from orch import runs_live
+
+    if tmux_bin() == runs_live.BUILTIN:
+        return runs_live.host_argv()
+    return [tmux_prog()]
+
+
 def _tmux(socket: str, *args: str, timeout: float = TIMEOUT) -> subprocess.CompletedProcess:
     import os
 
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
     return subprocess.run(
-        ["tmux", "-L", socket, *args], capture_output=True, text=True, timeout=timeout, env=env, check=False
+        [*host_argv(), "-L", socket, *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        env=env,
+        check=False,
     )
 
 
@@ -103,7 +147,7 @@ def ref_kind(
     sock, sess = t.get("socket"), t.get("session")
     if not (isinstance(sock, str) and SOCKET.fullmatch(sock) and isinstance(sess, str) and sess == tid):
         return "none", shell
-    return ((sock, sess) if shutil.which("tmux") else "notmux"), shell
+    return ((sock, sess) if tmux_bin() else "notmux"), shell
 
 
 def _plain_terminal(root: Path, orch_bin: str | None, tid: str) -> dict | None:

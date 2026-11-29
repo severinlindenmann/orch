@@ -168,6 +168,8 @@
   .chat-page .chat-back{display:inline-flex;border:0;background:transparent;padding:0 8px 0 0}
   .chat-page .chat-thread-head{padding:var(--s2) var(--s3)}
   .chat-page .chat-head-top{flex-wrap:nowrap}
+  /* Status and Start helper stack, so neither is squeezed beside the back link (ORCH-2527). */
+  .chat-page .chat-head-meta{flex-direction:column;align-items:flex-start}
   .chat-page .chat-log{padding:var(--s3)}
   .chat-page .chat-composer-area{padding:var(--s2) var(--s3) var(--s3)}
   .chat-page .chat-prompts{grid-template-columns:1fr}

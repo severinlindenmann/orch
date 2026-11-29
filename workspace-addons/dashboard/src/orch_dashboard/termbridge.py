@@ -31,7 +31,6 @@ import base64
 import json
 import os
 import re
-import shutil
 import subprocess
 import threading
 import time
@@ -95,7 +94,14 @@ def _env() -> dict:
 
 def _tmux(sock: str, *args: str, timeout: float = termsession.TIMEOUT) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["tmux", "-L", sock, *args], capture_output=True, text=True, timeout=timeout, env=_env(), check=False
+        [*termsession.host_argv(), "-L", sock, *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        env=_env(),
+        check=False,
     )
 
 
@@ -154,7 +160,7 @@ class Watch:
                 return False
             self.pane = pane
             argv = [
-                "tmux",
+                *termsession.host_argv(),
                 "-L",
                 self.sock,
                 "-C",
@@ -369,7 +375,7 @@ def join(root: Path, orch_bin: str | None, tid: str, page: str = "") -> Watch | 
     r, shell = termsession.ref_kind(root, orch_bin, tid, plain=True)
     if isinstance(r, str):
         return r
-    if not shutil.which("tmux"):
+    if not termsession.tmux_bin():
         return "notmux"
     with _LOCK:
         if _PAGES[0] >= MAX_PAGES:

@@ -32,13 +32,13 @@ class Node_ {
 }
 const terms = [];
 class FakeTerminal {
-  constructor(options) { this.options = {...options}; this.written = []; this.sizes = []; this.pasted = []; this.sel = ''; terms.push(this); }
+  constructor(options) { this.options = {...options}; this.cols = options.cols; this.rows = options.rows; this.written = []; this.sizes = []; this.pasted = []; this.sel = ''; terms.push(this); }
   loadAddon(a) { a.term = this; (this.addons ||= []).push(a); }
   open(host) { this.host = host; this.textarea = new Node_('textarea'); host.append(this.textarea); }
   onData(f) { this.data = f; }
   attachCustomKeyEventHandler(f) { this.keys = f; }
   reset() { this.written = []; }
-  resize(c, r) { this.sizes.push([c, r]); }
+  resize(c, r) { this.sizes.push([c, r]); this.cols = c; this.rows = r; }
   write(b) { this.written.push(Buffer.from(b).toString('utf8')); }
   focus() { this.textarea.focus(); }
   paste(t) { this.pasted.push(t); if (!this.options.disableStdin) this.data(t); }
@@ -409,22 +409,90 @@ test('while watching the box follows the newest line and the cursor (ORCH-882)',
 });
 
 test('watching fits the helper\'s whole width in the box with a smaller font; typing draws the page font (ORCH-1758)', () => {
-  // pure: 120 columns fit at 13 px, the screen has 150: 10.4 px, in half pixels down; never above the page font or under 8
-  assert.equal(T.fitFont({base: 13, cur: 13, fitCols: 120, cols: 150}), 10);
+  // pure: 120 columns fit at 13 px, the screen has 150: 10.4 px, in half pixels down; never above the page font or under 11 (W-002)
+  assert.equal(T.fitFont({base: 13, cur: 13, fitCols: 120, cols: 135}), 11.5);
+  assert.equal(T.fitFont({base: 13, cur: 13, fitCols: 120, cols: 150}), 11, '10.4 px would fit, but text never goes under 11 px');
   assert.equal(T.fitFont({base: 13, cur: 10, fitCols: 200, cols: 150}), 13);
-  assert.equal(T.fitFont({base: 13, cur: 13, fitCols: 40, cols: 300}), 8);
+  assert.equal(T.fitFont({base: 13, cur: 13, fitCols: 40, cols: 300}), 11);
+  assert.equal(T.MIN_FONT, 11);
+  assert.equal(T.fitFont({base: 13, min: 13, cur: 13, fitCols: 40, cols: 300}), 13, 'your own terminal keeps the page font');
   assert.equal(T.fitFont({base: 13, cur: 13, fitCols: 0, cols: 150}), 13);
   // a box 960 px wide; a cell is 0.6 of the font size, rounded up to whole pixels like xterm does
   globalThis.fitSize = t => ({cols: Math.floor(960 / Math.ceil(t.options.fontSize * 0.6)), rows: 30});
   try {
     const {ui, xt} = live({}, false);  // typing is off in Settings: this page never sizes the helper's screen
     assert.equal(xt.options.fontSize, 13, 'an 80-column screen fits at the page font');
-    ui.size({cols: 150, rows: 40});
+    ui.size({cols: 130, rows: 40});
     assert.ok(xt.options.fontSize < 13, 'a wider screen is drawn smaller');
-    assert.ok(globalThis.fitSize(xt).cols >= 150, 'and its whole width fits: ' + xt.options.fontSize);
+    assert.ok(globalThis.fitSize(xt).cols >= 130, 'and its whole width fits: ' + xt.options.fontSize);
+    assert.equal(xt.cols, 130, 'drawn at the helper\'s own columns while they fit');
     ui.size({cols: 600, rows: 40});
-    assert.equal(xt.options.fontSize, 8, 'a very wide screen stops at 8 px and scrolls sideways');
+    assert.equal(xt.options.fontSize, 13, 'a screen too wide even at 11 px is drawn at the page font (W-002 improve)');
+    assert.equal(xt.cols, globalThis.fitSize(xt).cols, 'and wraps at the box\'s width: never wider than its pane');
+    assert.ok(xt.cols < 600);
+    ui.size({cols: 100, rows: 40});
+    assert.equal(xt.cols, 100, 'a screen that fits again is drawn at its own columns');
+    // your own terminal (plain) is never drawn smaller than the page font: it wraps at the box at 13 px
+    const mine = T({label: 'Plain terminal', plain: true, onInput: async () => ({ok: true})});
+    mine.hello({typing_allowed: false});
+    mine.screen({cols: 600, rows: 40, data: b64('wide')});
+    const own = terms[terms.length - 1];
+    assert.equal(own.options.fontSize, 13);
+    assert.equal(own.cols, globalThis.fitSize(own).cols, 'wrapped at the box');
   } finally { delete globalThis.fitSize; }
+});
+
+test('W-002 improve: the box size goes out again after a reconnect, and when the page is looked at again', async () => {
+  globalThis.fitSize = t => ({cols: Math.floor(960 / Math.ceil(t.options.fontSize * 0.6)), rows: Math.floor(468 / (t.options.fontSize * 1.2))});
+  const listeners = {}, docListeners = {};
+  const addW = globalThis.addEventListener, remW = globalThis.removeEventListener;
+  globalThis.addEventListener = (t, f) => { (listeners[t] ||= []).push(f); };
+  globalThis.removeEventListener = (t, f) => { listeners[t] = (listeners[t] || []).filter(x => x !== f); };
+  document.addEventListener = (t, f) => { (docListeners[t] ||= []).push(f); };
+  document.removeEventListener = (t, f) => { docListeners[t] = (docListeners[t] || []).filter(x => x !== f); };
+  try {
+    const sizes = [];
+    const ui = T({label: 'ORCH-1', onInput: async () => ({ok: true}), onSize: z => { sizes.push(z); return {ok: true}; }});
+    ui.hello({typing_allowed: true});
+    ui.screen({cols: 200, rows: 50, data: b64('wide')});
+    await wait(5);
+    assert.equal(sizes.length, 1);
+    ui.size(sizes[0]);
+    const xt = terms[terms.length - 1];
+    assert.equal(xt.cols, sizes[0].cols, 'the helper took the box size');
+    // the stream drops (the dashboard restarted) and the helper is back at its own 200 x 50: the new stream's hello
+    // and screen send the same box size again (it was dropped as "already sent" before W-002 improve)
+    ui.show('loading');
+    ui.hello({typing_allowed: true});
+    ui.screen({cols: 200, rows: 50, data: b64('back')});
+    assert.ok(xt.cols < 200, 'until then it wraps at the box');
+    await wait(5);
+    assert.equal(sizes.length, 2, 'the box size went out again after the reconnect');
+    assert.deepEqual(sizes[1], sizes[0]);
+    ui.size(sizes[1]);
+    // another page (another tab) set its size; this page is looked at again: it sends its own box size
+    ui.size({cols: 160, rows: 45});
+    assert.equal(sizes.length, 2, 'a size from another page is drawn here, nothing sent yet');
+    (listeners.focus || []).forEach(f => f());
+    await wait(5);
+    assert.equal(sizes.length, 3, 'focus sends this page\'s box size');
+    ui.size(sizes[2]);
+    ui.size({cols: 160, rows: 45});
+    document.visibilityState = 'hidden';
+    (docListeners.visibilitychange || []).forEach(f => f());
+    await wait(5);
+    assert.equal(sizes.length, 3, 'a hidden tab sends nothing');
+    document.visibilityState = 'visible';
+    (docListeners.visibilitychange || []).forEach(f => f());
+    await wait(5);
+    assert.equal(sizes.length, 4, 'a tab shown again sends its box size');
+    ui.dispose();
+    assert.equal((listeners.focus || []).length, 0, 'dispose lets go of the window');
+    assert.equal((docListeners.visibilitychange || []).length, 0);
+  } finally {
+    delete globalThis.fitSize; delete document.visibilityState; delete document.addEventListener; delete document.removeEventListener;
+    globalThis.addEventListener = addW; globalThis.removeEventListener = remW;
+  }
 });
 
 test('watching sizes the helper\'s screen to the box when typing is allowed and no other page types (ORCH-1758)', async () => {
@@ -439,10 +507,11 @@ test('watching sizes the helper\'s screen to the box when typing is allowed and 
     const xt = terms[terms.length - 1];
     const opts = xt.options; let f = opts.fontSize;
     Object.defineProperty(opts, 'fontSize', {get: () => f, set: v => { f = v; fonts.push(v); }, configurable: true});
-    assert.ok(opts.fontSize < 13, 'drawn smaller until the helper takes the box size');
+    assert.equal(opts.fontSize, 13, 'too wide even at 11 px: the page font (W-002 improve)');
+    assert.equal(xt.cols, 120, 'wrapped at the box until the helper takes the box size');
     await wait(5);
     assert.equal(sizes.length, 1, 'the box size goes to the helper while watching');
-    assert.ok(Math.abs(sizes[0].cols - 120) <= 2 && sizes[0].rows >= 28, 'the columns at the page font: ' + JSON.stringify(sizes[0]));
+    assert.ok(Math.abs(sizes[0].cols - 120) <= 5 && sizes[0].rows >= 28, 'the columns at the page font: ' + JSON.stringify(sizes[0]));
     assert.deepEqual(fonts, [], 'measuring never changes the font (no flicker)');
     ui.size(sizes[0]);  // the bridge answers with the new size
     assert.equal(opts.fontSize, 13, 'the screen of the box size is drawn at the page font');
@@ -450,7 +519,10 @@ test('watching sizes the helper\'s screen to the box when typing is allowed and 
     ui.screen({cols: sizes[0].cols, rows: sizes[0].rows, data: b64('again')});  // sent again after a gap
     ui.typingBy('other');  // another page types: its size wins, this one draws smaller and sends nothing
     ui.size({cols: 200, rows: 50});
-    assert.ok(opts.fontSize < 13);
+    assert.equal(xt.cols, 120, 'drawn wrapped at the box');
+    ui.size({cols: 130, rows: 50});
+    assert.ok(opts.fontSize < 13, 'a screen a little wider is drawn smaller');
+    assert.equal(xt.cols, 130, 'whole, not wrapped');
     await wait(5);
     assert.equal(sizes.length, 1, 'no size after a screen sent again, none while another page types');
     ui.typingBy('none');  // nobody types: this page sizes the window again
@@ -461,11 +533,11 @@ test('watching sizes the helper\'s screen to the box when typing is allowed and 
     ui.typingBy('none');
     await wait(5);
     assert.equal(sizes.length, 3);
-    ui.size({cols: 160, rows: 40});
+    ui.size({cols: 130, rows: 40});
     ui.typingBy('none');
     await wait(5);
     assert.equal(sizes.length, 3, 'after a refusal (typing off in Settings) no more sizes until the next hello');
-    assert.ok(globalThis.fitSize(xt).cols >= 160, 'drawn smaller to fit instead');
+    assert.ok(globalThis.fitSize(xt).cols >= 130, 'drawn smaller to fit instead');
     ui.hello({typing_allowed: true});
     ui.setTyping(true);
     assert.equal(opts.fontSize, 13, 'typing draws the page font');

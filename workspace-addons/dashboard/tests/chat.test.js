@@ -205,13 +205,13 @@ test('Change in Chat from Factory opens Chat, keeps a typed draft and never send
 });
 
 // ORCH-2171, lane chat-messenger option A: the list, the status line, files, message states, earlier days, empty chat.
-test('the list: Chats with New chat, your helper pinned on top with its dot, then groups and finished groups', () => {
+test('the list: Chat with New chat, your helper pinned on top with its dot, then groups and finished groups', () => {
   const c = context();
   c.state.chat.messages = [{id:'m1', by:'helper', text:'Draft for the invitation: Thursday 3 December', at:new Date().toISOString()}];
   c.state.groups = {hosted:[], joined:[{id:'g1', title:'Launch', members:[{ws:'ws_a', name:'Sales'}], log:[{id:'x', text:'hi', at:'2026-11-01T10:00:00Z'}]},
     {id:'g2', title:'Old', closed:true, members:[], log:[]}]};
   const list = c.chatList(), text = list.textContent;
-  assert.match(text, /^ChatsNew chat/);
+  assert.match(text, /^ChatNew chat/);
   const rows = nodes(list, n => /chat-list-row/.test(n.attrs?.className || ''));
   assert.equal(rows[0].attrs['data-id'], 'chat', 'your helper is the first row');
   assert.match(rows[0].attrs.className, /chat-pinned/);
@@ -316,4 +316,40 @@ test('messages are rows: name and time once, the next one by the same writer wit
   const rows = nodes(c.chatThread(null), n => /chat-message/.test(n.attrs?.className || '') && n.tag === 'article');
   assert.deepEqual(rows.map(r => /\bcont\b/.test(r.attrs.className)), [false, true, false]);
   assert.match(rows[0].attrs.className, /thread-line/);
+});
+
+test('a conversation opened by link scrolls only its list, once per selection', () => {
+  const c = context();
+  let selected = {getBoundingClientRect:() => ({top:550, bottom:600})};
+  const list = {clientHeight:400, scrollTop:0, querySelector:() => selected,
+    getBoundingClientRect:() => ({top:100, bottom:500})};
+  list.clientHeight = 0;
+  c.chatFollowSelection(list);
+  assert.equal(list.scrollTop, 0, 'a hidden phone list waits until it is opened');
+  list.clientHeight = 400;
+  c.chatFollowSelection(list);
+  assert.equal(list.scrollTop, 100);
+  list.scrollTop = 20;
+  c.chatFollowSelection(list);
+  assert.equal(list.scrollTop, 20, 'polling preserves manual scrolling');
+  selected = {getBoundingClientRect:() => ({top:50, bottom:90})};
+  c.chatFollowSelection(list);
+  assert.equal(list.scrollTop, -30);
+});
+
+test('excerpts use the shared Markdown reader and preserve spaces between blocks', () => {
+  const c = context();
+  // Exercise the master's renderer with the same small DOM used by the review tests.
+  class Node {
+    constructor(tag) { this.tag = tag; this.children = []; this.className = ''; }
+    append(...items) { this.children.push(...items); }
+    set textContent(text) { this.children = [text]; }
+    get textContent() { return this.children.map(n => typeof n === 'string' ? n : n.textContent).join(''); }
+    querySelectorAll(tags) { return this.children.flatMap(n => typeof n === 'string' ? [] : [...(tags.split(',').includes(n.tag) ? [n] : []), ...n.querySelectorAll(tags)]); }
+    setAttribute() {}
+  }
+  c.document.createElement = tag => new Node(tag);
+  c.document.createDocumentFragment = () => new Node("fragment");
+  vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../../../workspace/src/orch_ui/static/fileviewer.js'), 'utf8'), c);
+  assert.equal(c.chatExcerpt('**Ready** for *review*.\n\n- First\n- Second'), 'Ready for review. First Second');
 });

@@ -836,6 +836,10 @@ def apply_op(
         revision_from=info.get("revision"), revision_to=info.get("revision_to"),
         written=info.get("written", False),
     )  # fmt: skip
+    if info.get("written") and by.startswith("agent:"):  # ORCH-2510: an outside session working the ticket
+        from orch import holders
+
+        holders.touch(root, tid, by)
     return out
 
 
@@ -1290,6 +1294,22 @@ def clean_by_name(name: str | None) -> str | None:
     return name
 
 
+SUMMARY_MAX = 200
+
+
+def clean_summary(text: str | None) -> str | None:
+    """The short line a helper gives with a long chat message (`--summary`): one line, 1 to 200 characters,
+    or None. Shown in place of the long text, which opens in full; orch never writes one itself."""
+    if text is None:
+        return None
+    line = " ".join(clean_untrusted(str(text)).split())
+    if not line:
+        return None
+    if len(line) > SUMMARY_MAX:
+        raise Refused(f"A short line has 1 to {SUMMARY_MAX} characters.")
+    return line
+
+
 def add_history(
     ticket: dict,
     by: str,
@@ -1300,6 +1320,7 @@ def add_history(
     at: str | None = None,
     mid: str | None = None,
     by_name: str | None = None,
+    summary: str | None = None,
 ) -> None:
     """THE one point where core appends a history line (contracts/history.md). chat=True marks a real Chat or
     group message (`chat_message: true`): the only lines the Chat shows. A chat line also gets a stable `id`
@@ -1314,8 +1335,13 @@ def add_history(
         name = clean_by_name(by_name)
         if name:
             entry["by_name"] = name
-    elif mid is not None or by_name is not None:
-        raise Refused("Only a chat line carries an id and a typed name.")
+        short = clean_summary(summary)
+        if short:
+            entry["summary"] = (
+                short  # the writer's own short line of a long message (O-19); never made by orch
+            )
+    elif mid is not None or by_name is not None or summary is not None:
+        raise Refused("Only a chat line carries an id, a typed name and a short line.")
     addon = _env_addon(by)
     if addon:
         entry["addon"] = addon
@@ -4039,13 +4065,20 @@ def _wont_do_yes(q: dict, ans: str) -> bool:
     return bool(canon.fullmatch(text.strip())) and bool(yeses) and (said in yeses or said == "yes")
 
 
-def _output_tail(root: Path, source: str | None) -> str | None:
-    """The last TAIL_MAX characters of a plain log file inside the workspace, control characters removed. Only
-    read as text, never run. All file rules live in saferead.safe_read_tail (no stdin, no dotfiles, no
-    links)."""
+def _output_tail(root: Path, source: str | None, tid: str | None = None) -> str | None:
+    """The last TAIL_MAX characters of a plain log file inside the workspace, or inside this ticket's own
+    working copy (ORCH-2511: a helper that works in the copy writes its logs there; the copy only, never
+    another ticket's), control characters removed. Only read as text, never run. All file rules live in
+    saferead.safe_read_tail (no stdin, no dotfiles, no links) and hold inside the copy as well."""
     if source is None:
         return None
-    data = saferead.safe_read_tail(root, source, 8192)
+    base = root
+    own = _own_copy(root, tid) if tid else None
+    if own is not None:
+        real = Path(os.path.realpath(Path.cwd() / source))  # where the file really is (a link is followed)
+        if real.is_relative_to(own) and not real.is_relative_to(Path(root).resolve()):
+            base = own
+    data = saferead.safe_read_tail(base, source, 8192)
     return clean_untrusted(data.decode("utf-8", "replace"), 100_000)[-TAIL_MAX:]
 
 
@@ -4076,7 +4109,7 @@ def check_record(
     sig = filesig.files_sig(root)
     if sig:
         ev["files_sig"] = sig
-    tail = _output_tail(root, output)
+    tail = _output_tail(root, output, tid)
     if tail:
         ev["output_tail"] = tail
     refuse_secret_in_evidence(root, [{"type": "command", "ref": cmd}, ev])  # as given and as it would be kept
@@ -4702,8 +4735,11 @@ def ask(
     due: str | None = None,
     ideas: list[str] | None = None,
     needs_answers: str | None = None,
+    from_ticket: str | None = None,
 ) -> tuple[dict, dict]:
-    """needs_answers (ORCH-2177): the refusal for a question that has no options and no ideas, said after
+    """from_ticket (ORCH-2509): the ticket of the helper run that asks, when that is another ticket (a
+    sub-ticket's helper asking on its parent, or the other way round); the answer goes to that helper.
+    needs_answers (ORCH-2177): the refusal for a question that has no options and no ideas, said after
     every other check of the question (a secret, a credential) and before anything is written. Only the
     CLI gives it, for a helper's plain question.
     ideas (ORCH-2186, Focused review E): IDEAS_MIN to IDEAS_MAX one-line ideas the person sorts one by one
@@ -4864,6 +4900,8 @@ def ask(
             q["said"] = quoted
         if due_at:  # RULE A (ORCH-2184)
             q["due"] = due_at
+        if from_ticket and from_ticket != ticket["id"]:  # RULE A (ORCH-2509): the asking helper's ticket
+            q["from_ticket"] = from_ticket
         if ideas:  # RULE A (ORCH-2186)
             q["ideas"] = ideas
         if card is not None:  # RULE A: only a card question carries these (old digests stay the same)
@@ -5892,7 +5930,9 @@ def _attach_file(
                 raise Refused(_too_big(cur_src.name))
             from orch import secretscan
 
-            secretscan.refuse_if_secret(data, "evidence file", root, verb="saved", strict=True)  # R5.2 (#942)
+            secretscan.refuse_if_secret(  # R5.2 (#942); the file's name: value shapes, code (ORCH-2511)
+                data, "evidence file", root, verb="saved", strict=True, name=cur_src.name
+            )
             out.write(data)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -6066,14 +6106,26 @@ ATTACH_AUDIO = {
     "mp3": (b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"),
     "wav": (b"RIFF",),
 }
+# A file a helper made for the person (ORCH-2437): a presentation, a document, a spreadsheet, a PDF.
+# `orch ticket attach` keeps the original as it is, so the ticket shows the file that was asked for and not
+# only pictures of it. Nothing in it runs here: orch never opens it, the dashboard only lists it and hands
+# it out as a download. Only the command line takes these (`originals=True`); what a phone or another
+# workspace sends stays text, pictures and voice.
+ATTACH_ORIGINALS = {
+    "pptx": (b"PK\x03\x04",),
+    "docx": (b"PK\x03\x04",),
+    "xlsx": (b"PK\x03\x04",),
+    "pdf": (b"%PDF-",),
+}
 ATTACH_MAX = 25 * 1024 * 1024  # one attached file: the one limit (dashboard and Focus use it too)
 LONG_TEXT = 1500  # a text longer than this is kept as a file (note.md); the Note stays short
 PASTED_NAME = "note.md"
 
 
-def attach_name(hint) -> str:
+def attach_name(hint, originals: bool = False) -> str:
     """The file name the SERVER keeps: the base name of the hint only, safe characters, an allowed type.
-    A name from a browser or a phone is a hint, never a path."""
+    A name from a browser or a phone is a hint, never a path. `originals`: a file a helper made (a
+    presentation, a document, a spreadsheet, a PDF) is allowed too."""
     base = re.split(r"[\\/]", clean_untrusted(str(hint), 1000))[-1].strip().strip(". ")
     base = re.sub(r"[^A-Za-z0-9._ -]", "_", base)
     base = re.sub(r"\.{2,}", ".", base)
@@ -6081,7 +6133,14 @@ def attach_name(hint) -> str:
     ext = ext.lower()
     stem = stem.strip()[:80].strip(". ")
     allowed = ext in ATTACH_TEXT or ext in ATTACH_IMAGES or ext in ATTACH_AUDIO
+    if originals and ext in ATTACH_ORIGINALS:
+        allowed = True
     if not dot or not stem.strip("._ -") or not allowed:
+        if originals:
+            raise Refused(
+                "That kind of file cannot be attached. Text files, pictures, voice recordings, PDF, "
+                "PowerPoint, Word and Excel files (pptx, docx, xlsx) can."
+            )
         raise Refused("That kind of file cannot be attached. Text files, pictures and voice recordings can.")
     if stem.split(".")[0].lower() in _WIN_RESERVED:
         stem = "_" + stem
@@ -6096,7 +6155,10 @@ def _check_attach(name: str, data) -> str:
         raise Refused(
             f"That file is too big: a file is at most {ATTACH_MAX // (1024 * 1024)} MB. Pick a smaller one."
         )
-    if ext in ATTACH_IMAGES:
+    if ext in ATTACH_ORIGINALS:  # only reached when attach_name allowed it; kept byte for byte
+        if not data.startswith(ATTACH_ORIGINALS[ext]):
+            raise Refused("That file is not what its name says.")
+    elif ext in ATTACH_IMAGES:
         if not data.startswith(ATTACH_IMAGES[ext]) or (ext == "webp" and data[8:12] != b"WEBP"):
             raise Refused("That picture is not what its name says.")
     elif ext in ATTACH_AUDIO:
@@ -6170,6 +6232,7 @@ def attach(
     exact: str | None = None,
     folder: str | None = None,
     request: bool = False,
+    originals: bool = False,
 ) -> dict:
     """The file is written under gate -> ticket lock; the history line (its own lock) comes after.
     Keep `data` as a file in .orch/tickets/<id>/artifacts/ (name picked by attach_name; a clash gets
@@ -6183,7 +6246,7 @@ def attach(
     ticket_path(root, tid)
     with _locked(root, tid):
         _refuse_closed_agent(root, tid, by)  # before the file is written
-        res = _attach_write(root, tid, hint, data, exact, (folder,) if folder else ())
+        res = _attach_write(root, tid, hint, data, exact, (folder,) if folder else (), originals)
     text = f"Attached {res['name']}"
     # done before: only the history line may be missing (an earlier call was refused as busy after the file
     # was written); add it if it is not there
@@ -6244,9 +6307,11 @@ def note_results(root: Path, ticket: dict, by: str) -> None:
         add_history(ticket, by, RESULT_LINE + name, at=at)
 
 
-def _attach_write(root: Path, tid: str, hint, data: bytes, exact: str | None, sub: tuple = ()) -> dict:
+def _attach_write(
+    root: Path, tid: str, hint, data: bytes, exact: str | None, sub: tuple = (), originals: bool = False
+) -> dict:
     load(root, tid)  # the id has the shape of a ticket id and the ticket exists
-    name = attach_name(exact or hint)
+    name = attach_name(exact or hint, originals)
     if exact and name != exact:
         raise Refused("That file name is not allowed.")
     ext = _check_attach(name, data)

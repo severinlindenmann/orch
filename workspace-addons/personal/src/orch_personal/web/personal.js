@@ -164,18 +164,19 @@
       el('span', 'meta', 'Calendar, Meetings, Mail and Messages are under Add a part.')));
     return card;
   }
+  // The API distinguishes available parts from the planned parts in soon/later.
+  const canAddPart = () => (today.can_add || []).length > 0;
   function home() {
     const out = [];
     if (today.needs_you.length) out.push(needsCard(today.needs_you));
     if (today.parts.length) {
       const grid = el('div', 'tile-grid');
       today.parts.forEach(t => grid.append(tile(t)));
-      grid.append(link('#parts', 'part-tile-add', ic('plus', 24), el('strong', null, 'Add a part'), (today.later || []).length ? el('span', 'meta', listWords(today.later.map(l => l.label)) + ' come later') : null));
+      if (canAddPart()) grid.append(link('#parts', 'part-tile-add', ic('plus', 24), el('strong', null, 'Add a part')));
       out.push(grid);
     } else out.push(firstNoteCard());
     if (today.ways && today.ways.length) out.push(waysCard(today.ways));
     out.push(activityCard(today.activity));
-    out.push(el('p', 'meta', 'Helpers use: ', el('code', null, 'orch personal today'), ' · They get only what the rules of each part allow.'));
     return out;
   }
 
@@ -1010,7 +1011,7 @@
     else if (screen === 'parts') { head('Add a part', 'One click adds it. You choose what helpers may do before anything is read.'); out = addScreen(); }
     else { head('Personal', 'What needs you, then each part at a glance. You see everything; helpers use only what you turned on.'); out = home(); }
     // ORCH-1697: on Home with parts the grid's own Add a part tile is the one; with nothing added the header link stays
-    $('add-link').hidden = screen === 'parts' || (!screen && !!(today && today.parts && today.parts.length));
+    $('add-link').hidden = !canAddPart() || screen === 'parts' || (!screen && !!(today && today.parts && today.parts.length));
     nav(screen === 'parts' ? null : (screen || ''));
     view.replaceChildren(...out);
     view.setAttribute('aria-busy', 'false');

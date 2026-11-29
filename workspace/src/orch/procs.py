@@ -93,6 +93,9 @@ def background_popen_kwargs() -> dict[str, int | bool]:
 #   2. a busy computer: while the 1-minute load per core is over `workspace.background_load`, heavy
 #      background work (checks, looks, cleanups) is not started (it is started by a later command);
 #   3. no start from inside: a background process carries ORCH_BG_DEPTH and never starts another one.
+# Helpers (ORCH-2502): the starts no person made have a limit of their own, `workspace.auto_max` (default 2),
+# and wait while the 5-minute load per core is over `workspace.background_load` (helpers_busy below; the
+# count and the line they wait in are runs_live's: auto_hold).
 
 BG_DEPTH = "ORCH_BG_DEPTH"  # set for every background process orch starts: how deep under a command it runs
 BG_MAX_DEFAULT = 4  # background processes at once per workspace ([workspace] background_max)
@@ -144,6 +147,25 @@ def _load_per_core() -> float | None:
         return None
 
 
+def _load5_per_core() -> float | None:
+    """The 5-minute load average per core; None where the system has none (Windows). Tests replace this."""
+    try:
+        return os.getloadavg()[1] / (os.cpu_count() or 1)
+    except (OSError, AttributeError):
+        return None
+
+
+def helpers_busy(root: Path | None) -> float | None:
+    """ORCH-2502: the 5-minute load per core while it is over `workspace.background_load`, else None. While
+    it is, orch starts no helper by itself (runs_live.auto_hold): a helper is the heaviest thing orch
+    starts, and the 5-minute number still shows the helpers that started a moment ago. The same limit as
+    the background work's, the same switch for the test runners; Windows reports no load."""
+    if os.environ.get("ORCH_NO_LOAD_HOLD") == "1":
+        return None
+    load = _load5_per_core()
+    return load if load is not None and load > bg_limits(root)[1] else None
+
+
 def bg_busy(root: Path | None) -> bool:
     """True while this computer is too busy for background work. Windows has no load average: there only
     the budget counts. ORCH_NO_LOAD_HOLD=1 (test runners): never held back by the machine's load."""
@@ -161,10 +183,17 @@ def _bg_dir(root: Path) -> Path:
 def _bg_lock(root: Path):
     """The slot files are read and written by one process at a time. Yields False when the lock could not be
     had in _BG_LOCK_WAIT (the start is skipped). The lock ends with its process: never left behind."""
-    d = _bg_dir(root)
-    d.mkdir(parents=True, exist_ok=True)
-    with open(d / "lock", "a+b") as f:
-        end = time.monotonic() + _BG_LOCK_WAIT
+    with file_lock(_bg_dir(root) / "lock") as got:
+        yield got
+
+
+@contextlib.contextmanager
+def file_lock(path: Path, wait: float = _BG_LOCK_WAIT):
+    """One process at a time holds the lock file `path`. Yields False when it could not be had within
+    `wait` seconds (the caller skips or waits in line). The lock ends with its process: never left behind."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as f:
+        end = time.monotonic() + wait
         got = False
         while True:
             try:
@@ -386,7 +415,25 @@ def power_words(root: Path) -> str:
     else:
         state = "over it: background work waits" if per > load else "under it"
         busy = f" It waits while the load per processor core is over {load:g} (now {per:.1f}, {state})."
-    return f"orch runs at most {most} background tasks at once in this workspace ({now}).{busy}"
+    tasks = f"orch runs at most {most} background tasks at once in this workspace ({now})."
+    return f"{tasks}{busy}{_helper_words(root)}"
+
+
+def _helper_words(root: Path) -> str:
+    """ORCH-2502, for `orch doctor`: how many helpers orch starts by itself at once, and how many work now."""
+    try:
+        from orch import config, runs_live
+
+        most, n = config.auto_max(root), len(runs_live.auto_alive(root))
+    except Exception:  # noqa: BLE001  doctor never fails on this line
+        return ""
+    now = "none works now" if n == 0 else f"{n} work{'s' if n == 1 else ''} now"
+    held = helpers_busy(root)
+    wait = "" if held is None else f"; none starts while the 5-minute load per core is {held:.1f}"
+    return (
+        f" It starts at most {most} helper{'' if most == 1 else 's'} by itself at once ({now}{wait}); "
+        "change it with: orch config set workspace.auto_max <1-10>."
+    )
 
 
 def _win_processes() -> list[tuple[int, int, str]]:

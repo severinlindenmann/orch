@@ -153,7 +153,7 @@ the Working strip in `../sweep/d-ticket-states.html`; master: `.strip-plain`, `.
 ## Report a problem (diagnostics D3, 15 Nov)
 `ticket-report.html` (`?s=page|form|busy|done|copied`): the "Report a problem" button in the top bar and its dialog (what happened, what you expected, a picture of the page, ticket text and helper conversation, Create report, Report ready with the checks, a line to paste, Ask a helper to investigate, Open folder). The button is in the top bar of every page; on a ticket page and in an add-on frame the dialog names that ticket or add-on. The form also takes "Anything else?", added pictures and files (pick, drop or paste, up to 10) and, only when the workspace is connected to a relay, the tick box "Send this report to the admin of <relay>"; Report ready then says "Sent to the admin of <relay>" (or "Not sent: <why>" with Try again; the report stays on this computer). The relay admin page that lists them (also called Report a problem) has no mockup: the relay admin portal is not part of this mockup set. The product's picture of the page is a snapshot of the page text with every typed value masked (no screenshot library).
 
-A feature wish (ORCH-81, owner pick A, 16 Nov; `&about=feature`): the button keeps "Report a problem"; the dialog starts with a switch "A problem" / "A feature wish". For a wish the words become "What do you want?" / "Why would it help?", the page picture and ticket text rows are hidden (off), and Report ready says "Your feature wish is saved on this computer." with only Close: a wish is sorted first, never handed to a helper from here. The relay admin page marks a shared wish with a "Feature wish" chip.
+A feature wish (ORCH-81, owner pick A, 16 Nov; `&about=feature`): the button keeps "Report a problem"; the dialog starts with a switch "A problem" / "A feature wish". For a wish the words become "What do you want?" / "Why would it help?", the page picture and ticket text rows are hidden (off), and Report ready says "Your feature wish is saved in this workspace." with only Close: a wish is sorted first, never handed to a helper from here. The relay admin page marks a shared wish with a "Feature wish" chip.
 
 - Properties: **Model** (ORCH-49). orch picks Sonnet or Opus before each start (shown as "Let orch decide (Opus)", the reason in the tooltip); a person picks Haiku, Sonnet, Opus or Fable, or hands it back. A running helper switches when its turn ends, else it applies from the next start. Haiku (fastest) and Fable (drafts) are only ever a person's choice (owner 17 Nov, ORCH-257); a ticket on Fable ends with one card of three or more drafts side by side. Shown in `ticket-working.html`.
 - A question with a card (16 Nov, ORCH-65; `ticket-question.html#card-question`): the question text and the card's pictures together (Today first on a choice, the suggested option marked), "Look and answer" opens Review at that card; the top line names the agent that asked ("Manager asks: …", the agent's own name), "Helper" only when none is known.
@@ -275,3 +275,82 @@ works. No "⋯". In Check, Looks good / Send back stay as a row of their own und
 - `ticket-idle.html`: More ticket actions › Move to Superseded opens the product's "Which ticket replaces it?" dialog
   (Replaced by, Cancel, Move to Superseded). The dialog opens with focus on the choice. Typing a whole key (ORCH-97)
   jumps to that ticket; typing never chooses, Enter or a click does. The long title and the long word wrap in full.
+
+
+## The owner's decisions of 28 Nov (walk-28nov, batch b303, built in the product in the same pull request)
+
+Every ticket page here draws its tabs through `ticket-sections.js`, so the four changes below show on all of them.
+
+- **O-07 (A) Overview is one compact screen.** State and whose turn it is (the header), In short, the result (one file shows
+  itself, the others are rows), the tasks as one line ("2 of 2 tasks done · Open tasks"), the last three events under
+  "Latest" with "Show all N in Activity", and Looks good / Send back under the result. No task list, no write box and no
+  history on the Overview: the history is on Activity only, the chat on Ticket chat only. This reverses the Overview
+  history of ORCH-777.
+- **O-12 (A) one task list.** The compact form (a mark, the title, one grey line of evidence, the state word) lives on the
+  Tasks tab only.
+- **O-10 (B) Files is a list.** One row per file with tags (Result, Evidence for task 2, Added by you), kind, size and
+  date; the column heads sort; a click on a row opens the file viewer. No tiles, no preview pane. It is the master's
+  file list (`.files-mid`, `.files-head`, `.files-row`), the same rows as the Files page.
+- **W-031 (B) Properties: every label above its value** (the master's `.rail-long` row). Nothing folds: no "More", no
+  "Show more". A switch keeps its label beside it.
+
+### ticket-review.html
+
+- **W-030 (B):** the note (Survey results) shows itself; the data file `survey-answers.json` and the presentation are one
+  row each. A code or data file shows itself only when it is the only result.
+- **O-09 (D):** the presentation itself (`survey-deck.pptx`, "Presentation") is a row with Open and Download; no pictures
+  stand in for it.
+- **W-028 (A):** Looks good is the one filled button, under the result; "Your turn: look at the result." in the header
+  jumps to it. (In the product "Open in Live" is outlined in this state.)
+- **W-033 (A):** under the summary one computed line, "Since then: pull request 43 merged on 27 Nov." The summary itself
+  stays as the helper wrote it and the state stays Review.
+- **O-12:** the evidence under the result is one line plus only what is not plainly passed (here the part of "Done
+  when" no task covers); each task's evidence is on the Tasks tab.
+- **W-029** has no page of its own: choosing Done in Actions (or on the state word) on a ticket that is not in Review
+  shows this same Result card first, with "You chose Done. Look at the result first: Looks good finishes the ticket."
+  and the buttons Looks good / Not yet.
+
+## O-08 improved (28 Nov, owner after the preview: "a scroll bar and then the menu hidden behind if you click Add")
+Properties › + Add is a `details.menu.menu-layer` (master, `UI.placeMenu`): the menu opens in the top layer, never cut
+by the Properties column (which scrolls by itself), no extra scroll bar, above the Live bar. Every ticket page here
+carries the class. Click-through: `clickthrough/features/a-ticket-add-menu-layer.cjs`.
+
+## O-07 improved (28 Nov, owner after the preview: "the ticket history like a chat is not there anymore, why")
+The first build of O-07 removed ORCH-777's chat-like history from the Overview and left only the plain list on
+Activity. It is back as the **Conversation** (master `.history-scroll.fill`, `.history-msg.mine`): oldest at the top,
+newest at the bottom, in its own scrolling area that ends at the window foot. It is a Conversation tab beside Overview
+(owner picked this, 28 Nov); the Overview's Latest shows the last three (newest at the bottom) and "Open the
+conversation". Mockup: `ticket-review.html` (Conversation tab). Click-through: `a-ticket-conversation.cjs`.
+
+## O-12 improved (28 Nov, owner after the preview: "the menu to manage the asks is not nice, maybe some more drag and drop, compacter, nicer to edit")
+Tasks tab: one line per task (grip, the tick at the left, the title, one grey snippet, a word only for Working, a quiet
+"…"). Drag a row to its place (`[data-drag-row]`, master drag states); Alt+↑/↓ on the title or Move up / Move down in
+"…". A click on the title edits it in place (Enter saves, Esc cancels); "Won't do…" asks its reason in the same place.
+The field to add a task is always under the list. Click-through: `a-ticket-tasks-manage.cjs`.
+
+## O-10 improved (28 Nov, owner after the preview: "an option to big preview or list; challenge the view, not detailed enough")
+Files tab: List / Big preview. The list is grouped like an explorer (Result, Evidence for tasks, Added by you) with
+the kind icon, name, tags, size, changed and "Added by", the helper run under the name, and the pictures made from an
+original (the slides of a .pptx) indented under it. Big preview: the list as a narrow column, the picked file large
+beside it (master `FileViewer.inline`, the same renderers as the viewer), Open big / Download / Copy link above it.
+Mockup: `ticket-review.html` (Files tab; `?files=preview` for Big preview). Click-through: `a-ticket-files-explorer.cjs`.
+## Fits one screen again (improve 28 Nov, owner: "the ticket detail page does now not fit anymore on a screen size, it is auto really big and has a vertical scroll, why")
+Measured in the running page at 1440x900 with the Live bar: a finished ticket was 1181 px tall (header 259 px, every
+button 44 px tall, the Overview's Latest spaced like the Activity list, 185 px of empty room under the page), a
+result with five files 1704 px with Looks good under the fold. Now: buttons of a desk window are the desktop size (44 px
+only on a touch screen or a phone-wide window, W-006), the page reserves the Live bar's room once, Latest is three
+short lines, the Result's extra file rows scroll inside their own area (about two rows show) and the one file that
+shows itself is 168 px high, and a plain ticket without sub-tickets has no "+ Add a sub-ticket" row (Actions has it;
+an epic or a release keeps "+ Add a ticket"). The static pages here follow (the row is gone from the three prepared
+states; sizes come from `pages/ticket.css`).
+## Re-check of the 28 Nov improvements (owner's stand-in, 28 Nov late)
+Looked at again in every layout (1440, 1920, Live bar, Focus panel at 40 % with the menu open and closed, 390). Fixed:
+a result that waits for review still scrolled at 1440x900 (275 px) and 1920x1080 (95 px): under such a result the
+Overview has no Latest (it only repeated "tasks finished, moved to Review"; Conversation is one click away), the extra
+result rows end on half a row instead of a 10 px sliver, and in a short wide window (up to 940 px high) the preview
+keeps 96 px, one extra row shows and the line that explains the two buttons is left out. Files > Big preview: the list
+and the picked file scroll inside the window above the Live bar (the page was 213 px too tall). A Latest line longer
+than 140 characters ends with … (it was cut mid-word). Inside Review's ticket panel the buttons keep their words on one
+line. The Conversation is its own tab only (way B and `?conversation=` are gone). Pinned by `ticket_fit_28nov.test.js`
+and `a-ticket-compact-28nov.cjs`.
+

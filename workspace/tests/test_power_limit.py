@@ -9,6 +9,7 @@ import os
 import re
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -142,7 +143,12 @@ def test_a_start_that_fails_gives_its_slot_back(ws, monkeypatch):
 def test_an_old_slot_whose_pid_now_belongs_to_another_program_is_free(ws, monkeypatch):
     slot = procs.bg_claim(ws)
     assert slot is not None and procs.bg_count(ws) == 1  # this test process holds it
-    old = time.time() - procs.BG_OLD - 60
+    # The slot must look written before this process started. A long run keeps one test worker for many
+    # minutes (45 on the Windows VM), so "BG_OLD ago" alone can be after the worker's start.
+    started = procs.pid_started(os.getpid())
+    assert started, "this platform reports no process start time"
+    born = datetime.strptime(started, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+    old = min(time.time() - procs.BG_OLD - 60, born - procs.APPROX_SECONDS - 60)
     os.utime(slot, (old, old))
     assert procs.bg_count(ws) == 0  # this process started after the slot was written: not the holder
     monkeypatch.setattr(procs, "pid_started", lambda pid: None)
@@ -416,16 +422,20 @@ def test_an_addon_asked_for_its_needs_is_one_level_deeper_and_the_deepest_asks_n
 def test_doctor_names_the_limits_and_the_count(ws, run, monkeypatch):
     monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
     monkeypatch.setattr(procs, "_load_per_core", lambda: 0.3)
+    helpers = (  # ORCH-2502: the helpers orch starts by itself, their limit and the count
+        " It starts at most 2 helpers by itself at once (none works now); "
+        "change it with: orch config set workspace.auto_max <1-10>."
+    )
     assert procs.power_words(ws) == (
         "orch runs at most 4 background tasks at once in this workspace (none runs now). "
-        "It waits while the load per processor core is over 1.5 (now 0.3, under it)."
+        "It waits while the load per processor core is over 1.5 (now 0.3, under it)." + helpers
     )
     assert procs.bg_claim(ws) is not None  # one background task runs (this test process holds its slot)
     monkeypatch.setattr(procs, "_load_per_core", lambda: 2.26)
     assert "(1 runs now)" in procs.power_words(ws)
     assert "(now 2.3, over it: background work waits)" in procs.power_words(ws)
     monkeypatch.setattr(procs, "_load_per_core", lambda: None)
-    assert procs.power_words(ws).endswith("This system reports no load, so only that limit counts.")
+    assert procs.power_words(ws).endswith("This system reports no load, so only that limit counts." + helpers)
     code, out, _ = run("doctor", "--json")
     row = next(r for r in json.loads(out)["checks"] if r["name"] == "background work")
     assert row["ok"] is True and row["fact"] == procs.power_words(ws)

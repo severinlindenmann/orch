@@ -1338,6 +1338,57 @@ def test_link_commands_and_validation():
             actions.build_argv(op, args)
 
 
+def test_app_commands_and_validation():
+    common = ["--by", actions.actor(), "--json"]
+    for op, verb in [("app.restart", "restart"), ("app.stop", "stop"), ("app.delete", "delete")]:
+        assert actions.build_argv(op, {"name": "rust-test"}) == ["publish", verb, "rust-test", *common]
+    for args in [{"name": "f_abc"}, {"name": "A"}, {"name": "-x; rm"}, {"name": "ok-app", "extra": 1}, {}]:
+        with pytest.raises(actions.BadRequest):
+            actions.build_argv("app.delete", args)
+
+
+def test_app_settings_command_and_validation():
+    common = ["--by", actions.actor(), "--json"]
+    argv = actions.build_argv("app.set", {"name": "rust-test", "reach": "private", "auth": False, "days": 30})
+    assert argv == ["publish", "settings", "rust-test", "--private", "--no-auth", "--days", "30", *common]
+    assert actions.build_argv("app.set", {"name": "rust-test", "new_token": True, "permanent": True}) == [
+        "publish",
+        "settings",
+        "rust-test",
+        "--permanent",
+        "--new-token",
+        *common,
+    ]
+    for args in [
+        {"name": "rust-test"},
+        {"name": "rust-test", "reach": "moon"},
+        {"name": "rust-test", "auth": "yes"},
+        {"name": "rust-test", "days": 0},
+        {"name": "rust-test", "days": 7, "permanent": True},
+        {"name": "rust-test", "new_token": False},
+        {"name": "rust-test", "command": "x"},
+        {"name": "../x", "auth": True},
+    ]:
+        with pytest.raises(actions.BadRequest):
+            actions.build_argv("app.set", args)
+
+
+def test_app_actions_fail_closed_and_are_audited(ws, monkeypatch):
+    import subprocess
+
+    from orch_dashboard import data
+
+    monkeypatch.setattr(data, "run_orch", lambda *a, **kw: None)
+    with pytest.raises(actions.BadRequest, match="Sharing is not set up here."):
+        actions.run_op(ws, "orch", "app.stop", {"name": "rust-test"})
+    monkeypatch.setattr(actions, "publish_connected", lambda *a: True)
+    monkeypatch.setattr(actions, "human_env", lambda *a: {})
+    monkeypatch.setattr(actions, "_run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, "{}", ""))
+    assert actions.run_op(ws, "orch", "app.delete", {"name": "rust-test"})[0] == 200
+    rows = [json.loads(line) for line in (ws / ".orch/run/dashboard/actions.log").read_text().splitlines()]
+    assert [(r["op"], r["name"]) for r in rows] == [("app.delete", "rust-test")]
+
+
 def test_links_fail_closed(ws, monkeypatch):
     from orch_dashboard import data
 
@@ -1411,7 +1462,15 @@ def test_chat_new_and_make_ticket_validation():
         ["--reader", "dashboard"],
         [],
     )
+    # O-18: opening the conversation with a workspace marks it read (the person's own mark, no reader)
+    assert actions.OPS["chat.read"]({"workspace": "ws_abcdefghij"}) == (
+        ["chat", "read", "ws_abcdefghij"],
+        [],
+        [],
+    )
     for op, args in [
+        ("chat.read", {"workspace": "--help"}),
+        ("chat.read", {"workspace": "ws_abcdefghij", "ticket": "t_abcdef"}),
         ("chat.say", {"text": "hi", "new": "yes"}),
         ("chat.say", {"text": "hi", "ticket": "--help"}),
         ("chat.say", {"text": "hi", "ticket": "t_abcdef", "new": True}),
@@ -2145,3 +2204,10 @@ def test_a_new_tickets_files_are_kept_as_the_request_and_a_later_file_is_not(ws,
     actions.run_op(ws, str(fake), "ticket.new", {"title": "T", "files": files}, True)
     actions.run_op(ws, str(fake), "ticket.attach", {"ticket": "t_abcdef", "files": files}, True)
     assert [k["request"] for k in seen] == [True, False]
+
+
+def test_w043_turn_on_is_orch_resume_by_the_person_and_takes_no_arguments():
+    argv = actions.build_argv("pause.resume", {})
+    assert argv[0] == "resume" and argv[argv.index("--by") + 1].startswith("human:")
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("pause.resume", {"ticket": "t_abcdef"})

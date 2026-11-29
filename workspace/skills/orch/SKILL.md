@@ -79,7 +79,7 @@ When you see `New input on orch ticket <id>` or `Your task for orch ticket <id> 
 See what a run is doing with `orch run status <id>`; a person can send you a message with `orch run send <id> "<text>"`.
 New information for a running or idle helper always goes with `orch run send <id> "<text>"`; `orch run start <id> --text` is only the first brief of a new start.
 Every run at once: `orch run list` (signal `idle` = at its prompt with nothing running, `waiting` = on a person, a time or a command such as a CI watcher); the last lines of a live screen: `orch run screen <id>` (read-only).
-Look after every helper in one pass (for a script that repeats): `orch run tend` ends sessions whose ticket is finished or only waits, sends on a helper that stopped with open steps within a minute (the second time the ticket moves up to Opus), reminds any other helper idle 20 minutes once, starts it fresh when it is still idle 10 minutes later, and starts tickets waiting in line; `--dry-run` only says what it would do. Put a ticket in line with a priority: `orch run start <id> --priority high|normal|low` (used when every slot is taken).
+A live helper that stops at its prompt with open steps (no question, no wait, nothing running) is sent on by its own session within a minute, with no repeat set up. Look after every helper in one pass (for a script that repeats): `orch run tend` ends sessions whose ticket is finished or only waits, sends on a helper that stopped with open steps within a minute (the second time the ticket moves up to Opus), reminds any other helper idle 20 minutes once, starts it fresh when it is still idle 10 minutes later, and starts tickets waiting in line; `--dry-run` only says what it would do. Put a ticket in line with a priority: `orch run start <id> --priority high|normal|low` (used when every slot is taken).
 The dispatcher (only when the owner turned on `workflow.dispatcher`): the same pass starts more helpers up to a target that follows the weekly budget pace and the computer's load (`workflow.dispatcher_helpers` while on pace), high priority tickets first and low last, then Factory run work, Ready, then Backlog tickets; tickets with a question, a wait, a schedule or a person as owner are left alone.
 The Reviewer (for a script that repeats, only when the person turned on `workflow.reviewer`): `orch review tend` marks a ticket in Review Done for the person when its pull requests are merged with green checks, every task has evidence and the change is small; bigger changes, or a part of Done when that no task covers, stay in Review with one line why; `--dry-run` only says it. When the person also turned on `workflow.reviewer_answers`, the same pass answers a plain question for them with your recommended option after 30 minutes, unless it names concept, words, look, money, production or something that cannot be undone; so recommend the option you would pick. What it accepted and answered: `orch review accepted [--since yesterday]`. In Reviewer mode "propose" (`workflow.reviewer_mode`, set by the person) nothing closes by itself: the pass writes "The Reviewer proposes to accept" or "... to send it back" and the person clicks on Review.
 Its second look (only when the person also turned on `workflow.reviewer_look`): bigger work it leaves waits in line, and one helper on the small model checks each Done-when part and the pictures, then decides each ticket with `orch review verdict <ticket> accept|back|leave "<one line>" --point "<point>: shown"` (only for tickets in that line; never for your own ticket).
@@ -127,6 +127,12 @@ explicitly asks for a file in the project. Give each a plain name (`connection-c
 Artifacts tab shows the name, a preview and an Open button. Evidence can point at them:
 `orch check done <id> c1 --file <path>`.
 
+**The file the person asked for is the result.** Asked for a presentation, a document, a spreadsheet or a PDF: put
+that file itself on the ticket (`deck.pptx`, not only pictures of its slides). Pictures of it may go with it as a
+preview; they never stand in for it. Either write it into the folder above, or:
+
+    orch ticket attach <id> --name deck.pptx < deck.pptx     # pptx, docx, xlsx and pdf are kept as they are
+
 **A long text or files came with the ticket**
 
 If the ticket has `note.md` or `note-<id>.md` (or other files a person added) in `.orch/tickets/<id>/artifacts/`, the person pasted a
@@ -141,7 +147,7 @@ Do this first, before you add tasks. Only a placeholder title (the first words o
 replaced: a title a person wrote or edited is never changed. Do not copy the long text into the Note. Already
 tidied and the title is still a placeholder: `orch ticket title <id> "<short title>" --description "<...>"`.
 
-To keep a text file or picture with a ticket yourself: `orch ticket attach <id> --name <file name> < file` (orch picks the final name).
+To keep a text file, a picture or a file you made (pptx, docx, xlsx, pdf) with a ticket yourself: `orch ticket attach <id> --name <file name> < file` (orch picks the final name).
 
 **Change the step list**
 
@@ -264,6 +270,10 @@ only once it is finished, merged or closed (a merge-queue throw-out wakes you to
 add-on is set to act on failed checks). Never wait for a
 time just to look whether a pull request merged or a ticket finished: every such wake-up is a whole helper run.
 
+Told to stand down or to stay out of a ticket: stop working on it and say so in one line. While another live
+session works on that ticket, orch sends you no reminders and starts no second helper on it. When nobody else
+does, mark it: `orch wait <id> --on "external:<who does it>"` (quiet, no reminders until it is cleared).
+
 **Sub-tickets**
 
     orch ticket new "<title>" --parent <id>      # a new ticket under a parent; the parent must exist
@@ -351,7 +361,7 @@ person updates a tool (Settings > About & updates); a check file may add an `upd
 
 When the ticket reaches Review, orch sends its summary and files to the person by itself: add no task for that and don't write that it was sent. Answering a person's message is still your job.
 
-To tell the person something on the ticket (it shows in the ticket's history): `orch chat reply --ticket <id> "<one or two sentences>"`.
+To tell the person something on the ticket (it shows in the ticket's history): `orch chat reply --ticket <id> "<one or two sentences>"`. When it has to be long, add `--summary "<one short line that says it>"`: the chat shows your line and opens the whole text on a click.
 
 If work remains, leave it visible (open steps, a log line).
 

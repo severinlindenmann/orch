@@ -649,17 +649,19 @@ test('Reviewer mode propose: the card carries the proposal and suggests its butt
   assert.equal(UI.review.mapCard(card('z', {proposal: {verdict: 'merge'}}), fakeApi([[]]), NOW).proposal, undefined);
 });
 
-// ORCH-2184 (Focused review C): attention groups, tiles over the deck, rounds of up to 5, behind decisionFirst
+// ORCH-2184 (Focused review C) / W-038 improved 28 Nov (owner: "still add Waiting / Answered and add Quick look, Short
+// decision and Take your time as well"): the groups are filters in the Waiting / Answered row
 const grp = (id, g, extra = {}) => card(id, {attention: {group: g, why: 'x'}, ...extra});
 const mountTiles = async (stack, o = {}) => {
   const env = load(), host = new N('main');
-  env.UI.attentionTiles = (groups, to) => { const n = new N('div'); n.className = 'attn-tiles'; n.groups = groups; n.pick = to.onPick; return n; };
   const answers = [];
   const api = fakeApi([stack], async b => { answers.push(b); return {ok: true}; });
-  const page = env.UI.reviewPage(host, api, {poll: 0, now: NOW, hold: 0, decisionFirst: true, ...o});
+  const page = env.UI.reviewPage(host, api, {poll: 0, now: NOW, hold: 0, ...o});
   await flush();
-  const attn = () => host.byClass('review-attn')[0];
-  return {...env, host, page, attn, answers};
+  const nav = () => host.byClass('segmented')[0];
+  const btn = key => nav().children.find(b => (b.dataset.group || b.dataset.show) === key);
+  const shown = () => nav().children.filter(b => !b.hidden).map(b => b.textContent.trim());
+  return {...env, host, page, nav, btn, shown, answers};
 };
 test('ORCH-2184: mapCard carries the group (unknown is a Short decision, never quick) and a real due time', () => {
   const {UI} = load(), m = c => JSON.parse(JSON.stringify(UI.review.mapCard(c, fakeApi([[]]), NOW)));
@@ -670,51 +672,56 @@ test('ORCH-2184: mapCard carries the group (unknown is a Short decision, never q
   assert.equal(m(card('a', {due: 'Friday'})).due, '');
   assert.equal(UI.review.fmtDue('2026-11-16T08:00:00', NOW), 'tomorrow 08:00');
 });
-test('ORCH-2184: more than 5 cards: three tiles over the deck; a tile starts a round of up to 5 of its group', async () => {
+test('W-038: Waiting, the three groups with their counts and Answered stand in one row; a group shows only its cards', async () => {
   const stack = [grp('q1', 'quick'), grp('q2', 'quick'), grp('s1', 'short'), grp('s2', 'short'), grp('s3', 'short'), grp('s4', 'short'), grp('s5', 'short'), grp('s6', 'short'),
-    grp('t1', 'time', {due: '2026-11-16T08:00:00', card_kind: {family: 'answer', kind: 'question', name: 'Question', lane: 'holds_up'}})];
-  const {decks, attn} = await mountTiles(stack);
-  assert.equal(attn().hidden, false);
-  assert.equal(decks.at(-1).items.length, 9, 'the deck and the list keep every card');
-  const tiles = attn().byClass('attn-tiles')[0];
-  assert.deepEqual(JSON.parse(JSON.stringify(tiles.groups.map(g => [g.group, g.count, g.hold]))), [['quick', 2, 0], ['short', 6, 0], ['time', 1, 1]]);
-  assert.equal(tiles.groups[2].deadline, 'Next deadline: Home block t1 · tomorrow 08:00');
-  tiles.pick('short');
+    grp('t1', 'time'), card('u1')];
+  const {decks, btn, shown, page} = await mountTiles(stack);
+  assert.deepEqual(shown(), ['Waiting 10', 'Quick look 2', 'Short decision 7', 'Take your time 1', 'Answered'], 'a card without a group is a Short decision');
+  assert.equal(decks.at(-1).items.length, 10, 'Waiting: every card');
+  assert.equal(btn('deck').attrs['aria-pressed'], 'true');
+  btn('short').onclick();
   const d = decks.at(-1);
-  assert.deepEqual([...d.items.map(i => i.id)], ['s1', 's2', 's3', 's4', 's5'], 'a round of 5');
-  assert.match(attn().textContent, /Short decision.*Back to the start/);
-  assert.match(attn().textContent, /Keys: the numbers answer, J next card, K card before, U undo, Esc close/);
+  assert.deepEqual([...d.items.map(i => i.id)], ['s1', 's2', 's3', 's4', 's5', 's6', 'u1'], 'only the group, every card of it');
+  assert.equal(page.group, 'short');
+  assert.equal(btn('short').attrs['aria-pressed'], 'true');
+  assert.equal(btn('deck').attrs['aria-pressed'], 'false');
+  assert.equal(btn('deck').textContent.trim(), 'Waiting 10', 'Waiting still counts every card');
   assert.equal(typeof d.o.onEscape, 'function');
   d.o.onEscape();
-  assert.equal(decks.at(-1).items.length, 9, 'Esc: back to the start');
-  assert.ok(attn().byClass('attn-tiles')[0]);
+  assert.equal(decks.at(-1).items.length, 10, 'Esc: every card again');
+  assert.equal(page.group, '');
+  btn('quick').onclick(); assert.equal(page.group, 'quick');
+  btn('quick').onclick(); assert.equal(page.group, '', 'a click on the group on screen shows all again');
+  btn('time').onclick(); btn('deck').onclick(); assert.equal(page.group, '', 'Waiting shows all again');
+  btn('time').onclick(); btn('answered').onclick(); assert.equal(page.group, '', 'Answered leaves the group');
 });
-test('ORCH-2184: the round ends on What you decided, Still waiting and Next N; nothing is answered by itself', async () => {
+test('W-038: a group answered to its end: What you decided, Still waiting, Next: <group>, All waiting; nothing is answered by itself', async () => {
   const stack = [grp('q1', 'quick'), grp('q2', 'quick'), grp('q3', 'quick'), grp('s1', 'short'), grp('s2', 'short'), grp('s3', 'short')];
-  const {decks, attn, answers} = await mountTiles(stack);
-  attn().byClass('attn-tiles')[0].pick('quick');
+  const {decks, btn, shown, answers} = await mountTiles(stack);
+  btn('quick').onclick();
   const d = decks.at(-1);
-  assert.equal(answers.length, 0, 'starting a round answers nothing');
+  assert.equal(answers.length, 0, 'picking a group answers nothing');
   d.o.onDecide(d.items[0], 'ok'); d.o.onDecide(d.items[1], 'no'); d.o.onDecide(d.items[2], 'ok');
   await flush();
   assert.equal(answers.length, 3, 'only the three answers the person gave');
+  assert.deepEqual(shown(), ['Waiting 3', 'Quick look', 'Short decision 3', 'Answered'], 'the group on screen keeps its button at its end');
   const end = d.o.endView();
   assert.match(end.textContent, /^What you decided/);
   assert.deepEqual(end.byClass('attn-decided-row').map(r => r.textContent), ['Home block q1Build it', "Home block q2Don't do", 'Home block q3Build it']);
   assert.equal(end.byClass('attn-still')[0].textContent, 'Still waiting: 3 in Short decision');
   const [next, back] = end.byClass('attn-end-acts')[0].children;
-  assert.equal(next.textContent, 'Next 3 in Short decision');
-  assert.equal(back.textContent, 'Back to the start');
+  assert.equal(next.textContent, 'Next: Short decision');
+  assert.equal(back.textContent, 'All waiting');
   next.onclick();
   assert.deepEqual(decks.at(-1).items.map(i => i.id), ['s1', 's2', 's3']);
 });
-test('ORCH-2184: 5 cards or fewer, or the switch off: no tiles, the deck as today', async () => {
+test('W-038: a group with 0 has no button; the groups show with the decision-first switch on or off', async () => {
   const few = await mountTiles([grp('a', 'quick'), grp('b', 'short')]);
-  assert.equal(few.attn().hidden, true);
-  const many = Array.from({length: 7}, (_, i) => grp('c' + i, 'short'));
-  const off = await mountTiles(many, {decisionFirst: false});
-  assert.equal(off.attn().hidden, true);
-  assert.equal(off.decks.at(-1).items.length, 7);
+  assert.deepEqual(few.shown(), ['Waiting 2', 'Quick look 1', 'Short decision 1', 'Answered']);
+  const on = await mountTiles([grp('a', 'time')], {decisionFirst: true});
+  assert.deepEqual(on.shown(), ['Waiting 1', 'Take your time 1', 'Answered']);
+  const none = await mountTiles([]);
+  assert.deepEqual(none.shown(), ['Waiting', 'Answered'], 'nothing waits: no group');
 });
 
 test('ORCH-2316: the groups use the draft words, a card keeps its kind and the open parts of a result', () => {
@@ -727,4 +734,18 @@ test('ORCH-2316: the groups use the draft words, a card keeps its kind and the o
   const res = UI.review.mapCard(card('c', {card: {kind: 'check', title: 'x', blocked: 'open', open_parts: [{asked: 'Three widths', got: 'two'}, {asked: 5}]}}), fakeApi([[]]), NOW);
   assert.equal(JSON.stringify(res.openParts), JSON.stringify([{asked: 'Three widths', got: 'two'}]));
   assert.equal(UI.review.laneOf({card_kind: {name: 'Question', kind: 'question', lane: 'holds_up'}}), 'holds_up');
+});
+
+// The server can know the linked card before the dashboard's next state update.
+test('a linked card arriving after the first deck is selected once, including index zero', async () => {
+  for (const items of [[card('target'), card('a')], [card('a'), card('target')]]) {
+    const {page} = await mount(fakeApi([[card('a')], items, items]), {startId:'target'});
+    assert.equal(page.deck.items[page.deck.index].id, 'a');
+    await page.reload();
+    assert.equal(page.deck.items[page.deck.index].id, 'target');
+    page.deck.index = items.findIndex(i => i.id === 'a');
+    await page.reload();
+    assert.equal(page.deck.items[page.deck.index].id, 'a');
+    page.destroy();
+  }
 });

@@ -20,6 +20,7 @@ START_WAIT_STEP = 0.25
 
 MASK = "••••••"
 ACT_VERBS = (
+    "list",
     "start",
     "stop",
     "restart",
@@ -228,6 +229,14 @@ def _row(root: Path, rec: dict, st: drivers.Status | None, off: bool = False) ->
         "cwd": rec.get("cwd", "."),
         "depends": watch.depends_of(rec),
     }
+    # Shared previews use the configured address, not the dashboard's possibly proxied host.
+    if rec.get("share") and rec.get("port"):
+        from . import share
+
+        try:
+            row["url"] = f"http://{share.settings(root)['name']}:{rec['port']}/"
+        except Refused:
+            pass
     if running and st and st.pid:
         row["pid"] = st.pid
     row.update(watch.row_extra(root, rec, st))
@@ -931,7 +940,7 @@ def _checker_round(root: Path) -> None:
 def run(args) -> int:
     root = _root(args.dir)
     cmd = args.cmd
-    if cmd == "list":
+    if cmd == "list" or (cmd == "act" and args.verb == "list" and args.target == ["services"]):
         rows, bad, note = _rows(root)
         data = {"services": rows, "unreadable": bad}
         if note:
@@ -974,6 +983,13 @@ def run(args) -> int:
         return cmd_simple(args, root, args.verb, args.target[0])
     if cmd == "log":
         return cmd_log(args, root)
+    if cmd == "needs":  # W-054 A: Home hears of a failing service only when work depends on it
+        from . import needs
+
+        rs = needs.rows(_rows(root)[0])
+        return _emit(
+            args, rs, "\n".join(f"{r['title']}: {r['text']}" for r in rs) or "Nothing needs you here."
+        )
     if cmd == "view":
         from .view import build
 
@@ -1042,6 +1058,7 @@ def main(argv=None) -> int:
     s.add_argument("verb", choices=ACT_VERBS)
     s.add_argument("--by")
     p("view")
+    p("needs")
     want_json = "--json" in argv
     try:
         args = ap.parse_args(argv)

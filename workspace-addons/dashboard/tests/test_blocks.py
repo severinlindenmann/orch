@@ -316,8 +316,18 @@ def test_settings_general_panel_holds_look_name_folder_and_share_together():
     end = src.index("\n    panel('", start)  # the next panel, whichever it is (People sits after General)
     part = src[start:end]
     assert part.startswith("panel('general', [") and part.rstrip().endswith("]),")
-    for want in ("OrchLook?.settingsSection()", "OrchLook?.profileCard()", "'Folder'", "shareCard(settings)"):
+    for want in (
+        "OrchLook?.profileCard()",
+        "'Folder'",
+        "shareCard(settings)",
+        "everydayCard(settings, phoneAddon)",
+    ):
         assert want in part, want
+    # W-059 (owner 28 Nov): an add-on's options are edited on that add-on's Settings page, never in General
+    for gone in ("OrchLook?.settingsSection()", "syncCard(settings)", "moreSettings("):
+        assert gone not in part, gone
+    own = src[src.index("function addonOwnOptions(") : src.index("function addonSettingsPlace(")]
+    assert "OrchLook?.settingsSection('Shared pages')" in own and "syncCard(state.settings)" in own
     assert (
         "const panel = (id, body) =>" in src[: src.index("function settingsPage")]
         or "const panel = (id, body) =>" in src
@@ -377,6 +387,35 @@ def test_compact_list_has_row_actions_for_shared_links(tmp_path):
         ("link-stop", "f_abc123"),
     ]
     assert "Anyone with the link" in texts(tree) and "Expires 13 Dec 2026, 12:47" in texts(tree)
+
+
+@node
+def test_app_rows_get_copy_link_and_settings_by_checked_name(tmp_path):
+    """ORCH-2465: a published app's Copy link and Settings, only on the page with the links panel."""
+
+    def page(name):
+        acts = [
+            {"label": "x", "action": {"op": "app.copy", "args": {"name": name}}},
+            {"label": "y", "action": {"op": "app.settings", "args": {"name": name}}},
+        ]
+        return {
+            "blocks": [
+                {
+                    "type": "list",
+                    "title": "Apps",
+                    "compact": True,
+                    "items": [{"title": name, "actions": acts}],
+                }
+            ]
+        }
+
+    btns = [x for x in walk(run(tmp_path, page("rust-test"), links=True)) if x["data"].get("native")]
+    assert [(x["data"]["native"], x["data"]["appName"], x["text"]) for x in btns] == [
+        ("app-copy", "rust-test", "Copy link"),
+        ("app-settings", "rust-test", "Settings"),
+    ]
+    assert not [x for x in walk(run(tmp_path, page("rust-test"))) if x["data"].get("native")]  # not that page
+    assert not [x for x in walk(run(tmp_path, page("../etc"), links=True)) if x["data"].get("native")]
 
 
 @node
@@ -776,7 +815,6 @@ def test_split_checks_match_the_schema_on_bad_input():
     for mutate in (
         lambda b: b["groups"][0]["items"][0].update(id="Bad Id"),
         lambda b: b["groups"][0]["items"][0]["panel"].update(command="rm -rf"),
-        lambda b: b["groups"][0]["items"][0]["panel"]["log"]["lines"].append("x" * 201),
         lambda b: b["groups"][0]["items"][0]["state"].update(tone="purple"),
         lambda b: b.update(param="svc=1"),
     ):
@@ -952,3 +990,14 @@ def test_conversations_block_is_checked_by_the_view_contract():
     assert ok and ok["blocks"][0]["items"][0]["messages"][0]["state"]["label"] == "Not sent yet"
     bad = {**conv, "messages": [{**msg, "text": "<b>x</b>"}]}
     assert views.check_view({**base, "blocks": [{"type": "conversations", "items": [bad]}]}) is None
+
+
+def test_split_clips_a_long_log_line_without_losing_the_page():
+    from orch_dashboard.views import check_view
+
+    v = _services()
+    v["blocks"][0]["groups"][0]["items"][0]["panel"]["log"]["lines"] = ["x" * 300]
+    out = check_view(v)
+    assert out is not None
+    assert len(out["blocks"]) == len(v["blocks"])
+    assert out["blocks"][0]["groups"][0]["items"][0]["panel"]["log"]["lines"] == ["x" * 199 + "…"]

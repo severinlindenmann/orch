@@ -697,6 +697,12 @@ def _reviewer_mode_set(a):
     return ["config", "set", "workflow.reviewer_mode", "propose" if a["on"] else "accept"], [], []
 
 
+def _pause_resume(a):
+    """Review > the paused line > Turn on (W-043): `orch resume`; a plain click, nothing typed."""
+    _only(a, ())
+    return ["resume"], [], []
+
+
 def _review_undo(a):
     """Undo what the Reviewer, Auto Reviewer or Away mode did (ORCH-425): `orch review undo <ticket> [q3]`."""
     _only(a, ("ticket", "question"))
@@ -1014,8 +1020,14 @@ TICKET_CHAT_READER = "dashboard"  # data.DASHBOARD_READER: one read mark for thi
 
 
 def _chat_read(a):
-    """The person opened a ticket chat on the Chats page: its unread count starts again from now."""
-    _only(a, ("ticket",))
+    """The person opened a ticket chat on the Chats page: its unread count starts again from now. With
+    `workspace` it is the conversation with that workspace (O-18: its messages are the ones that count)."""
+    _only(a, ("ticket", "workspace"))
+    ws = a.get("workspace")
+    if ws is not None:
+        if "ticket" in a or not isinstance(ws, str) or not re.fullmatch(r"ws_[a-z0-9]{10}", ws):
+            raise BadRequest("That is not a workspace.")
+        return ["chat", "read", ws], [], []
     return ["chat", "read", _tid(a.get("ticket"))], ["--reader", TICKET_CHAT_READER], []
 
 
@@ -1524,10 +1536,63 @@ def _link(a, extend=False):
     )
 
 
+def _app(verb):
+    """Restart, stop or delete a published app by its name (the Publish page's app settings)."""
+
+    def build(a):
+        _only(a, ("name",))
+        name = a.get("name")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+            raise BadRequest("That is not an app name.")
+        return ["publish", verb, name], [], []
+
+    return build
+
+
+def _app_set(a):
+    """New settings for a published app (`orch publish settings <name>`): reach, link, how long, a new link."""
+    _only(a, ("name", "reach", "auth", "days", "permanent", "new_token"))
+    name = a.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+        raise BadRequest("That is not an app name.")
+    flags = []
+    if "reach" in a:
+        if a["reach"] not in ("public", "private"):
+            raise BadRequest("Choose public or private.")
+        flags.append("--" + a["reach"])
+    if "auth" in a:
+        if type(a["auth"]) is not bool:
+            raise BadRequest("Say whether the app needs its private link.")
+        flags.append("--auth" if a["auth"] else "--no-auth")
+    if "days" in a and "permanent" in a:
+        raise BadRequest("Choose a number of days or until you delete it, not both.")
+    if "days" in a:
+        if type(a["days"]) is not int or not 1 <= a["days"] <= 90:
+            raise BadRequest("Choose a whole number of days from 1 to 90.")
+        flags += ["--days", str(a["days"])]
+    if a.get("permanent") is True:
+        flags.append("--permanent")
+    elif "permanent" in a:
+        raise BadRequest("Until you delete it is a yes, or leave it out.")
+    if a.get("new_token") is True:
+        flags.append("--new-token")
+    elif "new_token" in a:
+        raise BadRequest("A new link is a yes, or leave it out.")
+    if not flags:
+        raise BadRequest("Nothing to change.")
+    return ["publish", "settings", name], flags, []
+
+
+APP_OPS = ("app.restart", "app.stop", "app.delete", "app.set")
+
 # op -> function(args) -> (words incl. ids, flags, free text after "--")
 OPS = {
     "link.extend": lambda a: _link(a, True),
     "link.stop": _link,
+    "app.restart": _app("restart"),
+    "app.stop": _app("stop"),
+    "app.delete": _app("delete"),
+    "app.set": _app_set,
     "answer": _answer,
     "review.answer": _review_answer,
     "card.run": _card_run,
@@ -1592,6 +1657,7 @@ OPS = {
     "auto_reviewer.set": _auto_reviewer_set,
     "reviewer_mode.set": _reviewer_mode_set,
     "away.set": _away_set,
+    "pause.resume": _pause_resume,
     "review.undo": _review_undo,
     "live.set": _live_set,
     "diag.set": _diag_set,
@@ -2017,7 +2083,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     forget_static()  # a change may alter what the cached read-only answers say
     if not orch_bin:
         raise Unavailable("The orch command is not available here.")
-    if op in ("link.extend", "link.stop") and not publish_connected(root, orch_bin):
+    if op in ("link.extend", "link.stop", *APP_OPS) and not publish_connected(root, orch_bin):
         raise BadRequest("Sharing is not set up here.")
     if op in MOBILE_REQUIRED_ADDONS and not _addon_is_on(root, orch_bin, MOBILE_REQUIRED_ADDONS[op]):
         raise BadRequest("That add-on is not on in this workspace. Turn it on in Settings > Add-ons first.")
@@ -2104,6 +2170,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if op in (
             "link.extend",
             "link.stop",
+            *APP_OPS,
             "config.agent.add",
             "addon.set",
             "addon.uninstall",
@@ -2159,7 +2226,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
 # Add-on verbs that only read (ORCH-413). The page reads them with GET /api/addon-read under the same rights as
 # /api/state (no page secret), so Settings opened without a signed-in session sends no click that is refused. The same
 # command as the click (`orch <addon> act <verb> -- <addon>`); anything not listed here stays a click (POST /api/act).
-READ_ACTS = frozenset({("sync", "status")})
+READ_ACTS = frozenset({("sync", "status"), ("services", "list")})
 
 
 def addon_read(root: Path, orch_bin: str | None, addon, verb) -> tuple[int, str, dict | None]:

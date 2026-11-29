@@ -59,14 +59,14 @@ def _cfg(root: Path) -> dict:
 scan_outgoing = secretscan.refuse_if_secret_in  # one shared check (secretscan.py), also used by publish
 
 
-def scan_blob(data: bytes, root: Path | None = None) -> None:
-    secretscan.refuse_if_secret(data, "file", root)
+def scan_blob(data: bytes, root: Path | None = None, name: str | None = None) -> None:
+    secretscan.refuse_if_secret(data, "file", root, name=name)  # name: program code is read as code
 
 
-def _api(root: Path, method: str, path: str, body=None, timeout: float = 60):
+def _api(root: Path, method: str, path: str, body=None, timeout: float = 60, name: str | None = None):
     if body is not None:  # whatever leaves with a body, any method, is scanned (R5.2)
         if isinstance(body, (bytes, bytearray, memoryview)):
-            scan_blob(bytes(body), root=root)
+            scan_blob(bytes(body), root=root, name=name)
         elif isinstance(body, (dict, list)):
             scan_outgoing(root, body, "request")
         else:
@@ -1285,12 +1285,12 @@ def send_file(
         ticket = _topic_of_message(root, reply_to)  # answers a text that started a topic: stays in that topic
     data = path.read_bytes()
     if _DRY_RUN.get():  # nothing is uploaded: the body shows the file's name, size and fingerprint
-        scan_blob(data, root=root)  # the preview blocks what the real upload would (R5.2)
+        scan_blob(data, root=root, name=path.name)  # the preview blocks what the real upload would (R5.2)
         body = {"name": path.name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
         if text:
             body["text"] = text
         return _message(root, to, "file", body, ticket, reply_to)
-    blob = _api(root, "POST", "/v1/blobs", data, 300)[1]
+    blob = _api(root, "POST", "/v1/blobs", data, 300, name=path.name)[1]
     body = {"blob_id": blob["blob_id"], "name": path.name, "size": len(data), "sha256": blob["sha256"]}
     if blob["sha256"] != hashlib.sha256(data).hexdigest() or blob["size"] != len(data):
         raise Refused("The relay stored something different from the file. Not sent.")

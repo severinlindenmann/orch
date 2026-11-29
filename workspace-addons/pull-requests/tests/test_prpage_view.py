@@ -341,11 +341,22 @@ def test_an_empty_queue_still_says_where_it_is(prws):
     assert "up to 10 pull requests" in v["blocks"][-1]["text"]
 
 
-def test_a_queue_that_does_not_run_says_so(prws):
+def test_a_queue_that_does_not_run_says_so_once_someone_waited(prws):
+    from orch_pull_requests import store
+
+    _queue(prws, 1)
+    rows = store.read(prws)
+    late = _t(rows[0]["added"]) + view.START_GRACE + 5
+    v = valid(view.build(prws, running=True, queue_alive=False, now=late))
+    check = v["blocks"][0]["stages"][0]
+    assert check["tone"] == "warn" and check["text"] == view.STOPPED
+
+
+def test_a_pull_request_that_just_joined_is_no_warning(prws):
     _queue(prws, 1)
     v = valid(view.build(prws, running=True, queue_alive=False))
     check = v["blocks"][0]["stages"][0]
-    assert check["tone"] == "warn" and check["text"].startswith("The merge queue is not running")
+    assert "tone" not in check and check["text"] == "The next group starts by itself."
 
 
 def test_no_raw_address_in_the_reasons(prws):
@@ -387,3 +398,25 @@ def test_failed_checks_read_as_one_sentence():
     names = ["a", "b", "c", "d", "e"]
     assert w({"failed_names": names, "failed": 7}) == "7 checks failed: a, b and 5 more."
     assert w({"failed_names": ["a", "b", "c"], "failed": 3}) == "3 checks failed: a, b and 1 more."
+
+
+def test_polish_single_check_and_conditional_needs_you_keep_queue_first(prws):
+    from orch_pull_requests import store
+
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}, {"url": PR.format(2)}])
+    poll.once(prws, fetch=FakeGitHub({"acme/app": [gql_pr(1), gql_pr(2)]}))
+    _queue(prws, 1, ticket="t_aaaaa1")
+    store.claim(prws, store.read(prws))
+    v = valid(view.build(prws, running=True, queue_alive=True))
+    assert v["blocks"][0]["stages"][0]["value"] == "Checking 1 pull request"
+    assert not any(b.get("title") == "Needs you" for b in v["blocks"])
+    poll.once(
+        prws, fetch=FakeGitHub({"acme/app": [gql_pr(1), gql_pr(2, merge="BLOCKED", checks=fail_run("lint"))]})
+    )
+    v = valid(view.build(prws, running=True, queue_alive=True))
+    assert v["blocks"][0]["type"] == "flow"
+    needs = v["blocks"][1]
+    assert needs["title"] == "Needs you" and needs["count"] == 1
+    assert needs["items"][0]["title"] == "Change 2"
+    assert needs["items"][0]["link"] == "t_aaaaa1"
+    assert "lint failed" in needs["items"][0]["subtitle"]

@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const css = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
-const rule = sel => { const i = css.lastIndexOf(sel + '{'); assert.ok(i >= 0, 'no rule for ' + sel); return css.slice(i, css.indexOf('}', i) + 1); };
+// The rule that starts a line: ".review-main .swipe-desk{…}" (the phone rule, FX-06) is another rule.
+const rule = sel => { const i = css.lastIndexOf('\n' + sel + '{'); assert.ok(i >= 0, 'no rule for ' + sel); return css.slice(i + 1, css.indexOf('}', i) + 1); };
 
 test('the review deck has space inside its frame', () => {
   assert.match(rule('.swipe-desk'), /padding:var\(--s3\)/);

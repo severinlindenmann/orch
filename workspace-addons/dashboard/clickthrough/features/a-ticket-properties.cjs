@@ -63,8 +63,8 @@ module.exports = {
     // ORCH-415: Working with no helper running shows 'In progress' on the ticket page
     must(await page.getByText('In progress', { exact: true }).count() > 0, 'the status In progress is gone after a reload');
 
-    await act('ref.rm', () => page.getByRole('button', { name: /Remove reference/ }).first().click());
+    await act('ref.rm', () => page.getByRole('button', { name: /Remove link/ }).first().click());
     await reload();
-    must(await page.getByRole('button', { name: /Remove reference/ }).count() === 0, 'the reference is still on the ticket after it was removed and the page reloaded');
+    must(await page.getByRole('button', { name: /Remove link/ }).count() === 0, 'the reference is still on the ticket after it was removed and the page reloaded');
   },
 };

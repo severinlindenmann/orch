@@ -909,7 +909,9 @@ def _ticket_parsers(sub, common):
     x.add_argument("--goal", required=True)
     x.add_argument("--not-included", dest="not_included")
     x = t.add_parser(
-        "attach", parents=[common], help="keep a text file or picture (read from stdin) with the ticket"
+        "attach",
+        parents=[common],
+        help="keep a file (read from stdin) with the ticket: text, a picture, or a pptx, docx, xlsx or pdf",
     )
     x.add_argument("id")
     x.add_argument("--name", required=True, help="a name hint; orch picks the final name")
@@ -986,7 +988,11 @@ def _remaining_parsers(sub, common):
     x.add_argument("check")
     x.add_argument("--cmd", required=True, metavar="TEXT", dest="ran", help="what ran, as text")
     x.add_argument("--exit", type=int, metavar="N", dest="exit_code", help="its exit code")
-    x.add_argument("--output", metavar="FILE", help="a plain log file in this workspace with its output")
+    x.add_argument(
+        "--output",
+        metavar="FILE",
+        help="a plain log file with its output, in this workspace or this ticket's own working copy",
+    )
     x = c.add_parser("done", parents=[common], help="a task is done, with its evidence")
     x.add_argument("id")
     x.add_argument("check")
@@ -1767,7 +1773,18 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "ticket" and sub == "attach":
         data = sys.stdin.buffer.read(tickets.ATTACH_MAX + 1)
         folder = tickets.FEEDBACK_DIR if args.feedback else None
-        r = tickets.attach(root, args.id, args.name, data, by(), folder=folder, request=args.request)
+        # ORCH-2437: the command line keeps the original a helper made (pptx, docx, xlsx, pdf), not only
+        # pictures of it; a person's feedback or request file from the page stays text, pictures and voice
+        r = tickets.attach(
+            root,
+            args.id,
+            args.name,
+            data,
+            by(),
+            folder=folder,
+            request=args.request,
+            originals=not (args.feedback or args.request),
+        )
         _out(args, r, f"Attached {r['name']} ({tickets._size_text(r['size'])}): {r['path']}")
     elif cmd == "ticket" and sub == "artifacts-dir":
         d = tickets.artifacts_dir(root, args.id)
@@ -1841,6 +1858,10 @@ def run(args: argparse.Namespace) -> None:
         elif sub == "start":
             t, c = tickets.check_start(root, args.id, args.check, who)
             msg = f"{c['id']}: {who} is on it."
+            from orch import holders
+
+            if warn := holders.family_warnings(root, t, c):  # ORCH-2510: a parent/sub-ticket on the same step
+                msg += "\n" + "\n".join(warn)
         else:
             t, c = tickets.check_stop(root, args.id, args.check, who)
             msg = f"{c['id']}: no longer marked as being worked on."
@@ -1942,6 +1963,15 @@ def run(args: argparse.Namespace) -> None:
             raise Refused(
                 "--group, --ref and --describe go with a card (--draft, --choose, --plan or --link)."
             )
+        if not card and (shown := [f for f in ("file", "before", "after", "open") if getattr(args, f)]):
+            # ORCH-2511: a plain question shows only its text; the file was dropped without a word
+            flags = " and ".join(f"--{f}" for f in shown)
+            raise Refused(
+                f"A plain question shows only its text, so {flags} would not be seen. Put it on a card: "
+                f'orch ask {args.id} "<question>" --draft "<title>" --{shown[0]} <{_ASK_SHOWN[shown[0]]}> '
+                '--then "<what happens after the answer>"'
+                + (" (--before goes with --after)." if shown == ["before"] else ".")
+            )
         if args.merge and not card:
             raise Refused("--merge goes with a link card: --link TITLE --open <pull request address>.")
         if args.ci_shots and not card:
@@ -1978,6 +2008,7 @@ def run(args: argparse.Namespace) -> None:
                 needs_answers=cardkinds.ASK_NEEDS_ANSWERS
                 if not args.kind and not args.action and tickets._agent_actor(by())
                 else None,
+                from_ticket=_asking_ticket(root),
             )
         if card:
             pass
@@ -2390,6 +2421,20 @@ def _sub_word(argv: list[str]) -> str:
     return w if re.fullmatch(r"[a-z][a-z-]{0,30}", w) else ""
 
 
+_ASK_SHOWN = {"file": "file", "before": "file", "after": "file", "open": "address"}
+
+
+def _asking_ticket(root) -> str | None:
+    """ORCH-2509: the ticket of the helper run this question comes from (ORCH_RUN + ORCH_TICKET)."""
+    mine = os.environ.get("ORCH_TICKET")
+    if not os.environ.get("ORCH_RUN") or not mine:
+        return None
+    try:
+        return tickets.resolve(root, mine)
+    except Refused:
+        return None
+
+
 def main(argv: list[str] | None = None, watchdog=None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     if is_record_hook(argv):  # a tool's hook: exit 0 whatever happens (only --strict refuses), no parser
@@ -2421,6 +2466,9 @@ def main(argv: list[str] | None = None, watchdog=None) -> int:
         root = _find_root()  # an invalid ORCH_ROOT is refused here, before anything is read or written
         diag.bind(root, "cli")  # the debug log: one trace per invocation (joins an inherited TRACEPARENT)
         diag.new_trace(os.environ.get("TRACEPARENT"))
+        from orch import holders
+
+        holders.cli_mode(holders.works_ticket(argv))  # ORCH-2510: an outside session working a ticket
         help_requested = "-h" in argv or "--help" in argv or not argv
         lines = addons.help_lines(root) if help_requested else None
         on = (

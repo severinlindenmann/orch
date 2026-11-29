@@ -27,7 +27,7 @@ function ctx({snapshot = false} = {}) {
     starting:new Set(), needsList:() => [], name:v => String(v || ''), location:{hash:'#tickets'}, snapshot, href:id => '#t/' + id,
     render() {}, iconEl:() => null, now:() => Date.now(), titleTag:() => null, parentLine:() => null, localStorage:{getItem:() => null, setItem() {}},
     button:(label, cls) => h('button', {className:'btn ' + cls}, label), changeUnavailable:() => false,
-    statusControl:t => h('details', {}, h('summary', {}, 'Move to')), sorted:list => [...list],
+    statusControl:t => h('details', {}, h('summary', {}, 'Move to')), statusItems:() => [], sorted:list => [...list],
     activeTicket:t => !['done', 'dropped'].includes(t.status), MOVE_CHOICES:helpers.MOVE_CHOICES, STATUS_CHOICES:helpers.STATUS_CHOICES,
     window:{DashHelpers:helpers, UI:{bulkBar:o => ({...h('div', {className:'bulk-bar'}, o.actions, o.clear), opts:o})},
       orch:{toast:(text, kind) => { toasts.push([kind, text]); return {querySelector:() => null, remove() {}}; }}}};
@@ -52,7 +52,7 @@ test('a pick column, a header box that picks every shown row, and the bar only w
   const boxes = nodes(table).filter(n => n.tag === 'input' && n.attrs['data-pick']);
   assert.deepEqual(boxes.map(n => n.attrs['data-pick']).sort(), ['*', 'a', 'b', 'c', 'ep']);
   assert.ok(boxes.every(n => n.attrs['aria-label'].startsWith('Select ')));
-  assert.ok(nodes(table).filter(n => n.attrs?.colSpan).every(n => n.attrs.colSpan === 7), 'group rows span the extra column');
+  assert.ok(nodes(table).filter(n => n.attrs?.colSpan).every(n => n.attrs.colSpan === 8), 'group rows span the extra column');
   assert.equal(c.bulkBar(c.tickets()), null, 'nothing picked: no bar');
   c.pickTicket('a', true); c.pickTicket('b', true);
   const head = nodes(c.ticketTable(c.tickets())).find(n => n.attrs?.['data-pick'] === '*');

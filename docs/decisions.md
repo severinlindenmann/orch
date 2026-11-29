@@ -126,3 +126,48 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   or a repo) is refused with what to do, in every mode. Before, a note went to stderr and the command ran on the
   real `~/.orch-tool`; a folder that was asked for is used or refused, never replaced. `orch doctor` still answers
   and names it as a problem. The Mac runner's wheel smoke gets its orch folder under the runner account's home.
+- 2026-11-28 (walk-28nov O-07, owner chose A): the ticket Overview is one compact screen: whose turn it is, In short,
+  the result files as rows, the tasks as one line, the last three events, Looks good / Send back under the result.
+  The full history is on the Activity tab only, the chat on Ticket chat only. This reverses the Overview history of
+  ORCH-777 (20 Nov).
+- 2026-11-28 (walk-28nov O-12 A, O-10 B, W-031 B): one compact task list, on the Tasks tab only; the Files tab is a
+  list with tags (Result, Evidence for task N, Added by you) and a click opens the file viewer, no tiles and no
+  preview pane; Properties has every label above its value and nothing folds (no "More", no "Show more").
+- 2026-11-28 (walk-28nov W-029, W-030 B, W-033 A, O-09 D): Done from the ticket's Actions menu or state word shows
+  the result with Looks good first when "I review the result" is on and a result is there (no confirm step); in the
+  Result a text, picture, table, page or PDF shows itself, code or data only when it is the only result, the rest
+  are rows; under a summary one computed line says when a linked pull request changed since ("Since then: …"), the
+  ticket's state never changes by it; `orch ticket attach` keeps a pptx, docx, xlsx or pdf as it is and the page
+  lists it and hands it out unchanged (no picture heuristic, nothing converted).
+- 2026-11-28 (owner's walk, O-01 D / ORCH-2433, CX-01, W-017, W-054 A): Home shows blocked work first (one line and
+  one action each), one line that opens Review instead of question and result cards, the numbers as one row and the
+  five newest finished titles; a paused automation and a full start line are calm notices, not blocked rows. A
+  Helpers row on a finished ticket is read once (Finished / still running / not known). A failing service shows on
+  Home only when work depends on it.
+- 2026-11-28 (owner's walk, O-13 / ORCH-2438, O-14 D / ORCH-2439, O-15 C, O-16 C, W-022 C): no button on a ticket row,
+  a group line or a Board card; each ends in one state mark. "Top tickets only" is a filter, off at first. Under
+  900 px of page area the list is the compact two-line rows. Board cards are two lines.
+- 2026-11-28 (owner, report r-1128-1616-ws / ORCH-2474, ORCH-2482): tmux is required on a Mac and on Linux. The install
+  line installs it (Homebrew, apt, dnf) or stops with one line that says how; with Focus on, a start that would open a
+  live terminal is refused while tmux is missing (no silent one-step run). Windows stays one step until ORCH-2483.
+- 2026-11-29 (owner 28 Nov: "tmux, or the Windows and Mac equivalent"; ORCH-2483): on Windows a live helper runs in
+  orch's own terminal host on the pseudo console (ConPTY), with no extra install. One code path: the host takes the
+  same commands orch gives tmux (`runs_live.host_argv`), so core, the dashboard's terminal and Focus do not know which
+  one runs. A Mac and Linux keep tmux (the own host is not used there). No new noun, no new setting.
+- 2026-11-29 (ORCH-2502, owner: orch never overloads the computer it runs on): a helper start no person made (a
+  repeat, a wait that is over, a role of orch's own, a problem report, the dispatcher) passes one check in core
+  (`runs_live.auto_hold`): at most `workspace.auto_max` such helpers at once (default 2, 1 to 10), none while the
+  5-minute load per processor core is over `workspace.background_load`, and one at a time, 30 seconds apart. The rest
+  keeps its place in the line and starts by itself; a person's own start is never held by it. The dispatcher's
+  target is bounded by the same number and it no longer picks tickets in Backlog (people park work there on purpose;
+  the work of a Factory run a person started is the exception). A new problem report still gets its helper
+  (`diag.report_tickets` is the person's choice), now under the same limit. When a helper ends or is stopped, the
+  processes its tool started (MCP servers, their browsers) end with it. `orch doctor` names the limit and the count.
+- 2026-11-29 (Fernscout reports 2 and 3 / ORCH-2509, ORCH-2510): an answer goes to the session of the helper that
+  asked (`from_ticket` when it asked on another ticket), never to a helper of the ticket it was asked on. A tool that
+  reads its prompt-submit hook's output (Claude Code, `live.notice_context`) gets the person's words with orch's notice
+  line; other tools still read them with `orch run input`. A live helper idle with open steps is sent on by its own
+  session (no repeat needed, at most 3 times a run). An agent session outside orch's runs that writes on a ticket
+  holds it while its process runs (4 h since its last write at most): no helper starts next to it (`--take-over` to
+  start anyway), no reminder goes to a helper on it. `orch check start` and the start prompt name related tickets
+  (parent, sub-tickets) that a helper works on now, with the same step.
