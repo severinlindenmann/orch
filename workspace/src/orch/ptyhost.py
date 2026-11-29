@@ -231,11 +231,15 @@ class Session:
             if not text:
                 continue
             with self.host.lock:
-                self.screen.feed(text)
+                try:
+                    self.screen.feed(text)
+                except Exception:  # noqa: BLE001, S110 - output this screen cannot draw never ends the session
+                    pass
                 raw = text.encode()
                 line = b"%%output %%%d %s\n" % (self.num, escape_output(raw))
                 for w in list(self.watchers):
-                    w.put(line if w.control else raw)
+                    if not w.put(line if w.control else raw):
+                        self.watchers.remove(w)
         self.host.ended(self)
 
     def vars(self) -> dict:
@@ -277,12 +281,20 @@ class Watcher:
         self.conn, self.control = conn, control
         self.q: queue.Queue = queue.Queue()
         self.activity = time.time()
+        self.dropped = False
         threading.Thread(target=self._write, daemon=True).start()
 
-    def put(self, data: bytes | None) -> None:
-        if self.q.qsize() > CLIENT_QUEUE:  # it stopped reading: it is let go, the helper never waits for it
-            data = None
+    def put(self, data: bytes | None) -> bool:
+        """Queue this for the watcher; False once it is let go (it stopped reading: the helper never waits
+        for a watcher, and nothing more is kept for it)."""
+        if self.dropped:
+            return False
+        if data is None or self.q.qsize() > CLIENT_QUEUE:
+            self.dropped = True
+            self.q.put(None)
+            return False
         self.q.put(data)
+        return True
 
     def _write(self) -> None:
         try:
@@ -301,6 +313,7 @@ class Host:
         self.count = 0
         self.blocks = 0
         self.had_session = False
+        self.ending = 0  # sessions being ended right now: the host waits for them before it leaves
 
     # ------------------------------------------------------------ life
 
@@ -328,11 +341,11 @@ class Host:
 
     def _leave_if_empty(self, first: bool = False) -> None:
         with self.lock:
-            if self.sessions or (first and self.had_session):
+            if self.sessions or self.ending or (first and self.had_session):
                 return
-            if os.name != "nt":
+            for left in ([address(self.name)] if os.name != "nt" else []) + [_key_path(self.name)]:
                 try:
-                    os.unlink(address(self.name))
+                    os.unlink(left)  # its socket and its key go with it
                 except OSError:
                     pass
             os._exit(0)
@@ -357,8 +370,18 @@ class Host:
             t.start()
 
     def _kill(self, s: Session) -> None:
+        def end() -> None:
+            try:
+                s.pty.kill()
+            finally:
+                with self.lock:
+                    self.ending -= 1
+                self._leave_if_empty()
+
+        with self.lock:
+            self.ending += 1
         self.ended(s)
-        threading.Thread(target=s.pty.kill, daemon=True).start()
+        threading.Thread(target=end, daemon=True).start()
 
     # ------------------------------------------------------------ commands
 
@@ -390,7 +413,7 @@ class Host:
             try:
                 with self.lock:
                     text = self.command(cmd, msg or {})
-            except (ValueError, OSError, KeyError) as e:
+            except Exception as e:  # noqa: BLE001 - whatever went wrong is the command's answer, never silence
                 err, rc = f"{e}\n", 1
                 break
             out += text
@@ -543,7 +566,7 @@ class Host:
                         for c in cmds:
                             try:
                                 w.put(self._block(self.command(c, {})))
-                            except (ValueError, OSError, KeyError) as e:
+                            except Exception as e:  # noqa: BLE001 - the error is this command's answer
                                 w.put(self._block(f"{e}\n", ok=False))
                 elif kind == b"i" and not control and not msg.get("ro"):
                     w.activity = time.time()

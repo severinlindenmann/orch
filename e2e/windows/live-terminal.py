@@ -195,6 +195,10 @@ def main() -> int:
     if json.loads(orch("run", "status", tid, "--json"))["running"]:
         fail("the run still counts as running after stop")
     host("kill-server")
+    import shutil
+
+    shutil.rmtree(ROOT, ignore_errors=True)  # the test folder and the agent's log: nothing stays behind
+    LOG.unlink(missing_ok=True)
     print("LIVE TERMINAL OK")
     return 0
 

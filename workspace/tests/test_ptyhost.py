@@ -286,6 +286,23 @@ def test_the_command_words_are_read_as_tmux_reads_them():
     assert ptyhost.escape_output(b"a\x1b[0m\\\r\n\xc3\xa4") == b"a\\033[0m\\134\\015\\012\xc3\xa4"
 
 
+def test_a_watcher_that_stops_reading_is_let_go_and_nothing_more_is_kept_for_it(monkeypatch):
+    """The helper never waits for a page: a watcher that fell too far behind gets its end and is dropped."""
+    stuck = threading.Event()
+
+    class Conn:
+        def send_bytes(self, data):
+            stuck.wait(10)
+
+    monkeypatch.setattr(ptyhost, "CLIENT_QUEUE", 5)
+    w = ptyhost.Watcher(Conn(), control=True)
+    took = [w.put(b"line\n") for _ in range(20)]
+    assert took[0] and not took[-1] and w.dropped
+    kept = w.q.qsize()
+    assert not w.put(b"more\n") and w.q.qsize() == kept
+    stuck.set()
+
+
 def test_key_names_become_the_bytes_a_terminal_sends():
     class S:
         class screen:
