@@ -165,7 +165,7 @@ final class W2WPhoneE2ETests: XCTestCase {
         let tid = host("""
         import time
         ts = []
-        for k in range(6):   // the phone's text may still be on its way: a pass, then look
+        for k in range(6):  # the text of the phone may still be on its way: a pass, then look
             tick(M)
             ts = [t for t in n.tickets(M) if '\(title)' in json.dumps(t) and not t.get('general')]
             if ts:
