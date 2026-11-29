@@ -483,3 +483,41 @@ def test_needs_does_not_follow_a_symlinked_claim_folder(ws, monkeypatch, tmp_pat
     except OSError:
         pytest.skip("symlinks need a privilege here")
     assert needs.rows(root) == []
+
+
+# --- ORCH-2482: Focus needs tmux on a Mac and on Linux ------------------------------------------------------
+
+
+def test_the_manifest_has_orch_check_what_focus_needs(ws):
+    from orch import addons
+
+    assert addons.parse_manifest(PKG / "orch-addon.toml")["setup"] == ["setup"]
+
+
+def test_setup_says_ready_when_tmux_is_there_and_how_to_get_it_when_not(ws, monkeypatch, capsys):
+    from orch import addons, runs_live
+
+    root, _ = ws
+    monkeypatch.setattr(
+        addons, "active_manifests", lambda r: {"focus": addons.parse_manifest(PKG / "orch-addon.toml")}
+    )
+    monkeypatch.setattr(runs_live, "tmux_bin", lambda: "/usr/bin/tmux")
+    assert cli.main(["setup"]) == 0 and capsys.readouterr().out == "ready.\n"
+    assert cli.main(["setup", "--json"]) == 0 and json.loads(capsys.readouterr().out) == {"ready": True}
+    monkeypatch.setattr(runs_live, "tmux_bin", lambda: None)
+    monkeypatch.setattr(runs_live.os, "name", "posix")
+    monkeypatch.setattr(runs_live, "tmux_how", lambda: "brew install tmux")
+    assert cli.main(["setup"]) == 2
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert said.err == "Refused: No helper starts until tmux is installed: brew install tmux\n"
+    assert cli.main(["setup", "--json"]) == 2
+    assert json.loads(capsys.readouterr().out) == {
+        "error": "No helper starts until tmux is installed: brew install tmux"
+    }
+    import argparse
+
+    monkeypatch.setattr(runs_live.os, "name", "nt")  # Windows has no tmux and stays as it is
+    assert cli._setup(argparse.Namespace(json=False), root) == 0
+    monkeypatch.undo()
+    assert capsys.readouterr().out == "ready.\n"
