@@ -8,6 +8,7 @@ passed on to Chat, once.
 """
 
 import json
+import time
 
 from fakes import WS
 
@@ -240,6 +241,103 @@ def test_the_sender_sees_not_started(proj, run, rel):
     assert any(
         h["text"].startswith("Message from Reports: Not started") for h in _ticket(run, tid)["history"]
     )
+
+
+def _thread(run) -> list[dict]:
+    code, out, err = run("chat", "thread", PEER, "--sync", "--json")
+    assert code == 0, err
+    return json.loads(out)["messages"]
+
+
+def test_the_senders_conversation_shows_the_results_own_words(proj, run, rel):
+    """ORCH-2549: the result's text is in the conversation, not only on the ticket and under Show updates."""
+    connect(run, rel)
+    tid, mid = _handed(run)
+    result = {"text": "Finished: Write the notes\nAll written.", "update": {"kind": "result"}}
+    time.sleep(1.1)  # the conversation orders by the second a message was sent or came in
+    rel.inbox.append(msg("m_result0000000001", "text", result, reply_to=mid, ticket="t_theirs1"))
+    assert run("relay", "inbox")[0] == 0
+    rows = _thread(run)
+    ids = [m["id"] for m in rows]
+    assert ids.index(mid) < ids.index("m_result0000000001")
+    got = rows[ids.index("m_result0000000001")]
+    assert got["text"] == "Finished: Write the notes\nAll written." and got["by"] == PEER
+    assert rows[ids.index(mid)]["status"]["label"] == "Finished"
+    # the Relay tab's log keeps one row for the task; the words stay an update there
+    view = json.loads(run("relay", "view", "--json")[1])
+    recent = next(b for b in view["blocks"] if b.get("title") == "Recent messages")
+    assert not [i for i in recent["items"] if "Finished: Write the notes" in (i.get("subtitle") or "")]
+    assert any("Show updates" in i["title"] for i in recent["items"])
+
+
+def test_the_receivers_conversation_says_what_became_of_the_task(proj, run, rel):
+    """ORCH-2549: a task this workspace got shows its state from the ticket it became, and the result text
+    that went back."""
+    connect(run, rel)
+    rel.inbox.append(
+        msg(HAND_OVER, "delegate", {"title": "Write the release notes", "text": "For version 2."})
+    )
+    assert run("relay", "inbox")[0] == 0
+    (row,) = [m for m in _thread(run) if m["id"] == HAND_OVER]
+    assert "You decide here" in row["task"]["note"] and "status" not in row
+    assert run("relay", "allow", HAND_OVER, "--once")[0] == 0
+    tid = json.loads(run("relay", "done", HAND_OVER, "--json")[1])["ticket"]
+    key = _ticket(run, tid).get("key") or ""
+    (row,) = [m for m in _thread(run) if m["id"] == HAND_OVER]
+    assert row["status"]["label"] == "Allowed" and row["task"]["note"].startswith("Your helper works on it")
+    assert key in row["task"]["note"]
+    # its helper cannot start
+    f = proj / ".orch" / "tickets" / f"{tid}.json"
+    t = json.loads(f.read_text())
+    keep = (t["status"], t.get("waiting_on"))
+    t["status"], t["waiting_on"] = "waiting", {"kind": "external", "ref": "exit code 1", "start": True}
+    f.write_text(json.dumps(t))
+    (row,) = [m for m in _thread(run) if m["id"] == HAND_OVER]
+    assert row["status"] == {"label": "Not started", "tone": "warn"}
+    t["status"], t["waiting_on"] = keep
+    f.write_text(json.dumps(t))
+    assert run("ticket", "summary", tid, "The notes are written.")[0] == 0
+    assert run("ticket", "status", tid, "review")[0] == 0
+    (row,) = [m for m in _thread(run) if m["id"] == HAND_OVER]
+    assert row["status"]["label"] == "Finished" and "went back" not in row["task"]["note"]
+    assert run("relay", "inbox")[0] == 0
+    rows = _thread(run)
+    (row,) = [m for m in rows if m["id"] == HAND_OVER]
+    assert row["task"]["note"].endswith("The result went back to Reports.")
+    (text,) = [m for m in rows if str(m.get("text", "")).startswith("Finished: Write the release notes")]
+    assert "The notes are written." in text["text"] and text["by"] != PEER
+
+
+def test_a_declined_task_says_so_in_the_receivers_conversation(proj, run, rel):
+    connect(run, rel)
+    rel.inbox.append(msg(HAND_OVER, "delegate", {"title": "Write the release notes", "text": "x"}))
+    assert run("relay", "inbox")[0] == 0
+    card = next(t for t in json.loads(run("ticket", "list", "--json")[1]) if "wants to" in t["title"])
+    assert run("answer", card["id"], "q1", "Decline")[0] == 0
+    assert run("relay", "inbox")[0] == 0
+    (row,) = [m for m in _thread(run) if m["id"] == HAND_OVER]
+    assert row["status"] == {"label": "Declined", "tone": "warn"}, row
+
+
+def test_a_task_under_a_standing_allow_is_answered_with_delivered(proj, run, rel):
+    """ORCH-2549: with "Always allow" no card is made, so no receipt went back and the sender read "Sent"
+    until the result came. It gets the Delivered receipt once."""
+    connect(run, rel)
+    rel.inbox.append(msg(HAND_OVER, "delegate", {"title": "First", "text": "x"}))
+    assert run("relay", "inbox")[0] == 0
+    assert run("relay", "allow", HAND_OVER, "--permanent")[0] == 0
+    token = next(m for m in rel.sent if m["type"] == "allow")["body"]["token"]
+    nxt = "m_deleg00000000002"
+    rel.inbox.append(msg(nxt, "delegate", {"title": "Second", "text": "y", "allow_token": token}))
+    for _ in range(2):
+        assert run("relay", "inbox")[0] == 0
+    acks = [
+        m
+        for m in rel.sent
+        if m.get("reply_to") == nxt and (m["body"].get("update") or {}).get("kind") == "ack"
+    ]
+    assert [m["body"]["text"] for m in acks] == ["Delivered"]
+    assert not [t for t in json.loads(run("ticket", "list", "--json")[1]) if "wants to: Second" in t["title"]]
 
 
 def test_a_result_for_a_plain_text_changes_no_task_state(proj, run, rel):

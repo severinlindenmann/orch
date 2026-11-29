@@ -3905,6 +3905,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     _give_receipt(
                         root, m, applied, False, passed=False
                     )  # it is here and waits for the person
+            elif typ in ("delegate", "start") and not msg_group(m) and _from_workspace(root, m):
+                # ORCH-2549: allowed already (a standing allow): no card, so no receipt was given and the
+                # sender read "Sent" until the result came. Once per message, as every receipt.
+                _give_receipt(root, m, None, False, passed=False)
             if not auto and (
                 typ in ("answer", "allow")
                 or typ == "text"

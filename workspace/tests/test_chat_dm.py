@@ -197,8 +197,10 @@ def test_an_update_note_shows_in_the_conversation_with_its_title(dm):
     from orch import relay_view
 
     assert relay_view.shown_update(body)
+    for kind in ("result", "failure"):  # ORCH-2549: what became of a handed-over task is shown too
+        assert relay_view.shown_update({**body, "update": {"kind": kind}})
     for other in (
-        {**body, "update": {"kind": "result"}},
+        {**body, "update": {"kind": "working"}},
         {**body, "group": {"id": "g"}},
         {"text": "Seen", "update": {"kind": "note"}},
     ):
