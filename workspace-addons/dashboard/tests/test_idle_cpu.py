@@ -239,7 +239,9 @@ def test_a_cheap_build_keeps_the_short_rest(tmp_path, monkeypatch):
 
 
 def test_a_click_does_not_wait_for_the_budget(tmp_path, monkeypatch):
-    """The build after a person's click (the rest of the page) starts after MIN_GAP, whatever the budget says."""
+    """The build after a person's click (the rest of the page) starts after MIN_GAP, whatever the budget says,
+    and the click fills the budget up again: the build for the files it changed (the watcher sees them as a
+    change of their own) comes promptly too, not seconds later under the person's next click."""
     builds = []
 
     def slow(*a, **kw):
@@ -248,22 +250,23 @@ def test_a_click_does_not_wait_for_the_budget(tmp_path, monkeypatch):
         return {"tickets": [], "rev": f"r{len(builds)}"}
 
     monkeypatch.setattr(state_cache, "load_state", slow)
-    monkeypatch.setattr(state_cache, "BUILD_BURST", 0.0)
+    monkeypatch.setattr(state_cache, "BUILD_BURST", 0.5)
     cache = state_cache.StateCache(_ws(tmp_path), None, None)
     cache.credit = 0.0
     cache.get()
     try:
         cache.kick()
-        assert _until(
-            lambda: len(builds) == 2 and cache.credit < 0
-        )  # one background build: the budget is used
+        assert _until(lambda: len(builds) == 2 and cache.credit < 0), "one background build uses the budget"
         cache.kick()  # a helper's change: it waits about 1.6 s for the budget
         time.sleep(0.1)
         clicked = time.monotonic()
         cache.quick({"tickets": [], "rev": "click"})
         assert _until(lambda: len(builds) == 3, 3)
-        assert builds[2] - clicked < state_cache.MIN_GAP + 0.3, (
-            "the click's build did not wait for the budget"
-        )
+        assert builds[2] - clicked < state_cache.MIN_GAP + 0.3, "the click's build waited for the budget"
+        assert _until(lambda: not cache.busy, 3)
+        again = time.monotonic()
+        cache.kick()
+        assert _until(lambda: len(builds) == 4, 3)
+        assert builds[3] - again < state_cache.MIN_GAP + 0.3, "the build after a click waited for the budget"
     finally:
         cache.close()

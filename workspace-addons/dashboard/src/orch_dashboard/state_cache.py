@@ -25,8 +25,9 @@ MIN_GAP = 0.5
 # changed file a second kept builds running back to back for hours. In the long run builds may take BUILD_SHARE
 # of the time; after a quiet time BUILD_BURST seconds of building are free, so a handful of changes in a row (a
 # helper finishing a step, a few commands in the terminal) reach the page as fast as before. A single changed
-# ticket reaches the page at once anyway (the quick copy in _changed), and the build after a person's click
-# (quick()) never waits for the budget.
+# ticket reaches the page at once anyway (the quick copy in _changed). A person's click (quick()) fills the budget
+# up again and its build never waits: while somebody works on the page, every build comes as promptly as before.
+# (A build that lands seconds late redraws the page under the person's next click; a click-through failed on that.)
 BUILD_SHARE = 0.25
 BUILD_BURST = 10.0
 
@@ -260,6 +261,10 @@ class StateCache:
         follows in the background: it replaces this copy, and the pages are told when it is stored."""
         self._store(dict(state), None)  # stored as changed: it counts as old until the build has run
         self._print(state)  # the page takes this revision from the click's answer: its next poll gets a delta
+        with (
+            self.lock
+        ):  # a person works on the page: the builds that follow (this click's, and the one for the
+            self.credit, self.credit_at = BUILD_BURST, time.monotonic()  # files it changed) do not wait
         self.kick(urgent=True)
 
     def invalidate(self, state: dict):
