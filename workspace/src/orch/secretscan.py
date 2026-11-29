@@ -293,10 +293,10 @@ def _value_word(word: str, password: bool = False, nxt: str = "") -> bool:
     if not w or not _CODE_MARKS.isdisjoint(w) or dotted or _path_word(w):
         return False  # [], gid('ORCH-300'), t.key, this.dataset?.key, $0.key, ./secrets/token.txt
     if ":" in w:  # an id of parts (openai:reviews:$100:2026-11-17): a value only when a part is one
-        return any(_value_word(p, password, nxt) for p in w.split(":") if any(c.isalpha() for c in p))
+        return any(_value_word(p, password, nxt) for p in w.split(":") if p)
     pieces = _LETTER_PIECES.split(w)
     if len(pieces) > 1 and all(re.fullmatch(r"[A-Za-z_-]++", p) for p in pieces):
-        w = pieces[0]  # on|off
+        return any(_value_word(p, password, nxt) for p in pieces)  # on|off: each choice judged
     letters, digits = any(c.isalpha() for c in w), any(c.isdigit() for c in w)
     if letters and digits:
         return len(w) >= 6 and not w.lower().startswith(tuple(_DIGIT_WORDS))  # base64url, sha256sum

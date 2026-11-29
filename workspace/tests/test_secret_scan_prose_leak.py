@@ -47,6 +47,8 @@ LEAKS = [
     "password: hunter|cat for root",
     "api_key: abc|9f8e7d6c5b for prod",
     "token: aZbYcXdWeVfUgThSiRjQkPl from the vault",
+    "password: shown|Sunshine for root",
+    "pin: door:1234 for the box",
 ]
 
 
