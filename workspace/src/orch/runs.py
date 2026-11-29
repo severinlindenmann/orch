@@ -1930,8 +1930,6 @@ def refuse_if_held(root: Path, tid: str, take_over: bool = False) -> None:
     """ORCH-2510: an agent session outside orch's runs works this ticket (holders.py): no helper starts next
     to it (Start on the dashboard, automation, an answer that wakes the helper), unless the start says to take
     it over. orch's own run on the ticket is not this: a start then gives that run the message."""
-    from orch import holders
-
     if take_over:
         return
     cur = read(root, tid)

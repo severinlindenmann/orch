@@ -167,6 +167,10 @@ def _alive(note: dict) -> bool:
     pid, started = note.get("pid"), note.get("pid_started")
     if not isinstance(pid, int) or not started:
         return False
+    from orch import services
+
+    if not services.pid_alive(pid):  # Windows keeps an ended process's start time while a handle is open
+        return False
     now = procs.pid_started(pid)
     return bool(now) and procs.same_start(now, started)
 
