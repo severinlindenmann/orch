@@ -78,8 +78,10 @@ def tmux_bin() -> str | None:
     found = shutil.which("tmux")  # PATH first, on every system (as before; tests stand in for it there)
     if found:
         return found
-    if os.name == "nt":
-        return None
+    if os.name == "nt":  # orch's own terminal host stands in for tmux there (ORCH-2483)
+        from orch import runs_live
+
+        return runs_live.BUILTIN if runs_live.builtin_host() else None
     for d in TMUX_DIRS:
         cand = os.path.join(d, "tmux")
         if os.path.isfile(cand) and os.access(cand, os.X_OK):
@@ -92,14 +94,26 @@ def tmux_prog() -> str:
     return "tmux" if shutil.which("tmux") else (tmux_bin() or "tmux")
 
 
+def host_argv() -> list[str]:
+    """The program a live session's commands go to (as core runs_live.host_argv): tmux, or on Windows orch's
+    own terminal host, which takes the same commands."""
+    from orch import runs_live
+
+    if tmux_bin() == runs_live.BUILTIN:
+        return runs_live.host_argv()
+    return [tmux_prog()]
+
+
 def _tmux(socket: str, *args: str, timeout: float = TIMEOUT) -> subprocess.CompletedProcess:
     import os
 
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
     return subprocess.run(
-        [tmux_prog(), "-L", socket, *args],
+        [*host_argv(), "-L", socket, *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         env=env,
         check=False,
