@@ -87,8 +87,9 @@ def test_a_page_gets_the_screen_then_every_byte_and_typing_and_resizing_reach_th
     assert termbridge.resize(TID, 90, 30, page="p1") == (200, "{}")
     assert wait(lambda: w.size == (90, 30))
     assert any(kind == "size" for _, kind, _ in w.since(at)[0])
-    termbridge.type_text(TID, "size\r", page="p1")
-    assert wait(lambda: b"size 90 30" in out_of(w, at))
+    assert termbridge.type_text(TID, "size\r", page="p1") == (200, "{}")
+    # the helper's own words when it does not answer (the 29 Nov nightly at a fake clock, ORCH-2554)
+    assert wait(lambda: b"size 90 30" in out_of(w, at)), (w.size, out_of(w, at)[-400:], w.since(at)[1])
     # the still screen and the keys routes read and type through the same host
     shot = termsession.snapshot(tmp_path, None, TID)
     assert shot["state"] == "live" and "size 90 30" in shot["screen"] and shot["cols"] == 90
