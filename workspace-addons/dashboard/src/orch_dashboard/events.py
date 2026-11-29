@@ -16,8 +16,16 @@ READER_CACHES = frozenset(
     {"last-seen.json", "ticket-index.json", "pull-checks.json", "usage-cache.json", "needs-cache"}
 )
 # The watcher rests at least this many times as long as one look took: a big workspace is looked at less often
-# instead of keeping a processor busy.
-REST_FACTOR = 4
+# instead of keeping a processor busy. After QUIET_LOOKS looks that found nothing new it rests QUIET_FACTOR times
+# as long, until the next change (ORCH-2507: with 11,000 files in .orch/run the looks alone were a fifth of a
+# processor for as long as a tab stayed open).
+REST_FACTOR = 8
+QUIET_FACTOR = 24
+QUIET_LOOKS = 3
+# Nobody asked for the state this long (a hidden tab keeps its stream open but does not poll, a shown one asks
+# every 20 s): the watcher stops looking and no build starts, until the next request (ORCH-2507: a forgotten tab
+# on a busy workspace kept one processor at 100% for hours, one full build after the other for nobody).
+ATTENTION = 60.0
 
 
 class Revisions:
@@ -30,6 +38,8 @@ class Revisions:
         self.seen = ""  # the files' state the watcher saw last
         self.ticket_files = {}
         self.closed = False
+        self.asked = time.monotonic()  # the last request for the state, or the last stream opened (ATTENTION)
+        self.resting = False  # the watcher waits for the next request: its last look may be old
         self._health = None  # the login check results file in the guarded home, once found
         self._running = None  # (the running file's time and size, its mark): read again only when it changed
         # set by the state cache: a file change starts its background build, and the pages are told by publish()
@@ -116,9 +126,21 @@ class Revisions:
         """The files' state: what the running watcher saw last (it looks again within a moment), else a new look.
         A page request then costs no folder walk while a page is open (ORCH-522)."""
         with self.condition:
-            if self.thread is not None and self.seen and not self.closed:
+            if self.thread is not None and self.seen and not self.closed and not self.resting:
                 return self.seen
         return self.fingerprint()
+
+    def touch(self):
+        """Somebody asked for the state: the watcher looks (again) for the next ATTENTION seconds."""
+        with self.condition:
+            self.asked = time.monotonic()
+            if self.resting:
+                self.condition.notify_all()
+
+    def _unwatched(self):
+        """Nobody asked for a while (with the lock held). Only with a state cache: without one the streams
+        themselves carry every change, and nothing ever asks."""
+        return self.on_change is not None and time.monotonic() - self.asked > ATTENTION
 
     def settings_files(self):
         files = [
@@ -171,6 +193,9 @@ class Revisions:
             if self.closed or self.clients >= 20:
                 return False
             self.clients += 1
+            self.asked = time.monotonic()  # a page just opened: it is looked at
+            if self.resting:
+                self.condition.notify_all()
             if self.thread is None:
                 self.seen = first
                 self.ticket_files = files
@@ -186,16 +211,18 @@ class Revisions:
             self.condition.notify_all()
 
     def watch(self):
+        quiet = 0  # looks in a row that found nothing new
         while True:
             began = time.monotonic()
             files = {}
             rev = self.fingerprint(files)  # the folder walk happens outside the lock; the lock only publishes
-            rest = max(0.25, REST_FACTOR * (time.monotonic() - began))
+            took = time.monotonic() - began
             changed = None
             with self.condition:
                 if not self.clients or self.closed:
                     self.thread = None
                     return
+                quiet = quiet + 1 if rev == self.seen else 0
                 if rev != self.seen:
                     self.seen = rev
                     before, self.ticket_files = self.ticket_files, files
@@ -209,11 +236,20 @@ class Revisions:
                 name = next(iter(names)) if len(names) == 1 else ""
                 with contextlib.suppress(Exception):  # the watcher keeps running whatever the cache does
                     changed(name[:-5] if re.fullmatch(r"t_[a-z0-9]{6,16}\.json", name) else None)
+            rest = max(0.25, (QUIET_FACTOR if quiet >= QUIET_LOOKS else REST_FACTOR) * took)
             with self.condition:
                 if not self.clients or self.closed:
                     self.thread = None
                     return
                 self.condition.wait(rest)
+                # nobody asks: no look and no build until the next request (touch) or a newly opened page (join)
+                while self.clients and not self.closed and self._unwatched():
+                    self.resting = True
+                    self.condition.wait(30)
+                self.resting = False
+                if not self.clients or self.closed:
+                    self.thread = None
+                    return
 
     def publish(self, rev):
         """The state cache stored a new copy: the open pages fetch it now."""

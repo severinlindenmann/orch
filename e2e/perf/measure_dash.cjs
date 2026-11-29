@@ -1,15 +1,18 @@
 // Dashboard at size (ORCH-518): per page the time until it is usable, the bytes it fetched, the bytes of an idle
 // minute on Home and the browser memory, on a real dashboard started on a seeded workspace.
 // usage: PW_DIR=<folder holding node_modules/playwright> node e2e/perf/measure_dash.cjs <sign-in link> <ticket id>
-//          [--idle-seconds 60] [--out result.json]
+//          [--idle-seconds 60] [--cpu-pid <the dashboard's process id>] [--out result.json]
 // The sign-in link comes from `orch start --print-launch-url --no-open` in the seeded workspace (throwaway home).
 // "Usable": the page's loading shape is gone and it shows text; for an add-on page the same inside its frame.
 // Bytes: what came over the wire (encoded) and unpacked (decoded), counted with the browser's network events.
+// Processor (ORCH-2507, with --cpu-pid): the share of one processor the dashboard process and its child processes
+// used during the idle Home minute (the tab shown), and during one more idle minute with no page open.
 // Prints one table line per page and writes the rows as JSON to --out.
 'use strict';
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const { execFileSync } = require('node:child_process');
 
 const PW = process.env.PW_DIR || path.join(os.homedir(), 'orch-dev', 'e2e', 'dashboard', 'node_modules');
 const { chromium } = require(path.join(PW, 'playwright'));
@@ -20,6 +23,7 @@ const opt = (name, dflt) => { const i = args.indexOf(name); return i < 0 ? dflt 
 const [launch, ticketId] = args;
 const IDLE = Number(opt('--idle-seconds', '60'));
 const OUT = opt('--out', '');
+const CPU_PID = Number(opt('--cpu-pid', '0')) || 0;
 const LIMIT_MS = Number(opt('--timeout-ms', '120000'));
 if (!launch || !ticketId) { console.error('usage: node measure_dash.cjs <sign-in link> <ticket id>'); process.exit(2); }
 const base = launch.split('#')[0].replace(/\/$/, '');
@@ -35,6 +39,40 @@ const PAGES = [
   ['Factory', '#addon/factory'],
   ['Insights', '#addon/insights'],
 ];
+
+// Processor seconds used so far by process `pid` and its child processes (the dashboard's reader workers), or null
+// when it cannot be read (no such process, Windows). Linux: /proc, in hundredths of a second, with the time of
+// child processes that already ended; elsewhere `ps`.
+function cpuSeconds(pid) {
+  if (!pid) return null;
+  try {
+    let total = 0, found = false;
+    if (process.platform === 'linux') {
+      for (const name of fs.readdirSync('/proc')) {
+        if (!/^\d+$/.test(name)) continue;
+        let stat;
+        try { stat = fs.readFileSync(`/proc/${name}/stat`, 'utf8'); } catch (_) { continue; }
+        const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');  // from the state on: ppid 1, utime 11, stime 12
+        const own = Number(name) === pid;
+        if (!own && Number(f[1]) !== pid) continue;
+        total += (Number(f[11]) + Number(f[12]) + (own ? Number(f[13]) + Number(f[14]) : 0)) / 100;
+        found = found || own;
+      }
+      return found ? total : null;
+    }
+    if (process.platform === 'win32') return null;
+    for (const line of execFileSync('ps', ['-axo', 'pid=,ppid=,time='], { encoding: 'utf8' }).split('\n')) {
+      const [id, parent, time] = line.trim().split(/\s+/);
+      if (!time || (Number(id) !== pid && Number(parent) !== pid)) continue;
+      const [rest, days] = time.includes('-') ? time.split('-').reverse() : [time, '0'];
+      total += rest.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) + Number(days) * 86400;
+      found = found || Number(id) === pid;
+    }
+    return found ? total : null;
+  } catch (_) { return null; }
+}
+// percent of one processor between two cpuSeconds() readings `seconds` apart, one decimal; null without both
+const cpuPct = (a, b, seconds) => (a == null || b == null ? null : Math.max(0, Math.round((b - a) / seconds * 1000) / 10));
 
 function meter(cdp) {
   const m = { enc: 0, dec: 0, reqs: 0, byPath: {}, reads: [], all: [] };
@@ -148,16 +186,29 @@ async function heapMb(cdp) {
     await usable(page, false).catch(() => {});
     await page.waitForTimeout(3000);
     s0 = snap(m);
+    let c0 = cpuSeconds(CPU_PID);
     await page.waitForTimeout(IDLE * 1000);
+    const withPage = cpuPct(c0, cpuSeconds(CPU_PID), IDLE);
     const idle = diff(s0, snap(m));
     const top = Object.entries(idle.byPath).sort((a, b) => b[1] - a[1]).slice(0, 5);
-    rows.push({ page: `Idle Home ${IDLE} s`, ms: null, ...idle, byPath: Object.fromEntries(top), heapMb: await heapMb(cdp) });
+    const row = { page: `Idle Home ${IDLE} s`, ms: null, ...idle, byPath: Object.fromEntries(top), heapMb: await heapMb(cdp) };
+    if (CPU_PID) {
+      // the same time once more with no page open: the browser is closed first, and a build that was running ends
+      await browser.close();
+      await new Promise(r => setTimeout(r, 10000));
+      c0 = cpuSeconds(CPU_PID);
+      await new Promise(r => setTimeout(r, IDLE * 1000));
+      Object.assign(row, { cpuPct: withPage, cpuNoPagePct: cpuPct(c0, cpuSeconds(CPU_PID), IDLE) });
+    }
+    rows.push(row);
   }
-  await browser.close();
+  await browser.close().catch(() => {});
   const kb = n => (n / 1024).toFixed(0).padStart(8) + ' KB';
   for (const r of rows) {
     console.log(`${r.page.padEnd(18)} ${r.ms == null ? (r.err ? 'FAILED' : '   -   ').padStart(9) : (r.ms / 1000).toFixed(2).padStart(7) + ' s'}  wire ${kb(r.enc)}  unpacked ${kb(r.dec)}  ${String(r.reqs).padStart(4)} req  heap ${r.heapMb} MB${r.err ? '  ' + r.err : ''}`);
   }
+  const cpu = rows.find(r => r.cpuPct != null || r.cpuNoPagePct != null);
+  if (cpu) console.log(`Idle dashboard: ${cpu.cpuPct}% of one processor with Home open, ${cpu.cpuNoPagePct}% with no page open`);
   if (errors.length) console.log('page errors:', [...new Set(errors)].slice(0, 5).join(' | '));
   if (OUT) fs.writeFileSync(OUT, JSON.stringify({ rows, errors: [...new Set(errors)] }, null, 1));
 })().catch(e => { console.error(e); process.exit(1); });

@@ -13,7 +13,8 @@ ORCH_HOME_STRICT=1, PW_DIR the folder holding node_modules/playwright. <base> mu
   browser with a new sign-in link, the dashboard left running between them (ORCH-2370: one slow load on a busy
   runner is not the page's time). Every row keeps its per-request times (`reads` in out/limits.json; First load
   with every file it fetched, ORCH-2391), and a row over its limit names the requests it waited for last;
-- an idle minute on Home: bytes over the wire.
+- an idle minute on Home: bytes over the wire, and the share of one processor the dashboard process (with its
+  child processes) used during it and during one more idle minute with no page open (ORCH-2507).
 Prints a table, adds it to the GitHub job summary when there is one, writes <base>/out/limits.json and exits 1 when
 a limit is passed (each one named with its number and limit). A miss is measured once more and the better number
 of the two counts (ORCH-2289): a busy runner is not a slow orch, and a slow orch is slow both times.
@@ -87,6 +88,13 @@ def check(lim: dict, cmds: dict[str, float], dash: dict | None) -> tuple[list[st
                 lines.append(f"| Idle Home minute | {kb:.0f} KB | {idle_limit / 1024:.0f} KB |")
                 if per_minute > idle_limit:
                     bad.append(f"An idle Home minute fetched {kb:.0f} KB (limit {idle_limit / 1024:.0f} KB)")
+                for key, name, what in CPU_ROWS:
+                    used, most = r.get(key), (lim.get("idle_cpu_percent") or {}).get(name)
+                    if used is None or most is None:  # not measured (an older script, Windows) or no limit set
+                        continue
+                    lines.append(f"| Idle dashboard, {what}: share of one processor | {used:.1f}% | {most:.0f}% |")
+                    if used > most:
+                        bad.append(f"The idle dashboard ({what}) used {used:.1f}% of one processor (limit {most:.0f}%)")
                 continue
             ms, limit = r.get("ms"), lim["page_seconds"]
             shown = "fails" if r.get("err") else f"{ms / 1000:.1f} s"
@@ -123,6 +131,10 @@ def _numbers(cmds: dict[str, float], dash: dict | None) -> dict[str, tuple[float
     return rows
 
 
+# the idle row's processor numbers: (key in the row, key in limits.json's idle_cpu_percent, plain words)
+CPU_ROWS = (("cpuPct", "one_page", "Home open"), ("cpuNoPagePct", "no_page", "no page open"))
+
+
 def _idle(row: dict) -> bool:
     return row["page"].startswith("Idle Home")
 
@@ -140,8 +152,11 @@ def better(cmds: dict[str, float], dash: dict | None, cmds2: dict[str, float], d
         if o is not None:
             if _idle(r):
                 secs, osecs = int(r["page"].split()[2]), int(o["page"].split()[2])
+                cpu = {k: min(v for v in (r.get(k), o.get(k)) if v is not None)
+                       for k, _, _ in CPU_ROWS if r.get(k) is not None or o.get(k) is not None}  # fmt: skip
                 if o["enc"] / osecs < r["enc"] / secs:
                     r = o
+                r = {**r, **cpu}  # the lower processor share of the two, whichever row's bytes count
             elif not o.get("err") and o.get("ms") is not None:
                 if r.get("err") or r.get("ms") is None or o["ms"] < r["ms"]:
                     r = o

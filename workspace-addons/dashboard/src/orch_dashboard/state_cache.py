@@ -21,6 +21,11 @@ SAFETY_AGE = 120.0
 # rest between two background builds: helpers that change files every second do not keep a build running
 # without a pause (one build is a dozen `orch` processes)
 MIN_GAP = 0.5
+# ... and at least this many times as long as the last build took: at 4,000 tickets a build is seconds of a whole
+# processor, and one changed file a second kept builds running back to back (ORCH-2507). A single changed ticket
+# still reaches the page at once (the quick copy in _changed). After a person's click (quick()) the short rest
+# counts: the build that brings the rest of the page up to date is not what waits.
+GAP_FACTOR = 3
 
 
 class StateCache:
@@ -38,6 +43,9 @@ class StateCache:
         self.gen = 0  # bumped by every put(): a rebuild started earlier never overwrites a newer copy
         self.dirty = False  # a change arrived: the background builder builds (once more)
         self.ended = 0.0  # when the last background build ended (MIN_GAP)
+        self.cost = 0.0  # how long the last background build took (GAP_FACTOR)
+        self.urgent = False  # a person clicked: the next build rests MIN_GAP only
+        self.wake = threading.Event()  # ends the builder's rest early (a click, close)
         # fingerprints of the last revisions served (ORCH-517): a poll that holds one of them gets only the change
         self.prints: OrderedDict[str, dict] = OrderedDict()
         self.prints_lock = threading.Lock()
@@ -112,7 +120,14 @@ class StateCache:
                 out["rev"] = f"{out.get('rev', '')}-l{hashlib.sha1(repr(line).encode()).hexdigest()[:8]}"
         return out, max(0.0, age)
 
+    def _asked(self):
+        """A request for the state: the watcher keeps looking for changes (it rests when nobody asks)."""
+        touch = getattr(self.revisions, "touch", None)
+        if touch is not None:
+            touch()
+
     def get(self) -> tuple[dict, float]:
+        self._asked()
         if self.state is None:
             with self.first:
                 if self.state is None:
@@ -129,6 +144,7 @@ class StateCache:
 
     def fresh(self) -> tuple[dict, float]:
         """Rebuild now (single flight) unless a build that started after this call began has just finished."""
+        self._asked()
         began = time.monotonic()
         with self.rebuild:
             with self.lock:
@@ -167,12 +183,15 @@ class StateCache:
             return state
         return state_delta.delta(base, cur, state, have)
 
-    def kick(self, *_ignored):
+    def kick(self, *_ignored, urgent=False):
         """A change (or an old copy): one background build; a change during that build makes one more after it."""
         with self.lock:
             if self.closed:
                 return
             self.dirty = True
+            if urgent:
+                self.urgent = True
+                self.wake.set()
             if self.busy:
                 return
             self.busy = True
@@ -184,17 +203,34 @@ class StateCache:
                 if not self.dirty or self.closed:
                     self.busy = False  # a kick after this check must start the next worker
                     return
+            self._rest()
+            with self.lock:
+                if self.closed:
+                    self.busy = False
+                    return
+                # taken after the rest: a click's quick copy stored meanwhile is what this build replaces
                 self.dirty = False
                 gen = self.gen
-                rest = MIN_GAP - (time.monotonic() - self.ended)
-            if rest > 0:
-                time.sleep(rest)
+            began = time.monotonic()
             try:
                 self._store(*self._build(), gen=gen)
             except Exception:  # noqa: BLE001, S110 - keep the old copy; a later change or request tries again
                 pass
             finally:
                 self.ended = time.monotonic()
+                self.cost = self.ended - began
+
+    def _rest(self):
+        """The pause before a background build: MIN_GAP after a click, else in proportion to the last build."""
+        while True:
+            with self.lock:
+                gap = MIN_GAP if self.urgent else max(MIN_GAP, GAP_FACTOR * self.cost)
+                rest = gap - (time.monotonic() - self.ended)
+                self.wake.clear()
+                if rest <= 0 or self.closed:
+                    self.urgent = False
+                    return
+            self.wake.wait(rest)
 
     def patch(self, change):
         """A click's quick copy: `change(copy)` gives the last copy with the clicked part read again (or None). One at a
@@ -211,7 +247,7 @@ class StateCache:
         follows in the background: it replaces this copy, and the pages are told when it is stored."""
         self._store(dict(state), None)  # stored as changed: it counts as old until the build has run
         self._print(state)  # the page takes this revision from the click's answer: its next poll gets a delta
-        self.kick()
+        self.kick(urgent=True)
 
     def invalidate(self, state: dict):
         """After a change: `state` (the fresh answer of that change) replaces the copy; a rebuild already running
@@ -222,3 +258,4 @@ class StateCache:
     def close(self):
         with self.lock:
             self.closed = True
+            self.wake.set()
