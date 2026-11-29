@@ -164,7 +164,7 @@ test('private settings card: move button, allow button, hidden when clear, no sn
   assert.equal(nodes(c.privateCard(settings), n => n.tag === 'button')[0].attrs.disabled, true);
   c.state.settings = settings;
   const general = nodes(c.settingsPage(), n => n.attrs?.id === 'settings-panel-general')[0];
-  assert.equal(general.children[0].attrs['data-key'], 'settings-private');
+  assert.deepEqual(general.children.slice(0, 2).map(n => n.attrs['data-key']), ['device-link', 'settings-private'], 'the private card follows Open on another device');
   c.snapshot = true;
   assert.equal(nodes(c.privateCard(settings), n => n.tag === 'button').length, 0);
   settings.git_private.count = 0;
