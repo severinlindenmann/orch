@@ -507,3 +507,16 @@ def test_running_fine_again_is_the_notice_and_a_good_fact(ws):
     assert two["notice"] == "Runs fine again. Budget guard and 1 more kept stopping; they run fine again."
     # a platform problem says more than a recovery: it keeps the notice
     assert build(ws, ([row], 0, "no session"))["notice_tone"] == "warn"
+
+
+def test_a_failing_service_with_an_empty_log_says_why_there_is_no_reason_and_what_to_try(ws):
+    # ORCH-2525: "has not written anything yet" gave no hint for a service failing for days
+    from orch_services.view import build
+
+    view = build(ws, ([_failing(), {"id": "a", "name": "Alpha", "state": "running", "since": None}], 0, None))
+    assert not [e.message for e in validator(VIEW_SCHEMA).iter_errors(view)]
+    failing, fine = view["blocks"][0]["groups"][0]["items"]
+    assert failing["panel"]["log"]["empty"] == (
+        "Budget guard is not running and wrote no log, so there is no reason to show. Try Restart."
+    )
+    assert fine["panel"]["log"]["empty"] == "Alpha has not written anything yet."
