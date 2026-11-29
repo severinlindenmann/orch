@@ -7,6 +7,10 @@ module.exports = {
   covers: ['page:chat', 'chat.say', 'chat.make_ticket'],
   async run({ page, open, reload, act, must, text, orch }) {
     await open('#chat');
+    await page.locator('.chat-page').waitFor();
+    const extra = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    must(extra <= 1, 'Chat adds page scrolling beyond its own message area: ' + extra);
+
     await page.locator('.chat-page textarea[data-thread]').fill('Please plan the Friday lunch menu');
     await act('chat.say', () => page.locator('.chat-page [data-key="send"]').click());
     await reload();

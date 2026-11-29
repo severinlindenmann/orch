@@ -26,6 +26,8 @@ from pathlib import Path
 root = Path(os.environ["ORCH_ROOT"])
 if sys.argv[1:2] == ["needs"]:
     mode = (root / "mode.txt").read_text().strip() if (root / "mode.txt").exists() else "ok"
+    if mode == "during-core":
+        (root / "addon-started").touch()
     if mode == "slow":
         time.sleep(5)
     if mode == "late":  # later than FAST_BUDGET, within PULL_TIMEOUT
@@ -245,18 +247,20 @@ def test_first_answer_is_waited_for_without_a_saved_one(na, proj, run, monkeypat
 
 
 def test_addons_are_asked_while_the_core_rows_are_made(na, proj, run, monkeypatch):
-    (proj / "mode.txt").write_text("late")  # 1.2 s in the add-on; no saved answer, so it is waited for
+    # Check real child progress while core_rows is running, independent of Python startup
+    # and filesystem latency on Windows. The deadline only bounds a broken/serial implementation.
+    (proj / "mode.txt").write_text("during-core")
     real = needs_mod.core_rows
 
-    def slow_core(root):
-        time.sleep(1.2)
+    def core_while_addon_runs(root):
+        deadline = time.monotonic() + 10
+        while not (root / "addon-started").exists():
+            assert time.monotonic() < deadline, "add-on did not run alongside core_rows"
+            time.sleep(0.01)
         return real(root)
 
-    monkeypatch.setattr(needs_mod, "core_rows", slow_core)
-    t0 = time.monotonic()
+    monkeypatch.setattr(needs_mod, "core_rows", core_while_addon_runs)
     rows = compute(proj)
-    took = time.monotonic() - t0
-    assert took < 2.0, took  # one after another would be 2.4 s and more
     assert [(r["id"], r["stale"]) for r in rows] == [("hello:x", False)] and na.spawned == []
 
 

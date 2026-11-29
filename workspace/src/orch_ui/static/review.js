@@ -325,8 +325,8 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   dirty=false;const cur=deck&&deck.items[deck.index],at=cur?items.findIndex(i=>i.id===cur.id):-1;
   const keep=new Set(deck?deck.items.map(sig):[]),pins={};if(deck)Object.keys(deck.pins).forEach(id=>{const n=items.find(i=>i.id===id);if(n&&keep.has(sig(n)))pins[id]=deck.pins[id]});
   const later=deck?[...deck.later].filter(id=>items.some(i=>i.id===id)):[];
-  let first=-1;if(!deck&&o.startId){first=items.findIndex(i=>i.id===o.startId);o.startId=null}/* opened for one card (the ticket page's Look and answer) */
-  build(items,at>0?at:first>0?first:0,later,pins)};
+  let first=-1;if(o.startId){first=items.findIndex(i=>i.id===o.startId);if(first>=0)o.startId=null}/* opened for one card (the ticket page's Look and answer) */
+  build(items,first>=0?first:at>=0?at:0,later,pins)};
  /* ---- ORCH-2184 (Focused review C) / W-038 (owner 28 Nov): the attention groups filter the deck ---- */
  let round=null,lastCards=[],lastItems=[];/* round: {group, decided} while a group is shown */
  const groupOf=it=>(it.attention&&it.attention.group)||'short';

@@ -735,3 +735,17 @@ test('ORCH-2316: the groups use the draft words, a card keeps its kind and the o
   assert.equal(JSON.stringify(res.openParts), JSON.stringify([{asked: 'Three widths', got: 'two'}]));
   assert.equal(UI.review.laneOf({card_kind: {name: 'Question', kind: 'question', lane: 'holds_up'}}), 'holds_up');
 });
+
+// The server can know the linked card before the dashboard's next state update.
+test('a linked card arriving after the first deck is selected once, including index zero', async () => {
+  for (const items of [[card('target'), card('a')], [card('a'), card('target')]]) {
+    const {page} = await mount(fakeApi([[card('a')], items, items]), {startId:'target'});
+    assert.equal(page.deck.items[page.deck.index].id, 'a');
+    await page.reload();
+    assert.equal(page.deck.items[page.deck.index].id, 'target');
+    page.deck.index = items.findIndex(i => i.id === 'a');
+    await page.reload();
+    assert.equal(page.deck.items[page.deck.index].id, 'a');
+    page.destroy();
+  }
+});
