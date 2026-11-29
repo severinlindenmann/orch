@@ -874,13 +874,16 @@ def send_waiting(root: Path) -> None:
         if not outbox_list(root):
             return
         stamp = root.joinpath(".orch", *OUTBOX_TRIED)
-        with contextlib.suppress(OSError):
-            if 0 <= time.time() - stamp.stat().st_mtime < OUTBOX_TRY_EVERY:
+        # the stamp holds the try's own time.time(), not its file time: the kernel stamps files with its
+        # own clock, which can differ from the one we read (a fake clock in CI, a clock set back), and a
+        # stamp from the "future" never counted as recent, so the page tried on every look
+        with contextlib.suppress(OSError, ValueError):
+            if 0 <= time.time() - float(stamp.read_text(encoding="utf-8")) < OUTBOX_TRY_EVERY:
                 return
         net.load_service(root, "relay")
         res = resend_outbox(root, OUTBOX_TRY_TIMEOUT)
         if res["waiting"]:
-            net.write_atomic(stamp, b"", True)
+            net.write_atomic(stamp, repr(time.time()).encode(), True)
         else:
             stamp.unlink(missing_ok=True)
 

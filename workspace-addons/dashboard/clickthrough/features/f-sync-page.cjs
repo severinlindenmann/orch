@@ -34,12 +34,18 @@ module.exports = {
   async syncOn({ page, open, reload, act, must, text, orchAsPerson, sw, workspace }) {
     const first = await statusRead(page, () => open('#addon/sync'));
     must(first.status() === 200, `the Sync page's status call answered ${first.status()}`);
-    must(/Sync/.test(await text()), 'the Sync page shows no Sync card');
+    // W-058d, W-059 (owner 28 Nov): the page is called Backup and opens with one line and a link to its settings
+    await page.locator('[data-key="sync-line"]').waitFor({ timeout: 15000 });
+    must(/Backup/.test(await text()), 'the Backup page shows no Backup line');
     const again = await statusRead(page, () => reload());
     must(again.status() === 200, `the Sync page's status call answered ${again.status()} after a reload`);
-    // a copy on this computer only (ORCH-896): pick it, Save, reload: it is on; then Off, Save: it is off again
-    await page.getByText('On this computer only').first().click();
-    await page.getByRole('button', { name: 'Save' }).click();
+    // a copy on this computer only (ORCH-896): the choice sits on the add-on's own Settings page since W-058d;
+    // pick it, Save, back on the Backup page a finished sync shows; then Off, Save: it is off again
+    await page.locator('[data-key="sync-settings-link"]').click();
+    await page.locator('[data-key="sync-where-row-local"]').click();
+    await page.locator('[data-key="sync-review-save"]').click();
+    await page.locator('[data-key="sync-review"]').waitFor({ state: 'detached', timeout: 15000 });
+    await open('#addon/sync');
     // the card reads the status again every 15 s, and a busy computer is slower: poll for up to a minute (#2587: the
     // loop had synced, the click-through still waited). Since ORCH-2107 the page shows no 'Last synced' line when all
     // went well; a finished sync is a visible row with a green dot in the history card (hidden copies don't count).
@@ -57,8 +63,9 @@ module.exports = {
     }
     await reload();
     must(/Sync: local/.test(orchAsPerson('sync', 'status')), 'Sync is not on this computer after Save: ' + orchAsPerson('sync', 'status'));
-    await page.getByText(/^Off$/).first().click();
-    await page.getByRole('button', { name: 'Save' }).click();
+    await open('#settings/addons/sync');
+    await page.locator('[data-key="sync-where-row-off"]').click();
+    await page.locator('[data-key="sync-review-save"]').click();
     let st = '';
     for (const end = Date.now() + 15000; !/Sync is off/.test(st = orchAsPerson('sync', 'status')) && Date.now() < end;) await page.waitForTimeout(250);
     must(/Sync is off/.test(st), 'Sync is not off after Save: ' + st);
