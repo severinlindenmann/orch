@@ -44,6 +44,7 @@ from orch import conpty
 from orch.ptyscreen import Screen
 
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+SIZE_VARS = ("COLUMNS", "LINES")  # never passed to a helper: its size is the pty's (ORCH-2554)
 START_WAIT = 30.0  # a host with no session after this long ends itself
 CONNECT_WAIT = 10.0  # how long new-session waits for the host it started
 CLIENT_QUEUE = 4000  # chunks a watcher may fall behind before it is dropped
@@ -511,7 +512,10 @@ class Host:
             raise ValueError(f"duplicate session: {name}")
         if not argv:
             raise ValueError("new-session needs the program to run")
-        env = {str(k): str(v) for k, v in (msg.get("env") or os.environ).items()}
+        # a terminal's size lives in its pty: a COLUMNS/LINES from the caller (GitHub's runners set 80x24)
+        # would win over it in most programs and stay stale after every resize, so the helper never gets them
+        # (ORCH-2554)
+        env = {str(k): str(v) for k, v in (msg.get("env") or os.environ).items() if k not in SIZE_VARS}
         for pair in o.get("e", []):
             k, _, v = pair.partition("=")
             env[k] = v

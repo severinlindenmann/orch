@@ -18,13 +18,12 @@ pytestmark = pytest.mark.skipif(not conpty.supported(), reason="no pseudo consol
 
 TID = "t_own0001"
 PROGRAM = """
-import os, shutil, sys
+import shutil, sys
 print("ready", flush=True)
 for line in sys.stdin:
     line = line.strip()
     if line == "size":
-        env = os.environ.get("COLUMNS"), os.environ.get("LINES")
-        print("size", *shutil.get_terminal_size(), "env", *env, "pty", *os.get_terminal_size(1), flush=True)
+        print("size", *shutil.get_terminal_size(), flush=True)
     elif line:
         print("got:" + line, flush=True)
 """
@@ -34,6 +33,10 @@ for line in sys.stdin:
 def helper(tmp_path, monkeypatch):
     """A 'helper' (a program that prints what it gets) in a session of orch's own host."""
     sock = "orch-" + secrets.token_hex(4)
+    # a size in the environment (GitHub's runners have COLUMNS=80 LINES=24) must not reach the helper: it would
+    # win over the terminal's real size after a resize (the 29 Nov nightly, ORCH-2554)
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.setenv("LINES", "24")
     # this suite has core on sys.path, not installed: the host is started through a file that adds it
     shim = tmp_path / "host.py"
     shim.write_text(
