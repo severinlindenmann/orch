@@ -247,13 +247,31 @@ _NAMES = re.compile(rf"[\[(]?+\s*+{_ENV_NAME}(?:\s*+,\s*+{_ENV_NAME})*+\s*+,?+\s
 _HEADER = re.compile(r"(?i)x-[a-z0-9]++(?:-[a-z0-9]++)*+")
 _NESTED_KEY = re.compile(r"[\w.-]++:(?:\s|\Z)")
 # a test result after `pass:`: a small count, a count of all (3/3), a test's name, or three or more words
-_PASS_RESULT = re.compile(
-    r"(?:\d{1,3}+|\d++\s*+/\s*+\d++)(?=[\s,;]|\Z)|test[\w:.\[\]/-]*+(?=\s|\Z)|\S++\s++\S++\s++\S"
-)
+# that start with a plain word (_prose_start, ORCH-2544: `pass: <password> for root` is a value)
+_PASS_RESULT = re.compile(r"(?:\d{1,3}+|\d++\s*+/\s*+\d++)(?=[\s,;]|\Z)|test[\w:.\[\]/-]*+(?=\s|\Z)")
+_THREE_WORDS = re.compile(r"(\S++)\s++\S++\s++\S")
 _LAUNCH_TOKEN = re.compile(r"[A-Za-z0-9_-]{32}(?=[\s&\"'`]|\Z)")  # pagelaunch: secrets.token_urlsafe(24)
 _PROSE_WORDS = frozenset(
     "the a an is are was were in on of to from for with when never not no once and or by at it be".split()
 )
+# ORCH-2544 (security review of #3542): words after a label are prose only when the first of them is a plain
+# word: letters only, lower case or capitalised (`read`, `Shown`, `read-only`), a short all-caps word (`NOT`),
+# a one- or two-digit number, or a file path (`./secrets/token.txt`). A first word with a digit, a sign, mixed
+# case or 21+ letters is a value, whatever follows it: `password: hunter2 for the admin account`,
+# `api key: <20 hex> from the vault`.
+_PLAIN_WORD = re.compile(
+    r"[(\[]?+(?:[A-Za-z][a-z]{0,19}+(?:-[a-z]{1,20}+)*+|[A-Z]{1,12}+|\d{1,2}+)[.,;:!?)\]]*+"
+)
+_FILE_PATH = re.compile(r"(?:~|\.{1,2}+)?+/[\w.-]++(?:/[\w.-]++)*+[.,;:)]*+")
+
+
+def _prose_start(word: str) -> bool:
+    """Is the first word after a label a plain word that starts a sentence, not a value (_PLAIN_WORD)?"""
+    if _PLAIN_WORD.fullmatch(word):
+        return True
+    if _FILE_PATH.fullmatch(word) is None:
+        return False
+    return not any(_looks_secret(p) for p in re.split(r"[/.]", word))
 
 
 # ORCH-2511 (29 Nov): a text that is saved or sent (relay text, ticket note, evidence, a log or document given
@@ -445,8 +463,10 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "") -> bool:
     words = re.split(r"[_.-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
     if words[-2:] == ["launch", "token"] and _LAUNCH_TOKEN.match(t, start + (t[start : start + 1] in "\"'`")):
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
-    if name.casefold() == "pass" and sep == ":" and _PASS_RESULT.match(t, start):
-        return False  # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens
+    if name.casefold() == "pass" and sep == ":":
+        w = _THREE_WORDS.match(t, start)
+        if _PASS_RESULT.match(t, start) or (w is not None and _prose_start(w.group(1))):
+            return False  # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens
     if code is True:
         return _literal(t[start:])
     if before.endswith("${"):  # `: "${API_TOKEN:=changeme}"`: the name of a reference, judged as one
@@ -457,7 +477,8 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "") -> bool:
     if _REF_AT.match(t, start) is not None:  # $(cat .token), <secret from the portal>: the whole reference
         value = t[start:]
     words_after = value.split()
-    if sep == ":" and len(words_after) >= 3 and _quoted(value.strip()) is None:
+    prose = len(words_after) >= 3 and _prose_start(words_after[0])  # ORCH-2544: a value then words is a value
+    if sep == ":" and prose and _quoted(value.strip()) is None:
         from orch import phone_view
 
         if phone_view._PASSWORD_WORD.search(phone_view._last_word(name)) is None:
