@@ -278,12 +278,14 @@ def _path_word(word: str) -> bool:
     """A file path whose pieces are all plain letters (`./secrets/token.txt`); not `/hunter2`."""
     if _FILE_PATH.fullmatch(word) is None:
         return False
-    return all(_PATH_PIECE.fullmatch(p) for p in re.split(r"[/._~-]", word.rstrip(".,;:)")))
+    pieces = [p for p in re.split(r"[/._~-]", word.rstrip(".,;:)")) if p]
+    return len(pieces) >= 2 and all(_PATH_PIECE.fullmatch(p) for p in pieces)  # not `/hunter`
 
 
-def _prose_start(word: str, password: bool = False) -> bool:
+def _prose_start(word: str, password: bool = False, nxt: str = "") -> bool:
     """Is the first word after a label a plain word that starts a sentence, not a value (_PLAIN_WORD)?
-    password: the label is a password word, so a letters-only word must read like a sentence too."""
+    password: the label is a password word, so a letters-only word must read like a sentence too (an -ed,
+    -ing, -ly word only with a little word after it: `rotated in the vault`). nxt: the second word."""
     if _path_word(word):
         return True
     if _PLAIN_WORD.fullmatch(word) is None:
@@ -291,7 +293,9 @@ def _prose_start(word: str, password: bool = False) -> bool:
     if not password:
         return True
     w = word.strip("()[].,;:!?").lower()
-    return w in _SENTENCE_WORDS or _SENTENCE_END.fullmatch(w) is not None
+    if w in _SENTENCE_WORDS:
+        return True
+    return _SENTENCE_END.fullmatch(w) is not None and nxt.strip(".,;:").lower() in _PROSE_WORDS
 
 
 # ORCH-2511 (29 Nov): a text that is saved or sent (relay text, ticket note, evidence, a log or document given
@@ -502,7 +506,7 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "") -> bool:
 
         # ORCH-2544: only words that start with a plain word are prose; a value followed by words is a value
         password = phone_view._PASSWORD_WORD.search(phone_view._last_word(name)) is not None
-        if _prose_start(words_after[0], password):
+        if _prose_start(words_after[0], password, words_after[1]):
             if not password:
                 return False  # words after a label that is no password word: prose (api_key: read from X)
             if not _PROSE_WORDS.isdisjoint(w.lower() for w in words_after):

@@ -35,6 +35,8 @@ LEAKS = [
     "password: /hunter2 for the admin account",
     f"api_key: ./{HEX20[:10]}.{HEX20[10:]} from the vault",
     f"token: /{HEX24} on prod server",
+    "password: /hunter for the admin account",
+    "password: Amazingly secret words for root",
 ]
 
 
