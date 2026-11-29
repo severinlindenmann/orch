@@ -145,8 +145,9 @@ class StateCache:
             # Changed or old: build in the background and answer with the copy now. With an open event stream the
             # page is told when the new copy is ready; without one its next poll gets it. Not while a build runs:
             # it makes the copy new, and a request for an old copy during it started one more build after it
-            # (every safety rebuild ran twice while a page was open, ORCH-2507).
-            self.kick()
+            # (every safety rebuild ran twice while a page was open, ORCH-2507). The same for a second request
+            # at the same moment (a page asks twice as it loads): its build has begun by now.
+            self.kick(unless_busy=True)
         return served
 
     def fresh(self) -> tuple[dict, float]:
@@ -190,10 +191,11 @@ class StateCache:
             return state
         return state_delta.delta(base, cur, state, have)
 
-    def kick(self, *_ignored, urgent=False):
-        """A change (or an old copy): one background build; a change during that build makes one more after it."""
+    def kick(self, *_ignored, urgent=False, unless_busy=False):
+        """A change (or an old copy): one background build; a change during that build makes one more after it.
+        unless_busy (a page request that found the copy changed or old): nothing when a build runs or waits."""
         with self.lock:
-            if self.closed:
+            if self.closed or (unless_busy and self.busy):
                 return
             self.dirty = True
             if urgent:

@@ -300,3 +300,46 @@ def test_requests_during_the_rebuild_of_an_old_copy_do_not_start_one_more(tmp_pa
         assert _until(lambda: len(builds) == 3)
     finally:
         cache.close()
+
+
+def test_two_requests_at_the_same_moment_start_one_build(tmp_path, monkeypatch):
+    """A page asks for the state twice as it loads. Both requests saw the change and no build running, and the
+    second one asked for a build again just after the first one's had begun: two full builds for one change at
+    every first page (the second one, moved by the budget, ran in the perf check's idle minute; ORCH-2507)."""
+    builds = []
+    both = threading.Barrier(2)
+
+    class Files:
+        on_change = None
+        now = "a"
+
+        def fingerprint(self):
+            return self.now
+
+        def current(self):
+            both.wait(5)  # both requests have looked before either asks for a build
+            return self.now
+
+    def slow(*a, **kw):
+        builds.append(time.monotonic())
+        time.sleep(0.3)
+        return {"tickets": [], "rev": f"r{len(builds)}"}
+
+    monkeypatch.setattr(state_cache, "load_state", slow)
+    files = Files()
+    cache = state_cache.StateCache(_ws(tmp_path), None, files)
+    try:
+        cache.fresh()  # the first build
+        files.now = "b"  # a change
+        asks = [threading.Thread(target=cache.get, daemon=True) for _ in range(2)]
+        for t in asks:
+            t.start()
+            time.sleep(0.05)  # the first request's build has begun when the second one asks
+        for t in asks:
+            t.join(5)
+        assert _until(lambda: not cache.busy)
+        time.sleep(0.2)
+        assert len(builds) == 2
+        assert cache.sig == "b"
+    finally:
+        cache.close()
