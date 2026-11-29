@@ -144,6 +144,12 @@ def test_doc_comment_lines_are_documentation(text):
     assert secretscan.find(text, None, strict=False, code=True, shape=True) == []
 
 
+def test_code_after_a_doc_comment_on_its_line_is_scanned():
+    assert secretscan.find(
+        '/** The token. */ let token = "hunter2";', None, strict=False, code=True, shape=True
+    )
+
+
 def test_doc_comment_lines_only_in_code_files():
     """A shell or Markdown file has no doc comments: `/// password = hunter2` there is a value."""
     assert secretscan.find("/// password = hunter2", None, strict=False, shape=True)
@@ -173,6 +179,12 @@ def test_references_and_placeholders_name_no_value(value):
         f"<{LIT}>",
         "<s3cr3t99>",
         "$ecret123",
+        "<user hunter2>",
+        "$(echo hunter2)",
+        '$(printf "%s" x)',
+        f"$(cat {LIT})",
+        "{s3cr3t99}",
+        "${X:-a-b-c-d-test}",
         "Bearer hunter2",
         "gps-test",
     ],

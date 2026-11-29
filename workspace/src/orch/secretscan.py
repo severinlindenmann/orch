@@ -209,12 +209,13 @@ _REF = re.compile(
     r"|\{\{[^}\n]*+\}\}|<[A-Za-z][A-Za-z _-]*+>|/run/secrets/[\w./-]++"
     # ORCH-2518: $(command), {token} (a format placeholder) and an angle placeholder with more in it
     # (<base64(user:password)>, <device id>); not one word with a digit (<s3cr3t99>, _names_a_value)
-    r"|\$\([^()\n]*+\)|\{[A-Za-z_][\w.-]*+\}"
+    r"|\$\([^()\n]*+\)|\{[A-Za-z_][A-Za-z_.-]*+\}"
     r"|<[A-Za-z][\w .:()/,+-]{0,80}+>"
 )
 # ORCH-2518: the default of a local test setting (`${DEVICE_TOKEN:-gps-test}`, `${X:-dev-token}`): words of
 # letters only, one of them says it is for tests. Only as a ${X:-default}; a bare `password = gps-test` stays.
-_TEST_DEFAULT = re.compile(r"(?i)[a-z]++(?:[-_.][a-z]++)*+")
+_TEST_DEFAULT = re.compile(r"(?i)[a-z]{1,12}+(?:[-_.][a-z]{1,12}+){0,3}+")
+_DIGIT_WORDS = frozenset("base64 base32 sha1 sha256 sha512 utf8 utf-8 x509 2fa".split())  # in <...>
 _TEST_WORDS = frozenset("test testing demo dev local sample fake mock dummy example".split())
 
 
@@ -388,10 +389,16 @@ def _names_a_value(v: str) -> bool:
     if not v:
         return True
     if (r := _REF.fullmatch(v)) is not None:
-        if v.startswith("<"):  # <your-token> names one; <s3cr3t99>, <a8Fk29dLq0Zx77> in brackets are one
-            words = [w for w in re.split(r"[^\w-]+", v[1:-1]) if w]
-            one_word = len(words) == 1 and any(c.isdigit() for c in words[0])
-            return not one_word and not any(_looks_secret(w) for w in words)
+        if v.startswith("<"):  # <your-token>, <base64(user:password)> name one; <s3cr3t99> in brackets is one
+            return all(w.lower() in _DIGIT_WORDS for w in re.findall(r"[\w-]*\d[\w-]*", v))
+        if v.startswith("$("):  # $(cat .token); not $(echo hunter2) or a quoted text in it
+            inner = v[2:-1].split()
+            return (
+                bool(inner)
+                and inner[0] not in ("echo", "printf")
+                and not any(c in v for c in "\"'`")
+                and not any(_looks_secret(w) for w in inner)
+            )
         if r.group(2) not in ("-", ":-", "=", ":=", "+", ":+"):
             return True
         default = (r.group(3) or "").strip()
@@ -522,8 +529,10 @@ def doc_comment_lines(lines: list[str]) -> set[int]:
     inside = False
     for n, raw in enumerate(lines, 1):
         if inside or _DOC_OPEN.match(raw) is not None:
-            doc.add(n)
-            inside = "*/" not in (raw if inside else raw.lstrip()[3:])
+            body = raw if inside else raw.lstrip()[3:]
+            inside = "*/" not in body
+            if inside or not body.split("*/", 1)[1].strip():  # code after the `*/`: the line is scanned
+                doc.add(n)
         elif _DOC_LINE.match(raw) is not None:
             doc.add(n)
     return doc
