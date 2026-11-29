@@ -56,6 +56,8 @@ PASS
   done
 fi
 
+# Python 3.11 or newer for the driver (--python below): GitHub's macOS machines have only the system's 3.9 on this
+# short PATH, and uv fetches one when none is there (ORCH-2530, the phone walk's harness runs there).
 # minimal PATH: uv, node, git, claude, codex live in these folders
 EXTRA_PATH=""
 for c in uv node git claude codex python3 tmux; do
@@ -67,5 +69,5 @@ EXTRA_PATH=${EXTRA_PATH#:}
 env -i HOME="$TMP/home" PATH="$(dirname "$(command -v uv)"):/usr/bin:/bin" USER=e2e LANG=en_US.UTF-8 TERM=dumb ORCH_HOME_STRICT=1 \
   E2E_PUBLISH_ADMIN_TOKEN="${E2E_PUBLISH_ADMIN_TOKEN:-}" E2E_RELAY_ADMIN_TOKEN="${E2E_RELAY_ADMIN_TOKEN:-}" \
   CI="${CI:-}" E2E_SHOTS="${E2E_SHOTS:-}" PW_DIR="${PW_DIR:-}" E2E_PATH_EXTRA="$EXTRA_PATH" E2E_ORCH_HOME="$OHOME" E2E_REAL_HOME="$REAL_HOME" UV_CACHE_DIR="${UV_CACHE_DIR:-$REAL_HOME/.cache/uv}" \
-  uv run --no-project --quiet --with cryptography --with jsonschema python "$HERE/main.py" "$WHAT" --mode "$MODE" \
+  uv run --no-project --quiet --python '>=3.11' --with cryptography --with jsonschema python "$HERE/main.py" "$WHAT" --mode "$MODE" \
   --tmp "$TMP" --repo "$REPO" --bins "$BINS" $EXTRA
