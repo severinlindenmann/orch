@@ -193,7 +193,8 @@ async function overview(v){
  const feed=[];for(const m of (recent.items||[]).filter(m=>!noise(m)&&isKnown(m.from)&&isKnown(m.to))){const k=readable(m).split('\n')[0]+'|'+m.from+'|'+m.to+'|'+m.type,p=feed[feed.length-1];if(p&&p.k===k){p.n++;continue}if(feed.length<5)feed.push({m,k,n:1});else break}
  reviewNotes={};const on=workspaces.filter(w=>w.online).length;
  const net=panel('Your network',el('div',{id:'network-host'},networkView()));net.firstChild.append(el('span',{class:'meta muted'},workspaces.length+(workspaces.length===1?' workspace':' workspaces')+' · '+on+' online · '+phoneList.length+(phoneList.length===1?' phone':' phones')+(subList.length?' · '+subList.length+(subList.length===1?' subscriber':' subscribers'):'')),button('Add connection',()=>edgeSheet(),'outline'));
- show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Overview'),workspaces.length?el('p',{class:'sub meta',id:'needs-line'}):null),el('section',{class:'card',id:'reviews',hidden:true}),workspaces.length||subList.length?net:panel('Your network',empty('No workspaces yet','',el('a',{class:'button primary',href:'#add'},'Add workspace'))),panel('Recent activity',...(feed.length?feed.map(f=>feedRow(f.m,f.n)):[empty('Nothing yet','Messages between your workspaces show up here.')]),el('div',{class:'form-body'},link('All messages →','#messages'))));renderReviews();updateBanner();
+ const activity=panel('Recent activity',...(feed.length?feed.map(f=>feedRow(f.m,f.n)):[empty('Nothing yet','Messages between your workspaces show up here.')]),el('div',{class:'form-body'},link('All messages →','#messages')));activity.querySelector('h2').id='network-end';
+ show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Overview'),workspaces.length?el('p',{class:'sub meta',id:'needs-line'}):null),el('section',{class:'card',id:'reviews',hidden:true}),workspaces.length||subList.length?net:panel('Your network',empty('No workspaces yet','',el('a',{class:'button primary',href:'#add'},'Add workspace'))),activity);renderReviews();updateBanner();
 }
 // ---------- groups ----------
 const KIND_WORDS={skills:['skill','skills'],credentials:['secret','secrets'],mcp:['connection','connections']};
@@ -693,7 +694,7 @@ function networkView(){
  const pick=el('select',{'aria-label':'Show the connections of one workspace'},el('option',{value:''},'All workspaces'),[...workspaces].sort((a,b)=>a.name.localeCompare(b.name)).map(w=>el('option',{value:w.id,selected:w.id===sel},w.name+' · '+degreeOf(w.id))));
  pick.onchange=()=>{setParams({sel:pick.value});const n=$('#network-host');if(n){n.replaceChildren(networkView());n.querySelector('select')?.focus()}};
  const rows=sel?el('section',{class:'net-rows'},el('div',{class:'card-h'},el('h3',{},'Connections of '+name(sel))),...connectionList(sel)):null;
- host.append(el('div',{class:'row net-controls'},field('Workspace',pick),el('p',{class:'meta muted grow net-legend',id:'net-legend'},NET_LEGEND)),el('a',{class:'skip-link btn outline sm',href:'#network-end',onclick:e=>{e.preventDefault();$('#network-end')?.focus()}},'Skip the table'),matrixView(sel),el('span',{id:'network-end',tabindex:'-1',class:'sr-only'},'End of connections table'),...(rows?[rows]:[]));
+ host.append(el('div',{class:'row net-controls'},field('Workspace',pick),el('p',{class:'meta muted grow net-legend',id:'net-legend'},NET_LEGEND)),el('a',{class:'skip-link btn secondary sm',href:'#network-end',onclick:e=>{e.preventDefault();$('#network-end')?.focus()}},'Skip the table'),matrixView(sel),...(rows?[rows]:[]));
  return host;
 }
 // Table: one row per sender, one column per receiver, grouped; a cell opens that connection.

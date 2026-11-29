@@ -98,3 +98,18 @@ test('focus that leaves an open menu (Tab) closes it; focus moving inside keeps 
   leave(outside);
   assert.equal(d.open, false);
 });
+
+test('a top-layer menu fits the content viewport beside a desktop scrollbar', () => {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const source = fs.readFileSync(new URL('../static/components.js', import.meta.url), 'utf8');
+  const pop = {offsetWidth:320, scrollHeight:160, matches:() => true, style:{}, dataset:{}};
+  const summary = {getBoundingClientRect:() => ({left:1100, top:300, bottom:330})};
+  const UI = {};
+  vm.runInNewContext(source.match(/UI.placeMenu=d=>.*?;\n/)[0], {
+    UI, $:sel => sel.includes('summary') ? summary : pop, layerFloor:() => 800,
+    document:{documentElement:{clientWidth:1265}}, innerWidth:1280,
+  });
+  UI.placeMenu({});
+  assert.equal(pop.style.left, '937px');
+  assert.equal(Number.parseFloat(pop.style.left) + pop.offsetWidth, 1257);
+});

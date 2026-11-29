@@ -264,7 +264,6 @@ def test_addons_are_asked_while_the_core_rows_are_made(na, proj, run, monkeypatc
     assert [(r["id"], r["stale"]) for r in rows] == [("hello:x", False)] and na.spawned == []
 
 
-
 def test_refresh_command_saves_the_answer_and_prints_nothing(na, proj, run):
     code, out, _ = run("needs", "--refresh-addon", "hello")
     assert code == 0 and "Needs you" not in out and "Nothing needs you" not in out
