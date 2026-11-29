@@ -1376,9 +1376,9 @@ body[data-live-layer=right] .shell-body{padding-right:calc(var(--live-padr,0px) 
    phone rules: Review stands in one column without its side list. The top-bar buttons keep their words (ORCH-1695).
    W-004 (owner, 28 Nov): the bar never wraps there, so the page title sits at the same height on every page. "Updated
    just now" goes first, then the page name shortens with "…"; the buttons keep their words and their size. */
-body[data-live-narrow] .topbar{flex-wrap:nowrap}
+body[data-live-narrow] .topbar{flex-wrap:nowrap;gap:var(--s2)}
 body[data-live-narrow] .topbar>*{flex-shrink:0}
-body[data-live-narrow] .topbar>.breadcrumb{flex:0 1 auto;min-width:0;flex-wrap:nowrap;height:auto}
+body[data-live-narrow] .topbar>.breadcrumb{flex:0 1 auto;min-width:var(--s5);flex-wrap:nowrap;height:auto}
 body[data-live-narrow] .topbar .breadcrumb>#crumb{display:block;height:auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body[data-live-narrow] .topbar #updated{display:none}
 body[data-live-narrow] .review-layout{grid-template-columns:minmax(0,1fr)}

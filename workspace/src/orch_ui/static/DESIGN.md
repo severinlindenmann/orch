@@ -301,7 +301,8 @@ squeezes ("Save ticket" wrapped letter by letter in a 210 px box).
 - **A button's word never breaks inside itself** (`.btn`, `.chip`, `.badge`, `.pill`): a row of buttons wraps as
   whole buttons.
 - **The top bar is one row beside the panel** (W-004): "Updated just now" goes first, then the page name ends with
-  "…"; the buttons keep their words and their size, so the page title sits at the same height on every page.
+  "…"; its breadcrumb keeps at least 24 px, with 8 px between top-bar items. The buttons keep their words and
+  their size, so the page title sits at the same height on every page.
 - **The shell keeps the scrollbar room, embedded or not** (W-005): a framed page scrolls inside its frame, so the
   window has no gutter there; `--frame-gutter` (the measured scrollbar width, 0 where bars lie over the page) is kept
   by everything fixed to the window's right edge: the top bar, the Live bar, the right panel and its divider.

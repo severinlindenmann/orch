@@ -712,8 +712,8 @@ test('W-001: the page area, not the window, picks the narrow layouts beside the 
     '.btn,.chip,.badge,.pill{overflow-wrap:normal;word-break:normal;hyphens:manual}', ':root[data-window=wide]{--page-gutter:24px}']) assert.ok(base.includes(rule), rule);
   // W-004: one top bar row; "Updated" goes first, then the page name ends with an ellipsis; the buttons keep their size
   const widgets = kit('widgets.css');
-  for (const rule of ['body[data-live-narrow] .topbar{flex-wrap:nowrap}', 'body[data-live-narrow] .topbar>*{flex-shrink:0}', 'body[data-live-narrow] .topbar #updated{display:none}',
-    'body[data-live-narrow] .topbar>.breadcrumb{flex:0 1 auto;min-width:0;flex-wrap:nowrap;height:auto}']) assert.ok(widgets.includes(rule), rule);
+  for (const rule of ['body[data-live-narrow] .topbar{flex-wrap:nowrap;gap:var(--s2)}', 'body[data-live-narrow] .topbar>*{flex-shrink:0}', 'body[data-live-narrow] .topbar #updated{display:none}',
+    'body[data-live-narrow] .topbar>.breadcrumb{flex:0 1 auto;min-width:var(--s5);flex-wrap:nowrap;height:auto}']) assert.ok(widgets.includes(rule), rule);
   assert.match(widgets, /body\[data-live-narrow\] \.topbar \.breadcrumb>#crumb\{[^}]*text-overflow:ellipsis;white-space:nowrap\}/);
   assert.doesNotMatch(widgets, /body\[data-live-narrow\] \.topbar\{flex-wrap:wrap\}/);
   // New ticket: the narrow rules under the mark, the two-column layout stands down there (no added weight)

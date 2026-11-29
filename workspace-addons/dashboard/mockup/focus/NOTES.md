@@ -230,5 +230,5 @@ shows the card with Open terminal only. Master: `.live-ok-t`, `.live-ok-cmd` (wi
   is drawn at 12 px (13 px in a large pane), inside these limits.
 - **Beside the panel (W-001 A, W-004 A, W-005).** A page lays out for its page area: under 900 px it takes its narrow
   layout (New ticket in one column, Chat as list or conversation, Home with Finished below Needs you), the top bar
-  stays one row ("Updated" goes first, then the page name ends with "…"), and the bar, the panel and its divider keep
+  stays one row ("Updated" goes first, then the page name ends with "…"; the master keeps at least 24 px for it with 8 px gaps), and the bar, the panel and its divider keep
   the scrollbar room on framed add-on pages too. Rule and check: the master DESIGN.md, "The room a page really has".
