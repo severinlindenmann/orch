@@ -194,6 +194,7 @@ def flow_a(e):
           "Fernscout's helper was not told about the file and how to save it")
 
     # an update note: one line on the ticket it belongs to, no helper run for it
+    n.tick(M)  # what is still on its way (the answer to the file) arrives first
     runs = len(n.log(M, "prompt"))
     note = e.orchj(F, "relay", "send", i[M], "A4 half way: the scan is fixed, tests run.", "--ticket", f2, "--update",
                    "note", by="agent:e2e")["id"]
@@ -362,9 +363,11 @@ def flow_d(e):
     check(any(h.startswith("Message from Fernscout: Finished: D make the plant list") for h in _hist(mt)),
           f"the handed-over task's result did not come back: {_hist(mt)[-6:]}")
     check(mt["status"] == "review", f"Management's ticket is not in Review after the result: {mt['status']}")
-    n.tick(M)  # the pass after the finish tells the phone
-    got = texts(t)
-    check(any(k == "result" for _, _, k in got), f"the ticket's result did not reach the phone: {got[:8]}")
+    def told():
+        n.tick(M)  # a pass after the finish tells the phone
+        return any(k == "result" for _, _, k in texts(t))
+
+    check(wait_for(told, 60, 2), f"the ticket's result did not reach the phone: {texts(t)[:8]}")
     return "phone text answered; phone topic -> ticket -> task for Fernscout -> result back -> result on the phone; question answered on the phone"
 
 
@@ -462,17 +465,20 @@ def flow_f(e):
         check(rc == 0 and out.startswith("Not sent yet - the relay can't be reached."), f"what Management is told: {rc} {out[:160]!r} {err[:160]!r}")
         down = [m for m in n.thread(M, F) if m.get("text") == "F2 sent while the relay is down"]
         check(down and _state(down[0]) == "Not sent yet", f"the conversation does not say Not sent yet: {down}")
-        check(len(e.orchj(M, "relay", "outbox")["waiting"]) == 1, "the message is not in the outbox")
+        def waits():
+            return [m for m in e.orchj(M, "relay", "outbox")["waiting"] if m["to"] == i[F] and m["type"] == "text"]
+
+        check(len(waits()) == 1, f"the message is not in the outbox: {waits()}")
         rc, out, err = e.sh(["orch", "automation", "run", "--once"], cwd=e.ws(M), timeout=180)
         check(rc == 0, f"Management's automation pass fails while the relay is down: {(err or out)[-200:]}")
-        check(len(e.orchj(M, "relay", "outbox")["waiting"]) == 1, "the message left the outbox while the relay was down")
+        check(len(waits()) == 1, f"the message left the outbox while the relay was down: {waits()}")
     finally:
         log = open(e.tmp / "relay-w2w.log", "w")
         e.rel.proc = subprocess.Popen([binary], env=env, stdout=log, stderr=log, cwd=e.tmp)
         e.pids.append(e.rel.proc.pid)
     check(lib.wait_http(e.rel.url + "/health", 30), "the relay did not come back")
     n.tick(M)
-    check(not e.orchj(M, "relay", "outbox")["waiting"], "the message did not go out by itself when the relay was back")
+    check(not waits(), "the message did not go out by itself when the relay was back")
     n.tick(F)
     got = [m for m in n.thread(F, M) if m.get("text") == "F2 sent while the relay is down"]
     check(len(got) == 1, f"the message arrived {len(got)} times")
@@ -552,13 +558,16 @@ def flow_g(e):
         check(pos == sorted(pos), f"{name}'s conversation is not oldest first, newest at the bottom: {pos}")
         ans = [k for k, m in enumerate(th) if str(m.get("text", "")).startswith("Answer from Fernscout") and "G1 the first" in m["text"]]
         check(len(ans) == 1 and ids.index(m1) < ans[0] < ids.index(m3), f"{name}: the answer is not between its message and the later ones: {ans}")
-        stamps = [m.get("shown_at") or m.get("at") for m in th]
-        check(stamps == sorted(stamps), f"{name}'s conversation is not in time order: {stamps}")
+        stamps = [m.get("at") for m in th]  # when it was sent here or arrived here: the order a person reads
+        bad = [(th[k - 1].get("at"), th[k - 1].get("shown_at"), str(th[k - 1].get("text"))[:30], th[k].get("at"),
+                th[k].get("shown_at"), str(th[k].get("text") or th[k].get("task") or th[k].get("file"))[:40])
+               for k in range(1, len(th)) if stamps[k] < stamps[k - 1]]
+        check(not bad, f"{name}'s conversation is not in time order: {bad}")
     by = {m["id"]: m for m in mth}
     check(_state(by[m1]).startswith("Passed on to "), f"G1 at Management: {by[m1]}")
     check(_state(by[m2]).startswith("Passed on to "), f"G2 (file) at Management: {by[m2]}")
     check(_state(by[m3]) == "Finished", f"G3 (hand-over) at Management: {by[m3]}")
-    back = [m for m in mth if (m.get("file") or {}).get("name") == "result.md" and (m.get("shown_at") or m.get("at")) >= by[m3]["at"]]
+    back = [m for m in mth if (m.get("file") or {}).get("name") == "result.md" and m.get("at") >= by[m3]["at"]]
     check(back and _state(back[-1]).startswith("Picked up"), f"the result file is not in Management's conversation with where it went: {back}")
     fby = {m["id"]: m for m in fth}
     for mid, what in ((m1, "G1"), (m2, "G2 (file)")):

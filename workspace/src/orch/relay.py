@@ -3668,6 +3668,19 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int) -> str:
     return mid
 
 
+def _handed_over_here(root: Path, r: dict) -> bool:
+    """The hand-over message is in this computer's own inbox, is a delegate or start, and came from the
+    workspace the ticket names. ext.relay alone is never enough: a ticket file can come from somewhere else
+    (sync), and a result must only ever go to the workspace that really handed the task over."""
+    try:
+        m = load_message(root, r["message"])
+    except (Refused, OSError, ValueError, KeyError, TypeError):
+        return False
+    return (
+        m.get("type") in ("delegate", "start") and m.get("from") == r["from"] and m.get("id") == r["message"]
+    )
+
+
 def sync_peer_results(root: Path) -> list[str]:
     """Tell each handed-over ticket's result once per finish. Returns the ticket ids told now."""
     told: list[str] = []
@@ -3679,6 +3692,8 @@ def sync_peer_results(root: Path) -> list[str]:
             and r["from"].startswith("ws_")
             and isinstance(r.get("message"), str)
         ):
+            continue
+        if not _handed_over_here(root, r):
             continue
         finished = t.get("status") in ("review", "done")
         n = r.get("results") if isinstance(r.get("results"), int) else 0

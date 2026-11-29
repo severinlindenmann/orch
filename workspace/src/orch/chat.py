@@ -1073,6 +1073,10 @@ def guard(root: Path, args) -> None:
                     "The Chat helper answers a workspace only for a message that workspace wrote to Chat: "
                     "a plain text with --reply-to <that message id>."
                 )
+            if rec.get("answered"):  # one answer per message: never a channel to keep sending through
+                raise Refused(
+                    "The Chat helper answered that message already. More is for a ticket or the person."
+                )
             return
         if not _PHONE_TARGET.fullmatch(to) or (to != "phones" and to not in paired):
             raise Refused("The Chat helper answers the person's paired phones with a plain text only.")
@@ -1080,6 +1084,22 @@ def guard(root: Path, args) -> None:
             k, _, v = str(r).partition(":")
             if k not in REF_KINDS or (k == "file" and not helper_safe_file(root, v)):
                 raise Refused("That card is not allowed.")
+
+
+def helper_answered(root: Path, msg: dict) -> None:
+    """After the Chat helper's answer to a workspace went out: that message is answered (guard lets one)."""
+    to, mid = msg.get("to"), msg.get("reply_to")
+    if not (is_helper(root) and isinstance(to, str) and _DM_WS.fullmatch(to) and isinstance(mid, str)):
+        return
+
+    def mark(data):
+        rec = data.get(mid)
+        if isinstance(rec, dict) and rec.get("general") is True and rec.get("from") == to:
+            rec["answered"] = tickets.now()
+
+    with contextlib.suppress(Refused, OSError):
+        with relay.locked(root):
+            relay._pickups_edit(root, mark)
 
 
 # ---------------------------------------------------------------- workspace direct messages (plain relay texts)
