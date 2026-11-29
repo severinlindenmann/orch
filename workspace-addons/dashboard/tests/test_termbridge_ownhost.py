@@ -18,12 +18,13 @@ pytestmark = pytest.mark.skipif(not conpty.supported(), reason="no pseudo consol
 
 TID = "t_own0001"
 PROGRAM = """
-import shutil, sys
+import os, shutil, sys
 print("ready", flush=True)
 for line in sys.stdin:
     line = line.strip()
     if line == "size":
-        print("size", *shutil.get_terminal_size(), flush=True)
+        env = os.environ.get("COLUMNS"), os.environ.get("LINES")
+        print("size", *shutil.get_terminal_size(), "env", *env, "pty", *os.get_terminal_size(1), flush=True)
     elif line:
         print("got:" + line, flush=True)
 """
