@@ -64,7 +64,7 @@ SECRETISH = (
     "id_ed25519*",
     "id_ecdsa*",
 )
-_NO = "The output file must be a plain log file inside this workspace."
+_NO = "The output file must be a plain log file inside this workspace or this ticket's own working copy."
 
 
 _DIRFD = os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY")

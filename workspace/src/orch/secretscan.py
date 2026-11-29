@@ -232,6 +232,122 @@ _PROSE_WORDS = frozenset(
 )
 
 
+# ORCH-2511 (29 Nov): a text that is saved or sent (relay text, ticket note, evidence, a log or document given
+# as a file) often quotes program code, and a quoted line is read as the code file itself would be, in four
+# narrow places: (1) the parameters of a named function on its line (`fn mac(secret: &[u8])`, `def
+# check(token: str)`); (2) a value that is a type no password is written as: a reference (`&[u8]`, `&str`,
+# `&mut T`, `&'a T`), a generic (`Option<String>`, `Vec<u8>`), a slice (`[u8; 32]`) or a path (`auth::Token`);
+# (3) a value that is a call of a dotted, `::` or snake_case name with its brackets closed on the line and
+# only code after it (`make_token(&s)`, `std::env::var("APP_SECRET")?`, `os.getenv("X")`); (4) the lines of a
+# closed fenced block that names a programming language (```rust). In all four a quoted literal and a
+# random-looking word are a value, as in a code file, and so is any bare word with a digit in it
+# (_text_code_value: stricter than a code file). Everything else in a text keeps the value-shape rule:
+# `password: hunter2`, `password: &hunter2`, `password = Summer(2024)`, `token = get(1`.
+_FN_HEAD = re.compile(
+    r"(?<![\w$])(?:fn|def|func|function|fun)[ \t]++[A-Za-z_$][\w$.:]*+[ \t]*+(?:<[^>\n]*+>)?+[ \t]*+"
+    r"\([^)\n]*+\Z"
+)
+_PATH = r"[A-Za-z_][A-Za-z_]*+(?:::[A-Za-z_]\w*+)*+"
+_TYPE_END = r"(?=[ \t]*+(?:[,;){}`=]|->|\Z))"  # what follows a type: the next parameter, the body, the end
+_GENERIC = _PATH + r"<[A-Za-z&\['(][\w \t,:<>&'\[\];()]{0,200}?>" + _TYPE_END
+_PLAIN_TYPE = (
+    r"(?:str|String|Self|self|Path|PathBuf|OsStr|CStr|bool|char|[ui](?:8|16|32|64|128|size)|f32|f64)(?!\w)"
+)
+_SLICE = r"\[(?:" + _PLAIN_TYPE + r"|[A-Z](?!\w))(?:;[ \t]*+\w++)?+\]"  # [u8], [u8; 32], [T]: never [abc123]
+_TYPE_PATH = r"[A-Za-z_][A-Za-z_]*+(?:::[A-Za-z_]\w*+)++(?![\w(])"  # auth::Token
+_CODE_TYPE = re.compile(
+    r"`?+(?:(?:impl|dyn)[ \t]++)?+(?:"
+    r"&(?:'[a-z_]\w*+[ \t]++|mut[ \t]++){1,2}+" + _PATH + r"(?![\w(<:])"  # &mut T, &'a T, &'a mut T
+    r"|&?+(?:'[a-z_]\w*+[ \t]++)?+(?:mut[ \t]++)?+(?:" + _SLICE + "|" + _GENERIC + "|" + _TYPE_PATH + ")"
+    r"|&" + _PLAIN_TYPE + ")" + _TYPE_END
+)
+_CODE_CALL = re.compile(
+    r"[`]?+(?:&(?:mut[ \t]++)?+|\*|await[ \t]++)?+"
+    r"(?:[A-Za-z_]\w*+(?:(?:\.|::)[A-Za-z_]\w*+)++|[A-Za-z][A-Za-z0-9]*+_\w++)\("
+)
+CODE_FENCES = frozenset(
+    "rust rs python py typescript ts tsx javascript js jsx go golang swift kotlin kt java scala c h cpp c++"
+    " cc csharp cs ruby rb php dart lua elixir ex zig".split()
+)
+_FENCE = re.compile(r"[ \t]{0,3}+(`{3,}+|~{3,}+)[ \t]*+([\w+#-]*+)[^`\n]*+\Z")
+
+
+_CALL_TAIL = re.compile(  # after a call: ?, .await, .method(...), then the statement's end
+    r"(?:\?|\.[A-Za-z_]\w*+(?:\([^()\n]*+\))?+)*+[ \t]*+[;,){`]*+[ \t]*+(?:(?://|#).*+)?+\Z"
+)
+_PARAM_START = re.compile(r"[(,][ \t]*+(?:(?:mut|pub|self\.|this\.|&|\*{1,2}|\.\.\.)[ \t]*+)*+\Z")
+_WORD = re.compile(r"[^\s,;()\[\]{}<>:=`'\"&|?]++")
+
+
+def _call_end(v: str) -> int:
+    """Where the round brackets of a call close on its line (`make_token(&s)`), or -1 (`get(1`)."""
+    depth = 0
+    for i, c in enumerate(v[:400]):
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth <= 0:
+                return i + 1 if depth == 0 else -1
+    return -1
+
+
+def _quoted_code(before: str, value: str) -> bool:
+    """Is the value of a secret name in a text a piece of quoted program code: a parameter of a named
+    function, a type, or a call with nothing but code after it (see _FN_HEAD)?"""
+    v = value.lstrip()
+    if _CODE_TYPE.match(v) is not None:
+        return True
+    if _FN_HEAD.search(before) is not None and _PARAM_START.search(before) is not None:
+        return True
+    if _CODE_CALL.match(v) is None:
+        return False
+    end = _call_end(v)
+    return end > 0 and _CALL_TAIL.match(v, end) is not None
+
+
+def _text_code_value(value: str) -> bool:
+    """Is quoted code in a text (_quoted_code, a fenced block) a secret value? What a code file counts
+    (_literal: a quoted literal, a random-looking word), and, stricter than a code file, any bare word with a
+    digit in it that is no type and no call: `password = hunter2` stays a value in a ```rust block and in
+    `def f(password: hunter2)`. A backtick is markdown's only before a type or a call, else a string's."""
+    v = value.lstrip()
+    if v.startswith("`") and (_CODE_TYPE.match(v) is not None or _CODE_CALL.match(v) is not None):
+        v = v[1:]
+    if _literal(v):
+        return True
+    typed = _TYPED_VALUE.match(v)
+    for part in (v, v[typed.end() :] if typed is not None else ""):
+        w = part[_OPENERS.match(part).end() :]
+        if not w or _CODE_TYPE.match(w) is not None:
+            continue
+        word = _WORD.match(w)
+        if word is None or not any(c.isdigit() for c in word.group(0)):
+            continue
+        if re.fullmatch(_PLAIN_TYPE, word.group(0)) is None and _CODE_NEXT.match(w, word.end()) is None:
+            return True
+    return False
+
+
+def code_fence_lines(lines: list[str]) -> set[int]:
+    """The line numbers (from 1) inside a closed fenced block that names a programming language."""
+    inside: set[int] = set()
+    n = 0
+    while n < len(lines):
+        m = _FENCE.match(lines[n].rstrip("\r"))
+        n += 1
+        if m is None or m.group(2).lower() not in CODE_FENCES:
+            continue
+        mark = m.group(1)
+        for end in range(n, len(lines)):
+            closing = lines[end].strip()
+            if closing.startswith(mark) and not closing.strip(mark[0]):
+                inside.update(range(n + 1, end + 1))
+                n = end + 1
+                break
+    return inside
+
+
 def _quoted(v: str) -> tuple[str, str] | None:
     """(content, after) of a value that starts with a quoted text, else None."""
     m = _QUOTED.match(v)
@@ -272,19 +388,25 @@ def _value_shape(value: str) -> bool:
     if (r := _REF.match(v)) is not None and (r.end() == len(v) or v[r.end()].isspace() or v[r.end()] in ",;"):
         return not _names_a_value(r.group(0))
     first = v.split(None, 1)[0] if v.split() else ""
-    return not _names_a_value(first.rstrip(",;"))
+    return not _names_a_value(first.rstrip(",;`"))  # `token: String` in backticks: the type, not "String`"
 
 
-def _judge(t: str, hit, start: int, code: bool) -> bool:
-    """Is one `name: value` hit of the line t (the value at t[start:]) a secret?"""
+FENCED = "fenced"  # a line of a fenced code block in a text: read as code, a bare digit word a value
+
+
+def _judge(t: str, hit, start: int, code: bool | str, before: str = "") -> bool:
+    """Is one `name: value` hit of the line t (the value at t[start:]) a secret? before: the line up to the
+    secret name."""
     name, sep = hit.group(1), hit.group(2).strip()
     words = re.split(r"[_.-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
     if words[-2:] == ["launch", "token"] and _LAUNCH_TOKEN.match(t, start + (t[start : start + 1] in "\"'`")):
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
     if name.casefold() == "pass" and sep == ":" and _PASS_RESULT.match(t, start):
         return False  # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens
-    if code:
+    if code is True:
         return _literal(t[start:])
+    if code == FENCED or _quoted_code(before, t[start:]):
+        return _text_code_value(t[start:])
     value = hit.group(3)
     words_after = value.split()
     if sep == ":" and len(words_after) >= 3 and _quoted(value.strip()) is None:
@@ -297,7 +419,7 @@ def _judge(t: str, hit, start: int, code: bool) -> bool:
     return _value_shape(value)
 
 
-def _kv_shape(t: str, code: bool = False) -> bool:
+def _kv_shape(t: str, code: bool | str = False) -> bool:
     """Does a line hold a secret name whose value has a value's shape (_judge)? Each secret name is looked
     at; the scan goes on inside a value that is none (`f(secret: &[u8], token: "x")`)."""
     from orch import phone_view
@@ -308,9 +430,10 @@ def _kv_shape(t: str, code: bool = False) -> bool:
         if hit is None:
             return False
         start = hit.end() - len(hit.group(3))  # where the value starts, in t[pos:]
-        if _judge(t, hit, pos + start, code):
+        if _judge(t, hit, pos + start, code, t[: pos + hit.start()]):
             return True
-        ref = None if code else _REF_AT.match(t, pos + start)  # ${API_TOKEN:-}: no new name inside it
+        # ${API_TOKEN:-}, auth::Token: no new name inside a reference or a quoted type
+        ref = None if code is True else _REF_AT.match(t, pos + start) or _CODE_TYPE.match(t, pos + start)
         pos = ref.end() if ref is not None else pos + max(start, 1)
     return True  # a line with that many secret names is not judged one by one: it counts (fail closed)
 
@@ -378,25 +501,27 @@ def find(
     flagged = {ln for ln, _ in found}
     # A line's verdict depends only on its own text: each distinct line is checked once (a big file of
     # repeated lines took minutes; ORCH-260).
-    scrubbed: dict[str, bool] = {}
+    scrubbed: dict[tuple[str, bool], bool] = {}
 
-    def line_hit(raw: str) -> bool:
-        hit = scrubbed.get(raw)
+    def line_hit(raw: str, as_code: bool | str = code) -> bool:
+        hit = scrubbed.get((raw, as_code))
         if hit is None:
             forms = (raw, phone_view._clean_full(raw), unicodedata.normalize("NFKC", raw))
             if code or shape:  # ORCH-2499/2511: a secret name counts only with a value of a value's shape
                 hit = any(
-                    phone_view._scrub_text(f, kv=False) != f or _kv_shape(f, code)
+                    phone_view._scrub_text(f, kv=False) != f or _kv_shape(f, as_code)
                     for f in dict.fromkeys(forms)
                 )
             else:
                 hit = any(phone_view._scrub_text(f) != f for f in dict.fromkeys(forms))
-            scrubbed[raw] = hit
+            scrubbed[(raw, as_code)] = hit
         return hit
 
     lines = text.split("\n") if labels else []
+    # a closed ```rust block in a text is read as the code file would be (ORCH-2511)
+    fenced = code_fence_lines(lines) if shape and not code else set()
     for n, raw in enumerate(lines, 1):
-        if n not in flagged and line_hit(raw):
+        if n not in flagged and line_hit(raw, FENCED if n in fenced else code):
             found[(n, "secret-value")] = None
     # A label alone on its line, the value on the next one (#1532): read as one line, reported on the value's
     # line. Only a label-only line, so prose that ends in a label word and a colon is no label (#2543).

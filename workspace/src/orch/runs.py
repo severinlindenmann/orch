@@ -2734,6 +2734,13 @@ def wrap(
                     tickets.log(root, tid, keystart.end_line(credit, key["turns"]), f"agent:{name}")
             # ended without finishing or asking: not Working any more (anything still waiting stays queued)
             settle(root, tid, f"agent:{name}", ignore_input=True)
+            # ORCH-2541: a place is free (and orch's own pace for the starts no person made has passed):
+            # start the line, as a live session's end does. Without it a start held only by that pace (a
+            # wake-up due with a repeat) waited for good where no helper watcher runs (Windows VM smoke)
+            with contextlib.suppress(Exception):
+                from orch import runs_live
+
+                runs_live.start_waiting(root)
             return 0 if rc == 0 else rc
         with contextlib.suppress(Exception):
             tickets.resume_after_start_wait(root, tid, f"agent:{name}")  # the extra turn is work again
