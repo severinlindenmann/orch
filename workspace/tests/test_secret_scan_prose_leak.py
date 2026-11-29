@@ -90,7 +90,7 @@ PROSE = [
     "cards.push({id: t.id, ticket_key: t.key, kind: 'question', text: q.text})",
     "sessions: [], parent: depth === 1 ? gid('ORCH-300') : null }));",
     "{key:this.dataset?.key || '', cls:String(this.className || '')}",
-    "m.envelope = Envelope(keyId: m.envelope!.keyId, signed: m.envelope!.signed)",
+    "m.envelope = Envelope(keyId: m.envelope!.keyId, sealed: m.envelope!.sealed)",
     "// blob: Uint8Array, keyB64: base64url key. Returns {header, content}.",
     "All 3 widths pass: 1280, 1920 and 390.",
     'raise Refused("The line looks like it holds a secret: say it without the value.")',

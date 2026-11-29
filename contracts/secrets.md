@@ -199,7 +199,7 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   `%X%`, `/run/secrets/x`; a `${X:-default}` by its default), a placeholder (`changeme`, `<your-token>`, `xxxx`), a
   type, the name of a setting or header (`"FERN_API_TOKEN"`, `X-Fern-Token`), a `pass:` test result and a one-time
   sign-in token (`launch_token=<one-time token>`) are no value; nor is prose after a label. ORCH-2544: words after a label
-  are prose unless the first of them is a value (letters and digits mixed, a sign inside the word, long random
+  are prose unless the first of them is a value (letters and digits mixed, a symbol inside the word, long random
   letters; after a password word also a word that does not read like a sentence): `password: <password> for the admin
   account`, `api key: <hex> from the vault` and `pass: <password> for root` are refused; quoted code (`key: t.key,`)
   and a path of letter pieces stay no value. Comments are read by the

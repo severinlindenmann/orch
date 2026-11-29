@@ -255,7 +255,7 @@ _PROSE_WORDS = frozenset(
     "the a an is are was were in on of to from for with when never not no once and or by at it be".split()
 )
 # ORCH-2544 (security review of #3542): words after a label are prose unless the first of them is a value:
-# letters and digits mixed (6+), a sign inside the word, a number of 6+ digits (4+ after a password word), or
+# letters and digits mixed (6+), a symbol inside the word, a number of 6+ digits (4+ after a password word), or
 # after a password word any word that does not read like a sentence (a little word, a word people write there,
 # an -ed, -ing, -ly word with a little word after it: `Password: shown in the log`, `password: rotated in the
 # vault`). `password: hunter2 for the admin account`, `api key: <20 hex> from the vault`, `password: (hunter2)
@@ -263,9 +263,9 @@ _PROSE_WORDS = frozenset(
 # name (`key: t.key,`, `$0.key`), brackets, quotes or a colon left inside the word (`sessions: [],`,
 # `playwright-${{ runner.os }}`, `a:b:c`), a path of letter pieces.
 _CODE_MARKS = frozenset("()[]{}<>'\"`")  # left inside a word once its outer brackets are off
-_LETTER_PIECES = re.compile(r"\\?+\|")  # on|off, allowed\|locked_off: a choice of words, not a sign
+_LETTER_PIECES = re.compile(r"\\?+\|")  # on|off, allowed\|locked_off: a choice of words, not a symbol
 _DOTTED = re.compile(r"(?:\$\w++|[A-Za-z_]\w*+)(?:[?!]?+\.[A-Za-z_]\w*+)++")  # this.dataset?.key, m.env!.id
-_SIGN_INSIDE = re.compile(r".[!@#$%^&*+=~?|]")  # a sign inside a word; `&str`, `*ptr` have it only in front
+_SYMBOL_INSIDE = re.compile(r".[!@#$%^&*+=~?|]")  # a symbol inside a word; `&str`, `*ptr` have it only in front
 _FILE_PATH = re.compile(r"(?:~|\.{1,2}+)?+/[\w.-]++(?:/[\w.-]++)*+")
 _PATH_PIECE = re.compile(r"[A-Za-z]{1,20}+")  # a piece of a path between / . _ - ~: letters only
 _SENTENCE_WORDS = _PROSE_WORDS | frozenset(
@@ -302,7 +302,7 @@ def _value_word(word: str, password: bool = False, nxt: str = "") -> bool:
         return len(w) >= 6 and not w.lower().startswith(tuple(_DIGIT_WORDS))  # base64url, sha256sum
     if digits:  # pin: 1234 for the door, token: 123456 for the login; pass: 1280, 1920 and 390
         return w.isdigit() and len(w) >= (4 if password else 6)
-    if letters and _SIGN_INSIDE.search(w):
+    if letters and _SYMBOL_INSIDE.search(w):
         return True
     flips = sum(a.islower() != b.islower() for a, b in zip(w, w[1:], strict=False))
     if len(w) >= 21 and flips * 3 >= len(w):
