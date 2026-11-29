@@ -34,6 +34,7 @@ class E:
         self.creds: dict[tuple[str, str], tuple[str, str]] = {}
         self.cleanup: list = []
         self._inited: set[str] = set()
+        self.places: dict[str, Path] = {}  # workspace name -> its folder, when it is not under ws_dir
         self._addons = False
         self._rules_done = False
         self.path = os.pathsep.join(
@@ -146,7 +147,7 @@ class E:
     # -- workspaces --
     def ws(self, name: str) -> Path:
         """Pilatus (git), Home (no git), Reports (git + local bare remote). Created and `orch init`-ed once."""
-        d = self.ws_dir / name
+        d = self.places.get(name) or self.ws_dir / name  # a scenario's own folder (the W2W demo workspaces)
         if name not in self._inited:
             d.mkdir(parents=True, exist_ok=True)
             if name in ("Pilatus", "Reports"):
@@ -329,7 +330,7 @@ def main() -> int:
     ap.add_argument("--repo", required=True)
     ap.add_argument("--bins", default="")
     a = ap.parse_args()
-    import scenarios_ws, scenarios_addons, scenarios_pub, scenarios_rel, scenarios_misc, scenarios_v2, scenarios_phone_v3, scenarios_sim, scenarios_look, scenarios_sync, scenarios_factory, scenarios_lessons, scenarios_services, scenarios_usage, scenarios_queue, scenarios_people, scenarios_msgsig  # noqa: F401,E401
+    import scenarios_ws, scenarios_addons, scenarios_pub, scenarios_rel, scenarios_misc, scenarios_v2, scenarios_phone_v3, scenarios_sim, scenarios_look, scenarios_sync, scenarios_factory, scenarios_lessons, scenarios_services, scenarios_usage, scenarios_queue, scenarios_people, scenarios_msgsig, scenarios_w2w  # noqa: F401,E401
 
     ids = parts.select(a.what, REGISTRY, SMOKE, SMOKE_OFFLINE)
     for s in ids:

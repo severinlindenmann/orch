@@ -1060,6 +1060,20 @@ def guard(root: Path, args) -> None:
         except Refused:
             raise no from None
         paired = {p.get("id") for p in relay._read_dir(root).get("phones", []) if isinstance(p, dict)}
+        if _DM_WS.fullmatch(to):
+            # ORCH-2530: a workspace's message that named no ticket was passed on to Chat, and the helper is
+            # told to answer it. It may, with a plain text, and only that message of that workspace.
+            mid = getattr(args, "reply_to", None)
+            rec = next((p for p in relay.pickups(root) if p.get("id") == mid), None) if mid else None
+            plain = not (
+                getattr(args, "ref", None) or getattr(args, "speak", None) or getattr(args, "summary", None)
+            )
+            if rec is None or rec.get("general") is not True or rec.get("from") != to or not plain:
+                raise Refused(
+                    "The Chat helper answers a workspace only for a message that workspace wrote to Chat: "
+                    "a plain text with --reply-to <that message id>."
+                )
+            return
         if not _PHONE_TARGET.fullmatch(to) or (to != "phones" and to not in paired):
             raise Refused("The Chat helper answers the person's paired phones with a plain text only.")
         for r in getattr(args, "ref", None) or []:  # cards: checked now, again when stored and when read

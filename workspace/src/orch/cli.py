@@ -2060,6 +2060,12 @@ def run(args: argparse.Namespace) -> None:
         ):  # the answer is saved; a busy run only delays it reaching the agent
             runs_live.pass_answer(root, t["id"], q, who, wait=False)
         note = _addon_note(root, q)
+        if q.get("kind") == "relay:allow":
+            # ORCH-2530: applied now, in the answering person's own process, so the allow that goes back is
+            # theirs (a later automation pass has no terminal: its allow was refused as a helper's)
+            with contextlib.suppress(Refused, OSError):
+                if relay.apply_allow_answers(root):
+                    note = None
         _out(
             args,
             history.shown_item(root, t, "questions", q),
