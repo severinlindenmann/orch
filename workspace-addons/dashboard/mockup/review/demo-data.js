@@ -7,8 +7,8 @@ window.SWIPE_ITEMS=[
     (the ticket, same tab). No Looks good / Don't do: there is nothing to approve. A row with no button (a helper waiting
     for an OK on its screen) shows Open alone. */
  {id:'s1',kind:'stuck',kindLabel:'Stuck',icon:'pause',ticket:'DT-53',ticketId:'DT-53',ticketTitle:'Booking form',when:'today 11:12',title:'Booking form',text:'The checks of the step "Send the booking mail" failed 3 times in a row.',
-  about:'Guests book a table on the website and get a confirmation mail.',why:'Stopped at: Send the booking mail · 3 of 6 tasks done.',hint:'Nudge asks the helper to go on with the next step. Start fresh stops it and starts a new helper on this ticket (this ticket\'s estimate: about 20 min · $1.20).',
-  href:'../ticket/ticket.html',preview:{type:'doc'},answers:[{label:'Nudge',picked:'nudge'},{label:'Start fresh',picked:'fresh'}]},
+  about:'Guests book a table on the website and get a confirmation mail.',why:'Stopped at: Send the booking mail · 3 of 6 tasks done.',hint:'Remind asks the helper to go on with the next step. Start fresh stops it and starts a new helper on this ticket (this ticket\'s estimate: about 20 min · $1.20).',
+  href:'../ticket/ticket.html',preview:{type:'doc'},answers:[{label:'Remind',picked:'nudge'},{label:'Start fresh',picked:'fresh'}]},
 /* W-040 / FX-04 (28 Nov): a pull request nothing will move is a card with one evidence line (which one, check and merge
     state, how fresh), Open, and what Start helper costs (the estimate, or 'cost not known'). Three of them: the list
     folds them into one row (O-05). One that is in the queue or only just passed makes no card (the line under the list). */
