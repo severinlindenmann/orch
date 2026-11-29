@@ -421,6 +421,11 @@ def proj(tmp_path, monkeypatch):
     from orch import runs_live, tickets
 
     monkeypatch.setattr(runs_live, "resume_after_answer", lambda *a, **k: None)
+    # ORCH-2510: a test run inside an agent tool (Claude Code) must not note that tool as a live session
+    # holding the test's tickets; test_helper_routing.py sets the agent process itself.
+    from orch import holders
+
+    monkeypatch.setattr(holders, "agent_process", lambda tool, table=None: None)
     # An answer command hands that start to a detached `orch run _resume` (runs_live.resume_soon); tests run
     # it in-process, through the (stubbed) resume_after_answer above. test_cli_review.py checks the detached
     # path.

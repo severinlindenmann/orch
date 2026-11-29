@@ -459,7 +459,8 @@ def _read_bounded(stream, limit: int = 65536, seconds: float | None = None) -> s
 
 def _hook_input(args) -> dict:
     """The tool's hook input (JSON on stdin), or {}. Never waits more than HOOK_INPUT_SECONDS."""
-    if args.kind not in ("session", "attention") or sys.stdin is None or term.is_terminal(sys.stdin):
+    hooked = args.kind in ("session", "attention", "working")  # working: the prompt (ORCH-2509)
+    if not hooked or sys.stdin is None or term.is_terminal(sys.stdin):
         return {}
     try:
         data = json.loads(_read_bounded(sys.stdin) or "{}")
@@ -608,9 +609,17 @@ def dispatch(args, root: Path) -> bool:
     tid = args.ticket or tickets.resolve(root, os.environ.get("ORCH_TICKET"))  # a key works there too
     if sub == "event":
         data = _hook_input(args)
-        runs_live.event(
-            root, args.kind, args.run or os.environ.get("ORCH_RUN"), tid, _session_id(args, data), data
-        )
+        run_id = args.run or os.environ.get("ORCH_RUN")
+        # ORCH-2509: orch's notice went in; a tool that reads its hook's output gets the input right here
+        ctx = runs_live.notice_context(root, tid, run_id, data) if args.kind == "working" else None
+        runs_live.event(root, args.kind, run_id, tid, _session_id(args, data), data)
+        if ctx:
+            print(
+                json.dumps(
+                    {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ctx}},
+                    ensure_ascii=False,
+                )
+            )
     elif sub == "done":
         _done(args, root, tid)
     elif sub == "input":

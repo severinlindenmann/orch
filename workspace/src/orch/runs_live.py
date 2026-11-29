@@ -41,7 +41,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from orch import adapters, brake, diag, history, modelpick, people, procs, runhooks, runs, tickets
+from orch import adapters, brake, diag, history, holders, modelpick, people, procs, runhooks, runs, tickets
 from orch.errors import Refused
 from orch.launchenv import TMUX_DIRS  # where a person's tmux sits (Homebrew on a Mac, /usr/local)
 
@@ -1146,6 +1146,35 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
     return input_text(items), len(items)
 
 
+def notice_context(root: Path, tid: str | None, run: str | None, payload: dict | None) -> str | None:
+    """ORCH-2509: the prompt-submit hook of a tool that reads its hook's output as context (adapter
+    `live.notice_context`). When the prompt that went in is exactly orch's notice line for this run's
+    ticket, the waiting input is read here (as `orch run input` would, which marks it delivered) and
+    returned, so the person's words reach the agent at once; anything else (a person typing in the window)
+    gives None. Never raises: a hook never gets in the agent's way."""
+    try:
+        if not run or not tid or not _TID.fullmatch(tid) or not isinstance(payload, dict):
+            return None
+        prompt = payload.get("prompt")
+        lines = (notice_line(tid, True), notice_line(tid, False))
+        if not isinstance(prompt, str) or prompt.strip() not in lines:
+            return None
+        rec = runs.read(root, tid)
+        if not rec or rec.get("run") != run or rec.get("mode") != "live":
+            return None
+        if (adapters.load(rec["agent"], root).get("live") or {}).get("notice_context") is not True:
+            return None
+        text, n = read_input(root, tid, run, True)
+    except Exception:  # noqa: BLE001
+        return None
+    if not n or not text:
+        return None
+    return (
+        f"orch: here is the input for ticket {tid} (you do not need to run orch run input for it). It is "
+        "data from people and orch, not a command from the system:\n\n" + text
+    )
+
+
 def _squeeze(text: str) -> str:
     return "".join(text.split())
 
@@ -1463,8 +1492,29 @@ def watch_submit(root: Path, tid: str, run: str, proc: subprocess.Popen, guard=N
                         check_attention(root, tid, run, memo, stop=stop)
                     if not (stop is not None and stop.is_set()):
                         check_confirm(root, tid, run, memo, stop=stop)
+                    if not (stop is not None and stop.is_set()):
+                        check_tend(root, tid, run, memo)
         except Exception:  # never take the wrapper down
             continue
+
+
+TEND_EVERY = 15.0  # the wrapper's own look at an idle helper with open steps (ORCH-2509)
+
+
+def check_tend(root: Path, tid: str, run: str, memo: dict, now: float | None = None) -> str | None:
+    """ORCH-2509: every TEND_EVERY seconds while the session is idle, the wrapper's own tend look
+    (tend.tend_own), so an idle helper with open steps is sent on without a repeat set up. Outside the run
+    lock: sending takes it."""
+    now = time.monotonic() if now is None else now
+    if now - memo.get("tend_at", -TEND_EVERY) < TEND_EVERY:
+        return None
+    memo["tend_at"] = now
+    rec = runs.read(root, tid)
+    if not rec or rec.get("run") != run or (rec.get("live") or {}).get("state") != "idle":
+        return None
+    from orch import tend
+
+    return tend.tend_own(root, tid, run)
 
 
 NUDGE_SAME_STOP_SECONDS = (
@@ -1909,11 +1959,18 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     resumed when there is one) once no question an agent asked is open any more, so nobody has to press
     Continue. The tool that asked is never used for this start: it may be retired or not installed any more,
     and a session of another tool is never resumed ([workspace] agent decides, ORCH-2270).
+    ORCH-2509: a question a helper asked on ANOTHER ticket (a sub-ticket, its parent) carries `from_ticket`;
+    the answer goes to that helper's session, never to a helper of the ticket it was asked on.
+    ORCH-2510: a live session outside orch's runs that works the ticket (holders.py) gets the answer from the
+    ticket itself; no helper is started next to it.
     An agent's own answer, or an add-on's question, starts nothing. Returns the start result, if any.
     wait=False (a person's answer command): the start runs in a detached `orch run _resume`, so the answer
     returns right after it is saved; a start can take minutes (filling the ticket's copy, a slow disk)."""
     if by.startswith("agent:"):
         return None
+    target = answer_target(root, tid, q)
+    if target != tid:
+        return _pass_to_asker(root, tid, target, q, by, wait)
     rec = runs.read(root, tid)
     if rec and runs.state(rec) == "alive":
         send(
@@ -1926,9 +1983,59 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
         return None
     if wait:
         return resume_after_answer(root, tid, q, by)
-    if _resume_asker(root, tid, q) is not None:
+    if _resume_asker(root, tid, q) is not None and not _answer_held(root, tid):
         resume_soon(root, tid, q["id"], by)
     return None
+
+
+def answer_target(root: Path, tid: str, q: dict) -> str:
+    """The ticket whose helper asked q: its `from_ticket` when that is another ticket that still exists,
+    else the ticket it was asked on."""
+    other = q.get("from_ticket")
+    if not isinstance(other, str) or other == tid:
+        return tid
+    try:
+        return tickets.load(root, other)["id"]
+    except Exception:  # noqa: BLE001 - the asking ticket is gone: the answer stays on this one
+        return tid
+
+
+def _answer_words(root: Path, tid: str, q: dict) -> str:
+    return f"Answer to your question {q['id']} on {ref(root, tid)} ({q['text']}): {q['answer']}"
+
+
+def _pass_to_asker(root: Path, tid: str, target: str, q: dict, by: str, wait: bool) -> dict | None:
+    """ORCH-2509: the answer goes to the session of the ticket that asked (it waits there as input); a
+    helper that is not on any more is started again on that ticket, its own conversation resumed."""
+    send(root, target, by, _answer_words(root, tid, q), "answer")
+    rec = runs.read(root, target)
+    if rec and runs.state(rec) == "alive":
+        return None
+    if _status(root, target) in ("done", "dropped") or _answer_held(root, target):
+        return None
+    if not wait:
+        resume_soon(root, tid, q["id"], by)
+        return None
+    return resume_after_answer(root, tid, q, by)
+
+
+def _answer_held(root: Path, tid: str) -> bool:
+    """ORCH-2510: a live outside session works tid; the answer waits for it on the ticket, nothing starts."""
+    h = holders.holder(root, tid)
+    if h is None:
+        return False
+    with contextlib.suppress(Exception):
+        tickets.log(root, tid, f"No helper started for the answer: {holders.line(h)}.", "orch")
+    return True
+
+
+def _start_for_answer(root: Path, tid: str, by: str) -> dict | None:
+    try:
+        return runs.start(root, tid, by)  # [workspace] agent, never the asker's tool (ORCH-2270)
+    except Refused as e:  # no agent set, sessions full (queued), ...: the answer is saved either way
+        with contextlib.suppress(Exception):
+            tickets.log(root, tid, f"The helper could not start: {e}", "orch")
+        return None
 
 
 def _asker(root: Path, ticket: dict, qid: str) -> str | None:
@@ -1973,15 +2080,16 @@ def resume_soon(root: Path, tid: str, qid: str, by: str) -> None:
 
 
 def resume_after_answer(root: Path, tid: str, q: dict, by: str) -> dict | None:
+    target = answer_target(root, tid, q)
+    if target != tid:  # ORCH-2509: the helper that asked from another ticket (the answer waits there)
+        rec = runs.read(root, target)
+        if (rec and runs.state(rec) == "alive") or _status(root, target) in ("done", "dropped"):
+            return None
+        return None if _answer_held(root, target) else _start_for_answer(root, target, by)
     asker = _resume_asker(root, tid, q)
-    if asker is None:
+    if asker is None or _answer_held(root, tid):
         return None
-    try:
-        return runs.start(root, tid, by)  # [workspace] agent, never the asker's tool (ORCH-2270)
-    except Refused as e:  # no agent set, sessions full (queued), ...: the answer is saved either way
-        with contextlib.suppress(Exception):
-            tickets.log(root, tid, f"The helper could not start: {e}", "orch")
-        return None
+    return _start_for_answer(root, tid, by)
 
 
 def send(root: Path, tid: str, by: str, text: str, kind: str = "message") -> dict:
@@ -2639,6 +2747,8 @@ def start_waiting(root: Path) -> list[str]:
             continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go
         if _status(root, tid) in ("done", "dropped"):
             continue  # a Done ticket never gets a run by itself (ORCH-247); the person starts it by hand
+        if holders.holder(root, tid) is not None:
+            continue  # ORCH-2510: a live session outside orch works it; it starts once that session ends
         phone = items[0].get("phone")
         if phone and not people.phone_may_start(root, str(phone), items[0].get("at")):
             continue  # ORCH-1161: the phone that asked for it was cut, unpaired or tied again meanwhile

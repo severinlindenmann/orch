@@ -36,6 +36,7 @@ from orch import (
     config,
     diag,
     history,
+    holders,
     people,
     procs,
     runhooks,
@@ -1515,6 +1516,7 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
         + _prepared_fresh_plan(ticket, root, agent)
         + _epic_plan(ticket, root)
         + _done_when_plan(ticket)
+        + holders.family_plan(root, ticket)  # ORCH-2510: related tickets a helper works on right now
     )  # the plan instruction comes first
     if ticket.get("note"):  # what the person asked for, in their words (not only in `orch ticket show`)
         out.insert(1, f"The person's note on this ticket: {_clip(ticket['note'], 2000)}")
@@ -1695,7 +1697,7 @@ def resume_prompt(ticket: dict, items: list[dict], since: str | None, agent: str
     if not parts and not prepared:
         parts.append(f"Continue orch ticket {tid}: {_clip(ticket.get('title', ''), 200)}.")
     parts[:0] = _plan_first_plan(ticket) + prepared
-    parts.extend(_done_when_plan(ticket) + _launcher_plan())
+    parts.extend(_done_when_plan(ticket) + _launcher_plan() + holders.family_plan(root, ticket))
     return "\n\n".join(parts)[:12000]
 
 
@@ -1924,6 +1926,27 @@ def _ask_addons(
     return name, out.get("model")
 
 
+def refuse_if_held(root: Path, tid: str, take_over: bool = False) -> None:
+    """ORCH-2510: an agent session outside orch's runs works this ticket (holders.py): no helper starts next
+    to it (Start on the dashboard, automation, an answer that wakes the helper), unless the start says to take
+    it over. orch's own run on the ticket is not this: a start then gives that run the message."""
+    from orch import holders
+
+    if take_over:
+        return
+    cur = read(root, tid)
+    if cur and state(cur) == "alive":
+        return
+    h = holders.holder(root, tid)
+    if h is None:
+        return
+    ref = _ref(tickets.load(root, tid), tid)
+    raise Refused(
+        f"No helper started: {holders.line(h)}. Tell that session, or start a helper anyway: "
+        f"orch run start {ref} --take-over"
+    )
+
+
 def _helper_at_work(root: Path, tid: str, take_over: bool) -> bool:
     """A helper holds the ticket now (claim() would queue the message for it instead of starting one)."""
     cur = read(root, tid)
@@ -2008,6 +2031,7 @@ def start(
         raise Refused(f"No helper started: {why}. Someone who may start work can start it.")
     # R8.6: paused, or over the daily cap, for an automatic start; counted below once it really began (#1293)
     brake.check_start(root, tid, by, count=False)
+    refuse_if_held(root, tid, take_over)  # ORCH-2510: never a second helper next to a live outside session
     if by != runs_live.AUTOMATION_BY:  # an explicit start (any caller) ends a person's stop hold
         runs_live.clear_held(root, tid)
     worktrees.schedule_sweep(root)  # B12: copies nobody needs, in a detached run; never waits, never raises

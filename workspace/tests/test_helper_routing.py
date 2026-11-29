@@ -1,0 +1,380 @@
+"""ORCH-2509 / ORCH-2510 (Fernscout reports 2 and 3): answers reach the session that asked, the person's words
+go into the helper directly, idle helpers with open steps are sent on without a repeat, a helper that stood
+down gets no reminders, no second helper starts next to a live outside session, and helpers of related
+tickets are warned before they do the same step."""
+
+import json
+import subprocess
+import time
+
+import pytest
+
+from orch import brake, cli_run, holders, runs, runs_live, runwatch, tend, tickets
+from orch.errors import Refused
+from orch.runs_live import resume_after_answer as _real_resume  # the real one (conftest stubs it per test)
+
+
+@pytest.fixture(autouse=True)
+def quiet(monkeypatch):
+    """No tmux and no process table: nothing runs in the helper, nothing is typed into a screen."""
+    monkeypatch.setattr(runwatch, "_table", lambda: [])
+    monkeypatch.setattr(runs_live, "deliver", lambda root, tid, stop=None: 0)
+    monkeypatch.setattr(runs_live, "session_exists", lambda root, tid: False)
+
+
+@pytest.fixture
+def child():
+    procs = []
+
+    def make():
+        p = subprocess.Popen(["sleep", "120"])
+        procs.append(p)
+        return p
+
+    yield make
+    for p in procs:
+        p.kill()
+        p.wait()
+
+
+@pytest.fixture
+def starts(monkeypatch):
+    """runs.start recorded instead of spawning an agent."""
+    calls = []
+
+    def fake(root, tid, by, **kw):
+        calls.append(tid)
+        return {"run": "r_fresh0001", "mode": "live", "resumed": False, "notes": []}
+
+    monkeypatch.setattr(runs, "start", fake)
+    return calls
+
+
+@pytest.fixture
+def outside(monkeypatch, child):
+    """An agent session outside orch's runs (a person's own Claude Code, a sprint job): its process is a
+    real child process, found as this command's agent tool."""
+    p = child()
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    monkeypatch.setattr(holders, "agent_process", lambda tool, table=None: p.pid)
+    holders.cli_mode()
+    return p
+
+
+def _since(seconds_ago):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds_ago))
+
+
+def _live(proj, tid, pid, idle_for=50, state="idle", run="r_test1234", agent="generic"):
+    runs._write(
+        proj,
+        {
+            "schema": "orch.run/1",
+            "ticket": tid,
+            "run": run,
+            "by": "human:tester",
+            "agent": agent,
+            "mode": "live",
+            "pid": pid,
+            "up": True,
+            "started_at": _since(3 * 3600),
+            "renewed_at": _since(3 * 3600),
+            "live": {"state": state, "since": _since(idle_for)},
+        },
+    )
+
+
+def _person(monkeypatch):
+    """From here on the caller is the person on the dashboard (no agent tool)."""
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+
+
+# ---------------------------------------------------------------- ORCH-2510: a live outside session
+
+
+def test_an_outside_agent_write_notes_its_session_and_a_start_is_refused(
+    proj, run, new_ticket, outside, monkeypatch
+):
+    tid = new_ticket()
+    assert run("check", "add", tid, "Upload the build", "--by", "agent:copilot")[0] == 0
+    _person(monkeypatch)
+    h = holders.holder(proj, tid)
+    assert h and h["by"] == "agent:copilot"
+    with pytest.raises(Refused) as e:
+        runs.start(proj, tid, "human:tester")
+    assert "No helper started: agent:copilot works on this ticket in its own session" in str(e.value)
+    assert "--take-over" in str(e.value)
+    runs.refuse_if_held(proj, tid, take_over=True)  # a person's explicit take-over goes on
+    outside.kill()
+    outside.wait()
+    assert holders.holder(proj, tid) is None  # the session ended: the ticket is free again
+
+
+def test_the_session_itself_may_hand_its_ticket_to_a_helper(proj, run, new_ticket, outside):
+    tid = new_ticket()
+    assert run("check", "add", tid, "Write the page", "--by", "agent:copilot")[0] == 0
+    assert holders.holder(proj, tid) is None  # its own `orch run start` is a hand-over it asked for
+    runs.refuse_if_held(proj, tid)
+
+
+def test_no_note_inside_a_run_or_without_a_visible_agent_process(proj, run, new_ticket, outside, monkeypatch):
+    tid = new_ticket()
+    monkeypatch.setenv("ORCH_RUN", "r_abc12345")
+    holders.touch(proj, tid, "agent:claude")
+    monkeypatch.delenv("ORCH_RUN")
+    monkeypatch.setattr(holders, "agent_process", lambda tool, table=None: None)
+    holders.touch(proj, tid, "agent:claude")
+    assert not holders._path(proj).exists()
+
+
+def test_a_note_older_than_the_hold_time_holds_nothing(proj, new_ticket, outside, monkeypatch):
+    tid = new_ticket()
+    holders.touch(proj, tid, "agent:copilot")
+    _person(monkeypatch)
+    assert holders.holder(proj, tid) is not None
+    assert holders.holder(proj, tid, now=time.time() + holders.HOLD_SECONDS + 1) is None
+
+
+def test_a_reused_pid_is_not_the_session(proj, new_ticket, outside, monkeypatch):
+    tid = new_ticket()
+    holders.touch(proj, tid, "agent:copilot")
+    _person(monkeypatch)
+    data = holders._read(proj)
+    data[tid]["pid_started"] = "2001-01-01T00:00:00Z"
+    holders._write(proj, data)
+    assert holders.holder(proj, tid) is None
+
+
+def test_the_waiting_line_skips_a_held_ticket(proj, new_ticket, outside, monkeypatch, starts):
+    tid = new_ticket()
+    holders.touch(proj, tid, "agent:copilot")
+    _person(monkeypatch)
+    runs.pending_add(proj, tid, "human:tester", "event", "start", "slots")
+    assert runs_live.start_waiting(proj) == []
+    assert starts == []
+
+
+# ---------------------------------------------------------------- ORCH-2509: the answer goes to the asker
+
+
+def _sub(run, parent, title="Upload the build"):
+    code, out, _ = run("ticket", "new", title, "--parent", parent, "--json", "--by", "human:tester")
+    assert code == 0, out
+    return json.loads(out)["id"]
+
+
+def _ask_from(run, monkeypatch, on, from_tid):
+    monkeypatch.setenv("ORCH_RUN", "r_sub12345")
+    monkeypatch.setenv("ORCH_TICKET", from_tid)
+    code, out, err = run("ask", on, "Which build number?", "--option", "41", "--option", "42", "--json")
+    monkeypatch.delenv("ORCH_RUN")
+    monkeypatch.delenv("ORCH_TICKET")
+    assert code == 0, err
+    return json.loads(out)
+
+
+def test_a_question_asked_from_a_sub_tickets_run_names_that_ticket(
+    proj, run, new_ticket, monkeypatch, validate
+):
+    parent = new_ticket("Release 3")
+    sub = _sub(run, parent)
+    q = _ask_from(run, monkeypatch, parent, sub)
+    assert q["from_ticket"] == sub
+    validate(tickets.load(proj, parent))
+    own = _ask_from(run, monkeypatch, sub, sub)  # asked on its own ticket: nothing extra
+    assert "from_ticket" not in own
+
+
+def test_the_answer_goes_to_the_live_session_that_asked(proj, run, new_ticket, monkeypatch, child, starts):
+    parent = new_ticket("Release 3")
+    sub = _sub(run, parent)
+    q = _ask_from(run, monkeypatch, parent, sub)
+    _live(proj, sub, child().pid)
+    q = {**q, "answer": "42"}
+    runs_live.pass_answer(proj, parent, q, "human:tester")
+    waiting = [i["text"] for i in runs.undelivered(proj, sub)]
+    assert any("Answer to your question q1 on" in w and ": 42" in w for w in waiting)
+    assert runs.undelivered(proj, parent) == []  # the parent's helper never gets it
+    assert starts == []
+
+
+def test_the_answer_wakes_the_asking_helper_not_the_one_it_was_asked_on(
+    proj, run, new_ticket, monkeypatch, starts
+):
+    parent = new_ticket("Release 3")
+    sub = _sub(run, parent)
+    q = {**_ask_from(run, monkeypatch, parent, sub), "answer": "42"}
+    monkeypatch.setattr(runs_live, "resume_after_answer", _real_resume)
+    runs_live.pass_answer(proj, parent, q, "human:tester")
+    assert starts == [sub]
+    assert any(": 42" in i["text"] for i in runs.undelivered(proj, sub))
+
+
+def test_an_answer_for_a_live_outside_session_starts_no_helper(
+    proj, run, new_ticket, outside, monkeypatch, starts
+):
+    """The ORCH-2499 case (29 Nov): answering a sprint job's q1 started a helper next to that job."""
+    tid = new_ticket()
+    code, _, err = run("ask", tid, "Ship it?", "--option", "Yes", "--option", "No", "--by", "agent:copilot")
+    assert code == 0, err
+    _person(monkeypatch)
+    monkeypatch.setattr(runs_live, "resume_after_answer", _real_resume)
+    assert run("answer", tid, "q1", "Yes", "--via", "cli", "--by", "human:tester")[0] == 0
+    assert starts == []
+    lines = [h["text"] for h in tickets.load(proj, tid)["history"]]
+    assert any(
+        t.startswith("No helper started for the answer: agent:copilot works on this ticket") for t in lines
+    )
+
+
+# ---------------------------------------------------------------- ORCH-2509: the words go in directly
+
+
+def test_the_notice_hook_hands_the_words_to_the_agent(proj, new_ticket, child):
+    tid = new_ticket()
+    _live(proj, tid, child().pid, agent="claude", state="working")
+    runs.pending_add(proj, tid, "human:anna", "message", "Use the blue logo, not the red one.")
+    payload = {"prompt": runs_live.notice_line(tid, False)}
+    text = runs_live.notice_context(proj, tid, "r_test1234", payload)
+    assert "Use the blue logo, not the red one." in text and "human:anna" in text
+    assert "do not need to run orch run input" in text
+    assert runs.undelivered(proj, tid) == []  # delivered: the agent has it
+    assert runs_live.notice_context(proj, tid, "r_test1234", payload) is None  # nothing new
+
+
+def test_the_notice_hook_ignores_other_prompts_runs_and_tools(proj, new_ticket, child):
+    tid = new_ticket()
+    _live(proj, tid, child().pid, agent="claude", state="working")
+    runs.pending_add(proj, tid, "human:anna", "message", "Hello")
+    assert runs_live.notice_context(proj, tid, "r_test1234", {"prompt": "do something else"}) is None
+    assert (
+        runs_live.notice_context(proj, tid, "r_other999", {"prompt": runs_live.notice_line(tid, False)})
+        is None
+    )
+    _live(proj, tid, child().pid, agent="generic", state="working")  # a tool that does not read hook output
+    assert (
+        runs_live.notice_context(proj, tid, "r_test1234", {"prompt": runs_live.notice_line(tid, False)})
+        is None
+    )
+    assert len(runs.undelivered(proj, tid)) == 1
+
+
+def test_run_event_working_prints_the_hook_context(proj, run, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _live(proj, tid, child().pid, agent="claude", state="idle")
+    runs.pending_add(proj, tid, "human:anna", "message", "Ship the fix today.")
+    monkeypatch.setattr(cli_run, "_hook_input", lambda args: {"prompt": runs_live.notice_line(tid, False)})
+    monkeypatch.setenv("ORCH_RUN", "r_test1234")
+    monkeypatch.setenv("ORCH_TICKET", tid)
+    code, out, err = run("run", "event", "--kind", "working")
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
+    assert "Ship the fix today." in data["hookSpecificOutput"]["additionalContext"]
+
+
+# ---------------------------------------------------------------- ORCH-2509: tended by default
+
+
+def _open_step(proj, run, new_ticket, child, idle_for=50):
+    tid = new_ticket()
+    assert run("check", "add", tid, "Write the page")[0] == 0
+    tickets.apply_op(proj, tid, lambda t: t.update(status="active"), by="agent:x")
+    _live(proj, tid, child().pid, idle_for=idle_for)
+    return tid
+
+
+def test_the_live_wrapper_sends_an_idle_helper_with_open_steps_on(proj, run, new_ticket, child):
+    tid = _open_step(proj, run, new_ticket, child)
+    line = tend.tend_own(proj, tid, "r_test1234")
+    assert line and line.startswith("Sent the helper on")
+    assert any(i["by"] == tend.BY for i in runs.undelivered(proj, tid))
+    assert tend.tend_own(proj, tid, "r_test1234") is None  # once per stop, like the repeat's pass
+    assert tend.run(proj)["actions"] == []  # the repeat's pass does not send it a second time
+
+
+def test_the_wrapper_look_waits_its_turn_and_only_when_idle(proj, run, new_ticket, child, monkeypatch):
+    tid = _open_step(proj, run, new_ticket, child)
+    calls = []
+    monkeypatch.setattr(tend, "tend_own", lambda root, t, r: calls.append(t))
+    memo: dict = {}
+    runs_live.check_tend(proj, tid, "r_test1234", memo, now=100.0)
+    runs_live.check_tend(proj, tid, "r_test1234", memo, now=105.0)  # within TEND_EVERY
+    assert calls == [tid]
+    _live(proj, tid, child().pid, state="working")
+    runs_live.check_tend(proj, tid, "r_test1234", memo, now=200.0)
+    assert calls == [tid]
+
+
+def test_the_wrapper_look_does_nothing_while_paused_or_too_early(proj, run, new_ticket, child):
+    tid = _open_step(proj, run, new_ticket, child, idle_for=10)
+    assert tend.tend_own(proj, tid, "r_test1234") is None  # under OPEN_STEPS_SECONDS
+    _live(proj, tid, child().pid, idle_for=50)
+    brake.pause(proj, "human:tester")
+    assert tend.tend_own(proj, tid, "r_test1234") is None
+
+
+def test_the_wrapper_sends_on_at_most_a_few_times_per_run(proj, run, new_ticket, child):
+    tid = _open_step(proj, run, new_ticket, child)
+    sent = 0
+    for _ in range(tend.OWN_NUDGES + 2):
+        st = tend._read_state(proj)
+        st.pop(tid, None)  # as if it took the reminder, moved, and stopped again
+        tend._write_state(proj, st)
+        runs.mark_delivered(proj, tid, [i["id"] for i in runs.undelivered(proj, tid)])
+        sent += bool(tend.tend_own(proj, tid, "r_test1234"))
+    assert sent == tend.OWN_NUDGES
+
+
+def test_a_helper_that_stood_down_for_a_live_session_gets_no_reminders(
+    proj, run, new_ticket, child, outside, monkeypatch
+):
+    tid = _open_step(proj, run, new_ticket, child)
+    holders.touch(proj, tid, "agent:copilot")
+    _person(monkeypatch)
+    assert tend.tend_own(proj, tid, "r_test1234") is None
+    assert tend.run(proj)["actions"] == []
+
+
+def test_a_helper_that_marked_its_stand_down_gets_no_reminders(proj, run, new_ticket, child):
+    tid = _open_step(proj, run, new_ticket, child)
+    assert run("wait", tid, "--on", "external:the person does it")[0] == 0
+    assert tend.tend_own(proj, tid, "r_test1234") is None
+    assert "nudge" not in [a["action"] for a in tend.run(proj)["actions"]]
+
+
+# ------------------------------------------------------------ ORCH-2510: the same step on a related ticket
+
+
+def test_check_start_warns_when_a_related_ticket_does_the_same_step(proj, run, new_ticket, child):
+    parent = new_ticket("Release 3")
+    a = _sub(run, parent, "Build for the store")
+    b = _sub(run, parent, "Fix the login")
+    assert run("check", "add", a, "Upload the build to App Store Connect")[0] == 0
+    assert run("check", "add", b, "Archive and upload the build")[0] == 0
+    _live(proj, a, child().pid)
+    code, out, err = run("check", "start", b, "c1")
+    assert code == 0, err
+    assert "has the same step open (c1 Upload the build to App Store Connect), and agent:generic works" in out
+    assert "Upload the build to App Store Connect" in out
+
+
+def test_check_start_says_nothing_when_nobody_works_the_related_ticket(proj, run, new_ticket):
+    parent = new_ticket("Release 3")
+    a = _sub(run, parent, "Build for the store")
+    assert run("check", "add", parent, "Upload the build")[0] == 0
+    assert run("check", "add", a, "Upload the build")[0] == 0
+    code, out, _ = run("check", "start", a, "c1")
+    assert code == 0 and "Careful" not in out
+
+
+def test_the_start_prompt_names_related_tickets_a_helper_works_on(proj, run, new_ticket, child):
+    parent = new_ticket("Release 3")
+    a = _sub(run, parent, "Build for the store")
+    b = _sub(run, parent, "Fix the login")
+    assert run("check", "add", a, "Upload the build")[0] == 0
+    assert run("check", "start", a, "c1")[0] == 0
+    _live(proj, a, child().pid)
+    text = runs.fresh_prompt(tickets.load(proj, b), [], proj)
+    assert "Related tickets that a helper works on right now" in text
+    assert "on c1 Upload the build" in text
