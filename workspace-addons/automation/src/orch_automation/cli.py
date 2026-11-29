@@ -383,14 +383,22 @@ def _run(args, root: Path) -> int:
 
     if args.cmd == "run":
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-        print(f"orch automation for {root.name} started {datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}", flush=True)
-        nonce = service.announce(root)  # background run: record pid + start time in .orch/run/automation/
-        try:
-            Scheduler(root).run_forever(once=args.once)
-        except KeyboardInterrupt:
-            pass
-        finally:
-            service.forget(root, nonce)
+        # ORCH-2556: one automation process per workspace. The loop holds this lock as long as it lives (the
+        # system frees it when the process ends, however it ends); a second one stops here, before it
+        # records itself or starts anything. A single pass (--once) is no second loop and takes no lock.
+        with service.only_one(root, wanted=not args.once) as free:
+            if not free:
+                raise Refused(service.SECOND)
+            print(
+                f"orch automation for {root.name} started {datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}", flush=True
+            )
+            nonce = service.announce(root)  # background run: record pid + start time in .orch/run/automation/
+            try:
+                Scheduler(root).run_forever(once=args.once)
+            except KeyboardInterrupt:
+                pass
+            finally:
+                service.forget(root, nonce)
     elif args.cmd == "start":
         try:
             pid = service.start(root)
