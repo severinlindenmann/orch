@@ -15,7 +15,7 @@ module.exports = {
     await until(s => (s.review?.cards || []).some(c => c.id === 'core:review:' + tid), 'menu ready for review');
     await open('#review?card=' + encodeURIComponent('core:review:' + tid));
     const card = page.locator('.swipe-card:not(.under):not(.under2)', {hasText:'Six dishes with spring vegetables'}).first();
-    await card.waitFor();
+    await card.waitFor(); // wait for the page to select the linked card after its own state catches up
     const host = await page.locator('[data-review-host]').elementHandle();
     // every motion the page starts (the master's orch.reveal / orch.leave use the Web Animations API)
     const record = () => page.evaluate(() => { window.__moves = []; if (window.__movesOn) return; window.__movesOn = true; const a = Element.prototype.animate;

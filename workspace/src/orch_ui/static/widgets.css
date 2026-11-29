@@ -3217,3 +3217,6 @@ tr.is-picked>td,tr.is-picked:hover>td{background:var(--brand-soft)}
  :where(html:not([data-window=wide])) .review-queue-row{min-height:var(--touch)}
  .review-main .swipe-desk{padding-inline:0}/* FX-06 on a phone: the card starts and ends where the switch, the tiles and the list do */
 }
+
+/* ORCH-2486: Chat already subtracts the Live bar from its viewport height. */
+body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}

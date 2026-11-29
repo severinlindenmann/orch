@@ -2631,8 +2631,8 @@ function propertiesAddMenu(t, parent) {
   if (!props.length && !fromAddons.length) return null;
   return h('details', {className:'menu menu-layer props-add', 'data-key':'props-add-' + t.id},
     h('summary', {className:'btn ghost xs', 'aria-label':'Add a property'}, iconEl('plus'), 'Add'),
-    h('div', {className:'menu-pop', role:'menu'}, props.length ? [h('p', {className:'eyebrow'}, 'Properties'), props] : null,
-      fromAddons.length ? [h('p', {className:'eyebrow'}, 'From add-ons'), fromAddons] : null));
+    h('div', {className:'menu-pop menu-pop-wide', role:'menu'}, props.length ? [h('p', {className:'eyebrow'}, 'Properties'), h('div', {className:'grid-2'}, props)] : null,
+      fromAddons.length ? [h('p', {className:'eyebrow'}, 'From add-ons'), h('div', {className:'grid-2'}, fromAddons)] : null));
 }
 // A pick from + Add: Release and Repeat act at once; every other pick shows its row and opens its editor.
 async function propAdd(t, key, trigger) {
