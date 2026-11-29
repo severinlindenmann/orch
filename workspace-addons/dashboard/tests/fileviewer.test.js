@@ -65,3 +65,49 @@ test('ORCH-185: a picture gets the tall window and a small header so a 640x480 p
   assert.match(css, /@media \(min-width:700px\)\{\s*dialog\.fv\[data-kind=image\] \.fv-head\{padding-top:14px/);
   assert.match(css, /\.fv-image\.fit\{grid-template-rows:minmax\(0,1fr\)/);
 });
+
+function markdownDom() {
+  class Node {
+    constructor(tag) { this.tag = tag; this.children = []; }
+    append(...items) { this.children.push(...items); }
+    set textContent(text) { this.children = [text]; }
+    get textContent() { return this.children.map(n => typeof n === 'string' ? n : n.textContent).join(''); }
+    all(tag) { return this.children.flatMap(n => typeof n === 'string' ? [] : [...(n.tag === tag ? [n] : []), ...n.all(tag)]); }
+  }
+  const window = {};
+  vm.runInNewContext(source, {window, URL, document:{createElement:t => new Node(t), createDocumentFragment:() => new Node('fragment')}});
+  return window.FileViewer;
+}
+test('ORCH-2512: safe bare and Markdown links preserve query strings, fragments, punctuation and HTML as text', () => {
+  const v = markdownDom();
+  const md = v.renderMd("# Preview\n\n**Ready**\n\n- https://example.org/a?x=1&y=2#tab.\n- [Open](https://example.org/path)\n- `http://localhost:8780/`\n\n<img src=x onerror=alert(1)> [bad](javascript:alert) [bad](data:text/html,test)");
+  assert.equal(md.all('h2').length, 1);
+  assert.equal(md.all('strong').length, 1);
+  assert.equal(md.all('li').length, 3);
+  assert.deepEqual(md.all('a').map(a => a.href), ['https://example.org/a?x=1&y=2#tab', 'https://example.org/path', 'http://localhost:8780/']);
+  assert.ok(md.all('a').every(a => a.rel === 'noopener noreferrer' && a.target === '_blank'));
+  assert.equal(md.all('img').length, 0);
+  assert.ok(md.textContent.includes('<img src=x onerror=alert(1)>'));
+  assert.equal(v.linkText('See (https://example.org/a(b)).').all('a')[0].href, 'https://example.org/a(b)');
+  assert.equal(v.webUrl('javascript:alert(1)'), null);
+  assert.equal(v.webUrl('https://user:password@example.org/'), null);
+});
+test('ORCH-2508: lists, code blocks and raw HTML render as safe nodes', () => {
+  const md = markdownDom().renderMd("## Steps\n\n1. **Open** it\n2. Try it\n\n```html\n<script>alert(1)</script>\n```\n\n![No remote image](https://example.org/tracker.png)");
+  assert.equal(md.all('h3').length, 1);
+  assert.equal(md.all('ol').length, 1);
+  assert.equal(md.all('pre')[0].textContent, '<script>alert(1)</script>');
+  assert.equal(md.all('img').length, 0);
+  assert.equal(md.all('script').length, 0);
+});
+
+test('ORCH-2512: dynamically appended helper replies link URLs inside emphasis too', () => {
+  const md = markdownDom().renderMd('**https://example.org/bold** and *https://example.org/italic*');
+  assert.deepEqual(md.all('a').map(a => a.href), ['https://example.org/bold', 'https://example.org/italic']);
+});
+
+test('ORCH-2512: a preview URL in a Markdown code block opens without interpreting the code as HTML', () => {
+  const md = markdownDom().renderMd('```\nhttps://example.org/preview\n<script>text</script>\n```'.replace(/\\n/g, '\n'));
+  assert.equal(md.all('a')[0].href, 'https://example.org/preview');
+  assert.equal(md.all('script').length, 0);
+});

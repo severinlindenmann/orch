@@ -2226,7 +2226,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
 # Add-on verbs that only read (ORCH-413). The page reads them with GET /api/addon-read under the same rights as
 # /api/state (no page secret), so Settings opened without a signed-in session sends no click that is refused. The same
 # command as the click (`orch <addon> act <verb> -- <addon>`); anything not listed here stays a click (POST /api/act).
-READ_ACTS = frozenset({("sync", "status")})
+READ_ACTS = frozenset({("sync", "status"), ("services", "list")})
 
 
 def addon_read(root: Path, orch_bin: str | None, addon, verb) -> tuple[int, str, dict | None]:
