@@ -58,7 +58,11 @@ function chatPreview(text) {
 const CHAT_LONG = 280, CHAT_LONG_LINES = 4, CHAT_EXCERPT = 160;
 const chatIsLong = text => { const s = String(text ?? ''); return s.length > CHAT_LONG || s.split(/\r?\n/).filter(l => l.trim()).length > CHAT_LONG_LINES; };
 function chatExcerpt(text) {
-  const one = String(text ?? '').replace(/^\s*#{1,6}\s+/gm, '').replace(/\s+/g, ' ').trim();
+  const source = String(text ?? '').replace(/!\[([^\]]*)\]\([^)\s]+\)/g, '$1');
+  const rendered = window.FileViewer?.renderMd?.(source, {name:'message.md', tid:'', kind:''});
+  rendered?.querySelectorAll('p,li,th,td,h2,h3,h4,h5,blockquote,pre').forEach(n => n.append(' '));
+  const plain = rendered ? rendered.textContent : source;
+  const one = plain.replace(/^\s*#{1,6}\s+/gm, '').replace(/\s+/g, ' ').trim();
   if (one.length <= CHAT_EXCERPT) return one;
   const cut = one.slice(0, CHAT_EXCERPT), at = cut.lastIndexOf(' ');
   return (at > CHAT_EXCERPT / 2 ? cut.slice(0, at) : cut).replace(/[\s,;:.]+$/, '') + '…';
@@ -748,7 +752,19 @@ function chatFollowLog(log) {
   if (!previous || (previous.near && previous.stamp !== stamp)) log.scrollTop = log.scrollHeight;
   chatScroll.set(log, {stamp, near:log.scrollHeight - log.scrollTop - log.clientHeight < 80});
 }
+// Follow a newly selected conversation only once; polling must preserve manual list scrolling.
+let chatSelectedRow = null;
+function chatFollowSelection(list) {
+  const row = list?.querySelector('[aria-current="true"]');
+  if (row === chatSelectedRow) return;
+  chatSelectedRow = row;
+  if (!row || !list.clientHeight) return;
+  const bounds = list.getBoundingClientRect(), selected = row.getBoundingClientRect();
+  if (selected.top < bounds.top) list.scrollTop += selected.top - bounds.top;
+  else if (selected.bottom > bounds.bottom) list.scrollTop += selected.bottom - bounds.bottom;
+}
 new MutationObserver(() => {
+  chatFollowSelection(document.querySelector('.chat-page .chat-list'));
   const field = document.querySelector('.chat-page .chat-draft');
   if (field) { field.style.height = 'auto'; field.style.height = Math.min(124, Math.max(44, field.scrollHeight)) + 'px'; }
   const log = document.querySelector('.chat-page .chat-log');

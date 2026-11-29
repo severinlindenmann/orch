@@ -317,3 +317,35 @@ test('messages are rows: name and time once, the next one by the same writer wit
   assert.deepEqual(rows.map(r => /\bcont\b/.test(r.attrs.className)), [false, true, false]);
   assert.match(rows[0].attrs.className, /thread-line/);
 });
+
+test('a conversation opened by link scrolls only its list, once per selection', () => {
+  const c = context();
+  let selected = {getBoundingClientRect:() => ({top:550, bottom:600})};
+  const list = {clientHeight:400, scrollTop:0, querySelector:() => selected,
+    getBoundingClientRect:() => ({top:100, bottom:500})};
+  c.chatFollowSelection(list);
+  assert.equal(list.scrollTop, 100);
+  list.scrollTop = 20;
+  c.chatFollowSelection(list);
+  assert.equal(list.scrollTop, 20, 'polling preserves manual scrolling');
+  selected = {getBoundingClientRect:() => ({top:50, bottom:90})};
+  c.chatFollowSelection(list);
+  assert.equal(list.scrollTop, -30);
+});
+
+test('excerpts use the shared Markdown reader and preserve spaces between blocks', () => {
+  const c = context();
+  // Exercise the master's renderer with the same small DOM used by the review tests.
+  class Node {
+    constructor(tag) { this.tag = tag; this.children = []; this.className = ''; }
+    append(...items) { this.children.push(...items); }
+    set textContent(text) { this.children = [text]; }
+    get textContent() { return this.children.map(n => typeof n === 'string' ? n : n.textContent).join(''); }
+    querySelectorAll(tags) { return this.children.flatMap(n => typeof n === 'string' ? [] : [...(tags.split(',').includes(n.tag) ? [n] : []), ...n.querySelectorAll(tags)]); }
+    setAttribute() {}
+  }
+  c.document.createElement = tag => new Node(tag);
+  c.document.createDocumentFragment = () => new Node("fragment");
+  vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../../../workspace/src/orch_ui/static/fileviewer.js'), 'utf8'), c);
+  assert.equal(c.chatExcerpt('**Ready** for *review*.\n\n- First\n- Second'), 'Ready for review. First Second');
+});
