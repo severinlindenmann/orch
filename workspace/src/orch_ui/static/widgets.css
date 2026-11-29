@@ -3222,3 +3222,6 @@ tr.is-picked>td,tr.is-picked:hover>td{background:var(--brand-soft)}
 body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 
 .device-qr svg{display:block;width:200px;max-width:100%;height:auto}
+
+/* The device link is the first General settings step, before profile and folder. */
+.settings [data-key=device-link]{order:-3}

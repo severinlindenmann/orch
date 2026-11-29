@@ -10,6 +10,9 @@ module.exports = {
       body:JSON.stringify({fragment:'#launch=example-only', base:null, valid_seconds:600})}));
     try {
       const make = page.getByRole('button', {name:'Create sign-in link', exact:true});
+      await make.waitFor();
+      const box = await make.boundingBox();
+      must(box && box.y + box.height <= page.viewportSize().height, 'the device step is below the first screen');
       await make.click();
       const dialog = page.getByRole('dialog', {name:'Open on another device', exact:true});
       await dialog.waitFor();
