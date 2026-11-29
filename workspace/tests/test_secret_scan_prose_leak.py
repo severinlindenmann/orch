@@ -1,0 +1,109 @@
+"""ORCH-2544 (security review of #3542): the prose rule of the value-shape scan let a real password or key
+leave through relay, publish and ticket notes when three or more words followed it on the line
+(`password: <a made-up password> for the admin account`). A line counts as prose only when its first word is
+a plain word; a value followed by words is refused again. The prose lines the owner's users wrote
+(ORCH-2499, 2511, 2518) keep passing. Secret-looking values are built at run time, so the repo holds no
+token-shaped literal."""
+
+from __future__ import annotations
+
+import pytest
+
+from orch import publish, secretscan
+from orch.errors import Refused
+
+HEX20 = "3f9a8b7c6d" + "5e4f3a2b1c"  # 20 random hex characters, no known token prefix
+HEX24 = "9f8e7d6c5b" + "4a39281706" + "f5e4"
+MIXED = "Tr0ub" + "4dor&3"  # a mixed-character password
+
+# the security review's four failing lines (Medium) and the `pass` one (Low), word for word in shape
+LEAKS = [
+    "password: hunter2 for the admin account",
+    f"password: {MIXED} for root",
+    f"api key: {HEX20} from the vault",
+    f"token: {HEX24} on prod server",
+    f"pass: {MIXED} for root",
+    # the same, in other spellings people use
+    f"api_key: {HEX20} from the vault",
+    f"Password: {MIXED} for the staging box",
+    f"secret: {HEX24} is the new one",
+    f"db_password: {MIXED} on the box",
+    f"PASS: {MIXED} for root",
+    # a letters-only password after a password word, and a value dressed as a path (security hook, ORCH-2544)
+    "password: Sunshine for the admin account",
+    "password: summer for root",
+    "password: /hunter2 for the admin account",
+    f"api_key: ./{HEX20[:10]}.{HEX20[10:]} from the vault",
+    f"token: /{HEX24} on prod server",
+    "password: /hunter for the admin account",
+    "password: Amazingly secret words for root",
+    # a value in brackets, a `$` inside a value, a long number (security hook, ORCH-2544)
+    "password: (hunter2) for root",
+    f"api_key: [{HEX20}] from the vault",
+    "api_key: abc$123xyz9 for prod",
+    "token: 12345678 for the login",
+    "pin: 1234 for the door",
+    "api_key: abc:def123ghi456 for prod",
+    "password: hunter|cat for root",
+    "api_key: abc|9f8e7d6c5b for prod",
+    "token: aZbYcXdWeVfUgThSiRjQkPl from the vault",
+    "password: shown|Sunshine for root",
+    "pin: door:1234 for the box",
+]
+
+
+@pytest.mark.parametrize("line", LEAKS)
+def test_a_value_followed_by_words_is_refused_everywhere(tmp_path, line):
+    assert secretscan.find(line, None, strict=False, shape=True), line
+    with pytest.raises(Refused):
+        secretscan.refuse_if_secret_in(tmp_path, {"text": line}, "message")  # a relay text
+    with pytest.raises(Refused):
+        secretscan.refuse_if_secret_in(tmp_path, {"note": line}, "ticket", verb="saved", strict=True)
+    with pytest.raises(Refused):
+        secretscan.refuse_if_secret(line.encode(), "file notes.txt", tmp_path)  # a relay file send
+    with pytest.raises(Refused):
+        publish.scan_files(tmp_path, [("notes.txt", (line + "\n").encode())])  # a publish upload
+
+
+# prose after a secret name: these must keep passing (ORCH-2499, 2511, 2518)
+PROSE = [
+    "api_key: read from FERN_API_KEY at start",
+    "Password: shown in the log once (fixed)",
+    "token: read from FERN_API_TOKEN at start",
+    "secret: given by the host, never baked in",
+    "token: checked in every request",
+    "password: never stored anywhere",
+    "The token: refused when it has a dot in it",
+    "api_key: FERN_API_KEY is read at start",
+    "token: ./secrets/token.txt holds it",
+    "token: string (required), sent as a header",
+    "PASS: link opens the page",
+    "pass: 12 of 12 tests",
+    "PASS: test_signin took 2s",
+    "password: <your password> for the admin account",
+    "token: ${API_TOKEN} for the staging box",
+    "password: rotated in the vault last week",
+    "password: stored in the keychain, never here",
+    "db_password: read from /run/secrets/db_password at start",
+    "password: ./secrets/db_password.txt is mounted at start",
+    # program code quoted in a text (the dashboard click-throughs broke on the first try of this fix)
+    "cards.push({id: t.id, ticket_key: t.key, kind: 'question', text: q.text})",
+    "sessions: [], parent: depth === 1 ? gid('ORCH-300') : null }));",
+    "{key:this.dataset?.key || '', cls:String(this.className || '')}",
+    "m.envelope = Envelope(keyId: m.envelope!.keyId, sealed: m.envelope!.sealed)",
+    "// blob: Uint8Array, keyB64: base64url key. Returns {header, content}.",
+    "All 3 widths pass: 1280, 1920 and 390.",
+    'raise Refused("The line looks like it holds a secret: say it without the value.")',
+    "key: playwright-1.64.1-${{ runner.os }}",
+    "model.ticket(id).map { (key: $0.key, title: $0.displayTitle) }",
+    "includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { return }",
+    "`$defs/policy` `{usage_counts: on\\|off, live_session: allowed\\|locked_off}`; also in GET",
+    'target = "openai:api-key:openai:reviews:$100:2026-11-17:Codex / OpenAI credit"',
+]
+
+
+@pytest.mark.parametrize("line", PROSE)
+def test_prose_after_a_secret_name_still_passes(tmp_path, line):
+    assert not secretscan.find(line, None, strict=False, shape=True), line
+    secretscan.refuse_if_secret_in(tmp_path, {"text": line}, "message")
+    secretscan.refuse_if_secret_in(tmp_path, {"note": line}, "ticket", verb="saved", strict=True)

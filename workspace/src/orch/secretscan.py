@@ -247,13 +247,72 @@ _NAMES = re.compile(rf"[\[(]?+\s*+{_ENV_NAME}(?:\s*+,\s*+{_ENV_NAME})*+\s*+,?+\s
 _HEADER = re.compile(r"(?i)x-[a-z0-9]++(?:-[a-z0-9]++)*+")
 _NESTED_KEY = re.compile(r"[\w.-]++:(?:\s|\Z)")
 # a test result after `pass:`: a small count, a count of all (3/3), a test's name, or three or more words
-_PASS_RESULT = re.compile(
-    r"(?:\d{1,3}+|\d++\s*+/\s*+\d++)(?=[\s,;]|\Z)|test[\w:.\[\]/-]*+(?=\s|\Z)|\S++\s++\S++\s++\S"
-)
+# whose first is no value (_value_word, ORCH-2544: `pass: <password> for root` is a value)
+_PASS_RESULT = re.compile(r"(?:\d{1,3}+|\d++\s*+/\s*+\d++)(?=[\s,;]|\Z)|test[\w:.\[\]/-]*+(?=\s|\Z)")
+_THREE_WORDS = re.compile(r"(\S++)\s++\S++\s++\S")
 _LAUNCH_TOKEN = re.compile(r"[A-Za-z0-9_-]{32}(?=[\s&\"'`]|\Z)")  # pagelaunch: secrets.token_urlsafe(24)
 _PROSE_WORDS = frozenset(
     "the a an is are was were in on of to from for with when never not no once and or by at it be".split()
 )
+# ORCH-2544 (security review of #3542): words after a label are prose unless the first of them is a value:
+# letters and digits mixed (6+), a symbol inside the word, a 6+ digit number (4+ after a password word), or
+# after a password word any word that does not read like a sentence (a little word, a word people write there,
+# an -ed, -ing, -ly word with a little word after it: `Password: shown in the log`, `password: rotated in the
+# vault`). `password: hunter2 for the admin account`, `api key: <20 hex> from the vault`, `password: (hunter2)
+# for root` and `password: Sunshine for root` are refused. Code and references stay what they were: a dotted
+# name (`key: t.key,`, `$0.key`), brackets, quotes or a colon left inside the word (`sessions: [],`,
+# `playwright-${{ runner.os }}`, `a:b:c`), a path of letter pieces.
+_CODE_MARKS = frozenset("()[]{}<>'\"`")  # left inside a word once its outer brackets are off
+_LETTER_PIECES = re.compile(r"\\?+\|")  # on|off, allowed\|locked_off: a choice of words, not a symbol
+_DOTTED = re.compile(r"(?:\$\w++|[A-Za-z_]\w*+)(?:[?!]?+\.[A-Za-z_]\w*+)++")  # this.dataset?.key, m.env!.id
+_SYMBOL_INSIDE = re.compile(r".[!@#$%^&*+=~?|]")  # inside a word; `&str`, `*ptr` have it only in front
+_FILE_PATH = re.compile(r"(?:~|\.{1,2}+)?+/[\w.-]++(?:/[\w.-]++)*+")
+_PATH_PIECE = re.compile(r"[A-Za-z]{1,20}+")  # a piece of a path between / . _ - ~: letters only
+_SENTENCE_WORDS = _PROSE_WORDS | frozenset(
+    "read shown given written taken hidden seen set sent kept see same only via must should will can comes"
+    " lives goes has needs stays changes also still now then here there this that its your our their say use"
+    " ask put keep get make check type enter paste copy leave send add remove change do does did don't"
+    " may might could would".split()
+)
+_SENTENCE_END = re.compile(r"[a-z]{2,}(?:ed|ing|ly)")
+
+
+def _path_word(word: str) -> bool:
+    """A file path whose pieces are all plain letters (`./secrets/token.txt`); not `/hunter2`, `/hunter`."""
+    if _FILE_PATH.fullmatch(word) is None:
+        return False
+    pieces = [p for p in re.split(r"[/._~-]", word) if p]
+    return len(pieces) >= 2 and all(_PATH_PIECE.fullmatch(p) for p in pieces)
+
+
+def _value_word(word: str, password: bool = False, nxt: str = "") -> bool:
+    """Is the first word after a label a value, so the words after it are no prose (ORCH-2544)? password: the
+    label is a password word. nxt: the second word."""
+    w = word.rstrip(".,;:!?").lstrip("([{<'\"`").rstrip(")]}>'\"`").rstrip(".,;:!?")  # (hunter2): hunter2
+    dotted = _DOTTED.fullmatch(w) is not None and not any(_looks_secret(p) for p in w.split("."))
+    if not w or not _CODE_MARKS.isdisjoint(w) or dotted or _path_word(w):
+        return False  # [], gid('ORCH-300'), t.key, this.dataset?.key, $0.key, ./secrets/token.txt
+    if ":" in w:  # an id of parts (openai:reviews:$100:2026-11-17): a value only when a part is one
+        return any(_value_word(p, password, nxt) for p in w.split(":") if p)
+    pieces = _LETTER_PIECES.split(w)
+    if len(pieces) > 1 and all(re.fullmatch(r"[A-Za-z_-]++", p) for p in pieces):
+        return any(_value_word(p, password, nxt) for p in pieces)  # on|off: each choice judged
+    letters, digits = any(c.isalpha() for c in w), any(c.isdigit() for c in w)
+    if letters and digits:
+        return len(w) >= 6 and not w.lower().startswith(tuple(_DIGIT_WORDS))  # base64url, sha256sum
+    if digits:  # pin: 1234 for the door, token: 123456 for the login; pass: 1280, 1920 and 390
+        return w.isdigit() and len(w) >= (4 if password else 6)
+    if letters and _SYMBOL_INSIDE.search(w):
+        return True
+    flips = sum(a.islower() != b.islower() for a, b in zip(w, w[1:], strict=False))
+    if len(w) >= 21 and flips * 3 >= len(w):
+        return True  # random letters flip case often; a camelCase name (contentModificationDateKey) rarely
+    if not password:
+        return False
+    p = w.lstrip("/~").lower()
+    if p in _SENTENCE_WORDS:
+        return False
+    return not (_SENTENCE_END.fullmatch(p) and nxt.strip(".,;:").lower() in _PROSE_WORDS)
 
 
 # ORCH-2511 (29 Nov): a text that is saved or sent (relay text, ticket note, evidence, a log or document given
@@ -445,8 +504,10 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "") -> bool:
     words = re.split(r"[_.-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
     if words[-2:] == ["launch", "token"] and _LAUNCH_TOKEN.match(t, start + (t[start : start + 1] in "\"'`")):
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
-    if name.casefold() == "pass" and sep == ":" and _PASS_RESULT.match(t, start):
-        return False  # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens
+    if name.casefold() == "pass" and sep == ":":
+        w = _THREE_WORDS.match(t, start)
+        if _PASS_RESULT.match(t, start) or (w is not None and not _value_word(w.group(1))):
+            return False  # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens
     if code is True:
         return _literal(t[start:])
     if before.endswith("${"):  # `: "${API_TOKEN:=changeme}"`: the name of a reference, judged as one
@@ -460,10 +521,13 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "") -> bool:
     if sep == ":" and len(words_after) >= 3 and _quoted(value.strip()) is None:
         from orch import phone_view
 
-        if phone_view._PASSWORD_WORD.search(phone_view._last_word(name)) is None:
-            return False  # words after a label that is no password word: prose (api_key: read from X)
-        if not _PROSE_WORDS.isdisjoint(w.lower() for w in words_after):
-            return False  # a sentence (Password: shown in the log once), not a passphrase of random words
+        # ORCH-2544: only words that start with a plain word are prose; a value followed by words is a value
+        password = phone_view._PASSWORD_WORD.search(phone_view._last_word(name)) is not None
+        if not _value_word(words_after[0], password, words_after[1]):
+            if not password:
+                return False  # words after a label that is no password word: prose (api_key: read from X)
+            if not _PROSE_WORDS.isdisjoint(w.lower() for w in words_after):
+                return False  # a sentence (Password: shown in the log once), not a passphrase of random words
     return _value_shape(value)
 
 
