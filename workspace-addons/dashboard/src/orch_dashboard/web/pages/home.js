@@ -235,7 +235,7 @@ function homeNumbers(inProgress, notStarted, finishedToday, working, stuck = 0) 
   const part = (key, n, words, to) => h(to ? 'a' : 'span', {className:'home-number', 'data-key':'tile-' + key, ...(to ? {href:to} : {})}, h('strong', {}, String(n)), ' ' + words);
   return h('div', {className:'row home-numbers', 'data-key':'tiles'},
     part('in-progress', inProgress, 'in progress', '#tickets'),
-    h('span', {className:'row'}, part('helpers', working, working === 1 ? 'helper working' : 'helpers working'), ' · ', part('stuck', stuck, 'stuck', '#tickets?view=stuck')),
+    h('span', {className:'row'}, part('helpers', working, working === 1 ? 'helper working' : 'helpers working'), ' · ', part('stuck', stuck, 'blocked', '#tickets?view=stuck')),
     part('not-started', notStarted, 'not started', '#tickets'),
     part('finished-today', finishedToday, 'finished today', '#tickets?view=done-today'));
 }
@@ -605,15 +605,24 @@ function home() {
   }
   const {inProgress, notStarted} = openLists(all, new Set([...groups.map(g => g.row.ticket), ...all.filter(t => t.status === 'review').map(t => t.id)].filter(Boolean)));
   const finishedToday = all.filter(t => t.status === 'done' && finishedAt(t)?.toDateString() === now().toDateString()).length;
+  const stuckCount = all.filter(isStuck).length;
   // a read-only copy has no run data: no Helpers card
   const helpersEl = helpers.length && window.UI?.helperList ? helpersCard(helpers) : null, finished = finishedCard(all);
   return fragment(head, banner,
-    blockedCard || h('section', {className:'card home-card', 'data-key':'blocked', 'data-empty':''}, h('div', {className:'card-row muted'}, 'Nothing is blocked.')),
+    blockedCard || calmBlocked(stuckCount),
     // one filled button on the page: a blocked row's own filled one (Renew a sign-in) is the main thing while it shows
     snapshot && !waiting ? null : reviewLine(waiting, questions, results, !snapshot && !blocked.some(holdsFilled)),
-    homeNumbers(inProgress.length, notStarted.length, finishedToday, window.DashHelpers.helpersWorking(helpers), all.filter(isStuck).length),
+    homeNumbers(inProgress.length, notStarted.length, finishedToday, window.DashHelpers.helpersWorking(helpers), stuckCount),
     helpersEl ? h('div', {className:'columns home-columns', 'data-key':'columns'}, h('div', {className:'stack', 'data-key':'left'}, finished), h('aside', {className:'stack', 'data-key':'right'}, helpersEl)) : finished,
     alsoCard);
+}
+// ORCH-2626: one word, Blocked (owner, 30 Nov). With no blocked row for the person but blocked tickets in the numbers
+// below, the empty card says so instead of "Nothing is blocked." next to "1 blocked".
+function calmBlocked(n) {
+  const row = !n ? h('div', {className:'card-row muted'}, 'Nothing is blocked.')
+    : h('div', {className:'card-row muted'}, h('span', {className:'grow'}, 'Nothing waits on you. ' + n + (n === 1 ? ' ticket is' : ' tickets are') + ' blocked.'),
+      h('a', {className:'btn ghost sm', href:'#tickets?view=stuck', 'data-key':'blocked-show'}, 'Show'));
+  return h('section', {className:'card home-card', 'data-key':'blocked', 'data-empty':''}, row);
 }
 // Three different states, three sets of words: nothing arrived (offline), the server answered with a failure
 // (error), the answer is only late (slow: no failure, nothing is held back).
