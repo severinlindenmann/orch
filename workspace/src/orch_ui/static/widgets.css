@@ -2992,9 +2992,10 @@ body[data-live-narrow] .files-pair>.files-preview{order:-1;border-bottom:1px sol
 .files[data-mode=gallery]{grid-template-columns:256px minmax(0,1fr)}
 .files[data-mode=gallery] .files-preview,
 .files[data-mode=gallery] .files-bar>.segmented{display:none}
-.files-noderow[data-depth="2"] .files-node{align-items:start;line-height:20px}
+.files-noderow[data-depth="2"] .files-node{align-items:start;flex-wrap:wrap;line-height:20px}
 .files-noderow[data-depth="2"] .files-node svg{margin-top:var(--space-0)}
-.files-noderow[data-depth="2"] .nm{white-space:normal;overflow-wrap:anywhere}
+/* Ticket titles wrap at whole words; the ticket number and count drop to the next line instead of squeezing the title to one letter per line (ORCH-2628) */
+.files-noderow[data-depth="2"] .nm{flex:1 1 10ch;white-space:normal;overflow-wrap:break-word}
 .files-node .k{flex:none;font-size:var(--fs-meta);font-weight:400;color:var(--text-faint);font-variant-numeric:tabular-nums}
 /* Top of the From tickets pane: the switch for the three ways, the group's name big, one line on how it is built */
 .files-galhead{display:grid;gap:var(--s2);padding-block:var(--s4) var(--s1)}
