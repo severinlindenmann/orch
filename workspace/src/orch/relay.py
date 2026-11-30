@@ -385,6 +385,8 @@ def allowed(root: Path, msg: dict) -> str | None:
     for g in allows(root)["given"]:
         if g.get("peer") != msg.get("from") or g.get("kind") != kind:
             continue
+        if g.get("taken_back_at") and g.get("message_id") != msg["id"]:
+            continue  # taken back on the Always list (grants.py): later messages ask again
         if g.get("message_id") == msg["id"] and not g.get("used"):
             # the message the human just allowed runs once, for --once and --permanent alike
             return "once" if g.get("mode") == "once" else "permanent"
@@ -392,6 +394,7 @@ def allowed(root: Path, msg: dict) -> str | None:
             g.get("mode") == "permanent"
             and (kind != "start" or g.get("key") == key)
             and isinstance(tok, str)
+            and g.get("token")
             and hmac.compare_digest(tok, str(g.get("token", "")))
         ):
             return "permanent"
@@ -1814,7 +1817,7 @@ def send_taken_back(root: Path, tid: str, q: dict) -> str | None:
     return next((m for m in sent if m), None)
 
 
-REASON_ANSWERED = "Answered in orch"
+REASON_ANSWERED = "Answered in the workspace"  # owner 29 Nov (ORCH-2536), message-standard.md §6.2
 REASON_REVIEW = "Review finished in orch"
 REASON_DROPPED = "Ticket dropped"
 REASON_DONE = "Ticket done"

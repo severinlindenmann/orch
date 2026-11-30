@@ -282,6 +282,16 @@ def add_parsers(sub, common) -> None:
     g = x.add_mutually_exclusive_group(required=True)
     g.add_argument("--once", action="store_true")
     g.add_argument("--permanent", action="store_true")
+    x = rel.add_parser(
+        "always",
+        parents=[common],
+        help="the Always list: who may do what here without asking; give or take back",
+    )
+    x.add_argument("asub", nargs="?", choices=["list", "add", "take-back"], default="list")
+    x.add_argument("args", nargs="*", help="add: <sender> <action>; take-back: <grant id>")
+    x.add_argument("--scope", default="workspace", help="add: workspace (default), chat:c_… or ticket:t_…")
+    x.add_argument("--sender", help="list: only this sender")
+    x.add_argument("--all", action="store_true", help="list: taken-back ones too")
     rel.add_parser("refresh", parents=[common], help="update settings and the workspace list")
     x = rel.add_parser("download", parents=[common], help="save the file of a file message")
     x.add_argument("id")
@@ -1131,6 +1141,8 @@ def _run_relay(args, root: Path, out) -> None:
         # receiver takes it (ORCH-1202; without it every CLI allow was marked as a helper's and refused)
         m = relay.give_allow(root, args.id, mode, tickets.current_actor(getattr(args, "by", None)), "cli")
         out(args, m, f"Allowed ({m['body']['mode']}). {relay.name_of(root, m['to'])} has been told.")
+    elif sub == "always":
+        _always(args, root, out)
     elif sub == "refresh":
         line = relay.refresh(root)
         out(args, {"ok": True, "result": line}, line)
@@ -1410,3 +1422,32 @@ def send_phone_question(
         raise Refused(
             f"The question is saved on the ticket, but it could not be sent to the phones. {e}"
         ) from None
+
+
+def _always(args, root, out) -> None:
+    """`orch relay always`: the Always list with Take back (message-standard.md §5.5, ORCH-2536)."""
+    from orch import grants
+    from orch.errors import Refused
+
+    by = getattr(args, "by", None)
+    if args.asub == "list":
+        if args.args:
+            raise Refused("orch relay always [--sender <id>] [--all] lists; add and take-back change it.")
+        items = grants.listing(root, args.sender, args.all)
+        out(args, {"items": items}, "\n".join(grants.line(root, g) for g in items) or "No Always given here.")
+    elif args.asub == "add":
+        if len(args.args) != 2:
+            raise Refused("orch relay always add <sender> <action> [--scope workspace|chat:c_…|ticket:t_…]")
+        g = grants.give(root, args.args[0], args.args[1], args.scope, by)
+        out(args, g, "Always given: " + grants.line(root, g).split("  ", 1)[1])
+    else:
+        if len(args.args) != 1:
+            raise Refused("orch relay always take-back <grant id> (see them with: orch relay always)")
+        g = grants.take_back(root, args.args[0], by)
+        out(
+            args,
+            g,
+            "Taken back: "
+            + grants.line(root, g).split("  ", 1)[1].split(", taken back")[0]
+            + ". Next time it asks again.",
+        )

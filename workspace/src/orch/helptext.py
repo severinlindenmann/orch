@@ -264,6 +264,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
         "orch relay start Design weekly-report",
     ),
     "relay allow": ("orch relay allow m_ab12 --once", "orch relay allow m_ab12 --permanent"),
+    "relay always": ("orch relay always", "orch relay always take-back g_3f9a1c2b7d4e8f60"),
     "relay refresh": ("orch relay refresh",),
     "relay download": ("orch relay download m_ab12",),
     "relay group": ("orch relay group list", f'orch relay group say {K} "The draft is ready"'),
