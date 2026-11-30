@@ -624,7 +624,7 @@ def _kv_shape(t: str, code: bool | str = False, test: bool = False) -> bool:
     return True  # a line with that many secret names is not judged one by one: it counts (fail closed)
 
 
-# ORCH-2573 (Fernscout's public app, tests/fixtures/fernscout_mini): in a code file a secret name is often a
+# ORCH-2573 (Fernscout's public app, tests/fixtures/fsmini): in a code file a secret name is often a
 # plain word of the program (`credentials: 'same-origin'`, `const KEY = 'fernscout-mini'`,
 # `authStep = 'start'`, `json!({"token": "nope"})`, `.forKey: "lastUpload"`). A key or token is one random
 # run of letters and digits, never plain words. So a quoted literal in code counts when it has a

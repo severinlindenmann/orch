@@ -1,4 +1,4 @@
-"""ORCH-2573 (Fernscout FERN-12): their public travel app (tests/fixtures/fernscout_mini, MIT) is published
+"""ORCH-2573 (Fernscout FERN-12): their public travel app (tests/fixtures/fsmini, MIT) is published
 whole with `orch publish app`, and every folder of it passes the publish scan: Rust with cookie names and test
 fixtures, JavaScript with key checks, a sign-in step and a storage name, CSS selectors, minified Leaflet, an
 SMTP example in a comment, a test script and the Mini GPS sources. A real literal secret written into any of
@@ -15,7 +15,7 @@ import pytest
 from orch import publish, secretscan
 from orch.errors import Refused
 
-APP = Path(__file__).parent / "fixtures" / "fernscout_mini"
+APP = Path(__file__).parent / "fixtures" / "fsmini"
 LIT = "x9fK2" + "mQ7pL4vR8sT1wZ3"  # a random-looking literal
 
 
@@ -125,7 +125,7 @@ def test_test_files_by_path(name, expected):
         "const KEY = 'fernscout-mini-r2';",
         "r = await fetch(path, { credentials: 'same-origin' });",
         'defaults.set(e, forKey: "lastError")',
-        'let t = Text { signature: "Sevi".into(), translated: false };',
+        'let t = Text { session: "Sevi".into(), translated: false };',
         'sig_cell = cell("28px 32px 28px"),',
         'window.Icon={paths:{"map-pin": "<path d=\\"M20 10c0 4.993-5.539 10.193\\" />"}};',
     ],
