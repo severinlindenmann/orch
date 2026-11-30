@@ -1229,6 +1229,12 @@ def _remaining_parsers(sub, common):
     cli_session.add_parsers(sub, common)
 
 
+def _person_at_terminal() -> bool:
+    from orch import msgtrust
+
+    return msgtrust.current_origin() == "person"
+
+
 def _addon_note(root: Path, q: dict) -> str | None:
     """An answer to an add-on question is only recorded when that add-on is off or not running."""
     owner = str(q.get("kind", "plain")).partition(":")[0]
@@ -2082,6 +2088,14 @@ def run(args: argparse.Namespace) -> None:
         ):  # the answer is saved; a busy run only delays it reaching the agent
             runs_live.pass_answer(root, t["id"], q, who, wait=False)
         note = _addon_note(root, q)
+        if q.get("kind") == "relay:allow" and args.via in (None, "cli") and _person_at_terminal():
+            # ORCH-2530: a person answered the card at a terminal: applied now, in their own process, so the
+            # allow that goes back is theirs (the later automation pass has no terminal, and an allow it sends
+            # for a CLI answer is a helper's, which the other workspace refuses). Answers from the dashboard
+            # or a phone are applied by the next relay pass, as before.
+            with contextlib.suppress(Refused, OSError):
+                if relay.apply_allow_answers(root):
+                    note = None
         _out(
             args,
             history.shown_item(root, t, "questions", q),

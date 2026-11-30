@@ -1,0 +1,635 @@
+"""Workspace-to-workspace messaging end to end (ORCH-2530): flows A-G of the owner's note of 29 Nov.
+
+Three real local workspaces on the local relay, each with the automation add-on and a scripted helper
+(e2e/fixtures/w2w-agent/agent.py) that does only what orch's prompt tells it:
+
+  Management  the owner's manager workspace (hands work out, gets results back)
+  Fernscout   a product workspace (reports bugs, takes tasks)
+  Personal    the owner's private workspace (may write Fernscout, may not hand it tasks)
+
+Nobody passes a message by hand: a person step is only what a person really does (write, allow once/always,
+answer). Every other step is `orch automation run --once` in the workspace, the pass its automation makes by
+itself. Their folders are ~/.orch-test/w2w-<run>-<name>, removed when the run ends."""
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import lib
+from lib import check, scenario, wait_for
+
+M, F, P = "Management", "Fernscout", "Personal"
+AGENT = Path(__file__).parent / "fixtures" / "w2w-agent" / "agent.py"
+
+
+class Net:
+    """The three workspaces of one run, connected and paired."""
+
+    def __init__(self, e):
+        self.e = e
+        self.ids: dict[str, str] = {}
+        self.logs: dict[str, Path] = {}
+        for name in (M, F, P):
+            d = e.tmp.parent / f"w2w-{e.run_id}-{name.lower()}"
+            e.places[name] = d
+            lib.EXTRA_ROOTS.append(d)
+            e.cleanup.append(lambda d=d: shutil.rmtree(d, ignore_errors=True))
+        desc = {M: "Plans the work and hands it out", F: "Builds the Fernscout plant app", P: "Private notes and errands"}
+        for name in (M, F, P):
+            self.ids[name] = e.connect_relay(name, tags=[name.lower(), "w2w"], desc=desc[name])[0]
+            rc, out, err = e.addon_add(name, "automation")
+            check(rc == 0, f"{name}: addon add automation: {(err or out)[-200:]}")
+            e.sh(["orch", "automation", "stop"], cwd=e.ws(name))  # every pass is a step of the scenario
+            self.logs[name] = e.tmp / f"w2w-agent-{name}.log"
+            self.logs[name].write_text("")
+            py = lib.tool_python(e.bin)
+            e.sched_config(name, f'agent = "{py} {AGENT} --log {self.logs[name]} --name {name} {{prompt}}"')
+        i = self.ids
+        both = {"text": True, "files": True, "delegate": True, "start": True}
+        text = {"text": True, "files": False, "delegate": False, "start": False}
+        cur = e.rel.admin.call("GET", "/admin/api/rules").json() or {"rules": []}
+        old = cur.get("rules", [])
+        mine = [{"from": i[M], "to": i[F], **both}, {"from": i[F], "to": i[M], **both},
+                {"from": i[P], "to": i[F], **text}, {"from": i[F], "to": i[P], **text},
+                {"from": i[M], "to": i[P], **text}, {"from": i[P], "to": i[M], **text}]
+        r = e.rel.admin.call("PUT", "/admin/api/rules", {"rules": old + mine})
+        check(r.status == 200, f"set rules: {r}")
+        e.cleanup.append(lambda: e.rel.admin.call("PUT", "/admin/api/rules", {"rules": old}))
+        e.accept_relay_peers()
+
+    # -- steps --
+    def tick(self, ws: str, runs: int = 0) -> None:
+        """One automation pass in `ws` (pull, pass on, start helpers), then wait until its helpers ended."""
+        e = self.e
+        rc, out, err = e.sh(["orch", "automation", "run", "--once"], cwd=e.ws(ws), timeout=180)
+        check(rc == 0, f"{ws}: automation run --once: {(err or out)[-300:]}")
+        wait_for(lambda: not list((e.ws(ws) / ".orch/run/tickets").glob("*.json")), 60, 0.3)
+
+    def log(self, ws: str, kind: str | None = None) -> list[str]:
+        lines = self.logs[ws].read_text().splitlines()
+        return [ln for ln in lines if kind is None or ln.startswith(kind + ": ")]
+
+    def ticket(self, ws: str, tid: str) -> dict:
+        return json.loads((self.e.ws(ws) / ".orch/tickets" / f"{tid}.json").read_text())
+
+    def tickets(self, ws: str) -> list[dict]:
+        return [json.loads(p.read_text()) for p in sorted((self.e.ws(ws) / ".orch/tickets").glob("t_*.json"))]
+
+    def thread(self, ws: str, peer: str) -> list[dict]:
+        """The Chat conversation with `peer` as the person sees it (the dashboard reads the same)."""
+        return self.e.orchj(ws, "chat", "thread", self.ids[peer], "--sync", by="human:e2e")["messages"]
+
+
+def net(e) -> Net:
+    if not hasattr(e, "_w2w"):
+        e._w2w = Net(e)
+    return e._w2w
+
+
+def known(e, ok: bool, ticket: str, what: str) -> str:
+    """A break this suite found that has its own ticket: said in the scenario's result line, never red. When it
+    works again the line says so, and the marker goes."""
+    return "" if ok and not what else (f" [now works, drop the marker: {ticket} {what}]" if ok else f" [known break {ticket}: {what}]")
+
+
+def _allow(n: Net, word: str) -> dict | None:
+    """Fernscout's person answers the one waiting allow card (None: no card waits, the task was allowed
+    before with Always)."""
+    waiting = [t for t in n.tickets(F) if t["status"] == "waiting"
+               and any(q.get("kind") == "relay:allow" and q.get("answer") is None for q in t.get("questions") or [])]
+    if not waiting:
+        return None
+    check(len(waiting) == 1, f"one allow card expected, not {len(waiting)}: {[t['title'] for t in waiting]}")
+    n.e.person(F, "answer", waiting[0]["id"], "q1", word)
+    return waiting[0]
+
+
+def _copy(n: Net, mid: str) -> dict:
+    """Fernscout's ticket for the hand-over message `mid`."""
+    got = [t for t in n.tickets(F) if ((t.get("ext") or {}).get("relay") or {}).get("message") == mid]
+    check(len(got) == 1, f"one Fernscout ticket for the hand-over {mid} expected: {[t['title'] for t in got]}")
+    return got[0]
+
+
+def _hist(t: dict) -> list[str]:
+    return [h["text"] for h in t["history"]]
+
+
+def _state(item: dict) -> str:
+    return (item.get("status") or {}).get("label") or item.get("note") or ""
+
+
+def _hand_over(n: Net, ticket: str, title: str, *checks: str, word: str = "Allow this task") -> tuple[str, dict]:
+    """Management's helper hands a task to Fernscout from `ticket`; Fernscout's person allows it when asked;
+    Fernscout's helper works it. Returns (hand-over message id, Fernscout's ticket)."""
+    e, i = n.e, n.ids
+    args = [x for c in checks for x in ("--check", c)]
+    mid = e.orchj(M, "relay", "delegate", i[F], title, "--text", f"Details for: {title}", *args, "--ticket", ticket,
+                  by="agent:e2e")["id"]
+    n.tick(F)
+    _allow(n, word)
+    n.tick(F)  # the allowed task becomes Fernscout's ticket and its helper works it
+    return mid, _copy(n, mid)
+
+
+@scenario("MSG-A", local_only=True)
+def flow_a(e):
+    """A. Message: Management writes Fernscout (text of several lines with quoted code, then a file); Fernscout's
+    person sees the full text in Chat, the helper gets every line in its session, its answer comes back into the
+    same conversation and onto Management's ticket; a message on a named ticket reaches that ticket's helper;
+    an update note is noted on the ticket it belongs to."""
+    n = net(e)
+    i = n.ids
+    notes = ""
+    t = e.orchj(M, "ticket", "new", "A: plan the Fernscout release")["id"]
+    text = "A1 Hello Fernscout.\nSecond line: look at `scan(path)` in scan.py, it returns None.\nThird line: thanks."
+    mid = e.orchj(M, "relay", "send", i[F], text, "--ticket", t, by="agent:e2e")["id"]
+    n.tick(F)
+    # the person: the whole text in Chat, with where it went
+    got = [m for m in n.thread(F, M) if m["id"] == mid]
+    check(len(got) == 1 and got[0].get("text") == text, f"Fernscout's Chat lacks the full text: {got}")
+    check(_state(got[0]).startswith("Picked up"), f"Fernscout's Chat does not say it was picked up: {got[0]}")
+    # the helper: every line in its session, and it answered
+    seen = [ln for ln in n.log(F, "prompt") if mid in ln]
+    check(seen and all(part in seen[-1] for part in ("A1 Hello Fernscout.", "scan(path)", "Third line: thanks.")),
+          f"Fernscout's helper did not get every line of {mid}: {[s[-300:] for s in seen]}")
+    ans = [ln for ln in n.log(F, "answer") if mid in ln]
+    check(ans and ans[-1].startswith("answer: 0 "), f"Fernscout's helper could not answer {mid}: {ans}")
+    n.tick(M)
+    th = n.thread(M, F)
+    mine = [m for m in th if m["id"] == mid]
+    back = [m for m in th if str(m.get("text", "")).startswith("Answer from Fernscout") and "A1 Hello" in m["text"]]
+    check(mine and _state(mine[0]).startswith("Passed on"), f"Management does not see what happened to {mid}: {mine}")
+    check(len(back) == 1 and th.index(back[0]) > th.index(mine[0]),
+          f"the answer is not in the same conversation, below the message: {[m.get('text') for m in th]}")
+    check(any("Answer from Fernscout" in h for h in _hist(n.ticket(M, t))),
+          f"the answer did not reach Management's ticket {t}: {_hist(n.ticket(M, t))}")
+    check(any(ln.startswith("continue: ") and "Answer from Fernscout" in ln for ln in n.log(M)),
+          "Management's helper did not get the answer in its session")
+
+    # a named ticket: Fernscout's own ticket asks Management; the answer reaches that ticket's helper
+    f2 = e.orchj(F, "ticket", "new", "A: scan fix")["id"]
+    q = e.orchj(F, "relay", "send", i[M], "A2 Which scan mode do you want?\nFast or exact?", "--ticket", f2,
+                by="agent:e2e")["id"]
+    n.tick(M)
+    n.tick(F)
+    check(any("Answer from Management" in h and "A2 Which scan mode" in h for h in _hist(n.ticket(F, f2))),
+          f"Management's answer did not reach Fernscout's ticket {f2}: {_hist(n.ticket(F, f2))}")
+    run = [ln for ln in n.log(F, "prompt") if f2 in ln and "Answer from Management" in ln]
+    check(run, f"the helper of {f2} did not get Management's answer in its session")
+    row = [m for m in n.thread(F, M) if m["id"] == q]
+    check(row and _state(row[0]).startswith("Passed on to"), f"Fernscout does not see where {q} went: {row}")
+
+    # a file
+    f = e.ws(M) / "a-plan.md"
+    f.write_text("# Plan\n\nShip on Friday.\n")
+    fid = e.orchj(M, "relay", "send", i[F], "A3 the plan", "--file", str(f), "--ticket", t, by="agent:e2e")["id"]
+    n.tick(F)
+    row = [m for m in n.thread(F, M) if m["id"] == fid]
+    check(row and (row[0].get("file") or {}).get("name") == "a-plan.md", f"the file is not in Fernscout's Chat: {row}")
+    saved = Path(e.orchj(F, "relay", "download", fid)["path"])
+    check(saved.read_text() == f.read_text(), "the file Fernscout saved is not the file Management sent")
+    check(any(fid in ln and "orch relay download" in ln for ln in n.log(F, "prompt")),
+          "Fernscout's helper was not told about the file and how to save it")
+
+    # an update note: one line on the ticket it belongs to, no helper run for it
+    n.tick(M)  # what is still on its way (the answer to the file) arrives first
+    runs = len(n.log(M, "prompt"))
+    note = e.orchj(F, "relay", "send", i[M], "A4 half way: the scan is fixed, tests run.", "--ticket", f2, "--update",
+                   "note", by="agent:e2e")["id"]
+    n.tick(M)
+    where = [x for x in n.tickets(M) if any("A4 half way" in h for h in _hist(x))]
+    check(len(where) == 1, f"the update note is on no ticket of Management ({len(where)})")
+    check(len(n.log(M, "prompt")) == runs, "an update note started a helper run")
+    # ORCH-2519 (fixed on develop, 29 Nov): the note shows in both conversations
+    check(any(m["id"] == note for m in n.thread(F, M)), "the update note is not in the sender's conversation")
+    check(any(m["id"] == note for m in n.thread(M, F)), "the update note is not in the receiver's conversation")
+    return "text (3 lines, quoted code), answer, named ticket, file and update note all arrived by themselves" + notes
+
+
+@scenario("MSG-B", local_only=True)
+def flow_b(e):
+    """B. A task on an existing ticket: Management hands a task to Fernscout from its ticket; Fernscout's person
+    allows it once; its helper works it; the result (summary and file) comes back to Management's ticket by
+    itself and Management's helper goes on. A later message on the same, already allowed ticket goes straight to
+    Fernscout's helper, with no person."""
+    n = net(e)
+    i = n.ids
+    t = e.orchj(M, "ticket", "new", "B: release notes")["id"]
+    e.orch(M, "check", "add", t, "Use what Fernscout wrote", by="agent:e2e")
+    mid, ft = _hand_over(n, t, "B write the release notes", "Draft the notes", "List the fixes")
+    ft = n.ticket(F, ft["id"])
+    check(ft["status"] == "review" and all(c.get("done") for c in ft["checklist"]) and len(ft["checklist"]) == 2,
+          f"Fernscout's helper did not finish the task: {ft['status']} {ft['checklist']}")
+    n.tick(F)  # Fernscout's next pass tells the result
+    check("Result sent to Management" in _hist(n.ticket(F, ft["id"])),
+          f"Fernscout did not send the result: {_hist(n.ticket(F, ft['id']))[-4:]}")
+    n.tick(M)
+    mt = n.ticket(M, t)
+    hist = _hist(mt)
+    check(any(h.startswith("Message from Fernscout: Finished: B write the release notes") and "finished all 2 tasks" in h
+              for h in hist), f"the result did not come back to Management's ticket: {hist}")
+    check(any(h.startswith("File from Fernscout: result.md") for h in hist), f"the result file did not come back: {hist}")
+    cont = [ln for ln in n.log(M) if ln.startswith("continue: ") and "result: Finished: B write the release notes" in ln]
+    check(cont, "Management's helper was not started with the result")
+    check(mt["status"] == "review" and all(c.get("done") for c in mt["checklist"]),
+          f"Management's helper did not go on with its own task: {mt['status']} {mt['checklist']}")
+    files = [m for m in n.thread(M, F) if (m.get("file") or {}).get("name") == "result.md"]
+    check(files, "the result file is not in Management's conversation")
+    saved = Path(e.orchj(M, "relay", "download", files[-1]["id"])["path"])
+    check("Result from Fernscout" in saved.read_text(), f"the result file's content is wrong: {saved.read_text()[:80]!r}")
+    task = [m for m in n.thread(M, F) if m["id"] == mid]
+    check(task and _state(task[0]) == "Finished", f"Management's conversation does not say the task is finished: {task}")
+    check(sum(1 for h in _hist(n.ticket(F, ft["id"])) if h == "Result sent to Management") == 1 and
+          not [ln for ln in n.log(F, "answer") if "Finished: B write" in ln], "the result was sent or answered twice")
+
+    # more on the same ticket, already allowed: no card, no person
+    cards = sum(1 for x in n.tickets(F) for q in x.get("questions") or [] if q.get("kind") == "relay:allow")
+    more = e.orchj(M, "relay", "send", i[F], "B2 one more thing: add the scan fix to the notes.", "--ticket", t,
+                   by="agent:e2e")["id"]
+    n.tick(F)
+    ft = n.ticket(F, ft["id"])
+    check(any("B2 one more thing" in h for h in _hist(ft)), f"the later message did not reach Fernscout's ticket: {_hist(ft)[-4:]}")
+    check(any(more in ln for ln in n.log(F, "answer")), "Fernscout's helper did not get the later message")
+    check(sum(1 for x in n.tickets(F) for q in x.get("questions") or [] if q.get("kind") == "relay:allow") == cards,
+          "a message on an allowed ticket asked the person again")
+    n.tick(M)
+    check(any("B2 one more thing" in h and "Answer from Fernscout" in h for h in _hist(n.ticket(M, t))),
+          "the answer to the later message did not come back to Management's ticket")
+    return "allowed once, worked, summary and file back on Management's ticket, its helper went on; later message with no person"
+
+
+@scenario("MSG-C", local_only=True)
+def flow_c(e):
+    """C. A NEW ticket in the other workspace. Not allowed by the admin: one clear line, nothing sent. Allowed by
+    the admin: Fernscout's person gets one card (once / always / decline); a declined task says Declined at
+    Management; after Always, Management's next new task is worked with no person and its result comes back."""
+    n = net(e)
+    i = n.ids
+    rc, out, err = e.orch(P, "relay", "delegate", i[F], "C water the plants", "--check", "Do it", by="agent:e2e", ok=False)
+    line = (err or out).strip()
+    check(rc != 0 and line == "Refused: Personal may not send delegate to Fernscout.",
+          f"Personal's refused task is not one clear line: {rc} {line!r}")
+    check(not [x for x in n.tickets(F) if "C water the plants" in json.dumps(x)], "the refused task reached Fernscout")
+
+    # declined
+    t0 = e.orchj(M, "ticket", "new", "C: a task Fernscout declines")["id"]
+    always = e.orchj(M, "relay", "delegate", i[F], "C0 probe", "--ticket", t0, by="agent:e2e")
+    n.tick(F)
+    card = [x for x in n.tickets(F) if ((x.get("ext") or {}).get("relay") or {}).get("allow_message") == always["id"]
+            and x["status"] == "waiting"]
+    if card:  # no Always yet: the person sees exactly one card with the three choices
+        q = card[0]["questions"][0]
+        check(len(card) == 1 and q["options"] == ["Allow this task", "Always allow tasks from Management", "Decline"],
+              f"the allow card: {q.get('options')}")
+        check("C0 probe" in q["text"] and "Management" in q["text"], f"the card does not say what is asked: {q['text']!r}")
+        e.person(F, "answer", card[0]["id"], "q1", "Decline")
+        n.tick(F)
+        n.tick(M)
+        row = [m for m in n.thread(M, F) if m["id"] == always["id"]]
+        check(row and _state(row[0]) == "Declined", f"Management does not see that the task was declined: {row}")
+        check(n.ticket(F, card[0]["id"])["status"] == "dropped", "the declined task's ticket is not dropped")
+
+    # always
+    t1 = e.orchj(M, "ticket", "new", "C: first new task")["id"]
+    mid1, ft1 = _hand_over(n, t1, "C1 count the plants", "Count them", word="Always allow tasks from Management")
+    n.tick(M)  # Management gets the standing allow
+    row = [m for m in n.thread(M, F) if m["id"] == mid1]
+    check(row and _state(row[0]) in ("Allowed", "Finished"), f"Management does not see that its task was allowed: {row}")
+    cards = sum(1 for x in n.tickets(F) for q in x.get("questions") or [] if q.get("kind") == "relay:allow")
+    t2 = e.orchj(M, "ticket", "new", "C: second new task")["id"]
+    mid2 = e.orchj(M, "relay", "delegate", i[F], "C2 photograph the plants", "--check", "Take the photos", "--ticket",
+                   t2, by="agent:e2e")["id"]
+    n.tick(F)
+    ft2 = _copy(n, mid2)
+    check(sum(1 for x in n.tickets(F) for q in x.get("questions") or [] if q.get("kind") == "relay:allow") == cards,
+          "after Always, a new task asked Fernscout's person again")
+    check(n.ticket(F, ft2["id"])["status"] == "review", f"after Always, the new task was not worked: {ft2['status']}")
+    check(ft2["title"] == "From Management: C2 photograph the plants", f"the new ticket's title: {ft2['title']!r}")
+    n.tick(F)
+    n.tick(M)
+    for t, title in ((t1, "C1 count the plants"), (t2, "C2 photograph the plants")):
+        check(any(h.startswith(f"Message from Fernscout: Finished: {title}") for h in _hist(n.ticket(M, t))),
+              f"the result of '{title}' did not come back: {_hist(n.ticket(M, t))}")
+    row = [m for m in n.thread(M, F) if m["id"] == mid2]
+    check(row and _state(row[0]) == "Finished", f"Management's conversation does not say the new task is finished: {row}")
+    return "not allowed: one line; one card (once / always / decline); Declined shown; after Always a new task runs and reports back alone"
+
+
+@scenario("MSG-D", local_only=True)
+def flow_d(e):
+    """D. Phone (the relay's phone API; the app itself runs in the iOS Simulator job, W2WPhoneE2ETests): the person
+    writes Management from the phone and gets the helper's answer; a topic from the phone becomes a ticket whose
+    task Management hands to Fernscout; the person answers a question on the phone; the result of the handed-over
+    task comes back and the ticket's result shows on the phone."""
+    from scenarios_people import _pair
+    from scenarios_phone_v3 import listing, ph_call, send
+
+    n = net(e)
+    i = n.ids
+    ph = _pair(e, i[M], "Owner iPhone")
+    e.orch(M, "relay", "refresh")
+
+    def texts(tid=None):
+        return [(x["message"].get("ticket"), x["message"]["body"].get("text"), (x["message"]["body"].get("update") or {}).get("kind"))
+                for x in listing(e, ph, limit=100)["items"] if x["message"]["from"] == i[M] and (tid is None or x["message"].get("ticket") == tid)]
+
+    check(send(e, ph, i[M], text="D1 are you there?", general=True).status == 201, "phone text to Management")
+    n.tick(M)
+    check(any(str(x[1]).startswith("Answer from Management") and "D1 are you there?" in x[1] for x in texts()),
+          f"the phone did not get the helper's answer: {texts()[:6]}")
+
+    before = {x["id"] for x in n.tickets(M)}
+    check(send(e, ph, i[M], text="D2 please get the plant list from Fernscout").status == 201, "phone topic")
+    n.tick(M)
+    made = [x for x in n.tickets(M) if x["id"] not in before and not x.get("general")]
+    check(len(made) == 1, f"the phone topic did not become one ticket: {[x['title'] for x in made]}")
+    t = made[0]["id"]
+    e.orch(M, "check", "add", t, "Send the person the plant list", by="agent:e2e")
+    mid, ft = _hand_over(n, t, "D make the plant list", "List the plants")
+    e.orch(M, "ask", t, "D3 send the list to the team too?", "--option", "Yes", "--option", "No", "--recommend", "Yes",
+           "--phone", by="agent:e2e")
+    qs = [q for q in ph_call(e, ph, "GET", "/v1/phone/questions").json()["items"] if q["message"].get("ticket") == t]
+    check(len(qs) == 1, f"the question is not on the phone: {qs}")
+    a = ph_call(e, ph, "POST", "/v1/phone/answer", {"question_message_id": qs[0]["message"]["id"], "answer": "Yes"})
+    check(a.status == 201, f"the phone's answer: {a}")
+    n.tick(F)  # Fernscout tells its result
+    n.tick(M)  # the answer and the result arrive; Management's helper goes on
+    mt = n.ticket(M, t)
+    q = mt["questions"][0]
+    check(q.get("answer") == "Yes" and q.get("via") == "phone", f"the phone's answer is not on the ticket: {q}")
+    check(any(h.startswith("Message from Fernscout: Finished: D make the plant list") for h in _hist(mt)),
+          f"the handed-over task's result did not come back: {_hist(mt)[-6:]}")
+    check(mt["status"] == "review", f"Management's ticket is not in Review after the result: {mt['status']}")
+    def told():
+        n.tick(M)  # a pass after the finish tells the phone
+        return any(k == "result" for _, _, k in texts(t))
+
+    check(wait_for(told, 60, 2), f"the ticket's result did not reach the phone: {texts(t)[:8]}")
+    return "phone text answered; phone topic -> ticket -> task for Fernscout -> result back -> result on the phone; question answered on the phone"
+
+
+@scenario("MSG-E", local_only=True)
+def flow_e(e):
+    """E. People: two people in Fernscout, each with a phone. Lea's text is answered on Lea's phone only; a
+    question on a task from Management is refused from Lea (she may only write) and counts from Max (he may
+    decide); the task then finishes and its result goes back to Management."""
+    from scenarios_people import _pair
+    from scenarios_phone_v3 import listing, ph_call, send
+
+    n = net(e)
+    i = n.ids
+    lea, mx = _pair(e, i[F], "Lea phone"), _pair(e, i[F], "Max phone")
+    e.orch(F, "relay", "refresh")
+    e.person(F, "people", "on", "--name", "Sev")
+    e.person(F, "people", "add", "Lea")
+    e.person(F, "people", "add", "Max", "--rights", "write,decide")
+    e.person(F, "people", "tie", lea[0], "Lea")
+    e.person(F, "people", "tie", mx[0], "Max")
+    people = {p["name"]: p["id"] for p in json.loads((e.ws(F) / ".orch/local/people.json").read_text())["people"]}
+
+    def texts(ph):
+        return [str(x["message"]["body"].get("text")) for x in listing(e, ph, limit=100)["items"]]
+
+    check(send(e, lea, i[F], text="E1 Lea here: how many plants are checked?", general=True).status == 201, "Lea's text")
+    n.tick(F)
+    check(any(x.startswith("Answer from Fernscout") and "E1 Lea here" in x for x in texts(lea)),
+          f"Lea did not get the answer on her phone: {texts(lea)[:5]}")
+    check(not any("E1 Lea here" in x for x in texts(mx)), f"the answer to Lea reached Max's phone: {texts(mx)[:5]}")
+
+    t = e.orchj(M, "ticket", "new", "E: plant report")["id"]
+    mid, ft = _hand_over(n, t, "E write the plant report", "Write it")
+    fid = ft["id"]
+    e.orch(F, "ticket", "status", fid, "active", by="agent:e2e")  # the helper has a question after all
+    e.orch(F, "ask", fid, "E2 include the sick plants?", "--option", "Yes", "--option", "No", "--recommend", "Yes",
+           "--phone", by="agent:e2e")
+
+    def card(ph):
+        qs = [q for q in ph_call(e, ph, "GET", "/v1/phone/questions").json()["items"] if q["message"].get("ticket") == fid]
+        check(qs, f"the question is not on the phone {ph[0]}")
+        return qs[0]["message"]["id"]
+
+    check(ph_call(e, lea, "POST", "/v1/phone/answer", {"question_message_id": card(lea), "answer": "No"}).status == 201,
+          "the relay takes Lea's answer (the workspace decides)")
+    n.tick(F)
+    q = [x for x in n.ticket(F, fid)["questions"] if x["text"].startswith("E2")][0]
+    check(q.get("answer") is None, f"Lea may only write, but her answer was taken: {q}")
+    check(ph_call(e, mx, "POST", "/v1/phone/answer", {"question_message_id": card(mx), "answer": "Yes"}).status == 201,
+          "Max's answer")
+    n.tick(F)
+    q = [x for x in n.ticket(F, fid)["questions"] if x["text"].startswith("E2")][0]
+    check((q.get("answer"), q.get("answered_by"), q.get("via")) == ("Yes", "human:" + people["Max"], "phone"),
+          f"Max's answer did not count as Max's: {q}")
+    e.orch(F, "ticket", "status", fid, "review", by="agent:e2e")  # the helper finishes with the answer
+    n.tick(F)
+    n.tick(M)
+    check(any(h.startswith("Message from Fernscout: Finished: E write the plant report") for h in _hist(n.ticket(M, t))),
+          f"the result did not go back to Management: {_hist(n.ticket(M, t))[-5:]}")
+    return "Lea's text answered on her phone only; her answer refused, Max's counts; the result went back to Management"
+
+
+@scenario("MSG-F", local_only=True)
+def flow_f(e):
+    """F. Failure, nothing lost: Fernscout offline (messages wait and arrive in order, Management sees Sent, then
+    where they went); the relay down (Not sent yet, in the outbox, goes out by itself, once); Fernscout's helper
+    dead (its person is told, Management hears Not started, and the result still comes after a new start)."""
+    import subprocess
+
+    from scenarios_v2 import _restart_relay
+
+    n = net(e)
+    i = n.ids
+    notes = ""
+    t = e.orchj(M, "ticket", "new", "F: things that go wrong")["id"]
+
+    # 1. Fernscout offline: nothing pulls there
+    ids = [e.orchj(M, "relay", "send", i[F], f"F1 offline message {k}", "--ticket", t, by="agent:e2e")["id"] for k in (1, 2, 3)]
+    n.tick(M)
+    rows = {m["id"]: _state(m) for m in n.thread(M, F)}
+    check(all(rows.get(x) == "Sent" for x in ids), f"while Fernscout is offline its messages do not say Sent: {[rows.get(x) for x in ids]}")
+    n.tick(F)
+    got = [m.get("text") for m in n.thread(F, M) if str(m.get("text", "")).startswith("F1 offline message")]
+    check(got == [f"F1 offline message {k}" for k in (1, 2, 3)], f"after Fernscout came back: {got}")
+    n.tick(M)
+    rows = {m["id"]: _state(m) for m in n.thread(M, F)}
+    check(all(str(rows.get(x)).startswith("Passed on") for x in ids), f"Management does not see where they went: {[rows.get(x) for x in ids]}")
+
+    # 2. the relay is down
+    binary, env = _restart_relay(e)
+    e.rel.proc.terminate()
+    e.rel.proc.wait(timeout=15)
+    try:
+        rc, out, err = e.orch(M, "relay", "send", i[F], "F2 sent while the relay is down", "--ticket", t, by="agent:e2e", ok=False)
+        check(rc == 0 and out.startswith("Not sent yet - the relay can't be reached."), f"what Management is told: {rc} {out[:160]!r} {err[:160]!r}")
+        down = [m for m in n.thread(M, F) if m.get("text") == "F2 sent while the relay is down"]
+        check(down and _state(down[0]) == "Not sent yet", f"the conversation does not say Not sent yet: {down}")
+        def waits():
+            return [m for m in e.orchj(M, "relay", "outbox")["waiting"] if m["to"] == i[F] and m["type"] == "text"]
+
+        check(len(waits()) == 1, f"the message is not in the outbox: {waits()}")
+        rc, out, err = e.sh(["orch", "automation", "run", "--once"], cwd=e.ws(M), timeout=180)
+        check(rc == 0, f"Management's automation pass fails while the relay is down: {(err or out)[-200:]}")
+        check(len(waits()) == 1, f"the message left the outbox while the relay was down: {waits()}")
+    finally:
+        log = open(e.tmp / "relay-w2w.log", "w")
+        e.rel.proc = subprocess.Popen([binary], env=env, stdout=log, stderr=log, cwd=e.tmp)
+        e.pids.append(e.rel.proc.pid)
+    check(lib.wait_http(e.rel.url + "/health", 30), "the relay did not come back")
+    n.tick(M)
+    check(not waits(), "the message did not go out by itself when the relay was back")
+    n.tick(F)
+    got = [m for m in n.thread(F, M) if m.get("text") == "F2 sent while the relay is down"]
+    check(len(got) == 1, f"the message arrived {len(got)} times")
+
+    # 3. Fernscout's helper is dead
+    die = e.tmp / "w2w-helper-dead"
+    die.write_text("x")
+    t3 = e.orchj(M, "ticket", "new", "F: a task while the helper is dead")["id"]
+    mid = e.orchj(M, "relay", "delegate", i[F], "F3 repot the fern", "--check", "Repot it", "--ticket", t3, by="agent:e2e")["id"]
+    try:
+        for step in range(3):  # pull (card), the person allows, the helper cannot start, Fernscout tells
+            rc, out, err = e.sh(["orch", "automation", "run", "--once"], cwd=e.ws(F), env={"W2W_AGENT_DIE": str(die)}, timeout=180)
+            check(rc == 0, f"Fernscout's pass with a dead helper: {(err or out)[-200:]}")
+            wait_for(lambda: not list((e.ws(F) / ".orch/run/tickets").glob("*.json")), 60, 0.3)
+            if step == 0:
+                _allow(n, "Allow this task")
+        ft = _copy(n, mid)
+        check(ft["status"] == "waiting" and (ft.get("waiting_on") or {}).get("start") is True,
+              f"Fernscout's ticket does not say its helper could not start: {ft['status']} {ft.get('waiting_on')}")
+        needs = e.orch(F, "needs", ok=False)[1]
+        check("Helper could not start: From Management: F3 repot the fern" in needs, f"Fernscout's person is not told: {needs[-400:]}")
+        check("Told Management: the helper could not start" in _hist(ft), f"Fernscout did not tell Management: {_hist(ft)[-4:]}")
+        n.tick(M)
+        check(any(h.startswith("Message from Fernscout: Not started: F3 repot the fern") for h in _hist(n.ticket(M, t3))),
+              f"Management's ticket does not say the task was not started: {_hist(n.ticket(M, t3))}")
+        row = [m for m in n.thread(M, F) if m["id"] == mid]
+        check(row and _state(row[0]) == "Not started", f"Management's conversation does not say Not started: {row}")
+        check(any(ln.startswith("continue: ") and "failure: Not started: F3" in ln for ln in n.log(M)),
+              "Management's helper was not started with the news (the task is handed back to it)")
+    finally:
+        die.unlink(missing_ok=True)
+    # the person starts it again: the result still comes
+    e.person(F, "run", "start", ft["id"])
+    wait_for(lambda: not list((e.ws(F) / ".orch/run/tickets").glob("*.json")), 60, 0.3)
+    check(n.ticket(F, ft["id"])["status"] == "review", f"after a new start the task was not worked: {n.ticket(F, ft['id'])['status']}")
+    n.tick(F)
+    n.tick(M)
+    check(any(h.startswith("Message from Fernscout: Finished: F3 repot the fern") for h in _hist(n.ticket(M, t3))),
+          f"the result did not come after the new start: {_hist(n.ticket(M, t3))[-4:]}")
+    row = [m for m in n.thread(M, F) if m["id"] == mid]
+    check(row and _state(row[0]) == "Finished", f"Management's conversation does not say Finished after the new start: {row}")
+    # 4. no phone is paired with Personal: a message "to the phones" reaches nobody
+    rc, out, err = e.orch(P, "relay", "send", "phones", "F4 hello phone", by="agent:e2e", ok=False)
+    notes += known(e, "Message sent to the phones." not in out, "ORCH-2550",
+                   "a workspace with no paired phone is told its message was sent to the phones")
+    return "offline: waits, in order; relay down: Not sent yet, then once; dead helper: person told, Management hears Not started, result after a new start" + notes
+
+
+@scenario("MSG-G", local_only=True)
+def flow_g(e):
+    """G. Visible: after a text, its answer, a file, a hand-over and its result, the conversation in Chat (what
+    the dashboard's Chat and Relay tab read) lists each one on both sides, oldest first and newest at the bottom,
+    each saying what happened to it; the Relay tab's recent messages say the same."""
+    n = net(e)
+    i = n.ids
+    notes = ""
+    t = e.orchj(M, "ticket", "new", "G: everything in one conversation")["id"]
+    e.orch(M, "check", "add", t, "Read the result", by="agent:e2e")
+    m1 = e.orchj(M, "relay", "send", i[F], "G1 the first message", "--ticket", t, by="agent:e2e")["id"]
+    n.tick(F)
+    n.tick(M)
+    f = e.ws(M) / "g-list.md"
+    f.write_text("# List\n\n- fern\n- moss\n")
+    m2 = e.orchj(M, "relay", "send", i[F], "G2 the list", "--file", str(f), "--ticket", t, by="agent:e2e")["id"]
+    n.tick(F)
+    n.tick(M)
+    m3, ft = _hand_over(n, t, "G3 sort the list", "Sort it")
+    n.tick(F)
+    n.tick(M)
+    n.tick(F)
+
+    def rows(ws, peer):
+        return [m for m in n.thread(ws, peer) if m["id"] in want or "G1 the first" in str(m.get("text")) or "G2 the list" in str(m.get("text"))]
+
+    want = {m1, m2, m3}
+    mth, fth = n.thread(M, F), n.thread(F, M)
+    for name, th in (("Management", mth), ("Fernscout", fth)):
+        ids = [m["id"] for m in th]
+        check(want <= set(ids), f"{name}'s conversation lacks {sorted(want - set(ids))}")
+        pos = [ids.index(x) for x in (m1, m2, m3)]
+        check(pos == sorted(pos), f"{name}'s conversation is not oldest first, newest at the bottom: {pos}")
+        ans = [k for k, m in enumerate(th) if str(m.get("text", "")).startswith("Answer from Fernscout") and "G1 the first" in m["text"]]
+        check(len(ans) == 1 and ids.index(m1) < ans[0] < ids.index(m3), f"{name}: the answer is not between its message and the later ones: {ans}")
+        stamps = [m.get("at") for m in th]  # when it was sent here or arrived here: the order a person reads
+        bad = [(th[k - 1].get("at"), th[k - 1].get("shown_at"), str(th[k - 1].get("text"))[:30], th[k].get("at"),
+                th[k].get("shown_at"), str(th[k].get("text") or th[k].get("task") or th[k].get("file"))[:40])
+               for k in range(1, len(th)) if stamps[k] < stamps[k - 1]]
+        check(not bad, f"{name}'s conversation is not in time order: {bad}")
+    by = {m["id"]: m for m in mth}
+    check(_state(by[m1]).startswith("Passed on to "), f"G1 at Management: {by[m1]}")
+    check(_state(by[m2]).startswith("Passed on to "), f"G2 (file) at Management: {by[m2]}")
+    check(_state(by[m3]) == "Finished", f"G3 (hand-over) at Management: {by[m3]}")
+    back = [m for m in mth if (m.get("file") or {}).get("name") == "result.md" and m.get("at") >= by[m3]["at"]]
+    check(back and _state(back[-1]).startswith("Picked up"), f"the result file is not in Management's conversation with where it went: {back}")
+    fby = {m["id"]: m for m in fth}
+    for mid, what in ((m1, "G1"), (m2, "G2 (file)")):
+        st = fby[mid]
+        check(_state(st).startswith("Picked up") and any(d.get("label") == "Helper" and str(d.get("value", "")).startswith("Run ")
+                                                         for d in st.get("detail") or []) or _state(st).startswith("Picked up · Chat"),
+              f"{what} at Fernscout does not say which ticket and helper run took it: {st}")
+    # the Relay tab says the same about each
+    recent = next(b for b in e.orchj(M, "relay", "view")["blocks"] if b.get("title") == "Recent messages")
+    chips = {(it.get("subtitle") or "").split(" · ", 1)[-1]: [c["label"] for c in it.get("chips") or []] for it in recent["items"]}
+    check(any("Finished" in v for k, v in chips.items() if "G3 sort the list" in k), f"the Relay tab does not say the hand-over is finished: {chips}")
+    check(any(str(c).startswith("Passed on to") for k, v in chips.items() if "G1 the first message" in k for c in v),
+          f"the Relay tab does not say where G1 went: {chips}")
+    result_text = [m for m in mth if "Finished: G3 sort the list" in str(m.get("text"))]
+    notes += known(e, bool(result_text), "ORCH-2549", "the result's own text is on the ticket and in Show updates, not in the conversation")
+    notes += known(e, "status" in fby[m3] or "note" in fby[m3] and "decide" not in str(fby[m3].get("note", "")), "ORCH-2549",
+                   "the receiver's conversation does not say what became of a task it got")
+    return "text, answer, file, hand-over and result file on both sides, in order, each with what happened to it" + notes
+
+
+@scenario("MSG-SIM", local_only=True)
+def sim(e):
+    """The harness of the phone run in the iOS Simulator (W2WPhoneE2ETests, the w2w-phone workflow; never a
+    pass/fail test and only by name). The three workspaces on the local relay plus an invitation for a phone
+    paired with Management, then host steps from the control folder until ctl/stop (scenarios_sim.serve).
+    Host steps see: e, S, n (the Net), ids, M, F, P, tick(ws), hand_over(ticket, title, *checks), info."""
+    import os
+
+    from scenarios_sim import serve
+
+    ctl = Path(os.environ.get("E2E_SIM_CTL") or e.tmp / "ctl")
+    ctl.mkdir(parents=True, exist_ok=True)
+    n = net(e)
+    r = e.rel.admin.call("POST", "/admin/api/phones", {"name": "Simulator phone", "workspaces": [n.ids[M]]})
+    check(r.status == 201, f"add phone: {r}")
+    info = {"link": r.json()["link"], "relay": e.rel.url, "ws": n.ids[M], "ids": n.ids, "tmp": str(e.tmp),
+            "pid": os.getpid()}
+    (ctl / "info.json").write_text(json.dumps(info))
+
+    def diag(ws: str = M) -> str:
+        """What a failed step of the walk needs to be understood from its message alone: the workspace's
+        tickets, its contacts (accepted or not), what its last pull said and the newest messages at the relay."""
+        d: dict = {"tickets": [(t["id"], t.get("title"), t.get("status"), bool(t.get("general"))) for t in n.tickets(ws)]}
+        for key, args in (("inbox", ("relay", "inbox")), ("contacts", ("relay", "contacts", "list", "--json"))):
+            try:
+                rc, out, err = e.orch(ws, *args)
+                d[key] = (out + err)[-900:]
+            except Exception as x:  # noqa: BLE001 - a diagnosis never fails the step that asks for it
+                d[key] = f"failed: {x}"
+        try:
+            items = e.rel.admin.call("GET", "/admin/api/messages").json()
+            items = items.get("items", items) if isinstance(items, dict) else items
+            d["relay"] = [{k: m.get(k) for k in ("id", "from", "to", "type", "ticket", "state", "status") if m.get(k)}
+                          | {"text": str((m.get("body") or {}).get("text"))[:60]} for m in (list(items)[:6] + list(items)[6:][-6:])]
+        except Exception as x:  # noqa: BLE001
+            d["relay"] = f"failed: {x}"
+        return json.dumps(d)[:4000]
+
+    scope = {"e": e, "S": {}, "n": n, "ids": n.ids, "M": M, "F": F, "P": P, "info": info, "tick": n.tick, "json": json,
+             "diag": diag,
+             "hand_over": lambda ticket, title, *checks: _hand_over(n, ticket, title, *checks)}
+    return serve(ctl, scope)

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: "scenario id, comma list, group letter (W A P R M F) or all"
+        description: "scenario id, comma list, group letter (W A P R M F), all, or MSG-PHONE (the phone walk in the iOS Simulator)"
         default: all
       catch_up:
         description: "started by scripts/ci_catch_up.py for a nightly GitHub dropped (read like the nightly)"
@@ -43,10 +43,17 @@ jobs:
           EDGE_RUNNER: ${{ vars.EDGE_RUNNER }}
           STATUS_TOKEN: ${{ secrets.MAC_RUNNER_STATUS_TOKEN }}
         run: python3 scripts/edge_route.py
+  # ORCH-2530: the phone walk of the workspace-to-workspace suite (iOS Simulator, mobile.yml with w2w) by name: scenario
+  # MSG-PHONE. Nightly it runs from its own workflow; here it can be started on any branch.
+  phone:
+    if: ${{ inputs.scenario == 'MSG-PHONE' }}
+    uses: ./.github/workflows/mobile.yml
+    with:
+      w2w: true
   e2e:
     needs: route
     # a failed route (checkout, timeout) never skips the run: GitHub's machines
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && inputs.scenario != 'MSG-PHONE' }}
     # The full run is two jobs (ORCH-2399): one job with every scenario no longer fits the 60 minutes (release 52:
     # A24 alone took 1325 s and run 46079037055 was cut with no scenario red). 1/2 is `rest`, 2/2 is `long` (the
     # scenarios that take minutes each, e2e/parts.py); together they are exactly `all`. A named scenario is one job.

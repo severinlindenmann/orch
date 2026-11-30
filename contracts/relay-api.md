@@ -86,6 +86,25 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
 - A receipt is not an answer. The sender's orch asks its own person once (a ticket question, three options) when a
   text or file about an open ticket has had no answer from that workspace for 3 days.
 
+### Result of a handed-over task (ORCH-2530)
+
+No new route, no new field: what became of a `delegate` or `start` goes back as ordinary messages the receiving
+workspace's orch sends by itself, each with `reply_to` = the id of the hand-over message and `ticket` = the receiver's
+own ticket (message.schema.json, unchanged).
+
+- Finished (the receiver's ticket reaches Review or Done): the files its helper marked as result (at most 3, 10 MB
+  each, only when the pair's rule lets files through) as `file` messages, then one `text` with
+  `body.update.kind = "result"` whose first line is `Finished: <the task's title as it was handed over>`, then the
+  ticket's summary. Once per finish; a ticket opened again tells its next finish with new ids. The ids are the same
+  for a second try of the same finish, so the relay drops a repeat.
+- The helper there could not start: one `text` with `body.update.kind = "failure"`, first line
+  `Not started: <title>`. Once per finish.
+- The sender passes both on to the ticket the task was handed over from (as any `result` or `failure` text: its
+  helper is started with it) and shows the task as `Finished` or `Not started`; after the `allow` for the task it
+  shows `Allowed`. An older sender shows the text on its ticket and keeps `Waiting for <name>` or `Sent`.
+- Only for a hand-over message that is in the receiver's own inbox, of type `delegate` or `start`, from exactly
+  the workspace the result goes to. The words are data (R3.2).
+
 ### Signing key (ORCH-1200; signed messages design, ORCH-1027)
 
 Each workspace makes its own Ed25519 key pair on `orch relay connect` (or once on the next relay command of a workspace
