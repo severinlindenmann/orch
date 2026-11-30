@@ -507,16 +507,31 @@ def test_setup_says_ready_when_tmux_is_there_and_how_to_get_it_when_not(ws, monk
     monkeypatch.setattr(runs_live, "tmux_bin", lambda: None)
     monkeypatch.setattr(runs_live.os, "name", "posix")
     monkeypatch.setattr(runs_live, "tmux_how", lambda: "brew install tmux")
+    monkeypatch.setattr(runs_live, "install_tmux", lambda: False)  # the install did not get it
     assert cli.main(["setup"]) == 2
     said = capsys.readouterr()
     assert said.out == ""
-    assert said.err == "Refused: No helper starts until tmux is installed: brew install tmux\n"
+    assert said.err == (
+        "Installing tmux (a helper's live terminal runs in it): brew install tmux\n"
+        "Refused: No helper starts until tmux is installed: brew install tmux\n"
+    )
     assert cli.main(["setup", "--json"]) == 2
     assert json.loads(capsys.readouterr().out) == {
         "error": "No helper starts until tmux is installed: brew install tmux"
     }
     import argparse
 
+    missing = runs_live.tmux_missing
+    got = []  # ORCH-2579: an updated computer without tmux gets it here, the way the installer does
+    monkeypatch.setattr(runs_live, "install_tmux", lambda: got.append(1) or True)
+    monkeypatch.setattr(runs_live, "tmux_missing", lambda r: None if got else "no tmux")
+    assert cli.main(["setup"]) == 0 and got == [1]
+    said = capsys.readouterr()
+    assert said.out == "ready (tmux installed).\n" and "brew install tmux" in said.err
+    got.clear()
+    assert cli.main(["setup", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ready": True, "installed": "tmux"}
+    monkeypatch.setattr(runs_live, "tmux_missing", missing)
     monkeypatch.setattr(runs_live.os, "name", "nt")  # Windows has no tmux and stays as it is
     assert cli._setup(argparse.Namespace(json=False), root) == 0
     monkeypatch.undo()
