@@ -240,3 +240,30 @@ def test_a_bad_typed_name_in_the_file_is_dropped(proj):
     tickets.apply_op(proj, tid, bad_name, by=YOU)
     (row,) = ticketchats.chats(proj)
     assert "by_name" not in row["last"]
+
+
+def test_a_finished_ticket_asks_nothing_in_chat(proj):
+    """Report r-1130-1253-ws: Chat said 'Needs you' for Done and Dropped tickets with a question left open,
+    while Home and Review (counts.needs_you) did not count them."""
+    done = _ticket(proj, "Security review")
+    tickets.ask(proj, done, "Merge it?", ["Yes", "No"], "Yes", AGENT)
+    _say(proj, done, AGENT, "Reviewed, ok.", "2026-11-10T09:00:00+00:00")
+    dropped = _ticket(proj, "Invoice export")
+    tickets.ask(proj, dropped, "Which format?", ["CSV", "PDF"], "CSV", AGENT)
+    tickets.set_status(proj, done, "done", YOU)
+    tickets.set_status(proj, dropped, "dropped", YOU)
+    rows = {r["id"]: r for r in ticketchats.chats(proj)}
+    assert dropped not in rows  # no chat line and no open question: not a ticket chat
+    assert rows[done]["open_questions"] == 0 and rows[done]["last"]["kind"] == "line"
+
+
+def test_a_parked_ticket_asks_nothing_in_chat_until_it_comes_back(proj):
+    """ORCH-2431: a ticket that waits on a time asks nothing now; its question shows, without Needs you."""
+    tid = _ticket(proj, "Later: companion")
+    tickets.ask(proj, tid, "Which menu?", ["A", "B"], "A", AGENT)
+    tickets.wait(proj, tid, "2999-01-01T09:00:00Z", None, YOU)
+    (row,) = ticketchats.chats(proj)
+    assert row["open_questions"] == 0 and row["last"]["text"] == "Which menu?"
+    tickets.wait(proj, tid, None, None, YOU, clear=True)
+    (row,) = ticketchats.chats(proj)
+    assert row["open_questions"] == 1

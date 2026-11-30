@@ -20,6 +20,7 @@ from orch.errors import Refused
 READER_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 DEFAULT_READER = "you"
 LAST_CLIP = 160
+FINISHED = ("done", "dropped")
 # Lines written before core put chat_message on every line (the same cut as the dashboard's
 # mobile.is_chat_entry): only a person's dashboard line counts then; a later line without the flag never.
 CHAT_FLAG_SINCE = "2026-11-08T14:15:00+00:00"
@@ -101,9 +102,17 @@ def from_other_workspace(e: dict, peers: set[str]) -> bool:
     return e.get("via") == "relay" and e.get("by") in peers
 
 
-def _row(root: Path, t: dict, mark: dict | None, peers: set[str] | None = None) -> dict | None:
+def _row(
+    root: Path, t: dict, mark: dict | None, peers: set[str] | None = None, parked: bool = False
+) -> dict | None:
     lines = _chat_lines(root, t)
-    asks = [q for q in _open_questions(t) if isinstance(q.get("text"), str)]
+    # report r-1130-1253-ws: a finished ticket asks nothing (its open questions close with it), and a parked
+    # one asks nothing until it comes back (ORCH-2431), as the one Needs you number (counts.needs_you)
+    asks = (
+        []
+        if t.get("status") in FINISHED
+        else [q for q in _open_questions(t) if isinstance(q.get("text"), str)]
+    )
     if not lines and not asks:
         return None
     # a question from before asked_at existed falls back to when the ticket was made: a fixed time, so a later
@@ -146,7 +155,7 @@ def _row(root: Path, t: dict, mark: dict | None, peers: set[str] | None = None) 
             "text": _clip(last["text"]),
         },
         "lines": len(lines),
-        "open_questions": len(asks),
+        "open_questions": 0 if parked else len(asks),
         "unread": unread,
     }
 
@@ -154,7 +163,7 @@ def _row(root: Path, t: dict, mark: dict | None, peers: set[str] | None = None) 
 def chats(root: Path, reader: str | None = None) -> list[dict]:
     """Every ticket with chat lines or an open question, newest first (last line or question), with an unread
     count for `reader`. Hidden tickets (the workspace Chat, Manager, sessions) are not ticket chats."""
-    from orch import ticketindex
+    from orch import parked, ticketindex
 
     marks = reads(root, reader)
     peers: dict[str, set[str]] = {}
@@ -165,9 +174,11 @@ def chats(root: Path, reader: str | None = None) -> list[dict]:
     except Exception:  # noqa: BLE001 - an unreadable group file never hides the chat list
         peers = {}
     out = []
+    status_of, now = parked.lookup(ticketindex.rows(root)), parked._now()
     # only tickets with a chat line or an open question are read (ORCH-1621: every ticket was, 2 s at 10,000)
     for t in ticketindex.load_where(root, lambda r: bool(r.get("chat_lines") or r.get("questions_open"))):
-        row = _row(root, t, marks.get(t["id"]), peers.get(t["id"]))
+        resting = bool(parked.why(t, now, status_of))
+        row = _row(root, t, marks.get(t["id"]), peers.get(t["id"]), parked=resting)
         if row:
             out.append(row)
     out.sort(key=lambda r: (r["last_at"], r["id"]), reverse=True)
