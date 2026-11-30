@@ -1,7 +1,7 @@
 # orch-relay API (v1)
 
 Base: `https://relay.severin.io` (reverse proxy → `<private-network IP>:8103`). JSON in, JSON out.
-Messages follow `message.schema.json` (`orch.msg/1`). Times, IDs, errors and lists follow `common.md`.
+Messages follow `message.schema.json` (`orch.msg/1`). The proposed v2 for every chat (one envelope, kinds message / request / command / state, per-action rights, one state everywhere) is `message-standard.md`; v1 stays valid until its adapters are in place. Times, IDs, errors and lists follow `common.md`.
 
 **Workspace auth:** `X-Orch-Workspace: ws_…` + `Authorization: Bearer orn_<43 chars>`.
 **Phone auth:** `X-Orch-Phone: ph_…` + `Authorization: Bearer orn_<43 chars>`.

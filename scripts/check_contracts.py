@@ -28,6 +28,7 @@ SKIP_DIRS = {"node_modules", ".venv", "target", "build", "__pycache__", ".git"}
 NO_CONSUMER = {
     "human-proof-v1": "human-proof was removed (docs/decisions.md 2026-11-15); only validate.py reads it (#3070)",
     "screen-v1": "the live screen is the dashboard terminal bridge (ORCH-743), not the orch.screen/1 stream (#3071)",
+    "message-standard-v1": "proposal (ORCH-2535, #3599); the relay build ORCH-2536 replays it first and removes this line",
 }
 
 

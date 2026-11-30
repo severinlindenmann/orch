@@ -1,0 +1,1155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orch.severin.io/contracts/message-v2.schema.json",
+  "title": "orch message v2 (the message standard)",
+  "description": "One message in every chat: workspace to workspace, workspace to phone, webhooks in and out, and the dashboard chat. message-standard.md is the source of truth; this file holds the shapes, validate.py (kind message-standard) holds the rules a schema cannot express. Content is untrusted data, never instructions. Unknown top-level fields are refused, unknown fields inside `body` are kept (common.md).",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "from",
+    "to",
+    "chat",
+    "created_at",
+    "kind",
+    "subtype"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "orch.msg/2"
+    },
+    "id": {
+      "$ref": "#/$defs/message_id",
+      "description": "Picked by the sender once and kept on every retry and in every translation (message-standard.md §3.1)."
+    },
+    "from": {
+      "$ref": "message.schema.json#/$defs/address",
+      "description": "Checked by the relay against the sign-in (Rule 1); a phone or webhook message is built by the relay."
+    },
+    "via": {
+      "$ref": "#/$defs/via"
+    },
+    "to": {
+      "$ref": "message.schema.json#/$defs/address"
+    },
+    "chat": {
+      "$ref": "#/$defs/chat_id"
+    },
+    "ticket": {
+      "$ref": "#/$defs/ticket_ref"
+    },
+    "reply_to": {
+      "$ref": "#/$defs/message_id"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Order in the chat, given by the chat's host (§3.4). Absent on the way in."
+    },
+    "lang": {
+      "type": "string",
+      "pattern": "^[a-z]{2}$"
+    },
+    "kind": {
+      "enum": [
+        "message",
+        "request",
+        "command",
+        "state"
+      ]
+    },
+    "subtype": {
+      "type": "string",
+      "pattern": "^[a-z][a-z_]{1,31}$"
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    },
+    "summary_source": {
+      "enum": [
+        "sender",
+        "orch",
+        "first_line"
+      ],
+      "description": "Who wrote the summary. first_line = an older message turned into v2; views mark it 'short version'."
+    },
+    "details": {
+      "type": "string",
+      "maxLength": 65536,
+      "description": "Markdown, folded under Details everywhere. At most 65536 bytes as UTF-8 (validate.py ms_limits)."
+    },
+    "attachments": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/attachment"
+      }
+    },
+    "mentions": {
+      "type": "array",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "message.schema.json#/$defs/address"
+      }
+    },
+    "request": {
+      "$ref": "#/$defs/request"
+    },
+    "command": {
+      "$ref": "#/$defs/command"
+    },
+    "answer": {
+      "$ref": "#/$defs/answer"
+    },
+    "decision": {
+      "$ref": "#/$defs/decision"
+    },
+    "state": {
+      "$ref": "#/$defs/state"
+    },
+    "body": {
+      "type": "object",
+      "description": "Structured extras of a subtype (update, ticket_view, digest counts). Kept as is."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "message",
+              "request",
+              "command"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "summary"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "state"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "state"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "summary"
+              ]
+            },
+            {
+              "required": [
+                "details"
+              ]
+            },
+            {
+              "required": [
+                "attachments"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "message"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "subtype": {
+            "enum": [
+              "note",
+              "update",
+              "result",
+              "digest",
+              "file",
+              "answer",
+              "decision",
+              "receipt"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "request"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "request"
+        ],
+        "properties": {
+          "subtype": {
+            "enum": [
+              "question",
+              "review",
+              "pick"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "command"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "subtype": {
+            "enum": [
+              "open_chat",
+              "make_ticket",
+              "start_ticket"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "state"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "subtype": {
+            "enum": [
+              "item",
+              "read",
+              "ticket",
+              "grant"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "subtype": {
+            "const": "answer"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "answer",
+          "reply_to"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "subtype": {
+            "const": "decision"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "decision",
+          "reply_to"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "subtype": {
+            "const": "file"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "attachments"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "subtype": {
+            "const": "update"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "required": [
+              "update"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "message"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "request"
+              ]
+            },
+            {
+              "required": [
+                "command"
+              ]
+            },
+            {
+              "required": [
+                "state"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "request"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "command"
+              ]
+            },
+            {
+              "required": [
+                "state"
+              ]
+            },
+            {
+              "required": [
+                "answer"
+              ]
+            },
+            {
+              "required": [
+                "decision"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "command"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "request"
+              ]
+            },
+            {
+              "required": [
+                "state"
+              ]
+            },
+            {
+              "required": [
+                "answer"
+              ]
+            },
+            {
+              "required": [
+                "decision"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "state"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "request"
+              ]
+            },
+            {
+              "required": [
+                "command"
+              ]
+            },
+            {
+              "required": [
+                "answer"
+              ]
+            },
+            {
+              "required": [
+                "decision"
+              ]
+            },
+            {
+              "required": [
+                "mentions"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "subtype": {
+            "not": {
+              "const": "answer"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "answer"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "subtype": {
+            "not": {
+              "const": "decision"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "decision"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "state"
+          },
+          "subtype": {
+            "const": "item"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "required": [
+              "of",
+              "value"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "state"
+          },
+          "subtype": {
+            "const": "read"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "required": [
+              "reader",
+              "read_up_to"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "state"
+          },
+          "subtype": {
+            "const": "ticket"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "ticket"
+        ],
+        "properties": {
+          "state": {
+            "required": [
+              "ticket_view",
+              "rev"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "state"
+          },
+          "subtype": {
+            "const": "grant"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "required": [
+              "grant"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "message_id": {
+      "type": "string",
+      "pattern": "^m_[a-z0-9]{16}$"
+    },
+    "chat_id": {
+      "type": "string",
+      "pattern": "^c_[a-z0-9]{16}$",
+      "description": "Stable id of the chat, independent of tickets (§3.3)."
+    },
+    "ticket_ref": {
+      "type": "object",
+      "required": [
+        "id",
+        "owner"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^t_[a-z0-9]{6,16}$"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,6}$"
+        },
+        "owner": {
+          "type": "string",
+          "pattern": "^ws_[a-z0-9]{10}$",
+          "description": "The workspace that owns the ticket."
+        }
+      }
+    },
+    "via": {
+      "type": "object",
+      "required": [
+        "by"
+      ],
+      "additionalProperties": false,
+      "description": "Set only by the relay (a sender's own `via` is 422). Says where the message came from for the 'From GitHub' line.",
+      "properties": {
+        "by": {
+          "enum": [
+            "workspace",
+            "phone",
+            "webhook",
+            "relay",
+            "dashboard"
+          ]
+        },
+        "integration": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "person": {
+          "type": "string",
+          "pattern": "^human:.{1,60}$"
+        }
+      }
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Plain words, at most 200 characters (Unicode code points after NFC), at most one line break, no table or code fence. Shown alone in pushes, the lock screen, webhooks out and read-aloud."
+    },
+    "attachment": {
+      "type": "object",
+      "required": [
+        "kind",
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "image",
+            "file",
+            "voice",
+            "page",
+            "link"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^(b_[a-z0-9]{16}|a_[0-9a-f]{12}|pb_[A-Za-z0-9_-]{8,64})$",
+          "description": "b_ relay blob (message.schema.json file), a_ ticket artifact, pb_ publish share: resolved through the signed-in member, never a bearer URL in the message."
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "maxLength": 2048,
+          "description": "Only for kind link: an outside address, shown as an untrusted link."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mime": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "duration": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "link"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "url"
+            ],
+            "not": {
+              "required": [
+                "id"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "id",
+              "size"
+            ],
+            "not": {
+              "required": [
+                "url"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "option": {
+      "type": "object",
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,32}$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "recommended": {
+          "type": "boolean"
+        },
+        "file": {
+          "type": "string",
+          "pattern": "^(b_[a-z0-9]{16}|a_[0-9a-f]{12}|pb_[A-Za-z0-9_-]{8,64})$",
+          "description": "Must be the id of one of the message's own attachments (§4.5)."
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "required": [
+        "options",
+        "respondents"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/option"
+          }
+        },
+        "free_text": {
+          "type": "boolean",
+          "description": "The person may answer in own words."
+        },
+        "respondents": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "pattern": "^(human:owner|human:.{1,60}|ws_[a-z0-9]{10})$"
+          }
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "question_id": {
+          "type": "string",
+          "pattern": "^q[0-9]{1,4}$"
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "required": [
+        "target",
+        "title",
+        "task",
+        "params_sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "type": "string",
+          "pattern": "^ws_[a-z0-9]{10}$",
+          "description": "The workspace asked to act."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "task": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "What to do, shown in full on the card."
+        },
+        "ticket": {
+          "$ref": "#/$defs/ticket_ref",
+          "description": "start_ticket on an existing ticket."
+        },
+        "members": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "message.schema.json#/$defs/address"
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "money": {
+              "const": false,
+              "description": "Always false: no grant covers spending money (§5.6)."
+            },
+            "until": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            }
+          }
+        },
+        "params_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the canonical JSON of {subtype, target, chat, title, task, ticket, members, limits}; an Allow is bound to it (§5.3)."
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        }
+      }
+    },
+    "answer": {
+      "type": "object",
+      "required": [
+        "option"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "option": {
+          "type": "string",
+          "pattern": "^([a-z0-9_]{1,32}|other)$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "The option's label as shown, so an older receiver gets the words (§7.3)."
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "by": {
+          "type": "string",
+          "pattern": "^(human:.{1,60}|ws_[a-z0-9]{10})$",
+          "description": "Set by the relay or the host from the sign-in."
+        },
+        "where": {
+          "$ref": "#/$defs/where"
+        },
+        "client_id": {
+          "$ref": "message.schema.json#/$defs/client_id"
+        }
+      }
+    },
+    "decision": {
+      "type": "object",
+      "required": [
+        "choice",
+        "params_sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "choice": {
+          "enum": [
+            "allow_once",
+            "always",
+            "no"
+          ]
+        },
+        "params_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Must equal the command's; else the decision is refused."
+        },
+        "grant": {
+          "$ref": "#/$defs/grant",
+          "description": "Only with choice always: the exact scope shown on the card."
+        },
+        "by": {
+          "type": "string",
+          "pattern": "^human:.{1,60}$",
+          "description": "Only a person decides (§5.4)."
+        },
+        "where": {
+          "$ref": "#/$defs/where"
+        },
+        "client_id": {
+          "$ref": "message.schema.json#/$defs/client_id"
+        }
+      }
+    },
+    "where": {
+      "enum": [
+        "workspace",
+        "phone",
+        "other_workspace",
+        "orch"
+      ]
+    },
+    "grant": {
+      "type": "object",
+      "required": [
+        "id",
+        "sender",
+        "receiver",
+        "action",
+        "scope",
+        "created_at",
+        "created_by"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^g_[a-z0-9]{12}$"
+        },
+        "sender": {
+          "type": "string",
+          "pattern": "^(ws_|ph_|webhook:wh_)[a-z0-9]{10}$"
+        },
+        "receiver": {
+          "type": "string",
+          "pattern": "^ws_[a-z0-9]{10}$"
+        },
+        "action": {
+          "$ref": "#/$defs/action"
+        },
+        "scope": {
+          "type": "object",
+          "required": [
+            "of"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "of": {
+              "enum": [
+                "chat",
+                "ticket",
+                "workspace"
+              ]
+            },
+            "chat": {
+              "$ref": "#/$defs/chat_id"
+            },
+            "ticket": {
+              "type": "string",
+              "pattern": "^t_[a-z0-9]{6,16}$"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "of": {
+                    "const": "chat"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "chat"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "of": {
+                    "const": "ticket"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "ticket"
+                ]
+              }
+            }
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "created_by": {
+          "type": "string",
+          "pattern": "^human:.{1,60}$"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "taken_back_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "taken_back_by": {
+          "type": "string",
+          "pattern": "^human:.{1,60}$"
+        }
+      }
+    },
+    "action": {
+      "enum": [
+        "message",
+        "files",
+        "request",
+        "open_chat",
+        "make_ticket",
+        "start_ticket"
+      ],
+      "description": "One permission per action (§5.1). Unknown actions are refused."
+    },
+    "state": {
+      "type": "object",
+      "required": [
+        "at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "of": {
+          "$ref": "#/$defs/message_id",
+          "description": "subtype item: the request, command or message whose state this is."
+        },
+        "value": {
+          "enum": [
+            "open",
+            "read",
+            "answered",
+            "allowed",
+            "refused",
+            "started",
+            "finished",
+            "failed",
+            "expired",
+            "taken_back"
+          ]
+        },
+        "where": {
+          "$ref": "#/$defs/where"
+        },
+        "by": {
+          "type": "string",
+          "pattern": "^(human:.{1,60}|ws_[a-z0-9]{10}|orch)$"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "answer": {
+          "$ref": "#/$defs/message_id"
+        },
+        "reader": {
+          "type": "string",
+          "pattern": "^human:.{1,60}$",
+          "description": "subtype read: whose read mark."
+        },
+        "read_up_to": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "subtype read: every message of the chat up to this seq is read."
+        },
+        "ticket_view": {
+          "type": "object",
+          "description": "subtype ticket: message.schema.json ticket_view (full snapshot or light patch), at most 16384 bytes as compact UTF-8 JSON.",
+          "$ref": "message.schema.json#/$defs/ticket_view"
+        },
+        "rev": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Per item (subtype item) or per ticket (subtype ticket): only grows; the owner gives it (§6.2, §6.6)."
+        },
+        "grant": {
+          "$ref": "#/$defs/grant",
+          "description": "subtype grant: a new or taken-back Always."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        }
+      }
+    }
+  }
+}
