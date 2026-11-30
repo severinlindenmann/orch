@@ -51,7 +51,7 @@
 .chat-page .chat-main{display:flex;flex-direction:column;min-height:0;position:relative;overflow:hidden}
 .chat-page .chat-thread-head{display:grid;gap:var(--s2);padding:var(--s3) var(--s5);border-bottom:1px solid var(--border);flex:none}
 .chat-page .chat-head-top{display:flex;align-items:center;gap:12px;min-height:44px}
-.chat-page .chat-head-text{flex:1;min-width:0}
+.chat-page .chat-head-text{flex:1 1 140px;min-width:0}
 .chat-page .chat-head-text h2{font-size:16px;line-height:22px;font-weight:600;overflow-wrap:anywhere;outline-offset:2px}
 .chat-page .chat-head-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;font-size:12px;line-height:16px;color:var(--text-muted)}
 .chat-page .chat-head-meta .btn{min-height:32px}
@@ -167,7 +167,7 @@
   .chat-page .chat-list{border-right:0}
   .chat-page .chat-back{display:inline-flex;border:0;background:transparent;padding:0 8px 0 0}
   .chat-page .chat-thread-head{padding:var(--s2) var(--s3)}
-  .chat-page .chat-head-top{flex-wrap:nowrap}
+  .chat-page .chat-head-top{flex-wrap:wrap}  /* the buttons go under the title, never squeeze it to one letter (ORCH-2538) */
   /* Status and Start helper stack, so neither is squeezed beside the back link (ORCH-2527). */
   .chat-page .chat-head-meta{flex-direction:column;align-items:flex-start}
   .chat-page .chat-log{padding:var(--s3)}

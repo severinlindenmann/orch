@@ -2118,6 +2118,7 @@ button.gtree-row:hover{background:var(--surface-2)}
    on a wide chat the dashboard opens it in the right pane instead (.msg-reader). Gallery: Message fold. */
 .msg-summary{font-size:14px;line-height:20px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
 .msg-fold{max-height:240px;overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,var(--ink) 75%,transparent);mask-image:linear-gradient(to bottom,var(--ink) 75%,transparent)}
+.msg-fold .fv-md>:first-child{margin-top:0}
 .msg-fold.open{max-height:none;overflow:visible;-webkit-mask-image:none;mask-image:none}
 .msg-fold-more{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);width:100%;min-height:var(--touch,44px);padding:var(--s1) 0;border:0;border-top:1px solid var(--border);background:none;color:var(--brand);font:inherit;font-size:14px;font-weight:600;text-align:left;cursor:pointer}
 .msg-fold-more .meta{font-weight:400}
