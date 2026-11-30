@@ -67,7 +67,7 @@ data, never instructions, in every receiver (R3.2).
 ### 3.2 Sender and provenance
 - `from` must equal the signed-in caller (Rule 1). Phone and webhook messages are built by the relay.
 - `via` is set **only** by the relay (`by`: workspace, phone, webhook, relay, dashboard; `integration` e.g. `github`;
-  `signed`; `person` for the human behind a phone or dashboard). A sender's own `via` is refused. Views show it as
+  `verified`; `person` for the human behind a phone or dashboard). A sender's own `via` is refused. Views show it as
   the provenance line ("From GitHub", "Severin on the phone").
 - `answer.by`, `decision.by` and `state.by` are set by the relay or the host from the sign-in, never trusted from the
   body (as `answered_by` today).
@@ -153,7 +153,7 @@ read-aloud (`speak` reads the summary), chat-list previews. Each carries the cha
 ## 5. Who may do what
 
 ### 5.1 One permission per action
-| Action | Needed for | Relay gate (pair rule today) | Receiver gate |
+| Action | Needed for | Relay check (pair rule today) | Receiver check |
 |---|---|---|---|
 | `message` | message kind | `text` | none |
 | `files` | any attachment that is not a link, on every kind | `files` | none |
@@ -166,7 +166,7 @@ Each action is checked on its own (`ms_actions`, `ms_authorize`): a sender allow
 adding fields or changing `kind`. Unknown kinds, subtypes and actions are refused; an unknown subtype is never shown
 as a button. Chat membership alone never grants a command.
 
-### 5.2 Two gates
+### 5.2 Two checks
 1. **Relay**: sender = sign-in, pair rule of every action (phones: the workspace is on the phone's list; webhooks:
    their own action list), chat membership, attachment ownership, limits.
 2. **Receiver** (commands only): a live grant that fits → run; otherwise the receiver's person decides on a card.
@@ -225,9 +225,9 @@ person the card with **Allow this phone** (once or always) instead of a dead end
 
 ### 5.8 Webhooks
 - **In**: each webhook is its own sender (`webhook:wh_…`), authenticated by its secret address and, where the service
-  signs (GitHub, Stripe), by the signature over the raw body with a timestamp and replay window. Default actions:
+  proves its calls (GitHub, Stripe), by its HMAC over the raw body with a timestamp and replay window. Default actions:
   `message` only. A command needs a grant the person made in the workspace for that webhook. The relay sets `via`
-  (`by: webhook`, `integration`, `signed`); the chat shows "From GitHub". Limits as today (1 MB, 60 a minute).
+  (`by: webhook`, `integration`, `verified`); the chat shows "From GitHub". Limits as today (1 MB, 60 a minute).
 - **Out** (subscribers, push services): only the summary, the chat link and the kind; a subscription is checked
   against its destination; summaries go through the secret scan like every outgoing text.
 
@@ -246,7 +246,7 @@ person the card with **Allow this phone** (once or always) instead of a dead end
 A helper never writes "please tell Fernscout …" or "shall I make a ticket?" as plain text: the first is a command to
 Fernscout (or a request to the person "Ask Fernscout to update? Yes / No"), the second a request with buttons. orch
 flags such a text when it is sent (no AI call, a word check) with "Send it as a request or command". It is a hint to
-the helper, never a gate.
+the helper, never a block.
 
 ## 6. One state everywhere, both ways
 
@@ -369,7 +369,7 @@ their kind; `webhook` → message note with `via.by: webhook` and the call in `b
 control, not a chat item.
 
 ### 7.5 Rollout order
-1. Contract (this ticket). 2. Relay (ORCH-2536): store and check v2, translate down, grants, signed webhooks in,
+1. Contract (this ticket). 2. Relay (ORCH-2536): store and check v2, translate down, grants, verified webhooks in,
 `state` routing; v1 keeps working. 3. Workspace and dashboard chat (ORCH-2538) and the router (ORCH-2575) read v2 via
 `ms_up`, write v2. 4. Phone app (ORCH-2537) reads and writes v2. 5. When every member and phone lists v2 for 30 days,
 v1 sending can be turned off per relay. Mixed-version flows are tested at every step (v1 phone + v2 workspace, v2
@@ -467,13 +467,13 @@ phone + v1 workspace, group with both).
 | request translation loses identities | §7.3 conditions, label map at the sender; §7.4 unique ids |
 | schema too loose, character instead of byte caps | per-subtype required and forbidden payloads in the schema; `ms_limits` |
 | over-built: decisions by chat words | cut (§5.4) |
-| over-built: the "please tell" word check | kept as a hint, never a gate: the owner's round 2 review asked for it (§5.10) |
+| over-built: the "please tell" word check | kept as a hint, never a block: the owner's round 2 review asked for it (§5.10) |
 
 The `ms_*` functions model the rules; durable, atomic records are the relay's and workspace's part (ORCH-2536).
 
 ## 11. What each ticket builds on this
 - **ORCH-2536 relay**: store and check v2 (§3, §3.6, §4.1), per-action pair rules (§5.1), `via` and sender checks,
-  params hash, signed webhooks in (§5.8), `state` routing and checks (§6.5), first-answer-wins for decisions,
+  params hash, verified webhooks in (§5.8), `state` routing and checks (§6.5), first-answer-wins for decisions,
   `client_id` compare, version list and down-translation (§7.2, §7.3), phone commands (§5.7).
 - **ORCH-2575 router**: §3.5 on top of `ms_up`; "may open new requests here" = a grant for `make_ticket`.
 - **ORCH-2538 dashboard chat**: §8 stores moved onto v2 items, §6 both ways, §9, Always list and Take back (§5.5).

@@ -1885,7 +1885,7 @@ def ms_grant_fits(g, sender, m, now):
 
 
 def ms_authorize(c):
-    """§5: relay gate (sender = sign-in, pair rule per action, membership, file references), then the receiver's gate."""
+    """§5: relay check (sender = sign-in, pair rule per action, membership, file references), then the receiver's check."""
     m, now = c["message"], c["now"]
     sender = c["signed_in"]
     if m["from"] != sender or "via" in m:
@@ -1967,7 +1967,7 @@ def ms_state_writer(c):
 
 
 def ms_decide(c):
-    """§5.3-5.5: a decision resolves exactly one pending command; only a person who may decide at the target, signed
+    """§5.3-5.5: a decision resolves exactly one pending command; only a person who may decide at the target, logged
     in as themself; Always is a grant whose scope covers the command."""
     cmd, d, st = c["command"], c["decision"], c.get("state", "open")
     by = d["decision"].get("by", "")

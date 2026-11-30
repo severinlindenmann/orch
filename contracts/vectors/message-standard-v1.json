@@ -430,7 +430,7 @@
    }
   },
   {
-   "name": "signed webhook in, via set by relay",
+   "name": "verified webhook in, via set by relay",
    "message": {
     "schema": "orch.msg/2",
     "id": "m_0000000000000wh1",
@@ -443,7 +443,7 @@
     "via": {
      "by": "webhook",
      "integration": "github",
-     "signed": true
+     "verified": true
     },
     "summary": "Pull request #3595 was merged."
    }
