@@ -76,7 +76,7 @@ def test_the_persons_yes_lets_the_helper_start(proj, run, rel):
     assert tickets.load(proj, row["ticket"])["status"] != "dropped"
 
 
-def test_the_persons_no_starts_nothing_and_closes_the_ticket(proj, run, rel):
+def test_the_persons_no_closes_the_ticket_and_chat_answers_them(proj, run, rel):
     connect(run, rel)
     _request(rel, "m_reqs000000000004")
     run("relay", "inbox")
@@ -84,9 +84,16 @@ def test_the_persons_no_starts_nothing_and_closes_the_ticket(proj, run, rel):
     q = tickets.load(proj, row["ticket"])["questions"][0]
     tickets.answer(proj, row["ticket"], q["id"], relay.REQUEST_NO, "human:me", "dashboard")
     relay.apply_request_answers(proj)
-    assert relay.pickups(proj, waiting=True) == []
-    assert relay.pickups(proj)[0]["not_started"] == "your person said no"
+    gid = tickets.general_id(proj)
+    (waiting,) = relay.pickups(proj, waiting=True)
+    assert waiting["ticket"] == gid and waiting["general"] is True, "the Chat helper answers them"
+    told = [i["text"] for i in runs.undelivered(proj, gid)]
+    assert len(told) == 1 and "decided not to work on it" in told[0]
+    assert "> Please check our invoice" in told[0]
+    assert "--ticket" not in told[0], "the Chat helper sends a plain text only"
     assert tickets.load(proj, row["ticket"])["status"] == "dropped"
+    relay.apply_request_answers(proj)
+    assert len(runs.undelivered(proj, gid)) == 1, "settled once"
 
 
 def test_a_helper_cannot_answer_the_card(proj, run, rel, monkeypatch):
