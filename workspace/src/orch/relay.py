@@ -3614,6 +3614,10 @@ def sync_phone_views(root: Path) -> None:
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         send_working(root)
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+        from orch import chatstate
+
+        chatstate.sync(root)  # read on the dashboard: read on the phones too (ORCH-2596)
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         from orch import phone_alerts
 
         phone_alerts.sync(root)  # tool logins, connections and keys that run out or stopped (ORCH-47)
@@ -3876,8 +3880,23 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         note, auto, applied = "", False, None
         try:
             typ = m.get("type")
-            gres = _group_step(root, m)
-            if gres is not None and gres.get("handled"):
+            gres = _group_step(root, m) if m.get("schema") != "orch.msg/2" else None
+            if m.get("schema") == "orch.msg/2":
+                # message-standard.md v2: this workspace lists only state (chatstate.READS); the relay sends
+                # every other kind as v1. A read mark from a phone clears unread here (ORCH-2596)
+                from orch import chatstate
+
+                with locked(root):
+                    if m["id"] in seen(root):
+                        continue  # another reader handled it meanwhile
+                    try:
+                        note = chatstate.apply(root, m)
+                    except (Refused, OSError) as e:
+                        note = f"could not use this update: {clean_untrusted(str(e), 200)}"
+                    _mark_seen(root, m["id"])  # last
+                diag.log("relay.state_applied", root=root, id=str(m["id"]), note=note)
+                continue  # a state is never a message in the list (§6.1)
+            elif gres is not None and gres.get("handled"):
                 note, applied, auto = gres["note"], gres.get("applied"), bool(gres.get("auto"))
                 if auto:
                     with locked(root):  # keyed by sender too: a refused forgery can't use up a real id
@@ -4971,7 +4990,7 @@ def since(root: Path, seq: int, wait: int = 0) -> dict:
             {
                 "seq": e["seq"],
                 "id": e["id"],
-                "type": m.get("type"),
+                "type": m.get("type") or m.get("kind"),  # a v2 state message has a kind, no type
                 "from": m.get("from"),
                 "at": e.get("at"),
                 "seen": e["id"] in done_ids,

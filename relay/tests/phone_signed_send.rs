@@ -438,3 +438,27 @@ async fn one_file_named_twice_never_stands_for_two_signed_files() {
         "{v}"
     );
 }
+
+/// ORCH-2536: an orch.msg/2 message from a phone cannot carry an envelope yet, so none is taken while "signed only"
+/// is on (the same hard cut as an unsigned text).
+#[tokio::test]
+async fn signed_only_refuses_a_phone_v2_message() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let p = t.pair_phone(&[&a]).await;
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            "/admin/api/signing-keys/settings",
+            Some(json!({"require_signed": true})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let mut m = json!({"schema": "orch.msg/2", "id": mid(), "from": p.0, "to": a.id, "chat": "c_secondserver0001",
+        "created_at": "2026-11-30T09:00:00Z", "kind": "command", "subtype": "open_chat", "summary": "New chat",
+        "command": {"target": a.id, "title": "New chat", "task": ""}});
+    let sha = orch_relay::msgv2::ms_params_sha(&m);
+    m["command"]["params_sha256"] = sha.into();
+    let (s, v) = t.phone(&p, "POST", "/v1/phone/messages", Some(m)).await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("not_allowed")), "{v}");
+}
