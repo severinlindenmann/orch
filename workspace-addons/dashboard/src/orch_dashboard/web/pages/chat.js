@@ -104,7 +104,7 @@ function chatBody(text, o = {}) {
 function chatOpenMessage(m) {
   if (typeof dialog !== 'function') return false;
   const who = clean(m.who || CHAT_HELPER);
-  const {d, actions} = dialog('Message from ' + (who === CHAT_HELPER ? 'your helper' : who), 'dialog dialog-fit');
+  const {d, actions} = dialog('Message from ' + (who === CHAT_HELPER ? 'your helper' : who), 'dialog dialog-fit dialog-read');  // the master's reading width (ORCH-2458)
   d.setAttribute?.('data-key', 'chat-message-dialog');
   if (actions.firstChild) actions.firstChild.textContent = 'Close';
   const text = String(m.text ?? '').replace(/!\[([^\]]*)\]\([^)\s]+\)/g, '$1');  // a picture link is its words: nothing is fetched
