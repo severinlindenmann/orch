@@ -2350,7 +2350,8 @@ function bindAddonControls(host) {
 
 // Kept only in the open dialog: sign-in links never enter page state, storage or diagnostics.
 function deviceLinkCard() {
-  if (snapshot) return null;
+  // a token login has its own way onto another device (its token): the link is only for the sign-in link's session
+  if (snapshot || window.orchLogin?.token()) return null;
   const button = h('button', {type:'button', className:'btn outline sm'}, 'Create sign-in link');
   button.onclick = async () => {
     button.disabled = true; button.textContent = 'Creating link…';
