@@ -60,15 +60,19 @@ module.exports = {
     await tabs.waitFor();
     const over = await tabs.evaluate(e => e.scrollWidth - e.clientWidth);
     await shot('tabs-390', strip);
-    want(over <= 1, `at 390 the tab row is ${over} px too wide: the last tab is cut`);
+    // ORCH-2627: the row may scroll, but no tab loses its count and the cut edge shows a fade (background with a local layer)
+    const tabInfo = await tabs.evaluate(e => ({ bg: getComputedStyle(e).backgroundImage, ox: getComputedStyle(e).overflowX,
+      hidden: [...e.querySelectorAll('.tab-count')].filter(c => getComputedStyle(c).display === 'none').length }));
+    want(over <= 1 || (tabInfo.ox === 'auto' && /gradient/.test(tabInfo.bg)), `at 390 the tab row is ${over} px too wide and gives no sign that it scrolls`);
+    want(!tabInfo.hidden, `at 390 ${tabInfo.hidden} tab counts are hidden`);
     const phone = await page.evaluate(id => {
       const strip = document.querySelector('[data-key="ticket-strip-' + id + '"]');
       const ed = strip.querySelector('h1 .ed-title,h1 .ed') || strip.querySelector('h1');
       const left = sel => Math.round(strip.querySelector(sel)?.getBoundingClientRect().left ?? -1);
-      return { lines: Math.round(ed.clientHeight / parseFloat(getComputedStyle(ed).lineHeight)),
+      return { clipped: ed.scrollHeight > ed.clientHeight + 1,
         start: left('[data-key="ticket-start-pick"]'), chat: left('.ticket-strip-actions > a, .ticket-strip-actions > button') };
     }, tid);
-    want(phone.lines >= 3, `at 390 the title shows only ${phone.lines} lines`);
+    want(!phone.clipped, 'at 390 the ticket title is cut');
     want(Math.abs(phone.chat - phone.start) <= 2, `at 390 the buttons do not start at one left edge (${phone.start} and ${phone.chat} px)`);
     await page.setViewportSize({ width: 1280, height: 900 });
     must(!bad.length, bad.join('; '));
