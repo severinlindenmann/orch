@@ -60,6 +60,12 @@ LEAKS = [
     f'api key: {HEX24[:7]}"{HEX24[7:]} from the vault',
     f"token: {HEX24[:11]}]{HEX24[11:]} on prod server",
     f"api_key: load({HEX24}{HEX20[:8]}) from the vault",
+    # a value dressed as a call or generic, and letters and symbols only after a password word
+    f"password: {GEN[:3]}{GEN[4:7]}({GEN[8:]}) for root",
+    f"password: {MIXED[:5]}4dor<x> for root",
+    f"api_key: load({GEN[8:]}) from the vault",
+    "password: Pa$$w{ord!x for root",
+    "password: sun(shine for the admin account",
 ]
 
 
@@ -112,7 +118,10 @@ PROSE = [
     'target = "openai:api-key:openai:reviews:$100:2026-11-17:Codex / OpenAI credit"',
     # code with brackets and quotes inside its first word stays code (security review of #3574)
     "token: Option<String> is read at start",
-    "key: row[item42x] for every ticket shown",
+    "key: row[item42] for every ticket shown",
+    "password: don't share it with anyone",
+    "password: ${DB_PASSWORD} is read at start",
+    "password: os.getenv('DB_PASSWORD') is read at start",
     "api_key: os.getenv('FERN_API_KEY') is read at start",
     "token: fetch(url, opts) returns it once",
     "secret: don't share it with anyone",

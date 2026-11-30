@@ -266,11 +266,14 @@ _CODE_MARKS = frozenset("()[]{}<>'\"`")  # left inside a word once its outer bra
 # Security review of #3574: a bracket or quote inside a word does not make it code by itself. A generated
 # password often has one (`password: <letters, digits, a brace> for root`), so a piece between the marks that
 # is a value on its own (6+ with letters and digits mixed in one run; long random letters) makes the whole
-# word a value. Only a closed call, index or generic with a name in front (`gid('ORCH-300')`,
-# `row[item42x]`, `Vec<u8>`) stays code, unless a piece of it looks like a random key.
+# word a value. Only a closed call, index or generic with a plain name in front (`gid('ORCH-300')`,
+# `row[item42]`, `Vec<u8>`) stays code, unless its name or a piece of it is a value. After a password word
+# any other word with such a mark is judged as a value (by _value_shape, as before #3542).
 _CODE_SPLIT = re.compile(r"[()\[\]{}<>'\"`,;]++")
 _CALL_WORD = re.compile(r"[A-Za-z_$][\w$]*+(?:[?!]?+\.[A-Za-z_$][\w$]*+)*+([(\[<]).*+")
 _CLOSER = {"(": ")", "[": "]", "<": ">"}
+_CONTRACTION = re.compile(r"[A-Za-z]++'[A-Za-z]{1,2}+")
+_NUMBERED_NAME = re.compile(r"[A-Za-z_]++\d{1,4}+")
 _LETTER_PIECES = re.compile(r"\\?+\|")  # on|off, allowed\|locked_off: a choice of words, not a symbol
 _DOTTED = re.compile(r"(?:\$\w++|[A-Za-z_]\w*+)(?:[?!]?+\.[A-Za-z_]\w*+)++")  # this.dataset?.key, m.env!.id
 _SYMBOL_INSIDE = re.compile(r".[!@#$%^&*+=~?|]")  # inside a word; `&str`, `*ptr` have it only in front
@@ -306,14 +309,21 @@ def _piece_value(piece: str) -> bool:
     return letters and len(p) >= 21 and flips * 3 >= len(p)
 
 
-def _marked_value(raw: str, inner: str) -> bool:
+def _marked_value(raw: str, inner: str, password: bool = False) -> bool:
     """Is a word with a bracket or quote left inside a value (security review of #3574)? raw: the word as
-    written, inner: without its outer brackets."""
-    pieces = [p for p in _CODE_SPLIT.split(inner) if p]
+    written, inner: without its outer brackets, password: the label is a password word."""
+    if _CONTRACTION.fullmatch(inner):
+        return False  # don't, it's, user's: a plain word
+    pieces = [x for p in _CODE_SPLIT.split(inner) if (x := p.strip(".:!?"))]
     call = _CALL_WORD.fullmatch(raw)
     if call is not None and raw.endswith(_CLOSER[call.group(1)]):
-        return any(_looks_secret(p.strip(".:!?")) for p in pieces)  # a closed call: only a random key in it
-    return any(_piece_value(p) for p in pieces)
+        # a closed call, index or generic: code unless its name is a value itself (`Xk9mQ2(...)`) or a piece
+        # is one; a name with a number at its end (item42, user1) is an identifier here
+        name = raw[: call.start(1)]
+        if any(_piece_value(p) for p in re.split(r"[?!]?+\.", name)):
+            return True
+        return any(_looks_secret(p) or (_piece_value(p) and not _NUMBERED_NAME.fullmatch(p)) for p in pieces)
+    return password or any(_piece_value(p) for p in pieces)  # after a password word only code shapes pass
 
 
 def _value_word(word: str, password: bool = False, nxt: str = "") -> bool:
@@ -326,7 +336,7 @@ def _value_word(word: str, password: bool = False, nxt: str = "") -> bool:
     if not _CODE_MARKS.isdisjoint(
         w
     ):  # gid('ORCH-300') is code; a value with a bracket or quote inside is not
-        return _marked_value(word.rstrip(".,;:!?"), w)
+        return _marked_value(word.rstrip(".,;:!?"), w, password)
     if ":" in w:  # an id of parts (openai:reviews:$100:2026-11-17): a value only when a part is one
         return any(_value_word(p, password, nxt) for p in w.split(":") if p)
     pieces = _LETTER_PIECES.split(w)
