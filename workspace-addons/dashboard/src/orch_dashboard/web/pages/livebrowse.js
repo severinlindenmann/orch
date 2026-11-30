@@ -96,7 +96,8 @@ function liveBrowseLease(ticket, b) {
 function liveBrowseView(ticket, b, own = false) {
   if (b.ui) return b.ui;
   // the person's own browser (O-20) sits on the Browser page: nothing to hide into, and its Close is on the page
-  b.ui = window.UI.browserView({label:own ? 'Your browser' : 'The helper’s browser', onStop:gen => liveBrowseStop(ticket, gen),
+  // (ORCH-2458: with the master's own words: no helper is named and nothing is "given back")
+  b.ui = window.UI.browserView({label:own ? 'Your browser' : 'The helper’s browser', own, onStop:gen => liveBrowseStop(ticket, gen),
     onHide:own ? null : () => browseSetOpen(ticket, false), control:liveBrowseControl(ticket, b)});
   liveBrowseReplay(b, b.ui);
   return b.ui;
@@ -241,7 +242,24 @@ const browseClock = sec => (window.UI?.clock ? window.UI.clock(new Date(sec * 10
 const BROWSE_SITE_ROWS = 20;     // rows drawn at once: a list of 1,000 sites is a count and a search, not 1,000 rows
 const BROWSE_SEARCH_FROM = 9;    // the search field appears once the list is longer than a glance
 const browseSites = {doc:null, busy:false, tried:false, failed:false, query:'', draft:'', check:null, saving:false, said:'', error:'',
-  address:'', opening:false, openError:''};
+  address:'', opening:false, openError:'', openedAt:0, openRun:0, openSaid:''};
+// Opening a browser can take over 10 s (UX checklist F2): from then on the page says the step, how long it has
+// taken, and has Cancel. One clock while it opens, stopped when it ends and never longer than BROWSE_OPEN_TICKS.
+const BROWSE_OPEN_SLOW = 10000, BROWSE_OPEN_TICKS = 180;
+const browseOpenClock = {timer:0, ticks:0};
+function browseElapsed(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min' + (s % 60 ? ' ' + (s % 60) + ' s' : '');
+}
+function browseOpenTick(on) {
+  clearInterval(browseOpenClock.timer); browseOpenClock.timer = 0; browseOpenClock.ticks = 0;
+  if (!on || typeof setInterval !== 'function') return;
+  browseOpenClock.timer = setInterval(() => {
+    browseOpenClock.ticks += 1;
+    if (!browseSites.opening || browseOpenClock.ticks > BROWSE_OPEN_TICKS) return browseOpenTick(false);
+    if (Date.now() - browseSites.openedAt >= BROWSE_OPEN_SLOW) render();
+  }, 1000);
+}
 const browseCount = (n, one, many) => Number(n).toLocaleString('en-US') + ' ' + (n === 1 ? one : many);
 async function browseSitesLoad() {
   if (browseSites.busy || !browseOn()) return;
@@ -355,19 +373,39 @@ async function browseOpenOwn() {
   const st = browseSites, sites = (st.doc?.workspace || []);
   const address = String(st.address || '').trim() || sites[0] || '';
   if (st.opening || !address) return;
-  st.opening = true; st.openError = ''; render();
+  const run = st.openRun = (st.openRun || 0) + 1;  // Cancel (or a later Open) makes this run an old one
+  st.opening = true; st.openError = ''; st.openSaid = ''; st.openedAt = Date.now(); browseOpenTick(true); render();
   let text = '', ok = false, status = 0;
   try {
     const r = await fetch('/api/browse/open', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({address})});
     text = await r.text(); ok = r.ok; status = r.status;
   } catch (e) { text = 'The dashboard could not be reached. Try again.'; }
-  st.opening = false;
+  if (run !== st.openRun) { if (ok) await browseCloseOwn(); return; }  // cancelled meanwhile: what started is closed again
+  st.opening = false; browseOpenTick(false);
   if (!ok) st.openError = (status && window.DashHelpers?.answerText ? window.DashHelpers.answerText(status, text, 'The browser did not open. Try again.') : text).slice(0, 300) || 'The browser did not open. Try again.';
   else { st.address = ''; const box = document.querySelector('[data-browse-field="address"]'); if (box) box.value = ''; }
   render(); browseListLoad();
 }
+// Cancel while it opens: the form is back at once. The start itself cannot be taken back half way, so the browser
+// that still comes up is closed as soon as it answers (browseOpenOwn sees its run is old).
+function browseOpenCancel() {
+  const st = browseSites;
+  if (!st.opening) return;
+  st.openRun += 1; st.opening = false; browseOpenTick(false);
+  st.openSaid = 'Cancelled. No browser stays open.';
+  render();
+}
+// Close the person's own browser by what the list says now (its generation); nothing to close is fine.
+async function browseCloseOwn() {
+  let doc = null;
+  try { const r = await fetch('/api/browse/list', {cache:'no-store'}); if (r.ok) doc = await r.json(); } catch (e) { /* the page's Close stays */ }
+  const own = (doc?.browsers || []).find(r => r && r.open && r.own);
+  if (own && !browseSites.opening) await liveBrowseStop(own.ticket, own.generation || '');
+  browseListLoad();
+}
 function browseOwnSection(own) {
   const st = browseSites, sites = (st.doc?.workspace || []), can = sites.length > 0;
+  const waited = st.opening ? Date.now() - st.openedAt : 0, slow = st.opening && waited >= BROWSE_OPEN_SLOW;
   const form = h('div', {className:'stack-sm', 'data-key':'browse-own-form'},
     h('label', {className:'field'}, own ? 'Go to another allowed site' : 'Which site?',
       h('input', {className:'input', type:'text', inputmode:'url', autocomplete:'off', spellcheck:'false', list:'browse-own-sites', 'data-browse-field':'address', 'data-key':'browse-own-address',
@@ -375,8 +413,11 @@ function browseOwnSection(own) {
     h('datalist', {id:'browse-own-sites', 'data-key':'browse-own-sites'}, sites.slice(0, 200).map(s => h('option', {value:s}))),
     h('div', {className:'row'}, h('button', {type:'button', className:own ? 'btn outline sm' : 'btn primary', 'data-browse-act':'open', 'data-key':'browse-own-open', disabled:!can || st.opening, 'aria-busy':st.opening ? 'true' : null,
         'aria-describedby':'browse-own-hint'}, st.opening ? h('span', {className:'spinner', 'aria-hidden':'true'}) : null, st.opening ? 'Opening…' : own ? 'Go' : 'Open a browser'),
-      h('span', {className:'meta', id:'browse-own-hint', 'data-key':'browse-own-hint'}, !st.doc ? '' : can ? (st.opening ? 'Starting can take up to a minute.' : 'Only the allowed sites open. It is private and closed when you close it.')
+      slow ? h('button', {type:'button', className:'btn ghost sm', 'data-browse-act':'cancel-open', 'data-key':'browse-own-cancel'}, 'Cancel') : null,
+      h('span', {className:'meta', id:'browse-own-hint', 'data-key':'browse-own-hint', role:st.opening ? 'status' : null}, !st.doc ? '' : can ? (slow ? 'Starting the browser · ' + browseElapsed(waited) + '. It can take up to a minute.'
+        : st.opening ? 'Starting can take up to a minute.' : 'Only the allowed sites open. It is private and closed when you close it.')
         : 'No site is allowed yet. Add one under Allowed sites first.')),
+    st.openSaid && !st.opening ? h('p', {className:'meta', role:'status', 'data-key':'browse-own-said'}, clean(st.openSaid)) : null,
     st.openError ? h('p', {className:'meta bad', role:'alert', 'data-key':'browse-own-error'}, clean(st.openError)) : null);
   if (!own) return h('section', {className:'card pad stack', 'data-key':'browse-own', 'aria-labelledby':'browse-own-title'}, h('h2', {id:'browse-own-title'}, 'Your browser'), form);
   return h('section', {className:'stack', 'data-key':'browse-own', 'aria-labelledby':'browse-own-title'},
@@ -395,6 +436,7 @@ if (typeof document === 'object' && document.addEventListener) {
     if (act === 'cancel-check') { browseSites.check = null; return render(); }
     if (act === 'remove') return browseSitesRemove(b.dataset.site, b.dataset.scope, b.dataset.ticket || null);
     if (act === 'open') return browseOpenOwn();
+    if (act === 'cancel-open') return browseOpenCancel();
     if (act === 'close') return liveBrowseStop(b.dataset.ticket, b.dataset.generation).then(() => browseListLoad());
   });
   document.addEventListener('input', event => {
@@ -450,4 +492,4 @@ function liveBrowsePage(id) {
     h('div', {'data-live-browse':id})));
 }
 if (typeof module === 'object' && module.exports) module.exports = {LIVE_BROWSE_BACKOFF, BROWSE_LIST_EVERY, BROWSE_RENEW_EVERY, liveBrowsePost, liveBrowseControl, liveBrowseLease, browseAskBanner, liveBrowseFor, liveBrowseView, liveBrowseOpen, liveBrowseFan, browsePeekSay, mountLiveBrowse, liveBrowses, browseList, browseOn, browseRow, browseViewIn, browsePeekHost, browserListPage, browseListLoad,
-  browseSites, browseSiteRows, browseSitesCard, browseSitesAdd, browseSitesRemove, browseCheckNote, browseOwnSection, browseOpenOwn, browseSitesLoad, browseCount, BROWSE_SITE_ROWS};
+  browseSites, browseSiteRows, browseSitesCard, browseSitesAdd, browseSitesRemove, browseCheckNote, browseOwnSection, browseOpenOwn, browseOpenCancel, browseElapsed, BROWSE_OPEN_SLOW, browseSitesLoad, browseCount, BROWSE_SITE_ROWS};

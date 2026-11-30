@@ -336,6 +336,26 @@ test('O-26: the workspace conversation shows helper texts short, files, tasks an
   assert.doesNotMatch(view, /Picked up · ORCH-12/);               // an old "picked up" is in the opened message, not on every line
   assert.match(JSON.stringify(c.chatList()), /Thanks/);
 });
+test('ORCH-2458: a long text their PERSON wrote stays as written; their helper\'s (or one that does not say) is folded', () => {
+  const c = context();
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[
+    {id:'m1', at:'2026-11-28T09:00:00Z', by:'${WS}', wrote:'person', text:${JSON.stringify(LONG)}},
+    {id:'m2', at:'2026-11-28T09:10:00Z', by:'${WS}', wrote:'helper', text:${JSON.stringify(LONG)}},
+    {id:'m3', at:'2026-11-28T09:20:00Z', by:'${WS}', text:${JSON.stringify(LONG)}}]});`, c);
+  const shorts = (n, out = []) => { if (n && n.attrs && n.attrs['data-chat-short']) out.push(n); (n && n.children || []).forEach(k => shorts(k, out)); return out; };
+  assert.equal(shorts(c.chatDmThread()).length, 2);              // the person's own long text is not a short entry
+  assert.equal(vm.runInContext(`chatDmWho({by:'${WS}', wrote:'person'}, 'Home').helper`, c), false);
+  assert.equal(vm.runInContext(`chatDmWho({by:'${WS}', wrote:'helper'}, 'Home').helper`, c), true);
+  assert.equal(vm.runInContext(`chatDmWho({by:'${WS}'}, 'Home').helper`, c), true);
+  assert.equal(vm.runInContext(`chatDmWho({by:'${WS}', wrote:'person'}, 'Home').mine`, c), false);
+});
+test('ORCH-2458: the whole message opens in the master\'s reading dialog (wider than 480 px)', () => {
+  const c = context();
+  let cls = '';
+  c.dialog = (title, klass) => { cls = klass; return {d:{append() {}, setAttribute() {}}, actions:{firstChild:{textContent:'Cancel'}}}; };
+  assert.equal(vm.runInContext(`chatOpenMessage({text:'Hello', who:'Sales'})`, c), true);
+  assert.equal(cls, 'dialog dialog-fit dialog-read');
+});
 test('W-055: a Relay log link opens the message in place; an unknown one falls back to the conversation', async () => {
   const c = context();
   let made = null;

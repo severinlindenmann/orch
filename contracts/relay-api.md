@@ -62,6 +62,15 @@ rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors
 | GET | `/v1/refresh` | – | Full snapshot of everything assigned to this workspace now: `{version, skills: [{name, version, files: {"<relative path>": "<base64>"}}], mcp: {"<name>": {…server config…}}, credentials: {"<NAME>": "<value>"}, workspaces: <workspaces.schema.json>}` (its `phones` = the paired phones that may reach this workspace). What is missing was unassigned and gets removed locally (local-files.md) |
 | DELETE | `/v1/phones/<ph_id>` | – | `204`. The calling workspace takes itself off that phone's list (ORCH-1162: the owner cut a lost phone or removed its person): the same as the phone dropping it (`DELETE /v1/phone/workspaces/<ws>`) or the admin unticking it, mutes included, and the workspace gets a refresh-hint. Every phone read is filtered by the list at read time, so the phone sees nothing of this workspace any more, old messages included, and can't send to it. It only takes access away: only the admin ticks the workspace again (while the workspace keeps the phone cut, its next refresh takes itself off again: the workspace's cut wins). An unknown phone, a phone without this workspace on its list and a second call all answer `404` (no phone id is confirmed) |
 
+### Who wrote a text (ORCH-2458)
+
+No new route. A plain `text` from one workspace to another (no `general`, no `update`, no `group`) may carry
+`body.via`: `helper` when a helper wrote it, `dashboard` when the person did (the same two values a Chat text has,
+chat-groups.md section 1). The sending workspace's orch sets it; the relay passes it on unchanged and checks
+nothing. It is a display hint and never a right: the receiver's Chat folds a long text a helper wrote (summary
+first, then Details) and shows a person's as written. A text without it, or with any other value, is treated as
+before (folded when long); an older receiver ignores the field. Example body: `{"text": "…", "via": "helper"}`.
+
 ### Receipts between workspaces (ORCH-2348)
 
 No new route, no new field: a receipt is an ordinary `text` message the receiving workspace's orch sends by itself,
