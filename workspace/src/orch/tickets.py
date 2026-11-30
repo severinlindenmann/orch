@@ -1302,12 +1302,12 @@ def clean_summary(text: str | None) -> str | None:
     or None. Shown in place of the long text, which opens in full; orch never writes one itself."""
     if text is None:
         return None
+    from orch import msgsummary  # the one summary rule (message-standard.md 4.1)
+
     line = " ".join(clean_untrusted(str(text)).split())
     if not line:
         return None
-    if len(line) > SUMMARY_MAX:
-        raise Refused(f"A short line has 1 to {SUMMARY_MAX} characters.")
-    return line
+    return msgsummary.check(line)
 
 
 def add_history(
