@@ -1469,8 +1469,12 @@ class Runner:
 
         wakes = state == OUT and status not in NO_WAKE
         if wakes:  # ORCH-2631: closed in Review while it waited here; it is not merged, so it is not done
-            with contextlib.suppress(CoreRefused, OSError, KeyError, ValueError):
+            try:
                 _reopen_for_fix(self.root, tid, e["url"])
+            except (CoreRefused, OSError, KeyError, ValueError) as x:
+                self.log(
+                    f"The ticket {tid} of {e['url']} could not be opened again ({x.__class__.__name__})."
+                )
         _tell_ticket(self.root, tid, e["url"], line, status, merged=state == MERGED)
         if not wakes:
             return

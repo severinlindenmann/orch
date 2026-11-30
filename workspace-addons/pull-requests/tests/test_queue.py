@@ -471,6 +471,9 @@ def test_a_dropped_ticket_a_closed_pull_request_or_an_unlinked_ticket_stays_clos
     a = tickets.create(ws, "Dropped", "human:p")
     tickets.set_status(ws, a["id"], "dropped", "human:p", person=True)
     b = tickets.create(ws, "Done", "human:p")
+    tickets.ref_add(
+        ws, b["id"], url(2), "agent:t"
+    )  # linked, but its pull request was closed: nobody is woken
     tickets.set_status(ws, b["id"], "done", "human:p", person=True)
     c = tickets.create(ws, "Done, links another pull request", "human:p")
     tickets.set_status(ws, c["id"], "done", "human:p", person=True)
