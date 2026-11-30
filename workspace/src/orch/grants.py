@@ -130,34 +130,36 @@ def give(root: Path, sender: str, action: str, scope: str = "workspace", by: str
         "created_by": who,
         "created_at": tickets.now(),
     }
-    a = relay.allows(root)
-    a.setdefault("grants", []).append(g)
-    relay._save_allows(root, a)
+    relay.edit_allows(root, lambda a: a.setdefault("grants", []).append(g))
     return g
 
 
 def take_back(root: Path, gid: str, by: str | None = None) -> dict:
     """Take one Always back. Kept for the history; a v1 allow also loses its token. Twice: same answer."""
     who = _person(by)
-    a = relay.allows(root)
     at = tickets.now()
-    for g in a.get("grants", []):
-        if isinstance(g, dict) and g.get("id") == gid:
-            if not g.get("taken_back_at"):
-                g["taken_back_at"], g["taken_back_by"] = at, who
-                relay._save_allows(root, a)
-            return dict(g)
     me = _me(root)
-    for g in a["given"]:
-        x = _from_v1(g, me) if isinstance(g, dict) else None
-        if x and x["id"] == gid:
-            if not g.get("taken_back_at"):
-                g["grant_id"] = gid  # the id stays once the token is gone
-                g.pop("token", None)
-                g["taken_back_at"], g["taken_back_by"] = at, who
-                relay._save_allows(root, a)
-            return _from_v1(g, me) or x
-    raise Refused(f"No Always {gid} here. See them with: orch relay always")
+
+    def back(a):
+        for g in a.get("grants", []):
+            if isinstance(g, dict) and g.get("id") == gid:
+                if not g.get("taken_back_at"):
+                    g["taken_back_at"], g["taken_back_by"] = at, who
+                return dict(g)
+        for g in a["given"]:
+            x = _from_v1(g, me) if isinstance(g, dict) else None
+            if x and x["id"] == gid:
+                if not g.get("taken_back_at"):
+                    g["grant_id"] = gid  # the id stays once the token is gone
+                    g.pop("token", None)
+                    g["taken_back_at"], g["taken_back_by"] = at, who
+                return _from_v1(g, me) or x
+        return None
+
+    out = relay.edit_allows(root, back)
+    if out is None:
+        raise Refused(f"No Always {gid} here. See them with: orch relay always")
+    return out
 
 
 def covers(g: dict, chat: str | None = None, ticket: str | None = None) -> bool:

@@ -153,3 +153,50 @@ def test_cli_lists_and_refuses_a_helper(ws, run, rel):
     assert code == 0 and "Management may open new requests here (whole workspace)" in out
     code, out, _ = run("relay", "always", "--json")
     assert json.loads(out)["items"][0]["action"] == "make_ticket"
+
+
+def test_take_back_also_stops_the_message_it_was_given_for(ws):
+    relay._save_allows(
+        ws,
+        {
+            "given": [
+                {
+                    "token": "ora_" + "y" * 22,
+                    "peer": MGMT,
+                    "kind": "start",
+                    "key": "k",
+                    "mode": "permanent",
+                    "message_id": "m_start00000000001",
+                    "used": False,
+                },
+            ],
+            "received": [],
+        },
+    )
+    first = {"id": "m_start00000000001", "type": "start", "from": MGMT, "body": {"key": "k"}}
+    assert relay.allowed(ws, first) == "permanent"
+    with msgtrust.as_person():
+        grants.take_back(ws, grants.listing(ws)[0]["id"], by="human:Severin")
+    assert relay.allowed(ws, first) is None
+
+
+def test_a_workspace_wide_always_lets_a_v1_hand_over_run(ws):
+    deleg = {
+        "id": "m_deleg00000000003",
+        "type": "delegate",
+        "from": MGMT,
+        "body": {"title": "t", "text": "x"},
+    }
+    assert relay.allowed(ws, deleg) is None
+    with msgtrust.as_person():
+        chat_only = grants.give(ws, MGMT, "make_ticket", f"chat:{CHAT}", by="human:Severin")
+    assert relay.allowed(ws, deleg) is None  # a v1 hand-over has no chat: only the workspace scope fits
+    with msgtrust.as_person():
+        g = grants.give(ws, MGMT, "make_ticket", by="human:Severin")
+    assert relay.allowed(ws, deleg) == "permanent"
+    assert relay.allowed(ws, {**deleg, "from": "ws_fernscout1"}) is None
+    assert relay.allowed(ws, {**deleg, "type": "start", "body": {"key": "k"}}) is None
+    with msgtrust.as_person():
+        grants.take_back(ws, g["id"], by="human:Severin")
+        grants.take_back(ws, chat_only["id"], by="human:Severin")
+    assert relay.allowed(ws, deleg) is None

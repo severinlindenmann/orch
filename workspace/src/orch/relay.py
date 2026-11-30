@@ -360,6 +360,16 @@ def _save_allows(root: Path, a: dict) -> None:
     net.write_json(_allows_path(root), a, True)
 
 
+def edit_allows(root: Path, fn):
+    """Read, change and write allows.json under its own lock, so a Take back and a new allow never undo each
+    other (`fn(a)` changes `a` in place; its result is returned)."""
+    with locked(root, name="allows.lock"):
+        a = allows(root)
+        out = fn(a)
+        _save_allows(root, a)
+        return out
+
+
 def _check_id(mid: str) -> str:
     if not re.fullmatch(r"m_[a-z0-9]{16}", mid):
         raise Refused(f"{mid} is not a message id (m_ and 16 letters or digits).")
@@ -385,8 +395,8 @@ def allowed(root: Path, msg: dict) -> str | None:
     for g in allows(root)["given"]:
         if g.get("peer") != msg.get("from") or g.get("kind") != kind:
             continue
-        if g.get("taken_back_at") and g.get("message_id") != msg["id"]:
-            continue  # taken back on the Always list (grants.py): later messages ask again
+        if g.get("taken_back_at"):
+            continue  # taken back on the Always list (grants.py): every message asks again
         if g.get("message_id") == msg["id"] and not g.get("used"):
             # the message the human just allowed runs once, for --once and --permanent alike
             return "once" if g.get("mode") == "once" else "permanent"
@@ -398,6 +408,13 @@ def allowed(root: Path, msg: dict) -> str | None:
             and hmac.compare_digest(tok, str(g.get("token", "")))
         ):
             return "permanent"
+    # an Always for the whole workspace given on the Always list (grants.py) covers a v1 delegate / start too;
+    # a v1 sender has no chat, so only the workspace scope fits
+    from orch import grants
+
+    g = grants.fits(root, str(msg.get("from")), grants.V1_ACTION[kind])
+    if g is not None and not g.get("v1") and (g.get("scope") or {}).get("of") == "workspace":
+        return "permanent"
     return None
 
 
@@ -426,9 +443,7 @@ def give_allow(
     if key:
         body["key"] = key
     # save the allow first: a second attempt (slow relay, stale lock) must see it and not give another
-    a = allows(root)
-    a["given"].append(entry)
-    _save_allows(root, a)
+    edit_allows(root, lambda a: a["given"].append(entry))
     from orch import msgtrust
 
     # marked as a person's action only when a person gave it (answered_by is proven; the CLI only at a
@@ -438,9 +453,11 @@ def give_allow(
         with msgtrust.as_person(person):
             out = _message(root, msg["from"], "allow", body, reply_to=mid)
     except Refused:  # the relay said no: nothing was given
-        a = allows(root)
-        a["given"] = [g for g in a["given"] if g.get("token") != token]
-        _save_allows(root, a)
+
+        def drop(a):
+            a["given"] = [g for g in a["given"] if g.get("token") != token]
+
+        edit_allows(root, drop)
         raise
     if (atid := _allow_ticket(root, mid)) is not None:  # allowed from any surface: the question is settled
         who = who if who else "someone"
@@ -461,11 +478,12 @@ def give_allow(
 
 
 def _use_once(root: Path, msg: dict) -> None:
-    a = allows(root)
-    for g in a["given"]:
-        if g.get("message_id") == msg["id"]:
-            g["used"] = True
-    _save_allows(root, a)
+    def use(a):
+        for g in a["given"]:
+            if g.get("message_id") == msg["id"]:
+                g["used"] = True
+
+    edit_allows(root, use)
 
 
 def _received_token(root: Path, peer: str, kind: str, key: str | None) -> str | None:
@@ -2563,11 +2581,12 @@ def _to_waiting_agent(root: Path, tid: str, q: dict, by: str) -> None:
 def _store_allow(root: Path, msg: dict) -> str:
     b = msg["body"]
     if b.get("mode") == "permanent":
-        a = allows(root)
-        a["received"].append(
-            {"token": b["token"], "peer": msg["from"], "kind": b["kind"], "key": b.get("key")}
+        edit_allows(
+            root,
+            lambda a: a["received"].append(
+                {"token": b["token"], "peer": msg["from"], "kind": b["kind"], "key": b.get("key")}
+            ),
         )
-        _save_allows(root, a)
         return "permanent allow saved"
     return "one-time allow (nothing to keep)"
 
