@@ -1,0 +1,55 @@
+{
+ "title": "Am See",
+ "date": "2026-11-02",
+ "time": "10:00",
+ "timezone": "Europe/Zurich",
+ "location": "Seeberg",
+ "country": "Schweiz",
+ "countryCode": "CH",
+ "coordinates": {
+  "lat": 46.8,
+  "lng": 7.9
+ },
+ "content": "Beispieltext fuer Tag 2.",
+ "media": [
+  {
+   "src": "/media/beispielreise-2026/tag-2-am-see/p0.jpg",
+   "type": "image",
+   "caption": "Bild 1"
+  },
+  {
+   "src": "/media/beispielreise-2026/tag-2-am-see/p1.jpg",
+   "type": "image",
+   "caption": "Bild 2"
+  },
+  {
+   "src": "/media/beispielreise-2026/tag-2-am-see/p2.jpg",
+   "type": "image",
+   "caption": "Bild 3",
+   "visibility": "guest"
+  }
+ ],
+ "transportMode": "bus",
+ "translations": {
+  "en": {
+   "title": "At the lake",
+   "content": "Example text for day 2."
+  }
+ },
+ "weather": {
+  "code": 3,
+  "tempMax": 12,
+  "tempMin": 4,
+  "precipitation": 0,
+  "windMax": 10
+ },
+ "costs": [
+  {
+   "amount": 50,
+   "currency": "CHF",
+   "category": "food"
+  }
+ ],
+ "status": "published",
+ "visibility": "guest"
+}

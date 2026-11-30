@@ -1,0 +1,48 @@
+{
+ "title": "Heimreise",
+ "date": "2026-11-03",
+ "time": "10:00",
+ "timezone": "Europe/Zurich",
+ "location": "Beispielstadt",
+ "country": "Schweiz",
+ "countryCode": "CH",
+ "coordinates": {
+  "lat": 46.95,
+  "lng": 7.45
+ },
+ "content": "Beispieltext fuer Tag 3.",
+ "media": [
+  {
+   "src": "/media/beispielreise-2026/tag-3-heimreise/p0.jpg",
+   "type": "image",
+   "caption": "Bild 1"
+  },
+  {
+   "src": "/media/beispielreise-2026/tag-3-heimreise/p1.jpg",
+   "type": "image",
+   "caption": "Bild 2"
+  }
+ ],
+ "transportMode": "train",
+ "translations": {
+  "en": {
+   "title": "Going home",
+   "content": "Example text for day 3."
+  }
+ },
+ "weather": {
+  "code": 3,
+  "tempMax": 13,
+  "tempMin": 4,
+  "precipitation": 0,
+  "windMax": 10
+ },
+ "costs": [
+  {
+   "amount": 60,
+   "currency": "CHF",
+   "category": "food"
+  }
+ ],
+ "status": "published"
+}

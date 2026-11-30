@@ -1,0 +1,187 @@
+/* map, route, visited countries, zoom, photo pins, plan, motion. 'html:root' in front of a rule keeps the weight
+   the rule had in the mockup, so the cascade is the same as in round 7. */
+
+/* ---- new map overlay elements (always styled, only shown by their option) ---- */
+.mpill{position:fixed;z-index:520;left:50%;top:calc(var(--bar) + 12px);transform:translateX(-50%);min-height:36px;padding:0 14px;display:flex;align-items:center;border-radius:999px;
+  background:color-mix(in srgb,var(--surface) 92%,transparent);box-shadow:0 0 0 1px var(--line);font-size:0.9375rem;white-space:nowrap;color:var(--ink);pointer-events:none}
+#rchip{display:none}body[data-rs=b] #rchip{display:flex}#rchip.f{animation:chipf .15s ease}@keyframes chipf{from{opacity:0}}
+.rctl{position:fixed;z-index:500;left:12px;right:12px;bottom:12px;display:none;transform:translateY(var(--ctlY,0px));transition:transform var(--dur) var(--ease);will-change:transform}
+body[data-rs=c] #rdock{display:flex;align-items:center;gap:10px;padding:6px;border-radius:10px;background:color-mix(in srgb,var(--surface) 92%,transparent);box-shadow:0 0 0 1px var(--line)}
+body[data-rs=d] #rstep{display:flex;flex-direction:column;align-items:center;left:0;right:0;width:fit-content;margin:0 auto;padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--surface) 92%,transparent);box-shadow:0 0 0 1px var(--line)}
+body[data-rs=c] #ctl,body[data-rs=d] #ctl{opacity:0;pointer-events:none}
+#rdTrack{flex:1;height:44px;position:relative;touch-action:none;cursor:pointer}
+#rdTrack::before{content:"";position:absolute;left:0;right:0;top:21px;height:2px;border-radius:1px;background:var(--line2)}
+#rdFill{position:absolute;left:0;top:21px;height:2px;border-radius:1px;background:var(--red);width:0}
+#rdHandle{position:absolute;top:13px;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:var(--bg);box-shadow:0 0 0 2px var(--red)}
+#rdNo{font-size:0.9375rem;min-width:44px;text-align:right;font-variant-numeric:tabular-nums;color:var(--ink)}
+.rsrow{display:flex;gap:12px}#rsNo{margin-top:6px;font-size:0.9375rem;color:var(--mute)}
+#rend{position:fixed;z-index:520;right:12px;top:calc(var(--bar) + 12px);display:none}body[data-rs=d] #rend{display:inline-flex}
+.rctl2{position:fixed;z-index:500;left:12px;bottom:68px;transform:translateY(var(--ctlY,0px));padding:6px 12px;border-radius:999px;background:color-mix(in srgb,var(--surface) 92%,transparent);box-shadow:0 0 0 1px var(--line);font-size:0.9375rem;color:var(--mute);opacity:0;transition:opacity .2s ease,transform var(--dur) var(--ease);pointer-events:none}
+.rctl2.show{opacity:1}
+#replay.again{width:auto;border-radius:8px;padding:0 14px;gap:8px;display:inline-flex;align-items:center;background:var(--surface);box-shadow:0 0 0 1.5px var(--line2);color:var(--ink);font-size:0.9375rem;font-weight:600}
+body[data-mode=plan] #again{display:none}
+#fit.gone{opacity:0;pointer-events:none}
+#planPill{top:calc(var(--bar) + 12px)}
+body:not([data-mode=plan]) #planPill{display:none}
+
+/* labels and pills on the map */
+.dlabw,.plab,.tlabw,.hpw{background:none;border:0}
+.dlab,.tlab{position:absolute;left:0;top:0;white-space:nowrap;font:600 0.9375rem/1 var(--f);color:var(--ink);background:var(--surface);padding:8px 12px;border-radius:999px;box-shadow:0 0 0 1px var(--line2);transform:translateY(-50%)}
+.plab span{position:absolute;left:0;top:0;white-space:nowrap;font:600 0.9375rem/1.125rem var(--f);color:var(--ink);text-shadow:0 0 3px var(--bg),0 0 3px var(--bg),0 0 5px var(--bg)}
+.hpw .hpill{position:absolute;left:0;top:0;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:999px;background:var(--surface);box-shadow:0 0 0 1px var(--line);color:var(--mute);font:0.9375rem/1 var(--f);white-space:nowrap;cursor:pointer}
+.hpw.r .hpill{left:auto;right:0}
+.chev{background:none;border:0;pointer-events:none}
+
+/* ---- street map ---- */
+html:root .leaflet-tile-pane{filter:none}
+
+/* ---- map buttons ---- */
+html:root #ctl{left:16px;gap:0;height:44px;border-radius:999px;overflow:hidden;background:color-mix(in srgb,var(--surface) 92%,transparent);box-shadow:0 0 0 1px var(--line)}
+html:root #ctl .round,html:root #ctl .btn{box-shadow:none;background:transparent;border-radius:0}
+html:root #replay{width:48px}
+html:root #fit{min-height:44px;padding:0 16px;font-weight:600;border-left:1px solid var(--line)}
+@media (min-width:900px){html:root #ctl{left:24px}}
+
+/* ---- end of the replay ---- */
+html:root #again{box-shadow:none}
+
+/* ---- pins: shapes, merge (/), dots ---- */
+.pin.sq,.pin.sq img{border-radius:8px}
+.pin.chip{display:inline-flex;align-items:center;gap:6px;width:auto;height:28px;padding:0 10px;border-radius:999px;background:var(--surface);box-shadow:0 0 0 1px var(--line2);color:var(--ink);font-size:0.8125rem;font-weight:700}
+.pin.chip svg{color:var(--mute)}.pin.chip em{font-style:normal}.pin.chip.cur{box-shadow:0 0 0 1.5px var(--red)}
+html:root .pin b{min-width:20px;height:20px;line-height:1.25rem;font-size:0.8125rem;background:var(--surface2)}
+html:root .pin b{min-width:18px;height:18px;line-height:1.125rem;font-size:0.8125rem;background:var(--surface2)}
+.pin.merged{box-shadow:0 0 0 3px var(--red)}.pin.merged::after{display:none}
+.pdot{display:block;width:8px;height:8px;margin:2px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--bg);cursor:pointer}.pdot.cur{background:var(--red)}
+
+/* ---- head marker ---- */
+.head .disc{transition:opacity .2s ease}
+.head.dot .disc{inset:10px;background:var(--ink);box-shadow:0 0 0 2px var(--bg)}
+.head.dot .pulse{inset:5px;background:var(--redsoft);animation:none}
+.head.ini .disc{inset:5px;background:var(--red);color:var(--sv-on-accent);box-shadow:none;font:700 0.6875rem/1 var(--f);letter-spacing:0}
+
+/* ---- / plan ---- */
+html:root body[data-mode=plan] #tabs{display:none}
+.planv .cd2{display:flex;flex-direction:column;gap:2px;padding:16px 0 8px}.cd2 b{font-size:1.375rem;letter-spacing:-.02em}.cd2 span{color:var(--mute);font-size:0.9375rem}
+.stops{list-style:none;padding:0;margin:8px 0}
+.stops li{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:48px;padding:8px 0;border-top:1px solid var(--line);font-size:0.9375rem}
+.stops li:first-child{border-top:0}
+.stops small{display:block;color:var(--mute);font-size:0.8125rem}.pm{text-align:right}
+.ghostlink{display:inline-flex;align-items:center;gap:8px;min-height:44px;color:var(--mute);font-size:0.9375rem;font-weight:600;margin-top:8px}
+@media (hover:hover){.ghostlink:hover{color:var(--red)}}
+.plancard{margin-top:16px;padding:16px 18px;border-radius:10px;background:var(--surface);box-shadow:0 0 0 1px var(--line)}
+.plancard b{font-size:1.0625rem}.plancard .cd{font-size:1.75rem;font-weight:700;letter-spacing:-.03em;margin:4px 0 10px}.plancard svg{color:var(--red)}.plancard p{margin-top:10px;color:var(--mute);font-size:0.9375rem}
+
+/* ---- tabs: one underline that slides (B, D) ---- */
+#tabInd{display:none;position:absolute;left:0;bottom:0;height:2px;background:var(--red);transition:transform var(--dur) var(--ease2),width var(--dur) var(--ease2);pointer-events:none}
+html:root #tabInd{display:block}
+html:root #tabs button::after{display:none}
+
+/* ---- switching days ---- */
+html:root .rowbody .pad{transition:none;transform:none;opacity:1}
+html:root .row.open .pad{animation:padin .22s var(--ease2) both}
+html:root .row:not(.open) .pad{animation:padout .22s var(--ease2) both}
+@keyframes padin{from{opacity:0;transform:translateX(var(--sx,32px))}}
+@keyframes padout{to{opacity:0;transform:translateX(calc(var(--sx,32px) * -1))}}
+
+/* ---- opening a trip ---- */
+#tcover{display:none;flex:none;width:32px;height:32px;border-radius:6px;object-fit:cover}
+html:root #tcover:not([hidden]){display:block}
+::view-transition-group(trip-title),::view-transition-group(trip-thumb){animation-duration:300ms;animation-timing-function:var(--ease2)}
+::view-transition-old(trip-thumb),::view-transition-new(trip-thumb){height:100%;object-fit:cover}
+
+/* ---- welcome ---- */
+.ln{overflow:hidden}
+.ln .namebox form{display:block;margin-top:12px}
+.ln .namebox label{display:block;font-size:0.875rem;color:var(--mute);margin:16px 0 6px}
+.ln .namebox .acts2{display:flex;gap:8px;margin-top:18px}.ln .namebox .err{color:var(--sv-warn);font-size:0.875rem;margin-top:8px}
+.ln .namebox .by{margin-top:22px}
+
+/* ---- lightbox and sheets ---- */
+html:root #sheet{transition:translate .22s var(--ease2)}
+
+
+/* ---- r7 map controls (owner: smaller and softer, plus 'Jetzt') ---- */
+html:root #ctl{height:36px;gap:0;border-radius:999px;background:color-mix(in srgb,var(--surface) 78%,transparent);-webkit-backdrop-filter:blur(10px) saturate(1.2);backdrop-filter:blur(10px) saturate(1.2);box-shadow:0 0 0 1px color-mix(in srgb,var(--line2) 70%,transparent);transition:opacity .2s ease,transform .25s cubic-bezier(.2,.8,.2,1)}
+html:root #replay{width:38px;height:36px;min-height:36px}
+html:root #again{width:36px;height:36px;min-height:36px;border-left:1px solid var(--line)}
+html:root #fit,html:root #here{min-height:36px;height:36px;padding:0 12px;font-size:0.875rem;font-weight:500;gap:6px;color:var(--muted);border-left:1px solid var(--line)}
+html:root #ctl svg{width:16px;height:16px}
+html:root #ctl button{transition:color .15s ease,background-color .15s ease}
+html:root #ctl button:active{background:color-mix(in srgb,var(--ink) 8%,transparent)}
+@media (hover:hover){html:root #ctl button:hover{color:var(--ink)}}
+/* the buttons keep a 44px tap area without looking big */
+html:root #ctl button{position:relative}
+html:root #ctl button::before{content:'';position:absolute;inset:-4px 0}
+
+/* ---- r7 plan: optional places, tappable stops, mark ---- */
+.plab.opt span{font-weight:500;font-size:0.875rem;color:var(--sv-muted)}
+.stops li{padding:0;display:block}
+.stops .pgo{display:flex;width:100%;justify-content:space-between;align-items:center;gap:12px;min-height:56px;padding:8px 4px;background:none;border:0;color:inherit;font:inherit;text-align:left;border-radius:8px;transition:background-color .15s ease}
+.stops .pgo:active,.stops .pgo.on{background:var(--sv-surface-2)}
+.stops .pn{font-size:1rem;color:var(--sv-ink);min-width:0}
+.stops .pn small{font-size:0.875rem;color:var(--sv-muted);white-space:normal}
+.stops .pm{font-size:0.9375rem;color:var(--sv-ink);flex:none;text-align:right}
+.stops .pm small{font-size:0.875rem;color:var(--sv-muted);font-variant-numeric:tabular-nums}
+.stops li.opt .pn{color:var(--sv-muted)}
+.stops li.opt em{font-style:normal;font-size:0.75rem;font-weight:600;color:var(--sv-warn);border:1px dashed var(--sv-warn);border-radius:999px;padding:1px 7px;margin-left:6px;vertical-align:2px}
+.pmark{background:none;border:0}
+.pmark i{position:absolute;left:-11px;top:-11px;width:22px;height:22px;border-radius:50%;box-shadow:0 0 0 2px var(--sv-accent);animation:pmk .5s cubic-bezier(.2,.8,.2,1)}
+.pmark span{position:absolute;left:16px;top:-14px;white-space:nowrap;font:600 0.9375rem/1 var(--f);color:var(--sv-ink);background:var(--sv-surface);padding:7px 11px;border-radius:999px;box-shadow:0 0 0 1px var(--sv-line-strong)}
+@keyframes pmk{from{transform:scale(2.2);opacity:0}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.pmark i{animation:none}}
+.stops li.opt .pn small{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+/* r7.1: while the replay camera drives, the edge pill and the place label step aside */
+body.replaying .hpw,body.replaying .dlabw{opacity:0;transition:opacity .2s ease}
+
+/* ---- r7.1 'Bei uns' clock ---- */
+#ourtime{position:fixed;top:calc(12px + env(safe-area-inset-top) + var(--bar,0px));right:12px;z-index:500;display:grid;grid-template-columns:auto;gap:1px;padding:8px 12px 9px;border-radius:10px;background:color-mix(in srgb,var(--sv-surface) 82%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:0 0 0 1px color-mix(in srgb,var(--sv-line-strong) 70%,transparent);text-align:right;pointer-events:none;transition:opacity .2s ease}
+#ourtime .ot-l{display:flex;align-items:center;justify-content:flex-end;gap:5px;font-size:0.8125rem;font-weight:600;color:var(--sv-muted)}
+#ourtime .ot-t{font-size:1.75rem;line-height:1.1;font-weight:700;letter-spacing:-.02em;color:var(--sv-ink);font-variant-numeric:tabular-nums}
+#ourtime .ot-s{font-size:0.875rem;color:var(--sv-ink)}
+#ourtime .ot-d{font-size:0.8125rem;color:var(--sv-muted)}
+body[data-snap=full] #ourtime,body.replaying #ourtime{opacity:0}
+.leaflet-top.leaflet-right{top:calc(112px + var(--bar,0px))}
+@media (min-width:900px){#ourtime{right:calc(var(--panelw,440px) + 24px);top:20px}}
+@media (max-width:899px){#ourtime{padding:7px 11px 8px}#ourtime .ot-t{font-size:1.5rem}}
+
+/* ---- r7.2 compact clock: one small pill ---- */
+#ourtime{display:flex!important;align-items:center;gap:6px;padding:0 12px!important;height:32px;border-radius:999px;font-size:0.875rem;text-align:left}
+#ourtime[hidden]{display:none!important}
+#ourtime svg{color:var(--sv-muted);flex:none}
+#ourtime .ot-t{font-size:0.9375rem!important;font-weight:700;letter-spacing:0;line-height:1}
+#ourtime .ot-s{font-size:0.875rem;color:var(--sv-ink)}
+#ourtime .ot-d{font-size:0.8125rem;color:var(--sv-muted);font-variant-numeric:tabular-nums}
+.leaflet-top.leaflet-right{top:calc(52px + var(--bar,0px))}
+
+/* ---- r7.2 replay day card ---- */
+#rcard{position:fixed;left:12px;right:12px;z-index:620;pointer-events:none;opacity:0;transform:translateY(8px);transition:opacity .22s ease,transform .26s cubic-bezier(.2,.8,.2,1)}
+#rcard.on{opacity:1;transform:none}
+#rcard[hidden]{display:none}
+@media (min-width:900px){#rcard{left:auto;width:380px}}
+#rcard .rc{position:absolute;left:0;right:0;bottom:0;display:flex;gap:12px;align-items:center;padding:10px 14px 10px 10px;border-radius:10px;background:color-mix(in srgb,var(--sv-surface) 88%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:0 0 0 1px color-mix(in srgb,var(--sv-line-strong) 70%,transparent)}
+#rcard .rc img,#rcard .rc-ph{flex:none;width:56px;height:56px;border-radius:8px;object-fit:cover;background:var(--sv-surface-2);display:flex;align-items:center;justify-content:center;color:var(--sv-muted)}
+#rcard .rc-t{display:flex;flex-direction:column;min-width:0;gap:1px}
+#rcard .rc-t small{font-size:0.8125rem;color:var(--sv-muted);font-variant-numeric:tabular-nums}
+#rcard .rc-t b{font-size:1.0625rem;font-weight:600;color:var(--sv-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#rcard .rc-t span{font-size:0.875rem;color:var(--sv-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#rcard{height:76px}
+@media (prefers-reduced-motion:reduce){#rcard{transition:none}}
+/* during the replay the list does not move; the clock stays (small) */
+body.replaying #ourtime{opacity:1}
+
+/* ---- r7.2 travellers' figures on the head of the route ---- */
+.head.figs{overflow:visible}
+.head.figs .party{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);display:block;line-height:0;pointer-events:none;filter:drop-shadow(0 0 1.5px var(--sv-bg)) drop-shadow(0 0 1px var(--sv-bg))}
+.head.figs .party svg{display:block;height:44px;width:auto}
+.head.figs .disc{inset:7px}
+.head.figs .disc svg{width:12px;height:12px}
+.head.figs .pulse{inset:3px}
+/* while the replay plays they walk: a small step bob */
+body.replaying .head.figs .party svg{animation:figwalk .42s ease-in-out infinite alternate;transform-origin:50% 100%}
+@keyframes figwalk{from{transform:translateY(0) rotate(-1.2deg)}to{transform:translateY(-2px) rotate(1.2deg)}}
+@media (prefers-reduced-motion:reduce){body.replaying .head.figs .party svg{animation:none}}
+/* r7.2: figures a little larger; when the photo pin stands in for the head, the figures stand on the pin */
+.head.figs .party svg{height:56px}
+.head.figs.merged .pulse,.head.figs.merged .disc{visibility:hidden}
+.head.figs.merged .party{bottom:34px}

@@ -158,8 +158,8 @@ def unreadable_refusal(root: Path | None) -> str:
 # .env, YAML, TOML, JSON, Markdown, shell) and the phone view keep the full `name: value` rule.
 CODE_SUFFIXES = frozenset(
     ".rs .py .pyi .ts .tsx .mts .cts .js .jsx .mjs .cjs .go .swift .kt .kts .java .scala .c .h .cc .cpp"
-    " .hpp .cs .rb .php .dart .lua .ex .exs .zig .vue .svelte".split()
-)
+    " .hpp .cs .rb .php .dart .lua .ex .exs .zig .vue .svelte .css .scss .sass .less".split()
+)  # ORCH-2573: a style sheet too (`.pin::after{content:""}`): a selector is no `name: value`
 _STR = r"(?:[rRbBuUfF]{1,2}|[@$])?#*+([\"'`])"  # a string's start: prefix (r b f u @ $), Rust's r#, quote
 _STR_START = re.compile(_STR)
 _OPENERS = re.compile(r"[\s(\[{]*+")
@@ -559,9 +559,9 @@ def _value_shape(value: str) -> bool:
 FENCED = "fenced"  # a line of a fenced code block in a text: read as code, a bare digit word a value
 
 
-def _judge(t: str, hit, start: int, code: bool | str, before: str = "") -> bool:
+def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bool = False) -> bool:
     """Is one `name: value` hit of the line t (the value at t[start:]) a secret? before: the line up to the
-    secret name."""
+    secret name. test: the line is in a test file (is_test)."""
     name, sep = hit.group(1), hit.group(2).strip()
     words = re.split(r"[_.-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
     if words[-2:] == ["launch", "token"] and _LAUNCH_TOKEN.match(t, start + (t[start : start + 1] in "\"'`")):
@@ -571,7 +571,15 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "") -> bool:
         if _PASS_RESULT.match(t, start) or (w is not None and not _pass_value(w.group(1))):
             return False  # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens
     if code is True:
-        return _literal(t[start:])
+        q = _open_quote(before, hit.group(2))  # the name is inside a string (ORCH-2573)
+        inner = t[start:].split(q, 1)[0].strip() if q is not None and q in t[start:] else None
+        if inner is not None and _STRING_INSIDE.fullmatch(inner) is not None:  # "mini_session=" then code
+            if not inner or _REF_AT.match(inner) is not None:
+                return False  # f"token={tok}", "token=${T}": a reference
+            # "password=hunter2" is a value; after other names (`&token=abc123` of a test link,
+            # `foreign_keys=ON`) only a random-looking piece counts, as before
+            return _random_piece(inner) or (_password_name(name) and _secret_text(inner, name, test))
+        return _literal(t[start:], name=name, test=test, lenient=True)
     if before.endswith("${"):  # `: "${API_TOKEN:=changeme}"`: the name of a reference, judged as one
         return _value_shape(t[len(before) - 2 :])
     if code == FENCED or _quoted_code(before, t[start:]):
@@ -590,10 +598,12 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "") -> bool:
                 return False  # words after a label that is no password word: prose (api_key: read from X)
             if not _PROSE_WORDS.isdisjoint(w.lower() for w in words_after):
                 return False  # a sentence (Password: shown in the log once), not a passphrase of random words
+    if test and _password_name(name) and _test_word_value(_unquoted(value)):
+        return False  # MINI_SECRET=e2e-secret in a test script (ORCH-2573)
     return _value_shape(value)
 
 
-def _kv_shape(t: str, code: bool | str = False) -> bool:
+def _kv_shape(t: str, code: bool | str = False, test: bool = False) -> bool:
     """Does a line hold a secret name whose value has a value's shape (_judge)? Each secret name is looked
     at; the scan goes on inside a value that is none (`f(secret: &[u8], token: "x")`)."""
     from orch import phone_view
@@ -604,7 +614,7 @@ def _kv_shape(t: str, code: bool | str = False) -> bool:
         if hit is None:
             return False
         start = hit.end() - len(hit.group(3))  # where the value starts, in t[pos:]
-        if _judge(t, hit, pos + start, code, t[: pos + hit.start()]):
+        if _judge(t, hit, pos + start, code, t[: pos + hit.start()], test):
             return True
         # ${API_TOKEN:-}, auth::Token: no new name inside a reference or a quoted type
         ref = None if code is True else _REF_AT.match(t, pos + start) or _CODE_TYPE.match(t, pos + start)
@@ -612,10 +622,136 @@ def _kv_shape(t: str, code: bool | str = False) -> bool:
     return True  # a line with that many secret names is not judged one by one: it counts (fail closed)
 
 
-def _literal(value: str, typed: bool = True) -> bool:
+# ORCH-2573 (Fernscout's public app, tests/fixtures/fernscout_mini): in a code file a secret name is often a
+# plain word of the program (`credentials: 'same-origin'`, `const KEY = 'fernscout-mini'`,
+# `authStep = 'start'`, `json!({"token": "nope"})`, `.forKey: "lastUpload"`). A key or token is one random
+# run of letters and digits, never plain words. So a quoted literal in code counts when it has a
+# random-looking piece (_looks_secret), or is one run that is no plain-word name (_word_text: `"hunter2"`,
+# `"abc123"`). After a password word (password, secret, pin) letters alone can be a password: only a test
+# file's test value passes there (`secret: Some("test-secret")` in tests.rs). Only the value's own
+# expression is read, so a minified line's next statement or the code between two strings is no value.
+_WORD_TEXT = re.compile(
+    r"[A-Za-z]++(?:[-_. /:]++[A-Za-z]++)*(?:[-_.][A-Za-z]{0,3}+\d{1,3}+)?+"
+)  # len checked first
+_TEST_VALUE = re.compile(r"[A-Za-z0-9]{1,12}+(?:[-_.][A-Za-z0-9]{1,12}+){0,3}+")  # e2e-secret, gps-test
+_LETTER_RUN = re.compile(r"[A-Za-z]{24,}")  # no word is that long: a run of random letters
+_MARKUP = re.compile(r"\s*+<[A-Za-z][\w:-]*+[\s/>].*>\s*+\Z", re.S)  # an element: <path d="..." />
+_TEST_FILE_WORDS = _TEST_WORDS | frozenset("e2e wrong bad invalid nope other".split())
+_TEST_PATH = re.compile(
+    r"(?i)(?:^|/)(?:tests?|__tests__|spec|e2e|fixtures?)/|(?:^|/)(?:tests?|conftest)\.\w+\Z"
+    r"|(?:^|/)(?:test|e2e)[-_][^/]*\Z|[._](?:test|tests|spec|e2e)\.\w+\Z|Tests?\.swift\Z"
+)
+
+
+def is_test(name: str | None) -> bool:
+    """Is a file, by its path, a test (tests/, tests.rs, test_x.py, x_test.go, x.test.js, e2e-x.sh,
+    XTests.swift)? `local-test.sh` is not: a bare `-test` names a setup, not a test."""
+    return bool(name) and _TEST_PATH.search(str(name).replace("\\", "/")) is not None
+
+
+def _password_name(name: str) -> bool:
+    from orch import phone_view
+
+    words = re.split(r"[_.\s-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower().strip("_.-\"'`[]"))
+    return any(phone_view._PASSWORD_WORD.search(w) is not None for w in words if w)
+
+
+def _test_word_value(v: str) -> bool:
+    """A test file's test value: short words, one of them a test word (test-secret, e2e-secret, gps-test)."""
+    words = [w for w in re.split(r"[-_.]", v.lower()) if w]
+    return _TEST_VALUE.fullmatch(v) is not None and not _TEST_FILE_WORDS.isdisjoint(words)
+
+
+def _unquoted(value: str) -> str:
+    v = value.strip().rstrip(",;\\").strip()
+    return q[0] if (q := _quoted(v)) is not None else v
+
+
+def _word_text(c: str) -> bool:
+    """Plain words that name something (same-origin, ArrowRight, fernscout-mini-r2, api/auth/link), no key."""
+    return len(c) <= 80 and _WORD_TEXT.fullmatch(c) is not None and _LETTER_RUN.search(c) is None
+
+
+def _random_piece(c: str) -> bool:
+    return any(_looks_secret(w) for w in c.split())  # "28px 32px 28px" is three short pieces, no key
+
+
+def _secret_text(c: str, name: str, test: bool) -> bool:
+    """Is a quoted literal's content c, after the secret name `name`, a secret (see above)?"""
+    if _random_piece(c):
+        return True
+    if (a := _AUTH_SCHEME.match(c)) is not None and a.end() < len(c):
+        c = c[a.end() :]  # "Bearer abc123": the token after the scheme
+    if _names_a_value(c) or _MARKUP.match(c) is not None:
+        return False  # a placeholder, a name, or markup (`"map-pin": "<path d=...>"`, icons.js)
+    if _password_name(name):
+        return not (test and ((len(c) <= 3 and c.isalpha()) or _test_word_value(c)))
+    if any(ch.isspace() for ch in c.strip()):
+        return False  # words, markup or a style (`<path d="M7 7h10">`): a key is one run
+    return not _word_text(c)
+
+
+def _strings(v: str) -> list[str]:
+    """The contents of the quoted strings in v, each read to its own closing quote (not the code between)."""
+    out, pos = [], 0
+    while (m := _QUOTED.search(v, pos)) is not None:
+        out.append(m.group(2))
+        pos = m.end() + (1 if v[m.end() : m.end() + 1] == m.group(1) else 0)
+    return out
+
+
+def _expr(v: str) -> str:
+    """The value's own expression: up to a `,` or `;` outside brackets and strings, or a bracket it did not
+    open (`!0,className:""}...` of a minified line ends at the `,`)."""
+    depth, quote, i = 0, "", 0
+    while i < len(v):
+        c = v[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = ""
+        elif c in "\"'`":
+            quote = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth < 0:
+                return v[:i]
+        elif c in ",;" and depth == 0:
+            return v[:i]
+        i += 1
+    return v
+
+
+_STRING_INSIDE = re.compile(r"[^\s(){};]{0,200}+")  # a quote count of minified code misleads: then it is code
+
+
+def _open_quote(before: str, sep: str) -> str | None:
+    """The quote of the string the name sits in (`strip_prefix("mini_session=")`, `"password=x"`), or None.
+    Not when a quote stands between the name and its separator (`{"token": "x"}` closed the name's string)."""
+    if any(c in sep for c in "\"'`"):
+        return None
+    for q in ('"', "'", "`"):
+        if (before.count(q) - before.count("\\" + q)) % 2 == 1:
+            return q
+    return None
+
+
+def _literal(
+    value: str, typed: bool = True, *, name: str = "", test: bool = False, lenient: bool = False
+) -> bool:
     """Is the code after a secret name's separator a literal secret (see CODE_SUFFIXES)? A type followed by a
-    default or a value is read past the type: `token: str = "x"`, `const SECRET: &str = "x";`."""
-    if typed and (m := _TYPED_VALUE.match(value)) is not None and _literal(value[m.end() :], False):
+    default or a value is read past the type: `token: str = "x"`, `const SECRET: &str = "x";`. lenient (a code
+    file, ORCH-2573): only the value's own expression is read (_expr), a comparison is no value, and a quoted
+    literal counts only with a secret's content (_secret_text)."""
+    if lenient:
+        if value.lstrip().startswith("="):
+            return False  # e.key === 'ArrowRight', authStep == 'code': a comparison, not a value
+        value = _expr(value)
+    again = {"name": name, "test": test, "lenient": lenient}
+    if typed and (m := _TYPED_VALUE.match(value)) is not None and _literal(value[m.end() :], False, **again):
         return True
     v = value[_OPENERS.match(value).end() :]
     if (w := _WRAP.match(v)) is not None:
@@ -627,14 +763,24 @@ def _literal(value: str, typed: bool = True) -> bool:
             return _EMPTY_END.match(rest, 1) is None
         lit = _quoted(v)
         if lit is not None and _AUTH_SCHEME.fullmatch(lit[0]):  # "Bearer " + token: only a literal after it
+            if lenient:
+                return any(_secret_text(c, name, test) for c in _strings(lit[1]))
             return any(_looks_secret(m.group(2)) or _literal(m.group(0)) for m in _QUOTED.finditer(lit[1]))
         if lit is not None and _names_a_value(lit[0]):  # "FERN_API_TOKEN", "${API_TOKEN}", "<your-token>"
             after = lit[1].lstrip()
             if after.startswith(","):  # a list: the next item is judged too
-                return _literal(after[1:], False)
+                return _literal(after[1:], False, **again)
             return _EMPTY_END.match(after) is None
+        if lenient:  # "same-origin", "fernscout-mini", "test-secret" in tests.rs; then "" + "hunter2"
+            return lit is None or any(_secret_text(c, name, test) for c in [lit[0], *_strings(lit[1])])
         return True
-    if _FALLBACK.search(v) is not None or any(_looks_secret(m.group(2)) for m in _QUOTED.finditer(v)):
+    if lenient:  # env("X") ?? "fallback", unwrap_or("x"): the fallback's content; a random literal anywhere
+        fb = _FALLBACK.search(v)
+        if fb is not None and any(_secret_text(c, name, test) for c in _strings(v[fb.end() - 1 :])[:1]):
+            return True
+        if any(_random_piece(c) for c in _strings(v)):
+            return True
+    elif _FALLBACK.search(v) is not None or any(_looks_secret(m.group(2)) for m in _QUOTED.finditer(v)):
         return (
             True  # env("X") ?? "fallback", unwrap_or("x"), or a random-looking literal anywhere in the code
         )
@@ -642,6 +788,19 @@ def _literal(value: str, typed: bool = True) -> bool:
         return False  # make_token(...), std::env::var, state.secret, Option<String>, args[0]
     bare = _BARE.match(v)
     return bare is not None and _looks_secret(bare.group(0))
+
+
+_URL_PASSWORD = re.compile(r"(?i)pass(?:word)?|pwd|pw|p|secret|x{1,8}|\*{1,8}|change[-_]?me|\.{3}|…")
+
+
+_URL_RX = dict(PATTERNS)["password-in-url"]
+
+
+def _url_placeholder(m: str) -> bool:
+    """Is the password of a matched `scheme://user:password@` a placeholder (pass, password, <password>,
+    ${DB_PASSWORD}, $PW), as in a comment or a setting's example? A real one counts as before."""
+    pw = m[:-1].split("://", 1)[1].split(":", 1)[1]
+    return _URL_PASSWORD.fullmatch(pw) is not None or (_REF.fullmatch(pw) is not None and _names_a_value(pw))
 
 
 _DOC_LINE = re.compile(r"[ \t]*+(?:///|//!)")
@@ -672,6 +831,7 @@ def find(
     labels: bool = True,
     code: bool = False,
     shape: bool = False,
+    test: bool = False,
 ) -> list[dict]:
     """[{kind, line}] (line from 1, one entry per kind and line), in text order. Pattern kinds first, then any
     other line the phone view's scrub would change (key=value, spaced values, flag values), then lines that
@@ -684,6 +844,8 @@ def find(
     is a literal (_literal). With shape=True (every file scan and every text saved or sent, ORCH-2511) a
     secret name counts only when its value has a value's shape (_value_shape). In a code file a doc comment
     line (doc_comment_lines) is documentation: only the token patterns and the stored-key check read it.
+    With test=True (a test file, is_test) a password-named value of plain words with a test word in it is a
+    test value (ORCH-2573). A web address whose password is a placeholder (`smtps://user:pass@host`) is none.
     Every other detector is unchanged."""
     from orch import phone_view
 
@@ -694,6 +856,8 @@ def find(
 
     for kind, rx in PATTERNS:
         for m in rx.finditer(text):
+            if kind == "password-in-url" and (shape or code) and _url_placeholder(m.group(0)):
+                continue  # smtps://user:pass@host:465 in a comment (ORCH-2573)
             found[(line_of(m.start()), kind)] = None
     flagged = {ln for ln, _ in found}
     # A line's verdict depends only on its own text: each distinct line is checked once (a big file of
@@ -704,9 +868,14 @@ def find(
         hit = scrubbed.get((raw, as_code))
         if hit is None:
             forms = (raw, phone_view._clean_full(raw), unicodedata.normalize("NFKC", raw))
+            if code or shape:  # smtps://user:pass@host in a comment: a placeholder password (ORCH-2573)
+                forms = tuple(
+                    _URL_RX.sub(lambda m: "" if _url_placeholder(m.group(0)) else m.group(0), f)
+                    for f in forms
+                )
             if code or shape:  # ORCH-2499/2511: a secret name counts only with a value of a value's shape
                 hit = any(
-                    phone_view._scrub_text(f, kv=False) != f or _kv_shape(f, as_code)
+                    phone_view._scrub_text(f, kv=False) != f or _kv_shape(f, as_code, test)
                     for f in dict.fromkeys(forms)
                 )
             else:
@@ -739,7 +908,7 @@ def find(
             d = _DANGLING.search(raw)
             nxt = lines[n].strip()
             if d is not None and nxt and phone_view.secret_name(d.group(1)):
-                if _kv_shape(raw.rstrip().rstrip("\\") + " " + nxt, code=True):
+                if _kv_shape(raw.rstrip().rstrip("\\") + " " + nxt, code=True, test=test):
                     found[(n + 1, "secret-value")] = None
     if root is not None:
         from orch import phone_results
