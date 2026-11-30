@@ -80,3 +80,12 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 - Components: only master classes (`.thread-line`, `.eyebrow`, `.stack-sm`, `.btn outline sm`, `.banner`,
   `.badge needs`, `.msg-state`, `dialog.dialog.dialog-fit` with `.dialog-body`, `.fv-md`). The reading dialog is
   480 px wide (the master dialog); a wider reading size is asked of the master's owner (b301), see the pull request.
+
+## Approved draft A in the dashboard (ORCH-2538, 30 Nov)
+
+- `chat-ticket.html` (new): a ticket chat with another workspace, from the running dashboard. A helper's long message
+  shows its own short line, about 12 lines and one Details row (at 1280 Details opens on the right in place of the
+  chat info). Chat info: media, links and files, who is in the chat, who may do what here (an Always with Take back),
+  spending money always asks you, and "Only people in this chat can open what is shared here."
+- `chat.html`, `chat-message.html`, `chat-workspace.html`: O-19's short entries with Open message became the same
+  short line, fold and Details row. The message dialog stays for a message opened from the Relay page's log.
