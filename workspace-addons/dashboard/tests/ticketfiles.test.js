@@ -134,10 +134,14 @@ test('b4: a PDF result shows a small inline preview from the same-origin file en
   const obj = tile.find(x => x.tag === 'object');
   assert.ok(obj && obj.attrs.type === 'application/pdf' && obj.attrs.data.startsWith('/api/file?t=t_one&k=evidence'));
 });
-test('b4: a long ticket title wraps to three lines then an ellipsis; shared-link row actions are always visible', () => {
+test('b4: a long ticket title is never cut (ORCH-2627); phone list titles wrap to two lines; shared-link row actions are always visible', () => {
   const css = n => fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web', n), 'utf8');
-  // on a phone the header clamps to three lines; wider, and while a helper works, it shows the whole title (ORCH-70)
-  assert.match(css('pages/ticket.css'), /ticket-strip h1\.title-clamp \.ed-title[^{]*\{[^}]*-webkit-line-clamp:3[^}]*overflow:hidden/);
+  // the header shows the whole title at every width (ORCH-2627: it was cut after three lines on a phone)
+  assert.doesNotMatch(css('pages/ticket.css'), /ticket-strip[^{]*h1[^{]*\{[^}]*-webkit-line-clamp/);
+  // the Tickets list wraps a title to two lines on a phone; the tab rows keep their counts and fade at the cut edge
+  assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/tickets.js'), 'utf8'), /short-title'\)\.forEach\(title => title\.classList\.add\('truncate'\)/);
+  assert.doesNotMatch(css('pages/ticket.css'), /tab-count\{display:none/);
+  assert.match(css('pages/ticket.css'), /\.ticket-tabs\{background:[^}]*local/);
   const style = css('style.css');
   assert.doesNotMatch(style, /\.compact-actions\{[^}]*opacity:0/, 'row actions are not hidden until hover');
   assert.doesNotMatch(style, /\.compact-row:hover \.compact-actions/);

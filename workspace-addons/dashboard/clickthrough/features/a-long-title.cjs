@@ -1,3 +1,4 @@
+// ORCH-2627: on the phone the Tickets list wraps a title to two lines (with …) instead of one.
 // FX-02 improved (owner, 28 Nov): "do we need to cut the title at some point? right now e.g. in the demo PIL-8 is
 // really long and makes the full table long and adds a scroll bar". A long ticket title never widens a table, list,
 // board or card row and never makes anything scroll sideways: every row that names a ticket cuts its title on one
@@ -57,7 +58,8 @@ const MEASURE = head => {
     const row = e.closest('.card-row, .list-row, .short-row, tr, .ticket-tile'), holder = row && row.parentElement && row.parentElement.closest('.card, .ticket-tile, .table-wrap');
     if (row && holder && row.getBoundingClientRect().right > holder.getBoundingClientRect().right + 1) problems.push(`the row of the title in ${where(e)} is wider than its card by ${Math.round(row.getBoundingClientRect().right - holder.getBoundingClientRect().right)} px`);
     const s = getComputedStyle(box || e), line = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.4;
-    const tall = (box || e).getBoundingClientRect().height;
+    // the text's own height: the padding and the transparent border that make a touch target around a title are not lines (ORCH-2627)
+    const tall = (box || e).getBoundingClientRect().height - (parseFloat(s.paddingTop) || 0) - (parseFloat(s.paddingBottom) || 0) - (parseFloat(s.borderTopWidth) || 0) - (parseFloat(s.borderBottomWidth) || 0);
     if (!whole && tall > line * 2 + 6) problems.push(`the title in ${where(e)} takes ${Math.round(tall / line)} lines`);
     if (box && (box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1)) {
       // the title comes first in its row: the pieces beside it give way before it shrinks to "P…"

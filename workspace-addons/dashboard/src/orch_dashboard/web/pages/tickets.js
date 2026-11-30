@@ -1212,7 +1212,8 @@ function phoneList(visible, always = false) {
       rows:cut.map(row => ({key:typeof row.ticket.key === 'string' ? row.ticket.key : '', title:clean(row.ticket.title), href:ticketOpenHref(row.ticket), child:row.depth > 0,
         fact:[window.DashHelpers.kindWord(row.ticket), partsWords(row.ticket), shortFact(row.ticket, row), row.parentMissing && !isRel ? partOfWords(row.ticket) : ''].filter(Boolean).join(' · '), side:shortSide(row.ticket), dataKey:'short-' + row.ticket.id})),
       more:!all && (cut.length < shownRows.length || fetchMore) ? {label:Math.max(shownRows.length - cut.length, total - cut.length) + ' more', onClick:() => { phoneMore.add(status); render(); }} : null});
-    sec.querySelectorAll('.short-title').forEach(title => title.classList.add('truncate'));
+    // ORCH-2627: a phone title wraps to two lines (widgets.css clamps it there, with …); the full title stays in the tooltip
+    sec.querySelectorAll('.short-title').forEach(title => { if (!title.getAttribute('title')) title.setAttribute('title', title.textContent); });
     sec.querySelectorAll('.short-row').forEach(rowEl => {
       const t = cut.find(row => 'short-' + row.ticket.id === rowEl.dataset.key)?.ticket;
       if (t && !snapshot) rowEl.querySelector('.short-side')?.append(ticketMenu(t, 'short'));
