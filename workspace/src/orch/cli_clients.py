@@ -1089,11 +1089,14 @@ def _run_relay(args, root: Path, out) -> None:
         r = relay.pickup_started(root, args.started, args.run, args.not_started)
         out(args, r, f"Recorded for {args.started}.")
     elif sub == "pickups":
+        with contextlib.suppress(Refused, OSError):
+            relay.apply_request_answers(root)  # ORCH-2575: a request the person said yes to may start now
         rows = relay.pickups(root, args.waiting)
         lines = []
         for r in rows:
             where = "Chat" if r.get("general") else _ticket_word(root, r["ticket"])
             state = f"run {r['run']}" if r.get("run") else r.get("not_started") or "waits for a helper"
+            state = "waits for your OK" if r.get("hold") else state
             lines.append(f"{r['id']}  from {relay.name_of(root, r['from'])}  to {where}  {state}")
         out(args, rows, "\n".join(lines) or "No messages from other workspaces were passed on.")
     elif sub in ("send", "delegate", "start") and dry:

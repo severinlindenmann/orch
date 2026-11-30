@@ -133,6 +133,14 @@ SHOWN = {
         "apply_allow_answers",
     ): "t = history.shown_ticket(...); `raw` only for the proof (history.answer_proven)",
     (
+        "workspace/src/orch/relay.py",
+        "_waiting_request",
+    ): "t = history.shown_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
+    (
+        "workspace/src/orch/relay.py",
+        "apply_request_answers",
+    ): "t = history.shown_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
+    (
         "workspace/src/orch/releasekeeper.py",
         "deploy_answer",
     ): "history.shown_ticket(root, ticket) when root is given (tests pass a recorded ticket)",
