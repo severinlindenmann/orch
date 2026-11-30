@@ -240,22 +240,27 @@
     // words. The page is a frame, so its own width is the page area. Up to 720 px the kit's card form hides the third
     // cell (From) and puts State under the name: that cell stays in the row there, only its words also sit under the name.
     const narrow = roomNarrow(), cards = narrow && roomCards(), cols = !narrow || cards;
+    // State shows only "Needs a look" (W-058a): with no such row the column would be empty in every row, so it goes
+    // (report r-1130-1253-ws-6).
+    const state = list.some(needs);
     drawnForm = formNow();
     return h('div', {id: 'list', className: 'table-wrap'}, h('table', {className: 'data-table switch-table'},
       h('caption', {className: 'sr-only', text: TABS.find(t => t[0] === tab)[1]}),
       h('thead', {}, h('tr', {}, h('th', {scope: 'col'}, h('span', {className: 'sr-only', text: 'On'})), h('th', {scope: 'col', text: 'Name'}),
-        cols ? h('th', {scope: 'col', text: 'From'}) : null, h('th', {scope: 'col', text: 'State'}))),
+        cols ? h('th', {scope: 'col', text: 'From'}) : null, state ? h('th', {scope: 'col', text: 'State'}) : null)),
       h('tbody', {}, list.map(it => h('tr', {tabindex: '0', 'aria-label': plain(it.name), onclick: () => open(it), onkeydown: e => { if (e.key === 'Enter') open(it); }},
         h('td', {}, control(it)),
         narrow ? h('td', {}, h('strong', {text: plain(it.name)}),
           from(it) ? h('div', {className: 'meta', 'data-from': '', text: from(it)}) : null,
           h('div', {className: 'meta', title: line(it), text: twoLines(line(it))}),
-          it.copy ? h('div', {className: 'meta', text: it.copy}) : null)
+          it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null)
           : h('td', {}, h('strong', {text: plain(it.name)}), h('div', {className: 'meta truncate', text: line(it)}),
-            it.copy ? h('div', {className: 'meta truncate', text: it.copy}) : null),  // in the name cell: From is hidden on a phone
+            it.copy ? h('div', {className: 'meta truncate', title: copyLine(it), text: copyLine(it)}) : null),  // in the name cell: From is hidden on a phone
         cols ? h('td', {className: 'nowrap', 'aria-hidden': narrow ? 'true' : null, text: from(it)}) : null,
-        h('td', {className: narrow ? 'nowrap' : null}, badge(it)))))));
+        state ? h('td', {className: narrow ? 'nowrap' : null}, badge(it)) : null)))));
   }
+  // A second copy of the same name: say what it means in the row, not only in its panel (report r-1130-1253-ws-6).
+  const copyLine = it => it.copy + (it.copy_row ? '. ' + it.copy_row : '');
   let drawnForm = 'wide';
   const roomNarrow = () => { const w = Number(window.innerWidth) || 0; return w > 0 && w < 900; };
   const roomCards = () => (Number(window.innerWidth) || 0) <= 720;

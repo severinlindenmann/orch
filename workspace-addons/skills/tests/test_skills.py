@@ -77,6 +77,7 @@ def test_a_skill_in_the_workspace_and_on_this_computer_says_it_has_a_second_copy
     assert by["workspace"]["copy"] == "A different copy is also on your computer"
     assert by["mine"]["copy"] == "A different copy is also in this workspace"
     assert "Keep one" in by["mine"]["copy_hint"]
+    assert by["mine"]["copy_row"] == "Helpers can get both: open it to keep one."
     assert "copy" not in _item(data, "skills", "github")
     assert all("_folder" not in i for i in data["skills"])
     json.dumps(data)  # nothing internal left in the answer

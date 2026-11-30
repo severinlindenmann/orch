@@ -235,6 +235,7 @@ def _mark_copies(items: list[dict]) -> None:
             twin = _same_text(it["_folder"], o["_folder"])
             it["copy"] = ("Same skill also " if twin else "A different copy is also ") + _COPY_WHERE[o["where"]]
             it["copy_hint"] = "Helpers can get both copies. Keep one, so every helper gets the same."
+            it["copy_row"] = "Helpers can get both: open it to keep one."  # the row's hint (r-1130-1253-ws-6)
 
 
 def skills(root: Path, account_home: Path | None = None, keys: set[str] | None = None) -> list[dict]:

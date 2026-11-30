@@ -673,7 +673,7 @@ def r20(e):
     check(_agent_runs(log) == base, "a helper started before the person's OK")
     def heard():  # the receipt leaves Reports's outbox a moment after the pass: Pilatus pulls until it is there
         inbox(e, "Pilatus")
-        return any(f"Passed on to {t['key']}" in h["text"] for h in tload(e.ws("Pilatus"), pt)["history"])
+        return any(f"On their ticket {t['key']}" in h["text"] for h in tload(e.ws("Pilatus"), pt)["history"])
 
     ok = wait_for(heard, 40, 2)
     said = [h["text"] for h in tload(e.ws("Pilatus"), pt)["history"]]
