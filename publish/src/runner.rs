@@ -1173,6 +1173,19 @@ impl Runner {
         }
     }
 
+    /// How a process that has ended ended ("exit code 3", "killed by signal 9"); None while it runs or
+    /// when there is no such process.
+    pub fn exit_code(&self, name: &str) -> Option<String> {
+        use std::os::unix::process::ExitStatusExt;
+        let mut g = self.procs.lock().unwrap();
+        let st = g.get_mut(name)?.child.try_wait().ok().flatten()?;
+        match (st.code(), st.signal()) {
+            (Some(c), _) => Some(format!("exit code {c}")),
+            (None, Some(sig)) => Some(format!("killed by signal {sig}")),
+            _ => None,
+        }
+    }
+
     /// The port of the app's own running process, if it runs: the proxy routes by this, never by a row it
     /// read earlier (a redeploy or wake may have moved the app meanwhile).
     pub fn live_port(&self, name: &str) -> Option<u16> {
