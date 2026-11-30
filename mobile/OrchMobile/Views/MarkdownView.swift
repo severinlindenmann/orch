@@ -106,6 +106,30 @@ enum MarkdownBlocks {
         for run in out.runs where run.inlinePresentationIntent?.contains(.code) == true {
             out[run.range].font = .system(.body, design: .monospaced)
         }
+        return safeLinks(out)
+    }
+
+    /// Helper text is untrusted (R3.2): a link may only open a web page (http or https), never an app address such as
+    /// orch:// or tel:, and a link whose words do not show where it goes gets its real host after it ("docs (example.com)").
+    static func safeLinks(_ text: AttributedString) -> AttributedString {
+        var out = AttributedString()
+        for run in text.runs {
+            var piece = AttributedString(text[run.range])
+            if let url = run.link {
+                let scheme = url.scheme?.lowercased()
+                if scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty {
+                    out += piece
+                    if !String(piece.characters).lowercased().contains(host.lowercased()) {
+                        var note = AttributedString(" (\(host))")
+                        note.foregroundColor = Theme.muted
+                        out += note
+                    }
+                    continue
+                }
+                piece.link = nil
+            }
+            out += piece
+        }
         return out
     }
 }

@@ -73,11 +73,11 @@ struct ChatsListView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 NavigationLink { SettingsView().toolbar(.visible, for: .navigationBar) } label: {
-                    Image(systemName: "gearshape").themeFont(20).foregroundStyle(Theme.muted).frame(width: 44, height: 44)
+                    Image(systemName: "gearshape").themeFont(20).foregroundStyle(Theme.muted).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityIdentifier("settings-button").accessibilityLabel("Settings")
                 Spacer(minLength: 0)
                 Button { sheet = .newTopic } label: {
-                    Image(systemName: "square.and.pencil").themeFont(22).foregroundStyle(Theme.brand).frame(width: 44, height: 44)
+                    Image(systemName: "square.and.pencil").themeFont(22).foregroundStyle(Theme.brand).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityIdentifier("new-chat").accessibilityLabel("New chat")
             }.buttonStyle(PressStyle())
             Text("Workspaces").themeFont(34, .bold).accessibilityAddTraits(.isHeader)
@@ -153,7 +153,7 @@ struct ChatsListView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             if unreachable {
                                 Label("Computer not reachable", systemImage: "wifi.slash").themeFont(15).foregroundStyle(Theme.warn)
-                                    .labelStyle(.titleAndIcon).accessibilityIdentifier("unreachable-\(summary.id)")
+                                    .labelStyle(.titleAndIcon).accessibilityElement(children: .combine).accessibilityIdentifier("unreachable-\(summary.id)")
                             }
                             previewText(line)
                                 .lineLimit(unreachable ? 1 : ChatsRowRules.detailLines(typeSize.isAccessibilitySize, 2))

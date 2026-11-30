@@ -87,6 +87,9 @@ final class MessageFoldTests: XCTestCase {
     func testOnlyTagsStillInTheTextAreSent() {
         let all = [Mentionable(id: "ws_mgmt000001", name: "Management"), Mentionable(id: "ws_orchdev001", name: "ORCH Development")]
         XCTAssertEqual(MentionRules.kept(["ws_mgmt000001", "ws_orchdev001"], in: "@Management please order it", mentionables: all), ["ws_mgmt000001"])
+        let ann = [Mentionable(id: "ws_ann0000001", name: "Ann")]
+        XCTAssertEqual(MentionRules.kept(["ws_ann0000001"], in: "@Anna said hi", mentionables: ann), [], "an edited name is no tag")
+        XCTAssertEqual(MentionRules.kept(["ws_ann0000001"], in: "ask @Ann, please", mentionables: ann), ["ws_ann0000001"])
     }
 
     func testAllowCardsShowOnceAndNoWithAlwaysBehindMore() {
@@ -95,5 +98,12 @@ final class MessageFoldTests: XCTestCase {
         XCTAssertEqual(split.more, ["Always"])
         XCTAssertEqual(AnswerButtonRules.primary(["A", "B"], recommended: "B"), "B")
         XCTAssertEqual(AnswerButtonRules.primary(["A", "B"], recommended: nil), "A")
+    }
+
+    func testLinksOnlyOpenWebPagesAndShowTheirHost() {
+        let s = MarkdownBlocks.inline("[pair](orch://pair?code=x) and [docs](https://example.com/a) and https://plain.example")
+        let links = s.runs.compactMap { $0.link }
+        XCTAssertFalse(links.contains { $0.scheme == "orch" }, "no app links from helper text")
+        XCTAssertTrue(String(s.characters).contains("docs (example.com)"), "the real host shows next to the words")
     }
 }

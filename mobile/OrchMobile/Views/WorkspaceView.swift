@@ -46,6 +46,21 @@ struct WorkspaceView: View {
                 }
             }.listRowBackground(Theme.bg).listRowSeparatorTint(Theme.border)
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+            let finished = GroupRoomRules.rows(model.groups, closed: true).filter { $0.key.host == workspaceId }.count
+            if finished > 0 {
+                Section {
+                    NavigationLink(value: ChatRoute.groupHistory) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "checkmark.circle").themeFont(20).foregroundStyle(Theme.muted).frame(width: 24).accessibilityHidden(true)
+                            Text("Finished groups").themeFont(17, .semibold)
+                            Spacer()
+                            Text("\(finished)").themeFont(15).foregroundStyle(Theme.muted)
+                        }.frame(minHeight: 44)
+                    }.foregroundStyle(Theme.text).accessibilityIdentifier("group-history").navigationLinkIndicatorVisibility(.hidden)
+                        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                        .listRowBackground(Theme.bg).listRowSeparator(.hidden)
+                }
+            }
             if let count = parts?.archived.count, count > 0 {
                 Section {
                     NavigationLink { ArchivedView(workspaceId: workspaceId) } label: {

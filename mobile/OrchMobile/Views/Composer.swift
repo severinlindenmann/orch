@@ -312,10 +312,12 @@ struct Composer: View {
                 let replyTo = reply?.messageId, quoted = reply
                 text = ""; Self.drafts[draftKey(target)] = nil; reply = nil
                 var draft = MessageDraft(text: sent, replyTo: replyTo)
+                let wasTagged = tagged
                 draft.mentions = MentionRules.kept(tagged, in: sent, mentionables: mentionables)
                 tagged = []
                 do { try await dispatch(draft, to: target) }
                 catch {
+                    if tagged.isEmpty { tagged = wasTagged }   // Send again keeps who was tagged
                     // Never overwrite what was typed meanwhile. The quote comes back too, so Send again is the same message.
                     if text.isEmpty { text = sent; Self.drafts[draftKey(target)] = sent; if reply == nil { reply = quoted } }
                     throw error
@@ -458,7 +460,9 @@ enum MentionRules {
     static func kept(_ tagged: [String], in text: String, mentionables: [Mentionable]) -> [String] {
         tagged.filter { id in
             guard let m = mentionables.first(where: { $0.id == id }) else { return false }
-            return text.contains("@" + m.name)
+            // "@Ann" must stand alone: "@Anna" or "@Annex" is not a tag of Ann.
+            let pattern = "@" + NSRegularExpression.escapedPattern(for: m.name) + "(?![\\p{L}\\p{N}_-])"
+            return text.range(of: pattern, options: .regularExpression) != nil
         }
     }
 }

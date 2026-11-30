@@ -207,7 +207,7 @@ struct ConversationInfoView: View {
                 ForEach(members) { m in
                     HStack(spacing: 12) {
                         WorkspaceBadge(name: m.name, icon: model.workspace(m.id)?.icon, color: model.workspace(m.id)?.color, size: 28)
-                        (Text(m.name).fontWeight(.semibold) + Text(" asks you before it starts something here").foregroundColor(Theme.muted))
+                        (Text(m.name).fontWeight(.semibold) + Text(" asks you before it starts something here, unless you answered Always").foregroundColor(Theme.muted))
                             .themeFont(15).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }.padding(.horizontal, 14).padding(.vertical, 12).accessibilityElement(children: .combine)
