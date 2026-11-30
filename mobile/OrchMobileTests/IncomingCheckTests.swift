@@ -58,6 +58,39 @@ final class IncomingCheckTests: XCTestCase {
                        "an accepted workspace's message without its signature is refused")
     }
 
+    /// ORCH-2517: the phone's own "Signed messages only" switch.
+    func testSignedOnlyRefusesEveryUnsignedMessage() throws {
+        var m = try message()
+        m.envelope = nil
+        XCTAssertEqual(IncomingCheck.check(m, me: ph, accepted: [:], hints: [ws: raw], signedOnly: true), .refused("missing_signature"),
+                       "also from a workspace that is not accepted yet")
+        XCTAssertEqual(IncomingCheck.check(m, me: ph, accepted: [:], hints: [:], signedOnly: true), .refused("missing_signature"),
+                       "and from one that lists no key at all")
+        let (v, shown) = IncomingCheck.shown(m, me: ph, accepted: [:], hints: [:], signedOnly: true)
+        XCTAssertEqual(v, .refused("missing_signature")); XCTAssertNil(shown, "nothing of it is shown")
+    }
+
+    func testSignedOnlyChangesNothingForSignedMessages() throws {
+        let m = try message()
+        XCTAssertEqual(IncomingCheck.check(m, me: ph, accepted: [ws: [raw]], hints: [ws: raw], signedOnly: true), .ok)
+        XCTAssertEqual(IncomingCheck.check(m, me: ph, accepted: [:], hints: [ws: raw], signedOnly: true), .held, "still held until Accept")
+        let changed = try message("Do not deploy", relayText: "Deploy now")
+        XCTAssertEqual(IncomingCheck.shown(changed, me: ph, accepted: [ws: [raw]], hints: [:], signedOnly: true).1?.body.text, "Do not deploy")
+        var broken = try message()
+        let e = try XCTUnwrap(broken.envelope)
+        broken.envelope = SignedEnvelope(sigV: 1, keyId: e.keyId, signed: e.signed, sig: MessageSignature.b64urlEncode([UInt8](repeating: 1, count: 64)))
+        XCTAssertEqual(IncomingCheck.check(broken, me: ph, accepted: [ws: [raw]], hints: [ws: raw], signedOnly: true), .refused("bad_signature"))
+    }
+
+    func testSignedOnlyRefusesAnUnsignedQuestion() throws {
+        let q = QuestionMessage(schema: "orch.msg/1", id: "m_aaaaaaaaaaaaaaaa", from: ws, to: "phones", type: "question",
+                                createdAt: "2026-11-26T10:00:00Z", ticket: "t_abc123",
+                                body: QuestionBody(questionId: "q1", title: "T", text: "Delete the backups?", options: ["yes", "no"], recommended: nil))
+        XCTAssertEqual(IncomingCheck.shown(q, me: ph, accepted: [:], hints: [:]).0, .unsigned)
+        let (v, shown) = IncomingCheck.shown(q, me: ph, accepted: [:], hints: [:], signedOnly: true)
+        XCTAssertEqual(v, .refused("missing_signature")); XCTAssertNil(shown)
+    }
+
     func testAcceptOnceThenAcceptedAndAChangedKeyAsksAgain() throws {
         let store = TrustStore.memory()
         let w = Workspace(id: ws, name: "W", description: nil, tags: [], online: true, lastSeen: nil, openQuestions: 0,
@@ -135,5 +168,41 @@ final class AcceptOnPhoneTests: XCTestCase {
         let fake = try JSONCoding.decoder.decode(PhoneMessage.self, from: JSONSerialization.data(withJSONObject: other))
         model.testMerge([fake])
         XCTAssertFalse(model.messages.contains { $0.id == fake.id })
+    }
+
+    /// ORCH-2517: "Signed messages only" is this phone's own switch: kept on the phone, off until a person turns it on.
+    func testSignedOnlySwitchHidesUnsignedMessagesAndIsKept() async throws {
+        let suite = "signed-only-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        defaults.set(true, forKey: AppModel.installedMarkerKey)   // not a fresh install: nothing in the keychain is touched
+        func start() -> AppModel {
+            AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"),
+                     systemAudioControls: false, defaults: defaults)
+        }
+        let model = start()
+        XCTAssertFalse(model.signedOnly, "off until a person turns it on")
+        let ws = "ws_abcdefghij"
+        model.testSetWorkspaces([Workspace(id: ws, name: "Dev", description: nil, tags: [], online: true, lastSeen: nil, openQuestions: 0)])
+        func unsigned(_ id: String) throws -> PhoneMessage {
+            let outer: [String: Any] = ["message": ["id": id, "from": ws, "to": "phones", "type": "text", "created_at": "2026-11-21T10:00:00Z",
+                                                    "body": ["text": "No signature"]], "workspace_name": "Dev"]
+            return try JSONCoding.decoder.decode(PhoneMessage.self, from: JSONSerialization.data(withJSONObject: outer))
+        }
+        let first = try unsigned("m_unsigned00000001")
+        model.testMerge([first])
+        XCTAssertTrue(model.messages.contains { $0.id == first.id }, "shown while the switch is off")
+        model.setSignedOnly(true)
+        XCTAssertTrue(model.signedOnly)
+        XCTAssertFalse(model.messages.contains { $0.id == first.id }, "gone at once")
+        let second = try unsigned("m_unsigned00000002")
+        model.testMerge([first, second])
+        XCTAssertFalse(model.messages.contains { $0.message.from == ws }, "never shown while the switch is on")
+        XCTAssertEqual(model.notValid[ws], [first.id, second.id], "counted as not shown")
+        XCTAssertTrue(defaults.bool(forKey: AppModel.signedOnlyKey))
+        let next = start()
+        XCTAssertTrue(next.signedOnly, "kept on this phone across a restart")
     }
 }

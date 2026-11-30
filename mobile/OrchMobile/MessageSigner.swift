@@ -92,8 +92,9 @@ enum MessageSigner {
 
     /// Sign a send request: the signed body is built from the request exactly as the relay builds its body, so the
     /// workspace gets the person's own words. `fileFacts` gives size and SHA-256 of each named blob (from the
-    /// phone's local copy). Returns nil when the request cannot be signed in v1 (a number with a fraction, such as
-    /// a location or a recording length); it then goes as before, unsigned.
+    /// phone's local copy). A location, a recording length and a pin's spot are signed too: the request writes
+    /// them as whole numbers (`WireNumber`; contracts/msgsig.md, Numbers with a fraction). Returns nil only when
+    /// a file has no local copy; the request then goes unsigned and a "signed only" receiver refuses it.
     static func sign(_ r: SendRequest, phoneId: String, key: Curve25519.Signing.PrivateKey,
                      fileFacts: (String) -> (size: Int64, sha256: String)?) -> SignedEnvelope? {
         var plain = r
@@ -121,8 +122,9 @@ enum MessageSigner {
     /// Sign an answer to a signed question (relay-api.md `/v1/phone/answer`, ORCH-1204 c9). The signed body is the
     /// body the relay builds: question_id, answer, answered_by `human:<phone id>`, client_id and the verdict as sent.
     /// The signed answer names the question by `question_id` and `question_sha256`, and lists every blob the verdict
-    /// names. Nil when it cannot be signed in v1 (an unreadable question envelope, a number with a fraction, a file
-    /// without a local copy, a blob named twice); the answer then goes as before, unsigned.
+    /// names; pins and recording lengths are whole numbers in the request (`WireNumber`). Nil when it cannot be
+    /// signed in v1 (an unreadable question envelope, a file without a local copy, a blob named twice); the answer
+    /// then goes unsigned.
     static func signAnswer(_ r: AnswerRequest, to workspace: String, ticket: String?, questionId: String,
                            questionEnvelope: [String: Any], phoneId: String, key: Curve25519.Signing.PrivateKey,
                            fileFacts: (String) -> (size: Int64, sha256: String)?) -> SignedEnvelope? {

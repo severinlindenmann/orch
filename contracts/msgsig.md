@@ -54,6 +54,27 @@ the first byte is `{` and the last is `}` (no whitespace or anything else around
 fraction, no exponent, no `-0`, no leading zero) within ±(2^53 - 1); no NaN or Infinity; nesting at most 32 deep.
 Two keys of one object that are the same text in another Unicode spelling (equal after NFC) are duplicates too.
 
+**Numbers with a fraction** (ORCH-2517). Signed bytes hold whole numbers only, so a sender writes a number that is
+not whole as a whole number, in the request and in the signed bytes alike (the relay compares the two):
+
+| What | Written as | Rule |
+|---|---|---|
+| a degree (`location`) | `lat_e6`, `lon_e6` | whole millionths of a degree (about 11 cm), ±90000000 and ±180000000 |
+| a spot on a page or picture (a pin's `anchor`, a review answer's `note.pins[]`) | `x_e6`, `y_e6` | whole millionths of the width and height, 0..1000000, from the top-left |
+| a length in seconds (`duration`), metres (`accuracy_m`) | the same field | the nearest whole number; anything above zero is at least 1 |
+
+`<name>_e6` = the nearest whole number to `<name>` × 1000000; a reader shows `<name>_e6` ÷ 1000000. Phones from
+before this rule send `lat`/`lon` and `x`/`y` with fractions and cannot sign them: such a message goes unsigned
+and is refused wherever "signed only" is on. One object carries one form, never both (`422 invalid` at the
+relay; a receiver reads nothing from a mix). Shared examples: `whole_numbers` and the `good_phone_*` /
+`strict_phone_*` messages in the vectors, the `*-whole-numbers` and `*-forms` send cases in
+`vectors/phone-v3-v1.json`. No canonical form comes with this: the receiver still checks the exact bytes.
+
+**Signed only on the phone.** Like a workspace (`orch relay contacts unsigned refuse`), a phone has its own
+switch (Settings, "Signed messages only"), kept on the phone and off until a person turns it on. On: a message
+without an envelope is refused (`missing_signature`) from every workspace, accepted or not. No relay flag and no
+message can change it.
+
 **Fields of a `msg`** (unknown fields are refused, never ignored; else `bad_field`):
 
 | Field | Rule |
