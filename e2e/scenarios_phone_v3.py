@@ -438,7 +438,7 @@ def p10(e):
     check(row and row[0]["ticket"] == rid and row[0].get("run") and not row[0].get("hold"),
           f"the later text started no helper after Work on it: {row}")
     check(wait_for(lambda: rid in log.read_text(), 40, 0.5), f"no helper on the request: {log.read_text()[-400:]!r}")
-    check(_agent_runs(log) > base, f"the fake helper never ran: {log.read_text()[-400:]!r}")
+    check(wait_for(lambda: _agent_runs(log) > base, 40, 0.5), f"the fake helper never ran: {log.read_text()[-400:]!r}")
     got = listed()
     check(got[ans]["seen"] is True and got[peer]["seen"] is True, f"still unseen: {got.get(ans)} {got.get(peer)}")
     return "listing survives the proposal answer; ticket made; the later text became a request and started the helper"
