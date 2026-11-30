@@ -244,6 +244,7 @@ def _peers(root: Path) -> list[dict]:
     d = relay._read_dir(root)
     rows = []
     a = relay.allows(root)
+    live = relay.live_given(root)  # an Always taken back no longer shows as Yes
     for kind, label in (("workspaces", "Workspace"), ("phones", "Your phone")):
         for w in d.get(kind, []):
             if not isinstance(w, dict) or not isinstance(w.get("id"), str):
@@ -255,7 +256,7 @@ def _peers(root: Path) -> list[dict]:
             ] = []  # "Messages and files" is plain text in the subtitle, not a pill that looks like a button
             if kind == "workspaces":
                 mine = _yes(a["received"], pid, "delegate"), _yes(a["received"], pid, "start")
-                theirs = _yes(a["given"], pid, "delegate"), _yes(a["given"], pid, "start")
+                theirs = _yes(live, pid, "delegate"), _yes(live, pid, "start")
                 detail += [
                     {"label": "You may give them tasks", "value": "Yes" if mine[0] else "Not yet"},
                     {"label": "You may start their work", "value": "Yes" if mine[1] else "Not yet"},

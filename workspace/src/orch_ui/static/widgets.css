@@ -2112,6 +2112,72 @@ button.gtree-row:hover{background:var(--surface-2)}
 .thread-line-head .meta{font-size:12px;font-weight:400}
 .thread-line-text{font-size:14px;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere}
 .thread-line>.thread-line-body{min-width:0;max-width:72ch;display:grid;gap:var(--s1)}
+/* Message fold (ORCH-2538, approved draft A, message-standard.md §4.4): a long message shows its writer's summary
+   first (.msg-summary), then about 12 lines of the message (.msg-fold, cut with a soft edge) and one Details row
+   (.msg-fold-more: the label and how long it reads). Open shows all of it in place (.msg-fold.open, "Show less");
+   on a wide chat the dashboard opens it in the right pane instead (.msg-reader). Gallery: Message fold. */
+.msg-summary{font-size:14px;line-height:20px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
+.msg-fold{max-height:240px;overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,var(--ink) 75%,transparent);mask-image:linear-gradient(to bottom,var(--ink) 75%,transparent)}
+.msg-fold .fv-md>:first-child{margin-top:0}
+.msg-fold.open{max-height:none;overflow:visible;-webkit-mask-image:none;mask-image:none}
+.msg-fold-more{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);width:100%;min-height:var(--touch,44px);padding:var(--s1) 0;border:0;border-top:1px solid var(--border);background:none;color:var(--brand);font:inherit;font-size:14px;font-weight:600;text-align:left;cursor:pointer}
+.msg-fold-more .meta{font-weight:400}
+.msg-fold+.msg-fold-more{color:var(--brand)}  /* over a page's own button colour (the chat page's button{color:inherit}) */
+.msg-fold-more:focus-visible{outline:2px solid var(--focus,var(--brand));outline-offset:2px;border-radius:4px}
+/* Messenger (ORCH-2538, approved draft A, owner sent the first build back for "more compact, closer to the draft"):
+   a chat line is a bubble. Others on the left (.msg-bubble on surface-2, the writer's name in it on the first line of
+   a run), your own on the right (.msg-row.mine: brand-soft); the time sits in the bubble's corner (.msg-time). A line
+   of the same writer within minutes drops avatar and name (.msg-row.cont). Things that happened are one centred pill
+   (.sys-line). Used over .thread-line (the class stays for tests and the reconcile keys). Gallery: Messenger. */
+.thread-line.msg-row{display:flex;align-items:flex-end;gap:var(--s2);padding:2px 0;border-radius:0}
+.thread-line.msg-row.cont{margin-top:0}
+.chat-log .thread-line.msg-row>.avatar,.thread-line.msg-row>.avatar{flex:none;width:28px;height:28px;font-size:12px;border-radius:50%}
+.thread-line.msg-row.mine{justify-content:flex-end}
+.thread-line.msg-row.mine>.avatar{display:none}
+.msg-bubble{position:relative;display:grid;gap:var(--s1);min-width:0;max-width:min(620px,86%);padding:6px 12px 6px;border-radius:12px;background:var(--surface-2);font-size:14px;line-height:20px}
+.msg-row:not(.cont):not(.mine)>.msg-bubble{border-bottom-left-radius:4px}
+.msg-row.mine:not(.cont)>.msg-bubble{border-bottom-right-radius:4px}
+.msg-row.mine>.msg-bubble{background:var(--brand-soft)}
+.msg-from{display:flex;align-items:baseline;gap:var(--s2);font-size:13px;line-height:18px;font-weight:600;color:var(--brand)}
+.msg-from .meta{font-size:11px;font-weight:400}
+.msg-time{justify-self:end;margin-top:-2px;font-size:11px;line-height:14px;color:var(--text-muted);white-space:nowrap}
+.msg-bubble>.thread-line-text{white-space:pre-wrap}
+.msg-bubble .msg-fold-more{border-top-color:color-mix(in srgb,var(--text) 12%,transparent)}
+.msg-bubble.is-card{padding:0;background:none;max-width:min(560px,92%)}  /* a question card stands on its own, not in a second frame */
+.msg-bubble.is-card>.msg-time{padding:0 var(--s2)}
+/* the one-row message box as draft A's rounded field (.composer-pill on a layout:'row' composer) */
+.composer-pill.composer-row .composer-line{align-items:center}
+.composer-pill.composer-row .composer-line textarea{min-height:40px;padding:9px 16px;border-radius:20px;resize:none;line-height:20px}
+.composer-pill.composer-row .composer-line>.btn{min-height:40px;border-radius:20px;padding:0 16px}
+.composer-pill.composer-row .composer-line>.btn:not([type=submit]){width:40px;padding:0;justify-content:center}
+.status-word{white-space:nowrap;font-size:12px;line-height:16px;color:var(--text-muted)}
+.status-word.warn{color:var(--warning)}
+.info-row .btn.sm{margin-top:var(--s1)}
+.sys-line{align-self:center;justify-self:center;max-width:min(560px,90%);margin:var(--s1) auto;padding:3px 10px;border-radius:999px;background:var(--surface-2);color:var(--text-muted);font-size:12px;line-height:16px;text-align:center;overflow-wrap:anywhere}
+/* Chat info like draft A: the chat itself centred on top (.info-hero), then rounded lists (.info-card, rows .info-row)
+   with a hairline between rows; a row is an avatar or an icon tile, the words, and at most one small action. */
+.info-hero{display:grid;justify-items:center;gap:2px;padding:var(--s3) var(--s2) var(--s2);text-align:center}
+.pane-side .info-hero>.avatar,.info-hero>.avatar{width:72px;height:72px;font-size:26px;border-radius:50%;margin-bottom:var(--s2);background:var(--brand-soft);color:var(--brand)}
+.info-hero h3{margin:0;font-size:18px;line-height:24px;font-weight:700;overflow-wrap:anywhere}
+.info-hero h3 a{color:inherit;text-decoration:none}
+.info-hero h3 a:hover{text-decoration:underline}
+.info-hero p{margin:0;font-size:13px;line-height:18px;color:var(--text-muted)}
+.info-label{margin:var(--s3) 0 var(--s1);font-size:12px;line-height:16px;font-weight:600;color:var(--text-muted)}
+.info-card{display:grid;border-radius:12px;background:var(--surface-2);overflow:hidden}
+.info-row{display:flex;align-items:center;gap:var(--s3);min-height:48px;padding:6px 12px;border-bottom:1px solid color-mix(in srgb,var(--text) 8%,transparent);color:var(--text);text-decoration:none;font-size:13px;line-height:18px}
+.info-row:last-child{border-bottom:0}
+.info-row>.grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.info-row .meta{display:block;font-size:12px;line-height:16px}
+.info-card .info-row>.avatar{flex:none;width:32px;height:32px;font-size:12px;border-radius:50%}
+.info-row>.ic-wrap,.info-row>.info-tile{flex:none;width:32px;height:32px;display:grid;place-items:center;border-radius:8px;background:var(--surface-3);color:var(--text-muted)}
+.info-row.add{color:var(--brand);font-weight:600;background:none;border-left:0;border-right:0;border-top:0;width:100%;text-align:left;cursor:pointer;font:inherit}
+.info-row.add>.info-tile{color:var(--brand)}
+.info-foot{display:flex;align-items:flex-start;justify-content:center;gap:var(--s1);margin:var(--s3) 0 var(--s2);font-size:12px;line-height:16px;color:var(--text-muted);text-align:center}
+.segmented.info-tabs{display:grid;grid-template-columns:repeat(3,1fr);width:100%;max-width:none}
+.info-tabs>.btn{justify-content:center}
+.msg-reader{display:grid;gap:var(--s3);align-content:start;min-width:0}
+.msg-reader-head{display:flex;align-items:center;justify-content:space-between;gap:var(--s3)}
+.msg-reader-body{overflow-wrap:anywhere}
 /* Messenger parts (ORCH-2171, lane chat-messenger option A): the day line between days, a file card under a message,
    the line under your own message that says what happened to it, and the status dot on a picture. */
 .day-line{display:flex;align-items:center;gap:var(--s3);color:var(--text-muted);font-size:12px;line-height:16px}
