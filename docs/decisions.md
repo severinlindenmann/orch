@@ -190,4 +190,5 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-11-30 (ORCH-2540, issue 3547): a file link a workspace shared opens on its own paired phone with its key.
   The owner chose to send the key in the ticket view to the paired phone (the relay keeps it encrypted at rest and
   its admin could read it) over sealing it for the phone. Ticket files, other workspaces and groups still never
-  get the key; app links keep their token at home.
+  get the key; app links keep their token at home. An update to all phones is also read by the admin's
+  subscribers, so it stays keyless and each paired phone gets a quiet note copy with the key (owner q2).

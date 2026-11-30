@@ -1085,6 +1085,12 @@ def test_shared_link_reaches_one_phone_with_its_key_and_nobody_else(proj, run, n
     assert code == 0, err
     broadcast = [m for m in views(conn) if m.get("to") == "phones"]
     assert broadcast and not any(FILE_KEY in json.dumps(m) for m in broadcast)  # subscribers read `phones`
+    # owner q2: right after it, each paired phone gets a quiet copy (kind note, same text) with the key
+    copy = conn.sent[-1]
+    assert copy["to"] == PHONE and copy["body"]["update"]["kind"] == "note"
+    assert copy["body"]["text"] == "Report is ready." and "speak" not in copy["body"]
+    copied = {a.get("url") for a in copy["body"]["ticket_view"]["attachments"]}
+    assert f"{PUB}/f/AbCdEf12#k={FILE_KEY}" in copied
     code, _, err = run("relay", "send", PHONE, "Report is ready.", "--ticket", tid, "--update", "result")
     assert code == 0, err
     msg = views(conn)[-1]
@@ -1098,6 +1104,11 @@ def test_shared_link_reaches_one_phone_with_its_key_and_nobody_else(proj, run, n
     shown += json.dumps([{k: v for k, v in a.items() if k != "url"} for a in view["attachments"]])
     assert FILE_KEY not in shown and APP_TOKEN not in shown  # the key is never in text the phone shows
     assert FILE_KEY not in msg["body"]["text"]
+    # nothing of this workspace's shared files in the view: no copies
+    n = len(conn.sent)
+    assert run("ref", "rm", tid, "1")[0] == 0  # the shared file was the first reference
+    run("relay", "send", "phones", "Nothing shared now.", "--ticket", tid, "--update", "result")
+    assert not any(m.get("to") == PHONE and m["body"]["text"] == "Nothing shared now." for m in conn.sent[n:])
 
 
 def test_with_link_keys_leaves_the_view_alone_without_publish(proj):

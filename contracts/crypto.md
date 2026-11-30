@@ -33,7 +33,9 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
   `phones`, which subscribers read too; subscriber copies drop a `#k=` part) carries the key, in the
   `url` of a link (attachment, ref or result link) to a file THIS workspace shared on its publish server, never in a text field; the relay
   keeps it encrypted at rest (its admin could read it). The phone opens such a link in the app (`/f/<id>/blob`,
-  decrypted on the phone) and keeps a key it got when a later snapshot brings the same link without it. App links
+  decrypted on the phone) and keeps a key it got when a later snapshot brings the same link without it. After an
+  update to all `phones` whose view names such a file, the workspace sends each paired phone a quiet copy (same
+  text, `update.kind: note`, never pushed, no chat line) with the keys in its view (owner q2, 30 Nov). App links
   stay without their view token (the outgoing secret scan refuses it).
 - The browser page fetches `/f/<id>/blob`, decrypts with WebCrypto (`importKey("raw")` + `decrypt({name: "AES-GCM", iv, additionalData, tagLength: 128})`), then offers the download.
 - Cap: 100 MB = 100 × 1024 × 1024 bytes of **file content** (env `PUBLISH_MAX_FILE_MB`, default 100). The server accepts blobs up to cap + 64 KiB + 36 bytes (header + overhead). One-shot GCM in memory is fine at this size.

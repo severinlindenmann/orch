@@ -1195,6 +1195,11 @@ def send_text(
         msg["view_note"] = note
     if update and ticket and to_phone and not isinstance(view, dict):  # a light update follows nothing new
         phone_view.remember(root, ticket, to)
+    sent_view = msg.get("body", {}).get("ticket_view")
+    # a light view has no links; the update is sent already: a copy never fails it
+    if to == "phones" and update and ticket and sent_view and not isinstance(view, dict):
+        with contextlib.suppress(Refused, OSError, ValueError):
+            _key_copies(root, ticket, body, sent_view)
     if general and not update and not sender == "you":
         # a real text to the General conversation: kept in its history: the dashboard shows both ways
         try:
@@ -1202,6 +1207,24 @@ def send_text(
         except (Refused, OSError):
             pass  # the text is sent; a missing history line never fails the send
     return msg
+
+
+def _key_copies(root: Path, ticket: str, body: dict, tv: dict) -> None:
+    """ORCH-2540 (owner q2, 30 Nov): an update to all `phones` carries no link keys (the admin's subscribers
+    read it too). When its view names a file this workspace shared, each paired phone gets a quiet copy of its
+    own: the same text as kind note (never pushed, no chat line on the phone) with the keys in the view. A
+    copy that fails is left out: the phone keeps the update and opens the link once a later copy comes."""
+    from orch import phone_view
+
+    phones = phone_view._paired(root)
+    keyed = phone_view.with_link_keys(root, tv) if phones else tv
+    if keyed == tv:
+        return
+    copy = {k: v for k, v in body.items() if k != "speak"}
+    copy["update"] = {**body.get("update", {}), "kind": "note"}
+    for ph in phones:
+        with contextlib.suppress(Refused, OSError, ValueError):
+            _message(root, ph, "text", {**copy, "ticket_view": keyed}, ticket, None, new_id())
 
 
 def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict | None:
