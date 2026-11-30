@@ -57,6 +57,7 @@ def test_contacts_only_workspaces_and_malformed(dm, monkeypatch):
             "ws": WS,
             "name": "Home",
             "can": {"chat": True, "tasks": False, "files": True},
+            "always": [],
             "count": 0,
             "last_at": "",
             "unread": 0,

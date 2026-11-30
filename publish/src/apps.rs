@@ -1099,9 +1099,13 @@ async fn handle(st: State, name: String, rest: String, req: Request) -> Response
             header::ACCESS_CONTROL_ALLOW_METHODS,
             "GET, POST, PUT, PATCH, DELETE".parse().unwrap(),
         );
+        // authorization: an app's own Bearer key (its sign-in), set by the page's script; the browser
+        // never adds it by itself, and orch keys and Basic/Digest are dropped before the app (app_authorization)
         h.insert(
             header::ACCESS_CONTROL_ALLOW_HEADERS,
-            "content-type, accept, x-requested-with".parse().unwrap(),
+            "content-type, accept, x-requested-with, authorization"
+                .parse()
+                .unwrap(),
         );
         h.insert(header::ACCESS_CONTROL_MAX_AGE, "600".parse().unwrap());
         r
