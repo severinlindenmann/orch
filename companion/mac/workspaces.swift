@@ -341,6 +341,18 @@ final class Workspaces: NSObject, NSMenuDelegate {
         }
     }
 
+    /// orch's id of the workspace with this name (the name a workspace hands Companion with its wanted file);
+    /// nil when no or several workspaces have it.
+    func id(named name: String) -> String? {
+        let m = rows().filter { $0.name == name }
+        return m.count == 1 ? m[0].id : nil
+    }
+
+    /// "Turn on Meetings in a workspace": opens the first running workspace's dashboard.
+    func openAny() {
+        if let r = rows().first(where: { $0.dashboard != nil }) { open(r.id) }
+    }
+
     private func rows() -> [WorkspaceRow] {
         if case .ok(let r, _) = list { return r }
         return []

@@ -1,0 +1,348 @@
+// orch Companion: the record question as a card (ORCH-1722, draft C "Card first", picked by the owner on 30 Nov 2026).
+//
+// A floating card at the top right that never takes the focus from the call (non-activating panel) and is left out
+// of screen sharing where macOS allows it (sharingType none). It asks "Record this call?", says that the call app
+// does not tell the others, and lets the person choose the workspace (For) and, only after a click, a ticket of it.
+// Return and Esc mean "Not this time"; closing it or no answer records nothing (the consent gate in main.swift).
+// Ticket titles are shown only after the person clicks "Ticket": the card can be seen when the screen is shared.
+
+import AppKit
+import Foundation
+
+let cardFootnote = "You can also choose the workspace and ticket after the call."
+let cardNoWorkspace = "No workspace takes meetings yet. The recording stays on this Mac."
+let cardTurnOn = "Turn on Meetings in a workspace"
+let cardKeepYes = "Record and keep it on this Mac"
+let cardYes = "Record - everyone agreed"
+let cardNo = "Not this time"
+let onlyThisMac = "Only this Mac"
+
+/// A workspace that takes meetings (its wanted file is fresh): the wanted id and its name.
+struct MeetingWorkspace: Equatable { let id: String; let name: String }
+
+/// What the person chose on the card besides yes or no.
+struct CardChoice: Equatable {
+    var workspace: String?  // a wanted id; nil = only this Mac
+    var ticket: String?  // "ORCH-1688"
+    var newTicket = false  // "Make a new ticket after the call"
+}
+
+/// One row of the ticket search: only the key and the title (orch decides what leaves it, companion_ws.tickets).
+struct TicketRow: Equatable { let key: String; let title: String }
+
+func parseTickets(_ json: [String: Any]?) -> [TicketRow]? {
+    guard let j = json, j["ok"] as? Bool == true, let rows = j["tickets"] as? [[String: Any]] else { return nil }
+    return rows.prefix(30).compactMap { r in
+        guard let k = r["key"] as? String, let t = r["title"] as? String, !k.isEmpty, k.count <= 24 else { return nil }
+        return TicketRow(key: k, title: String(t.prefix(80)))
+    }
+}
+
+/// The card can be the key window (for typing in the ticket search) without making Companion the active app.
+final class CardWindow: NSPanel {
+    var onEscape: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onEscape?() }
+}
+
+final class AskPanel: NSObject, NSSearchFieldDelegate {
+    var panel: CardWindow?
+    let onAnswer: (Bool) -> Void
+    /// Set before show(): the call as the source saw it, the workspaces that take meetings, the last one chosen.
+    var hit: CallHit?
+    var workspaces: [MeetingWorkspace] = []
+    var lastWorkspace: String?
+    /// Looks up open tickets of a workspace (its name, the search words) and answers on the main queue.
+    var tickets: ((String, String, @escaping ([TicketRow]?) -> Void) -> Void)?
+    var onChoice: ((CardChoice) -> Void)?
+    var onNotToday: (() -> Void)?
+    var onTurnOn: (() -> Void)?
+    private(set) var choice = CardChoice()
+    private var titleText = ""
+    private var joined = false
+    private var page: NSView?
+    private var search: NSTextField?
+    private var results: NSStackView?
+    private var shownRows: [TicketRow] = []
+
+    init(onAnswer: @escaping (Bool) -> Void) { self.onAnswer = onAnswer }
+
+    func show(app: String, joined: Bool = false, title: String? = nil) {
+        close()
+        let p = make(app: app, joined: joined, title: title)
+        if let screen = NSScreen.main {
+            let f = screen.visibleFrame
+            p.setFrameTopLeftPoint(NSPoint(x: f.maxX - p.frame.width - 12, y: f.maxY - 8))
+        }
+        p.orderFrontRegardless()
+        panel = p
+    }
+
+    /// The card as a picture, never shown on screen (for the review card): --render-ask out.png
+    func render(app: String, joined: Bool = false, title: String? = nil, to path: String) -> Bool {
+        let p = make(app: app, joined: joined, title: title)
+        guard let view = p.contentView else { return false }
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        return FileManager.default.createFile(atPath: path, contents: png)
+    }
+
+    func make(app: String, joined: Bool = false, title: String? = nil) -> CardWindow {
+        self.joined = joined
+        titleText = joined ? String(format: askJoinTitle, app) : (title ?? String(format: askTitle, app))
+        if choice.workspace == nil || !workspaces.contains(where: { $0.id == choice.workspace }) {
+            choice = CardChoice(workspace: workspaces.first(where: { $0.id == lastWorkspace })?.id ?? workspaces.first?.id)
+        }
+        let p = CardWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 200),
+                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.level = .floating
+        p.isFloatingPanel = true
+        p.hidesOnDeactivate = false
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.sharingType = .none  // left out of screen sharing where macOS allows it
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.onEscape = { [weak self] in self?.saidNo() }
+        let bg = NSVisualEffectView()
+        bg.material = .hudWindow
+        bg.state = .active
+        bg.blendingMode = .behindWindow
+        bg.wantsLayer = true
+        bg.layer?.cornerRadius = 16
+        bg.layer?.masksToBounds = true
+        p.contentView = bg
+        showQuestion(in: p)
+        return p
+    }
+
+    // MARK: pages
+
+    private func host(_ content: NSView, in p: NSPanel) {
+        guard let bg = p.contentView else { return }
+        page?.removeFromSuperview()
+        page = content
+        content.translatesAutoresizingMaskIntoConstraints = false
+        bg.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: bg.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: bg.trailingAnchor),
+            content.topAnchor.constraint(equalTo: bg.topAnchor),
+            content.widthAnchor.constraint(equalToConstant: 380),
+        ])
+        bg.layoutSubtreeIfNeeded()
+        let h = content.fittingSize.height
+        let top = p.frame.maxY
+        p.setFrame(NSRect(x: p.frame.minX, y: top - h, width: 380, height: h), display: true)
+    }
+
+    private func header() -> NSView {
+        let l = NSTextField(labelWithString: "ORCH COMPANION")
+        l.font = .systemFont(ofSize: 10, weight: .semibold)
+        l.textColor = .secondaryLabelColor
+        return l
+    }
+
+    private func appIcon() -> NSImageView {
+        var img: NSImage?
+        if let b = hit?.bundle, let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) {
+            img = NSWorkspace.shared.icon(forFile: u.path)
+        }
+        let v = NSImageView(image: img ?? NSImage(systemSymbolName: "phone.fill", accessibilityDescription: nil)!)
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        v.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        return v
+    }
+
+    private func button(_ t: String, _ sel: Selector, primary: Bool = false) -> NSButton {
+        let b = NSButton(title: t, target: self, action: sel)
+        b.bezelStyle = .rounded
+        b.controlSize = .large
+        if primary { b.keyEquivalent = "\r"; b.bezelColor = .controlAccentColor }
+        return b
+    }
+
+    private func link(_ t: String, _ sel: Selector) -> NSButton {
+        let b = NSButton(title: t, target: self, action: sel)
+        b.isBordered = false
+        b.contentTintColor = .linkColor
+        b.font = .systemFont(ofSize: 12)
+        return b
+    }
+
+    private func vstack(_ v: [NSView], spacing: CGFloat = 10) -> NSStackView {
+        let s = NSStackView(views: v)
+        s.orientation = .vertical
+        s.alignment = .leading
+        s.spacing = spacing
+        return s
+    }
+
+    private func full(_ v: NSView, in s: NSStackView) {
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.widthAnchor.constraint(equalTo: s.widthAnchor, constant: -(s.edgeInsets.left + s.edgeInsets.right))
+            .isActive = true
+    }
+
+    private func showQuestion(in p: NSPanel) {
+        let title = NSTextField(wrappingLabelWithString: titleText)
+        title.font = .boldSystemFont(ofSize: 14)
+        let app = hit?.name ?? "The call app"
+        let said = joined ? askJoinText : "\(app) does not tell the others that you record. Ask everyone first."
+        let text = NSTextField(wrappingLabelWithString: said)
+        text.textColor = .secondaryLabelColor
+        let words = vstack([title, text], spacing: 4)
+        let top = NSStackView(views: [appIcon(), words])
+        top.alignment = .top
+        top.spacing = 10
+
+        var rows: [NSView] = [header(), top]
+        let none = workspaces.isEmpty
+        if none {
+            let t = NSTextField(wrappingLabelWithString: cardNoWorkspace)
+            t.textColor = .secondaryLabelColor
+            rows.append(vstack([t, link(cardTurnOn, #selector(turnOn))], spacing: 2))
+        } else if !joined {
+            rows.append(choiceBox())
+        }
+        let yes = button(none ? cardKeepYes : cardYes, #selector(saidYes))
+        let no = button(cardNo, #selector(saidNo), primary: true)  // Return: records nothing
+        let buttons = NSStackView(views: [yes, no])
+        buttons.distribution = .fillEqually
+        rows.append(buttons)
+        if let h = hit, h.browser { rows.append(link("Not today for \(h.name)", #selector(notToday))) }
+        if !none && !joined {
+            let f = NSTextField(wrappingLabelWithString: cardFootnote)
+            f.font = .systemFont(ofSize: 11)
+            f.textColor = .tertiaryLabelColor
+            rows.append(f)
+        }
+        let s = vstack(rows, spacing: 12)
+        s.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        for v in rows.dropFirst() { full(v, in: s) }
+        host(s, in: p)
+        p.initialFirstResponder = no
+    }
+
+    private func choiceBox() -> NSView {
+        let forPop = NSPopUpButton(frame: .zero, pullsDown: false)
+        forPop.addItems(withTitles: workspaces.map(\.name) + [onlyThisMac])
+        let i = workspaces.firstIndex { $0.id == choice.workspace } ?? workspaces.count
+        forPop.selectItem(at: i)
+        forPop.target = self
+        forPop.action = #selector(forChanged(_:))
+        let ticket = NSButton(title: ticketWord(), target: self, action: #selector(openTickets))
+        ticket.bezelStyle = .rounded
+        ticket.isEnabled = choice.workspace != nil && tickets != nil
+        func row(_ label: String, _ control: NSView) -> NSView {
+            let l = NSTextField(labelWithString: label)
+            l.textColor = .secondaryLabelColor
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            let r = NSStackView(views: [l, spacer, control])
+            r.distribution = .fill
+            return r
+        }
+        let box = vstack([row("For", forPop), row("Ticket", ticket)], spacing: 6)
+        box.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
+        box.wantsLayer = true
+        box.layer?.cornerRadius = 10
+        box.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.06).cgColor
+        for v in box.arrangedSubviews { full(v, in: box) }
+        return box
+    }
+
+    private func ticketWord() -> String {
+        if choice.newTicket { return "New after the call" }
+        return choice.ticket ?? "none"
+    }
+
+    private func showTickets(in p: NSPanel) {
+        let back = link("‹ Back", #selector(backToQuestion))
+        let ws = workspaces.first { $0.id == choice.workspace }?.name ?? ""
+        let head = NSTextField(labelWithString: "Ticket in \(ws)")
+        head.font = .boldSystemFont(ofSize: 13)
+        let bar = NSStackView(views: [back, head])
+        let field = NSSearchField()
+        field.placeholderString = "Search open tickets"
+        field.delegate = self
+        field.sendsSearchStringImmediately = false
+        search = field
+        let list = vstack([], spacing: 2)
+        results = list
+        let none = link("No ticket", #selector(pickNone))
+        let fresh = link("+ Make a new ticket after the call", #selector(pickNew))
+        let s = vstack([header(), bar, field, list, none, fresh], spacing: 10)
+        s.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        for v in [field, list] { full(v, in: s) }
+        host(s, in: p)
+        p.makeKey()
+        p.makeFirstResponder(field)
+        load("")
+    }
+
+    private func load(_ words: String) {
+        guard let name = workspaces.first(where: { $0.id == choice.workspace })?.name, let t = tickets else { return }
+        fill(nil, loading: true)
+        t(name, words) { [weak self] rows in self?.fill(rows, loading: false) }
+    }
+
+    private func fill(_ rows: [TicketRow]?, loading: Bool) {
+        guard let list = results else { return }
+        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        shownRows = Array((rows ?? []).prefix(5))
+        if loading || rows == nil || shownRows.isEmpty {
+            let l = NSTextField(labelWithString: loading ? "Looking…" : rows == nil ? "orch did not answer" : "No open ticket fits")
+            l.textColor = .secondaryLabelColor
+            list.addArrangedSubview(l)
+        }
+        for (i, r) in shownRows.enumerated() {
+            let b = NSButton(title: "\(r.key)  \(r.title)", target: self, action: #selector(pickRow(_:)))
+            b.tag = i
+            b.isBordered = false
+            b.alignment = .left
+            b.lineBreakMode = .byTruncatingTail
+            list.addArrangedSubview(b)
+            full(b, in: list)
+        }
+        if let p = panel, let content = page { host(content, in: p) }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard let f = search else { return }
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(searchNow), object: nil)
+        _ = f
+        perform(#selector(searchNow), with: nil, afterDelay: 0.3)
+    }
+
+    @objc private func searchNow() { load(search?.stringValue ?? "") }
+
+    // MARK: actions
+
+    @objc private func forChanged(_ s: NSPopUpButton) {
+        let i = s.indexOfSelectedItem
+        choice = CardChoice(workspace: i < workspaces.count ? workspaces[i].id : nil)
+        if let p = panel { showQuestion(in: p) }
+    }
+
+    @objc private func openTickets() { if let p = panel { showTickets(in: p) } }
+    @objc private func backToQuestion() { if let p = panel { showQuestion(in: p) } }
+    @objc private func pickRow(_ b: NSButton) {
+        guard b.tag < shownRows.count else { return }
+        choice.ticket = shownRows[b.tag].key
+        choice.newTicket = false
+        backToQuestion()
+    }
+    @objc private func pickNone() { choice.ticket = nil; choice.newTicket = false; backToQuestion() }
+    @objc private func pickNew() { choice.ticket = nil; choice.newTicket = true; backToQuestion() }
+    @objc private func turnOn() { onTurnOn?() }
+    @objc private func notToday() { close(); onNotToday?() }
+
+    func close() { panel?.close(); panel = nil; page = nil; search = nil; results = nil }
+    @objc func saidYes() { let c = choice; close(); onChoice?(c); onAnswer(true) }
+    @objc func saidNo() { close(); onAnswer(false) }
+}
