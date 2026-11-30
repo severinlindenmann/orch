@@ -1,7 +1,8 @@
 // orch Companion (ORCH-1195): a menu bar app that "records your calls for Meetings".
 // Step 2 job: notice when a call app (Teams) uses the microphone and tell orch on this computer, through files in
 // its own folder only (no network, no port). orch reads now.json; a workspace that wants calls renews a file in
-// wanted/. With no fresh wanted file Companion does nothing ("inactive"). Design: ORCH-1265 companion-design.md.
+// wanted/ (with its name and the transcription service). It watches for calls while "Offer to record calls" is on
+// (on by default, ORCH-1722); off, it does nothing ("inactive"). Design: ORCH-1265 companion-design.md.
 //
 //   orch-companion                      menu bar app
 //   orch-companion --headless           same job, no menu bar (tests)
@@ -15,13 +16,60 @@ import CoreAudio
 import Foundation
 
 let fixedLine = "records your calls for Meetings"
+/// Call apps by bundle id. A helper process counts for its app ("us.zoom.xos.helper" is Zoom): appFor() matches the
+/// bundle id itself or anything below it. List as in FrigadeHQ/yogurt (MIT), read 30 Nov 2026 (ORCH-1722).
 let callApps: [String: String] = [
     "com.microsoft.teams2": "Teams",
     "com.microsoft.teams": "Teams",
+    "us.zoom.xos": "Zoom",
+    "us.zoom.CptHost": "Zoom",
+    "com.cisco.webexmeetingsapp": "Webex",
+    "Cisco-Systems.Spark": "Webex",
+    "com.apple.FaceTime": "FaceTime",
+    "com.tinyspeck.slackmacgap": "Slack",
+    "com.hnc.Discord": "Discord",
+    "net.whatsapp.WhatsApp": "WhatsApp",
 ]
+/// Browsers: one on the microphone is a call only when its front tab is a call page (callPageIn), else it is asked
+/// about in plain words ("Chrome is using your microphone") unless the person said "Not today" for it.
+let browserApps: [String: String] = [
+    "com.google.Chrome": "Chrome",
+    "company.thebrowser.Browser": "Arc",
+    "com.apple.Safari": "Safari",
+    "com.microsoft.edgemac": "Edge",
+    "org.mozilla.firefox": "Firefox",
+    "com.brave.Browser": "Brave",
+]
+
+/// The app a Core Audio process belongs to: its bundle id or a parent of it ("com.google.Chrome.helper").
+func appFor(_ bundle: String, in table: [String: String]) -> (bundle: String, name: String)? {
+    var b = bundle
+    while !b.isEmpty {
+        if let n = table[b] { return (b, n) }
+        guard let dot = b.lastIndex(of: ".") else { break }
+        b = String(b[..<dot])
+    }
+    return nil
+}
+
+/// The call service a browser tab title names (Meet, Teams, Zoom, Webex), or nil.
+func callPageIn(title: String) -> String? {
+    let t = title.lowercased()
+    for (word, name) in [("google meet", "Google Meet"), ("meet.google.com", "Google Meet"), ("meet -", "Google Meet"),
+                         ("microsoft teams", "Teams"), ("zoom", "Zoom"), ("webex", "Webex")] where t.contains(word) {
+        return name
+    }
+    return nil
+}
+
 let startAfter = 3.0  // seconds a call app must hold the microphone before it counts as a call
-let endAfter = 8.0  // seconds without any call app on the microphone before the call ends (mute keeps it on)
+/// Seconds without any call app on the microphone before the call ends: long enough for mute, a device switch or a
+/// short reconnect (yogurt uses 30 s). Tests with --fake-input use 8 s.
+var endAfter = 30.0
 let heartbeat = 15.0
+
+/// The menu's "Offer to record calls" (on by default). Off: Companion watches for nothing and asks nothing.
+func offerCalls() -> Bool { UserDefaults.standard.object(forKey: "offerCalls") as? Bool ?? true }
 let wantedFresh = 120.0
 let wantedForget = 86400.0
 
@@ -100,12 +148,29 @@ func selftest() -> Int32 {
     for joined in [false, true] {
         let shown = AskPanel(onAnswer: { _ in }).make(app: "Teams", joined: joined).contentView.map(buttons) ?? []
         let onReturn = shown.filter { $0.keyEquivalent == "\r" }.map(\.title)
-        if onReturn != [askNo] { failed += 1; print("FAIL Return must press \(askNo), presses \(onReturn)") }
+        if onReturn != [cardNo] { failed += 1; print("FAIL Return must press \(cardNo), presses \(onReturn)") }
     }
     if barTitle(recording: true) != "Recording · Stop" || !barTitle(recording: false).isEmpty
         || barTitle(recording: true, paused: true) == barTitle(recording: true) {
         failed += 1; print("FAIL the menu bar must say Recording · Stop only while recording")
     }
+    let card = AskPanel(onAnswer: { _ in })
+    card.workspaces = [MeetingWorkspace(id: "a", name: "Pilatus")]
+    card.hit = CallHit(name: "Chrome", bundle: "com.google.Chrome", browser: true, page: nil)
+    let all = card.make(app: "Chrome").contentView.map(buttons) ?? []
+    for want in [cardYes, cardNo, "Not today for Chrome", "none"] where !all.contains(where: { $0.title == want }) {
+        failed += 1; print("FAIL the card has no \(want) button")
+    }
+    if card.make(app: "Chrome").sharingType != .none { failed += 1; print("FAIL the card must stay out of screen sharing") }
+    let solo = AskPanel(onAnswer: { _ in })
+    if !(solo.make(app: "Teams").contentView.map(buttons) ?? []).contains(where: { $0.title == cardKeepYes }) {
+        failed += 1; print("FAIL with no workspace the card offers to keep the recording on this Mac")
+    }
+    let rw = remoteWorkspace(via: "abc", viaName: "Pilatus", name: "develop Mac")
+    if rw.remote != "develop Mac" || rw.via != "abc" || rw.name != "develop Mac (via Pilatus)"
+        || MeetingWorkspace(id: "abc", name: "P").remote != nil { failed += 1; print("FAIL remote workspace id") }
+    if askTitleFor(CallHit(name: "Chrome", bundle: "x", browser: true, page: "Google Meet"))
+        != "Record this Google Meet call in Chrome?" { failed += 1; print("FAIL browser title") }
     if !askText.contains("does not tell the others") {
         failed += 1; print("FAIL the question must say Teams does not tell the others")
     }
@@ -127,10 +192,30 @@ func selftest() -> Int32 {
         .call(app: T, since: 3))
     run("short gap keeps the call", [(0, T), (3, T), (5, nil), (10, nil), (11, T), (18, nil)],
         [false, true, false, false, false, false], .call(app: T, since: 0))
-    run("ends 8 s after the mic was last on", [(0, T), (3, T), (4, nil), (10, nil), (11, nil)],
+    let saved = endAfter
+    endAfter = 8
+    run("ends 8 s after the mic was last on (test timing)", [(0, T), (3, T), (4, nil), (10, nil), (11, nil)],
         [false, true, false, false, true], .idle)
+    endAfter = saved
+    run("ends 30 s after the mic was last on", [(0, T), (3, T), (4, nil), (20, nil), (32, nil), (33, nil)],
+        [false, true, false, false, false, true], .idle)
+    for (b, want) in [("us.zoom.xos", "Zoom"), ("us.zoom.xos.helper", "Zoom"), ("com.microsoft.teams2", "Teams"),
+                      ("com.apple.Music", nil), ("us.zoomx", nil), ("", nil)] as [(String, String?)] {
+        if appFor(b, in: callApps)?.name != want { failed += 1; print("FAIL appFor(\(b))") }
+    }
+    if appFor("com.google.Chrome.helper.Renderer", in: browserApps)?.name != "Chrome" { failed += 1; print("FAIL browser") }
+    for (t, want) in [("Meet - abc-defg-hij - Google Chrome", "Google Meet"), ("Weekly | Microsoft Teams", "Teams"),
+                      ("Zoom Meeting", "Zoom"), ("Inbox (3) - Gmail", nil), ("Meeting notes - Google Docs", nil)]
+        as [(String, String?)] {
+        if callPageIn(title: t) != want { failed += 1; print("FAIL callPageIn(\(t))") }
+    }
     run("idle stays idle", [(0, nil), (100, nil)], [false, false], .idle)
     failed += updaterSelftest()
+    failed += meetingsSelftest()
+    for (u, want) in [("https://t.example/", "https://t.example/v1/health"), ("https://t.example/api", "https://t.example/api/v1/health"),
+                      ("http://t.example", nil), ("https://user@t.example", nil), ("nonsense", nil)] as [(String, String?)] {
+        if healthURL(u)?.absoluteString != want { failed += 1; print("FAIL healthURL(\(u))") }
+    }
     failed += transcribeSelftest()
     print(failed == 0 ? "selftest passed" : "selftest FAILED: \(failed)")
     return failed == 0 ? 0 : 1
@@ -167,21 +252,83 @@ func audioProcesses() -> [ProcessInfo2] {
     }
 }
 
+/// What holds the microphone now: a call app, or a browser (with the call page its front tab names, when known).
+struct CallHit: Equatable {
+    let name: String  // "Teams", "Chrome"
+    let bundle: String  // the app's own bundle id (helpers below it count for it)
+    let browser: Bool
+    let page: String?  // "Google Meet" when the browser's front tab is a call page
+    /// The detector's name for the call: one call per app and page.
+    var key: String { page.map { "\($0) in \(name)" } ?? name }
+}
+
+/// The question's title for this call (card C, picked by the owner on 30 Nov 2026).
+func askTitleFor(_ h: CallHit) -> String {
+    if !h.browser { return String(format: askTitle, h.name) }
+    if let p = h.page { return "Record this \(p) call in \(h.name)?" }
+    return "\(h.name) is using your microphone. Record this call?"
+}
+
+func hit(bundle: String) -> CallHit? {
+    if let a = appFor(bundle, in: callApps) { return CallHit(name: a.name, bundle: a.bundle, browser: false, page: nil) }
+    if let b = appFor(bundle, in: browserApps) { return CallHit(name: b.name, bundle: b.bundle, browser: true, page: nil) }
+    return nil
+}
+
 protocol Source {
-    func activeCallApp() -> String?
+    func activeCall() -> CallHit?
     /// True once when someone joined the running call since the last look.
     func someoneJoined() -> Bool
 }
 /// Core Audio cannot tell who is on a call: the person says it in the menu ("Someone joined").
 extension Source { func someoneJoined() -> Bool { false } }
 
-struct CoreAudioSource: Source {
-    func activeCallApp() -> String? {
+final class CoreAudioSource: Source {
+    /// Front tab titles by browser bundle id, read at most every 10 s (AppleScript; the Mac asks once for the
+    /// Automation permission; without it there is no title and the plain "is using your microphone" question).
+    var titles: [String: (at: Date, page: String?)] = [:]  // main queue only
+    private var asking: Set<String> = []
+    private let scriptQ = DispatchQueue(label: "orch.companion.tab-title")  // never the main queue: a hung
+    // browser or the Mac's permission question must not hold up the consent question or Stop recording
+
+    func activeCall() -> CallHit? {
+        var browser: CallHit?
         for p in audioProcesses() where p.input {
-            if let name = callApps[p.bundle] { return name }
+            guard let h = hit(bundle: p.bundle) else { continue }
+            if !h.browser { return h }  // a call app wins over a browser
+            browser = browser ?? h
         }
-        return nil
+        guard let b = browser else { return nil }
+        return CallHit(name: b.name, bundle: b.bundle, browser: true, page: page(of: b.bundle))
     }
+
+    /// The last page read for this browser (nil until the first answer); a new read starts when it is 10 s old.
+    func page(of bundle: String) -> String? {
+        let c = titles[bundle]
+        if (c == nil || Date().timeIntervalSince(c!.at) >= 10), !asking.contains(bundle) {
+            asking.insert(bundle)
+            scriptQ.async { [weak self] in
+                let page = frontTabTitle(bundle).flatMap(callPageIn(title:))
+                DispatchQueue.main.async { self?.titles[bundle] = (Date(), page); self?.asking.remove(bundle) }
+            }
+        }
+        return c?.page
+    }
+}
+
+/// The title of the browser's front tab, or nil (not running, no permission, Firefox: no AppleScript for tabs).
+/// Only the title is read, never the address or the page, and it is never written anywhere.
+func frontTabTitle(_ bundle: String) -> String? {
+    let what: String
+    switch bundle {
+    case "com.apple.Safari": what = "name of current tab of front window"
+    case "org.mozilla.firefox": return nil
+    default: what = "title of active tab of front window"
+    }
+    guard NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty == false else { return nil }
+    let src = "tell application id \"\(bundle)\" to if (count of windows) > 0 then get \(what)"
+    var err: NSDictionary?
+    return NSAppleScript(source: src)?.executeAndReturnError(&err).stringValue
 }
 
 /// Test source: "<seconds> <bundle-id> on|off" lines, applied by time since start; "<seconds> answer yes|no"
@@ -216,11 +363,11 @@ final class FakeSource: Source {
         guard let i = answers.firstIndex(where: { $0.0 <= now }) else { return nil }
         return answers.remove(at: i).1
     }
-    func activeCallApp() -> String? {
+    func activeCall() -> CallHit? {
         let now = Date().timeIntervalSince(start)
         var on: [String: Bool] = [:]
         for (t, b, v) in lines where t <= now { on[b] = v }
-        for (b, v) in on where v { if let name = callApps[b] { return name } }
+        for (b, v) in on.sorted(by: { $0.key < $1.key }) where v { if let h = hit(bundle: b) { return h } }
         return nil
     }
 }
@@ -330,11 +477,42 @@ struct Unpicked {
 
 // MARK: - the job
 
+/// The ticket chosen on the card, next to the recording (ticket.json, 0600): {"v":1,"ticket"?,"new_ticket"}.
+/// orch puts the transcript on it once it is done (orch workspace companion deliver / new-ticket).
+@discardableResult
+func writeTicketChoice(_ folder: URL, _ c: CardChoice) -> Bool {
+    guard c.ticket != nil || c.newTicket || c.remote != nil else { return false }
+    var o: [String: Any] = ["v": 1, "new_ticket": c.newTicket]
+    if let t = c.ticket { o["ticket"] = t }
+    if let r = c.remote { o["remote"] = String(r.prefix(80)) }
+    guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return false }
+    let tmp = folder.appendingPathComponent(".ticket.json.part")
+    guard FileManager.default.createFile(atPath: tmp.path, contents: d, attributes: [.posixPermissions: 0o600])
+    else { return false }
+    return rename(tmp.path, folder.appendingPathComponent("ticket.json").path) == 0
+}
+
+func readTicketChoice(_ folder: URL) -> CardChoice? {
+    guard let d = try? Data(contentsOf: folder.appendingPathComponent("ticket.json")), d.count < 4096,
+          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], o["v"] as? Int == 1 else { return nil }
+    return CardChoice(workspace: nil, remote: o["remote"] as? String, ticket: o["ticket"] as? String,
+                      newTicket: o["new_ticket"] as? Bool ?? false)
+}
+
 final class Watcher {
     let home = Home()
     let source: Source
     var detector = Detector()
+    /// Watching for calls: on while "Offer to record calls" is on (the menu; on by default). Before ORCH-1722's
+    /// overhaul only a workspace's fresh wanted file turned it on, so with no workspace set up a call did nothing.
     var wanted = false
+    /// The call running now, as the source saw it when it started.
+    var hit: CallHit?
+    var lastHit: CallHit?
+    /// Browsers the person said "Not today" for: no question from them until this time (the next midnight).
+    var quietUntil: [String: Date] = [:]
+    /// What the person chose on the card for this call (workspace, ticket); nil = the old way (every wanting one).
+    var choice: CardChoice?
     var lastWrite = Date.distantPast
     let instance = UUID().uuidString.prefix(8).lowercased()
     var onChange: ((String) -> Void)?
@@ -376,13 +554,14 @@ final class Watcher {
     func keepRecordingInStep() {
         let open = mayRecord(call: inCall, consent: consent)
         if open, recording == nil, !stoppedThisCall, case .call(let app, _) = detector.state, let at = consentAt {
-            let bundles = Set(callApps.filter { $0.value == app }.map { $0.key })
+            let bundles: Set<String> = hit.map { [$0.bundle] } ?? Set(callApps.filter { $0.value == app }.map { $0.key })
             do {
                 recording = try Recording(home: home.url, keys: keys, app: app, bundles: bundles, consentAt: at,
-                                          fake: fakeAudio, forWorkspaces: home.wantedIds()) { [weak self] why in
+                                          fake: fakeAudio, forWorkspaces: forNow()) { [weak self] why in
                     DispatchQueue.main.async { self?.recordingStopped(why) }
                 }
                 recordProblem = nil
+                if let r = recording, let c = choice { writeTicketChoice(r.folder, c) }
             } catch CaptureError.key {
                 recordProblem = "Not recording: the key could not be kept in the Keychain"
                 stoppedThisCall = true
@@ -449,6 +628,30 @@ final class Watcher {
 
     init(source: Source) { self.source = source }
 
+    /// The workspaces this recording is for: the one chosen on the card (none = only this Mac), else every one
+    /// that wants calls now (then the person picks after the call).
+    func forNow() -> [String] {
+        guard let c = choice else { return home.wantedIds() }
+        guard let w0 = c.workspace else { return [] }
+        let w = MeetingWorkspace(id: w0, name: "").via ?? w0  // a remote one goes through the one on this Mac
+        guard home.wantedIds().contains(w) else { return [] }
+        return [w]
+    }
+
+    /// "Not today for Chrome": that browser asks nothing more until midnight; a running question for it is a no.
+    func notToday() {
+        guard let h = hit, h.browser else { return }
+        quietUntil[h.bundle] = Calendar.current.startOfDay(for: Date().addingTimeInterval(86400))
+        answer(false)
+    }
+
+    /// The question's title for the running call.
+    var askTitleNow: String {
+        if let h = hit { return askTitleFor(h) }
+        if case .call(let app, _) = detector.state { return String(format: askTitle, app) }
+        return ""
+    }
+
     var stateWord: String {
         if !wanted { return "inactive" }
         if case .call = detector.state { return "call" }
@@ -464,23 +667,32 @@ final class Watcher {
                 : consent == .declined ? "not recorded" : "waiting for your answer")
             return "Call in \(app) since \(f.string(from: Date(timeIntervalSince1970: since))): \(what)"
         default:
-            return wanted ? "Watching for calls" : "Idle: no workspace uses it now"
+            return wanted ? "Watching for calls: Teams, Zoom, Meet in your browser" : "Not asking about calls (turned off)"
         }
     }
 
     func tick() {
         let now = Date()
         var changed = false
-        let w = home.isWanted()
+        let w = offerCalls()
+        _ = home.isWanted()  // still tidies old wanted files
         let before = inCall
         if w != wanted { wanted = w; changed = true; if !w { detector = Detector() } }
-        if wanted { changed = detector.step(now: now.timeIntervalSince1970, active: source.activeCallApp()) || changed }
+        if wanted {
+            var h = source.activeCall()
+            if let b = h, b.browser, let q = quietUntil[b.bundle], now < q { h = nil }
+            if h != nil { lastHit = h }
+            changed = detector.step(now: now.timeIntervalSince1970, active: h?.key) || changed
+        }
         if inCall != before {
             if inCall, case .call(let app, _) = detector.state {
+                hit = lastHit?.key == app ? lastHit : nil
                 consent = .asked
                 consentAt = nil
                 onAsk?(app, false)
             } else {
+                hit = nil
+                choice = nil
                 consent = nil
                 consentAt = nil
                 stoppedThisCall = false
@@ -526,69 +738,6 @@ final class Watcher {
         tick()
         Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.tick() }
     }
-}
-
-/// The question when a call starts, and again when someone joins. Closing it without an answer records nothing.
-final class AskPanel: NSObject {
-    var panel: NSPanel?
-    let onAnswer: (Bool) -> Void
-    init(onAnswer: @escaping (Bool) -> Void) { self.onAnswer = onAnswer }
-
-    func show(app: String, joined: Bool = false) {
-        close()
-        let p = make(app: app, joined: joined)
-        if let screen = NSScreen.main {
-            let f = screen.visibleFrame
-            p.setFrameTopLeftPoint(NSPoint(x: f.maxX - 400, y: f.maxY - 12))
-        }
-        p.orderFrontRegardless()
-        panel = p
-    }
-
-    /// The question as a picture, never shown on screen (for the review card): --render-ask out.png
-    func render(app: String, joined: Bool = false, to path: String) -> Bool {
-        let p = make(app: app, joined: joined)
-        guard let view = p.contentView else { return false }
-        view.appearance = NSAppearance(named: .aqua)
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor(white: 0.93, alpha: 1).cgColor
-        view.layoutSubtreeIfNeeded()
-        let size = view.fittingSize
-        view.setFrameSize(NSSize(width: 380, height: max(size.height, 150)))
-        view.layoutSubtreeIfNeeded()
-        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
-        return FileManager.default.createFile(atPath: path, contents: png)
-    }
-
-    func make(app: String, joined: Bool = false) -> NSPanel {
-        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 380, height: 150),
-                        styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow],
-                        backing: .buffered, defer: false)
-        p.title = "orch Companion"
-        p.level = .floating
-        p.isFloatingPanel = true
-        p.hidesOnDeactivate = false
-        let title = NSTextField(labelWithString: String(format: joined ? askJoinTitle : askTitle, app))
-        title.font = .boldSystemFont(ofSize: 14)
-        let text = NSTextField(wrappingLabelWithString: joined ? askJoinText + "\n\n" + askText : askText)
-        let yes = NSButton(title: askYes, target: self, action: #selector(saidYes))
-        let no = NSButton(title: askNo, target: self, action: #selector(saidNo))
-        (askDefault == askNo ? no : yes).keyEquivalent = "\r"
-        let buttons = NSStackView(views: [no, yes])
-        let stack = NSStackView(views: [title, text, buttons])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        p.contentView = stack
-        return p
-    }
-
-    func close() { panel?.close(); panel = nil }
-    @objc func saidYes() { close(); onAnswer(true) }
-    @objc func saidNo() { close(); onAnswer(false) }
 }
 
 let pickTitle = "Which workspace gets this call?"
@@ -693,7 +842,150 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     let yesItem = NSMenuItem(title: askYes, action: #selector(menuYes), keyEquivalent: "")
     let noItem = NSMenuItem(title: askNo, action: #selector(menuNo), keyEquivalent: "")
     let joinedItem = NSMenuItem(title: "Someone joined: ask again", action: #selector(menuJoined), keyEquivalent: "")
-    lazy var ask = AskPanel { [weak self] yes in self?.watcher.answer(yes) }
+    lazy var ask: AskPanel = {
+        let a = AskPanel { [weak self] yes in self?.watcher.answer(yes) }
+        a.onChoice = { [weak self] c0 in
+            var c = c0
+            c.remote = c.workspace.flatMap { MeetingWorkspace(id: $0, name: "").remote }
+            self?.watcher.choice = c
+            UserDefaults.standard.set(c0.workspace ?? "", forKey: "lastWorkspace")  // "" = Only this Mac
+        }
+        a.onNotToday = { [weak self] in self?.watcher.notToday() }
+        a.onTurnOn = { [weak self] in self?.workspaces.openAny() }
+        a.tickets = { [weak self] name, words, done in self?.lookUpTickets(name, words, done) }
+        return a
+    }()
+    lazy var ready: ReadyCard = {
+        let r = ReadyCard()
+        r.tickets = { [weak self] name, words, done in self?.lookUpTickets(name, words, done) }
+        r.onOpen = { [weak self] m in self?.transcriptWindow.show(m) }
+        r.onTicket = { [weak self] m, c in writeTicketChoice(m.dir, c); self?.meetings.refresh() }
+        return r
+    }()
+    /// Paired workspaces on other computers, per workspace on this Mac that takes meetings (orch: remotes).
+    var remotes: [MeetingWorkspace] = []
+
+    func refreshRemotes() {
+        guard let orch = findOrch() else { return }
+        let names = watcher.home.names()
+        let local = watcher.home.wantedIds().compactMap { w -> (String, String, String)? in
+            guard let n = names[w], let id = workspaces.id(named: n) else { return nil }
+            return (w, n, id)
+        }
+        DispatchQueue.global().async { [weak self] in
+            var out: [MeetingWorkspace] = []
+            for (w, n, id) in local {
+                let rows = (runOrch(orch, ["remotes", id], timeout: 10).json?["remotes"] as? [[String: Any]]) ?? []
+                for r in rows.prefix(20) {
+                    if let name = r["name"] as? String, !name.isEmpty, !name.contains(":") {
+                        out.append(remoteWorkspace(via: w, viaName: n, name: String(name.prefix(60))))
+                    }
+                }
+            }
+            DispatchQueue.main.async { if self?.remotes != out { self?.remotes = out; self?.refreshMeetings() } }
+        }
+    }
+
+    /// Meetings whose "Transcript ready" card was shown (or that were done before this start).
+    var readySeen: Set<String>? = nil
+
+    /// Open tickets of a workspace (by its name) from orch: key and title only.
+    func lookUpTickets(_ name: String, _ words: String, _ done: @escaping ([TicketRow]?) -> Void) {
+        guard let id = workspaces.id(named: name), let orch = findOrch() else { done(nil); return }
+        DispatchQueue.global().async {
+            var argv = ["tickets", id]
+            if !words.isEmpty { argv += ["--q", String(words.prefix(60))] }
+            let rows = parseTickets(runOrch(orch, argv, timeout: 5).json)
+            DispatchQueue.main.async { done(rows) }
+        }
+    }
+
+    /// A transcript that became ready since the last look gets the "Transcript ready" card (the newest one).
+    func showReadyCards() {
+        let done = Set(meetings.list.filter { $0.transcript == "done" }.map(\.id))
+        guard let seen = readySeen else { readySeen = done; return }  // the first look shows nothing
+        if let m = meetings.list.first(where: { done.contains($0.id) && !seen.contains($0.id) }) {
+            let names = watcher.home.names()
+            ready.show(m, workspace: m.workspaces.first.flatMap { names[$0] })
+        }
+        readySeen = seen.union(done)
+    }
+    let offerItem = NSMenuItem(title: "Offer to record calls", action: #selector(menuOffer), keyEquivalent: "")
+    lazy var meetings: Meetings = {
+        let m = Meetings(home: watcher.home.url)
+        m.names = { [weak self] in self?.watcher.home.names() ?? [:] }
+        m.orchId = { [weak self] n in self?.workspaces.id(named: n) }
+        m.onChange = { [weak self] in self?.refreshMeetings(); self?.showReadyCards() }
+        return m
+    }()
+    let transcriptWindow = TranscriptWindow()
+    lazy var check: CheckCard = {
+        let c = CheckCard()
+        c.run = { [weak self] done in guard let self else { return }; runChecks(home: self.watcher.home, done: done) }
+        c.onFix = { [weak self] id in if id == "permissions" { self?.setup.show() } }
+        return c
+    }()
+    let meetingsAnchor = NSMenuItem.separator()
+    var meetingItems: [NSMenuItem] = []
+
+    /// Recent meetings (the last 3) right above the workspaces, as in draft C: two lines each, a click opens it.
+    func refreshMeetings() {
+        guard let menu = item.menu else { return }
+        meetingItems.forEach { menu.removeItem($0) }
+        meetingItems = []
+        let names = watcher.home.names()
+        var rows: [NSMenuItem] = []
+        if !meetings.list.isEmpty {
+            let h = NSMenuItem(title: "Recent meetings", action: nil, keyEquivalent: "")
+            h.isEnabled = false
+            rows.append(h)
+        }
+        for (i, m) in meetings.list.prefix(3).enumerated() {
+            let ws = m.workspaces.first.flatMap { names[$0] }
+            let second: String
+            if let r = m.sentTo { second = "\(meetingWhen(m.started)) · \(m.app) · sent to \(r)" }
+            else if let r = m.remote, m.transcript == "done" { second = "\(meetingWhen(m.started)) · Waiting to send to \(r)" }
+            else if let t = m.delivered { second = "\(meetingWhen(m.started)) · \(m.app) · on \(t)" }
+            else if m.transcript == "done", m.ticket != nil || m.newTicket { second = "\(meetingWhen(m.started)) · Not delivered to \(ws ?? "the workspace") yet" }
+            else if m.transcript == "waiting" { second = "\(meetingWhen(m.started)) · Transcribing…" }
+            else if m.transcript == "none" { second = "\(meetingWhen(m.started)) · Kept on this Mac" }
+            else { second = "\(meetingWhen(m.started)) · \(m.app)\(ws.map { " · for \($0)" } ?? "")" }
+            let t = NSMutableAttributedString(string: "\(m.app) call · \(m.minutes) min\n",
+                                              attributes: [.font: NSFont.menuFont(ofSize: 13)])
+            t.append(NSAttributedString(string: second, attributes: [.font: NSFont.menuFont(ofSize: 11),
+                                                                     .foregroundColor: NSColor.secondaryLabelColor]))
+            let it = NSMenuItem(title: "\(m.app) call", action: #selector(menuOpenMeeting(_:)), keyEquivalent: "")
+            it.attributedTitle = t
+            it.tag = i
+            it.target = self
+            rows.append(it)
+        }
+        if !meetings.list.isEmpty {
+            let all = NSMenuItem(title: "Show all in Finder", action: #selector(menuAllMeetings), keyEquivalent: "")
+            all.target = self
+            rows.append(all)
+        }
+        if !remotes.isEmpty {
+            rows.append(NSMenuItem.separator())
+            let h = NSMenuItem(title: "On another computer", action: nil, keyEquivalent: "")
+            h.isEnabled = false
+            rows.append(h)
+            for r in remotes {
+                let it = NSMenuItem(title: r.name, action: nil, keyEquivalent: "")
+                it.isEnabled = false
+                rows.append(it)
+            }
+        }
+        let at = menu.index(of: meetingsAnchor)
+        for (k, r) in rows.enumerated() { menu.insertItem(r, at: at + 1 + k) }
+        meetingItems = rows
+    }
+
+    @objc func menuOpenMeeting(_ m: NSMenuItem) {
+        guard m.tag < meetings.list.count else { return }
+        transcriptWindow.show(meetings.list[m.tag])
+    }
+    @objc func menuAllMeetings() { NSWorkspace.shared.activateFileViewerSelecting([meetings.recordings]) }
     let setup = SetupWindow()
     let updater = Updater()
     let updateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -714,8 +1006,23 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     @objc func menuYes() { ask.close(); watcher.answer(true) }
     @objc func menuNo() { ask.close(); watcher.answer(false) }
     @objc func menuStop() { watcher.stopRecording() }
+    @objc func menuOffer() {
+        UserDefaults.standard.set(!offerCalls(), forKey: "offerCalls")
+        offerItem.state = offerCalls() ? .on : .off
+        watcher.tick()
+    }
+
+    /// The card for a new call (or again when someone joined): the call, the workspaces that take meetings.
+    func showAsk(_ app: String, joined: Bool) {
+        ask.hit = watcher.hit
+        let names = watcher.home.names()
+        ask.workspaces = watcher.home.wantedIds().map { MeetingWorkspace(id: $0, name: names[$0] ?? "Workspace") } + remotes
+        ask.lastWorkspace = UserDefaults.standard.string(forKey: "lastWorkspace")
+        ask.show(app: app, joined: joined, title: joined ? nil : watcher.askTitleNow)
+    }
     @objc func menuJoined() { watcher.someoneJoined() }
     @objc func menuSetup() { setup.show() }
+    @objc func menuCheck() { check.show() }
     @objc func menuPick() { showPick() }
     func showPick() {
         guard let u = watcher.home.unpicked().first else { return }
@@ -771,11 +1078,18 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         let line = NSMenuItem(title: fixedLine, action: nil, keyEquivalent: "")
         for m in [name, line, status] { m.isEnabled = false; menu.addItem(m) }
         for m in [yesItem, noItem, joinedItem, stopItem, pickItem] { m.target = self; menu.addItem(m) }
+        offerItem.target = self
+        offerItem.state = offerCalls() ? .on : .off
+        menu.addItem(offerItem)
         transcriptItem.isEnabled = false
         menu.addItem(transcriptItem)
         tryAgainItem.target = self
         menu.addItem(tryAgainItem)
+        menu.addItem(meetingsAnchor)  // recent meetings go right below it
         menu.addItem(wsAnchor)  // the workspace rows go right above it
+        let checkItem = NSMenuItem(title: "Check connection", action: #selector(menuCheck), keyEquivalent: "")
+        checkItem.target = self
+        menu.addItem(checkItem)
         let perm = NSMenuItem(title: "Permissions…", action: #selector(menuSetup), keyEquivalent: "")
         perm.target = self
         menu.addItem(perm)
@@ -790,11 +1104,16 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         refreshWorkspaces()
         workspaces.start()
         watcher.onChange = { [weak self] w in self?.refresh(w) }
-        watcher.onAsk = { [weak self] app, joined in self?.ask.show(app: app, joined: joined) }
+        watcher.onAsk = { [weak self] app, joined in self?.showAsk(app, joined: joined) }
         watcher.onCallEnd = { [weak self] in self?.ask.close() }
         watcher.onPick = { [weak self] in self?.showPick() }
         watcher.start()
         refresh(watcher.menuWords)
+        transcriptWindow.onDelete = { [weak self] m in guard let self else { return }; self.meetings.delete(m, keys: self.watcher.keys) }
+        meetings.refresh()
+        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.meetings.refresh() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.refreshRemotes() }
+        Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.refreshRemotes() }
         updater.onStatus = { [weak self] s in self?.updateItem.title = s }
         updater.busy = { [weak self] in self?.watcher.inCall ?? false }
         updater.start()
@@ -845,7 +1164,15 @@ if let i = args.firstIndex(of: "--render-pick"), i + 1 < args.count {
 }
 if let i = args.firstIndex(of: "--render-ask"), i + 1 < args.count {
     _ = NSApplication.shared
-    let ok = AskPanel(onAnswer: { _ in }).render(app: "Teams", joined: args.contains("--joined"), to: args[i + 1])
+    let card = AskPanel(onAnswer: { _ in })
+    card.hit = args.contains("--browser")
+        ? CallHit(name: "Chrome", bundle: "com.google.Chrome", browser: true, page: "Google Meet")
+        : CallHit(name: "Teams", bundle: "com.microsoft.teams2", browser: false, page: nil)
+    if args.contains("--with-workspace") {
+        card.workspaces = [MeetingWorkspace(id: "a", name: "Pilatus"), MeetingWorkspace(id: "b", name: "workspace-internal")]
+    }
+    let ok = card.render(app: card.hit!.name, joined: args.contains("--joined"),
+                         title: askTitleFor(card.hit!), to: args[i + 1])
     exit(ok ? 0 : 1)
 }
 if let i = args.firstIndex(of: "--read-recording"), i + 1 < args.count {
@@ -860,11 +1187,64 @@ if let i = args.firstIndex(of: "--read-recording"), i + 1 < args.count {
     exit(0)
 }
 var source: Source = CoreAudioSource()
-if let i = args.firstIndex(of: "--fake-input"), i + 1 < args.count { source = FakeSource(path: args[i + 1]) }
+if let i = args.firstIndex(of: "--fake-input"), i + 1 < args.count {
+    source = FakeSource(path: args[i + 1])
+    endAfter = 8  // the tests' timing
+}
 let watcher = Watcher(source: source)
 watcher.fakeAudio = args.contains("--fake-audio")
 if args.contains("--headless"), let dir = ProcessInfo.processInfo.environment["ORCH_COMPANION_TEST_KEYS"], !dir.isEmpty {
     watcher.keys = FileKeyStore(dir: URL(fileURLWithPath: dir))
+}
+if let i = args.firstIndex(of: "--render-ready"), i + 1 < args.count {
+    _ = NSApplication.shared
+    let m = Meeting(id: "x", dir: URL(fileURLWithPath: "/nonexistent"), app: "Teams",
+                    started: Date(timeIntervalSinceNow: -2700), minutes: 42, transcript: "done", workspaces: ["a"],
+                    ticket: nil, newTicket: false, delivered: nil, problem: nil)
+    let r = ReadyCard()
+    r.tickets = { _, _, done in done([]) }
+    exit(r.render(m, workspace: "Pilatus", to: args[i + 1]) ? 0 : 1)
+}
+// Support and review: the connection check as text (and as a picture with a path): --check-connection [out.png]
+if let i = args.firstIndex(of: "--check-connection") {
+    _ = NSApplication.shared
+    var lines: [CheckLine]?
+    runChecks(home: Home()) { lines = $0 }
+    while lines == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    for l in lines! { print("\(l.ok ? "ok  " : "FIX ") \(l.title): \(l.detail)") }
+    if i + 1 < args.count {
+        let c = CheckCard()
+        c.run = { done in done(lines!) }
+        c.show()
+        if let p = c.panel, let v = p.contentView {
+            p.orderOut(nil)
+            v.appearance = NSAppearance(named: .darkAqua)
+            v.layoutSubtreeIfNeeded()
+            if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                v.cacheDisplay(in: v.bounds, to: rep)
+                _ = rep.representation(using: .png, properties: [:]).map { FileManager.default.createFile(atPath: args[i + 1], contents: $0) }
+            }
+        }
+    }
+    exit(0)
+}
+// Tests and support: one round of meetings (transcript.md, delivery to the chosen ticket), then the list as text.
+if args.contains("--deliver-once") {
+    let m = Meetings(home: Home().url)
+    var rows: [WorkspaceRow] = []
+    if let orch = findOrch(), let j = runOrch(orch, ["list"], timeout: 20).json,
+       let d = try? JSONSerialization.data(withJSONObject: j) { rows = parseWorkspaceList(d) ?? [] }
+    let home = Home()
+    m.names = { home.names() }
+    m.orchId = { n in let r = rows.filter { $0.name == n }; return r.count == 1 ? r[0].id : nil }
+    m.refresh()
+    for _ in 0..<200 {  // up to 20 s: refresh, deliver, refresh again
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        if !m.list.isEmpty, m.list.allSatisfy({ ($0.delivered != nil || $0.transcript != "done" || ($0.ticket == nil && !$0.newTicket))
+            && ($0.remote == nil || $0.sentTo != nil || $0.transcript != "done") }) { break }
+    }
+    for x in m.list { print("\(x.id) \(x.transcript) \(x.delivered ?? "-") \(x.sentTo ?? "-")") }
+    exit(0)
 }
 if args.contains("--headless") {
     // Tests only: shorter pieces, retries and polls.

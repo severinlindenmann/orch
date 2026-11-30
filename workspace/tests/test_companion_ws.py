@@ -6,8 +6,9 @@ import json
 
 import pytest
 
-from orch import addons, cli_workspace, services
+from orch import addons, cli_workspace, services, tickets
 from orch import companion_ws as cw
+from orch.errors import Refused
 
 
 def _ws(tmp_path, name, addons_on=("dashboard",)):
@@ -194,3 +195,284 @@ def test_wrong_words_through_the_real_parser_still_answer_json(tmp_path, fake, a
     cli_workspace.dispatch(args, tmp_path)
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] is False and out["message"]
+
+
+# ---- the record card: find a ticket, add a meeting transcript, make a ticket ----
+
+
+@pytest.fixture
+def rec_home(tmp_path, monkeypatch):
+    home = tmp_path / "companion-home"
+    d = home / "recordings" / "rec1"
+    d.mkdir(parents=True)
+    (d / "t.md").write_text("# Meeting\n\nWe talked about the plan.\n", encoding="utf-8")
+    monkeypatch.setenv("ORCH_COMPANION_HOME", str(home))
+    return d
+
+
+def _wid(tmp_path, fake):
+    root = _ws(tmp_path, "w")
+    return root, cw.listing()["workspaces"][0]["id"]
+
+
+def test_ticket_list_filters_limits_and_leaks_only_key_and_title(tmp_path, fake):
+    root, wid = _wid(tmp_path, fake)
+    done = tickets.create(root, "Old finished work", "human:x")
+    tickets.create(root, "Plan the offsite " + "x" * 100, "human:x", fields={"note": "canary-note-1"})
+    for i in range(32):
+        tickets.create(root, f"Filler {i}", "human:x")
+    tickets.patch(root, done["id"], None, json.dumps({"status": "done"}), "human:x")
+    out = cw.ticket_list(wid)
+    assert out["ok"] and len(out["tickets"]) == 30
+    assert all(set(r) == {"key", "title"} for r in out["tickets"])
+    assert "canary" not in json.dumps(out) and "Old finished" not in json.dumps(out)
+    hit = cw.ticket_list(wid, "OFFSITE")["tickets"]
+    assert len(hit) == 1 and len(hit[0]["title"]) == 80
+    assert hit[0]["key"] in [r["key"] for r in cw.ticket_list(wid, hit[0]["key"].lower())["tickets"]]
+    assert cw.ticket_list(wid, "canary-note-1")["tickets"] == []  # only title and key are searched
+    assert cw.ticket_list("f" * 32)["error"] == "unknown_workspace"
+
+
+def test_deliver_happy_path_and_again_changes_nothing(tmp_path, fake, rec_home):
+    root, wid = _wid(tmp_path, fake)
+    t = tickets.create(root, "Weekly", "human:x")
+    res = cw.deliver(wid, t["key"], str(rec_home / "t.md"), "rec1")
+    assert res["ok"] and res["already"] is False
+    saved = tickets.artifacts_dir(root, t["id"]) / "meeting-rec1.md"
+    assert saved.read_text(encoding="utf-8").startswith("# Meeting")
+    lines = [h["text"] for h in tickets.load(root, t["id"])["history"]]
+    assert "Meeting transcript added by orch Companion" in lines
+    rev = tickets.load(root, t["id"])["revision"]
+    again = cw.deliver(wid, t["key"], str(rec_home / "t.md"), "rec1")
+    assert again["ok"] and again["already"] is True
+    assert tickets.load(root, t["id"])["revision"] == rev
+
+
+def test_deliver_refuses_outside_link_big_secret_and_unknown(tmp_path, fake, rec_home):
+    root, wid = _wid(tmp_path, fake)
+    t = tickets.create(root, "Weekly", "human:x")
+    key = t["key"]
+    outside = tmp_path / "outside.md"
+    outside.write_text("hello", encoding="utf-8")
+    assert cw.deliver(wid, key, str(outside), "rec1")["error"] == "bad_file"
+    assert (
+        cw.deliver(wid, key, str(rec_home / ".." / ".." / ".." / "outside.md"), "rec1")["error"] == "bad_file"
+    )
+    (rec_home / "link.md").symlink_to(outside)
+    assert cw.deliver(wid, key, str(rec_home / "link.md"), "rec1")["error"] == "bad_file"
+    (rec_home / "big.md").write_bytes(b"a" * (2 * 1024 * 1024 + 1))
+    assert cw.deliver(wid, key, str(rec_home / "big.md"), "rec1")["error"] == "too_big"
+    (rec_home / "key.md").write_text("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n")
+    res = cw.deliver(wid, key, str(rec_home / "key.md"), "rec1")
+    assert res["error"] == "refused" and "PRIVATE" not in json.dumps(res)
+    assert cw.deliver(wid, "ORCH-9999", str(rec_home / "t.md"), "rec1")["error"] == "unknown_ticket"
+    assert cw.deliver(wid, key, str(rec_home / "t.md"), "../x")["error"] == "bad_recording"
+    assert not (tickets.artifacts_dir(root, t["id"]) / "meeting-rec1.md").exists()
+
+
+def test_new_ticket_is_idempotent_per_recording_and_checks_the_title(tmp_path, fake):
+    root, wid = _wid(tmp_path, fake)
+    res = cw.new_ticket(wid, "  Follow up with the client  ", "recA")
+    assert res["ok"] and res["already"] is False and res["key"]
+    t = tickets.load(root, tickets.resolve(root, res["key"]))
+    assert t["title"] == "Follow up with the client"
+    assert t["history"][0]["by"] == "human:companion"
+    again = cw.new_ticket(wid, "A different title", "recA")
+    assert again["key"] == res["key"] and again["already"] is True
+    assert cw.new_ticket(wid, "Follow up with the client", "recB")["key"] != res["key"]
+    assert len(tickets.list_all(root)) == 2
+    for bad in ("ab", "  ", "x" * 121, "bad\x07title"):
+        assert cw.new_ticket(wid, bad, "recC")["error"] == "bad_title"
+
+
+def test_new_ticket_made_again_when_the_ticket_is_gone(tmp_path, fake, monkeypatch):
+    root, wid = _wid(tmp_path, fake)
+    first = cw.new_ticket(wid, "Something to do", "recA")
+    monkeypatch.setattr(cw, "_ticket_id", lambda r, k: None)
+    assert cw.new_ticket(wid, "Something to do", "recA")["already"] is False
+    assert first["ok"]
+
+
+def test_cli_new_actions_through_the_real_parser(tmp_path, fake, rec_home, capsys):
+    from orch import cli
+
+    root, wid = _wid(tmp_path, fake)
+    p = cli.build_parser()
+
+    def run(*argv):
+        cli_workspace.dispatch(p.parse_args(["workspace", "companion", *argv]), tmp_path)
+        return json.loads(capsys.readouterr().out)
+
+    made = run("new-ticket", wid, "--title", "From the card", "--recording", "rec1")
+    assert made["ok"]
+    assert run("tickets", wid, "--q", "card")["tickets"][0]["key"] == made["key"]
+    out = run(
+        "deliver", wid, "--ticket", made["key"], "--file", str(rec_home / "t.md"), "--recording", "rec1"
+    )
+    assert out["ok"] and out["already"] is False
+    assert run("deliver", wid)["ok"] is False  # missing words: still one JSON answer
+
+
+# ---- the other computer: remotes and send over the relay (fakes, no network) ----
+
+
+@pytest.fixture
+def relay_fake(monkeypatch):
+    from orch import msgtrust, relay
+
+    st = {"on": True, "sent": [], "sent_flag": True, "fail": False}
+    peers = [
+        {"id": "ws_aaaaaaaaaa", "name": "develop Mac", "kind": "workspace", "state": "accepted"},
+        {"id": "ws_bbbbbbbbbb", "name": "Withdrawn one", "kind": "workspace", "state": "withdrawn"},
+        {"id": "ph_cccccccccc", "name": "My phone", "kind": "phone", "state": "accepted"},
+        {"id": "ws_dddddddddd", "name": "Twin", "kind": "workspace", "state": "accepted"},
+        {"id": "ws_eeeeeeeeee", "name": "Twin", "kind": "workspace", "state": "not_accepted"},
+    ]
+    for p in peers:
+        p.update(fingerprint="SECRET-FP", relay_name=p["name"], held=0)
+
+    def cfg(root):
+        if not st["on"]:
+            raise Refused("not connected")
+        return {"workspace": "ws_zzzzzzzzzz", "url": "https://secret.example", "token": "tok"}
+
+    def read_dir(root):
+        return {"workspaces": [{"id": p["id"]} for p in peers if p["kind"] == "workspace"]}
+
+    def send_file(root, target, path, text, ticket=None, reply_to=None, mid=None):
+        if st["fail"]:
+            raise Refused("relay said: internal detail 10.0.0.1")
+        st["sent"].append((target, path.name, path.read_bytes(), text, mid))
+        return {"id": mid, "sent": st["sent_flag"]}
+
+    monkeypatch.setattr(relay, "_cfg", cfg)
+    monkeypatch.setattr(relay, "_read_dir", read_dir)
+    monkeypatch.setattr(relay, "send_file", send_file)
+    monkeypatch.setattr(msgtrust, "contacts", lambda root: peers)
+    return st
+
+
+def test_remotes_empty_when_the_relay_is_off(tmp_path, fake, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    relay_fake["on"] = False
+    assert cw.remotes(wid) == {"v": 1, "ok": True, "remotes": []}
+    assert cw.remotes("f" * 32)["error"] == "unknown_workspace"
+
+
+def test_remotes_are_names_of_workspaces_only(tmp_path, fake, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    out = cw.remotes(wid)
+    assert out == {"v": 1, "ok": True, "remotes": [{"name": "develop Mac"}]}
+    text = json.dumps(out)
+    assert "ws_" not in text and "SECRET" not in text and "phone" not in text and "Twin" not in text
+
+
+def test_send_happy_path_hands_the_file_to_the_relay_and_is_idempotent(tmp_path, fake, rec_home, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    res = cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")
+    assert res == {"v": 1, "ok": True, "to": "develop Mac", "already": False, "queued": False}
+    (target, name, data, text, mid) = relay_fake["sent"][0]
+    assert (target, name) == ("ws_aaaaaaaaaa", "meeting-rec1.md")
+    assert data.startswith(b"# Meeting") and "meeting-rec1.md" in text and mid.startswith("m_")
+    again = cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")
+    assert again["ok"] and again["already"] is True and len(relay_fake["sent"]) == 1
+
+
+def test_send_kept_in_the_outbox_says_queued(tmp_path, fake, rec_home, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    relay_fake["sent_flag"] = False
+    res = cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")
+    assert res["ok"] and res["queued"] is True
+
+
+def test_send_refusals(tmp_path, fake, rec_home, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    f = str(rec_home / "t.md")
+    assert cw.send(wid, "Nobody", f, "rec1")["error"] == "unknown_remote"
+    assert cw.send(wid, "Twin", f, "rec1")["error"] == "unknown_remote"  # two with one name: not offered
+    assert cw.send(wid, "My phone", f, "rec1")["error"] == "unknown_remote"
+    assert cw.send(wid, "develop Mac", f, "../x")["error"] == "bad_recording"
+    outside = tmp_path / "outside.md"
+    outside.write_text("hello", encoding="utf-8")
+    assert cw.send(wid, "develop Mac", str(outside), "rec1")["error"] == "bad_file"
+    (rec_home / "link.md").symlink_to(outside)
+    assert cw.send(wid, "develop Mac", str(rec_home / "link.md"), "rec1")["error"] == "bad_file"
+    (rec_home / "big.md").write_bytes(b"a" * (2 * 1024 * 1024 + 1))
+    assert cw.send(wid, "develop Mac", str(rec_home / "big.md"), "rec1")["error"] == "too_big"
+    (rec_home / "key.md").write_text("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n")
+    res = cw.send(wid, "develop Mac", str(rec_home / "key.md"), "rec1")
+    assert res["error"] == "refused" and "PRIVATE" not in json.dumps(res)
+    assert relay_fake["sent"] == []
+    relay_fake["on"] = False
+    assert cw.send(wid, "develop Mac", f, "rec1")["error"] == "relay_off"
+
+
+def test_send_relay_failure_is_one_fixed_line_and_not_recorded(tmp_path, fake, rec_home, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    relay_fake["fail"] = True
+    res = cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")
+    assert res["error"] == "failed" and "10.0.0.1" not in json.dumps(res)
+    relay_fake["fail"] = False
+    assert cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")["already"] is False
+
+
+def test_new_ticket_and_send_records_keep_each_other(tmp_path, fake, rec_home, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")
+    key = cw.new_ticket(wid, "Follow up please", "rec1")["key"]
+    assert cw.new_ticket(wid, "Other", "rec1")["key"] == key
+    assert cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")["already"] is True
+
+
+def test_cli_remotes_and_send_through_the_real_parser(tmp_path, fake, rec_home, relay_fake, capsys):
+    from orch import cli
+
+    _, wid = _wid(tmp_path, fake)
+    p = cli.build_parser()
+
+    def run(*argv):
+        cli_workspace.dispatch(p.parse_args(["workspace", "companion", *argv]), tmp_path)
+        return json.loads(capsys.readouterr().out)
+
+    assert run("remotes", wid)["remotes"] == [{"name": "develop Mac"}]
+    out = run("send", wid, "--to", "develop Mac", "--file", str(rec_home / "t.md"), "--recording", "rec1")
+    assert out["ok"] and out["to"] == "develop Mac"
+    assert run("send", wid)["ok"] is False
+
+
+def test_deliver_refuses_a_linked_recording_folder(tmp_path, fake, rec_home):
+    """Outside review: a linked recordings/<id> would make an outside folder the trusted one."""
+    root, wid = _wid(tmp_path, fake)
+    key = tickets.create(root, "Weekly", "human:t")["key"]
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "t.md").write_text("# not a recording\n", encoding="utf-8")
+    (rec_home.parent / "rec9").symlink_to(outside)
+    res = cw.deliver(wid, key, str(rec_home.parent / "rec9" / "t.md"), "rec9")
+    assert res["ok"] is False and res["error"] == "bad_file"
+    (rec_home / "deep").mkdir()
+    (rec_home / "deep" / "t.md").write_text("# deeper\n", encoding="utf-8")
+    assert cw.deliver(wid, key, str(rec_home / "deep" / "t.md"), "rec1")["error"] == "bad_file"
+
+
+def test_new_ticket_after_a_stop_between_making_and_writing_down_takes_that_ticket(
+    tmp_path, fake, monkeypatch
+):
+    """Outside review: a stop after tickets.create, before the record is written, makes no second ticket."""
+    root, wid = _wid(tmp_path, fake)
+    real = cw._save_delivered
+    calls = []
+
+    def stop_after_pending(made, part="tickets"):
+        calls.append(dict(made))
+        if len(calls) == 2:  # the save that would record the new key
+            raise OSError("disk full")
+        real(made, part)
+
+    monkeypatch.setattr(cw, "_save_delivered", stop_after_pending)
+    with pytest.raises(OSError):
+        cw.new_ticket(wid, "Call with the client", "recP")
+    monkeypatch.setattr(cw, "_save_delivered", real)
+    again = cw.new_ticket(wid, "Call with the client", "recP")
+    assert again["ok"] and again["already"] is True
+    assert len(tickets.list_all(root)) == 1
