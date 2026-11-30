@@ -96,6 +96,18 @@ final class VisualFixTests: XCTestCase {
                 options: review ? ["accept", "changes"] : ["Yes", "No"], recommended: nil, review: review ? true : nil)), workspaceName: ws)
     }
 
+    /// Draft A: no "Needs your OK" section on the first screen, so a question without a chat row gets one in its workspace.
+    func testQuestionOnATicketWithoutAChatRowGetsItsOwnRow() {
+        let qs = [question("a", from: "w1", ticket: "t1", at: "2026-11-12T10:00:00Z"),
+                  question("b", from: "w1", ticket: "t2", at: "2026-11-12T09:00:00Z"),
+                  question("b2", from: "w1", ticket: "t2", at: "2026-11-12T09:30:00Z"),
+                  question("c", from: "w1", ticket: nil, at: "2026-11-12T11:00:00Z"),
+                  question("d", from: "w2", ticket: "t3", at: "2026-11-12T12:00:00Z")]
+        XCTAssertEqual(WorkspaceChatsRules.questionsWithoutRow(qs, answers: [:], workspace: "w1", rows: ["t1"]).map(\.id), ["b"])
+        XCTAssertEqual(WorkspaceChatsRules.questionsWithoutRow(qs, answers: ["b": "Yes", "b2": "No"], workspace: "w1", rows: ["t1"]).count, 0)
+        XCTAssertEqual(WorkspaceChatsRules.questionsWithoutRow(qs, answers: [:], workspace: "w2", rows: []).map(\.id), ["d"])
+    }
+
     func testChatListCountsHaveOneMeaningEach() {
         let qs = [question("a", from: "w1", ticket: "t1", at: "2026-11-12T10:00:00Z"),
                   question("b", from: "w1", ticket: "t1", at: "2026-11-12T09:00:00Z"),

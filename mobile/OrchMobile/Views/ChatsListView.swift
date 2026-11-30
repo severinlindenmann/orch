@@ -124,11 +124,34 @@ struct ChatsListView: View {
                     if summary.id != shown.last?.id { ShellDivider().padding(.leading, 76) }
                 }
             }
+            otherGroups
             HStack(spacing: 6) {
                 Image(systemName: "lock").themeFont(13).accessibilityHidden(true)
                 Text("Your chats stay on your own computers.").themeFont(13)
             }.foregroundStyle(Theme.muted).frame(maxWidth: .infinity).padding(.top, 18)
                 .accessibilityElement(children: .combine).accessibilityIdentifier("workspaces-footer")
+        }
+    }
+
+    /// Groups of a workspace that is not in the list above (they have no workspace screen to sit on).
+    @ViewBuilder private var otherGroups: some View {
+        let listed = Set(model.workspaceSummaries.map(\.id))
+        let open = GroupRoomRules.withoutWorkspace(model.groups, workspaces: listed)
+        let finished = GroupRoomRules.withoutWorkspace(model.groups, workspaces: listed, closed: true).count
+        if !open.isEmpty {
+            Eyebrow(text: "Groups").padding(.top, 12)
+            ForEach(open, id: \.key) { GroupListRow(group: $0) }
+        }
+        if finished > 0 {
+            NavigationLink(value: ChatRoute.groupHistory) {
+                HStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle").themeFont(20).foregroundStyle(Theme.muted).frame(width: 24).accessibilityHidden(true)
+                    Text("Finished groups").themeFont(17, .semibold)
+                    Spacer()
+                    Text("\(finished)").themeFont(15).foregroundStyle(Theme.muted)
+                }.frame(minHeight: 44).padding(.vertical, 12).contentShape(Rectangle())
+            }.buttonStyle(PressStyle()).foregroundStyle(Theme.text)
+                .accessibilityIdentifier("group-history").accessibilityLabel("Finished groups").accessibilityValue("\(finished)")
         }
     }
 

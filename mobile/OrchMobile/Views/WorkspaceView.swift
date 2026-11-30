@@ -39,6 +39,8 @@ struct WorkspaceView: View {
             Section {
                 if parts?.general ?? true { generalRow }
                 ForEach(topics) { topic in topicRow(topic) }
+                ForEach(WorkspaceChatsRules.questionsWithoutRow(model.questions, answers: model.answers, workspace: workspaceId,
+                                                                rows: Set((summary?.topics ?? []).compactMap { $0.id.ticket }))) { q in questionRow(q) }
                 ForEach(groups, id: \.key) { GroupListRow(group: $0) }
                 if summary != nil && topics.isEmpty && groups.isEmpty && (summary?.general.lastLine ?? "").isEmpty {
                     Text("No chats yet. Tap + to start one.").themeFont(15).foregroundStyle(Theme.muted)
@@ -82,6 +84,19 @@ struct WorkspaceView: View {
         .navigationTitle(name).navigationBarTitleDisplayMode(.large)
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
+            // Mute and info of the workspace stay one tap away (every feature stays, FEATURES.md); the mockup's + sits last.
+            ToolbarItem(placement: .topBarTrailing) {
+                TimelineView(.everyMinute) { context in
+                    ChatMuteButton(name: name, muted: summary?.workspace.isMuted(now: context.date) ?? false) { mute in
+                        Task { await model.setMute(workspaceId, mute) }
+                    }
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink(value: ChatRoute.info(workspace: workspaceId, ticket: nil)) {
+                    Image(systemName: "info.circle").frame(width: 44, height: 44)
+                }.accessibilityLabel("Chat info").accessibilityIdentifier("workspace-info")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { newTopic = true } label: { Image(systemName: "plus").themeFont(20).frame(width: 44, height: 44) }
                     .accessibilityLabel("New chat in \(name)").accessibilityIdentifier("workspace-new-chat")
@@ -117,6 +132,19 @@ struct WorkspaceView: View {
             .contextMenu { chatMenu(.general(workspace: workspaceId), status: nil) }
     }
 
+    /// An open question on a ticket this phone has no chat row for yet: its own row, so it can always be answered.
+    @ViewBuilder private func questionRow(_ q: Question) -> some View {
+        if let ticket = q.message.ticket {
+            let title = (q.message.body.title ?? "").isEmpty ? "Question" : (q.message.body.title ?? "")
+            NavigationLink(value: ChatRoute.ticket(workspace: workspaceId, ticket: ticket)) {
+                ChatRowLabel(badgeName: title, title: title,
+                             status: WorkspaceChatsRules.Status(key: nil, words: TopicStatus.waitingOnYou.chip, tone: .needsYou),
+                             preview: q.message.body.text, at: q.message.createdAt, unread: 0)
+            }.buttonStyle(PressStyle()).foregroundStyle(Theme.text).navigationLinkIndicatorVisibility(.hidden)
+                .accessibilityIdentifier("ticket-\(workspaceId)|\(ticket)")
+        }
+    }
+
     @ViewBuilder private func topicRow(_ topic: TopicSummary) -> some View {
         let label = ChatRowLabel(badgeName: topic.title, title: topic.title,
                                  status: WorkspaceChatsRules.status(topic),
@@ -144,6 +172,15 @@ enum WorkspaceChatsRules {
             let la = a.element.lastAt ?? "", lb = b.element.lastAt ?? ""
             return la != lb ? la > lb : a.offset < b.offset
         }.map(\.element)
+    }
+
+    /// The Workspaces list has no "Needs your OK" section (draft A). A question on a ticket without a chat row here
+    /// (no ticket update reached the phone) gets a row of its own: the oldest open question per ticket.
+    static func questionsWithoutRow(_ questions: [Question], answers: [String: String], workspace: String, rows: Set<String>) -> [Question] {
+        ChatsRowRules.needsYou(questions.filter { $0.message.body.groupRef == nil }, answers: answers).filter { q in
+            guard q.message.from == workspace, let ticket = q.message.ticket else { return false }
+            return !rows.contains(ticket)
+        }
     }
 
     static func status(_ topic: TopicSummary) -> Status {

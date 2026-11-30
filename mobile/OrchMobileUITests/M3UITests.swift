@@ -94,6 +94,8 @@ import XCTest
             let app = launch("info", extra: size.isEmpty ? [] : ["-UIPreferredContentSizeCategoryName", size])
             XCTAssertTrue(app.buttons["demo-open-info"].waitForExistence(timeout: 20))
             app.buttons["demo-open-info"].tap()
+            XCTAssertTrue(app.buttons["info-media"].waitForExistence(timeout: 10))
+            app.buttons["info-media"].tap()   // draft A: the tabs sit one tap further, on "Media, links and files"
             // P33: only filters with content are shown; the Q3 demo has a photo, a file and links (Previews only if present)
             let photos = app.buttons["info-tab-photos"]
             XCTAssertTrue(photos.waitForExistence(timeout: 10))

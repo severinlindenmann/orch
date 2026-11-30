@@ -50,6 +50,12 @@ enum GroupRoomRules {
         snapshot.groups.filter { $0.closed == closed }.sorted { ($0.messages.last?.at ?? "") > ($1.messages.last?.at ?? "") }
     }
 
+    /// Draft A lists a group under its workspace. A group whose workspace is not on this phone's list has no such
+    /// place: it stays on the Workspaces list, so no chat is ever out of reach.
+    static func withoutWorkspace(_ snapshot: GroupSnapshot, workspaces: Set<String>, closed: Bool = false) -> [PhoneGroup] {
+        rows(snapshot, closed: closed).filter { !workspaces.contains($0.key.host) }
+    }
+
     static func thinking(group: PhoneGroup, now: Date) -> [String] {
         guard !group.closed else { return [] }
         var working: [String: Date] = [:]
