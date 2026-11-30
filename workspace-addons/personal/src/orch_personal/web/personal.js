@@ -569,7 +569,7 @@
     else if (c === 'off') card.append(recordRow('orch Companion', el('p', 'meta', 'Added, turned off.'), turnOn('Turn on')));
     else if (setup.companion_seen) card.append(recordRow('orch Companion', el('p', 'meta', 'On: watching for calls on this Mac.')));
     else card.append(recordRow('orch Companion', el('p', 'meta', 'On, but orch Companion is not open on this Mac.'), Object.assign(link(COMPANION_PAGE, 'btn outline sm', 'Download orch Companion'), {target: '_blank', rel: 'noopener noreferrer'})));
-    if (!svc.set) card.append(recordRow('Transcription service', el('p', 'meta', 'Not set. Recordings stay on your Mac until one is set.'), button('Set…', 'btn primary sm', () => openService(''))));
+    if (!svc.set) card.append(recordRow('Transcription service', el('p', 'meta', 'Not set. Recordings stay on your Mac until one is set.'), button('Set…', c === 'on' ? 'btn primary sm' : 'btn outline sm', () => openService(''))));
     else card.append(recordRow('Transcription service', el('p', 'meta', 'Recordings go to ' + svc.url + '.'),
       button('Change…', 'btn outline sm', () => openService(svc.url)),
       button('Turn off', 'btn outline sm', () => meetAct('meet_service', {off: true}, () => 'The transcription service is off. Recordings stay on your Mac.'))));
