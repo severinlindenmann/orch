@@ -568,8 +568,8 @@
     if (c === 'missing') card.append(recordRow('orch Companion', el('p', 'meta', 'Not set up. It asks before each call and records only after you say everyone agreed.'), turnOn('Add and turn on')));
     else if (c === 'off') card.append(recordRow('orch Companion', el('p', 'meta', 'Added, turned off.'), turnOn('Turn on')));
     else if (setup.companion_seen) card.append(recordRow('orch Companion', el('p', 'meta', 'On: watching for calls on this Mac.')));
-    else card.append(recordRow('orch Companion', el('p', 'meta', 'On, but orch Companion is not open on this Mac.'), Object.assign(link(COMPANION_PAGE, 'btn outline sm', 'Download orch Companion'), {target: '_blank', rel: 'noopener noreferrer'})));
-    if (!svc.set) card.append(recordRow('Transcription service', el('p', 'meta', 'Not set. Recordings stay on your Mac until one is set.'), button('Set…', c === 'on' ? 'btn primary sm' : 'btn outline sm', () => openService(''))));
+    else card.append(recordRow('orch Companion', el('p', 'meta', 'On, but orch Companion is not open on this Mac. Open it, or download it first.'), Object.assign(link(COMPANION_PAGE, 'btn primary sm', 'Download orch Companion'), {target: '_blank', rel: 'noopener noreferrer'})));
+    if (!svc.set) card.append(recordRow('Transcription service', el('p', 'meta', 'Not set. Recordings stay on your Mac until one is set.'), button('Connect…', c === 'on' && setup.companion_seen ? 'btn primary sm' : 'btn outline sm', () => openService(''))));
     else card.append(recordRow('Transcription service', el('p', 'meta', 'Recordings go to ' + svc.url + '.'),
       button('Change…', 'btn outline sm', () => openService(svc.url)),
       button('Turn off', 'btn outline sm', () => meetAct('meet_service', {off: true}, () => 'The transcription service is off. Recordings stay on your Mac.'))));
@@ -702,7 +702,8 @@
       r.problems.length ? r.problems[0] : [r.taken ? r.taken + ' arrived.' : '', r.new ? r.new + ' new, waiting for your answer.' : ''].filter(Boolean).join(' ') || 'Nothing new.'));
     const rec = d.recorders.length ? 'From ' + d.recorders.map(w => w.name).join(', ') + (d.recorders[0].last_worked ? ' · last looked ' + when(d.recorders[0].last_worked) : '') : '';
     if (!d.meetings.length) {
-      out.push(d.recorders.length
+      const setupOn = d.setup && d.setup.companion === 'on';
+      out.push(d.recorders.length || setupOn
         ? state('empty', 'No meeting has arrived yet', 'A call you record arrives here when it is finished, after you said that everyone agreed.', {label: 'Look for new meetings', onClick: () => look.click()})
         : state('empty', 'No recorder yet', 'Meetings come from a recorder on this computer. Set up orch Companion below.'));
       out.push(recordingCard(d.setup), meetRulesCard(rules), el('p', 'footnote meta', d.consent));
