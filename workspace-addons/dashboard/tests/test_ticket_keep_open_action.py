@@ -21,7 +21,10 @@ def test_only_true_or_false(bad):
 def test_a_repeating_ticket_carries_its_repeat_for_the_page():
     from orch_dashboard import data
 
-    t = {"id": "t_abcdef", "ext": {"automation": {"recurring": True, "cron": "0 9 * * *", "paused": False, "acted": []}}}
+    t = {
+        "id": "t_abcdef",
+        "ext": {"automation": {"recurring": True, "cron": "0 9 * * *", "paused": False, "acted": []}},
+    }
     data._mark_repeat(t)
     assert t["repeat"] == {"cron": "0 9 * * *", "paused": False}
     plain = {"id": "t_abcdef", "repeat": {"cron": "stale"}}

@@ -2679,8 +2679,8 @@ def repeats(ticket: dict) -> bool:
 
 
 def repeat_view(ticket: dict) -> dict | None:
-    """ORCH-2581: what a page shows of a ticket's repeat: {cron, tz, next_run, paused}, or None when it does not
-    repeat. Only plain strings and a bool leave here."""
+    """ORCH-2581: what a page shows of a ticket's repeat: {cron, tz, next_run, paused}, or None when it
+    does not repeat. Only plain strings and a bool leave here."""
     if not repeats(ticket):
         return None
     auto = ticket["ext"]["automation"]

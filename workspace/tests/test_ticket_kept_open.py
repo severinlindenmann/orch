@@ -1,5 +1,5 @@
-"""ORCH-2581: Keep open marks a ticket that stays open for good (a role kept by hand). The Tickets page shows it
-under Ongoing, beside the tickets the automation repeats."""
+"""ORCH-2581: Keep open marks a ticket that stays open for good (a role kept by hand). The Tickets page
+shows it under Ongoing, beside the tickets the automation repeats."""
 
 import json
 
@@ -80,9 +80,22 @@ def test_repeats_reads_the_automation_repeat():
 
 
 def test_repeat_view_gives_the_page_only_plain_facts():
-    auto = {"recurring": True, "cron": "*/5 * * * *", "tz": "Europe/Zurich", "next_run": "2026-11-30T06:25:00Z",
-            "paused": False, "group": {"x": "y"}, "acted": ["q1"]}
+    auto = {
+        "recurring": True,
+        "cron": "*/5 * * * *",
+        "tz": "Europe/Zurich",
+        "next_run": "2026-11-30T06:25:00Z",
+        "paused": False,
+        "group": {"x": "y"},
+        "acted": ["q1"],
+    }
     assert tickets.repeat_view({"ext": {"automation": auto}}) == {
-        "cron": "*/5 * * * *", "tz": "Europe/Zurich", "next_run": "2026-11-30T06:25:00Z", "paused": False}
-    assert tickets.repeat_view({"ext": {"automation": {"recurring": True, "paused": True, "cron": 5}}}) == {"paused": True}
+        "cron": "*/5 * * * *",
+        "tz": "Europe/Zurich",
+        "next_run": "2026-11-30T06:25:00Z",
+        "paused": False,
+    }
+    assert tickets.repeat_view({"ext": {"automation": {"recurring": True, "paused": True, "cron": 5}}}) == {
+        "paused": True
+    }
     assert tickets.repeat_view({"ext": {"automation": {"recurring": False}}}) is None
