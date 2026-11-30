@@ -166,7 +166,7 @@ function inView(t, view, nowMs = Date.now()) {
   // ORCH-236: exactly what the one Needs you number counts (open questions and results to check), so the header and the
   // filter agree; changes waiting to be added show on Home and on the card, not here.
   // ORCH-1687: the same tickets Home's Needs you counts (a helper that could not start too), not a list of its own
-  if (view === 'needs-you') return status !== 'done' && ((questions(t).length > 0 && !parkedAsk(t)) || status === 'review' || (typeof needsYouTicketIds === 'function' && needsYouTicketIds().has(t.id)));
+  if (view === 'needs-you') return !FINISHED.includes(status) && ((questions(t).length > 0 && !parkedAsk(t)) || status === 'review' || (typeof needsYouTicketIds === 'function' && needsYouTicketIds().has(t.id)));
   if (view === 'working') return status === 'active';
   if (view === 'this-week') return window.DashHelpers.inThisWeek(t, status, nowMs);
   if (view === 'stuck') return isStuck(t);
@@ -247,7 +247,7 @@ function ticketParents(items) {  // boardParent for every ticket, with maps (ORC
 // Report r-1130-1253-ws: a parked ticket (ORCH-2431: it waits on a time, a ticket or the outside) asks nothing now, even
 // with a question open: it waits, as Home, Review and the one Needs you number (state.counts) say.
 const countedNeeds = () => { const ids = state?.counts?.needs_you?.tickets; return Array.isArray(ids) ? new Set(ids) : null; };
-const PARK_KINDS = ['time', 'ticket', 'external'];
+const PARK_KINDS = ['time', 'ticket', 'external'], FINISHED = ['done', 'dropped', 'superseded'];  // finished asks nothing (counts.OPEN_DONE)
 const parkedAsk = t => { const ids = countedNeeds(), w = t.waiting_on; return !!ids && !ids.has(t.id) && window.DashHelpers.columnOf(shown(t).status) === 'waiting' && PARK_KINDS.includes(w?.kind) && w?.start !== true; };
 const ticketWaitsOnly = t => window.DashHelpers.columnOf(shown(t).status) === 'waiting' && (!questions(t).length || parkedAsk(t)) && t.waiting_on?.start !== true;
 function ticketGroupOf(t) { return ticketWaitsOnly(t) ? 'blocked' : ticketColumn(t); }

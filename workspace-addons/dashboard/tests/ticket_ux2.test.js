@@ -360,6 +360,7 @@ test('report r-1130-1253-ws: a parked ticket with a question waits, as Home and 
   assert.equal(vm.runInContext('boardLane(parkedCard)', c), 'blocked', 'Board: the Waiting lane');
   assert.ok(c.inView(asks, 'needs-you') && c.ticketGroupOf(asks) === 'waiting', 'a counted question still needs you');
   assert.equal(c.ticketMarkState(asks).word, 'Question');
+  assert.ok(!c.inView({id:'t_drop01', status:'dropped', questions:[{id:'q1', text:'Which format?'}]}, 'needs-you'), 'a dropped ticket asks nothing');
   // an older core without the counts: the page counts as before
   const old = listCtx();
   assert.ok(old.inView(parked, 'needs-you'));

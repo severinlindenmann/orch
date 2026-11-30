@@ -174,10 +174,10 @@ def chats(root: Path, reader: str | None = None) -> list[dict]:
     except Exception:  # noqa: BLE001 - an unreadable group file never hides the chat list
         peers = {}
     out = []
-    status_of, now = parked.lookup(ticketindex.rows(root)), parked._now()
+    status_of = parked.lookup(ticketindex.rows(root))
     # only tickets with a chat line or an open question are read (ORCH-1621: every ticket was, 2 s at 10,000)
     for t in ticketindex.load_where(root, lambda r: bool(r.get("chat_lines") or r.get("questions_open"))):
-        resting = bool(parked.why(t, now, status_of))
+        resting = bool(parked.why(t, None, status_of))
         row = _row(root, t, marks.get(t["id"]), peers.get(t["id"]), parked=resting)
         if row:
             out.append(row)
