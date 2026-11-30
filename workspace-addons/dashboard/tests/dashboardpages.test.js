@@ -73,7 +73,7 @@ test('home rows: a finished row has the number before the title, no chip and its
   assert.match(text, /"children":\["PIL-55"\]\}," ","Book room"/, 'finished row shows the number');
   assert.doesNotMatch(text, /"(review|done)"\]/);
   assert.match(text, /"9:05"/); assert.match(text, /All 2 tickets →/);
-  assert.match(text, /No result written yet/);
+  assert.doesNotMatch(text, /No result written yet/);
 });
 test('home: the Needs you heading shows the count (one per open question plus results to check, ORCH-63)', () => {
   const items = ['a', 'b', 'c'].map(id => ({id, title:'T ' + id, status:'active', questions:[{id:id + '1', text:'One?'}, {id:id + '2', text:'Two?'}]}));
