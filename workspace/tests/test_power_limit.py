@@ -9,6 +9,7 @@ import os
 import re
 import threading
 import time
+import traceback
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -31,6 +32,15 @@ def ws(proj, run, monkeypatch):
     return proj
 
 
+def _slots(root) -> str:
+    """The task slots of a workspace as they are right now, for a failure message."""
+    try:
+        d = Path(root) / ".orch/run/bg"
+        return ",".join(f"{s.name}={s.read_text()}" for s in sorted(d.glob("[0-9]*.slot")))
+    except (OSError, TypeError):
+        return "?"
+
+
 class _Fakes:
     """Fake child processes: Popen is replaced, and a pid is alive until its fake child ends."""
 
@@ -40,6 +50,8 @@ class _Fakes:
         self.started: list[list[str]] = []
         self.envs: list[dict] = []
         self.most = {True: 0, False: 0}  # the most alive at once: detached tasks (True), asked add-ons
+        self.who: dict[int, str] = {}  # per child: what started it (shown when a limit is passed)
+        self.peak: dict[bool, list[str]] = {True: [], False: []}  # the children alive at that most
         self.lock = threading.Lock()
         ids = itertools.count(FAKE_PIDS)
         real_alive = services.pid_alive
@@ -59,8 +71,18 @@ class _Fakes:
                     fakes.envs.append(dict(kw.get("env") or {}))
                     fakes.alive.add(self.pid)
                     fakes.kinds[self.pid] = self.detached
-                    now = sum(1 for p in fakes.alive if fakes.kinds[p] == self.detached)
-                    fakes.most[self.detached] = max(fakes.most[self.detached], now)
+                    env = kw.get("env") or {}
+                    stack = traceback.extract_stack(limit=7)[:-1]
+                    fakes.who[self.pid] = (
+                        f"{' '.join(map(str, argv[-3:]))} root={env.get('ORCH_ROOT')} cwd={kw.get('cwd')} "
+                        f"thread={threading.current_thread().name} "
+                        f"from={' < '.join(f'{f.name}:{f.lineno}' for f in reversed(stack))}"
+                        f" slots={_slots(env.get('ORCH_ROOT')) if self.detached else ''}"
+                    )
+                    same = [p for p in fakes.alive if fakes.kinds[p] == self.detached]
+                    if len(same) > fakes.most[self.detached]:
+                        fakes.most[self.detached] = len(same)
+                        fakes.peak[self.detached] = [fakes.who[p] for p in sorted(same)]
                 if not self.waited_for:  # nobody waits for it: it ends by itself
                     t = threading.Timer(job_seconds, self._end)
                     t.daemon = True  # never keeps the test run open
@@ -187,7 +209,9 @@ def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
     cap = procs.bg_limits(ws)[0]
     assert cap == procs.BG_MAX_DEFAULT == 4
     tasks, asks = f.most[True], f.most[False]
-    assert 1 <= tasks <= cap, f"{tasks} background tasks at once, the budget is {cap}"
+    assert 1 <= tasks <= cap, f"{tasks} background tasks at once, the budget is {cap}:\n" + "\n".join(
+        f.peak[True]
+    )
     assert 1 <= asks <= cap * procs.BG_ASK_TIMES, (
         f"{asks} add-ons asked at once, {cap * procs.BG_ASK_TIMES} may be"
     )
