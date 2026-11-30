@@ -357,15 +357,18 @@ def test_a_result_for_a_plain_text_changes_no_task_state(proj, run, rel):
 
 
 def test_the_chat_helper_may_send_the_answer_its_prompt_names(proj, run, rel, monkeypatch):
-    """A workspace's message that names no ticket is passed on to Chat. The answer line the Chat helper is
-    given must be one it may run: a plain text with --reply-to and no ticket (ORCH-2513's rule). Before, the
-    line named the Chat ticket and the helper was refused."""
+    """A workspace's message to our Chat (it names the Chat ticket; one that names no ticket is a new request
+    since ORCH-2575) is passed on to Chat. The answer line the Chat helper is given must be one it may run: a
+    plain text with --reply-to and no ticket (ORCH-2513's rule). Before, the line named the Chat ticket and
+    the helper was refused."""
     import re
 
     connect(run, rel)
-    rel.inbox.append(msg("m_hello00000000001", "text", {"text": "Hello, are you there?"}))
+    from orch import tickets
+
+    gid = tickets.ensure_general(proj, "human:tester")
+    rel.inbox.append(msg("m_hello00000000001", "text", {"text": "Hello, are you there?"}, ticket=gid))
     assert "picked up in Chat" in run("relay", "inbox")[1]
-    gid = json.loads(run("chat", "id", "--json")[1])["ticket"]
     from orch import runs
 
     told = runs.pending_path(proj, gid).read_text(encoding="utf-8")

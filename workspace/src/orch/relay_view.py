@@ -407,6 +407,8 @@ def _pickup_state(root: Path, item: dict, m: dict, rec: dict | None, handled: bo
         run = f"Run {plain(rec['run'], 40)}, started {_stamp(rec.get('started_at')) or '-'}"
     elif rec.get("not_started"):
         run = f"No helper started: {plain(rec['not_started'], 120)}"
+    elif rec.get("hold"):
+        run = "Waits for your OK"
     else:
         run = "Waits for a helper"
     item["chips"] = [*keep, {"label": plain(f"Picked up · {where}", 40), "tone": "good"}]

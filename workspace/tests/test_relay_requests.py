@@ -1,0 +1,148 @@
+"""ORCH-2575: a workspace's new request (a message that names no ticket here) gets a ticket of its own.
+
+A workspace the person lets give tasks here (a standing Always allow) gets it started by itself; any other
+waits for the person's OK on one card. Only a person answers that card. The sender hears the ticket key.
+"""
+
+from __future__ import annotations
+
+from test_relay_client import PEER, connect, msg
+
+from orch import relay, runs, tickets
+
+
+def _may_give_tasks(proj, peer=PEER) -> None:
+    a = relay.allows(proj)
+    a["given"].append(
+        {
+            "token": "ora_standing0000000000000",
+            "peer": peer,
+            "kind": "delegate",
+            "key": None,
+            "mode": "permanent",
+            "message_id": "m_dele000000000900",
+            "used": True,
+        }
+    )
+    relay._save_allows(proj, a)
+
+
+def _request(rel, mid, text="Please check our invoice", **kw):
+    rel.inbox.append(msg(mid, "text", {"text": text}, **kw))
+
+
+def test_a_workspace_that_may_give_tasks_gets_a_started_ticket(proj, run, rel):
+    connect(run, rel)
+    _may_give_tasks(proj)
+    _request(rel, "m_reqs000000000001")
+    out = run("relay", "inbox")[1]
+    (row,) = relay.pickups(proj, waiting=True)
+    t = tickets.load(proj, row["ticket"])
+    assert f"made {t['key']}" in out and "waiting for your OK" not in out
+    assert t["questions"] == [] and not t.get("general")
+    assert t["title"].endswith("Please check our invoice")
+    assert t["ext"]["relay"]["from"] == PEER and t["ext"]["relay"]["request_message"] == "m_reqs000000000001"
+    assert any("may give tasks here" in h["text"] for h in t["history"])
+    (told,) = runs.undelivered(proj, t["id"])
+    assert "> Please check our invoice" in told["text"] and "ask list still applies" in told["text"]
+    assert f"--ticket {t['id']}" in told["text"], "the answer goes back about this ticket"
+
+
+def test_a_new_request_waits_for_the_person_and_yes_starts_it(proj, run, rel):
+    connect(run, rel)
+    _request(rel, "m_reqs000000000002")
+    assert "waiting for your OK" in run("relay", "inbox")[1]
+    (row,) = relay.pickups(proj)
+    assert relay.pickups(proj, waiting=True) == []
+    t = tickets.load(proj, row["ticket"])
+    (q,) = t["questions"]
+    assert q["kind"] == "relay:request" and q["options"] == [relay.REQUEST_YES, relay.REQUEST_NO]
+    assert '"Please check our invoice"' in q["text"]
+
+    tickets.answer(proj, t["id"], q["id"], relay.REQUEST_YES, "agent:claude", "cli")
+    relay.apply_request_answers(proj)
+    assert relay.pickups(proj, waiting=True) == [], "a helper's answer never lets it start"
+
+
+def test_the_persons_yes_lets_the_helper_start(proj, run, rel):
+    connect(run, rel)
+    _request(rel, "m_reqs000000000003")
+    run("relay", "inbox")
+    (row,) = relay.pickups(proj)
+    q = tickets.load(proj, row["ticket"])["questions"][0]
+    tickets.answer(proj, row["ticket"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    rows = run("relay", "pickups", "--waiting", "--json")[1]
+    assert row["id"] in rows, "the automation's next look settles the answer and starts it"
+    assert tickets.load(proj, row["ticket"])["status"] != "dropped"
+
+
+def test_the_persons_no_starts_nothing_and_closes_the_ticket(proj, run, rel):
+    connect(run, rel)
+    _request(rel, "m_reqs000000000004")
+    run("relay", "inbox")
+    (row,) = relay.pickups(proj)
+    q = tickets.load(proj, row["ticket"])["questions"][0]
+    tickets.answer(proj, row["ticket"], q["id"], relay.REQUEST_NO, "human:me", "dashboard")
+    relay.apply_request_answers(proj)
+    assert relay.pickups(proj, waiting=True) == []
+    assert relay.pickups(proj)[0]["not_started"] == "your person said no"
+    assert tickets.load(proj, row["ticket"])["status"] == "dropped"
+
+
+def test_a_helper_cannot_answer_the_card(proj, run, rel, monkeypatch):
+    connect(run, rel)
+    _request(rel, "m_reqs000000000005")
+    run("relay", "inbox")
+    (row,) = relay.pickups(proj)
+    q = tickets.load(proj, row["ticket"])["questions"][0]
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, _, err = run("answer", row["ticket"], q["id"], relay.REQUEST_YES)
+    assert code == 2 and "Only they answer it" in err
+    assert tickets.load(proj, row["ticket"])["questions"][0]["answer"] is None
+
+
+def test_the_same_message_twice_makes_one_ticket(proj, run, rel):
+    connect(run, rel)
+    _may_give_tasks(proj)
+    m = msg("m_reqs000000000006", "text", {"text": "Once only"})
+    with relay.locked(proj):
+        relay._route_peer_text(proj, m)
+        relay._route_peer_text(proj, m)
+    assert len([t for t in tickets.list_all(proj) if t["title"].endswith("Once only")]) == 1
+
+
+def test_a_follow_up_stays_held_after_a_helpers_answer(proj, run, rel):
+    connect(run, rel)
+    _request(rel, "m_reqs000000000007", ticket="t_theirs01")
+    run("relay", "inbox")
+    (row,) = relay.pickups(proj)
+    q = tickets.load(proj, row["ticket"])["questions"][0]
+    tickets.answer(proj, row["ticket"], q["id"], relay.REQUEST_YES, "agent:claude", "cli")
+    _request(rel, "m_reqs000000000008", text="More on it", ticket="t_theirs01")
+    run("relay", "inbox")
+    assert [r["ticket"] for r in relay.pickups(proj)] == [row["ticket"]] * 2
+    assert relay.pickups(proj, waiting=True) == [], "only a person's Work on it releases it"
+
+
+def test_a_crash_before_the_card_asks_on_the_retry(proj, run, rel):
+    connect(run, rel)
+    m = msg("m_reqs000000000009", "text", {"text": "Half made"})
+    real = tickets.ask
+
+    def boom(*a, **kw):
+        raise OSError("disk went away")
+
+    tickets.ask = boom
+    try:
+        with relay.locked(proj):
+            try:
+                relay._route_peer_text(proj, m)
+            except OSError:
+                pass
+    finally:
+        tickets.ask = real
+    with relay.locked(proj):
+        relay._route_peer_text(proj, m)
+    (row,) = relay.pickups(proj)
+    assert row.get("hold") and relay.pickups(proj, waiting=True) == []
+    assert [q["kind"] for q in tickets.load(proj, row["ticket"])["questions"]] == ["relay:request"]
