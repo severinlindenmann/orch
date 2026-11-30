@@ -32,7 +32,7 @@ def _always(proj, kind="delegate", peer=PEER) -> None:
 def test_take_back_keeps_the_record_and_drops_the_token(proj):
     _always(proj)
     assert relay.may_give_tasks(proj, PEER)
-    r = relay.take_back_allow(proj, PEER, None, "human:Severin", "dashboard")
+    r = relay.withdraw_always(proj, PEER, None, "human:Severin", "dashboard")
     assert r["kinds"] == ["delegate"]
     (g,) = relay.allows(proj)["given"]
     assert g["taken_back_at"] and g["taken_back_by"] == "human:Severin" and g["token"] == ""
@@ -45,16 +45,16 @@ def test_a_taken_back_always_no_longer_lets_a_task_in(proj):
     m = {"id": "m_strt000000000001", "type": "start", "from": PEER,
          "body": {"key": None, "allow_token": "ora_standing0000000000000"}}  # fmt: skip
     assert relay.allowed(proj, m) == "permanent"
-    relay.take_back_allow(proj, PEER, "start", "human:Severin", "dashboard")
+    relay.withdraw_always(proj, PEER, "start", "human:Severin", "dashboard")
     assert relay.allowed(proj, m) is None
 
 
 def test_nothing_to_take_back_is_refused(proj):
     with pytest.raises(Refused, match="no Always"):
-        relay.take_back_allow(proj, PEER, None, "human:Severin", "dashboard")
+        relay.withdraw_always(proj, PEER, None, "human:Severin", "dashboard")
     _always(proj, kind="delegate")
     with pytest.raises(Refused, match="no Always"):
-        relay.take_back_allow(proj, PEER, "start", "human:Severin", "dashboard")
+        relay.withdraw_always(proj, PEER, "start", "human:Severin", "dashboard")
 
 
 def test_a_helper_cannot_take_back(proj, run, rel, monkeypatch):
@@ -73,5 +73,5 @@ def test_the_contacts_carry_the_standing_always_without_a_token(proj, monkeypatc
     (row,) = chat._contacts_list(proj)
     assert row["always"] == [{"kind": "delegate", "at": "2026-11-30T08:00:00Z", "by": "human:Severin"}]
     assert "ora_" not in repr(row)
-    relay.take_back_allow(proj, PEER, None, "human:Severin", "dashboard")
+    relay.withdraw_always(proj, PEER, None, "human:Severin", "dashboard")
     assert chat._contacts_list(proj)[0]["always"] == []

@@ -417,7 +417,7 @@ def live_given(root: Path) -> list[dict]:
 ALLOW_KINDS = ("delegate", "start")
 
 
-def take_back_allow(root: Path, peer: str, kind: str | None, by: str, via: str) -> dict:
+def withdraw_always(root: Path, peer: str, kind: str | None, by: str, via: str) -> dict:
     """Take back every standing Always (mode permanent) this workspace gave `peer` for `kind` (both kinds when
     None): kept with taken_back_at / taken_back_by, its token removed, so `allowed` and may_give_tasks no
     longer match it and the next task from that workspace asks the person again. A person's own action (the
@@ -1321,7 +1321,7 @@ def _record_phone_update(root: Path, tid: str, text: str, msg: dict) -> None:
         return
 
     def put(t):
-        hist = [e for e in t.get("history") or [] if isinstance(e, dict)]
+        hist = [e for e in history.lines(root, t) if isinstance(e, dict)]
         if any(e.get("id") == mid for e in hist):
             return tickets.NO_WRITE
         # the same update sent to two phones one by one (two message ids) is one message in the chat

@@ -776,7 +776,7 @@ def run_contacts(args, root: Path, out) -> None:
         )
     elif sub == "take-back":
         via = tickets.PERSON_VIA if msgtrust.require_person_via("taking back an Always", root, by) else "cli"
-        r = relay.take_back_allow(root, relay.resolve(root, args.peer), getattr(args, "kind", None), by, via)
+        r = relay.withdraw_always(root, relay.resolve(root, args.peer), getattr(args, "kind", None), by, via)
         out(
             args,
             r,
