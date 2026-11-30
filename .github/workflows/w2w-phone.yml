@@ -4,7 +4,7 @@ name: w2w-phone
 # mobile/OrchMobileUITests/W2WPhoneE2ETests.swift; mobile.yml builds and runs both (its input w2w). Manual or
 # nightly, never on a pull request: it builds the relay and the app (about 25 minutes on GitHub's macOS machines).
 # On a branch: gh workflow run e2e.yml --ref <branch> -f scenario=MSG-PHONE. Flows A-G without the app run in the
-# e2e workflow (scenarios MSG-A to MSG-G).
+# e2e workflow (scenarios MSG-A to MSG-G) and on every pull request that touches the relay path (e2e-w2w.yml).
 on:
   workflow_dispatch:
   schedule:
