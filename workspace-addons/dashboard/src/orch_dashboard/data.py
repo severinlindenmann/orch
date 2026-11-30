@@ -861,16 +861,18 @@ def _shape_ticket(
 
 def _mark_repeat(t: dict) -> None:
     """ORCH-2581: `repeat` on a ticket that repeats by itself ({cron, tz, next_run, paused}), so the Tickets page puts
-    it under Ongoing without reading add-on data; an older core without the helper adds nothing."""
+    it under Ongoing without naming an add-on in page code. The automation add-on keeps its repeat in the ticket's
+    ext (as the role page reads it, rolefiles.py); only plain strings and a bool go to the page."""
     t.pop("repeat", None)
-    try:
-        from orch import tickets as core
-
-        view = core.repeat_view(t)
-    except (ImportError, AttributeError, KeyError, TypeError):
+    ext = t.get("ext") if isinstance(t.get("ext"), dict) else {}
+    auto = ext.get("automation")
+    if not isinstance(auto, dict) or auto.get("recurring") is not True:
         return
-    if view:
-        t["repeat"] = view
+    view: dict = {"paused": auto.get("paused") is True}
+    for k in ("cron", "tz", "next_run"):
+        if isinstance(auto.get(k), str) and len(auto[k]) <= 100:
+            view[k] = auto[k]
+    t["repeat"] = view
 
 
 def _mark_tickets(root: Path, tickets: list[dict]) -> None:

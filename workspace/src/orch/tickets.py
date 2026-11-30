@@ -2672,25 +2672,6 @@ def kept_open(ticket: dict) -> bool:
     return ticket.get("kept_open") is True
 
 
-def repeats(ticket: dict) -> bool:
-    """ORCH-2581: a ticket the automation repeats (paused or not)."""
-    auto = (ticket.get("ext") or {}).get("automation") if isinstance(ticket.get("ext"), dict) else None
-    return isinstance(auto, dict) and auto.get("recurring") is True
-
-
-def repeat_view(ticket: dict) -> dict | None:
-    """ORCH-2581: what a page shows of a ticket's repeat: {cron, tz, next_run, paused}, or None when it
-    does not repeat. Only plain strings and a bool leave here."""
-    if not repeats(ticket):
-        return None
-    auto = ticket["ext"]["automation"]
-    out: dict = {"paused": auto.get("paused") is True}
-    for k in ("cron", "tz", "next_run"):
-        if isinstance(auto.get(k), str) and len(auto[k]) <= 100:
-            out[k] = auto[k]
-    return out
-
-
 def set_kept_open(root: Path, tid: str, on: bool, by: str, if_revision: int | None = None) -> dict:
     """ORCH-2581: mark a ticket as kept open, or take the mark off. Off is stored as no field."""
     me = load(root, tid)
