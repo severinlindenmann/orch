@@ -1,4 +1,5 @@
 import json
+import os
 import stat
 import sys
 from datetime import UTC, datetime
@@ -182,6 +183,9 @@ def ws(tmp_path, monkeypatch):
     orch.write_text(FAKE_ORCH.format(py=sys.executable))
     orch.chmod(orch.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("ORCH_BIN", str(orch))
+    # the loop started in the background (`python -m orch_automation ... run`) imports core like an install does
+    core = str(Path(__file__).resolve().parents[3] / "workspace" / "src")
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(p for p in (core, os.environ.get("PYTHONPATH")) if p))
     return root
 
 

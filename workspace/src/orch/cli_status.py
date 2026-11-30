@@ -203,6 +203,8 @@ def _services_cmd(args, root: Path) -> None:
             rec = brake.paused(root)
             if rec is not None:
                 lines.append(brake.paused_words(rec))
+            elif (back := brake.resumed(root)) is not None:  # ORCH-2556: a lifted pause names who lifted it
+                lines.append(brake.resumed_words(back))
         _out(
             args,
             ws,
@@ -401,7 +403,7 @@ def _brake_cmd(args, root: Path) -> None:
             f"Automation paused in this workspace{why}. Nothing starts on its own until you run: orch resume",
         )
     else:
-        was = brake.resume(root)
+        was = brake.resume(root, tickets.acting_actor(args.by))  # a helper is named as itself (ORCH-2556)
         _out(
             args,
             {"paused": False, "was_paused": was},
