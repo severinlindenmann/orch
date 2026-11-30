@@ -108,3 +108,30 @@ def test_the_owner_card_of_another_workspace_makes_a_ticket_chat(proj, new_ticke
     tickets.apply_op(proj, tid, ask, by="agent:relay")
     row = next(r for r in ticketchats.chats(proj) if r["id"] == tid)
     assert row["open_questions"] == 1 and row["last"]["kind"] == "question"
+
+
+def test_one_update_sent_to_two_phones_one_by_one_is_one_chat_line(proj, new_ticket, conn):
+    tid = new_ticket("Two phones")
+    relay.send_text(proj, PHONE, "Done: Two phones", tid, "result", view=False)
+    relay.send_text(proj, "phones", "Done: Two phones", tid, "result", view=False)
+    assert len(_chat(proj, tid)) == 1
+
+
+def test_a_taken_back_owner_card_no_longer_waits(proj, new_ticket):
+    tid = new_ticket("Cancelled request")
+
+    def ask(t):
+        t["questions"].append(
+            {
+                "id": "q1",
+                "kind": "relay:allow",
+                "text": "Kitchen wants to start a ticket here",
+                "options": ["Yes", "No"],
+                "answer": None,
+                "asked_at": "2026-11-30T08:00:00Z",
+                "taken_back": {"reason": "Ticket done"},
+            }  # fmt: skip
+        )
+
+    tickets.apply_op(proj, tid, ask, by="agent:relay")
+    assert all(r["id"] != tid or r["open_questions"] == 0 for r in ticketchats.chats(proj))

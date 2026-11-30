@@ -67,7 +67,10 @@ def _open_questions(t: dict) -> list[dict]:
     return [
         q
         for q in t.get("questions") or []
-        if isinstance(q, dict) and q.get("answer") is None and q.get("kind") in CHAT_QUESTION_KINDS
+        if isinstance(q, dict)
+        and q.get("answer") is None
+        and not q.get("taken_back")  # no longer needed: never "Waiting for your answer"
+        and q.get("kind") in CHAT_QUESTION_KINDS
     ]
 
 

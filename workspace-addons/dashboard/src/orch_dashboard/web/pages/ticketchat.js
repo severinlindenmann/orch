@@ -335,11 +335,15 @@ chatSend = async function () {
 // onto the ticket first (ticket.attach), the words name them, and a helper starts when none was there to read it.
 // @ in a shared chat (chat-groups v2 §6, message-standard.md §5.9): "@Kitchen" (or "@Kitchen helper") asks that
 // workspace's helper; the names are matched against the chat's members only, each once.
+// A name counts only as a whole name ("@Ann" never picks "Anna"); the longest name is tried first and its words are
+// taken out, so "@Anna Bank" is not also "@Anna".
 function tcMentions(t, typed) {
-  const text = String(typed || '').toLowerCase(), out = [];
-  for (const m of tcOthers(tcGroupOf(t))) {
-    const n = clean(m.name).toLowerCase();
-    if (n && text.includes('@' + n) && !out.includes(m.ws)) out.push(m.ws);
+  let text = String(typed || '').toLowerCase();
+  const out = [], esc = v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const members = tcOthers(tcGroupOf(t)).map(m => ({ws:m.ws, n:clean(m.name).toLowerCase()})).filter(m => m.n).sort((a, b) => b.n.length - a.n.length);
+  for (const m of members) {
+    const rx = new RegExp('@' + esc(m.n) + '(?![\\p{L}\\p{N}_-])', 'gu');
+    if (rx.test(text)) { if (!out.includes(m.ws)) out.push(m.ws); text = text.replace(rx, ' '); }
   }
   return out;
 }

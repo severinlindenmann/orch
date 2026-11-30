@@ -1297,6 +1297,21 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
 PHONE_CHAT_UPDATES = ("result", "failure", "stopped")
 
 
+SAME_UPDATE_SECONDS = 300
+
+
+def _seconds_since(at) -> float:
+    from datetime import datetime
+
+    try:
+        then = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    except ValueError:
+        return float("inf")
+    if then.tzinfo is None:
+        return float("inf")
+    return (datetime.now(then.tzinfo) - then).total_seconds()
+
+
 def _record_phone_update(root: Path, tid: str, text: str, msg: dict) -> None:
     """One chat line per message id (a message kept in the outbox goes out later with the same id); a retry
     with the same id writes nothing. No short line: orch never writes one (the views fold to the first line).
@@ -1306,7 +1321,16 @@ def _record_phone_update(root: Path, tid: str, text: str, msg: dict) -> None:
         return
 
     def put(t):
-        if any(isinstance(e, dict) and e.get("id") == mid for e in t.get("history") or []):
+        hist = [e for e in t.get("history") or [] if isinstance(e, dict)]
+        if any(e.get("id") == mid for e in hist):
+            return tickets.NO_WRITE
+        # the same update sent to two phones one by one (two message ids) is one message in the chat
+        last = next((e for e in reversed(hist) if e.get("chat_message") is True), None)
+        if (
+            last is not None
+            and last.get("text") == text
+            and _seconds_since(last.get("at")) < SAME_UPDATE_SECONDS
+        ):
             return tickets.NO_WRITE
         tickets.add_history(t, tickets.current_actor(), text, chat=True, mid=mid)
 
