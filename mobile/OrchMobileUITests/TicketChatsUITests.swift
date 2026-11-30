@@ -74,14 +74,17 @@ final class TicketChatsUITests: XCTestCase {
         try shot(app, "ticket-chat-attach")
         el(app, "media-fake-photo").tap()
         XCTAssertTrue(el(app, "media-send").waitForExistence(timeout: 15)); el(app, "media-send").tap()
-        let image = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'image-'")).firstMatch
-        XCTAssertTrue(image.waitForExistence(timeout: 15), "the photo shows in the ticket chat")
+        // The sent photo and file are found by their exact label with firstMatch, like the place below: a
+        // BEGINSWITH predicate over every button read the whole screen and timed out on the CI simulator right after
+        // the sheet closed ("Timed out while evaluating UI query", ci run on develop 4cc90c22).
+        let image = app.buttons["Open photo.jpg"].firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout: 20), "the photo shows in the ticket chat")
 
         // File: goes out at once.
         plus.tap()
         XCTAssertTrue(el(app, "media-fake-pdf").waitForExistence(timeout: 15)); el(app, "media-fake-pdf").tap()
-        let file = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'file-'")).firstMatch
-        XCTAssertTrue(file.waitForExistence(timeout: 15), "the file shows in the ticket chat")
+        let file = app.buttons["Open Offer-Q3.pdf"].firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 20), "the file shows in the ticket chat")
 
         // Location.
         plus.tap()
