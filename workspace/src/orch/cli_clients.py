@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-from orch import cardtext, net, publish, relay, templates, term, tickets
+from orch import cardtext, msgsummary, net, publish, relay, templates, term, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -245,7 +245,11 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--update", choices=relay.UPDATE_KINDS, help="mark the text as a work update of --ticket")
     x.add_argument("--reply-to", help="id of the message this answers")
     x.add_argument("--speak", action="store_true", help="a phone can read this out loud (long answers)")
-    x.add_argument("--summary", help="what to read out instead of the whole text (with --speak)")
+    x.add_argument(
+        "--summary",
+        help="what the person must know or do, at most 200 characters (shown first, read out with --speak); "
+        "a helper's text longer than that needs one",
+    )
     x.add_argument(
         "--ref",
         action="append",
@@ -1188,20 +1192,27 @@ def _build_send(root: Path, args, sub: str, t: str | None) -> dict:
         return relay.send_start(root, args.workspace, args.key, args.text, t)
     if args.file and (args.update or args.speak):
         raise Refused("--update and --speak go with a text, not a file.")
-    if args.summary and not args.speak:
-        raise Refused("--summary goes with --speak.")
+    if args.summary and not args.text:
+        raise Refused("--summary goes with a text: the summary first, the text opens under Details.")
+    # ORCH-2539 (message-standard.md 4.1): a helper's text longer than a summary needs --summary
+    summary = msgsummary.require(args.text, args.summary)
+    text = f"{summary}\n\n{args.text}" if summary else args.text  # section 7: v1 text = summary, details
     if args.file:
-        return relay.send_file(root, args.workspace, Path(args.file), args.text or None, t, args.reply_to)
+        return relay.send_file(root, args.workspace, Path(args.file), text or None, t, args.reply_to)
     if not args.text:
         raise Refused("Nothing to send. Give a text or --file.")
-    speak = relay.speak_hint(root, t, args.text, args.summary) if args.speak else None
+    speak = relay.speak_hint(root, t, args.text, summary) if args.speak else None
     refs = [
         {"kind": k, {"ticket": "key", "reference": "url", "proposal": "title"}.get(k, "path"): v}
         for k, _, v in (r.partition(":") for r in args.ref)
     ]
-    return relay.send_text(
-        root, args.workspace, args.text, t, args.update, args.reply_to, speak=speak, refs=refs
-    )
+    m = relay.send_text(root, args.workspace, text, t, args.update, args.reply_to, speak=speak, refs=refs)
+    if summary and m.get("id") and not m.get("dry_run"):
+        from orch import chat
+
+        with contextlib.suppress(Exception):  # the dashboard Chat shows it first; the text is sent already
+            chat._set_summary(root, m["id"], summary)
+    return m
 
 
 def _preview_dict(m: dict) -> dict:
