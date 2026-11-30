@@ -3,7 +3,8 @@ per repository), keep what was seen in .orch/addons/pull-requests/prs.json, and 
 shows changed. Tickets change only through the core (`orch pull-requests act refresh -- <ticket>`), never here.
 
 prs.json: {"schema": "orch.pull-requests-prs/1", "polled_at", "repos": {"<owner/name>": {"polled_at", "error"?,
-"open": [<number>]}}, "prs": {"<url>": <row>}} (rows from prstate.row).
+"open": [<number>]}}, "prs": {"<url>": <row>}, "linked": {"<url>": {"id", "key"}}} (rows from prstate.row;
+linked: the ticket that links each pull request in prs, written by the job's pass).
 """
 
 from __future__ import annotations
@@ -355,6 +356,9 @@ def once(root: Path, fetch=gh.fetch) -> dict:
     for url, r in list(data["prs"].items()):  # a finished pull request no ticket links any more: forget it
         if r.get("state") != "OPEN" and url not in linked:
             del data["prs"][url]
+    # which ticket links each kept pull request, as of this pass: the page reads it from here instead of every
+    # ticket in full (at 2,600 tickets that read took longer than the page may wait, ORCH-2529)
+    data["linked"] = {u: {"id": t["id"], "key": t["key"]} for u, t in linked.items() if u in data["prs"]}
     save(root, data)
     end_merged_in_queue(root, data)
     refreshed = apply(root, ts, data)
