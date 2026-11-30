@@ -148,7 +148,7 @@ struct WorkspaceView: View {
     @ViewBuilder private func topicRow(_ topic: TopicSummary) -> some View {
         let label = ChatRowLabel(badgeName: topic.title, title: topic.title,
                                  status: WorkspaceChatsRules.status(topic),
-                                 preview: ChatsRowRules.preview(topic.lastLine, starting: topic.isStarting),
+                                 preview: ChatsRowRules.preview(topic.lastLine),   // "Getting started…" is the status line above, said once
                                  at: topic.lastAt, unread: topic.unread)
         if let ticket = topic.id.ticket, !topic.isStarting {
             NavigationLink(value: ChatRoute.ticket(workspace: workspaceId, ticket: ticket)) { label }

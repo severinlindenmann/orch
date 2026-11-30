@@ -88,12 +88,14 @@ jobs:
           fi
           # CI only: a failed UI test gets one more try (-retry-tests-on-failure); the summary step below lists every retry so a flake
           # stays visible. Local runs have no retry, and the long loop test is skipped unless ORCH_UITEST_LONG=1 (not set here).
+          # each finished test shows in the job log as it ends (ORCH-2599): a run stopped at the time limit used to say nothing
           rm -rf xcb.xcresult
           # this Mac's runner: one xcodebuild at a time with the helpers (scripts/mac-runner/lock.sh, ORCH-1125)
           LOCK=""; [ -n "${ORCH_MAC_RUNNER:-}" ] && LOCK="bash ../scripts/mac-runner/lock.sh run xcode ci-$GITHUB_RUN_ID --"
           $LOCK xcodebuild test -scheme OrchMobile -destination "platform=iOS Simulator,name=$SIM_NAME" $ONLY \
             -retry-tests-on-failure -test-iterations 2 -resultBundlePath xcb.xcresult \
-            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual > xcb.log 2>&1 \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual 2>&1 \
+            | tee xcb.log | { grep --line-buffered -E "^Test Case .* (passed|failed) \\(" || true; } \
             || { grep -E ":[0-9]+:[0-9]+: error:|error: " xcb.log | sort -u | head -60; tail -60 xcb.log; exit 1; }
           tail -60 xcb.log
       - name: The walk ran and passed (a skipped walk is not a green one)
