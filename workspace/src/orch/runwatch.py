@@ -331,7 +331,7 @@ HELPER_WORDS = {
 
 
 def _waits_while_working(waits: list[dict]) -> bool:
-    """Report r-1130-1252-ws: the live screen said "working" (it only turns idle on the helper's next hook) while
+    """Report r-1130-1252-ws: the live screen said "working" (it only changes on the next hook) while
     the ticket waited for a person's answer or for a ticket, a time or a pull request. An open question always
     wins; the other waits win unless the helper runs a command of its own right now."""
     if any(w.get("kind") == "person" and w.get("ref") for w in waits):
