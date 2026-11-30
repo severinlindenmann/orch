@@ -462,3 +462,17 @@ def test_the_page_reads_every_ticket_without_the_map_or_for_a_queue_ticket_outsi
     v = view.build(prws, running=True, queue_alive=True)
     (table,) = [b for b in v["blocks"] if b["type"] == "table"]
     assert next(r for r in table["rows"] if r["cells"]["num"] == "#7")["cells"]["ticket"] == "DM-9"
+
+
+def test_a_red_pull_request_no_ticket_links_is_not_needs_you(prws):
+    """Report r-1130-1253-ws: 'Needs you 108', 100 of them other projects' pull requests no ticket links (their
+    repository was read because a ticket names it). They stay in the table, out of Needs you."""
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    red = fail_run("lint")
+    poll.once(prws, fetch=FakeGitHub({"acme/app": [gql_pr(1, checks=red), gql_pr(7, checks=red)]}))
+    v = valid(view.build(prws, running=True, queue_alive=True))
+    (needs,) = [b for b in v["blocks"] if b.get("title") == "Needs you"]
+    assert needs["count"] == 1 and needs["items"][0]["link"] == "t_aaaaa1"
+    (table,) = [b for b in v["blocks"] if b.get("title") == "Open pull requests"]
+    other = next(r for r in table["rows"] if r["cells"]["num"] == "#7")
+    assert other["cells"]["state"] == "Checks failed" and "make a ticket" in other["cells"]["why"]
