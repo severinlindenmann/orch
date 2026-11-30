@@ -67,6 +67,16 @@ module.exports = {
     await reader.getByRole('button', { name: 'Close' }).click();
     await panel.waitFor();
 
+    // @ in the shared chat: the box says how to ask Kitchen's helper; "@Kitchen" asks it (chat-groups v2 §6)
+    must(/Type @Kitchen to ask that workspace's helper\./.test(await chat.innerText()), 'the chat box does not say how to ask Kitchen with @');
+    const box = chat.locator('textarea[data-thread]');
+    await box.fill('@Kitchen please check row 3 again');
+    await act('group.say', () => chat.locator('[data-key="send"]').click());
+    const asked = python('import json, sys; from pathlib import Path; from orch import chat_groups as cg\n' +
+      'st = cg._load(Path(sys.argv[1]))\n' +
+      'print(json.dumps(sorted({ws for g in st["hosted"].values() if g.get("ticket") == sys.argv[2] for a in (g.get("asks") or {}).values() for ws in (a.get("to") or {})})))', workspace, tid).trim();
+    must(JSON.parse(asked).includes('ws_kitchen001'), '@Kitchen did not ask Kitchen: ' + asked);
+
     // Take back: one click, the person's own; Kitchen asks again, also after a reload
     await act('contact.take_back', () => rights.getByRole('button', { name: /Take back/ }).click());
     await reload();

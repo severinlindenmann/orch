@@ -74,7 +74,8 @@ chatBadge = function () {
 function tcItems(t) {
   const lines = array(t.history).filter(e => e && e.in_chat === true && typeof e.text === 'string' && e.text.trim())
     .map((e, i) => ({kind:'line', at:e.at, key:e.id || 'h-' + i + '-' + (e.at || ''), e}));
-  const asks = array(t.questions).filter(q => q && typeof q.text === 'string' && (q.kind == null || q.kind === 'plain'));
+  // a plain question, and the owner cards of another workspace's request or task (ORCH-2575 router; owner 30 Nov)
+  const asks = array(t.questions).filter(q => q && typeof q.text === 'string' && (q.kind == null || ['plain', 'relay:request', 'relay:allow'].includes(q.kind)));
   const asked = asks.map(q => ({kind:'question', at:q.asked_at || t.updated_at, key:'q-' + q.id, q, e:{by:'helper', at:q.asked_at}}));
   const answers = asks.filter(q => q.answer != null && !q.taken_back)
     .map(q => ({kind:'answer', at:q.answered_at || q.asked_at || t.updated_at, key:'a-' + q.id, q, e:{by:q.answered_by, at:q.answered_at}}));
@@ -150,8 +151,10 @@ function tcComposer(t) {
   if (['done', 'dropped'].includes(t.status)) return chatText('div', 'chat-archive-banner', 'This ticket is closed · you can read, not reply');
   const shared = tcShared(tcGroupOf(t));
   // the one message box (option A); into a group no files (they go through the ticket page)
+  const names = shared ? tcOthers(tcGroupOf(t)).map(m => '@' + clean(m.name)).filter(n => n.length > 1) : [];
   return h('div', {className:'chat-composer-area', 'data-key':'composer-' + t.id},
-    chatBox(t.id, {label:shared ? 'Message everyone in this chat' : 'Message your helper about this ticket', attach:!shared, max:2000}));
+    chatBox(t.id, {label:shared ? 'Message everyone in this chat' : 'Message your helper about this ticket', attach:!shared, max:2000}),
+    names.length ? chatText('p', 'meta', 'Type ' + names.join(' or ') + ' to ask that workspace\'s helper.') : null);
 }
 function tcThread(t) {
   const items = tcItems(t), g = tcGroupOf(t);
@@ -330,10 +333,21 @@ chatSend = async function () {
 // The one send of a ticket chat line ({ok, text}), for the Chats page and Review's side panel (ORCH-2185): into a
 // shared chat everyone gets it (orch relay group say --dashboard, a line on the ticket too, no files); else files go
 // onto the ticket first (ticket.attach), the words name them, and a helper starts when none was there to read it.
+// @ in a shared chat (chat-groups v2 §6, message-standard.md §5.9): "@Kitchen" (or "@Kitchen helper") asks that
+// workspace's helper; the names are matched against the chat's members only, each once.
+function tcMentions(t, typed) {
+  const text = String(typed || '').toLowerCase(), out = [];
+  for (const m of tcOthers(tcGroupOf(t))) {
+    const n = clean(m.name).toLowerCase();
+    if (n && text.includes('@' + n) && !out.includes(m.ws)) out.push(m.ws);
+  }
+  return out;
+}
 async function tcSay(t, typed, files = []) {
   const id = t.id;
   if (tcShared(tcGroupOf(t)) && !tcGroupOf(t).closed) {
-    const ok = await chatOperation('group.say', {ticket:id, text:typed}, 'Could not send your message.');
+    const to = tcMentions(t, typed);
+    const ok = await chatOperation('group.say', {ticket:id, text:typed, ...(to.length ? {to} : {})}, 'Could not send your message.');
     return ok ? {ok:true, text:''} : {ok:false, text:'Not sent. Try again.'};
   }
   let text = typed;

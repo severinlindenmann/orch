@@ -86,3 +86,25 @@ def test_the_chat_list_shows_the_writers_short_line(proj, new_ticket):
     )
     row = next(r for r in ticketchats.chats(proj) if r["id"] == tid)
     assert row["last"]["summary"] == "All rows fine." and row["last"]["text"].startswith("## What I checked")
+
+
+@pytest.mark.parametrize("kind", ["relay:request", "relay:allow"])
+def test_the_owner_card_of_another_workspace_makes_a_ticket_chat(proj, new_ticket, kind):
+    """Owner 30 Nov: the router's card (and the allow card) shows in the dashboard chat like on the phone."""
+    tid = new_ticket("Please check our invoice")
+
+    def ask(t):
+        t["questions"].append(
+            {
+                "id": "q1",
+                "kind": kind,
+                "text": "Kitchen asks: check our invoice?",
+                "options": ["Work on it", "No"],
+                "answer": None,
+                "asked_at": "2026-11-30T08:00:00Z",
+            }  # fmt: skip
+        )
+
+    tickets.apply_op(proj, tid, ask, by="agent:relay")
+    row = next(r for r in ticketchats.chats(proj) if r["id"] == tid)
+    assert row["open_questions"] == 1 and row["last"]["kind"] == "question"
