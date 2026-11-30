@@ -177,8 +177,8 @@ final class ReviewStackUITests: XCTestCase {
         XCTAssertEqual(app.buttons["review-ok"].label, "Use C")
         shot(app, "05-options-card-c-picked")
         jump(app, "Fish test page")
-        XCTAssertEqual(app.buttons["review-no"].label, "Send back")
-        XCTAssertEqual(app.buttons["review-ok"].label, "Looks good")
+        XCTAssertEqual(app.buttons["review-no"].label, "Keep working")
+        XCTAssertEqual(app.buttons["review-ok"].label, "Close it")
     }
 
     func testCommentSheetSaysHoldOrTapToTalk() {
