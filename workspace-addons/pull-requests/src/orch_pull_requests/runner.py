@@ -1467,8 +1467,12 @@ class Runner:
         from orch import tickets
         from orch.errors import Refused as CoreRefused
 
+        wakes = state == OUT and status not in NO_WAKE
+        if wakes:  # ORCH-2631: closed in Review while it waited here; it is not merged, so it is not done
+            with contextlib.suppress(CoreRefused, OSError, KeyError, ValueError):
+                _reopen_for_fix(self.root, tid, e["url"])
         _tell_ticket(self.root, tid, e["url"], line, status, merged=state == MERGED)
-        if state != OUT or status in NO_WAKE:
+        if not wakes:
             return
         # the helper put it in line and finished: it is woken to fix what the queue said
         try:
@@ -1700,6 +1704,23 @@ def _ask_installed(root: Path, argv: list[str]) -> None:
         said = ((r.stderr or r.stdout or "").strip().splitlines() or [f"exit code {r.returncode}"])[-1]
         said = said.removeprefix("Refused:").strip().rstrip(".")[:200]
         raise Refused(f"orch ask said: {said}; make the Merge card by hand with orch ask --merge")
+
+
+def _reopen_for_fix(root: Path, tid: str, url: str) -> None:
+    """Done -> Ready when its pull request left the queue unmerged (ORCH-2631): a person may close a ticket in
+    Review while its pull request still waits in line (ORCH-548 says so on the card), but the fix did not land,
+    so the ticket is open again and its helper is woken. The closed-ticket guard lets exactly this through;
+    Won't do stays closed."""
+    from orch import tickets
+
+    def op(t):
+        if t.get("status") != "done":
+            return tickets.NO_WRITE
+        t["status"] = "ready"
+        t["waiting_on"] = None
+        tickets.add_history(t, BY, f"Status done -> ready: {url} left the merge queue and is not merged")
+
+    tickets.apply_op(root, tid, op, by=BY, closed_ok=lambda t: t.get("status") == "done")
 
 
 def _reopen_for_card(root: Path, tid: str, url: str) -> None:
