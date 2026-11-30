@@ -825,7 +825,10 @@ async fn apps_public_proxy_sandbox_and_cors_for_null_origin() {
         &[
             ("origin", "null"),
             ("access-control-request-method", "POST"),
-            ("access-control-request-headers", "content-type"),
+            (
+                "access-control-request-headers",
+                "content-type, authorization",
+            ),
         ],
         vec![],
     )
@@ -838,7 +841,7 @@ async fn apps_public_proxy_sandbox_and_cors_for_null_origin() {
     );
     assert_eq!(
         pf.headers["access-control-allow-headers"],
-        "content-type, accept, x-requested-with"
+        "content-type, accept, x-requested-with, authorization"
     );
     assert_eq!(pf.headers["access-control-max-age"], "600");
     assert_sandboxed(&pf, "preflight");
@@ -1055,7 +1058,7 @@ async fn apps_expired_or_paused_private_app_ignores_its_cap_for_cors() {
     // fixed list, never a reflection
     assert_eq!(
         ok.headers["access-control-allow-headers"],
-        "content-type, accept, x-requested-with"
+        "content-type, accept, x-requested-with, authorization"
     );
     assert!(ok.headers.get_all("vary").iter().any(|v| v == "Origin"));
     // paused

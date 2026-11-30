@@ -52,7 +52,9 @@ new one fails its test.
 that one app can never read another app's pages. Scripts, forms, popups and downloads work. But the page has no origin of its
 own: `localStorage`, `sessionStorage`, IndexedDB and cookies throw or stay empty. Keep state on the app's backend and
 identify people by a link token or a typed name. `fetch()` to the app's own paths works: the server answers the cross-origin
-check for public apps, and for private apps only under their own private address. A private app is served under a secret
+check for public apps, and for private apps only under their own private address. The check allows the headers `content-type`,
+`accept`, `x-requested-with` and `authorization`, so a page can send its own sign-in as `Authorization: Bearer ...` (the app
+receives it; Basic and orch's own keys are dropped). The page keeps that sign-in only in memory: it is gone after a reload. A private app is served under a secret
 `/a/<name>/~<key>/` address (the server redirects there after the view link or cookie check). That private link, and the address
 it opens, is the key to the app, as before; both change when the link is reset. The server keeps its key for these addresses in `app-cap.key` in the data folder; it must stay private to the publish user. Use relative links (`style.css`, `data.json`),
 not root-absolute ones (`/a/<name>/style.css`), or they get no access. An app cannot switch the sandbox off.
