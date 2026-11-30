@@ -133,7 +133,8 @@ def test_result_card_names_the_open_part_as_asked_for_and_got():
     card = review.check_card(t)
     assert card["why"] == "Everything else you asked for is done and tested."
     assert card["open_parts"] == [{"asked": "Ship it", "got": "only two widths"}]
-    assert card["blocked"]  # Looks good stays off (ORCH-548)
+    assert "blocked" not in card and card["suggest"] == "no"  # ORCH-2593: Keep working is suggested
+    assert card["left"]["title"] == "1 step is left" and card["left"]["text"] == "Ship it"
 
 
 def test_result_card_keeps_the_plain_line_when_a_check_failed_or_a_step_has_no_evidence():

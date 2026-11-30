@@ -2287,6 +2287,14 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 .swipe-actions{display:grid;justify-content:stretch;gap:var(--s2);padding:var(--s3) var(--s1) max(var(--s3),env(safe-area-inset-bottom))}
 .swipe-actions .swipe-bar-then,.swipe-pair-bar .swipe-then{margin:0;max-width:70ch;font-size:14px;line-height:20px;color:var(--text-muted);text-align:left;overflow-wrap:anywhere}
 .swipe-actions .swipe-bar-then b,.swipe-pair-bar .swipe-then b{color:var(--text)}
+/* ORCH-2593 (owner picked draft C): a finished-work card says what is left above its two buttons, then what each does */
+.swipe-actions .swipe-bar-then:has(.swipe-left){display:grid;gap:var(--s2);max-width:none}
+.swipe-left{display:flex;align-items:flex-start;gap:var(--s2);padding:var(--s2) var(--s3);border:1px solid var(--border);border-left:2px solid var(--done);border-radius:var(--radius);background:var(--surface);color:var(--text)}
+.swipe-left.open{border-left-color:var(--warning)}
+.swipe-left svg{flex:none;margin-top:var(--space-0);color:var(--done)}
+.swipe-left.open svg{color:var(--warning)}
+.swipe-left-text{min-width:0;display:grid;gap:var(--space-0);overflow-wrap:anywhere}
+.swipe-left-text strong{font-weight:600}
 .swipe-actions>.swipe-acts-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3);position:static;height:auto;margin:0;background:none}
 .swipe-acts-row>.swipe-later{min-height:var(--touch);margin-right:auto}
 .swipe-answers{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s3);margin-left:auto}
