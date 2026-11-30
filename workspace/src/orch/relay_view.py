@@ -500,6 +500,12 @@ def _peer_items(
             item["state"] = {"label": "Not sent yet", "tone": "warn"}
         elif (got.get(e["id"]) or {}).get("state") == "declined":  # ORCH-2189: their person said no
             item["state"] = {"label": relay.DECLINED, "tone": "warn"}
+        elif (st := (got.get(e["id"]) or {}).get("state")) in ("allowed", "failed", "result"):
+            # ORCH-2530: their person allowed the task, their helper could not start, or the result came back
+            item["state"] = {
+                "label": relay.receipt_label(got[e["id"]]),
+                "tone": "warn" if st == "failed" else "good",
+            }
         elif e["type"] in ("delegate", "start") and not _yes(allowed, pid, e["type"]):
             item["state"] = {"label": plain(f"Waiting for {name}", 40), "tone": "warn"}
         elif e["id"] in silent:  # ORCH-2348: the person was asked about it on the ticket
