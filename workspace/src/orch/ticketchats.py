@@ -57,11 +57,20 @@ def is_chat_line(e) -> bool:
     return e.get("via") == tickets.PERSON_VIA and history.is_person_line(e)
 
 
+# The questions a ticket chat shows as cards: a plain question, and the owner cards of another workspace's
+# request (the router's "Work on it / No", ORCH-2575) and of a task it wants to give or start (Allow once /
+# Always / No): owner 30 Nov, ORCH-2538: they show in the dashboard chat like on the phone.
+CHAT_QUESTION_KINDS = (None, "plain", "relay:request", "relay:allow")
+
+
 def _open_questions(t: dict) -> list[dict]:
     return [
         q
         for q in t.get("questions") or []
-        if isinstance(q, dict) and q.get("answer") is None and q.get("kind") in (None, "plain")
+        if isinstance(q, dict)
+        and q.get("answer") is None
+        and not q.get("taken_back")  # no longer needed: never "Waiting for your answer"
+        and q.get("kind") in CHAT_QUESTION_KINDS
     ]
 
 
@@ -143,6 +152,12 @@ def _row(root: Path, t: dict, mark: dict | None, peers: set[str] | None = None) 
             "by": last.get("by") if kind == "line" else None,
             # the typed name, shown as typed and "not signed in" (contracts/history.md, chat lines)
             **({"by_name": name} if name else {}),
+            # the writer's own short line of a long message: the list shows it in place of the text's start
+            **(
+                {"summary": _clip(last["summary"])}
+                if kind == "line" and isinstance(last.get("summary"), str)
+                else {}
+            ),
             "text": _clip(last["text"]),
         },
         "lines": len(lines),

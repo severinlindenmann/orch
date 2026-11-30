@@ -360,6 +360,16 @@ def _save_allows(root: Path, a: dict) -> None:
     net.write_json(_allows_path(root), a, True)
 
 
+def _edit_allows(root: Path, fn):
+    """Every read-modify-write of allows.json under one lock (never the inbox lock: a pull may hold that
+    one), so a give, a use or a received allow never undoes a Take back made in between. Gives fn's value."""
+    with locked(root, name="allows.lock"):
+        a = allows(root)
+        out = fn(a)
+        _save_allows(root, a)
+        return out
+
+
 def _check_id(mid: str) -> str:
     if not re.fullmatch(r"m_[a-z0-9]{16}", mid):
         raise Refused(f"{mid} is not a message id (m_ and 16 letters or digits).")
@@ -382,7 +392,7 @@ def allowed(root: Path, msg: dict) -> str | None:
         return None
     kind, key = msg["type"], msg.get("body", {}).get("key")
     tok = msg.get("body", {}).get("allow_token")
-    for g in allows(root)["given"]:
+    for g in live_given(root):
         if g.get("peer") != msg.get("from") or g.get("kind") != kind:
             continue
         if g.get("message_id") == msg["id"] and not g.get("used"):
@@ -396,6 +406,61 @@ def allowed(root: Path, msg: dict) -> str | None:
         ):
             return "permanent"
     return None
+
+
+def live_given(root: Path) -> list[dict]:
+    """The allows this workspace gave that still count: one taken back stays in the file for the history
+    (taken_back_at / taken_back_by, message-standard.md §5.5) but never lets anything in again."""
+    return [g for g in allows(root)["given"] if isinstance(g, dict) and not g.get("taken_back_at")]
+
+
+ALLOW_KINDS = ("delegate", "start")
+
+
+def withdraw_always(root: Path, peer: str, kind: str | None, by: str, via: str) -> dict:
+    """Take back every standing Always (mode permanent) this workspace gave `peer` for `kind` (both kinds when
+    None): kept with taken_back_at / taken_back_by, its token removed, so `allowed` and may_give_tasks no
+    longer match it and the next task from that workspace asks the person again. A person's own action (the
+    caller checks). Work already running keeps running. Nothing to take back is refused."""
+    kinds = ALLOW_KINDS if kind is None else (kind,)
+    if any(k not in ALLOW_KINDS for k in kinds):
+        raise Refused("Take back is for delegate (give tasks) or start (start work).")
+    at = tickets.now()
+    gone: list[str] = []
+
+    def take(a):
+        for g in a["given"]:
+            if (
+                isinstance(g, dict)
+                and g.get("peer") == peer
+                and g.get("kind") in kinds
+                and g.get("mode") == "permanent"
+                and not g.get("taken_back_at")
+            ):
+                g["taken_back_at"], g["taken_back_by"], g["taken_back_via"] = at, by, via
+                g["token"] = ""
+                gone.append(g["kind"])
+
+    _edit_allows(root, take)
+    if not gone:
+        raise Refused(f"{name_of(root, peer)} has no Always here to take back.")
+    return {"peer": peer, "kinds": sorted(set(gone)), "taken_back_at": at, "by": by}
+
+
+def always_given(root: Path) -> list[dict]:
+    """The standing Always allows this workspace gave, for the chat info (who may do what here): peer, kind,
+    who gave it and when. Never the token."""
+    out = []
+    for g in live_given(root):
+        if g.get("mode") == "permanent" and g.get("kind") in ALLOW_KINDS and isinstance(g.get("peer"), str):
+            row = {"peer": g["peer"], "kind": g["kind"]}
+            if isinstance(g.get("at"), str):
+                row["at"] = g["at"]
+            if isinstance(g.get("by"), str):
+                row["by"] = clean_untrusted(g["by"], 80)
+            if row not in out:
+                out.append(row)
+    return out
 
 
 def give_allow(
@@ -416,6 +481,7 @@ def give_allow(
         "mode": mode,
         "message_id": mid,
         "used": False,
+        "at": tickets.now(),
     }
     if by:
         entry["by"], entry["via"] = who, via
@@ -423,9 +489,7 @@ def give_allow(
     if key:
         body["key"] = key
     # save the allow first: a second attempt (slow relay, stale lock) must see it and not give another
-    a = allows(root)
-    a["given"].append(entry)
-    _save_allows(root, a)
+    _edit_allows(root, lambda a: a["given"].append(entry))
     from orch import msgtrust
 
     # marked as a person's action only when a person gave it (answered_by is proven; the CLI only at a
@@ -435,9 +499,11 @@ def give_allow(
         with msgtrust.as_person(person):
             out = _message(root, msg["from"], "allow", body, reply_to=mid)
     except Refused:  # the relay said no: nothing was given
-        a = allows(root)
-        a["given"] = [g for g in a["given"] if g.get("token") != token]
-        _save_allows(root, a)
+
+        def drop(a):
+            a["given"] = [g for g in a["given"] if g.get("token") != token]
+
+        _edit_allows(root, drop)
         raise
     if (atid := _allow_ticket(root, mid)) is not None:  # allowed from any surface: the question is settled
         who = who if who else "someone"
@@ -458,11 +524,12 @@ def give_allow(
 
 
 def _use_once(root: Path, msg: dict) -> None:
-    a = allows(root)
-    for g in a["given"]:
-        if g.get("message_id") == msg["id"]:
-            g["used"] = True
-    _save_allows(root, a)
+    def use(a):
+        for g in a["given"]:
+            if g.get("message_id") == msg["id"]:
+                g["used"] = True
+
+    _edit_allows(root, use)
 
 
 def _received_token(root: Path, peer: str, kind: str, key: str | None) -> str | None:
@@ -1193,6 +1260,9 @@ def send_text(
         return msg
     if note:
         msg["view_note"] = note
+    if update in PHONE_CHAT_UPDATES and ticket and to_phone:
+        # before remember(): the line is part of what the phone has, so no second quiet snapshot follows
+        _record_phone_update(root, ticket, text, msg)
     if update and ticket and to_phone and not isinstance(view, dict):  # a light update follows nothing new
         phone_view.remember(root, ticket, to)
     sent_view = msg.get("body", {}).get("ticket_view")
@@ -1247,6 +1317,54 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
         if _unreachable(e):
             raise  # no answer is ambiguous: never sent a third time
         return None
+
+
+# The updates the phone shows as bubbles in a ticket chat (message-standard.md §8: message result / update).
+# Each one sent to the phones is also a chat line of the ticket, with the message id as the line id, so the
+# dashboard's ticket chat shows the same messages as the phone (ORCH-2538) and the phone shows it once (it
+# skips a chat line whose id it already has as a relay message).
+PHONE_CHAT_UPDATES = ("result", "failure", "stopped")
+
+
+SAME_UPDATE_SECONDS = 300
+
+
+def _seconds_since(at) -> float:
+    from datetime import datetime
+
+    try:
+        then = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    except ValueError:
+        return float("inf")
+    if then.tzinfo is None:
+        return float("inf")
+    return (datetime.now(then.tzinfo) - then).total_seconds()
+
+
+def _record_phone_update(root: Path, tid: str, text: str, msg: dict) -> None:
+    """One chat line per message id (a message kept in the outbox goes out later with the same id); a retry
+    with the same id writes nothing. No short line: orch never writes one (the views fold to the first line).
+    Never fails the send (the text is out already)."""
+    mid = _line_mid(msg)
+    if mid is None:
+        return
+
+    def put(t):
+        hist = [e for e in history.lines(root, t) if isinstance(e, dict)]
+        if any(e.get("id") == mid for e in hist):
+            return tickets.NO_WRITE
+        # the same update sent to two phones one by one (two message ids) is one message in the chat
+        last = next((e for e in reversed(hist) if e.get("chat_message") is True), None)
+        if (
+            last is not None
+            and last.get("text") == text
+            and _seconds_since(last.get("at")) < SAME_UPDATE_SECONDS
+        ):
+            return tickets.NO_WRITE
+        tickets.add_history(t, tickets.current_actor(), text, chat=True, mid=mid)
+
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+        tickets.apply_op(root, tid, put, by=tickets.current_actor())
 
 
 def _line_mid(msg: dict) -> str | None:
@@ -1843,7 +1961,7 @@ def send_taken_back(root: Path, tid: str, q: dict) -> str | None:
     return next((m for m in sent if m), None)
 
 
-REASON_ANSWERED = "Answered in orch"
+REASON_ANSWERED = "Answered in the workspace"  # message-standard.md §6.2 place words
 REASON_REVIEW = "Review finished in orch"
 REASON_DROPPED = "Ticket dropped"
 REASON_DONE = "Ticket done"
@@ -2589,11 +2707,12 @@ def _to_waiting_agent(root: Path, tid: str, q: dict, by: str) -> None:
 def _store_allow(root: Path, msg: dict) -> str:
     b = msg["body"]
     if b.get("mode") == "permanent":
-        a = allows(root)
-        a["received"].append(
-            {"token": b["token"], "peer": msg["from"], "kind": b["kind"], "key": b.get("key")}
+        _edit_allows(
+            root,
+            lambda a: a["received"].append(
+                {"token": b["token"], "peer": msg["from"], "kind": b["kind"], "key": b.get("key")}
+            ),
         )
-        _save_allows(root, a)
         return "permanent allow saved"
     return "one-time allow (nothing to keep)"
 
@@ -4672,7 +4791,7 @@ def may_give_tasks(root: Path, frm: str) -> bool:
     its tasks: a standing delegate allow, shown as "They may give you tasks: Yes (always)")."""
     return any(
         g.get("peer") == frm and g.get("kind") == "delegate" and g.get("mode") == "permanent"
-        for g in allows(root)["given"]
+        for g in live_given(root)
     )
 
 

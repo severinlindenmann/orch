@@ -1176,6 +1176,9 @@ def _contacts_list(root: Path) -> list[dict]:
     directory = relay._read_dir(root)
     rows = directory.get("workspaces") if isinstance(directory, dict) else None
     out = {}
+    always: list[dict] = []
+    with contextlib.suppress(Exception):  # an unreadable allows file never hides the contacts
+        always = relay.always_given(root)
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not _DM_WS.fullmatch(row["id"]):
             continue
@@ -1202,6 +1205,8 @@ def _contacts_list(root: Path) -> list[dict]:
         ]
         if tags := [t for t in tags if t]:
             item["tags"] = tags
+        # chat info, who may do what here (ORCH-2538): the standing Always this workspace gave them, with Take back
+        item["always"] = [{k: v for k, v in g.items() if k != "peer"} for g in always if g["peer"] == ws]
         count, last_at, unread = _dm_summary(root, ws)
         item.update(count=count, last_at=last_at, unread=unread)
         out[ws] = item

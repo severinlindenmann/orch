@@ -603,6 +603,7 @@ ACT_ARGS = {
     "card.run": {"ticket": TID, "key": "q1", "digest": "a" * 64},
     "contact.accept": {"peer": "ws_abcdefghij", "fingerprint": " ".join(["ABCD"] * 8), "name": "Home"},
     "contact.withdraw": {"peer": "ws_abcdefghij"},
+    "contact.take_back": {"peer": "ws_abcdefghij", "kind": "delegate"},
 }
 
 

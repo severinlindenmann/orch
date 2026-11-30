@@ -731,6 +731,13 @@ def _add_contacts(rel, common) -> None:
     y.add_argument("--name", help="your own name for it (empty keeps the relay's name)")
     y = x.add_parser("withdraw", parents=[common], help="take your Accept back (a person only)")
     y.add_argument("peer")
+    y = x.add_parser(
+        "take-back", parents=[common], help="take back an Always you gave a workspace (a person only)"
+    )
+    y.add_argument("peer", help="workspace id or name")
+    y.add_argument(
+        "--kind", choices=["delegate", "start"], help="only giving tasks (delegate) or starting work (start)"
+    )
     x.add_parser("refused", parents=[common], help="messages refused as forged or changed")
     y = x.add_parser("unsigned", parents=[common], help="refuse every unsigned message (this computer only)")
     y.add_argument("state", nargs="?", choices=["refuse", "allow", "status"], default="status")
@@ -770,6 +777,14 @@ def run_contacts(args, root: Path, out) -> None:
             args,
             r,
             f"Withdrawn. Nothing from {relay.name_of(root, r['peer'])} is handled until you accept it again.",
+        )
+    elif sub == "take-back":
+        via = tickets.PERSON_VIA if msgtrust.require_person_via("taking back an Always", root, by) else "cli"
+        r = relay.withdraw_always(root, relay.resolve(root, args.peer), getattr(args, "kind", None), by, via)
+        out(
+            args,
+            r,
+            f"Taken back. {relay.name_of(root, r['peer'])} asks you again before it gives you a task here.",
         )
     elif sub == "unsigned":
         return run_unsigned_switch(args, root, out)

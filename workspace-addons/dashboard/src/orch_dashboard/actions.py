@@ -2314,6 +2314,7 @@ PERSON_GRANT_OPS = frozenset(
         "card.run",
         "contact.accept",  # ORCH-1203: accepting a contact and Stop trusting are a signed-in person's own clicks
         "contact.withdraw",
+        "contact.take_back",  # ORCH-2538: Take back an Always is the signed-in person's own click too
     }
 )
 # a signed-in answer may pick a draft, and a signed-in Done may finish a ticket that carries one (ORCH-582)

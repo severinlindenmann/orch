@@ -192,6 +192,19 @@ def _contact_accept(a):
     return ["relay", "contacts", "accept"], flags, [_contact_peer(a.get("peer"))]
 
 
+def _contact_take_back(a):
+    """Chat info, who may do what here (ORCH-2538): Take back an Always this workspace gave a workspace. A
+    signed-in person's click only (PERSON_GRANT_OPS)."""
+    _actions()._only(a, ("peer", "kind"))
+    kind = a.get("kind")
+    if kind is not None and kind not in ("delegate", "start"):
+        raise _bad("Choose what to take back.")
+    peer = _contact_peer(a.get("peer"))
+    if not peer.startswith("ws_"):
+        raise _bad("That is not a workspace.")
+    return ["relay", "contacts", "take-back"], ([f"--kind={kind}"] if kind else []), [peer]
+
+
 def _contact_withdraw(a):
     """Contacts (ORCH-1203): Stop trusting a contact at once; its messages wait again."""
     _actions()._only(a, ("peer",))
@@ -234,6 +247,7 @@ MOBILE_OPS = {
     "message.send": _relay_send,
     "contact.accept": _contact_accept,  # the Contacts block (ORCH-1203)
     "contact.withdraw": _contact_withdraw,
+    "contact.take_back": _contact_take_back,  # chat info: Take back an Always (ORCH-2538)
     "relay.connect": _relay_connect,  # Settings > Relay paste (ORCH-1693)
 }
 
