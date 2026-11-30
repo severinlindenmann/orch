@@ -82,6 +82,11 @@ jobs:
       # Pull requests into develop: build + unit tests + a UI smoke subset (the classes below: onboarding/chats, conversation,
       # shell + settings, accessibility ids; a few minutes instead of the full ~18 min), so a UI break shows on the PR, not after the merge.
       # develop/main pushes, the nightly run, PRs into main (releases) and manual runs keep the full suite with all UI tests.
+      - name: TEMP sample the app's main thread during a hunt
+        if: github.event_name == 'workflow_dispatch' && inputs.only != ''
+        run: |
+          mkdir -p samples
+          ( for i in $(seq 1 900); do pid=$(pgrep -x OrchMobile | head -1); if [ -n "$pid" ]; then sample "$pid" 1 -file "samples/$(date -u +%H%M%S)-$pid.txt" >/dev/null 2>&1; fi; sleep 3; done ) > /dev/null 2>&1 &
       - name: Build and test
         env:
           SMOKE: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && 'yes' || '' }}
@@ -145,6 +150,16 @@ jobs:
             mobile/xcb.log
             mobile/xcb.xcresult
           retention-days: 7
+          if-no-files-found: ignore
+      - name: TEMP keep the hunt's samples and log
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.only != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-hunt
+          path: |
+            mobile/samples
+            mobile/xcb.log
+          retention-days: 3
           if-no-files-found: ignore
       - name: List tests that needed a retry
         if: always()
