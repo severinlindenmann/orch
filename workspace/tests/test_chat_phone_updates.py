@@ -106,6 +106,8 @@ def test_the_owner_card_of_another_workspace_makes_a_ticket_chat(proj, new_ticke
         )
 
     tickets.apply_op(proj, tid, ask, by="agent:relay")
+    # the router's ticket is out of Backlog: a ticket still in Backlog is parked and asks nothing (develop)
+    tickets.set_status(proj, tid, "active", "agent:relay")
     row = next(r for r in ticketchats.chats(proj) if r["id"] == tid)
     assert row["open_questions"] == 1 and row["last"]["kind"] == "question"
 
