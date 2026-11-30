@@ -173,6 +173,8 @@ def record_sent(root: Path, msg: dict) -> None:
                 entry["by"] = "helper"
             elif upd["kind"] == "note":  # a result or failure not from a helper is orch's own, never "You"
                 entry["by"] = "person"
+    if msg["to"] == "phones" and relay.no_phone(root):
+        entry["no_phone"] = True  # ORCH-2550: the Relay page says nobody's phone got it
     path = _sent_path(root)
     if path is None:
         return
@@ -618,7 +620,7 @@ def _log_rows(root: Path, by_peer: dict) -> list[tuple[str, dict, tuple]]:
         name = relay.name_of(root, pid)
         for at, it in pairs:
             if it.get("auto"):
-                continue  # a result or failure (ORCH-2549): the task's own row says it, the words are an update
+                continue  # a result or failure (ORCH-2549): the task's own row says it
             title = f"{name} → you" if it["who"] == "them" else f"you → {name}"
             item: dict = {"title": plain(title, 200)}
             chips: list[dict] = []
@@ -784,20 +786,25 @@ def view(root: Path) -> dict:
             continue
         if _is_receipt(e["to"], e.get("update")):
             continue  # the receipt orch gave by itself: nothing a person needs to read
-        (updates if auto else rows).append(
-            row(
-                str(e.get("at") or ""),
-                relay.name_of(root, e["to"]),
-                "out",
-                e["type"],
-                line,
-                str(e.get("extra") or ""),
-                e["to"] == "phones",
-                auto,
-                _about(root, e.get("ticket"), e.get("about")),
-                _question_state(root, e) if e["type"] == "question" else "",
-            )
+        settled = _question_state(root, e) if e["type"] == "question" else ""
+        r = row(
+            str(e.get("at") or ""),
+            relay.name_of(root, e["to"]),
+            "out",
+            e["type"],
+            line,
+            str(e.get("extra") or ""),
+            e["to"] == "phones",
+            auto,
+            _about(root, e.get("ticket"), e.get("about")),
+            settled,
         )
+        if e.get("no_phone") is True and not auto and not settled:
+            # ORCH-2550: said where the person looks, with the step (not on a question answered elsewhere)
+            r[1]["chips"] = [*r[1].get("chips", []), {"label": relay.NO_PHONE_CHIP, "tone": "warn"}]
+            what = "question" if e["type"] == "question" else "message"
+            r[1]["detail"] = [{"label": "Not on a phone", "value": relay.NO_PHONE.format(what)}]
+        (updates if auto else rows).append(r)
     rows.sort(key=lambda r: r[0], reverse=True)
     updates.sort(key=lambda r: r[0], reverse=True)
     rows = fold(rows)

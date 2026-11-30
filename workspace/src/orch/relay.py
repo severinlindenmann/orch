@@ -544,6 +544,32 @@ def name_of(root: Path, ws_id: str) -> str:
     return {"phones": "the phones", "admin": "the admin"}.get(ws_id, ws_id)
 
 
+# ORCH-2550 (owner 29 Nov, break 7): a workspace with no paired phone was told "Message sent to the phones."
+# The one plain line instead, with the person's next step ({} = message or question).
+NO_PHONE = (
+    "No phone is paired with this workspace, so no phone got this {}. "
+    "To pair one: ask your admin for a phone code and scan it with the orch app."
+)
+NO_PHONE_CHIP = "No phone is paired"
+
+
+def no_phone(root: Path, check: bool = False) -> bool:
+    """True when the list of who this workspace can reach names no paired phone. check: the list may be
+    older than a phone paired a minute ago, so an empty one is fetched once more before saying so (never a
+    reason to fail: without the relay the saved list counts)."""
+
+    def none() -> bool:
+        phones = _read_dir(root).get("phones", [])
+        return not any(isinstance(p, dict) and str(p.get("id", "")).startswith("ph_") for p in phones)
+
+    if not none():
+        return False
+    if check:
+        with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+            refresh(root)
+    return none()
+
+
 def _shown_name(root: Path, ws_id: str, fallback: str) -> str:
     """A name to read, never a raw workspace id (name_of falls back to the id when the list lacks it)."""
     n = clean_untrusted(name_of(root, ws_id), 100)
