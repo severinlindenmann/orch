@@ -270,17 +270,17 @@ test('ORCH-156: a failed save puts the cards back and says why', async () => {
   assert.deepEqual(toasts[0], ['Saving did not work.', 'error']);
 });
 
-test('ORCH-250: Looks good is off while a step is open, and the page says why; wont-do steps do not count', () => {
+test('ORCH-250 / ORCH-2593: an open step no longer turns Close it off, the page says what is left; only an open question does; wont-do steps do not count', () => {
   const hh = (...a) => Object.assign(h(...a), {append(...k) { this.children.push(...k); }});
   const c = {h:hh, document:{addEventListener(){}}, addEventListener(){}, array:v => Array.isArray(v) ? v : [], locks:new Set(), snapshot:false, render(){}, iconEl:n => n, window:{orch:{toast(){}}}, moveTicket(){},
     ticketButton:(label, cls, fn, attrs = {}) => { const b = hh('button', {className:'btn ' + cls, ...attrs}, label); return b; }};
   vm.createContext(c); vm.runInContext(ticketSrc, c); vm.runInContext(startSrc, c);
   const view = t => nodes(c.ticketChangesEditor(t));
   const open = view({id:'a', status:'review', checklist:[{done:true}, {done:false}]});
-  assert.equal(open.find(n => /Looks good/.test(text(n)) && n.tag === 'button').disabled, true);
+  assert.notEqual(open.find(n => /Close it/.test(text(n)) && n.tag === 'button').disabled, true, 'an open step does not turn it off');
   assert.match(text(open.find(n => n.attrs['data-key'] === 'ticket-review-open-steps')), /1 step is not finished/);
   const ok = view({id:'b', status:'review', checklist:[{done:true}, {done:false, wont_do:true}]});
-  assert.notEqual(ok.find(n => /Looks good/.test(text(n)) && n.tag === 'button').disabled, true);
+  assert.notEqual(ok.find(n => /Close it/.test(text(n)) && n.tag === 'button').disabled, true);
   assert.ok(!ok.some(n => n.attrs['data-key'] === 'ticket-review-open-steps'));
 });
 

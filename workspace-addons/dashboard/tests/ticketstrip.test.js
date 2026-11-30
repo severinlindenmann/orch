@@ -53,12 +53,12 @@ for (const [pill, patch, run, sentence] of STATES) {
     assert.ok(nodes(strip).filter(n => n.tag === 'button' && /(^| )primary( |$)/.test(n.attrs.className || '')).length <= 1, 'one main action');
   });
 }
-test('ORCH-2140 W4: one Result card, result first, Looks good + Send back under it; none in the strip, no Start', () => {
+test('ORCH-2140 W4: one Result card, result first, Close it + Keep working under it; none in the strip, no Start', () => {
   const c = ctx();
   const tree = c.detail({...base, status:'review', summary:'Hours now read 08:00-18:00.', checklist:[{id:'c1', text:'Read the page', done:true}]});
   const strip = nodes(tree).find(n => /(^| )strip( |$)/.test(n.attrs.className || ''));
   const labels = nodes(strip).filter(n => n.tag === 'button').map(text);
-  assert.ok(!labels.includes('Looks good') && !labels.includes('Send back'), 'the verdict is not repeated in the header');
+  assert.ok(!labels.includes('Close it') && !labels.includes('Keep working'), 'the verdict is not repeated in the header');
   assert.ok(!nodes(strip).some(n => n.attrs?.['data-key'] === 'ticket-start'), 'Send back is the way on, not a second start');
   assert.doesNotMatch(JSON.stringify(tree), /Ask for changes|Your review/);
   const cards = nodes(tree).filter(n => /review-card/.test(n.attrs.className || ''));
@@ -69,8 +69,8 @@ test('ORCH-2140 W4: one Result card, result first, Looks good + Send back under 
   assert.match(text(result), /1 of 1 task done.*Open tasks/, 'O-12: one tasks line, the list is on the Tasks tab');
   const order = key => inside.findIndex(n => key(n));
   const short = order(n => typeof n.children?.[0] === 'string' && /In short/.test(n.children.join(''))), did = order(n => n.attrs?.['data-key'] === 'overview-tasks-t_one');
-  const buttons = inside.filter(n => n.tag === 'button' && /^(Looks good|Send back)$/.test(text(n)));
-  assert.deepEqual(buttons.map(text), ['Looks good', 'Send back']);
+  const buttons = inside.filter(n => n.tag === 'button' && /^(Close it|Keep working)$/.test(text(n)));
+  assert.deepEqual(buttons.map(text), ['Close it', 'Keep working']);
   assert.ok(short >= 0 && short < did && did < inside.indexOf(buttons[0]), 'result first, buttons last');
   assert.ok(!nodes(tree).some(n => /helper-did/.test(n.attrs?.className || '')), 'no second "What the helper did" card');
 });

@@ -1,6 +1,6 @@
-// A person makes a ticket, moves it to Review, then under the result presses Send back, adds a text file and a few
+// A person makes a ticket, moves it to Review, then under the result presses Keep working, adds a text file and a few
 // words and sends: the file is on the ticket, the ticket is back with the helper, and it stays so after a reload.
-// (O-07, owner 28 Nov: the Overview has no write box of its own; Send back opens its box under the result.)
+// (O-07, owner 28 Nov: the Overview has no write box of its own; Keep working opens its box under the result.)
 module.exports = {
   name: 'Ticket page: add a file and send back from Check',
   covers: ['ticket.attach', 'ticket.changes', 'ticket.patch', 'page:ticket'],
@@ -18,14 +18,14 @@ module.exports = {
     await page.locator('summary[data-key^="ticket-actions-"]').click();
     await act('ticket.patch', () => page.getByRole('menuitemradio', { name: 'Review', exact: true }).click());
     const card = page.locator('[data-key^="review-card-"]');
-    await card.getByRole('button', { name: 'Send back', exact: true }).click();
+    await card.getByRole('button', { name: 'Keep working', exact: true }).click();
     const box = card.locator('[id^="ticket-changes-box-"]');
     await box.getByPlaceholder('Write, paste a picture or record').waitFor();
 
     await box.locator('input[type=file]').first().setInputFiles({ name: 'allergies.txt', mimeType: 'text/plain', buffer: Buffer.from('Nuts: Jonas\nGluten: Mira\n') });
     await box.getByPlaceholder('Write, paste a picture or record').fill('Please add the new names from the file.');
     // the file goes on the ticket first, then the words are sent back: wait for both before the reload
-    await act('ticket.changes', () => act('ticket.attach', () => box.getByRole('button', { name: 'Send back', exact: true }).click()));
+    await act('ticket.changes', () => act('ticket.attach', () => box.getByRole('button', { name: 'Keep working', exact: true }).click()));
 
     await reload();
     const t = await seen(['allergies.txt', 'Text file', 'Please add the new names']);

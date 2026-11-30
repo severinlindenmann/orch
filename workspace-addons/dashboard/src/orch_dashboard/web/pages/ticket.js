@@ -1855,7 +1855,7 @@ async function ticketTalkSend(tid, message) {
 function talkScreenText(screen) { return String(screen || '').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\x1b[@-_]/g, '').replace(/\s+$/, ''); }
 const talkStartOps = new Map();  // ticket id -> the start picked in the Start choice next to Send and start helper
 function ticketTalkLabel(t, run) {
-  if (t?.status === 'review') return 'Send back with this';
+  if (t?.status === 'review') return 'Keep working with this';
   return window.DashHelpers.helperAlive(t, run) ? 'Send to helper' : 'Send and start helper';
 }
 function ticketTalk(host, tid) {
@@ -1887,7 +1887,7 @@ function ticketTalk(host, tid) {
     if (atEnd || !body.dataset.seen) { body.scrollTop = body.scrollHeight; body.dataset.seen = '1'; }
     when.textContent = 'Live';
   };
-  const idle = t => t?.status === 'review' ? 'No helper is working on this ticket. What you send goes back to it with Send back.'
+  const idle = t => t?.status === 'review' ? 'No helper is working on this ticket. Keep working starts a helper on what you send.'
     : 'No helper is working on this ticket right now. What you send is read when it starts.';
   async function poll() {
     const t = ticketOf(tid), run = state.runs?.[tid];
@@ -1959,20 +1959,20 @@ function ticketChangesEditor(t) {
   // new changes arrived after you looked (the Done still happens; bringing them back then needs your OK).
   const tip = typeof t.review_tip === 'string' && /^[0-9a-f]{40,64}$/.test(t.review_tip) ? t.review_tip : '';
   const closing = t.status !== 'review';  // W-029: Done was chosen by hand on a ticket that is not in Review
-  const done = ticketButton('Looks good', 'primary sm', () => { doneAsked.delete(t.id); return moveTicket(t.id, 'done', false, tip ? {review_tip:tip} : {}); }, {'data-key':'ticket-button-Accept-' + (tip ? tip.slice(0, 20) : 'none')}); // keyed by the tip: a refresh never keeps a handler with a stale one
-  // ORCH-250: with a step still open Looks good is off and says why; Send back is the way on.
+  const done = ticketButton('Close it', 'primary sm', () => { doneAsked.delete(t.id); return moveTicket(t.id, 'done', false, tip ? {review_tip:tip} : {}); }, {'data-key':'ticket-button-Accept-' + (tip ? tip.slice(0, 20) : 'none')}); // keyed by the tip: a refresh never keeps a handler with a stale one
+  // ORCH-250, changed by ORCH-2593: a step still open no longer turns Close it off (only an open question does); the note says what is left.
   const unfinished = array(t.checklist).filter(c => !c.done && !c.wont_do).length;
   // ORCH-548 (owner 18 Nov): an open question stops it too, with the same words as the Review card
   const asks = array(t.questions).filter(q => q && q.answer == null && !q.taken_back).length;
   // W-029: a person who chose Done by hand may finish with tasks open (as Done always did); the line still says so
-  if ((unfinished && !closing) || asks) { done.disabled = true; done.setAttribute('aria-disabled', 'true'); }
-  const askNote = asks ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-question'}, '! ' + (asks === 1 ? 'A question on this ticket still waits for your answer. Answer it first, then press Looks good.' : asks + ' questions on this ticket still wait for your answer. Answer them first, then press Looks good.')) : null;
-  const unfinishedNote = unfinished ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-steps'}, '! ' + (unfinished === 1 ? '1 step is' : unfinished + ' steps are') + ' not finished.' + (closing ? '' : ' Send it back to get ' + (unfinished === 1 ? 'it' : 'them') + ' done.')) : null;
+  if (asks) { done.disabled = true; done.setAttribute('aria-disabled', 'true'); }
+  const askNote = asks ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-question'}, '! ' + (asks === 1 ? 'A question on this ticket still waits for your answer. Answer it first, then press Close it.' : asks + ' questions on this ticket still wait for your answer. Answer them first, then press Close it.')) : null;
+  const unfinishedNote = unfinished ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-steps'}, '! ' + (unfinished === 1 ? '1 step is' : unfinished + ' steps are') + ' not finished.' + (closing ? '' : ' Press Keep working to get ' + (unfinished === 1 ? 'it' : 'them') + ' done.')) : null;
   const row = h('div', {className:'row ticket-review-actions'});
   const open_parts = array(t.proof?.uncovered).length;
   const uncovered = open_parts ? h('span', {className:'meta warn', 'data-key':'ticket-review-uncovered'}, '! ' + (open_parts === 1 ? '1 part' : open_parts + ' parts') + ' of “Done when” ' + (open_parts === 1 ? 'has' : 'have') + ' no task') : null;
   const shown = tip ? h('span', {className:'meta', 'data-key':'ticket-review-tip'}, 'Changes up to ', h('code', {}, tip.slice(0, 12))) : null;
-  const open = ticketButton('Send back', 'outline sm', () => {
+  const open = ticketButton('Keep working', 'outline sm', () => {
     locks.add(key);
     // The feedback box (ORCH-422): words, a pasted screenshot, a file or a voice note; Ctrl/Cmd+Enter sends.
     const box = h('div', {id:'ticket-changes-box-' + t.id});
@@ -1981,8 +1981,8 @@ function ticketChangesEditor(t) {
     const cancel = ticketButton('Cancel', 'ghost sm', close, {'data-key':'ticket-ask-cancel'});
     host.replaceChildren(h('div', {className:'stack-sm'}, h('p', {className:'ticket-ask-label'}, 'What should change?'), box, h('div', {className:'row'}, cancel)));
     if (!window.UI?.composer) return;
-    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'Write, paste a picture or record', sendLabel:'Send back',
-      interrupt:false, maxLength:TALK_TYPED_MAX, hint:'', emptyError:'Write what should change, or add a file or a voice note.', dropTarget:host, dropLabel:'Drop to send back with this', sendingText:'Sending…',
+    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'Write, paste a picture or record', sendLabel:'Keep working',
+      interrupt:false, maxLength:TALK_TYPED_MAX, hint:'', emptyError:'Write what should change, or add a file or a voice note.', dropTarget:host, dropLabel:'Drop to keep working with this', sendingText:'Sending…',
       onSend:async message => {
         sending = true;
         try {
@@ -2276,7 +2276,7 @@ function ticketStripModel(t, run, fresh) {
     : window.DashHelpers.changesAsked(t) ? 'Changes asked' : ticketPaused(t, run) ? 'Paused' : s.word;
   const m = sentence => ({pill:s.pill, word, helper:s.helper || undefined, sentence});
   // ORCH-548: Looks good given on the Review page and still being saved (Undo there for a few seconds)
-  if (t.status === 'done' && t.accept_saving) return m('Done: your Looks good is being saved.');
+  if (t.status === 'done' && t.accept_saving) return m('Done: closing it is being saved.');
   if (t.status === 'done') {
     const ev = ticketDoneEvent(t), when = window.DashHelpers.doneAt(t);
     return m('Done' + (when ? ' ' + time(when) : '') + (ev?.by ? ' · checked by ' + ticketActor(ev.by) : '') + '.');
@@ -2435,9 +2435,9 @@ function overviewInShort(t) {
   if (!t.summary) return null;
   return [h('p', {className:'preserve-lines', 'data-key':'summary'}, h('strong', {}, 'In short. '), linkRefs(t, t.summary)), sinceThenLine(t)];
 }
-// ORCH-2140 W4 (owner accepted A) and O-07 / W-028 (28 Nov): one Result card, short enough that Looks good / Send back
+// ORCH-2140 W4 (owner accepted A) and O-07 / W-028 (28 Nov): one Result card, short enough that Close it / Keep working
 // are on the first screen. In short, the result (one file shows itself, the others are rows), one tasks line, the
-// evidence line, then the two buttons under it; Send back opens its box right here.
+// evidence line, then the two buttons under it; Keep working opens its box right here.
 function ticketReviewCard(t) {
   const count = ticketFileEntries(t).filter(f => fileWho(f) === 'Helper').length;
   const moved = ticketMovedBy(t, 'review'), byHelper = moved && (/^agent:/.test(moved.by || '') || moved.by === 'orch');
@@ -2445,15 +2445,15 @@ function ticketReviewCard(t) {
   const list = array(t.checklist), closing = t.status !== 'review';
   return h('section', {className:'card attention decision review-card', 'data-key':'review-card-' + t.id},
     h('div', {className:'section-head'}, h('h2', {}, 'Result'), head ? h('span', {className:'meta'}, head) : null),
-    closing ? h('p', {className:'meta', 'data-key':'ticket-done-ask'}, 'You chose Done. Look at the result first: Looks good finishes the ticket.') : null,
+    closing ? h('p', {className:'meta', 'data-key':'ticket-done-ask'}, 'You chose Done. Look at the result first: Close it finishes the ticket.') : null,
     overviewInShort(t),
-    t.verdict_needed ? h('p', {className:'meta', 'data-key':'ticket-verdict-needed'}, 'Marked done without your OK. Review the work, then click Looks good.') : null,
+    t.verdict_needed ? h('p', {className:'meta', 'data-key':'ticket-verdict-needed'}, 'Marked done without your OK. Review the work, then click Close it.') : null,
     resultFiles(t).length ? overviewResultFiles(t, true) : list.length ? null : h('p', {className:'meta'}, 'No result file and no tasks are attached.'),
     t.done_when ? h('p', {className:'review-check'}, 'Is this what you asked for? “', linkRefs(t, t.done_when), '”') : null,
     list.length ? overviewTasksLine(t, reviewEvidence(t)) : reviewEvidence(t),
     ticketProofLine(t, true),
     snapshot ? null : h('div', {className:'stack', 'data-key':'review-actions-' + t.id}, ticketChangesEditor(t),
-      closing ? null : h('p', {className:'meta'}, 'Looks good finishes the ticket. Send back opens a box right here for what should change.')));
+      closing ? null : h('p', {className:'meta'}, 'Close it finishes the ticket. Keep working opens a box right here for what should change.')));
 }
 // What the helper (or you) said when a task was finished: the note shown in Results of a Done ticket.
 function completionNotes(t) {
