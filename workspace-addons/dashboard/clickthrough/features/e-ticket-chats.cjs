@@ -20,7 +20,8 @@ module.exports = {
     const row = page.locator(`.chat-list-row[data-id="${tid}"]`);
     await row.waitFor();
     must(/^tickets$/i.test((await page.locator('[data-key="ticket-chats-heading"]').innerText()).trim()), 'there is no Tickets heading in the list');
-    must(/Needs you/.test(await row.innerText()), 'the row does not say Needs you for its open question');
+    // approved draft A (ORCH-2538): the row says the key and where it stands, as on the phone
+    must(/Waiting for your answer/.test(await row.innerText()), 'the row does not say Waiting for your answer for its open question');
     must(!(await row.locator('.count').count()), "the row counts this workspace's own helper lines as unread");
 
     // open it: the helper's line, the question card, the ticket beside the chat
@@ -48,6 +49,7 @@ module.exports = {
     must(!(await page.locator('.chat-log [data-question]').count()), 'the question is still open after a reload');
     const decided = await page.locator('[data-key="ticket-chat-decided"]').innerText();
     must(/Glacier blue/.test(decided) && /Which colour leads the campaign\?/.test(decided), 'the answer is not under Decided after a reload');
+    must(/Answered in the workspace/.test(await text()), 'the answer does not say where it was given (message standard place words)');
     await shot('decided', page.locator('[data-key="ticket-chat-decided"]'));
 
     // phone width: the list first, then the chat with a back button

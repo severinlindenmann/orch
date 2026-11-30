@@ -143,6 +143,8 @@ def _row(root: Path, t: dict, mark: dict | None, peers: set[str] | None = None) 
             "by": last.get("by") if kind == "line" else None,
             # the typed name, shown as typed and "not signed in" (contracts/history.md, chat lines)
             **({"by_name": name} if name else {}),
+            # the writer's own short line of a long message: the list shows it in place of the text's start
+            **({"summary": _clip(last["summary"])} if kind == "line" and isinstance(last.get("summary"), str) else {}),
             "text": _clip(last["text"]),
         },
         "lines": len(lines),

@@ -73,3 +73,16 @@ def test_the_chat_line_does_not_send_a_second_quiet_snapshot(proj, run, new_tick
 
 def test_answered_in_the_workspace_is_the_close_reason():
     assert relay.REASON_ANSWERED == "Answered in the workspace"
+
+
+def test_the_chat_list_shows_the_writers_short_line(proj, new_ticket):
+    tid = new_ticket("Dealer prices")
+    long = "## What I checked\n\n" + "\n".join(f"- row {i}" for i in range(20))
+    tickets.apply_op(
+        proj,
+        tid,
+        lambda t: tickets.add_history(t, "agent:claude", long, chat=True, summary="All rows fine."),
+        by="agent:claude",
+    )
+    row = next(r for r in ticketchats.chats(proj) if r["id"] == tid)
+    assert row["last"]["summary"] == "All rows fine." and row["last"]["text"].startswith("## What I checked")

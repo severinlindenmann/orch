@@ -2,7 +2,7 @@
 // Classic-script page: rendering is side-effect free; events own requests and UI state.
 // The thread is open by default (on a narrow screen "‹ Chats" goes back to the list).
 let chatUi = {open:'chat', agentConversation:false, newConversation:false, day:null, listOpen:false, sheet:null, filter:'all', search:'', historySearch:'', menu:false,
-  drafts:Object.create(null), sending:new Set(), pending:new Map(), files:new Set(), historyFocus:null, past:[], failed:[], outFiles:[]};
+  drafts:Object.create(null), folds:new Set(), reader:null, sending:new Set(), pending:new Map(), files:new Set(), historyFocus:null, past:[], failed:[], outFiles:[]};
 let chatDays = {status:'idle', rows:[]}, chatArchive = new Map();
 const chatScroll = new WeakMap();
 const chatObjects = value => array(value).filter(v => v && typeof v === 'object');
@@ -51,10 +51,11 @@ function chatPreview(text) {
   const lines = String(text ?? '').split(/\r?\n/).map(line => line.replace(/^\s*(?:[-*•·–]|\d+[.)])\s+/, '').trim()).filter(Boolean);
   return (lines.find(line => !/:$/.test(line)) || lines[0] || '').replace(/\s*:$/, '');
 }
-// O-19 (owner, 28 Nov): a helper's long message is one short entry: who and when (the line's head), then the helper's
-// own short line when it gave one (orch chat reply --summary), else the start of the text under the word "Excerpt",
-// and "Open message" for all of it, drawn from its Markdown. No program and no model shortens a message, and the
-// original is never changed; a message a person wrote stays as written.
+// Draft A (owner approved 29 Nov, ORCH-2538; message-standard.md §4.4, supersedes O-19's "Open message"): a helper's
+// long message shows the helper's own short line first when it gave one (orch chat reply --summary), then about 12
+// lines of the message itself and one Details row; Details shows all of it in place, or in the right pane of a wide
+// ticket chat. No program and no model shortens a message, and the original is never changed; a message a person
+// wrote stays as written.
 const CHAT_LONG = 280, CHAT_LONG_LINES = 4, CHAT_EXCERPT = 160;
 const chatIsLong = text => { const s = String(text ?? ''); return s.length > CHAT_LONG || s.split(/\r?\n/).filter(l => l.trim()).length > CHAT_LONG_LINES; };
 function chatExcerpt(text) {
@@ -67,11 +68,19 @@ function chatExcerpt(text) {
   const cut = one.slice(0, CHAT_EXCERPT), at = cut.lastIndexOf(' ');
   return (at > CHAT_EXCERPT / 2 ? cut.slice(0, at) : cut).replace(/[\s,;:.]+$/, '') + '…';
 }
-const chatShort = new Map();   // message key -> what its "Open message" shows
+const chatShort = new Map();   // message key -> the message its Details row shows
+// About how long a message reads (the draft's "1 min read"): 200 words a minute, at least one.
+const chatReadTime = text => Math.max(1, Math.round(String(text ?? '').split(/\s+/).filter(Boolean).length / 200)) + ' min read';
+// Details: in the right pane when the open ticket chat has one wide enough (chatUi.reader), else in place.
 if (typeof document === 'object') document.addEventListener?.('click', event => {
   const b = event.target?.closest?.('[data-chat-open]');
-  const m = b ? chatShort.get(b.dataset.chatOpen) : null;
-  if (m) chatOpenMessage(m);
+  const key = b?.dataset.chatOpen;
+  if (!key || !chatShort.has(key)) return;
+  const wide = typeof tcOpen === 'function' && !!tcOpen() && !!window.matchMedia?.('(min-width: 1280px)').matches;
+  if (wide) chatUi.reader = chatUi.reader === key ? null : key;
+  else if (chatUi.folds.has(key)) chatUi.folds.delete(key);
+  else chatUi.folds.add(key);
+  render();
 });
 // o: {helper, summary, who, when, key, cut, status, note, detail}. helper false (a person wrote it): as written.
 function chatBody(text, o = {}) {
@@ -79,15 +88,16 @@ function chatBody(text, o = {}) {
   const words = value => o.helper && window.FileViewer?.renderMd ? window.FileViewer.renderMd(value) : window.FileViewer?.linkText ? window.FileViewer.linkText(value) : clean(value);
   if (!o.helper || !chatIsLong(full)) return h('div', {className:'thread-line-text chat-message-text'}, words(full));
   const short = clean(o.summary || '').trim(), key = o.key || 'message';
-  // The page is repainted in place (app.js reconcile keeps the button it already drew), so the button only names its
-  // message; the click is handled once for the whole document and reads the newest text from chatShort.
+  // The page is repainted in place, so the row only names its message; the click is handled once for the whole
+  // document and reads the newest text from chatShort.
   if (chatShort.size > 400) chatShort.clear();
   chatShort.set(key, {...o, text:full});
-  const open = h('button', {type:'button', className:'btn outline sm', 'data-key':key + '-open', 'data-chat-open':key, 'aria-haspopup':'dialog'}, 'Open message');
-  return h('div', {className:'stack-sm', 'data-key':key + '-short', 'data-chat-short':short ? 'summary' : 'excerpt'},
-    short ? h('div', {className:'thread-line-text chat-message-text'}, words(short))
-      : h('div', {className:'thread-line-text chat-message-text'}, h('span', {className:'eyebrow'}, 'Excerpt'), ' ', words(chatExcerpt(full))),
-    h('div', {className:'row'}, open));
+  const open = chatUi.folds.has(key), inPane = chatUi.reader === key;
+  return h('div', {className:'stack-sm', 'data-key':key + '-short', 'data-chat-short':short ? 'summary' : 'message'},
+    short ? h('div', {className:'msg-summary'}, short) : null,
+    h('div', {className:'thread-line-text chat-message-text msg-fold' + (open ? ' open' : ''), 'data-key':key + '-fold'}, words(full)),
+    h('button', {type:'button', className:'msg-fold-more', 'data-key':key + '-open', 'data-chat-open':key, 'aria-expanded':String(open || inPane)},
+      h('span', {}, open ? 'Show less' : inPane ? 'Shown on the right' : 'Details'), chatText('span', 'meta', chatReadTime(full))));
 }
 // The whole message, as it was written: the master's Markdown view in a dialog that scrolls inside. Close or Esc
 // goes back to where you were (the conversation, or the Relay page's list).

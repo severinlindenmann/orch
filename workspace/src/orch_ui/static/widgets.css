@@ -2121,6 +2121,7 @@ button.gtree-row:hover{background:var(--surface-2)}
 .msg-fold.open{max-height:none;overflow:visible;-webkit-mask-image:none;mask-image:none}
 .msg-fold-more{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);width:100%;min-height:var(--touch,44px);padding:var(--s1) 0;border:0;border-top:1px solid var(--border);background:none;color:var(--brand);font:inherit;font-size:14px;font-weight:600;text-align:left;cursor:pointer}
 .msg-fold-more .meta{font-weight:400}
+.msg-fold+.msg-fold-more{color:var(--brand)}  /* over a page's own button colour (the chat page's button{color:inherit}) */
 .msg-fold-more:focus-visible{outline:2px solid var(--focus,var(--brand));outline-offset:2px;border-radius:4px}
 .msg-reader{display:grid;gap:var(--s3);align-content:start;min-width:0}
 .msg-reader-head{display:flex;align-items:center;justify-content:space-between;gap:var(--s3)}
