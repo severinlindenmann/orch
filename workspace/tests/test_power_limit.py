@@ -66,19 +66,20 @@ class _Fakes:
                 self.detached = kw.get("stdout") != procs.subprocess.PIPE and "--refresh-addon" not in argv
                 self.waited_for = kw.get("stdout") == procs.subprocess.PIPE
                 self.ended = threading.Event()
+                env = kw.get("env") or {}
+                stack = traceback.extract_stack(limit=7)[:-1]
+                who = (
+                    f"{' '.join(map(str, argv[-3:]))} root={env.get('ORCH_ROOT')} cwd={kw.get('cwd')} "
+                    f"thread={threading.current_thread().name} "
+                    f"from={' < '.join(f'{f.name}:{f.lineno}' for f in reversed(stack))}"
+                    f" slots={_slots(env.get('ORCH_ROOT')) if self.detached else ''}"
+                )
                 with fakes.lock:
                     fakes.started.append(list(argv))
-                    fakes.envs.append(dict(kw.get("env") or {}))
+                    fakes.envs.append(dict(env))
                     fakes.alive.add(self.pid)
                     fakes.kinds[self.pid] = self.detached
-                    env = kw.get("env") or {}
-                    stack = traceback.extract_stack(limit=7)[:-1]
-                    fakes.who[self.pid] = (
-                        f"{' '.join(map(str, argv[-3:]))} root={env.get('ORCH_ROOT')} cwd={kw.get('cwd')} "
-                        f"thread={threading.current_thread().name} "
-                        f"from={' < '.join(f'{f.name}:{f.lineno}' for f in reversed(stack))}"
-                        f" slots={_slots(env.get('ORCH_ROOT')) if self.detached else ''}"
-                    )
+                    fakes.who[self.pid] = who
                     same = [p for p in fakes.alive if fakes.kinds[p] == self.detached]
                     if len(same) > fakes.most[self.detached]:
                         fakes.most[self.detached] = len(same)
