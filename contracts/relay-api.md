@@ -198,8 +198,9 @@ The relay part of `message-standard.md` (§11). `orch.msg/1` keeps working uncha
 relay's copy of the contract rules (`relay/src/msgv2.rs`, replaying `vectors/message-standard-v1.json`):
 
 1. **Sender**: `from` = the signed-in workspace or phone (`403 forbidden`). `via` is set only by the relay: a sender's
-   own `via` → `422`. The relay sets `via: {by: "workspace"}`, or `{by: "phone", person: "human:<phone name>"}` and
-   then also `answer.by` / `decision.by` from that person.
+   own `via` → `422`. The relay sets `via: {by: "workspace"}`, or `{by: "phone", person: "human:<phone id>", verified: false}`
+   (the phone is known by its token; it carries no envelope) and then also `answer.by` / `decision.by` from that
+   person. The phone's id, never the name it picked at pairing, names the person.
 2. **Shape**: the summary rule first, with words that say how to repair it (`422`, "Summary is 236 characters; at
    most 200. Move the rest to details."), then `message-v2.schema.json` and the byte caps (`422`).
 3. **One permission per action** (§5.1): every action the message needs is checked on its own against the pair rule

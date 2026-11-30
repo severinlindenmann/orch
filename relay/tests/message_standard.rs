@@ -383,7 +383,7 @@ async fn phone_starts_a_ticket_under_the_workspaces_allow() {
     assert_eq!(items.len(), 1);
     assert_eq!(
         items[0]["via"],
-        json!({"by": "phone", "person": "human:Test iPhone"})
+        json!({"by": "phone", "person": format!("human:{}", p.0), "verified": false})
     );
     // New chat too
     let chat = command(&p.0, &a.id, "open_chat");
@@ -487,7 +487,8 @@ async fn phone_decision_needs_and_compares_its_client_id() {
     );
     let items = t.inbox(&b).await;
     let d = items.iter().find(|m| m["subtype"] == "decision").unwrap();
-    assert_eq!(d["decision"]["by"], "human:Test iPhone");
+    // the person is the phone's id, never the name it picked
+    assert_eq!(d["decision"]["by"], format!("human:{}", p.0));
 }
 
 #[tokio::test]

@@ -33,7 +33,14 @@ pub async fn phone_send(
     let to = msg["to"].as_str().unwrap_or("").to_string();
     {
         let c = app.db.lock().unwrap();
-        let (pid, name, _) = auth::phone(&c, &h)?;
+        let (pid, _, _) = auth::phone(&c, &h)?;
+        // with the relay's envelopes-only switch on (phonegate.rs), a phone message needs an envelope; a v2
+        // message cannot carry one yet, so none is taken then
+        if crate::signgate::envelope_required(&c)? {
+            return Err(not_allowed(
+                "This relay takes only messages with an envelope; send it as a text (POST /v1/phone/send).",
+            ));
+        }
         if msg["schema"] != msgv2::SCHEMA_V2 {
             return Err(invalid(
                 "Send an orch.msg/2 message here (texts: POST /v1/phone/send).",
@@ -100,8 +107,10 @@ pub async fn phone_send(
                 "This message id was already used for another message.",
             ));
         }
-        let person: String = format!("human:{name}").chars().take(66).collect();
-        let via = json!({"by": "phone", "person": person});
+        // the person is named by the phone's id, never by the name the phone picked at pairing: a receiver lists
+        // which phones may decide for it (as a v1 answer with an envelope names it)
+        // `verified: false`: the phone is known by its token only, no envelope (a v1 answer with one is told apart)
+        let via = json!({"by": "phone", "person": format!("human:{pid}"), "verified": false});
         let m = match msgv2::accept(&c, &app.key, &pid, msg, via)? {
             Out::V2(m) => m,
             Out::V1(_) => {

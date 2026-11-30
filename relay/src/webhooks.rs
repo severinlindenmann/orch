@@ -49,7 +49,7 @@ pub async fn create(
         }
     }
     // a service that proves its calls (message-standard.md §5.8): github gets a secret made here unless one is
-    // given; stripe makes its own signing secret, which the workspace passes in
+    // given; stripe makes its own secret, which the workspace passes in
     let verify = match v.get("verify") {
         None | Some(Value::Null) => None,
         Some(x) => match x.as_str() {
@@ -74,7 +74,7 @@ pub async fn create(
     }
     if verify.as_deref() == Some("stripe") && given.is_none() {
         return Err(invalid(
-            "Pass the signing secret Stripe shows for this endpoint as `secret`.",
+            "Pass the secret Stripe shows for this endpoint as `secret`.",
         ));
     }
     let made =
@@ -259,10 +259,10 @@ fn deliver(
         return Err(gone("This webhook was already used."));
     }
     if let Some(m) = &mark {
-        // remembered for a day (GitHub retries for hours; Stripe calls past the window are refused anyway)
+        // remembered as long as messages are kept: a GitHub call carries no time, so its delivery id must stay known
         tx.execute(
             "DELETE FROM webhook_seen WHERE webhook=?1 AND at<?2",
-            params![id, now() - 24 * 3600],
+            params![id, now() - store::RETENTION_SECS],
         )?;
         tx.execute(
             "INSERT INTO webhook_seen(webhook,mark,at) VALUES(?1,?2,?3)",

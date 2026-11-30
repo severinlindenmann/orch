@@ -736,10 +736,10 @@ pub fn purge(c: &Connection, data_dir: &Path, at: i64) -> rusqlite::Result<(usiz
         "DELETE FROM phone_client_ids WHERE msg_id NOT IN (SELECT id FROM messages)",
         [],
     )?;
-    // replay marks of verified webhooks: a day, and none for a removed webhook
+    // replay marks of verified webhooks: as long as messages, and none for a removed webhook
     c.execute(
         "DELETE FROM webhook_seen WHERE at<?1 OR webhook NOT IN (SELECT id FROM webhooks)",
-        [at - 24 * 3600],
+        [at - RETENTION_SECS],
     )?;
     c.execute("DELETE FROM phone_mutes WHERE until>=0 AND until<?1", [at])?;
     c.execute(
