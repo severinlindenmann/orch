@@ -174,6 +174,7 @@ func newer(_ a: String, than b: String) -> Bool {
 }
 
 let maxUpdateBytes: Int64 = 200 * 1024 * 1024
+let maxLookBytes = 2 * 1024 * 1024  // companion-latest.json is ~150 bytes; the API's list of 30 releases ~300 KB
 
 /// From the GitHub releases list: the newest "companion-vX.Y.Z" release (not a draft or pre-release) with its zip.
 func pickRelease(_ json: Any) -> (version: String, zip: URL)? {
@@ -282,6 +283,7 @@ func bundleVersion(_ app: URL) -> String? {
 
 final class Updater {
     var timer: Timer?
+    var retry: Timer?
     var status = "Updates: checking"
     var onStatus: ((String) -> Void)?
     var busy: () -> Bool = { false }  // during a call nothing is installed (it would end the recording)
@@ -312,17 +314,20 @@ final class Updater {
 
     func say(_ s: String) { DispatchQueue.main.async { self.status = s; self.onStatus?(s) } }
 
-    /// One ask for the newest release: `pick` reads the answer; done gets the pick or why it failed.
+    /// One ask for the newest release: `pick` reads the answer; done gets the pick or why it failed. The answer is
+    /// downloaded to a file first and read only when it is small (a huge file is never loaded into memory).
     private func look(_ url: URL, pick: @escaping (Any) -> (version: String, zip: URL)?,
                       done: @escaping ((version: String, zip: URL)?, LookProblem) -> Void) {
         var req = URLRequest(url: url)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("orch-companion/\(version)", forHTTPHeaderField: "User-Agent")
-        updateSession.dataTask(with: req) { data, resp, err in
+        updateSession.downloadTask(with: req) { file, resp, err in
             let status = (resp as? HTTPURLResponse)?.statusCode
             let offline = (err as? URLError).map { [.notConnectedToInternet, .networkConnectionLost,
                                                     .cannotFindHost, .timedOut].contains($0.code) } ?? false
-            guard allowedUpdateURL(resp?.url), status == 200, let data,
+            let size = (try? file?.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 } ?? Int.max
+            guard allowedUpdateURL(resp?.url), status == 200, let file, size <= maxLookBytes,
+                  let data = try? Data(contentsOf: file),
                   let json = try? JSONSerialization.jsonObject(with: data), let rel = pick(json)
             else { done(nil, lookProblem(status: status, offline: offline)); return }
             done(rel, .broken)
@@ -331,29 +336,30 @@ final class Updater {
 
     func check() {
         guard myTeam() == ourTeam, allowedUpdateURL(latestURL), allowedUpdateURL(releasesURL), begin() else { return }
+        DispatchQueue.main.async { self.retry?.invalidate(); self.retry = nil }
         if busy() { end(); say("Updates: waiting until the call ends"); return }
         look(latestURL, pick: pickLatest) { [weak self] rel, first in
             guard let self else { return }
-            if let rel { self.found(rel); return }
-            if first == .offline { self.failed(.offline); return }
-            self.look(releasesURL, pick: pickRelease) { [weak self] rel, second in
+            if let rel, newer(rel.version, than: version) { self.install(rel.zip, version: rel.version); return }
+            if rel == nil, first == .offline { self.failed(.offline); return }
+            // The file says nothing newer, or is missing or broken: the API's list is asked too, so a file that was
+            // not updated never hides a newer release. With the file read, a failed list still means up to date.
+            self.look(releasesURL, pick: pickRelease) { [weak self] api, second in
                 guard let self else { return }
-                if let rel { self.found(rel) } else { self.failed(second) }
+                if let api, newer(api.version, than: version) { self.install(api.zip, version: api.version) }
+                else if api != nil || rel != nil { self.end(); self.say("Up to date (\(version))") }
+                else { self.failed(second) }
             }
         }
     }
 
-    private func found(_ rel: (version: String, zip: URL)) {
-        guard newer(rel.version, than: version) else { end(); say("Up to date (\(version))"); return }
-        install(rel.zip, version: rel.version)
-    }
-
-    /// A failed look says why and tries again in an hour (not only at the next 6-hour round).
+    /// A failed look says why and tries again in an hour (one waiting retry at most; a new look cancels it).
     private func failed(_ p: LookProblem) {
         end()
         say(lookWords(p))
         DispatchQueue.main.async { [weak self] in
-            Timer.scheduledTimer(withTimeInterval: 3600, repeats: false) { _ in self?.check() }
+            self?.retry?.invalidate()
+            self?.retry = Timer.scheduledTimer(withTimeInterval: 3600, repeats: false) { _ in self?.check() }
         }
     }
 
