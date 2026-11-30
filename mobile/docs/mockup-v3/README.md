@@ -1,5 +1,40 @@
 # orch iPhone app v3 — mockup (visual source of truth)
 
+## The phone app: `phone/` (owner picked it on 29 Nov 2026)
+
+`phone/` is **the** visual source of truth for the phone app since 29 Nov 2026 (ORCH-2516, draft A round 2, picked
+by the owner; built as ORCH-2534). Where it and the older pages below disagree, `phone/` wins; the older pages stay
+as the record of earlier rounds and for the parts `phone/` does not draw yet.
+
+The app has one purpose: the chats, in a familiar messenger style. Workspaces are the list; tap one to see its chats;
+tap a chat to talk. One chat = one topic, with at least one workspace and you, and more workspaces or people when
+needed. No filters and no Review tab on the phone (owner feedback, 29 Nov).
+
+Open (it loads the shared design tokens from `workspace/src/orch_ui/static/tokens.css`, so serve the repository root):
+`python3 -m http.server 8000 --bind 127.0.0.1` → http://127.0.0.1:8000/mobile/docs/mockup-v3/phone/ (the right
+panel jumps to every screen). Demo data, everything clickable, works offline, no build.
+
+- `phone/index.html` — the iPhone app at 390 pt: Workspaces, search, a workspace's chats (empty, offline), the chat
+  (voice, files, pictures, private links, questions with buttons, helper working, finished work), chat info with
+  Media / Files / Links, add workspace or person, new chat (Talk keeps the screen on, Type), settings, voice
+  language, offline waiting to send, Not sent.
+- Long messages: the summary first (at most 200 characters), the rest folded under **Details** and opened in a
+  reader (markdown, code, tables as stacked cards on the phone); daily digests lead with what needs you.
+- Requests and commands as cards: one button style, No always there, Always behind More with its scope spelled out
+  ("wants to start a ticket", "from GitHub", start a ticket from the phone, and the refused case).
+- Group chats: @ a workspace or person gives it a task, "On it" or "may I start this?", passing work on, and
+  "Who may do what here" with Ask me / Always / Never and Take back.
+- Outside the app: the lock screen notifications and what GitHub or Slack receives (summary only, with a link).
+- `phone/workspace.html` — the same chats in the workspace dashboard at 1280 and 1920: list, chat and info side by
+  side, longer previews, details in the right pane. Same messages, more room.
+- `phone/phone.css`, `phone/phone.js` — its look (every rule under `body.d2516a`, colours from the tokens only) and
+  its demo data and screens.
+
+The message format behind it (summary, details, attachments; kinds message, request, command) is the contract of
+ORCH-2535 in `contracts/`. Drafts B and C of the same round were not picked and are not in the repository.
+
+## Earlier rounds (6 Nov to 28 Nov 2026)
+
 Clickable HTML mockup of the whole phone app v3 ("messenger"): workspaces with a General conversation and topic
 sub-chats, voice in/out (German, English, Swiss German), artifacts with in-app preview and comment pins, questions,
 delivery receipts, media, location, offline outbox, pairing / add workspace, settings.
