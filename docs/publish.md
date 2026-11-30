@@ -194,7 +194,7 @@ On its host name the app gets every path (nothing of publish itself answers ther
 - `/a/<name>/...` on the shared address answers `307` to `https://<host>/...` (path and query kept, not cached).
 
 Outside the server: a DNS record for the name pointing at the publish server, and a Caddy site that proxies it to the
-same port as the main site (Caddy gets the certificate itself and keeps the `Host` header), see `deploy/publish.caddy`.
+same port as the main site (Caddy sets up https itself and keeps the `Host` header), see `deploy/publish.caddy`.
 Then restart `orch-publish`. Known limit: every `*.severin.io` name is the same site for the browser, so a page on an
 own host name could set a cookie for `severin.io` with JavaScript; give host names only to apps you trust. For apps of
 strangers a separate apps domain on the Public Suffix List is the later fix.
