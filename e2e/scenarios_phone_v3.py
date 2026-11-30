@@ -377,8 +377,9 @@ def p8(e):
 def p10(e):
     """ORCH-1761 (report r-1123-0739-ws): a phone answers a Chat ticket proposal, then a text from another workspace
     arrives. The automation listener's listing (`orch relay inbox --since N --wait N --json`) crashed on that answer at
-    every poll, so the later text sat stuck in Chat and the answer never made its ticket. Now the listing shows both
-    as unseen, the automation pass makes the ticket and the text starts the (fake) helper on the Chat ticket."""
+    every poll, so the later text sat stuck and the answer never made its ticket. Now the listing shows both as
+    unseen and the automation pass makes the ticket. The later text names no ticket here, so since ORCH-2575 it is a
+    new request with a ticket of its own that waits for the person's OK; after Work on it the (fake) helper starts."""
     from lib import wait_for
     from scenarios_rel import _agent_runs, _agent_starts, _automation_on, _sched_once
     from scenarios_ws import _fake_agent
@@ -423,8 +424,21 @@ def p10(e):
     made = [t for t in real_tickets(e) if t["title"] == title]
     check(len(made) == 1, f"tickets made by the answer: {len(made)}")
     row = [r for r in e.orchj("Pilatus", "relay", "pickups") if r["id"] == peer]
-    check(row and row[0]["ticket"] == gid and row[0].get("run"), f"the later text started no helper in Chat: {row}")
+    rid = row[0]["ticket"] if row else None
+    check(rid and rid != gid and not row[0].get("general") and row[0].get("hold"),
+          f"the later text is not a request of its own waiting for the OK: {row}")
+    req = tload(e.ws("Pilatus"), rid)
+    q = [x for x in req.get("questions") or [] if x.get("kind") == "relay:request" and x.get("answer") is None]
+    check(len(q) == 1, f"the request has no open Work on it card: {req.get('questions')}")
+    # the same pass may start a helper on the ticket the proposal answer made: only the request's ticket counts
+    check(rid not in log.read_text(), "a helper started on the request before the person's OK")
+    e.person_at_terminal("Pilatus", "answer", rid, q[0]["id"], "Work on it")
+    _sched_once(e, "Pilatus")
+    row = [r for r in e.orchj("Pilatus", "relay", "pickups") if r["id"] == peer]
+    check(row and row[0]["ticket"] == rid and row[0].get("run") and not row[0].get("hold"),
+          f"the later text started no helper after Work on it: {row}")
+    check(wait_for(lambda: rid in log.read_text(), 40, 0.5), f"no helper on the request: {log.read_text()[-400:]!r}")
     check(wait_for(lambda: _agent_runs(log) > base, 40, 0.5), f"the fake helper never ran: {log.read_text()[-400:]!r}")
     got = listed()
     check(got[ans]["seen"] is True and got[peer]["seen"] is True, f"still unseen: {got.get(ans)} {got.get(peer)}")
-    return "listing survives the proposal answer; ticket made; the later text started the helper"
+    return "listing survives the proposal answer; ticket made; the later text became a request and started the helper"
