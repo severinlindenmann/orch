@@ -299,7 +299,13 @@ async fn public_pages_are_branded_dark_html() {
     let t = setup();
     let root = call(&t.public, "GET", "/", &[], vec![]).await;
     assert_eq!(root.status, 404);
-    assert!(root.text().contains("private orch server"));
+    let h = root.text();
+    assert!(h.contains("private orch server"));
+    assert!(
+        h.contains("Get orch on GitHub") && h.contains("https://github.com/severinlindenmann/orch")
+    );
+    // no operator set: no name, the plain note
+    assert!(h.contains("Made with orch.") && !h.contains("This server is run by"));
     for uri in ["/nope", "/a/missing/"] {
         let r = call(&t.public, "GET", uri, &[], vec![]).await;
         assert_eq!(r.status, 404, "{uri}");
@@ -307,6 +313,25 @@ async fn public_pages_are_branded_dark_html() {
         assert!(h.contains("isn&#39;t available") || h.contains("isn\u{2019}t available"));
         assert!(h.contains("color-scheme") && h.contains("<svg") && !h.contains("relay"));
     }
+}
+
+#[tokio::test]
+async fn start_page_names_the_operator_when_set() {
+    let t = common::setup_with(|c| {
+        c.operator_name = Some("Ada <Lovelace>".into());
+        c.operator_role = Some("Engineer".into());
+        c.operator_url = Some("https://ada.example/?a=1&b=\"2\"".into());
+    });
+    let h = call(&t.public, "GET", "/", &[], vec![]).await.text();
+    assert!(h.contains(
+        "This server is run by <a href=\"https://ada.example/?a=1&amp;b=&quot;2&quot;\""
+    ));
+    assert!(h.contains(">Ada &lt;Lovelace&gt;</a>, Engineer"));
+    assert!(!h.contains("Made with orch."));
+    // name without a link
+    let t = common::setup_with(|c| c.operator_name = Some("Ada".into()));
+    let h = call(&t.public, "GET", "/", &[], vec![]).await.text();
+    assert!(h.contains("This server is run by Ada</p>"));
 }
 
 #[tokio::test]
