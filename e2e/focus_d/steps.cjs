@@ -429,6 +429,32 @@ async function chatScrollsByKeyboard(page, chat) {
     throw new Error(`the chat does not scroll with End / Page Down (${before} -> ${after}; ${why})`);
   }
 }
+// ORCH-2496: "Open terminal" sits in the label that stays at the top of the chat. A result card scrolled under it
+// must not take its click: the card's own cover button was drawn over the label, so the click opened the result (and
+// axe saw a target too small, only at the scroll positions where a card was there). Checked in a short window, where
+// the chat scrolls, at the position where the card lies under the button.
+async function openTerminalStaysOnTop(page, chat) {
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: size.width, height: 600 });
+  try {
+    const hit = await page.evaluate(c => {
+      const box = document.querySelector(c), btn = box.querySelector('[data-key="live-chat-open-term"]'), card = box.querySelector('.result .result-open');
+      if (!btn || !card) return 'no Open terminal or no result card in the chat';
+      const at = () => { const r = btn.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+      const under = () => { const [x, y] = at(), r = card.getBoundingClientRect(); return x > r.left && x < r.right && y > r.top && y < r.bottom; };
+      for (box.scrollTop = 0; !under() && box.scrollTop < box.scrollHeight - box.clientHeight; box.scrollTop += 4);
+      if (!under()) return '';  // the card never reaches the button here (it sits beside it): nothing to cover
+      const top = document.elementFromPoint(...at());
+      box.scrollTop = box.scrollHeight;
+      // (on a phone sheet the message box may lie over this part of the chat: only a card on top is the fault)
+      return top && top.closest('.result') ? 'a result card scrolled under Open terminal takes its click' : '';
+    }, chat);
+    if (hit) throw new Error(hit);
+  } finally {
+    await page.setViewportSize(size);
+  }
+}
+
 async function chatView(page, dash) {
   await fakeTermStream(page);  // Terminal below shows the screen (ORCH-744)
   let answered = '';
@@ -478,6 +504,7 @@ async function chatView(page, dash) {
   for (const end = Date.now() + 10000; !asWanted(rows) && Date.now() < end;) { await page.waitForTimeout(100); rows = await readRows(); }
   if (!asWanted(rows)) throw new Error('the chat reads:\n' + rows.join('\n'));
   if (await page.isVisible(`${pane} [data-live-lines]`)) throw new Error('Chat also shows the last lines');
+  await openTerminalStaysOnTop(page, chat);
   // ORCH-697: the step's pull request is a result widget inside its message; a click opens it big
   const prw = `${chat} .live-chat-msg .result[data-type="pr"]`;
   await page.waitForSelector(prw, { timeout: 10000 });
