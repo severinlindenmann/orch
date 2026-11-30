@@ -1240,6 +1240,9 @@ def _preview_text(m: dict) -> str:
         if k == "ticket_card":
             lines.extend(_card_lines(v))
             continue
+        if k == "via" and m["type"] == "text":  # ORCH-2458: who wrote it goes along, in plain words
+            lines.append("written by: " + ("a helper" if v == "helper" else "a person"))
+            continue
         v = "; ".join(map(str, v)) if isinstance(v, list) else v
         lines.append(f"{k}: {v if k != 'allow_token' else '(permission token)'}")
     lines.append("Send it for real: run the same command without --dry-run.")

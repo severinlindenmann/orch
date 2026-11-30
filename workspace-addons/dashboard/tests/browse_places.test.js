@@ -299,3 +299,45 @@ test('the Browser page has one filled button, also while a pasted list waits for
   (function walk(n) { if (n && n.props && /\bbtn primary\b/.test(n.props.className || '')) filled.push(words(n)); (n && n.kids || []).forEach(walk); })(lb.browserListPage(A));
   assert.deepEqual(filled, ['Open a browser']);
 });
+
+test('ORCH-2458: opening for over 10 s says the step, how long it has taken, and has Cancel; Cancel closes what still starts', async () => {
+  reset(sitesDoc(['20min.ch']));
+  lb.browseList.doc = {on: true, browsers: []};
+  assert.equal(lb.browseElapsed(12400), '12 s'); assert.equal(lb.browseElapsed(60000), '1 min'); assert.equal(lb.browseElapsed(75000), '1 min 15 s');
+  let answer; const calls = [];
+  global.fetch = async (url, o) => {
+    calls.push([url, o?.body ? JSON.parse(o.body) : null]);
+    if (url === '/api/browse/open') return new Promise(done => { answer = () => done({ok: true, status: 200, text: async () => '{"ticket":"t_self","site":"20min.ch"}'}); });
+    if (url === '/api/browse/list') return {ok: true, json: async () => ({on: true, browsers: [{ticket: 't_self', open: true, own: true, generation: 'bbbbbbbbbbbbbbbb'}]})};
+    return {ok: true, status: 200, text: async () => '{}', json: async () => ({})};
+  };
+  const run = lb.browseOpenOwn();
+  let page = lb.browserListPage(A);
+  assert.match(words(page), /Opening…/); assert.match(words(page), /Starting can take up to a minute\./);
+  assert.ok(!find(page, n => n.props?.['data-browse-act'] === 'cancel-open'), 'no Cancel in the first 10 s');
+  lb.browseSites.openedAt = Date.now() - 14000;
+  page = lb.browserListPage(A);
+  assert.match(words(page), /Starting the browser · 14 s\. It can take up to a minute\./);
+  const cancel = find(page, n => n.props?.['data-browse-act'] === 'cancel-open');
+  assert.equal(words(cancel), 'Cancel');
+  lb.browseOpenCancel();
+  page = lb.browserListPage(A);
+  assert.equal(lb.browseSites.opening, false);
+  assert.equal(words(find(page, n => n.props?.['data-browse-act'] === 'open')), 'Open a browser');
+  assert.match(words(page), /Cancelled\. No browser stays open\./);
+  answer(); await run;
+  const stop = calls.find(c => c[0] === '/api/browse/stop');
+  assert.deepEqual(stop[1], {ticket: 't_self', generation: 'bbbbbbbbbbbbbbbb'}, 'the browser that still came up is closed');
+  assert.equal(lb.browseSites.opening, false); assert.equal(lb.browseSites.openError, '');
+});
+
+test('ORCH-2458: your own browser gets the master\'s own words (own: true)', () => {
+  const made = [];
+  const was = window.UI.browserView;
+  window.UI.browserView = o => { made.push(o); return fake('view'); };
+  lb.liveBrowseView('t_self', {ui: null, last: {}}, true);
+  lb.liveBrowseView('t_abc123', {ui: null, last: {}}, false);
+  window.UI.browserView = was;
+  assert.equal(made[0].own, true); assert.equal(made[0].onHide, null);
+  assert.equal(made[1].own, false); assert.equal(typeof made[1].onHide, 'function');
+});

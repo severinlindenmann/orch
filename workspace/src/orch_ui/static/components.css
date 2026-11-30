@@ -495,6 +495,9 @@ dialog.dialog.dialog-fit[open]{display:flex;flex-direction:column;overflow:hidde
 dialog.dialog.dialog-fit>*{flex:none}
 dialog.dialog.dialog-fit>.dialog-body{flex:1 1 auto;min-height:0;overflow:hidden auto;margin:0 -24px;padding:4px 24px}
 dialog.dialog.dialog-fit>.actions{margin-top:16px}
+/* A dialog for reading one long text (a whole message, ORCH-2458): class dialog-read next to dialog-fit. Wide enough for
+   the reading measure (--reading-width) plus the dialog's padding; a narrow window keeps the 16 px margin. */
+dialog.dialog.dialog-read{width:min(calc(var(--reading-width) + 48px),calc(100% - 32px))}
 /* Tick boxes that belong together (W-060): one short block, the rows close to each other, one small line of help below. */
 .check-block{display:grid;gap:0;margin:0;padding:4px 12px;border:1px solid var(--border);border-radius:8px;min-width:0}
 .check-block>.meta{padding:4px 0 8px}

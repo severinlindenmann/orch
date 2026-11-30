@@ -1031,3 +1031,27 @@ def test_an_inbound_text_is_kept_in_full(dm):
     root, _ = dm
     _inbound(root, 1, "wall " * 1500)  # 7500 characters; before O-19 only 2000 were kept
     assert chat.dm_sync(root, WS)["messages"][0]["text"] == "wall " * 1500
+
+
+def test_an_inbound_text_keeps_who_wrote_it(dm):
+    """ORCH-2458: the stored conversation keeps `wrote` when the text says it (body.via), so a person's long
+    text stays as written in Chat even after the inbox file is gone; nothing is stored when it does not."""
+    root, _ = dm
+    for n, via in ((1, "dashboard"), (2, "helper"), (3, None), (4, "nobody")):
+        net.write_json(
+            root / ".orch/inbox" / f"m_in{n}.json",
+            {
+                "id": f"m_in{n:014d}",
+                "type": "text",
+                "from": WS,
+                "body": {"text": f"text {n}", **({"via": via} if via else {})},
+                "created_at": "2026-11-09T10:00:00Z",
+            },
+            True,
+        )
+    msgs = chat.dm_sync(root, WS)["messages"]
+    assert [m.get("wrote") for m in msgs] == ["person", "helper", None, None]
+    for f in (root / ".orch/inbox").glob("m_in*.json"):
+        f.unlink()
+    kept = chat.dm_conversation(root, WS)["messages"]
+    assert [m.get("wrote") for m in kept] == ["person", "helper", None, None]
