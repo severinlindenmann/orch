@@ -263,6 +263,14 @@ _PROSE_WORDS = frozenset(
 # name (`key: t.key,`, `$0.key`), brackets, quotes or a colon left inside the word (`sessions: [],`,
 # `playwright-${{ runner.os }}`, `a:b:c`), a path of letter pieces.
 _CODE_MARKS = frozenset("()[]{}<>'\"`")  # left inside a word once its outer brackets are off
+# Security review of #3574: a bracket or quote inside a word does not make it code by itself. A generated
+# password often has one (`password: <letters, digits, a brace> for root`), so a piece between the marks that
+# is a value on its own (6+ with letters and digits mixed in one run; long random letters) makes the whole
+# word a value. Only a closed call, index or generic with a name in front (`gid('ORCH-300')`,
+# `row[item42x]`, `Vec<u8>`) stays code, unless a piece of it looks like a random key.
+_CODE_SPLIT = re.compile(r"[()\[\]{}<>'\"`,;]++")
+_CALL_WORD = re.compile(r"[A-Za-z_$][\w$]*+(?:[?!]?+\.[A-Za-z_$][\w$]*+)*+([(\[<]).*+")
+_CLOSER = {"(": ")", "[": "]", "<": ">"}
 _LETTER_PIECES = re.compile(r"\\?+\|")  # on|off, allowed\|locked_off: a choice of words, not a symbol
 _DOTTED = re.compile(r"(?:\$\w++|[A-Za-z_]\w*+)(?:[?!]?+\.[A-Za-z_]\w*+)++")  # this.dataset?.key, m.env!.id
 _SYMBOL_INSIDE = re.compile(r".[!@#$%^&*+=~?|]")  # inside a word; `&str`, `*ptr` have it only in front
@@ -285,13 +293,40 @@ def _path_word(word: str) -> bool:
     return len(pieces) >= 2 and all(_PATH_PIECE.fullmatch(p) for p in pieces)
 
 
+def _piece_value(piece: str) -> bool:
+    """A piece between code marks that is a value on its own: 6+ long with letters and digits mixed in one
+    run (`vL7pR4z`; not a name next to a number: `playwright-1.64.1-$`, `ORCH-300`), or long random letters.
+    Symbols do not count here: operators sit between pieces of code all the time."""
+    p = piece.strip(".:!?")
+    letters = any(c.isalpha() for c in p)
+    runs = re.findall(r"[A-Za-z0-9]++", p)
+    if any(not r.isdigit() and not r.isalpha() for r in runs):
+        return len(p) >= 6 and not p.lower().startswith(tuple(_DIGIT_WORDS))
+    flips = sum(a.islower() != b.islower() for a, b in zip(p, p[1:], strict=False))
+    return letters and len(p) >= 21 and flips * 3 >= len(p)
+
+
+def _marked_value(raw: str, inner: str) -> bool:
+    """Is a word with a bracket or quote left inside a value (security review of #3574)? raw: the word as
+    written, inner: without its outer brackets."""
+    pieces = [p for p in _CODE_SPLIT.split(inner) if p]
+    call = _CALL_WORD.fullmatch(raw)
+    if call is not None and raw.endswith(_CLOSER[call.group(1)]):
+        return any(_looks_secret(p.strip(".:!?")) for p in pieces)  # a closed call: only a random key in it
+    return any(_piece_value(p) for p in pieces)
+
+
 def _value_word(word: str, password: bool = False, nxt: str = "") -> bool:
     """Is the first word after a label a value, so the words after it are no prose (ORCH-2544)? password: the
     label is a password word. nxt: the second word."""
     w = word.rstrip(".,;:!?").lstrip("([{<'\"`").rstrip(")]}>'\"`").rstrip(".,;:!?")  # (hunter2): hunter2
     dotted = _DOTTED.fullmatch(w) is not None and not any(_looks_secret(p) for p in w.split("."))
-    if not w or not _CODE_MARKS.isdisjoint(w) or dotted or _path_word(w):
-        return False  # [], gid('ORCH-300'), t.key, this.dataset?.key, $0.key, ./secrets/token.txt
+    if not w or dotted or _path_word(w):
+        return False  # [], t.key, this.dataset?.key, $0.key, ./secrets/token.txt
+    if not _CODE_MARKS.isdisjoint(
+        w
+    ):  # gid('ORCH-300') is code; a value with a bracket or quote inside is not
+        return _marked_value(word.rstrip(".,;:!?"), w)
     if ":" in w:  # an id of parts (openai:reviews:$100:2026-11-17): a value only when a part is one
         return any(_value_word(p, password, nxt) for p in w.split(":") if p)
     pieces = _LETTER_PIECES.split(w)

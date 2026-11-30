@@ -15,6 +15,7 @@ from orch.errors import Refused
 HEX20 = "3f9a8b7c6d" + "5e4f3a2b1c"  # 20 random hex characters, no known token prefix
 HEX24 = "9f8e7d6c5b" + "4a39281706" + "f5e4"
 MIXED = "Tr0ub" + "4dor&3"  # a mixed-character password
+GEN = "Xk9{mQ2" + "]vL7pR4z"  # a generated password with a brace and a square bracket inside
 
 # the security review's four failing lines (Medium) and the `pass` one (Low), word for word in shape
 LEAKS = [
@@ -49,6 +50,16 @@ LEAKS = [
     "token: aZbYcXdWeVfUgThSiRjQkPl from the vault",
     "password: shown|Sunshine for root",
     "pin: door:1234 for the box",
+    # a bracket, brace, angle bracket, quote or backtick INSIDE the value (security review of #3574)
+    f"password: {GEN} for root",
+    f"password: {MIXED[:5]}'{MIXED[5:]}9x for the admin account",
+    f"password: {HEX20[:4]}({HEX20[4:12]} for the admin account",
+    f"password: {HEX20[:5]}<{HEX20[5:14]} for the admin account",
+    f"password: {HEX20[:5]}`{HEX20[5:14]} for the admin account",
+    f"api key: {HEX20[:9]}{{{HEX20[9:]} from the vault",
+    f'api key: {HEX24[:7]}"{HEX24[7:]} from the vault',
+    f"token: {HEX24[:11]}]{HEX24[11:]} on prod server",
+    f"api_key: load({HEX24}{HEX20[:8]}) from the vault",
 ]
 
 
@@ -99,6 +110,14 @@ PROSE = [
     "includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { return }",
     "`$defs/policy` `{usage_counts: on\\|off, live_session: allowed\\|locked_off}`; also in GET",
     'target = "openai:api-key:openai:reviews:$100:2026-11-17:Codex / OpenAI credit"',
+    # code with brackets and quotes inside its first word stays code (security review of #3574)
+    "token: Option<String> is read at start",
+    "key: row[item42x] for every ticket shown",
+    "api_key: os.getenv('FERN_API_KEY') is read at start",
+    "token: fetch(url, opts) returns it once",
+    "secret: don't share it with anyone",
+    "key: items['ORCH-300'] holds the ticket here",
+    "token: Map<String, Vec<u8>> keeps them all",
 ]
 
 
