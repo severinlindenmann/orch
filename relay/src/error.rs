@@ -116,3 +116,17 @@ impl IntoResponse for ApiError {
             .into_response()
     }
 }
+
+/// 422: the receiver reads only an older message version that cannot carry this message (message-standard.md §7.2).
+pub fn needs_update(m: impl Into<String>) -> ApiError {
+    e(StatusCode::UNPROCESSABLE_ENTITY, "needs_update", m)
+}
+/// 409: a command was already decided (message-standard.md §5.4, first decision wins).
+pub fn already_decided(m: impl Into<String>) -> ApiError {
+    e(StatusCode::CONFLICT, "already_decided", m)
+}
+
+/// 401: a verified webhook's call without a valid proof, or one already delivered (message-standard.md §5.8).
+pub fn bad_proof(m: impl Into<String>) -> ApiError {
+    e(StatusCode::UNAUTHORIZED, "bad_proof", m)
+}

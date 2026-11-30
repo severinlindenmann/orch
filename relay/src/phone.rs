@@ -28,7 +28,10 @@ pub fn router() -> Router<AppState> {
         .route("/v1/phone/answer", post(answer))
         .route("/v1/phone/send", post(send))
         .route("/v1/phone/control", post(control))
-        .route("/v1/phone/messages", get(messages))
+        .route(
+            "/v1/phone/messages",
+            get(messages).post(crate::msgv2_api::phone_send),
+        )
         .route("/v1/phone/updates", get(updates))
         .route(
             "/v1/phone/blobs",

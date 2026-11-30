@@ -73,3 +73,6 @@ relay/tests/map-harness/harness.py   # seeds the relay's existing key columns fo
 relay/tests/portal-polish.cjs        # clicks the existing page by its menu address and checks its words
 workspace-addons/dashboard/mockup/relay/portal-demo.js  # the mockup's stand-in for the existing API paths
 workspace-addons/dashboard/mockup/relay/NOTES.md        # names that page in the where-to-click table
+# Verified webhooks in (ORCH-2536): GitHub's and Stripe's own proof header names (X-Hub-Signature-256, Stripe-Signature)
+relay/src/webhook_proof.rs
+relay/tests/webhook_proof.rs
