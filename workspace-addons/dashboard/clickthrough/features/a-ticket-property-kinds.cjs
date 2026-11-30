@@ -225,9 +225,16 @@ module.exports = {
     }
     for (const [, rowKey, label, op, , , unset] of CHOICES) {
       if (rowKey === 'kind' || !(await row(rowKey).count())) continue;  // a kind is changed, never taken off
-      await row(rowKey).locator('.ui-select-trigger').click();
-      await act(op, () => page.getByRole('option', { name: unset, exact: true }).click());
-      void label;
+      // a redraw of the page can close the open list before the click lands (the click then waited 30 s for a choice
+      // that was gone, #3675): the list is opened again, as a person would, until the choice takes the click
+      await act(op, async () => {
+        const opt = page.getByRole('option', { name: unset, exact: true });
+        for (let i = 0; i < 4; i++) {
+          if (!(await opt.isVisible())) await row(rowKey).locator('.ui-select-trigger').click({ timeout: 5000 }).catch(() => {});
+          if (await opt.click({ timeout: 3000 }).then(() => true, () => false)) return;
+        }
+        throw new Error(label + ': "' + unset + '" did not take the click');
+      });
     }
     await act('ticket.edit', () => rail.getByRole('switch', { name: 'This ticket is a release' }).click());
     await act('ticket.edit', () => rail.getByRole('switch', { name: 'I review the result' }).click());

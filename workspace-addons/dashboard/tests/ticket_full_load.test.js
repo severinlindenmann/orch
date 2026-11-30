@@ -38,6 +38,55 @@ test('a newer row reads the ticket again and shows the last whole copy meanwhile
   assert.deepEqual(c.log.urls, ['/api/ticket/t_a', '/api/ticket/t_a']);
   await idle(10);
 });
+// #3675: a ticket's time counts whole seconds. Two changes in one second (a helper's commands, or a person's two quick
+// changes) left the first one's whole copy on the page: its next change carried the old revision and was refused (409).
+test('a row changed again in the same second (same time, higher revision) reads the ticket again, once', async () => {
+  const at = '2026-11-18T10:00:00Z';
+  const answers = {'/api/ticket/t_a': {ticket:{id:'t_a', updated_at:at, revision:3, title:'Posters'}}};
+  const c = setup([{id:'t_a', slim:true, updated_at:at, revision:3}], answers);
+  await c.loadFullTicket('t_a');
+  answers['/api/ticket/t_a'] = {ticket:{id:'t_a', updated_at:at, revision:4, title:'Posters', owner:'Anna'}};
+  c.state.tickets = [{id:'t_a', slim:true, updated_at:at, revision:4}];
+  assert.equal(c.ticketOf('t_a').revision, 3, 'the last whole copy meanwhile');
+  c.ticketOf('t_a');  // a redraw meanwhile asks nothing more
+  await idle(10);
+  assert.deepEqual(c.log.urls, ['/api/ticket/t_a', '/api/ticket/t_a']);
+  assert.equal(c.ticketOf('t_a').revision, 4);
+  assert.equal(c.ticketOf('t_a').owner, 'Anna');
+  // a whole copy newer than the row (read after a change the live state does not hold yet) is kept, not read again
+  c.state.tickets = [{id:'t_a', slim:true, updated_at:at, revision:3}];
+  assert.equal(c.ticketOf('t_a').revision, 4);
+  await idle(10);
+  assert.equal(c.log.urls.length, 2);
+});
+// #3675: a change that arrives while an older read is still under way. That read answers with the ticket as it was
+// before; the change must still get its own read after it, or the page keeps the old copy until the next change.
+test('a row that changes while the ticket is being read is read again when that read ends', async () => {
+  const at = '2026-11-18T10:00:00Z';
+  const c = setup([{id:'t_a', slim:true, updated_at:at, revision:2}], {'/api/ticket/t_a': {ticket:{id:'t_a', updated_at:at, revision:2}}});
+  await c.loadFullTicket('t_a');           // the page holds the whole ticket at revision 2
+  let n = 0, release;
+  c.fetch = async url => {
+    c.log.urls.push(url);
+    const revision = ++n === 1 ? 3 : 4;    // the first read began before the second change was saved
+    if (n === 1) await new Promise(r => { release = r; });
+    return {ok:true, status:200, json:async () => ({ticket:{id:'t_a', updated_at:at, revision}})};
+  };
+  c.render = () => { c.log.renders++; c.ticketOf('t_a'); };  // a redraw asks again, as the page does
+  c.log.urls.length = 0;
+  c.state.tickets = [{id:'t_a', slim:true, updated_at:at, revision:3}];  // a change: its read begins
+  c.ticketOf('t_a');
+  await idle(5);
+  c.state.tickets = [{id:'t_a', slim:true, updated_at:at, revision:4}];  // the next change arrives during that read
+  c.ticketOf('t_a');
+  assert.equal(c.log.urls.length, 1, 'one read at a time');
+  release();
+  await idle(30);
+  assert.equal(c.log.urls.length, 2, 'the second change got its own read once the first one ended');
+  assert.equal(c.ticketOf('t_a').revision, 4);
+  await idle(10);
+  assert.equal(c.log.urls.length, 2);
+});
 test('a finished ticket outside the live state is found once read; an unknown one is marked missing', async () => {
   const c = setup([], {'/api/ticket/t_old': {ticket:{id:'t_old', status:'done'}}});
   assert.equal(c.ticketOf('t_old'), undefined);

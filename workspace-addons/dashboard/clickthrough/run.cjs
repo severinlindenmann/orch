@@ -256,6 +256,28 @@ function tools(page, srv, rec, shots = null) {
     const closed = page.locator('details[data-key^="settings-more-"]:not([open]) > summary:visible');
     for (let n = await closed.count(); n > 0; n--) await closed.first().click();
   };
+  // On a ticket's page: wait until the page itself holds that ticket as its server has it now. The page learns of a
+  // helper's write, and reads the whole ticket again after its own last change, a moment after the server has it, and
+  // a change it sends carries the revision it holds: sent in that moment it is refused as an edit conflict (409,
+  // #3675). A person is never that quick: act() waits here after every change, and a click-through calls it after a
+  // helper's write. At most 10 s, then the click-through goes on: a page that never takes the change in shows as the
+  // refusal it causes.
+  const caughtUp = async () => {
+    for (let i = 0; i < 40; i++) {
+      const same = await page.evaluate(async () => {
+        const id = decodeURIComponent((location.hash.match(/^#ticket\/([^/?]+)/) || [])[1] || '');
+        if (!id || typeof ticketOf !== 'function') return true;  // no ticket's page: nothing to wait for
+        const mine = ticketOf(id);  // the page's own copy, as its next change sends it (app.js)
+        if (!mine) return true;
+        const res = await fetch('/api/state', { cache: 'no-store' });
+        if (!res.ok) return true;
+        const theirs = ((await res.json()).tickets || []).find(t => t.id === mine.id);
+        return !theirs || theirs.revision === mine.revision;
+      }).catch(() => true);  // the page is loading or signed out: the change shows what is wrong
+      if (same) return;
+      await page.waitForTimeout(250);
+    }
+  };
   const t = {
     page, ids: srv.ids, base: srv.base,
     /** the demo workspace folder (in the throw-away home) */
@@ -301,6 +323,9 @@ function tools(page, srv, rec, shots = null) {
     async reload() { await page.reload(); await settle(); await openMore(); },
     /** wait until the page has drawn the current address (after a click that changed it) */
     settle,
+    /** on a ticket's page: wait until the page holds the ticket as its server has it now, before a change that follows
+     *  a helper's write at once (see caughtUp above; act() does it itself after every change) */
+    caughtUp,
     /** run fn and wait for the action `op` it sends; returns {status, text}. `refused: true` = a 4xx is the expected answer */
     async act(op, fn, { refused = false, timeout = 60000 } = {}) {
       if (refused) rec.refusedOk.add(op);
@@ -313,6 +338,7 @@ function tools(page, srv, rec, shots = null) {
           if (!refused && !ok(hit.status)) throw new Error(`${op} was refused (${hit.status}): ${hit.text}`);
           if (refused && ok(hit.status)) throw new Error(`${op} was expected to be refused, but went through`);
           await page.waitForTimeout(200);
+          await caughtUp();  // the change counts as made once the page holds the ticket as changed
           return hit;
         }
         await page.waitForTimeout(100);
