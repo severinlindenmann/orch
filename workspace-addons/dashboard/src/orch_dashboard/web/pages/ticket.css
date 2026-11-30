@@ -198,14 +198,14 @@
 @media(max-width:1099px){.ticket-page .ticket-strip .strip-h{flex-wrap:wrap}.ticket-page .ticket-strip .ticket-strip-text{flex:1 1 100%;order:-1}.ticket-page .ticket-strip .ticket-strip-actions{flex:0 1 auto;min-width:0;justify-content:flex-start}.ticket-page .ticket-strip .ticket-strip-actions>.cost-pick{flex:1 0 100%}}  /* the action row may shrink: it wraps instead of scrolling the page sideways (report r-1117-1256-ws-2) */
 .ticket-page .ticket-strip .ticket-strip-actions .menu{flex:none;position:relative}
 .ticket-page .ticket-strip .ticket-strip-actions .menu>summary{width:32px;min-width:32px;padding:0;justify-content:center}
-@media(max-width:760px){.ticket-page .ticket-strip h1.title-clamp .ed-title,.ticket-page .ticket-strip h1.title-clamp .ed{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}}  /* phone: three lines then an ellipsis; wider, the whole title shows beside the buttons (a-ticket-header-fit) */
+/* phone: the whole title shows (ORCH-2627), it wraps instead of ending in an ellipsis */
 /* ORCH-2155 (draft A): the bar under the title (master .btn-bar), the state word that opens Move to, the Actions menu */
 .ticket-page .ticket-strip .ticket-bar{margin-top:12px}
 .ticket-page .ticket-strip .strip-kicker .ticket-pill-menu>summary.pill{cursor:pointer;min-height:0;gap:4px}
 .ticket-page .ticket-strip .ticket-pill-menu>.menu-pop{left:0;right:auto;min-width:208px}
 .ticket-page .ticket-strip .ticket-actions-pop{min-width:min(380px,calc(100vw - 32px))}
 .ticket-page .ticket-strip .ticket-actions-dev{display:grid;border-top:1px solid var(--border);padding-top:4px}
-.ticket-page .ticket-strip:not(.strip-plain) h1 .ed-title,.ticket-page .ticket-strip:not(.strip-plain) h1 .ed{padding-left:0;margin-left:0;border-color:transparent;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.ticket-page .ticket-strip:not(.strip-plain) h1 .ed-title,.ticket-page .ticket-strip:not(.strip-plain) h1 .ed{padding-left:0;margin-left:0;border-color:transparent;overflow-wrap:anywhere}
 .ticket-page .ticket-strip .ticket-strip-text{min-width:0;flex:1 1 360px}  /* the title keeps 360 px; the buttons wrap under it (report r-1122-0538) */
 .ticket-page .ticket-strip .ticket-strip-actions details.menu{border:0;background:none;box-shadow:none;width:auto;min-width:0;padding:0;margin:0}
 
@@ -216,7 +216,7 @@
 .ticket-page .file-thumb .ticket-preview .fv-md :is(p,ul,ol,table){margin:0 0 4px;font-size:12px;line-height:18px}
 .ticket-page .file-thumb .ticket-preview .mini-table{margin:8px 12px}
 /* O-07 improved: five tabs (Conversation beside Overview) fit a phone: the two history counts step back, the padding tightens */
-@media(max-width:480px){.ticket-page .ticket-tabs :is([data-tab=conversation],[data-tab=activity]) .tab-count{display:none}.ticket-page .ticket-tabs button{padding-inline:6px}}
+@media(max-width:480px){.ticket-page .ticket-tabs button{padding-inline:6px}}
 /* O-12 improved: one line per task. The grip (drag, master [data-drag-row]), the tick, the title that edits in place,
    one grey snippet cut with …, the evidence chips, the state word only for Working / Check failed, a quiet … */
 .ticket-page .tasks-list .task-row{align-items:center;gap:8px;min-height:40px;padding:4px 0}
@@ -258,3 +258,6 @@ body[data-live-layer] .shell-body>.page:has(>.ticket-page){padding-bottom:var(--
 @media(min-width:721px){body:not([data-live-narrow]) .ticket-page .files-pair>.files-list,body:not([data-live-narrow]) .ticket-page .files-pair>.files-preview{max-height:max(360px,calc(100dvh - var(--files-pair-top,384px) - var(--live-pad,0px) - 28px));overflow:auto;overscroll-behavior:contain}}
 /* the ticket inside Review's panel is narrow: its buttons keep their words on one line (three fit, a fourth wraps under) */
 .review-ticket .ticket-page .ticket-strip .ticket-bar{grid-template-columns:repeat(auto-fit,minmax(152px,1fr))}
+
+/* ORCH-2627: a tab row that scrolls sideways shows a fade at the edge that has more (CSS only, no script) */
+.ticket-page .ticket-tabs{background:linear-gradient(90deg,var(--bg) 30%,transparent) 0 0/28px 100% no-repeat local,linear-gradient(270deg,var(--bg) 30%,transparent) 100% 0/28px 100% no-repeat local,linear-gradient(90deg,rgba(128,128,128,.4),transparent) 0 0/10px 100% no-repeat scroll,linear-gradient(270deg,rgba(128,128,128,.4),transparent) 100% 0/10px 100% no-repeat scroll}
