@@ -6,7 +6,7 @@ chat-groups.schema.json and the host rules in cg_rules), and the transcription A
 against transcription-api.schema.json, the relay's reading of each answer, the result-key HKDF). Every examples/<kind>/ folder needs at least one valid-* and one invalid-* file.
 
 Run: uv run --python ">=3.11" --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py [<kind> ...]
-With kinds (review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag) only those draft-02 checks run.
+With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag) only those draft-02 checks run.
 """
 import base64
 import hashlib
@@ -1778,6 +1778,491 @@ def kind_tool_alert():
                 _expect(f"tool-alert phone {c['name']} {item['message']['id']}", _msgs(vm, item["message"]), [])
 
 
+# --- message standard (message-standard.md, message-v2.schema.json, vectors/message-standard-v1.json) ---------------
+# These functions are the contract's model of each rule (what must come out), not the relay's code: the relay and the
+# workspace keep the records durable and atomic (§6.4); the model says which answer each case must get.
+MS_SETTLED = {"answered", "allowed", "refused", "expired", "taken_back"}  # §6.2: the request or command is decided
+MS_NEXT = {  # state value -> values it may move to (§6.2)
+    "open": {"read", "answered", "allowed", "refused", "expired", "taken_back"},
+    "read": {"answered", "allowed", "refused", "expired", "taken_back"},
+    "allowed": {"started", "expired", "taken_back"},
+    "started": {"finished", "failed"},
+}
+MS_WHERE_WORDS = {"workspace": "in the workspace", "phone": "on the phone", "other_workspace": "in another workspace", "orch": "by orch"}
+MS_PAIR = {"message": "text", "files": "files", "request": "text", "open_chat": "talk", "make_ticket": "delegate", "start_ticket": "start"}
+MS_COMMANDS = ("open_chat", "make_ticket", "start_ticket")
+MS_CTRL = r"[\u0000-\u0009\u000b-\u001f\u007f-\u009f​-‏  ‪-‮⁦-⁩﻿]"
+
+
+def ms_summary(text):
+    """§4.1: required, 1..200 code points after NFC, at most one line break, no table row or code fence."""
+    if not isinstance(text, str) or not text.strip():
+        return "empty"
+    t = unicodedata.normalize("NFC", text)
+    if len(t) > 200:
+        return "too_long"
+    if t.count("\n") > 1:
+        return "too_many_lines"
+    if "```" in t or re.search(r"^\s*\|.*\|\s*$", t, re.M):
+        return "table_or_code"
+    if re.search(MS_CTRL, t):
+        return "control_char"
+    return "ok"
+
+
+def ms_limits(m):
+    """§3.6: byte caps, counted as compact UTF-8."""
+    if len(m.get("details", "").encode("utf-8")) > 65536:
+        return "details_too_big"
+    tv = (m.get("state") or {}).get("ticket_view")
+    if tv is not None and len(json.dumps(tv, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > 16384:
+        return "ticket_view_too_big"
+    return "ok"
+
+
+def ms_fallback_summary(text):
+    """§4.3: an older message without summary: its first non-empty line, cut at 199 code points plus an ellipsis."""
+    line = next((ln.strip() for ln in unicodedata.normalize("NFC", text or "").splitlines() if ln.strip()), "")
+    line = re.sub(r"[\u0000-\u001f\u007f-\u009f​-‏  ‪-‮⁦-⁩﻿]", "", line).lstrip("#>*- ").strip()
+    if not line:
+        return "(no text)"
+    return line if len(line) <= 200 else line[:199] + "…"
+
+
+def ms_rest(text, summary):
+    """§4.3: Details of an older message = its text without the line that became the summary (no repeat)."""
+    t = (text or "").strip()
+    first = next((ln for ln in t.splitlines() if ln.strip()), "")
+    if ms_fallback_summary(first) == summary and not summary.endswith("…"):
+        t = t[t.index(first) + len(first):].strip()
+    return t
+
+
+def ms_params_sha(m):
+    c = m["command"]
+    p = {"subtype": m["subtype"], "target": c["target"], "chat": m["chat"]}
+    for k in ("title", "task", "ticket", "members", "limits"):
+        if k in c:
+            p[k] = c[k]
+    return hashlib.sha256(json.dumps(p, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+
+
+def ms_actions(m):
+    """§5.1: the permissions a message needs, every one checked on its own; attachments need files on every kind."""
+    if m["kind"] == "command":
+        acts = [m["subtype"]] if m["subtype"] in MS_COMMANDS else ["unknown"]
+    else:
+        acts = ["request" if m["kind"] == "request" else "message"]
+    if any(a.get("kind") != "link" for a in m.get("attachments", [])):
+        acts.append("files")
+    return acts
+
+
+def ms_file_refs_ok(m):
+    """§4.5: every file an option shows must be one of the message's own attachments (one place to check)."""
+    ids = {a.get("id") for a in m.get("attachments", []) if a.get("id")}
+    return all(o["file"] in ids for o in (m.get("request") or {}).get("options", []) if "file" in o)
+
+
+def ms_grant_live(g, now):
+    return "taken_back_at" not in g and ("expires_at" not in g or g["expires_at"] > now)
+
+
+def ms_grant_covers(g, m):
+    """§5.5: does the grant's scope cover this command? Only hashed fields count; an unknown scope never matches."""
+    sc = g["scope"]
+    if sc["of"] == "chat":
+        return sc.get("chat") == m["chat"]
+    if sc["of"] == "ticket":
+        t = m["command"].get("ticket") or {}
+        return t.get("owner") == g["receiver"] and sc.get("ticket") == t.get("id")
+    return sc["of"] == "workspace"
+
+
+def ms_grant_fits(g, sender, m, now):
+    return (ms_grant_live(g, now) and g["sender"] == sender and g["receiver"] == m["command"]["target"]
+            and g["action"] == m["subtype"] and ms_grant_covers(g, m))
+
+
+def ms_authorize(c):
+    """§5: relay check (sender = sign-in, pair rule per action, membership, file references), then the receiver's check."""
+    m, now = c["message"], c["now"]
+    sender = c["signed_in"]
+    if m["from"] != sender or "via" in m:
+        return "refused_sender"
+    acts = ms_actions(m)
+    if "unknown" in acts:
+        return "refused_unknown_action"
+    if not ms_file_refs_ok(m):
+        return "refused_file_ref"
+    if m.get("chat") and c.get("members") is not None and sender not in c["members"]:
+        return "refused_not_member"
+    kind = sender.split("_")[0] if not sender.startswith("webhook:") else "webhook"
+    for a in acts:
+        if kind == "ws":
+            if MS_PAIR[a] not in c.get("pair", {}).get(f"{sender}>{m['to']}", []):
+                return "refused_pair"
+        elif kind == "ph":
+            if m["to"] not in c.get("phone_list", []):
+                return "refused_pair"
+        elif kind == "webhook":
+            if a not in c.get("webhook_actions", ["message"]):
+                return "refused_pair"
+        else:  # admin, sub_, phones or anything new: no chat item from them through this path
+            return "refused_sender"
+    if m["kind"] == "state":
+        return "deliver" if ms_state_writer(c) == "ok" else "refused_state_writer"
+    if m["kind"] != "command":
+        return "deliver"
+    cmd = m["command"]
+    if cmd["target"] != m["to"]:
+        return "refused_target"
+    if cmd["params_sha256"] != ms_params_sha(m):
+        return "refused_params"
+    if "expires_at" in cmd and cmd["expires_at"] <= now:
+        return "refused_expired"
+    if any(ms_grant_fits(g, sender, m, now) for g in c.get("grants", [])):
+        return "run"
+    if kind == "ws":
+        return "ask_person"
+    if kind == "ph":
+        return "run" if any(ms_grant_fits(g, sender, m, now) for g in c.get("phone_rights", [])) else "ask_person"
+    return "refused_pair"
+
+
+def ms_state_writer(c):
+    """§6.5: who may write which state. The item's owner (the requester of a request, the target of a command) for
+    item; the person themself for read; the receiving workspace for grant; the ticket's owner for ticket."""
+    m, who = c["message"], c["signed_in"]
+    st, sub = m["state"], m["subtype"]
+    if sub == "item":
+        it = c.get("items", {}).get(st.get("of"))
+        if not it:
+            return "unknown_item"
+        owner = it["from"] if it["kind"] == "request" else it["target"] if it["kind"] == "command" else it["from"]
+        if who != owner:
+            return "not_owner"
+        if it["kind"] == "command" and st["value"] in ("allowed", "refused"):  # backed by a person's decision or a grant
+            if c.get("decided", {}).get(st["of"]) != st["value"]:
+                return "no_decision"
+        return "ok"
+    if sub == "read":
+        if st["reader"] != c.get("signed_in_person"):
+            return "not_reader"
+        return "ok" if st["read_up_to"] <= c.get("last_seq", 0) else "beyond_last"
+    if sub == "grant":  # a new grant needs the person's Always decision it came from; Take back needs a person
+        g = st["grant"]
+        if who != g["receiver"]:
+            return "not_receiver"
+        d = c.get("decisions", {}).get(g["id"])
+        if "taken_back_at" in g:  # a grant on record, taken back by a person who may decide, as recorded
+            tb = c.get("take_backs", {}).get(g["id"])
+            ok = g["id"] in c.get("grants_on_record", []) and tb and tb["by"] == g.get("taken_back_by") and tb["by"] in c.get("deciders", [])
+            return "ok" if ok else "no_decision"
+        return "ok" if d and d["choice"] == "always" and d["by"] == g["created_by"] else "no_decision"
+    if sub == "ticket":  # the owner comes from the receiver's own record of that ticket, never from the message
+        known = c.get("tickets", {}).get((m.get("ticket") or {}).get("id"))
+        if not known:
+            return "unknown_ticket"
+        return "ok" if known["owner"] == who == m["ticket"]["owner"] else "not_owner"
+    return "unknown_subtype"
+
+
+def ms_decide(c):
+    """§5.3-5.5: a decision resolves exactly one pending command; only a person who may decide at the target, logged
+    in as themself; Always is a grant whose scope covers the command."""
+    cmd, d, st = c["command"], c["decision"], c.get("state", "open")
+    by = d["decision"].get("by", "")
+    if not by.startswith("human:") or by != c.get("signed_in_person") or by not in c.get("deciders", []):
+        return "refused_not_person"
+    if d.get("reply_to") != cmd["id"]:
+        return "refused_wrong_command"
+    if st in MS_SETTLED or st in ("started", "finished", "failed"):
+        return "refused_resolved"
+    if "expires_at" in cmd["command"] and cmd["command"]["expires_at"] <= c["now"]:
+        return "refused_expired"
+    if d["decision"]["params_sha256"] != cmd["command"]["params_sha256"] or cmd["command"]["params_sha256"] != ms_params_sha(cmd):
+        return "refused_params"
+    ch = d["decision"]["choice"]
+    if ch == "no":
+        return "refused"
+    if ch == "always":
+        g = d["decision"].get("grant")
+        if (not g or g["sender"] != cmd["from"] or g["receiver"] != cmd["command"]["target"] or g["action"] != cmd["subtype"]
+                or g["created_by"] != by or not ms_grant_live(g, c["now"]) or not ms_grant_covers(g, cmd)):
+            return "refused_grant_scope"
+    return "allowed"
+
+
+def ms_answer(c):
+    """§6.2: an answer counts only from a listed respondent signed in as themself, with an option of that request (or
+    own words where free_text), while the request is open and not expired; a phone answer needs its client_id."""
+    r, a, st = c["request"], c["answer"], c.get("state", "open")
+    by = a["answer"].get("by", "")
+    resp = [c.get("owner_person") if x == "human:owner" else x for x in r["request"]["respondents"]]
+    if by not in resp or by != c.get("signed_in_person", c.get("signed_in")):
+        return "refused_not_respondent"
+    if a.get("reply_to") != r["id"]:
+        return "refused_wrong_request"
+    if st in MS_SETTLED:
+        return "refused_resolved"
+    if "expires_at" in r["request"] and r["request"]["expires_at"] <= c["now"]:
+        return "refused_expired"
+    opt = a["answer"]["option"]
+    if opt == "other":
+        if not r["request"].get("free_text") or not a["answer"].get("text"):
+            return "refused_option"
+    elif opt not in {o["id"] for o in r["request"]["options"]}:
+        return "refused_option"
+    if a.get("via", {}).get("by") == "phone" and "client_id" not in a["answer"]:
+        return "refused_no_client_id"
+    return "answered"
+
+
+def ms_fold(events):
+    """§6.2: fold the state events of one item in the owner's `rev` order (the owner is the one sequencer). Values only
+    move forward; once settled, another settled value is ignored. A missing rev = `gap` (ask the owner for the state)."""
+    cur = {"value": "open", "where": None, "ignored": 0, "gap": False}
+    evs = sorted(events, key=lambda e: e.get("rev", 0))
+    revs = [e["rev"] for e in evs if "rev" in e]
+    cur["gap"] = bool(revs) and revs != list(range(revs[0], revs[0] + len(revs)))
+    for e in evs:
+        v = e["value"]
+        if v in MS_NEXT.get(cur["value"], set()):
+            cur.update(value=v, where=e.get("where"))
+        else:
+            cur["ignored"] += 1
+    v, w = cur["value"], cur["where"]
+    words = {"answered": "Answered", "allowed": "Allowed", "refused": "Not allowed", "expired": "No longer needed",
+             "taken_back": "No longer needed", "finished": "Finished", "failed": "Failed", "started": "Started"}
+    label = words.get(v, "Open" if v == "open" else "Read")
+    if v in ("answered", "allowed", "refused") and w:
+        label = f"{label} {MS_WHERE_WORDS[w]}"
+    cur["label"] = label
+    return cur
+
+
+def ms_read(marks, last_seq):
+    """§6.3: read marks per reader only grow and never pass the chat's last seq; the highest wins in any order."""
+    out = {}
+    for mk in marks:
+        out[mk["reader"]] = min(last_seq, max(out.get(mk["reader"], 0), mk["read_up_to"]))
+    return out
+
+
+def ms_runs(deliveries):
+    """§6.4: one execution record per (sender, command id); a retry or a second device never runs it twice."""
+    seen, runs = {}, 0
+    for d in deliveries:
+        k = (d["from"], d["id"])
+        if k in seen:
+            if seen[k] != d["params_sha256"]:
+                return "conflict"
+            continue
+        seen[k] = d["params_sha256"]
+        runs += 1
+    return runs
+
+
+def ms_route(c):
+    """§3.5: what the receiving workspace does with an arriving message (the ORCH-2575 router reads only these fields).
+    State and commands go to their own handlers first; only messages and requests reach ticket routing."""
+    m, me = c["message"], c["me"]
+    if m["kind"] == "state":
+        return "state"
+    if m["kind"] == "command":
+        return "new_request" if m["subtype"] == "make_ticket" else "command"
+    open_t, conn = c.get("open_tickets", []), c.get("connected", {})
+    t = m.get("ticket")
+    if t and t["owner"] == me and t["id"] in open_t:
+        return "connected_ticket" if m["from"] in conn.get(t["id"], []) else "new_request"
+    rt = c.get("sent_by_ticket", {}).get(m.get("reply_to"))
+    if rt:
+        return "connected_ticket" if rt in open_t and m["from"] in conn.get(rt, []) else "chat"
+    return "chat"
+
+
+def ms_down(m):
+    """§7.3: translate one v2 message for a receiver that speaks only orch.msg/1. None = not sendable to it (the
+    sender's card says the receiver needs an update)."""
+    base = {"schema": "orch.msg/1", "id": m["id"], "from": m["from"], "to": m["to"], "created_at": m["created_at"]}
+    if m.get("ticket"):
+        base["ticket"] = m["ticket"]["id"]
+        if "key" in m["ticket"]:
+            base["key"] = m["ticket"]["key"]
+    if m.get("reply_to"):
+        base["reply_to"] = m["reply_to"]
+    k, s = m["kind"], m["subtype"]
+    text = m.get("summary", "")
+    if m.get("details"):
+        text = (text + "\n\n" + m["details"])[:20000]
+    lines = [("Link: " + a["name"] + " " + a["url"]) if a["kind"] == "link" else ("Attachment: " + a["name"]) for a in m.get("attachments", [])]
+    if lines:
+        text = (text + "\n\n" + "\n".join(lines))[:20000]
+    if k == "message" and s in ("note", "result", "digest", "update", "receipt", "file"):
+        body = {"text": text}
+        if s == "update":
+            body["update"] = m["body"]["update"]
+        elif s in ("result", "digest", "receipt"):
+            body["update"] = {"kind": {"result": "result", "digest": "note", "receipt": "ack"}[s]}
+        return {**base, "type": "text", "body": body}
+    if k == "request" and s in ("question", "pick", "review"):
+        r = m["request"]
+        labels = [o["label"] for o in r["options"]]
+        if (not m.get("ticket") or r["respondents"] != ["human:owner"] or "expires_at" in r or any("file" in o for o in r["options"])
+                or len(set(labels)) != len(labels) or "question_id" not in r):
+            return None
+        rec = next((o["label"] for o in r["options"] if o.get("recommended")), None)
+        return {**base, "type": "question", "body": {"question_id": r["question_id"], "text": text, "options": labels, "recommended": rec}}
+    if k == "message" and s == "answer":
+        a = m["answer"]
+        if "question_id" not in m.get("body", {}):
+            return None
+        return {**base, "type": "answer", "body": {"question_id": m["body"]["question_id"],
+                                                   "answer": a.get("text") or a.get("label") or a["option"], "answered_by": a.get("by", "human:unknown")}}
+    if k == "command":
+        c = m["command"]
+        if "expires_at" in c or c.get("ticket") or s == "open_chat":
+            return None
+        if s == "make_ticket":
+            return {**base, "type": "delegate", "body": {"title": c["title"], "text": c["task"]}}
+        return {**base, "type": "start", "body": {"key": "ms-" + m["id"][2:], "text": c["task"]}}
+    if k == "state" and s == "item":
+        st = m["state"]
+        if st.get("value") not in ("taken_back", "expired", "answered") or m["to"] != "phones" or not m.get("ticket"):
+            return None
+        reason = st.get("reason") or {"answered": "Answered " + MS_WHERE_WORDS.get(st.get("where"), "elsewhere"),
+                                      "expired": "No longer needed", "taken_back": "No longer needed"}[st["value"]]
+        return {**base, "reply_to": st["of"], "type": "text", "body": {"text": "Taken back: " + reason, "taken_back": {"reason": reason}}}
+    if k == "state" and s == "ticket" and m.get("ticket"):
+        return {**base, "type": "text", "body": {"text": m["state"]["ticket_view"].get("title") or "Ticket update",
+                                                 "update": {"kind": "note"}, "ticket_view": m["state"]["ticket_view"]}}
+    return None
+
+
+def ms_option_ids(labels):
+    """§7.4: option ids for an older question: from the label, made unique with the position."""
+    out = []
+    for i, o in enumerate(labels):
+        base = (re.sub(r"[^a-z0-9_]", "_", o.lower()).strip("_") or "o")[:28]
+        out.append(base if base not in out else f"{base}_{i}")
+    return out
+
+
+def ms_up(v1):
+    """§7.4: read one orch.msg/1 message as v2 (for views and the router). The receiver passes the chat id of that
+    ticket (_chat), the ticket's owner (_owner), its arrival number (_seq, used as rev of a snapshot) and, for an
+    allow, the workspace its own delegate/start went to (_sent_to). Every state it returns still goes through
+    ms_state_writer before a view or ms_fold uses it."""
+    b = v1.get("body", {})
+    m = {"schema": "orch.msg/2", "id": v1["id"], "from": v1["from"], "to": v1["to"], "chat": v1["_chat"], "created_at": v1["created_at"]}
+    if v1.get("ticket"):
+        m["ticket"] = {"id": v1["ticket"], "owner": v1["_owner"]}
+        if v1.get("key"):
+            m["ticket"]["key"] = v1["key"]
+    if v1.get("reply_to"):
+        m["reply_to"] = v1["reply_to"]
+    t = v1["type"]
+    if v1["from"].startswith("webhook:"):
+        m["via"] = {"by": "webhook"}
+    if t == "text" and "taken_back" in b:  # only the question's (= the ticket's) owner takes it back
+        if v1["from"] != v1.get("_owner"):
+            return None
+        return {**m, "kind": "state", "subtype": "item", "state": {"of": v1["reply_to"], "value": "taken_back", "reason": b["taken_back"]["reason"], "at": v1["created_at"]}}
+    if t == "text" and "ticket_view" in b:  # only the ticket's owner; rev = that sender's arrival order on the relay
+        if v1["from"] != v1.get("_owner"):
+            return None
+        return {**m, "kind": "state", "subtype": "ticket", "state": {"ticket_view": b["ticket_view"], "rev": v1["_seq"], "at": v1["created_at"]}}
+    if t == "text":
+        out = {**m, "kind": "message", "subtype": "update" if "update" in b else "note",
+               "summary": ms_fallback_summary(b.get("text", "")), "summary_source": "first_line"}
+        rest = ms_rest(b.get("text", ""), out["summary"])
+        if rest:
+            out["details"] = rest[:65536]
+        if "update" in b:
+            out["body"] = {"update": b["update"]}
+        return out
+    if t == "webhook":
+        return {**m, "kind": "message", "subtype": "note", "summary": ms_fallback_summary("Webhook call: " + b.get("method", "POST")),
+                "summary_source": "orch", "body": {"webhook": b}}
+    if t == "file":
+        return {**m, "kind": "message", "subtype": "file", "summary": ms_fallback_summary(b.get("text") or b["name"]), "summary_source": "first_line",
+                "attachments": [{"kind": "file", "id": b["blob_id"], "name": b["name"][:200], "size": b["size"], "sha256": b["sha256"]}]}
+    if t == "question":
+        ids = ms_option_ids(b.get("options", []))
+        opts = [{"id": i, "label": o[:80], **({"recommended": True} if o == b.get("recommended") else {})} for i, o in zip(ids, b.get("options", []))]
+        req = {"options": opts, "respondents": ["human:owner"]}
+        if re.fullmatch(r"q[0-9]{1,4}", b["question_id"]):
+            req["question_id"] = b["question_id"]
+        out = {**m, "kind": "request", "subtype": "review" if b.get("review") else "question",
+               "summary": ms_fallback_summary(b["text"]), "summary_source": "first_line", "request": req, "body": {"question_id": b["question_id"]}}
+        rest = ms_rest(b["text"], out["summary"])
+        if rest:
+            out["details"] = rest[:65536]
+        return out
+    if t == "answer":
+        return {**m, "kind": "message", "subtype": "answer", "summary": ms_fallback_summary("Answer: " + b["answer"]), "summary_source": "orch",
+                "answer": {"option": "other", "text": b["answer"], "by": b["answered_by"]}, "body": {"question_id": b["question_id"]}}
+    if t == "allow":  # only from the workspace the asked-for delegate/start went to (the receiver's own outbox says so)
+        if v1.get("_sent_to") != v1["from"]:
+            return None
+        return {**m, "kind": "state", "subtype": "item", "state": {"of": v1["reply_to"], "value": "allowed", "where": "other_workspace", "at": v1["created_at"]}}
+    if t in ("delegate", "start"):
+        cmd = {"target": v1["to"], "title": (b.get("title") or b.get("key"))[:120], "task": (b.get("text") or "")[:8000]}
+        out = {**m, "kind": "command", "subtype": "make_ticket" if t == "delegate" else "start_ticket",
+               "summary": ms_fallback_summary(b.get("title") or b.get("text") or b.get("key")), "summary_source": "first_line", "command": cmd}
+        cmd["params_sha256"] = ms_params_sha(out)
+        return out
+    return None
+
+
+def kind_message_standard():
+    vm2, vm1 = _w("message-v2"), _w("message")
+    vec = _vec("message-standard-v1.json")
+    for c in vec["valid"]:
+        _expect(f"message-standard valid {c['name']}", _msgs(vm2, c["message"]), [])
+        _expect(f"message-standard valid {c['name']} limits", ms_limits(c["message"]), "ok")
+        if c["message"].get("summary"):
+            _expect(f"message-standard valid {c['name']} summary", ms_summary(c["message"]["summary"]), "ok")
+        if c["message"]["kind"] == "command":
+            _expect(f"message-standard valid {c['name']} params", c["message"]["command"]["params_sha256"], ms_params_sha(c["message"]))
+    for c in vec["invalid"]:
+        _expect(f"message-standard invalid {c['name']} is refused", bool(_msgs(vm2, c["message"])), True)
+    for c in vec["limits"]:
+        _expect(f"message-standard limits {c['name']}", ms_limits(c["message"]), c["result"])
+    for c in vec["summary"]:
+        _expect(f"message-standard summary {c['name']}", ms_summary(c["text"]), c["result"])
+    for c in vec["fallback"]:
+        _expect(f"message-standard fallback {c['name']}", ms_fallback_summary(c["text"]), c["summary"])
+    for c in vec["authorize"]:
+        _expect(f"message-standard authorize {c['name']}", ms_authorize(c), c["result"])
+    for c in vec["state_writer"]:
+        _expect(f"message-standard state_writer {c['name']}", ms_state_writer(c), c["result"])
+    for c in vec["decide"]:
+        _expect(f"message-standard decide {c['name']}", ms_decide(c), c["result"])
+    for c in vec["answer"]:
+        _expect(f"message-standard answer {c['name']}", ms_answer(c), c["result"])
+    for c in vec["fold"]:
+        got = ms_fold(c["events"])
+        _expect(f"message-standard fold {c['name']}", {k: got[k] for k in c["result"]}, c["result"])
+    for c in vec["read"]:
+        _expect(f"message-standard read {c['name']}", ms_read(c["marks"], c["last_seq"]), c["result"])
+    for c in vec["runs"]:
+        _expect(f"message-standard runs {c['name']}", ms_runs(c["deliveries"]), c["result"])
+    for c in vec["route"]:
+        _expect(f"message-standard route {c['name']}", ms_route(c), c["result"])
+    for c in vec["down"]:
+        got = ms_down(c["message"])
+        _expect(f"message-standard down {c['name']}", got, c["v1"])
+        if got is not None:
+            _expect(f"message-standard down {c['name']} is a valid orch.msg/1", _msgs(vm1, got), [])
+    for c in vec["up"]:
+        got = ms_up(c["v1"])
+        _expect(f"message-standard up {c['name']}", got, c["v2"])
+        if got is not None:
+            _expect(f"message-standard up {c['name']} is a valid orch.msg/2", _msgs(vm2, got), [])
+
+
 # --- dispatch (keep last in this block) ------------------------------------------------------------------------------
 KINDS = {
     "review-card": kind_review_card,
@@ -1794,6 +2279,7 @@ KINDS = {
     "proposal": kind_proposal,
     "diag": kind_diag,
     "tool-alert": kind_tool_alert,
+    "message-standard": kind_message_standard,
 }
 
 

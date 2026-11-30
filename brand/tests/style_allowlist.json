@@ -59,6 +59,14 @@
   "hex": 0,
   "style": 1
  },
+ "mobile/docs/mockup-v3/phone/phone.css": {
+  "hex": 0,
+  "style": 0
+ },
+ "mobile/docs/mockup-v3/phone/phone.js": {
+  "hex": 39,
+  "style": 0
+ },
  "mobile/docs/mockup-v3/round3b.css": {
   "hex": 8,
   "style": 0
