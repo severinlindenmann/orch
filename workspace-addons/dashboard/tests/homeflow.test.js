@@ -177,7 +177,7 @@ test('O-01 D: Finished is the five newest finished tickets, each one title and o
   const page = draw([{id:'w', title:'Plan', status:'active'}, ...many, bare, short, long]), fin = key(page, 'finished-today');
   assert.deepEqual(keys(fin, /^ticket-/).map(n => n.attrs['data-key']), ['ticket-long', 'ticket-kp2', 'ticket-bare', 'ticket-d0', 'ticket-d1'], 'newest first, also from earlier days');
   assert.match(text(key(fin, 'ticket-d1')), /PIL-11.*Done 1.*Result 1\./);
-  assert.equal(text(key(fin, 'finished-result-bare')), 'No result written yet');
+  assert.ok(!key(fin, 'finished-result-bare'), 'a finished ticket with nothing written shows no line');
   assert.equal(text(key(fin, 'finished-result-kp2')), 'Entwurf liegt in start.md', 'the summary stands in for a missing outcome (ORCH-2297)');
   const said = key(fin, 'finished-result-long');
   assert.ok(text(said).length <= 111 && /^Sales are up eight percent/.test(text(said)), 'one short result');

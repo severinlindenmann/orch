@@ -479,7 +479,7 @@ function finishedRow(t) {
   const at = finishedAt(t), said = finishedSaid(t);
   return h('div', {className:'card-row home-finished', 'data-key':'ticket-' + t.id},
     h('div', {className:'grow'}, h('h3', {className:'truncate'}, h('a', {href:href(t.id), title:clean(t.title)}, window.DashHelpers.keyTag(t, h), clean(t.title)), titleTag(t)),
-      h('p', {className:'meta tile-t', 'data-key':'finished-result-' + t.id, title:said || null}, said || 'No result written yet')),
+      said ? h('p', {className:'meta tile-t', 'data-key':'finished-result-' + t.id, title:said}, said) : null),
     at ? h('span', {className:'meta nowrap'}, time(at)) : null);
 }
 function finishedCard(all) {
@@ -545,7 +545,7 @@ function loginStoppedRow(item) {
 // One short line, never the list of waiting tickets (ORCH-1100: 112 links filled the screen; owner picked design B).
 // No reason (only the short pause between two starts): no banner, it passes within seconds.
 function lineWords(line) {
-  if (line.limit) return 'Helper limit reached.';
+  if (line.limit || /started by itself .*the most it starts/i.test(clean(line.why))) return 'Helper limit reached.';
   const why = clean(line.why);
   if (/^the usage limit/i.test(why)) return 'Usage limit reached.';
   if (/^the disk is almost full/i.test(why)) return 'Disk almost full.';
@@ -559,7 +559,7 @@ function lineBanner() {
   if (!array(line.waiting).some(id => known.has(id))) return null;
   return h('div', {className:'banner attn', role:'status', 'data-key':'start-line'},
     h('p', {className:'grow'}, h('strong', {}, lineWords(line))),
-    line.limit ? h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'start-line-limit'}, 'Allow more helpers') : null);
+    line.limit || /started by itself .*the most it starts/i.test(clean(line.why)) ? h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'start-line-limit'}, 'Allow more helpers') : null);
 }
 // Home (O-01 D, owner 28 Nov): blocked work first, then ONE line for what waits in Review, the numbers in one row,
 // Helpers and the five newest finished tickets. No question or result card is drawn here: Review has them all.
