@@ -1129,7 +1129,9 @@ def send_text(
     note = ""  # why a wanted ticket page is not in this message (the sender is told; never on the wire)
     if view and not isinstance(view, dict) and update and ticket and not tv:
         note = "orch could not read the ticket or check the stored keys"
-    if tv and to_phone:  # ORCH-2540: only this workspace's paired phones get the keys of its shared links
+    # ORCH-2540: the keys of this workspace's shared links go only to ONE paired phone (`ph_…`): the relay
+    # shows a send to all `phones` to the admin's subscribers too (relay-api.md), never a send to one phone
+    if tv and to.startswith("ph_"):
         tv = phone_view.with_link_keys(root, tv)
     if update and ticket and tv:
         mid = mid or new_id()  # the fallback reuses it: the relay drops a message it already stored
@@ -1214,7 +1216,7 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
     fresh = phone_view.view_for(root, ticket)
     if not fresh:
         return None
-    if to == "phones" or to.startswith("ph_"):  # as send_text: the keys of shared links only to a phone
+    if to.startswith("ph_"):  # as send_text: the keys of shared links only to one phone
         fresh = phone_view.with_link_keys(root, fresh)
     try:
         return _message(root, to, "text", {**body, "ticket_view": fresh}, ticket, reply_to, mid)

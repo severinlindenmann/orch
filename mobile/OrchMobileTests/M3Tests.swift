@@ -84,6 +84,19 @@ final class PublishVectorTests: XCTestCase {
         XCTAssertFalse(PublishLink.isPublishedFile(URL(string: "https://github.com/x/pull/1")!))
         XCTAssertFalse(PublishLink.isPublishedFile(URL(string: "https://example.org/f/help/documentation")!))
     }
+    func testANewerSnapshotWithoutTheKeyKeepsTheKeyThePhoneGot() {
+        // ORCH-2540: the key comes only on a snapshot to this phone; a later broadcast brings the same link without it
+        let key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        func snap(_ urls: [String]) -> TicketSnapshot {
+            TicketSnapshot(title: "T", attachments: urls.map { TicketSnapshot.Attachment(kind: "html", title: "Report", url: $0) })
+        }
+        let older = snap(["https://pub.example/f/abc123#k=\(key)"])
+        let kept = snap(["https://pub.example/f/abc123", "https://pub.example/f/other1", "https://github.com/x/pull/1"]).keepingLinkKeys(of: older)
+        XCTAssertEqual(kept.attachments.map(\.url), ["https://pub.example/f/abc123#k=\(key)", "https://pub.example/f/other1", "https://github.com/x/pull/1"])
+        XCTAssertNotNil(PublishLink(URL(string: kept.attachments[0].url!)!))
+        let otherHost = snap(["https://elsewhere.example/f/abc123"]).keepingLinkKeys(of: older)
+        XCTAssertEqual(otherHost.attachments[0].url, "https://elsewhere.example/f/abc123", "a key never moves to another server")
+    }
     func testFetcherMapsStatusAndDecrypts() async throws {
         let c = try json("publish-blob-v1")["good"] as! [String: Any]
         let blob = hex(c["blob_hex"] as! String)

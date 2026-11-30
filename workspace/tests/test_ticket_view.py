@@ -1070,7 +1070,7 @@ def _shared(proj):
     net.write_json(d / "apps" / "view-tokens.json", {"board": APP_TOKEN}, True)
 
 
-def test_shared_link_reaches_the_phone_with_its_key_and_only_the_phone(proj, run, new_ticket, conn):
+def test_shared_link_reaches_one_phone_with_its_key_and_nobody_else(proj, run, new_ticket, conn):
     _shared(proj)
     tid = new_ticket("Report")
     for url in (f"{PUB}/f/AbCdEf12#k={FILE_KEY}", f"{PUB}/a/board/", "https://other.example/f/AbCdEf12"):
@@ -1082,6 +1082,10 @@ def test_shared_link_reaches_the_phone_with_its_key_and_only_the_phone(proj, run
     to_ws = [m for m in conn.sent if not str(m.get("to", "")).startswith("ph_")]
     assert to_ws and not any(FILE_KEY in json.dumps(m) for m in to_ws)  # never to another workspace
     code, _, err = run("relay", "send", "phones", "Report is ready.", "--ticket", tid, "--update", "result")
+    assert code == 0, err
+    broadcast = [m for m in views(conn) if m.get("to") == "phones"]
+    assert broadcast and not any(FILE_KEY in json.dumps(m) for m in broadcast)  # subscribers read `phones`
+    code, _, err = run("relay", "send", PHONE, "Report is ready.", "--ticket", tid, "--update", "result")
     assert code == 0, err
     msg = views(conn)[-1]
     view = msg["body"]["ticket_view"]

@@ -1104,9 +1104,10 @@ def _url_art(source: str, url: str, kind_hint: str | None = None) -> tuple[str, 
 
 # ORCH-2540 (issue 3547, owner's choice 30 Nov): a link THIS workspace shared opens on its own paired phone
 # with its key. The ticket file and every view keep the link without the key (R5.1, tickets.drop_link_keys);
-# only relay.send_text puts the key back, for a send to a paired phone, and only into the address (`url`)
-# of a link, never into text the phone shows. The relay keeps it encrypted at rest (its admin could read it:
-# accepted by the owner for his own phones). Other workspaces and groups never get it.
+# only relay.send_text puts the key back, for a send to ONE paired phone (`ph_…`; a send to all `phones` is
+# also shown to the admin's subscribers), and only into the address (`url`) of a link, never into text the
+# phone shows. The relay keeps it encrypted at rest (its admin could read it: accepted by the owner for his
+# own phones). Other workspaces, groups and subscribers never get it; the phone keeps a key it got once.
 # App links (`?token=apv_…`) stay without their token: the outgoing secret scan (R5.2) refuses an app token.
 _SHARED_FILE = re.compile(r"/f/([A-Za-z0-9_-]{1,64})/?")
 
@@ -1147,7 +1148,7 @@ def _with_key(url: str, origin: tuple[str, str], files: dict) -> str:
 
 def with_link_keys(root: Path, view: dict) -> dict:
     """A copy of `view` in which the address (`url`) of every file link this workspace shared carries its
-    key (`#k=`). Only for a send to this workspace's paired phone (ORCH-2540).
+    key (`#k=`). Only for a send to one paired phone of this workspace (ORCH-2540).
     Text fields are never changed: the phone never shows a key as text. Nothing shared: `view` as it is."""
     origin = _publish_origin(root)
     if origin is None or not isinstance(view, dict):
