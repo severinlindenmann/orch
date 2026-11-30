@@ -182,6 +182,20 @@ def service_status(root: Path) -> dict:
     return {"set": bool(s), "url": s["url"] if s else None}
 
 
+def setup(root: Path) -> dict:
+    """What the Meetings page shows about setting up orch Companion. Never the key."""
+    row = next((w for w in ways_mod.status(root) if w["way"] == COMPANION_WAY), None)
+    comp = "missing" if row is None else "on" if row["on"] else "off"
+    d = saved(root)
+    seen = (
+        comp == "on"
+        and d.get("way") == COMPANION_WAY
+        and bool(d.get("checked"))
+        and d.get("state") in ("idle", "call", "ended")
+    )
+    return {"companion": comp, "companion_seen": seen, "service": service_status(root)}
+
+
 def workspace_name(root: Path) -> str:
     """The name orch Companion shows for this workspace when it asks which workspace gets a call."""
     try:
