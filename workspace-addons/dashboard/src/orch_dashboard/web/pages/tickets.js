@@ -1049,7 +1049,7 @@ function keepOpen(id, on, undoing = false) {
   const toast = window.orch.toast(undoing ? 'Moved back' : on ? 'Moved to Ongoing' : 'Moved to Work', 'ok');
   if (!undoing && toast?.querySelector) {
     const undo = h('button', {type:'button', className:'btn ghost sm', 'data-action':'undo-keep'}, 'Undo');
-    undo.addEventListener('click', async () => { toast.remove(); await keepPending.get(id); keepOpen(id, !on, true); });
+    undo.addEventListener('click', async () => { toast.remove(); await keepSaving.get(id); keepOpen(id, !on, true); });
     toastAction(toast, undo);
   }
   const run = (async () => {
@@ -1060,11 +1060,11 @@ function keepOpen(id, on, undoing = false) {
     if (!result.ok) { set(!on); toast?.remove?.(); window.orch.toast(changeError(result), 'error'); }
     render();
   })();
-  keepPending.set(id, run);
-  run.finally(() => { if (keepPending.get(id) === run) keepPending.delete(id); });
+  keepSaving.set(id, run);
+  run.finally(() => { if (keepSaving.get(id) === run) keepSaving.delete(id); });
   return run;
 }
-const keepPending = new Map();
+const keepSaving = new Map();
 const GROUP_ORDER = ['waiting', 'review', 'active', 'blocked', 'ready', 'open', 'done'];
 const groupOrder = () => ticketShelf === 'ongoing' ? ONGOING_GROUPS.map(([id]) => id) : GROUP_ORDER;  // ORCH-2581
 // Ongoing has no release groups: a release is work that gets finished.
