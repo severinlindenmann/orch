@@ -16,7 +16,7 @@ class N {
   append(n) { if (n.parentNode) n.remove(); n.parentNode = this; this.children.push(n); }
   remove() { const p = this.parentNode; if (p) p.children.splice(p.children.indexOf(this), 1); this.parentNode = null; }
 }
-function load() {
+function load(extra = {}) {
   const made = [], streams = [], posts = [];
   class ES {
     constructor(url) { this.url = url; this.on = {}; this.readyState = 1; this.closed = false; streams.push(this); }
@@ -37,6 +37,7 @@ function load() {
     document: {hidden: false, contains: n => { for (let x = n; x; x = x.parentNode) if (x.attached) return true; return false; }},
     fetch: async (url, init) => { posts.push([url, JSON.parse(init.body)]); const a = ctx.answer || {ok: true, status: 200, text: ''}; return {ok: a.ok, status: a.status, text: async () => a.text}; },
   };
+  Object.assign(ctx, extra);
   vm.createContext(ctx);
   vm.runInContext(source, ctx);
   return {api: ctx.module.exports, made, streams, posts, ctx};
@@ -278,4 +279,59 @@ test('the side panel mounts the one terminal of a session, never takes it from a
   host.attached = false;
   api.liveTermTick();
   assert.equal(streams[0].closed, true, 'no page shows it: the stream closes');
+});
+
+// ORCH-2508: "the terminal cannot be activated". A browser has six connections to the dashboard for all its tabs,
+// and every open terminal held one for good: with terminals open in two tabs the typing request never left the browser.
+test('ORCH-2508: a tab nobody looks at gives its terminal streams back after a while and takes them again when shown', () => {
+  const clock = {t: 1000000};
+  const {api, made, streams, ctx} = load({Date: {now: () => clock.t}});
+  const {b} = body('t_a');
+  api.liveTermApply(b, {id: 't_a'});
+  made[0].setTyping(true);
+  ctx.document.visibilityState = 'hidden';
+  api.liveTermTick();
+  assert.equal(streams[0].closed, false, 'a short look at another tab changes nothing');
+  clock.t += 19000; api.liveTermTick();
+  assert.equal(streams[0].closed, false);
+  clock.t += 2000; api.liveTermTick();
+  assert.equal(streams[0].closed, true, 'hidden for 20 seconds: the connection is free for the tab the person uses');
+  assert.deepEqual(made[0].got.at(-1), ['show', 'loading'], 'no typing into a screen that no longer updates');
+  api.liveTermApply(b, {id: 't_a'}); api.liveTermTick();
+  assert.equal(streams.length, 1, 'not opened again while hidden');
+  ctx.document.visibilityState = 'visible';
+  api.liveTermTick();
+  assert.equal(streams.length, 2, 'shown again: the screen comes back by itself');
+  assert.equal(streams[1].closed, false);
+  ctx.document.visibilityState = 'hidden'; api.liveTermTick();
+  ctx.document.visibilityState = 'visible'; clock.t += 60000; api.liveTermTick();
+  assert.equal(streams[1].closed, false, 'the time away starts again with every look away');
+});
+
+test('ORCH-2508: at most four terminal streams in one tab, so requests always find a free connection', () => {
+  const {api, streams} = load();
+  const bodies = ['t_a', 't_b', 't_c', 't_d', 't_e'].map(id => body(id));
+  bodies.forEach(({b}) => api.liveTermApply(b, {id: b.dataset.liveBody}));
+  assert.equal(streams.length, 4);
+  assert.equal(api.liveTermStreams(), 4);
+  bodies[0].b.attached = false; api.liveTermTick();  // one pane closed: the fifth gets its stream
+  assert.equal(api.liveTermStreams(), 4);
+  assert.deepEqual(streams.map(x => x.url).at(-1), '/api/term/stream?ticket=t_e');
+});
+
+test('ORCH-2508: a typing request that gets no answer ends after a while and says what to do', async () => {
+  let fire = null;
+  const {api, ctx} = load({
+    AbortController,
+    setTimeout: (f, ms) => { if (ms === 10000) fire = f; return 1; }, clearTimeout: () => {},
+  });
+  ctx.fetch = (url, init) => new Promise((_, no) => init.signal.addEventListener('abort', () => no(new Error('aborted'))));
+  const asked = api.liveTermPost('/api/term/typing', {ticket: 't_a', page: 'p1', on: true});
+  assert.equal(typeof fire, 'function', 'the request has a time limit');
+  fire();
+  const r = await asked;
+  assert.equal(r.ok, false);
+  assert.equal(r.text, api.LIVE_TERM_LATE);
+  assert.match(r.text, /not sent/);
+  assert.match(r.text, /click the screen and type again/);
 });
