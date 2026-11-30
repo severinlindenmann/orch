@@ -463,3 +463,35 @@ test('a send stopped because its listed site is not picked: the card has Allow <
   assert.equal(cards.children.includes(kept), true);
   v.dispose();
 });
+
+test('a person\'s own browser (own: true): its own words, no helper named, no Give back (ORCH-2458)', async () => {
+  const calls = [];
+  const control = {take: async () => { calls.push('take'); return {ok: true}; }, give: async () => { calls.push('give'); return {ok: true}; },
+    cancel: async () => ({ok: true}), send: async () => ({ok: true})};
+  const v = UI.browserView({own: true, onStop: async () => ({ok: true}), control});
+  assert.equal(v.el.attrs['aria-label'], 'Your browser');
+  assert.equal(find(v.el, 'bview-canvas').attrs['aria-label'], 'Picture of your browser');
+  assert.equal(find(v.el, 'bview-say').textContent, 'Connecting to your browser…');
+  v.hello({generation: '0123456789abcdef'});
+  v.control({state: 'helper', epoch: 0, mine: false});
+  const bar = find(v.el, 'bview-bar'), ctl = find(v.el, 'bview-ctl');
+  const all = n => n.tag === 'button' ? [n] : n.children.flatMap(all);
+  assert.equal(find(v.el, 'bview-say').textContent, 'Your browser is open');
+  assert.deepEqual(all(bar).filter(b => !b.hidden).map(b => b.textContent).sort(), ['Close browser', 'Use this browser']);
+  v.control({state: 'finishing', epoch: 1, mine: true});
+  assert.match(ctl.textContent, /Getting your browser ready… Then you can click and type\./);
+  assert.equal(all(ctl).length, 0, 'no helper step to stop');
+  v.control({state: 'person', epoch: 2, mine: true});
+  assert.match(ctl.textContent, /You are using your browser\. What you type goes to the site, not to orch\./);
+  assert.deepEqual(all(ctl).map(b => b.textContent), ['Small view', 'Close browser']);
+  v.control({state: 'paused', epoch: 3, mine: false});
+  assert.match(ctl.textContent, /Your browser is not in use\. The page that used it went away\./);
+  assert.deepEqual(all(ctl).map(b => b.textContent), ['Use this browser']);
+  v.control({state: 'person', epoch: 4, mine: false});
+  assert.match(ctl.textContent, /Your browser is in use on another page\./);
+  assert.doesNotMatch(v.el.textContent, /[Hh]elper|Give back/);
+  for (const k of Object.keys(UI.browserView.WORDS)) assert.ok(k in UI.browserView.OWN_WORDS, k);
+  const never = ['browsing', 'browsingNone', 'openLabel', 'ended', 'asking'];  // the small preview and a helper's question: never shown for an own browser
+  for (const [k, w] of Object.entries(UI.browserView.OWN_WORDS)) if (!never.includes(k)) assert.doesNotMatch(typeof w === 'function' ? w('x.ch') : w, /[Hh]elper|ticket/, k);
+  v.dispose();
+});
