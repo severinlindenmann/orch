@@ -230,9 +230,10 @@ enum ReviewStackRules {
             return item.kind == .draft || item.kind == .plan ? "Don't do it" : "None of these"
         case .talk:
             if let p = verdict.picked { return changes > 0 ? "Use \(p) with \(changes) change\(changes == 1 ? "" : "s")" : "Use \(p) with changes" }
-            if let w = words, changes == 0 { return "Send back for changes: " + w }
-            if changes == 0, files > 0 { return "Send back for changes (\(files == 1 ? "1 file" : "\(files) files"))" }
-            return changes > 0 ? "Send back for changes (\(changes))" : "Send back for changes"
+            let back = item.kind == .check ? "Keep working" : "Send back for changes"   // ORCH-2593
+            if let w = words, changes == 0 { return back + ": " + w }
+            if changes == 0, files > 0 { return back + " (\(files == 1 ? "1 file" : "\(files) files"))" }
+            return changes > 0 ? back + " (\(changes))" : back
         }
     }
 

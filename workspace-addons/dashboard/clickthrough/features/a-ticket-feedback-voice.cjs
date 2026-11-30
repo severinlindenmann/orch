@@ -1,6 +1,6 @@
-// ORCH-422: richer feedback. On a ticket in Check the person presses Send back, writes a line, pastes a screenshot and
+// ORCH-422: richer feedback. On a ticket in Check the person presses Keep working, writes a line, pastes a screenshot and
 // drops a picture, tries a file kind that is refused, records a voice note (a fake microphone), and sends: the files are on the ticket and the ticket is back with the
-// helper after a reload. Then on Review, Send back on another ticket's card opens the Comment sheet, it takes a voice note and "Add note" keeps
+// helper after a reload. Then on Review, Keep working on another ticket's card opens the Comment sheet, it takes a voice note and "Add note" keeps
 // it on that ticket while the card stays.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 const SHOTS = process.env.CT_SHOTS || '';  // a folder: pictures of the open boxes at 1280, 1920 and 390 (for the pull request)
@@ -36,11 +36,11 @@ async function record(page, scope) {
   await scope.locator('.attachment-tile', { hasText: /voice-note-\d{4}\.webm/ }).waitFor();
 }
 module.exports = {
-  name: 'Send back and Add note with a screenshot and a voice note',
+  name: 'Keep working and Add note with a screenshot and a voice note',
   covers: ['ticket.attach', 'ticket.changes', 'run.send', 'page:ticket', 'page:review'],
   async run({ page, open, reload, act, must, text }) {
     await newCheckTicket(page, open, act, 'Redo the lunch flyer');
-    await page.getByRole('button', { name: 'Send back', exact: true }).click();
+    await page.getByRole('button', { name: 'Keep working', exact: true }).click();
     const box = page.locator('[id^=ticket-changes-box-]');
     await box.getByLabel('What should change?').fill('Bigger date line, see the picture and my voice note.');
     // paste a screenshot into the box, as Cmd/Ctrl+V does
@@ -68,13 +68,13 @@ module.exports = {
     }, PNG.toString('base64'));
     const zone = page.locator('[data-key^=ticket-changes-]').first();
     await zone.dispatchEvent('dragenter', { dataTransfer: drag });
-    await page.getByText('Drop to send back with this').waitFor();
+    await page.getByText('Drop to keep working with this').waitFor();
     await shoot(page, 'ticket-drag-over');
     await zone.dispatchEvent('drop', { dataTransfer: drag });
     await box.locator('.attachment-tile', { hasText: 'menu-photo.png' }).waitFor();
     await record(page, box);
     await shoot(page, 'ticket-send-back-box');
-    await act('ticket.attach', () => box.getByRole('button', { name: 'Send back', exact: true }).click());
+    await act('ticket.attach', () => box.getByRole('button', { name: 'Keep working', exact: true }).click());
     await page.waitForTimeout(1500);
     await reload();
     await page.getByText('flyer-shot.png').first().waitFor({ timeout: 10000 }).catch(() => {});
@@ -84,13 +84,13 @@ module.exports = {
     must(t.includes('menu-photo.png'), 'the dropped picture is not on the ticket after a reload');
     must(/voice-note-\d{4}\.webm/.test(t), 'the voice note is not on the ticket after a reload');
     must(t.includes('Bigger date line'), 'the words that were sent back are not on the ticket after a reload');
-    must(!(await page.getByRole('button', { name: 'Looks good' }).count()), 'the ticket is still in Check after it was sent back');
+    must(!(await page.getByRole('button', { name: 'Close it' }).count()), 'the ticket is still in Check after it was sent back');
 
     // Review: Comment on the card, a voice note, Add note (the card stays)
     const tid = await newCheckTicket(page, open, act, 'Check the seating plan');
     await open('#review?card=' + encodeURIComponent('core:review:' + tid));
     await page.locator('.swipe-card', { hasText: 'Check the seating plan' }).first().waitFor();
-    await page.getByRole('button', { name: /^Send back/ }).first().click();  // a Check card's Send back opens the Comment sheet
+    await page.getByRole('button', { name: /^Keep working/ }).first().click();  // a Check card's Keep working opens the Comment sheet
     const sheet = page.locator('.swipe-sheet');
     await sheet.waitFor();
     must(await sheet.getByRole('button', { name: 'Add file' }).count() === 1, 'the Comment sheet has no Add file button');
@@ -101,12 +101,12 @@ module.exports = {
     await open('#tickets');
     await page.getByText('Check the seating plan').first().click();
     await page.getByRole('button', { name: 'Change title' }).waitFor();
-    must(await page.getByRole('button', { name: 'Looks good' }).count() > 0, 'Add note moved the ticket out of Check');
+    must(await page.getByRole('button', { name: 'Close it' }).count() > 0, 'Add note moved the ticket out of Check');
     await reload();
     await page.getByText(/voice-note-\d{4}\.webm/).first().waitFor({ timeout: 10000 }).catch(() => {});
     t = await text();
     must(/voice-note-\d{4}\.webm/.test(t), 'the voice note from Add note is not on the ticket');
     // leave no extra card in Check: later click-throughs (b-answer) expect the seeded cards only
-    await act('ticket.patch', () => page.getByRole('button', { name: 'Looks good' }).first().click());
+    await act('ticket.patch', () => page.getByRole('button', { name: 'Close it' }).first().click());
   },
 };

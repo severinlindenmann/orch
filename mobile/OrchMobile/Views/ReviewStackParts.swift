@@ -45,7 +45,7 @@ struct ReviewCardView: View {
                 Spacer(minLength: 0)
             }
             if !item.card.then.isEmpty, lead?.decide != item.card.then {   // a plain question's "then" is the question: said once, in the lead
-                Text(item.kind == .run ? "After it runs: \(item.card.then)" : "If it looks good: \(item.card.then)").themeFont(14).foregroundStyle(Theme.text).lineLimit(3).accessibilityIdentifier("review-then")
+                Text(item.kind == .run ? "After it runs: \(item.card.then)" : item.kind == .check ? item.card.then : "If it looks good: \(item.card.then)").themeFont(14).foregroundStyle(Theme.text).lineLimit(item.kind == .check ? 8 : 3).accessibilityIdentifier("review-then")
             }
             HStack(spacing: 8) {
                 if let state { Text(state).themeFont(12, .semibold).foregroundStyle(Theme.warn).accessibilityIdentifier("review-state") }
@@ -339,7 +339,7 @@ struct ReviewCommentSheet: View {
                     .accessibilityIdentifier("comment-add-file")
                 }
                 if pins.count > 0 { PinChipRow(store: pins) }
-                Button { onSend(.talk, nil) } label: { Text("Send back for changes") }
+                Button { onSend(.talk, nil) } label: { Text(item.kind == .check ? "Keep working" : "Send back for changes") }
                     .buttonStyle(ArtifactActionButtonStyle(primary: !(item.isChoice && about != nil))).disabled(!hasContent || working)
                     .accessibilityIdentifier("comment-send")
                 if item.isChoice, let about {
