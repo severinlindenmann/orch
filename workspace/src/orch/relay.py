@@ -3153,8 +3153,9 @@ def _continue(
     if general:
         text += (
             f'\n(Phone message {mid}. To make a ticket of it: orch relay topic --from {mid} "<title>". '
-            f'To answer in Chat: orch relay send {frm_of(root, mid, who)} "<answer>" '
-            f"--ticket {tid} --reply-to {mid}. "
+            # ORCH-2551: the one way to answer in Chat, the same line as the helper's first prompt. With
+            # several people it reaches the phones of the person who wrote this message, nobody else's.
+            f'To answer in Chat: orch chat reply "<answer>" --ticket {tid} --reply-to {mid}. '
             "You are this workspace's helper: you may make tickets, notes and answers, never sign, approve, "
             "close or delete anything.)"
         )
