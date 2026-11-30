@@ -615,3 +615,47 @@ def test_a_finished_meeting_lands_on_the_chosen_ticket_once(tmp_path, companion_
     )
     new = next(c for c in calls if " new-ticket " in c)
     assert "--title Teams call 30 Nov 2026" in new and "Today" not in new
+
+
+@MAC
+def test_a_meeting_for_a_paired_workspace_goes_there_through_the_relay_once(tmp_path, companion_exe):
+    """ORCH-1722 q7: a workspace on another computer, paired over the relay with one on this Mac."""
+    home = tmp_path / "chome"
+    (home / "wanted").mkdir(parents=True)
+    (home / "wanted" / "abc.json").write_text(json.dumps({"v": 1, "jobs": ["calls"], "name": "Pilatus"}))
+    d = _meeting(home, "rec3", {"v": 1, "new_ticket": False, "remote": "develop Mac"})
+    log = tmp_path / "calls.txt"
+    wid = "9" * 32
+    fake = tmp_path / "orch"
+    fake.write_text(
+        "#!/bin/sh\n"
+        f'echo "$@" >> "{log}"\n'
+        'case "$3" in\n'
+        f'  list) echo \'{{"v":1,"ok":true,"workspaces":[{{"id":"{wid}","name":"Pilatus","state":"running"}}]}}\';;\n'
+        '  send) echo \'{"v":1,"ok":true,"to":"develop Mac","queued":false}\';;\n'
+        "esac\n"
+    )
+    fake.chmod(0o755)
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(tmp_path),
+        "ORCH_COMPANION_HOME": str(home),
+        "ORCH_COMPANION_ORCH": str(fake),
+    }
+    for _ in range(2):
+        r = subprocess.run(
+            [str(companion_exe), "--deliver-once"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert r.returncode == 0, r.stdout + r.stderr
+    assert json.loads((d / "sent.json").read_text())["to"] == "develop Mac"
+    calls = [c for c in log.read_text().splitlines() if " send " in c]
+    assert (
+        len(calls) == 1
+        and f"send {wid} --to develop Mac --file {d / 'transcript.md'} --recording rec3" in calls[0]
+    )
+    assert not (d / "delivered.json").exists()  # no ticket was chosen here: the remote side decides

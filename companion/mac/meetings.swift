@@ -24,6 +24,8 @@ struct Meeting: Equatable {
     let newTicket: Bool
     let delivered: String?  // the ticket it is on
     let problem: String?
+    var remote: String? = nil  // the paired workspace on another computer that should get it
+    var sentTo: String? = nil  // set once orch handed it to the relay for that workspace
 }
 
 func meetingWhen(_ d: Date, now: Date = Date()) -> String {
@@ -105,6 +107,7 @@ final class Meetings {
                 let ws = readPick(dir) ?? []
                 let choice = readTicketChoice(dir)
                 let done = readObject(dir.appendingPathComponent("delivered.json"), max: 4096)
+                let sent = readObject(dir.appendingPathComponent("sent.json"), max: 4096)
                 let state = t["state"] as? String ?? "none"
                 if state == "done", !FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.md").path),
                    let md = transcriptMarkdown(t, workspace: ws.first.flatMap { names[$0] },
@@ -115,7 +118,8 @@ final class Meetings {
                                    minutes: Int(((info["seconds"] as? Double) ?? 0) / 60 + 0.5), transcript: state,
                                    workspaces: ws, ticket: (done?["ticket"] as? String) ?? choice?.ticket,
                                    newTicket: choice?.newTicket ?? false, delivered: done?["ticket"] as? String,
-                                   problem: done?["problem"] as? String))
+                                   problem: done?["problem"] as? String, remote: choice?.remote,
+                                   sentTo: sent?["to"] as? String))
             }
             out.sort { $0.started > $1.started }
             DispatchQueue.main.async {
@@ -131,15 +135,31 @@ final class Meetings {
     func deliver() {
         guard !delivering, let orch = findOrch() else { return }
         let names = self.names()
+        let remote = list.filter { $0.transcript == "done" && $0.remote != nil && $0.sentTo == nil }
+            .compactMap { m -> (Meeting, String)? in
+                guard let w = m.workspaces.first, let n = names[w], let id = orchId(n) else { return nil }
+                return (m, id)
+            }
         let todo = list.filter { $0.transcript == "done" && $0.delivered == nil && ($0.ticket != nil || $0.newTicket) }
             .compactMap { m -> (Meeting, String)? in
                 guard let w = m.workspaces.first, let n = names[w], let id = orchId(n) else { return nil }
                 return (m, id)
             }
-        guard !todo.isEmpty else { return }
+        guard !todo.isEmpty || !remote.isEmpty else { return }
         delivering = true
         q.async { [weak self] in
             guard let self else { return }
+            for (m, ws) in remote {
+                guard let to = m.remote else { continue }
+                let md = m.dir.appendingPathComponent("transcript.md")
+                let a = runOrch(orch, ["send", ws, "--to", to, "--file", md.path, "--recording", m.id], timeout: 30)
+                if a.json?["ok"] as? Bool == true,
+                   let d = try? JSONSerialization.data(withJSONObject: ["v": 1, "to": to, "at": iso.string(from: Date()),
+                                                                        "queued": a.json?["queued"] as? Bool ?? false],
+                                                       options: [.sortedKeys]) {
+                    _ = writePrivate(m.dir, "sent.json", d)
+                }
+            }
             for (m, ws) in todo {
                 let md = m.dir.appendingPathComponent("transcript.md")
                 var ticket = m.ticket

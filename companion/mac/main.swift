@@ -166,6 +166,9 @@ func selftest() -> Int32 {
     if !(solo.make(app: "Teams").contentView.map(buttons) ?? []).contains(where: { $0.title == cardKeepYes }) {
         failed += 1; print("FAIL with no workspace the card offers to keep the recording on this Mac")
     }
+    let rw = remoteWorkspace(via: "abc", viaName: "Pilatus", name: "develop Mac")
+    if rw.remote != "develop Mac" || rw.via != "abc" || rw.name != "develop Mac (via Pilatus)"
+        || MeetingWorkspace(id: "abc", name: "P").remote != nil { failed += 1; print("FAIL remote workspace id") }
     if askTitleFor(CallHit(name: "Chrome", bundle: "x", browser: true, page: "Google Meet"))
         != "Record this Google Meet call in Chrome?" { failed += 1; print("FAIL browser title") }
     if !askText.contains("does not tell the others") {
@@ -469,9 +472,10 @@ struct Unpicked {
 /// orch puts the transcript on it once it is done (orch workspace companion deliver / new-ticket).
 @discardableResult
 func writeTicketChoice(_ folder: URL, _ c: CardChoice) -> Bool {
-    guard c.ticket != nil || c.newTicket else { return false }
+    guard c.ticket != nil || c.newTicket || c.remote != nil else { return false }
     var o: [String: Any] = ["v": 1, "new_ticket": c.newTicket]
     if let t = c.ticket { o["ticket"] = t }
+    if let r = c.remote { o["remote"] = String(r.prefix(80)) }
     guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return false }
     let tmp = folder.appendingPathComponent(".ticket.json.part")
     guard FileManager.default.createFile(atPath: tmp.path, contents: d, attributes: [.posixPermissions: 0o600])
@@ -482,7 +486,8 @@ func writeTicketChoice(_ folder: URL, _ c: CardChoice) -> Bool {
 func readTicketChoice(_ folder: URL) -> CardChoice? {
     guard let d = try? Data(contentsOf: folder.appendingPathComponent("ticket.json")), d.count < 4096,
           let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], o["v"] as? Int == 1 else { return nil }
-    return CardChoice(workspace: nil, ticket: o["ticket"] as? String, newTicket: o["new_ticket"] as? Bool ?? false)
+    return CardChoice(workspace: nil, remote: o["remote"] as? String, ticket: o["ticket"] as? String,
+                      newTicket: o["new_ticket"] as? Bool ?? false)
 }
 
 final class Watcher {
@@ -618,7 +623,9 @@ final class Watcher {
     /// that wants calls now (then the person picks after the call).
     func forNow() -> [String] {
         guard let c = choice else { return home.wantedIds() }
-        guard let w = c.workspace, home.wantedIds().contains(w) else { return [] }
+        guard let w0 = c.workspace else { return [] }
+        let w = MeetingWorkspace(id: w0, name: "").via ?? w0  // a remote one goes through the one on this Mac
+        guard home.wantedIds().contains(w) else { return [] }
         return [w]
     }
 
@@ -828,7 +835,9 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     let joinedItem = NSMenuItem(title: "Someone joined: ask again", action: #selector(menuJoined), keyEquivalent: "")
     lazy var ask: AskPanel = {
         let a = AskPanel { [weak self] yes in self?.watcher.answer(yes) }
-        a.onChoice = { [weak self] c in
+        a.onChoice = { [weak self] c0 in
+            var c = c0
+            c.remote = c.workspace.flatMap { MeetingWorkspace(id: $0, name: "").remote }
             self?.watcher.choice = c
             if let w = c.workspace { UserDefaults.standard.set(w, forKey: "lastWorkspace") }
         }
@@ -844,6 +853,30 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         r.onTicket = { [weak self] m, c in writeTicketChoice(m.dir, c); self?.meetings.refresh() }
         return r
     }()
+    /// Paired workspaces on other computers, per workspace on this Mac that takes meetings (orch: remotes).
+    var remotes: [MeetingWorkspace] = []
+
+    func refreshRemotes() {
+        guard let orch = findOrch() else { return }
+        let names = watcher.home.names()
+        let local = watcher.home.wantedIds().compactMap { w -> (String, String, String)? in
+            guard let n = names[w], let id = workspaces.id(named: n) else { return nil }
+            return (w, n, id)
+        }
+        DispatchQueue.global().async { [weak self] in
+            var out: [MeetingWorkspace] = []
+            for (w, n, id) in local {
+                let rows = (runOrch(orch, ["remotes", id], timeout: 10).json?["remotes"] as? [[String: Any]]) ?? []
+                for r in rows.prefix(20) {
+                    if let name = r["name"] as? String, !name.isEmpty, !name.contains(":") {
+                        out.append(remoteWorkspace(via: w, viaName: n, name: String(name.prefix(60))))
+                    }
+                }
+            }
+            DispatchQueue.main.async { if self?.remotes != out { self?.remotes = out; self?.refreshMeetings() } }
+        }
+    }
+
     /// Meetings whose "Transcript ready" card was shown (or that were done before this start).
     var readySeen: Set<String>? = nil
 
@@ -901,7 +934,9 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         for (i, m) in meetings.list.prefix(3).enumerated() {
             let ws = m.workspaces.first.flatMap { names[$0] }
             let second: String
-            if let t = m.delivered { second = "\(meetingWhen(m.started)) · \(m.app) · on \(t)" }
+            if let r = m.sentTo { second = "\(meetingWhen(m.started)) · \(m.app) · sent to \(r)" }
+            else if let r = m.remote, m.transcript == "done" { second = "\(meetingWhen(m.started)) · Waiting to send to \(r)" }
+            else if let t = m.delivered { second = "\(meetingWhen(m.started)) · \(m.app) · on \(t)" }
             else if m.transcript == "done", m.ticket != nil || m.newTicket { second = "\(meetingWhen(m.started)) · Not delivered to \(ws ?? "the workspace") yet" }
             else if m.transcript == "waiting" { second = "\(meetingWhen(m.started)) · Transcribing…" }
             else if m.transcript == "none" { second = "\(meetingWhen(m.started)) · Kept on this Mac" }
@@ -920,6 +955,17 @@ final class MenuApp: NSObject, NSApplicationDelegate {
             let all = NSMenuItem(title: "Show all in Finder", action: #selector(menuAllMeetings), keyEquivalent: "")
             all.target = self
             rows.append(all)
+        }
+        if !remotes.isEmpty {
+            rows.append(NSMenuItem.separator())
+            let h = NSMenuItem(title: "On another computer", action: nil, keyEquivalent: "")
+            h.isEnabled = false
+            rows.append(h)
+            for r in remotes {
+                let it = NSMenuItem(title: r.name, action: nil, keyEquivalent: "")
+                it.isEnabled = false
+                rows.append(it)
+            }
         }
         let at = menu.index(of: meetingsAnchor)
         for (k, r) in rows.enumerated() { menu.insertItem(r, at: at + 1 + k) }
@@ -961,7 +1007,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     func showAsk(_ app: String, joined: Bool) {
         ask.hit = watcher.hit
         let names = watcher.home.names()
-        ask.workspaces = watcher.home.wantedIds().map { MeetingWorkspace(id: $0, name: names[$0] ?? "Workspace") }
+        ask.workspaces = watcher.home.wantedIds().map { MeetingWorkspace(id: $0, name: names[$0] ?? "Workspace") } + remotes
         ask.lastWorkspace = UserDefaults.standard.string(forKey: "lastWorkspace")
         ask.show(app: app, joined: joined, title: joined ? nil : watcher.askTitleNow)
     }
@@ -1057,6 +1103,8 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         transcriptWindow.onDelete = { [weak self] m in guard let self else { return }; self.meetings.delete(m, keys: self.watcher.keys) }
         meetings.refresh()
         Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.meetings.refresh() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.refreshRemotes() }
+        Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.refreshRemotes() }
         updater.onStatus = { [weak self] s in self?.updateItem.title = s }
         updater.busy = { [weak self] in self?.watcher.inCall ?? false }
         updater.start()
@@ -1183,9 +1231,10 @@ if args.contains("--deliver-once") {
     m.refresh()
     for _ in 0..<200 {  // up to 20 s: refresh, deliver, refresh again
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        if !m.list.isEmpty, m.list.allSatisfy({ $0.delivered != nil || $0.transcript != "done" || ($0.ticket == nil && !$0.newTicket) }) { break }
+        if !m.list.isEmpty, m.list.allSatisfy({ ($0.delivered != nil || $0.transcript != "done" || ($0.ticket == nil && !$0.newTicket))
+            && ($0.remote == nil || $0.sentTo != nil || $0.transcript != "done") }) { break }
     }
-    for x in m.list { print("\(x.id) \(x.transcript) \(x.delivered ?? "-")") }
+    for x in m.list { print("\(x.id) \(x.transcript) \(x.delivered ?? "-") \(x.sentTo ?? "-")") }
     exit(0)
 }
 if args.contains("--headless") {

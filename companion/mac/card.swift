@@ -17,12 +17,25 @@ let cardYes = "Record - everyone agreed"
 let cardNo = "Not this time"
 let onlyThisMac = "Only this Mac"
 
-/// A workspace that takes meetings (its wanted file is fresh): the wanted id and its name.
-struct MeetingWorkspace: Equatable { let id: String; let name: String }
+/// A workspace that takes meetings (its wanted file is fresh): the wanted id and its name. A workspace on another
+/// computer, paired over the relay with one on this Mac (owner, q7 on ORCH-1722), has the id
+/// "remote:<wanted id of the one on this Mac>:<its name>": the call is transcribed through the one on this Mac and
+/// the transcript goes on to it through the relay.
+struct MeetingWorkspace: Equatable {
+    let id: String
+    let name: String
+    var remote: String? { id.hasPrefix("remote:") ? String(id.split(separator: ":", maxSplits: 2).last ?? "") : nil }
+    var via: String? { id.hasPrefix("remote:") ? id.split(separator: ":", maxSplits: 2).dropFirst().first.map(String.init) : nil }
+}
+
+func remoteWorkspace(via: String, viaName: String, name: String) -> MeetingWorkspace {
+    MeetingWorkspace(id: "remote:\(via):\(name)", name: "\(name) (via \(viaName))")
+}
 
 /// What the person chose on the card besides yes or no.
 struct CardChoice: Equatable {
-    var workspace: String?  // a wanted id; nil = only this Mac
+    var workspace: String?  // a wanted id (or remote:<via>:<name>); nil = only this Mac
+    var remote: String? = nil  // the paired workspace on another computer that gets the transcript
     var ticket: String?  // "ORCH-1688"
     var newTicket = false  // "Make a new ticket after the call"
 }
@@ -237,7 +250,9 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
         forPop.action = #selector(forChanged(_:))
         let ticket = NSButton(title: ticketWord(), target: self, action: #selector(openTickets))
         ticket.bezelStyle = .rounded
-        ticket.isEnabled = choice.workspace != nil && tickets != nil
+        let isRemote = workspaces.first { $0.id == choice.workspace }?.remote != nil
+        ticket.isEnabled = choice.workspace != nil && tickets != nil && !isRemote
+        if isRemote { ticket.title = "chosen there" }
         func row(_ label: String, _ control: NSView) -> NSView {
             let l = NSTextField(labelWithString: label)
             l.textColor = .secondaryLabelColor
@@ -623,6 +638,15 @@ func runChecks(home: Home, done: @escaping ([CheckLine]) -> Void) {
             out.append(CheckLine(ok: false, title: "Transcription service",
                                  detail: "no workspace hands one over yet: turn on Meetings in a workspace"))
         }
+        // paired workspaces on other computers: orch answers from its saved list (no relay ask here)
+        var remoteWords: [String] = []
+        if let orch = findOrch() {
+            for n in taking {
+                guard let id = listed.first(where: { $0.name == n })?.id else { continue }
+                let rows = (runOrch(orch, ["remotes", id], timeout: 10).json?["remotes"] as? [[String: Any]]) ?? []
+                remoteWords += rows.compactMap { $0["name"] as? String }.map { "\($0) (remote, via \(n)): paired" }
+            }
+        }
         if taking.isEmpty {
             out.append(CheckLine(ok: false, title: "Workspaces", detail: "none takes meetings yet"))
         } else {
@@ -631,7 +655,7 @@ func runChecks(home: Home, done: @escaping ([CheckLine]) -> Void) {
                 return r.count == 1 ? "\(n): answers" : "\(n): not found in orch"
             }
             let all = taking.allSatisfy { n in listed.filter { $0.name == n }.count == 1 }
-            out.append(CheckLine(ok: all, title: "Workspaces", detail: words.joined(separator: " · ")))
+            out.append(CheckLine(ok: all, title: "Workspaces", detail: (words + remoteWords).joined(separator: " · ")))
         }
         DispatchQueue.main.async { done(out) }
     }
