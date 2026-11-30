@@ -47,6 +47,11 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
 // ------------------------------------------------------------------ the switch
 
 /// A read error is an error, never "off" (fail closed).
+/// The relay's envelopes-only switch, for code outside this module (msgv2_api.rs, ORCH-2536).
+pub fn envelope_required(c: &Connection) -> rusqlite::Result<bool> {
+    require_signed(c)
+}
+
 pub fn require_signed(c: &Connection) -> rusqlite::Result<bool> {
     Ok(
         c.query_row("SELECT 1 FROM settings WHERE k=?1", [REQUIRE_KEY], |_| {
