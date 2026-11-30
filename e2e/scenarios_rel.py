@@ -638,6 +638,11 @@ def r20(e):
     (Always) gets its next request started with no click at all."""
     e.ensure_addons()
     _automation_on(e, "Reports")
+    # Turning the add-on on starts its background loop; a pass of `run --once` takes no lock, so both passes could
+    # start a helper for the same released request (nightly 30 Nov: 3 runs of 2, ORCH-2652). Every pass is a step
+    # of this scenario (_sched_once), as in V3-P10 and the W2W scenarios.
+    e.sh(["orch", "automation", "stop"], cwd=e.ws("Reports"))
+    check(e.sh(["orch", "automation", "status"], cwd=e.ws("Reports"))[0] == 1, "the background automation did not stop")
     i = ids(e)
     # the receipt needs a rule back (relay_all only lets Pilatus write to Reports); R17 may have added it already
     cur = (e.rel.admin.call("GET", "/admin/api/rules").json() or {}).get("rules", [])

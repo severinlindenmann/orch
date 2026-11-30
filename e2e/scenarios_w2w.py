@@ -109,6 +109,17 @@ def _allow(n: Net, word: str) -> dict | None:
     return waiting[0]
 
 
+def _work_on_it(n: Net, ws: str, word: str = "Work on it") -> dict:
+    """ORCH-2575: a text that names no ticket here became a ticket of its own with one card (Work on it / No);
+    the person of `ws` answers the one that waits. Until then no helper is started for it."""
+    waiting = [(t, q) for t in n.tickets(ws) if t["status"] == "waiting" for q in t.get("questions") or []
+               if q.get("kind") == "relay:request" and q.get("answer") is None]
+    check(len(waiting) == 1, f"{ws}: one new-request card expected, not {len(waiting)}: {[t['title'] for t, _ in waiting]}")
+    t, q = waiting[0]
+    n.e.person(ws, "answer", t["id"], q["id"], word)
+    return t
+
+
 def _copy(n: Net, mid: str) -> dict:
     """Fernscout's ticket for the hand-over message `mid`."""
     got = [t for t in n.tickets(F) if ((t.get("ext") or {}).get("relay") or {}).get("message") == mid]
@@ -139,8 +150,9 @@ def _hand_over(n: Net, ticket: str, title: str, *checks: str, word: str = "Allow
 
 @scenario("MSG-A", local_only=True)
 def flow_a(e):
-    """A. Message: Management writes Fernscout (text of several lines with quoted code, then a file); Fernscout's
-    person sees the full text in Chat, the helper gets every line in its session, its answer comes back into the
+    """A. Message: Management writes Fernscout (text of several lines with quoted code, then a file). The helper's
+    long text needs a summary (ORCH-2539); at Fernscout it is a new request with a ticket of its own that waits for
+    the person's Work on it (ORCH-2575). Fernscout's person sees the full text in Chat, the helper gets every line in its session, its answer comes back into the
     same conversation and onto Management's ticket; a message on a named ticket reaches that ticket's helper;
     an update note is noted on the ticket it belongs to."""
     n = net(e)
@@ -148,7 +160,17 @@ def flow_a(e):
     notes = ""
     t = e.orchj(M, "ticket", "new", "A: plan the Fernscout release")["id"]
     text = "A1 Hello Fernscout.\nSecond line: look at `scan(path)` in scan.py, it returns None.\nThird line: thanks."
-    mid = e.orchj(M, "relay", "send", i[F], text, "--ticket", t, by="agent:e2e")["id"]
+    # ORCH-2539: a helper's text of more than two lines is refused without a summary, and says how to fix it
+    rc, out, err = e.orch(M, "relay", "send", i[F], text, "--ticket", t, by="agent:e2e", ok=False)
+    check(rc != 0 and "--summary" in (err or out), f"a helper's long text went out with no summary: {rc} {(err or out)[-200:]}")
+    short = "A1 Hello Fernscout: scan() returns None, please look."
+    mid = e.orchj(M, "relay", "send", i[F], text, "--summary", short, "--ticket", t, by="agent:e2e")["id"]
+    text = f"{short}\n\n{text}"  # what goes out: the summary first, then the text as it was
+    n.tick(F)
+    # ORCH-2575: it names no ticket at Fernscout, so it is a ticket of its own there and waits for the person
+    check(not [ln for ln in n.log(F, "prompt") if mid in ln], "a helper took Management's new request before the person's OK")
+    asked = _work_on_it(n, F)
+    check(asked["title"].startswith("From Management: A1 Hello Fernscout"), f"the new request's ticket: {asked['title']}")
     n.tick(F)
     # the person: the whole text in Chat, with where it went
     got = [m for m in n.thread(F, M) if m["id"] == mid]
@@ -209,7 +231,8 @@ def flow_a(e):
     # ORCH-2519 (fixed on develop, 29 Nov): the note shows in both conversations
     check(any(m["id"] == note for m in n.thread(F, M)), "the update note is not in the sender's conversation")
     check(any(m["id"] == note for m in n.thread(M, F)), "the update note is not in the receiver's conversation")
-    return "text (3 lines, quoted code), answer, named ticket, file and update note all arrived by themselves" + notes
+    return ("text (3 lines, quoted code, with its summary) waited for Work on it, then answer, named ticket, file and "
+            "update note all arrived by themselves") + notes
 
 
 @scenario("MSG-B", local_only=True)
