@@ -179,3 +179,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   receiver's own inbox. An allow card answered by a person goes back as that person's allow (before, the other
   workspace refused it and "Always allow" never held); a card answered at a terminal is applied at once. A
   workspace's message passed on to Chat names an answer the Chat helper may send (a plain text, no ticket: ORCH-2513).
+- 2026-11-30 (ORCH-2551): **with several people, a Chat answer to a phone text goes to the person who wrote it.**
+  `orch chat reply --reply-to <message>` sends it to the phones tied to that person only (their other phones get it
+  with the question in one line); without several people, or with no message to answer, it goes to the phones as
+  before. It is the one way to answer in Chat the helper is told, for a helper of any tool inside an orch run.
+- 2026-11-30 (ORCH-2549, ORCH-2550): a result or failure of a handed-over task is shown in the conversation on both
+  sides, a received task says what became of it (Allowed, Not started, Finished, Declined), and a task a standing
+  allow lets through is answered with Delivered. A workspace with no paired phone is told that no phone got its
+  message or question, with the step to pair one; the message still goes out (the admin's subscribers read it).

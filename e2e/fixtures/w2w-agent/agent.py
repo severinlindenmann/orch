@@ -9,7 +9,8 @@ It does only what orch tells a helper in its prompt, so a step orch forgets to t
   workspace sent) is answered with exactly that command, the answer quoting the first words it was shown. A
   text that already is such an answer is not answered again (no ping-pong), and when a result (or a failure)
   of handed-over work is among them nothing is answered: the helper goes on with its own tasks;
-- a text a person wrote in Chat from a phone is answered with the `orch relay send ph_...` line it comes with;
+- a text a person wrote in Chat from a phone is answered with the `orch chat reply ...` line it comes with
+  (ORCH-2551: the one way to answer in Chat; orch sends it to the person who wrote);
 - every open task of the ticket is started and finished with a note; when one was open, a small result file is
   written into the ticket's artifacts folder and added to the last task as its result, the summary is written and the ticket goes to
   Review (what the core skill tells every helper for finished work);
@@ -37,7 +38,7 @@ ARRIVED = re.compile(r"arrived by relay \((m_[a-z0-9]+)(, marked ([a-z]+))?\)")
 WORDS = re.compile(r"each line quoted:(.*?)Answer it:", re.S)
 PHONE = re.compile(
     r"From ([^:|]{1,80}): (.{1,400}?) \(Phone message (m_[a-z0-9]+)\. .{0,200}?"
-    r'To answer in Chat: orch relay send (ph_[a-z0-9]+) "<answer>" --ticket (t_[a-z0-9]+) --reply-to (m_[a-z0-9]+)'
+    r'To answer in Chat: orch chat reply "<answer>" --ticket (t_[a-z0-9]+) --reply-to (m_[a-z0-9]+)'
 )
 MARK = "Answer from "
 
@@ -135,10 +136,10 @@ def main() -> int:
             log("continue", f"{m['id']} {m['marked'] or 'with the result'}: {m['words'][:300]}")
         else:
             answer(log, opts["--name"], m)
-    for who, words, mid, phone, gid, _ in PHONE.findall(prompt):  # a person wrote in Chat from a phone
-        r = orch("relay", "send", phone, f'{MARK}{opts["--name"]} for {who}: I read "{words[:120]}"', "--ticket", gid,
+    for who, words, mid, gid, _ in PHONE.findall(prompt):  # a person wrote in Chat from a phone
+        r = orch("chat", "reply", f'{MARK}{opts["--name"]} for {who}: I read "{words[:120]}"', "--ticket", gid,
                  "--reply-to", mid)
-        log("phone-answer", f"{r.returncode} {phone} {mid} {(r.stderr or r.stdout).strip()[-300:]}")
+        log("phone-answer", f"{r.returncode} {mid} {(r.stderr or r.stdout).strip()[-300:]}")
     tid = os.environ.get("ORCH_TICKET")
     if not tid:
         m = re.search(r"\bt_[a-z0-9]{6,16}\b", prompt)

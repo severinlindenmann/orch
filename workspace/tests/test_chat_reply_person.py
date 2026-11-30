@@ -95,3 +95,17 @@ def test_one_person_keeps_every_phone(proj, run, rel, monkeypatch):
     assert run("chat", "reply", "Twelve.", "--ticket", gid, "--reply-to", ASK)[0] == 0
     assert [m["to"] for m in _texts(rel, n)] == ["phones"]
     assert json.loads(runs.pending_path(proj, gid).read_text())
+
+
+def test_a_helper_of_any_tool_answers_this_way(proj, run, rel, team, monkeypatch):  # noqa: F811
+    """R1.5: the helper is a command. Inside an orch run it answers with orch chat reply whatever tool it
+    is; a person at the terminal still does not."""
+    gid = _ask(proj, run, rel)
+    code, _, err = run("chat", "reply", "Twelve.", "--ticket", gid, "--reply-to", ASK)
+    assert code == 2 and "Only the helper answers with this" in err
+    monkeypatch.setenv("ORCH_RUN", "r_helper0001")
+    monkeypatch.setenv("ORCH_TICKET", gid)
+    n = len(rel.sent)
+    code, _, err = run("chat", "reply", "Twelve.", "--ticket", gid, "--reply-to", ASK)
+    assert code == 0, err
+    assert [m["to"] for m in _texts(rel, n)] == [LEA]
