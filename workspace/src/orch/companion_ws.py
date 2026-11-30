@@ -1,5 +1,5 @@
-"""The workspaces on this computer for orch Companion (ORCH-1722): a list, an additive start and the
-"Start with my Mac" switch.
+"""The workspaces on this computer for orch Companion (ORCH-1722): a list, an additive start, the
+"Start with my Mac" switch and the record card (find a ticket, add a meeting transcript, make a ticket).
 
 orch Companion (the Mac menu bar app) never reads orch's files and never starts or stops anything itself:
 it runs `orch workspace companion ... --json` and shows the answer. Everything it may see is in this
@@ -15,6 +15,11 @@ module, so what leaves orch is decided here:
   retires anything (services.start(..., retire=False)).
 - The switch lives in ORCH_HOME/start-with-mac.json (this computer only). Off by default. The login start runs
   once per boot of the computer, re-reads the switch right before each workspace and never stops anything.
+- The record card: `tickets` hands out only key and title of the open tickets (no note, description, person).
+  `deliver` reads one Markdown file of at most 2 MB that really sits (no link followed out) inside the
+  Companion's own recordings folder, and attaches it through orch's normal attach, secret scan included.
+  `new-ticket` makes a ticket from a typed title. Both are idempotent per recording id
+  (ORCH_HOME/companion-delivered.json for new tickets, the file name meeting-<id>.md for transcripts).
 """
 
 from __future__ import annotations
@@ -27,7 +32,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from orch import addons, config, services
+from orch import addons, config, services, ticketindex, tickets, ticketsearch
 from orch.errors import Refused
 
 V = 1
@@ -42,6 +47,12 @@ MESSAGES = {
     "did_not_start": "Some parts did not start. Open the workspace folder in Terminal and run: orch start",
     "busy": "orch is busy starting or stopping something. Try again in a minute.",
     "no_boot": "orch could not tell when this computer started, so it started nothing by itself.",
+    "unknown_ticket": "That ticket was not found in this workspace.",
+    "bad_file": "orch cannot use that file. It must be a Markdown file in the Companion recordings folder.",
+    "too_big": "That transcript is too big to add. The limit is 2 MB.",
+    "refused": "orch did not add the transcript. It may hold something that must stay private.",
+    "bad_title": "A ticket title needs 3 to 120 characters.",
+    "bad_recording": "That recording is not known to orch Companion.",
     "failed": "orch could not do this. Open Terminal and run: orch doctor",
 }
 
@@ -245,3 +256,157 @@ def at_login() -> dict:
             continue
         results.append(start(wid, switched_on_only=True))
     return {"v": V, "ok": all(r.get("ok") for r in results), "already": False, "results": results}
+
+
+LIST_MAX = 30
+TITLE_CUT = 80
+FILE_MAX = 2 * 1024 * 1024
+REC_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+KEY_RE = re.compile(r"^[A-Za-z0-9]{2,4}-[1-9][0-9]{0,8}$")
+ACTOR = "human:companion"
+HISTORY_LINE = "Meeting transcript added by orch Companion"
+
+
+def _clean(text: object, limit: int) -> str:
+    return "".join(c for c in str(text or "") if c.isprintable() and not 0x80 <= ord(c) <= 0x9F)[:limit]
+
+
+def ticket_list(wid: str, q: str = "") -> dict:
+    """Open tickets (everything not done or dropped), newest change first, at most 30: key and title only."""
+    root = _find(wid)
+    if root is None:
+        return _err("unknown_workspace", id=wid)
+    words = ticketsearch.needle(q)
+    rows = [
+        r
+        for r in ticketindex.rows(root)
+        if r.get("status") not in ("done", "dropped")
+        and isinstance(r.get("key"), str)
+        and ticketsearch.matches(r, str(r.get("title") or "").lower(), words)
+    ]
+    rows.sort(key=lambda r: (r.get("updated_at") or "", r["id"]), reverse=True)
+    out = [{"key": r["key"], "title": _clean(r.get("title"), TITLE_CUT)} for r in rows[:LIST_MAX]]
+    return {"v": V, "ok": True, "tickets": out}
+
+
+def _companion_dir() -> Path:
+    home = os.environ.get("ORCH_COMPANION_HOME")
+    if home:
+        return Path(home)
+    return Path.home() / "Library" / "Application Support" / "orch Companion"
+
+
+def _ticket_id(root: Path, key: str) -> str | None:
+    if not KEY_RE.match(key or ""):
+        return None
+    want = key.upper()
+    for r in ticketindex.rows(root):
+        if str(r.get("key") or "").upper() == want:
+            return r["id"]
+    return None
+
+
+def _read_recording(rec: str, path: str) -> bytes | None:
+    """The file's bytes when it is a regular file inside <Companion folder>/recordings/<rec>/ after every link
+    is resolved; None otherwise. Raises OverflowError when it is over 2 MB."""
+    base = Path(os.path.realpath(_companion_dir() / "recordings" / rec))
+    real = Path(os.path.realpath(path))
+    if real == base or base not in real.parents or not real.is_file():
+        return None
+    with real.open("rb") as f:
+        data = f.read(FILE_MAX + 1)
+    if len(data) > FILE_MAX:
+        raise OverflowError
+    return data
+
+
+def deliver(wid: str, key: str, path: str, rec: str) -> dict:
+    """Attach a meeting transcript to a ticket as meeting-<recording>.md. The same recording again changes
+    nothing and answers "already": true."""
+    root = _find(wid)
+    if root is None:
+        return _err("unknown_workspace", id=wid)
+    if not REC_RE.match(rec or ""):
+        return _err("bad_recording", id=wid)
+    tid = _ticket_id(root, key)
+    if tid is None:
+        return _err("unknown_ticket", id=wid)
+    try:
+        data = _read_recording(rec, path or "")
+    except OverflowError:
+        return _err("too_big", id=wid)
+    except OSError:
+        data = None
+    if data is None or not path.lower().endswith(".md"):
+        return _err("bad_file", id=wid)
+    name = f"meeting-{rec}.md"
+    try:
+        tickets.no_secret(root, {"transcript": data.decode("utf-8")}, "file")
+        res = tickets.attach(root, tid, name, data, ACTOR, exact=name)
+        if not res.get("existed"):
+            tickets.apply_op(
+                root,
+                tid,
+                lambda t: tickets.add_history(t, ACTOR, HISTORY_LINE),
+                by=ACTOR,
+            )
+    except UnicodeDecodeError:
+        return _err("bad_file", id=wid)
+    except Refused:
+        return _err("refused", id=wid)
+    return {"v": V, "ok": True, "id": wid, "ticket": key.upper(), "already": bool(res.get("existed"))}
+
+
+def _delivered_path() -> Path:
+    return addons.home() / "companion-delivered.json"
+
+
+def _delivered() -> dict:
+    try:
+        data = json.loads(_delivered_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    tk = data.get("tickets") if isinstance(data, dict) else None
+    return (
+        {k: v for k, v in tk.items() if isinstance(k, str) and isinstance(v, str)}
+        if isinstance(tk, dict)
+        else {}
+    )
+
+
+def _save_delivered(made: dict) -> None:
+    p = _delivered_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".tmp-", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+        json.dump({"v": V, "tickets": made}, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, p)
+
+
+def new_ticket(wid: str, title: str, rec: str) -> dict:
+    """Make a ticket from a typed title. The same (workspace, recording) again returns the same key."""
+    root = _find(wid)
+    if root is None:
+        return _err("unknown_workspace", id=wid)
+    if not REC_RE.match(rec or ""):
+        return _err("bad_recording", id=wid)
+    clean = (title or "").strip()
+    if not 3 <= len(clean) <= 120 or _clean(clean, 200) != clean:
+        return _err("bad_title", id=wid)
+    slot = f"{wid}:{rec}"
+    try:
+        with services.locked(timeout=30):
+            made = _delivered()
+            key = made.get(slot)
+            if key and _ticket_id(root, key):
+                return {"v": V, "ok": True, "id": wid, "key": key, "already": True}
+            try:
+                t = tickets.create(root, clean, ACTOR)
+            except Refused:
+                return _err("refused", id=wid)
+            made[slot] = t["key"]
+            _save_delivered(made)
+    except Refused:
+        return _err("busy", id=wid)
+    return {"v": V, "ok": True, "id": wid, "key": t["key"], "already": False}

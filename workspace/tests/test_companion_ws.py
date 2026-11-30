@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from orch import addons, cli_workspace, services
+from orch import addons, cli_workspace, services, tickets
 from orch import companion_ws as cw
 
 
@@ -194,3 +194,119 @@ def test_wrong_words_through_the_real_parser_still_answer_json(tmp_path, fake, a
     cli_workspace.dispatch(args, tmp_path)
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] is False and out["message"]
+
+
+# ---- the record card: find a ticket, add a meeting transcript, make a ticket ----
+
+
+@pytest.fixture
+def rec_home(tmp_path, monkeypatch):
+    home = tmp_path / "companion-home"
+    d = home / "recordings" / "rec1"
+    d.mkdir(parents=True)
+    (d / "t.md").write_text("# Meeting\n\nWe talked about the plan.\n", encoding="utf-8")
+    monkeypatch.setenv("ORCH_COMPANION_HOME", str(home))
+    return d
+
+
+def _wid(tmp_path, fake):
+    root = _ws(tmp_path, "w")
+    return root, cw.listing()["workspaces"][0]["id"]
+
+
+def test_ticket_list_filters_limits_and_leaks_only_key_and_title(tmp_path, fake):
+    root, wid = _wid(tmp_path, fake)
+    done = tickets.create(root, "Old finished work", "human:x")
+    tickets.create(root, "Plan the offsite " + "x" * 100, "human:x", fields={"note": "canary-note-1"})
+    for i in range(32):
+        tickets.create(root, f"Filler {i}", "human:x")
+    tickets.patch(root, done["id"], None, json.dumps({"status": "done"}), "human:x")
+    out = cw.ticket_list(wid)
+    assert out["ok"] and len(out["tickets"]) == 30
+    assert all(set(r) == {"key", "title"} for r in out["tickets"])
+    assert "canary" not in json.dumps(out) and "Old finished" not in json.dumps(out)
+    hit = cw.ticket_list(wid, "OFFSITE")["tickets"]
+    assert len(hit) == 1 and len(hit[0]["title"]) == 80
+    assert hit[0]["key"] in [r["key"] for r in cw.ticket_list(wid, hit[0]["key"].lower())["tickets"]]
+    assert cw.ticket_list(wid, "canary-note-1")["tickets"] == []  # only title and key are searched
+    assert cw.ticket_list("f" * 32)["error"] == "unknown_workspace"
+
+
+def test_deliver_happy_path_and_again_changes_nothing(tmp_path, fake, rec_home):
+    root, wid = _wid(tmp_path, fake)
+    t = tickets.create(root, "Weekly", "human:x")
+    res = cw.deliver(wid, t["key"], str(rec_home / "t.md"), "rec1")
+    assert res["ok"] and res["already"] is False
+    saved = tickets.artifacts_dir(root, t["id"]) / "meeting-rec1.md"
+    assert saved.read_text(encoding="utf-8").startswith("# Meeting")
+    lines = [h["text"] for h in tickets.load(root, t["id"])["history"]]
+    assert "Meeting transcript added by orch Companion" in lines
+    rev = tickets.load(root, t["id"])["revision"]
+    again = cw.deliver(wid, t["key"], str(rec_home / "t.md"), "rec1")
+    assert again["ok"] and again["already"] is True
+    assert tickets.load(root, t["id"])["revision"] == rev
+
+
+def test_deliver_refuses_outside_link_big_secret_and_unknown(tmp_path, fake, rec_home):
+    root, wid = _wid(tmp_path, fake)
+    t = tickets.create(root, "Weekly", "human:x")
+    key = t["key"]
+    outside = tmp_path / "outside.md"
+    outside.write_text("hello", encoding="utf-8")
+    assert cw.deliver(wid, key, str(outside), "rec1")["error"] == "bad_file"
+    assert (
+        cw.deliver(wid, key, str(rec_home / ".." / ".." / ".." / "outside.md"), "rec1")["error"] == "bad_file"
+    )
+    (rec_home / "link.md").symlink_to(outside)
+    assert cw.deliver(wid, key, str(rec_home / "link.md"), "rec1")["error"] == "bad_file"
+    (rec_home / "big.md").write_bytes(b"a" * (2 * 1024 * 1024 + 1))
+    assert cw.deliver(wid, key, str(rec_home / "big.md"), "rec1")["error"] == "too_big"
+    (rec_home / "key.md").write_text("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n")
+    res = cw.deliver(wid, key, str(rec_home / "key.md"), "rec1")
+    assert res["error"] == "refused" and "PRIVATE" not in json.dumps(res)
+    assert cw.deliver(wid, "ORCH-9999", str(rec_home / "t.md"), "rec1")["error"] == "unknown_ticket"
+    assert cw.deliver(wid, key, str(rec_home / "t.md"), "../x")["error"] == "bad_recording"
+    assert not (tickets.artifacts_dir(root, t["id"]) / "meeting-rec1.md").exists()
+
+
+def test_new_ticket_is_idempotent_per_recording_and_checks_the_title(tmp_path, fake):
+    root, wid = _wid(tmp_path, fake)
+    res = cw.new_ticket(wid, "  Follow up with the client  ", "recA")
+    assert res["ok"] and res["already"] is False and res["key"]
+    t = tickets.load(root, tickets.resolve(root, res["key"]))
+    assert t["title"] == "Follow up with the client"
+    assert t["history"][0]["by"] == "human:companion"
+    again = cw.new_ticket(wid, "A different title", "recA")
+    assert again["key"] == res["key"] and again["already"] is True
+    assert cw.new_ticket(wid, "Follow up with the client", "recB")["key"] != res["key"]
+    assert len(tickets.list_all(root)) == 2
+    for bad in ("ab", "  ", "x" * 121, "bad\x07title"):
+        assert cw.new_ticket(wid, bad, "recC")["error"] == "bad_title"
+
+
+def test_new_ticket_made_again_when_the_ticket_is_gone(tmp_path, fake, monkeypatch):
+    root, wid = _wid(tmp_path, fake)
+    first = cw.new_ticket(wid, "Something to do", "recA")
+    monkeypatch.setattr(cw, "_ticket_id", lambda r, k: None)
+    assert cw.new_ticket(wid, "Something to do", "recA")["already"] is False
+    assert first["ok"]
+
+
+def test_cli_new_actions_through_the_real_parser(tmp_path, fake, rec_home, capsys):
+    from orch import cli
+
+    root, wid = _wid(tmp_path, fake)
+    p = cli.build_parser()
+
+    def run(*argv):
+        cli_workspace.dispatch(p.parse_args(["workspace", "companion", *argv]), tmp_path)
+        return json.loads(capsys.readouterr().out)
+
+    made = run("new-ticket", wid, "--title", "From the card", "--recording", "rec1")
+    assert made["ok"]
+    assert run("tickets", wid, "--q", "card")["tickets"][0]["key"] == made["key"]
+    out = run(
+        "deliver", wid, "--ticket", made["key"], "--file", str(rec_home / "t.md"), "--recording", "rec1"
+    )
+    assert out["ok"] and out["already"] is False
+    assert run("deliver", wid)["ok"] is False  # missing words: still one JSON answer

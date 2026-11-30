@@ -21,9 +21,16 @@ def add_parsers(sub, common) -> None:
     # orch Companion (the Mac menu bar app) asks here; JSON only, see companion_ws (ORCH-1722)
     c = wsub.add_parser("companion", parents=[common], help=argparse.SUPPRESS)
     # plain strings checked in _companion: a wrong word gets one JSON answer, not argparse's usage text
-    c.add_argument("action", nargs="?", default="", help="list, start, switch or at-login")
+    c.add_argument(
+        "action", nargs="?", default="", help="list, start, switch, at-login, tickets, deliver or new-ticket"
+    )
     c.add_argument("id", nargs="?", help="the workspace id from the list (start, switch)")
     c.add_argument("state", nargs="?", help="switch: on or off")
+    c.add_argument("--q", default="", help="tickets: words in the title or key")
+    c.add_argument("--ticket", default="", help="deliver: the ticket key")
+    c.add_argument("--file", default="", help="deliver: the transcript file")
+    c.add_argument("--recording", default="", help="deliver, new-ticket: the recording id")
+    c.add_argument("--title", default="", help="new-ticket: the title")
 
 
 def _text(res: dict) -> str:
@@ -67,12 +74,12 @@ def _companion(args) -> dict:
 
 
 def _companion_do(args, cw) -> dict:
-    if args.action not in ("list", "start", "switch", "at-login"):
+    if args.action not in ("list", "start", "switch", "at-login", "tickets", "deliver", "new-ticket"):
         return {
             "v": cw.V,
             "ok": False,
             "error": "wrong_call",
-            "message": "Say list, start, switch or at-login.",
+            "message": "Say list, start, switch, at-login, tickets, deliver or new-ticket.",
         }
     if args.action == "list":
         return cw.listing()
@@ -82,6 +89,17 @@ def _companion_do(args, cw) -> dict:
         return cw._err("unknown_workspace")
     if args.action == "start":
         return cw.start(args.id)
+    if args.action == "tickets":
+        return cw.ticket_list(args.id, getattr(args, "q", "") or "")
+    if args.action == "deliver":
+        return cw.deliver(
+            args.id,
+            getattr(args, "ticket", ""),
+            getattr(args, "file", ""),
+            getattr(args, "recording", ""),
+        )
+    if args.action == "new-ticket":
+        return cw.new_ticket(args.id, getattr(args, "title", ""), getattr(args, "recording", ""))
     if args.state not in ("on", "off"):
         return {"v": cw.V, "ok": False, "error": "wrong_call", "message": "Say on or off."}
     return cw.switch(args.id, args.state == "on")
