@@ -633,7 +633,7 @@ async fn deploy_inner(
     }
     Ok(json!({
         "name": name,
-        "url": app_url(st, &m.reach, name),
+        "url": app_url(st, &m.reach, name, &w.id),
         "status": "running",
         "expires_at": expires_at,
         "view_token": view_token,
@@ -726,8 +726,13 @@ fn is_awake(st: &State, a: &AppRow) -> bool {
     a.status != "stopped" && (a.stack == "static" || st.runner.is_alive(&a.name))
 }
 
-/// The address of an app on the listener it is served on.
-fn app_url(st: &State, reach: &str, name: &str) -> String {
+/// The address of an app on the listener it is served on (its own host name when the operator gave it one).
+fn app_url(st: &State, reach: &str, name: &str, workspace: &str) -> String {
+    if reach == "public" {
+        if let Some(h) = st.cfg.host_of(name, workspace) {
+            return format!("{}://{h}", host_scheme(st));
+        }
+    }
     let base = match (reach, &st.cfg.private_url) {
         ("private", Some(u)) => u,
         _ => &st.cfg.public_url,
@@ -739,7 +744,7 @@ pub fn app_json(st: &State, a: &AppRow) -> Value {
     json!({
         "name": a.name, "stack": a.stack, "store": a.store, "public": a.public,
         "reach": a.reach, "auth": !a.public,
-        "status": status_of(st, a), "awake": is_awake(st, a), "url": app_url(st, &a.reach, &a.name),
+        "status": status_of(st, a), "awake": is_awake(st, a), "url": app_url(st, &a.reach, &a.name, &a.workspace),
         "expires_at": a.expires_at, "updated_at": a.updated_at,
     })
 }
@@ -1057,6 +1062,9 @@ fn sanitize_proxied(resp: &mut Response, app: &AppRow) {
 }
 
 async fn handle(st: State, name: String, rest: String, req: Request) -> Response {
+    if let Some(r) = moved_to_own_host(&st, &name, &rest, &req) {
+        return r;
+    }
     let origin_null = req
         .headers()
         .get(header::ORIGIN)
@@ -1314,7 +1322,217 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
     if app.stack == "static" {
         return serve_static(&app, &rest).await;
     }
-    proxy(&st, &app, &rest, &query, req).await
+    proxy(&st, &app, &rest, &query, req, false).await
+}
+
+// ---------- apps on their own host name (ORCH-2646) ----------
+
+/// Cookie that holds a private app's capability on its own host (host-only, never sent to the app).
+const HOST_COOKIE: &str = "orch_app";
+
+/// `https` unless the server itself runs on plain http (tests, a local try-out).
+fn host_scheme(st: &State) -> &'static str {
+    if st.cfg.public_url.starts_with("http://") {
+        "http"
+    } else {
+        "https"
+    }
+}
+
+/// The old address `/a/<name>/...` of an app that has its own host name: a temporary redirect there,
+/// keeping the rest of the path and the query (a `~<cap>` or a token is redeemed on the host).
+fn moved_to_own_host(st: &State, name: &str, rest: &str, req: &Request) -> Option<Response> {
+    let app = visible(
+        db::get_app(&st.db.lock().unwrap(), name).ok().flatten(),
+        req,
+    )?;
+    if app.reach != "public" {
+        return None;
+    }
+    let host = st.cfg.host_of(&app.name, &app.workspace)?;
+    let q = req
+        .uri()
+        .query()
+        .map(|q| format!("?{q}"))
+        .unwrap_or_default();
+    let loc = format!("{}://{host}/{rest}{q}", host_scheme(st));
+    Some(
+        (
+            StatusCode::TEMPORARY_REDIRECT,
+            [
+                (header::LOCATION, loc),
+                (header::CACHE_CONTROL, "no-store".to_string()),
+                (header::REFERRER_POLICY, "no-referrer".to_string()),
+            ],
+        )
+            .into_response(),
+    )
+}
+
+/// Set-Cookie an app on its own host may send: any path and prefix, but host-only (no Domain, so never
+/// a cookie for the parent domain or a sibling) and never an `orch_` name.
+fn host_cookie_allowed(v: &str) -> bool {
+    let mut parts = v.split(';');
+    let cname = parts
+        .next()
+        .unwrap_or("")
+        .split('=')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    !cname.is_empty()
+        && !cname.starts_with("orch_")
+        && !parts.any(|a| {
+            a.split_once('=')
+                .map_or(a, |(k, _)| k)
+                .trim()
+                .eq_ignore_ascii_case("domain")
+        })
+}
+
+/// What a proxied response may not carry on an app's own host.
+fn sanitize_own_host(resp: &mut Response) {
+    let h = resp.headers_mut();
+    // its "cookies" part clears cookies of the whole registrable domain (severin.io and every sibling)
+    h.remove("clear-site-data");
+    let kept: Vec<_> = h
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter(|v| v.to_str().is_ok_and(host_cookie_allowed))
+        .cloned()
+        .collect();
+    h.remove(header::SET_COOKIE);
+    for v in kept {
+        h.append(header::SET_COOKIE, v);
+    }
+}
+
+fn not_here() -> Response {
+    crate::web::notice(
+        404,
+        "link",
+        "This app isn\u{2019}t available",
+        "Check the link or ask the sender for a new one.",
+        false,
+    )
+}
+
+/// A request on an app's own host name: the whole path belongs to the app. Its own origin, so no
+/// sandbox and no CORS answer from here; cookies and storage work. Only apps with reach public, owned by
+/// the workspace the operator named.
+pub async fn serve_host(st: State, ah: crate::config::AppHost, req: Request) -> Response {
+    let app = db::get_app(&st.db.lock().unwrap(), &ah.app)
+        .ok()
+        .flatten()
+        .filter(|a| a.workspace == ah.workspace && a.reach == "public");
+    let Some(app) = app else {
+        return not_here();
+    };
+    let query = req.uri().query().unwrap_or("").to_string();
+    let rest = req.uri().path().trim_start_matches('/').to_string();
+    let mut resp = host_inner(&st, &app, rest, query, req).await;
+    if !app.public {
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
+    }
+    resp
+}
+
+async fn host_inner(
+    st: &State,
+    app: &AppRow,
+    rest: String,
+    query: String,
+    req: Request,
+) -> Response {
+    if app
+        .expires_at
+        .as_deref()
+        .is_some_and(|e| e <= util::now().as_str())
+    {
+        return crate::web::notice(
+            410,
+            "clock",
+            "This app has expired",
+            "It is no longer available. Ask the owner to share it again.",
+            false,
+        );
+    }
+    let mut rest = rest;
+    if !app.public {
+        let Some(cap) = app_cap(st, app) else {
+            return private_page();
+        };
+        // a view token in the address or an old `~<cap>` address: keep it in a host-only cookie and
+        // move to the clean address (temporary, not cached, no referrer)
+        let mut redeem = false;
+        if let Some((c, inner)) = split_cap(&rest) {
+            if !util::ct_eq(c, &cap) {
+                return private_page();
+            }
+            redeem = true;
+            rest = inner.to_string();
+        }
+        let qtoken = query
+            .split('&')
+            .find_map(|p| p.strip_prefix("token="))
+            .map(str::to_string);
+        if let Some(t) = qtoken {
+            let ok = app
+                .view_token_hash
+                .as_deref()
+                .is_some_and(|h| util::ct_eq(&util::sha256_hex(&t), h));
+            if !ok {
+                return private_page();
+            }
+            redeem = true;
+        }
+        if redeem {
+            if req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD {
+                return private_page();
+            }
+            let rest_q: Vec<&str> = query
+                .split('&')
+                .filter(|p| !p.starts_with("token=") && !p.is_empty())
+                .collect();
+            let loc = format!(
+                "/{rest}{}",
+                if rest_q.is_empty() {
+                    String::new()
+                } else {
+                    format!("?{}", rest_q.join("&"))
+                }
+            );
+            let secure = if host_scheme(st) == "https" {
+                "; Secure"
+            } else {
+                ""
+            };
+            let cookie = format!("{HOST_COOKIE}={cap}; HttpOnly; SameSite=Lax; Path=/{secure}");
+            return (
+                StatusCode::FOUND,
+                [
+                    (header::LOCATION, loc),
+                    (header::SET_COOKIE, cookie),
+                    (header::CACHE_CONTROL, "no-store".to_string()),
+                    (header::REFERRER_POLICY, "no-referrer".to_string()),
+                ],
+            )
+                .into_response();
+        }
+        match cookie_value(&req, HOST_COOKIE) {
+            Some(c) if util::ct_eq(&c, &cap) => {}
+            _ => return private_page(),
+        }
+    }
+    if app.status == "stopped" {
+        return paused_page();
+    }
+    if app.stack == "static" {
+        return serve_static(app, &rest).await;
+    }
+    proxy(st, app, &rest, &query, req, true).await
 }
 
 const HOP_BY_HOP: [&str; 8] = [
@@ -1340,7 +1558,14 @@ fn app_authorization(v: &axum::http::HeaderValue) -> bool {
     low.starts_with("bearer ") && !low.contains("orp_") && !low.contains("apv_")
 }
 
-async fn proxy(st: &State, app: &AppRow, rest: &str, query: &str, req: Request) -> Response {
+async fn proxy(
+    st: &State,
+    app: &AppRow,
+    rest: &str,
+    query: &str,
+    req: Request,
+    own_host: bool,
+) -> Response {
     // WebSockets are not forwarded (the proxy speaks plain HTTP request/response)
     if req.headers().contains_key(header::UPGRADE) {
         return crate::web::notice(
@@ -1418,7 +1643,8 @@ async fn proxy(st: &State, app: &AppRow, rest: &str, query: &str, req: Request) 
                 .map(|s| s.trim().to_string())
                 .collect::<Vec<_>>()
         })
-        .filter(|c| !c.is_empty() && !c.starts_with("orch_app_") && !c.starts_with("orch_admin="))
+        // orch's own cookies (private-app tokens and caps, admin) never reach the app
+        .filter(|c| !c.is_empty() && !c.starts_with("orch_"))
         .collect();
     if !others.is_empty() {
         b = b.header(header::COOKIE, others.join("; "));
@@ -1429,7 +1655,11 @@ async fn proxy(st: &State, app: &AppRow, rest: &str, query: &str, req: Request) 
     match st.http.request(r).await {
         Ok(resp) => {
             let mut resp = resp.map(Body::new);
-            sanitize_proxied(&mut resp, app);
+            if own_host {
+                sanitize_own_host(&mut resp);
+            } else {
+                sanitize_proxied(&mut resp, app);
+            }
             // the request stays in flight until the body is done (SSE, long downloads)
             match guard {
                 Some(g) => resp.map(|b| Body::new(Guarded { inner: b, _g: g })),
