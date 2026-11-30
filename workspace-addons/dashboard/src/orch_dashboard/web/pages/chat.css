@@ -2,8 +2,8 @@
    conversation, full height, no page title; messages are the master's thread lines; the message box is the master's
    composer (layout box). Shared parts (day line, file card, message state, status dot) live in the master widgets.css. */
 .page:has(>.chat-frame){padding:0;gap:0}
-.chat-page{--chat-list:344px;display:grid;grid-template-columns:var(--chat-list) minmax(0,1fr);height:calc(100dvh - var(--topbar-height,56px) - var(--live-pad,0px));min-height:480px;overflow:hidden;color:var(--text);font-size:14px}
-.chat-page.chat-with-side{grid-template-columns:var(--chat-list) minmax(0,1fr) var(--panel-width,296px)}
+.chat-page{--chat-list:296px;display:grid;grid-template-columns:var(--chat-list) minmax(0,1fr);height:calc(100dvh - var(--topbar-height,56px) - var(--live-pad,0px));min-height:480px;overflow:hidden;color:var(--text);font-size:14px}
+.chat-page.chat-with-side{grid-template-columns:var(--chat-list) minmax(0,1fr) var(--panel-width,288px)}
 .chat-page.chat-with-side:has(>.pane-side[hidden]){grid-template-columns:var(--chat-list) minmax(0,1fr)}
 .chat-page>.pane-side{border-left:1px solid var(--border);overflow-y:auto;padding:var(--s4)}
 .chat-page *{box-sizing:border-box;min-width:0}
@@ -30,11 +30,11 @@
 .chat-page .chat-search{margin:0 var(--s2) var(--s2);width:calc(100% - 2 * var(--s2));background:var(--bg);border:1px solid var(--border-strong);border-radius:8px;padding:10px 12px;color:var(--text);min-height:44px;flex:none}
 .chat-page .chat-list h2{margin:var(--s4) var(--s2) var(--s1);color:var(--text-muted);font-size:12px;font-weight:500}
 .chat-page .chat-list-rule{width:calc(100% - 2 * var(--s2));margin:var(--s1) var(--s2);border:0;border-top:1px solid var(--border);flex:none}
-.chat-page .chat-list-row{display:flex;align-items:flex-start;gap:12px;width:100%;min-height:56px;flex:none;padding:10px var(--s2);border:0;border-radius:8px;background:transparent;text-align:left}
+.chat-page .chat-list-row{display:flex;align-items:flex-start;gap:12px;width:100%;min-height:56px;flex:none;padding:8px var(--s2);border:0;border-radius:8px;background:transparent;text-align:left}
 .chat-page .chat-list-row:hover,.chat-page .chat-list-row[aria-current=true]{background:var(--surface-2)}
 .chat-page .chat-row-text{flex:1;min-width:0;display:grid;gap:2px}
-.chat-page .chat-row-text strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;font-size:14px;line-height:20px;font-weight:600;overflow-wrap:anywhere}
-.chat-page .chat-row-text small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:16px}
+.chat-page .chat-row-text strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;line-clamp:1;overflow:hidden;font-size:14px;line-height:20px;font-weight:600;overflow-wrap:anywhere}
+.chat-page .chat-row-text small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;line-clamp:1;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:16px}
 .chat-page .chat-row-text .chat-needs-you{color:var(--warning)}
 .chat-page .chat-row-time{display:grid;justify-items:end;gap:6px;font-size:12px;color:var(--text-muted);flex:none}
 .chat-page .count{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--success-soft);color:var(--success);font-size:12px}
@@ -51,9 +51,9 @@
 .chat-page .chat-main{display:flex;flex-direction:column;min-height:0;position:relative;overflow:hidden}
 .chat-page .chat-thread-head{display:grid;gap:var(--s2);padding:var(--s3) var(--s5);border-bottom:1px solid var(--border);flex:none}
 .chat-page .chat-head-top{display:flex;align-items:center;gap:12px;min-height:44px}
-.chat-page .chat-head-text{flex:1;min-width:0}
-.chat-page .chat-head-text h2{font-size:16px;line-height:22px;font-weight:600;overflow-wrap:anywhere;outline-offset:2px}
-.chat-page .chat-head-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;font-size:12px;line-height:16px;color:var(--text-muted)}
+.chat-page .chat-head-text{flex:1 1 140px;min-width:0}
+.chat-page .chat-head-text h2{font-size:16px;line-height:22px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;outline-offset:2px}
+.chat-page .chat-head-meta{display:flex;align-items:center;flex-wrap:nowrap;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;gap:4px 10px;font-size:12px;line-height:16px;color:var(--text-muted)}
 .chat-page .chat-head-meta .btn{min-height:32px}
 .chat-page .chat-head-top>.btn,.chat-page .chat-head-top>.chat-button{flex:none}
 .chat-page .chat-back{display:none}
@@ -74,7 +74,7 @@
 .chat-page .thread-line-body{max-width:80ch;gap:6px}
 .chat-page .thread-line-head{font-size:14px}
 .chat-page .chat-message-text{white-space:pre-wrap;overflow-wrap:anywhere}
-.chat-page .chat-system{align-self:center;border-radius:999px;background:var(--bg);padding:4px 10px;text-align:center;color:var(--text-muted);font-size:12px;overflow-wrap:anywhere}
+.chat-page .chat-system{align-self:center;border-radius:999px;background:var(--surface-2);padding:4px 10px;text-align:center;color:var(--text-muted);font-size:12px;overflow-wrap:anywhere}
 .chat-page .chat-question{display:block;color:var(--info)}
 .chat-page .chat-from-phone{color:var(--info)}
 .chat-page .chat-ws-label{font-size:11px;color:var(--text-muted);padding:1px 6px;border:1px solid var(--border-strong);border-radius:4px;font-weight:400}
@@ -167,7 +167,7 @@
   .chat-page .chat-list{border-right:0}
   .chat-page .chat-back{display:inline-flex;border:0;background:transparent;padding:0 8px 0 0}
   .chat-page .chat-thread-head{padding:var(--s2) var(--s3)}
-  .chat-page .chat-head-top{flex-wrap:nowrap}
+  .chat-page .chat-head-top{flex-wrap:wrap}  /* the buttons go under the title, never squeeze it to one letter (ORCH-2538) */
   /* Status and Start helper stack, so neither is squeezed beside the back link (ORCH-2527). */
   .chat-page .chat-head-meta{flex-direction:column;align-items:flex-start}
   .chat-page .chat-log{padding:var(--s3)}

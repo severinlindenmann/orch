@@ -392,7 +392,7 @@ def allowed(root: Path, msg: dict) -> str | None:
         return None
     kind, key = msg["type"], msg.get("body", {}).get("key")
     tok = msg.get("body", {}).get("allow_token")
-    for g in allows(root)["given"]:
+    for g in live_given(root):
         if g.get("peer") != msg.get("from") or g.get("kind") != kind:
             continue
         if g.get("taken_back_at"):
@@ -418,6 +418,12 @@ def allowed(root: Path, msg: dict) -> str | None:
     return None
 
 
+def live_given(root: Path) -> list[dict]:
+    """The allows this workspace gave that still count: one taken back stays in the file for the history
+    (taken_back_at / taken_back_by, message-standard.md §5.5) but never lets anything in again."""
+    return [g for g in allows(root)["given"] if isinstance(g, dict) and not g.get("taken_back_at")]
+
+
 def give_allow(
     root: Path, mid: str, mode: str, by: str | None = None, via: str | None = None, name: str | None = None
 ) -> dict:
@@ -436,6 +442,7 @@ def give_allow(
         "mode": mode,
         "message_id": mid,
         "used": False,
+        "created_at": tickets.now(),  # the Always list shows when it was given (grants._from_v1)
     }
     if by:
         entry["by"], entry["via"] = who, via
@@ -1214,6 +1221,9 @@ def send_text(
         return msg
     if note:
         msg["view_note"] = note
+    if update in PHONE_CHAT_UPDATES and ticket and to_phone:
+        # before remember(): the line is part of what the phone has, so no second quiet snapshot follows
+        _record_phone_update(root, ticket, text, msg)
     if update and ticket and to_phone and not isinstance(view, dict):  # a light update follows nothing new
         phone_view.remember(root, ticket, to)
     sent_view = msg.get("body", {}).get("ticket_view")
@@ -1268,6 +1278,54 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
         if _unreachable(e):
             raise  # no answer is ambiguous: never sent a third time
         return None
+
+
+# The updates the phone shows as bubbles in a ticket chat (message-standard.md §8: message result / update).
+# Each one sent to the phones is also a chat line of the ticket, with the message id as the line id, so the
+# dashboard's ticket chat shows the same messages as the phone (ORCH-2538) and the phone shows it once (it
+# skips a chat line whose id it already has as a relay message).
+PHONE_CHAT_UPDATES = ("result", "failure", "stopped")
+
+
+SAME_UPDATE_SECONDS = 300
+
+
+def _seconds_since(at) -> float:
+    from datetime import datetime
+
+    try:
+        then = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    except ValueError:
+        return float("inf")
+    if then.tzinfo is None:
+        return float("inf")
+    return (datetime.now(then.tzinfo) - then).total_seconds()
+
+
+def _record_phone_update(root: Path, tid: str, text: str, msg: dict) -> None:
+    """One chat line per message id (a message kept in the outbox goes out later with the same id); a retry
+    with the same id writes nothing. No short line: orch never writes one (the views fold to the first line).
+    Never fails the send (the text is out already)."""
+    mid = _line_mid(msg)
+    if mid is None:
+        return
+
+    def put(t):
+        hist = [e for e in history.lines(root, t) if isinstance(e, dict)]
+        if any(e.get("id") == mid for e in hist):
+            return tickets.NO_WRITE
+        # the same update sent to two phones one by one (two message ids) is one message in the chat
+        last = next((e for e in reversed(hist) if e.get("chat_message") is True), None)
+        if (
+            last is not None
+            and last.get("text") == text
+            and _seconds_since(last.get("at")) < SAME_UPDATE_SECONDS
+        ):
+            return tickets.NO_WRITE
+        tickets.add_history(t, tickets.current_actor(), text, chat=True, mid=mid)
+
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+        tickets.apply_op(root, tid, put, by=tickets.current_actor())
 
 
 def _line_mid(msg: dict) -> str | None:
@@ -4718,7 +4776,7 @@ def may_give_tasks(root: Path, frm: str) -> bool:
     its tasks: a standing delegate allow, shown as "They may give you tasks: Yes (always)")."""
     return any(
         g.get("peer") == frm and g.get("kind") == "delegate" and g.get("mode") == "permanent"
-        for g in allows(root)["given"]
+        for g in live_given(root)
     )
 
 

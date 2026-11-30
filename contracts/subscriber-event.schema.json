@@ -87,7 +87,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 200,
-      "description": "closed: why the workspace closed the question, one plain line (relay-api.md 'Question taken back'), e.g. 'Answered in orch'. Never the answer itself."
+      "description": "closed: why the workspace closed the question, one plain line (relay-api.md 'Question taken back'), e.g. 'Answered in the workspace'. Never the answer itself."
     }
   },
   "allOf": [

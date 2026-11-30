@@ -1454,7 +1454,13 @@ def _always(args, root, out) -> None:
     else:
         if len(args.args) != 1:
             raise Refused("orch relay always take-back <grant id> (see them with: orch relay always)")
-        g = grants.end(root, args.args[0], by)
+        from orch import msgtrust
+
+        # the dashboard's Take back in a chat's info (ORCH-2538): the signed-in page session's one-time grant
+        # is the same proof as a terminal (msgtrust.require_person_via); a helper is refused either way
+        person = msgtrust.require_person_via("taking back an Always", root, by)
+        with msgtrust.as_person(True) if person else contextlib.nullcontext():
+            g = grants.end(root, args.args[0], by)
         out(
             args,
             g,
