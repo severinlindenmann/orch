@@ -676,6 +676,65 @@ def test_hostile_voice_location_attachment_fields(proj, run, new_ticket, conn):
     assert "Location" not in text2 and "SYSTEM" not in text2
 
 
+def test_location_and_pins_in_whole_numbers_read_the_same(proj, run, new_ticket, conn):
+    """ORCH-2517: a phone signs a location and a pin's spot as whole millionths (lat_e6, x_e6); the ticket
+    reads the same as with the older degrees and parts."""
+    tid = new_ticket("T")
+    loc = {"lat_e6": 47050000, "lon_e6": 8310000, "label": "Luzern", "accuracy_m": 12}
+    text = _history_after(proj, run, conn, tid, {"location": loc})
+    assert "Location: 47.05000, 8.31000 (Luzern)" in text
+    assert "https://maps.apple.com/?ll=47.05%2C8.31&q=Luzern" in text
+    south = _history_after(proj, run, conn, tid, {"location": {"lat_e6": -33868800, "lon_e6": -151209300}})
+    assert "Location: -33.86880, -151.20930 - https://maps.apple.com/?ll=-33.8688%2C-151.2093" in south
+    fb = {
+        "artifact_id": "a_000000000000",
+        "artifact_rev": "r1",
+        "verdict": "changes",
+        "pins": [
+            {"n": 1, "anchor": {"type": "image", "x_e6": 420000, "y_e6": 180000}, "text": "Here."},
+            {"n": 2, "anchor": {"type": "image", "x": 0.42, "y": 0.18}, "text": "Older phone."},
+        ],
+    }
+    pins = _history_after(proj, run, conn, tid, {"feedback": fb})
+    assert "1. the picture at 42% across, 18% down: Here." in pins
+    assert "2. the picture at 42% across, 18% down: Older phone." in pins
+
+
+@pytest.mark.parametrize(
+    "loc",
+    [
+        {"lat_e6": 47050000, "lon_e6": 8310000, "lat": 1.0, "lon": 2.0},  # both forms: which one was meant?
+        {"lat_e6": 47050000, "lon": 8.31},
+        {"lat_e6": 47050000.5, "lon_e6": 8310000},  # not a whole number
+        {"lat_e6": "47050000", "lon_e6": "8310000"},
+        {"lat_e6": True, "lon_e6": 8310000},
+        {"lat_e6": 90000001, "lon_e6": 8310000},  # outside the map
+        {"lat_e6": 47050000, "lon_e6": -180000001},
+    ],
+)
+def test_a_location_in_a_wrong_or_mixed_form_is_not_read(proj, run, new_ticket, conn, loc):
+    tid = new_ticket("T")
+    text = _history_after(proj, run, conn, tid, {"text": "ok", "location": loc})
+    assert "Location" not in text and "maps.apple.com" not in text
+
+
+def test_a_pin_in_a_wrong_or_mixed_form_has_no_spot(proj, run, new_ticket, conn):
+    tid = new_ticket("T")
+    fb = {
+        "artifact_id": "a_000000000000",
+        "artifact_rev": "r1",
+        "verdict": "changes",
+        "pins": [
+            {"n": 1, "anchor": {"type": "image", "x_e6": 420000, "y_e6": 180000, "x": 0.9, "y": 0.9}, "text": "a"},
+            {"n": 2, "anchor": {"type": "image", "x_e6": 1000001, "y_e6": 0}, "text": "b"},
+            {"n": 3, "anchor": {"type": "image", "x_e6": 0.5, "y_e6": 0.5}, "text": "c"},
+        ],
+    }
+    text = _history_after(proj, run, conn, tid, {"feedback": fb})
+    assert "1. the picture: a" in text and "2. the picture: b" in text and "3. the picture: c" in text
+    assert "across" not in text
+
+
 def _flaky_blob(monkeypatch, fails):
     """The blob GET raises a transient error `fails` times, then works."""
     from orch import net

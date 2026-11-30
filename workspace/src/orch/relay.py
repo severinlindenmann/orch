@@ -2928,6 +2928,15 @@ def _num(v) -> float | None:
     return float(v) if isinstance(v, int | float) and not isinstance(v, bool) else None
 
 
+def _parts(d: dict, a: str, b: str) -> tuple[float | None, float | None]:
+    """Two phone numbers that are not whole (degrees, a spot on a page): in whole millionths (`lat_e6`), the
+    form a phone signs, or as older phones send them (contracts/msgsig.md, Numbers with a fraction)."""
+    from orch import msgsig  # here, not at the top: it loads the signing library
+
+    x, y = msgsig.numbers(d, a, b)
+    return _num(x), _num(y)
+
+
 PHONE_BLOB_MAX = 25 * 1024 * 1024
 PHONE_TRIES = (
     5  # tries after a transient relay error, and at least PHONE_RETRY_SECONDS since the first failure,
@@ -3044,7 +3053,7 @@ def _pin_line(pin: dict) -> str:
         page = _int_in(a.get("page"), 1, 99999)
         where = f"page {page}" if page else "a page"
     else:
-        x, y = _frac(a.get("x")), _frac(a.get("y"))
+        x, y = map(_frac, _parts(a, "x", "y"))
         where = f"the picture at {x}% across, {y}% down" if x is not None and y is not None else "the picture"
     said = _line(pin.get("text") or pin.get("transcript") or "", 300)
     n = _int_in(pin.get("n"), 1, 50) or "-"
@@ -3121,7 +3130,7 @@ def _describe(root: Path, tid: str, mid: str, who: str, body: dict, final: bool 
     if len(atts) > LISTED:
         lines.append(_more(len(atts) - LISTED, "files"))
     loc = body.get("location")
-    lat, lon = (_num(loc.get("lat")), _num(loc.get("lon"))) if isinstance(loc, dict) else (None, None)
+    lat, lon = _parts(loc, "lat", "lon") if isinstance(loc, dict) else (None, None)
     if lat is not None and lon is not None:
         if -90 <= lat <= 90 and -180 <= lon <= 180:
             label = _line(loc.get("label", ""), 100)

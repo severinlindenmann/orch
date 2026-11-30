@@ -342,6 +342,27 @@ def _is_int(v: Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+E6 = 1_000_000
+
+
+def from_e6(v: Any) -> float | None:
+    """A number a phone wrote in whole millionths (`lat_e6`, `x_e6`: the contract's "Numbers with a
+    fraction") as the number it stands for. Anything but a whole number is no number: None."""
+    return v / E6 if _is_int(v) and abs(v) <= MAX_SAFE_INT else None
+
+
+def numbers(d: dict, *names: str) -> list[float | int | None]:
+    """The numbers `names` of a phone's object in the one form it came in: all as `<name>_e6` (whole
+    millionths, the form a phone signs) or all as `<name>` (older phones, unsigned). A mix of the two is not
+    a form: nothing is read."""
+    whole = any(f"{n}_e6" in d for n in names)
+    if whole and any(n in d for n in names):
+        return [None] * len(names)
+    if whole:
+        return [from_e6(d.get(f"{n}_e6")) for n in names]
+    return [v if isinstance(v, int | float) and not isinstance(v, bool) else None for v in map(d.get, names)]
+
+
 def check_fields(m: dict) -> dict:
     """Field rules of a `msg` signed object; returns it or raises SigError('bad_field')."""
 
