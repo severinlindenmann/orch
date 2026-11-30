@@ -25,6 +25,13 @@ that workspace's open tickets only after a click (`orch workspace companion tick
 new ticket after the call"; the choice is kept as `recordings/<id>/ticket.json`. Return and Esc mean "Not this
 time". With no workspace that takes meetings it offers "Record and keep it on this Mac".
 
+After a call: once the transcript is done it is also written as `recordings/<id>/transcript.md` (0600, Markdown,
+`meetings.swift`); the menu lists the last 3 meetings ("Recent meetings", a click opens the transcript in a small
+window with Show in Finder, Save a copy… and Delete recording and transcript; "Show all in Finder"). When a ticket
+was chosen on the card (or "Make a new ticket after the call") orch puts the transcript on it through
+`orch workspace companion deliver` / `new-ticket` (secret scan, once per recording; `delivered.json` records it).
+`--deliver-once` runs one such round and prints each meeting (tests and support).
+
 Step 3 job: everyone agrees. When a call starts it asks "Record this call in Teams?" (a small window at the top
 right, and the same two answers in its menu). Only "Yes, everyone agreed" opens the gate (`mayRecord`); "Don't
 record", closing the window or no answer records nothing, and the answer ends with the call. `now.json` carries

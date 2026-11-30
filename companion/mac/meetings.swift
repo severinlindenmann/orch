@@ -1,0 +1,307 @@
+// orch Companion: the finished meetings on this Mac (ORCH-1722, owner 30 Nov 2026: "save the transcript on my mac
+// somewhere where i can open it in the companion app" and "i want my transcript to be directly useable inside orch").
+//
+//   recordings/<id>/transcript.md    the transcript as plain Markdown (0600), written once transcript.json is done
+//   recordings/<id>/delivered.json   {"v":1,"ticket","at"} once orch put it on the chosen ticket (or a new one)
+//
+// Everything stays in Companion's own folder. orch puts a transcript on a ticket only through
+// `orch workspace companion deliver | new-ticket` (secret scan, idempotent per recording); Companion never writes
+// into a workspace folder. The workspace itself gets the call through Personal's Meetings as before (pick.json).
+
+import AppKit
+import Foundation
+
+/// One finished meeting as the menu and the window show it.
+struct Meeting: Equatable {
+    let id: String
+    let dir: URL
+    let app: String
+    let started: Date
+    let minutes: Int
+    let transcript: String  // waiting | done | failed | none
+    let workspaces: [String]  // wanted ids it was given to
+    let ticket: String?  // chosen or made ticket
+    let newTicket: Bool
+    let delivered: String?  // the ticket it is on
+    let problem: String?
+}
+
+func meetingWhen(_ d: Date, now: Date = Date()) -> String {
+    let f = DateFormatter()
+    let cal = Calendar.current
+    if cal.isDate(d, inSameDayAs: now) { f.dateFormat = "'Today' HH:mm" }
+    else if let y = cal.date(byAdding: .day, value: -1, to: now), cal.isDate(d, inSameDayAs: y) { f.dateFormat = "'Yesterday' HH:mm" }
+    else { f.dateFormat = "EEE d MMM HH:mm" }
+    return f.string(from: d)
+}
+
+func clockOf(_ seconds: Double) -> String {
+    let s = max(0, Int(seconds))
+    return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%02d:%02d", s / 60, s % 60)
+}
+
+/// transcript.json (done) as Markdown: a title, one line of facts, then "**mm:ss You:** text" lines.
+func transcriptMarkdown(_ o: [String: Any], workspace: String? = nil, ticket: String? = nil) -> String? {
+    guard o["state"] as? String == "done", let lines = o["lines"] as? [[String: Any]] else { return nil }
+    let app = (o["app"] as? String).map { String($0.prefix(40)) } ?? "Call"
+    let started = (o["started"] as? String).flatMap { iso.date(from: $0) }
+    let f = DateFormatter()
+    f.dateFormat = "EEEE d MMMM yyyy, HH:mm"
+    var facts = [started.map { f.string(from: $0) } ?? "", "\(o["minutes"] as? Int ?? 0) min", app]
+    if let w = workspace { facts.append("for \(w)") }
+    if let t = ticket { facts.append("ticket \(t)") }
+    var out = "# \(app) call\n\n\(facts.filter { !$0.isEmpty }.joined(separator: " · "))\n\n"
+    out += "Recorded by orch Companion after you said everyone agreed. You = your microphone, Others = the call.\n\n"
+    for l in lines {
+        guard let t = l["text"] as? String else { continue }
+        let who = (l["who"] as? String) == "me" ? "You" : "Others"
+        let text = t.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        if text.isEmpty { continue }
+        out += "**\(clockOf(l["start"] as? Double ?? 0)) \(who):** \(text)\n\n"
+    }
+    return out
+}
+
+func readObject(_ url: URL, max: Int = 20 << 20) -> [String: Any]? {
+    guard let a = try? FileManager.default.attributesOfItem(atPath: url.path),
+          (a[.type] as? FileAttributeType) == .typeRegular, ((a[.size] as? Int) ?? 0) <= max,
+          let d = try? Data(contentsOf: url) else { return nil }
+    return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+}
+
+func writePrivate(_ dir: URL, _ name: String, _ data: Data) -> Bool {
+    let tmp = dir.appendingPathComponent(".\(name).part")
+    try? FileManager.default.removeItem(at: tmp)
+    guard FileManager.default.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600])
+    else { return false }
+    return rename(tmp.path, dir.appendingPathComponent(name).path) == 0
+}
+
+final class Meetings {
+    let home: URL
+    var names: () -> [String: String] = { [:] }  // wanted id -> workspace name
+    var orchId: (String) -> String? = { _ in nil }  // workspace name -> orch's workspace id
+    var onChange: (() -> Void)?
+    private(set) var list: [Meeting] = []
+    private var delivering = false
+    private let q = DispatchQueue(label: "orch.companion.meetings")
+
+    init(home: URL) { self.home = home }
+
+    var recordings: URL { home.appendingPathComponent("recordings") }
+
+    /// Reads every recording folder (newest first), writes missing transcript.md files and delivers what waits.
+    func refresh() {
+        q.async { [weak self] in
+            guard let self else { return }
+            let names = DispatchQueue.main.sync { self.names() }
+            var out: [Meeting] = []
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: self.recordings.path)) ?? [] {
+                let dir = self.recordings.appendingPathComponent(name)
+                guard let info = readObject(dir.appendingPathComponent("info.json"), max: 65536),
+                      (info["id"] as? String) == name, ["done", "stopped"].contains(info["state"] as? String ?? ""),
+                      let s = info["started"] as? String, let started = iso.date(from: s) else { continue }
+                let t = readObject(dir.appendingPathComponent("transcript.json")) ?? [:]
+                let ws = readPick(dir) ?? []
+                let choice = readTicketChoice(dir)
+                let done = readObject(dir.appendingPathComponent("delivered.json"), max: 4096)
+                let state = t["state"] as? String ?? "none"
+                if state == "done", !FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.md").path),
+                   let md = transcriptMarkdown(t, workspace: ws.first.flatMap { names[$0] },
+                                               ticket: choice?.ticket) {
+                    _ = writePrivate(dir, "transcript.md", Data(md.utf8))
+                }
+                out.append(Meeting(id: name, dir: dir, app: info["app"] as? String ?? "Call", started: started,
+                                   minutes: Int(((info["seconds"] as? Double) ?? 0) / 60 + 0.5), transcript: state,
+                                   workspaces: ws, ticket: (done?["ticket"] as? String) ?? choice?.ticket,
+                                   newTicket: choice?.newTicket ?? false, delivered: done?["ticket"] as? String,
+                                   problem: done?["problem"] as? String))
+            }
+            out.sort { $0.started > $1.started }
+            DispatchQueue.main.async {
+                let changed = out != self.list
+                self.list = out
+                if changed { self.onChange?() }
+                self.deliver()
+            }
+        }
+    }
+
+    /// A finished transcript with a chosen (or a new) ticket and a workspace goes on that ticket, once.
+    func deliver() {
+        guard !delivering, let orch = findOrch() else { return }
+        let names = self.names()
+        let todo = list.filter { $0.transcript == "done" && $0.delivered == nil && ($0.ticket != nil || $0.newTicket) }
+            .compactMap { m -> (Meeting, String)? in
+                guard let w = m.workspaces.first, let n = names[w], let id = orchId(n) else { return nil }
+                return (m, id)
+            }
+        guard !todo.isEmpty else { return }
+        delivering = true
+        q.async { [weak self] in
+            guard let self else { return }
+            for (m, ws) in todo {
+                let md = m.dir.appendingPathComponent("transcript.md")
+                var ticket = m.ticket
+                var problem: String?
+                if ticket == nil {
+                    let f = DateFormatter()
+                    f.dateFormat = "d MMM yyyy HH:mm"
+                    let title = "\(m.app) call \(f.string(from: m.started))"
+                    let a = runOrch(orch, ["new-ticket", ws, "--title", title, "--recording", m.id], timeout: 20)
+                    ticket = a.json?["ok"] as? Bool == true ? a.json?["key"] as? String : nil
+                    if ticket == nil { problem = (a.json?["message"] as? String) ?? "orch did not answer" }
+                }
+                if let t = ticket {
+                    let a = runOrch(orch, ["deliver", ws, "--ticket", t, "--file", md.path, "--recording", m.id], timeout: 20)
+                    if a.json?["ok"] as? Bool != true { problem = (a.json?["message"] as? String) ?? "orch did not answer" }
+                }
+                var o: [String: Any] = ["v": 1, "at": iso.string(from: Date())]
+                if let p = problem { o["problem"] = String(p.prefix(200)) } else if let t = ticket { o["ticket"] = t }
+                if problem == nil, let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) {
+                    _ = writePrivate(m.dir, "delivered.json", d)
+                }
+            }
+            DispatchQueue.main.async { self.delivering = false; self.refresh() }
+        }
+    }
+
+    /// Deletes one meeting from this Mac: audio, transcript and its key. Copies on a ticket or in a workspace stay.
+    func delete(_ m: Meeting, keys: KeyStore) {
+        guard m.dir.deletingLastPathComponent() == recordings, m.dir.lastPathComponent == m.id else { return }
+        keys.remove(m.id)
+        try? FileManager.default.removeItem(at: m.dir)
+        refresh()
+    }
+}
+
+/// The transcript in a small window of Companion (draft C screen 6): facts, the lines, Show in Finder, Save a copy,
+/// Delete recording and transcript.
+final class TranscriptWindow: NSObject {
+    var window: NSWindow?
+    var onDelete: ((Meeting) -> Void)?
+    var names: [String: String] = [:]
+    private var meeting: Meeting?
+
+    func show(_ m: Meeting) {
+        meeting = m
+        window?.close()
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 560),
+                         styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        w.title = "\(m.app) call · \(meetingWhen(m.started))"
+        w.isReleasedWhenClosed = false
+        w.sharingType = .none
+        let text = NSTextView()
+        text.isEditable = false
+        text.textContainerInset = NSSize(width: 14, height: 14)
+        let md = (try? String(contentsOf: m.dir.appendingPathComponent("transcript.md"), encoding: .utf8))
+        text.textStorage?.setAttributedString(render(md ?? waitingWords(m)))
+        let scroll = NSScrollView()
+        scroll.documentView = text
+        scroll.hasVerticalScroller = true
+        text.autoresizingMask = [.width]
+        text.minSize = NSSize(width: 0, height: 0)
+        text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        text.isVerticallyResizable = true
+        let finder = NSButton(title: "Show in Finder", target: self, action: #selector(showInFinder))
+        let copy = NSButton(title: "Save a copy…", target: self, action: #selector(saveCopy))
+        copy.isEnabled = md != nil
+        let del = NSButton(title: "Delete recording and transcript", target: self, action: #selector(askDelete))
+        del.contentTintColor = .systemRed
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let bar = NSStackView(views: [finder, copy, spacer, del])
+        bar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 10, right: 12)
+        let all = NSStackView(views: [scroll, bar])
+        all.orientation = .vertical
+        all.spacing = 0
+        w.contentView = all
+        w.center()
+        window = w
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+    }
+
+    func waitingWords(_ m: Meeting) -> String {
+        switch m.transcript {
+        case "failed": return "# \(m.app) call\n\nThe transcript could not be made. The recording is kept on this Mac."
+        case "none": return "# \(m.app) call\n\nNo transcript yet: no workspace with a transcription service got this call."
+        default: return "# \(m.app) call\n\nThe transcript is being made. It shows here when it is ready."
+        }
+    }
+
+    /// The small Markdown Companion writes (# title, **bold** prefix) as styled text.
+    func render(_ md: String) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
+        for line in md.components(separatedBy: "\n") {
+            if line.hasPrefix("# ") {
+                out.append(NSAttributedString(string: String(line.dropFirst(2)) + "\n",
+                                              attributes: [.font: NSFont.boldSystemFont(ofSize: 18),
+                                                           .foregroundColor: NSColor.labelColor]))
+            } else if line.hasPrefix("**"), let end = line.range(of: ":**") {
+                let head = String(line[line.index(line.startIndex, offsetBy: 2)..<end.lowerBound])
+                out.append(NSAttributedString(string: head + "  ", attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
+                    .foregroundColor: head.hasSuffix("You") ? NSColor.labelColor : NSColor.systemOrange]))
+                out.append(NSAttributedString(string: String(line[end.upperBound...]).trimmingCharacters(in: .whitespaces) + "\n",
+                                              attributes: body))
+            } else {
+                out.append(NSAttributedString(string: line + "\n", attributes: body))
+            }
+        }
+        return out
+    }
+
+    @objc func showInFinder() {
+        guard let m = meeting else { return }
+        let md = m.dir.appendingPathComponent("transcript.md")
+        if FileManager.default.fileExists(atPath: md.path) { NSWorkspace.shared.activateFileViewerSelecting([md]) }
+        else { NSWorkspace.shared.activateFileViewerSelecting([m.dir]) }
+    }
+
+    @objc func saveCopy() {
+        guard let m = meeting, let w = window else { return }
+        let p = NSSavePanel()
+        p.nameFieldStringValue = "\(m.app) call \(meetingWhen(m.started)).md".replacingOccurrences(of: ":", with: ".")
+        p.message = "A folder that syncs (iCloud Drive, Dropbox) sends the copy off this Mac."
+        p.beginSheetModal(for: w) { r in
+            guard r == .OK, let u = p.url else { return }
+            try? FileManager.default.removeItem(at: u)
+            try? FileManager.default.copyItem(at: m.dir.appendingPathComponent("transcript.md"), to: u)
+        }
+    }
+
+    @objc func askDelete() {
+        guard let m = meeting, let w = window else { return }
+        let a = NSAlert()
+        a.messageText = "Delete this recording and its transcript from this Mac?"
+        a.informativeText = m.delivered.map { "The copy on \($0) and in the workspace stay." }
+            ?? "Copies in a workspace stay."
+        a.addButton(withTitle: "Keep it")
+        a.addButton(withTitle: "Delete")
+        a.beginSheetModal(for: w) { [weak self] r in
+            guard r == .alertSecondButtonReturn else { return }
+            self?.window?.close()
+            self?.onDelete?(m)
+        }
+    }
+}
+
+func meetingsSelftest() -> Int {
+    var failed = 0
+    let o: [String: Any] = ["v": 1, "state": "done", "app": "Teams", "started": "2026-11-30T07:00:00Z", "minutes": 42,
+                            "lines": [["start": 0.0, "end": 3.0, "who": "others", "text": "Morning."],
+                                      ["start": 6.5, "end": 9.0, "who": "me", "text": "Yes,\nthe draft."],
+                                      ["start": 7.0, "end": 8.0, "who": "me", "text": "  "]]]
+    let md = transcriptMarkdown(o, workspace: "Pilatus", ticket: "ORCH-1688") ?? ""
+    for want in ["# Teams call", "42 min", "for Pilatus", "ticket ORCH-1688", "**00:00 Others:** Morning.",
+                 "**00:06 You:** Yes, the draft."] where !md.contains(want) {
+        failed += 1; print("FAIL transcript markdown lacks \(want)")
+    }
+    if md.components(separatedBy: "You:**").count != 2 { failed += 1; print("FAIL an empty line is left out") }
+    if transcriptMarkdown(["state": "waiting", "lines": []]) != nil { failed += 1; print("FAIL only a done transcript") }
+    if clockOf(3725) != "1:02:05" { failed += 1; print("FAIL clock") }
+    print(failed == 0 ? "ok   transcripts become Markdown on this Mac" : "FAIL meetings")
+    return failed
+}

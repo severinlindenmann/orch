@@ -208,6 +208,7 @@ func selftest() -> Int32 {
     }
     run("idle stays idle", [(0, nil), (100, nil)], [false, false], .idle)
     failed += updaterSelftest()
+    failed += meetingsSelftest()
     failed += transcribeSelftest()
     print(failed == 0 ? "selftest passed" : "selftest FAILED: \(failed)")
     return failed == 0 ? 0 : 1
@@ -841,6 +842,62 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         return a
     }()
     let offerItem = NSMenuItem(title: "Offer to record calls", action: #selector(menuOffer), keyEquivalent: "")
+    lazy var meetings: Meetings = {
+        let m = Meetings(home: watcher.home.url)
+        m.names = { [weak self] in self?.watcher.home.names() ?? [:] }
+        m.orchId = { [weak self] n in self?.workspaces.id(named: n) }
+        m.onChange = { [weak self] in self?.refreshMeetings() }
+        return m
+    }()
+    let transcriptWindow = TranscriptWindow()
+    let meetingsAnchor = NSMenuItem.separator()
+    var meetingItems: [NSMenuItem] = []
+
+    /// Recent meetings (the last 3) right above the workspaces, as in draft C: two lines each, a click opens it.
+    func refreshMeetings() {
+        guard let menu = item.menu else { return }
+        meetingItems.forEach { menu.removeItem($0) }
+        meetingItems = []
+        let names = watcher.home.names()
+        var rows: [NSMenuItem] = []
+        if !meetings.list.isEmpty {
+            let h = NSMenuItem(title: "Recent meetings", action: nil, keyEquivalent: "")
+            h.isEnabled = false
+            rows.append(h)
+        }
+        for (i, m) in meetings.list.prefix(3).enumerated() {
+            let ws = m.workspaces.first.flatMap { names[$0] }
+            let second: String
+            if let t = m.delivered { second = "\(meetingWhen(m.started)) · \(m.app) · on \(t)" }
+            else if m.transcript == "done", m.ticket != nil || m.newTicket { second = "\(meetingWhen(m.started)) · Not delivered to \(ws ?? "the workspace") yet" }
+            else if m.transcript == "waiting" { second = "\(meetingWhen(m.started)) · Transcribing…" }
+            else if m.transcript == "none" { second = "\(meetingWhen(m.started)) · Kept on this Mac" }
+            else { second = "\(meetingWhen(m.started)) · \(m.app)\(ws.map { " · for \($0)" } ?? "")" }
+            let t = NSMutableAttributedString(string: "\(m.app) call · \(m.minutes) min\n",
+                                              attributes: [.font: NSFont.menuFont(ofSize: 13)])
+            t.append(NSAttributedString(string: second, attributes: [.font: NSFont.menuFont(ofSize: 11),
+                                                                     .foregroundColor: NSColor.secondaryLabelColor]))
+            let it = NSMenuItem(title: "\(m.app) call", action: #selector(menuOpenMeeting(_:)), keyEquivalent: "")
+            it.attributedTitle = t
+            it.tag = i
+            it.target = self
+            rows.append(it)
+        }
+        if !meetings.list.isEmpty {
+            let all = NSMenuItem(title: "Show all in Finder", action: #selector(menuAllMeetings), keyEquivalent: "")
+            all.target = self
+            rows.append(all)
+        }
+        let at = menu.index(of: meetingsAnchor)
+        for (k, r) in rows.enumerated() { menu.insertItem(r, at: at + 1 + k) }
+        meetingItems = rows
+    }
+
+    @objc func menuOpenMeeting(_ m: NSMenuItem) {
+        guard m.tag < meetings.list.count else { return }
+        transcriptWindow.show(meetings.list[m.tag])
+    }
+    @objc func menuAllMeetings() { NSWorkspace.shared.activateFileViewerSelecting([meetings.recordings]) }
     let setup = SetupWindow()
     let updater = Updater()
     let updateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -939,6 +996,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         menu.addItem(transcriptItem)
         tryAgainItem.target = self
         menu.addItem(tryAgainItem)
+        menu.addItem(meetingsAnchor)  // recent meetings go right below it
         menu.addItem(wsAnchor)  // the workspace rows go right above it
         let perm = NSMenuItem(title: "Permissions…", action: #selector(menuSetup), keyEquivalent: "")
         perm.target = self
@@ -959,6 +1017,9 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         watcher.onPick = { [weak self] in self?.showPick() }
         watcher.start()
         refresh(watcher.menuWords)
+        transcriptWindow.onDelete = { [weak self] m in guard let self else { return }; self.meetings.delete(m, keys: self.watcher.keys) }
+        meetings.refresh()
+        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.meetings.refresh() }
         updater.onStatus = { [weak self] s in self?.updateItem.title = s }
         updater.busy = { [weak self] in self?.watcher.inCall ?? false }
         updater.start()
@@ -1040,6 +1101,23 @@ let watcher = Watcher(source: source)
 watcher.fakeAudio = args.contains("--fake-audio")
 if args.contains("--headless"), let dir = ProcessInfo.processInfo.environment["ORCH_COMPANION_TEST_KEYS"], !dir.isEmpty {
     watcher.keys = FileKeyStore(dir: URL(fileURLWithPath: dir))
+}
+// Tests and support: one round of meetings (transcript.md, delivery to the chosen ticket), then the list as text.
+if args.contains("--deliver-once") {
+    let m = Meetings(home: Home().url)
+    var rows: [WorkspaceRow] = []
+    if let orch = findOrch(), let j = runOrch(orch, ["list"], timeout: 20).json,
+       let d = try? JSONSerialization.data(withJSONObject: j) { rows = parseWorkspaceList(d) ?? [] }
+    let home = Home()
+    m.names = { home.names() }
+    m.orchId = { n in let r = rows.filter { $0.name == n }; return r.count == 1 ? r[0].id : nil }
+    m.refresh()
+    for _ in 0..<200 {  // up to 20 s: refresh, deliver, refresh again
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        if !m.list.isEmpty, m.list.allSatisfy({ $0.delivered != nil || $0.transcript != "done" || ($0.ticket == nil && !$0.newTicket) }) { break }
+    }
+    for x in m.list { print("\(x.id) \(x.transcript) \(x.delivered ?? "-")") }
+    exit(0)
 }
 if args.contains("--headless") {
     // Tests only: shorter pieces, retries and polls.
