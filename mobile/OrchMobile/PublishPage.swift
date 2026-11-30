@@ -24,6 +24,14 @@ struct PublishLink: Equatable, Sendable {
         guard let blob = b.url else { return nil }
         self.blobURL = blob; self.key = key
     }
+    /// A published file's address (`/f/<id>`) whether or not its key came with it (ORCH-2540): without the key
+    /// it can not open anywhere, so the viewer says so instead of offering Safari.
+    static func isPublishedFile(_ url: URL) -> Bool {
+        guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.scheme == "https" || c.scheme == "http",
+              c.host?.isEmpty == false else { return false }
+        let parts = c.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        return parts.count == 2 && parts[0] == "f" && validId(parts[1])   // exactly /f/<id>: /f/help/docs is some other site
+    }
     private static func validId(_ s: String) -> Bool {
         !s.isEmpty && s.count <= 64 && s.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
     }

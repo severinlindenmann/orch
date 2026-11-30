@@ -187,3 +187,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   sides, a received task says what became of it (Allowed, Not started, Finished, Declined), and a task a standing
   allow lets through is answered with Delivered. A workspace with no paired phone is told that no phone got its
   message or question, with the step to pair one; the message still goes out (the admin's subscribers read it).
+- 2026-11-30 (ORCH-2540, issue 3547): a file link a workspace shared opens on its own paired phone with its key.
+  The owner chose to send the key in the ticket view to the paired phone (the relay keeps it encrypted at rest and
+  its admin could read it) over sealing it for the phone. Ticket files, other workspaces and groups still never
+  get the key; app links keep their token at home.

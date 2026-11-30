@@ -77,6 +77,12 @@ final class PublishVectorTests: XCTestCase {
         XCTAssertNil(PublishLink(URL(string: "https://publish.example.org/f/abc123#k=short")!), "short key")
         XCTAssertNil(PublishLink(URL(string: "https://publish.example.org/a/shop/?token=x")!), "an app is not a file")
         XCTAssertNil(PublishLink(URL(string: "ftp://publish.example.org/f/abc#k=\(key)")!))
+        // ORCH-2540: the workspace now sends its own shared links with the key; one without it is still known as a shared file
+        XCTAssertTrue(PublishLink.isPublishedFile(URL(string: "https://publish.example.org/f/abc123#k=\u{2026}")!))
+        XCTAssertNil(PublishLink(URL(string: "https://publish.example.org/f/abc123#k=\u{2026}")!), "the kept-out key mark is no key")
+        XCTAssertFalse(PublishLink.isPublishedFile(URL(string: "https://publish.example.org/a/shop/")!))
+        XCTAssertFalse(PublishLink.isPublishedFile(URL(string: "https://github.com/x/pull/1")!))
+        XCTAssertFalse(PublishLink.isPublishedFile(URL(string: "https://example.org/f/help/documentation")!))
     }
     func testFetcherMapsStatusAndDecrypts() async throws {
         let c = try json("publish-blob-v1")["good"] as! [String: Any]
