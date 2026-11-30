@@ -330,11 +330,24 @@ HELPER_WORDS = {
 }
 
 
+def _waits_while_working(waits: list[dict]) -> bool:
+    """Report r-1130-1252-ws: the live screen said "working" (it only turns idle on the helper's next hook) while
+    the ticket waited for a person's answer or for a ticket, a time or a pull request. An open question always
+    wins; the other waits win unless the helper runs a command of its own right now."""
+    if any(w.get("kind") == "person" and w.get("ref") for w in waits):
+        return True
+    if any(w.get("kind") == "command" for w in waits):
+        return False
+    return any(w.get("kind") in ("time", "ticket", "pr", "external") for w in waits)
+
+
 def helper_state(sig: str, waits: list[dict], idle_seconds: int | None) -> dict | None:
     """The ONE state of a helper that every page shows (Home, the ticket page, Focus): a key, its word and a
     plain detail line. None when no helper runs (signal none or ended)."""
     if sig in ("none", "ended"):
         return None
+    if sig == "working" and _waits_while_working(waits):
+        sig = "waiting"  # the screen still says working (a hook that never fired): the ticket's own waits win
     detail = ""
     if sig == "stale":
         key, detail = "stuck", "No update for a while"
