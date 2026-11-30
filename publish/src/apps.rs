@@ -304,6 +304,9 @@ async fn start_and_check(
             return Ok(());
         }
         if Instant::now() > deadline {
+            if !st.runner.is_alive(key) {
+                ended = Some(st.runner.exit_code(key));
+            }
             break;
         }
         tokio::time::sleep(Duration::from_millis(poll_ms)).await;
@@ -312,8 +315,8 @@ async fn start_and_check(
     st.runner.stop(key).await;
     let log = std::fs::read_to_string(st.cfg.log_path(name)).unwrap_or_default();
     let mut out = util::tail(&log, 4000);
-    if let Some(code) = ended {
-        let code = code.map_or("no exit code".to_string(), |c| format!("exit code {c}"));
+    if let Some(code) = &ended {
+        let code = code.as_deref().unwrap_or("no exit code");
         let quiet = if log.trim().is_empty() {
             " It wrote nothing to its log."
         } else {
@@ -546,8 +549,10 @@ async fn deploy_inner(
         port = choose_port(st)?;
         if let Err(f) = start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await
         {
-            let why = if f.ended {
-                "The app stopped right after it started: check that the image runs your server."
+            let why = if f.ended && m.stack == "docker" {
+                "The app stopped by itself before it answered its health check: check that the image runs your server."
+            } else if f.ended {
+                "The app stopped by itself before it answered its health check."
             } else if container_mode() {
                 "The app did not answer its health check. Does the app listen on $HOST (not 127.0.0.1)?"
             } else {
@@ -1323,15 +1328,16 @@ const HOP_BY_HOP: [&str; 8] = [
     "upgrade",
 ];
 
-/// True when an Authorization value holds one of this server's own keys (a workspace key `orp_` or an
-/// app view key `apv_`): those never reach an app. Any other value is the app's own (an API key its
-/// phone app sends) and is passed on.
-fn carries_orch_token(v: &axum::http::HeaderValue) -> bool {
+/// True when an app may receive this Authorization value: a `Bearer` value (an API key its phone app
+/// sends) that holds none of this server's own keys (workspace `orp_`, app view `apv_`, in any case).
+/// Basic and Digest never pass: a browser keeps those per origin, and every app shares this origin, so
+/// one app could ask for another app's saved login.
+fn app_authorization(v: &axum::http::HeaderValue) -> bool {
     let Ok(s) = v.to_str() else {
-        return true; // not text: not something an app can check either
+        return false;
     };
-    s.split(|c: char| c.is_whitespace() || c == ',' || c == ':' || c == '=')
-        .any(|w| w.starts_with("orp_") || w.starts_with("apv_"))
+    let low = s.to_ascii_lowercase();
+    low.starts_with("bearer ") && !low.contains("orp_") && !low.contains("apv_")
 }
 
 async fn proxy(st: &State, app: &AppRow, rest: &str, query: &str, req: Request) -> Response {
@@ -1393,7 +1399,7 @@ async fn proxy(st: &State, app: &AppRow, rest: &str, query: &str, req: Request) 
         if k == header::HOST
             || HOP_BY_HOP.contains(&n)
             || k == header::COOKIE
-            || (k == header::AUTHORIZATION && carries_orch_token(v))
+            || (k == header::AUTHORIZATION && !app_authorization(v))
             || n.starts_with("x-orch-")
         {
             continue;

@@ -419,7 +419,10 @@ async fn apps_failed_health_keeps_old_version() {
     let (msg, out) = (msg.as_str().unwrap(), out.as_str().unwrap());
     assert!(out.contains("crash-output"));
     // it ended by itself: the refusal says so, with its exit code
-    assert!(msg.contains("stopped right after it started"), "{msg}");
+    assert!(
+        msg.contains("stopped by itself before it answered"),
+        "{msg}"
+    );
     assert!(msg.ends_with("The old version is still running."), "{msg}");
     assert!(out.contains("(exit code 3)"), "{out}");
     assert_eq!(
@@ -529,7 +532,11 @@ async fn apps_proxy_strips_orch_credentials() {
     // this server's own keys never do, in whatever scheme they come
     for (sent, passed) in [
         ("Bearer gps_k3y", true),
-        ("Basic dXNlcjpwdw==", true),
+        ("bearer gps_k3y", true),
+        ("Basic dXNlcjpwdw==", false),
+        ("Digest username=\"u\"", false),
+        ("Bearer x.APV_view", false),
+        ("Bearer \"orp_x\"", false),
         ("Bearer apv_view", false),
         ("Token orp_secret", false),
         ("orp_secret", false),
