@@ -22,7 +22,10 @@ def add_parsers(sub, common) -> None:
     c = wsub.add_parser("companion", parents=[common], help=argparse.SUPPRESS)
     # plain strings checked in _companion: a wrong word gets one JSON answer, not argparse's usage text
     c.add_argument(
-        "action", nargs="?", default="", help="list, start, switch, at-login, tickets, deliver or new-ticket"
+        "action",
+        nargs="?",
+        default="",
+        help="list, start, switch, at-login, tickets, deliver, new-ticket, remotes or send",
     )
     c.add_argument("id", nargs="?", help="the workspace id from the list (start, switch)")
     c.add_argument("state", nargs="?", help="switch: on or off")
@@ -30,6 +33,7 @@ def add_parsers(sub, common) -> None:
     c.add_argument("--ticket", default="", help="deliver: the ticket key")
     c.add_argument("--file", default="", help="deliver: the transcript file")
     c.add_argument("--recording", default="", help="deliver, new-ticket: the recording id")
+    c.add_argument("--to", default="", help="send: the name of the workspace on the other computer")
     c.add_argument("--title", default="", help="new-ticket: the title")
 
 
@@ -74,12 +78,22 @@ def _companion(args) -> dict:
 
 
 def _companion_do(args, cw) -> dict:
-    if args.action not in ("list", "start", "switch", "at-login", "tickets", "deliver", "new-ticket"):
+    if args.action not in (
+        "list",
+        "start",
+        "switch",
+        "at-login",
+        "tickets",
+        "deliver",
+        "new-ticket",
+        "remotes",
+        "send",
+    ):
         return {
             "v": cw.V,
             "ok": False,
             "error": "wrong_call",
-            "message": "Say list, start, switch, at-login, tickets, deliver or new-ticket.",
+            "message": "Say list, start, switch, at-login, tickets, deliver, new-ticket, remotes or send.",
         }
     if args.action == "list":
         return cw.listing()
@@ -95,6 +109,15 @@ def _companion_do(args, cw) -> dict:
         return cw.deliver(
             args.id,
             getattr(args, "ticket", ""),
+            getattr(args, "file", ""),
+            getattr(args, "recording", ""),
+        )
+    if args.action == "remotes":
+        return cw.remotes(args.id)
+    if args.action == "send":
+        return cw.send(
+            args.id,
+            getattr(args, "to", ""),
             getattr(args, "file", ""),
             getattr(args, "recording", ""),
         )
