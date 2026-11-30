@@ -1062,7 +1062,7 @@ fn sanitize_proxied(resp: &mut Response, app: &AppRow) {
 }
 
 async fn handle(st: State, name: String, rest: String, req: Request) -> Response {
-    if let Some(r) = moved_to_own_host(&st, &name, &rest, &req) {
+    if let Some(r) = moved_to_own_host(&st, &name, &req) {
         return r;
     }
     let origin_null = req
@@ -1341,7 +1341,7 @@ fn host_scheme(st: &State) -> &'static str {
 
 /// The old address `/a/<name>/...` of an app that has its own host name: a temporary redirect there,
 /// keeping the rest of the path and the query (a `~<cap>` or a token is redeemed on the host).
-fn moved_to_own_host(st: &State, name: &str, rest: &str, req: &Request) -> Option<Response> {
+fn moved_to_own_host(st: &State, name: &str, req: &Request) -> Option<Response> {
     let app = visible(
         db::get_app(&st.db.lock().unwrap(), name).ok().flatten(),
         req,
@@ -1350,12 +1350,18 @@ fn moved_to_own_host(st: &State, name: &str, rest: &str, req: &Request) -> Optio
         return None;
     }
     let host = st.cfg.host_of(&app.name, &app.workspace)?;
+    // the path as the browser sent it (still percent-encoded), minus `/a/<name>`
+    let raw = req.uri().path();
+    let after = raw
+        .strip_prefix("/a/")
+        .and_then(|r| r.find('/').map(|i| &r[i + 1..]))
+        .unwrap_or("");
     let q = req
         .uri()
         .query()
         .map(|q| format!("?{q}"))
         .unwrap_or_default();
-    let loc = format!("{}://{host}/{rest}{q}", host_scheme(st));
+    let loc = format!("{}://{host}/{after}{q}", host_scheme(st));
     Some(
         (
             StatusCode::TEMPORARY_REDIRECT,
@@ -1407,6 +1413,24 @@ fn same_origin_write(req: &Request, origin: &str) -> bool {
     }
     h.get("sec-fetch-site")
         .is_none_or(|v| v.as_bytes() == b"same-origin" || v.as_bytes() == b"none")
+}
+
+/// `%XX` decoded; None for a broken escape or bytes that are not UTF-8.
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(h, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// What a proxied response may not carry on an app's own host.
@@ -1555,7 +1579,11 @@ async fn host_inner(
         return paused_page();
     }
     if app.stack == "static" {
-        return serve_static(app, &rest).await;
+        // files by their decoded names, as under /a/<name>/ (serve_static refuses `..` and dot names after this)
+        let Some(path) = percent_decode(&rest) else {
+            return text(404, "Not found.");
+        };
+        return serve_static(app, &path).await;
     }
     proxy(st, app, &rest, &query, req, true).await
 }

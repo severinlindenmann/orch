@@ -100,6 +100,7 @@ async fn static_app_on_its_own_host_has_no_sandbox_and_nothing_of_publish() {
             ("app.toml", OPEN_TOML),
             ("index.html", "<h1>hi</h1>"),
             ("v1/apps", "mine"),
+            ("my file.txt", "spaced"),
         ],
         "",
     )
@@ -131,6 +132,19 @@ async fn static_app_on_its_own_host_has_no_sandbox_and_nothing_of_publish() {
     assert_eq!(r.status, 307);
     assert_eq!(r.headers["location"], format!("https://{HOST}/x/y?q=1"));
     assert_eq!(r.headers["cache-control"], "no-store");
+    // escapes stay escapes (a %3F is not a query, a %23 not a fragment)
+    let r = call(&t.public, "GET", "/a/site/a%3Fb%23c%25d%C3%A4", &[], vec![]).await;
+    assert_eq!(
+        r.headers["location"],
+        format!("https://{HOST}/a%3Fb%23c%25d%C3%A4")
+    );
+    // file names with escapes are found on the host; an escaped .. is still refused
+    let p = on_host(&t, "GET", "/my%20file.txt", &[]).await;
+    assert_eq!(p.text(), "spaced");
+    assert_eq!(
+        on_host(&t, "GET", "/%2e%2e/app.toml", &[]).await.status,
+        404
+    );
     // other apps on the shared host stay sandboxed under /a/
     let other = OPEN_TOML.replace("site", "other");
     deploy(
@@ -270,9 +284,16 @@ async fn private_app_on_its_own_host_uses_a_host_only_cookie() {
     )
     .await;
     assert_eq!(r2.status, 200, "{}", r2.text());
-    if r2.json()["view_token"].as_str().is_some_and(|n| n != tok) {
-        assert_eq!(on_host(&t, "GET", "/", &[("cookie", &c)]).await.status, 401);
-    }
+    let new = r2.json()["view_token"].as_str().unwrap().to_string();
+    assert_ne!(new, tok);
+    assert_eq!(on_host(&t, "GET", "/", &[("cookie", &c)]).await.status, 401);
+    let r = on_host(&t, "GET", &format!("/?token={new}"), &[]).await;
+    let c2 = r.headers["set-cookie"].to_str().unwrap();
+    let c2 = c2.split(';').next().unwrap().to_string();
+    assert_eq!(
+        on_host(&t, "GET", "/", &[("cookie", &c2)]).await.status,
+        200
+    );
 }
 
 const COOKIE_APP: &str = r#"import os, json
