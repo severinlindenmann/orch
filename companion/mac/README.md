@@ -12,6 +12,34 @@ It talks to orch only through files in its own folder `~/Library/Application Sup
 - `wanted/<id>.json`: a workspace that wants calls renews its file on each look (Personal's orch Companion way
   in). With no file younger than 2 min Companion does nothing ("inactive"); files older than a day are removed.
 
+Since ORCH-1722 (owner's overhaul of 30 Nov 2026, draft C "Card first"): Companion watches for calls by itself
+while "Offer to record calls" is on in its menu (on by default); a workspace no longer has to want calls first.
+Call apps: Teams, Zoom, Webex, FaceTime, Slack, Discord, WhatsApp (a helper process counts for its app). Browsers
+(Chrome, Arc, Safari, Edge, Firefox, Brave) count too: when the front tab's title names Google Meet, Teams, Zoom or
+Webex (read through the Mac's Automation permission, only the title, at most every 10 s) the card says "Record
+this Google Meet call in Chrome?", otherwise "Chrome is using your microphone. Record this call?"; "Not today for
+Chrome" keeps that browser quiet until midnight. A call ends 30 s after the microphone was last used (8 s with
+`--fake-input`). The question is a card at the top right (`card.swift`): never takes the focus, left out of screen
+sharing (sharingType none), "For" = a workspace that takes meetings or "Only this Mac", "Ticket" opens a search of
+that workspace's open tickets only after a click (`orch workspace companion tickets`, key and title only) or "Make a
+new ticket after the call"; the choice is kept as `recordings/<id>/ticket.json`. Return and Esc mean "Not this
+time". With no workspace that takes meetings it offers "Record and keep it on this Mac".
+
+After a call: once the transcript is done it is also written as `recordings/<id>/transcript.md` (0600, Markdown,
+`meetings.swift`); the menu lists the last 3 meetings ("Recent meetings", a click opens the transcript in a small
+window with Show in Finder, Save a copy… and Delete recording and transcript; "Show all in Finder"). When a ticket
+was chosen on the card (or "Make a new ticket after the call") orch puts the transcript on it through
+`orch workspace companion deliver` / `new-ticket` (secret scan, once per recording; `delivered.json` records it).
+When a transcript becomes ready the "Transcript ready" card (draft C) shows Recorded / Delivered / Ticket and
+offers Open, Put on a ticket… and Make a ticket while it has none (`--render-ready out.png` draws it).
+"Check connection" (menu) shows four lines without recording or starting anything: orch on this Mac, Microphone
+and call sound, the transcription service (one GET of its `/v1/health`, no key), and each workspace that takes
+meetings; `--check-connection [out.png]` prints them (and draws the card).
+A paired workspace on another computer (relay, chosen on the card as "<name> (via <workspace here>)") gets the
+transcript through `orch workspace companion send` once (`sent.json`). A failed delivery or send waits 1 min, 5 min,
+30 min, then an hour before the next try.
+`--deliver-once` runs one such round and prints each meeting (tests and support).
+
 Step 3 job: everyone agrees. When a call starts it asks "Record this call in Teams?" (a small window at the top
 right, and the same two answers in its menu). Only "Yes, everyone agreed" opens the gate (`mayRecord`); "Don't
 record", closing the window or no answer records nothing, and the answer ends with the call. `now.json` carries
@@ -44,7 +72,14 @@ Build: `companion/mac/build.sh [out-dir]` (ad-hoc signed, for tests). Release: `
 with the Developer ID certificate (hardened runtime, `entitlements.plist`), notarizes with the App Store Connect
 key, staples, and makes `orch-Companion-X.Y.Z.dmg` (what people download: open it, drag orch Companion to
 Applications; layout in `dmg_settings.py`, background drawn by `dmg_background.py`, packed by `dmg.sh`) and
-`orch-Companion-X.Y.Z.zip` (what the update downloads); both go on the release; the inputs come from Proton Pass and are listed at the top of the script.
+`orch-Companion-X.Y.Z.zip` (what the update downloads); both go on the release (`gh release create
+companion-vX.Y.Z --latest=false`, so orch's own releases stay "Latest"). It also writes `companion-latest.json`,
+the small file an installed Companion reads first: upload it last, to the fixed release `companion-latest`
+(`gh release upload companion-latest companion-latest.json --clobber`), after the new release has its zip. A
+download from github.com is not counted against GitHub's hourly limit for API asks without a sign-in, which a busy
+Mac uses up. The API's release list is asked as well, so a file that was not updated never hides a newer release;
+when GitHub refuses that ask, the file's answer stands ("Up to date"), and only when both fail the menu says why
+(no internet, GitHub is busy, could not look) and tries again in an hour. Either way the signature check decides; the inputs come from Proton Pass and are listed at the top of the script.
 Checks: `orch-companion --selftest` (call state machine), `--diagnose [secs]` (every audio process with its bundle
 id and microphone state: use it on a Mac with Teams to see which process holds the microphone in a call),
 `--fake-audio` (two sine tones instead of microphone and tap), `--render-ask out.png` / `--render-setup out.png` (the question / the first-run window as a picture, never shown), `--headless --fake-input FILE` with lines

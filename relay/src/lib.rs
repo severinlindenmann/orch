@@ -9,6 +9,8 @@ pub mod listen;
 pub mod look;
 pub mod mobile;
 pub mod msgsig;
+pub mod msgv2;
+pub mod msgv2_api;
 pub mod onboarding;
 pub mod phone;
 pub mod phonegate;
@@ -26,6 +28,7 @@ pub mod subs;
 pub mod subs_push;
 pub mod transcribe;
 pub mod util;
+pub mod webhook_proof;
 pub mod webhooks;
 pub mod wipe;
 

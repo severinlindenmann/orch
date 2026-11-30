@@ -102,6 +102,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::groups::init(c)?;
     crate::subs::init(c)?;
     crate::signgate::init(c)?;
+    crate::msgv2::init(c)?;
+    crate::webhooks::init(c)?;
     Ok(())
 }
 
@@ -178,6 +180,12 @@ pub fn open_payload(key: &Key, m: &Msg) -> (Value, Map<String, Value>) {
 
 pub fn msg_json(key: &Key, m: &Msg) -> Value {
     let (body, extra) = open_payload(key, m);
+    // a v2 message (message-standard.md) is handed out as its envelope
+    if m.typ.starts_with("m2:") {
+        if let Some(v) = extra.get("msg2") {
+            return v.clone();
+        }
+    }
     let mut o = extra;
     o.insert("schema".into(), "orch.msg/1".into());
     o.insert("id".into(), m.id.clone().into());
@@ -616,6 +624,7 @@ pub fn directory(c: &Connection, me: &str) -> rusqlite::Result<Value> {
             w["accepts_from"] = can(rule_flags(c, &id, me));
             w["signing_key"] = crate::signkeys::info(c, &id);
             w["signing_key_state"] = crate::signgate::state_info(c, &id);
+            w["msg"] = crate::msgv2::caps_or_v1(c, &id);
             w
         })
         .collect();
@@ -646,6 +655,7 @@ pub fn phones_of(c: &Connection, ws: &str) -> rusqlite::Result<Vec<Value>> {
         let (id, name, list, last, kind) = row?;
         if parse_list(&list).iter().any(|w| w == ws) {
             let mut p = json!({"id": id, "name": name, "kind": kind, "online": online(last), "last_seen": last.map(fmt_time)});
+            p["msg"] = crate::msgv2::caps_or_v1(c, &id);
             crate::phonekeys::add_to_card(c, &mut p);
             out.push(p);
         }
@@ -725,6 +735,11 @@ pub fn purge(c: &Connection, data_dir: &Path, at: i64) -> rusqlite::Result<(usiz
     c.execute(
         "DELETE FROM phone_client_ids WHERE msg_id NOT IN (SELECT id FROM messages)",
         [],
+    )?;
+    // replay marks of verified webhooks: as long as messages, and none for a removed webhook
+    c.execute(
+        "DELETE FROM webhook_seen WHERE at<?1 OR webhook NOT IN (SELECT id FROM webhooks)",
+        [at - RETENTION_SECS],
     )?;
     c.execute("DELETE FROM phone_mutes WHERE until>=0 AND until<?1", [at])?;
     c.execute(

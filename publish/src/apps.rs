@@ -216,7 +216,32 @@ async fn health_ok(st: &State, port: u16, path: &str) -> bool {
     }
 }
 
-/// Starts the process under `key` and waits for the health check. Err = log tail.
+/// A deploy refusal: says the old version is still running only when there is one.
+fn kept(msg: &str, old: bool) -> String {
+    if old {
+        format!("{msg} The old version is still running.")
+    } else {
+        msg.to_string()
+    }
+}
+
+/// Why a start failed: `ended` = the process stopped by itself before it answered (else it ran but
+/// never answered in time); `log` = the tail of its log, led by a plain line when it ended.
+struct StartFail {
+    ended: bool,
+    log: String,
+}
+
+impl From<&str> for StartFail {
+    fn from(log: &str) -> Self {
+        StartFail {
+            ended: false,
+            log: log.into(),
+        }
+    }
+}
+
+/// Starts the process under `key` and waits for the health check.
 async fn start_and_check(
     st: &State,
     key: &str,
@@ -225,13 +250,16 @@ async fn start_and_check(
     m: &Manifest,
     port: u16,
     poll_ms: u64,
-) -> Result<(), String> {
+) -> Result<(), StartFail> {
     let image = if m.stack == "docker" {
         let v = vdir_of(st, name, dir).ok_or("no version folder")?;
         Some(
             crate::runner::ensure_image(name, &v, dir, st.cfg.build_secs)
                 .await
-                .ok_or("The app's image could not be built.")?,
+                .ok_or_else(|| StartFail {
+                    ended: false,
+                    log: "The app's image could not be built.".into(),
+                })?,
         )
     } else {
         None
@@ -254,29 +282,53 @@ async fn start_and_check(
         // systemd / the engine client read the values from a private file: none on a command line,
         // and none in the engine client's own environment (where a name could change its settings)
         spec.env_file = crate::appenv::write_env_file(&st.cfg, name, &spec.env, container_mode())
-            .map_err(|_| "The app's variables could not be prepared.".to_string())?;
+            .map_err(|_| StartFail {
+            ended: false,
+            log: "The app's variables could not be prepared.".into(),
+        })?;
     }
-    st.runner
-        .spawn(key, &spec)
-        .await
-        .map_err(|e| e.to_string())?;
+    st.runner.spawn(key, &spec).await.map_err(|e| StartFail {
+        ended: false,
+        log: e.to_string(),
+    })?;
+    let started = Instant::now();
     let deadline = Instant::now() + Duration::from_secs(st.cfg.health_secs);
     let path = m.health.clone().unwrap_or_else(|| "/".into());
+    let mut ended = None;
     loop {
         if !st.runner.is_alive(key) {
+            ended = Some(st.runner.exit_code(key));
             break;
         }
         if health_ok(st, port, &path).await {
             return Ok(());
         }
         if Instant::now() > deadline {
+            if !st.runner.is_alive(key) {
+                ended = Some(st.runner.exit_code(key));
+            }
             break;
         }
         tokio::time::sleep(Duration::from_millis(poll_ms)).await;
     }
+    let secs = started.elapsed().as_secs();
     st.runner.stop(key).await;
     let log = std::fs::read_to_string(st.cfg.log_path(name)).unwrap_or_default();
-    Err(util::tail(&log, 4000))
+    let mut out = util::tail(&log, 4000);
+    if let Some(code) = &ended {
+        let code = code.as_deref().unwrap_or("no exit code");
+        let quiet = if log.trim().is_empty() {
+            " It wrote nothing to its log."
+        } else {
+            ""
+        };
+        out =
+            format!("The app stopped by itself {secs} s after it started ({code}).{quiet}\n{out}");
+    }
+    Err(StartFail {
+        ended: ended.is_some(),
+        log: out,
+    })
 }
 
 /// One workspace's place in `State::deploys`, given back when its deploy task ends.
@@ -430,7 +482,7 @@ async fn deploy_inner(
             return Err(ApiError::new(
                 422,
                 "test_failed",
-                "Building the app's image failed. The old version is still running.",
+                kept("Building the app's image failed.", existing.is_some()),
             )
             .with_output(util::tail(&out, 4000)));
         }
@@ -458,7 +510,10 @@ async fn deploy_inner(
             return Err(ApiError::new(
                 422,
                 "test_failed",
-                "Installing the app's requirements failed. The old version is still running.",
+                kept(
+                    "Installing the app's requirements failed.",
+                    existing.is_some(),
+                ),
             )
             .with_output(util::tail(&out, 4000)));
         }
@@ -482,7 +537,7 @@ async fn deploy_inner(
             return Err(ApiError::new(
                 422,
                 "test_failed",
-                "The app's test failed. The old version is still running.",
+                kept("The app's test failed.", existing.is_some()),
             )
             .with_output(util::tail(&out, 4000)));
         }
@@ -492,19 +547,21 @@ async fn deploy_inner(
     let mut port = 0;
     if m.stack != "static" {
         port = choose_port(st)?;
-        if let Err(out) =
-            start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await
+        if let Err(f) = start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await
         {
-            return Err(ApiError::new(
-                422,
-                "health_failed",
-                if container_mode() {
-                    "The app did not answer its health check. Does the app listen on $HOST (not 127.0.0.1)? The old version is still running."
-                } else {
-                    "The app did not answer its health check. The old version is still running."
-                },
-            )
-            .with_output(out));
+            let why = if f.ended && m.stack == "docker" {
+                "The app stopped by itself before it answered its health check: check that the image runs your server."
+            } else if f.ended {
+                "The app stopped by itself before it answered its health check."
+            } else if container_mode() {
+                "The app did not answer its health check. Does the app listen on $HOST (not 127.0.0.1)?"
+            } else {
+                "The app did not answer its health check."
+            };
+            return Err(
+                ApiError::new(422, "health_failed", kept(why, existing.is_some()))
+                    .with_output(f.log),
+            );
         }
     }
     std::fs::create_dir_all(&data_dir)?;
@@ -1271,6 +1328,18 @@ const HOP_BY_HOP: [&str; 8] = [
     "upgrade",
 ];
 
+/// True when an app may receive this Authorization value: a `Bearer` value (an API key its phone app
+/// sends) that holds none of this server's own keys (workspace `orp_`, app view `apv_`, in any case).
+/// Basic and Digest never pass: a browser keeps those per origin, and every app shares this origin, so
+/// one app could ask for another app's saved login.
+fn app_authorization(v: &axum::http::HeaderValue) -> bool {
+    let Ok(s) = v.to_str() else {
+        return false;
+    };
+    let low = s.to_ascii_lowercase();
+    low.starts_with("bearer ") && !low.contains("orp_") && !low.contains("apv_")
+}
+
 async fn proxy(st: &State, app: &AppRow, rest: &str, query: &str, req: Request) -> Response {
     // WebSockets are not forwarded (the proxy speaks plain HTTP request/response)
     if req.headers().contains_key(header::UPGRADE) {
@@ -1330,7 +1399,7 @@ async fn proxy(st: &State, app: &AppRow, rest: &str, query: &str, req: Request) 
         if k == header::HOST
             || HOP_BY_HOP.contains(&n)
             || k == header::COOKIE
-            || k == header::AUTHORIZATION
+            || (k == header::AUTHORIZATION && !app_authorization(v))
             || n.starts_with("x-orch-")
         {
             continue;
@@ -1619,8 +1688,8 @@ async fn wake(st: &State, name: &str) -> Result<AppRow, Box<Response>> {
     };
     let dir = PathBuf::from(&row.code_dir);
     let key = format!("{name}~wake");
-    if let Err(log) = start_and_check(st, &key, name, &dir, &m, port, 25).await {
-        return Err(wake_fail(st, name, log));
+    if let Err(f) = start_and_check(st, &key, name, &dir, &m, port, 25).await {
+        return Err(wake_fail(st, name, f.log));
     }
     // commit: still the same app, still asleep, not stopped/deleted/redeployed meanwhile
     let _g = st.app_lock.lock().await;

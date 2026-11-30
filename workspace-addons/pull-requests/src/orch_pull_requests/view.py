@@ -619,7 +619,9 @@ def build(
     charts = chart_blocks(root, data, now, tz)
     if every or flows or any(v for c in charts for x in c["series"] for v in x["values"]):
         blocks += flows
-    needs = [row for key, row in rows if key[0] == NEEDS]
+    # report r-1130-1253-ws: only a pull request of one of your tickets needs you; one no ticket links (another
+    # project's, read because a ticket names its repository) stays in the table with "make a ticket for it"
+    needs = [row for key, row in rows if key[0] == NEEDS and row["cells"]["ticket"]]
     if needs:
         blocks.append(
             {
