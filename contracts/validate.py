@@ -1940,15 +1940,29 @@ def ms_state_writer(c):
         if not it:
             return "unknown_item"
         owner = it["from"] if it["kind"] == "request" else it["target"] if it["kind"] == "command" else it["from"]
-        return "ok" if who == owner else "not_owner"
+        if who != owner:
+            return "not_owner"
+        if it["kind"] == "command" and st["value"] in ("allowed", "refused"):  # backed by a person's decision or a grant
+            if c.get("decided", {}).get(st["of"]) != st["value"]:
+                return "no_decision"
+        return "ok"
     if sub == "read":
         if st["reader"] != c.get("signed_in_person"):
             return "not_reader"
         return "ok" if st["read_up_to"] <= c.get("last_seq", 0) else "beyond_last"
-    if sub == "grant":
-        return "ok" if who == st["grant"]["receiver"] else "not_receiver"
-    if sub == "ticket":
-        return "ok" if m.get("ticket") and m["ticket"]["owner"] == who else "not_owner"
+    if sub == "grant":  # a new grant needs the person's Always decision it came from; Take back needs a person
+        g = st["grant"]
+        if who != g["receiver"]:
+            return "not_receiver"
+        if "taken_back_at" in g:
+            return "ok" if g.get("taken_back_by", "") in c.get("deciders", []) else "no_decision"
+        d = c.get("decisions", {}).get(g["id"])
+        return "ok" if d and d["choice"] == "always" and d["by"] == g["created_by"] else "no_decision"
+    if sub == "ticket":  # the owner comes from the receiver's own record of that ticket, never from the message
+        known = c.get("tickets", {}).get((m.get("ticket") or {}).get("id"))
+        if not known:
+            return "unknown_ticket"
+        return "ok" if known["owner"] == who == m["ticket"]["owner"] else "not_owner"
     return "unknown_subtype"
 
 
@@ -2135,7 +2149,9 @@ def ms_option_ids(labels):
 
 def ms_up(v1):
     """§7.4: read one orch.msg/1 message as v2 (for views and the router). The receiver passes the chat id of that
-    ticket (_chat), the ticket's owner (_owner) and its arrival number (_seq, used as rev of a snapshot)."""
+    ticket (_chat), the ticket's owner (_owner), its arrival number (_seq, used as rev of a snapshot) and, for an
+    allow, the workspace its own delegate/start went to (_sent_to). Every state it returns still goes through
+    ms_state_writer before a view or ms_fold uses it."""
     b = v1.get("body", {})
     m = {"schema": "orch.msg/2", "id": v1["id"], "from": v1["from"], "to": v1["to"], "chat": v1["_chat"], "created_at": v1["created_at"]}
     if v1.get("ticket"):
@@ -2147,9 +2163,13 @@ def ms_up(v1):
     t = v1["type"]
     if v1["from"].startswith("webhook:"):
         m["via"] = {"by": "webhook"}
-    if t == "text" and "taken_back" in b:
+    if t == "text" and "taken_back" in b:  # only the question's (= the ticket's) owner takes it back
+        if v1["from"] != v1.get("_owner"):
+            return None
         return {**m, "kind": "state", "subtype": "item", "state": {"of": v1["reply_to"], "value": "taken_back", "reason": b["taken_back"]["reason"], "at": v1["created_at"]}}
-    if t == "text" and "ticket_view" in b:
+    if t == "text" and "ticket_view" in b:  # only the ticket's owner; rev = that sender's arrival order on the relay
+        if v1["from"] != v1.get("_owner"):
+            return None
         return {**m, "kind": "state", "subtype": "ticket", "state": {"ticket_view": b["ticket_view"], "rev": v1["_seq"], "at": v1["created_at"]}}
     if t == "text":
         out = {**m, "kind": "message", "subtype": "update" if "update" in b else "note",
@@ -2181,7 +2201,9 @@ def ms_up(v1):
     if t == "answer":
         return {**m, "kind": "message", "subtype": "answer", "summary": ms_fallback_summary("Answer: " + b["answer"]), "summary_source": "orch",
                 "answer": {"option": "other", "text": b["answer"], "by": b["answered_by"]}, "body": {"question_id": b["question_id"]}}
-    if t == "allow":
+    if t == "allow":  # only from the workspace the asked-for delegate/start went to (the receiver's own outbox says so)
+        if v1.get("_sent_to") != v1["from"]:
+            return None
         return {**m, "kind": "state", "subtype": "item", "state": {"of": v1["reply_to"], "value": "allowed", "where": "other_workspace", "at": v1["created_at"]}}
     if t in ("delegate", "start"):
         cmd = {"target": v1["to"], "title": (b.get("title") or b.get("key"))[:120], "task": (b.get("text") or "")[:8000]}

@@ -3824,7 +3824,7 @@
    "result": "not_owner"
   },
   {
-   "name": "the command's target says allowed",
+   "name": "the command's target says allowed after the person's decision",
    "signed_in": "ws_orchdev001",
    "message": {
     "schema": "orch.msg/2",
@@ -3853,7 +3853,42 @@
      "target": "ws_orchdev001"
     }
    },
+   "decided": {
+    "m_0000000000000st1": "allowed"
+   },
    "result": "ok"
+  },
+  {
+   "name": "allowed without a decision on record",
+   "signed_in": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000sa2",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "state",
+    "subtype": "item",
+    "state": {
+     "of": "m_0000000000000st1",
+     "value": "allowed",
+     "where": "phone",
+     "at": "2026-11-30T10:00:00Z"
+    }
+   },
+   "items": {
+    "m_00000000000000q1": {
+     "kind": "request",
+     "from": "ws_orchdev001"
+    },
+    "m_0000000000000st1": {
+     "kind": "command",
+     "from": "ws_mgmtwks001",
+     "target": "ws_orchdev001"
+    }
+   },
+   "result": "no_decision"
   },
   {
    "name": "the command's sender cannot allow its own command",
@@ -3993,7 +4028,7 @@
    "result": "beyond_last"
   },
   {
-   "name": "grant change by the receiving workspace",
+   "name": "Take back by a person who may decide",
    "signed_in": "ws_orchdev001",
    "message": {
     "schema": "orch.msg/2",
@@ -4022,7 +4057,112 @@
      "at": "2026-11-30T10:00:00Z"
     }
    },
+   "deciders": [
+    "human:Severin"
+   ],
    "result": "ok"
+  },
+  {
+   "name": "Take back without a person",
+   "signed_in": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000sg1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "state",
+    "subtype": "grant",
+    "state": {
+     "grant": {
+      "id": "g_a1a1a1a1a1a1",
+      "sender": "ws_mgmtwks001",
+      "receiver": "ws_orchdev001",
+      "action": "start_ticket",
+      "scope": {
+       "of": "chat",
+       "chat": "c_secondserver0001"
+      },
+      "created_at": "2026-11-29T18:00:00Z",
+      "created_by": "human:Severin",
+      "taken_back_at": "2026-11-30T10:00:00Z",
+      "taken_back_by": "human:Anna"
+     },
+     "at": "2026-11-30T10:00:00Z"
+    }
+   },
+   "deciders": [
+    "human:Severin"
+   ],
+   "result": "no_decision"
+  },
+  {
+   "name": "new grant from the person's Always",
+   "signed_in": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000sg1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "state",
+    "subtype": "grant",
+    "state": {
+     "grant": {
+      "id": "g_a1a1a1a1a1a1",
+      "sender": "ws_mgmtwks001",
+      "receiver": "ws_orchdev001",
+      "action": "start_ticket",
+      "scope": {
+       "of": "chat",
+       "chat": "c_secondserver0001"
+      },
+      "created_at": "2026-11-29T18:00:00Z",
+      "created_by": "human:Severin"
+     },
+     "at": "2026-11-30T10:00:00Z"
+    }
+   },
+   "decisions": {
+    "g_a1a1a1a1a1a1": {
+     "choice": "always",
+     "by": "human:Severin"
+    }
+   },
+   "result": "ok"
+  },
+  {
+   "name": "new grant with no decision behind it",
+   "signed_in": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000sg1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "state",
+    "subtype": "grant",
+    "state": {
+     "grant": {
+      "id": "g_a1a1a1a1a1a1",
+      "sender": "ws_mgmtwks001",
+      "receiver": "ws_orchdev001",
+      "action": "start_ticket",
+      "scope": {
+       "of": "chat",
+       "chat": "c_secondserver0001"
+      },
+      "created_at": "2026-11-29T18:00:00Z",
+      "created_by": "human:Severin"
+     },
+     "at": "2026-11-30T10:00:00Z"
+    }
+   },
+   "decisions": {},
+   "result": "no_decision"
   },
   {
    "name": "grant change by the grant's sender",
@@ -4084,6 +4224,11 @@
      "at": "2026-11-30T10:00:00Z"
     }
    },
+   "tickets": {
+    "t_nm391q": {
+     "owner": "ws_orchdev001"
+    }
+   },
    "result": "ok"
   },
   {
@@ -4114,7 +4259,81 @@
      "at": "2026-11-30T10:00:00Z"
     }
    },
+   "tickets": {
+    "t_nm391q": {
+     "owner": "ws_orchdev001"
+    }
+   },
    "result": "not_owner"
+  },
+  {
+   "name": "snapshot that names itself owner of someone else's ticket",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st9",
+    "from": "ws_mgmtwks001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "state",
+    "subtype": "ticket",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_mgmtwks001"
+    },
+    "state": {
+     "ticket_view": {
+      "light": true,
+      "title": "Message standard",
+      "status": "active",
+      "running": true
+     },
+     "rev": 7,
+     "at": "2026-11-30T10:00:00Z"
+    }
+   },
+   "tickets": {
+    "t_nm391q": {
+     "owner": "ws_orchdev001"
+    }
+   },
+   "result": "not_owner"
+  },
+  {
+   "name": "snapshot of a ticket the receiver does not know",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st9",
+    "from": "ws_mgmtwks001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "state",
+    "subtype": "ticket",
+    "ticket": {
+     "id": "t_unknown1",
+     "owner": "ws_mgmtwks001"
+    },
+    "state": {
+     "ticket_view": {
+      "light": true,
+      "title": "Message standard",
+      "status": "active",
+      "running": true
+     },
+     "rev": 7,
+     "at": "2026-11-30T10:00:00Z"
+    }
+   },
+   "tickets": {
+    "t_nm391q": {
+     "owner": "ws_orchdev001"
+    }
+   },
+   "result": "unknown_ticket"
   }
  ],
  "answer": [
@@ -5717,7 +5936,8 @@
      "kind": "delegate",
      "token": "ora_AAAAAAAAAAAAAAAAAAAAAA"
     },
-    "_chat": "c_fernscoutbug0001"
+    "_chat": "c_fernscoutbug0001",
+    "_sent_to": "ws_fernscout1"
    },
    "v2": {
     "schema": "orch.msg/2",
@@ -5736,6 +5956,76 @@
      "at": "2026-11-30T10:00:00Z"
     }
    }
+  },
+  {
+   "name": "old allow from another workspace is dropped",
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_jjjjjjjjjjjjjjjj",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "created_at": "2026-11-30T10:00:00Z",
+    "type": "allow",
+    "reply_to": "m_wwwwwwwwwwwwwwww",
+    "body": {
+     "mode": "once",
+     "kind": "delegate",
+     "token": "ora_AAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "_chat": "c_fernscoutbug0001",
+    "_sent_to": "ws_fernscout1"
+   },
+   "v2": null
+  },
+  {
+   "name": "old snapshot from another workspace is dropped",
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_llllllllllllllll",
+    "from": "ws_mgmtwks001",
+    "to": "phones",
+    "created_at": "2026-11-30T10:00:00Z",
+    "type": "text",
+    "ticket": "t_nm391q",
+    "body": {
+     "text": "Message standard",
+     "update": {
+      "kind": "note"
+     },
+     "ticket_view": {
+      "light": true,
+      "title": "Message standard",
+      "status": "active",
+      "running": true
+     }
+    },
+    "_chat": "c_dailyreports0001",
+    "_owner": "ws_orchdev001",
+    "_seq": 12
+   },
+   "v2": null
+  },
+  {
+   "name": "old taken back from another workspace is dropped",
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_nnnnnnnnnnnnnnnn",
+    "from": "ws_mgmtwks001",
+    "to": "phones",
+    "created_at": "2026-11-30T10:00:00Z",
+    "type": "text",
+    "ticket": "t_nm391q",
+    "reply_to": "m_uuuuuuuuuuuuuuuu",
+    "body": {
+     "text": "Taken back: Answered in the workspace",
+     "taken_back": {
+      "reason": "Answered in the workspace"
+     }
+    },
+    "_chat": "c_dailyreports0001",
+    "_owner": "ws_orchdev001"
+   },
+   "v2": null
   },
   {
    "name": "old webhook keeps its payload",

@@ -310,10 +310,12 @@ today) and the receivers check it again:
 | subtype | Writer |
 |---|---|
 | `item` of a request | the workspace that sent the request (a phone or another workspace answers; the owner settles) |
-| `item` of a command | the command's target workspace (the sender can never mark its own command allowed or finished) |
+| `item` of a command | the command's target workspace (the sender can never mark its own command allowed or finished); allowed or refused only with the person's decision or a fitting grant on record |
 | `read` | the person themself, from their phone or dashboard sign-in |
-| `grant` | the receiving workspace of the grant |
-| `ticket` | the ticket's owner |
+| `grant` | the receiving workspace of the grant; a new grant only with the person's Always decision it came from (same person), a Take back only by a person who may decide there |
+| `ticket` | the ticket's owner, as the receiver's own record of that ticket says (never the owner named in the message) |
+
+State read from an older message (§7.4) passes the same writer check before any view or fold uses it.
 
 The owner sends each change to every place the item went: `phones` (and so every phone of the person), the chat's
 host (who fans it out to members, as chat-groups.md), and its own dashboard (local).
@@ -358,10 +360,11 @@ new message.
 
 ### 7.4 v1 to v2 (`ms_up`)
 Every v1 message is read as v2 for views and the router: `text` → message note/update with the first-line summary
-(§4.3); `text` + `taken_back` → state item taken_back; `text` + `ticket_view` → state ticket (`rev` = arrival number);
+(§4.3); `text` + `taken_back` → state item taken_back and `text` + `ticket_view` → state ticket, both only from the ticket's
+owner (else dropped; `rev` = arrival order of that sender on the relay);
 `file` → message file; `question` → request (option ids from the labels, made unique by position); `answer` →
 message answer (own words; the asker maps the label back); `delegate` → command make_ticket; `start` → command
-start_ticket (the hash is computed on arrival); `allow` → state item allowed; group events → state or message by
+start_ticket (the hash is computed on arrival); `allow` → state item allowed, only from the workspace the asked-for delegate or start went to (else dropped); group events → state or message by
 their kind; `webhook` → message note with `via.by: webhook` and the call in `body.webhook`; `control` stays a relay
 control, not a chat item.
 
