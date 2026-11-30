@@ -1931,9 +1931,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         )
 
     def _device_link(self):
-        """Mint the existing single-use launch link from a signed-in dashboard, never on a GET."""
+        """Mint the existing single-use launch link from a signed-in dashboard, never on a GET. Only the
+        sign-in link's own session may: the new link opens that same session, so a token login (bound to its
+        picked profile, ended when its token is taken back) must never get one."""
         why = self._fence()
-        if why or not self._can_act() or getattr(self, "_frame", None):
+        if why or getattr(self, "_frame", None) or not self._launch_session():
             return self._send(403, b"Sign in to the dashboard, then try again.", "text/plain")
         from orch import pagelaunch
 
