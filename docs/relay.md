@@ -105,8 +105,9 @@ until then the workspace's Always allow for tasks counts. Otherwise only a messa
 to Chat.
 The sender hears what happened (ORCH-2348): the receiving orch answers each message by itself with one fixed line,
 "Passed on to ORCH-12" / "Passed on to Chat", or "Delivered" for a task that waits for the person there. The sender's
-ticket gets one history line ("Message to Reports: Passed on to ORCH-12") and the Relay page shows it on the message
-instead of "Sent". A text or file about an open ticket that has had no answer for 3 days becomes one question for the
+ticket gets one history line ("Message to Reports: On their ticket ORCH-12") and the Relay page shows it on the message
+instead of "Sent", in words that say whose ticket or Chat it is: "On their ticket ORCH-12", "In their Chat", "On one
+of their tickets" (the line on the wire stays as it is). A text or file about an open ticket that has had no answer for 3 days becomes one question for the
 person on that ticket (Ask again / Keep waiting / Go on without an answer), so no helper has to look again and again;
 when the answer still comes, the helper that gets it is told the line that takes the question back (a received
 message never settles a question by itself).
