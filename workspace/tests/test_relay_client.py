@@ -3311,6 +3311,8 @@ def test_view_long_rows_end_at_a_word_and_answered_questions_say_answered(proj, 
     "Answered" instead of "Question"."""
     from orch import net, relay, relay_view, tickets
 
+    # a phone is paired: without one the open question also says "No phone is paired" (ORCH-2550)
+    rel.snapshot["workspaces"]["phones"] = [{"id": "ph_a1b2c3d4e5", "name": "My iPhone"}]
     connect(run, rel)
     tid = json.loads(run("ticket", "new", "Write the report", "--json")[1])["id"]
     t = tickets.load(proj, tid)

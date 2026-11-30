@@ -699,6 +699,28 @@ def phone_may_start(root: Path, phone: str, queued_at: str | None = None) -> boo
         return False
 
 
+def phones_of_writer(root: Path, phone: str) -> list[str] | None:
+    """ORCH-2551: with several people, the phones a Chat answer to `phone`'s text goes to: every phone tied
+    to the person who wrote it and not cut, the writing phone first. None when there is nothing to narrow:
+    the list is off or unreadable, only one person is on it, or the phone is tied to nobody (then the
+    answer goes to the phones as before)."""
+    try:
+        doc = load(root)
+    except Broken:
+        return None
+    if doc is None or len([p for p in doc["people"] if not p.get("removed_at")]) < 2:
+        return None
+    d = _device(doc, phone)
+    if d is None or not d.get("person") or d.get("cut_at"):
+        return None
+    rest = [
+        x["id"]
+        for x in doc.get("devices") or []
+        if x.get("person") == d["person"] and not x.get("cut_at") and x.get("id") != phone
+    ]
+    return [phone, *[x for x in rest if isinstance(x, str) and PHONE_RE.fullmatch(x)]]
+
+
 def tie(root: Path, phone: str, who: str, *, expect: int | None = None, by: str | None = None) -> dict:
     """Tie a paired phone to a person (at this computer only). A phone tied before keeps its id; work it
     queued before is never revived by tying it again (each queued item is checked when it starts)."""

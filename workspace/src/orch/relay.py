@@ -544,6 +544,32 @@ def name_of(root: Path, ws_id: str) -> str:
     return {"phones": "the phones", "admin": "the admin"}.get(ws_id, ws_id)
 
 
+# ORCH-2550 (owner 29 Nov, break 7): a workspace with no paired phone was told "Message sent to the phones."
+# The one plain line instead, with the person's next step ({} = message or question).
+NO_PHONE = (
+    "No phone is paired with this workspace, so no phone got this {}. "
+    "To pair one: ask your admin for a phone code and scan it with the orch app."
+)
+NO_PHONE_CHIP = "No phone is paired"
+
+
+def no_phone(root: Path, check: bool = False) -> bool:
+    """True when the list of who this workspace can reach names no paired phone. check: the list may be
+    older than a phone paired a minute ago, so an empty one is fetched once more before saying so (never a
+    reason to fail: without the relay the saved list counts)."""
+
+    def none() -> bool:
+        phones = _read_dir(root).get("phones", [])
+        return not any(isinstance(p, dict) and str(p.get("id", "")).startswith("ph_") for p in phones)
+
+    if not none():
+        return False
+    if check:
+        with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+            refresh(root)
+    return none()
+
+
 def _shown_name(root: Path, ws_id: str, fallback: str) -> str:
     """A name to read, never a raw workspace id (name_of falls back to the id when the list lacks it)."""
     n = clean_untrusted(name_of(root, ws_id), 100)
@@ -3127,8 +3153,9 @@ def _continue(
     if general:
         text += (
             f'\n(Phone message {mid}. To make a ticket of it: orch relay topic --from {mid} "<title>". '
-            f'To answer in Chat: orch relay send {frm_of(root, mid, who)} "<answer>" '
-            f"--ticket {tid} --reply-to {mid}. "
+            # ORCH-2551: the one way to answer in Chat, the same line as the helper's first prompt. With
+            # several people it reaches the phones of the person who wrote this message, nobody else's.
+            f'To answer in Chat: orch chat reply "<answer>" --ticket {tid} --reply-to {mid}. '
             "You are this workspace's helper: you may make tickets, notes and answers, never sign, approve, "
             "close or delete anything.)"
         )
@@ -3905,6 +3932,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     _give_receipt(
                         root, m, applied, False, passed=False
                     )  # it is here and waits for the person
+            elif typ in ("delegate", "start") and not msg_group(m) and _from_workspace(root, m):
+                # ORCH-2549: allowed already (a standing allow): no card, so no receipt was given and the
+                # sender read "Sent" until the result came. Once per message, as every receipt.
+                _give_receipt(root, m, None, False, passed=False)
             if not auto and (
                 typ in ("answer", "allow")
                 or typ == "text"

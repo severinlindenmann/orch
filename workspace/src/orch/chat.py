@@ -493,7 +493,9 @@ def reply(
     summary: str | None = None,
 ) -> dict:
     """The helper answers in Chat (`orch chat reply`). It is kept in the Chat history first; when a relay is
-    connected the paired phones get it too. No relay (or the add-on off) is not an error: the dashboard shows it."""
+    connected the paired phones get it too. No relay (or the add-on off) is not an error: the dashboard shows it.
+    ORCH-2551: with several people, an answer to one person's phone text (--reply-to) goes to that person's
+    phones only (_writer_phones); before, everybody's phone listed it, without the question."""
     from orch import addons
 
     text = (text or "").strip()
@@ -506,10 +508,13 @@ def reply(
         raise Refused("A Chat answer belongs to the Chat ticket.")
     if "relay" in addons.active(root):
         try:
-            msg = relay.send_text(root, "phones", text, gid, None, reply_to, general=True, refs=refs)
+            to, asked = _writer_phones(root, reply_to)
+            msg = relay.send_text(root, to[0], text, gid, None, reply_to, general=True, refs=refs)
             if short:
                 with contextlib.suppress(Exception):  # the answer is saved and sent; the short line is extra
                     _set_summary(root, msg["id"], short)
+            if len(to) > 1 and msg.get("type") == "text":
+                _copy_to_phones(root, to[1:], text, asked, msg, reply_to)
             return {"id": msg["id"], "sent": bool(msg.get("sent", True))}
         except Refused as e:
             if "not connected" not in str(e):
@@ -521,6 +526,45 @@ def reply(
     )
     record(root, mid, "helper", "helper", text, reply_to=reply_to, refs=refs, summary=short)
     return {"id": mid, "sent": False}
+
+
+def _writer_phones(root: Path, reply_to: str | None) -> tuple[list[str], str]:
+    """Where a Chat answer goes, and the words it answers. ["phones"] (every paired phone, as always) unless
+    it answers a phone's text and several people are on the list: then the phones of the person who wrote
+    it, that are still paired, the writing phone first."""
+    from orch import people
+
+    if not reply_to:
+        return ["phones"], ""
+    try:
+        asked = relay.load_message(root, reply_to)
+        frm = str(asked.get("from") or "")
+        own = people.phones_of_writer(root, frm) if frm.startswith("ph_") else None
+    except (Refused, OSError, ValueError, KeyError, TypeError):
+        return ["phones"], ""
+    if not own:
+        return ["phones"], ""
+    paired = {p.get("id") for p in relay._read_dir(root).get("phones", []) if isinstance(p, dict)}
+    body = asked.get("body") if isinstance(asked.get("body"), dict) else {}
+    voice = body.get("voice") if isinstance(body.get("voice"), dict) else {}
+    words = " ".join(
+        relay.clean_untrusted(str(body.get("text") or voice.get("transcript") or ""), 300).split()
+    )
+    return [own[0], *[p for p in own[1:] if p in paired]], words
+
+
+def _copy_to_phones(root: Path, phones: list[str], text: str, asked: str, first: dict, reply_to) -> None:
+    """The same person's other phones get the answer too. The question was written on another phone, so it
+    comes with it in one line: nobody reads an answer without its question. Never fails the answer itself,
+    and never a second line in the Chat history."""
+    said = f'You asked: "{asked[:200]}"\n\n{text}' if asked else text
+    body = {k: v for k, v in first.get("body", {}).items() if k in ("general", "day", "by", "via")}
+    for ph in phones:
+        try:
+            relay.scan_outgoing(root, {"text": said})
+            relay._message(root, ph, "text", {**body, "text": said[:MAX_TEXT]}, None, reply_to)
+        except (Refused, OSError, ValueError, KeyError, TypeError) as e:
+            relay.log_send_failure(root, "the Chat answer for the person's other phone", e)
 
 
 # ---------------------------------------------------------------- ticket chats (team chat step 1, ORCH-1168)
@@ -866,7 +910,8 @@ def helper_prompt(root: Path, ticket: dict, items: list[dict], news: str) -> str
         f"their phone or the dashboard; this hidden ticket ({tid}) is your conversation.",
         "Read .agents/skills/orch/SKILL.md first. Answer short and in plain words, in the person's language.",
         f'Answer with: orch chat reply "<answer>" --ticket {tid} --reply-to <message id>. '
-        "It works with or without a phone connected. "
+        "It works with or without a phone connected, and it is the one way to answer in Chat: with "
+        "--reply-to the answer reaches the person who wrote that message. "
         "Add --ref ticket:<KEY> for a ticket you opened, --ref reference:<url> or --ref file:<path> "
         "for something you point to: they show as cards.",
         "When you sum up what is open or done, write a few short lines in everyday words, one line per kind "

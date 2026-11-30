@@ -132,7 +132,8 @@ a voice message (with its transcript), a location and feedback on a page or file
 files are in `.orch/tickets/<id>/files/`. Names and types come from the phone: look at the bytes, never trust them.
 
 **General conversation.** A phone text without a topic lands in one hidden General ticket. Answer it with
-`orch relay send ph_... "<text>" --ticket <the General ticket id>` (no ticket key goes out; only plain answers).
+`orch chat reply "<text>" --ticket <the General ticket id> --reply-to <the phone message id>` (only plain answers;
+with several people it reaches the person who wrote, nobody else).
 When it turns into real work, give it a ticket of its own, the phone shows "<key> started":
 
     orch relay topic --from <phone message id> "<short title>"
