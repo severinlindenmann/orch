@@ -1467,8 +1467,16 @@ class Runner:
         from orch import tickets
         from orch.errors import Refused as CoreRefused
 
+        wakes = state == OUT and status not in NO_WAKE
+        if wakes:  # ORCH-2631: closed in Review while it waited here; it is not merged, so it is not done
+            try:
+                _reopen_for_fix(self.root, tid, e["url"])
+            except (CoreRefused, OSError, KeyError, ValueError) as x:
+                self.log(
+                    f"The ticket {tid} of {e['url']} could not be opened again ({x.__class__.__name__})."
+                )
         _tell_ticket(self.root, tid, e["url"], line, status, merged=state == MERGED)
-        if state != OUT or status in NO_WAKE:
+        if not wakes:
             return
         # the helper put it in line and finished: it is woken to fix what the queue said
         try:
@@ -1700,6 +1708,28 @@ def _ask_installed(root: Path, argv: list[str]) -> None:
         said = ((r.stderr or r.stdout or "").strip().splitlines() or [f"exit code {r.returncode}"])[-1]
         said = said.removeprefix("Refused:").strip().rstrip(".")[:200]
         raise Refused(f"orch ask said: {said}; make the Merge card by hand with orch ask --merge")
+
+
+def _reopen_for_fix(root: Path, tid: str, url: str) -> None:
+    """Done -> Ready when its pull request left the queue unmerged (ORCH-2631): a person may close a ticket in
+    Review while its pull request still waits in line (ORCH-548 says so on the card), but the fix did not land,
+    so the ticket is open again and its helper is woken. The closed-ticket guard lets exactly this through,
+    and only for the ticket that links the pull request (any ticket can be named on `queue add`); Won't do
+    stays closed."""
+    from orch import tickets
+
+    def mine(t) -> bool:
+        linked = {pr_key(str(x.get("url") or "")) for x in t.get("refs") or [] if isinstance(x, dict)}
+        return t.get("status") == "done" and pr_key(url) in linked
+
+    def op(t):
+        if not mine(t):
+            return tickets.NO_WRITE
+        t["status"] = "ready"
+        t["waiting_on"] = None
+        tickets.add_history(t, BY, f"Status done -> ready: {url} left the merge queue and is not merged")
+
+    tickets.apply_op(root, tid, op, by=BY, closed_ok=mine)
 
 
 def _reopen_for_card(root: Path, tid: str, url: str) -> None:
