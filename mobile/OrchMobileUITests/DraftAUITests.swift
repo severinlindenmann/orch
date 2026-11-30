@@ -65,8 +65,11 @@ final class DraftAUITests: XCTestCase {
 
     /// Pictures of each screen next to the mockup, at default text size.
     func testShots() throws {
-        let home = ProcessInfo.processInfo.environment["SIMULATOR_HOST_HOME"] ?? NSHomeDirectory()
-        let out = URL(fileURLWithPath: home).appendingPathComponent("orch-dev/state/phone-draft-a/shots")
+        // CI: the mobile workflow names the folder (TEST_RUNNER_ORCH_DRAFT_SHOTS) and keeps it as the run's "phone-shots".
+        let env = ProcessInfo.processInfo.environment
+        let home = env["SIMULATOR_HOST_HOME"] ?? NSHomeDirectory()
+        let out = env["ORCH_DRAFT_SHOTS"].map { URL(fileURLWithPath: $0) }
+            ?? URL(fileURLWithPath: home).appendingPathComponent("orch-dev/state/phone-draft-a/shots")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: out.path), "no shots folder")
         func snap(_ app: XCUIApplication, _ name: String) throws {
             sleep(2); try app.screenshot().pngRepresentation.write(to: out.appendingPathComponent("\(name).png"))

@@ -106,4 +106,14 @@ final class MessageFoldTests: XCTestCase {
         XCTAssertFalse(links.contains { $0.scheme == "orch" }, "no app links from helper text")
         XCTAssertTrue(String(s.characters).contains("docs (example.com)"), "the real host shows next to the words")
     }
+
+    func testLinkWordsThatOnlyContainTheHostStillGetIt() {
+        XCTAssertTrue(MarkdownBlocks.wordsAreAddress("https://example.com/a", host: "example.com"))
+        XCTAssertTrue(MarkdownBlocks.wordsAreAddress("Example.com", host: "example.com"))
+        XCTAssertFalse(MarkdownBlocks.wordsAreAddress("bank.example/?next=evil.example", host: "evil.example"))
+        XCTAssertFalse(MarkdownBlocks.wordsAreAddress("https://bank.example@evil.example/", host: "evil.example"))
+        XCTAssertFalse(MarkdownBlocks.wordsAreAddress("see evil.example or bank.example", host: "evil.example"))
+        let s = MarkdownBlocks.inline("[bank.example/?next=evil.example](https://evil.example/x)")
+        XCTAssertTrue(String(s.characters).hasSuffix("(evil.example)"))
+    }
 }

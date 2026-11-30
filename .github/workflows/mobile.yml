@@ -82,6 +82,10 @@ jobs:
             for c in OnboardingFlowUITests ConversationUITests M1ShellUITests AccessibilityIdUITests; do ONLY="$ONLY -only-testing:OrchMobileUITests/$c"; done
           fi
           echo "UI tests: ${ONLY:-all (full suite)}"
+          # ORCH-2599: the full suite also writes the draft A pictures (DraftAUITests.testShots) for the pull request
+          if [ -z "$W2W" ] && [ -z "$SMOKE" ]; then
+            mkdir -p "$RUNNER_TEMP/phone-shots"; export TEST_RUNNER_ORCH_DRAFT_SHOTS="$RUNNER_TEMP/phone-shots"
+          fi
           # CI only: a failed UI test gets one more try (-retry-tests-on-failure); the summary step below lists every retry so a flake
           # stays visible. Local runs have no retry, and the long loop test is skipped unless ORCH_UITEST_LONG=1 (not set here).
           rm -rf xcb.xcresult
@@ -110,6 +114,13 @@ jobs:
         with:
           name: w2w-phone
           path: ${{ runner.temp }}/w2w
+          if-no-files-found: ignore
+      - name: Keep the draft A pictures
+        if: always() && !inputs.w2w
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-shots
+          path: ${{ runner.temp }}/phone-shots
           if-no-files-found: ignore
       - name: List tests that needed a retry
         if: always()

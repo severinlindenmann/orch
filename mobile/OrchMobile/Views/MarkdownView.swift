@@ -119,7 +119,7 @@ enum MarkdownBlocks {
                 let scheme = url.scheme?.lowercased()
                 if scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty {
                     out += piece
-                    if !String(piece.characters).lowercased().contains(host.lowercased()) {
+                    if !wordsAreAddress(String(piece.characters), host: host) {
                         var note = AttributedString(" (\(host))")
                         note.foregroundColor = Theme.muted
                         out += note
@@ -131,6 +131,16 @@ enum MarkdownBlocks {
             out += piece
         }
         return out
+    }
+
+    /// The words of a link show where it goes only when they are the address itself (or just its host). Words that
+    /// merely contain the host somewhere ("bank.example/?next=evil.example") do not count: the host is added.
+    static func wordsAreAddress(_ words: String, host: String) -> Bool {
+        let w = words.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), h = host.lowercased()
+        if w == h { return true }
+        guard !w.isEmpty, !w.contains(where: \.isWhitespace),
+              let parts = URLComponents(string: w.contains("://") ? w : "https://" + w) else { return false }
+        return parts.host?.lowercased() == h && parts.user == nil
     }
 }
 
