@@ -86,7 +86,13 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.only != ''
         run: |
           mkdir -p samples
-          ( for i in $(seq 1 900); do pid=$(pgrep -x OrchMobile | head -1); if [ -n "$pid" ]; then sample "$pid" 1 -file "samples/$(date -u +%H%M%S)-$pid.txt" >/dev/null 2>&1; fi; sleep 3; done ) > /dev/null 2>&1 &
+          ( for i in $(seq 1 1500); do
+              { echo "== $(date -u +%T) load $(sysctl -n vm.loadavg) swap $(sysctl -n vm.swapusage)"
+                vm_stat | grep -E "Pages free|Pages active|Pages wired|occupied by compressor|Swapouts|Swapins|Pageouts"
+                ps -Aro pcpu,rss,etime,comm | head -9; } >> samples/system.txt 2>&1
+              sleep 4
+            done ) > /dev/null 2>&1 &
+          sysctl -n hw.memsize hw.ncpu > samples/machine.txt
       - name: Build and test
         env:
           SMOKE: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && 'yes' || '' }}
