@@ -140,10 +140,16 @@ def test_plain_words_and_code_in_a_code_file_pass(line):
         'let secret = "test-secret";',  # a test value outside a test file: after a password word it counts
         'let pin = "1234";',
         "const token = 'abc123';",
+        f'const token = "{LIT[:8]}.{LIT[8:]}";',  # a random run with a dot in it
     ],
 )
 def test_password_words_and_token_shapes_still_count_outside_tests(line):
     assert secretscan.find(line, None, strict=False, code=True, shape=True)
+
+
+def test_only_a_pseudo_element_after_two_colons_is_no_value():
+    assert secretscan.find(".pin::after{content:none}", None, strict=False, shape=True) == []
+    assert secretscan.find("token::hunter2", None, strict=False, shape=True)
 
 
 def test_a_test_value_passes_only_in_a_test_file():

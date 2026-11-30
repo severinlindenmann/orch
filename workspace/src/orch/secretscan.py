@@ -570,7 +570,7 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         w = _THREE_WORDS.match(t, start)
         if _PASS_RESULT.match(t, start) or (w is not None and not _pass_value(w.group(1))):
             return False  # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens
-    if sep == ":" and t[start : start + 1] == ":":
+    if sep == ":" and _PSEUDO.match(t, start) is not None:
         return False  # `.pin::after{`, `.pin.merged::after`: a selector's pseudo element or a path, no value
     if code is True:
         q = _open_quote(before, hit.group(2))  # the name is inside a string (ORCH-2573)
@@ -692,12 +692,18 @@ def _word_text(c: str) -> bool:
 
 
 _PIECE = re.compile(r"[^\s.,;()\[\]{}<>\"'`]++")
+_PATH_DATA = re.compile(r"(?=[^.]*\.)[-+.,\deEMmLlHhVvCcSsQqTtAaZz]++")  # SVG path data: 6.2c-.5-.1l-.3.5
+_RUN_SPLIT = re.compile(r"[\s\"'`\\=]+")  # x2=\"15.42\": an attribute's name and value are two runs
 
 
 def _random_piece(c: str) -> bool:
-    """A random-looking run in a literal; "28px 32px 28px" and SVG path data (`6.2c-.5-.1-.9.1`) are short
-    pieces between spaces and dots, no key."""
-    return any(_looks_secret(w) for w in _PIECE.findall(c))
+    """A random-looking run in a literal, between spaces or between dots and brackets. "28px 32px 28px" is
+    three short runs; SVG path data (`6.2c-.5-.1-.9.1`, path letters, digits and dots) is no key."""
+    runs = [w for w in _RUN_SPLIT.split(c) if w and _PATH_DATA.fullmatch(w) is None]
+    runs = [p for w in runs for p in (w.split("/") if "://" in w else [w])]  # w3.org/2000/svg: path pieces
+    return any(_looks_secret(w) for w in runs) or any(
+        _looks_secret(w) for r in runs for w in _PIECE.findall(r)
+    )
 
 
 def _secret_text(c: str, name: str, test: bool) -> bool:
@@ -752,6 +758,8 @@ def _expr(v: str) -> str:
     return v
 
 
+# `.pin::after{`, `a::before,`: a CSS pseudo element after a selector (letters, then a selector's next sign)
+_PSEUDO = re.compile(r":[A-Za-z][A-Za-z-]*+(?=[\s{,:(.)>+~\[])")
 _STRING_INSIDE = re.compile(r"[^\s(){};]{0,200}+")  # a quote count of minified code misleads: then it is code
 
 
