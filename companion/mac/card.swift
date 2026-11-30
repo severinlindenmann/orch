@@ -346,3 +346,218 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
     @objc func saidYes() { let c = choice; close(); onChoice?(c); onAnswer(true) }
     @objc func saidNo() { close(); onAnswer(false) }
 }
+
+// MARK: - after the call (draft C screen 6)
+
+/// "Transcript ready" at the top right once a meeting's transcript is done: Recorded / Delivered / Ticket tiles,
+/// Open, and, while it has no ticket, Put on a ticket… (the same search as the question) and Make a ticket.
+final class ReadyCard: NSObject, NSSearchFieldDelegate {
+    var panel: CardWindow?
+    var onOpen: ((Meeting) -> Void)?
+    var onTicket: ((Meeting, CardChoice) -> Void)?
+    var tickets: ((String, String, @escaping ([TicketRow]?) -> Void) -> Void)?
+    private var meeting: Meeting?
+    private var workspace: String?
+    private var page: NSView?
+    private var search: NSSearchField?
+    private var results: NSStackView?
+    private var shown: [TicketRow] = []
+
+    func show(_ m: Meeting, workspace: String?) {
+        close()
+        meeting = m
+        self.workspace = workspace
+        let p = CardWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 180),
+                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.level = .floating
+        p.isFloatingPanel = true
+        p.hidesOnDeactivate = false
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.sharingType = .none
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.onEscape = { [weak self] in self?.close() }
+        let bg = NSVisualEffectView()
+        bg.material = .hudWindow
+        bg.state = .active
+        bg.blendingMode = .behindWindow
+        bg.wantsLayer = true
+        bg.layer?.cornerRadius = 16
+        bg.layer?.masksToBounds = true
+        p.contentView = bg
+        panel = p
+        main()
+        if let screen = NSScreen.main {
+            let f = screen.visibleFrame
+            p.setFrameTopLeftPoint(NSPoint(x: f.maxX - 392, y: f.maxY - 8))
+        }
+        p.orderFrontRegardless()
+        // it goes away by itself after a minute unless the person is in the ticket search
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+            if self?.search == nil, self?.meeting?.id == m.id { self?.close() }
+        }
+    }
+
+    private func host(_ content: NSView) {
+        guard let p = panel, let bg = p.contentView else { return }
+        page?.removeFromSuperview()
+        page = content
+        content.translatesAutoresizingMaskIntoConstraints = false
+        bg.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: bg.leadingAnchor),
+            content.topAnchor.constraint(equalTo: bg.topAnchor),
+            content.widthAnchor.constraint(equalToConstant: 380),
+        ])
+        bg.layoutSubtreeIfNeeded()
+        let h = content.fittingSize.height
+        p.setFrame(NSRect(x: p.frame.minX, y: p.frame.maxY - h, width: 380, height: h), display: true)
+    }
+
+    private func stack(_ v: [NSView], _ spacing: CGFloat = 10) -> NSStackView {
+        let s = NSStackView(views: v)
+        s.orientation = .vertical
+        s.alignment = .leading
+        s.spacing = spacing
+        return s
+    }
+
+    private func tile(_ head: String, _ sub: String, ok: Bool) -> NSView {
+        let h = NSTextField(labelWithString: (ok ? "✓ " : "○ ") + head)
+        h.font = .systemFont(ofSize: 12, weight: .semibold)
+        h.textColor = ok ? .systemGreen : .secondaryLabelColor
+        let s = NSTextField(labelWithString: sub)
+        s.font = .systemFont(ofSize: 11)
+        s.textColor = .secondaryLabelColor
+        let v = stack([h, s], 2)
+        v.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        v.wantsLayer = true
+        v.layer?.cornerRadius = 8
+        v.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.06).cgColor
+        return v
+    }
+
+    private func main() {
+        guard let m = meeting else { return }
+        let head = NSTextField(labelWithString: "ORCH COMPANION")
+        head.font = .systemFont(ofSize: 10, weight: .semibold)
+        head.textColor = .secondaryLabelColor
+        let title = NSTextField(wrappingLabelWithString: "Transcript ready: \(m.app) call, \(m.minutes) min")
+        title.font = .boldSystemFont(ofSize: 14)
+        let whereWords = workspace.map { "Kept on this Mac and in \($0)." } ?? "Kept on this Mac only."
+        let more = m.ticket == nil && !m.newTicket && workspace != nil ? " No ticket yet." : ""
+        let sub = NSTextField(wrappingLabelWithString: whereWords + more)
+        sub.textColor = .secondaryLabelColor
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        let tiles = NSStackView(views: [
+            tile("Recorded", "\(f.string(from: m.started)), \(m.minutes) min", ok: true),
+            tile("Delivered", workspace.map { "to \($0)" } ?? "this Mac only", ok: workspace != nil),
+            tile("Ticket", m.ticket ?? (m.newTicket ? "being made" : "none yet"), ok: m.ticket != nil),
+        ])
+        tiles.distribution = .fillEqually
+        let open = NSButton(title: "Open", target: self, action: #selector(openIt))
+        open.bezelColor = .controlAccentColor
+        open.keyEquivalent = "\r"
+        var buttons: [NSView] = [open]
+        if workspace != nil, m.ticket == nil, !m.newTicket, tickets != nil {
+            buttons.append(NSButton(title: "Put on a ticket…", target: self, action: #selector(pickTicket)))
+            buttons.append(NSButton(title: "Make a ticket", target: self, action: #selector(makeTicket)))
+        }
+        let row = NSStackView(views: buttons)
+        row.distribution = .fillEqually
+        let s = stack([head, title, sub, tiles, row])
+        s.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        for v in [tiles, row] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.widthAnchor.constraint(equalToConstant: 348).isActive = true
+        }
+        search = nil
+        host(s)
+    }
+
+    @objc private func openIt() { if let m = meeting { close(); onOpen?(m) } }
+    @objc private func makeTicket() {
+        guard let m = meeting else { return }
+        close()
+        onTicket?(m, CardChoice(workspace: nil, ticket: nil, newTicket: true))
+    }
+
+    @objc private func pickTicket() {
+        let back = NSButton(title: "‹ Back", target: self, action: #selector(backToMain))
+        back.isBordered = false
+        back.contentTintColor = .linkColor
+        let head = NSTextField(labelWithString: "Ticket in \(workspace ?? "")")
+        head.font = .boldSystemFont(ofSize: 13)
+        let field = NSSearchField()
+        field.placeholderString = "Search open tickets"
+        field.delegate = self
+        search = field
+        let list = stack([], 2)
+        results = list
+        let s = stack([NSStackView(views: [back, head]), field, list])
+        s.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        for v in [field, list] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.widthAnchor.constraint(equalToConstant: 348).isActive = true
+        }
+        host(s)
+        panel?.makeKey()
+        panel?.makeFirstResponder(field)
+        load("")
+    }
+
+    @objc private func backToMain() { main() }
+
+    private func load(_ words: String) {
+        guard let w = workspace, let t = tickets else { return }
+        t(w, words) { [weak self] rows in
+            guard let self, let list = self.results else { return }
+            list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            self.shown = Array((rows ?? []).prefix(5))
+            if self.shown.isEmpty {
+                list.addArrangedSubview(NSTextField(labelWithString: rows == nil ? "orch did not answer" : "No open ticket fits"))
+            }
+            for (i, r) in self.shown.enumerated() {
+                let b = NSButton(title: "\(r.key)  \(r.title)", target: self, action: #selector(self.choose(_:)))
+                b.tag = i
+                b.isBordered = false
+                b.alignment = .left
+                b.lineBreakMode = .byTruncatingTail
+                list.addArrangedSubview(b)
+            }
+            if let p = self.page { self.host(p) }
+        }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(searchNow), object: nil)
+        perform(#selector(searchNow), with: nil, afterDelay: 0.3)
+    }
+
+    @objc private func searchNow() { load(search?.stringValue ?? "") }
+
+    @objc private func choose(_ b: NSButton) {
+        guard let m = meeting, b.tag < shown.count else { return }
+        let key = shown[b.tag].key
+        close()
+        onTicket?(m, CardChoice(workspace: nil, ticket: key, newTicket: false))
+    }
+
+    /// The card as a picture, never shown (tests and review): --render-ready out.png
+    func render(_ m: Meeting, workspace: String?, to path: String) -> Bool {
+        show(m, workspace: workspace)
+        guard let p = panel, let view = p.contentView else { return false }
+        p.orderOut(nil)
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        close()
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        return FileManager.default.createFile(atPath: path, contents: png)
+    }
+
+    func close() { panel?.close(); panel = nil; page = nil; search = nil; results = nil }
+}

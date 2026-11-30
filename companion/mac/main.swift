@@ -830,23 +830,46 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         }
         a.onNotToday = { [weak self] in self?.watcher.notToday() }
         a.onTurnOn = { [weak self] in self?.workspaces.openAny() }
-        a.tickets = { [weak self] name, words, done in
-            guard let self, let id = self.workspaces.id(named: name), let orch = findOrch() else { done(nil); return }
-            DispatchQueue.global().async {
-                var argv = ["tickets", id]
-                if !words.isEmpty { argv += ["--q", String(words.prefix(60))] }
-                let rows = parseTickets(runOrch(orch, argv, timeout: 5).json)
-                DispatchQueue.main.async { done(rows) }
-            }
-        }
+        a.tickets = { [weak self] name, words, done in self?.lookUpTickets(name, words, done) }
         return a
     }()
+    lazy var ready: ReadyCard = {
+        let r = ReadyCard()
+        r.tickets = { [weak self] name, words, done in self?.lookUpTickets(name, words, done) }
+        r.onOpen = { [weak self] m in self?.transcriptWindow.show(m) }
+        r.onTicket = { [weak self] m, c in writeTicketChoice(m.dir, c); self?.meetings.refresh() }
+        return r
+    }()
+    /// Meetings whose "Transcript ready" card was shown (or that were done before this start).
+    var readySeen: Set<String>? = nil
+
+    /// Open tickets of a workspace (by its name) from orch: key and title only.
+    func lookUpTickets(_ name: String, _ words: String, _ done: @escaping ([TicketRow]?) -> Void) {
+        guard let id = workspaces.id(named: name), let orch = findOrch() else { done(nil); return }
+        DispatchQueue.global().async {
+            var argv = ["tickets", id]
+            if !words.isEmpty { argv += ["--q", String(words.prefix(60))] }
+            let rows = parseTickets(runOrch(orch, argv, timeout: 5).json)
+            DispatchQueue.main.async { done(rows) }
+        }
+    }
+
+    /// A transcript that became ready since the last look gets the "Transcript ready" card (the newest one).
+    func showReadyCards() {
+        let done = Set(meetings.list.filter { $0.transcript == "done" }.map(\.id))
+        guard let seen = readySeen else { readySeen = done; return }  // the first look shows nothing
+        if let m = meetings.list.first(where: { done.contains($0.id) && !seen.contains($0.id) }) {
+            let names = watcher.home.names()
+            ready.show(m, workspace: m.workspaces.first.flatMap { names[$0] })
+        }
+        readySeen = seen.union(done)
+    }
     let offerItem = NSMenuItem(title: "Offer to record calls", action: #selector(menuOffer), keyEquivalent: "")
     lazy var meetings: Meetings = {
         let m = Meetings(home: watcher.home.url)
         m.names = { [weak self] in self?.watcher.home.names() ?? [:] }
         m.orchId = { [weak self] n in self?.workspaces.id(named: n) }
-        m.onChange = { [weak self] in self?.refreshMeetings() }
+        m.onChange = { [weak self] in self?.refreshMeetings(); self?.showReadyCards() }
         return m
     }()
     let transcriptWindow = TranscriptWindow()
@@ -1101,6 +1124,15 @@ let watcher = Watcher(source: source)
 watcher.fakeAudio = args.contains("--fake-audio")
 if args.contains("--headless"), let dir = ProcessInfo.processInfo.environment["ORCH_COMPANION_TEST_KEYS"], !dir.isEmpty {
     watcher.keys = FileKeyStore(dir: URL(fileURLWithPath: dir))
+}
+if let i = args.firstIndex(of: "--render-ready"), i + 1 < args.count {
+    _ = NSApplication.shared
+    let m = Meeting(id: "x", dir: URL(fileURLWithPath: "/nonexistent"), app: "Teams",
+                    started: Date(timeIntervalSinceNow: -2700), minutes: 42, transcript: "done", workspaces: ["a"],
+                    ticket: nil, newTicket: false, delivered: nil, problem: nil)
+    let r = ReadyCard()
+    r.tickets = { _, _, done in done([]) }
+    exit(r.render(m, workspace: "Pilatus", to: args[i + 1]) ? 0 : 1)
 }
 // Tests and support: one round of meetings (transcript.md, delivery to the chosen ticket), then the list as text.
 if args.contains("--deliver-once") {

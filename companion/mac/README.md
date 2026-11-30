@@ -30,6 +30,8 @@ After a call: once the transcript is done it is also written as `recordings/<id>
 window with Show in Finder, Save a copy… and Delete recording and transcript; "Show all in Finder"). When a ticket
 was chosen on the card (or "Make a new ticket after the call") orch puts the transcript on it through
 `orch workspace companion deliver` / `new-ticket` (secret scan, once per recording; `delivered.json` records it).
+When a transcript becomes ready the "Transcript ready" card (draft C) shows Recorded / Delivered / Ticket and
+offers Open, Put on a ticket… and Make a ticket while it has none (`--render-ready out.png` draws it).
 `--deliver-once` runs one such round and prints each meeting (tests and support).
 
 Step 3 job: everyone agrees. When a call starts it asks "Record this call in Teams?" (a small window at the top
