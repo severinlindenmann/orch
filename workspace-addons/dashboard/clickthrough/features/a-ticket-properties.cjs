@@ -4,7 +4,7 @@
 module.exports = {
   name: 'Ticket page: change properties and references',
   covers: ['page:ticket', 'ticket.edit', 'ticket.model', 'ticket.kind', 'ticket.patch', 'ref.add', 'ref.rm'],
-  async run({ page, ids, open, reload, act, must, text, until }) {
+  async run({ page, ids, open, reload, act, must, text, until, caughtUp }) {
     await open('#home');
     await page.getByRole('button', { name: 'New ticket' }).first().click();
     const dlg = page.locator('.new-ticket-page');  // the New ticket page (ORCH-1037)
@@ -20,6 +20,9 @@ module.exports = {
     // changes below are the person's and "In progress" means Working with no helper running.
     await until(s => (s.runs || {})[mine]?.running, 'the prepare run', 15).catch(() => {});  // a busy computer may refuse it: then nothing runs
     await until(s => !(s.runs || {})[mine]?.running, 'the prepare run over', 90);
+    // The changes below carry the ticket's revision as the page holds it: the page first takes in what the helper
+    // wrote at its end, or the server refuses the first change as an edit conflict (409, #3675).
+    await caughtUp();
 
     await page.getByRole('button', { name: 'Change title' }).click();
     await act('ticket.edit', async () => { await page.getByLabel('Title', { exact: true }).fill('Print the lunch posters (A3)'); await page.keyboard.press('Enter'); });
@@ -39,10 +42,25 @@ module.exports = {
     await act('ticket.edit', async () => { await page.getByLabel('Owner', { exact: true }).fill('Anna'); await page.keyboard.press('Enter'); });
 
     await act('ticket.edit', () => add('release'));
+    // + Add opens the choice's list at once: the choice is clicked in that list, as a person does, and the list closes.
+    // Set on the select behind it, the list stayed open and lay over + Add ("+ Add > kind did not take the click").
+    // A redraw of the page can close the list again (and a row left empty goes away): then it is opened again, as a
+    // person would, from the row or from + Add.
+    const choose = async (key, option) => {
+      const opt = page.getByRole('option', { name: option, exact: true });
+      const trigger = page.locator(`[data-key="prop-${key}-${mine}"] .ui-select-trigger`);
+      const yes = () => true, no = () => false;
+      for (let i = 0; i < 4; i++) {
+        if (await opt.waitFor({ timeout: 1500 }).then(yes, no) && await opt.click({ timeout: 3000 }).then(yes, no)) return;
+        if (await opt.isVisible()) continue;
+        if (await trigger.count()) await trigger.click({ timeout: 3000 }).catch(() => {}); else await add(key);
+      }
+      throw new Error(`${key}: "${option}" did not take the click:\n` + (await text()).slice(0, 600));
+    };
     await add('model');
-    await act('ticket.model', () => page.getByLabel('Helper strength').first().selectOption('opus'));
+    await act('ticket.model', () => choose('model', 'Stronger'));
     await add('kind');
-    await act('ticket.kind', () => page.getByLabel('Kind', { exact: true }).first().selectOption('small_bug'));
+    await act('ticket.kind', () => choose('kind', 'Small bug'));
     await act('ticket.patch', () => pick(() => page.locator('summary[data-key^="ticket-actions-"]').click({ timeout: 5000 }),
       page.getByRole('menuitemradio', { name: 'Working', exact: true }), 'Actions > Move to > Working'));
 
