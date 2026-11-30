@@ -984,7 +984,8 @@ fn cookie_value(req: &Request, cname: &str) -> Option<String> {
 
 /// Every response under /a/<name>/ is sandboxed: the page gets an opaque origin, so one app's
 /// script can never read another app's pages (all apps share one origin). Never add
-/// `allow-same-origin` or `allow-top-navigation`; there is deliberately no opt-out.
+/// `allow-same-origin` or `allow-top-navigation`; there is deliberately no opt-out here. An app with its own
+/// host name (ORCH-2646, operator only) has its own origin and is served by `serve_host` without it.
 const APP_CSP: &str = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
 
 /// Not expired and not paused: only then does any CORS answer or capability count.
