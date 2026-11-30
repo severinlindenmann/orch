@@ -1709,18 +1709,23 @@ def _ask_installed(root: Path, argv: list[str]) -> None:
 def _reopen_for_fix(root: Path, tid: str, url: str) -> None:
     """Done -> Ready when its pull request left the queue unmerged (ORCH-2631): a person may close a ticket in
     Review while its pull request still waits in line (ORCH-548 says so on the card), but the fix did not land,
-    so the ticket is open again and its helper is woken. The closed-ticket guard lets exactly this through;
-    Won't do stays closed."""
+    so the ticket is open again and its helper is woken. The closed-ticket guard lets exactly this through,
+    and only for the ticket that links the pull request (any ticket can be named on `queue add`); Won't do
+    stays closed."""
     from orch import tickets
 
+    def mine(t) -> bool:
+        linked = {pr_key(str(x.get("url") or "")) for x in t.get("refs") or [] if isinstance(x, dict)}
+        return t.get("status") == "done" and pr_key(url) in linked
+
     def op(t):
-        if t.get("status") != "done":
+        if not mine(t):
             return tickets.NO_WRITE
         t["status"] = "ready"
         t["waiting_on"] = None
         tickets.add_history(t, BY, f"Status done -> ready: {url} left the merge queue and is not merged")
 
-    tickets.apply_op(root, tid, op, by=BY, closed_ok=lambda t: t.get("status") == "done")
+    tickets.apply_op(root, tid, op, by=BY, closed_ok=mine)
 
 
 def _reopen_for_card(root: Path, tid: str, url: str) -> None:

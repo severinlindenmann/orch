@@ -465,18 +465,21 @@ def test_a_done_ticket_whose_pull_request_left_the_queue_is_reopened_told_and_wo
     assert [tid for tid, _ in woke] == [t["id"]]
 
 
-def test_a_dropped_ticket_or_a_closed_pull_request_stays_closed(ws, woke):
+def test_a_dropped_ticket_a_closed_pull_request_or_an_unlinked_ticket_stays_closed(ws, woke):
     from orch import tickets
 
     a = tickets.create(ws, "Dropped", "human:p")
     tickets.set_status(ws, a["id"], "dropped", "human:p", person=True)
     b = tickets.create(ws, "Done", "human:p")
     tickets.set_status(ws, b["id"], "done", "human:p", person=True)
+    c = tickets.create(ws, "Done, links another pull request", "human:p")
+    tickets.set_status(ws, c["id"], "done", "human:p", person=True)
     store.add(ws, url(1), a["id"], "agent:t", login="bot")
     store.add(ws, url(2), b["id"], "agent:t", login="bot")
-    r, _ = make(ws, FakeGitHub({1: {}, 2: {"state": "CLOSED"}}), FakeGit(), bad={1})
+    store.add(ws, url(3), c["id"], "agent:t", login="bot")  # named on queue add, but it does not link it
+    r, _ = make(ws, FakeGitHub({1: {}, 2: {"state": "CLOSED"}, 3: {}}), FakeGit(), bad={1, 3})
     r.run()
-    assert tickets.load(ws, a["id"])["status"] == "dropped" and tickets.load(ws, b["id"])["status"] == "done"
+    assert [tickets.load(ws, x["id"])["status"] for x in (a, b, c)] == ["dropped", "done", "done"]
 
 
 def test_the_wake_text_keeps_githubs_words_on_one_quoted_line():
