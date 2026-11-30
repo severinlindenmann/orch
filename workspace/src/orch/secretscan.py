@@ -158,8 +158,8 @@ def unreadable_refusal(root: Path | None) -> str:
 # .env, YAML, TOML, JSON, Markdown, shell) and the phone view keep the full `name: value` rule.
 CODE_SUFFIXES = frozenset(
     ".rs .py .pyi .ts .tsx .mts .cts .js .jsx .mjs .cjs .go .swift .kt .kts .java .scala .c .h .cc .cpp"
-    " .hpp .cs .rb .php .dart .lua .ex .exs .zig .vue .svelte .css .scss .sass .less".split()
-)  # ORCH-2573: a style sheet too (`.pin::after{content:""}`): a selector is no `name: value`
+    " .hpp .cs .rb .php .dart .lua .ex .exs .zig .vue .svelte".split()
+)
 _STR = r"(?:[rRbBuUfF]{1,2}|[@$])?#*+([\"'`])"  # a string's start: prefix (r b f u @ $), Rust's r#, quote
 _STR_START = re.compile(_STR)
 _OPENERS = re.compile(r"[\s(\[{]*+")
@@ -570,15 +570,17 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         w = _THREE_WORDS.match(t, start)
         if _PASS_RESULT.match(t, start) or (w is not None and not _pass_value(w.group(1))):
             return False  # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens
+    if sep == ":" and t[start : start + 1] == ":":
+        return False  # `.pin::after{`, `.pin.merged::after`: a selector's pseudo element or a path, no value
     if code is True:
         q = _open_quote(before, hit.group(2))  # the name is inside a string (ORCH-2573)
         inner = t[start:].split(q, 1)[0].strip() if q is not None and q in t[start:] else None
         if inner is not None and _STRING_INSIDE.fullmatch(inner) is not None:  # "mini_session=" then code
             if not inner or _REF_AT.match(inner) is not None:
                 return False  # f"token={tok}", "token=${T}": a reference
-            # "password=hunter2" is a value; after other names (`&token=abc123` of a test link,
-            # `foreign_keys=ON`) only a random-looking piece counts, as before
-            return _random_piece(inner) or (_password_name(name) and _secret_text(inner, name, test))
+            # "password=hunter2", "API_TOKEN='x'" are values (strong names); after other names
+            # (`foreign_keys=ON`, `&sid=abc`) only a random-looking piece counts, as before
+            return _random_piece(inner) or (_strong_name(name) and _secret_text(_unquoted(inner), name, test))
         return _literal(t[start:], name=name, test=test, lenient=True)
     if before.endswith("${"):  # `: "${API_TOKEN:=changeme}"`: the name of a reference, judged as one
         return _value_shape(t[len(before) - 2 :])
@@ -598,7 +600,7 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
                 return False  # words after a label that is no password word: prose (api_key: read from X)
             if not _PROSE_WORDS.isdisjoint(w.lower() for w in words_after):
                 return False  # a sentence (Password: shown in the log once), not a passphrase of random words
-    if test and _password_name(name) and _test_word_value(_unquoted(value)):
+    if test and _strong_name(name) and _test_word_value(_unquoted(value)):
         return False  # MINI_SECRET=e2e-secret in a test script (ORCH-2573)
     return _value_shape(value)
 
@@ -636,9 +638,11 @@ _WORD_TEXT = re.compile(
 _TEST_VALUE = re.compile(r"[A-Za-z0-9]{1,12}+(?:[-_.][A-Za-z0-9]{1,12}+){0,3}+")  # e2e-secret, gps-test
 _LETTER_RUN = re.compile(r"[A-Za-z]{24,}")  # no word is that long: a run of random letters
 _MARKUP = re.compile(r"\s*+<[A-Za-z][\w:-]*+[\s/>].*>\s*+\Z", re.S)  # an element: <path d="..." />
-_TEST_FILE_WORDS = _TEST_WORDS | frozenset("e2e wrong bad invalid nope other".split())
+_TEST_FILE_WORDS = frozenset(
+    "test testing e2e mock fake dummy nope wrong".split()
+)  # a test file's test value
 _TEST_PATH = re.compile(
-    r"(?i)(?:^|/)(?:tests?|__tests__|spec|e2e|fixtures?)/|(?:^|/)(?:tests?|conftest)\.\w+\Z"
+    r"(?i)(?:^|/)(?:tests?|__tests__|e2e)/|(?:^|/)(?:tests?|conftest)\.\w+\Z"
     r"|(?:^|/)(?:test|e2e)[-_][^/]*\Z|[._](?:test|tests|spec|e2e)\.\w+\Z|Tests?\.swift\Z"
 )
 
@@ -654,6 +658,21 @@ def _password_name(name: str) -> bool:
 
     words = re.split(r"[_.\s-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower().strip("_.-\"'`[]"))
     return any(phone_view._PASSWORD_WORD.search(w) is not None for w in words if w)
+
+
+_STRONG_LAST = frozenset("token tokens secret secrets bearer apikey passphrase".split())
+_STRONG_PAIRS = frozenset({("api", "key"), ("access", "key"), ("private", "key"), ("secret", "key")})
+
+
+def _strong_name(name: str) -> bool:
+    """A name that only ever holds a secret: a password word, or one ending in token, secret, api key, access
+    key, private key (`apiKey`, `"token"`, `SYNC_TOKEN`). `key`, `credentials`, `authStep`, `session`, `sig`,
+    `forKey` are names of many things: a plain word after them is a word."""
+    if _password_name(name):
+        return True
+    words = [w for w in re.split(r"[_.\s-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()) if w]
+    words = [w.strip("\"'`[]$") for w in words if w.strip("\"'`[]$")]
+    return bool(words) and (words[-1] in _STRONG_LAST or tuple(words[-2:]) in _STRONG_PAIRS)
 
 
 def _test_word_value(v: str) -> bool:
@@ -672,8 +691,13 @@ def _word_text(c: str) -> bool:
     return len(c) <= 80 and _WORD_TEXT.fullmatch(c) is not None and _LETTER_RUN.search(c) is None
 
 
+_PIECE = re.compile(r"[^\s.,;()\[\]{}<>\"'`]++")
+
+
 def _random_piece(c: str) -> bool:
-    return any(_looks_secret(w) for w in c.split())  # "28px 32px 28px" is three short pieces, no key
+    """A random-looking run in a literal; "28px 32px 28px" and SVG path data (`6.2c-.5-.1-.9.1`) are short
+    pieces between spaces and dots, no key."""
+    return any(_looks_secret(w) for w in _PIECE.findall(c))
 
 
 def _secret_text(c: str, name: str, test: bool) -> bool:
@@ -684,8 +708,11 @@ def _secret_text(c: str, name: str, test: bool) -> bool:
         c = c[a.end() :]  # "Bearer abc123": the token after the scheme
     if _names_a_value(c) or _MARKUP.match(c) is not None:
         return False  # a placeholder, a name, or markup (`"map-pin": "<path d=...>"`, icons.js)
-    if _password_name(name):
-        return not (test and ((len(c) <= 3 and c.isalpha()) or _test_word_value(c)))
+    if _strong_name(name):  # after token, secret, api key, a password word: only a test file's test value
+        if test and ((len(c) == 1 and c.isalpha()) or _test_word_value(c)):
+            return False
+        # a token in a test (`&token=abc123`) is short; a password word keeps letters and digits a value
+        return not (test and not _password_name(name) and len(c) < 12 and c.isalnum())
     if any(ch.isspace() for ch in c.strip()):
         return False  # words, markup or a style (`<path d="M7 7h10">`): a key is one run
     return not _word_text(c)
@@ -747,8 +774,10 @@ def _literal(
     file, ORCH-2573): only the value's own expression is read (_expr), a comparison is no value, and a quoted
     literal counts only with a secret's content (_secret_text)."""
     if lenient:
+        if any(_random_piece(c) for c in _strings(value)):
+            return True  # a random-looking literal anywhere after the name, as before (also `/* , */ "x9.."`)
         if value.lstrip().startswith("="):
-            return False  # e.key === 'ArrowRight', authStep == 'code': a comparison, not a value
+            return False  # e.key === 'ArrowRight', authStep == 'code': a comparison with a plain word
         value = _expr(value)
     again = {"name": name, "test": test, "lenient": lenient}
     if typed and (m := _TYPED_VALUE.match(value)) is not None and _literal(value[m.end() :], False, **again):
@@ -790,17 +819,22 @@ def _literal(
     return bare is not None and _looks_secret(bare.group(0))
 
 
-_URL_PASSWORD = re.compile(r"(?i)pass(?:word)?|pwd|pw|p|secret|x{1,8}|\*{1,8}|change[-_]?me|\.{3}|…")
+_URL_MASK = re.compile(r"(?i)x{1,8}|\*{1,8}|\.{3}|…")
+_URL_WORD = re.compile(r"(?i)pass(?:word)?")
+_URL_EXAMPLE_HOST = re.compile(r"(?i)(?:host|hostname|server|your[-_.]\w+|[\w.-]*example[\w.-]*)(?![\w.-])")
 
 
 _URL_RX = dict(PATTERNS)["password-in-url"]
 
 
-def _url_placeholder(m: str) -> bool:
-    """Is the password of a matched `scheme://user:password@` a placeholder (pass, password, <password>,
-    ${DB_PASSWORD}, $PW), as in a comment or a setting's example? A real one counts as before."""
-    pw = m[:-1].split("://", 1)[1].split(":", 1)[1]
-    return _URL_PASSWORD.fullmatch(pw) is not None or (_REF.fullmatch(pw) is not None and _names_a_value(pw))
+def _url_placeholder(text: str, m) -> bool:
+    """Is the password of a matched `scheme://user:password@host` a placeholder: a mask (xxx, ***), a
+    reference (<password>, ${DB_PASSWORD}, $PW), or the word pass/password before a placeholder host
+    (`smtps://user:pass@host`, `u:password@mail.example.org`)? `app:password@db.internal` still counts."""
+    pw = m.group(0)[:-1].split("://", 1)[1].split(":", 1)[1]
+    if _URL_MASK.fullmatch(pw) is not None or (_REF.fullmatch(pw) is not None and _names_a_value(pw)):
+        return True
+    return _URL_WORD.fullmatch(pw) is not None and _URL_EXAMPLE_HOST.match(text, m.end()) is not None
 
 
 _DOC_LINE = re.compile(r"[ \t]*+(?:///|//!)")
@@ -856,7 +890,7 @@ def find(
 
     for kind, rx in PATTERNS:
         for m in rx.finditer(text):
-            if kind == "password-in-url" and (shape or code) and _url_placeholder(m.group(0)):
+            if kind == "password-in-url" and (shape or code) and _url_placeholder(text, m):
                 continue  # smtps://user:pass@host:465 in a comment (ORCH-2573)
             found[(line_of(m.start()), kind)] = None
     flagged = {ln for ln, _ in found}
@@ -870,8 +904,7 @@ def find(
             forms = (raw, phone_view._clean_full(raw), unicodedata.normalize("NFKC", raw))
             if code or shape:  # smtps://user:pass@host in a comment: a placeholder password (ORCH-2573)
                 forms = tuple(
-                    _URL_RX.sub(lambda m: "" if _url_placeholder(m.group(0)) else m.group(0), f)
-                    for f in forms
+                    _URL_RX.sub(lambda m, f=f: "" if _url_placeholder(f, m) else m.group(0), f) for f in forms
                 )
             if code or shape:  # ORCH-2499/2511: a secret name counts only with a value of a value's shape
                 hit = any(

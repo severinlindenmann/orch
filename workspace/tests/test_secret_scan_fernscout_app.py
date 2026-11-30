@@ -73,6 +73,15 @@ LITERALS = [
     ("server/src/mail.rs", "// smtps://bob:hunter2@mail.example.org:465"),
     ("server/e2e-example.sh", "MINI_SECRET=hunter2"),
     ("ios/MiniGPS/Setup.swift", 'let token = "hunter2"'),
+    # outside review (ORCH-2573): each of these passed a first draft of the change
+    ("web/app.js", f'if (apiToken === "{LIT}") grantAccess();'),
+    ("web/app.js", f'const token = /* , */ "{LIT}";'),
+    ("web/app.js", 'const apiKey = "orch-production";'),
+    ("web/app.js", 'const token = "correct horse battery staple";'),
+    ("web/app.js", "const env = \"API_TOKEN='hunter2'\";"),
+    ("web/map.css", ".auth { --api-token: hunter2; }"),
+    ("server/run-local.sh", "psql 'postgres://app:password@db.internal/prod'"),
+    ("server/src/tests.rs", 'let password = "sun";'),
 ]
 
 
