@@ -272,7 +272,7 @@ _CODE_MARKS = frozenset("()[]{}<>'\"`")  # left inside a word once its outer bra
 _CODE_SPLIT = re.compile(r"[()\[\]{}<>'\"`,;]++")
 _CALL_WORD = re.compile(r"[A-Za-z_$][\w$]*+(?:[?!]?+\.[A-Za-z_$][\w$]*+)*+([(\[<]).*+")
 _CLOSER = {"(": ")", "[": "]", "<": ">"}
-_CONTRACTION = re.compile(r"[A-Za-z]++'[A-Za-z]{1,2}+")
+_CONTRACTION = re.compile(r"[A-Za-z][a-z]*+'(?:t|s|d|m|ll|re|ve)")
 _NUMBERED_NAME = re.compile(r"[A-Za-z_]++\d{1,4}+")
 _LETTER_PIECES = re.compile(r"\\?+\|")  # on|off, allowed\|locked_off: a choice of words, not a symbol
 _DOTTED = re.compile(r"(?:\$\w++|[A-Za-z_]\w*+)(?:[?!]?+\.[A-Za-z_]\w*+)++")  # this.dataset?.key, m.env!.id
@@ -322,7 +322,12 @@ def _marked_value(raw: str, inner: str, password: bool = False) -> bool:
         name = raw[: call.start(1)]
         if any(_piece_value(p) for p in re.split(r"[?!]?+\.", name)):
             return True
-        return any(_looks_secret(p) or (_piece_value(p) and not _NUMBERED_NAME.fullmatch(p)) for p in pieces)
+        if password and not ("." in name or "_" in name):
+            return True  # after a password word only a dotted or snake_case call is code (os.getenv('X'))
+        return any(
+            _looks_secret(p) or (_piece_value(p) and (password or not _NUMBERED_NAME.fullmatch(p)))
+            for p in pieces
+        )
     return password or any(_piece_value(p) for p in pieces)  # after a password word only code shapes pass
 
 

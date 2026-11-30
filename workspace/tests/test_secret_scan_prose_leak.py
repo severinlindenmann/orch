@@ -66,6 +66,8 @@ LEAKS = [
     f"api_key: load({GEN[8:]}) from the vault",
     "password: Pa$$w{ord!x for root",
     "password: sun(shine for the admin account",
+    "password: Summer(2024) for the admin account",
+    "password: db.load(hunter2) for the admin account",
 ]
 
 
