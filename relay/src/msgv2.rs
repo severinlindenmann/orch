@@ -565,7 +565,7 @@ pub fn ms_state_writer(c: &Value) -> &'static str {
     }
 }
 
-/// §5.3-5.5: a decision resolves exactly one pending command; only a person who may decide at the target, signed
+/// §5.3-5.5: a decision resolves exactly one pending command; only a person who may decide at the target, logged
 /// in as themself; Always is a grant whose scope covers the command.
 pub fn ms_decide(c: &Value) -> &'static str {
     let cmd = &c["command"];
@@ -634,12 +634,12 @@ pub fn ms_answer(c: &Value) -> &'static str {
                 .collect()
         })
         .unwrap_or_default();
-    let signed = if has(c, "signed_in_person") {
+    let actor = if has(c, "signed_in_person") {
         s(c, "signed_in_person")
     } else {
         s(c, "signed_in")
     };
-    if by.is_empty() || !resp.contains(&by) || by != signed {
+    if by.is_empty() || !resp.contains(&by) || by != actor {
         return "refused_not_respondent";
     }
     if s(a, "reply_to") != s(r, "id") {

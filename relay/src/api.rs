@@ -427,10 +427,10 @@ async fn post_message_v2(
         }
         if msg.get("envelope").is_some() {
             return Err(invalid(
-                "Signed orch.msg/2 messages are not taken yet. Send it unsigned, or as orch.msg/1.",
+                "An orch.msg/2 message with an envelope is not taken yet. Send it without, or as orch.msg/1.",
             ));
         }
-        // with "signed messages only" on, an unsigned message is refused as for v1
+        // with "envelopes only" on (relay-api.md), a message without one is refused as for v1
         crate::signgate::check(&c, &me, &mut msg)?;
         let id = msg["id"].as_str().unwrap_or("").to_string();
         let digest = sha256_hex(&serde_json::to_vec(&msg).unwrap());
