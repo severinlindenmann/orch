@@ -575,6 +575,13 @@ struct ConversationView: View {
         if found == nil, let a = model.tickets.compactMap({ $0.view?.attachments.first { $0.id == id } }).first {
             found = ArtifactItem(a, in: resolved)
         }
+        // ORCH-2540: a result message may carry a shared file link without its key; the ticket's snapshot to this phone has it.
+        if var keyless = found, let u = keyless.url, PublishLink(u) == nil,
+           let keyed = ticket?.view?.attachments.compactMap(\.url)
+               .first(where: { TicketSnapshot.address($0) == TicketSnapshot.address(u.absoluteString) }).flatMap(URL.init(string:)),
+           PublishLink(keyed) != nil {
+            keyless.url = keyed; found = keyless
+        }
         guard let item = found else { return }
         if item.kind == ArtifactItem.Kind.link { if let url = item.safeLinkURL { openURL(url) } } else { viewing = item }
     }
