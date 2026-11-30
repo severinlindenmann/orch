@@ -387,7 +387,10 @@ def test_speak_hint_and_language(proj, run, new_ticket, conn):
     run("relay", "inbox")
     run("relay", "send", PHONE, "Everything is fine.", "--ticket", tid, "--speak")
     assert conn.sent[-1]["body"]["speak"]["lang"] == "de"
-    assert run("relay", "send", PHONE, "x", "--summary", "y")[0] == 2, "--summary needs --speak"
+    # ORCH-2539: --summary is the message's own summary (shown first), with or without --speak
+    assert run("relay", "send", PHONE, "x", "--summary", "y")[0] == 0
+    assert conn.sent[-1]["body"]["text"] == "y\n\nx" and "speak" not in conn.sent[-1]["body"]
+    assert run("relay", "send", PHONE, "--summary", "y")[0] == 2, "a summary goes with a text"
     check_sent_valid(conn)
 
 

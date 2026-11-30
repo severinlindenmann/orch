@@ -102,7 +102,7 @@ test('the button says what one click does', () => {
   const {ctx} = setup();
   assert.equal(ctx.ticketTalkLabel({status:'active'}, {running:true}), 'Send to helper');
   assert.equal(ctx.ticketTalkLabel({status:'ready'}, {running:false}), 'Send and start helper');
-  assert.equal(ctx.ticketTalkLabel({status:'review'}, {running:false}), 'Send back with this');
+  assert.equal(ctx.ticketTalkLabel({status:'review'}, {running:false}), 'Keep working with this');
 });
 
 test("the helper's screen is shown as plain text (colour and cursor codes dropped)", () => {
