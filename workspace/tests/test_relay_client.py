@@ -98,7 +98,8 @@ def test_send_text_and_idempotent_resend(proj, run, rel):
     connect(run, rel)
     code, out, _ = run("relay", "send", PEER, "Field X renamed", "--ticket", "t_7k3f9q", "--json")
     m = json.loads(out)
-    assert code == 0 and rel.sent[0]["body"] == {"text": "Field X renamed", "via": "dashboard"} and m["ticket"] == "t_7k3f9q"
+    assert code == 0 and rel.sent[0]["body"] == {"text": "Field X renamed", "via": "dashboard"}
+    assert m["ticket"] == "t_7k3f9q"
     assert rel.sent[0]["from"] == WS and rel.sent[0]["schema"] == "orch.msg/1"
     assert m["id"].startswith("m_") and len(m["id"]) == 18
     assert run("relay", "send", "ws_denied0001", "x")[2].startswith("Refused: Pilatus may not")
@@ -3785,9 +3786,14 @@ def test_a_text_from_another_workspace_says_who_wrote_it(proj, run, rel):
     rel.inbox.append(msg("m_other00000000001", "text", {"text": "Something else", "via": "<b>person</b>"}))
     assert run("relay", "inbox")[0] == 0
     rows = {r["text"]: r.get("wrote") for r in relay_view.thread(proj, PEER)}
-    assert rows == {"By hand": "person", "By a helper": "helper", "No word on who": None, "Something else": None}
+    assert rows == {
+        "By hand": "person",
+        "By a helper": "helper",
+        "No word on who": None,
+        "Something else": None,
+    }
     assert relay_view.wrote(None) is None and relay_view.wrote({"via": ["helper"]}) is None
-    # an update or a Chat text of our own is not stamped a second time
+    # our own plain text says it too, and the dry run names it in plain words
     run("relay", "send", PEER, "plain")
     assert rel.sent[-1]["body"] == {"text": "plain", "via": "dashboard"}
     assert "written by: a person" in run("relay", "send", PEER, "plain", "--dry-run")[1]

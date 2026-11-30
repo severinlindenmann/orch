@@ -1024,4 +1024,5 @@ def test_an_inbound_text_keeps_who_wrote_it(dm):
     assert [m.get("wrote") for m in msgs] == ["person", "helper", None, None]
     for f in (root / ".orch/inbox").glob("m_in*.json"):
         f.unlink()
-    assert [m.get("wrote") for m in chat.dm_conversation(root, WS)["messages"]] == ["person", "helper", None, None]
+    kept = chat.dm_conversation(root, WS)["messages"]
+    assert [m.get("wrote") for m in kept] == ["person", "helper", None, None]

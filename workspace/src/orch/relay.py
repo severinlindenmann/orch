@@ -1130,9 +1130,10 @@ def send_text(
             body["by"] = "you" if sender == "you" else _cfg(root)["workspace"]
             body["via"] = via or ("helper" if actor.startswith("agent:") else tickets.PERSON_VIA)
     if to.startswith("ws_") and not general and not update:
-        # ORCH-2458: a text to another workspace says who wrote it (body.via, relay-api.md "Who wrote a text"):
-        # the receiver's Chat shows a person's long text as written and folds only a helper's
-        body["via"] = via or ("helper" if tickets.current_actor().startswith("agent:") else tickets.PERSON_VIA)
+        # ORCH-2458: a text to another workspace says who wrote it (body.via, relay-api.md "Who wrote a
+        # text"): the receiver's Chat shows a person's long text as written and folds only a helper's
+        helper = tickets.current_actor().startswith("agent:")
+        body["via"] = via or ("helper" if helper else tickets.PERSON_VIA)
     if speak:
         body["speak"] = speak
     if update:

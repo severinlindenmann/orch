@@ -102,9 +102,9 @@ def note_text(body: dict, limit: int) -> str:
 
 
 def wrote(body) -> str | None:
-    """ORCH-2458: who wrote a text another workspace sent, as it says itself (body.via, relay-api.md "Who wrote
-    a text"): "person" or "helper"; None when it does not say (an older sender). A display hint only: it decides
-    whether Chat folds a long text, nothing else."""
+    """ORCH-2458: who wrote a text another workspace sent, as it says itself (body.via, relay-api.md "Who
+    wrote a text"): "person" or "helper"; None when it does not say (an older sender). A display hint only:
+    it decides whether Chat folds a long text, nothing else."""
     via = body.get("via") if isinstance(body, dict) else None
     if via == "helper":
         return "helper"
