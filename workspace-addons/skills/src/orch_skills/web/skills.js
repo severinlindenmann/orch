@@ -255,7 +255,7 @@
           h('div', {className: 'meta', title: line(it), text: twoLines(line(it))}),
           it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null)
           : h('td', {}, h('strong', {text: plain(it.name)}), h('div', {className: 'meta truncate', text: line(it)}),
-            it.copy ? h('div', {className: 'meta truncate', title: copyLine(it), text: copyLine(it)}) : null),  // in the name cell: From is hidden on a phone
+            it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null),  // wraps: its hint is never cut  // in the name cell: From is hidden on a phone
         cols ? h('td', {className: 'nowrap', 'aria-hidden': narrow ? 'true' : null, text: from(it)}) : null,
         state ? h('td', {className: narrow ? 'nowrap' : null}, badge(it)) : null)))));
   }

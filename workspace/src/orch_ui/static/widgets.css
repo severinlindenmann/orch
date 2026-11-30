@@ -696,10 +696,10 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 .blk-pair>.blk{min-width:0}
 /* The quiet text stays on the heading's line, right-aligned, and wraps there: wrapped under the title it sat on the card's
    left edge at 390 px (report r-1130-1253-ws-6). */
-.blk-pair .blk-head{border-bottom:1px solid var(--border);flex-wrap:nowrap}.blk-pair .blk-head .blk-title{padding:16px}.blk-pair .blk-head .meta{padding-right:16px;min-width:0;text-align:right}
+.blk-pair .blk-head{border-bottom:1px solid var(--border);flex-wrap:nowrap}.blk-pair .blk-head .blk-title{padding:16px;flex:0 0 auto;max-width:65%}.blk-pair .blk-head .meta{padding-right:16px;min-width:0;text-align:right}
 .blk-empty.empty{min-height:192px}
 .empty-mark{display:grid;place-items:center;width:40px;height:40px;background:var(--surface-2);color:var(--text-muted);border-radius:10px;font-size:20px}
-.blk-compact .blk-head{border-bottom:1px solid var(--border);flex-wrap:nowrap}.blk-compact .blk-head .blk-title{padding:16px}.blk-compact .blk-head .meta{padding-right:16px;min-width:0;text-align:right}
+.blk-compact .blk-head{border-bottom:1px solid var(--border);flex-wrap:nowrap}.blk-compact .blk-head .blk-title{padding:16px;flex:0 0 auto;max-width:65%}.blk-compact .blk-head .meta{padding-right:16px;min-width:0;text-align:right}
 .compact-li+.compact-li{border-top:1px solid var(--border)}
 .compact-row{display:grid;grid-template-columns:minmax(170px,1fr) 150px 180px auto;align-items:center;gap:16px;padding:12px 16px;min-height:60px}
 .compact-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--text);text-decoration:none}
