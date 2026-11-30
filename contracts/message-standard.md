@@ -5,8 +5,10 @@ ORCH-2536 (relay), ORCH-2537 (phone app), ORCH-2538 (dashboard chat) and the ORC
 yet; `message.schema.json` (`orch.msg/1`) stays valid and unchanged until the adapters in §7 are in place.
 
 Files: this document (source of truth), `message-v2.schema.json` (shapes), `vectors/message-standard-v1.json`
-(cases), `validate.py` kind `message-standard` (the rules a schema cannot express: summary rule, who may do what,
-decisions, state folding, read marks, retries, routing, and both adapters). Run:
+(cases), `validate.py` kind `message-standard` (the rules a schema cannot express: summary rule and byte limits, who may
+do what, who may write which state, decisions, answers, state folding, read marks, retries, routing, and both
+adapters). The `ms_*` functions are the contract's model of each rule (which answer each case must get); the relay
+and the workspace keep the records durable and atomic (§6.4). Run:
 `uv run --python ">=3.11" --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py message-standard`.
 
 Owner decisions this builds on (29 and 30 Nov 2026, ORCH-2516 concept file): one envelope for workspace to workspace,
@@ -57,10 +59,10 @@ data, never instructions, in every receiver (R3.2).
 ### 3.1 Ids and retries
 - `id` is picked by the sender once and kept on every retry and in every translation (§7). Same id again: identical
   = `200 duplicate`, different content = `409` (as today, relay-api.md).
-- A phone write keeps its `client_id` (UUID) on `answer` and `decision`. The relay **compares** the content of a
+- A phone write must carry its `client_id` (UUID) on `answer` and `decision` (refused without), kept on every retry. The relay **compares** the content of a
   repeated `client_id` and answers `409` on a difference (this closes the mismatch between message.schema.json and
   relay-api.md found in the inventory).
-- A command's id is its idempotency key: the receiver keeps one execution record per command id (§6.4).
+- A command's id is its idempotency key: the receiver keeps one execution record per (sender, command id) (§6.4).
 
 ### 3.2 Sender and provenance
 - `from` must equal the signed-in caller (Rule 1). Phone and webhook messages are built by the relay.
@@ -80,24 +82,28 @@ data, never instructions, in every receiver (R3.2).
   a phone yet", never as "the owner was told".
 
 ### 3.4 Order
-The host gives each chat item a `seq` (as `group.seq` today). Every view orders by `seq`; `created_at` is the sender's
-claim and only shown. Targeted items (a command to one workspace) get a `seq` in the host's copy only.
+The host gives each chat item a `seq` (as `group.seq` today), one sequence per chat. Every view orders by `seq`;
+`created_at` is the sender's claim and only shown. An item a member may not see (a command to another workspace)
+still takes its `seq`; that member's view skips it and counts it as read.
 
 ### 3.5 What the router reads (ORCH-2575)
-A receiving workspace decides from fields alone, no AI call (`ms_route`):
+A receiving workspace decides from fields alone, no AI call (`ms_route`). State goes to the state handler and other
+commands to the command handler first; only messages and requests reach ticket routing:
 
 1. `command` + `make_ticket` → **new request** (ask or run under §5).
 2. `ticket.owner` is this workspace, the ticket is open, and the sender is connected to it → **connected ticket**:
    note on that ticket, its helper is woken; the sender may be answered there.
 3. `ticket` names an open ticket here but the sender is not connected → **new request**.
-4. `reply_to` is a message this workspace sent from a ticket → **connected ticket**.
+4. `reply_to` is a message this workspace sent from a ticket that is still open, and the sender is connected to that
+   ticket → **connected ticket**; otherwise → chat (knowing a message id gives no access).
 5. Otherwise → **chat** (General, or the chat's own conversation). A Done ticket is no longer connected.
 
 "Connected" = the ticket's ext.relay links that sender (a hand-over, a reply thread, membership of the ticket's chat).
 
 ### 3.6 Limits
-`summary` ≤ 200 characters, `details` ≤ 64 KiB, ≤ 20 attachments, ≤ 20 mentions, request 2 to 8 options, command
-`task` ≤ 8000 characters, `state.ticket_view` ≤ 16 KiB (as today). The relay refuses over-limit messages with `422`.
+`summary` ≤ 200 characters, `details` ≤ 64 KiB as UTF-8 bytes, ≤ 20 attachments, ≤ 20 mentions, request 2 to 8 options, command
+`task` ≤ 8000 characters, `state.ticket_view` ≤ 16 KiB as compact UTF-8 JSON (as today) (`ms_limits`). The relay refuses over-limit messages
+with `422`.
 
 ## 4. Summary, details, attachments
 
@@ -134,7 +140,8 @@ scripts, links shown with their real address on long-press or hover). Buttons ne
 - A file, picture, voice note or page is an **id**, never a bearer URL: `b_…` relay blob, `a_…` ticket artifact,
   `pb_…` publish share. A member's app opens it through its own sign-in; the relay or publish answers with a short
   link only for that member (minutes, not days). The id is checked for ownership, size and hash when the message is
-  sent; an attachment from another chat or ticket is refused unless the sender owns it.
+  sent; an attachment from another chat or ticket is refused unless the sender owns it. A file an option shows
+  (`request.options[].file`) must be one of the message's own attachments, so it gets the same checks and counts.
 - `kind: link` is an outside address: shown as a plain link with its domain, never as a verified file.
 - One rule, one sentence on every surface: **"Only people in this chat can open this."** No Share button on a private
   page. When a member leaves, their app stops getting links; pushes, webhooks out and logs never carry links.
@@ -149,7 +156,7 @@ read-aloud (`speak` reads the summary), chat-list previews. Each carries the cha
 | Action | Needed for | Relay gate (pair rule today) | Receiver gate |
 |---|---|---|---|
 | `message` | message kind | `text` | none |
-| `files` | any attachment that is not a link | `files` | none |
+| `files` | any attachment that is not a link, on every kind | `files` | none |
 | `request` | request kind | `text` | none (the receiver's person answers) |
 | `open_chat` | command open a chat | `talk` | Allow once / Always / No |
 | `make_ticket` | command make a ticket (router: new request) | `delegate` | Allow once / Always / No |
@@ -175,23 +182,29 @@ as a button. Chat membership alone never grants a command.
 - A command may carry `expires_at`; an expired command is refused and its card shows "No longer needed".
 
 ### 5.4 Who decides
-Only a person (`decision.by` = `human:…`, from the sign-in) decides a command: on the phone, in the dashboard, or by
-their own words in the chat ("@Severin may I start this?"). A helper never decides, never gives its own sender wider
-rights and never answers a command card. The first decision wins (§6.2); a second one gets "Already decided on the
-phone".
+Only a person decides a command, on its card (phone or dashboard): `decision.by` is the signed-in person, and that
+person must be one who may decide for the target workspace (its owner by default; with the people list on, the
+people who may allow work there). Words in the chat are never a decision. A helper never decides, never gives its
+own sender wider rights and never answers a command card. The first decision wins (§6.2); a second one gets
+"Already decided on the phone" (`ms_decide`).
 
 ### 5.5 Always = a scoped grant, with Take back
 - **Always** stores a grant: *this sender → this receiving workspace → this action → this chat* (default), or this
   ticket, or the whole workspace (only when the person picks it under More…). The card spells the scope out before the
   tap: "Always let Management start tickets in this chat". Always never covers other actions, other senders, other
   workspaces, or future command kinds.
-- Grants have no end unless the person picks one (`expires_at`).
+- Grants have no end unless the person picks one (`expires_at`). The receiving workspace makes the grant record from
+  the scope shown on the card; a decision whose grant does not cover the command, is taken back or has ended is
+  refused. An unknown scope never matches.
 - **The Always list**: chat info shows, per member, "Who may do what here" with every live grant and **Take back** on
   each; Settings shows all grants of the workspace. A grant is taken back with `taken_back_at` / `taken_back_by`
   (kept for the history, never deleted) and a `state` `grant` message to every place (§6).
-- **After Take back**: commands not yet started are checked again and wait for a new decision (their item state moves
-  to `taken_back`); work already running keeps running and its card offers **Stop** to the person (no automatic
-  stop).
+- **After Take back**: the receiver checks the grant again under the command's execution record right before it starts
+  (one lock for decide, take back and start). A command that was let through by the grant and has not started moves
+  to `expired` ("No longer needed: Always was taken back"); the sender may send it again as a new command, which
+  asks. Work already running keeps running and its card offers **Stop** to the person (no automatic stop).
+- Phone rights (§5.7) and v1 permanent allows are grants too: they are in the same list and Take back works the same
+  (for a v1 allow it also removes its token from allows.json).
 - v1 permanent allows (`allows.json` `given` with `ora_` tokens) become grants with scope `workspace` for that
   sender and action (`start` keeps its key in the task title); the token stays only for v1 senders (§7.3).
 - A grant matches only fields the command's hash covers: `chat`, and for a ticket scope `command.ticket` whose
@@ -206,7 +219,7 @@ you".
 ### 5.7 Phones
 A phone acts for its person. It may send message, request answers, decisions, and the commands `open_chat`,
 `make_ticket` and `start_ticket` to workspaces on its list. A phone command runs when the workspace gave that phone
-the right for the action (the phone's rights, set in the workspace like a grant); otherwise the workspace shows its
+the right for the action (a grant with the phone as sender); otherwise the workspace shows its
 person the card with **Allow this phone** (once or always) instead of a dead end. Phone answers and decisions keep
 `client_id` and first-answer-wins.
 
@@ -221,8 +234,10 @@ person the card with **Allow this phone** (once or always) instead of a dead end
 ### 5.9 @mentions in group chats
 - `mentions[]` lists members (workspaces or people) tagged in the message; only current members stay (the host
   drops others).
-- A mention **with a task** is a command: the host sends the tagged workspace a `start_ticket` (or `make_ticket`)
-  command with the task, `reply_to` the message. The tagged workspace either answers "On it" (a grant fits) or asks
+- A mention **with a task** is a command, sent by the one who mentions (their workspace, or their phone) straight to
+  the tagged workspace: `start_ticket` (or `make_ticket`) with the task, `chat` = the group chat, `reply_to` = the
+  message. Their own pair rules and grants apply; the host never makes a command in someone else's name. The sender
+  picks the command id once, so a retry makes no second command. The tagged workspace either answers "On it" (a grant fits) or asks
   its person in the chat: a request "@Severin may I start this?" with Allow once / More… / No, bound to that command.
 - A mention without a task is a message that notifies the tagged member.
 - The @ picker shows "gives them a task" next to workspaces.
@@ -230,7 +245,8 @@ person the card with **Allow this phone** (once or always) instead of a dead end
 ### 5.10 No person as a messenger
 A helper never writes "please tell Fernscout …" or "shall I make a ticket?" as plain text: the first is a command to
 Fernscout (or a request to the person "Ask Fernscout to update? Yes / No"), the second a request with buttons. orch
-flags such a text when it is sent (no AI call, a word check) with "Send it as a request or command".
+flags such a text when it is sent (no AI call, a word check) with "Send it as a request or command". It is a hint to
+the helper, never a gate.
 
 ## 6. One state everywhere, both ways
 
@@ -247,13 +263,18 @@ have no summary, no details, no attachments and are never a bubble, never pushed
 | `grant` | the grant, new or taken back | the `allow` message and allows.json changes |
 
 ### 6.2 Item states and labels
-Values only move forward (`ms_fold`):
+The item's owner (§6.5) is the one place that decides its state: it settles the item with compare-and-set and gives
+each state event a `rev` that only grows. Every other place applies events in `rev` order; a missing `rev` means
+"ask the owner for the current state" (`ms_fold` `gap`). Values only move forward:
 
 `open → read → answered | allowed | refused | expired | taken_back`; `allowed → started → finished | failed`;
 `allowed → expired | taken_back` (before the start).
 
-The **first final value wins**; a later conflicting one is ignored and its sender gets `409 already_answered` (or
-`already_decided`) with where it was settled. Views show:
+**Settled** = answered, allowed, refused, expired or taken back: the request or command is decided. The first settled
+value wins at the owner; a later one is refused with `409 already_answered` (or `already_decided`) and where it was
+settled. After `allowed` only the run goes on (`started`, `finished`, `failed`), or it ends before the start
+(`expired`, `taken_back`). An answer counts only from a listed respondent signed in as themself, with an option of
+that request (own words only where `free_text` is on), while it is open and not expired (`ms_answer`). Views show:
 
 | value | Label |
 |---|---|
@@ -270,22 +291,32 @@ the dashboard sends `answered` with `where: workspace` to the phones; a phone an
 way. Nothing stays open or unread on one side that is done on the other.
 
 ### 6.3 Read marks
-One mark per person per chat: `read_up_to` = the highest `seq` they saw. Marks only grow; the highest wins in any
-order (`ms_read`). Reading on the phone clears unread in the dashboard and back. A workspace member's read mark is not
+One mark per person per chat: `read_up_to` = the highest `seq` they saw. Only the person themself sets it (from the
+sign-in), never past the chat's last `seq`. Marks only grow; the highest wins in any order (`ms_read`). Reading on the phone clears unread in the dashboard and back. A workspace member's read mark is not
 sent (workspaces do not "read").
 
 ### 6.4 Retries never act twice
-The receiver keeps one execution record per command id: received → waiting for Allow → allowed → started → finished /
-failed / refused. The same id again (a retry, a second device) returns the existing record; the same id with another
-`params_sha256` is a conflict (`ms_runs`). Answers and decisions name the exact `reply_to` and are accepted once.
+The receiver keeps one execution record per (sender, command id), written before anything is done: received →
+waiting for Allow → allowed → started → finished / failed / refused. The same key again (a retry, a second device)
+returns the existing record; the same key with another `params_sha256` is a conflict (`ms_runs`). A record left at
+`started` by a crash becomes `failed` ("Interrupted") and is never run again by itself; outside side effects are not
+promised exactly once. Answers and decisions name the exact `reply_to` and are accepted once.
 Delivery, decision, start and result are separate states, never all "answers" (challenge point 5).
 
 ### 6.5 Who sends state
-The owner of the item (the workspace that sent the request or received the command) is the one source of its state.
-It sends each change to every place the item went: `phones` (and so every phone of the person), the chat's host (who
-fans it out to members, as chat-groups.md), and its own dashboard (local). The relay checks that a `state` `item`
-comes from the item's owner and that its `of` is an item that owner sent or received (as it checks `taken_back` and
-`review_result` today).
+Who may write which state (`ms_state_writer`); the relay checks it (as it checks `taken_back` and `review_result`
+today) and the receivers check it again:
+
+| subtype | Writer |
+|---|---|
+| `item` of a request | the workspace that sent the request (a phone or another workspace answers; the owner settles) |
+| `item` of a command | the command's target workspace (the sender can never mark its own command allowed or finished) |
+| `read` | the person themself, from their phone or dashboard sign-in |
+| `grant` | the receiving workspace of the grant |
+| `ticket` | the ticket's owner |
+
+The owner sends each change to every place the item went: `phones` (and so every phone of the person), the chat's
+host (who fans it out to members, as chat-groups.md), and its own dashboard (local).
 
 ### 6.6 Ticket snapshots
 `state` `ticket` keeps today's semantics: a full snapshot replaces, a `light` patch overlays only title, status,
@@ -308,25 +339,30 @@ the receiver does not list is not offered (the sender's card says "Fernscout nee
 | v2 | v1 sent to an older phone or workspace |
 |---|---|
 | message note, result, digest, receipt, update, file | `text`: `text` = summary + blank line + details + one line per attachment ("Attachment: order.pdf", "Link: name url"); result → `update.kind: result`, digest → `note`, receipt → `ack` |
-| request question / review / pick (with a ticket) | `question`: `text` = summary + details, `options` = labels, `recommended` |
-| request without a ticket | not sent; the sender's card says it needs an update |
+| request question / review / pick | `question`: `text` = summary + details, `options` = labels, `recommended`; only when it has a ticket and a `question_id`, only the owner answers, no expiry, no option files and no two equal labels; otherwise not sent. The sender keeps the label-to-option map and reads the v1 answer back through it |
 | message answer | `answer`: `answer` = text, else the option's `label` |
 | command make_ticket | `delegate` (`title`, `text` = task) |
-| command start_ticket (new ticket) | `start` (`key` = `ms-` + 12 hex of `params_sha256`, `text` = task) |
-| command start_ticket on an existing ticket, open_chat | not sent |
+| command start_ticket (new ticket) | `start` (`key` = `ms-` + the command id without `m_`, unique per command, so no v1 permanent allow matches it and the old side asks its person) |
+| command with `expires_at`, start_ticket on an existing ticket, open_chat | not sent |
 | message decision | not translated: the receiver's own allow path sends the v1 `allow` with its token (local-files.md) |
 | state item answered / expired / taken_back to `phones` | `text` + `taken_back` (`Taken back: Answered in the workspace`) |
 | state read, grant, item to a workspace | not sent (older sides keep today's behaviour) |
-| state ticket | `text` + `body.ticket_view` + `update` (as today) |
+| state ticket | `text` + `body.ticket_view` + `update` note (as today) |
+
+A v1 receiver of a `delegate` or `start` applies its own Allow (allows.json, once per message or permanent per
+kind and key); the v2 promises of §5.3 to §5.5 (hash-bound Allow, scoped grants, Take back) hold only between v2
+sides. That is why expiring commands and commands on an existing ticket are not sent down.
 
 The translation keeps `id`, `reply_to`, `ticket` (+`key`) and `created_at`, so a reply to the old copy reaches the
 new message.
 
 ### 7.4 v1 to v2 (`ms_up`)
 Every v1 message is read as v2 for views and the router: `text` → message note/update with the first-line summary
-(§4.3); `text` + `taken_back` → state item taken_back; `question` → request; `answer` → message answer; `delegate` →
-command make_ticket; `start` → command start_ticket (the hash is computed on arrival); `allow` → decision; group
-events → state or message by their kind; `webhook` → message note with `via.by: webhook`; `control` stays a relay
+(§4.3); `text` + `taken_back` → state item taken_back; `text` + `ticket_view` → state ticket (`rev` = arrival number);
+`file` → message file; `question` → request (option ids from the labels, made unique by position); `answer` →
+message answer (own words; the asker maps the label back); `delegate` → command make_ticket; `start` → command
+start_ticket (the hash is computed on arrival); `allow` → state item allowed; group events → state or message by
+their kind; `webhook` → message note with `via.by: webhook` and the call in `body.webhook`; `control` stays a relay
 control, not a chat item.
 
 ### 7.5 Rollout order
@@ -361,7 +397,7 @@ phone + v1 workspace, group with both).
 | `answer` (workspace, phone, subscriber) | message answer (+ state item answered) |
 | `delegate` | command make_ticket |
 | `start` | command start_ticket |
-| `allow` | message decision (+ state grant for permanent) |
+| `allow` | v2 sides send a message decision (+ state grant for Always); an arriving v1 `allow` reads as state item allowed |
 | hand-over receipts and results (Delivered, Declined, Finished, Not started) | Delivered: no state change; Declined: state item refused; Finished / Not started: state item finished / failed (after allowed and started) |
 | `control` (mobile mode off) | unchanged relay control, not a chat item |
 | `refresh-hint` | unchanged, relay only |
@@ -408,6 +444,29 @@ phone + v1 workspace, group with both).
 | Round 2: money as its own permission | §5.6 |
 | Round 2: one request in one chat, cleared everywhere | §6.2 |
 | Round 2: language | §4.2 |
+
+### Outside review of this contract (OpenAI credit, 30 Nov 2026)
+| Point | Done |
+|---|---|
+| decision by any `human:` name | §5.4: signed-in person who may decide for the target (`ms_decide` deciders) |
+| state writes without their own rule | §6.5 writer table, `ms_state_writer`, relay refuses others |
+| Always scope not checked against the command | §5.5, `ms_grant_covers`; unknown scope never matches |
+| Take back has no barrier, `taken_back` is final | §5.5: one lock for decide, take back and start; queued work expires, the sender sends again |
+| commands and option files skip the files rule | §4.5, §5.1, `ms_actions`, `ms_file_refs_ok` |
+| a known reply id routes into a ticket | §3.5 rule 4 needs an open ticket and a connected sender |
+| command downgrade loses the consent model | §7.3: no down-translation of expiring commands or commands on an existing ticket; v1 receivers ask with their own Allow; per-command start key |
+| idempotency only by id | §6.4: (sender, id), record before acting, crash = Interrupted |
+| answer acceptance incomplete | §6.2, `ms_answer` (respondents, options, free text, expiry, phone retry id) |
+| arrival-order folding | §6.2: the owner sequences with `rev`; gaps ask for the state |
+| task mentions as host-made commands | §5.9: the one who mentions sends the command with their own rights |
+| read marks unbounded | §6.3: only by the person, never past the last `seq` |
+| translations missing (snapshot, file, allow, webhook) | §7.3, §7.4 and their cases |
+| request translation loses identities | §7.3 conditions, label map at the sender; §7.4 unique ids |
+| schema too loose, character instead of byte caps | per-subtype required and forbidden payloads in the schema; `ms_limits` |
+| over-built: decisions by chat words | cut (§5.4) |
+| over-built: the "please tell" word check | kept as a hint, never a gate: the owner's round 2 review asked for it (§5.10) |
+
+The `ms_*` functions model the rules; durable, atomic records are the relay's and workspace's part (ORCH-2536).
 
 ## 11. What each ticket builds on this
 - **ORCH-2536 relay**: store and check v2 (§3, §3.6, §4.1), per-action pair rules (§5.1), `via` and sender checks,
