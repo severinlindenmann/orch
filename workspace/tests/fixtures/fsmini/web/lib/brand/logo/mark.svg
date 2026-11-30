@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- severin.io SL mark: Brick tile #d13b2e, white letters, same on light and dark. Letters outlined from Inter Display Bold (SIL Open Font License), so it looks the same everywhere. -->
+  <rect width="64" height="64" rx="14" fill="#d13b2e"/>
+  <path fill="#ffffff" d="M24.16 43.26C29.53 43.26 32.81 40.67 32.81 36.46C32.81 33.18 30.75 31.26 26.09 30.28L24.00 29.83C21.32 29.24 20.23 28.49 20.23 27.15C20.23 25.55 21.80 24.44 24.03 24.44C26.37 24.44 27.91 25.71 28.07 27.78H32.29C32.16 23.38 29.04 20.73 24.01 20.73C19.05 20.73 15.72 23.40 15.72 27.37C15.72 30.49 17.81 32.49 22.14 33.43L24.44 33.93C27.20 34.53 28.35 35.35 28.35 36.76C28.35 38.45 26.69 39.55 24.19 39.55C21.39 39.55 19.70 38.15 19.65 35.75H15.30C15.30 40.49 18.56 43.26 24.16 43.26ZM34.27 42.91H48.69V39.04H38.78V21.08H34.27Z"/>
+</svg>

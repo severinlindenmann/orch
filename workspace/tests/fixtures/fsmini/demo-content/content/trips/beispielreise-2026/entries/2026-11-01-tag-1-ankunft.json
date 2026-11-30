@@ -1,0 +1,43 @@
+{
+ "title": "Ankunft",
+ "date": "2026-11-01",
+ "time": "10:00",
+ "timezone": "Europe/Zurich",
+ "location": "Beispielstadt",
+ "country": "Schweiz",
+ "countryCode": "CH",
+ "coordinates": {
+  "lat": 46.95,
+  "lng": 7.45
+ },
+ "content": "Beispieltext fuer Tag 1.",
+ "media": [
+  {
+   "src": "/media/beispielreise-2026/tag-1-ankunft/cover.jpg",
+   "type": "image",
+   "caption": "Bild 1"
+  }
+ ],
+ "transportMode": "train",
+ "translations": {
+  "en": {
+   "title": "Arrival",
+   "content": "Example text for day 1."
+  }
+ },
+ "weather": {
+  "code": 3,
+  "tempMax": 11,
+  "tempMin": 4,
+  "precipitation": 0,
+  "windMax": 10
+ },
+ "costs": [
+  {
+   "amount": 40,
+   "currency": "CHF",
+   "category": "food"
+  }
+ ],
+ "status": "published"
+}

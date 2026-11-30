@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="de-CH" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Reisetagebuch</title>
+<meta name="color-scheme" content="dark light">
+<script>
+/* before the first paint: the theme (the reader's choice, else the system's) and the text size */
+(function () {
+  var d = document.documentElement, s = {};
+  try { s = JSON.parse(localStorage.getItem('fernscout-mini') || '{}'); } catch (e) { /* private mode */ }
+  var th = s.theme && s.theme !== 'auto' ? s.theme : (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light');
+  d.dataset.theme = th === 'light' ? 'light' : 'dark';
+  d.dataset.fs = s.fs || 'l'; /* Gross unless the reader chose another size */
+})();
+</script>
+<link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
+<link rel="preconnect" href="https://tile.openstreetmap.org" crossorigin>
+<link rel="preconnect" href="https://api.open-meteo.com" crossorigin>
+<link rel="preload" href="api/index.json" as="fetch" crossorigin>
+<link rel="preload" href="lib/countries-50m.json" as="fetch" crossorigin>
+<link rel="stylesheet" href="lib/brand/brand.css">
+<link rel="icon" href="lib/brand/logo/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="lib/leaflet.css">
+<link rel="stylesheet" href="style.css?v=7bf7d89c">
+<link rel="stylesheet" href="map.css?v=6c1ddb19">
+<link rel="stylesheet" href="ui.css?v=8f7ca555">
+<link rel="stylesheet" href="data.css?v=ad5952c0">
+</head>
+<body>
+<div id="owner" hidden>
+  <span id="ownerText"></span>
+  <span class="grow"></span>
+  <span class="seg" id="asSeg" role="group" aria-label="Ansehen als"><span class="lbl">Ansehen als</span><button data-as="stranger">Fremder</button><button data-as="guest">Gast</button></span>
+  <button id="syncBtn" class="btn dark">Synchronisieren</button>
+</div>
+
+<div id="map"></div>
+
+
+<div id="ourtime" hidden aria-live="off"></div>
+<div id="ctl">
+  <button id="replay" class="round"></button>
+  <button id="fit" class="btn light"></button>
+  <button id="again" class="round" hidden></button>
+  <button id="here" class="btn light"></button>
+</div>
+<div id="rmsg" class="rctl2" hidden></div>
+<div id="rchip" class="mpill"></div>
+<div id="rdock" class="rctl"><button id="rdPause" class="round" aria-label="Pause"></button><div id="rdTrack"><i id="rdFill"></i><b id="rdHandle"></b></div><span id="rdNo"></span><button id="rdClose" class="round"></button></div>
+<div id="rstep" class="rctl"><div class="rsrow"><button id="rsPrev" class="round"></button><button id="rsPause" class="round"></button><button id="rsNext" class="round"></button></div><div id="rsNo"></div></div>
+<button id="rend" class="btn light"></button>
+
+<div id="scrub" aria-label="Zeitleiste"><div id="scrubTrack"><i id="scrubFill"></i><b id="scrubHandle" tabindex="0" role="slider" aria-label="Tag"></b><span id="scrubTip"></span></div></div>
+
+<aside id="panel">
+  <header id="phead">
+    <div id="grab" role="button" tabindex="0" aria-label="Fenster aufziehen"><i></i></div>
+    <div class="trow">
+      <img id="tcover" alt="" width="32" height="32" hidden>
+      <h1 id="title"></h1>
+      <button id="pkc" aria-label="Fenster aufziehen"></button>
+      <button id="hmap" class="round"></button>
+      <button id="acc" class="btn light"></button>
+    </div>
+    <div class="sub"><span id="range"></span><span id="dayno"></span></div>
+    <div id="now"></div>
+    <div id="hint" hidden><span id="hintT"></span><button id="hintX"></button></div>
+    <nav id="tabs" role="tablist"><button data-t="days"></button><button data-t="weather"></button><button data-t="budget"></button><button data-t="trips"></button><i id="tabInd"></i></nav>
+    <button id="jumpNew" type="button"></button>
+    <div id="dayhd"></div>
+  </header>
+  <div id="pbody"></div>
+</aside>
+
+<section id="landing" hidden>
+  <div class="ln">
+    <h1></h1>
+    <p data-i="tagline"></p>
+    <div id="auth"></div>
+    <div class="by"><img src="lib/brand/logo/mark.svg" width="16" height="16" alt=""><span data-i="by"></span></div>
+  </div>
+  <button id="lInfo" type="button"></button>
+</section>
+
+<div id="planPill" class="mpill" hidden></div>
+<div id="veil" hidden></div>
+<div id="sheet" role="dialog" aria-modal="true" hidden></div>
+<div id="lb" hidden></div>
+
+<script>window.MINI_ROOT='./';</script>
+<script src="lib/leaflet.js"></script>
+<script src="lib/topojson-client.min.js"></script>
+<script src="lib/icons.js"></script>
+<script src="api.js?v=8b650c6d"></script>
+<script src="kit.js?v=aefe2cfa"></script>
+<script src="icons-more.js?v=6e5d4740"></script>
+<script src="app.js?v=8eaaeddf"></script>
+</body>
+</html>
