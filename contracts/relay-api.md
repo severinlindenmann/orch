@@ -217,16 +217,18 @@ relay's copy of the contract rules (`relay/src/msgv2.rs`, replaying `vectors/mes
 6. **Answers and decisions** name the request or command they settle (`reply_to`, a stored v2 message): an answer goes
    to the asker from the one asked (a phone also for a request to `phones`); a decision goes from the command's
    target back to its sender, or from a phone on the target's list to the target; its `params_sha256` must be the
-   command's and `by` a person (`human:…`). The first answer or decision on each way wins: a second one →
+   command's and `by` a person (`human:…`); an answer must pick an option of the request (or own words where
+   `free_text` is on) and neither may come after the request or command expired (`422`). The first answer or decision on each way wins: a second one →
    `409 already_answered` / `409 already_decided`. The owner of the item settles it for good (§6.2).
 7. **State** (`kind: state`): an `item` only from the item's owner (the asker of a request, the target of a command;
    for a v1 question its asker), a `ticket` snapshot only from `ticket.owner`, a `grant` only from its receiver, a
-   `read` mark only from a phone or from a workspace to its phones (a workspace does not read). Else `403`.
+   `read` mark only from a phone (its `reader` is set to the phone's person) or from a workspace to its phones (a
+   workspace does not read). Else `403`.
 8. **Signed messages**: an `orch.msg/2` message with `envelope` is refused for now (`422`); with "Signed messages
    only" on, an unsigned one is refused `422 missing_signature` as for v1.
 
 **Versions and translation** (§7.2, §7.3): a workspace says what it reads with `PATCH /v1/me {msg: …}`. A v2 message
-to a workspace that lists version 2 is stored and delivered as is (`/v1/inbox` hands out the v2 envelope). For any
+to a workspace that lists version 2 and every action the message needs is stored and delivered as is (`/v1/inbox` hands out the v2 envelope). For any
 other receiver, every phone included until the phone app tells its versions (ORCH-2537), the relay translates it
 down (`ms_down`, same id, `reply_to`, ticket and key) and the translation then passes every v1 rule and push of
 this document. What v1 cannot carry (an expiring command, a command on an existing ticket, `open_chat`, a request
@@ -244,8 +246,9 @@ phone's command only with its own grant for that phone; otherwise it shows its p
 message (message only). A webhook made with `verify` takes only calls the service proved, each once:
 `github` = `X-Hub-Signature-256: sha256=<hex HMAC-SHA256(secret, raw body)>` plus a new `X-GitHub-Delivery`;
 `stripe` = `Stripe-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>` with `t` within 300 seconds.
-A missing or wrong proof, an old call or a delivery seen before → `401 bad_proof`, nothing stored, nothing counted
-as used. Proofs are remembered for a day. The delivered body says where it came from: `verified: true` and
+The proof itself is the replay mark (GitHub's delivery id is not covered by its proof). A missing or wrong
+proof, an old call or a proof seen before → `401 bad_proof`, nothing stored, nothing counted
+as used. Proofs are remembered for 90 days (the message retention). The delivered body says where it came from: `verified: true` and
 `integration: github|stripe` for a verified webhook, `verified: false` for a plain one (the chat's "From GitHub" line).
 
 ## Usage counts and policy (draft 02; usage-counts.md, counts.schema.json)

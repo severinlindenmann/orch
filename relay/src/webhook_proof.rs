@@ -41,11 +41,12 @@ pub fn verify_call(
             if sig.is_empty() || !ct_eq(sig, &want) {
                 return Err("The call's signature does not match this webhook's secret.");
             }
-            let delivery = hv("x-github-delivery");
-            if delivery.is_empty() || delivery.len() > 100 {
+            // the delivery id is not covered by the proof: the proof itself is the replay mark, so the same body
+            // and proof never come in twice (GitHub's own redelivery of one event is the same call)
+            if hv("x-github-delivery").is_empty() {
                 return Err("The call has no delivery id.");
             }
-            Ok(format!("gh:{delivery}"))
+            Ok(format!("gh:{}", &want[7..]))
         }
         "stripe" => {
             let head = hv("stripe-signature");

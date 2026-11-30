@@ -47,6 +47,8 @@ async fn github_webhook_calls_are_verified_and_never_delivered_twice() {
     assert_eq!(r.status(), 401);
     let e: Value = r.json().await.unwrap();
     assert_eq!(e["error"], "bad_proof");
+    // the same body and proof under a new delivery id is a replay too (the id is not covered by the proof)
+    assert_eq!(call(sig.clone(), "d-9").await.unwrap().status(), 401);
     // a wrong proof
     assert_eq!(
         call(format!("sha256={}", "0".repeat(64)), "d-2")

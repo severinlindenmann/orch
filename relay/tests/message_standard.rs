@@ -518,3 +518,56 @@ async fn version_list_is_checked() {
     let (_, me) = t.call(&a, "GET", "/v1/whoami", None).await;
     assert_eq!(me["msg"]["versions"], json!([1]));
 }
+
+#[tokio::test]
+async fn receiver_actions_and_answer_options_are_respected() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("Management").await, t.add_ws("Orch Dev").await);
+    t.rules(json!([
+        rule(&a, &b, [true, false, true, false]),
+        rule(&b, &a, [true, false, false, false])
+    ]))
+    .await;
+    // b reads v2 but lists no commands: a make_ticket reaches it as the v1 hand-over
+    let (s, _) = t
+        .call(
+            &b,
+            "PATCH",
+            "/v1/me",
+            Some(json!({"msg": {"versions": [1, 2]}})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    reads_v2(&t, &a).await;
+    assert_eq!(
+        post(&t, &a, &command(&a.id, &b.id, "make_ticket")).await.0,
+        201
+    );
+    let items = t.inbox(&b).await;
+    assert_eq!(items[0]["type"], "delegate", "{}", items[0]);
+    // only an option of the request takes the first-answer slot
+    let q = v2(
+        &a,
+        &b.id,
+        "request",
+        "question",
+        json!({"summary": "Order the second server?",
+        "request": {"options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}],
+        "respondents": ["human:owner"]}}),
+    );
+    assert_eq!(post(&t, &a, &q).await.0, 201);
+    let ans = |opt: &str| {
+        v2(
+            &b,
+            &a.id,
+            "message",
+            "answer",
+            json!({"reply_to": q["id"], "summary": "Yes",
+            "answer": {"option": opt, "by": "human:Severin"}}),
+        )
+    };
+    assert_eq!(post(&t, &b, &ans("maybe")).await.0, 422);
+    assert_eq!(post(&t, &b, &ans("yes")).await.0, 201);
+    let (s, v) = post(&t, &b, &ans("no")).await;
+    assert_eq!((s, v["error"].as_str()), (409, Some("already_answered")));
+}

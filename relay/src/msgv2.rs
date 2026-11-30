@@ -1452,6 +1452,27 @@ fn check_reply(c: &Connection, key: &Key, sender: &str, m: &Value) -> Res<()> {
         if !s(&m["decision"], "by").starts_with("human:") {
             return Err(not_allowed("Only a person decides a command."));
         }
+        let cc = &item["command"];
+        if has(cc, "expires_at") && s(cc, "expires_at") <= crate::util::fmt_time(now()).as_str() {
+            return Err(invalid("This command has expired."));
+        }
+    } else {
+        // only an answer the request can take uses the first-answer slot (§6.2, ms_answer)
+        let rq = &item["request"];
+        let opt = s(&m["answer"], "option");
+        let ok = if opt == "other" {
+            rq["free_text"] == true && !s(&m["answer"], "text").is_empty()
+        } else {
+            rq["options"]
+                .as_array()
+                .is_some_and(|o| o.iter().any(|x| s(x, "id") == opt))
+        };
+        if !ok {
+            return Err(invalid("That is not an option of this request."));
+        }
+        if has(rq, "expires_at") && s(rq, "expires_at") <= crate::util::fmt_time(now()).as_str() {
+            return Err(invalid("This request has expired."));
+        }
     }
     // the first answer or decision on each way wins at the relay; the item's owner settles for good (§6.2)
     let prev: Option<String> = c
@@ -1568,10 +1589,22 @@ pub fn accept(c: &Connection, key: &Key, sender: &str, mut m: Value, via: Value)
                 m[part]["by"] = p.into();
             }
         }
+        // a phone's read mark is its own person's (§6.3)
+        if s(&m, "kind") == "state" && s(&m, "subtype") == "read" {
+            m["state"]["reader"] = p.into();
+        }
     }
     m["via"] = via;
     if valid_id(&to, "ws_", 10) && reads_v2(c, &to) {
-        return Ok(Out::V2(m));
+        // a receiver that reads v2 but did not list an action this message needs gets it as v1, or not at all
+        let listed = caps(c, &to)
+            .map(|v| v["actions"].clone())
+            .unwrap_or_default();
+        let missing =
+            s(&m, "kind") != "state" && ms_actions(&m).iter().any(|a| !list_has(&listed, a));
+        if !missing {
+            return Ok(Out::V2(m));
+        }
     }
     let mut down = m.clone();
     if let Some(o) = down.as_object_mut() {
