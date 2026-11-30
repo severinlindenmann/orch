@@ -923,7 +923,7 @@ def test_change_from_the_terminal_without_a_shown_card_still_replaces(tk, run):
 
 
 def test_note_pins_in_whole_millionths_are_kept_as_parts():
-    """ORCH-2517: a phone signs a pin's spot as x_e6 / y_e6 (whole millionths); orch keeps it as before."""
+    """ORCH-2517: a phone sends a pin's spot as x_e6 / y_e6 (whole millionths); orch keeps it as before."""
     n = review._note({"pins": [{"n": 1, "x_e6": 420000, "y_e6": 180000, "text": "Here"}]})
     assert n["pins"] == [{"n": 1, "on": "", "x": 0.42, "y": 0.18, "text": "Here"}]
     old = review._note({"pins": [{"n": 1, "x": 0.42, "y": 0.18, "text": "Here"}]})

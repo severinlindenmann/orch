@@ -71,7 +71,7 @@ relay; a receiver reads nothing from a mix). Shared examples: `whole_numbers` an
 `vectors/phone-v3-v1.json`. No canonical form comes with this: the receiver still checks the exact bytes.
 
 **Signed only on the phone.** Like a workspace (`orch relay contacts unsigned refuse`), a phone has its own
-switch (Settings, "Signed messages only"), kept on the phone and off until a person turns it on. On: a message
+switch (Settings, "Accepted workspaces only"), kept on the phone and off until a person turns it on. On: a message
 without an envelope is refused (`missing_signature`) from every workspace, accepted or not. No relay flag and no
 message can change it.
 

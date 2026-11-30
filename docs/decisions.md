@@ -197,7 +197,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   allow-same-origin on the shared origin. Only the server operator assigns one (`ORCH_PUBLISH_APP_HOSTS`, bound to app
   and workspace); the app keeps host-only cookies, storage and service workers there. Apps on the shared address stay
   sandboxed with no opt-out. Accepted limit: names under severin.io share a site (cookie tossing), so only trusted apps.
-- 2026-11-30 (ORCH-2517): **a phone signs numbers that are not whole as whole numbers.** Degrees and pin spots go
-  out in whole millionths (`lat_e6`, `lon_e6`, `x_e6`, `y_e6`), recording lengths in whole seconds, accuracy in whole
-  metres; the signing format itself is unchanged (still whole numbers only, no canonical form). The older forms
-  stay readable but unsigned. The phone gets its own "Signed messages only" switch, off until a person turns it on.
+- 2026-11-30 (ORCH-2517): **a phone writes numbers that are not whole as whole numbers** (contracts/msgsig.md,
+  Numbers with a fraction). Degrees and pin spots go out in whole millionths (`lat_e6`, `lon_e6`, `x_e6`, `y_e6`),
+  recording lengths in whole seconds, accuracy in whole metres; the message format of ORCH-1027 itself is unchanged
+  (whole numbers only, no canonical form). The older forms stay readable, but only without an envelope. The phone
+  gets its own switch "Accepted workspaces only" (Settings), off until a person turns it on.

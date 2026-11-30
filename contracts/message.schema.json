@@ -86,7 +86,7 @@
     },
     "anchor": {
       "type": "object", "additionalProperties": false, "required": ["type"],
-      "description": "Where a pin sits. html: CSS selector and/or quoted text of the element, plus the vertical scroll offset in CSS px at viewport width viewport_w. pdf: page (from 1) and the spot. image: the spot. The spot is x_e6 and y_e6: millionths (0..1000000) of the page or image width and height, from the top-left corner; whole numbers, so the phone can sign them (msgsig.md, Numbers with a fraction). An older phone sends x and y (fractions 0..1) instead, unsigned; never both forms.",
+      "description": "Where a pin sits. html: CSS selector and/or quoted text of the element, plus the vertical scroll offset in CSS px at viewport width viewport_w. pdf: page (from 1) and the spot. image: the spot. The spot is x_e6 and y_e6: millionths (0..1000000) of the page or image width and height, from the top-left corner; whole numbers (msgsig.md, Numbers with a fraction). An older phone sends x and y (fractions 0..1) instead, unsigned; never both forms.",
       "properties": {
         "type": { "enum": ["html", "pdf", "image"] },
         "selector": { "type": "string", "minLength": 1, "maxLength": 500 },
@@ -107,7 +107,7 @@
     },
     "part_e6": { "type": "integer", "minimum": 0, "maximum": 1000000, "description": "A part of a whole in millionths: 0 = 0, 1000000 = 1 (msgsig.md, Numbers with a fraction)." },
     "spot": {
-      "description": "A spot on a page or picture in exactly one form: x_e6 and y_e6 (whole millionths, the form a phone signs), or x and y (fractions 0..1, older phones, unsigned).",
+      "description": "A spot on a page or picture in exactly one form: x_e6 and y_e6 (whole millionths), or x and y (fractions 0..1, older phones, unsigned).",
       "oneOf": [
         { "required": ["x_e6", "y_e6"], "not": { "anyOf": [{ "required": ["x"] }, { "required": ["y"] }] } },
         { "required": ["x", "y"], "not": { "anyOf": [{ "required": ["x_e6"] }, { "required": ["y_e6"] }] } }
@@ -155,7 +155,7 @@
               "name": { "type": "string", "minLength": 1, "maxLength": 255, "description": "As the phone says, unchecked. The workspace cleans it before using it as a file name (no / or \\, no leading dots, no control characters)." },
               "size": { "type": "integer", "minimum": 1, "maximum": 26214400 },
               "mime": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.+-]{0,63}/[a-z0-9][a-z0-9.+-]{0,63}$", "description": "As the phone says, unchecked (the relay serves every blob as application/octet-stream); a hint only, never trusted." },
-              "duration": { "type": "number", "minimum": 0, "maximum": 3600, "description": "Seconds, voice only. A phone that signs writes whole seconds (msgsig.md, Numbers with a fraction)." }
+              "duration": { "type": "number", "minimum": 0, "maximum": 3600, "description": "Seconds, voice only. Newer phones write whole seconds (msgsig.md, Numbers with a fraction)." }
             }
           }
         },
@@ -171,7 +171,7 @@
         },
         "location": {
           "type": "object", "additionalProperties": false,
-          "description": "A current location, sent once (not live), in exactly one form: lat_e6 and lon_e6 (whole millionths of a degree, the form a phone signs; msgsig.md, Numbers with a fraction), or lat and lon (degrees, older phones, unsigned).",
+          "description": "A current location, sent once (not live), in exactly one form: lat_e6 and lon_e6 (whole millionths of a degree; msgsig.md, Numbers with a fraction), or lat and lon (degrees, older phones, unsigned).",
           "oneOf": [
             { "required": ["lat_e6", "lon_e6"], "not": { "anyOf": [{ "required": ["lat"] }, { "required": ["lon"] }] } },
             { "required": ["lat", "lon"], "not": { "anyOf": [{ "required": ["lat_e6"] }, { "required": ["lon_e6"] }] } }
@@ -182,7 +182,7 @@
             "lat_e6": { "type": "integer", "minimum": -90000000, "maximum": 90000000 },
             "lon_e6": { "type": "integer", "minimum": -180000000, "maximum": 180000000 },
             "label": { "type": "string", "minLength": 1, "maxLength": 200 },
-            "accuracy_m": { "type": "number", "minimum": 0, "description": "Metres. A phone that signs writes whole metres." }
+            "accuracy_m": { "type": "number", "minimum": 0, "description": "Metres. Newer phones write whole metres." }
           }
         },
         "feedback": { "$ref": "#/$defs/feedback" },

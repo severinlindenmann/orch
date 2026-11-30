@@ -112,8 +112,9 @@ final class AppModel {
     private(set) var held: [String: [PhoneMessage]] = [:]
     /// Ids of messages refused per workspace (a wrong, missing or changed signature, or the relay's copy differs).
     private(set) var notValid: [String: Set<String>] = [:]
-    /// "Signed messages only" (Settings, ORCH-2517): this phone's own switch, kept on this phone. On: a message
-    /// without a signature is not shown, from any workspace. No relay and no message can change it, only the person.
+    /// "Accepted workspaces only" (Settings, ORCH-2517; contracts/msgsig.md): this phone's own switch, kept on this
+    /// phone. On: a message without an envelope is not shown, from any workspace. No relay and no message can change
+    /// it, only the person.
     private(set) var signedOnly: Bool
     static let signedOnlyKey = "signedOnly"
     /// The in-process fake when `useMock` (tests flip its offline/delivery switches).
@@ -232,8 +233,9 @@ final class AppModel {
     private func restoreSnapshot(phoneId: String) {
         guard let s = LocalSnapshotStore.load(from: snapshotURL, phoneId: phoneId) else { return }
         workspaces = s.workspaces
-        questions = signedOnly ? s.questions.filter { $0.message.envelope != nil } : s.questions
-        questionLog = s.questionLog
+        // With the switch on, kept questions get the full check again before the first frame (never an unchecked row).
+        questions = signedOnly ? checkedQuestions(s.questions) : s.questions
+        questionLog = signedOnly ? s.questionLog.filter { $0.value.message.envelope != nil } : s.questionLog
         updates = s.updates
         answers = s.answers
         messagesNext = s.messagesNext
@@ -655,8 +657,8 @@ final class AppModel {
         }
     }
 
-    /// Turn "Signed messages only" on or off (a person's tap in Settings). On: what is on screen without a
-    /// signature goes away at once, and the next refresh counts it as not shown.
+    /// Turn "Accepted workspaces only" on or off (a person's tap in Settings). On: what is on screen without an
+    /// envelope goes away at once, and the next refresh counts it as not shown.
     func setSignedOnly(_ on: Bool) {
         guard on != signedOnly else { return }
         signedOnly = on
@@ -664,6 +666,7 @@ final class AppModel {
         if on {
             messages = messages.filter { $0.fromPhone || $0.message.envelope != nil }
             questions = questions.filter { $0.message.envelope != nil }
+            questionLog = questionLog.filter { $0.value.message.envelope != nil }
         }
         revision &+= 1
         Task { await refresh() }

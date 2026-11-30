@@ -2931,7 +2931,7 @@ def _num(v) -> float | None:
 def _parts(d: dict, a: str, b: str) -> tuple[float | None, float | None]:
     """Two phone numbers that are not whole (degrees, a spot on a page): in whole millionths (`lat_e6`), the
     form a phone signs, or as older phones send them (contracts/msgsig.md, Numbers with a fraction)."""
-    from orch import msgsig  # here, not at the top: it loads the signing library
+    from orch import msgsig  # here, not at the top: it loads the crypto library
 
     x, y = msgsig.numbers(d, a, b)
     return _num(x), _num(y)

@@ -126,9 +126,9 @@ struct SettingsView: View {
                             }.buttonStyle(PressStyle()).accessibilityIdentifier("voice-settings")
                             ShellDivider().padding(.leading, 16)
                             VStack(alignment: .leading, spacing: 4) {
-                                Toggle("Signed messages only", isOn: Binding(get: { model.signedOnly }, set: { model.setSignedOnly($0) }))
-                                    .themeFont(17).tint(Theme.brand).accessibilityIdentifier("signed-only")
-                                Text("Messages without a signature are not shown").themeFont(13).foregroundStyle(Theme.muted)
+                                Toggle("Accepted workspaces only", isOn: Binding(get: { model.signedOnly }, set: { model.setSignedOnly($0) }))
+                                    .themeFont(17).tint(Theme.brand).accessibilityIdentifier("accepted-only")
+                                Text("Messages from a workspace you have not accepted are not shown").themeFont(13).foregroundStyle(Theme.muted)
                             }.padding(16).frame(minHeight: 52)
                         }
                     }

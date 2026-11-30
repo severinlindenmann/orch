@@ -33,7 +33,7 @@ final class V3ContractTests: XCTestCase {
         for c in (v["send"] as! [[String: Any]]) where (c["ok"] as! Bool) {
             let r = try JSONCoding.decoder.decode(SendRequest.self, from: JSONSerialization.data(withJSONObject: c["request"]!))
             let enc = try JSONSerialization.jsonObject(with: JSONCoding.encoder.encode(r)) as! NSDictionary
-            // The form of phones before signing (degrees, fractions 0..1) is still read; this phone writes whole numbers
+            // The older form (degrees, fractions 0..1) is still read; this phone writes whole numbers
             // (ORCH-2517), so such a request is not written back the same.
             if c["older_phone"] as? Bool == true {
                 older += 1

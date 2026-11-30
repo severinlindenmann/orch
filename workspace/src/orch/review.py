@@ -754,12 +754,12 @@ def _clip(s: str, n: int) -> str:
 
 
 def _spot(pin: dict) -> dict:
-    """Where a pin sits, as parts 0..1 of the preview. A phone signs it in whole millionths (`x_e6`, `y_e6`:
+    """Where a pin sits, as parts 0..1 of the preview. A phone sends it in whole millionths (`x_e6`, `y_e6`:
     contracts/msgsig.md, Numbers with a fraction); the kit page and older phones send the parts themselves.
     It is kept in the one form the rest of orch reads. A mix of the two forms is no spot."""
     if "x_e6" not in pin and "y_e6" not in pin:  # the form of before: read as before
         return {k: pin.get(k) if isinstance(pin.get(k), (int, float)) else None for k in ("x", "y")}
-    from orch import msgsig  # here, not at the top: it loads the signing library
+    from orch import msgsig  # here, not at the top: it loads the crypto library
 
     x, y = msgsig.numbers(pin, "x", "y")
     return {"x": x, "y": y}

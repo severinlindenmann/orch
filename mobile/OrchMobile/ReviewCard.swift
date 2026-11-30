@@ -207,7 +207,7 @@ struct CardFile: Codable, Equatable, Sendable {
 /// `answer_request.verdict` = message.schema.json `$defs/verdict`. Built by the phone; the workspace alone decides.
 struct ReviewVerdict: Codable, Equatable, Sendable {
     enum Word: String, Codable, Sendable { case ok, no, talk }
-    /// `duration` is sent in whole seconds (the form the phone signs; contracts/msgsig.md, Numbers with a fraction).
+    /// `duration` is sent in whole seconds (contracts/msgsig.md, Numbers with a fraction).
     struct Voice: Codable, Equatable, Sendable {
         let blobId: String; var transcript: String; var lang: String; var duration: Double
         func encode(to e: Encoder) throws {

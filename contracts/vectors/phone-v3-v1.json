@@ -152,7 +152,7 @@
   {
    "name": "location-only",
    "ok": true,
-   "why": "the form of phones before signing (degrees / fractions 0..1): still taken, never signed",
+   "why": "the older form (degrees / fractions 0..1): still taken, only without an envelope",
    "request": {
     "to": "ws_home000001",
     "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
@@ -257,7 +257,7 @@
   {
    "name": "feedback-pdf-pin",
    "ok": true,
-   "why": "the form of phones before signing (degrees / fractions 0..1): still taken, never signed",
+   "why": "the older form (degrees / fractions 0..1): still taken, only without an envelope",
    "request": {
     "to": "ws_pilatus001",
     "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
@@ -655,7 +655,7 @@
   {
    "name": "location-whole-numbers",
    "ok": true,
-   "why": "lat_e6 / lon_e6: millionths of a degree, the form a phone signs (msgsig.md, Numbers with a fraction)",
+   "why": "lat_e6 / lon_e6: whole millionths of a degree (msgsig.md, Numbers with a fraction)",
    "request": {
     "to": "ws_home000001",
     "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",

@@ -677,7 +677,7 @@ def test_hostile_voice_location_attachment_fields(proj, run, new_ticket, conn):
 
 
 def test_location_and_pins_in_whole_numbers_read_the_same(proj, run, new_ticket, conn):
-    """ORCH-2517: a phone signs a location and a pin's spot as whole millionths (lat_e6, x_e6); the ticket
+    """ORCH-2517: a phone sends a location and a pin's spot as whole millionths (lat_e6, x_e6); the ticket
     reads the same as with the older degrees and parts."""
     tid = new_ticket("T")
     loc = {"lat_e6": 47050000, "lon_e6": 8310000, "label": "Luzern", "accuracy_m": 12}
