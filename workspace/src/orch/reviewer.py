@@ -1120,6 +1120,95 @@ def picks_text(picks: list[dict]) -> list[str]:
     return out
 
 
+def waiting_questions(root: Path) -> list[dict]:
+    """Open questions that wait for the person on tickets that are not finished, one row per ticket (draft
+    cards are left out: they are in "Waiting for your pick")."""
+    from orch import ticketindex
+
+    out = []
+    with_open = ticketindex.load_where(
+        root, lambda r: bool(r.get("questions_open")) and r.get("status") not in ("done", "dropped")
+    )
+    for t in with_open:
+        if t.get("status") in ("done", "dropped") or t.get("general") is True:
+            continue
+        drafts = {q.get("id") for q in ownerpick.waiting_pick(t)}
+        qs = [
+            q
+            for q in t.get("questions") or []
+            if q.get("answer") is None and q.get("taken_back") is None and q.get("id") not in drafts
+        ]
+        if qs:
+            text = " ".join(str(qs[0].get("text") or "").split())
+            short = text[:160] + ("…" if len(text) > 160 else "")
+            key = t.get("key") or t["id"]
+            out.append({"ticket": t["id"], "key": key, "title": t.get("title") or "", "questions": len(qs),
+                        "text": short})  # fmt: skip
+    out.sort(key=lambda r: str(r["key"]))
+    return out
+
+
+# the outcome groups of the digest (ORCH-2539): the first pattern that matches a row's plain verdict wins
+_OUTCOMES = (
+    ("merged", re.compile(r"\bpull requests? .*\bmerged\b", re.I)),
+    ("security review found nothing", re.compile(r"\bsecurity review\b.*\bfound nothing\b", re.I)),
+    ("second look found nothing", re.compile(r"\bsecond look found nothing\b", re.I)),
+)
+
+
+def outcome(row: dict) -> str:
+    """The group one digest row belongs to, in plain words."""
+    if row.get("answer"):
+        return "questions answered for you" + (" (Away mode)" if row.get("auto") else "")
+    if row.get("back"):
+        return "sent back to the helper"
+    why = str(row.get("why") or "")
+    return next((name for name, rx in _OUTCOMES if rx.search(why)), "other accepted")
+
+
+def digest(
+    rows: list[dict], word: str = "today", picks: list[dict] | None = None, waiting: list[dict] | None = None
+) -> tuple[str, str]:
+    """The morning digest, built by orch from the tickets (ORCH-2539, message-standard.md 4.2): a summary
+    that leads with the count that needs the person ("2 need you; 35 done for you"), and details that list
+    what needs them, then the rest grouped by outcome with a count, then every ticket. The summary passes
+    the summary rule (msgsummary) by construction."""
+    picks, waiting = picks or [], waiting or []
+    live = [r for r in rows if not r.get("earlier") and not r.get("undone") and not r.get("sent_back")]
+    need = len(picks) + len(waiting)
+    done = len(live)
+    head = f"{need} need{'s' if need == 1 else ''} you" if need else "Nothing needs you"
+    summary = f"{head}; {_n('thing', done)} done for you {word}." if done else f"{head} {word}."
+    details: list[str] = []
+    if need:
+        details.append("Needs you:")
+        details += [f"- {r['key']} {r['title']}: waiting for your pick: {r['card']}" for r in picks]
+        details += [
+            f"- {r['key']} {r['title']}: "
+            + (f"{r['questions']} questions wait" if r["questions"] > 1 else "a question waits")
+            + " for you"
+            + (f": {r['text']}" if r.get("text") else "")
+            for r in waiting
+        ]
+    if live:
+        groups: dict[str, int] = {}
+        for r in live:
+            groups[outcome(r)] = groups.get(outcome(r), 0) + 1
+        details.append(f"Done for you {word}:")
+        details += [f"- {name}: {n}" for name, n in sorted(groups.items(), key=lambda kv: (-kv[1], kv[0]))]
+    if rows:
+        details.append("Every ticket:")
+        details += [
+            f"- {r['key']} {r['title']}: {r['why']}"
+            + (" (earlier)" if r.get("earlier") else "")
+            + (" (you undid it)" if r.get("undone") else " (you sent it back)" if r.get("sent_back") else "")
+            for r in rows
+        ]
+    if any(r.get("undo") for r in rows):
+        details.append("Undo one: orch review undo <ticket> (an answer: orch review undo <ticket> <q>)")
+    return summary, "\n".join(details)
+
+
 def accepted_text(rows: list[dict], word: str = "today", picks: list[dict] | None = None) -> str:
     tail = picks_text(picks or [])
     if not rows:
