@@ -998,6 +998,35 @@ def test_the_conversation_adds_what_the_relay_records_to_the_stored_thread(dm, m
     assert chat.dm_conversation(root, WS)["messages"] == stored  # no relay records: the thread still reads
 
 
+def test_a_stored_message_that_got_a_ticket_says_which_helper_run_took_it(dm, monkeypatch):
+    """ORCH-2552 (found by the flow MSG-G): since ORCH-2575 a workspace's new text gets a ticket of its own.
+    Chat named that ticket ("Picked up · ORCH-9") but dropped which helper run took it for every message the
+    stored thread already had. The relay's `detail` now reaches such a message like its note."""
+    from orch import relay_view
+
+    root, _ = dm
+    stored = [
+        {
+            "id": "m_aaaaaaaaaaaaaaaa",
+            "at": "2026-11-30T10:00:00Z",
+            "by": WS,
+            "text": "Hello",
+            "state": "delivered",
+        }
+    ]
+    net.write_json(chat._dm_path(root, WS), {"schema": "orch.chat-dm/1", "ws": WS, "messages": stored}, True)
+    detail = [
+        {"label": "Passed to", "value": "ORCH-9"},
+        {"label": "Helper", "value": "Run r_abcdefgh, started 30 Nov 10:00"},
+    ]
+    extra = [{"id": "m_aaaaaaaaaaaaaaaa", "at": "2026-11-30T10:00:00Z", "by": WS, "text": "Hello",
+              "note": "Picked up · ORCH-9", "detail": detail}]  # fmt: skip
+    monkeypatch.setattr(relay_view, "thread", lambda r, ws: extra if ws == WS else [])
+    (msg,) = chat.dm_conversation(root, WS)["messages"]
+    assert msg["note"] == "Picked up · ORCH-9" and msg["detail"] == detail
+    assert chat.dm_read(root, WS)["messages"] == stored  # still a pure read
+
+
 def test_an_inbound_text_is_kept_in_full(dm):
     root, _ = dm
     _inbound(root, 1, "wall " * 1500)  # 7500 characters; before O-19 only 2000 were kept
