@@ -212,7 +212,7 @@ ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
   GitHub's Mac has 3 cores and 7 GB: a simulator's first start fills that for about ten minutes, and UI queries
   timed out in that time (ORCH-2572). So the job starts the simulator before the build and starts the tests when
   the load is falling (at most 8 minutes of waiting). A red run keeps `mobile-red-run`: the full log, the machine's
-  load (`load.txt`) and the result bundle.
+  load (`load.txt`), the result bundle and, when the app's main thread was busy, what the app was doing (`app-busy-*.txt`).
 - **The phone suite by hand**: `gh workflow run mobile.yml --ref <branch>` runs the full suite on a branch;
   `-f only="OrchMobileUITests/<Class>" -f iterations=20` runs the named tests that often and stops at the first
   failure (to hunt a flaky test).

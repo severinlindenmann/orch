@@ -84,11 +84,20 @@ jobs:
           # memory, the machine stood still for up to 90 seconds and UI queries timed out ("Timed out while
           # evaluating UI query"). Started here, most of that is over when the build ends; the test step waits for the rest.
           xcrun simctl boot "$NAME" || true
-          # the machine's load every few seconds, kept with a red run (at most 100 minutes; the job's end stops it)
-          ( for _ in $(seq 1 1200); do
+          # the machine's load every few seconds, kept with a red run (at most 100 minutes; the job's end stops it).
+          # When the test log says the app's main thread is busy, also what the app is doing right then (a sample,
+          # at most 8 a run): the second cause of the red ticket chat test is a hang in the app itself after a photo
+          # is sent (ci run 46478792012: "process main thread busy for 30.0s" on a fast machine), not yet found.
+          ( seen=0; taken=0
+            for _ in $(seq 1 1200); do
               { echo "== $(date -u +%T) load $(sysctl -n vm.loadavg) swap $(sysctl -n vm.swapusage)"
                 vm_stat | grep -E "Pages free|occupied by compressor|Swapouts|Swapins"
                 ps -Aro pcpu,rss,etime,args | head -9 | awk '{n=split($4,a,"/"); print $1,$2,$3,a[n],$5}'; } >> load.txt 2>&1
+              busy=$(grep -c "idle notification not received\|main thread busy" xcb.log 2>/dev/null || true)
+              if [ "${busy:-0}" -gt "$seen" ] && [ "$taken" -lt 8 ]; then
+                seen=$busy; taken=$((taken + 1)); pid=$(pgrep -x OrchMobile | head -1)
+                if [ -n "$pid" ]; then sample "$pid" 2 -file "app-busy-$taken.txt"; fi
+              fi
               sleep 5
             done ) > /dev/null 2>&1 &
       # Ad hoc signing (not CODE_SIGNING_ALLOWED=NO): an unsigned app has no Keychain in the Simulator.
@@ -166,6 +175,7 @@ jobs:
           path: |
             mobile/xcb.log
             mobile/load.txt
+            mobile/app-busy-*.txt
             mobile/xcb.xcresult
           retention-days: 7
           if-no-files-found: ignore
