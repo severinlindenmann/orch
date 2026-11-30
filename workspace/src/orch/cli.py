@@ -2073,6 +2073,11 @@ def run(args: argparse.Namespace) -> None:
         who = tickets.acting_by(args)
         if who.startswith("agent:") and relay.asked_to_phones(root, args.id, args.question):
             raise Refused("This question was sent to the phones. Only a human answers it.")
+        if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:request":
+            # ORCH-2575: whether a workspace's new request is worked on here is the person's call
+            raise Refused(
+                "This new request from another workspace waits for your person's OK. Only they answer it."
+            )
         # ORCH-582: a draft is answered only with the signed-in dashboard's one-time person grant
         granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
         person = ownerpick.is_draft_card(shown_q) and granted

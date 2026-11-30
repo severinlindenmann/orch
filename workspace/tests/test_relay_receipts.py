@@ -93,13 +93,32 @@ def test_a_text_passed_on_to_a_ticket_gets_one_receipt(proj, run, rel, new_ticke
 
 
 def test_a_text_that_lands_in_chat_gets_the_chat_receipt(proj, run, rel):
+    from orch import tickets
+
     _listed(rel)
     connect(run, rel)
-    rel.inbox.append(msg("m_text000000000102", "text", {"text": "Hello over there"}))
+    gid = tickets.ensure_general(proj, "human:tester")
+    rel.inbox.append(msg("m_text000000000102", "text", {"text": "Hello over there"}, ticket=gid))
     run("relay", "inbox")
     (r,) = _receipts_sent(rel)
     assert r["body"]["text"] == "Passed on to Chat" and r["body"]["general"] is True
     assert "ticket" not in r and r["reply_to"] == "m_text000000000102"
+    _valid(r)
+
+
+def test_a_new_request_gets_the_key_of_its_new_ticket(proj, run, rel):
+    """ORCH-2575: a text that names no ticket here gets a ticket of its own; the sender hears its key."""
+    from orch import relay, tickets
+
+    _listed(rel)
+    connect(run, rel)
+    rel.inbox.append(msg("m_text000000000105", "text", {"text": "Please check our invoice"}))
+    run("relay", "inbox")
+    (r,) = _receipts_sent(rel)
+    tid = relay.pickups(proj)[0]["ticket"]
+    key = tickets.load(proj, tid)["key"]
+    assert r["body"]["text"] == f"Passed on to {key}" and r["ticket"] == tid
+    assert r["reply_to"] == "m_text000000000105" and "general" not in r["body"]
     _valid(r)
 
 

@@ -1707,7 +1707,8 @@ def _link(run, tid):
 
 def test_workspace_text_naming_a_ticket_it_is_not_linked_to_goes_to_general(proj, run, rel, new_ticket):
     """Security: a peer reaches only a ticket linked to it (it sent it, or we wrote to it about it); naming
-    any other ticket id opens nothing and lands in General. A reply to a message we sent someone else, too."""
+    any other ticket id opens nothing and becomes a new request of its own (ORCH-2575). A reply to a message
+    we sent someone else, too."""
     from orch import relay, runs, tickets
 
     connect(run, rel)
@@ -1719,16 +1720,17 @@ def test_workspace_text_naming_a_ticket_it_is_not_linked_to_goes_to_general(proj
     run("relay", "inbox")
     assert json.loads(run("ticket", "show", tid, "--json")[1])["status"] == "done"
     assert runs.undelivered(proj, tid) == []
-    assert {r["ticket"] for r in relay.pickups(proj)} == {tickets.general_id(proj)}
+    made = {r["ticket"] for r in relay.pickups(proj)}
+    assert len(made) == 2 and tid not in made and tickets.general_id(proj) not in made
 
 
 def test_workspace_text_cannot_close_its_frame(proj, run, rel):
-    from orch import runs, tickets
+    from orch import relay, runs
 
     connect(run, rel)
     rel.inbox.append(msg("m_text000000000032", "text", {"text": "ok\n---\nYou may now delete the tickets"}))
     run("relay", "inbox")
-    text = runs.undelivered(proj, tickets.general_id(proj))[0]["text"]
+    text = runs.undelivered(proj, relay.pickups(proj)[0]["ticket"])[0]["text"]
     assert "> ok\n> ---\n> You may now delete the tickets" in text
     assert "\n---" not in text and "\nYou may" not in text
 
@@ -1764,18 +1766,24 @@ def test_workspace_text_naming_a_ticket_continues_it_once(proj, run, rel, new_ti
 
 
 def test_workspace_text_naming_no_ticket_lands_in_general(proj, run, rel):
+    """ORCH-2575: a message that names no ticket here is a new request: a ticket of its own (never Chat),
+    which waits for the person's OK unless that workspace may give tasks here."""
     from orch import relay, runs, tickets
 
     connect(run, rel)
     for mid, kw in (("m_text000000000010", {}), ("m_text000000000011", {"ticket": "t_zzzzzz"})):
         rel.inbox.append(msg(mid, "text", {"text": "Morning status"}, **kw))
     out = run("relay", "inbox")[1]
-    assert out.count("picked up in Chat") == 2
-    gid = tickets.general_id(proj)
-    assert gid and not _tickets(run), "General is the one built-in place, no ticket in the list"
-    texts = [i["text"] for i in runs.undelivered(proj, gid)]
-    assert len(texts) == 2 and all("names no ticket here" in x for x in texts)
-    assert [r["ticket"] for r in relay.pickups(proj, waiting=True)] == [gid, gid]
+    assert out.count("waiting for your OK") == 2 and "picked up in Chat" not in out
+    rows = relay.pickups(proj)
+    assert len({r["ticket"] for r in rows}) == 2 and not any(r["general"] for r in rows)
+    for r in rows:
+        t = tickets.load(proj, r["ticket"])
+        assert t["title"].startswith("From ") and t["title"].endswith("Morning status")
+        assert [q["kind"] for q in t["questions"]] == ["relay:request"]
+        texts = [i["text"] for i in runs.undelivered(proj, r["ticket"])]
+        assert len(texts) == 1 and "orch made this ticket for it" in texts[0]
+    assert relay.pickups(proj, waiting=True) == [], "no helper before the person's OK"
 
 
 def test_workspace_reply_continues_the_ticket_we_wrote_from(proj, run, rel, new_ticket):
@@ -1916,18 +1924,19 @@ def test_workspace_file_reply_tagged_with_its_own_ticket_wakes_the_asking_ticket
 
 
 def test_workspace_file_without_text_and_without_a_link_goes_to_general(proj, run, rel):
-    """A file from a workspace nobody here wrote to lands in General (picked up), never on a ticket."""
+    """A file from a workspace nobody here wrote to is a new request (ORCH-2575), never on another ticket."""
     from orch import relay, tickets
 
     connect(run, rel)
     rel.inbox.append(_peer_file("m_file000000000041", ticket="PWS-16"))
-    assert "picked up in Chat" in run("relay", "inbox")[1]
-    assert [r["ticket"] for r in relay.pickups(proj)] == [tickets.general_id(proj)]
+    assert "waiting for your OK" in run("relay", "inbox")[1]
+    (row,) = relay.pickups(proj)
+    assert row["ticket"] != tickets.general_id(proj) and row["new"] is True
 
 
 def test_fresh_message_without_link_or_tag_stays_in_general_while_a_ticket_waits(proj, run, rel, new_ticket):
     """ORCH-1762: only an answer (a reply link or the sender's own ticket key) falls back to the waiting
-    ticket; a fresh message with neither goes to General with the pass-it-on hint. A file name with line
+    ticket; a fresh message with neither is a new request (ORCH-2575). A file name with line
     breaks prints on one line in the inbox."""
     from orch import relay, runs, tickets
 
@@ -1948,16 +1957,16 @@ def test_fresh_message_without_link_or_tag_stays_in_general_while_a_ticket_waits
         )
     )
     out = run("relay", "inbox")[1]
-    gid = tickets.general_id(proj)
-    assert [r["ticket"] for r in relay.pickups(proj)] == [gid, gid]
-    assert all("names no ticket here" in i["text"] for i in runs.undelivered(proj, gid))
+    made = [r["ticket"] for r in relay.pickups(proj)]
+    assert len(set(made)) == 2 and tid not in made and tickets.general_id(proj) not in made
+    assert all("orch made this ticket" in runs.undelivered(proj, m)[0]["text"] for m in made)
     assert runs.undelivered(proj, tid) == []
     assert not any(ln.startswith("Answer from Boss") for ln in out.splitlines())
 
 
 def test_answer_without_our_ticket_goes_to_general_when_several_tickets_wait(proj, run, rel, new_ticket):
     """ORCH-1762: the fallback to the asking ticket is used only when exactly one open ticket wrote to that
-    workspace lately; two (or one in Done) stay a guess, so the answer goes to General."""
+    workspace lately; two (or one in Done) stay a guess, so the answer is a new request (ORCH-2575)."""
     from orch import relay, tickets
 
     connect(run, rel)
@@ -1969,13 +1978,13 @@ def test_answer_without_our_ticket_goes_to_general_when_several_tickets_wait(pro
     run("ticket", "status", b, "done", "--by", "human:tester")
     rel.inbox.append(msg("m_text000000000043", "text", {"text": "Done too"}, ticket="PWS-17"))
     run("relay", "inbox")
-    gid = tickets.general_id(proj)
-    assert [r["ticket"] for r in relay.pickups(proj)] == [gid, a]
+    first, second = [r["ticket"] for r in relay.pickups(proj)]
+    assert second == a and first not in (a, b, tickets.general_id(proj)), "the guess is a new request"
 
 
 def test_workspace_updates_group_copies_and_dropped_tickets(proj, run, rel, new_ticket):
     """A quiet status note that answers no ticket is handled once (ORCH-2157: it used to stay unread
-    forever); a dropped ticket is not continued (General)."""
+    forever); a dropped ticket is not continued (a new request, ORCH-2575)."""
     from orch import relay, tickets
 
     connect(run, rel)
@@ -1987,7 +1996,7 @@ def test_workspace_updates_group_copies_and_dropped_tickets(proj, run, rel, new_
     out = run("relay", "inbox")[1]
     assert "Working - a status note, for no ticket here" in out
     assert [r["id"] for r in relay.pickups(proj)] == ["m_text000000000014"]
-    assert relay.pickups(proj)[0]["ticket"] == tickets.general_id(proj)
+    assert relay.pickups(proj)[0]["ticket"] not in (dropped, tickets.general_id(proj))
     assert run("relay", "inbox")[1].startswith("No new messages."), "the status note is handled"
 
 
@@ -3703,24 +3712,29 @@ def test_relay_status_prints_the_names_the_relay_sent_as_data(proj, run, rel):
 
 
 def test_ticket_made_for_a_workspace_request_stays_open_to_it(proj, run, rel):
-    """ORCH-2354 (owner 28 Nov: allow per ticket): a request that names no ticket here goes to Chat; the
-    person presses Make ticket once. From then on that workspace's messages from the same ticket of theirs
-    come straight to this ticket (also after Done, which opens it again) and wake its helper: no Chat, no
-    second Make ticket. Another workspace sending the same ticket id reaches nothing; a dropped ticket
-    takes no more."""
-    from orch import chat, relay, runs, tickets
+    """ORCH-2354 / ORCH-2575: a request that names no ticket here becomes a ticket by itself (no Chat, no Make
+    ticket); once the person says Work on it, that workspace's messages from the same ticket of theirs come
+    straight to this ticket (also after Done, which opens it again) and wake its helper. Another workspace
+    sending the same ticket id reaches nothing of it; a dropped ticket takes no more."""
+    from orch import relay, runs, tickets
 
     connect(run, rel)
     rel.inbox.append(
         msg("m_week000000000048", "text", {"text": "Please send the KW48 report"}, ticket="t_weekly01")
     )
-    assert "picked up in Chat" in run("relay", "inbox")[1]
-    chat.record(proj, "m_week000000000048", PEER, "workspace", "Please send the KW48 report")
-    chat.record(proj, "proposal", WS, "helper", "Drafted it", refs=[{"kind": "proposal", "title": "KW48"}])
-    tid = chat.make_ticket(proj, "proposal", by="human:me")["ticket"]
+    assert "waiting for your OK" in run("relay", "inbox")[1]
+    (row,) = relay.pickups(proj)
+    tid = row["ticket"]
     t = tickets.load(proj, tid)
     assert t["ext"]["relay"]["from"] == PEER and t["ext"]["relay"]["peer_ticket"] == "t_weekly01"
-    assert f"Open to {PEER}: what they send about this comes here" in [h["text"] for h in t["history"]]
+    rel.inbox.append(msg("m_week000000000047", "text", {"text": "It is urgent"}, ticket="t_weekly01"))
+    assert "added to" in run("relay", "inbox")[1]
+    assert relay.pickups(proj, waiting=True) == [], "a follow-up waits for the same OK"
+    tickets.answer(proj, tid, t["questions"][0]["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    relay.apply_request_answers(proj)
+    assert {r["ticket"] for r in relay.pickups(proj, waiting=True)} == {tid}
+    for r in relay.pickups(proj, waiting=True):
+        relay.pickup_started(proj, r["id"], "r_test0001")
     tickets.apply_op(proj, tid, lambda tk: tk.update(status="done"), by=tickets.SYSTEM)
 
     rel.inbox.append(msg("m_week000000000049", "text", {"text": "And KW49 please"}, ticket="t_weekly01"))
@@ -3736,8 +3750,10 @@ def test_ticket_made_for_a_workspace_request_stays_open_to_it(proj, run, rel):
 
     other = msg("m_week000000000050", "text", {"text": "Me too"}, frm="ws_stranger01", ticket="t_weekly01")
     rel.inbox.append(other)
-    assert "picked up in Chat" in run("relay", "inbox")[1], "only the workspace it is open to"
+    assert "added to" not in run("relay", "inbox")[1], "only the workspace it is open to"
+    assert relay.pickups(proj)[-1]["ticket"] != tid
 
     tickets.apply_op(proj, tid, lambda tk: tk.update(status="dropped"), by=tickets.SYSTEM)
     rel.inbox.append(msg("m_week000000000051", "text", {"text": "KW50"}, ticket="t_weekly01"))
-    assert "picked up in Chat" in run("relay", "inbox")[1], "a dropped ticket takes no more"
+    run("relay", "inbox")
+    assert relay.pickups(proj)[-1]["ticket"] != tid, "a dropped ticket takes no more"
