@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-from orch import cardtext, net, publish, relay, templates, term, tickets
+from orch import cardtext, msgsummary, net, publish, relay, templates, term, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -245,7 +245,11 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--update", choices=relay.UPDATE_KINDS, help="mark the text as a work update of --ticket")
     x.add_argument("--reply-to", help="id of the message this answers")
     x.add_argument("--speak", action="store_true", help="a phone can read this out loud (long answers)")
-    x.add_argument("--summary", help="what to read out instead of the whole text (with --speak)")
+    x.add_argument(
+        "--summary",
+        help="what the person must know or do, at most 200 characters (shown first, read out with --speak); "
+        "a helper's text longer than that needs one",
+    )
     x.add_argument(
         "--ref",
         action="append",
@@ -282,6 +286,16 @@ def add_parsers(sub, common) -> None:
     g = x.add_mutually_exclusive_group(required=True)
     g.add_argument("--once", action="store_true")
     g.add_argument("--permanent", action="store_true")
+    x = rel.add_parser(
+        "always",
+        parents=[common],
+        help="the Always list: who may do what here without asking; give or take back",
+    )
+    x.add_argument("asub", nargs="?", choices=["list", "add", "take-back"], default="list")
+    x.add_argument("args", nargs="*", help="add: <sender> <action>; take-back: <grant id>")
+    x.add_argument("--scope", default="workspace", help="add: workspace (default), chat:c_… or ticket:t_…")
+    x.add_argument("--sender", help="list: only this sender")
+    x.add_argument("--all", action="store_true", help="list: taken-back ones too")
     rel.add_parser("refresh", parents=[common], help="update settings and the workspace list")
     x = rel.add_parser("download", parents=[common], help="save the file of a file message")
     x.add_argument("id")
@@ -727,13 +741,6 @@ def _add_contacts(rel, common) -> None:
     y.add_argument("--name", help="your own name for it (empty keeps the relay's name)")
     y = x.add_parser("withdraw", parents=[common], help="take your Accept back (a person only)")
     y.add_argument("peer")
-    y = x.add_parser(
-        "take-back", parents=[common], help="take back an Always you gave a workspace (a person only)"
-    )
-    y.add_argument("peer", help="workspace id or name")
-    y.add_argument(
-        "--kind", choices=["delegate", "start"], help="only giving tasks (delegate) or starting work (start)"
-    )
     x.add_parser("refused", parents=[common], help="messages refused as forged or changed")
     y = x.add_parser("unsigned", parents=[common], help="refuse every unsigned message (this computer only)")
     y.add_argument("state", nargs="?", choices=["refuse", "allow", "status"], default="status")
@@ -773,14 +780,6 @@ def run_contacts(args, root: Path, out) -> None:
             args,
             r,
             f"Withdrawn. Nothing from {relay.name_of(root, r['peer'])} is handled until you accept it again.",
-        )
-    elif sub == "take-back":
-        via = tickets.PERSON_VIA if msgtrust.require_person_via("taking back an Always", root, by) else "cli"
-        r = relay.withdraw_always(root, relay.resolve(root, args.peer), getattr(args, "kind", None), by, via)
-        out(
-            args,
-            r,
-            f"Taken back. {relay.name_of(root, r['peer'])} asks you again before it gives you a task here.",
         )
     elif sub == "unsigned":
         return run_unsigned_switch(args, root, out)
@@ -1146,6 +1145,8 @@ def _run_relay(args, root: Path, out) -> None:
         # receiver takes it (ORCH-1202; without it every CLI allow was marked as a helper's and refused)
         m = relay.give_allow(root, args.id, mode, tickets.current_actor(getattr(args, "by", None)), "cli")
         out(args, m, f"Allowed ({m['body']['mode']}). {relay.name_of(root, m['to'])} has been told.")
+    elif sub == "always":
+        _always(args, root, out)
     elif sub == "refresh":
         line = relay.refresh(root)
         out(args, {"ok": True, "result": line}, line)
@@ -1203,20 +1204,27 @@ def _build_send(root: Path, args, sub: str, t: str | None) -> dict:
         return relay.send_start(root, args.workspace, args.key, args.text, t)
     if args.file and (args.update or args.speak):
         raise Refused("--update and --speak go with a text, not a file.")
-    if args.summary and not args.speak:
-        raise Refused("--summary goes with --speak.")
+    if args.summary and not args.text:
+        raise Refused("--summary goes with a text: the summary first, the text opens under Details.")
+    # ORCH-2539 (message-standard.md 4.1): a helper's text longer than a summary needs --summary
+    summary = msgsummary.require(args.text, args.summary)
+    text = f"{summary}\n\n{args.text}" if summary else args.text  # section 7: v1 text = summary, details
     if args.file:
-        return relay.send_file(root, args.workspace, Path(args.file), args.text or None, t, args.reply_to)
+        return relay.send_file(root, args.workspace, Path(args.file), text or None, t, args.reply_to)
     if not args.text:
         raise Refused("Nothing to send. Give a text or --file.")
-    speak = relay.speak_hint(root, t, args.text, args.summary) if args.speak else None
+    speak = relay.speak_hint(root, t, args.text, summary) if args.speak else None
     refs = [
         {"kind": k, {"ticket": "key", "reference": "url", "proposal": "title"}.get(k, "path"): v}
         for k, _, v in (r.partition(":") for r in args.ref)
     ]
-    return relay.send_text(
-        root, args.workspace, args.text, t, args.update, args.reply_to, speak=speak, refs=refs
-    )
+    m = relay.send_text(root, args.workspace, text, t, args.update, args.reply_to, speak=speak, refs=refs)
+    if summary and m.get("id") and not m.get("dry_run"):
+        from orch import chat
+
+        with contextlib.suppress(Exception):  # the dashboard Chat shows it first; the text is sent already
+            chat._set_summary(root, m["id"], summary)
+    return m
 
 
 def _preview_dict(m: dict) -> dict:
@@ -1425,3 +1433,38 @@ def send_phone_question(
         raise Refused(
             f"The question is saved on the ticket, but it could not be sent to the phones. {e}"
         ) from None
+
+
+def _always(args, root, out) -> None:
+    """`orch relay always`: the Always list with Take back (message-standard.md §5.5, ORCH-2536)."""
+    from orch import grants
+    from orch.errors import Refused
+
+    by = getattr(args, "by", None)
+    if args.asub == "list":
+        if args.args:
+            raise Refused("orch relay always [--sender <id>] [--all] lists; add and take-back change it.")
+        items = grants.listing(root, args.sender, args.all)
+        out(args, {"items": items}, "\n".join(grants.line(root, g) for g in items) or "No Always given here.")
+    elif args.asub == "add":
+        if len(args.args) != 2:
+            raise Refused("orch relay always add <sender> <action> [--scope workspace|chat:c_…|ticket:t_…]")
+        g = grants.give(root, args.args[0], args.args[1], args.scope, by)
+        out(args, g, "Always given: " + grants.line(root, g).split("  ", 1)[1])
+    else:
+        if len(args.args) != 1:
+            raise Refused("orch relay always take-back <grant id> (see them with: orch relay always)")
+        from orch import msgtrust
+
+        # the dashboard's Take back in a chat's info (ORCH-2538): the signed-in page session's one-time grant
+        # is the same proof as a terminal (msgtrust.require_person_via); a helper is refused either way
+        person = msgtrust.require_person_via("taking back an Always", root, by)
+        with msgtrust.as_person(True) if person else contextlib.nullcontext():
+            g = grants.end(root, args.args[0], by)
+        out(
+            args,
+            g,
+            "Taken back: "
+            + grants.line(root, g).split("  ", 1)[1].split(", taken back")[0]
+            + ". Next time it asks again.",
+        )

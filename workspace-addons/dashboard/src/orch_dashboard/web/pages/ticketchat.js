@@ -204,14 +204,15 @@ function tcMembersWs(t) {
   }
   return [...seen.values()];
 }
+const TC_ACTION_WORDS = {open_chat:'open a chat', make_ticket:'open new requests', start_ticket:'start tickets'};
 function tcRights(t) {
   const rows = tcMembersWs(t).map(m => {
-    const contact = chatDm.contacts.find(c => c?.ws === m.ws), always = chatObjects(contact?.always);
-    const tasks = always.find(a => a.kind === 'delegate'), start = always.find(a => a.kind === 'start');
-    const given = tasks || start, words = tasks && start ? 'may give you tasks and start work here without asking you' : tasks ? 'may give you tasks here without asking you' : start ? 'may start work here without asking you' : 'asks you before it starts something here';
+    const contact = chatDm.contacts.find(c => c?.ws === m.ws), always = chatObjects(contact?.always).filter(a => TC_ACTION_WORDS[a.action]);
+    // the Always list (ORCH-2536): each live Always of this workspace, in the list's own words
+    const given = always[0], words = always.length ? 'may ' + [...new Set(always.map(a => TC_ACTION_WORDS[a.action]))].join(' and ') + ' here without asking you' : 'asks you before it starts something here';
     return h('div', {className:'info-row', 'data-key':'right-' + m.ws}, chatAvatar(m, true),
       h('span', {className:'grow'}, h('strong', {}, m.name), ' ' + words,
-        given ? chatText('span', 'meta', ['Always', given.by ? 'given by ' + name(given.by) : '', given.at ? date(given.at) : ''].filter(Boolean).join(' · ')) : null,
+        given ? chatText('span', 'meta', ['Always', given.created_by ? 'given by ' + name(given.created_by) : '', given.created_at ? date(given.created_at) : ''].filter(Boolean).join(' · ')) : null,
         // under the line, so the sentence keeps its width (draft A)
         given && !snapshot ? h('button', {type:'button', className:'btn outline sm', 'data-chat-action':'take-back', 'data-ws':m.ws, 'data-key':'take-back-' + m.ws,
           'aria-label':'Take back: ' + m.name + ' asks you again'}, 'Take back') : null));
@@ -223,10 +224,12 @@ function tcRights(t) {
 }
 async function tcTakeBack(ws) {
   const contact = chatDm.contacts.find(c => c?.ws === ws), n = clean(contact?.name) || 'this workspace';
-  if (await chatOperation('contact.take_back', {peer:ws}, 'Could not take it back.')) {
-    window.orch.toast('Taken back. ' + n + ' asks you again before it starts something here.', 'ok');
-    chatDmLoad(true);
+  // every live Always of this workspace goes: one click, the person's own (each one through the Always list)
+  let ok = false;
+  for (const g of chatObjects(contact?.always).filter(x => /^g_[a-z0-9]{16}$/.test(String(x.id || '')))) {
+    ok = (await chatOperation('contact.take_back', {grant:g.id}, 'Could not take it back.')) || ok;
   }
+  if (ok) { window.orch.toast('Taken back. ' + n + ' asks you again before it starts something here.', 'ok'); chatDmLoad(true); }
   render();
 }
 // The whole of a long message on the right of a wide chat (Details), in place of the chat info until Close.

@@ -10,10 +10,12 @@ import time
 import uuid
 from pathlib import Path
 
+import pytest
 from conftest import as_helper, jrun
 from test_meetings_live import companion_home, on, write_now  # noqa: F401  (fixture)
 
 from orch_personal import api, meetings
+from orch_personal.store import Refused
 
 ISO = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -271,3 +273,75 @@ def test_a_linked_recording_folder_is_never_read_by_name(cli, ws, companion_home
             text=True,
         )
         assert (p.returncode == 0) is ok, (ref, p.stderr)
+
+
+# --- ORCH-1722: set up orch Companion and the transcription service with clicks -----------------------------------
+SVC_KEY = "ort_" + "A1b2C3d4E5" * 4 + "xyz"
+
+
+def test_the_page_sets_up_companion_in_one_click_and_says_where_it_is(cli, ws, monkeypatch, companion_home):  # noqa: F811
+    assert jrun(cli, "add", "meetings")[0] == 0
+    setup = lambda: api.meetings_list(ws, api.Who(helper=False, by="person"))["setup"]
+    write_now(companion_home, "idle")  # the Mac app is open
+    assert setup() == {
+        "companion": "missing",
+        "companion_seen": False,
+        "service": {"set": False, "url": None},
+    }
+    from orch_personal import server
+
+    for _ in range(2):  # again does nothing new
+        assert server._act(ws, "meet_companion", {}) == {"way": "companion", "on": True}
+    assert setup()["companion"] == "on" and setup()["companion_seen"] is False
+    from orch_personal import meetings_live
+
+    st = meetings_live.look(ws)
+    assert setup()["companion_seen"] is True, st
+    assert jrun(cli, "ways", "off", "companion")[0] == 0
+    assert setup()["companion"] == "off" and setup()["companion_seen"] is False
+    assert server._act(ws, "meet_companion", {})["on"] is True and setup()["companion"] == "on"
+
+
+def test_a_helper_never_sets_up_companion_or_sees_the_setup(cli, ws, monkeypatch, companion_home):  # noqa: F811
+    assert jrun(cli, "add", "meetings")[0] == 0
+    helper = api.Who(helper=True, by="helper", ticket="t_abc123")
+    with pytest.raises(Refused):
+        api.meetings_setup_companion(ws, helper)
+    with pytest.raises(Refused):
+        api.meetings_service(ws, helper, "https://t.example", SVC_KEY, False)
+    with pytest.raises(Refused):
+        api.meetings_service(ws, helper, None, None, True)
+    assert not (ws / ".orch" / "addons" / "personal" / "ways" / "companion").exists()
+    assert api.meetings_list(ws, helper)["setup"] is None
+
+
+def test_the_service_is_set_and_turned_off_and_the_key_is_never_answered(cli, ws, monkeypatch):
+    from orch_personal import meetings_live, server
+
+    assert jrun(cli, "add", "meetings")[0] == 0
+    ans = server._act(ws, "meet_service", {"url": "https://transcription.example/", "key": SVC_KEY})
+    assert ans == {"set": True, "url": "https://transcription.example"}
+    listed = api.meetings_list(ws, api.Who(helper=False, by="person"))
+    assert listed["setup"]["service"] == {"set": True, "url": "https://transcription.example"}
+    assert SVC_KEY not in json.dumps(listed)
+    assert meetings_live.service(ws)["token"] == SVC_KEY
+    kept = [p for p in (ws / ".orch").rglob("*") if p.is_file() and SVC_KEY in p.read_text(errors="ignore")]
+    assert kept == [ws / ".orch" / "secrets" / "transcription.json"]
+    assert server._act(ws, "meet_service", {"off": True}) == {"set": False, "url": None}
+    assert not (ws / ".orch" / "secrets" / "transcription.json").exists()
+
+
+def test_a_wrong_address_or_key_is_refused_in_plain_words_without_the_key(ws):
+    from orch_personal import server
+
+    for url, key in (
+        ("http://transcription.example", SVC_KEY),
+        ("not a web address", SVC_KEY),
+        ("https://transcription.example", "ort_short"),
+    ):
+        with pytest.raises(Refused) as e:
+            server._act(ws, "meet_service", {"url": url, "key": key})
+        assert "ort_short" not in str(e.value) and SVC_KEY not in str(e.value)
+    with pytest.raises(Refused):
+        server._act(ws, "meet_service", {"url": "https://transcription.example"})  # no key
+    assert not (ws / ".orch" / "secrets" / "transcription.json").exists()

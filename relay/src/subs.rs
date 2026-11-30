@@ -351,7 +351,15 @@ fn display_by(v: &Value) -> String {
         .to_string()
 }
 
-/// The subscriber's copy of a `body.ticket_view`: no checklist, no history; files only when Files is on.
+/// A link without a shared file's key: `…#k=<key>` loses its `#` part, any other link stays as it is.
+fn without_file_key(url: &str) -> &str {
+    match url.split_once('#') {
+        Some((base, frag)) if frag.starts_with("k=") => base,
+        _ => url,
+    }
+}
+
+/// The subscriber's copy of a `body.ticket_view`: no checklist, no history, no file key; files only when Files is on.
 fn view_subset(tv: &Value, files: bool) -> Value {
     if !tv.is_object() {
         return Value::Null;
@@ -360,7 +368,8 @@ fn view_subset(tv: &Value, files: bool) -> Value {
     let links: Vec<Value> = att
         .iter()
         .filter(|a| a["url"].is_string())
-        .map(|a| json!({"kind": a["kind"], "title": a["title"], "url": a["url"]}))
+        // ORCH-2540: never a shared file's key (`#k=…`): only phones may get it; other `#` parts stay
+        .map(|a| json!({"kind": a["kind"], "title": a["title"], "url": a["url"].as_str().map(without_file_key)}))
         .collect();
     let file_list: Vec<Value> = if files {
         att.iter()

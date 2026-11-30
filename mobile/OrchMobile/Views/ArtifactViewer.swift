@@ -233,6 +233,8 @@ struct ArtifactViewer: View {
                     if case .file(let file) = published, file.type != "application/pdf", !file.type.hasPrefix("image/") {
                         content = try fileContent(file.bytes, name: file.name, mime: file.type)
                     } else { content = .publish(published) }
+                } else if PublishLink.isPublishedFile(url) {
+                    throw PublishError.broken   // a shared file whose key did not come with it opens nowhere (ORCH-2540)
                 } else if ["http", "https"].contains(url.scheme?.lowercased()) {
                     content = .link(url)   // an app or any other page: the external browser, never in-app (no pins there in v3)
                 } else { throw PublishError.broken }

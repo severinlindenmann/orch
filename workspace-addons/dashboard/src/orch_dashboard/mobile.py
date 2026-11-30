@@ -192,17 +192,17 @@ def _contact_accept(a):
     return ["relay", "contacts", "accept"], flags, [_contact_peer(a.get("peer"))]
 
 
+GRANT_ID = re.compile(r"g_[a-z0-9]{16}")
+
+
 def _contact_take_back(a):
-    """Chat info, who may do what here (ORCH-2538): Take back an Always this workspace gave a workspace. A
-    signed-in person's click only (PERSON_GRANT_OPS)."""
-    _actions()._only(a, ("peer", "kind"))
-    kind = a.get("kind")
-    if kind is not None and kind not in ("delegate", "start"):
+    """Chat info, who may do what here (ORCH-2538): Take back one Always of the Always list
+    (`orch relay always take-back <grant id>`, ORCH-2536). A signed-in person's click only (PERSON_GRANT_OPS)."""
+    _actions()._only(a, ("grant",))
+    gid = a.get("grant")
+    if not (isinstance(gid, str) and GRANT_ID.fullmatch(gid)):
         raise _bad("Choose what to take back.")
-    peer = _contact_peer(a.get("peer"))
-    if not peer.startswith("ws_"):
-        raise _bad("That is not a workspace.")
-    return ["relay", "contacts", "take-back"], ([f"--kind={kind}"] if kind else []), [peer]
+    return ["relay", "always", "take-back"], [], [gid]
 
 
 def _contact_withdraw(a):

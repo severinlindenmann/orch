@@ -61,6 +61,8 @@ OPS = (
     "cal_accept",
     "cal_decline",
     "meet_pickup",
+    "meet_companion",
+    "meet_service",
     "meet_agree",
     "meet_tickets",
     "meet_delete",
@@ -344,6 +346,12 @@ def _act(root: Path, op: str, args: dict):
         return api.inbox_source(root, who, part, _s(args, "way"), helpers, accounts)
     if op == "meet_pickup":
         return api.meetings_pickup(root, who)
+    if op == "meet_companion":
+        return api.meetings_setup_companion(root, who)
+    if op == "meet_service":
+        if args.get("off") is True:
+            return api.meetings_service(root, who, None, None, True)
+        return api.meetings_service(root, who, _s(args, "url"), _s(args, "key"), False)
     if op == "meet_agree":
         return api.meetings_agree(root, who, _s(args, "key"), args.get("yes") is True)
     if op == "meet_delete":

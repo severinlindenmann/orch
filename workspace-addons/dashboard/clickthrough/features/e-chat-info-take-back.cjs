@@ -27,8 +27,8 @@ module.exports = {
     // the person once answered Always on one of Kitchen's tasks (a standing allow, as relay.give_allow keeps it)
     python('import sys; from pathlib import Path; from orch import relay\n' +
       'root = Path(sys.argv[1])\n' +
-      'relay._edit_allows(root, lambda a: a["given"].append({"token": "ora_clickthrough0000000000", "peer": "ws_kitchen001", "kind": "delegate", ' +
-      '"key": None, "mode": "permanent", "message_id": "m_clickthrough0001", "used": True, "at": "2026-11-30T08:00:00Z", "by": "human:You"}))', workspace);
+      'relay.edit_allows(root, lambda a: a["given"].append({"token": "ora_clickthrough0000000000", "peer": "ws_kitchen001", "kind": "delegate", ' +
+      '"key": None, "mode": "permanent", "message_id": "m_clickthrough0001", "used": True, "created_at": "2026-11-30T08:00:00Z", "by": "human:You"}))', workspace);
     await until(s => (s.groups?.hosted || []).some(g => g.ticket === tid && (g.members || []).some(m => m.ws === 'ws_kitchen001' && !m.left_at)), 'Kitchen in the ticket chat');
 
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -52,7 +52,7 @@ module.exports = {
     await rights.locator('[data-key="right-ws_kitchen001"]').waitFor({ timeout: 20000 });
     const info = await panel.innerText();
     must(/Chat info/.test(info) && /Media, links and files/.test(info), 'chat info has no Media, links and files');
-    must(/Kitchen may give you tasks here without asking you/.test(await rights.innerText()), 'chat info does not say Kitchen may give tasks without asking:\n' + info);
+    must(/Kitchen may open new requests here without asking you/.test(await rights.innerText()), 'chat info does not say Kitchen may open new requests without asking:\n' + info);
     must(/Spending money always asks you/.test(await rights.innerText()), 'chat info has no money row');
     must(/Only people in this chat can open what is shared here\./.test(info), 'chat info has no private-link sentence');
     await shot('chat-info', panel);
@@ -81,7 +81,7 @@ module.exports = {
     await act('contact.take_back', () => rights.getByRole('button', { name: /Take back/ }).click());
     await reload();
     await panel.locator('[data-key="right-ws_kitchen001"]').waitFor({ timeout: 20000 });
-    must(/Kitchen asks you before it starts something here/.test(await panel.locator('[data-key="ticket-chat-rights"]').innerText()), 'Kitchen still may give tasks after Take back');
+    must(/Kitchen asks you before it starts something here/.test(await panel.locator('[data-key="ticket-chat-rights"]').innerText()), 'Kitchen still may open new requests after Take back');
     must(!(await panel.getByRole('button', { name: /Take back/ }).count()), 'Take back is still offered after it was taken back');
     const left = python('import json, sys; from pathlib import Path; from orch import relay\n' +
       'print(json.dumps([g.get("taken_back_at") is not None for g in relay.allows(Path(sys.argv[1]))["given"] if g.get("peer") == "ws_kitchen001"]))', workspace);

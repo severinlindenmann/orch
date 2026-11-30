@@ -554,6 +554,41 @@
     }
     return card;
   }
+  // Recording calls (ORCH-1722): set up orch Companion and the transcription service with clicks.
+  const COMPANION_PAGE = 'https://github.com/severinlindenmann/orch/releases?q=companion';
+  function recordRow(title, words, ...actions) {
+    return el('div', 'rule-row', el('div', null, el('strong', null, title), words), el('div', 'row', ...actions.filter(Boolean)));
+  }
+  function recordingCard(setup) {
+    const card = el('section', 'card');
+    card.append(el('div', 'card-h', el('h2', null, 'Recording calls')));
+    if (!setup) return card;
+    const c = setup.companion, svc = setup.service;
+    const turnOn = label => button(label, 'btn primary sm', () => meetAct('meet_companion', {}, () => 'orch Companion is on.'));
+    if (c === 'missing') card.append(recordRow('orch Companion', el('p', 'meta', 'Not set up. It asks before each call and records only after you say everyone agreed.'), turnOn('Add and turn on')));
+    else if (c === 'off') card.append(recordRow('orch Companion', el('p', 'meta', 'Added, turned off.'), turnOn('Turn on')));
+    else if (setup.companion_seen) card.append(recordRow('orch Companion', el('p', 'meta', 'On: watching for calls on this Mac.')));
+    else card.append(recordRow('orch Companion', el('p', 'meta', 'On, but orch Companion is not open on this Mac. Open it, or download it first.'), Object.assign(link(COMPANION_PAGE, 'btn primary sm', 'Download orch Companion'), {target: '_blank', rel: 'noopener noreferrer'})));
+    if (!svc.set) card.append(recordRow('Transcription service', el('p', 'meta', 'Not set. Recordings stay on your Mac until one is set.'), button('Connect…', c === 'on' && setup.companion_seen ? 'btn primary sm' : 'btn outline sm', () => openService(''))));
+    else card.append(recordRow('Transcription service', el('p', 'meta', 'Recordings go to ' + svc.url + '.'),
+      button('Change…', 'btn outline sm', () => openService(svc.url)),
+      button('Turn off', 'btn outline sm', () => meetAct('meet_service', {off: true}, () => 'The transcription service is off. Recordings stay on your Mac.'))));
+    return card;
+  }
+  function openService(url) {
+    $('service-error').hidden = true;
+    $('service-url').value = url;
+    $('service-key').value = '';
+    $('service-dialog').showModal();
+    $(url ? 'service-key' : 'service-url').focus();
+  }
+  $('service-cancel').addEventListener('click', () => { $('service-key').value = ''; $('service-dialog').close(); });
+  $('service-ok').addEventListener('click', async () => {
+    const url = $('service-url').value.trim(), key = $('service-key').value.trim();
+    if (!url || !key) { $('service-error').textContent = 'Type the address and the key.'; $('service-error').hidden = false; return; }
+    try { await act('meet_service', {url, key}); $('service-key').value = ''; $('service-dialog').close(); today = null; say('Saved. Recordings go to the transcription service.'); route(); }
+    catch (e) { $('service-error').textContent = e.message; $('service-error').hidden = false; }
+  });
   function meetRulesCard(r) {
     const card = el('section', 'card');
     card.append(el('div', 'card-h', el('h2', null, 'What helpers may do'), el('span', 'meta', 'Changes apply at once')));
@@ -667,10 +702,11 @@
       r.problems.length ? r.problems[0] : [r.taken ? r.taken + ' arrived.' : '', r.new ? r.new + ' new, waiting for your answer.' : ''].filter(Boolean).join(' ') || 'Nothing new.'));
     const rec = d.recorders.length ? 'From ' + d.recorders.map(w => w.name).join(', ') + (d.recorders[0].last_worked ? ' · last looked ' + when(d.recorders[0].last_worked) : '') : '';
     if (!d.meetings.length) {
-      out.push(d.recorders.length
+      const setupOn = d.setup && d.setup.companion === 'on';
+      out.push(d.recorders.length || setupOn
         ? state('empty', 'No meeting has arrived yet', 'A call you record arrives here when it is finished, after you said that everyone agreed.', {label: 'Look for new meetings', onClick: () => look.click()})
-        : state('empty', 'No recorder yet', 'Meetings come from a recorder on this computer, such as Yogurt. Turn it on under Ways in on Personal; until then nothing arrives.'));
-      out.push(meetRulesCard(rules), el('p', 'footnote meta', d.consent));
+        : state('empty', 'No recorder yet', 'Meetings come from a recorder on this computer. Set up orch Companion below.'));
+      out.push(recordingCard(d.setup), meetRulesCard(rules), el('p', 'footnote meta', d.consent));
       return out;
     }
     if (!id && matchMedia('(min-width: 721px)').matches) id = d.meetings[0].id;
@@ -693,7 +729,7 @@
       }
     }
     split.append(list, id ? await meetingPanel(id, d.waiting.length > 0) : el('div', 'split-panel muted', 'Pick a meeting to read it.'));
-    out.push(split, meetRulesCard(rules), el('p', 'footnote meta', d.consent));
+    out.push(split, recordingCard(d.setup), meetRulesCard(rules), el('p', 'footnote meta', d.consent));
     return out;
   }
   function openDelete(m) {
