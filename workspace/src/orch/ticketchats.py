@@ -189,18 +189,27 @@ def chats(root: Path, reader: str | None = None) -> list[dict]:
     return out
 
 
-def mark_read(root: Path, ref: str, reader: str | None = None, at: str | None = None) -> dict:
-    """The reader has seen the ticket's chat up to now (or `at`): its unread count starts again from there."""
+def mark_read(
+    root: Path, ref: str, reader: str | None = None, at: str | None = None, up_to: int | None = None
+) -> dict:
+    """The reader has seen the ticket's chat up to now (or `at`, or its first `up_to` chat lines: a read mark
+    from a phone, message-standard.md §6.3): its unread count starts again from there."""
     r = _reader(reader)
     tid = tickets.resolve(root, ref)
     t = tickets.load(root, tid)
     if tickets.is_hidden(t):
         raise Refused("That is not a ticket chat.")
-    when = _when(at) if at else datetime.now(UTC)
-    if when is None:
-        raise Refused("A time looks like 2026-11-21T08:00:00Z.")
     lines = _chat_lines(root, t)
-    seen = len(lines) if not at else sum(1 for e in lines if _when(e["at"]) <= when)
+    if up_to is not None:  # never past the last line; the time is the last line read
+        seen = max(0, min(up_to, len(lines)))
+        if not seen:
+            return {"ticket": t["id"], "key": t.get("key") or t["id"], "reader": r, "read_at": None}
+        when = _when(lines[seen - 1]["at"])
+    else:
+        when = _when(at) if at else datetime.now(UTC)
+        if when is None:
+            raise Refused("A time looks like 2026-11-21T08:00:00Z.")
+        seen = len(lines) if not at else sum(1 for e in lines if _when(e["at"]) <= when)
     mark = {"at": when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "lines": seen}
     with tickets._locked(root, "chat-reads"):
         d = net.read_json(_reads_path(root), {})

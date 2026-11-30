@@ -295,6 +295,14 @@ One mark per person per chat: `read_up_to` = the highest `seq` they saw. Only th
 sign-in), never past the chat's last `seq`. Marks only grow; the highest wins in any order (`ms_read`). Reading on the phone clears unread in the dashboard and back. A workspace member's read mark is not
 sent (workspaces do not "read").
 
+A ticket chat a workspace hosts (ORCH-2596): `chat` = `c_` + the first 16 hex characters of SHA-256 of
+`"<workspace id>/<ticket id>"` (the same on every side that knows both), `seq` n = the n-th chat line of the ticket in
+the order written, so `read_up_to` = the number of chat lines read. The workspace sends its person's dashboard mark to
+`phones` with `reader: "human:workspace"` (a phone takes it as its own person's) once it grew; a phone's mark moves the
+dashboard's forward, never back and never past the last line. The workspace lists `msg: {versions: [1, 2], actions: []}`
+(it reads only `state` as v2; every other kind reaches it as v1). Phones and relays that answer `422` (they read only
+v1) get no mark for an hour; the newest one goes after that.
+
 ### 6.4 Retries never act twice
 The receiver keeps one execution record per (sender, command id), written before anything is done: received →
 waiting for Allow → allowed → started → finished / failed / refused. The same key again (a retry, a second device)
