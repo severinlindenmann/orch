@@ -35,6 +35,9 @@ offers Open, Put on a ticket… and Make a ticket while it has none (`--render-r
 "Check connection" (menu) shows four lines without recording or starting anything: orch on this Mac, Microphone
 and call sound, the transcription service (one GET of its `/v1/health`, no key), and each workspace that takes
 meetings; `--check-connection [out.png]` prints them (and draws the card).
+A paired workspace on another computer (relay, chosen on the card as "<name> (via <workspace here>)") gets the
+transcript through `orch workspace companion send` once (`sent.json`). A failed delivery or send waits 1 min, 5 min,
+30 min, then an hour before the next try.
 `--deliver-once` runs one such round and prints each meeting (tests and support).
 
 Step 3 job: everyone agrees. When a call starts it asks "Record this call in Teams?" (a small window at the top
