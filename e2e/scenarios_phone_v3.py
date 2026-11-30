@@ -430,14 +430,15 @@ def p10(e):
     req = tload(e.ws("Pilatus"), rid)
     q = [x for x in req.get("questions") or [] if x.get("kind") == "relay:request" and x.get("answer") is None]
     check(len(q) == 1, f"the request has no open Work on it card: {req.get('questions')}")
-    check(_agent_runs(log) == base, "a helper started before the person's OK")
+    # the same pass may start a helper on the ticket the proposal answer made: only the request's ticket counts
+    check(rid not in log.read_text(), "a helper started on the request before the person's OK")
     e.person_at_terminal("Pilatus", "answer", rid, q[0]["id"], "Work on it")
     _sched_once(e, "Pilatus")
     row = [r for r in e.orchj("Pilatus", "relay", "pickups") if r["id"] == peer]
     check(row and row[0]["ticket"] == rid and row[0].get("run") and not row[0].get("hold"),
           f"the later text started no helper after Work on it: {row}")
-    check(wait_for(lambda: _agent_runs(log) > base, 40, 0.5), f"the fake helper never ran: {log.read_text()[-400:]!r}")
-    check(rid in log.read_text(), "the helper did not start on the request's ticket")
+    check(wait_for(lambda: rid in log.read_text(), 40, 0.5), f"no helper on the request: {log.read_text()[-400:]!r}")
+    check(_agent_runs(log) > base, f"the fake helper never ran: {log.read_text()[-400:]!r}")
     got = listed()
     check(got[ans]["seen"] is True and got[peer]["seen"] is True, f"still unseen: {got.get(ans)} {got.get(peer)}")
     return "listing survives the proposal answer; ticket made; the later text became a request and started the helper"
