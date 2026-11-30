@@ -202,7 +202,10 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   are prose unless the first of them is a value (letters and digits mixed, a symbol inside the word, long random
   letters; after a password word also a word that does not read like a sentence): `password: <password> for the admin
   account`, `api key: <hex> from the vault` and `pass: <password> for root` are refused; quoted code (`key: t.key,`)
-  and a path of letter pieces stay no value. Comments are read by the
+  and a path of letter pieces stay no value. A bracket or quote inside the first word does not make it code: a piece
+  between them with letters and digits mixed (a generated password with a brace inside) is a value; only a closed
+  call or index with a plain name in front (`gid('ORCH-300')`, `Vec<u8>`) stays code, and after a password word
+  nothing else with such a mark does. Comments are read by the
   same rule, so one that names keys passes. ORCH-2518: `$(command)`, `$name`, `{token}`, an angle placeholder with
   more in it (`<base64(user:password)>`; not a random-looking word in brackets) and a cut example (`eyJ...`) are
   references or placeholders too; a `${X:-default}` whose default is letters only with a test word in it (`gps-test`,
