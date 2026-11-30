@@ -1436,7 +1436,8 @@ def dm_conversation(root: Path, ws: str, by: str | None = None) -> dict:
                 and len(e["text"]) > len(str(known.get("text") or ""))
             ):
                 known["text"] = e["text"]  # imported before the whole text was kept
-            for k in ("status", "note", "wrote", "detail"):  # detail: which ticket and helper run took it (ORCH-2552)
+            # detail: which ticket and helper run took it (ORCH-2552); wrote: person or helper (ORCH-2458)
+            for k in ("status", "note", "wrote", "detail"):
                 if k in e and not (k == "status" and known.get("state") == "failed"):
                     known[k] = e[k]
             continue
