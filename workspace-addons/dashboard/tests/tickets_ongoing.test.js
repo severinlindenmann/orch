@@ -72,7 +72,7 @@ test('ORCH-2581: a ticket is Ongoing when it repeats or is kept open, and never 
 });
 
 test('ORCH-2581: the one line of an Ongoing ticket: how often and when next, Paused, or Kept open', () => {
-  assert.equal(helpers.ongoingLine(ITEMS.find(t => t.id === 'rep'), () => '07:25'), 'Every 5 minutes · next 07:25');
+  assert.equal(helpers.ongoingLine(ITEMS.find(t => t.id === 'rep'), () => '07:25'), 'Next 07:25 · every 5 minutes');
   assert.equal(helpers.ongoingLine(ITEMS.find(t => t.id === 'paused'), () => '07:25'), 'Paused');
   assert.equal(helpers.ongoingLine(ITEMS.find(t => t.id === 'kept')), 'Kept open');
   assert.equal(helpers.ongoingLine({id:'w', status:'ready'}), '');
@@ -115,7 +115,7 @@ test('ORCH-2581: the Board in Ongoing has the two rows and no dragging; the work
   assert.deepEqual(keys(b, 'col-').filter(k => !k.startsWith('col-body')), ['col-repeating', 'col-kept']);
   const card = byKey(b, 'card-rep');
   assert.equal(card.attrs.draggable, null, 'Ongoing rows are not lanes to drag between');
-  assert.match(text(card), /Every 5 minutes · next/);
+  assert.match(text(card), /Next .* · every 5 minutes/);
 });
 
 test('ORCH-2581: the menu offers Keep open on work, Stop keeping open on a kept ticket, nothing on a repeat or a finished one', () => {
@@ -124,6 +124,8 @@ test('ORCH-2581: the menu offers Keep open on work, Stop keeping open on a kept 
   assert.equal(text(of('o')), 'Keep open'); assert.equal(of('o').attrs['data-on'], '1');
   assert.equal(text(of('kept')), 'Stop keeping open'); assert.equal(of('kept').attrs['data-on'], '0');
   assert.equal(of('rep'), null);
+  const both = {...REP('both'), kept_open:true};  // kept open first, a repeat set later: the mark can still come off
+  assert.equal(text(c.keepOpenItem(both)), 'Stop keeping open');
   assert.equal(of('d'), null);
   assert.equal(listCtx(ITEMS).keepOpenItem(ITEMS[3]), null, 'never on a shared copy');
 });

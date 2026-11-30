@@ -899,7 +899,8 @@
     if (t.repeat && typeof t.repeat === 'object') return 'repeating';
     return t.kept_open === true ? 'kept' : '';
   }
-  /* The one line an Ongoing ticket shows: "Every 5 minutes · next 07:25", "Paused" or "Kept open". */
+  /* The one line an Ongoing ticket shows: "Next today 07:25 · every 5 minutes", "Paused" or "Kept open". The next run
+     comes first, so a short card or phone row that cuts the line keeps it. */
   function ongoingLine(t, stampFn) {
     const kind = ongoingKind(t);
     if (kind === 'kept') return 'Kept open';
@@ -908,7 +909,8 @@
     if (rep.paused === true) return 'Paused';
     const every = rep.cron ? cronHuman(rep.cron) : '';
     const next = typeof rep.next_run !== 'string' ? '' : typeof stampFn === 'function' ? stampFn(rep.next_run) : stamp(rep.next_run, Date.now());
-    return [every || 'Repeats', next ? 'next ' + next : ''].filter(Boolean).join(' · ');
+    const often = every ? every.charAt(0).toLowerCase() + every.slice(1) : '';
+    return next ? 'Next ' + next + (often ? ' · ' + often : '') : every || 'Repeats';
   }
 
   /* A text from the phone, as the workspace wrote it into the history (relay `_describe`), split into parts the page can

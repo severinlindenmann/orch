@@ -338,9 +338,9 @@ function shelfTabs() {
 // a repeating ticket is in Ongoing because it repeats (its repeat is changed on its own page).
 function keepOpenItem(t) {
   if (snapshot || ['done', 'dropped', 'superseded'].includes(t.status)) return null;
-  const kind = ongoingOf(t);
-  if (kind === 'repeating') return null;
-  const on = kind === 'kept';
+  // a kept ticket can always lose its mark, also while it repeats (it then stays under Repeating)
+  const on = t.kept_open === true;
+  if (!on && ongoingOf(t) === 'repeating') return null;
   return h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-action':'keep-open', 'data-ticket':t.id, 'data-on':on ? '0' : '1', 'data-key':'keep-open-' + t.id},
     on ? 'Stop keeping open' : 'Keep open');
 }

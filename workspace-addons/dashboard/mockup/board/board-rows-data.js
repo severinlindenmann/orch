@@ -118,7 +118,7 @@ window.D576 = {
   D.t.forEach(t => delete t.parent);
   // ORCH-2581: Ongoing tickets (they never finish): two repeat by themselves, four a person keeps open
   D.t.push(
-    {k:'ORCH-733', lane:'repeating', title:'Role: script roles (one repeat)', line:'Every 5 minutes · next today 07:25', tasks:[1,1]},
+    {k:'ORCH-733', lane:'repeating', title:'Role: script roles (one repeat)', line:'Next today 07:25 · every 5 minutes', tasks:[1,1]},
     {k:'ORCH-279', lane:'repeating', title:'Role: Quality pass (end-to-end tests, click-through, UX/UI)', line:'Paused', tasks:[51,51]},
     {k:'ORCH-114', lane:'kept', title:'Role: Development expert', line:'Kept open', tasks:[0,1]},
     {k:'ORCH-121', lane:'kept', title:'Role: Dashboard tester', line:'Kept open', tasks:[0,1]},

@@ -213,7 +213,7 @@ open the Prepare states of the ticket page (`../ticket/ticket-prepared.html`, `.
 
 - `board.html` and `list.html` start with the master tabs Work · Ongoing (count). Work is every ticket that gets
   finished; `?shelf=ongoing` shows only the tickets that never finish, in two groups: Repeating (repeats by itself:
-  "Every 5 minutes · next today 07:25" or "Paused") and Kept open (a person chose Keep open in the ticket's ⋯ menu).
+  "Next today 07:25 · every 5 minutes" or "Paused") and Kept open (a person chose Keep open in the ticket's ⋯ menu).
 - Ongoing rows are not lanes: no dragging, the ⋯ menu offers Open ticket and Stop keeping open (a repeat has neither).
   A work ticket's ⋯ menu has Keep open. A ticket of Ongoing with a question still shows in Work's Needs you.
 - Data: the six role tickets of this workspace on 30 Nov (ORCH-733, 279, 114, 121, 122, 123).
