@@ -2,7 +2,7 @@
 `--start` opens one dated Triage ticket with that list and starts one helper on it, never two at once."""
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 
@@ -10,8 +10,6 @@ from orch import runs, tickets, triage
 from orch.errors import Refused
 
 T = datetime(2026, 11, 17, 9, 0, tzinfo=UTC)
-# The CLI reads the real clock: a ticket worked on yesterday is never stale, whatever day the tests run.
-RECENT = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _edit(root, tid, **fields):
@@ -151,7 +149,9 @@ def test_cli_empty_lane_pick_in_a_full_workspace(proj, run, started):
 
 
 def test_cli_quiet_and_flagged_lists_still_offer_start(proj, run, started):
-    _mk(proj, "Quiet one", description="x", worked=RECENT, updated_at=RECENT)
+    # The CLI reads the real clock: a fixed "last worked" date turns stale 14 days later (red ci on 30 Nov).
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _mk(proj, "Quiet one", worked=now, updated_at=now, description="x")
     code, out, _ = run("triage")
     assert "Nothing stands out." in out and "Every ticket" in out and "Next: orch triage --start" in out
     _mk(proj, "Old", worked="2026-10-01T09:00:00Z", updated_at="2026-10-01T09:00:00Z")
