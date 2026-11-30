@@ -1443,7 +1443,7 @@ def _always(args, root, out) -> None:
     else:
         if len(args.args) != 1:
             raise Refused("orch relay always take-back <grant id> (see them with: orch relay always)")
-        g = grants.take_back(root, args.args[0], by)
+        g = grants.end(root, args.args[0], by)
         out(
             args,
             g,

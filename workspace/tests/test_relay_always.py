@@ -40,10 +40,10 @@ def test_a_person_gives_and_takes_back_an_always(ws):
         assert grants.fits(ws, MGMT, "start_ticket", chat="c_otherchat000000a") is None
         assert grants.fits(ws, MGMT, "make_ticket", chat=CHAT) is None
         assert grants.fits(ws, "ws_fernscout1", "start_ticket", chat=CHAT) is None
-        gone = grants.take_back(ws, g["id"], by="human:Severin")
+        gone = grants.end(ws, g["id"], by="human:Severin")
         assert gone["taken_back_by"] == "human:Severin" and gone["taken_back_at"]
         # twice = the same answer; kept for the history, out of the live list
-        assert grants.take_back(ws, g["id"], by="human:Severin")["taken_back_at"] == gone["taken_back_at"]
+        assert grants.end(ws, g["id"], by="human:Severin")["taken_back_at"] == gone["taken_back_at"]
     assert grants.fits(ws, MGMT, "start_ticket", chat=CHAT) is None
     assert grants.listing(ws) == []
     assert [x["id"] for x in grants.listing(ws, all_=True)] == [g["id"]]
@@ -64,7 +64,7 @@ def test_only_a_person_changes_the_list(ws):
     with msgtrust.as_person():
         g = grants.give(ws, MGMT, "make_ticket", by="human:Severin")
     with msgtrust.as_person(False), pytest.raises(Refused, match="Only a person"):
-        grants.take_back(ws, g["id"], by="human:Severin")
+        grants.end(ws, g["id"], by="human:Severin")
     assert grants.listing(ws)[0]["id"] == g["id"]
 
 
@@ -77,7 +77,7 @@ def test_bad_input_is_refused(ws):
         with pytest.raises(Refused, match="Scope"):
             grants.give(ws, MGMT, "make_ticket", "everywhere", by="human:Severin")
         with pytest.raises(Refused, match="No Always"):
-            grants.take_back(ws, "g_0000000000000000", by="human:Severin")
+            grants.end(ws, "g_0000000000000000", by="human:Severin")
 
 
 def test_may_open_new_requests_is_a_make_ticket_grant(ws):
@@ -87,7 +87,7 @@ def test_may_open_new_requests_is_a_make_ticket_grant(ws):
     assert grants.may_open_requests(ws, MGMT, CHAT) is True
     assert grants.may_open_requests(ws, MGMT, "c_otherchat000000a") is False
     with msgtrust.as_person():
-        grants.take_back(ws, g["id"], by="human:Severin")
+        grants.end(ws, g["id"], by="human:Severin")
     assert grants.may_open_requests(ws, MGMT, CHAT) is False
 
 
@@ -126,7 +126,7 @@ def test_v1_permanent_allow_is_listed_and_taken_back(ws):
     assert g["v1"] and g["action"] == "make_ticket" and g["scope"] == {"of": "workspace"}
     assert grants.may_open_requests(ws, MGMT) is True
     with msgtrust.as_person():
-        gone = grants.take_back(ws, g["id"], by="human:Severin")
+        gone = grants.end(ws, g["id"], by="human:Severin")
     assert gone["id"] == g["id"] and gone["taken_back_by"] == "human:Severin"
     # the token is gone: the sender's next delegate asks the person again
     given = _allows(ws)["given"][0]
@@ -176,7 +176,7 @@ def test_take_back_also_stops_the_message_it_was_given_for(ws):
     first = {"id": "m_start00000000001", "type": "start", "from": MGMT, "body": {"key": "k"}}
     assert relay.allowed(ws, first) == "permanent"
     with msgtrust.as_person():
-        grants.take_back(ws, grants.listing(ws)[0]["id"], by="human:Severin")
+        grants.end(ws, grants.listing(ws)[0]["id"], by="human:Severin")
     assert relay.allowed(ws, first) is None
 
 
@@ -197,6 +197,6 @@ def test_a_workspace_wide_always_lets_a_v1_hand_over_run(ws):
     assert relay.allowed(ws, {**deleg, "from": "ws_fernscout1"}) is None
     assert relay.allowed(ws, {**deleg, "type": "start", "body": {"key": "k"}}) is None
     with msgtrust.as_person():
-        grants.take_back(ws, g["id"], by="human:Severin")
-        grants.take_back(ws, chat_only["id"], by="human:Severin")
+        grants.end(ws, g["id"], by="human:Severin")
+        grants.end(ws, chat_only["id"], by="human:Severin")
     assert relay.allowed(ws, deleg) is None

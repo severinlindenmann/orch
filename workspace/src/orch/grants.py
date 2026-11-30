@@ -134,7 +134,7 @@ def give(root: Path, sender: str, action: str, scope: str = "workspace", by: str
     return g
 
 
-def take_back(root: Path, gid: str, by: str | None = None) -> dict:
+def end(root: Path, gid: str, by: str | None = None) -> dict:
     """Take one Always back. Kept for the history; a v1 allow also loses its token. Twice: same answer."""
     who = _person(by)
     at = tickets.now()

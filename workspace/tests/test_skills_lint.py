@@ -29,6 +29,7 @@ HUMAN_ONLY = {
     "ticket changes",  # a person sends a Review ticket back (agents are refused)
     "run history",  # a person reads or continues an earlier chat (Focus; agents are refused to continue)
     "run take-back",  # a person takes back a waiting message (agents are refused)
+    "relay always",  # a person's Always list: give and Take back are refused for helpers (ORCH-2536)
     "ref merge",  # a person's Merge on a pull request a helper left open (agents are refused)
     "check wont-do",  # a person decides a step will not be done (agents ask with orch ask)
     "ticket model",  # a person's choice of model (agents are refused; orch picks by itself)
