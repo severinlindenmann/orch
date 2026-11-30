@@ -33,6 +33,12 @@ test('the helper limit: a short line and one click to allow more', () => {
   assert.doesNotMatch(text(v), /ORCH-2/);
 });
 
+test('the limit on helpers orch starts by itself: plain words, no command (ORCH-2626)', () => {
+  const v = banner({waiting:['t_aaaaaa'], why:'2 helpers that orch started by itself are working at once, the most it starts (orch config set workspace.auto_max)', limit:null});
+  assert.equal(text(v), 'Helper limit reached. Allow more helpers');
+  assert.doesNotMatch(text(v), /orch config/);
+});
+
 test('usage limit, full disk and any other reason: short words', () => {
   assert.equal(text(banner({waiting:['t_aaaaaa'], why:'the usage limit is reached until 22:00', limit:null})), 'Usage limit reached.');
   assert.equal(text(banner({waiting:['t_aaaaaa'], why:'the disk is almost full', limit:null})), 'Disk almost full.');
