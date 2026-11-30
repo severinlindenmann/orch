@@ -122,12 +122,21 @@ def _needs(args, root: Path) -> int:
 
 def _setup(args, root: Path) -> int:
     """Run by orch when Focus is turned on and after every update (manifest `setup`): says whether this
-    computer can show a helper's live terminal. Nothing is installed here; the last line is what orch shows."""
+    computer can show a helper's live terminal. A missing tmux is installed here the way the installer does it
+    (ORCH-2579: an install from before the installer did that only ever got updates, and never tmux); the
+    last line is what orch shows."""
     from orch import runs_live
 
     why = runs_live.tmux_missing(root)
     if why is None:
         print(json.dumps({"ready": True}) if args.json else "ready.")
+        return 0
+    if not args.json:
+        print(
+            f"Installing tmux (a helper's live terminal runs in it): {runs_live.tmux_how()}", file=sys.stderr
+        )
+    if runs_live.install_tmux() and runs_live.tmux_missing(root) is None:
+        print(json.dumps({"ready": True, "installed": "tmux"}) if args.json else "ready (tmux installed).")
         return 0
     text = f"No helper starts until tmux is installed: {runs_live.tmux_how()}"
     print(

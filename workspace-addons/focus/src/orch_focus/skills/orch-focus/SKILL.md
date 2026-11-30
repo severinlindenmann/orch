@@ -26,9 +26,10 @@ The dashboard starts when it is on but not running. Without the dashboard there 
 
 **A start is refused because tmux is missing** (Mac and Linux: a helper's live terminal runs in tmux)
 
-    orch focus setup                    # says whether tmux is there, and the one line that installs it
+    orch focus setup                    # installs tmux when it can (Homebrew, apt, dnf; never asks a password)
 
-Tell the person that line (on a Mac: `brew install tmux`); installing a program is theirs to do. Then start again.
+It also runs when Focus is turned on and after every update. When it still says the line that installs tmux, tell
+the person that line (on a Mac: `brew install tmux`). Then start again.
 
 **Keep the ticket current** (every helper; the page is built from this, so every helper looks the same)
 

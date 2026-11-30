@@ -124,3 +124,82 @@ def test_doctor_names_a_missing_tmux_only_while_the_live_view_is_on(proj, run, n
     monkeypatch.setattr(runs_live, "tmux_bin", lambda: "/usr/bin/tmux")
     [row] = [r for r in cli_leave.install_checks(proj) if r["name"] == "tmux"]
     assert row["ok"] is True and row["next"] is None
+
+
+class _Installs:
+    """Stand-in for the package manager: records each command; tmux shows up after the `when`-th call."""
+
+    def __init__(self, monkeypatch, have, when=1, root=False):
+        self.calls, self.envs, self.when = [], [], when
+        monkeypatch.setattr(
+            runs_live.shutil, "which", lambda n, *a, **k: f"/usr/bin/{n}" if n in have else None
+        )
+        monkeypatch.setattr(runs_live, "BREW_DIRS", ())
+        monkeypatch.setattr(runs_live.os, "geteuid", lambda: 0 if root else 501, raising=False)
+        monkeypatch.setattr(
+            runs_live, "tmux_bin", lambda: "/usr/bin/tmux" if len(self.calls) >= self.when else None
+        )
+        monkeypatch.setattr(runs_live.subprocess, "Popen", self.popen)
+
+    def popen(self, argv, **kw):
+        assert (
+            kw["stdin"] is runs_live.subprocess.DEVNULL and kw["start_new_session"]
+        )  # never waits for a person
+        self.calls.append(argv)
+        self.envs.append(kw["env"])
+        return self
+
+    def wait(self, timeout=None):
+        assert timeout == runs_live.INSTALL_TIMEOUT
+        return 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows needs no tmux")
+def test_install_uses_homebrew_without_updating_it_first(monkeypatch):
+    # ORCH-2579: an install from before ORCH-2482 only got updates, which never ran the installer's tmux step
+    got = _Installs(monkeypatch, {"brew", "sudo", "apt-get"})
+    assert runs_live.install_tmux() is True
+    assert got.calls == [["/usr/bin/brew", "install", "tmux"]]
+    assert got.envs[0]["HOMEBREW_NO_AUTO_UPDATE"] == "1"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows needs no tmux")
+def test_install_as_root_uses_apt_and_updates_its_list_when_the_first_try_fails(monkeypatch):
+    got = _Installs(monkeypatch, {"brew", "apt-get"}, when=3, root=True)  # Homebrew never runs as root
+    assert runs_live.install_tmux() is True
+    apt = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get"]  # after sudo, which would drop it
+    assert got.calls == [[*apt, "install", "-y", "tmux"], [*apt, "update"], [*apt, "install", "-y", "tmux"]]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows needs no tmux")
+def test_install_asks_no_password_and_runs_nothing_without_sudo(monkeypatch):
+    got = _Installs(monkeypatch, {"sudo", "dnf"}, when=9)
+    assert runs_live.install_tmux() is False
+    assert got.calls == [["sudo", "-n", "dnf", "install", "-y", "tmux"]]
+    got = _Installs(monkeypatch, {"apt-get"}, when=9)  # no sudo, not root: nothing to run
+    assert runs_live.install_tmux() is False and got.calls == []
+
+
+def test_install_does_nothing_when_tmux_is_there_or_on_windows(monkeypatch):
+    got = _Installs(monkeypatch, {"brew"}, when=0)
+    assert runs_live.install_tmux() is True and got.calls == []
+    got = _Installs(monkeypatch, {"brew"}, when=9)
+    monkeypatch.setattr(runs_live.os, "name", "nt")
+    assert runs_live.install_tmux() is True and got.calls == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows needs no tmux")
+def test_a_try_that_runs_out_of_time_is_stopped_with_all_it_started(monkeypatch):
+    got = _Installs(monkeypatch, {"brew"}, when=9)
+    killed, waits = [], []
+
+    def wait(timeout=None):
+        waits.append(timeout)
+        if timeout:
+            raise runs_live.subprocess.TimeoutExpired("brew", timeout)
+        return -9
+
+    got.wait, got.pid = wait, 4242
+    monkeypatch.setattr(runs_live.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
+    assert runs_live.install_tmux() is False
+    assert killed == [(4242, 9)] and waits == [runs_live.INSTALL_TIMEOUT, None]
