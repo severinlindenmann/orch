@@ -486,10 +486,15 @@ def _ticket_edit(a):
             "release",
             "human_review",
             "priority",
+            "kept_open",
             "if_revision",
         ),
     )
     flags = []
+    if "kept_open" in a:  # ORCH-2581: Keep open / Stop keeping open in a ticket's menu on the Tickets page
+        if not isinstance(a["kept_open"], bool):
+            raise BadRequest("kept_open is true or false.")
+        flags.append(f"--keep-open={'yes' if a['kept_open'] else 'no'}")
     if "human_review" in a:  # ORCH-424: the Human review needed switch on the ticket page
         if not isinstance(a["human_review"], bool):
             raise BadRequest("human_review is true or false.")

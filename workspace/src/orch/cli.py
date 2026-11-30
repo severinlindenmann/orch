@@ -308,6 +308,8 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
     extra = [f"Owner: {t['owner']}"] if t.get("owner") else []
     if tickets.priority(t) != "normal":
         extra.append(f"Priority: {tickets.priority(t)}")  # ORCH-813
+    if tickets.kept_open(t):
+        extra.append("Kept open")  # ORCH-2581
     if t.get("due"):
         extra.append(tickets.due_label(t["due"], t["status"]) or f"Due: {t['due']}")
     from orch import modelpick
@@ -816,6 +818,11 @@ def _ticket_parsers(sub, common):
         "--priority",
         choices=tickets.PRIORITIES,
         help="high tickets start before normal ones, low ones after (when helpers wait for a free slot)",
+    )
+    x.add_argument(
+        "--keep-open",
+        choices=("yes", "no"),
+        help="yes: it stays open for good and shows under Ongoing on the Tickets page; no takes the mark off",
     )
     x.add_argument("--if-revision", type=int, metavar="N", help="refused when the ticket changed meanwhile")
     x = t.add_parser("order", parents=[common], help="the order of the tickets in one board lane")
@@ -1642,10 +1649,11 @@ def run(args: argparse.Namespace) -> None:
             and args.release is None
             and args.human_review is None
             and args.priority is None
+            and args.keep_open is None
         ):
             raise Refused(
                 "Say what to change: --title, --owner, --due, --note, --done-when, --parent, --release, "
-                "--human-review or --priority."
+                "--human-review, --priority or --keep-open."
             )
         if args.human_review == "no":
             _person_only_review_off(args)
@@ -1663,6 +1671,10 @@ def run(args: argparse.Namespace) -> None:
                 args.if_revision = t.get("revision")  # our own write: the other changes follow it
         if args.priority is not None:
             t = tickets.set_priority(root, args.id, args.priority, by(), args.if_revision)
+            if args.if_revision is not None and t.get("revision") != args.if_revision:
+                args.if_revision = t.get("revision")  # our own write: the other changes follow it
+        if args.keep_open is not None:  # ORCH-2581
+            t = tickets.set_kept_open(root, args.id, args.keep_open == "yes", by(), args.if_revision)
             if args.if_revision is not None and t.get("revision") != args.if_revision:
                 args.if_revision = t.get("revision")  # our own write: the other changes follow it
         if args.title is not None or fields:

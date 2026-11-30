@@ -208,3 +208,12 @@ open the Prepare states of the ticket page (`../ticket/ticket-prepared.html`, `.
 
 - `list.html`: no button on a row or a group line; each row ends in one state mark (icon and one word) in its own State column; Open release is a plain link. "Top tickets only" (off at first, `?top=1`) hides sub-tickets; improved 28 Nov: a switch with its words and the number it hides ("hides 30" / "30 hidden") at the end of the view row, kept per person. Under 900 px of page area the table gives way to the compact two-line rows with the mark at the right edge (the same rows as on the phone). Every group opens and closes on each click.
 - `board.html`: a card is two lines: the title on one line with the add-on icon and the state icon top right (its word for screen readers and on hover), then tasks, one state word and "Part of: …". No Answer or Test results button; the card opens the ticket. "Top tickets only" works here too.
+
+## Work and Ongoing (ORCH-2581, owner picked draft B, 30 Nov)
+
+- `board.html` and `list.html` start with the master tabs Work · Ongoing (count). Work is every ticket that gets
+  finished; `?shelf=ongoing` shows only the tickets that never finish, in two groups: Repeating (repeats by itself:
+  "Every 5 minutes · next today 07:25" or "Paused") and Kept open (a person chose Keep open in the ticket's ⋯ menu).
+- Ongoing rows are not lanes: no dragging, the ⋯ menu offers Open ticket and Stop keeping open (a repeat has neither).
+  A work ticket's ⋯ menu has Keep open. A ticket of Ongoing with a question still shows in Work's Needs you.
+- Data: the six role tickets of this workspace on 30 Nov (ORCH-733, 279, 114, 121, 122, 123).

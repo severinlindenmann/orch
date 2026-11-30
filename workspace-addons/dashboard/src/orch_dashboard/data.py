@@ -855,7 +855,22 @@ def _shape_ticket(
         t["bring_back"] = _bring_back_view(back, _copy_review(orch_bin, root, t["id"]))
     _mark_missing_proofs(root, t, evidence_tail)
     mobile.mark_chat_history(t)
+    _mark_repeat(t)
     return t
+
+
+def _mark_repeat(t: dict) -> None:
+    """ORCH-2581: `repeat` on a ticket that repeats by itself ({cron, tz, next_run, paused}), so the Tickets page puts
+    it under Ongoing without reading add-on data; an older core without the helper adds nothing."""
+    t.pop("repeat", None)
+    try:
+        from orch import tickets as core
+
+        view = core.repeat_view(t)
+    except (ImportError, AttributeError, KeyError, TypeError):
+        return
+    if view:
+        t["repeat"] = view
 
 
 def _mark_tickets(root: Path, tickets: list[dict]) -> None:
