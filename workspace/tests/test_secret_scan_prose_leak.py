@@ -67,6 +67,8 @@ LEAKS = [
     "password: Pa$$w{ord!x for root",
     "password: sun(shine for the admin account",
     "password: Summer(2024) for the admin account",
+    "pass: a!b{c#d~e'f%g for the admin account",
+    f"PASS: {GEN[:3]}%{GEN[3:6]}&~x for root",
     "password: db.load(hunter2) for the admin account",
 ]
 
@@ -99,6 +101,9 @@ PROSE = [
     "PASS: link opens the page",
     "pass: 12 of 12 tests",
     "PASS: test_signin took 2s",
+    "PASS: test_signin[chromium-1280] took 2s",
+    "PASS: don't worry about it",
+    "PASS: page.goto('/home') opens the page",
     "password: <your password> for the admin account",
     "token: ${API_TOKEN} for the staging box",
     "password: rotated in the vault last week",
