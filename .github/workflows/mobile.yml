@@ -89,7 +89,7 @@ jobs:
           ( for i in $(seq 1 1500); do
               { echo "== $(date -u +%T) load $(sysctl -n vm.loadavg) swap $(sysctl -n vm.swapusage)"
                 vm_stat | grep -E "Pages free|Pages active|Pages wired|occupied by compressor|Swapouts|Swapins|Pageouts"
-                ps -Aro pcpu,rss,etime,comm | head -9; } >> samples/system.txt 2>&1
+                ps -Aro pcpu,rss,etime,args | head -14 | awk '{n=split($4,a,"/"); print $1,$2,$3,a[n],$5,$6,$7}'; } >> samples/system.txt 2>&1
               sleep 4
             done ) > /dev/null 2>&1 &
           sysctl -n hw.memsize hw.ncpu > samples/machine.txt
