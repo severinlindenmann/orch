@@ -54,8 +54,8 @@ def test_ci_runs_the_flows_by_path_on_pull_requests_queue_groups_and_the_develop
     assert re.search(r"^    uses: \./\.github/workflows/e2e-w2w\.yml$", job, re.MULTILINE)
     assert "secrets" not in job
     assert "      w2w: ${{ steps.f.outputs.w2w }}\n" in CI
-    gate = re.search(r"^  gate:\n(?:.*\n)*?    needs: \[(.+)\]$", CI, re.MULTILINE).group(1)
-    assert "e2e-w2w" in [n.strip() for n in gate.split(",")]  # a red flow turns the final check red
+    last = CI[CI.rindex("\n    needs: [") :].split("\n", 2)[1]  # the roll-up job GitHub requires is the last one
+    assert "e2e-w2w" in [n.strip() for n in last.split("[", 1)[1].rstrip("]").split(",")]  # a red flow: red check
 
 
 def test_the_filter_names_the_relay_path():
