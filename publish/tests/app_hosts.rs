@@ -193,7 +193,7 @@ async fn private_app_on_its_own_host_uses_a_host_only_cookie() {
     // the token becomes a host-only cookie, the address loses it
     let r = on_host(&t, "GET", &format!("/a/b?token={tok}&x=1"), &[]).await;
     assert_eq!(r.status, 302);
-    assert_eq!(r.headers["location"], "/a/b?x=1");
+    assert_eq!(r.headers["location"], format!("https://{HOST}/a/b?x=1"));
     assert_eq!(r.headers["cache-control"], "private, no-store");
     assert_eq!(r.headers["referrer-policy"], "no-referrer");
     let set = r.headers["set-cookie"].to_str().unwrap().to_string();
@@ -217,7 +217,28 @@ async fn private_app_on_its_own_host_uses_a_host_only_cookie() {
     // an old capability address is redeemed the same way
     let r = on_host(&t, "GET", &format!("/~{cap}/page"), &[]).await;
     assert_eq!(r.status, 302);
-    assert_eq!(r.headers["location"], "/page");
+    assert_eq!(r.headers["location"], format!("https://{HOST}/page"));
+    // a path that looks like another site stays on the app's host
+    for evil in ["//evil.test/x", "/\\evil.test/x"] {
+        let r = on_host(&t, "GET", &format!("/~{cap}{evil}"), &[]).await;
+        assert_eq!(r.status, 302, "{evil}");
+        assert_eq!(
+            r.headers["location"],
+            format!("https://{HOST}/evil.test/x"),
+            "{evil}"
+        );
+    }
+    // writes with the cookie only from the app's own origin
+    for (hdr, val, ok) in [
+        ("origin", "https://other.example.test", false),
+        ("sec-fetch-site", "same-site", false),
+        ("sec-fetch-site", "cross-site", false),
+        ("origin", "https://travel.example.test", true),
+        ("sec-fetch-site", "same-origin", true),
+    ] {
+        let r = on_host(&t, "POST", "/", &[("cookie", &c), (hdr, val)]).await;
+        assert_eq!(r.status == 401, !ok, "{hdr}: {val}");
+    }
     assert_eq!(
         on_host(&t, "GET", "/~0123456789abcdef0123456789abcdef/", &[])
             .await

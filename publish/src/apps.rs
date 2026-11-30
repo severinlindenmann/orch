@@ -1391,6 +1391,24 @@ fn host_cookie_allowed(v: &str) -> bool {
         })
 }
 
+/// A private app's cookie is SameSite=Lax, and every sibling `*.<domain>` name is the same site: a write
+/// (anything but GET/HEAD/OPTIONS) is let through only when the browser says it comes from the app's own
+/// origin, or says nothing (a non-browser client).
+fn same_origin_write(req: &Request, origin: &str) -> bool {
+    use axum::http::Method;
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+        return true;
+    }
+    let h = req.headers();
+    if let Some(o) = h.get(header::ORIGIN) {
+        if o.as_bytes() != origin.as_bytes() {
+            return false;
+        }
+    }
+    h.get("sec-fetch-site")
+        .is_none_or(|v| v.as_bytes() == b"same-origin" || v.as_bytes() == b"none")
+}
+
 /// What a proxied response may not carry on an app's own host.
 fn sanitize_own_host(resp: &mut Response) {
     let h = resp.headers_mut();
@@ -1431,7 +1449,7 @@ pub async fn serve_host(st: State, ah: crate::config::AppHost, req: Request) -> 
     };
     let query = req.uri().query().unwrap_or("").to_string();
     let rest = req.uri().path().trim_start_matches('/').to_string();
-    let mut resp = host_inner(&st, &app, rest, query, req).await;
+    let mut resp = host_inner(&st, &app, &ah.host, rest, query, req).await;
     if !app.public {
         resp.headers_mut()
             .insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
@@ -1442,6 +1460,7 @@ pub async fn serve_host(st: State, ah: crate::config::AppHost, req: Request) -> 
 async fn host_inner(
     st: &State,
     app: &AppRow,
+    host: &str,
     rest: String,
     query: String,
     req: Request,
@@ -1464,6 +1483,10 @@ async fn host_inner(
         let Some(cap) = app_cap(st, app) else {
             return private_page();
         };
+        let origin = format!("{}://{host}", host_scheme(st));
+        if !same_origin_write(&req, &origin) {
+            return private_page();
+        }
         // a view token in the address or an old `~<cap>` address: keep it in a host-only cookie and
         // move to the clean address (temporary, not cached, no referrer)
         let mut redeem = false;
@@ -1496,8 +1519,10 @@ async fn host_inner(
                 .split('&')
                 .filter(|p| !p.starts_with("token=") && !p.is_empty())
                 .collect();
+            // absolute on the app's own host: a path such as `//elsewhere` stays a path here
             let loc = format!(
-                "/{rest}{}",
+                "{origin}/{}{}",
+                rest.trim_start_matches(['/', '\\']),
                 if rest_q.is_empty() {
                     String::new()
                 } else {
