@@ -81,6 +81,10 @@ class Net:
         return self.e.orchj(ws, "chat", "thread", self.ids[peer], "--sync", by="human:e2e")["messages"]
 
 
+# what the sender shows once the other side passed its message on (relay.receipt_label)
+PASSED_ON = ("On their ticket ", "In their Chat", "On one of their tickets")
+
+
 def net(e) -> Net:
     if not hasattr(e, "_w2w"):
         e._w2w = Net(e)
@@ -160,7 +164,7 @@ def flow_a(e):
     th = n.thread(M, F)
     mine = [m for m in th if m["id"] == mid]
     back = [m for m in th if str(m.get("text", "")).startswith("Answer from Fernscout") and "A1 Hello" in m["text"]]
-    check(mine and _state(mine[0]).startswith("Passed on"), f"Management does not see what happened to {mid}: {mine}")
+    check(mine and _state(mine[0]).startswith(PASSED_ON), f"Management does not see what happened to {mid}: {mine}")
     check(len(back) == 1 and th.index(back[0]) > th.index(mine[0]),
           f"the answer is not in the same conversation, below the message: {[m.get('text') for m in th]}")
     check(any("Answer from Fernscout" in h for h in _hist(n.ticket(M, t))),
@@ -179,7 +183,7 @@ def flow_a(e):
     run = [ln for ln in n.log(F, "prompt") if f2 in ln and "Answer from Management" in ln]
     check(run, f"the helper of {f2} did not get Management's answer in its session")
     row = [m for m in n.thread(F, M) if m["id"] == q]
-    check(row and _state(row[0]).startswith("Passed on to"), f"Fernscout does not see where {q} went: {row}")
+    check(row and _state(row[0]).startswith(PASSED_ON), f"Fernscout does not see where {q} went: {row}")
 
     # a file
     f = e.ws(M) / "a-plan.md"
@@ -466,7 +470,7 @@ def flow_f(e):
     check(got == [f"F1 offline message {k}" for k in (1, 2, 3)], f"after Fernscout came back: {got}")
     n.tick(M)
     rows = {m["id"]: _state(m) for m in n.thread(M, F)}
-    check(all(str(rows.get(x)).startswith("Passed on") for x in ids), f"Management does not see where they went: {[rows.get(x) for x in ids]}")
+    check(all(str(rows.get(x)).startswith(PASSED_ON) for x in ids), f"Management does not see where they went: {[rows.get(x) for x in ids]}")
 
     # 2. the relay is down
     binary, env = _restart_relay(e)
@@ -590,8 +594,8 @@ def flow_g(e):
                for k in range(1, len(th)) if stamps[k] < stamps[k - 1]]
         check(not bad, f"{name}'s conversation is not in time order: {bad}")
     by = {m["id"]: m for m in mth}
-    check(_state(by[m1]).startswith("Passed on to "), f"G1 at Management: {by[m1]}")
-    check(_state(by[m2]).startswith("Passed on to "), f"G2 (file) at Management: {by[m2]}")
+    check(_state(by[m1]).startswith(PASSED_ON), f"G1 at Management: {by[m1]}")
+    check(_state(by[m2]).startswith(PASSED_ON), f"G2 (file) at Management: {by[m2]}")
     check(_state(by[m3]) == "Finished", f"G3 (hand-over) at Management: {by[m3]}")
     back = [m for m in mth if (m.get("file") or {}).get("name") == "result.md" and m.get("at") >= by[m3]["at"]]
     check(back and _state(back[-1]).startswith("Picked up"), f"the result file is not in Management's conversation with where it went: {back}")
@@ -605,7 +609,7 @@ def flow_g(e):
     recent = next(b for b in e.orchj(M, "relay", "view")["blocks"] if b.get("title") == "Recent messages")
     chips = {(it.get("subtitle") or "").split(" · ", 1)[-1]: [c["label"] for c in it.get("chips") or []] for it in recent["items"]}
     check(any("Finished" in v for k, v in chips.items() if "G3 sort the list" in k), f"the Relay tab does not say the hand-over is finished: {chips}")
-    check(any(str(c).startswith("Passed on to") for k, v in chips.items() if "G1 the first message" in k for c in v),
+    check(any(str(c).startswith(PASSED_ON) for k, v in chips.items() if "G1 the first message" in k for c in v),
           f"the Relay tab does not say where G1 went: {chips}")
     # ORCH-2549: the result's own words are in both conversations, and Fernscout's says what became of the task
     for name, th in (("Management", mth), ("Fernscout", fth)):

@@ -23,6 +23,11 @@ pub struct Config {
     pub test_secs: u64,
     pub install_url: String,
     pub install_ref: String,
+    /// Who runs this server, shown on the start page (all optional; nothing shown when the name is empty).
+    pub operator_name: Option<String>,
+    pub operator_role: Option<String>,
+    /// http(s) link behind the operator's name.
+    pub operator_url: Option<String>,
 }
 
 /// ORCH_PUBLISH_<k> first, then PUBLISH_<k>.
@@ -58,6 +63,9 @@ impl Config {
             install_url: "https://raw.githubusercontent.com/severinlindenmann/orch/main/install.sh"
                 .into(),
             install_ref: "main".into(),
+            operator_name: None,
+            operator_role: None,
+            operator_url: None,
         }
     }
 
@@ -102,6 +110,15 @@ impl Config {
             c.install_ref
         );
         c.install_url = var("INSTALL_URL").unwrap_or(c.install_url);
+        let text = |k: &str| {
+            var(k)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        c.operator_name = text("OPERATOR_NAME");
+        c.operator_role = text("OPERATOR_ROLE");
+        c.operator_url =
+            text("OPERATOR_URL").filter(|u| u.starts_with("https://") || u.starts_with("http://"));
         if let Some(r) = var("APP_PORTS") {
             if let Some((a, b)) = r.split_once('-') {
                 if let (Ok(a), Ok(b)) = (a.parse(), b.parse()) {
