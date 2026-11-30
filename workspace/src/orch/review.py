@@ -1210,22 +1210,18 @@ def check_left(ticket: dict, uncovered: list) -> dict:
     task (Keep working is suggested, with the open part written in its box)."""
     steps = _open_steps(ticket)
     total = sum(1 for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do"))
-    if steps:
-        n = len(steps)
+    parts = [_clip(str(p), 120) for p in uncovered]
+    if steps or parts:  # both kinds together when a ticket has both: nothing left out of the strip or the box
+        n, m = len(steps), len(parts)
+        heads = ([("1 step is left" if n == 1 else f"{n} steps are left")] if n else []) + (
+            [("1 part has no step" if m == 1 else f"{m} parts have no step")] if m else []
+        )
+        items = steps + parts
         return {
             "tone": "warn",
-            "title": "1 step is left" if n == 1 else f"{n} steps are left",
-            "text": "; ".join(steps[:3]) + ("…" if n > 3 else ""),
-            "fill": "\n".join(steps[:5]),
-        }
-    if uncovered:
-        n = len(uncovered)
-        parts = [_clip(str(p), 120) for p in uncovered]
-        return {
-            "tone": "warn",
-            "title": "1 part has no step" if n == 1 else f"{n} parts have no step",
-            "text": "; ".join(parts[:3]) + ("…" if n > 3 else ""),
-            "fill": "\n".join(parts[:5]),
+            "title": ", ".join(heads),
+            "text": "; ".join(items[:3]) + ("…" if len(items) > 3 else ""),
+            "fill": "\n".join(items[:5]),
         }
     return {
         "tone": "ok",
@@ -1252,9 +1248,9 @@ def _accept_then(ticket: dict, root: Path | None, uncovered: bool) -> str:
     n_open = len(_open_steps(ticket))
     if n_open:
         done = (
-            "Closes with 1 step not done. Nothing else starts."
-            if n_open == 1
-            else f"Closes with {n_open} steps not done. Nothing else starts."
+            ("Closes with 1 step not done." if n_open == 1 else f"Closes with {n_open} steps not done.")
+            + (" The missing part is dropped." if uncovered else "")
+            + " Nothing else starts."
         )
     else:
         done = CHECK_DONE_UNCOVERED if uncovered else CHECK_DONE

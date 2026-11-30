@@ -288,7 +288,7 @@ test('Compare mode: off by default; two ticked wait for Compare, each side has i
   d.showPair(); assert.equal(d.comparing, true);
   assert.equal(host.querySelector('.swipe-actions').hidden, true, 'no shared bar: each side answers itself');
   assert.equal(panes(host).length, 2);
-  assert.match(panes(host)[0].querySelector('.swipe-then').textContent, /If it looks good: Done\./);
+  assert.match(panes(host)[0].querySelector('.swipe-then').textContent, /Close it: Done\.Keep working: A helper starts on it in this ticket\./);
   d.tick('x'); assert.deepEqual([...d.ticked], ['a', 'b'], 'a third tick is refused');
   const ok = panes(host)[1].querySelector('.swipe-pair-ok'); ok.click();
   assert.deepEqual(decided.map(x => [x.id, x.v]), [['b', 'ok']]);
