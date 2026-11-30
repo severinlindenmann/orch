@@ -1,0 +1,3526 @@
+{
+ "about": "message-standard.md. Checked by validate.py kind message-standard. Ids are made up.",
+ "now": "2026-11-30T10:00:00Z",
+ "valid": [
+  {
+   "name": "note with details",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged\n- ORCH-2511 merged",
+    "lang": "en"
+   }
+  },
+  {
+   "name": "work update",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000upd1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "update",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "Started on the contract.",
+    "body": {
+     "update": {
+      "kind": "working"
+     }
+    }
+   }
+  },
+  {
+   "name": "result with a file and a link",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000res1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "result",
+    "ticket": {
+     "id": "t_mgmt24",
+     "key": "MGMT-24",
+     "owner": "ws_mgmtwks001"
+    },
+    "summary": "Second server is ordered; CHF 6 a month.",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_aaaaaaaaaaaaaaaa",
+      "name": "order.pdf",
+      "size": 48211,
+      "mime": "application/pdf",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     {
+      "kind": "link",
+      "name": "Hoster status",
+      "url": "https://status.example.org/"
+     }
+    ]
+   }
+  },
+  {
+   "name": "digest written by orch",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dig1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_dailyreports0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "digest",
+    "summary": "Nothing needs you today; 37 tickets were accepted for you.",
+    "summary_source": "orch",
+    "details": "Done (16)\n- ...",
+    "body": {
+     "counts": {
+      "needs_you": 0,
+      "done": 37
+     }
+    }
+   }
+  },
+  {
+   "name": "question with options",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000000q1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "request",
+    "subtype": "question",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "Plan ready. Start work?",
+    "request": {
+     "options": [
+      {
+       "id": "start",
+       "label": "Start work",
+       "recommended": true
+      },
+      {
+       "id": "change",
+       "label": "Change sub-tickets"
+      }
+     ],
+     "respondents": [
+      "human:owner"
+     ],
+     "question_id": "q1",
+     "free_text": true
+    }
+   }
+  },
+  {
+   "name": "answer from the phone",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000ans1",
+    "from": "ph_iphone0001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "answer",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "reply_to": "m_00000000000000q1",
+    "summary": "Start work",
+    "answer": {
+     "option": "start",
+     "label": "Start work",
+     "by": "human:Severin",
+     "where": "phone"
+    },
+    "body": {
+     "question_id": "q1"
+    }
+   }
+  },
+  {
+   "name": "make a ticket (router new request)",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000mk1",
+    "from": "ws_fernscout1",
+    "to": "ws_orchdev001",
+    "chat": "c_fernscoutbug0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "make_ticket",
+    "summary": "Fernscout reports: the winter routes page shows last year's dates.",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Winter routes show old dates",
+     "task": "The winter routes page shows last year's dates.",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "f43f27c85cef64be630c6eb972c2cd49ce26426075e6259df3909f502a7069ac"
+    }
+   }
+  },
+  {
+   "name": "start a new ticket from a mention",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   }
+  },
+  {
+   "name": "start on an existing ticket",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st2",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test on Friday",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "ticket": {
+      "id": "t_nm391q",
+      "key": "ORCH-2535",
+      "owner": "ws_orchdev001"
+     },
+     "params_sha256": "c8c3efe67a01b2c20e9a8da6097ae0822922ab7ba7271a5ad77a5d513cd4da85"
+    }
+   }
+  },
+  {
+   "name": "open a chat",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000oc1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "open_chat",
+    "summary": "Management wants to open a chat with you: Second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Second server",
+     "task": "Plan the second server together",
+     "limits": {
+      "money": false
+     },
+     "members": [
+      "ws_mgmtwks001",
+      "ws_orchdev001"
+     ],
+     "params_sha256": "8eb738bc4f12a65edb7510afa5597c4e6be4df4ed9440b3a31539fcd3a655261"
+    }
+   }
+  },
+  {
+   "name": "allow once",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Allowed once",
+    "decision": {
+     "choice": "allow_once",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "human:Severin",
+     "where": "workspace"
+    }
+   }
+  },
+  {
+   "name": "always with its scope",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec2",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Always allowed in this chat",
+    "decision": {
+     "choice": "always",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "human:Severin",
+     "where": "phone",
+     "grant": {
+      "id": "g_a1a1a1a1a1a1",
+      "sender": "ws_mgmtwks001",
+      "receiver": "ws_orchdev001",
+      "action": "start_ticket",
+      "scope": {
+       "of": "chat",
+       "chat": "c_secondserver0001"
+      },
+      "created_at": "2026-11-29T18:00:00Z",
+      "created_by": "human:Severin"
+     }
+    }
+   }
+  },
+  {
+   "name": "answered elsewhere",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000sa1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "state",
+    "subtype": "item",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "reply_to": "m_00000000000000q1",
+    "state": {
+     "of": "m_00000000000000q1",
+     "value": "answered",
+     "where": "workspace",
+     "by": "human:Severin",
+     "at": "2026-11-30T10:00:00Z"
+    }
+   }
+  },
+  {
+   "name": "read mark",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000sr1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "state",
+    "subtype": "read",
+    "state": {
+     "reader": "human:Severin",
+     "read_up_to": 41,
+     "at": "2026-11-30T10:00:00Z"
+    }
+   }
+  },
+  {
+   "name": "always taken back",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000sg1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "state",
+    "subtype": "grant",
+    "state": {
+     "grant": {
+      "id": "g_a1a1a1a1a1a1",
+      "sender": "ws_mgmtwks001",
+      "receiver": "ws_orchdev001",
+      "action": "start_ticket",
+      "scope": {
+       "of": "chat",
+       "chat": "c_secondserver0001"
+      },
+      "created_at": "2026-11-29T18:00:00Z",
+      "created_by": "human:Severin",
+      "taken_back_at": "2026-11-30T10:00:00Z",
+      "taken_back_by": "human:Severin"
+     },
+     "at": "2026-11-30T10:00:00Z"
+    }
+   }
+  },
+  {
+   "name": "ticket snapshot is state",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st9",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "state",
+    "subtype": "ticket",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "state": {
+     "ticket_view": {
+      "light": true,
+      "status": "active"
+     },
+     "rev": 7,
+     "at": "2026-11-30T10:00:00Z"
+    }
+   }
+  },
+  {
+   "name": "signed webhook in, via set by relay",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000wh1",
+    "from": "webhook:wh_github0001",
+    "to": "ws_orchdev001",
+    "chat": "c_dailyreports0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "via": {
+     "by": "webhook",
+     "integration": "github",
+     "signed": true
+    },
+    "summary": "Pull request #3595 was merged."
+   }
+  }
+ ],
+ "invalid": [
+  {
+   "name": "no summary",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "details": "- ORCH-2509 merged\n- ORCH-2511 merged",
+    "lang": "en"
+   }
+  },
+  {
+   "name": "summary over 200",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "details": "- ORCH-2509 merged\n- ORCH-2511 merged",
+    "lang": "en"
+   }
+  },
+  {
+   "name": "unknown kind",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "alert",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged\n- ORCH-2511 merged",
+    "lang": "en"
+   }
+  },
+  {
+   "name": "unknown command",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "delete_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   }
+  },
+  {
+   "name": "request without options",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000000q1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "request",
+    "subtype": "question",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "Plan ready. Start work?",
+    "request": {
+     "respondents": [
+      "human:owner"
+     ],
+     "options": []
+    }
+   }
+  },
+  {
+   "name": "state with a summary (never a bubble)",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000sa1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "state",
+    "subtype": "item",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "reply_to": "m_00000000000000q1",
+    "state": {
+     "of": "m_00000000000000q1",
+     "value": "answered",
+     "where": "workspace",
+     "by": "human:Severin",
+     "at": "2026-11-30T10:00:00Z"
+    },
+    "summary": "Answered"
+   }
+  },
+  {
+   "name": "answer without reply_to",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000ans1",
+    "from": "ph_iphone0001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "answer",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "Start work",
+    "answer": {
+     "option": "start",
+     "label": "Start work",
+     "by": "human:Severin",
+     "where": "phone"
+    },
+    "body": {
+     "question_id": "q1"
+    }
+   }
+  },
+  {
+   "name": "no chat id",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged\n- ORCH-2511 merged",
+    "lang": "en"
+   }
+  },
+  {
+   "name": "old type field",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged\n- ORCH-2511 merged",
+    "lang": "en",
+    "type": "text"
+   }
+  },
+  {
+   "name": "money allowed in a command",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": true
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   }
+  },
+  {
+   "name": "link attachment with a blob id",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000res1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "result",
+    "ticket": {
+     "id": "t_mgmt24",
+     "key": "MGMT-24",
+     "owner": "ws_mgmtwks001"
+    },
+    "summary": "Second server is ordered; CHF 6 a month.",
+    "attachments": [
+     {
+      "kind": "link",
+      "name": "x",
+      "url": "https://a.example/",
+      "id": "b_aaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  {
+   "name": "file attachment as a bare url",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000res1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "result",
+    "ticket": {
+     "id": "t_mgmt24",
+     "key": "MGMT-24",
+     "owner": "ws_mgmtwks001"
+    },
+    "summary": "Second server is ordered; CHF 6 a month.",
+    "attachments": [
+     {
+      "kind": "file",
+      "name": "x",
+      "url": "https://a.example/x.pdf",
+      "size": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "decision by a helper",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Allowed once",
+    "decision": {
+     "choice": "allow_once",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "agent:claude",
+     "where": "workspace"
+    }
+   }
+  },
+  {
+   "name": "grant for an unknown action",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec2",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Always allowed in this chat",
+    "decision": {
+     "choice": "always",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "human:Severin",
+     "where": "phone",
+     "grant": {
+      "id": "g_a1a1a1a1a1a1",
+      "sender": "ws_mgmtwks001",
+      "receiver": "ws_orchdev001",
+      "action": "everything",
+      "scope": {
+       "of": "chat",
+       "chat": "c_secondserver0001"
+      },
+      "created_at": "2026-11-29T18:00:00Z",
+      "created_by": "human:Severin"
+     }
+    }
+   }
+  },
+  {
+   "name": "ticket without owner",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged\n- ORCH-2511 merged",
+    "lang": "en"
+   }
+  }
+ ],
+ "summary": [
+  {
+   "name": "plain",
+   "text": "3 things need you; the rest is done.",
+   "result": "ok"
+  },
+  {
+   "name": "exactly 200",
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "result": "ok"
+  },
+  {
+   "name": "201",
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "result": "too_long"
+  },
+  {
+   "name": "200 after NFC (decomposed accents count once)",
+   "text": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+   "result": "ok"
+  },
+  {
+   "name": "two lines",
+   "text": "Done.\nNothing for you.",
+   "result": "ok"
+  },
+  {
+   "name": "three lines",
+   "text": "a\nb\nc",
+   "result": "too_many_lines"
+  },
+  {
+   "name": "only spaces",
+   "text": "   ",
+   "result": "empty"
+  },
+  {
+   "name": "code fence",
+   "text": "Look: ```rm -rf```",
+   "result": "table_or_code"
+  },
+  {
+   "name": "table row",
+   "text": "| a | b |",
+   "result": "table_or_code"
+  },
+  {
+   "name": "bidi override",
+   "text": "Paid ‮FHC 06",
+   "result": "control_char"
+  }
+ ],
+ "fallback": [
+  {
+   "name": "first line",
+   "text": "Finished: test the server\n\nAll 12 checks passed.",
+   "summary": "Finished: test the server"
+  },
+  {
+   "name": "skips empty lines and markdown marks",
+   "text": "\n\n## Accepted for you since yesterday\n- a",
+   "summary": "Accepted for you since yesterday"
+  },
+  {
+   "name": "long line cut with ellipsis",
+   "text": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "summary": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb…"
+  },
+  {
+   "name": "nothing",
+   "text": "",
+   "summary": "(no text)"
+  }
+ ],
+ "authorize": [
+  {
+   "name": "message with pair rule text",
+   "signed_in": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000res1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "result",
+    "ticket": {
+     "id": "t_mgmt24",
+     "key": "MGMT-24",
+     "owner": "ws_mgmtwks001"
+    },
+    "summary": "Second server is ordered; CHF 6 a month."
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "deliver"
+  },
+  {
+   "name": "file needs files too",
+   "signed_in": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000res1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "result",
+    "ticket": {
+     "id": "t_mgmt24",
+     "key": "MGMT-24",
+     "owner": "ws_mgmtwks001"
+    },
+    "summary": "Second server is ordered; CHF 6 a month.",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_aaaaaaaaaaaaaaaa",
+      "name": "order.pdf",
+      "size": 48211,
+      "mime": "application/pdf",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     {
+      "kind": "link",
+      "name": "Hoster status",
+      "url": "https://status.example.org/"
+     }
+    ]
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_pair"
+  },
+  {
+   "name": "a link alone needs no files rule",
+   "signed_in": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000res1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "result",
+    "ticket": {
+     "id": "t_mgmt24",
+     "key": "MGMT-24",
+     "owner": "ws_mgmtwks001"
+    },
+    "summary": "Second server is ordered; CHF 6 a month.",
+    "attachments": [
+     {
+      "kind": "link",
+      "name": "Hoster status",
+      "url": "https://status.example.org/"
+     }
+    ]
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "deliver"
+  },
+  {
+   "name": "sender is not the sign-in",
+   "signed_in": "ws_fernscout1",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_sender"
+  },
+  {
+   "name": "sender sets via itself",
+   "signed_in": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged\n- ORCH-2511 merged",
+    "lang": "en",
+    "via": {
+     "by": "relay"
+    }
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_sender"
+  },
+  {
+   "name": "unknown command",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "delete_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_unknown_action"
+  },
+  {
+   "name": "not a member of the chat",
+   "signed_in": "ws_fernscout1",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000mk1",
+    "from": "ws_fernscout1",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "make_ticket",
+    "summary": "Fernscout reports: the winter routes page shows last year's dates.",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Winter routes show old dates",
+     "task": "The winter routes page shows last year's dates.",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "f43f27c85cef64be630c6eb972c2cd49ce26426075e6259df3909f502a7069ac"
+    }
+   },
+   "members": [
+    "ws_mgmtwks001",
+    "ws_orchdev001",
+    "human:Severin"
+   ],
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_not_member"
+  },
+  {
+   "name": "start without pair rule start",
+   "signed_in": "ws_fernscout1",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st3",
+    "from": "ws_fernscout1",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    }
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_pair"
+  },
+  {
+   "name": "start, no grant: ask the person",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "members": [
+    "ws_mgmtwks001",
+    "ws_orchdev001",
+    "human:Severin"
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "ask_person"
+  },
+  {
+   "name": "start, Always for this chat: runs",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "grants": [
+    {
+     "id": "g_a1a1a1a1a1a1",
+     "sender": "ws_mgmtwks001",
+     "receiver": "ws_orchdev001",
+     "action": "start_ticket",
+     "scope": {
+      "of": "chat",
+      "chat": "c_secondserver0001"
+     },
+     "created_at": "2026-11-29T18:00:00Z",
+     "created_by": "human:Severin"
+    }
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "run"
+  },
+  {
+   "name": "Always of another chat does not count",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_dailyreports0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "grants": [
+    {
+     "id": "g_a1a1a1a1a1a1",
+     "sender": "ws_mgmtwks001",
+     "receiver": "ws_orchdev001",
+     "action": "start_ticket",
+     "scope": {
+      "of": "chat",
+      "chat": "c_secondserver0001"
+     },
+     "created_at": "2026-11-29T18:00:00Z",
+     "created_by": "human:Severin"
+    }
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "ask_person"
+  },
+  {
+   "name": "Always for start does not cover open chat",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000oc1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "open_chat",
+    "summary": "Management wants to open a chat with you: Second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Second server",
+     "task": "Plan the second server together",
+     "limits": {
+      "money": false
+     },
+     "members": [
+      "ws_mgmtwks001",
+      "ws_orchdev001"
+     ],
+     "params_sha256": "8eb738bc4f12a65edb7510afa5597c4e6be4df4ed9440b3a31539fcd3a655261"
+    }
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "grants": [
+    {
+     "id": "g_a1a1a1a1a1a1",
+     "sender": "ws_mgmtwks001",
+     "receiver": "ws_orchdev001",
+     "action": "start_ticket",
+     "scope": {
+      "of": "chat",
+      "chat": "c_secondserver0001"
+     },
+     "created_at": "2026-11-29T18:00:00Z",
+     "created_by": "human:Severin"
+    }
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "ask_person"
+  },
+  {
+   "name": "taken back Always: ask again",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "grants": [
+    {
+     "id": "g_a1a1a1a1a1a1",
+     "sender": "ws_mgmtwks001",
+     "receiver": "ws_orchdev001",
+     "action": "start_ticket",
+     "scope": {
+      "of": "chat",
+      "chat": "c_secondserver0001"
+     },
+     "created_at": "2026-11-29T18:00:00Z",
+     "created_by": "human:Severin",
+     "taken_back_at": "2026-11-30T08:00:00Z",
+     "taken_back_by": "human:Severin"
+    }
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "ask_person"
+  },
+  {
+   "name": "expired Always: ask again",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "grants": [
+    {
+     "id": "g_a1a1a1a1a1a1",
+     "sender": "ws_mgmtwks001",
+     "receiver": "ws_orchdev001",
+     "action": "start_ticket",
+     "scope": {
+      "of": "chat",
+      "chat": "c_secondserver0001"
+     },
+     "created_at": "2026-11-29T18:00:00Z",
+     "created_by": "human:Severin",
+     "expires_at": "2026-11-30T09:59:59Z"
+    }
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "ask_person"
+  },
+  {
+   "name": "Always of another sender does not count",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "grants": [
+    {
+     "id": "g_a1a1a1a1a1a1",
+     "sender": "ws_fernscout1",
+     "receiver": "ws_orchdev001",
+     "action": "start_ticket",
+     "scope": {
+      "of": "chat",
+      "chat": "c_secondserver0001"
+     },
+     "created_at": "2026-11-29T18:00:00Z",
+     "created_by": "human:Severin"
+    }
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "ask_person"
+  },
+  {
+   "name": "changed task after hashing",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Delete the backups",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_params"
+  },
+  {
+   "name": "target is not the receiver",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_fernscout1",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_fernscout1": [
+     "start"
+    ]
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_target"
+  },
+  {
+   "name": "expired command",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st4",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "expires_at": "2026-11-30T09:00:00Z",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    }
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_expired"
+  },
+  {
+   "name": "router: new request from Fernscout asks the person",
+   "signed_in": "ws_fernscout1",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000mk1",
+    "from": "ws_fernscout1",
+    "to": "ws_orchdev001",
+    "chat": "c_fernscoutbug0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "make_ticket",
+    "summary": "Fernscout reports: the winter routes page shows last year's dates.",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Winter routes show old dates",
+     "task": "The winter routes page shows last year's dates.",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "f43f27c85cef64be630c6eb972c2cd49ce26426075e6259df3909f502a7069ac"
+    }
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "ask_person"
+  },
+  {
+   "name": "phone with the right to start: runs",
+   "signed_in": "ph_iphone0001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st5",
+    "from": "ph_iphone0001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    }
+   },
+   "phone_list": [
+    "ws_orchdev001"
+   ],
+   "phone_rights": [
+    "start_ticket",
+    "open_chat"
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "run"
+  },
+  {
+   "name": "phone without the right: card 'Allow this phone'",
+   "signed_in": "ph_iphone0001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st6",
+    "from": "ph_iphone0001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_mgmtwks001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "79edeac970d4b95236464101e279f54cd3e42a523b6d7784d7e61cc43d62f319"
+    }
+   },
+   "phone_list": [
+    "ws_mgmtwks001"
+   ],
+   "phone_rights": [],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "ask_person"
+  },
+  {
+   "name": "phone not paired with that workspace",
+   "signed_in": "ph_iphone0001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ph_iphone0001",
+    "to": "ws_fernscout1",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged\n- ORCH-2511 merged",
+    "lang": "en"
+   },
+   "phone_list": [
+    "ws_orchdev001"
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_pair"
+  },
+  {
+   "name": "webhook message",
+   "signed_in": "webhook:wh_github0001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000wh1",
+    "from": "webhook:wh_github0001",
+    "to": "ws_orchdev001",
+    "chat": "c_dailyreports0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Pull request #3595 was merged."
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "deliver"
+  },
+  {
+   "name": "webhook command refused by default",
+   "signed_in": "webhook:wh_github0001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000wh2",
+    "from": "webhook:wh_github0001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "make_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "0d60519d8272882004300841e03447b71ac2664ce37777c20082d652c4d606e6"
+    }
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_pair"
+  }
+ ],
+ "decide": [
+  {
+   "name": "allow once",
+   "command": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "decision": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Allowed once",
+    "decision": {
+     "choice": "allow_once",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "human:Severin",
+     "where": "workspace"
+    }
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "allowed"
+  },
+  {
+   "name": "always with its exact scope",
+   "command": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "decision": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec2",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Always allowed in this chat",
+    "decision": {
+     "choice": "always",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "human:Severin",
+     "where": "phone",
+     "grant": {
+      "id": "g_a1a1a1a1a1a1",
+      "sender": "ws_mgmtwks001",
+      "receiver": "ws_orchdev001",
+      "action": "start_ticket",
+      "scope": {
+       "of": "chat",
+       "chat": "c_secondserver0001"
+      },
+      "created_at": "2026-11-29T18:00:00Z",
+      "created_by": "human:Severin"
+     }
+    }
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "allowed"
+  },
+  {
+   "name": "no",
+   "command": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "decision": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Allowed once",
+    "decision": {
+     "choice": "no",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "human:Severin",
+     "where": "workspace"
+    }
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused"
+  },
+  {
+   "name": "a helper cannot decide",
+   "command": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "decision": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Allowed once",
+    "decision": {
+     "choice": "allow_once",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "agent:claude",
+     "where": "workspace"
+    }
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_not_person"
+  },
+  {
+   "name": "decision for another command",
+   "command": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st2",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test on Friday",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "ticket": {
+      "id": "t_nm391q",
+      "key": "ORCH-2535",
+      "owner": "ws_orchdev001"
+     },
+     "params_sha256": "c8c3efe67a01b2c20e9a8da6097ae0822922ab7ba7271a5ad77a5d513cd4da85"
+    }
+   },
+   "decision": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Allowed once",
+    "decision": {
+     "choice": "allow_once",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "human:Severin",
+     "where": "workspace"
+    }
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_wrong_command"
+  },
+  {
+   "name": "already answered on the other device",
+   "command": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "decision": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Allowed once",
+    "decision": {
+     "choice": "allow_once",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "human:Severin",
+     "where": "workspace"
+    }
+   },
+   "state": "allowed",
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_resolved"
+  },
+  {
+   "name": "hash of another payload",
+   "command": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "decision": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Allowed once",
+    "decision": {
+     "choice": "allow_once",
+     "params_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+     "by": "human:Severin",
+     "where": "workspace"
+    }
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_params"
+  },
+  {
+   "name": "always wider than the command (another action)",
+   "command": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "decision": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec2",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Always allowed in this chat",
+    "decision": {
+     "choice": "always",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "human:Severin",
+     "where": "phone",
+     "grant": {
+      "id": "g_a1a1a1a1a1a1",
+      "sender": "ws_mgmtwks001",
+      "receiver": "ws_orchdev001",
+      "action": "make_ticket",
+      "scope": {
+       "of": "chat",
+       "chat": "c_secondserver0001"
+      },
+      "created_at": "2026-11-29T18:00:00Z",
+      "created_by": "human:Severin"
+     }
+    }
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_grant_scope"
+  },
+  {
+   "name": "always given in someone else's name",
+   "command": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "decision": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec2",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Always allowed in this chat",
+    "decision": {
+     "choice": "always",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "human:Severin",
+     "where": "phone",
+     "grant": {
+      "id": "g_a1a1a1a1a1a1",
+      "sender": "ws_mgmtwks001",
+      "receiver": "ws_orchdev001",
+      "action": "start_ticket",
+      "scope": {
+       "of": "chat",
+       "chat": "c_secondserver0001"
+      },
+      "created_at": "2026-11-29T18:00:00Z",
+      "created_by": "human:Anna"
+     }
+    }
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_grant_scope"
+  },
+  {
+   "name": "expired command",
+   "command": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st7",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "expires_at": "2026-11-30T09:30:00Z",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    }
+   },
+   "decision": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st7",
+    "summary": "Allowed once",
+    "decision": {
+     "choice": "allow_once",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "human:Severin",
+     "where": "workspace"
+    }
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_expired"
+  }
+ ],
+ "fold": [
+  {
+   "name": "answered in the workspace",
+   "events": [
+    {
+     "value": "read",
+     "where": "phone"
+    },
+    {
+     "value": "answered",
+     "where": "workspace"
+    }
+   ],
+   "result": {
+    "value": "answered",
+    "label": "Answered in the workspace"
+   }
+  },
+  {
+   "name": "first answer wins, the phone's later answer is ignored",
+   "events": [
+    {
+     "value": "answered",
+     "where": "phone"
+    },
+    {
+     "value": "answered",
+     "where": "workspace"
+    }
+   ],
+   "result": {
+    "value": "answered",
+    "label": "Answered on the phone",
+    "ignored": 1
+   }
+  },
+  {
+   "name": "taken back after the helper moved on",
+   "events": [
+    {
+     "value": "taken_back",
+     "where": "orch"
+    }
+   ],
+   "result": {
+    "value": "taken_back",
+    "label": "Taken back"
+   }
+  },
+  {
+   "name": "expired",
+   "events": [
+    {
+     "value": "read",
+     "where": "workspace"
+    },
+    {
+     "value": "expired",
+     "where": "orch"
+    }
+   ],
+   "result": {
+    "value": "expired",
+    "label": "No longer needed"
+   }
+  },
+  {
+   "name": "late read after the answer changes nothing",
+   "events": [
+    {
+     "value": "answered",
+     "where": "workspace"
+    },
+    {
+     "value": "read",
+     "where": "phone"
+    }
+   ],
+   "result": {
+    "value": "answered",
+    "ignored": 1
+   }
+  },
+  {
+   "name": "command runs to the end",
+   "events": [
+    {
+     "value": "allowed",
+     "where": "phone"
+    },
+    {
+     "value": "started",
+     "where": "orch"
+    },
+    {
+     "value": "finished",
+     "where": "orch"
+    }
+   ],
+   "result": {
+    "value": "finished",
+    "label": "Finished"
+   }
+  },
+  {
+   "name": "Always taken back before the start: queued command expires",
+   "events": [
+    {
+     "value": "allowed",
+     "where": "workspace"
+    },
+    {
+     "value": "taken_back",
+     "where": "workspace"
+    },
+    {
+     "value": "started",
+     "where": "orch"
+    }
+   ],
+   "result": {
+    "value": "taken_back",
+    "ignored": 1
+   }
+  },
+  {
+   "name": "refused stays refused",
+   "events": [
+    {
+     "value": "refused",
+     "where": "phone"
+    },
+    {
+     "value": "allowed",
+     "where": "workspace"
+    }
+   ],
+   "result": {
+    "value": "refused",
+    "label": "Not allowed on the phone"
+   }
+  }
+ ],
+ "read": [
+  {
+   "name": "highest mark wins in any order",
+   "marks": [
+    {
+     "reader": "human:Severin",
+     "read_up_to": 41
+    },
+    {
+     "reader": "human:Severin",
+     "read_up_to": 38
+    },
+    {
+     "reader": "human:Anna",
+     "read_up_to": 12
+    }
+   ],
+   "result": {
+    "human:Severin": 41,
+    "human:Anna": 12
+   }
+  }
+ ],
+ "runs": [
+  {
+   "name": "retry of the same command runs once",
+   "deliveries": [
+    {
+     "id": "m_0000000000000st1",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    {
+     "id": "m_0000000000000st1",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    {
+     "id": "m_0000000000000st1",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    }
+   ],
+   "result": 1
+  },
+  {
+   "name": "two commands run twice",
+   "deliveries": [
+    {
+     "id": "m_0000000000000st1",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    {
+     "id": "m_0000000000000st2",
+     "params_sha256": "c8c3efe67a01b2c20e9a8da6097ae0822922ab7ba7271a5ad77a5d513cd4da85"
+    }
+   ],
+   "result": 2
+  },
+  {
+   "name": "same id, other payload",
+   "deliveries": [
+    {
+     "id": "m_0000000000000st1",
+     "params_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+     "id": "m_0000000000000st1",
+     "params_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+   ],
+   "result": "conflict"
+  }
+ ],
+ "route": [
+  {
+   "name": "message on a ticket the sender is connected to",
+   "me": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000res1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "result",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "Second server is ordered; CHF 6 a month.",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_aaaaaaaaaaaaaaaa",
+      "name": "order.pdf",
+      "size": 48211,
+      "mime": "application/pdf",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     {
+      "kind": "link",
+      "name": "Hoster status",
+      "url": "https://status.example.org/"
+     }
+    ]
+   },
+   "open_tickets": [
+    "t_nm391q"
+   ],
+   "connected": {
+    "t_nm391q": [
+     "ws_mgmtwks001"
+    ]
+   },
+   "result": "connected_ticket"
+  },
+  {
+   "name": "message naming a ticket the sender is not connected to",
+   "me": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000res1",
+    "from": "ws_fernscout1",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "result",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "Second server is ordered; CHF 6 a month.",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_aaaaaaaaaaaaaaaa",
+      "name": "order.pdf",
+      "size": 48211,
+      "mime": "application/pdf",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     {
+      "kind": "link",
+      "name": "Hoster status",
+      "url": "https://status.example.org/"
+     }
+    ]
+   },
+   "open_tickets": [
+    "t_nm391q"
+   ],
+   "connected": {
+    "t_nm391q": [
+     "ws_mgmtwks001"
+    ]
+   },
+   "result": "new_request"
+  },
+  {
+   "name": "reply to something this workspace sent from a ticket",
+   "me": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000res1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "result",
+    "summary": "Second server is ordered; CHF 6 a month.",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_aaaaaaaaaaaaaaaa",
+      "name": "order.pdf",
+      "size": 48211,
+      "mime": "application/pdf",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     {
+      "kind": "link",
+      "name": "Hoster status",
+      "url": "https://status.example.org/"
+     }
+    ],
+    "reply_to": "m_9999999999999999"
+   },
+   "sent_by_ticket": {
+    "m_9999999999999999": "t_nm391q"
+   },
+   "result": "connected_ticket"
+  },
+  {
+   "name": "make a ticket is always a new request",
+   "me": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000mk1",
+    "from": "ws_fernscout1",
+    "to": "ws_orchdev001",
+    "chat": "c_fernscoutbug0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "make_ticket",
+    "summary": "Fernscout reports: the winter routes page shows last year's dates.",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Winter routes show old dates",
+     "task": "The winter routes page shows last year's dates.",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "f43f27c85cef64be630c6eb972c2cd49ce26426075e6259df3909f502a7069ac"
+    }
+   },
+   "result": "new_request"
+  },
+  {
+   "name": "plain chat with no ticket",
+   "me": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000res1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "result",
+    "summary": "Second server is ordered; CHF 6 a month.",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_aaaaaaaaaaaaaaaa",
+      "name": "order.pdf",
+      "size": 48211,
+      "mime": "application/pdf",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     {
+      "kind": "link",
+      "name": "Hoster status",
+      "url": "https://status.example.org/"
+     }
+    ]
+   },
+   "result": "chat"
+  },
+  {
+   "name": "a done ticket is no longer connected",
+   "me": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000res1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "result",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "Second server is ordered; CHF 6 a month.",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_aaaaaaaaaaaaaaaa",
+      "name": "order.pdf",
+      "size": 48211,
+      "mime": "application/pdf",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     {
+      "kind": "link",
+      "name": "Hoster status",
+      "url": "https://status.example.org/"
+     }
+    ]
+   },
+   "open_tickets": [],
+   "connected": {
+    "t_nm391q": [
+     "ws_mgmtwks001"
+    ]
+   },
+   "result": "chat"
+  }
+ ],
+ "down": [
+  {
+   "name": "note",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged\n- ORCH-2511 merged",
+    "lang": "en"
+   },
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "created_at": "2026-11-30T09:00:00Z",
+    "ticket": "t_nm391q",
+    "key": "ORCH-2535",
+    "type": "text",
+    "body": {
+     "text": "3 things need you; the rest is done.\n\n- ORCH-2509 merged\n- ORCH-2511 merged"
+    }
+   }
+  },
+  {
+   "name": "work update",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000upd1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "update",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "Started on the contract.",
+    "body": {
+     "update": {
+      "kind": "working"
+     }
+    }
+   },
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_000000000000upd1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "created_at": "2026-11-30T09:00:00Z",
+    "ticket": "t_nm391q",
+    "key": "ORCH-2535",
+    "type": "text",
+    "body": {
+     "text": "Started on the contract.",
+     "update": {
+      "kind": "working"
+     }
+    }
+   }
+  },
+  {
+   "name": "question",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000000q1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "request",
+    "subtype": "question",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "Plan ready. Start work?",
+    "request": {
+     "options": [
+      {
+       "id": "start",
+       "label": "Start work",
+       "recommended": true
+      },
+      {
+       "id": "change",
+       "label": "Change sub-tickets"
+      }
+     ],
+     "respondents": [
+      "human:owner"
+     ],
+     "question_id": "q1",
+     "free_text": true
+    }
+   },
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_00000000000000q1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "created_at": "2026-11-30T09:00:00Z",
+    "ticket": "t_nm391q",
+    "key": "ORCH-2535",
+    "type": "question",
+    "body": {
+     "question_id": "q1",
+     "text": "Plan ready. Start work?",
+     "options": [
+      "Start work",
+      "Change sub-tickets"
+     ],
+     "recommended": "Start work"
+    }
+   }
+  },
+  {
+   "name": "answer",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000ans1",
+    "from": "ph_iphone0001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "answer",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "reply_to": "m_00000000000000q1",
+    "summary": "Start work",
+    "answer": {
+     "option": "start",
+     "label": "Start work",
+     "by": "human:Severin",
+     "where": "phone"
+    },
+    "body": {
+     "question_id": "q1"
+    }
+   },
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_000000000000ans1",
+    "from": "ph_iphone0001",
+    "to": "ws_orchdev001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "ticket": "t_nm391q",
+    "key": "ORCH-2535",
+    "reply_to": "m_00000000000000q1",
+    "type": "answer",
+    "body": {
+     "question_id": "q1",
+     "answer": "Start work",
+     "answered_by": "human:Severin"
+    }
+   }
+  },
+  {
+   "name": "make a ticket",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000mk1",
+    "from": "ws_fernscout1",
+    "to": "ws_orchdev001",
+    "chat": "c_fernscoutbug0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "make_ticket",
+    "summary": "Fernscout reports: the winter routes page shows last year's dates.",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Winter routes show old dates",
+     "task": "The winter routes page shows last year's dates.",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "f43f27c85cef64be630c6eb972c2cd49ce26426075e6259df3909f502a7069ac"
+    }
+   },
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_0000000000000mk1",
+    "from": "ws_fernscout1",
+    "to": "ws_orchdev001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "type": "delegate",
+    "body": {
+     "title": "Winter routes show old dates",
+     "text": "The winter routes page shows last year's dates."
+    }
+   }
+  },
+  {
+   "name": "start a new ticket",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "type": "start",
+    "body": {
+     "key": "ms-1323e55b10a2",
+     "text": "Run the switch-over test of the second server on Friday"
+    }
+   }
+  },
+  {
+   "name": "start on an existing ticket: not sendable",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st2",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test on Friday",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "ticket": {
+      "id": "t_nm391q",
+      "key": "ORCH-2535",
+      "owner": "ws_orchdev001"
+     },
+     "params_sha256": "c8c3efe67a01b2c20e9a8da6097ae0822922ab7ba7271a5ad77a5d513cd4da85"
+    }
+   },
+   "v1": null
+  },
+  {
+   "name": "open chat: not sendable",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000oc1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "open_chat",
+    "summary": "Management wants to open a chat with you: Second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Second server",
+     "task": "Plan the second server together",
+     "limits": {
+      "money": false
+     },
+     "members": [
+      "ws_mgmtwks001",
+      "ws_orchdev001"
+     ],
+     "params_sha256": "8eb738bc4f12a65edb7510afa5597c4e6be4df4ed9440b3a31539fcd3a655261"
+    }
+   },
+   "v1": null
+  },
+  {
+   "name": "answered elsewhere to old phones",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000sa1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "state",
+    "subtype": "item",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "reply_to": "m_00000000000000q1",
+    "state": {
+     "of": "m_00000000000000q1",
+     "value": "answered",
+     "where": "workspace",
+     "by": "human:Severin",
+     "at": "2026-11-30T10:00:00Z"
+    }
+   },
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_0000000000000sa1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "created_at": "2026-11-30T09:00:00Z",
+    "ticket": "t_nm391q",
+    "key": "ORCH-2535",
+    "reply_to": "m_00000000000000q1",
+    "type": "text",
+    "body": {
+     "text": "Taken back: Answered in the workspace",
+     "taken_back": {
+      "reason": "Answered in the workspace"
+     }
+    }
+   }
+  },
+  {
+   "name": "read mark: not sendable",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000sr1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "state",
+    "subtype": "read",
+    "state": {
+     "reader": "human:Severin",
+     "read_up_to": 41,
+     "at": "2026-11-30T10:00:00Z"
+    }
+   },
+   "v1": null
+  },
+  {
+   "name": "decision: sent by the receiver's own allow path",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000dec1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "decision",
+    "reply_to": "m_0000000000000st1",
+    "summary": "Allowed once",
+    "decision": {
+     "choice": "allow_once",
+     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "by": "human:Severin",
+     "where": "workspace"
+    }
+   },
+   "v1": null
+  },
+  {
+   "name": "result with attachments",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000res1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "result",
+    "ticket": {
+     "id": "t_mgmt24",
+     "key": "MGMT-24",
+     "owner": "ws_mgmtwks001"
+    },
+    "summary": "Second server is ordered; CHF 6 a month.",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_aaaaaaaaaaaaaaaa",
+      "name": "order.pdf",
+      "size": 48211,
+      "mime": "application/pdf",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     {
+      "kind": "link",
+      "name": "Hoster status",
+      "url": "https://status.example.org/"
+     }
+    ]
+   },
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_000000000000res1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "ticket": "t_mgmt24",
+    "key": "MGMT-24",
+    "type": "text",
+    "body": {
+     "text": "Second server is ordered; CHF 6 a month.\n\nAttachment: order.pdf\nLink: Hoster status https://status.example.org/",
+     "update": {
+      "kind": "result"
+     }
+    }
+   }
+  }
+ ],
+ "up": [
+  {
+   "name": "old text gets a marked first-line summary",
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_tttttttttttttttt",
+    "from": "ws_fernscout1",
+    "to": "ws_orchdev001",
+    "created_at": "2026-11-29T14:57:00Z",
+    "type": "text",
+    "body": {
+     "text": "FERN-12 report: winter routes show 2025 dates\n\nSteps to see it: open Routes, pick Winter."
+    },
+    "_chat": "c_fernscoutbug0001"
+   },
+   "v2": {
+    "schema": "orch.msg/2",
+    "id": "m_tttttttttttttttt",
+    "from": "ws_fernscout1",
+    "to": "ws_orchdev001",
+    "chat": "c_fernscoutbug0001",
+    "created_at": "2026-11-29T14:57:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "FERN-12 report: winter routes show 2025 dates",
+    "summary_source": "first_line",
+    "details": "Steps to see it: open Routes, pick Winter."
+   }
+  },
+  {
+   "name": "old question",
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_uuuuuuuuuuuuuuuu",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "created_at": "2026-11-30T10:00:00Z",
+    "type": "question",
+    "ticket": "t_nm391q",
+    "key": "ORCH-2535",
+    "body": {
+     "question_id": "q1",
+     "text": "Plan ready",
+     "options": [
+      "Start work",
+      "Change sub-tickets"
+     ],
+     "recommended": "Start work"
+    },
+    "_chat": "c_dailyreports0001",
+    "_owner": "ws_orchdev001"
+   },
+   "v2": {
+    "schema": "orch.msg/2",
+    "id": "m_uuuuuuuuuuuuuuuu",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_dailyreports0001",
+    "created_at": "2026-11-30T10:00:00Z",
+    "ticket": {
+     "id": "t_nm391q",
+     "owner": "ws_orchdev001",
+     "key": "ORCH-2535"
+    },
+    "kind": "request",
+    "subtype": "question",
+    "summary": "Plan ready",
+    "summary_source": "first_line",
+    "request": {
+     "options": [
+      {
+       "id": "start_work",
+       "label": "Start work",
+       "recommended": true
+      },
+      {
+       "id": "change_sub_tickets",
+       "label": "Change sub-tickets"
+      }
+     ],
+     "respondents": [
+      "human:owner"
+     ],
+     "question_id": "q1"
+    },
+    "body": {
+     "question_id": "q1"
+    }
+   }
+  },
+  {
+   "name": "old taken back becomes state",
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_vvvvvvvvvvvvvvvv",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "created_at": "2026-11-30T10:00:00Z",
+    "type": "text",
+    "ticket": "t_nm391q",
+    "reply_to": "m_uuuuuuuuuuuuuuuu",
+    "body": {
+     "text": "Taken back: Answered in the workspace",
+     "taken_back": {
+      "reason": "Answered in the workspace"
+     }
+    },
+    "_chat": "c_dailyreports0001",
+    "_owner": "ws_orchdev001"
+   },
+   "v2": {
+    "schema": "orch.msg/2",
+    "id": "m_vvvvvvvvvvvvvvvv",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_dailyreports0001",
+    "created_at": "2026-11-30T10:00:00Z",
+    "ticket": {
+     "id": "t_nm391q",
+     "owner": "ws_orchdev001"
+    },
+    "reply_to": "m_uuuuuuuuuuuuuuuu",
+    "kind": "state",
+    "subtype": "item",
+    "state": {
+     "of": "m_uuuuuuuuuuuuuuuu",
+     "value": "taken_back",
+     "reason": "Answered in the workspace",
+     "at": "2026-11-30T10:00:00Z"
+    }
+   }
+  },
+  {
+   "name": "old delegate becomes make a ticket",
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_wwwwwwwwwwwwwwww",
+    "from": "ws_fernscout1",
+    "to": "ws_orchdev001",
+    "created_at": "2026-11-30T10:00:00Z",
+    "type": "delegate",
+    "body": {
+     "title": "Winter routes show old dates",
+     "text": "Please fix the dates."
+    },
+    "_chat": "c_fernscoutbug0001"
+   },
+   "v2": {
+    "schema": "orch.msg/2",
+    "id": "m_wwwwwwwwwwwwwwww",
+    "from": "ws_fernscout1",
+    "to": "ws_orchdev001",
+    "chat": "c_fernscoutbug0001",
+    "created_at": "2026-11-30T10:00:00Z",
+    "kind": "command",
+    "subtype": "make_ticket",
+    "summary": "Winter routes show old dates",
+    "summary_source": "first_line",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Winter routes show old dates",
+     "task": "Please fix the dates.",
+     "params_sha256": "60bb7b34e1fcd48b3af2107f1de8329032bef9af48830db801ff376fc44aac7c"
+    }
+   }
+  },
+  {
+   "name": "old answer",
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_xxxxxxxxxxxxxxxx",
+    "from": "ph_iphone0001",
+    "to": "ws_orchdev001",
+    "created_at": "2026-11-30T10:00:00Z",
+    "type": "answer",
+    "ticket": "t_nm391q",
+    "reply_to": "m_uuuuuuuuuuuuuuuu",
+    "body": {
+     "question_id": "q1",
+     "answer": "Start work",
+     "answered_by": "human:Severin"
+    },
+    "_chat": "c_dailyreports0001",
+    "_owner": "ws_orchdev001"
+   },
+   "v2": {
+    "schema": "orch.msg/2",
+    "id": "m_xxxxxxxxxxxxxxxx",
+    "from": "ph_iphone0001",
+    "to": "ws_orchdev001",
+    "chat": "c_dailyreports0001",
+    "created_at": "2026-11-30T10:00:00Z",
+    "ticket": {
+     "id": "t_nm391q",
+     "owner": "ws_orchdev001"
+    },
+    "reply_to": "m_uuuuuuuuuuuuuuuu",
+    "kind": "message",
+    "subtype": "answer",
+    "summary": "Answer: Start work",
+    "summary_source": "orch",
+    "answer": {
+     "option": "other",
+     "text": "Start work",
+     "by": "human:Severin"
+    },
+    "body": {
+     "question_id": "q1"
+    }
+   }
+  }
+ ]
+}
