@@ -1954,9 +1954,11 @@ def ms_state_writer(c):
         g = st["grant"]
         if who != g["receiver"]:
             return "not_receiver"
-        if "taken_back_at" in g:
-            return "ok" if g.get("taken_back_by", "") in c.get("deciders", []) else "no_decision"
         d = c.get("decisions", {}).get(g["id"])
+        if "taken_back_at" in g:  # a grant on record, taken back by a person who may decide, as recorded
+            tb = c.get("take_backs", {}).get(g["id"])
+            ok = g["id"] in c.get("grants_on_record", []) and tb and tb["by"] == g.get("taken_back_by") and tb["by"] in c.get("deciders", [])
+            return "ok" if ok else "no_decision"
         return "ok" if d and d["choice"] == "always" and d["by"] == g["created_by"] else "no_decision"
     if sub == "ticket":  # the owner comes from the receiver's own record of that ticket, never from the message
         known = c.get("tickets", {}).get((m.get("ticket") or {}).get("id"))

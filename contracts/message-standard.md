@@ -312,7 +312,7 @@ today) and the receivers check it again:
 | `item` of a request | the workspace that sent the request (a phone or another workspace answers; the owner settles) |
 | `item` of a command | the command's target workspace (the sender can never mark its own command allowed or finished); allowed or refused only with the person's decision or a fitting grant on record |
 | `read` | the person themself, from their phone or dashboard sign-in |
-| `grant` | the receiving workspace of the grant; a new grant only with the person's Always decision it came from (same person), a Take back only by a person who may decide there |
+| `grant` | the receiving workspace of the grant; a new grant only with the person's Always decision it came from (same person), a Take back only of a grant on record, by a person who may decide there, as that person's recorded Take back |
 | `ticket` | the ticket's owner, as the receiver's own record of that ticket says (never the owner named in the message) |
 
 State read from an older message (§7.4) passes the same writer check before any view or fold uses it.
