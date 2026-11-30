@@ -169,8 +169,8 @@ as a button. Chat membership alone never grants a command.
 - The card shows the exact action, the target workspace, the ticket (or "new ticket"), the title and the full task,
   and the sender's provenance. Example: "Management wants to start a ticket here: Test the second server. Task: Run
   the switch-over test on Friday."
-- `command.params_sha256` is SHA-256 of the canonical JSON of `{subtype, target, title, task, ticket, members,
-  limits}` (`ms_params_sha`). The relay refuses a command whose hash does not match; a decision carries the same hash
+- `command.params_sha256` is SHA-256 of the canonical JSON of `{subtype, target, chat, title, task, ticket,
+  members, limits}` (`ms_params_sha`). The relay refuses a command whose hash does not match; a decision carries the same hash
   and is refused for any other (`refused_params`). Allow is rechecked just before the command runs.
 - A command may carry `expires_at`; an expired command is refused and its card shows "No longer needed".
 
@@ -194,6 +194,9 @@ phone".
   stop).
 - v1 permanent allows (`allows.json` `given` with `ora_` tokens) become grants with scope `workspace` for that
   sender and action (`start` keeps its key in the task title); the token stays only for v1 senders (§7.3).
+- A grant matches only fields the command's hash covers: `chat`, and for a ticket scope `command.ticket` whose
+  `owner` is the receiver (never the envelope's `ticket`). Senders other than workspaces, phones and webhooks
+  (admin, subscribers, `phones`) never send chat items through this path and are refused.
 
 ### 5.6 Money
 No grant covers spending money: `command.limits.money` is always `false` and a helper that needs to spend asks the

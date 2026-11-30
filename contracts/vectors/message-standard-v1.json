@@ -188,7 +188,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "f43f27c85cef64be630c6eb972c2cd49ce26426075e6259df3909f502a7069ac"
+     "params_sha256": "046f50a4a9c9d7fbb94c01a7e04b8cde31599ee109febd8046f6cbdc5d1953f8"
     }
    }
   },
@@ -211,7 +211,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -242,7 +242,7 @@
       "key": "ORCH-2535",
       "owner": "ws_orchdev001"
      },
-     "params_sha256": "c8c3efe67a01b2c20e9a8da6097ae0822922ab7ba7271a5ad77a5d513cd4da85"
+     "params_sha256": "051cfd16ea8df6006652e104be5ca0f21b8b941e6423eb16f8e67006ea7e6ccd"
     }
    }
   },
@@ -269,7 +269,7 @@
       "ws_mgmtwks001",
       "ws_orchdev001"
      ],
-     "params_sha256": "8eb738bc4f12a65edb7510afa5597c4e6be4df4ed9440b3a31539fcd3a655261"
+     "params_sha256": "f1581655fc600aaab0f06054ed68fe6cf8ca14266d7d2cbcd9678f410501fc75"
     }
    }
   },
@@ -288,7 +288,7 @@
     "summary": "Allowed once",
     "decision": {
      "choice": "allow_once",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "human:Severin",
      "where": "workspace"
     }
@@ -309,7 +309,7 @@
     "summary": "Always allowed in this chat",
     "decision": {
      "choice": "always",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "human:Severin",
      "where": "phone",
      "grant": {
@@ -529,7 +529,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -677,7 +677,7 @@
      "limits": {
       "money": true
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -753,7 +753,7 @@
     "summary": "Allowed once",
     "decision": {
      "choice": "allow_once",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "agent:claude",
      "where": "workspace"
     }
@@ -774,7 +774,7 @@
     "summary": "Always allowed in this chat",
     "decision": {
      "choice": "always",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "human:Severin",
      "where": "phone",
      "grant": {
@@ -1041,7 +1041,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -1127,7 +1127,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -1171,7 +1171,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "f43f27c85cef64be630c6eb972c2cd49ce26426075e6259df3909f502a7069ac"
+     "params_sha256": "046f50a4a9c9d7fbb94c01a7e04b8cde31599ee109febd8046f6cbdc5d1953f8"
     }
    },
    "members": [
@@ -1217,7 +1217,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     }
    },
    "pair": {
@@ -1258,7 +1258,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -1307,7 +1307,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -1350,7 +1350,7 @@
    "signed_in": "ws_mgmtwks001",
    "message": {
     "schema": "orch.msg/2",
-    "id": "m_0000000000000st1",
+    "id": "m_0000000000000st8",
     "from": "ws_mgmtwks001",
     "to": "ws_orchdev001",
     "chat": "c_dailyreports0001",
@@ -1365,11 +1365,8 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
-    },
-    "mentions": [
-     "ws_orchdev001"
-    ]
+     "params_sha256": "ab816d28a79aab5e095e3fe2ccd0f60ef1ad48ebfc5cedbf8cb2bb98a70b485f"
+    }
    },
    "pair": {
     "ws_mgmtwks001>ws_orchdev001": [
@@ -1427,7 +1424,7 @@
       "ws_mgmtwks001",
       "ws_orchdev001"
      ],
-     "params_sha256": "8eb738bc4f12a65edb7510afa5597c4e6be4df4ed9440b3a31539fcd3a655261"
+     "params_sha256": "f1581655fc600aaab0f06054ed68fe6cf8ca14266d7d2cbcd9678f410501fc75"
     }
    },
    "pair": {
@@ -1482,7 +1479,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -1542,7 +1539,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -1601,7 +1598,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -1659,7 +1656,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -1703,7 +1700,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -1738,7 +1735,7 @@
       "money": false
      },
      "expires_at": "2026-11-30T09:00:00Z",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     }
    },
    "pair": {
@@ -1779,7 +1776,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "f43f27c85cef64be630c6eb972c2cd49ce26426075e6259df3909f502a7069ac"
+     "params_sha256": "046f50a4a9c9d7fbb94c01a7e04b8cde31599ee109febd8046f6cbdc5d1953f8"
     }
    },
    "pair": {
@@ -1820,7 +1817,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     }
    },
    "phone_list": [
@@ -1853,7 +1850,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "79edeac970d4b95236464101e279f54cd3e42a523b6d7784d7e61cc43d62f319"
+     "params_sha256": "249f416e68e304375060e0ec4c68fb7bbb1b7322f3d7297b4d200d13566b0355"
     }
    },
    "phone_list": [
@@ -1908,6 +1905,211 @@
    "result": "deliver"
   },
   {
+   "name": "subscriber cannot send a chat item",
+   "signed_in": "sub_partner001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "sub_partner001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged\n- ORCH-2511 merged",
+    "lang": "en"
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_sender"
+  },
+  {
+   "name": "ticket-scoped Always does not match the unhashed envelope ticket",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ],
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    }
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "grants": [
+    {
+     "id": "g_a1a1a1a1a1a1",
+     "sender": "ws_mgmtwks001",
+     "receiver": "ws_orchdev001",
+     "action": "start_ticket",
+     "scope": {
+      "of": "ticket",
+      "ticket": "t_nm391q"
+     },
+     "created_at": "2026-11-29T18:00:00Z",
+     "created_by": "human:Severin"
+    }
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "ask_person"
+  },
+  {
+   "name": "ticket-scoped Always matches the hashed command ticket",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st2",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test on Friday",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "ticket": {
+      "id": "t_nm391q",
+      "key": "ORCH-2535",
+      "owner": "ws_orchdev001"
+     },
+     "params_sha256": "051cfd16ea8df6006652e104be5ca0f21b8b941e6423eb16f8e67006ea7e6ccd"
+    }
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "grants": [
+    {
+     "id": "g_a1a1a1a1a1a1",
+     "sender": "ws_mgmtwks001",
+     "receiver": "ws_orchdev001",
+     "action": "start_ticket",
+     "scope": {
+      "of": "ticket",
+      "ticket": "t_nm391q"
+     },
+     "created_at": "2026-11-29T18:00:00Z",
+     "created_by": "human:Severin"
+    }
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "run"
+  },
+  {
+   "name": "command moved to another chat breaks the hash",
+   "signed_in": "ws_mgmtwks001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000000st1",
+    "from": "ws_mgmtwks001",
+    "to": "ws_orchdev001",
+    "chat": "c_dailyreports0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Management asks to start: Test the second server",
+    "command": {
+     "target": "ws_orchdev001",
+     "title": "Test the second server",
+     "task": "Run the switch-over test of the second server on Friday",
+     "limits": {
+      "money": false
+     },
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
+    },
+    "mentions": [
+     "ws_orchdev001"
+    ]
+   },
+   "pair": {
+    "ws_mgmtwks001>ws_orchdev001": [
+     "text",
+     "files",
+     "start",
+     "talk"
+    ],
+    "ws_fernscout1>ws_orchdev001": [
+     "text",
+     "delegate"
+    ],
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text"
+    ]
+   },
+   "grants": [
+    {
+     "id": "g_a1a1a1a1a1a1",
+     "sender": "ws_mgmtwks001",
+     "receiver": "ws_orchdev001",
+     "action": "start_ticket",
+     "scope": {
+      "of": "chat",
+      "chat": "c_dailyreports0001"
+     },
+     "created_at": "2026-11-29T18:00:00Z",
+     "created_by": "human:Severin"
+    }
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_params"
+  },
+  {
    "name": "webhook command refused by default",
    "signed_in": "webhook:wh_github0001",
    "message": {
@@ -1927,7 +2129,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "0d60519d8272882004300841e03447b71ac2664ce37777c20082d652c4d606e6"
+     "params_sha256": "720c0ea4994249992176d65d5110b5a9b43ae2df2e3c45fa635960e037db0644"
     }
    },
    "now": "2026-11-30T10:00:00Z",
@@ -1954,7 +2156,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -1973,7 +2175,7 @@
     "summary": "Allowed once",
     "decision": {
      "choice": "allow_once",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "human:Severin",
      "where": "workspace"
     }
@@ -2000,7 +2202,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -2019,7 +2221,7 @@
     "summary": "Always allowed in this chat",
     "decision": {
      "choice": "always",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "human:Severin",
      "where": "phone",
      "grant": {
@@ -2058,7 +2260,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -2077,7 +2279,7 @@
     "summary": "Allowed once",
     "decision": {
      "choice": "no",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "human:Severin",
      "where": "workspace"
     }
@@ -2104,7 +2306,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -2123,7 +2325,7 @@
     "summary": "Allowed once",
     "decision": {
      "choice": "allow_once",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "agent:claude",
      "where": "workspace"
     }
@@ -2155,7 +2357,7 @@
       "key": "ORCH-2535",
       "owner": "ws_orchdev001"
      },
-     "params_sha256": "c8c3efe67a01b2c20e9a8da6097ae0822922ab7ba7271a5ad77a5d513cd4da85"
+     "params_sha256": "051cfd16ea8df6006652e104be5ca0f21b8b941e6423eb16f8e67006ea7e6ccd"
     }
    },
    "decision": {
@@ -2171,7 +2373,7 @@
     "summary": "Allowed once",
     "decision": {
      "choice": "allow_once",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "human:Severin",
      "where": "workspace"
     }
@@ -2198,7 +2400,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -2217,7 +2419,7 @@
     "summary": "Allowed once",
     "decision": {
      "choice": "allow_once",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "human:Severin",
      "where": "workspace"
     }
@@ -2245,7 +2447,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -2291,7 +2493,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -2310,7 +2512,7 @@
     "summary": "Always allowed in this chat",
     "decision": {
      "choice": "always",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "human:Severin",
      "where": "phone",
      "grant": {
@@ -2349,7 +2551,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -2368,7 +2570,7 @@
     "summary": "Always allowed in this chat",
     "decision": {
      "choice": "always",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "human:Severin",
      "where": "phone",
      "grant": {
@@ -2408,7 +2610,7 @@
       "money": false
      },
      "expires_at": "2026-11-30T09:30:00Z",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     }
    },
    "decision": {
@@ -2424,7 +2626,7 @@
     "summary": "Allowed once",
     "decision": {
      "choice": "allow_once",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "human:Severin",
      "where": "workspace"
     }
@@ -2605,15 +2807,15 @@
    "deliveries": [
     {
      "id": "m_0000000000000st1",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     {
      "id": "m_0000000000000st1",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     {
      "id": "m_0000000000000st1",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     }
    ],
    "result": 1
@@ -2623,11 +2825,11 @@
    "deliveries": [
     {
      "id": "m_0000000000000st1",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     {
      "id": "m_0000000000000st2",
-     "params_sha256": "c8c3efe67a01b2c20e9a8da6097ae0822922ab7ba7271a5ad77a5d513cd4da85"
+     "params_sha256": "051cfd16ea8df6006652e104be5ca0f21b8b941e6423eb16f8e67006ea7e6ccd"
     }
    ],
    "result": 2
@@ -2791,7 +2993,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "f43f27c85cef64be630c6eb972c2cd49ce26426075e6259df3909f502a7069ac"
+     "params_sha256": "046f50a4a9c9d7fbb94c01a7e04b8cde31599ee109febd8046f6cbdc5d1953f8"
     }
    },
    "result": "new_request"
@@ -3065,7 +3267,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "f43f27c85cef64be630c6eb972c2cd49ce26426075e6259df3909f502a7069ac"
+     "params_sha256": "046f50a4a9c9d7fbb94c01a7e04b8cde31599ee109febd8046f6cbdc5d1953f8"
     }
    },
    "v1": {
@@ -3100,7 +3302,7 @@
      "limits": {
       "money": false
      },
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54"
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3"
     },
     "mentions": [
      "ws_orchdev001"
@@ -3114,7 +3316,7 @@
     "created_at": "2026-11-30T09:00:00Z",
     "type": "start",
     "body": {
-     "key": "ms-1323e55b10a2",
+     "key": "ms-676984e6d471",
      "text": "Run the switch-over test of the second server on Friday"
     }
    }
@@ -3143,7 +3345,7 @@
       "key": "ORCH-2535",
       "owner": "ws_orchdev001"
      },
-     "params_sha256": "c8c3efe67a01b2c20e9a8da6097ae0822922ab7ba7271a5ad77a5d513cd4da85"
+     "params_sha256": "051cfd16ea8df6006652e104be5ca0f21b8b941e6423eb16f8e67006ea7e6ccd"
     }
    },
    "v1": null
@@ -3171,7 +3373,7 @@
       "ws_mgmtwks001",
       "ws_orchdev001"
      ],
-     "params_sha256": "8eb738bc4f12a65edb7510afa5597c4e6be4df4ed9440b3a31539fcd3a655261"
+     "params_sha256": "f1581655fc600aaab0f06054ed68fe6cf8ca14266d7d2cbcd9678f410501fc75"
     }
    },
    "v1": null
@@ -3253,7 +3455,7 @@
     "summary": "Allowed once",
     "decision": {
      "choice": "allow_once",
-     "params_sha256": "1323e55b10a2670e3520de0a9e658cace5279c4671665d6e291acc60b42adf54",
+     "params_sha256": "676984e6d471af46311c4386f334cc492000ded8c90dd25ac51145fe8c941ed3",
      "by": "human:Severin",
      "where": "workspace"
     }
@@ -3473,7 +3675,7 @@
      "target": "ws_orchdev001",
      "title": "Winter routes show old dates",
      "task": "Please fix the dates.",
-     "params_sha256": "60bb7b34e1fcd48b3af2107f1de8329032bef9af48830db801ff376fc44aac7c"
+     "params_sha256": "f57666f41b191cbb49f06d65db9fe392ec19bb61e17f76789e066f62d480b328"
     }
    }
   },

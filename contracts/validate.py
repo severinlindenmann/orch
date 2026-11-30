@@ -1827,7 +1827,7 @@ def ms_rest(text, summary):
 
 def ms_params_sha(m):
     c = m["command"]
-    p = {"subtype": m["subtype"], "target": c["target"]}
+    p = {"subtype": m["subtype"], "target": c["target"], "chat": m["chat"]}
     for k in ("title", "task", "ticket", "members", "limits"):
         if k in c:
             p[k] = c[k]
@@ -1854,8 +1854,9 @@ def ms_grant_fits(g, sender, m, now):
     sc = g["scope"]
     if sc["of"] == "chat":
         return sc["chat"] == m["chat"]
-    if sc["of"] == "ticket":
-        return sc.get("ticket") == (m["command"].get("ticket") or m.get("ticket") or {}).get("id")
+    if sc["of"] == "ticket":  # only the hashed command.ticket counts, and only a ticket of the receiver
+        t = m["command"].get("ticket") or {}
+        return t.get("owner") == g["receiver"] and sc.get("ticket") == t.get("id")
     return True
 
 
@@ -1881,6 +1882,8 @@ def ms_authorize(c):
         elif kind == "webhook":
             if a not in c.get("webhook_actions", ["message"]):
                 return "refused_pair"
+        else:  # admin, sub_, phones or anything new: no chat item from them through this path
+            return "refused_sender"
     if m["kind"] != "command":
         return "deliver"
     cmd = m["command"]
@@ -1894,9 +1897,9 @@ def ms_authorize(c):
         return "run"
     if kind == "ph":
         return "run" if m["subtype"] in c.get("phone_rights", []) else "ask_person"
-    if kind == "webhook":
-        return "refused_pair"
-    return "ask_person"
+    if kind == "ws":
+        return "ask_person"
+    return "refused_pair"
 
 
 def ms_decide(c):

@@ -119,7 +119,7 @@
             "until": { "type": "string", "format": "date-time", "pattern": "Z$" }
           }
         },
-        "params_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the canonical JSON of {subtype, target, title, task, ticket, members, limits}; an Allow is bound to it (§5.3)." },
+        "params_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the canonical JSON of {subtype, target, chat, title, task, ticket, members, limits}; an Allow is bound to it (§5.3)." },
         "expires_at": { "type": "string", "format": "date-time", "pattern": "Z$" }
       }
     },
