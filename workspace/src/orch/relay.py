@@ -1111,6 +1111,7 @@ def send_text(
     (body.general, no ticket, only the ack and working updates). speak: body.speak.
     Chat texts carry body.by / via / day (chat-groups.md section 1): by = this workspace (its helper)
     unless sender is "you" (the person, from the dashboard), via = helper for an agent, else dashboard.
+    A plain text to another workspace carries body.via the same way (who wrote it, ORCH-2458).
     refs: cards for the History (local only, never on the wire)."""
     from orch import chat, phone_view
 
@@ -1128,6 +1129,10 @@ def send_text(
             actor = tickets.current_actor()
             body["by"] = "you" if sender == "you" else _cfg(root)["workspace"]
             body["via"] = via or ("helper" if actor.startswith("agent:") else tickets.PERSON_VIA)
+    if to.startswith("ws_") and not general and not update:
+        # ORCH-2458: a text to another workspace says who wrote it (body.via, relay-api.md "Who wrote a text"):
+        # the receiver's Chat shows a person's long text as written and folds only a helper's
+        body["via"] = via or ("helper" if tickets.current_actor().startswith("agent:") else tickets.PERSON_VIA)
     if speak:
         body["speak"] = speak
     if update:
