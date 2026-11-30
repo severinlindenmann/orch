@@ -23,15 +23,20 @@ const tcHash = id => '#chat/' + encodeURIComponent(String(id || ''));
 // Today's time as "14:19", an older one as its day, with a time inside a thread (the list stays one short word).
 const tcToday = at => at && chatLocalDay(new Date(at)) === chatLocalDay(new Date(state?.now || Date.now()));
 const tcWhen = (at, inThread = false) => !at ? '' : tcToday(at) && window.UI?.clock ? window.UI.clock(at) : inThread ? time(at) : date(at);
+function tcRowStatus(r) {
+  const t = ticketOf(r.id);
+  return t ? statusWord(shown(t)) : clean(r.status || '');
+}
 function tcRow(r) {
-  const unread = tcUnread(r), last = chatPreview(tcPlain(r.last?.text));
+  // the writer's own short line when the last message has one (as on the phone's list), else its first line
+  const unread = tcUnread(r), last = clean(r.last?.summary || '') || chatPreview(tcPlain(r.last?.text));
   return h('button', {type:'button', className:'chat-list-row', 'data-chat-action':'select-ticket', 'data-id':r.id, 'data-key':'row-' + r.id,
     'aria-current':chatUi.open === r.id ? 'true' : null},
-    h('span', {className:'avatar chat-avatar chat-ticket-pic', 'aria-hidden':'true'}, iconEl('ticket')),
     h('span', {className:'chat-row-text'}, chatText('strong', '', r.title || r.key),
-      // "Needs you" is written in the row (option A), with what it is about
-      r.open_questions ? chatText('small', 'chat-row-preview chat-needs-you', ['Needs you', last].filter(Boolean).join(' · '))
-        : chatText('small', 'chat-row-preview', last || r.key)),
+      // approved draft A (ORCH-2538): the key and where it stands, then the last message, as on the phone
+      h('small', {className:'chat-row-preview'}, r.key ? r.key + ' · ' : '',
+        chatText('span', r.open_questions ? 'chat-needs-you' : '', r.open_questions ? 'Waiting for your answer' : tcRowStatus(r))),
+      last ? chatText('small', 'chat-row-preview', last) : null),
     h('span', {className:'chat-row-time'}, tcWhen(r.last_at), unread ? h('span', {className:'count', 'aria-label':unread + ' unread'}, unread) : null));
 }
 // The list: your helper on top, then "Tickets", then the workspace chats chat.js draws.
@@ -68,11 +73,16 @@ chatBadge = function () {
 function tcItems(t) {
   const lines = array(t.history).filter(e => e && e.in_chat === true && typeof e.text === 'string' && e.text.trim())
     .map((e, i) => ({kind:'line', at:e.at, key:e.id || 'h-' + i + '-' + (e.at || ''), e}));
-  const asks = array(t.questions).filter(q => q && typeof q.text === 'string' && (q.kind == null || q.kind === 'plain'));
+  // a plain question, and the owner cards of another workspace's request or task (ORCH-2575 router; owner 30 Nov)
+  const asks = array(t.questions).filter(q => q && typeof q.text === 'string' && (q.kind == null || ['plain', 'relay:request', 'relay:allow'].includes(q.kind)));
   const asked = asks.map(q => ({kind:'question', at:q.asked_at || t.updated_at, key:'q-' + q.id, q, e:{by:'helper', at:q.asked_at}}));
   const answers = asks.filter(q => q.answer != null && !q.taken_back)
     .map(q => ({kind:'answer', at:q.answered_at || q.asked_at || t.updated_at, key:'a-' + q.id, q, e:{by:q.answered_by, at:q.answered_at}}));
-  return [...lines, ...asked, ...answers, ...tcMemberEvents(t)].sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
+  // a question that no longer matters (taken back, the ticket moved on): one plain line, never an open card
+  const gone = asks.filter(q => q.answer == null && q.taken_back)
+    .map(q => ({kind:'event', at:q.taken_back.at || q.asked_at || t.updated_at, key:'gone-' + q.id,
+      text:'No longer needed: ' + clean(q.text) + (q.taken_back.reason ? ' · ' + clean(q.taken_back.reason) : '')}));
+  return [...lines, ...asked.filter(x => !x.q.taken_back || x.q.answer != null), ...answers, ...gone, ...tcMemberEvents(t)].sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
 }
 // Who wrote a line: the person ("You", or the name typed on the dashboard, marked not signed in), else the helper.
 // With other workspaces in the chat (team chat step 2) each line also names its workspace: a member's helper writes
@@ -94,13 +104,14 @@ function tcLineShell(item, previous, g, ...body) {
   const near = previous && Math.abs((Date.parse(item.at) || 0) - (Date.parse(previous.at) || 0)) < TC_GROUP_MS;
   const grouped = prev && near && prev.mine === who.mine && prev.name === who.name && prev.typed === who.typed && previous.kind !== 'question' && previous.kind !== 'event' && item.kind !== 'answer';
   const label = who.mine ? (who.typed ? who.typed + ' (not signed in)' : 'You') : who.name;
-  return h('article', {className:'thread-line' + (grouped ? ' cont' : ''), 'data-key':'message-' + item.key, 'data-message-id':e.id || null, tabindex:'-1'},
+  // draft A: a bubble; your own on the right without a name (a typed name still shows), others with their name
+  const named = !grouped && (!who.mine || who.typed);
+  return h('article', {className:'thread-line msg-row' + (who.mine ? ' mine' : '') + (grouped ? ' cont' : ''), 'data-key':'message-' + item.key, 'data-message-id':e.id || null, tabindex:'-1'},
     chatAvatar(who.mine ? (who.typed || 'You') : who.member || (who.name === CHAT_HELPER ? 'Helper' : who.name), !!who.helper),
-    h('div', {className:'thread-line-body'},
-      grouped ? null : h('div', {className:'thread-line-head', 'data-key':'who-' + item.key}, label,
-        who.ws ? chatText('span', 'chat-ws-label', who.ws) : null,
-        chatText('span', 'meta', [tcWhen(e.at, true), e.via === 'phone' ? 'from your phone' : ''].filter(Boolean).join(' · '))),
-      ...body));
+    h('div', {className:'msg-bubble' + (item.kind === 'question' && body.some(b => b?.attrs?.['data-question'] || b?.dataset?.question) ? ' is-card' : '')},
+      named ? h('div', {className:'thread-line-head msg-from', 'data-key':'who-' + item.key}, label, who.ws ? chatText('span', 'chat-ws-label meta', who.ws) : null) : null,
+      ...body,
+      chatText('span', 'msg-time', [e.via === 'phone' ? 'from your phone' : '', tcWhen(e.at, true)].filter(Boolean).join(' · '))));
 }
 function tcLine(item, previous, g = null) {
   // O-19 (owner, 28 Nov; chat.js chatBody): a helper's long line is a short entry with Open message, a person's stays as written
@@ -113,67 +124,140 @@ function tcQuestion(t, item, previous, g = null) {
   // the kit's question card, mounted by the page after drawing (app.js mounts every [data-question] host)
   return tcLineShell(item, previous, g, h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}));
 }
+// Where a question was answered (message-standard.md §6.2): the same words on the phone and here.
+function tcAnsweredWhere(q) {
+  const via = String(q?.via || '');
+  return via === 'phone' ? 'Answered on the phone' : via === 'relay' ? 'Answered in another workspace' : 'Answered in the workspace';
+}
 function tcAnswer(item, previous, g = null) {
   const q = item.q;
-  return tcLineShell(item, previous, g, chatText('div', 'thread-line-text', q.answer), chatText('p', 'meta', 'Answer to: ' + clean(q.text)));
+  return tcLineShell(item, previous, g, chatText('div', 'thread-line-text', q.answer),
+    chatText('p', 'meta', tcAnsweredWhere(q) + ' · ' + clean(q.text)));
 }
 function tcHeader(t) {
   const g = tcGroupOf(t), others = tcOthers(g).length;
   const who = !others ? 'You and your helper' : others === 1 ? 'You and one other workspace' : 'You and ' + others + ' other workspaces';
+  const waiting = tcStatusWord(t) === 'Waiting for your answer';
+  // draft A: one line of title, the key and who is in it under it, where it stands on the right; small icon buttons
   return h('header', {className:'chat-thread-head', 'data-key':'thread-head'},
     h('div', {className:'chat-head-top'}, chatButton('‹ Chats', 'back', {className:'chat-button chat-back'}),
       h('span', {className:'avatar chat-avatar chat-ticket-pic', 'aria-hidden':'true'}, iconEl('ticket')),
-      h('div', {className:'chat-head-text'}, h('h2', {'data-key':'chat-title', tabindex:'-1'}, clean(t.title)),
+      h('div', {className:'chat-head-text'}, h('h2', {'data-key':'chat-title', tabindex:'-1', title:clean(t.title)}, clean(t.title)),
         chatText('p', 'chat-head-meta', [t.key || '', who].filter(Boolean).join(' · '))),
-      tcCanAdd(t) ? chatButton('+ Add', 'ticket-add', {className:'btn outline sm', 'data-key':'ticket-chat-add', 'aria-label':'Add a workspace to this chat', 'aria-haspopup':'dialog'}) : null,
-      h('a', {className:'btn outline sm', href:href(t.id), 'data-key':'ticket-chat-open-ticket'}, 'Open the ticket')),
-    others ? tcChips(g) : null);
+      chatText('span', 'status-word' + (waiting ? ' warn' : ''), tcStatusWord(t)),
+      tcCanAdd(t) ? h('button', {type:'button', className:'btn ghost icon sm', 'data-chat-action':'ticket-add', 'data-key':'ticket-chat-add', 'aria-label':'Add a workspace to this chat', title:'Add a workspace to this chat', 'aria-haspopup':'dialog'}, iconEl('plus')) : null,
+      h('a', {className:'btn ghost icon sm', href:href(t.id), 'data-key':'ticket-chat-open-ticket', 'aria-label':'Open the ticket', title:'Open the ticket'}, iconEl('external'))));
 }
 function tcComposer(t) {
   if (snapshot) return chatText('p', 'chat-readonly', 'This is a shared copy.');
   if (['done', 'dropped'].includes(t.status)) return chatText('div', 'chat-archive-banner', 'This ticket is closed · you can read, not reply');
   const shared = tcShared(tcGroupOf(t));
   // the one message box (option A); into a group no files (they go through the ticket page)
+  const names = shared ? tcOthers(tcGroupOf(t)).map(m => '@' + clean(m.name)).filter(n => n.length > 1) : [];
   return h('div', {className:'chat-composer-area', 'data-key':'composer-' + t.id},
-    chatBox(t.id, {label:shared ? 'Message everyone in this chat' : 'Message your helper about this ticket', attach:!shared, max:2000}));
+    // draft A: one row (Attach, the words, Send), not a tall box
+    chatBox(t.id, {label:shared ? 'Message everyone in this chat' : 'Message your helper about this ticket', attach:!shared, max:2000, layout:'row'}),
+    names.length ? chatText('p', 'meta', 'Type ' + names.join(' or ') + ' to ask that workspace\'s helper.') : null);
 }
 function tcThread(t) {
   const items = tcItems(t), g = tcGroupOf(t);
   return h('div', {className:'chat-main', 'data-key':'ticket-chat-' + t.id}, tcHeader(t),
     h('div', {className:'chat-log', 'data-key':'log-' + t.id, role:'log', 'aria-live':'polite', 'aria-label':'Ticket chat'},
-      items.length ? items.map((item, i) => fragment(item.at && (!items[i - 1]?.at || chatDayWord(items[i - 1].at) !== chatDayWord(item.at)) ? chatDayLine(chatDayWord(item.at), item.key) : null, item.kind === 'line' ? tcLine(item, items[i - 1], g) : item.kind === 'answer' ? tcAnswer(item, items[i - 1], g) : item.kind === 'event' ? chatText('div', 'chat-system', item.text) : tcQuestion(t, item, items[i - 1], g)))
+      items.length ? items.map((item, i) => fragment(item.at && (!items[i - 1]?.at || chatDayWord(items[i - 1].at) !== chatDayWord(item.at)) ? chatDayLine(chatDayWord(item.at), item.key) : null, item.kind === 'line' ? tcLine(item, items[i - 1], g) : item.kind === 'answer' ? tcAnswer(item, items[i - 1], g) : item.kind === 'event' ? chatText('div', 'chat-system sys-line', item.text) : tcQuestion(t, item, items[i - 1], g)))
         : chatText('p', 'chat-empty', 'No messages yet. Write to your helper below.')),
     typeof browsePeekHost === 'function' ? browsePeekHost(t.id, 'chat') : null,  // the helper's browser, small and live (ORCH-1494)
     tcComposer(t));
 }
 
-// The ticket beside the chat (the draft's right column; below the chat on a narrow screen): everyone in the chat sees it.
-function tcPanelSection(title, key, ...body) {
-  return h('section', {className:'stack', 'data-key':'ticket-chat-' + key}, h('h3', {}, title), ...body);
+// Chat info (approved draft A, ORCH-2538; message-standard.md §9): the chat's title and state, its media, files and
+// links, who is in it, who may do what here (each Always with Take back), money always asks, the one private-link
+// sentence; then the ticket's Done when, tasks and decisions lower down.
+const TC_MEDIA = new Set(['picture', 'video', 'audio']);
+function tcSharedItems(t) {
+  const items = typeof resultsItems === 'function' ? resultsItems(t, null).filter(it => it.type !== 'text') : [];
+  return {media:items.filter(it => TC_MEDIA.has(it.type)), files:items.filter(it => !TC_MEDIA.has(it.type) && it.type !== 'link' && it.type !== 'pr'),
+    links:items.filter(it => it.type === 'link' || it.type === 'pr')};
 }
-function tcDecided(t) {
-  const rows = array(t.questions).filter(q => q && q.answer != null && !q.taken_back);
-  return tcPanelSection('Decided', 'decided', rows.length ? rows.map(q => h('div', {className:'card-row', 'data-key':'decided-' + q.id},
-    h('div', {className:'grow'}, h('p', {}, clean(q.answer)), h('p', {className:'meta'}, [clean(q.text), (typeof chatDmName === 'function' && chatDmName(q.answered_by)) || name(q.answered_by), date(q.answered_at)].filter(Boolean).join(' · ')))))
-    : h('p', {className:'meta'}, 'Nothing decided yet.'));
+function tcSharedBlock(t) {
+  const groups = tcSharedItems(t), total = groups.media.length + groups.files.length + groups.links.length;
+  const tab = ['media', 'files', 'links'].includes(chatUi.infoTab) ? chatUi.infoTab : 'media';
+  const words = {media:['Media', 'No media in this chat yet.'], files:['Files', 'No files in this chat yet.'], links:['Links', 'No links in this chat yet.']};
+  const list = groups[tab];
+  return h('section', {'data-key':'ticket-chat-shared'}, h('h3', {className:'info-label'}, 'Media, links and files · ' + total),
+    h('div', {className:'segmented info-tabs', role:'group', 'aria-label':'Media, links and files'}, ['media', 'files', 'links'].map(k =>
+      h('button', {type:'button', className:'btn sm', 'aria-pressed':String(k === tab), 'data-chat-action':'info-tab', 'data-tab':k, 'data-key':'info-tab-' + k}, words[k][0]))),
+    list.length ? h('div', {className:'info-card'}, list.slice(0, 12).map(it => h('a', {className:'info-row', href:it.href || it.download || href(t.id),
+      target:it.href && /^https:/.test(it.href) ? '_blank' : null, rel:it.href && /^https:/.test(it.href) ? 'noopener noreferrer' : null, 'data-key':'shared-' + it.key},
+      h('span', {className:'info-tile', 'aria-hidden':'true'}, iconEl(it.type === 'link' || it.type === 'pr' ? 'link' : it.type === 'picture' ? 'image' : 'file')),
+      h('span', {className:'grow'}, clean(it.title || it.name), it.meta ? chatText('span', 'meta', it.meta) : null))))
+      : chatText('p', 'meta', words[tab][1]));
 }
-function tcWork(t) {
-  const kids = window.DashHelpers.childrenOf(tickets(), t);
-  if (kids.length) return tcPanelSection('Sub-tickets', 'parts', kids.map(k => h('a', {className:'card-row', href:href(k.id), 'data-key':'part-' + k.id},
-    h('span', {className:'grow'}, clean(k.title)), statusChip(k))));
-  const tasks = array(t.checklist);
-  if (!tasks.length) return null;
-  const done = tasks.filter(window.DashHelpers.resolved).length;
-  return tcPanelSection('Tasks', 'tasks', h('p', {className:'meta'}, done + ' of ' + tasks.length + ' done'),
-    tasks.map((c, i) => h('div', {className:'card-row', 'data-key':'task-' + (c.id || i)}, h('span', {className:'grow'}, clean(c.text)), c.done ? chip('Done', 'success') : c.wont_do ? chip("Won't do") : null)));
+// Who may do what here: per other workspace in the chat, what it may do without asking. An Always shows who gave it
+// and when, with Take back (a signed-in person's own click); everything else asks first. Money never has an Always.
+function tcMembersWs(t) {
+  const g = tcGroupOf(t), seen = new Map();
+  tcOthers(g).forEach(m => seen.set(m.ws, {ws:m.ws, name:clean(m.name)}));
+  const from = t?.ext?.relay?.from;
+  if (typeof from === 'string' && /^ws_[a-z0-9]{10}$/.test(from) && !seen.has(from)) {
+    const c = chatDm.contacts.find(x => x?.ws === from);
+    seen.set(from, {ws:from, name:clean(c?.name) || 'A workspace'});
+  }
+  return [...seen.values()];
+}
+function tcRights(t) {
+  const rows = tcMembersWs(t).map(m => {
+    const contact = chatDm.contacts.find(c => c?.ws === m.ws), always = chatObjects(contact?.always);
+    const tasks = always.find(a => a.kind === 'delegate'), start = always.find(a => a.kind === 'start');
+    const given = tasks || start, words = tasks && start ? 'may give you tasks and start work here without asking you' : tasks ? 'may give you tasks here without asking you' : start ? 'may start work here without asking you' : 'asks you before it starts something here';
+    return h('div', {className:'info-row', 'data-key':'right-' + m.ws}, chatAvatar(m, true),
+      h('span', {className:'grow'}, h('strong', {}, m.name), ' ' + words,
+        given ? chatText('span', 'meta', ['Always', given.by ? 'given by ' + name(given.by) : '', given.at ? date(given.at) : ''].filter(Boolean).join(' · ')) : null,
+        // under the line, so the sentence keeps its width (draft A)
+        given && !snapshot ? h('button', {type:'button', className:'btn outline sm', 'data-chat-action':'take-back', 'data-ws':m.ws, 'data-key':'take-back-' + m.ws,
+          'aria-label':'Take back: ' + m.name + ' asks you again'}, 'Take back') : null));
+  });
+  return h('section', {'data-key':'ticket-chat-rights'}, h('h3', {className:'info-label'}, 'Who may do what here'),
+    h('div', {className:'info-card'}, ...rows,
+      h('div', {className:'info-row', 'data-key':'right-money'}, h('span', {className:'info-tile', 'aria-hidden':'true'}, iconEl('lock')),
+        h('span', {className:'grow'}, h('strong', {}, 'Spending money'), ' always asks you'))));
+}
+async function tcTakeBack(ws) {
+  const contact = chatDm.contacts.find(c => c?.ws === ws), n = clean(contact?.name) || 'this workspace';
+  if (await chatOperation('contact.take_back', {peer:ws}, 'Could not take it back.')) {
+    window.orch.toast('Taken back. ' + n + ' asks you again before it starts something here.', 'ok');
+    chatDmLoad(true);
+  }
+  render();
+}
+// The whole of a long message on the right of a wide chat (Details), in place of the chat info until Close.
+function tcReader() {
+  const m = chatUi.reader ? chatShort.get(chatUi.reader) : null;
+  if (!m) return null;
+  const text = String(m.text ?? '').replace(/!\[([^\]]*)\]\([^)\s]+\)/g, '$1');  // a picture link is its words: nothing is fetched
+  return h('aside', {className:'pane-side msg-reader', 'aria-label':'Details', 'data-key':'ticket-chat-reader'},
+    h('div', {className:'msg-reader-head'}, h('h3', {tabindex:'-1', 'data-key':'reader-title'}, 'Details'),
+      chatButton('Close', 'reader-close', {className:'btn outline sm', 'data-key':'reader-close'})),
+    chatText('p', 'meta', [m.who, m.when, chatReadTime(text)].map(x => clean(x || '')).filter(Boolean).join(' · ')),
+    m.summary ? h('div', {className:'msg-summary'}, m.summary) : null,
+    h('div', {className:'msg-reader-body chat-message-text', role:'document', 'data-key':'reader-body'},
+      window.FileViewer?.renderMd ? window.FileViewer.renderMd(text, {name:'message.md', tid:'', kind:''}) : chatText('div', 'preserve-lines', text)));
+}
+function tcStatusWord(t) {
+  const asks = array(t.questions).some(q => q && q.answer == null && !q.taken_back);
+  return asks ? 'Waiting for your answer' : statusWord(shown(t));
 }
 function tcPanel(t, hidden = false) {
-  return h('aside', {className:'pane-side', 'aria-label':'The ticket', 'data-key':'ticket-chat-panel', hidden},
-    h('div', {className:'stack'}, h('p', {className:'meta'}, 'The ticket · everyone in this chat sees it'),
-      h('h3', {}, h('a', {href:href(t.id), 'data-key':'ticket-chat-panel-title'}, [t.key, clean(t.title)].filter(Boolean).join(' · '))),
-      t.description ? h('p', {className:'preserve-lines'}, clean(t.description)) : null),
-    t.done_when ? tcPanelSection('Done when', 'done-when', h('p', {}, clean(t.done_when))) : null,
-    tcWork(t), tcDecided(t), tcInfo(t));
+  if (!hidden && chatUi.reader && chatShort.has(chatUi.reader)) return tcReader();
+  const waiting = tcStatusWord(t) === 'Waiting for your answer';
+  // draft A: the chat on top, centred; then media, who is in it, who may do what, money; the one private-link line
+  return h('aside', {className:'pane-side', 'aria-label':'Chat info', 'data-key':'ticket-chat-panel', hidden},
+    h('p', {className:'eyebrow'}, 'Chat info'),
+    h('div', {className:'info-hero'}, h('span', {className:'avatar chat-ticket-pic', 'aria-hidden':'true'}, iconEl('ticket')),
+      h('h3', {}, h('a', {href:href(t.id), 'data-key':'ticket-chat-panel-title'}, clean(t.title))),
+      chatText('p', '', [t.key, chatWorkspace()].filter(Boolean).join(' · ')),
+      chatText('p', 'status-word' + (waiting ? ' warn' : ''), tcStatusWord(t))),
+    tcSharedBlock(t), tcInfo(t), tcRights(t),
+    h('p', {className:'info-foot'}, iconEl('lock'), h('span', {}, 'Only people in this chat can open what is shared here.')));
 }
 
 const tcPageWithoutTickets = chatPage;
@@ -201,7 +285,7 @@ async function tcMarkRead(id) {
 function tcSelect(id) {
   if (!tcId(id)) return;
   chatUi.agentConversation = false; chatUi.newConversation = false;
-  chatUi.open = id; chatUi.day = null; chatUi.listOpen = false; chatUi.sheet = null; chatUi.menu = false;
+  chatUi.open = id; chatUi.day = null; chatUi.listOpen = false; chatUi.sheet = null; chatUi.menu = false; chatUi.reader = null;
   history.replaceState(null, '', tcHash(id));
   render(); chatFocus('[data-key="chat-title"]');
   tcMarkRead(id); tcContacts();
@@ -211,7 +295,9 @@ chatClick = async function (event) {
   const control = event.target.closest('[data-chat-action]');
   if (control && !control.disabled && control.dataset.chatAction === 'select-ticket') return tcSelect(control.dataset.id);
   if (control && !control.disabled && control.dataset.chatAction === 'ticket-add' && tcOpen()) return tcAddDialog(tcOpen());
-  if (control && control.dataset.chatAction === 'ticket-info') return tcInfoFocus();
+  if (control && control.dataset.chatAction === 'info-tab') { chatUi.infoTab = control.dataset.tab; return render(); }
+  if (control && control.dataset.chatAction === 'reader-close') { chatUi.reader = null; return render(); }
+  if (control && !control.disabled && control.dataset.chatAction === 'take-back') { control.disabled = true; return tcTakeBack(control.dataset.ws); }
   if (control && !control.disabled && ['select', 'select-dm', 'history'].includes(control.dataset.chatAction) && tcId(chatUi.open)) history.replaceState(null, '', '#chat');
   return tcClickWithoutTickets(event);
 };
@@ -234,10 +320,25 @@ chatSend = async function () {
 // The one send of a ticket chat line ({ok, text}), for the Chats page and Review's side panel (ORCH-2185): into a
 // shared chat everyone gets it (orch relay group say --dashboard, a line on the ticket too, no files); else files go
 // onto the ticket first (ticket.attach), the words name them, and a helper starts when none was there to read it.
+// @ in a shared chat (chat-groups v2 §6, message-standard.md §5.9): "@Kitchen" (or "@Kitchen helper") asks that
+// workspace's helper; the names are matched against the chat's members only, each once.
+// A name counts only as a whole name ("@Ann" never picks "Anna"); the longest name is tried first and its words are
+// taken out, so "@Anna Bank" is not also "@Anna".
+function tcMentions(t, typed) {
+  let text = String(typed || '').toLowerCase();
+  const out = [], esc = v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const members = tcOthers(tcGroupOf(t)).map(m => ({ws:m.ws, n:clean(m.name).toLowerCase()})).filter(m => m.n).sort((a, b) => b.n.length - a.n.length);
+  for (const m of members) {
+    const rx = new RegExp('@' + esc(m.n) + '(?![\\p{L}\\p{N}_-])', 'gu');
+    if (rx.test(text)) { if (!out.includes(m.ws)) out.push(m.ws); text = text.replace(rx, ' '); }
+  }
+  return out;
+}
 async function tcSay(t, typed, files = []) {
   const id = t.id;
   if (tcShared(tcGroupOf(t)) && !tcGroupOf(t).closed) {
-    const ok = await chatOperation('group.say', {ticket:id, text:typed}, 'Could not send your message.');
+    const to = tcMentions(t, typed);
+    const ok = await chatOperation('group.say', {ticket:id, text:typed, ...(to.length ? {to} : {})}, 'Could not send your message.');
     return ok ? {ok:true, text:''} : {ok:false, text:'Not sent. Try again.'};
   }
   let text = typed;
@@ -332,47 +433,32 @@ function tcMemberEvents(t) {
   return out;
 }
 
-// The header's member chips (the draft: "Marketing you + helper", "Sales helper"); a click goes to In this chat.
-function tcChips(g) {
-  const own = chatWorkspace();
-  return h('button', {type:'button', className:'chat-member-chips chat-button', 'data-chat-action':'ticket-info', 'data-key':'ticket-chat-chips',
-    'aria-label':'In this chat: you, ' + [own, ...tcOthers(g).map(m => clean(m.name))].map(tcHelperName).join(', ')},
-    h('span', {className:'chat-member-chip', 'data-key':'chip-own'}, chatAvatar(own), own + ' · you and helper'),
-    tcOthers(g).map(m => h('span', {className:'chat-member-chip', 'data-key':'chip-' + m.ws}, chatAvatar(m, true), tcHelperName(m.name))));
-}
-function tcInfoFocus() {
-  const box = document.querySelector('[data-key="ticket-chat-info"]');
-  if (!box) return;
-  box.scrollIntoView({block:'nearest', behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
-  box.querySelector('h3')?.focus({preventScroll:true});
-}
-
 // Older orch: a member that reported no chat groups version 2 gets no @ routing (chat-groups.md v2). Only said once
 // any member reported a version, so a group from before version 2 is not all marked.
 function tcOlder(g, m) {
   const told = chatObjects(g.members).some(x => !x.host && Number.isInteger(x.chat_groups));
   return told && !m.host && !(Number(m.chat_groups) >= 2);
 }
-// Chat info beside the chat: who is in it, who added whom and when, Remove (only the ticket's workspace can).
+// Who is in the chat (draft A's list): Add on top (only the ticket's workspace adds), you, your helper ("started
+// here"), every other workspace with who added it and Remove; the ones that left under it in one line.
 function tcInfo(t) {
-  const g = tcGroupOf(t);
-  if (!g || !chatObjects(g.members).some(m => !m.host)) return null;
-  const own = chatWorkspace(), closed = snapshot || g.closed || ['done', 'dropped'].includes(t.status);
-  const past = chatObjects(g.members).filter(m => !m.host && m.left_at);
-  const row = (key, avatar, title, meta, ...extra) => h('div', {className:'card-row', 'data-key':key}, avatar,
-    h('div', {className:'grow'}, h('p', {}, title), meta ? h('p', {className:'meta'}, meta) : null), ...extra);
-  return h('section', {className:'stack', 'data-key':'ticket-chat-info'}, h('h3', {tabindex:'-1'}, 'In this chat'),
-    row('info-you', chatAvatar('You'), 'You', own + ' · this ticket lives here'),
-    row('info-helper', chatAvatar(own, true), tcHelperName(own), own),
-    tcOthers(g).map(m => {
-      const by = tcByWord(m.added_by, g);
-      return row('info-' + m.ws, chatAvatar(m, true), tcHelperName(m.name),
-        [clean(m.name), (by ? 'added by ' + by : 'joined') + (m.joined_at ? ' ' + date(m.joined_at) : '')].join(' · '),
-        tcOlder(g, m) ? chip('older orch') : null,
-        closed ? null : h('button', {type:'button', className:'btn outline sm', 'data-key':'remove-' + m.ws, 'aria-label':'Remove ' + clean(m.name) + ' from this chat'}, 'Remove'));
-    }),
-    past.length ? h('p', {className:'meta', 'data-key':'info-past'}, 'Earlier: ' + past.map(m => clean(m.name) + ' ' + (m.reason === 'left' ? 'left' : 'removed') + (m.left_at ? ' ' + date(m.left_at) : '')).join(' · ')) : null,
-    h('p', {className:'meta'}, 'The ticket lives in ' + own + '. Others write here; only ' + own + ' changes the ticket and who is in this chat.'));
+  const g = tcGroupOf(t), own = chatWorkspace(), closed = snapshot || !!g?.closed || ['done', 'dropped'].includes(t.status);
+  const others = tcOthers(g), past = chatObjects(g?.members).filter(m => !m.host && m.left_at);
+  const row = (key, avatar, title, meta, ...extra) => h('div', {className:'info-row', 'data-key':key}, avatar,
+    h('span', {className:'grow'}, title, meta ? chatText('span', 'meta', meta) : null), ...extra);
+  return h('section', {'data-key':'ticket-chat-info'}, h('h3', {className:'info-label', tabindex:'-1'}, (2 + others.length) + ' in this chat'),
+    h('div', {className:'info-card'},
+      tcCanAdd(t) ? h('button', {type:'button', className:'info-row add', 'data-chat-action':'ticket-add', 'data-key':'info-add', 'aria-haspopup':'dialog'},
+        h('span', {className:'info-tile', 'aria-hidden':'true'}, iconEl('plus')), h('span', {className:'grow'}, 'Add a workspace')) : null,
+      row('info-you', chatAvatar('You'), 'You', 'Person · that is you'),
+      row('info-helper', chatAvatar(own, true), tcHelperName(own), own + ' · started here'),
+      others.map(m => {
+        const by = tcByWord(m.added_by, g);
+        return row('info-' + m.ws, chatAvatar(m, true), tcHelperName(m.name),
+          [clean(m.name), (by ? 'added by ' + by : 'joined') + (m.joined_at ? ' ' + date(m.joined_at) : ''), tcOlder(g, m) ? 'older orch' : ''].filter(Boolean).join(' · '),
+          closed ? null : h('button', {type:'button', className:'btn outline sm', 'data-key':'remove-' + m.ws, 'aria-label':'Remove ' + clean(m.name) + ' from this chat'}, 'Remove'));
+      })),
+    past.length ? h('p', {className:'meta', 'data-key':'info-past'}, 'Earlier: ' + past.map(m => clean(m.name) + ' ' + (m.reason === 'left' ? 'left' : 'removed') + (m.left_at ? ' ' + date(m.left_at) : '')).join(' · ')) : null);
 }
 // Remove asks once (no typed word): what it already got stays with it.
 function tcRemove(t, ws) {

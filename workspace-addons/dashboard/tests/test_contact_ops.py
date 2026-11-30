@@ -34,6 +34,17 @@ def test_accept_and_withdraw_build_one_fixed_argv():
     assert argv[-2:] == ["--", "ws_abcdefghij"]
     argv = actions.build_argv("contact.withdraw", {"peer": "ph_abcdefghij"})
     assert argv[:3] == ["relay", "contacts", "withdraw"] and argv[-2:] == ["--", "ph_abcdefghij"]
+    argv = actions.build_argv("contact.take_back", {"peer": "ws_abcdefghij", "kind": "delegate"})
+    assert argv[:3] == ["relay", "contacts", "take-back"] and "--kind=delegate" in argv
+    assert argv[-2:] == ["--", "ws_abcdefghij"]
+
+
+@pytest.mark.parametrize(
+    "args", [{"peer": "ph_abcdefghij"}, {"peer": "ws_abcdefghij", "kind": "money"}, {"peer": "--kind"}]
+)
+def test_take_back_refuses_a_phone_an_unknown_kind_or_a_flag(args):
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("contact.take_back", args)
 
 
 @pytest.mark.parametrize(
@@ -57,7 +68,7 @@ class _R:
     returncode, stdout, stderr = 0, json.dumps({"peer": "ws_abcdefghij", "state": "accepted"}), ""
 
 
-@pytest.mark.parametrize("op", ["contact.accept", "contact.withdraw"])
+@pytest.mark.parametrize("op", ["contact.accept", "contact.withdraw", "contact.take_back"])
 def test_only_a_signed_in_person_and_with_a_one_time_grant(ws, monkeypatch, op):
     from orch import renew
     from orch.pagesession import SELF

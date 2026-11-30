@@ -105,8 +105,8 @@ def test_an_answer_given_in_orch_closes_the_phone_card_once(proj, run, conn):  #
     assert len(got) == 1
     _only_fields(got[0])
     assert got[0]["body"] == {
-        "text": "Taken back: Answered in orch",
-        "taken_back": {"reason": "Answered in orch"},
+        "text": "Taken back: Answered in the workspace",
+        "taken_back": {"reason": "Answered in the workspace"},
     }
     assert got[0]["reply_to"] == _question_mid(conn, tid) and got[0]["ticket"] == tid
     assert "XLSX" not in json.dumps(got[0])  # never the answer
@@ -119,7 +119,7 @@ def test_the_inbox_pull_closes_it_without_a_direct_call(proj, run, conn):  # noq
     _ask(run, tid)
     assert run("answer", tid, "q1", "CSV", "--by", "human:me")[0] == 0
     assert run("relay", "inbox")[0] == 0  # every pull syncs the phone views, this sweep included
-    assert [m["body"]["taken_back"]["reason"] for m in _closed(conn)] == ["Answered in orch"]
+    assert [m["body"]["taken_back"]["reason"] for m in _closed(conn)] == ["Answered in the workspace"]
 
 
 def test_a_phone_answer_sends_nothing_back(proj, run, conn):  # noqa: F811
@@ -287,7 +287,7 @@ def test_a_retry_after_an_unclear_failure_sends_the_same_message(proj, run, conn
     assert len(raws) == 2
     first, again = raws
     assert again == first  # the relay hashes the whole message
-    assert first["body"]["taken_back"]["reason"] == "Answered in orch"
+    assert first["body"]["taken_back"]["reason"] == "Answered in the workspace"
     assert relay.sync_closed(proj, now=1000.0 + 2 * relay.CLOSE_RETRY + 2) == []
     assert len(raws) == 2
 

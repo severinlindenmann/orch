@@ -1,14 +1,14 @@
 // Another workspace in a ticket chat (team chat step 2, ORCH-1174; draft picked in ORCH-1098), with the stand-in relay
 // (server.py; the workspace "Kitchen"): the person opens a ticket chat, presses + Add, reads the one line on what an
-// added workspace sees, ticks Kitchen in the Workspaces list and adds it. The header then shows the member chips and
-// "You and one other workspace"; Kitchen's helper writes (as orch does when a member's message arrives) and the line
+// added workspace sees, ticks Kitchen in the Workspaces list and adds it. The header then says
+// "You and one other workspace" and Chat info lists Kitchen; Kitchen's helper writes (as orch does when a member's message arrives) and the line
 // carries its name and workspace; the person writes to everyone; "In this chat" beside the chat says Kitchen was added
-// by you and removes it after one question. At 390 the chips, + Add and the dialog fit. Everything survives a reload.
+// by you and removes it after one question. At 390 + Add and the dialog fit. Everything survives a reload.
 const fs = require('node:fs');
 const path = require('node:path');
 
 module.exports = {
-  name: 'Ticket chat: add a workspace, member chips, names on messages, chat info and remove',
+  name: 'Ticket chat: add a workspace, names on messages, chat info and remove',
   covers: ['group.add', 'group.remove', 'group.say', 'chat.read', 'page:chat'],
   async run({ page, open, reload, act, must, text, orch, orchAsPerson, python, workspace, standins, until, addonOff, shot }) {
     const r = standins.relay;
@@ -52,12 +52,14 @@ module.exports = {
     await act('group.add', () => confirm.click());
     await until(s => members(s).includes('ws_kitchen001'), 'Kitchen in the ticket chat');
 
-    // the header: chips and "one other workspace"; the join line in the chat
+    // the header: "one other workspace"; Chat info lists Kitchen; the join line in the chat
     await reload();
     await chat.waitFor({ timeout: 20000 });
     must(/You and one other workspace/.test(await head.textContent()), 'the header does not say one other workspace');
-    const chips = chat.locator('[data-key="ticket-chat-chips"]');
-    must(/Kitchen helper/.test(await chips.innerText()), 'there is no Kitchen chip in the header');
+    // draft A: no chip row; who is in the chat is in Chat info
+    const info = page.locator('[data-key="ticket-chat-info"]');
+    await info.waitFor();
+    must(/3 in this chat/.test(await info.innerText()) && /Kitchen helper/.test(await info.innerText()), 'chat info does not list Kitchen');
     must(/You added Kitchen\. They see this ticket and the whole chat\./.test(await chat.innerText()), 'the chat does not say you added Kitchen');
     must(!(await page.locator('.chat-list-row[data-chat-action="select"]', { hasText: 'Dealer price list' }).count()), 'the group is listed a second time under Groups');
 
@@ -82,13 +84,10 @@ module.exports = {
     must((await chat.innerText()).includes('Thanks, Kitchen. I send it on Friday.'), 'your message is gone after a reload');
 
     // chat info: added by you, then Remove after one question
-    const info = page.locator('[data-key="ticket-chat-info"]');
-    await info.waitFor();
     const infoText = await info.innerText();
-    must(/In this chat/.test(infoText) && /Kitchen helper/.test(infoText) && /added by you/.test(infoText), 'chat info does not say Kitchen was added by you:\n' + infoText);
-    await chips.click();  // the chips lead to chat info
+    must(/in this chat/.test(infoText) && /Kitchen helper/.test(infoText) && /added by you/.test(infoText), 'chat info does not say Kitchen was added by you:\n' + infoText);
     await shot('chat-info', info);
-    await shot('member-chips', head);
+    await shot('chat-head', head);
     await info.getByRole('button', { name: 'Remove Kitchen from this chat' }).click();
     const sure = page.locator('dialog[open][data-key="ticket-chat-remove-dialog"]');
     await sure.waitFor();
@@ -100,7 +99,7 @@ module.exports = {
     must(/You removed Kitchen\. What it already got stays with it\./.test(await chat.innerText()), 'the chat does not say you removed Kitchen');
     must(/Earlier: Kitchen removed/.test(await info.innerText()), 'chat info does not list Kitchen under Earlier');
 
-    // phone width: add it back from the dialog; the chips and + Add fit, the page does not scroll sideways
+    // phone width: add it back from the dialog; + Add fits, the page does not scroll sideways
     await page.setViewportSize({ width: 390, height: 844 });
     await addButton.click();
     await dlg.waitFor();
@@ -108,8 +107,8 @@ module.exports = {
     await act('group.add', () => confirm.click());
     await until(s => members(s).includes('ws_kitchen001'), 'Kitchen back in the ticket chat');
     await reload();
-    await chips.waitFor({ timeout: 20000 });
-    must(await chips.isVisible() && await addButton.isVisible(), 'at 390 the chips or + Add are not visible');
+    await addButton.waitFor({ timeout: 20000 });
+    must(await addButton.isVisible(), 'at 390 + Add is not visible');
     must(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'at 390 the page scrolls sideways');
     await page.setViewportSize({ width: 1280, height: 800 });
     await addonOff('relay');   // off again
