@@ -77,6 +77,7 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
     private var search: NSTextField?
     private var results: NSStackView?
     private var shownRows: [TicketRow] = []
+    private var gen = 0  // a late answer of an earlier search, workspace or card is dropped
 
     init(onAnswer: @escaping (Bool) -> Void) { self.onAnswer = onAnswer }
 
@@ -106,8 +107,10 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
     func make(app: String, joined: Bool = false, title: String? = nil) -> CardWindow {
         self.joined = joined
         titleText = joined ? String(format: askJoinTitle, app) : (title ?? String(format: askTitle, app))
-        if choice.workspace == nil || !workspaces.contains(where: { $0.id == choice.workspace }) {
-            choice = CardChoice(workspace: workspaces.first(where: { $0.id == lastWorkspace })?.id ?? workspaces.first?.id)
+        if !joined {  // a new call starts with no ticket; only the workspace is remembered
+            let pick: String? = lastWorkspace == "" ? nil
+                : workspaces.first(where: { $0.id == lastWorkspace })?.id ?? workspaces.first?.id
+            choice = CardChoice(workspace: pick)
         }
         let p = CardWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 200),
                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -302,8 +305,13 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
 
     private func load(_ words: String) {
         guard let name = workspaces.first(where: { $0.id == choice.workspace })?.name, let t = tickets else { return }
+        gen += 1
+        let mine = gen
         fill(nil, loading: true)
-        t(name, words) { [weak self] rows in self?.fill(rows, loading: false) }
+        t(name, words) { [weak self] rows in
+            guard let self, self.gen == mine, self.search != nil else { return }
+            self.fill(rows, loading: false)
+        }
     }
 
     private func fill(_ rows: [TicketRow]?, loading: Bool) {
@@ -345,7 +353,13 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
     }
 
     @objc private func openTickets() { if let p = panel { showTickets(in: p) } }
-    @objc private func backToQuestion() { if let p = panel { showQuestion(in: p) } }
+    @objc private func backToQuestion() {
+        gen += 1
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(searchNow), object: nil)
+        search = nil
+        results = nil
+        if let p = panel { showQuestion(in: p) }
+    }
     @objc private func pickRow(_ b: NSButton) {
         guard b.tag < shownRows.count else { return }
         choice.ticket = shownRows[b.tag].key
@@ -357,7 +371,11 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
     @objc private func turnOn() { onTurnOn?() }
     @objc private func notToday() { close(); onNotToday?() }
 
-    func close() { panel?.close(); panel = nil; page = nil; search = nil; results = nil }
+    func close() {
+        gen += 1
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(searchNow), object: nil)
+        panel?.close(); panel = nil; page = nil; search = nil; results = nil
+    }
     @objc func saidYes() { let c = choice; close(); onChoice?(c); onAnswer(true) }
     @objc func saidNo() { close(); onAnswer(false) }
 }
@@ -377,6 +395,7 @@ final class ReadyCard: NSObject, NSSearchFieldDelegate {
     private var search: NSSearchField?
     private var results: NSStackView?
     private var shown: [TicketRow] = []
+    private var gen = 0
 
     func show(_ m: Meeting, workspace: String?) {
         close()
@@ -523,12 +542,14 @@ final class ReadyCard: NSObject, NSSearchFieldDelegate {
         load("")
     }
 
-    @objc private func backToMain() { main() }
+    @objc private func backToMain() { gen += 1; results = nil; main() }
 
     private func load(_ words: String) {
         guard let w = workspace, let t = tickets else { return }
+        gen += 1
+        let mine = gen
         t(w, words) { [weak self] rows in
-            guard let self, let list = self.results else { return }
+            guard let self, self.gen == mine, let list = self.results else { return }
             list.arrangedSubviews.forEach { $0.removeFromSuperview() }
             self.shown = Array((rows ?? []).prefix(5))
             if self.shown.isEmpty {

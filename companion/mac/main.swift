@@ -286,7 +286,10 @@ extension Source { func someoneJoined() -> Bool { false } }
 final class CoreAudioSource: Source {
     /// Front tab titles by browser bundle id, read at most every 10 s (AppleScript; the Mac asks once for the
     /// Automation permission; without it there is no title and the plain "is using your microphone" question).
-    var titles: [String: (at: Date, page: String?)] = [:]
+    var titles: [String: (at: Date, page: String?)] = [:]  // main queue only
+    private var asking: Set<String> = []
+    private let scriptQ = DispatchQueue(label: "orch.companion.tab-title")  // never the main queue: a hung
+    // browser or the Mac's permission question must not hold up the consent question or Stop recording
 
     func activeCall() -> CallHit? {
         var browser: CallHit?
@@ -299,11 +302,17 @@ final class CoreAudioSource: Source {
         return CallHit(name: b.name, bundle: b.bundle, browser: true, page: page(of: b.bundle))
     }
 
+    /// The last page read for this browser (nil until the first answer); a new read starts when it is 10 s old.
     func page(of bundle: String) -> String? {
-        if let c = titles[bundle], Date().timeIntervalSince(c.at) < 10 { return c.page }
-        let page = frontTabTitle(bundle).flatMap(callPageIn(title:))
-        titles[bundle] = (Date(), page)
-        return page
+        let c = titles[bundle]
+        if (c == nil || Date().timeIntervalSince(c!.at) >= 10), !asking.contains(bundle) {
+            asking.insert(bundle)
+            scriptQ.async { [weak self] in
+                let page = frontTabTitle(bundle).flatMap(callPageIn(title:))
+                DispatchQueue.main.async { self?.titles[bundle] = (Date(), page); self?.asking.remove(bundle) }
+            }
+        }
+        return c?.page
     }
 }
 
@@ -839,7 +848,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
             var c = c0
             c.remote = c.workspace.flatMap { MeetingWorkspace(id: $0, name: "").remote }
             self?.watcher.choice = c
-            if let w = c.workspace { UserDefaults.standard.set(w, forKey: "lastWorkspace") }
+            UserDefaults.standard.set(c0.workspace ?? "", forKey: "lastWorkspace")  // "" = Only this Mac
         }
         a.onNotToday = { [weak self] in self?.watcher.notToday() }
         a.onTurnOn = { [weak self] in self?.workspaces.openAny() }

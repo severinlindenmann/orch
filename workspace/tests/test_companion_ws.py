@@ -438,3 +438,41 @@ def test_cli_remotes_and_send_through_the_real_parser(tmp_path, fake, rec_home, 
     out = run("send", wid, "--to", "develop Mac", "--file", str(rec_home / "t.md"), "--recording", "rec1")
     assert out["ok"] and out["to"] == "develop Mac"
     assert run("send", wid)["ok"] is False
+
+
+def test_deliver_refuses_a_linked_recording_folder(tmp_path, fake, rec_home):
+    """Outside review: a linked recordings/<id> would make an outside folder the trusted one."""
+    root, wid = _wid(tmp_path, fake)
+    key = tickets.create(root, "Weekly", "human:t")["key"]
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "t.md").write_text("# not a recording\n", encoding="utf-8")
+    (rec_home.parent / "rec9").symlink_to(outside)
+    res = cw.deliver(wid, key, str(rec_home.parent / "rec9" / "t.md"), "rec9")
+    assert res["ok"] is False and res["error"] == "bad_file"
+    (rec_home / "deep").mkdir()
+    (rec_home / "deep" / "t.md").write_text("# deeper\n", encoding="utf-8")
+    assert cw.deliver(wid, key, str(rec_home / "deep" / "t.md"), "rec1")["error"] == "bad_file"
+
+
+def test_new_ticket_after_a_stop_between_making_and_writing_down_takes_that_ticket(
+    tmp_path, fake, monkeypatch
+):
+    """Outside review: a stop after tickets.create, before the record is written, makes no second ticket."""
+    root, wid = _wid(tmp_path, fake)
+    real = cw._save_delivered
+    calls = []
+
+    def stop_after_pending(made, part="tickets"):
+        calls.append(dict(made))
+        if len(calls) == 2:  # the save that would record the new key
+            raise OSError("disk full")
+        real(made, part)
+
+    monkeypatch.setattr(cw, "_save_delivered", stop_after_pending)
+    with pytest.raises(OSError):
+        cw.new_ticket(wid, "Call with the client", "recP")
+    monkeypatch.setattr(cw, "_save_delivered", real)
+    again = cw.new_ticket(wid, "Call with the client", "recP")
+    assert again["ok"] and again["already"] is True
+    assert len(tickets.list_all(root)) == 1

@@ -86,6 +86,14 @@ final class Meetings {
     var onChange: (() -> Void)?
     private(set) var list: [Meeting] = []
     private var delivering = false
+    /// Failed deliveries wait before the next try (1 min, 5 min, 30 min, then every hour); main queue only.
+    private var waitUntil: [String: (tries: Int, next: Date)] = [:]
+    private func ready(_ id: String) -> Bool { (waitUntil[id]?.next ?? .distantPast) <= Date() }
+    private func failed(_ id: String) {
+        let n = (waitUntil[id]?.tries ?? 0) + 1
+        let wait = [60.0, 300, 1800, 3600][min(n, 4) - 1]
+        waitUntil[id] = (n, Date().addingTimeInterval(wait))
+    }
     private let q = DispatchQueue(label: "orch.companion.meetings")
 
     init(home: URL) { self.home = home }
@@ -135,12 +143,13 @@ final class Meetings {
     func deliver() {
         guard !delivering, let orch = findOrch() else { return }
         let names = self.names()
-        let remote = list.filter { $0.transcript == "done" && $0.remote != nil && $0.sentTo == nil }
+        let remote = list.filter { $0.transcript == "done" && $0.remote != nil && $0.sentTo == nil && ready("s" + $0.id) }
             .compactMap { m -> (Meeting, String)? in
                 guard let w = m.workspaces.first, let n = names[w], let id = orchId(n) else { return nil }
                 return (m, id)
             }
-        let todo = list.filter { $0.transcript == "done" && $0.delivered == nil && ($0.ticket != nil || $0.newTicket) }
+        let todo = list.filter { $0.transcript == "done" && $0.delivered == nil && ($0.ticket != nil || $0.newTicket)
+            && ready("d" + $0.id) }
             .compactMap { m -> (Meeting, String)? in
                 guard let w = m.workspaces.first, let n = names[w], let id = orchId(n) else { return nil }
                 return (m, id)
@@ -149,6 +158,7 @@ final class Meetings {
         delivering = true
         q.async { [weak self] in
             guard let self else { return }
+            var bad: [String] = []
             for (m, ws) in remote {
                 guard let to = m.remote else { continue }
                 let md = m.dir.appendingPathComponent("transcript.md")
@@ -158,7 +168,7 @@ final class Meetings {
                                                                         "queued": a.json?["queued"] as? Bool ?? false],
                                                        options: [.sortedKeys]) {
                     _ = writePrivate(m.dir, "sent.json", d)
-                }
+                } else { bad.append("s" + m.id) }
             }
             for (m, ws) in todo {
                 let md = m.dir.appendingPathComponent("transcript.md")
@@ -180,9 +190,14 @@ final class Meetings {
                 if let p = problem { o["problem"] = String(p.prefix(200)) } else if let t = ticket { o["ticket"] = t }
                 if problem == nil, let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) {
                     _ = writePrivate(m.dir, "delivered.json", d)
-                }
+                } else { bad.append("d" + m.id) }
             }
-            DispatchQueue.main.async { self.delivering = false; self.refresh() }
+            DispatchQueue.main.async {
+                self.delivering = false
+                bad.forEach(self.failed)
+                // a failed one waits for its time; only something that went out is shown right away
+                if bad.count < todo.count + remote.count { self.refresh() }
+            }
         }
     }
 

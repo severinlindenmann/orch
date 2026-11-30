@@ -33,6 +33,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -315,13 +316,21 @@ def _ticket_id(root: Path, key: str) -> str | None:
 
 
 def _read_recording(rec: str, path: str) -> bytes | None:
-    """The file's bytes when it is a regular file inside <Companion folder>/recordings/<rec>/ after every link
-    is resolved; None otherwise. Raises OverflowError when it is over 2 MB."""
-    base = Path(os.path.realpath(_companion_dir() / "recordings" / rec))
-    real = Path(os.path.realpath(path))
-    if real == base or base not in real.parents or not real.is_file():
+    """The file's bytes when it is a regular file right inside <Companion folder>/recordings/<rec>/; None
+    otherwise. The recordings folder and the recording folder may not be links (a linked folder would make an
+    outside folder the trusted one), the file is opened without following a link and checked after opening.
+    Raises OverflowError when it is over 2 MB."""
+    folder = _companion_dir() / "recordings" / rec
+    if folder.parent.is_symlink() or folder.is_symlink() or not folder.is_dir():
         return None
-    with real.open("rb") as f:
+    base = Path(os.path.realpath(folder))
+    real = Path(os.path.realpath(path))
+    if real.parent != base:
+        return None
+    fd = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            return None
         data = f.read(FILE_MAX + 1)
     if len(data) > FILE_MAX:
         raise OverflowError
@@ -413,11 +422,22 @@ def new_ticket(wid: str, title: str, rec: str) -> dict:
         with services.locked(timeout=30):
             made = _delivered()
             key = made.get(slot)
-            if key and _ticket_id(root, key):
+            if key and not key.startswith("pending:") and _ticket_id(root, key):
                 return {"v": V, "ok": True, "id": wid, "key": key, "already": True}
+            if key and key.startswith("pending:"):
+                # an earlier try stopped between making the ticket and writing it down: take that ticket
+                found = [r for r in ticketindex.rows(root) if r.get("title") == key[8:] and r.get("key")]
+                if found:
+                    made[slot] = found[-1]["key"]
+                    _save_delivered(made)
+                    return {"v": V, "ok": True, "id": wid, "key": found[-1]["key"], "already": True}
+            made[slot] = "pending:" + clean  # written down before the ticket is made
+            _save_delivered(made)
             try:
                 t = tickets.create(root, clean, ACTOR)
             except Refused:
+                made.pop(slot, None)
+                _save_delivered(made)
                 return _err("refused", id=wid)
             made[slot] = t["key"]
             _save_delivered(made)
