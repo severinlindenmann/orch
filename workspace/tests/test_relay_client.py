@@ -2674,14 +2674,16 @@ def test_a_long_text_is_kept_as_written_and_the_log_row_opens_it(proj, run, rel,
         f"{i}. A question with enough words to fill a whole line of the page?" for i in range(1, 12)
     )
     monkeypatch.setenv("CLAUDECODE", "1")  # a helper sends it
-    assert run("relay", "send", "reports", long)[0] == 0
+    assert run("relay", "send", "reports", long)[0] == 2  # ORCH-2539: a helper's long text needs a summary
+    short = "Two questions for Reports about the numbers."
+    assert run("relay", "send", "reports", long, "--summary", short)[0] == 0
     monkeypatch.delenv("CLAUDECODE")
     (mine,) = relay_view.thread(proj, PEER)
-    assert mine["text"] == long and mine["by"] == "helper" and "cut" not in mine
+    assert mine["text"] == f"{short}\n\n{long}" and mine["by"] == "helper" and "cut" not in mine
     v = json.loads(run("relay", "view", "--json")[1])
     (row,) = _lists(v)[0]["items"]
     assert row["link"] == f"app:chat/{PEER}/{mine['id']}" and len(row["subtitle"]) <= 200
-    assert "Management workspace here. Two questions." in row["subtitle"]
+    assert short in row["subtitle"]
     # a line from before the whole text was kept: only its start is there, and the conversation says so
     log = proj / ".orch/run/relay/sent.jsonl"
     old = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
