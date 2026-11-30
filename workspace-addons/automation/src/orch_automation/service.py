@@ -4,6 +4,7 @@ when the process with that pid started at the recorded moment and runs orch_auto
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import secrets
@@ -52,6 +53,24 @@ def running_pid(root: Path, clean: bool = True) -> int | None:
     if pid is None and clean:
         runfiles.remove(d / "automation.json")  # stale or not ours: ignored, rewritten on the next start
     return pid
+
+
+SECOND_WAIT = 3.0  # a restart's old loop may still be ending: the new one waits this long for the lock
+SECOND = "Automation already runs in this workspace: a second one is not started. See it with: orch status"
+
+
+@contextlib.contextmanager
+def only_one(root: Path, wanted: bool = True):
+    """ORCH-2556: one automation loop per workspace. Yields True while this process holds the workspace's
+    automation lock (.orch/run/automation/run.lock; it ends with the process), False when another process
+    holds it. wanted=False (a single pass): no lock, True."""
+    if not wanted:
+        yield True
+        return
+    from orch.procs import file_lock  # core's one file lock (Windows, macOS, Linux)
+
+    with file_lock(_dir(root) / "run.lock", wait=SECOND_WAIT) as got:
+        yield got
 
 
 def announce(root: Path) -> str | None:

@@ -171,7 +171,11 @@ one sentence ("Automation is paused in this workspace. Turn it back on with: orc
 running one-step agent are not continued, and `orch status` says so. `--reason` keeps one short line of why in the
 same file (a script that pauses on a full disk: "Disk almost full: 8 GB free"); the refusal and `orch status` then
 name it ("Automation is paused in this workspace: Disk almost full: 8 GB free. Turn it back on with: orch resume.").
-Pausing again keeps the first record. A person's own start always works. On top of that,
+Pausing again keeps the first record. A person's own start always works. Only `orch resume` lifts a pause: an
+update (`orch update`) and a restart of the add-ons leave it as it was. `orch resume` keeps who turned automation
+back on, and when, in `.orch/run/resumed.json`; for a day `orch status` says so ("Automation was turned back on by
+human:anna on 29 Nov 17:17 (human:t had stopped it). Pause it again with: orch pause"). The automation add-on runs
+one loop per workspace (it holds `.orch/run/automation/run.lock`); a second one refuses to start. On top of that,
 automatic starts are capped at 20 per ticket in a rolling 24 hours (counted in `.orch/run/starts.json`); the first refusal
 of the day adds one history line to the ticket. Person starts are never counted.
 

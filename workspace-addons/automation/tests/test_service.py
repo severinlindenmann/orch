@@ -232,3 +232,36 @@ def test_the_record_is_written_only_with_a_nonce_and_removed_only_by_its_owner(w
     assert rec.exists()  # not ours: kept
     service.forget(ws, nonce)
     assert not rec.exists()
+
+
+def test_a_second_loop_for_the_workspace_refuses_to_start(ws, capsys, monkeypatch):
+    """ORCH-2556: two automation processes ran for one workspace. The loop holds the workspace's lock while it
+    lives; a second `run` stops before it records itself, and a single pass (--once) needs no lock."""
+    monkeypatch.setattr(service, "SECOND_WAIT", 0)
+    with service.only_one(ws) as first:
+        assert first is True
+        with service.only_one(ws) as second:
+            assert second is False
+        assert main(["--dir", str(ws), "run"]) == 2
+        assert "already runs in this workspace" in capsys.readouterr().err
+        assert not (ws / ".orch/run/automation/automation.json").exists()
+        assert main(["--dir", str(ws), "run", "--once"]) == 0
+    with service.only_one(ws) as again:  # the lock ends with its holder
+        assert again is True
+
+
+def test_the_background_start_runs_one_loop_only(ws):
+    """A start while a loop that is not in automation.json already runs (started by hand, or by a start that
+    raced this one) does not add a second loop."""
+    pid = service.start(ws)
+    try:
+        (ws / ".orch/run/automation/automation.json").unlink()  # the record is lost; the loop still runs
+        with pytest.raises(RuntimeError, match="did not start"):
+            service.start(ws)
+        log = (ws / ".orch/run/automation/automation.log").read_text(encoding="utf-8")
+        assert "already runs in this workspace" in log
+        assert service.alive(pid)
+    finally:
+        from orch.procs import stop_tree
+
+        stop_tree(pid, verified=lambda: True)

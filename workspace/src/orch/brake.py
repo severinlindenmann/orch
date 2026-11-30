@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +17,7 @@ CAP_PER_DAY = 20  # automatic starts per ticket in a rolling 24 hours (a default
 WINDOW = 24 * 3600
 
 PAUSED_REFUSAL = "Automation is paused in this workspace. Turn it back on with: orch resume."
+_ACTOR = re.compile(r"[a-z]{1,8}:[A-Za-z0-9_.@ -]{1,64}|unknown")  # who: `kind:name`, plain characters only
 REASON_MAX = 200  # one short line: why it was paused (e.g. "Disk almost full: 8 GB free")
 
 
@@ -25,6 +27,10 @@ def _dir(root: Path) -> Path:
 
 def _paused_path(root: Path) -> Path:
     return _dir(root) / "paused.json"
+
+
+def _resumed_path(root: Path) -> Path:
+    return _dir(root) / "resumed.json"
 
 
 def _starts_path(root: Path) -> Path:
@@ -76,11 +82,45 @@ def paused_words(rec: dict) -> str:
     return f"Automation is paused in this workspace: {why.rstrip('.')}. Turn it back on with: orch resume."
 
 
-def resume(root: Path) -> bool:
-    """Clear the pause; True when it was paused."""
-    was = paused(root) is not None
+def resume(root: Path, by: str | None = None) -> bool:
+    """Clear the pause; True when it was paused. ORCH-2556: who turned it back on and when is kept in
+    .orch/run/resumed.json (with who had stopped it), so a pause that is gone can always be traced: nothing
+    but this call ever lifts a pause, no update and no restart."""
+    rec = paused(root)
+    if rec is not None:
+        note = {"by": by or "unknown", "at": datetime.now(UTC).isoformat(timespec="seconds")}
+        for k in ("by", "at"):
+            if isinstance(rec.get(k), str):
+                note[f"paused_{k}"] = rec[k]
+        with contextlib.suppress(OSError):
+            _write(_resumed_path(root), note)
     _paused_path(root).unlink(missing_ok=True)
-    return was
+    return rec is not None
+
+
+def resumed(root: Path, now: float | None = None) -> dict | None:
+    """The last `orch resume` ({by, at, paused_by, paused_at}) while it is under a day old and automation is
+    not paused again, else None."""
+    d = _read(_resumed_path(root))
+    if not isinstance(d, dict) or not isinstance(d.get("at"), str) or paused(root) is not None:
+        return None
+    for k in ("by", "paused_by"):  # a file edited by hand: only a plain actor is ever printed
+        if not (isinstance(d.get(k), str) and _ACTOR.fullmatch(d[k])):
+            d[k] = "unknown" if k == "by" else None
+    try:
+        age = (time.time() if now is None else now) - datetime.fromisoformat(d["at"]).timestamp()
+    except ValueError:
+        return None
+    return d if age < WINDOW else None
+
+
+def resumed_words(rec: dict) -> str:
+    """'Automation was turned back on by <who> on <day, time>[ (<who> had stopped it)]. ...'"""
+    when = datetime.fromisoformat(rec["at"]).astimezone().strftime("%d %b %H:%M")
+    line = f"Automation was turned back on by {rec['by']} on {when}"
+    if rec.get("paused_by"):
+        line += f" ({rec['paused_by']} had stopped it)"
+    return line + ". Pause it again with: orch pause"
 
 
 def is_person(by: str) -> bool:
