@@ -107,6 +107,7 @@ fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
     o.remove("tags_by");
     o.insert("pending".into(), store::pending(c, id));
     o.insert("phones".into(), n.into());
+    o.insert("msg".into(), crate::msgv2::caps_or_v1(c, id));
     o.insert("signing_key".into(), crate::signkeys::info(c, id));
     o.insert(
         "signing_key_state".into(),
@@ -132,6 +133,17 @@ async fn patch_me(
     let v = parse_body(&body)?;
     let mut c = app.db.lock().unwrap();
     let me = auth::workspace(&c, &h)?;
+    // what this workspace reads (message-standard.md §7.2): applied at once, on its own
+    if let Some(caps) = v.get("msg") {
+        if v.as_object().is_some_and(|o| o.len() != 1) {
+            return Err(invalid("Send `msg` on its own, not with other fields."));
+        }
+        let caps = crate::msgv2::parse_caps(caps)?;
+        crate::msgv2::set_caps(&c, &me, &caps)?;
+        let mut out = whoami_body(&c, &me)?;
+        out["msg"] = caps;
+        return Ok((StatusCode::OK, Json(out)));
+    }
     if crate::look::is_look_body(&v) {
         // Icon and colour: applied at once, not pending (contracts/look.md).
         let p = crate::look::parse_me(&v)?;
@@ -325,6 +337,9 @@ async fn post_message(
     body: Bytes,
 ) -> Res<(StatusCode, Json<Value>)> {
     let mut msg = parse_body(&body)?;
+    if msg["schema"] == crate::msgv2::SCHEMA_V2 {
+        return post_message_v2(app, h, msg).await;
+    }
     rules::clean_ticket_key(&mut msg);
     let (stored, push) = {
         let c = app.db.lock().unwrap();
@@ -377,13 +392,77 @@ async fn post_message(
         } else {
             store::insert_message(&c, &app.key, &stored, &digest)?;
         }
-        let to = stored["to"].as_str().unwrap_or("");
-        // a review question (body.review) is not pushed: the "Ready for your review" text was pushed
-        let quiet_review = stored["type"] == "question" && stored["body"]["review"] == true;
-        let push = matches!(stored["type"].as_str(), Some("question" | "text"))
-            && (to == "phones" || to.starts_with("ph_"))
-            && !quiet_review;
+        let push = pushed(&stored);
         (stored, push)
+    };
+    app.notify.notify_waiters();
+    if push {
+        crate::phone::push_message(&app, &stored).await;
+    }
+    Ok((StatusCode::CREATED, Json(json!({"id": stored["id"]}))))
+}
+
+/// A v1 text or question to a phone is pushed; a review question (body.review) is not: the "Ready for your review"
+/// text was pushed.
+fn pushed(stored: &Value) -> bool {
+    let to = stored["to"].as_str().unwrap_or("");
+    let quiet_review = stored["type"] == "question" && stored["body"]["review"] == true;
+    matches!(stored["type"].as_str(), Some("question" | "text"))
+        && (to == "phones" || to.starts_with("ph_"))
+        && !quiet_review
+}
+
+/// `POST /v1/messages` with `schema: orch.msg/2` (message-standard.md): checked by msgv2, then stored as v2 for a
+/// receiver that reads it, or translated and stored through the v1 rules for an older one (§7.3).
+async fn post_message_v2(
+    app: AppState,
+    h: HeaderMap,
+    mut msg: Value,
+) -> Res<(StatusCode, Json<Value>)> {
+    let (stored, push) = {
+        let c = app.db.lock().unwrap();
+        let me = auth::workspace(&c, &h)?;
+        if msg["from"].as_str() != Some(&me) {
+            return Err(forbidden("`from` must be the authenticated workspace."));
+        }
+        if msg.get("envelope").is_some() {
+            return Err(invalid(
+                "Signed orch.msg/2 messages are not taken yet. Send it unsigned, or as orch.msg/1.",
+            ));
+        }
+        // with "signed messages only" on, an unsigned message is refused as for v1
+        crate::signgate::check(&c, &me, &mut msg)?;
+        let id = msg["id"].as_str().unwrap_or("").to_string();
+        let digest = sha256_hex(&serde_json::to_vec(&msg).unwrap());
+        let old: Option<(String, String)> = c
+            .query_row(
+                "SELECT digest,from_addr FROM messages WHERE id=?1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((d, f)) = old {
+            if d == digest && f == me {
+                return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
+            }
+            return Err(conflict(
+                "This message id was already used for another message.",
+            ));
+        }
+        match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
+            crate::msgv2::Out::V2(m) => {
+                store::insert_message(&c, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
+                (m, false)
+            }
+            crate::msgv2::Out::V1(v1) => {
+                rules::validate_schema(&v1).map_err(invalid)?;
+                rules::check_update_title(&v1).map_err(invalid)?;
+                let stored = rules::authorize(&c, &app.key, &me, v1)?;
+                store::insert_message(&c, &app.key, &stored, &digest)?;
+                let push = pushed(&stored);
+                (stored, push)
+            }
+        }
     };
     app.notify.notify_waiters();
     if push {

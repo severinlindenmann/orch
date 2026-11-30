@@ -44,18 +44,19 @@ rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| GET | `/v1/whoami` | – | `{id, name, description, tags, icon, color, look_by, phones: n, pending, signing_key, signing_key_state}` (`signing_key`: see Signing key below, `null` = none registered yet; `signing_key_state`: see Signing keys: change and withdraw) (`icon`/`color`/`look_by`: look.md): the approved values, plus `pending` = `{description: string\|null, tags: [..]\|null, at}` (only the proposed fields are set; `rev` identifies this exact proposal) or `null` |
+| GET | `/v1/whoami` | – | `{id, name, description, tags, icon, color, look_by, phones: n, pending, signing_key, signing_key_state, msg}` (`msg`: what this workspace reads, see Message standard v2 below) (`signing_key`: see Signing key below, `null` = none registered yet; `signing_key_state`: see Signing keys: change and withdraw) (`icon`/`color`/`look_by`: look.md): the approved values, plus `pending` = `{description: string\|null, tags: [..]\|null, at}` (only the proposed fields are set; `rev` identifies this exact proposal) or `null` |
 | PATCH | `/v1/me` | `{description?: string ≤ 280, tags?: [string ≤ 24, ≤ 8 items]}` (at least one) | `202 {…whoami, status: "pending"}`. The change is only a proposal: the owner must approve it in the admin panel, and until then the old values stay in effect everywhere (directory, refresh snapshot, phones). One pending change per workspace; a new one replaces it. `description` is one line of plain text, characters from Unicode categories L, M, N, P, S and Zs only (no control, newline, bidi or zero-width characters), NFC-normalised, no Default_Ignorable_Code_Point characters (variation selectors, U+034F, U+3164, ...) or U+2800, at most 2 combining marks in a row; tags are lowercase `[a-z0-9-]`, 1–24 characters. Admin-set values follow the same rules. Writes only the pending fields, only while the calling token is still current (else `401`). Bad input → `422 invalid` |
 | PATCH | `/v1/me` (look) | `{icon?: <id>\|null, color?: <token>\|null}` (at least one; look.schema.json `me_look_patch`) | `200 {…whoami}`. Applied at once, not pending; sets `look_by = workspace`. Left out = unchanged, `null` = default. One bad value → `422 invalid`, nothing stored. Look fields mixed with `description`/`tags` or any other field → `422` (send them on their own). Not part of `workspaces.json`: no version bump, no refresh-hint (look.md, vectors/look-v1.json `me_patch`) |
+| PATCH | `/v1/me` (message versions) | `{msg: {versions: [1, 2], actions?: [message, files, request, open_chat, make_ticket, start_ticket]}}` (no other field) | `200 {…whoami, msg}`. Applied at once. `versions` holds 1 and/or 2; `actions` left out = message, files, request. Handed out as `msg` on whoami, every directory item and every phone of the refresh snapshot (`{versions: [1], …}` when never told). See **Message standard v2** below |
 | PUT | `/v1/me/signing-key` | `{alg: "ed25519", public_key: <43 characters>}` (no other field) | `201 {alg, public_key, key_id, registered_at, status: "stored"}`; the same key again → `200 {…, status: "unchanged"}`; a different key while one is stored → `409 key_exists` (a key change is a statement signed by the old key, a later step: the token alone never swaps it); a bad key or body → `422 invalid`, nothing stored. See **Signing key** below |
 | POST | `/v1/heartbeat` | `{mobile_mode: {on, since, ends_at, machine, ended?}}` | `200 {mobile_mode}` (the stored value, as phones see it). See **Mobile mode** below |
-| POST | `/v1/messages` | one message | `201 {id}` (see rules above) |
+| POST | `/v1/messages` | one message (`orch.msg/1`, or `orch.msg/2`: see Message standard v2) | `201 {id}` (see rules above) |
 | GET | `/v1/inbox?wait=0..30` | – | `{items: [message…], next: null}` not yet acked, oldest first, max 100. `wait` = long-poll seconds |
 | POST | `/v1/inbox/ack` | `{ids: [m_…]}` | `204`. Acked messages are no longer delivered (the admin can still read them). The relay keeps the ack time; for a phone's text it is that text's `delivered_at` (Phone API) |
 | POST | `/v1/blobs` | raw bytes, max 100 MB | `201 {blob_id, size, sha256}` |
 | GET | `/v1/blobs/<blob_id>` | – | raw bytes; only for the uploader, receivers of a `file` message with this blob, and the workspace a stored phone text names it in (`body.attachments[].blob_id`, `body.voice.blob_id`, `body.feedback.pins[].voice_blob_id` of a phone text whose `to` is exactly the calling workspace; never via `to: phones`), the workspace a phone answer names it in (`body.verdict.note.words.voice[].blob_id` or `body.verdict.note.files[].blob_id` of a stored phone `answer` whose `to` is exactly the calling workspace), else `404`. That access lasts as long as the phone text is stored: removing the workspace from the phone or signing the phone out does not take it back. Always served as `application/octet-stream` |
-| POST | `/v1/webhooks` | `{mode: "once"\|"permanent", ticket?}` | `201 {id, url}`; `url` = `https://relay.severin.io/webhook/<id>?token=whk_…` (shown once) |
-| GET | `/v1/webhooks` | – | list of `{id, mode, ticket, created_at, last_call_at}` (own only) |
+| POST | `/v1/webhooks` | `{mode: "once"\|"permanent", ticket?, verify?: "github"\|"stripe", secret?}` | `201 {id, url, verify?, secret?}`; `url` = `https://relay.severin.io/webhook/<id>?token=whk_…` (shown once). `verify` makes a verified webhook (Message standard v2, Webhooks in): `github` without `secret` gets a `whs_…` secret made by the relay, returned once as `secret` (paste it into GitHub's Secret field); `stripe` needs the endpoint's secret from Stripe as `secret` (16 to 200 visible characters), never echoed. A `secret` without `verify` → `422` |
+| GET | `/v1/webhooks` | – | list of `{id, mode, ticket, created_at, last_call_at, verify}` (own only; `verify` null = plain; the secret is never listed) |
 | DELETE | `/v1/webhooks/<id>` | – | `204` |
 | POST | `/v1/transcribe` | Same as `/v1/phone/transcribe`, with workspace auth (agents transcribe audio files) | Same as `/v1/phone/transcribe` |
 | GET | `/v1/refresh` | – | Full snapshot of everything assigned to this workspace now: `{version, skills: [{name, version, files: {"<relative path>": "<base64>"}}], mcp: {"<name>": {…server config…}}, credentials: {"<NAME>": "<value>"}, workspaces: <workspaces.schema.json>}` (its `phones` = the paired phones that may reach this workspace). What is missing was unassigned and gets removed locally (local-files.md) |
@@ -189,6 +190,62 @@ older app) clears the stored key. There is no other way to set it: a phone paire
 pairing, so a stolen phone token never binds a key. Its workspaces
 see the key in the directory (`phones[].signing_key`, `workspaces.schema.json`) as a HINT only and accept the phone
 once by its fingerprint; the phone shows its own fingerprint in Settings, computed from its own key.
+
+### Message standard v2 (ORCH-2536)
+
+The relay part of `message-standard.md` (§11). `orch.msg/1` keeps working unchanged; a message with
+`schema: "orch.msg/2"` on `POST /v1/messages` (workspaces) or `POST /v1/phone/messages` (phones) is checked by the
+relay's copy of the contract rules (`relay/src/msgv2.rs`, replaying `vectors/message-standard-v1.json`):
+
+1. **Sender**: `from` = the signed-in workspace or phone (`403 forbidden`). `via` is set only by the relay: a sender's
+   own `via` → `422`. The relay sets `via: {by: "workspace"}`, or `{by: "phone", person: "human:<phone name>"}` and
+   then also `answer.by` / `decision.by` from that person.
+2. **Shape**: the summary rule first, with words that say how to repair it (`422`, "Summary is 236 characters; at
+   most 200. Move the rest to details."), then `message-v2.schema.json` and the byte caps (`422`).
+3. **One permission per action** (§5.1): every action the message needs is checked on its own against the pair rule
+   (`message`/`request` → text, any non-link attachment → files, `open_chat` → text (talk), `make_ticket` →
+   delegate, `start_ticket` → start). A phone address takes only messages (text); a phone may send only to a
+   workspace on its list. Refused → `403 not_allowed` ("Management may not send this to Orch Dev."); unknown
+   workspace or no rule either way → `404` as for v1. Unknown kinds, subtypes and actions → `422`.
+4. **Commands**: `command.target` = `to`, `params_sha256` = SHA-256 of the canonical JSON of §5.3 (else `422`),
+   `expires_at` in the future. The relay never runs or decides a command: the receiving workspace checks its grants
+   and asks its person. The command id is its idempotency key: the same id and content again → `200 duplicate`,
+   other content → `409`.
+5. **Files**: a `b_…` attachment must be a blob the sender uploaded, with the same size and sha256 (`a_…`, `pb_…` are
+   checked by their owner). A file an option shows must be one of the message's attachments.
+6. **Answers and decisions** name the request or command they settle (`reply_to`, a stored v2 message): an answer goes
+   to the asker from the one asked (a phone also for a request to `phones`); a decision goes from the command's
+   target back to its sender, or from a phone on the target's list to the target; its `params_sha256` must be the
+   command's and `by` a person (`human:…`). The first answer or decision on each way wins: a second one →
+   `409 already_answered` / `409 already_decided`. The owner of the item settles it for good (§6.2).
+7. **State** (`kind: state`): an `item` only from the item's owner (the asker of a request, the target of a command;
+   for a v1 question its asker), a `ticket` snapshot only from `ticket.owner`, a `grant` only from its receiver, a
+   `read` mark only from a phone or from a workspace to its phones (a workspace does not read). Else `403`.
+8. **Signed messages**: an `orch.msg/2` message with `envelope` is refused for now (`422`); with "Signed messages
+   only" on, an unsigned one is refused `422 missing_signature` as for v1.
+
+**Versions and translation** (§7.2, §7.3): a workspace says what it reads with `PATCH /v1/me {msg: …}`. A v2 message
+to a workspace that lists version 2 is stored and delivered as is (`/v1/inbox` hands out the v2 envelope). For any
+other receiver, every phone included until the phone app tells its versions (ORCH-2537), the relay translates it
+down (`ms_down`, same id, `reply_to`, ticket and key) and the translation then passes every v1 rule and push of
+this document. What v1 cannot carry (an expiring command, a command on an existing ticket, `open_chat`, a request
+v1 cannot answer back, most state) → `422 needs_update` ("Fernscout needs an update for this.").
+
+**Phone** `POST /v1/phone/messages` (phone auth), one `orch.msg/2` message with `from` = the phone: a `message`
+(note, answer, decision), a `state` `read` mark, or a `command` `open_chat` (New chat), `make_ticket` or
+`start_ticket` (Start a ticket) to a workspace on its list (else `403`; a `request` → `403`). The workspace runs a
+phone's command only with its own grant for that phone; otherwise it shows its person the card with Allow this phone
+(§5.7). An answer or decision needs its `client_id` (`422` without); the same `client_id` again with the same content
+→ `200 {id, client_id, duplicate: true}`, with other content → `409`. A workspace that does not read v2 →
+`422 needs_update` (a text still works through `/v1/phone/send`). `201 {id}`.
+
+**Webhooks in** (§5.8): each webhook stays its own sender (`webhook:wh_…`) and only ever delivers a `webhook`
+message (message only). A webhook made with `verify` takes only calls the service proved, each once:
+`github` = `X-Hub-Signature-256: sha256=<hex HMAC-SHA256(secret, raw body)>` plus a new `X-GitHub-Delivery`;
+`stripe` = `Stripe-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>` with `t` within 300 seconds.
+A missing or wrong proof, an old call or a delivery seen before → `401 bad_proof`, nothing stored, nothing counted
+as used. Proofs are remembered for a day. The delivered body says where it came from: `verified: true` and
+`integration: github|stripe` for a verified webhook, `verified: false` for a plain one (the chat's "From GitHub" line).
 
 ## Usage counts and policy (draft 02; usage-counts.md, counts.schema.json)
 
