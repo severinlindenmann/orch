@@ -142,6 +142,28 @@ def test_read_on_the_phone_clears_unread_on_the_dashboard_and_is_not_sent_back(p
     assert _reads(conn) == []
 
 
+def test_a_further_dashboard_mark_still_goes_after_an_older_phone_mark(proj, run, conn, shared):  # noqa: F811
+    tid = _chat(proj, run, n=3)
+    ticketchats.mark_read(proj, tid, chatstate.READER)  # 3 read here, not sent yet
+    conn.inbox.append(_phone_read(tid, 1))
+    relay.inbox(proj)  # the pull sends the dashboard's 3 too
+    assert [m["state"]["read_up_to"] for m in _reads(conn)] == [3]
+
+
+def test_a_relay_with_v2_actions_listed_is_told_state_only(proj, run, conn):  # noqa: F811
+    patched = []
+
+    def patch(m, q, b):
+        patched.append(json.loads(b))
+        return 200, conn.me
+
+    conn.routes.insert(0, ("PATCH", "/v1/me", patch))
+    conn.me["msg"] = {"versions": [1, 2], "actions": ["message"]}
+    chatstate._path(proj).unlink(missing_ok=True)
+    chatstate.sync(proj, now=100.0)
+    assert patched == [{"msg": chatstate.READS}]
+
+
 def test_a_phone_mark_never_moves_back_or_past_the_last_line(proj, run, conn, shared):  # noqa: F811
     tid = _chat(proj, run, n=2)
     conn.inbox.append(_phone_read(tid, 99, "m_phoneread0000001"))

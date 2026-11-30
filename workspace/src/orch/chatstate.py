@@ -102,8 +102,8 @@ def _declare(root: Path, st: dict, now: float) -> None:
     have = who.get("msg") if isinstance(who, dict) else None
     if not isinstance(have, dict):
         return  # an older relay: nothing to say
-    if 2 in (have.get("versions") or []):
-        return
+    if sorted(have.get("versions") or []) == READS["versions"] and have.get("actions") == READS["actions"]:
+        return  # with any action listed the relay would hand that kind over as v2, which is not read here
     relay._api(root, "PATCH", "/v1/me", {"msg": READS})
 
 
@@ -196,10 +196,14 @@ def apply(root: Path, m: dict) -> str:
     if t is None:
         return "a read mark for a chat that is not here"
     moved = mark_lines(root, t, up)
+    from orch import ticketchats
+
+    phone = min(up, len(ticketchats._chat_lines(root, t)))
     with tickets._locked(root, "chat-state"):  # read on the phone: not sent back to the phones
         s = _load(root)
         done = s.get("sent") if isinstance(s.get("sent"), dict) else {}
-        done[t["id"]] = max(int(done.get(t["id"]) or 0), moved)
+        # only what the phone read counts as known there; a further dashboard mark still goes out
+        done[t["id"]] = max(int(done.get(t["id"]) or 0), phone)
         s["sent"] = done
         _save(root, s)
     return f"read on the phone: {t.get('key') or t['id']} up to message {moved}"
