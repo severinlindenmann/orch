@@ -847,7 +847,7 @@ def _tend_releases(args, root: Path) -> None:
 
 
 def _accepted(args, root: Path) -> None:
-    from orch import relay, reviewer
+    from orch import chat, relay, reviewer
 
     rows = reviewer.accepted(root, reviewer.since_time(args.since))
     picks = ownerpick.waiting_rows(root)  # ORCH-582: drafts waiting for the owner, shown on their own
@@ -855,11 +855,17 @@ def _accepted(args, root: Path) -> None:
     text = reviewer.accepted_text(rows, word, picks)
     data: dict = {"since": args.since, "accepted": rows, "waiting_pick": picks}
     if args.phone:
-        data["sent"] = False
-        if rows or picks:  # nothing accepted and no draft waiting: no message
+        # ORCH-2539: the phones get orch's own digest: the count that needs the person first, the rest grouped
+        waiting = reviewer.waiting_questions(root)
+        summary, details = reviewer.digest(rows, word, picks, waiting)
+        data.update(sent=False, summary=summary, details=details, waiting_questions=waiting)
+        text = summary + ("\n\nDetails\n" + details if details else "")
+        if rows or picks or waiting:  # nothing accepted and nothing waiting for the person: no message
             try:
-                relay.send_text(root, "phones", text, general=True)
+                m = relay.send_text(root, "phones", f"{summary}\n\n{details}".strip(), general=True)
                 data["sent"] = True
+                with contextlib.suppress(Exception):  # the dashboard Chat shows the summary first
+                    chat._set_summary(root, m["id"], summary)
             except Refused as e:
                 data["not_sent"] = str(e)
         text += "\n" + (

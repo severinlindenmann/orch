@@ -138,10 +138,12 @@ When it turns into real work, give it a ticket of its own, the phone shows "<key
 
     orch relay topic --from <phone message id> "<short title>"
 
-**Long answers.** More than about three sentences to the phone: add `--speak` and a spoken summary of at most 60 seconds
-(`--summary "<what to read out>"`). The language follows the owner's last voice message, else the text.
+**Summary first.** Every text longer than 200 characters needs `--summary "<what the person must know or do>"`
+(at most 200 characters, one or two lines, no paths, line numbers or code): it shows first, on the lock screen and
+in webhooks; the text opens under Details. orch refuses a long text without one. With `--speak` the phone reads the
+summary out; the language follows the owner's last voice message, else the text.
 
-    orch relay send ph_... "<long answer>" --ticket <id> --speak --summary "<short spoken version>"
+    orch relay send ph_... "<long answer>" --ticket <id> --speak --summary "<3 things need you; the rest is done>"
 
 **Choices with a preview.** Show evidence next to an option: `--preview "<option>=<attachment id>"` (repeat; the
 attachment ids `a_...` are in the ticket's evidence you marked `--role result`/`--role check`). For a permission question
