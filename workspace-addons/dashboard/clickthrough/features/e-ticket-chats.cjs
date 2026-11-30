@@ -1,10 +1,10 @@
 // Chats page, Ticket chats (team chat step 1, ORCH-1168): a ticket of its own gets a helper's line and a question
 // (written with orch as the stand-in helper). The person opens Chats, sees the ticket under Ticket chats with its
 // open question (no number: only what another workspace wrote is unread, O-18 of 28 Nov), opens the chat, writes to the helper, answers the question in the chat and sees
-// the answer under Decided in the ticket beside the chat. At phone width the list comes first, then the chat with a
+// the answer in the chat with where it was given. At phone width the list comes first, then the chat with a
 // back button. The ticket page's Ticket chat leads to the same chat. Everything survives a reload.
 module.exports = {
-  name: 'Chats page: ticket chats, answer a question, Decided',
+  name: 'Chats page: ticket chats, answer a question, chat info',
   covers: ['page:chat', 'chat.say', 'answer'],
   async run({ page, open, reload, act, must, text, orch, until, shot }) {
     await open('#chat');
@@ -31,8 +31,9 @@ module.exports = {
     must(main.includes('The poster draft is ready.'), "the helper's line is not in the chat");
     must(main.includes('Which colour leads the campaign?'), 'the question is not in the chat');
     const panel = page.locator('[data-key="ticket-chat-panel"]');
-    must(/Shoe in shops, campaign live/.test(await panel.innerText()), 'the ticket panel has no Done when');
-    must(/Nothing decided yet/.test(await panel.innerText()), 'the ticket panel lists a decision before any answer');
+    // draft A (ORCH-2538): Chat info beside the chat, the ticket on top with where it stands
+    must(/Chat info/.test(await panel.innerText()) && /Launch the trail shoe/.test(await panel.innerText()), 'the panel is not the chat info of this ticket');
+    must(/Waiting for your answer/.test(await panel.innerText()), 'chat info does not say the ticket waits for an answer');
     await shot('open-chat', page.locator('.chat-page'));
 
     // write to the helper: a chat line on the ticket, still there after a reload
@@ -47,10 +48,11 @@ module.exports = {
     await act('answer', () => q.getByRole('button', { name: /Glacier blue/ }).first().click());  // one tap answers
     await reload();
     must(!(await page.locator('.chat-log [data-question]').count()), 'the question is still open after a reload');
-    const decided = await page.locator('[data-key="ticket-chat-decided"]').innerText();
-    must(/Glacier blue/.test(decided) && /Which colour leads the campaign\?/.test(decided), 'the answer is not under Decided after a reload');
-    must(/Answered in the workspace/.test(await text()), 'the answer does not say where it was given (message standard place words)');
-    await shot('decided', page.locator('[data-key="ticket-chat-decided"]'));
+    const answered = chat => chat.locator('.thread-line', { hasText: 'Answered in the workspace' }).first();
+    const line = answered(page.locator('.chat-log'));
+    await line.waitFor({ timeout: 20000 });
+    must(/Glacier blue/.test(await line.innerText()) && /Which colour leads the campaign\?/.test(await line.innerText()), 'the answer is not in the chat with its question after a reload');
+    await shot('decided', line);
 
     // phone width: the list first, then the chat with a back button
     await page.setViewportSize({ width: 390, height: 844 });

@@ -529,7 +529,7 @@ function chatComposer(g) {
 // The box host: the composer fills it after drawing. Without the kit (a shared copy, tests) a plain form does the same.
 function chatBox(id, o) {
   if (window.UI?.composer && typeof mounts === 'object') return h('div', {className:'chat-box-host', 'data-chat-box':id, 'data-key':'chat-box-' + id + (o.blocked ? '-blocked' : ''),
-    'data-label':o.label, 'data-attach':o.attach ? 'yes' : 'no', 'data-max':String(o.max || 2000), 'data-blocked':o.blocked ? 'yes' : 'no'});
+    'data-label':o.label, 'data-attach':o.attach ? 'yes' : 'no', 'data-max':String(o.max || 2000), 'data-blocked':o.blocked ? 'yes' : 'no', 'data-layout':o.layout || null});
   const draft = chatUi.drafts[id] || '', sending = chatUi.sending.has(id);
   return h('form', {className:'chat-compose', 'data-key':'form-' + id},
     h('textarea', {rows:1, maxLength:o.max || 2000, className:'chat-draft', 'data-key':'draft-' + id, 'data-chat-input':'draft', 'data-thread':id, 'aria-label':o.label, placeholder:o.label}, draft),
@@ -541,7 +541,7 @@ function mountChatBoxes(main) {
     if (mounts.has(host)) return;
     const id = host.dataset.chatBox, attach = host.dataset.attach === 'yes', box = typeof FEEDBACK_BOX === 'object' ? FEEDBACK_BOX : {};
     host.id = 'chat-box-' + String(id).replace(/[^A-Za-z0-9_-]/g, '_');
-    const composer = window.UI.composer(host, {...box, voice:false, layout:'box', attach, interrupt:false, enterSends:true, sendLabel:'Send', hint:'Enter to send',
+    const composer = window.UI.composer(host, {...box, voice:false, layout:host.dataset.layout === 'row' ? 'row' : 'box', attach, interrupt:false, enterSends:true, sendLabel:'Send', hint:'Enter to send',
       label:host.dataset.label, placeholder:host.dataset.label, maxLength:Number(host.dataset.max) || 2000, attachLabel:'Attach',
       emptyError:attach ? 'Write something or add a file.' : 'Write something first.', dropLabel:'Drop to add to your message', sendingText:'',
       draft:chatUi.drafts[id] || '', onDraft:v => { chatUi.drafts[id] = v; }, sendAttrs:{'data-key':'send'}, fieldAttrs:{'data-thread':id},

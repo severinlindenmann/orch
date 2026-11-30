@@ -89,3 +89,7 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
   spending money always asks you, and "Only people in this chat can open what is shared here."
 - `chat.html`, `chat-message.html`, `chat-workspace.html`: O-19's short entries with Open message became the same
   short line, fold and Details row. The message dialog stays for a message opened from the Relay page's log.
+- Round 2 (owner sent the first build back on 30 Nov: "more compact, nicer, closer to the draft"): ticket chats use
+  bubbles (yours right, others left with their name, time in the corner), a one-line header with the status on the
+  right and icon buttons, a one-row message box, and the chat info of the draft (the chat centred on top, then rounded
+  lists). Done when, tasks and Decided left the chat info; they stay on the ticket page, answers stay in the chat.
