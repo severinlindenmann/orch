@@ -13,6 +13,11 @@ import Security
 import ServiceManagement
 
 let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.0.0"
+/// First look: one small file on the fixed "companion-latest" release. A download from github.com is not counted
+/// against GitHub's hourly limit for API asks without a sign-in (60 per address), which a busy Mac uses up.
+let latestURL = URL(string:
+    "https://github.com/severinlindenmann/orch/releases/download/companion-latest/companion-latest.json")!
+/// Second look, when that file is missing or broken: the GitHub API's release list.
 let releasesURL = URL(string: "https://api.github.com/repos/severinlindenmann/orch/releases?per_page=30")!
 let releaseTag = "companion-v"
 let ourTeam = "77D4THRYUN"  // the Apple team of the phone app; the Developer ID certificate belongs to it
@@ -188,6 +193,34 @@ func pickRelease(_ json: Any) -> (version: String, zip: URL)? {
     return best.map { (version: $0.0, zip: $0.1) }
 }
 
+/// From companion-latest.json (`{"v":1,"version":"X.Y.Z","zip":"<url>"}`, written by release.sh): the version and
+/// its zip, only when the zip is that version's file on its own "companion-vX.Y.Z" release on GitHub.
+func pickLatest(_ json: Any) -> (version: String, zip: URL)? {
+    guard let d = json as? [String: Any], d["v"] as? Int == 1, let v = d["version"] as? String,
+          versionParts(v) != nil, let z = (d["zip"] as? String).flatMap(URL.init(string:)), allowedUpdateURL(z),
+          z.host?.lowercased() == "github.com",
+          z.path == "/severinlindenmann/orch/releases/download/\(releaseTag)\(v)/orch-Companion-\(v).zip"
+    else { return nil }
+    return (version: v, zip: z)
+}
+
+/// Why a look failed, in the words the menu shows.
+enum LookProblem: Equatable { case offline, busy, broken }
+
+func lookProblem(status: Int?, offline: Bool) -> LookProblem {
+    if offline { return .offline }
+    if status == 403 || status == 429 { return .busy }  // GitHub's limit answer
+    return .broken
+}
+
+func lookWords(_ p: LookProblem) -> String {
+    switch p {
+    case .offline: return "Updates: no internet, trying again later"
+    case .busy: return "Updates: GitHub is busy, trying again in an hour"
+    case .broken: return "Updates: could not look, trying again later"
+    }
+}
+
 /// The Apple team that signed this running app, or nil for an unsigned (ad-hoc) build.
 func myTeam() -> String? {
     var code: SecCode?
@@ -269,7 +302,8 @@ final class Updater {
     }
 
     func start() {
-        guard myTeam() == ourTeam, versionParts(version) != nil, allowedUpdateURL(releasesURL) else {
+        guard myTeam() == ourTeam, versionParts(version) != nil, allowedUpdateURL(latestURL),
+              allowedUpdateURL(releasesURL) else {
             status = "Updates: only for the signed app"; return
         }
         check()
@@ -278,19 +312,49 @@ final class Updater {
 
     func say(_ s: String) { DispatchQueue.main.async { self.status = s; self.onStatus?(s) } }
 
-    func check() {
-        guard myTeam() == ourTeam, allowedUpdateURL(releasesURL), begin() else { return }
-        if busy() { end(); say("Updates: waiting until the call ends"); return }
-        var req = URLRequest(url: releasesURL)
+    /// One ask for the newest release: `pick` reads the answer; done gets the pick or why it failed.
+    private func look(_ url: URL, pick: @escaping (Any) -> (version: String, zip: URL)?,
+                      done: @escaping ((version: String, zip: URL)?, LookProblem) -> Void) {
+        var req = URLRequest(url: url)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("orch-companion/\(version)", forHTTPHeaderField: "User-Agent")
-        updateSession.dataTask(with: req) { [weak self] data, resp, _ in
-            guard let self, allowedUpdateURL(resp?.url), (resp as? HTTPURLResponse)?.statusCode == 200,
-                  let data, let json = try? JSONSerialization.jsonObject(with: data),
-                  let rel = pickRelease(json) else { self?.end(); self?.say("Updates: could not look"); return }
-            guard newer(rel.version, than: version) else { self.end(); self.say("Up to date (\(version))"); return }
-            self.install(rel.zip, version: rel.version)
+        updateSession.dataTask(with: req) { data, resp, err in
+            let status = (resp as? HTTPURLResponse)?.statusCode
+            let offline = (err as? URLError).map { [.notConnectedToInternet, .networkConnectionLost,
+                                                    .cannotFindHost, .timedOut].contains($0.code) } ?? false
+            guard allowedUpdateURL(resp?.url), status == 200, let data,
+                  let json = try? JSONSerialization.jsonObject(with: data), let rel = pick(json)
+            else { done(nil, lookProblem(status: status, offline: offline)); return }
+            done(rel, .broken)
         }.resume()
+    }
+
+    func check() {
+        guard myTeam() == ourTeam, allowedUpdateURL(latestURL), allowedUpdateURL(releasesURL), begin() else { return }
+        if busy() { end(); say("Updates: waiting until the call ends"); return }
+        look(latestURL, pick: pickLatest) { [weak self] rel, first in
+            guard let self else { return }
+            if let rel { self.found(rel); return }
+            if first == .offline { self.failed(.offline); return }
+            self.look(releasesURL, pick: pickRelease) { [weak self] rel, second in
+                guard let self else { return }
+                if let rel { self.found(rel) } else { self.failed(second) }
+            }
+        }
+    }
+
+    private func found(_ rel: (version: String, zip: URL)) {
+        guard newer(rel.version, than: version) else { end(); say("Up to date (\(version))"); return }
+        install(rel.zip, version: rel.version)
+    }
+
+    /// A failed look says why and tries again in an hour (not only at the next 6-hour round).
+    private func failed(_ p: LookProblem) {
+        end()
+        say(lookWords(p))
+        DispatchQueue.main.async { [weak self] in
+            Timer.scheduledTimer(withTimeInterval: 3600, repeats: false) { _ in self?.check() }
+        }
     }
 
     func install(_ zip: URL, version v: String) {
@@ -374,6 +438,23 @@ func updaterSelftest() -> Int {
         ["tag_name": "v9.9.9", "assets": []],
     ]
     if pickRelease(rel)?.version != "0.2.0" { failed += 1; print("FAIL pickRelease") }
+    let good = "https://github.com/severinlindenmann/orch/releases/download/companion-v0.2.0/orch-Companion-0.2.0.zip"
+    for (j, want) in [(["v": 1, "version": "0.2.0", "zip": good] as [String: Any], "0.2.0"),
+                      (["v": 2, "version": "0.2.0", "zip": good], nil),  // an unknown shape
+                      (["v": 1, "version": "0.3.0", "zip": good], nil),  // the zip of another version
+                      (["v": 1, "version": "x", "zip": good], nil),
+                      (["v": 1, "version": "0.2.0",
+                        "zip": "https://github.com/someone/else/releases/download/companion-v0.2.0/orch-Companion-0.2.0.zip"], nil),
+                      (["v": 1, "version": "0.2.0", "zip": "https://objects.githubusercontent.com/orch-Companion-0.2.0.zip"], nil),
+                      (["v": 1, "version": "0.2.0", "zip": "http://github.com/severinlindenmann/orch/releases/download/companion-v0.2.0/orch-Companion-0.2.0.zip"], nil)] {
+        if pickLatest(j)?.version != want { failed += 1; print("FAIL pickLatest(\(j))") }
+    }
+    if pickLatest([[String: Any]]()) != nil { failed += 1; print("FAIL pickLatest(list)") }
+    for (st, off, want) in [(403, false, LookProblem.busy), (429, false, .busy), (500, false, .broken),
+                            (nil, true, .offline), (404, false, .broken)] as [(Int?, Bool, LookProblem)] {
+        if lookProblem(status: st, offline: off) != want { failed += 1; print("FAIL lookProblem(\(String(describing: st)))") }
+    }
+    if lookWords(.busy).contains("could not look") { failed += 1; print("FAIL busy words") }
     for (u, want) in [("https://github.com/severinlindenmann/orch/releases/download/companion-v1.0.0/a.zip", true),
                       ("https://objects.githubusercontent.com/x", true),
                       ("https://release-assets.githubusercontent.com/x", true),

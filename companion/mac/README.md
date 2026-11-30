@@ -44,7 +44,13 @@ Build: `companion/mac/build.sh [out-dir]` (ad-hoc signed, for tests). Release: `
 with the Developer ID certificate (hardened runtime, `entitlements.plist`), notarizes with the App Store Connect
 key, staples, and makes `orch-Companion-X.Y.Z.dmg` (what people download: open it, drag orch Companion to
 Applications; layout in `dmg_settings.py`, background drawn by `dmg_background.py`, packed by `dmg.sh`) and
-`orch-Companion-X.Y.Z.zip` (what the update downloads); both go on the release; the inputs come from Proton Pass and are listed at the top of the script.
+`orch-Companion-X.Y.Z.zip` (what the update downloads); both go on the release (`gh release create
+companion-vX.Y.Z --latest=false`, so orch's own releases stay "Latest"). It also writes `companion-latest.json`,
+the small file an installed Companion reads first: upload it last, to the fixed release `companion-latest`
+(`gh release upload companion-latest companion-latest.json --clobber`), after the new release has its zip. A
+download from github.com is not counted against GitHub's hourly limit for API asks without a sign-in, which a busy
+Mac uses up ("Updates: GitHub is busy"); the API's release list is only the second look. Either way the
+signature check decides; the inputs come from Proton Pass and are listed at the top of the script.
 Checks: `orch-companion --selftest` (call state machine), `--diagnose [secs]` (every audio process with its bundle
 id and microphone state: use it on a Mac with Teams to see which process holds the microphone in a call),
 `--fake-audio` (two sine tones instead of microphone and tap), `--render-ask out.png` / `--render-setup out.png` (the question / the first-run window as a picture, never shown), `--headless --fake-input FILE` with lines
