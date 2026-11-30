@@ -22,7 +22,7 @@ enum IncomingCheck {
 
     /// The check plus the copy to show (ORCH-1296, design section 7): for a signed message it is rebuilt from the
     /// signed bytes, never from the relay's JSON fields; an unsigned one stays as it came, and is refused once
-    /// this phone's "Signed messages only" is on (`signedOnly`).
+    /// this phone's "Accepted workspaces only" is on (`signedOnly`).
     static func shown(_ m: TextMessage, me: String, accepted: [String: [[UInt8]]], hints: [String: [UInt8]],
                       nowMs: Int64 = MessageSigner.nowMs(), seen: Set<[String]> = [], signedOnly: Bool = false) -> (Verdict, TextMessage?) {
         let (v, s) = SignedCheck.run(envelope: m.envelope?.wire, from: m.from, id: m.id, type: m.type, me: me,

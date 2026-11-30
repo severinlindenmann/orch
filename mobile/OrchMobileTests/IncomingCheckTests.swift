@@ -58,7 +58,7 @@ final class IncomingCheckTests: XCTestCase {
                        "an accepted workspace's message without its signature is refused")
     }
 
-    /// ORCH-2517: the phone's own "Signed messages only" switch.
+    /// ORCH-2517: the phone's own "Accepted workspaces only" switch.
     func testSignedOnlyRefusesEveryUnsignedMessage() throws {
         var m = try message()
         m.envelope = nil
@@ -170,9 +170,9 @@ final class AcceptOnPhoneTests: XCTestCase {
         XCTAssertFalse(model.messages.contains { $0.id == fake.id })
     }
 
-    /// ORCH-2517: "Signed messages only" is this phone's own switch: kept on the phone, off until a person turns it on.
+    /// ORCH-2517: "Accepted workspaces only" is this phone's own switch: kept on the phone, off until a person turns it on.
     func testSignedOnlySwitchHidesUnsignedMessagesAndIsKept() async throws {
-        let suite = "signed-only-\(UUID().uuidString)"
+        let suite = "accepted-only-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(suite)

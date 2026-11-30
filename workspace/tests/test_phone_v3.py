@@ -725,7 +725,11 @@ def test_a_pin_in_a_wrong_or_mixed_form_has_no_spot(proj, run, new_ticket, conn)
         "artifact_rev": "r1",
         "verdict": "changes",
         "pins": [
-            {"n": 1, "anchor": {"type": "image", "x_e6": 420000, "y_e6": 180000, "x": 0.9, "y": 0.9}, "text": "a"},
+            {
+                "n": 1,
+                "anchor": {"type": "image", "x_e6": 420000, "y_e6": 180000, "x": 0.9, "y": 0.9},
+                "text": "a",
+            },
             {"n": 2, "anchor": {"type": "image", "x_e6": 1000001, "y_e6": 0}, "text": "b"},
             {"n": 3, "anchor": {"type": "image", "x_e6": 0.5, "y_e6": 0.5}, "text": "c"},
         ],

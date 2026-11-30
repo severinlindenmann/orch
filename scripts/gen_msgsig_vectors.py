@@ -286,9 +286,7 @@ phone_case(
             }
         ],
     },
-    files=[
-        {"blob_id": "b_0000000000000011", "size": 48211, "sha256": hashlib.sha256(b"voice").hexdigest()}
-    ],
+    files=[{"blob_id": "b_0000000000000011", "size": 48211, "sha256": hashlib.sha256(b"voice").hexdigest()}],
     ticket="t_abc123",
 )
 phone_case(
@@ -338,9 +336,7 @@ phone_case(
         ],
     },
     expect="bad_json",
-    files=[
-        {"blob_id": "b_0000000000000011", "size": 48211, "sha256": hashlib.sha256(b"voice").hexdigest()}
-    ],
+    files=[{"blob_id": "b_0000000000000011", "size": 48211, "sha256": hashlib.sha256(b"voice").hexdigest()}],
     raw=lambda b: b.replace(b'"duration":7', b'"duration":7.4'),
 )
 phone_case(
@@ -362,8 +358,9 @@ phone_case(
 )
 
 # The one rule every sender uses to make a whole number (and every reader to show it again).
-# e6: the nearest whole millionth (no example sits on a half: binary numbers cannot hold one exactly). whole: the nearest whole number, a half goes
-# up, and anything above zero is at least 1 (a short recording is never "no length").
+# e6: the nearest whole millionth (no example sits on a half: binary numbers cannot hold one exactly).
+# whole: the nearest whole number, a half goes up, and anything above zero is at least 1 (a short recording
+# is never "no length").
 WHOLE_NUMBERS = {
     "e6": [
         {"value": "0", "e6": 0},

@@ -22,7 +22,7 @@ enum SignedCheck {
                     accepted: [String: [[UInt8]]], hints: [String: [UInt8]], nowMs: Int64,
                     seen: Set<[String]> = [], signedOnly: Bool = false) -> (Verdict, [String: MessageSignature.JSON]?) {
         // Once a person accepted the workspace, an unsigned message from it is refused: the relay may have
-        // stripped the signature (no downgrade). With "Signed messages only" on, that holds for every workspace.
+        // stripped the signature (no downgrade). With "Accepted workspaces only" on, that holds for every workspace.
         guard let envelope else {
             return (accepted[from] == nil && !signedOnly ? .unsigned : .refused("missing_signature"), nil)
         }
