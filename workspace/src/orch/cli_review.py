@@ -860,7 +860,7 @@ def _accepted(args, root: Path) -> None:
         summary, details = reviewer.digest(rows, word, picks, waiting)
         data.update(sent=False, summary=summary, details=details, waiting_questions=waiting)
         text = summary + ("\n\nDetails\n" + details if details else "")
-        if rows or picks:  # nothing accepted and no draft waiting: no message
+        if rows or picks or waiting:  # nothing accepted and nothing waiting for the person: no message
             try:
                 m = relay.send_text(root, "phones", f"{summary}\n\n{details}".strip(), general=True)
                 data["sent"] = True

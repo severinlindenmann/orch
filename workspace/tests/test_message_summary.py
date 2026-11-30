@@ -88,6 +88,7 @@ def test_a_helpers_relay_text_carries_its_summary_first(proj, monkeypatch, helpe
     cli_clients._build_send(proj, _send_args(LONG, "3 things need you; the rest is done."), "send", None)
     text, _ = sent[-1]
     assert text.startswith("3 things need you; the rest is done.\n\nHere is what I found.")  # v1 text
+    assert msgsummary.require("", None) is None  # a file without a caption has no text to sum up
     cli_clients._build_send(proj, _send_args("On it."), "send", None)
     assert sent[-1][0] == "On it."
     with pytest.raises(Refused, match="Summary is 201 characters"):
@@ -149,5 +150,6 @@ def test_the_morning_list_for_the_phone_is_the_digest(proj, run, new_ticket):
     code, out, _ = run("review", "accepted", "--phone", "--json")
     data = json.loads(out)
     assert code == 0 and data["summary"] == "1 needs you today."
+    assert data["sent"] is False and data.get("not_sent")  # a waiting question is worth a message (no relay)
     assert [r["ticket"] for r in data["waiting_questions"]] == [tid]
     assert "Order the second server?" in data["details"]

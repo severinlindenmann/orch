@@ -72,7 +72,7 @@ def require(text: str | None, summary: str | None, what: str = "message") -> str
     A helper (an agent) whose text is longer than a summary must give one; a person never has to."""
     if summary is not None and str(summary).strip():
         return check(summary)
-    if is_own_summary(text) or not tickets.current_actor().startswith("agent:"):
+    if not (text or "").strip() or is_own_summary(text) or not tickets.current_actor().startswith("agent:"):
         return None
     raise Refused(
         f"A helper's {what} longer than {MAX} characters needs --summary: one or two lines with what the "
