@@ -87,6 +87,25 @@ test('a row that changes while the ticket is being read is read again when that 
   await idle(10);
   assert.equal(c.log.urls.length, 2);
 });
+// #3675: the answer to a change carries the ticket's row whole; the next refresh cuts it short again. The whole copy
+// read before the change must not come back then, not even for the moment until it is read again.
+test('a whole row newer than the copy read before replaces it: a slim row after it never shows the older copy', async () => {
+  const at = '2026-11-18T10:00:00Z';
+  const c = setup([{id:'t_a', slim:true, updated_at:at, revision:12}], {'/api/ticket/t_a': {ticket:{id:'t_a', updated_at:at, revision:12, owner:'Anna'}}});
+  await c.loadFullTicket('t_a');
+  c.state.tickets = [{id:'t_a', updated_at:at, revision:14, owner:''}];  // the answer to the page's own change: whole
+  assert.equal(c.ticketOf('t_a').revision, 14);
+  c.state.tickets = [{id:'t_a', slim:true, updated_at:at, revision:14}];  // the refresh after it: cut short again
+  assert.equal(c.ticketOf('t_a').revision, 14);
+  assert.equal(c.ticketOf('t_a').owner, '');
+  await idle(10);
+  assert.equal(c.log.urls.length, 1, 'nothing to read again: the whole row was the ticket');
+  // an older whole row (a refresh that began before the read) does not replace a newer copy
+  c.state.tickets = [{id:'t_a', updated_at:at, revision:13, owner:'Old'}];
+  c.ticketOf('t_a');
+  c.state.tickets = [{id:'t_a', slim:true, updated_at:at, revision:14}];
+  assert.equal(c.ticketOf('t_a').owner, '');
+});
 test('a finished ticket outside the live state is found once read; an unknown one is marked missing', async () => {
   const c = setup([], {'/api/ticket/t_old': {ticket:{id:'t_old', status:'done'}}});
   assert.equal(c.ticketOf('t_old'), undefined);

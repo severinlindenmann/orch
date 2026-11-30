@@ -109,6 +109,8 @@ function loadFullTicket(ref) {
 }
 const fullAsked = new Map();  // ticket id -> the live row's updated_at and revision it was read again for (once per change, also when that read fails)
 const PART_FIELDS = ['children', 'parts_done', 'parts_total'];
+// Is live row `a` a later state of the ticket than whole copy `b`? By the time, and by the revision (see ticketOf).
+const fullNewer = (a, b) => String(a.updated_at || '') > String(b.updated_at || '') || (Number.isInteger(a.revision) && Number.isInteger(b.revision) && a.revision > b.revision);
 // The live row of a ticket, by id or key. ORCH-2388: it was a scan of every ticket at each call (250 to 400 ms of the
 // Review page at 10,000 tickets); now one look-up in an index built once per ticket list. A row that is not where the
 // index says (a list changed in place) or not in it falls back to the scan, so the answer is always the scan's.
@@ -132,18 +134,23 @@ const liveRowOf = id => {
 };
 const ticketOf = id => {
   const row = liveRowOf(id);
-  if (row && !row.slim) return row;
+  if (row && !row.slim) {
+    // a whole row is the ticket: it replaces an older whole copy read before, or that copy came back for a moment
+    // when the next refresh cut the row short again, and a change sent then carried its old revision (#3675)
+    const had = fullTickets.get(row.id);
+    if (had && had !== row && fullNewer(row, had)) fullTickets.set(row.id, row);
+    return row;
+  }
   const full = row ? fullTickets.get(row.id) : [...fullTickets.values()].find(t => sameTicket(t, id));
   if (!full) return row;
   if (row) {
     // changed since: read again once, show the last whole copy meanwhile. The time counts whole seconds, so a second
     // change in the same second is seen by the revision: without it the first change's copy stayed, and the next
     // change from the page carried that old revision and was refused as an edit conflict (#3675)
-    const at = String(row.updated_at || ''), rev = Number.isInteger(row.revision) && Number.isInteger(full.revision) ? row.revision : null;
-    const mark = rev === null ? at : at + '#' + rev;
+    const mark = String(row.updated_at || '') + (Number.isInteger(row.revision) ? '#' + row.revision : '');
     // marked as asked only when the read began: while an older read is under way none begins (one at a time), and
     // that one may answer with the ticket as it was before this change; the redraw at its end then asks again
-    if ((at > String(full.updated_at || '') || (rev !== null && rev > full.revision)) && fullAsked.get(row.id) !== mark && loadFullTicket(row.id)) fullAsked.set(row.id, mark);
+    if (fullNewer(row, full) && fullAsked.get(row.id) !== mark && loadFullTicket(row.id)) fullAsked.set(row.id, mark);
     // its parts are counted at every build, also when only a part changed (the ticket's own time stays): the live row's count
     for (const k of PART_FIELDS) if (k in row) full[k] = row[k];
     // a Looks good still being saved (review.js acceptOverlay) marks the live row Done: the whole copy shows it too
