@@ -149,7 +149,9 @@ def test_cli_empty_lane_pick_in_a_full_workspace(proj, run, started):
 
 
 def test_cli_quiet_and_flagged_lists_still_offer_start(proj, run, started):
-    _mk(proj, "Quiet one", description="x")
+    # The CLI reads the real clock: a fixed "last worked" date turns stale 14 days later (red ci on 30 Nov).
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _mk(proj, "Quiet one", worked=now, updated_at=now, description="x")
     code, out, _ = run("triage")
     assert "Nothing stands out." in out and "Every ticket" in out and "Next: orch triage --start" in out
     _mk(proj, "Old", worked="2026-10-01T09:00:00Z", updated_at="2026-10-01T09:00:00Z")
