@@ -43,7 +43,10 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     publish.json                  {"url": "https://publish.severin.io", "workspace": "ws_…", "token": "orp_…"}
     relay.json                    {"url": "https://relay.severin.io", "workspace": "ws_…"}: no token; the token lives only in the
                                   relay record in the guarded orch home (human-proof.md, relay.connect)
-    allows.json                   {"given": [{token, peer, kind, key, mode, message_id, used}], "received": [{token, peer, kind, key}]}
+    allows.json                   {"given": [{token, peer, kind, key, mode, message_id, used}], "received": [{token, peer, kind, key}],
+                                   "grants": [{id, sender, receiver, action, scope, created_by, created_at, expires_at?, taken_back_at?, taken_back_by?}]}
+                                  (grants = the Always list, message-standard.md §5.5: `orch relay always`; a taken-back v1 permanent allow
+                                   keeps its entry with `grant_id`, `taken_back_at`/`_by` and no token)
     (credentials.json: no longer here; `orch relay refresh` writes the admin's keys into the key store in the guarded
                                   orch home, secrets.md. A file left by an older refresh is deleted by the next refresh)
     mcp.json                      {"mcpServers": {"<name>": {…}}} from `orch relay refresh`
@@ -262,6 +265,14 @@ Reject absolute paths, `..`, drive letters, and symlinks or hard links in archiv
    - **once**: made by `orch relay allow <id> --once`; bound to that one message id, marked `used: true` when it runs, never valid again.
    - **permanent**: made by `orch relay allow <id> --permanent`; later messages must carry its `allow_token`.
    Without an allow the user decides; `allow` sends an `allow` message back to the asker.
+   **The Always list** (ORCH-2536): `orch relay always` lists every live Always this workspace gave (v1 permanent allows
+   as scope `workspace`, and `grants`); `orch relay always add <sender> <open_chat|make_ticket|start_ticket> [--scope
+   workspace|chat:c_…|ticket:t_…]` gives one, `orch relay always take-back <g_…>` takes one back (kept for the history; a
+   v1 allow loses its token, so that sender's next delegate or start asks again). Only a person at this computer gives
+   or takes back. "May open new requests here" for the router (ORCH-2575) is a `make_ticket` grant
+   (`grants.may_open_requests`). A grant for the whole workspace also lets that sender's v1 `delegate` (make_ticket) or `start`
+   (start_ticket) run without asking; a taken-back v1 allow no longer covers any message, the one it was given for
+   included. allows.json is changed under `.orch/allows.lock`.
    A `delegate` may carry `body.ticket_card` (`orch relay delegate --ticket <id> --full`, opt-in per send; message.schema.json
    `ticket_card`, at most 4096 bytes). The receiver cleans each text field, caps it and keeps it only in `ext.relay.shared_card`
    with one history line "Shared the whole ticket". It is data: the copy's title and checklist still come from `title` and `checklist`.
