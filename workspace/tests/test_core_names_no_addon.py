@@ -56,6 +56,10 @@ ALLOW = {
     "orch/history.py": {"sync": _FOLLOW_UP},
     "orch/chat.py": {"automation": _FOLLOW_UP},
     "orch/people.py": {"dashboard": "LOCAL_VIA: via value of a dashboard line (tickets._env_via)"},
+    "orch/chatstate.py": {
+        "dashboard": "READER: the person's ticketchats read mark on this computer (a stored reader value "
+        "the page writes, ORCH-2596), not the package",
+    },
     "orch/tickets.py": {
         "dashboard": "PERSON_VIA: the one named compat constant (wire value of contracts/chat-groups.md)",
     },
