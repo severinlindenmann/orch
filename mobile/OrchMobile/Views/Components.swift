@@ -51,6 +51,22 @@ struct PrimaryButtonStyle: ButtonStyle {
 }
 
 /// Pressed feedback within one frame for custom-drawn rows.
+/// The one answer button of every card (message standard §9, draft A): filled for the first or suggested answer,
+/// outlined for the others. Rounded, at least 48 points high, grows with Dynamic Type.
+struct ChoiceButtonStyle: ButtonStyle {
+    var primary = false
+    var faded = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.themeFont(17, .semibold).multilineTextAlignment(.center)
+            .padding(.horizontal, 18).padding(.vertical, 10).frame(minHeight: 48)
+            .foregroundStyle(primary ? Theme.onBrand : Theme.text)
+            .background(primary ? Theme.brand : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+            .overlay { if !primary { RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.borderStrong, lineWidth: 1.5) } }
+            .opacity(configuration.isPressed ? 0.75 : faded ? 0.45 : 1)
+            .contentShape(Rectangle())
+    }
+}
+
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.7 : 1)

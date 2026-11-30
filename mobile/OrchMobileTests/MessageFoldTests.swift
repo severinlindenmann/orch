@@ -1,0 +1,99 @@
+import XCTest
+@testable import OrchMobile
+
+/// Draft A (ORCH-2537): summary first, the rest under Details; message standard §4.3 first-line fallback.
+final class MessageFoldTests: XCTestCase {
+    func testShortPlainMessageStaysWhole() {
+        XCTAssertNil(MessageFold.fold("Done, nothing for you."))
+        XCTAssertNil(MessageFold.fold("Line one\nLine two\nLine three"))
+    }
+
+    func testLongMessageFoldsWithFirstLineSummaryAndNoRepeat() throws {
+        let text = "**I looked at the report** (Settings > Add-ons empty).\n\n" + String(repeating: "What I found: the data was fine. ", count: 20)
+        let f = try XCTUnwrap(MessageFold.fold(text))
+        XCTAssertEqual(f.summary, "I looked at the report (Settings > Add-ons empty).")
+        XCTAssertTrue(f.fromFirstLine)
+        XCTAssertFalse(f.details.contains("I looked at the report"), "details never repeat the summary line")
+        XCTAssertTrue(f.details.hasPrefix("What I found"))
+    }
+
+    func testSummaryIsCutAt200WithEllipsis() throws {
+        let long = String(repeating: "a", count: 400)
+        let f = try XCTUnwrap(MessageFold.fold(long))
+        XCTAssertEqual(f.summary.count, 200)
+        XCTAssertTrue(f.summary.hasSuffix("…"))
+    }
+
+    func testCodeOrTableAlwaysFolds() throws {
+        XCTAssertNotNil(MessageFold.fold("The refused lines look like this:\n```\nlet x = 1\n```"))
+        let table = "Counts:\n| Kind | n |\n|---|---|\n| merged | 28 |"
+        let f = try XCTUnwrap(MessageFold.fold(table))
+        XCTAssertEqual(MessageFold.meta(f.details, files: 1), "1 min read · a table · 1 file")
+    }
+
+    func testOwnSummaryWins() throws {
+        let f = try XCTUnwrap(MessageFold.fold("Long body here", summary: "Nothing needs you today."))
+        XCTAssertEqual(f, .init(summary: "Nothing needs you today.", details: "Long body here", fromFirstLine: false))
+        XCTAssertNil(MessageFold.fold("Same", summary: "Same"))
+    }
+
+    func testControlAndBidiCharactersLeaveTheSummary() {
+        XCTAssertEqual(MessageFold.firstLineSummary("# Hello\u{202E} world\u{0007}"), "Hello world")
+    }
+
+    func testReadingTime() {
+        XCTAssertEqual(MessageFold.readMinutes("one two"), 1)
+        XCTAssertEqual(MessageFold.readMinutes(String(repeating: "w ", count: 401)), 3)
+    }
+
+    func testChipsFindKeysAndPullRequests() {
+        let text = "ORCH-2509 merged as PR 3538; see https://github.com/acme/app/pull/3600 and #42. Path src/ABC-12 no."
+        XCTAssertEqual(MessageChips.find(text), [.ticket("ORCH-2509"), .pullRequest(3538), .pullRequest(3600), .pullRequest(42)])
+        XCTAssertEqual(MessageChips.find("#42 alone"), [.pullRequest(42)])
+        XCTAssertEqual(MessageChips.pullRequestURL(3600, in: text)?.absoluteString, "https://github.com/acme/app/pull/3600")
+        XCTAssertNil(MessageChips.pullRequestURL(3538, in: text))
+    }
+
+    func testMarkdownBlocks() {
+        let md = "# Title\nPara line\n\n- a\n- b\n1. one\n2. two\n> quoted\n```\ncode\n```\n| H1 | H2 |\n|---|:-:|\n| x | y |"
+        XCTAssertEqual(MarkdownBlocks.parse(md), [
+            .heading("Title", level: 1), .paragraph("Para line"), .bullet(["a", "b"]), .numbered(["one", "two"]),
+            .quote("quoted"), .code("code"), .table(header: ["H1", "H2"], rows: [["x", "y"]]),
+        ])
+        XCTAssertTrue(MarkdownBlocks.hasTable(md))
+        XCTAssertFalse(MarkdownBlocks.hasTable("a | b"))
+    }
+
+    func testInlineMarkdownNeverRunsHTML() {
+        let s = MarkdownBlocks.inline("<script>alert(1)</script> **bold**")
+        XCTAssertTrue(String(s.characters).contains("<script>"), "HTML stays visible text")
+    }
+
+    // MARK: @ picker (draft A screen 77)
+
+    func testMentionQueryAndInsert() {
+        XCTAssertEqual(MentionRules.query("please ask @Man"), "Man")
+        XCTAssertEqual(MentionRules.query("@"), "")
+        XCTAssertNil(MentionRules.query("mail me at a@b"), "an @ inside a word is no tag")
+        XCTAssertNil(MentionRules.query("@Management done "), "a finished tag closes the picker")
+        let m = Mentionable(id: "ws_mgmt000001", name: "Management")
+        XCTAssertEqual(MentionRules.insert(m, into: "please ask @Man"), "please ask @Management ")
+        let all = [m, Mentionable(id: "ws_orchdev001", name: "ORCH Development"), Mentionable(id: "human:anna", name: "Anna Keller")]
+        XCTAssertEqual(MentionRules.matches(all, query: "dev").map(\.id), ["ws_orchdev001"])
+        XCTAssertEqual(MentionRules.matches(all, query: "").count, 3)
+        XCTAssertFalse(all[2].isWorkspace)
+    }
+
+    func testOnlyTagsStillInTheTextAreSent() {
+        let all = [Mentionable(id: "ws_mgmt000001", name: "Management"), Mentionable(id: "ws_orchdev001", name: "ORCH Development")]
+        XCTAssertEqual(MentionRules.kept(["ws_mgmt000001", "ws_orchdev001"], in: "@Management please order it", mentionables: all), ["ws_mgmt000001"])
+    }
+
+    func testAllowCardsShowOnceAndNoWithAlwaysBehindMore() {
+        let split = AnswerButtonRules.allowSplit(["Once", "Always", "No"])
+        XCTAssertEqual(split.shown, ["Once", "No"])
+        XCTAssertEqual(split.more, ["Always"])
+        XCTAssertEqual(AnswerButtonRules.primary(["A", "B"], recommended: "B"), "B")
+        XCTAssertEqual(AnswerButtonRules.primary(["A", "B"], recommended: nil), "A")
+    }
+}

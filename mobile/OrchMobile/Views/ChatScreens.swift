@@ -277,7 +277,7 @@ struct ConversationView: View {
                     if let q = reviewQuestion {
                         ReviewBar(question: q) { reply = ReplyPreview(messageId: q.id, title: "Changes:", quote: "", answering: q) }.id(q.id)
                     }
-                    Composer(target: resolved.target, note: resolved.ticket == nil ? nil : ChatBuilder.composerNote(workspaceName: workspaceName, running: ticket.map { TopicStatus($0) == .working }, review: ticket.map { TopicStatus($0) == .review } ?? false, finished: ticket.map { [.done, .dropped, .stopped, .didntWork].contains(TopicStatus($0)) } ?? false), reply: $reply, currentReviewId: reviewQuestion?.id)
+                    Composer(target: resolved.target, note: resolved.ticket == nil ? nil : ChatBuilder.composerNote(workspaceName: workspaceName, running: ticket.map { TopicStatus($0) == .working }, review: ticket.map { TopicStatus($0) == .review } ?? false, finished: ticket.map { [.done, .dropped, .stopped, .didntWork].contains(TopicStatus($0)) } ?? false), reply: $reply, currentReviewId: reviewQuestion?.id, mentionables: mentionables)
                     }
                 }
             }
@@ -451,6 +451,14 @@ struct ConversationView: View {
         }.buttonStyle(PressStyle()).accessibilityLabel("\(text) waiting for you. Show the first")
             .accessibilityIdentifier("questions-banner")
     }
+    /// Ticket chats with more than one workspace: the @ picker lists them (relay `team.mentions`, ORCH-1175).
+    private var mentionables: [Mentionable] {
+        guard let ticketId = resolved.ticket,
+              let group = TeamChatRules.group(in: model.groups.groups, workspace: resolved.workspace, ticket: ticketId),
+              group.members.count > 1 else { return [] }
+        return group.members.map { Mentionable(id: $0.ws, name: $0.name) }
+    }
+
     private var tasksSheet: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {

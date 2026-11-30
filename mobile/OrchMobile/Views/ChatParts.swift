@@ -370,6 +370,11 @@ struct MessageBubble: View {
     var waitNote: String? = nil
     var hugsContent = false
     private var mine: Bool { item.side == .me }
+    @State private var readerOpen = false
+    /// Summary first, the rest under Details (incoming only; what you wrote stays as you wrote it).
+    private var folded: MessageFold.Folded? { mine ? nil : MessageFold.fold(item.text) }
+    private var shownText: String { folded?.summary ?? item.text }
+    private var chips: [MessageChips.Chip] { mine ? [] : MessageChips.find(item.text) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -388,6 +393,7 @@ struct MessageBubble: View {
                     if !item.text.isEmpty {
                         if inlineStamp { InlineStampLayout { textView; stamp(onMedia: false) } } else { textView }
                     }
+                    if let folded { detailsRow(folded) }
                     ForEach(item.attachments) { attachment in
                         if attachment.kind == .image, BlobID.isValid(attachment.blobId) {
                             BlobImage(id: attachment.blobId, open: .init(label: "Open \(attachment.name)", identifier: "image-\(attachment.id)") { onOpenArtifact(attachment.blobId) })
@@ -425,6 +431,7 @@ struct MessageBubble: View {
                             Text("\(feedback.pins.count) comments").foregroundStyle(mine ? Theme.mineStamp : Theme.muted)
                         }.themeFont(15)
                     }
+                    if !chips.isEmpty { chipRow }
                     if footerStamp {
                         if mine {
                             ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), note: waitNote, onRetry: onRetry, onDiscard: onDiscard,
@@ -451,7 +458,50 @@ struct MessageBubble: View {
         }
     }
     private var messageText: Text {
-        item.side == .them && conversationId.ticket != nil ? Text(ArtifactMentions.attributed(item.text, attachments: attachments)) : Text(item.text)
+        if folded != nil { return Text(MarkdownBlocks.inline(shownText)) }
+        return item.side == .them && conversationId.ticket != nil ? Text(ArtifactMentions.attributed(item.text, attachments: attachments)) : Text(item.text)
+    }
+    /// "Details · 1 min read · code · a table · 1 file ›": opens the reader with the whole message.
+    private func detailsRow(_ f: MessageFold.Folded) -> some View {
+        Button { readerOpen = true } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Details").themeFont(17, .semibold).foregroundStyle(Theme.brand)
+                    Text(MessageFold.meta(f.details, files: item.attachments.count + item.artifacts.count)).themeFont(13).foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").themeFont(15, .semibold).foregroundStyle(Theme.muted).accessibilityHidden(true)
+            }.padding(.vertical, 8).frame(minHeight: 44).contentShape(Rectangle())
+                .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1).padding(.horizontal, -12) }
+        }.buttonStyle(PressStyle()).foregroundStyle(Theme.text)
+            .accessibilityIdentifier("details-\(item.id)").accessibilityLabel("Details, \(MessageFold.meta(f.details))")
+            .sheet(isPresented: $readerOpen) {
+                MessageReaderView(from: workspaceName, icon: nil, color: nil,
+                                  line: [ChatBuilder.timeText(item.at), f.fromFirstLine ? "short version above" : nil].compactMap { $0 }.joined(separator: " · "),
+                                  text: item.text, onOpenArtifact: { id in readerOpen = false; onOpenArtifact(id) })
+                    .presentationBackground(Theme.bg)
+            }
+    }
+    /// Ticket keys and pull request numbers in the footer (message standard §9: on the phone they sit in the footer only).
+    private var chipRow: some View {
+        HStack(spacing: 6) {
+            ForEach(chips, id: \.self) { chip in
+                switch chip {
+                case .ticket(let key):
+                    chipLabel(key, symbol: "number").accessibilityIdentifier("chip-\(key)")
+                case .pullRequest(let n):
+                    if let url = MessageChips.pullRequestURL(n, in: item.text) {
+                        Link(destination: url) { chipLabel("PR \(n)", symbol: "arrow.triangle.branch") }.accessibilityIdentifier("chip-pr-\(n)")
+                    } else {
+                        chipLabel("PR \(n)", symbol: "arrow.triangle.branch").accessibilityIdentifier("chip-pr-\(n)")
+                    }
+                }
+            }
+        }
+    }
+    private func chipLabel(_ text: String, symbol: String) -> some View {
+        Label(text, systemImage: symbol).labelStyle(.titleAndIcon).themeFont(12, .semibold).foregroundStyle(Theme.muted)
+            .padding(.horizontal, 8).padding(.vertical, 4).background(Theme.surface3, in: Capsule())
     }
     /// The message text alone (the time is placed beside it, never padded into it); a mentioned file opens in the viewer.
     private var textView: some View {
@@ -483,7 +533,7 @@ struct MessageBubble: View {
             && !(item.attachments.isEmpty && item.queuedFiles.isEmpty)
             && item.attachments.allSatisfy { !($0.kind == .image && BlobID.isValid($0.blobId)) } && item.queuedFiles.allSatisfy { $0.kind != .image }
     }
-    private var inlineStamp: Bool { !needsOwnLine && Self.hugs(item) && !item.text.isEmpty }
+    private var inlineStamp: Bool { !needsOwnLine && Self.hugs(item) && !item.text.isEmpty && folded == nil && chips.isEmpty }
     private var footerStamp: Bool { needsOwnLine || !(inlineStamp || mediaOnly || filesOnly) }
     @ViewBuilder private func stamp(onMedia: Bool) -> some View {
         Group {

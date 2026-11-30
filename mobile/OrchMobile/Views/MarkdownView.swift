@@ -1,0 +1,219 @@
+import SwiftUI
+
+/// The markdown a helper writes, in blocks the phone can draw (message standard §4.4): headings, paragraphs, lists,
+/// quotes, code and tables. No HTML, no scripts; links keep their real address (long-press shows it). Tables become
+/// stacked cards on the phone; code scrolls sideways.
+enum MarkdownBlocks {
+    enum Block: Equatable {
+        case heading(String, level: Int)
+        case paragraph(String)
+        case bullet([String])
+        case numbered([String])
+        case quote(String)
+        case code(String)
+        case table(header: [String], rows: [[String]])
+    }
+
+    static func hasCode(_ text: String) -> Bool { text.contains("```") }
+    static func hasTable(_ text: String) -> Bool {
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        return zip(lines, lines.dropFirst()).contains { isRow($0) && isRule($1) }
+    }
+
+    static func parse(_ text: String) -> [Block] {
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var out: [Block] = []
+        var i = 0
+        var para: [String] = []
+        func flush() { if !para.isEmpty { out.append(.paragraph(para.joined(separator: "\n"))); para = [] } }
+        while i < lines.count {
+            let raw = lines[i], line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") {
+                flush()
+                var code: [String] = []
+                i += 1
+                while i < lines.count, !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") { code.append(lines[i]); i += 1 }
+                out.append(.code(code.joined(separator: "\n")))
+                i += 1; continue
+            }
+            if line.isEmpty { flush(); i += 1; continue }
+            if isRow(line), i + 1 < lines.count, isRule(lines[i + 1].trimmingCharacters(in: .whitespaces)) {
+                flush()
+                let header = cells(line)
+                var rows: [[String]] = []
+                i += 2
+                while i < lines.count, isRow(lines[i].trimmingCharacters(in: .whitespaces)) { rows.append(cells(lines[i])); i += 1 }
+                out.append(.table(header: header, rows: rows)); continue
+            }
+            if let h = heading(line) { flush(); out.append(h); i += 1; continue }
+            if let item = bulletItem(line) {
+                flush()
+                var items = [item]; i += 1
+                while i < lines.count, let next = bulletItem(lines[i].trimmingCharacters(in: .whitespaces)) { items.append(next); i += 1 }
+                out.append(.bullet(items)); continue
+            }
+            if let item = numberedItem(line) {
+                flush()
+                var items = [item]; i += 1
+                while i < lines.count, let next = numberedItem(lines[i].trimmingCharacters(in: .whitespaces)) { items.append(next); i += 1 }
+                out.append(.numbered(items)); continue
+            }
+            if line.hasPrefix(">") {
+                flush()
+                var q: [String] = []
+                while i < lines.count, lines[i].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
+                    q.append(String(lines[i].trimmingCharacters(in: .whitespaces).dropFirst()).trimmingCharacters(in: .whitespaces)); i += 1
+                }
+                out.append(.quote(q.joined(separator: "\n"))); continue
+            }
+            para.append(line); i += 1
+        }
+        flush()
+        return out
+    }
+
+    private static func heading(_ line: String) -> Block? {
+        let hashes = line.prefix { $0 == "#" }.count
+        guard (1...6).contains(hashes), line.dropFirst(hashes).first == " " else { return nil }
+        return .heading(String(line.dropFirst(hashes + 1)), level: hashes)
+    }
+    private static func bulletItem(_ line: String) -> String? {
+        for p in ["- ", "* ", "+ ", "• "] where line.hasPrefix(p) { return String(line.dropFirst(p.count)) }
+        return nil
+    }
+    private static func numberedItem(_ line: String) -> String? {
+        let digits = line.prefix { $0.isNumber }
+        guard !digits.isEmpty, digits.count <= 3 else { return nil }
+        let rest = line.dropFirst(digits.count)
+        guard rest.hasPrefix(". ") || rest.hasPrefix(") ") else { return nil }
+        return String(rest.dropFirst(2))
+    }
+    static func isRow(_ line: String) -> Bool { line.hasPrefix("|") && line.dropFirst().contains("|") }
+    static func isRule(_ line: String) -> Bool {
+        isRow(line) && line.allSatisfy { "|-: ".contains($0) } && line.contains("-")
+    }
+    static func cells(_ line: String) -> [String] {
+        var s = line.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("|") { s.removeFirst() }
+        if s.hasSuffix("|") { s.removeLast() }
+        return s.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// Bold, italics, inline code and links of one line; plain text when the markdown does not parse. HTML stays text.
+    static func inline(_ s: String) -> AttributedString {
+        let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
+        guard var out = try? AttributedString(markdown: s, options: opts) else { return AttributedString(s) }
+        for run in out.runs where run.inlinePresentationIntent?.contains(.code) == true {
+            out[run.range].font = .system(.body, design: .monospaced)
+        }
+        return out
+    }
+}
+
+/// Draws markdown blocks in the app's type and colours.
+struct MarkdownView: View {
+    let text: String
+    var size: CGFloat = 17
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(MarkdownBlocks.parse(text).enumerated()), id: \.offset) { _, block in view(block) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func view(_ block: MarkdownBlocks.Block) -> some View {
+        switch block {
+        case .heading(let s, let level):
+            Text(MarkdownBlocks.inline(s)).themeFont(level <= 2 ? size + 3 : size, .bold).accessibilityAddTraits(.isHeader)
+                .fixedSize(horizontal: false, vertical: true)
+        case .paragraph(let s):
+            Text(MarkdownBlocks.inline(s)).themeFont(size).fixedSize(horizontal: false, vertical: true)
+        case .bullet(let items):
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("•").themeFont(size).foregroundStyle(Theme.muted).accessibilityHidden(true)
+                        Text(MarkdownBlocks.inline(item)).themeFont(size).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        case .numbered(let items):
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(items.enumerated()), id: \.offset) { n, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(n + 1).").themeFont(size).foregroundStyle(Theme.muted).monospacedDigit()
+                        Text(MarkdownBlocks.inline(item)).themeFont(size).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        case .quote(let s):
+            HStack(spacing: 10) {
+                Rectangle().fill(Theme.borderStrong).frame(width: 3)
+                Text(MarkdownBlocks.inline(s)).themeFont(size).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            }.fixedSize(horizontal: false, vertical: true)
+        case .code(let s):
+            ScrollView(.horizontal, showsIndicators: true) {
+                Text(s).font(.system(size: size - 3, design: .monospaced)).foregroundStyle(Theme.text).textSelection(.enabled)
+                    .padding(12).fixedSize()
+            }.background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous))
+                .accessibilityIdentifier("md-code")
+        case .table(let header, let rows):
+            // Phone: each row is a small card, "Header: value" per line (a wide table does not fit 390 points).
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(row.enumerated()), id: \.offset) { c, cell in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                if c < header.count, !header[c].isEmpty {
+                                    Text(header[c]).themeFont(size - 3, .semibold).foregroundStyle(Theme.muted)
+                                }
+                                Text(MarkdownBlocks.inline(cell)).themeFont(size - 1).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous))
+                }
+            }.accessibilityIdentifier("md-table")
+        }
+    }
+}
+
+/// The reader behind Details: who wrote it and when, then the whole message (draft A screens 42, 48-50).
+struct MessageReaderView: View {
+    let from: String
+    let icon: String?
+    let color: String?
+    let line: String
+    let text: String
+    var onOpenArtifact: (String) -> Void = { _ in }
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 12) {
+                        WorkspaceBadge(name: from, icon: icon, color: color, size: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(from).themeFont(17, .semibold)
+                            Text(line).themeFont(14).foregroundStyle(Theme.muted).lineLimit(2)
+                        }
+                    }.padding(.horizontal, 16).padding(.vertical, 12)
+                    Divider().overlay(Theme.border)
+                    MarkdownView(text: text, size: 18).textSelection(.enabled).padding(16)
+                        .environment(\.openURL, OpenURLAction { url in
+                            guard let id = ArtifactMentions.attachmentId(from: url) else { return .systemAction }
+                            onOpenArtifact(id); return .handled
+                        })
+                }
+            }.background(Theme.bg.ignoresSafeArea())
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { dismiss() } label: { Label("Back to chat", systemImage: "chevron.left").labelStyle(.titleAndIcon) }
+                            .accessibilityIdentifier("reader-back")
+                    }
+                }
+                .toolbarBackground(Theme.bg, for: .navigationBar)
+        }.accessibilityIdentifier("message-reader")
+    }
+}

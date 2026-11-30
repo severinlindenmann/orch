@@ -27,6 +27,9 @@ struct Composer: View {
     var humanReview: Bool?
     var groupKey: GroupKey?
     var unavailableText: String
+    /// Who can be tagged with @ here (ticket chats with more than one workspace, group chats). Empty = no picker.
+    var mentionables: [Mentionable] = []
+    @State private var tagged: [String] = []
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -60,8 +63,8 @@ struct Composer: View {
     init(target: SendTarget?, placeholder: String = "Message…", note: String? = nil, autoFocus: Bool = false,
          reply: Binding<ReplyPreview?>, currentReviewId: String? = nil, onSent: (() -> Void)? = nil,
          fieldId: String = "composer-field", sendId: String = "composer-send", groupKey: GroupKey? = nil,
-         unavailableText: String = "Starting topic…", humanReview: Bool? = nil) {
-        self.humanReview = humanReview
+         unavailableText: String = "Starting topic…", humanReview: Bool? = nil, mentionables: [Mentionable] = []) {
+        self.humanReview = humanReview; self.mentionables = mentionables
         self.groupKey = groupKey; self.unavailableText = unavailableText
         self.fieldId = fieldId; self.sendId = sendId
         self.target = target; self.placeholder = placeholder; self.note = note; self.autoFocus = autoFocus
@@ -90,6 +93,10 @@ struct Composer: View {
                     Spacer(minLength: 0)
                     control("xmark", "Cancel reply", "reply-close") { self.reply = nil }
                 }.fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
+            }
+            if reply?.answering == nil, let query = MentionRules.query(text) {
+                let shown = MentionRules.matches(mentionables, query: query)
+                if !shown.isEmpty { mentionPicker(shown) }
             }
             if hint { Text("Hold to record").themeFont(13).foregroundStyle(Theme.muted) }
             ZStack(alignment: .bottomTrailing) {
@@ -205,6 +212,7 @@ struct Composer: View {
     }
     private var recordingRow: some View {
         VStack(spacing: 4) {
+            if locked && recording { ScreenStaysOnChip().padding(.bottom, 4) }
             if busy { Text("Writing it down…").themeFont(13).foregroundStyle(Theme.muted) }
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
             layout {
@@ -245,6 +253,30 @@ struct Composer: View {
             .buttonStyle(PressStyle()).accessibilityLabel(label).accessibilityIdentifier(id)
     }
     private func clock(_ seconds: Double) -> String { clockText(seconds) }
+    /// Typing "@" lists the members (draft A screen 77): "Tagging a workspace gives it a task".
+    private func mentionPicker(_ shown: [Mentionable]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if shown.contains(where: { $0.isWorkspace }) {
+                Text("Tagging a workspace gives it a task").themeFont(13).foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+            }
+            ForEach(shown) { m in
+                Button {
+                    text = MentionRules.insert(m, into: text)
+                    if m.isWorkspace, !tagged.contains(m.id) { tagged.append(m.id) }
+                } label: {
+                    HStack(spacing: 12) {
+                        WorkspaceBadge(name: m.name, icon: m.icon, color: m.color, size: 32)
+                        Text(m.name).themeFont(17, .semibold)
+                        Spacer(minLength: 4)
+                        Text(m.isWorkspace ? "Workspace" : "Person").themeFont(14).foregroundStyle(Theme.muted)
+                    }.padding(.horizontal, 12).frame(minHeight: 48).contentShape(Rectangle())
+                }.buttonStyle(PressStyle()).foregroundStyle(Theme.text).accessibilityIdentifier("mention-\(m.id)")
+                    .accessibilityHint(m.isWorkspace ? "Gives them a task" : "")
+                if m.id != shown.last?.id { Rectangle().fill(Theme.border).frame(height: 0.5).padding(.leading, 56) }
+            }
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("mention-picker")
+    }
     private func dispatch(_ draft: MessageDraft, to target: SendTarget) async throws {
         var draft = draft
         draft.humanReview = humanReview
@@ -279,7 +311,10 @@ struct Composer: View {
                 let sent = text
                 let replyTo = reply?.messageId, quoted = reply
                 text = ""; Self.drafts[draftKey(target)] = nil; reply = nil
-                do { try await dispatch(MessageDraft(text: sent, replyTo: replyTo), to: target) }
+                var draft = MessageDraft(text: sent, replyTo: replyTo)
+                draft.mentions = MentionRules.kept(tagged, in: sent, mentionables: mentionables)
+                tagged = []
+                do { try await dispatch(draft, to: target) }
                 catch {
                     // Never overwrite what was typed meanwhile. The quote comes back too, so Send again is the same message.
                     if text.isEmpty { text = sent; Self.drafts[draftKey(target)] = sent; if reply == nil { reply = quoted } }
@@ -387,5 +422,53 @@ struct Composer: View {
                 }
             }
         } catch { self.error = "Could not play the recording." }
+    }
+}
+
+/// A member that can be tagged with @: a workspace (a tag gives it a task) or a person.
+struct Mentionable: Identifiable, Equatable {
+    let id: String
+    let name: String
+    var icon: String? = nil
+    var color: String? = nil
+    var isWorkspace: Bool { id.hasPrefix("ws_") }
+}
+
+/// The @ picker's rules: the word being typed, matching names, inserting the name, and which tags survive edits.
+enum MentionRules {
+    /// "please ask @Man" -> "Man"; nil when the last word does not start with @.
+    static func query(_ text: String) -> String? {
+        guard let at = text.lastIndex(of: "@") else { return nil }
+        if at != text.startIndex, let before = text[..<at].last, !before.isWhitespace { return nil }
+        let q = String(text[text.index(after: at)...])
+        return q.contains(where: { $0.isNewline }) || q.count > 30 || q.hasSuffix(" ") ? nil : q
+    }
+
+    static func matches(_ all: [Mentionable], query: String) -> [Mentionable] {
+        let q = query.lowercased()
+        return all.filter { q.isEmpty || $0.name.lowercased().hasPrefix(q) || $0.name.lowercased().contains(" " + q) }
+    }
+
+    static func insert(_ m: Mentionable, into text: String) -> String {
+        guard let at = text.lastIndex(of: "@") else { return text + "@\(m.name) " }
+        return String(text[..<at]) + "@\(m.name) "
+    }
+
+    /// Workspace ids still named as "@Name" in the text that is sent (a tag deleted while typing is dropped).
+    static func kept(_ tagged: [String], in text: String, mentionables: [Mentionable]) -> [String] {
+        tagged.filter { id in
+            guard let m = mentionables.first(where: { $0.id == id }) else { return false }
+            return text.contains("@" + m.name)
+        }
+    }
+}
+
+/// "Screen stays on while you talk" (owner 29 Nov, draft A screen 29): shown while a recording keeps the phone awake.
+struct ScreenStaysOnChip: View {
+    var body: some View {
+        Label("Screen stays on while you talk", systemImage: "sun.max").labelStyle(.titleAndIcon)
+            .themeFont(15, .semibold).foregroundStyle(Theme.warn)
+            .padding(.horizontal, 16).padding(.vertical, 8).background(Theme.warn.opacity(0.14), in: Capsule())
+            .accessibilityIdentifier("screen-stays-on")
     }
 }

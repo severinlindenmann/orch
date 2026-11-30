@@ -27,6 +27,8 @@ struct WorkspaceView: View {
     var body: some View {
         let _ = aliasRevision
         let parts = summary.map { model.split($0) }
+        let topics = WorkspaceChatsRules.ordered(parts?.topics ?? [])
+        let groups = GroupRoomRules.rows(model.groups).filter { $0.key.host == workspaceId }
         List {
             Group {
                 ModelMessage()
@@ -34,66 +36,48 @@ struct WorkspaceView: View {
                 MobileModeBanner(workspaceId: workspaceId)
                 ToolAlertBanner(workspaceId: workspaceId)
             }.listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
-            // Same card margins as the Archived section below (P14).
-            if parts?.general ?? true {
-                Section { generalCard.listRowBackground(Theme.surface).listRowInsets(EdgeInsets()) }
-            }
-            // Topics are not listed here (owner 21 Nov, ORCH-1169): every ticket's chat is under Ticket chats on Chats.
+            Section {
+                if parts?.general ?? true { generalRow }
+                ForEach(topics) { topic in topicRow(topic) }
+                ForEach(groups, id: \.key) { GroupListRow(group: $0) }
+                if summary != nil && topics.isEmpty && groups.isEmpty && (summary?.general.lastLine ?? "").isEmpty {
+                    Text("No chats yet. Tap + to start one.").themeFont(15).foregroundStyle(Theme.muted)
+                        .accessibilityIdentifier("workspace-empty")
+                }
+            }.listRowBackground(Theme.bg).listRowSeparatorTint(Theme.border)
+                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
             if let count = parts?.archived.count, count > 0 {
                 Section {
                     NavigationLink { ArchivedView(workspaceId: workspaceId) } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "archivebox").themeFont(20).foregroundStyle(Theme.muted)
                                 .frame(width: 24).accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Archived").themeFont(17, .semibold)
-                                Text("\(count) chat\(count == 1 ? "" : "s")").themeFont(13).foregroundStyle(Theme.muted)
-                            }
+                            Text("Archived").themeFont(17, .semibold)
                             Spacer()
-                            ShellChevron()
+                            Text("\(count)").themeFont(15).foregroundStyle(Theme.muted)
                         }.frame(minHeight: 44)
                     }.foregroundStyle(Theme.text).accessibilityIdentifier("archived-row").navigationLinkIndicatorVisibility(.hidden)
                         .accessibilityLabel("Archived").accessibilityValue("\(count) chat\(count == 1 ? "" : "s")")
                         .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
-                        .listRowBackground(Theme.surface).listRowSeparator(.hidden)
+                        .listRowBackground(Theme.bg).listRowSeparator(.hidden)
                 }
             }
-        }.listStyle(.insetGrouped).scrollContentBackground(.hidden).listSectionSpacing(14)
-        .background(Theme.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
+        }.listStyle(.plain).scrollContentBackground(.hidden)
+        .background(Theme.bg.ignoresSafeArea())
+        .navigationTitle(name).navigationBarTitleDisplayMode(.large)
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                HStack(spacing: 10) {
-                    WorkspaceBadge(name: name, icon: summary?.workspace.icon, color: summary?.workspace.color, size: 32, id: "header-\(workspaceId)")
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(name).themeFont(17, .semibold).lineLimit(ChatsRowRules.titleLines(typeSize.isAccessibilitySize))
-                        if ChatsRowRules.showsHeaderSubtitle(typeSize.isAccessibilitySize) { PresenceLine(lastSeen: summary?.workspace.lastSeen) }
-                    }
-                }
-            }
             ToolbarItem(placement: .topBarTrailing) {
-                TimelineView(.everyMinute) { context in
-                    ChatMuteButton(name: name, muted: summary?.workspace.isMuted(now: context.date) ?? false) { mute in
-                        Task { await model.setMute(workspaceId, mute) }
-                    }
-                }
-            }.chatCircleBackground()
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink(value: ChatRoute.info(workspace: workspaceId, ticket: nil)) {
-                    Image(systemName: "info.circle").frame(width: 44, height: 44)
-                }.accessibilityLabel("Chat info").accessibilityIdentifier("workspace-info")
+                Button { newTopic = true } label: { Image(systemName: "plus").themeFont(20).frame(width: 44, height: 44) }
+                    .accessibilityLabel("New chat in \(name)").accessibilityIdentifier("workspace-new-chat")
             }
-        }
-        .safeAreaInset(edge: .bottom) {
-            Button { newTopic = true } label: { Text("New topic").foregroundStyle(Theme.brand).themeFont(17, .semibold) }
-                .buttonStyle(SecondaryButtonStyle()).padding(16).background(Theme.bg)
         }
         .sheet(isPresented: $newTopic) {
             NewTopicScreen(workspaceId: workspaceId, asSheet: true).presentationDetents([.large])
         }
         .refreshable { await model.refresh() }
         .confirmDelete($deleting) { id in model.deleteChat(id) }
-        .archiveToast($toast, bottom: 84)
+        .archiveToast($toast, bottom: 24)
     }
 
     private func archive(_ id: ConversationID) {
@@ -108,25 +92,97 @@ struct WorkspaceView: View {
         }
     }
 
-    private var generalCard: some View {
+    private var generalRow: some View {
         NavigationLink { ChatRoomView(workspaceId: workspaceId).toolbar(.visible, for: .navigationBar) } label: {
-            HStack(spacing: 12) {
-                WorkspaceBadge(name: name, icon: summary?.workspace.icon, color: summary?.workspace.color, size: 50)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 5) {
-                        Text("Your helper").themeFont(17, .semibold)
-                        Image(systemName: "bubble.right").themeFont(12).foregroundStyle(Theme.muted).accessibilityHidden(true)
-                    }
-                    Text(Self.helperLine(name: name, anyWorking: runningCount > 0, lastLine: summary?.general.lastLine ?? "", unread: summary?.general.unread ?? 0))
-                        .themeFont(15).foregroundStyle(Theme.muted).lineLimit(ChatsRowRules.detailLines(typeSize.isAccessibilitySize))
-                }
-                Spacer(minLength: 4)
-                ShellBadge(count: summary?.general.unread ?? 0)
-                ShellChevron()
-            }.padding(.horizontal, 16).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            ChatRowLabel(badgeName: name, icon: summary?.workspace.icon, color: summary?.workspace.color, title: "Your helper",
+                         status: nil, preview: Self.helperLine(name: name, anyWorking: runningCount > 0, lastLine: summary?.general.lastLine ?? "", unread: summary?.general.unread ?? 0),
+                         at: summary?.general.lastAt, unread: summary?.general.unread ?? 0)
         }.buttonStyle(PressStyle()).foregroundStyle(Theme.text).accessibilityIdentifier("general-\(workspaceId)").navigationLinkIndicatorVisibility(.hidden)
             .swipeActions(edge: .trailing, allowsFullSwipe: true) { chatMenu(.general(workspace: workspaceId), status: nil) }
             .contextMenu { chatMenu(.general(workspace: workspaceId), status: nil) }
     }
 
+    @ViewBuilder private func topicRow(_ topic: TopicSummary) -> some View {
+        let label = ChatRowLabel(badgeName: topic.title, title: topic.title,
+                                 status: WorkspaceChatsRules.status(topic),
+                                 preview: ChatsRowRules.preview(topic.lastLine, starting: topic.isStarting),
+                                 at: topic.lastAt, unread: topic.unread)
+        if let ticket = topic.id.ticket, !topic.isStarting {
+            NavigationLink(value: ChatRoute.ticket(workspace: workspaceId, ticket: ticket)) { label }
+                .buttonStyle(PressStyle()).foregroundStyle(Theme.text).navigationLinkIndicatorVisibility(.hidden)
+                .accessibilityIdentifier("ticket-\(workspaceId)|\(ticket)")
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) { chatMenu(topic.id, status: topic.status) }
+                .contextMenu { chatMenu(topic.id, status: topic.status) }
+        } else {
+            label.accessibilityElement(children: .combine).accessibilityIdentifier("ticket-" + ReadState.key(topic.id))
+        }
+    }
+}
+
+/// The chats of one workspace (draft A screen 04): newest first; a line "FERN-20 · Helper is working" under the title.
+enum WorkspaceChatsRules {
+    struct Status: Equatable { let key: String?; let words: String; let tone: Tone }
+    enum Tone: Equatable { case muted, working, needsYou }
+
+    static func ordered(_ topics: [TopicSummary]) -> [TopicSummary] {
+        topics.enumerated().sorted { a, b in
+            let la = a.element.lastAt ?? "", lb = b.element.lastAt ?? ""
+            return la != lb ? la > lb : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    static func status(_ topic: TopicSummary) -> Status {
+        if topic.isStarting { return Status(key: nil, words: "Getting started…", tone: .muted) }
+        switch topic.status {
+        case .working: return Status(key: topic.key, words: "Helper is working", tone: .working)
+        case .waitingOnYou: return Status(key: topic.key, words: topic.status.chip, tone: .needsYou)   // owner words: "Needs your OK"
+        default: return Status(key: topic.key, words: topic.status.chip, tone: .muted)
+        }
+    }
+}
+
+/// One chat row (workspace screen): round badge, title and time, a status line, the last line and the unread count.
+struct ChatRowLabel: View {
+    let badgeName: String
+    var icon: String? = nil
+    var color: String? = nil
+    let title: String
+    let status: WorkspaceChatsRules.Status?
+    let preview: String
+    let at: String?
+    let unread: Int
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            WorkspaceBadge(name: badgeName, icon: icon, color: color, size: 52)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(title).themeFont(17, .semibold).lineLimit(ChatsRowRules.titleLines(typeSize.isAccessibilitySize))
+                    Spacer(minLength: 4)
+                    Text(ShellTime.short(at)).themeFont(13).foregroundStyle(unread > 0 ? Theme.brand : Theme.muted)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                }
+                if let status {
+                    HStack(spacing: 6) {
+                        if let key = status.key, !key.isEmpty {
+                            Text(key).themeFont(14).foregroundStyle(Theme.muted)
+                            Text("·").themeFont(14).foregroundStyle(Theme.muted).accessibilityHidden(true)
+                        }
+                        Text(status.words).themeFont(14).foregroundStyle(tone(status.tone))
+                    }.lineLimit(1)
+                }
+                HStack(alignment: .top, spacing: 8) {
+                    Text(preview).themeFont(15).foregroundStyle(Theme.muted)
+                        .lineLimit(ChatsRowRules.detailLines(typeSize.isAccessibilitySize))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    ShellBadge(count: unread)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
+        }.contentShape(Rectangle())
+    }
+
+    private func tone(_ t: WorkspaceChatsRules.Tone) -> Color {
+        switch t { case .muted: Theme.muted; case .working: Theme.brand; case .needsYou: Theme.warn }
+    }
 }

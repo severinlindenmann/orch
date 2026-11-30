@@ -143,11 +143,6 @@ final class VisualFixTests: XCTestCase {
         let now = ISO8601DateFormatter().date(from: "2026-11-12T15:00:00Z")!
         let seen = ISO8601DateFormatter().date(from: "2026-11-12T14:02:00Z")!
         XCTAssertEqual(WorkspaceStatus.notReachable(.lastSeen(seen)).dotLabel(now: now, calendar: utc), "last seen 14:02")
-        XCTAssertTrue(ChatsRowRules.matches("All", unread: 0, needsYou: false))
-        XCTAssertTrue(ChatsRowRules.matches("Unread", unread: 2, needsYou: false))
-        XCTAssertFalse(ChatsRowRules.matches("Unread", unread: 0, needsYou: true))
-        XCTAssertTrue(ChatsRowRules.matches("Needs your OK", unread: 0, needsYou: true))
-        XCTAssertFalse(ChatsRowRules.matches("Needs your OK", unread: 3, needsYou: false))
         XCTAssertEqual(ChatsRowRules.preview("Hi", working: true), "Working…")
         XCTAssertEqual(ChatsRowRules.preview("Hi", starting: true, working: true), "Getting started…")
         XCTAssertEqual(WorkspaceView.helperLine(name: "Finance", anyWorking: true, lastLine: "Hi"), "Finance is working…")

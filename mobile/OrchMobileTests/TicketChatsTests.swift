@@ -107,44 +107,48 @@ final class TicketChatsTests: XCTestCase {
         TopicSummary(id: starting ? .starting(workspace: "ws_a", id: t) : .topic(workspace: "ws_a", ticket: t), title: t, key: "MKT-1", status: status,
                      lastLine: "Claude: on it", lastAt: at, unread: unread, isStarting: starting, ticket: nil)
     }
-    private func summary(_ id: String, _ topics: [TopicSummary]) -> WorkspaceSummary {
-        WorkspaceSummary(workspace: Workspace(id: id, name: id == "ws_a" ? "Marketing" : "Product", description: nil, tags: [], online: true, lastSeen: nil, openQuestions: 0),
-                         presence: .unknown, general: ConversationSummary(id: .general(workspace: id), lastLine: "", lastAt: nil, unread: 0),
+
+    // MARK: Draft A (ORCH-2537): Workspaces first, then the chats of one workspace
+
+    private func summary(_ id: String, _ topics: [TopicSummary], general: String = "", generalAt: String? = nil, presence: Presence = .unknown) -> WorkspaceSummary {
+        WorkspaceSummary(workspace: Workspace(id: id, name: id, description: nil, tags: [], online: true, lastSeen: nil, openQuestions: 0),
+                         presence: presence, general: ConversationSummary(id: .general(workspace: id), lastLine: general, lastAt: generalAt, unread: 0),
                          topics: topics, openQuestions: 0)
     }
 
-    func testTicketChatsListNewestFirstAcrossWorkspaces() {
-        let a = summary("ws_a", [topic("t_old", .working, at: "2026-11-20T09:00:00Z"), topic("t_new", .waitingOnYou, at: "2026-11-21T10:00:00Z", unread: 2)])
-        let b = summary("ws_b", [topic("t_mid", .review, at: "2026-11-21T08:00:00Z")])
-        let rows = TicketChatsRules.rows([a, b]).open
-        XCTAssertEqual(rows.map { $0.topic.title }, ["t_new", "t_mid", "t_old"])
-        XCTAssertEqual(rows[1].workspace.id, "ws_b")
-        XCTAssertEqual(rows[1].accessibilityId, "ticket-ws_b|t_mid", "the id topic rows had on the workspace screen")
-        XCTAssertEqual(TicketChatsRules.detail(rows[1], workspaceName: "Product"), "MKT-1 · Product")
+    func testWorkspacesNewestActivityFirst() {
+        let a = summary("ws_a", [topic("t_old", .working, at: "2026-11-20T09:00:00Z")])
+        let b = summary("ws_b", [topic("t_new", .review, at: "2026-11-21T08:00:00Z")])
+        let c = summary("ws_c", [])
+        XCTAssertEqual(WorkspacesListRules.ordered([a, c, b]).map(\.id), ["ws_b", "ws_a", "ws_c"])
     }
 
-    func testFinishedTicketsGoUnderDoneAndStartingTopicsStay() {
-        let a = summary("ws_a", [topic("c1", .working, at: "2026-11-21T10:00:00Z", starting: true),
-                                 topic("t_done", .done, at: "2026-11-21T09:00:00Z"),
-                                 topic("t_failed", .didntWork, at: "2026-11-21T08:30:00Z", unread: 1),
-                                 topic("t_open", .backlog, at: "2026-11-21T07:00:00Z")])
-        let rows = TicketChatsRules.rows([a])
-        XCTAssertEqual(rows.open.map { $0.topic.title }, ["c1", "t_open"], "a topic that is still starting shows, so New topic is seen")
-        XCTAssertEqual(rows.done.map { $0.topic.title }, ["t_done", "t_failed"])
+    func testWorkspaceRowShowsNewestChatTitleThenItsLine() {
+        let a = summary("ws_a", [topic("Mini GPS", .review, at: "2026-11-21T10:00:00Z"), topic("Old", .done, at: "2026-11-20T10:00:00Z")])
+        XCTAssertEqual(WorkspacesListRules.preview(a), .init(title: "Mini GPS", text: "Claude: on it", working: false))
+        let busy = summary("ws_a", [topic("Mini GPS", .working, at: "2026-11-21T10:00:00Z")])
+        XCTAssertTrue(WorkspacesListRules.preview(busy).working, "working… while the helper is busy and nothing is unread")
+        let unread = summary("ws_a", [topic("Mini GPS", .working, at: "2026-11-21T10:00:00Z", unread: 1)])
+        XCTAssertFalse(WorkspacesListRules.preview(unread).working, "an unread reply wins over working…")
+        XCTAssertEqual(WorkspacesListRules.preview(summary("ws_p", [])).text, "No chats yet")
+        XCTAssertEqual(WorkspacesListRules.preview(summary("ws_g", [], general: "Hello", generalAt: "2026-11-21T10:00:00Z")),
+                       .init(title: nil, text: "Hello", working: false))
     }
 
-    func testTicketChatsLeaveOutWhatTheWorkspaceHides() {
-        let a = summary("ws_a", [topic("t_shown", .working, at: "2026-11-21T10:00:00Z"), topic("t_archived", .working, at: "2026-11-21T09:00:00Z")])
-        let rows = TicketChatsRules.rows([a], topics: { $0.topics.filter { $0.title != "t_archived" } })
-        XCTAssertEqual(rows.open.map { $0.topic.title }, ["t_shown"], "archived chats stay in Archived")
+    func testComputerNotReachableAfterTwoHours() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertFalse(WorkspacesListRules.unreachable(.online, now: now))
+        XCTAssertFalse(WorkspacesListRules.unreachable(.unknown, now: now))
+        XCTAssertFalse(WorkspacesListRules.unreachable(.lastSeen(now.addingTimeInterval(-3600)), now: now))
+        XCTAssertTrue(WorkspacesListRules.unreachable(.lastSeen(now.addingTimeInterval(-3 * 3600)), now: now))
     }
 
-    func testTicketChatsListFollowsTheFilter() {
-        let a = summary("ws_a", [topic("t_unread", .working, at: "2026-11-21T10:00:00Z", unread: 1),
-                                 topic("t_needs", .waitingOnYou, at: "2026-11-21T09:00:00Z"),
-                                 topic("t_quiet", .working, at: "2026-11-21T08:00:00Z")])
-        XCTAssertEqual(TicketChatsRules.rows([a], filter: "Unread").open.map { $0.topic.title }, ["t_unread"])
-        XCTAssertEqual(TicketChatsRules.rows([a], filter: "Needs your OK").open.map { $0.topic.title }, ["t_needs"])
-        XCTAssertEqual(TicketChatsRules.rows([a], filter: "All").open.count, 3)
+    func testWorkspaceChatsNewestFirstWithKeyAndStatus() {
+        let rows = WorkspaceChatsRules.ordered([topic("t_old", .backlog, at: "2026-11-20T09:00:00Z"), topic("t_new", .waitingOnYou, at: "2026-11-21T10:00:00Z")])
+        XCTAssertEqual(rows.map(\.title), ["t_new", "t_old"])
+        XCTAssertEqual(WorkspaceChatsRules.status(rows[0]), .init(key: "MKT-1", words: "Needs your OK", tone: .needsYou))
+        XCTAssertEqual(WorkspaceChatsRules.status(topic("w", .working, at: "x")), .init(key: "MKT-1", words: "Helper is working", tone: .working))
+        XCTAssertEqual(WorkspaceChatsRules.status(rows[1]).words, "Not started")
+        XCTAssertEqual(WorkspaceChatsRules.status(topic("s", .working, at: "x", starting: true)), .init(key: nil, words: "Getting started…", tone: .muted))
     }
 }
