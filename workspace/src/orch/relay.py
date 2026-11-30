@@ -4133,12 +4133,17 @@ def _receipts_edit(root: Path, fn) -> None:
 
 
 def receipt_label(rec) -> str | None:
-    """The words for a receipt we got: "Passed on to ORCH-12", "Passed on to Chat" or "Delivered"."""
+    """The words for a receipt we got, about the other workspace: "On their ticket ORCH-12", "In their Chat"
+    or "Delivered". The fixed wire text ("Passed on to Chat") did not say whose Chat (r-1130-1253-ws-6)."""
     if not isinstance(rec, dict):
         return None
     if rec.get("state") == "passed_on":
         where = str(rec.get("where") or "")
-        return f"Passed on to {where}" if _PASSED_ON.fullmatch(f"Passed on to {where}") else "Passed on"
+        if where == "Chat":
+            return "In their Chat"
+        if where != "a ticket" and _PASSED_ON.fullmatch(f"Passed on to {where}"):
+            return f"On their ticket {where}"
+        return "On one of their tickets"
     return {
         "delivered": "Delivered",
         "declined": DECLINED,

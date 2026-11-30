@@ -2747,6 +2747,15 @@ def test_view_without_messages_shows_an_empty_log_and_the_next_step(proj, run, r
     assert _lists(v)[0]["items"] == [] and _lists(v)[0]["empty"]["title"] == "No messages yet"
 
 
+def test_view_names_phones_in_the_list_title_when_one_is_paired(proj, run, rel):
+    """Report r-1130-1253-ws-6: phones were listed under "Workspaces"."""
+    rel.snapshot["workspaces"]["workspaces"] = [{"id": PEER, "name": "Reports"}]
+    rel.snapshot["workspaces"]["phones"] = [{"id": "ph_a1b2c3d4e5", "name": "My iPhone"}]
+    connect(run, rel)
+    people = _lists(json.loads(run("relay", "view", "--json")[1]))[-1]
+    assert people["title"] == "Workspaces and phones" and people["count"] == 2
+
+
 def test_view_without_a_workspace_says_it_is_the_admins_step(proj, run, rel):
     rel.snapshot["workspaces"]["workspaces"] = []
     connect(run, rel)

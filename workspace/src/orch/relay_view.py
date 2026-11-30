@@ -853,10 +853,12 @@ def view(root: Path) -> dict:
             },
         }
     )
+    # phones sit in the same list: its title says so (report r-1130-1253-ws-6)
+    phones = any(p["subtitle"].startswith("Your phone") for p in peers)
     out["blocks"].append(
         {
             "type": "list",
-            "title": "Workspaces",
+            "title": "Workspaces and phones" if phones else "Workspaces",
             "span": "half",
             "count": len(peers),
             "items": peers[:50],
