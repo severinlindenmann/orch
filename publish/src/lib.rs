@@ -143,7 +143,30 @@ pub fn public_router(st: State) -> Router {
         .route("/_/favicon.svg", get(web::favicon_svg))
         .route("/_/apple-touch-icon.png", get(web::touch_icon))
         .fallback(web::not_found)
+        .layer(axum::middleware::from_fn_with_state(
+            st.clone(),
+            app_host_route,
+        ))
         .with_state(st)
+}
+
+/// A request for an app's own host name (ORCH-2646) goes to that app only: nothing of publish itself
+/// (API, files, admin assets) answers on it.
+async fn app_host_route(
+    axum::extract::State(st): axum::extract::State<State>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let host = req
+        .headers()
+        .get(axum::http::header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .or_else(|| req.uri().host())
+        .unwrap_or("");
+    match st.cfg.app_host(host).cloned() {
+        Some(ah) => apps::serve_host(st, ah, req).await,
+        None => next.run(req).await,
+    }
 }
 
 /// Which listener a request came in on (set as a request extension by the router).

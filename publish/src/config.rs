@@ -28,6 +28,74 @@ pub struct Config {
     pub operator_role: Option<String>,
     /// http(s) link behind the operator's name.
     pub operator_url: Option<String>,
+    /// Apps with a host name of their own (ORCH_PUBLISH_APP_HOSTS), set only by the operator (ORCH-2646).
+    pub app_hosts: Vec<AppHost>,
+    /// A refused ORCH_PUBLISH_APP_HOSTS: `validate` stops the start with it (fail closed).
+    pub app_hosts_error: Option<String>,
+}
+
+/// One app served on its own host name: its own origin, so it runs without the shared-origin sandbox.
+/// Bound to the app's name AND the workspace that owns it: if another workspace owns that name later,
+/// the host answers nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppHost {
+    pub host: String,
+    pub app: String,
+    pub workspace: String,
+}
+
+/// `host=app@workspace, host2=app2@workspace2` (commas or white space between entries).
+pub fn parse_app_hosts(spec: &str, public_url: &str) -> Result<Vec<AppHost>, String> {
+    let bad = |e: &str, why: &str| {
+        Err(format!(
+            "ORCH_PUBLISH_APP_HOSTS entry '{e}' {why} (form: travel.example.com=travel@<workspace id>)."
+        ))
+    };
+    let public_host = public_url
+        .split_once("://")
+        .map_or(public_url, |(_, r)| r)
+        .split('/')
+        .next()
+        .map(|a| split_authority(a, 443).0)
+        .unwrap_or_default();
+    let mut out: Vec<AppHost> = Vec::new();
+    for e in spec
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|e| !e.is_empty())
+    {
+        let Some((host, rest)) = e.split_once('=') else {
+            return bad(e, "has no '='");
+        };
+        let Some((app, ws)) = rest.split_once('@') else {
+            return bad(e, "names no workspace after '@'");
+        };
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let label_ok = |l: &str| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        };
+        if host.len() > 253 || !host.contains('.') || !host.split('.').all(label_ok) {
+            return bad(e, "has no valid host name");
+        }
+        if host == public_host {
+            return bad(e, "uses the publish server's own host name");
+        }
+        if out.iter().any(|h| h.host == host) {
+            return bad(e, "names a host twice");
+        }
+        if app.is_empty() || ws.is_empty() {
+            return bad(e, "needs an app name and a workspace id");
+        }
+        out.push(AppHost {
+            host,
+            app: app.to_string(),
+            workspace: ws.to_string(),
+        });
+    }
+    Ok(out)
 }
 
 /// ORCH_PUBLISH_<k> first, then PUBLISH_<k>.
@@ -66,6 +134,8 @@ impl Config {
             operator_name: None,
             operator_role: None,
             operator_url: None,
+            app_hosts: Vec::new(),
+            app_hosts_error: None,
         }
     }
 
@@ -119,6 +189,10 @@ impl Config {
         c.operator_role = text("OPERATOR_ROLE");
         c.operator_url =
             text("OPERATOR_URL").filter(|u| u.starts_with("https://") || u.starts_with("http://"));
+        match parse_app_hosts(&var("APP_HOSTS").unwrap_or_default(), &c.public_url) {
+            Ok(h) => c.app_hosts = h,
+            Err(e) => c.app_hosts_error = Some(e),
+        }
         if let Some(r) = var("APP_PORTS") {
             if let Some((a, b)) = r.split_once('-') {
                 if let (Ok(a), Ok(b)) = (a.parse(), b.parse()) {
@@ -132,6 +206,9 @@ impl Config {
 
     /// Startup check: the private-network listener and its URL are set together or not at all.
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(e) = &self.app_hosts_error {
+            return Err(e.clone());
+        }
         if self.private_listen.is_some() != self.private_url.is_some() {
             return Err("ORCH_PUBLISH_PRIVATE_LISTEN and ORCH_PUBLISH_PRIVATE_URL must be set together or not at all.".into());
         }
@@ -152,6 +229,22 @@ impl Config {
         let auth = rest.split('/').next().unwrap_or("");
         let dflt = if scheme == "https" { 443 } else { 80 };
         Some(split_authority(auth, dflt))
+    }
+    /// The app entry for a request's Host header (lower case, port and a trailing dot ignored).
+    pub fn app_host(&self, host_header: &str) -> Option<&AppHost> {
+        if self.app_hosts.is_empty() {
+            return None;
+        }
+        let (h, _) = split_authority(host_header, 443);
+        let h = h.trim_end_matches('.');
+        self.app_hosts.iter().find(|a| a.host == h)
+    }
+    /// The host name an app is served on, when the operator gave it one (and the workspace matches).
+    pub fn host_of(&self, app: &str, workspace: &str) -> Option<&str> {
+        self.app_hosts
+            .iter()
+            .find(|a| a.app == app && a.workspace == workspace)
+            .map(|a| a.host.as_str())
     }
     /// Largest accepted upload body: cap + 64 KiB header + 36 bytes overhead.
     pub fn max_blob_bytes(&self) -> usize {

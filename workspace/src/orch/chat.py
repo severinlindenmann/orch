@@ -1415,8 +1415,8 @@ def dm_conversation(root: Path, ws: str, by: str | None = None) -> dict:
     """O-26 (owner, 28 Nov): the whole conversation with one workspace for Chat. The stored thread (what the
     person typed and every text that came in), and from the relay's own records (relay_view.thread) what else
     was said: a text this workspace's helper sent, files, handed-over tasks, and what orch knows about each
-    one's delivery (`status`) or where it passed a message on (`note`). A pure read: the stored thread keeps
-    its order, the rest is put in by time."""
+    one's delivery (`status`) or where it passed a message on (`note`, and `detail`: which ticket and helper run
+    took it). A pure read: the stored thread keeps its order, the rest is put in by time."""
     data = dm_read(root, ws, by)
     try:
         from orch import relay_view
@@ -1436,7 +1436,8 @@ def dm_conversation(root: Path, ws: str, by: str | None = None) -> dict:
                 and len(e["text"]) > len(str(known.get("text") or ""))
             ):
                 known["text"] = e["text"]  # imported before the whole text was kept
-            for k in ("status", "note"):
+            # detail: which ticket and helper run took it (ORCH-2552); wrote: person or helper (ORCH-2458)
+            for k in ("status", "note", "wrote", "detail"):
                 if k in e and not (k == "status" and known.get("state") == "failed"):
                     known[k] = e[k]
             continue
@@ -1578,6 +1579,8 @@ def _dm_sync_contacts(root: Path, peers: list[dict], wait: float = 5.0) -> None:
                         else relay.clean_untrusted(body["text"], MAX_TEXT)
                     ),
                     "state": "delivered",
+                    # ORCH-2458: who wrote it, when the text says so (a person's long text stays as written)
+                    **({"wrote": who} if not note and (who := relay_view.wrote(body)) else {}),
                 }
             )
             ids[ws].add(mid)

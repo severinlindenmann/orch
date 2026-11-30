@@ -42,6 +42,11 @@
   if (you) { const back = [...you.el.querySelectorAll('.bview-ctl-acts .btn')].find(b => b.textContent === 'Back to the ticket'); if (back) back.click(); }  // the gallery shows it in place, not over the page
   take('bview-paused', {state: 'paused', epoch: 4, mine: false});
   take('bview-other', {state: 'person', epoch: 5, mine: false});
+  // ORCH-2458: a person's own browser (the Browser page's "Your browser"): its own words, no Give back.
+  const own = (id, state) => { const host = document.getElementById(id); if (!host) return null; const v = UI.browserView({own: true, onStop: async () => ({ok: true}), control: ctl}); host.append(v.el); v.hello({generation: '0123456789abcdef'}); v.tabs(site); v.frame({jpeg: samplePicture('Find a partner'), w: 1280, h: 800, at: now()}); v.control(state); return v; };
+  own('bview-own', {state: 'helper', epoch: 1, mine: false});
+  const ownYou = own('bview-own-you', {state: 'person', epoch: 2, mine: true, sites: ['partner.example']});
+  if (ownYou) { const back = [...ownYou.el.querySelectorAll('.bview-ctl-acts .btn')].find(b => b.textContent === 'Small view'); if (back) back.click(); }
   // ORCH-1779: a sign-in sent before the site was picked under "Forms may go to": the card says why and offers Allow.
   const stopped = take('bview-stopped', {state: 'person', epoch: 6, mine: true, sites: ['portal.supplier.example']});
   if (stopped) {

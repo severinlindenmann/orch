@@ -192,3 +192,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its admin could read it) over sealing it for the phone. Ticket files, other workspaces and groups still never
   get the key; app links keep their token at home. An update to all phones is also read by the admin's
   subscribers, so it stays keyless and each paired phone gets a quiet note copy with the key (owner q2).
+- 2026-11-30 (ORCH-2645 q2/q3, ORCH-2646): **a published app can get its own host name, and there it runs without the
+  sandbox.** The owner chose a host name per app (first: Fernscout's travel app at travel.severin.io) over
+  allow-same-origin on the shared origin. Only the server operator assigns one (`ORCH_PUBLISH_APP_HOSTS`, bound to app
+  and workspace); the app keeps host-only cookies, storage and service workers there. Apps on the shared address stay
+  sandboxed with no opt-out. Accepted limit: names under severin.io share a site (cookie tossing), so only trusted apps.

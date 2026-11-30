@@ -32,7 +32,14 @@ develop runs only what R3.4 asks for: the e2e smoke (the fake-agent F1/F2 scenar
 `workspace-addons/`, `e2e/` or `install.sh`, and the Windows + macOS CLI smoke when it touches `workspace/`,
 `workspace-addons/`, the installers or `e2e/ci/`; plus, by path, contracts (seconds), the phone smoke set (the phone
 build is not in queue groups, owner 20 Nov) and the dashboard pictures (its review card reads them from the pull
-request's own run). The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
+request's own run). A pull request that touches the relay path also runs the workspace-to-workspace flows MSG-A to
+MSG-G (ORCH-2552, `e2e-w2w.yml`: one job, three test workspaces on a local relay with a scripted helper), and so does
+its queue group, so a break of workspace messaging is red before the merge. The relay path is the filter `w2w` in
+`ci.yml`: `relay/`, the relay client, Chat, messaging and phone view modules of `workspace/src/orch/`, the automation
+add-on's code, the relay contracts and the flows themselves. The servers' build comes from a cache that only a run
+on develop writes, so the push to develop that changes the relay path runs the job too. The phone walk in the iOS
+Simulator stays nightly and by hand (`w2w-phone.yml`). With `group_check = local` such a group is checked on GitHub
+(`W2W` in `scripts/ci_light.py`). The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
 process or path code), the page smoke, the add-on suites and click-throughs, clock, relay, publish and transcription.
 
 Before a group is pushed the merge queue runs `python scripts/ci_light.py --rules` (the whole-tree checks above that
@@ -85,6 +92,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | Windows install as a standard user | | with the Windows parts ¹ | runs | runs | required, in the release check |
 | CLI smoke, Windows + macOS | required (R3.4) | required, always | | | required |
 | e2e smoke (5 minutes) | required (R3.4) | required, always | | | required |
+| workspace-to-workspace flows MSG-A to MSG-G on a local relay (`e2e-w2w` workflow, one job, about 6 minutes; ORCH-2552) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
 | add-on suites | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | page smoke (Focus and Insights pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | (ORCH-1118 q6) | required, always | runs, also when proven (ORCH-1457) | | required |
 | dashboard click-throughs | in light (changed add-ons only) | required, always | runs unless proven | | required |
