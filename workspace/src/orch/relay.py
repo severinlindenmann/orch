@@ -382,7 +382,7 @@ def allowed(root: Path, msg: dict) -> str | None:
         return None
     kind, key = msg["type"], msg.get("body", {}).get("key")
     tok = msg.get("body", {}).get("allow_token")
-    for g in allows(root)["given"]:
+    for g in live_given(root):
         if g.get("peer") != msg.get("from") or g.get("kind") != kind:
             continue
         if g.get("message_id") == msg["id"] and not g.get("used"):
@@ -396,6 +396,60 @@ def allowed(root: Path, msg: dict) -> str | None:
         ):
             return "permanent"
     return None
+
+
+def live_given(root: Path) -> list[dict]:
+    """The allows this workspace gave that still count: one taken back stays in the file for the history
+    (taken_back_at / taken_back_by, message-standard.md §5.5) but never lets anything in again."""
+    return [g for g in allows(root)["given"] if isinstance(g, dict) and not g.get("taken_back_at")]
+
+
+ALLOW_KINDS = ("delegate", "start")
+
+
+def take_back_allow(root: Path, peer: str, kind: str | None, by: str, via: str) -> dict:
+    """Take back every standing Always (mode permanent) this workspace gave `peer` for `kind` (both kinds when
+    None): kept with taken_back_at / taken_back_by, its token removed, so `allowed` and may_give_tasks no longer
+    match it and the next task from that workspace asks the person again. A person's own action (the caller
+    checks). Work already running keeps running. Nothing to take back is refused."""
+    kinds = ALLOW_KINDS if kind is None else (kind,)
+    if any(k not in ALLOW_KINDS for k in kinds):
+        raise Refused("Take back is for delegate (give tasks) or start (start work).")
+    at = tickets.now()
+    gone: list[str] = []
+    with locked(root, name="allows.lock"):  # never the inbox lock: a pull may hold that one
+        a = allows(root)
+        for g in a["given"]:
+            if (
+                isinstance(g, dict)
+                and g.get("peer") == peer
+                and g.get("kind") in kinds
+                and g.get("mode") == "permanent"
+                and not g.get("taken_back_at")
+            ):
+                g["taken_back_at"], g["taken_back_by"], g["taken_back_via"] = at, by, via
+                g["token"] = ""
+                gone.append(g["kind"])
+        if not gone:
+            raise Refused(f"{name_of(root, peer)} has no Always here to take back.")
+        _save_allows(root, a)
+    return {"peer": peer, "kinds": sorted(set(gone)), "taken_back_at": at, "by": by}
+
+
+def always_given(root: Path) -> list[dict]:
+    """The standing Always allows this workspace gave, for the chat info (who may do what here): peer, kind,
+    who gave it and when. Never the token."""
+    out = []
+    for g in live_given(root):
+        if g.get("mode") == "permanent" and g.get("kind") in ALLOW_KINDS and isinstance(g.get("peer"), str):
+            row = {"peer": g["peer"], "kind": g["kind"]}
+            if isinstance(g.get("at"), str):
+                row["at"] = g["at"]
+            if isinstance(g.get("by"), str):
+                row["by"] = clean_untrusted(g["by"], 80)
+            if row not in out:
+                out.append(row)
+    return out
 
 
 def give_allow(
@@ -416,6 +470,7 @@ def give_allow(
         "mode": mode,
         "message_id": mid,
         "used": False,
+        "at": tickets.now(),
     }
     if by:
         entry["by"], entry["via"] = who, via
@@ -4670,7 +4725,7 @@ def may_give_tasks(root: Path, frm: str) -> bool:
     its tasks: a standing delegate allow, shown as "They may give you tasks: Yes (always)")."""
     return any(
         g.get("peer") == frm and g.get("kind") == "delegate" and g.get("mode") == "permanent"
-        for g in allows(root)["given"]
+        for g in live_given(root)
     )
 
 
