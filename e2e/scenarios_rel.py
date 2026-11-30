@@ -628,3 +628,77 @@ def r19(e):
     check(not again, f"a delivered message was shown again: {again}")
     seen = json.loads((e.ws("Reports") / ".orch/inbox-seen.json").read_text())
     check(m["id"] in seen, "the newer peer's message is not marked seen")
+
+
+@scenario("R20")
+def r20(e):
+    """ORCH-2575: a plain text from a connected workspace that names no ticket there becomes a ticket of its own (never
+    Chat) and the sender hears its key. Without a standing allow it waits for the person's OK (Work on it), then a helper
+    starts by itself; a follow-up about the same request lands on that ticket. A workspace the person lets give tasks
+    (Always) gets its next request started with no click at all."""
+    e.ensure_addons()
+    _automation_on(e, "Reports")
+    i = ids(e)
+    # the receipt needs a rule back (relay_all only lets Pilatus write to Reports); R17 may have added it already
+    cur = (e.rel.admin.call("GET", "/admin/api/rules").json() or {}).get("rules", [])
+    if not any(r["from"] == i["Reports"] and r["to"] == i["Pilatus"] and r.get("text") for r in cur):
+        r = e.rel.admin.call("PUT", "/admin/api/rules", {"rules": cur + [
+            {"from": i["Reports"], "to": i["Pilatus"], "text": True, "files": False, "delegate": False, "start": False}]})
+        check(r.status == 200, f"rule for the receipt: {r}")
+        e.cleanup.append(lambda: e.rel.admin.call("PUT", "/admin/api/rules", {"rules": cur}))
+        e.accept_relay_peers()
+        e.orch("Reports", "relay", "refresh")
+    log = _fake_agent(e, e.ws("Reports"))
+    _sched_once(e, "Reports")  # what earlier scenarios left runs first, not inside the counts below
+    wait_for(lambda: _agent_starts(log) <= _agent_runs(log), 30, 0.5)
+    base = _agent_runs(log)
+
+    def runs_reach(n):
+        end = time.time() + 40
+        while time.time() < end and _agent_runs(log) < n:
+            time.sleep(1)
+        return _agent_runs(log)
+
+    def made(words):
+        return [t for t in tickets(e, "Reports") if t["title"].endswith(words)]
+
+    pt = e.orchj("Pilatus", "ticket", "new", "R20 invoice check")["id"]
+    e.orch("Pilatus", "relay", "send", i["Reports"], "R20 please check the November invoice", "--ticket", pt)
+    _sched_once(e, "Reports")
+    new = made("R20 please check the November invoice")
+    check(len(new) == 1 and not new[0].get("general"), f"one new ticket for the request: {[t['title'] for t in new]}")
+    t = new[0]
+    q = [x for x in t["questions"] if x.get("kind") == "relay:request"]
+    check(len(q) == 1 and q[0]["answer"] is None, f"the request waits for the person's OK: {t['questions']}")
+    check(_agent_runs(log) == base, "a helper started before the person's OK")
+    def heard():  # the receipt leaves Reports's outbox a moment after the pass: Pilatus pulls until it is there
+        inbox(e, "Pilatus")
+        return any(f"Passed on to {t['key']}" in h["text"] for h in tload(e.ws("Pilatus"), pt)["history"])
+
+    ok = wait_for(heard, 40, 2)
+    said = [h["text"] for h in tload(e.ws("Pilatus"), pt)["history"]]
+    check(ok, f"the sender did not hear the ticket key: {said[-4:]}")
+
+    e.orch("Pilatus", "relay", "send", i["Reports"], "R20 it is urgent", "--ticket", pt)
+    _sched_once(e, "Reports")
+    lines = [h["text"] for h in tload(e.ws("Reports"), t["id"])["history"]]
+    check(any("R20 it is urgent" in s for s in lines), f"the follow-up is not on the request's ticket: {lines[-4:]}")
+    check(len(made("R20 it is urgent")) == 0 and _agent_runs(log) == base, "the follow-up made a ticket or a run")
+
+    e.person_at_terminal("Reports", "answer", t["id"], q[0]["id"], "Work on it")
+    _sched_once(e, "Reports")
+    check(runs_reach(base + 1) == base + 1, f"no helper after Work on it ({_agent_runs(log)} of {base + 1})")
+    check(t["id"] in log.read_text(), "the helper did not start on the request's ticket")
+
+    # Always for Pilatus's tasks: its next request starts with no click
+    e.orch("Pilatus", "relay", "delegate", i["Reports"], "R20 standing task", "--text", "the first task")
+    dm = [m for m in inbox(e, "Reports") if m["type"] == "delegate"]
+    e.person_at_terminal("Reports", "relay", "allow", dm[-1]["id"], "--permanent")
+    inbox(e, "Pilatus")  # stores the received allow token
+    _sched_once(e, "Reports")
+    check(runs_reach(base + 2) == base + 2, f"the allowed task did not run ({_agent_runs(log)} of {base + 2})")
+    e.orch("Pilatus", "relay", "send", i["Reports"], "R20 a second request")
+    _sched_once(e, "Reports")
+    second = made("R20 a second request")
+    check(len(second) == 1 and second[0]["questions"] == [], f"a started ticket with no card: {second}")
+    check(runs_reach(base + 3) == base + 3, f"the second request did not start by itself ({_agent_runs(log)} of {base + 3})")

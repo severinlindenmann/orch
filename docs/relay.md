@@ -88,9 +88,18 @@ Workspaces and phones send each other messages on `relay.severin.io`, under pair
 Delegate/start need an allow on the receiving side. Webhooks become inbox messages.
 A plain text from another workspace starts work by itself (#2051, no setup): core passes it to the ticket it names when that ticket is linked to the sender (it came
 from them, or we sent them a message about it),
-else to the ticket of the message it answers, else to the General ticket (Chat), as queued input framed as outside
-data, and records it in `.orch/run/relay/pickups.json`; the automation host starts one helper run per ticket and
-records the run on each message (`orch relay pickups`). Status updates and group copies are not passed on.
+else to the ticket of the message it answers, as queued input framed as outside data, and records it in
+`.orch/run/relay/pickups.json`; the automation host starts one helper run per ticket and records the run on each
+message (`orch relay pickups`). Status updates and group copies are not passed on.
+A message that reaches no ticket here is a new request (ORCH-2575): core makes a ticket of its own for it ("From
+<workspace>: <first words>"), never the Chat ticket. When the person lets that workspace give tasks here (an Always
+answer on one of its tasks) the helper starts by itself; else the ticket carries one card (kind `relay:request`,
+Work on it / No, just answer them) and the pickup is held until a person answers it (`orch relay pickups` shows
+"waits for your OK"; a helper's answer is refused and never counts). No closes the ticket and passes the message to
+the Chat helper, which answers the sender in plain words. Later messages about the same request land on this ticket
+and wait for the same answer. A standing "may open new requests" list of its own is ORCH-2536 (relay permissions);
+until then the workspace's Always allow for tasks counts. Otherwise only a message that names the Chat ticket goes
+to Chat.
 The sender hears what happened (ORCH-2348): the receiving orch answers each message by itself with one fixed line,
 "Passed on to ORCH-12" / "Passed on to Chat", or "Delivered" for a task that waits for the person there. The sender's
 ticket gets one history line ("Message to Reports: Passed on to ORCH-12") and the Relay page shows it on the message
