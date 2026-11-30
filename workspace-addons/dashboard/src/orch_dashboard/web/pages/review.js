@@ -137,14 +137,14 @@ function reviewDraftCards() {
 }
 // A Factory proposal reads like Home's card (ORCH-183): its title as the question, the goal and the time in two short
 // lines, not the whole frozen proposal (that stays on the ticket). Any other card is left as it is.
-// W-040 / CX-02: a result to review shows its pull request (state and Open) and says that Send back is paid helper work.
+// W-040 / CX-02: a result to review shows its pull request (state and Open) and says that Keep working is paid helper work.
 function reviewCheckCard(c) {
   if (c?.card?.kind !== 'check' || typeof c.ticket !== 'string') return c;
   const t = typeof ticketOf === 'function' ? ticketOf(c.ticket) : null, have = new Set(array(c.links).map(l => l && l.url));
   const pulls = array(t?.refs).filter(r => r && typeof r.url === 'string' && /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[0-9]+/.test(r.url) && !have.has(r.url))
     .map(r => ({label:('Pull request' + reviewPullNumber(r.url) + (r.status ? ' · ' + clean(r.status) : '')).slice(0, 60), url:r.url}));
   const links = [...array(c.links), ...pulls].slice(0, 5);
-  const card = c.card.hint || c.card.blocked ? c.card : {...c.card, hint:'Send back: ' + reviewSendBackWords(t).replace(/^S/, 's')};
+  const card = c.card.hint || c.card.blocked ? c.card : {...c.card, hint:'Keep working: ' + reviewCostWords(t) + '.'};
   return {...c, card, ...(links.length ? {links} : {})};
 }
 function reviewPlainCard(c) {
@@ -183,9 +183,9 @@ function reviewWord(answer) {
   const own = Array.isArray(it.answers) && it.answers.find(x => x.picked === note.picked);
   if (answer.verdict === 'ok' && own) return own.label;
   if (answer.verdict === 'ok' && note.ideas && window.UI?.ideasWord) return window.UI.ideasWord(note.ideas, (it.ideas || []).length);  // ORCH-2186
-  if (answer.verdict === 'ok') return note.picked ? 'Use ' + note.picked : it.okLabel || 'Looks good';
-  if (answer.verdict === 'no') return it.preview?.type === 'options' ? 'None' : it.kind === 'check' ? 'Sent back' : "Don't do";
-  return 'Sent back';
+  if (answer.verdict === 'ok') return note.picked ? 'Use ' + note.picked : it.okLabel || (it.kind === 'check' ? 'Close it' : 'Looks good');
+  if (answer.verdict === 'no') return it.preview?.type === 'options' ? 'None' : it.kind === 'check' ? 'Keep working' : "Don't do";
+  return it.kind === 'check' ? 'Keep working' : 'Sent back';
 }
 // ORCH-548: Looks good on a Check card waits 6 s for Undo, then its save takes seconds more (3 s in the middle,
 // 18 s at worst on a busy workspace). Meanwhile the ticket shows Done on every page, with one line that it is being
@@ -572,7 +572,7 @@ function reviewAcceptedRow(a) {
   const undone = a.undone === true || reviewUndone.has(key);
   const sent = !undone && (a.sent_back === true || reviewSentBack.has(a.ticket));
   const accept = !a.answer && !a.back, earlier = a.earlier === true;
-  const open = !accept || sent || earlier || undone || snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-key':key + '-send'}, 'Send back');
+  const open = !accept || sent || earlier || undone || snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-key':key + '-send'}, 'Keep working');
   const undo = !a.undo || undone || snapshot ? null : h('button', {type:'button', className:'btn ghost sm', 'data-key':key + '-undo'}, 'Undo');
   // The reason takes the full card width under the title; Send back and Undo sit on their own line below it
   // (the side column is narrow at 1280).
@@ -592,11 +592,11 @@ function reviewAcceptedRow(a) {
     const close = () => { if (busy) return; comp?.destroy?.(); locks.delete(key); host.replaceChildren(head); open.focus(); };
     const cancel = h('button', {type:'button', className:'btn ghost sm'}, 'Cancel');
     cancel.onclick = close;
-    // CX-02: Send back asks for paid helper work; the box says so, with the estimate when one is known
+    // CX-02: Keep working asks for paid helper work; the box says so, with the estimate when one is known
     host.replaceChildren(head, h('p', {className:'meta', 'data-key':key + '-cost'}, reviewSendBackWords(typeof ticketOf === 'function' ? ticketOf(a.ticket) : null)), box, h('div', {className:'row'}, cancel));
     if (!window.UI?.composer || typeof FEEDBACK_BOX === 'undefined') return;
-    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'What should change?', sendLabel:'Send back', interrupt:false, hint:'',
-      emptyError:'Write what should change, or add a file or a voice note.', dropTarget:host, dropLabel:'Drop to send back with this', sendingText:'Sending…',
+    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'What should change?', sendLabel:'Keep working', interrupt:false, hint:'',
+      emptyError:'Write what should change, or add a file or a voice note.', dropTarget:host, dropLabel:'Drop to keep working with this', sendingText:'Sending…',
       onSend:async message => {
         busy = true;
         try {

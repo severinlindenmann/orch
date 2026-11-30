@@ -118,17 +118,17 @@ test('O-07: more than five result rows end in one line that opens the Files tab'
 });
 
 const live = {liveFocusButton:() => h('button', {}, 'Open'), liveLayerName:() => 'Live', liveFocusOn:() => true};
-test('W-028 (A): while it is your turn Open in Live is outlined; the one filled button is Looks good, under the result; the header line jumps there', () => {
+test('W-028 (A): while it is your turn Open in Live is outlined; the one filled button is Close it, under the result; the header line jumps there', () => {
   const c = ctx(live);
   c.window.LiveLayer = {open(){}};
   files(c, 't_one', [{name:'report.md', size:10, mtime:'2026-11-14T09:00:00Z'}, {name:'a.json', size:10, mtime:'2026-11-14T09:00:00Z'}]);
   const tree = c.detail({...base, status:'review', summary:'Done.', checklist:[tasks[0]]}), all = nodes(tree);
   assert.match(keyed(all, 'ticket-open-layer').attrs.className, /(^| )outline( |$)/);
   const filled = all.filter(n => (n.tag === 'button' || n.tag === 'a') && /(^| )primary( |$)/.test(n.attrs.className || ''));
-  assert.deepEqual(filled.map(text), ['Looks good'], 'exactly one filled button on the page');
+  assert.deepEqual(filled.map(text), ['Close it'], 'exactly one filled button on the page');
   const card = nodes(keyed(all, 'review-card-t_one'));
   const at = k => card.findIndex(k);
-  assert.ok(at(n => n.attrs?.['data-key'] === 'result-frame-report.md') < at(n => text(n) === 'Looks good' && n.tag === 'button'), 'the buttons stay under the result');
+  assert.ok(at(n => n.attrs?.['data-key'] === 'result-frame-report.md') < at(n => text(n) === 'Close it' && n.tag === 'button'), 'the buttons stay under the result');
   const jump = keyed(all, 'ticket-turn-jump');
   assert.equal(jump.tag, 'a');
   assert.equal(text(jump), 'Your turn: look at the result.');
@@ -137,7 +137,7 @@ test('W-028 (A): while it is your turn Open in Live is outlined; the one filled 
   assert.match(keyed(nodes(c.detail({...base, status:'ready', sessions:[{id:'s'}]})), 'ticket-open-layer').attrs.className, /(^| )primary( |$)/);
 });
 
-test('W-029: Done from Actions and from the state word shows the result with Looks good first; no extra confirm step', () => {
+test('W-029: Done from Actions and from the state word shows the result with Close it first; no extra confirm step', () => {
   const c = ctx();
   const t = {...base, status:'active', sessions:[{id:'s'}], summary:'The hours are changed.', checklist:[tasks[0], tasks[1]]};
   for (const prefix of ['ticket-move-', 'pill-move-']) {
@@ -150,13 +150,13 @@ test('W-029: Done from Actions and from the state word shows the result with Loo
     const all = nodes(c.detail(t)), card = nodes(keyed(all, 'review-card-t_one'));
     assert.match(text(keyed(card, 'ticket-done-ask')), /You chose Done\. Look at the result first/);
     assert.match(text(keyed(card, 'summary')), /The hours are changed/);
-    const buttons = card.filter(n => n.tag === 'button' && /^(Looks good|Not yet|Send back)$/.test(text(n)));
-    assert.deepEqual(buttons.map(text), ['Looks good', 'Not yet']);
+    const buttons = card.filter(n => n.tag === 'button' && /^(Close it|Not yet|Keep working)$/.test(text(n)));
+    assert.deepEqual(buttons.map(text), ['Close it', 'Not yet']);
     assert.ok(!buttons[0].disabled, 'a person who chose Done may finish with a task open');
     assert.match(text(keyed(card, 'ticket-review-open-steps')), /1 step is not finished\.$/);
     assert.ok(!nodes(c.detail(t)).some(n => n.tag === 'dialog'), 'no confirm window');
     buttons[0].onclick({});
-    assert.deepEqual(JSON.parse(JSON.stringify(c.moves)), [['moveTicket', 't_one', 'done', false, {}]], 'Looks good is the one click that finishes');
+    assert.deepEqual(JSON.parse(JSON.stringify(c.moves)), [['moveTicket', 't_one', 'done', false, {}]], 'Close it is the one click that finishes');
     assert.ok(!keyed(nodes(c.detail(t)), 'review-card-t_one'), 'the card does not come back by itself');
   }
   // Not yet keeps the ticket where it is
@@ -168,7 +168,7 @@ test('W-029: Done from Actions and from the state word shows the result with Loo
 test('W-029: in Review the card is there already; with "I review the result" off, or with nothing to look at, Done moves at once', () => {
   const c = ctx();
   keyed(nodes(c.detail({...base, status:'review', summary:'x'})), 'ticket-move-done').onclick({});
-  assert.deepEqual(c.moves, [], 'in Review: the result with Looks good, not a silent close');
+  assert.deepEqual(c.moves, [], 'in Review: the result with Close it, not a silent close');
   keyed(nodes(c.detail({...base, status:'active', summary:'x', human_review:false})), 'ticket-move-done').onclick({});
   assert.deepEqual(JSON.parse(JSON.stringify(c.moves)), [['moveToLane', 't_one', 'done']]);
   c.moves.length = 0;

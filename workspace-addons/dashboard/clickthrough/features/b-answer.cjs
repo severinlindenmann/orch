@@ -1,4 +1,4 @@
-// Review page: a ticket in Check is answered "Looks good" (it becomes Done). Then the open question on a ticket
+// Review page: a ticket in Check is answered "Close it" (it becomes Done). Then the open question on a ticket
 // ("Which restaurant?") is answered on the ticket page. Both survive a reload.
 module.exports = {
   name: 'Review page and answering a question',
@@ -21,9 +21,9 @@ module.exports = {
     await open('#review');
     await page.getByRole('button', { name: 'Later' }).click();  // the question card comes first; this is the Check card
     await page.getByText(/Everything you asked for is done and tested\.|The helper says this is ready for your check\./).first().waitFor();  // R6 A (ORCH-2316)
-    await act('review.answer', () => page.getByRole('button', { name: 'Looks good' }).click());
+    await act('review.answer', () => page.getByRole('button', { name: 'Close it' }).click());
     await open(hash);
-    must(/Done/.test(await page.locator('main').innerText()), 'the ticket is not Done after "Looks good" and a reload');
+    must(/Done/.test(await page.locator('main').innerText()), 'the ticket is not Done after "Close it" and a reload');
     await reload();
     must(/Done/.test(await page.locator('main').innerText()), 'the ticket is not Done after a reload');
 

@@ -79,7 +79,7 @@ module.exports = {
     await side.getByRole('button', {name:/^All /}).click();
     await side.locator('[data-review-row]', {hasText:'Week 2'}).first().click();
     await page.locator('.swipe-card:not(.under):not(.under2)', {hasText:'Week 2'}).first().waitFor();
-    await page.locator('.swipe-actions').getByRole('button', {name:/Looks good/}).first().click();
+    await page.locator('.swipe-actions').getByRole('button', {name:/Close it/}).first().click();
     await page.waitForFunction(n => Number(document.querySelector('.sidebar a[href="#review"] .count')?.textContent || 0) === n, n0.badge - 1, {timeout: 3000});
     const n1 = await numbers();
     // W-038: the first answer brings the progress row; FX-06: it, the card and the answer bar end on one line
