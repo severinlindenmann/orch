@@ -20,10 +20,16 @@ module, so what leaves orch is decided here:
   Companion's own recordings folder, and attaches it through orch's normal attach, secret scan included.
   `new-ticket` makes a ticket from a typed title. Both are idempotent per recording id
   (ORCH_HOME/companion-delivered.json for new tickets, the file name meeting-<id>.md for transcripts).
+- The other computer: `remotes` lists only the display names of the workspaces (never phones) this workspace
+  can write to over the relay, read from what orch already saved (no call to the relay; empty while the relay
+  is not on for it). `send` hands one transcript, under the same file rules and secret scan as `deliver`, to
+  orch's normal relay file send, which keeps it in the outbox when the relay cannot be reached. No key,
+  id, address or relay text is ever handed back. Idempotent per (workspace, recording, name).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -32,7 +38,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from orch import addons, config, services, ticketindex, tickets, ticketsearch
+from orch import addons, config, relay, services, ticketindex, tickets, ticketsearch
 from orch.errors import Refused
 
 V = 1
@@ -53,6 +59,8 @@ MESSAGES = {
     "refused": "orch did not add the transcript. It may hold something that must stay private.",
     "bad_title": "A ticket title needs 3 to 120 characters.",
     "bad_recording": "That recording is not known to orch Companion.",
+    "unknown_remote": "That workspace is not one this workspace can send to.",
+    "relay_off": "Sending to another computer is not turned on for this workspace.",
     "failed": "orch could not do this. Open Terminal and run: orch doctor",
 }
 
@@ -361,12 +369,12 @@ def _delivered_path() -> Path:
     return addons.home() / "companion-delivered.json"
 
 
-def _delivered() -> dict:
+def _record(part: str) -> dict:
     try:
         data = json.loads(_delivered_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    tk = data.get("tickets") if isinstance(data, dict) else None
+    tk = data.get(part) if isinstance(data, dict) else None
     return (
         {k: v for k, v in tk.items() if isinstance(k, str) and isinstance(v, str)}
         if isinstance(tk, dict)
@@ -374,12 +382,18 @@ def _delivered() -> dict:
     )
 
 
-def _save_delivered(made: dict) -> None:
+def _delivered() -> dict:
+    return _record("tickets")
+
+
+def _save_delivered(made: dict, part: str = "tickets") -> None:
+    other = "sent" if part == "tickets" else "tickets"
+    keep = {other: _record(other)} if _record(other) else {}
     p = _delivered_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".tmp-", suffix=".json")
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"v": V, "tickets": made}, f, indent=2)
+        json.dump({"v": V, **keep, part: made}, f, indent=2)
         f.write("\n")
     os.replace(tmp, p)
 
@@ -410,3 +424,90 @@ def new_ticket(wid: str, title: str, rec: str) -> dict:
     except Refused:
         return _err("busy", id=wid)
     return {"v": V, "ok": True, "id": wid, "key": t["key"], "already": False}
+
+
+def _remote_rows(root: Path) -> list[dict]:
+    """[{id, name}] of the workspaces this one can send to, from what orch saved (no relay call). A name that
+    two workspaces share is left out: it could not be told apart. Raises Refused when the relay is not on."""
+    from orch import msgtrust
+
+    relay._cfg(root)  # not connected: Refused
+    ids = {
+        w.get("id")
+        for w in (relay._read_dir(root).get("workspaces") or [])
+        if isinstance(w, dict)
+        and (w.get("can_send") is None or (w.get("can_send") or {}).get("files") is True)
+    }
+    names: dict[str, list[str]] = {}
+    for c in msgtrust.contacts(root):
+        if c["kind"] != "workspace" or c["id"] not in ids or c["state"] not in ("accepted", "not_accepted"):
+            continue
+        name = " ".join(_clean(relay.clean_untrusted(str(c.get("name") or ""), 60), 60).split())
+        if name:
+            names.setdefault(name, []).append(c["id"])
+    return [{"id": v[0], "name": k} for k, v in sorted(names.items()) if len(v) == 1]
+
+
+def remotes(wid: str) -> dict:
+    """The names of the other workspaces this one can send to over the relay; empty while it is not on."""
+    root = _find(wid)
+    if root is None:
+        return _err("unknown_workspace", id=wid)
+    try:
+        rows = _remote_rows(root)
+    except (Refused, OSError, ValueError):
+        rows = []
+    return {"v": V, "ok": True, "remotes": [{"name": r["name"]} for r in rows]}
+
+
+def send(wid: str, to: str, path: str, rec: str) -> dict:
+    """Send a meeting transcript to a workspace on another computer as a relay file. The same (workspace,
+    recording, name) again sends nothing and answers "already": true."""
+    root = _find(wid)
+    if root is None:
+        return _err("unknown_workspace", id=wid)
+    if not REC_RE.match(rec or ""):
+        return _err("bad_recording", id=wid)
+    try:
+        rows = _remote_rows(root)
+    except (Refused, OSError, ValueError):
+        return _err("relay_off", id=wid)
+    hit = next((r for r in rows if r["name"] == (to or "")), None)
+    if hit is None:
+        return _err("unknown_remote", id=wid)
+    try:
+        data = _read_recording(rec, path or "")
+    except OverflowError:
+        return _err("too_big", id=wid)
+    except OSError:
+        data = None
+    if data is None or not path.lower().endswith(".md"):
+        return _err("bad_file", id=wid)
+    slot = f"{wid}:{rec}:{hit['name']}"
+    if slot in _record("sent"):
+        return {"v": V, "ok": True, "to": hit["name"], "already": True, "queued": False}
+    name = f"meeting-{rec}.md"
+    try:
+        tickets.no_secret(root, {"transcript": data.decode("utf-8")}, "file")
+    except UnicodeDecodeError:
+        return _err("bad_file", id=wid)
+    except Refused:
+        return _err("refused", id=wid)
+    try:
+        with tempfile.TemporaryDirectory(prefix="orch-send-") as d:
+            f = Path(d) / name  # the file goes out under its own plain name, from a copy of what was read
+            f.write_bytes(data)
+            mid = "m_" + hashlib.sha256(slot.encode("utf-8")).hexdigest()[:16]
+            res = relay.send_file(
+                root, hit["id"], f, f"Meeting transcript from orch Companion ({name})", mid=mid
+            )
+    except (Refused, OSError, ValueError, TimeoutError):
+        return _err("failed", id=wid)
+    try:
+        with services.locked(timeout=30):
+            made = _record("sent")
+            made[slot] = tickets.now()
+            _save_delivered(made, "sent")
+    except Refused:
+        pass  # sent (or kept in the outbox) already: the fixed message id makes a second try the same message
+    return {"v": V, "ok": True, "to": hit["name"], "already": False, "queued": res.get("sent") is False}

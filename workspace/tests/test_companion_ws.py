@@ -8,6 +8,7 @@ import pytest
 
 from orch import addons, cli_workspace, services, tickets
 from orch import companion_ws as cw
+from orch.errors import Refused
 
 
 def _ws(tmp_path, name, addons_on=("dashboard",)):
@@ -310,3 +311,130 @@ def test_cli_new_actions_through_the_real_parser(tmp_path, fake, rec_home, capsy
     )
     assert out["ok"] and out["already"] is False
     assert run("deliver", wid)["ok"] is False  # missing words: still one JSON answer
+
+
+# ---- the other computer: remotes and send over the relay (fakes, no network) ----
+
+
+@pytest.fixture
+def relay_fake(monkeypatch):
+    from orch import msgtrust, relay
+
+    st = {"on": True, "sent": [], "sent_flag": True, "fail": False}
+    peers = [
+        {"id": "ws_aaaaaaaaaa", "name": "develop Mac", "kind": "workspace", "state": "accepted"},
+        {"id": "ws_bbbbbbbbbb", "name": "Withdrawn one", "kind": "workspace", "state": "withdrawn"},
+        {"id": "ph_cccccccccc", "name": "My phone", "kind": "phone", "state": "accepted"},
+        {"id": "ws_dddddddddd", "name": "Twin", "kind": "workspace", "state": "accepted"},
+        {"id": "ws_eeeeeeeeee", "name": "Twin", "kind": "workspace", "state": "not_accepted"},
+    ]
+    for p in peers:
+        p.update(fingerprint="SECRET-FP", relay_name=p["name"], held=0)
+
+    def cfg(root):
+        if not st["on"]:
+            raise Refused("not connected")
+        return {"workspace": "ws_zzzzzzzzzz", "url": "https://secret.example", "token": "tok"}
+
+    def read_dir(root):
+        return {"workspaces": [{"id": p["id"]} for p in peers if p["kind"] == "workspace"]}
+
+    def send_file(root, target, path, text, ticket=None, reply_to=None, mid=None):
+        if st["fail"]:
+            raise Refused("relay said: internal detail 10.0.0.1")
+        st["sent"].append((target, path.name, path.read_bytes(), text, mid))
+        return {"id": mid, "sent": st["sent_flag"]}
+
+    monkeypatch.setattr(relay, "_cfg", cfg)
+    monkeypatch.setattr(relay, "_read_dir", read_dir)
+    monkeypatch.setattr(relay, "send_file", send_file)
+    monkeypatch.setattr(msgtrust, "contacts", lambda root: peers)
+    return st
+
+
+def test_remotes_empty_when_the_relay_is_off(tmp_path, fake, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    relay_fake["on"] = False
+    assert cw.remotes(wid) == {"v": 1, "ok": True, "remotes": []}
+    assert cw.remotes("f" * 32)["error"] == "unknown_workspace"
+
+
+def test_remotes_are_names_of_workspaces_only(tmp_path, fake, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    out = cw.remotes(wid)
+    assert out == {"v": 1, "ok": True, "remotes": [{"name": "develop Mac"}]}
+    text = json.dumps(out)
+    assert "ws_" not in text and "SECRET" not in text and "phone" not in text and "Twin" not in text
+
+
+def test_send_happy_path_hands_the_file_to_the_relay_and_is_idempotent(tmp_path, fake, rec_home, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    res = cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")
+    assert res == {"v": 1, "ok": True, "to": "develop Mac", "already": False, "queued": False}
+    (target, name, data, text, mid) = relay_fake["sent"][0]
+    assert (target, name) == ("ws_aaaaaaaaaa", "meeting-rec1.md")
+    assert data.startswith(b"# Meeting") and "meeting-rec1.md" in text and mid.startswith("m_")
+    again = cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")
+    assert again["ok"] and again["already"] is True and len(relay_fake["sent"]) == 1
+
+
+def test_send_kept_in_the_outbox_says_queued(tmp_path, fake, rec_home, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    relay_fake["sent_flag"] = False
+    res = cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")
+    assert res["ok"] and res["queued"] is True
+
+
+def test_send_refusals(tmp_path, fake, rec_home, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    f = str(rec_home / "t.md")
+    assert cw.send(wid, "Nobody", f, "rec1")["error"] == "unknown_remote"
+    assert cw.send(wid, "Twin", f, "rec1")["error"] == "unknown_remote"  # two with one name: not offered
+    assert cw.send(wid, "My phone", f, "rec1")["error"] == "unknown_remote"
+    assert cw.send(wid, "develop Mac", f, "../x")["error"] == "bad_recording"
+    outside = tmp_path / "outside.md"
+    outside.write_text("hello", encoding="utf-8")
+    assert cw.send(wid, "develop Mac", str(outside), "rec1")["error"] == "bad_file"
+    (rec_home / "link.md").symlink_to(outside)
+    assert cw.send(wid, "develop Mac", str(rec_home / "link.md"), "rec1")["error"] == "bad_file"
+    (rec_home / "big.md").write_bytes(b"a" * (2 * 1024 * 1024 + 1))
+    assert cw.send(wid, "develop Mac", str(rec_home / "big.md"), "rec1")["error"] == "too_big"
+    (rec_home / "key.md").write_text("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n")
+    res = cw.send(wid, "develop Mac", str(rec_home / "key.md"), "rec1")
+    assert res["error"] == "refused" and "PRIVATE" not in json.dumps(res)
+    assert relay_fake["sent"] == []
+    relay_fake["on"] = False
+    assert cw.send(wid, "develop Mac", f, "rec1")["error"] == "relay_off"
+
+
+def test_send_relay_failure_is_one_fixed_line_and_not_recorded(tmp_path, fake, rec_home, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    relay_fake["fail"] = True
+    res = cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")
+    assert res["error"] == "failed" and "10.0.0.1" not in json.dumps(res)
+    relay_fake["fail"] = False
+    assert cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")["already"] is False
+
+
+def test_new_ticket_and_send_records_keep_each_other(tmp_path, fake, rec_home, relay_fake):
+    _, wid = _wid(tmp_path, fake)
+    cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")
+    key = cw.new_ticket(wid, "Follow up please", "rec1")["key"]
+    assert cw.new_ticket(wid, "Other", "rec1")["key"] == key
+    assert cw.send(wid, "develop Mac", str(rec_home / "t.md"), "rec1")["already"] is True
+
+
+def test_cli_remotes_and_send_through_the_real_parser(tmp_path, fake, rec_home, relay_fake, capsys):
+    from orch import cli
+
+    _, wid = _wid(tmp_path, fake)
+    p = cli.build_parser()
+
+    def run(*argv):
+        cli_workspace.dispatch(p.parse_args(["workspace", "companion", *argv]), tmp_path)
+        return json.loads(capsys.readouterr().out)
+
+    assert run("remotes", wid)["remotes"] == [{"name": "develop Mac"}]
+    out = run("send", wid, "--to", "develop Mac", "--file", str(rec_home / "t.md"), "--recording", "rec1")
+    assert out["ok"] and out["to"] == "develop Mac"
+    assert run("send", wid)["ok"] is False
