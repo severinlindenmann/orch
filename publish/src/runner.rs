@@ -1173,6 +1173,13 @@ impl Runner {
         }
     }
 
+    /// Exit code of a process that has ended (None while it runs, when it was killed by a signal, or
+    /// when there is no such process).
+    pub fn exit_code(&self, name: &str) -> Option<i32> {
+        let mut g = self.procs.lock().unwrap();
+        g.get_mut(name)?.child.try_wait().ok().flatten()?.code()
+    }
+
     /// The port of the app's own running process, if it runs: the proxy routes by this, never by a row it
     /// read earlier (a redeploy or wake may have moved the app meanwhile).
     pub fn live_port(&self, name: &str) -> Option<u16> {
