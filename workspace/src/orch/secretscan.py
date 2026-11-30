@@ -331,10 +331,22 @@ def _marked_value(raw: str, inner: str, password: bool = False) -> bool:
     return password or any(_piece_value(p) for p in pieces)  # after a password word only code shapes pass
 
 
+def _inner_word(word: str) -> str:
+    """A word without its outer brackets, quotes and end marks: (hunter2), -> hunter2."""
+    return word.rstrip(".,;:!?").lstrip("([{<'\"`").rstrip(")]}>'\"`").rstrip(".,;:!?")
+
+
+def _pass_value(word: str) -> bool:
+    """The first word after `pass:` (also a short form of password): a value by the plain rule, as a test
+    result line has plain words (`PASS: link opens the page`); a word with a bracket or quote inside is judged
+    as after a password word (security review of #3585)."""
+    return _value_word(word) or (not _CODE_MARKS.isdisjoint(_inner_word(word)) and _value_word(word, True))
+
+
 def _value_word(word: str, password: bool = False, nxt: str = "") -> bool:
     """Is the first word after a label a value, so the words after it are no prose (ORCH-2544)? password: the
     label is a password word. nxt: the second word."""
-    w = word.rstrip(".,;:!?").lstrip("([{<'\"`").rstrip(")]}>'\"`").rstrip(".,;:!?")  # (hunter2): hunter2
+    w = _inner_word(word)
     dotted = _DOTTED.fullmatch(w) is not None and not any(_looks_secret(p) for p in w.split("."))
     if not w or dotted or _path_word(w):
         return False  # [], t.key, this.dataset?.key, $0.key, ./secrets/token.txt
@@ -556,7 +568,7 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "") -> bool:
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
     if name.casefold() == "pass" and sep == ":":
         w = _THREE_WORDS.match(t, start)
-        if _PASS_RESULT.match(t, start) or (w is not None and not _value_word(w.group(1))):
+        if _PASS_RESULT.match(t, start) or (w is not None and not _pass_value(w.group(1))):
             return False  # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens
     if code is True:
         return _literal(t[start:])
