@@ -704,6 +704,28 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         return result
     }
 
+    /// ORCH-2540: the workspace puts a shared file's key only on snapshots it sends to this one phone, never on a
+    /// broadcast to all phones (other systems may read those). A newer snapshot that brings the same shared file
+    /// link without its key keeps the key an earlier snapshot of this ticket gave.
+    func keepingLinkKeys(of older: TicketSnapshot?) -> TicketSnapshot {
+        guard let older else { return self }
+        var known: [String: String] = [:]
+        for a in older.attachments {
+            guard let raw = a.url, let u = URL(string: raw), PublishLink(u) != nil else { continue }
+            known[Self.address(raw)] = raw
+        }
+        guard !known.isEmpty else { return self }
+        var result = self
+        result.attachments = attachments.map { a in
+            guard let raw = a.url, let u = URL(string: raw), PublishLink(u) == nil, PublishLink.isPublishedFile(u),
+                  let keyed = known[Self.address(raw)] else { return a }
+            var b = a; b.url = keyed; return b
+        }
+        return result
+    }
+    /// The link without its `#` part.
+    static func address(_ raw: String) -> String { String(raw.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? "") }
+
     /// Steps done with proof (a Won't do step is not counted).
     var doneCount: Int { done ?? checklist.filter(\.done).count }
     var wontDoCount: Int { wontDo ?? checklist.filter(\.wontDo).count }

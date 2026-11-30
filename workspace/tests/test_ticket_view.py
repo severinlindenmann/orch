@@ -1053,3 +1053,70 @@ def test_a_ticket_without_tasks_never_sends_an_empty_tasks_line(proj, run, new_t
     run("check", "add", tid, "one")
     phone_view.sync(proj, now=st["at"] + 100)
     assert all(m["body"]["text"] != "Tasks: " for m in conn.sent)
+
+
+# ORCH-2540 (issue 3547): a link this workspace shared opens on its paired phone with its key.
+PUB = "https://pub.example"
+FILE_KEY = "Kk0123456789abcdefghijklmnopqrstuvwxyzABCDE"
+APP_TOKEN = "apv_" + "T" * 32  # an app link token: never sent (R5.2 scan)
+
+
+def _shared(proj):
+    from orch import net
+
+    d = net.secrets_dir(proj)
+    net.write_json(d / "publish.json", {"url": PUB, "workspace": WS, "token": "pt_x"}, True)
+    net.write_json(d / "files" / "keys.json", {"AbCdEf12": FILE_KEY}, True)
+    net.write_json(d / "apps" / "view-tokens.json", {"board": APP_TOKEN}, True)
+
+
+def test_shared_link_reaches_one_phone_with_its_key_and_nobody_else(proj, run, new_ticket, conn):
+    _shared(proj)
+    tid = new_ticket("Report")
+    for url in (f"{PUB}/f/AbCdEf12#k={FILE_KEY}", f"{PUB}/a/board/", "https://other.example/f/AbCdEf12"):
+        assert run("ref", "add", tid, url)[0] == 0
+    raw = (proj / ".orch" / "tickets" / f"{tid}.json").read_text()
+    assert FILE_KEY not in raw and APP_TOKEN not in raw  # the ticket file never holds a key (R5.1)
+
+    run("relay", "send", "ws_reports001", "done", "--ticket", tid, "--update", "result")
+    to_ws = [m for m in conn.sent if not str(m.get("to", "")).startswith("ph_")]
+    assert to_ws and not any(FILE_KEY in json.dumps(m) for m in to_ws)  # never to another workspace
+    code, _, err = run("relay", "send", "phones", "Report is ready.", "--ticket", tid, "--update", "result")
+    assert code == 0, err
+    broadcast = [m for m in views(conn) if m.get("to") == "phones"]
+    assert broadcast and not any(FILE_KEY in json.dumps(m) for m in broadcast)  # subscribers read `phones`
+    # owner q2: right after it, each paired phone gets a quiet copy (kind note, same text) with the key
+    copy = conn.sent[-1]
+    assert copy["to"] == PHONE and copy["body"]["update"]["kind"] == "note"
+    assert copy["body"]["text"] == "Report is ready." and "speak" not in copy["body"]
+    copied = {a.get("url") for a in copy["body"]["ticket_view"]["attachments"]}
+    assert f"{PUB}/f/AbCdEf12#k={FILE_KEY}" in copied
+    code, _, err = run("relay", "send", PHONE, "Report is ready.", "--ticket", tid, "--update", "result")
+    assert code == 0, err
+    msg = views(conn)[-1]
+    view = msg["body"]["ticket_view"]
+    assert_valid(view)
+    urls = {a["url"] for a in view["attachments"] if "url" in a}
+    assert f"{PUB}/f/AbCdEf12#k={FILE_KEY}" in urls
+    assert f"{PUB}/a/board/" in urls  # an app token never leaves: the outgoing scan refuses it (R5.2)
+    assert "https://other.example/f/AbCdEf12" in urls  # another server never gets this workspace's key
+    shown = json.dumps({k: v for k, v in view.items() if k not in ("attachments", "refs")})
+    shown += json.dumps([{k: v for k, v in a.items() if k != "url"} for a in view["attachments"]])
+    assert FILE_KEY not in shown and APP_TOKEN not in shown  # the key is never in text the phone shows
+    assert FILE_KEY not in msg["body"]["text"]
+    # nothing of this workspace's shared files in the view: no copies
+    n = len(conn.sent)
+    assert run("ref", "rm", tid, "1")[0] == 0  # the shared file was the first reference
+    run("relay", "send", "phones", "Nothing shared now.", "--ticket", tid, "--update", "result")
+    assert not any(m.get("to") == PHONE and m["body"]["text"] == "Nothing shared now." for m in conn.sent[n:])
+
+
+def test_with_link_keys_leaves_the_view_alone_without_publish(proj):
+    view = {"attachments": [{"kind": "html", "url": f"{PUB}/f/AbCdEf12"}]}
+    assert phone_view.with_link_keys(proj, view) == view
+    _shared(proj)
+    out = phone_view.with_link_keys(proj, view)
+    assert out["attachments"][0]["url"] == f"{PUB}/f/AbCdEf12#k={FILE_KEY}"
+    assert view["attachments"][0]["url"] == f"{PUB}/f/AbCdEf12"  # a copy: the cached view keeps no key
+    odd = {"attachments": [{"url": f"{PUB}/f/AbCdEf12?x=1"}, {"url": f"{PUB}/f/Unknown1"}, {"url": "no url"}]}
+    assert phone_view.with_link_keys(proj, odd) == odd

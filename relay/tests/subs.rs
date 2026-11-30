@@ -456,7 +456,9 @@ async fn files_metadata_only_unless_downloads_allowed() {
     let view = json!({"title": "T", "status": "done", "running": false, "checklist": [{"text": "x", "done": true}],
         "done": 1, "total": 1, "history_tail": [{"at": "2026-11-06T09:00:00Z", "who": "Claude", "role": "agent", "text": "secret-ish history"}],
         "attachments": [{"kind": "file", "title": "r.csv", "blob_id": bid, "name": "r.csv", "size": 5, "at": "2026-11-06T09:39:00Z"},
-                        {"kind": "pr", "title": "PR 1", "url": "https://github.com/a/b/pull/1", "at": "2026-11-06T09:39:00Z"}]});
+                        {"kind": "pr", "title": "PR 1", "url": "https://github.com/a/b/pull/1", "at": "2026-11-06T09:39:00Z"},
+                        {"kind": "link", "title": "Board", "url": "https://board.example/#/tickets/1", "at": "2026-11-06T09:39:00Z"},
+                        {"kind": "html", "title": "Report", "url": "https://pub.example/f/AbCdEf12#k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "at": "2026-11-06T09:39:00Z"}]});
     let m = json!({"schema": "orch.msg/1", "id": mid(), "from": a.id, "to": "phones", "type": "text",
         "created_at": "2026-11-06T09:41:00Z", "ticket": "t_7k3f9q",
         "body": {"text": "done", "update": {"kind": "result"}, "ticket_view": view}});
@@ -465,6 +467,14 @@ async fn files_metadata_only_unless_downloads_allowed() {
     let v0 = tv(&events(&t, &no_files, "").await.1);
     assert_eq!(v0["files"], json!([]));
     assert_eq!(v0["refs"][0]["url"], "https://github.com/a/b/pull/1");
+    assert_eq!(
+        v0["refs"][1]["url"], "https://board.example/#/tickets/1",
+        "other # parts stay"
+    );
+    assert_eq!(
+        v0["refs"][2]["url"], "https://pub.example/f/AbCdEf12",
+        "a shared file's key never reaches a subscriber"
+    );
     assert!(v0.get("history_tail").is_none() && v0.get("checklist").is_none());
     assert!(!v0.to_string().contains("secret-ish"));
     let v1 = tv(&events(&t, &meta, "").await.1);
