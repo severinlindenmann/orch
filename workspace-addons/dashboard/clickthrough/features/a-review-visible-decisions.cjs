@@ -46,7 +46,7 @@ module.exports = {
       await page.setViewportSize({width,height});
       await page.evaluate(() => window.scrollTo(0,0));
       await page.waitForTimeout(300);
-      for (const label of ['Looks good','Send back']) {
+      for (const label of ['Close it','Keep working']) {
         const hit = await page.locator('.swipe-actions').getByRole('button', {name:new RegExp('^'+label)}).first().evaluate(b => {
           const r=b.getBoundingClientRect(), e=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
           return {visible:r.top>=0&&r.bottom<=innerHeight&&b.contains(e),top:r.top,bottom:r.bottom};
@@ -94,9 +94,9 @@ module.exports = {
     // the test browser has no PDF view, so the small picture cannot be drawn: the tile still says what it is
     must((await pdf.locator('.swipe-file-thumb').innerText()).trim() === 'PDF', 'the PDF tile is blank');
     await page.setViewportSize({width:1280,height:800});
-    await page.getByRole('button',{name:/^Looks good/}).first().focus();
+    await page.getByRole('button',{name:/^Close it/}).first().focus();
     await shot('keyboard');
-    await act('review.answer', () => page.getByRole('button',{name:/^Looks good/}).first().click());
+    await act('review.answer', () => page.getByRole('button',{name:/^Close it/}).first().click());
     await shot('accepted');
   }
 };

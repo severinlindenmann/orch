@@ -171,13 +171,18 @@ struct ReviewStackView: View {
     /// The words under the buttons (and on the swipe stamps): left = no, right = the action's name.
     private func noLabel(_ item: ReviewItem) -> String {
         if item.kind == .run { return item.card.noLabel ?? "Not now" }
-        return item.kind == .draft || item.kind == .plan ? "Don't do" : (item.isChoice ? "None of these" : "Send back")
+        return item.kind == .draft || item.kind == .plan ? "Don't do" : (item.isChoice ? "None of these" : (item.kind == .check ? Self.checkNoWords(item) : "Send back"))
+    }
+    /// ORCH-2593: the second choice on a finished-work card is "Keep working" (the server may send its own words).
+    private static func checkNoWords(_ item: ReviewItem) -> String {
+        let label = (item.card.noLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return label.isEmpty ? "Keep working" : label
     }
     private func okLabel(_ item: ReviewItem) -> String {
         if item.isChoice { return picked[item.id].map { "Use \($0)" } ?? "Pick one" }
         if item.kind == .run { return item.card.run?.runsHere == true ? "Run it now" : "At your computer" }
         let label = (item.card.okLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return label.isEmpty ? "Looks good" : label
+        return label.isEmpty ? (item.kind == .check ? "Close it" : "Looks good") : label
     }
     private func okActionable(_ item: ReviewItem) -> Bool { ReviewStackRules.okOutcome(item, picked: picked[item.id]) == .allowed }
 
