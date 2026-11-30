@@ -644,10 +644,12 @@ _SPACED_VALUES = (
 #   values still read every byte (#997).
 # Over-redaction is accepted (fail safe): `--token-count 512`, `use --token to set it` hide the next word,
 # `bypass=1`, `compass: north` and the rest of a `token: ...` line are hidden.
-def _scrub_text(t: str) -> str:
+def _scrub_text(t: str, kv: bool = True) -> str:
+    """kv=False leaves `name: value` pairs to the caller (secretscan's file scan of code, ORCH-2499)."""
     for rx in _SECRET_PATTERNS:
         t = rx.sub(HIDDEN, t)
-    t = _SECRET_KV.sub(lambda m: m.group(1) + m.group(2) + HIDDEN, t)
+    if kv:
+        t = _SECRET_KV.sub(lambda m: m.group(1) + m.group(2) + HIDDEN, t)
     for rx in _SPACED_VALUES:
         t = rx.sub(lambda m: m.group(0)[: m.start("v") - m.start()] + HIDDEN, t)
     return _hide_flag_values(t)

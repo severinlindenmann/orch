@@ -421,7 +421,7 @@ details.menu>summary::-webkit-details-marker,.dropdown summary::-webkit-details-
 .menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:40;display:grid}
 .menu-layer>.menu-pop[popover]:not(:popover-open){display:none}  /* O-08: a menu-layer menu shows only in the top layer */
 /* A menu that holds a short form (a title, choices, one action): wide enough for one-line choices, never past the screen. */
-.menu-pop.menu-pop-wide{min-width:320px;max-width:min(380px,calc(100vw - 32px));padding:8px;gap:8px}
+.menu-pop.menu-pop-wide{min-width:min(320px,calc(100vw - 32px));max-width:min(380px,calc(100vw - 32px));padding:8px;gap:8px}
 .menu-pop-wide .grid-2{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px}
 /* A menu of choices in groups side by side (ORCH-2155, the ticket's Actions): each group an eyebrow and its rows, left aligned. */
 .menu-pop-wide .grid-2>[role=group]{display:grid;align-content:start}

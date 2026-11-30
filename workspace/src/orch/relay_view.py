@@ -76,6 +76,26 @@ def is_update(type_: str, line: str, kind) -> bool:
     return line.startswith("Taken back:") or re.match(r"\S+ is stuck\. ", line) is not None
 
 
+def shown_update(body) -> bool:
+    """ORCH-2519: a note sent to one workspace with `orch relay send --update note` is written for the person:
+    it is shown in the conversation in Chat like a plain text, with its title. Every other update kind, a
+    group's notes, a "Seen" and orch's own automatic lines stay automatic."""
+    if not isinstance(body, dict) or {"group", "seen"} & set(body):
+        return False
+    upd = body.get("update")
+    text = str(body.get("text") or "").strip()
+    return isinstance(upd, dict) and upd.get("kind") == "note" and not is_update("text", text, None)
+
+
+def note_text(body: dict, limit: int) -> str:
+    """The words of a shown update note (shown_update): its title on the first line, then the text."""
+    text = str(body.get("text") or "")
+    title = (body.get("update") or {}).get("title")
+    if isinstance(title, str) and title.strip() and title.strip() not in text:
+        text = f"{title.strip()}\n{text}"
+    return clean_untrusted(text, limit)
+
+
 def _is_receipt(peer, upd) -> bool:
     """The automatic "Passed on to ..." / "Delivered" text between two workspaces (an ack update)."""
     kind = upd.get("kind") if isinstance(upd, dict) else upd
@@ -127,6 +147,23 @@ def record_sent(root: Path, msg: dict) -> None:
         with contextlib.suppress(
             Exception
         ):  # who wrote it: a helper's long text is shown short, a person's as written
+            entry["by"] = "helper" if tickets.current_actor().startswith("agent:") else "person"
+    if (
+        msg["type"] == "text"
+        and str(msg["to"]).startswith("ws_")
+        and isinstance(upd, dict)
+        and upd.get("kind") == "note"
+        and not {"group", "seen"} & set(body)
+        and not is_update("text", line, None)
+    ):
+        # ORCH-2519: a note sent with `orch relay send --update note` to one workspace is written for the
+        # person there: the sender keeps its words too, so the conversation shows it, its title first.
+        words = str(body.get("text") or "")
+        title = upd.get("title")
+        if isinstance(title, str) and title.strip() and title.strip() not in words:
+            words = f"{title.strip()}\n{words}"
+        entry["text"], entry["shown"] = clean_untrusted(words, SENT_TEXT_MAX), True
+        with contextlib.suppress(Exception):
             entry["by"] = "helper" if tickets.current_actor().startswith("agent:") else "person"
     path = _sent_path(root)
     if path is None:
@@ -408,7 +445,8 @@ def _peer_items(
     for m in received:
         line, extra = preview(m["type"], m.get("body"))
         body = m.get("body") if isinstance(m.get("body"), dict) else {}
-        if is_update(m["type"], line, body.get("update")):
+        note = shown_update(body)
+        if is_update(m["type"], line, body.get("update")) and not note:
             continue
         at = str(m.get("created_at") or "")
         item: dict = {"id": str(m["id"]), "who": "them", "at": _stamp(at) or "-"}
@@ -421,7 +459,10 @@ def _peer_items(
             }
         else:
             item["text"] = line
-            item["full"] = clean_untrusted(str(body.get("text") or ""), SENT_TEXT_MAX)
+            if note:
+                item["full"] = note_text(body, SENT_TEXT_MAX)
+            else:
+                item["full"] = clean_untrusted(str(body.get("text") or ""), SENT_TEXT_MAX)
         if m["type"] in ("text", "file"):  # where orch passed it on (#2051)
             tmp: dict = {}
             _pickup_state(root, tmp, m, picked.get(m["id"]), m["id"] in handled)
@@ -432,7 +473,7 @@ def _peer_items(
         add(m["from"], at, item)
     for e in sent:
         line = plain(e.get("preview") or "-")
-        if is_update(e["type"], line, e.get("update")):
+        if is_update(e["type"], line, e.get("update")) and e.get("shown") is not True:  # ORCH-2519: a note
             continue
         at = str(e.get("at") or "")
         item = {"id": str(e["id"]), "who": "you", "at": _stamp(at) or "-"}
@@ -459,6 +500,12 @@ def _peer_items(
             item["state"] = {"label": "Not sent yet", "tone": "warn"}
         elif (got.get(e["id"]) or {}).get("state") == "declined":  # ORCH-2189: their person said no
             item["state"] = {"label": relay.DECLINED, "tone": "warn"}
+        elif (st := (got.get(e["id"]) or {}).get("state")) in ("allowed", "failed", "result"):
+            # ORCH-2530: their person allowed the task, their helper could not start, or the result came back
+            item["state"] = {
+                "label": relay.receipt_label(got[e["id"]]),
+                "tone": "warn" if st == "failed" else "good",
+            }
         elif e["type"] in ("delegate", "start") and not _yes(allowed, pid, e["type"]):
             item["state"] = {"label": plain(f"Waiting for {name}", 40), "tone": "warn"}
         elif e["id"] in silent:  # ORCH-2348: the person was asked about it on the ticket

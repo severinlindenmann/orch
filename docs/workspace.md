@@ -35,7 +35,7 @@ $ orch check stop <id> c1
 $ orch check remove <id> c2
 ```
 
-`start` marks the task someone is working on. `remove` keeps the task in the history. `reopen` opens a done task again. `orch check wont-do <id> c2 [--reason "…"]` is a person's decision that a task will not be done: it counts as resolved, needs no proof, and `reopen` undoes it. Agents cannot set it; they ask.
+`start` marks the task someone is working on. `remove` keeps the task in the history. `reopen` opens a done task again. `orch check wont-do <id> c2 [--reason "…"]` is a person's decision that a task will not be done: it counts as resolved, needs no proof, and `reopen` undoes it. Agents cannot set it; they ask. `orch check note <id> c1 "…"` puts a note on a task that is still open (a hand-over, what is left); the task stays open.
 
 ## Proof
 
@@ -151,7 +151,7 @@ questions and answers, history. Relay and publish ship in the same package as bu
 | `orch init [--code XY]` | Sets up the project folder, asks which agent to use, sets the ticket key code. Safe to run again |
 | `orch ticket new\|list\|show\|tree\|edit\|summary\|status\|wait\|patch` | Tickets. `done` is refused while a ticked task lacks proof |
 | `orch ticket attach <id> --name <hint>` | Keeps a text file, a picture or a file a helper made (pptx, docx, xlsx, pdf: kept as it is) with the ticket in `artifacts/` (read from stdin, at most 25 MB). orch picks the file name; the dashboard uses it for a long pasted text (`note.md`) and dropped files |
-| `orch check add\|edit\|move\|remove\|reopen\|start\|stop\|done\|wont-do` | Tasks and proof |
+| `orch check add\|edit\|move\|remove\|reopen\|start\|stop\|note\|done\|wont-do` | Tasks and proof |
 | `orch ask` / `answer` / `needs` | Questions and the list of what needs a person |
 | `orch ref add\|list\|rm`, `orch ticket set`, `orch log`, `orch ext set\|unset` | References (URLs, tickets, artifacts and files; kind from the active add-ons, else the known-sites table, else Reference), add-on fields, history, add-on data (`ext.<addon>`; `ext unset <id> <addon>[.<key>] [--if-revision N]` removes it) |
 | `orch agents`, `orch config`, `orch run ...` | Agents and runs: [agents.md](agents.md) |
@@ -171,7 +171,11 @@ one sentence ("Automation is paused in this workspace. Turn it back on with: orc
 running one-step agent are not continued, and `orch status` says so. `--reason` keeps one short line of why in the
 same file (a script that pauses on a full disk: "Disk almost full: 8 GB free"); the refusal and `orch status` then
 name it ("Automation is paused in this workspace: Disk almost full: 8 GB free. Turn it back on with: orch resume.").
-Pausing again keeps the first record. A person's own start always works. On top of that,
+Pausing again keeps the first record. A person's own start always works. Only `orch resume` lifts a pause: an
+update (`orch update`) and a restart of the add-ons leave it as it was. `orch resume` keeps who turned automation
+back on, and when, in `.orch/run/resumed.json`; for a day `orch status` says so ("Automation was turned back on by
+human:anna on 29 Nov 17:17 (human:t had stopped it). Pause it again with: orch pause"). The automation add-on runs
+one loop per workspace (it holds `.orch/run/automation/run.lock`); a second one refuses to start. On top of that,
 automatic starts are capped at 20 per ticket in a rolling 24 hours (counted in `.orch/run/starts.json`); the first refusal
 of the day adds one history line to the ticket. Person starts are never counted.
 

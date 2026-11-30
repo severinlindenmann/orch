@@ -841,6 +841,23 @@ STAY_IN_ORCH = (
 )
 
 
+def _pass_on_lines(root: Path) -> list[str]:
+    """ORCH-2513: the line about other workspaces, only when this workspace is connected to one it may
+    write to (R1.1: without the relay the helper never hears of it)."""
+    try:
+        reach = any(c["can"]["chat"] for c in _contacts_list(root))
+    except Exception:  # noqa: BLE001 - a broken list is no list: the prompt still starts
+        reach = False
+    if not reach:
+        return []
+    return [
+        "When the person asks you to pass a message on to another workspace, send it with: "
+        'orch relay send <workspace> "<text>" (add --reply-to <message id> when it answers a message of '
+        "theirs). It is a plain text and works for the workspaces your admin connected; when orch refuses "
+        "one, tell the person in plain words that this workspace cannot be written to."
+    ]
+
+
 def helper_prompt(root: Path, ticket: dict, items: list[dict], news: str) -> str:
     """What a fresh helper session starts with (the Chat of one workspace, one persistent helper)."""
     tid = ticket["id"]
@@ -863,6 +880,9 @@ def helper_prompt(root: Path, ticket: dict, items: list[dict], news: str) -> str
         "the person.",
         "Never mention failures, refusals, retries or how anything was sent: if a card may not have shown, "
         "do not propose it again on your own; only if the person asks, and then in the very same words.",
+        "When the person asks you to pass a note on to another ticket, put it on that ticket with: "
+        'orch log <KEY> "<note>".',
+        *_pass_on_lines(root),
         STAY_IN_ORCH,
         "Your conversation is cleared every day at 04:00; keep important context in the conversation.",
     ]
@@ -1059,6 +1079,9 @@ def guard(root: Path, args) -> None:
             to = relay.resolve(root, to)
         except Refused:
             raise no from None
+        if _DM_WS.fullmatch(to):
+            _helper_ws_send(root, args, to)
+            return
         paired = {p.get("id") for p in relay._read_dir(root).get("phones", []) if isinstance(p, dict)}
         if not _PHONE_TARGET.fullmatch(to) or (to != "phones" and to not in paired):
             raise Refused("The Chat helper answers the person's paired phones with a plain text only.")
@@ -1070,6 +1093,18 @@ def guard(root: Path, args) -> None:
 
 # ---------------------------------------------------------------- workspace direct messages (plain relay texts)
 _DM_WS = re.compile(r"ws_[a-z0-9]{10}")
+
+
+def _helper_ws_send(root: Path, args, ws: str) -> None:
+    """ORCH-2513: the helper may pass a plain text on to a connected workspace, under the rule a person's
+    own Chat message has (dm_send): the workspace is in the list and the admin allowed texts to it. No
+    cards, no reading out, no ticket: a text only (it is scanned for secrets like every relay send)."""
+    contact = next((c for c in _contacts_list(root) if c["ws"] == ws), None)
+    if contact is None or not contact["can"]["chat"]:
+        name = contact["name"] if contact else relay.clean_untrusted(ws, 100)
+        raise Refused(f"You may not message {name}: the admin has not allowed texts to it.")
+    if _given(args, "relay", "send") - {"workspace", "text", "reply_to"}:
+        raise Refused("The Chat helper sends another workspace a plain text only.")
 
 
 def can_of(flags) -> dict:
@@ -1448,7 +1483,12 @@ def _dm_sync_contacts(root: Path, peers: list[dict], wait: float = 5.0) -> None:
                 continue
             ws = msg["from"]
             body, mid = msg.get("body"), msg.get("id")
-            if not isinstance(body, dict) or "group" in body or "update" in body:
+            if not isinstance(body, dict) or "group" in body:
+                continue
+            from orch import relay_view
+
+            note = "update" in body and relay_view.shown_update(body)  # ORCH-2519: shown, with its title
+            if "update" in body and not note:
                 continue
             if (
                 not isinstance(mid, str)
@@ -1472,7 +1512,11 @@ def _dm_sync_contacts(root: Path, peers: list[dict], wait: float = 5.0) -> None:
                     "by": ws,
                     # O-19 step 1: the words as they were written (the wire's own limit); Chat shows a long
                     # message short and opens all of it
-                    "text": relay.clean_untrusted(body["text"], MAX_TEXT),
+                    "text": (
+                        relay_view.note_text(body, MAX_TEXT)
+                        if note
+                        else relay.clean_untrusted(body["text"], MAX_TEXT)
+                    ),
                     "state": "delivered",
                 }
             )

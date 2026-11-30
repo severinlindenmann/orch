@@ -657,6 +657,58 @@ def test_an_allow_without_a_terminal_is_signed_as_a_helpers(ws, run, rel):
     assert s["origin"] == "helper"
 
 
+def _allow_card(ws) -> str:
+    for f in (ws / ".orch" / "tickets").glob("t_*.json"):
+        t = json.loads(f.read_text())
+        if any(q.get("kind") == "relay:allow" for q in t.get("questions") or []):
+            return t["id"]
+    raise AssertionError("no allow card")
+
+
+def test_an_allow_answered_on_the_card_is_signed_as_the_persons(ws, run, rel):
+    # ORCH-2530: the card's answer was applied with the bare name, so the allow went out as a helper's, the
+    # other workspace refused it, kept saying "Waiting for <name>" and never got an "Always allow"
+    pub, _ = signkey.ensure(ws)
+    mid = _delegate_waiting(ws, run, rel)
+    tid = _allow_card(ws)
+    code, out, err = run(
+        "answer", tid, "q1", "Always allow tasks from Reports", "--via", "dashboard", "--by", "human:Marco"
+    )
+    assert code == 0, err
+    assert not [m for m in rel.sent if m["type"] == "allow"], (
+        "a dashboard answer is applied by the relay pass"
+    )
+    assert run("relay", "inbox")[0] == 0
+    sent = [m for m in rel.sent if m["type"] == "allow"]
+    assert len(sent) == 1 and sent[0]["reply_to"] == mid and sent[0]["body"]["mode"] == "permanent"
+    _, s = msgsig.verify(sent[0]["envelope"], "msg", [(WS, pub)])
+    assert s["origin"] == "person"
+    assert run("relay", "inbox")[0] == 0
+    assert len([m for m in rel.sent if m["type"] == "allow"]) == 1, "applied once"
+    hist = [h["text"] for h in json.loads(run("ticket", "show", tid, "--json")[1])["history"]]
+    assert hist.count("Allowed by Marco (dashboard)") == 1
+
+
+def test_a_card_answered_from_the_cli_at_a_terminal_is_the_persons(ws, run, rel, person):
+    pub, _ = signkey.ensure(ws)
+    _delegate_waiting(ws, run, rel)
+    assert run("answer", _allow_card(ws), "q1", "Allow this task")[0] == 0
+    sent = [m for m in rel.sent if m["type"] == "allow"]  # applied at once, in the person's own process
+    _, s = msgsig.verify(sent[0]["envelope"], "msg", [(WS, pub)])
+    assert len(sent) == 1 and s["origin"] == "person"
+    assert run("relay", "inbox")[0] == 0 and len([m for m in rel.sent if m["type"] == "allow"]) == 1
+
+
+def test_a_card_answered_from_the_cli_without_a_terminal_stays_a_helpers(ws, run, rel):
+    pub, _ = signkey.ensure(ws)
+    _delegate_waiting(ws, run, rel)
+    assert run("answer", _allow_card(ws), "q1", "Allow this task", "--by", "human:tester")[0] == 0
+    assert run("relay", "inbox")[0] == 0
+    sent = [m for m in rel.sent if m["type"] == "allow"]
+    _, s = msgsig.verify(sent[0]["envelope"], "msg", [(WS, pub)])
+    assert len(sent) == 1 and s["origin"] == "helper"  # --by alone proves nothing, as for orch relay allow
+
+
 def test_without_a_key_messages_still_go_out_unsigned(ws, run, rel, monkeypatch):
     monkeypatch.setattr(signkey, "public_key", lambda root: None)  # a workspace with no key yet
     assert run("relay", "send", PEER, "hello")[0] == 0

@@ -80,8 +80,10 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/severinlindenmann/orch/main/install.ps1 | iex
 ```
 
-This installs [uv](https://docs.astral.sh/uv/) if you do not have it, then the `orch` command. If it asks you to add a line to
-your shell file, do that and open a new terminal. On Windows, if typing `orch` would start another copy or none, it
+This installs [uv](https://docs.astral.sh/uv/) if you do not have it, then the `orch` command. On a Mac and on Linux it also
+installs tmux when it is missing (a helper's live terminal runs in it): with Homebrew, apt or dnf, else it stops and
+says in one line how to get it (on Linux, installing tmux may ask for your password once). If it asks you to add a
+line to your shell file, do that and open a new terminal. On Windows, if typing `orch` would start another copy or none, it
 prints the first steps with the full path of the orch it installed instead. No admin rights and no git are needed (Windows too).
 
 orch is a plain Python tool (installed with uv). This is the complete, default install, and it works on machines

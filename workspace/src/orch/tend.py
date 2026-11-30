@@ -52,8 +52,10 @@ from orch import (
     brake,
     dispatcher,
     history,
+    holders,
     limitstop,
     mergequeue,
+    procs,
     runs,
     runs_live,
     runwatch,
@@ -245,8 +247,9 @@ def limit_of(root: Path, rec: dict) -> dict | None:
     return limitstop.from_transcript(path)
 
 
-def plan(root: Path, now: float | None = None) -> list[dict]:
-    """What a pass would do now, one row per live session that needs an action (read-only)."""
+def plan(root: Path, now: float | None = None, only: str | None = None) -> list[dict]:
+    """What a pass would do now, one row per live session that needs an action (read-only). only: look at
+    that one ticket's session and nothing else (no resumes, no wakes: the live wrapper's own look)."""
     now = time.time() if now is None else now
     state = _read_state(root)
     table = runwatch._table()
@@ -258,6 +261,8 @@ def plan(root: Path, now: float | None = None) -> list[dict]:
     out = []
     for rec in runs_live.records(root):
         if rec.get("mode") != "live" or runs.state(rec) != "alive" or rec.get("closing"):
+            continue
+        if only is not None and rec["ticket"] != only:
             continue
         tid = rec["ticket"]
         live = rec.get("live") or {}
@@ -297,6 +302,8 @@ def plan(root: Path, now: float | None = None) -> list[dict]:
             continue  # it waits on a pull request in the merge queue: the queue's verdict wakes it
         if bgwork.talking(root, rec, now):
             continue  # ORCH-267: a person typed to it in its window lately: never ended, restarted or nudged
+        if holders.holder(root, tid) is not None:
+            continue  # ORCH-2509/2510: a live session outside orch works the ticket; this helper stood down
         quiet = info.get("idle_seconds")
         if quiet is None:
             continue
@@ -346,7 +353,7 @@ def plan(root: Path, now: float | None = None) -> list[dict]:
                 out.append({**row, "action": "leave"})
             continue
         out.append({**row, "action": "restart"})
-    if held or any(r["action"] == "limit" for r in out):
+    if only is not None or held or any(r["action"] == "limit" for r in out):
         return out  # nothing is woken while the limit holds
     return out + _resumes(root, now) + _wakes(root)
 
@@ -558,7 +565,13 @@ def _resume(root: Path, row: dict) -> str:
 
 
 def run(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
-    """One pass: {"paused": bool, "actions": [...], "queue": [...]}. dry_run only says what it would do."""
+    """One pass: {"paused": bool, "actions": [...], "queue": [...]}. dry_run only says what it would do.
+    The pass holds the tend lock, so a live wrapper's own look (tend_own) never reminds the same helper."""
+    with _lock(root, 30.0):  # not had in time: the pass goes on (a wrapper only skips its look)
+        return _run(root, dry_run, now)
+
+
+def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     now = time.time() if now is None else now
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": queue(root)}
@@ -595,21 +608,7 @@ def run(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                 )
             state.pop(tid, None)
         elif action == "nudge":
-            early = bool(row.get("early"))
-            up = ""
-            if row.get("open"):
-                n = int((state.get(f"stops:{tid}") or {}).get("n") or 0) + 1
-                state[f"stops:{tid}"] = {"n": n}
-                if n >= 2:
-                    up = _move_up(root, tid, n)
-            text = nudge_text(root, row["t"], row["idle_seconds"], row.get("since"), early)
-            runs_live.send(root, tid, BY, text)
-            state[tid] = {"run": row["run"], "nudged_at": _iso(now), **({"early": True} if early else {})}
-            line = f"Reminded the helper: idle for {quiet} with nothing running" + (
-                ", right after its start." if early else "."
-            )
-            if row.get("open"):
-                line = f"Sent the helper on: it stopped with open tasks (idle for {quiet}, stop {n})." + up
+            line = _nudge(root, row, state, now)
         elif action == "forget":
             state.pop(tid, None)
         elif action == "wake":
@@ -651,8 +650,8 @@ def run(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
     live_runs = {r["ticket"]: r["run"] for r in runs_live.records(root)}
     for tid in list(state):
         s = state[tid]
-        if tid.startswith("carry:"):
-            if live_runs.get(tid[6:]) != s.get("run"):
+        if tid.startswith(("carry:", "own:")):
+            if live_runs.get(tid.partition(":")[2]) != s.get("run"):
                 state.pop(tid)
             continue
         if "nudged_at" in s and live_runs.get(tid) != s.get("run"):
@@ -675,6 +674,65 @@ def run(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
     except Exception as e:  # noqa: BLE001 - a broken dispatcher never stops the watcher's own pass
         disp = {"on": True, "error": str(e)}
     return {"paused": False, "actions": done, "queue": queue(root), "dispatcher": disp}
+
+
+def _nudge(root: Path, row: dict, state: dict, now: float) -> str:
+    """Send the idle helper its reminder (or, with open steps, send it on); the history line."""
+    tid, quiet = row["ticket"], runwatch.span(row.get("idle_seconds"))
+    early = bool(row.get("early"))
+    up = ""
+    n = 0
+    if row.get("open"):
+        n = int((state.get(f"stops:{tid}") or {}).get("n") or 0) + 1
+        state[f"stops:{tid}"] = {"n": n}
+        if n >= 2:
+            up = _move_up(root, tid, n)
+    text = nudge_text(root, row["t"], row["idle_seconds"], row.get("since"), early)
+    runs_live.send(root, tid, BY, text)
+    state[tid] = {"run": row["run"], "nudged_at": _iso(now), **({"early": True} if early else {})}
+    if row.get("open"):
+        return f"Sent the helper on: it stopped with open tasks (idle for {quiet}, stop {n})." + up
+    return f"Reminded the helper: idle for {quiet} with nothing running" + (
+        ", right after its start." if early else "."
+    )
+
+
+OWN_NUDGES = 3  # the live wrapper sends one helper on at most this often per run; then the repeat or a person
+
+
+def _lock(root: Path, wait: float):
+    return procs.file_lock(runs.run_dir(root) / "tend.lock", wait)
+
+
+def tend_own(root: Path, tid: str, run: str, now: float | None = None) -> str | None:
+    """ORCH-2509: the live wrapper's own look at its session, so a helper idle with open steps is sent on by
+    default, with no repeat set up. Only that one thing (ORCH-318's send-on, the same rules as `orch run
+    tend`: no question, no wait, nothing running, nobody typing, no outside session holding the ticket);
+    ends, fresh starts and wakes stay with the repeat's pass. At most OWN_NUDGES per run. Nothing while
+    automation is paused. Returns the history line, if it sent one."""
+    now = time.time() if now is None else now
+    if brake.paused(root) is not None:
+        return None
+    with _lock(root, 0.5) as got:
+        if not got:
+            return None  # a pass runs right now: it does the same
+        state = _read_state(root)
+        own = state.get(f"own:{tid}") or {}
+        count = int(own.get("n") or 0) if own.get("run") == run else 0
+        line = None
+        for row in plan(root, now, only=tid):
+            if row.get("run") != run:
+                continue
+            if row["action"] == "forget":
+                state.pop(tid, None)
+            elif row["action"] == "nudge" and row.get("open") and count < OWN_NUDGES:
+                line = _nudge(root, row, state, now)
+                state[f"own:{tid}"] = {"run": run, "n": count + 1}
+        _write_state(root, state)
+    if line:
+        with contextlib.suppress(Exception):
+            tickets.log(root, tid, line, BY)
+    return line
 
 
 def queue(root: Path) -> list[dict]:

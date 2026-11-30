@@ -67,7 +67,9 @@ Read `.agents/skills/orch-relay/workspaces.json` (next to this file). Pick by de
 {{#delegate}}
 
 `delegate`{{#start}} and `start`{{/start}} run on the other side only after their human allows it. Your ticket stays
-the owner; they get a linked copy.
+the owner; they get a linked copy. When they finish, their orch sends the result (summary and result files) back
+onto your ticket by itself and you are started with it; "Not started" means their helper could not start and their
+person was told. Do not look again and again: set the ticket waiting and go on.
 {{/delegate}}
 
 Share a short summary and only the items the other side needs, not a whole ticket.{{#delegate}} `delegate --ticket <id> --full`
@@ -106,6 +108,8 @@ host's ticket. `orch relay group list` shows the groups.
 
 `orch relay inbox` shows `[allowed: once|permanent]` or `[not allowed yet]`. Not allowed yet: tell the user. They run
 `orch relay allow <message id> --once` (or `--permanent`). Never run `allow` yourself and never use `--by human:...`.
+When the ticket of such a task reaches Review, orch sends its summary and the files you marked `--role result` back
+to that workspace by itself: write a clear summary, add no task for sending it and do not send it by hand.
 {{#phones}}
 
 **Ask or tell the owner on the phone**

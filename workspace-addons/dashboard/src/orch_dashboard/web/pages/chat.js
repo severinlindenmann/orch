@@ -58,7 +58,11 @@ function chatPreview(text) {
 const CHAT_LONG = 280, CHAT_LONG_LINES = 4, CHAT_EXCERPT = 160;
 const chatIsLong = text => { const s = String(text ?? ''); return s.length > CHAT_LONG || s.split(/\r?\n/).filter(l => l.trim()).length > CHAT_LONG_LINES; };
 function chatExcerpt(text) {
-  const one = String(text ?? '').replace(/^\s*#{1,6}\s+/gm, '').replace(/\s+/g, ' ').trim();
+  const source = String(text ?? '').replace(/!\[([^\]]*)\]\([^)\s]+\)/g, '$1');
+  const rendered = window.FileViewer?.renderMd?.(source, {name:'message.md', tid:'', kind:''});
+  rendered?.querySelectorAll('p,li,th,td,h2,h3,h4,h5,blockquote,pre').forEach(n => n.append(' '));
+  const plain = rendered ? rendered.textContent : source;
+  const one = plain.replace(/^\s*#{1,6}\s+/gm, '').replace(/\s+/g, ' ').trim();
   if (one.length <= CHAT_EXCERPT) return one;
   const cut = one.slice(0, CHAT_EXCERPT), at = cut.lastIndexOf(' ');
   return (at > CHAT_EXCERPT / 2 ? cut.slice(0, at) : cut).replace(/[\s,;:.]+$/, '') + '…';
@@ -72,7 +76,8 @@ if (typeof document === 'object') document.addEventListener?.('click', event => 
 // o: {helper, summary, who, when, key, cut, status, note, detail}. helper false (a person wrote it): as written.
 function chatBody(text, o = {}) {
   const full = String(text ?? '');
-  if (!o.helper || !chatIsLong(full)) return chatText('div', 'thread-line-text chat-message-text', full);
+  const words = value => o.helper && window.FileViewer?.renderMd ? window.FileViewer.renderMd(value) : window.FileViewer?.linkText ? window.FileViewer.linkText(value) : clean(value);
+  if (!o.helper || !chatIsLong(full)) return h('div', {className:'thread-line-text chat-message-text'}, words(full));
   const short = clean(o.summary || '').trim(), key = o.key || 'message';
   // The page is repainted in place (app.js reconcile keeps the button it already drew), so the button only names its
   // message; the click is handled once for the whole document and reads the newest text from chatShort.
@@ -80,8 +85,8 @@ function chatBody(text, o = {}) {
   chatShort.set(key, {...o, text:full});
   const open = h('button', {type:'button', className:'btn outline sm', 'data-key':key + '-open', 'data-chat-open':key, 'aria-haspopup':'dialog'}, 'Open message');
   return h('div', {className:'stack-sm', 'data-key':key + '-short', 'data-chat-short':short ? 'summary' : 'excerpt'},
-    short ? chatText('div', 'thread-line-text chat-message-text', short)
-      : h('div', {className:'thread-line-text chat-message-text'}, h('span', {className:'eyebrow'}, 'Excerpt'), ' ', chatExcerpt(full)),
+    short ? h('div', {className:'thread-line-text chat-message-text'}, words(short))
+      : h('div', {className:'thread-line-text chat-message-text'}, h('span', {className:'eyebrow'}, 'Excerpt'), ' ', words(chatExcerpt(full))),
     h('div', {className:'row'}, open));
 }
 // The whole message, as it was written: the master's Markdown view in a dialog that scrolls inside. Close or Esc
@@ -121,7 +126,7 @@ function chatAvatar(member, helper = false) {
   const hash = [...label].reduce((n, c) => n + c.charCodeAt(0), 0);
   const initials = member?.look?.letter ? clean(member.look.letter).slice(0, 1) : label.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
   // your own helper is a sparkle (option A pictures); another workspace's helper keeps its letters and look
-  if (label === 'Helper') return h('span', {className:'avatar chat-avatar chat-helper-pic', 'aria-hidden':'true'}, iconEl('spark'));
+  if (label === 'Helper') return h('span', {className:'avatar chat-avatar chat-helper-pic', 'aria-hidden':'true'}, iconEl('comment'));
   const badge = h('span', {className:'avatar chat-avatar', 'aria-hidden':'true'}, initials, helper ? h('span', {className:'avatar-spark'}, '✦') : null);
   const color = member?.look?.color;
   badge.style.color = palette[hash % palette.length];
@@ -748,13 +753,26 @@ function chatFollowLog(log) {
   if (!previous || (previous.near && previous.stamp !== stamp)) log.scrollTop = log.scrollHeight;
   chatScroll.set(log, {stamp, near:log.scrollHeight - log.scrollTop - log.clientHeight < 80});
 }
+// Follow a newly selected conversation only once; polling must preserve manual list scrolling.
+let chatSelectedRow = null;
+function chatFollowSelection(list) {
+  const row = list?.querySelector('[aria-current="true"]');
+  if (row === chatSelectedRow) return;
+  if (!row) { chatSelectedRow = null; return; }
+  if (!list.clientHeight) return;
+  chatSelectedRow = row;
+  const bounds = list.getBoundingClientRect(), selected = row.getBoundingClientRect();
+  if (selected.top < bounds.top) list.scrollTop += selected.top - bounds.top;
+  else if (selected.bottom > bounds.bottom) list.scrollTop += selected.bottom - bounds.bottom;
+}
 new MutationObserver(() => {
+  chatFollowSelection(document.querySelector('.chat-page .chat-list'));
   const field = document.querySelector('.chat-page .chat-draft');
   if (field) { field.style.height = 'auto'; field.style.height = Math.min(124, Math.max(44, field.scrollHeight)) + 'px'; }
   const log = document.querySelector('.chat-page .chat-log');
   if (!log || !log.clientHeight) return;
   chatFollowLog(log);
-}).observe(document.documentElement, {childList:true, subtree:true, characterData:true, attributes:true, attributeFilter:['class']});
+}).observe(document.documentElement, {childList:true, subtree:true, characterData:true, attributes:true, attributeFilter:['class', 'aria-current']});
 
 // Workspace DMs are a separate layer, so group/Chat changes can merge independently.
 const chatDm = {contacts:[], threads:new Map(), pending:new Map(), loading:false, loaded:false, picker:null, error:false, lastFetch:-Infinity, timer:null,

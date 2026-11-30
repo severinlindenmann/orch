@@ -102,6 +102,9 @@ enum MessageSigner {
               let all = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         var body: [String: Any] = [:]
         for k in sendBodyKeys { if let v = all[k], !(v is NSNull) { body[k] = v } }
+        // ORCH-2530: the relay copies the "I review the result" choice into the body of a new topic only (no
+        // ticket, not General). Signed without it, every typed new topic was refused as "not what was signed".
+        if let on = r.humanReview, r.ticket == nil, r.general != true { body["human_review"] = on }
         var blobs: [String] = (r.attachments ?? []).map(\.blobId)
         if let v = r.voice { blobs.append(v.blobId) }
         blobs += (r.feedback?.pins ?? []).compactMap(\.voiceBlobId)

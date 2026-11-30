@@ -149,6 +149,21 @@ final class SendSigningTests: XCTestCase {
         XCTAssertEqual(Set(env.keys), ["sig_v", "key_id", "signed", "sig"])
     }
 
+    /// ORCH-2530: a new topic carries the person's "I review the result" choice; the relay puts it in the body
+    /// it stores (only with no ticket and not General), so the signed body must say the same or the send is refused.
+    func testANewTopicIsSignedWithItsReviewChoiceAsTheRelayBuildsIt() throws {
+        let k = Curve25519.Signing.PrivateKey()
+        let topic = SendRequest(to: ws, clientId: cid, text: "Get the plant list", humanReview: true)
+        var m = try check(try XCTUnwrap(MessageSigner.sign(topic, phoneId: ph, key: k) { _ in nil }), key: k)
+        XCTAssertEqual(m["body"], .object(["client_id": .string(cid), "text": .string("Get the plant list"), "human_review": .bool(true)]))
+        let inTicket = SendRequest(to: ws, clientId: cid, text: "More", ticket: "t_abc123", humanReview: false)
+        m = try check(try XCTUnwrap(MessageSigner.sign(inTicket, phoneId: ph, key: k) { _ in nil }), key: k)
+        XCTAssertEqual(m["body"], .object(["client_id": .string(cid), "text": .string("More")]), "the relay drops it on a text into a ticket")
+        let general = SendRequest(to: ws, clientId: cid, text: "Hi", general: true, humanReview: true)
+        m = try check(try XCTUnwrap(MessageSigner.sign(general, phoneId: ph, key: k) { _ in nil }), key: k)
+        XCTAssertEqual(m["body"], .object(["client_id": .string(cid), "general": .bool(true), "text": .string("Hi")]), "and on a text to General")
+    }
+
     func testFilesAreSignedBySizeAndHash() throws {
         let k = Curve25519.Signing.PrivateKey()
         var r = SendRequest(to: ws, clientId: cid, text: "Photo")

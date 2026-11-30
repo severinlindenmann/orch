@@ -422,16 +422,20 @@ def test_an_addon_asked_for_its_needs_is_one_level_deeper_and_the_deepest_asks_n
 def test_doctor_names_the_limits_and_the_count(ws, run, monkeypatch):
     monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
     monkeypatch.setattr(procs, "_load_per_core", lambda: 0.3)
+    helpers = (  # ORCH-2502: the helpers orch starts by itself, their limit and the count
+        " It starts at most 2 helpers by itself at once (none works now); "
+        "change it with: orch config set workspace.auto_max <1-10>."
+    )
     assert procs.power_words(ws) == (
         "orch runs at most 4 background tasks at once in this workspace (none runs now). "
-        "It waits while the load per processor core is over 1.5 (now 0.3, under it)."
+        "It waits while the load per processor core is over 1.5 (now 0.3, under it)." + helpers
     )
     assert procs.bg_claim(ws) is not None  # one background task runs (this test process holds its slot)
     monkeypatch.setattr(procs, "_load_per_core", lambda: 2.26)
     assert "(1 runs now)" in procs.power_words(ws)
     assert "(now 2.3, over it: background work waits)" in procs.power_words(ws)
     monkeypatch.setattr(procs, "_load_per_core", lambda: None)
-    assert procs.power_words(ws).endswith("This system reports no load, so only that limit counts.")
+    assert procs.power_words(ws).endswith("This system reports no load, so only that limit counts." + helpers)
     code, out, _ = run("doctor", "--json")
     row = next(r for r in json.loads(out)["checks"] if r["name"] == "background work")
     assert row["ok"] is True and row["fact"] == procs.power_words(ws)

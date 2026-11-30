@@ -117,13 +117,14 @@ agent = "my-agent"          # who does the work here: a built-in adapter (agents
 code = "MEC"                # ticket keys MEC-1, MEC-2, … (Ticket keys, above)
 live_idle_minutes = 60      # default 60: a live session idle this long, or on a ticket Done this long, is closed (Continue resumes)
 live_max = 4                # default: no line = no limit; 2 to 10 = that many helpers at once, the next waits in line (Settings > Helper)
+auto_max = 2                # default 2 (1 to 10): helpers orch starts by itself at once; the next waits in line (below)
 background_max = 4          # default 4 (1 to 64): background tasks orch itself runs at once in this workspace (below)
 background_load = 1.5       # default 1.5: orch starts no background task while the 1-minute load per processor core is over this
 
 [agents.my-agent]
 adapter = "generic"         # whose rules apply (agent-adapter.schema.json)
 command = "my-agent --prompt {prompt}"   # oneshot command; {prompt} is appended after `--` when missing
-interactive = "my-agent"    # optional: start it interactively, so runs can be live in tmux
+interactive = "my-agent"    # optional: start it interactively, so runs can be live (in tmux; on Windows in orch's own terminal)
 prompt = "stdin"            # optional: the task goes on stdin instead of the command line (default "arg")
 ```
 
@@ -141,6 +142,29 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   (`person-<n>.slot`): counted, never skipped, and it never takes a background task's place.
   `orch doctor` names both limits and the current count. Set them with `orch config set workspace.background_max 4` and
   `orch config set workspace.background_load 1.5`.
+- **Helpers orch starts by itself** (ORCH-2502): a start no person made (a repeat, a wait that is over, a role of
+  orch's own, a problem report, the dispatcher: every `orch run start` whose `--by` is not a person) passes one check
+  in core. At most `auto_max` such helpers work at once (default 2); none starts while the computer's 5-minute load per
+  processor core is over `background_load`; and one starts at a time, 30 seconds apart, so the work that became due
+  during a pause or a night starts one after the other. A start that is held keeps one place in the line
+  (`.orch/run/pending/<ticket>.jsonl`, `via: "slots"`) and starts by itself when a place is free; `orch run status`
+  says why it waits. A person's own start is never held by this, nor is more input for a helper already at work, the
+  Chat or the Manager. A ticket in Backlog is never picked by the dispatcher. When a helper ends or is stopped, the
+  processes its tool started (MCP servers and their browsers) are ended with it. `orch doctor` names the limit and
+  the current count. Set it with `orch config set workspace.auto_max 2`.
+- **Sessions outside orch's runs** (ORCH-2510): a ticket write by `orch` for an agent tool with no orch run (a person's
+  own terminal session, a job a script started), made by a command that works the ticket (`check`, `ask`, `log`,
+  `ref`, `wait`, `ticket summary|outcome|status|wait|plan|found`; never `run …`, `answer` or `ticket new`), leaves one note in `.orch/run/holders.json` (`{<ticket id>: {by, tool,
+  pid, pid_started, at}}`, runtime state): the tool's own process, found among the command's parent processes by its
+  binary name. While that process runs (same pid and start time) and wrote on the ticket in the last 4 hours, no
+  helper starts on the ticket (`orch run start` refuses with one line, the line of waiting starts skips it, an answer
+  wakes nothing) unless the start says `--take-over`, and the helper watcher sends no reminder to a helper on it.
+- **Answers and input** (ORCH-2509): a question a helper asks on another ticket keeps that helper's ticket
+  (`from_ticket`); the answer goes to that helper's session, never to a helper of the ticket it was asked on. A tool
+  whose adapter has `live.notice_context` gets the waiting input printed by its prompt-submit hook when orch's notice
+  line goes in (it is marked delivered then); any other tool reads it with `orch run input`. A live helper idle with
+  open steps is sent on by its own session's wrapper (the same rules as `orch run tend`, at most 3 times a run, lock
+  `.orch/run/tend.lock`), with no repeat set up.
 - **Permissions**: the mode (ask | auto | full, default auto) is NOT in config.toml (a committed or agent-edited file could raise it; a `permissions` key there is ignored). It is kept per machine in the orch home, `permissions.json`, keyed by the workspace's real path, and set by `orch config set workspace.permissions <mode>`; an agent (`--by agent:*` or an agent tool in the environment) may lower it, never raise it. It is mapped to tool flags only by the adapter's `permissions` data (agents.json). Claude:
   ask = the tool's default mode (it asks), auto = `--permission-mode auto` when the installed tool's `--help` lists it, else
   `--permission-mode acceptEdits`, full = `--dangerously-skip-permissions`. The orch `--allowedTools` list stays in every mode.

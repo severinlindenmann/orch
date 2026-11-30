@@ -53,6 +53,9 @@ conversation up again. Change the hour: `orch config set workspace.live_idle_min
 Any number of helpers may work at once. To allow fewer, pick a number in Settings > Helper > Helpers at
 once (or `orch config set workspace.live_max 3`; `none` is no limit again): the next start waits in line
 until one is finished.
+Of the helpers orch starts by itself (a repeat, a wait that is over, a problem report) at most 2 work at once, and
+none starts while the computer is busy; the next waits in line. Your own starts never wait for this. Change the
+number: `orch config set workspace.auto_max 4` (1 to 10). `orch doctor` shows it and how many work now.
 
 ## Start, watch and stop work
 
@@ -68,7 +71,7 @@ $ orch run stop <id>
 
 - `run start` starts the chosen agent on the ticket. Only one agent works on a ticket at a time. If one is busy, your text is
   queued and goes in when it is ready. `--agent <name>` uses another agent for this run.
-- `run attach` shows the agent's live screen (a tmux session). `--watch` only watches. Detach with Ctrl+B then D; the agent keeps working.
+- `run attach` shows the agent's live screen (a tmux session; on Windows orch's own terminal). `--watch` only watches. Detach with Ctrl+B then D; the agent keeps working.
 - `run interrupt` stops only the current step (like pressing Esc in the agent); the session stays and waits for your next message.
 - `run stop` ends the session. The work done so far stays on the ticket, and the conversation stays in the ticket's History.
 - Sessions without a ticket (empty helper, chat helper, plain terminal, Manager) have the same two: `orch session stop <kind>` and `orch session end <kind>`.
@@ -85,12 +88,23 @@ $ orch run start <id> --fresh
 
 If the conversation cannot be continued (another agent, another computer, session gone), orch starts fresh and says so.
 
-## tmux is optional
+## tmux: needed for a live session on a Mac and on Linux
 
-A live session needs [tmux](https://github.com/tmux/tmux). Without it, or for agents that cannot run live, `run start` runs the
-task once and stops when the agent exits. Everything else works the same.
-On a Mac: `brew install tmux`. Without it you see the agent's steps in Focus (`orch focus open <id>`) or in its output
-file (`.orch/run/logs/<id>-<run>.log`); `orch run attach` says so instead of opening a screen.
+A live session runs in [tmux](https://github.com/tmux/tmux). The install line gets it for you on a Mac and on Linux:
+with Homebrew, apt or dnf when one of them is there, else it stops with one line that says how to get it.
+
+With Focus on (the live page of every helper), a start that would open a live session is refused while tmux is
+missing, with the line that installs it (`brew install tmux` on a Mac); `orch doctor` and `orch focus setup` say the
+same. A helper then never works out of sight because one program is missing.
+
+Without Focus, and for agents that cannot run live, `run start` runs the task once and stops when the agent exits:
+you see its steps in its output file (`.orch/run/logs/<id>-<run>.log`), and `orch run attach` says so instead of
+opening a screen.
+
+Windows needs nothing extra: it has no tmux, so orch runs the live session in its own terminal there (built on the
+Windows pseudo console, in Windows 10 from version 1809 and Windows 11). It works like the tmux one: Focus shows the
+live terminal, it fits the pane, a page can leave and come back without ending the helper, and `orch run attach`
+opens it in your own terminal. Only a Windows older than that still works one step at a time.
 
 ## A live agent that waits before it starts
 

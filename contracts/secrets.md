@@ -194,6 +194,31 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   Local evidence writes (`orch check done`, `orch check run`, evidence files) are not sends: they stay strict and refuse
   before the ticket changes or a file is copied, `orch could not compare the evidence with your saved keys, so nothing was
   saved: <reason and way out>`. A readable store with no keys is not unreadable.
+- Sends, ticket writes and evidence (relay texts and files, publish uploads, ticket notes, `orch check done --file`)
+  read a `name=value` secret by the **value's shape** (ORCH-2499, ORCH-2511): a reference (`${API_TOKEN}`, `$X`,
+  `%X%`, `/run/secrets/x`; a `${X:-default}` by its default), a placeholder (`changeme`, `<your-token>`, `xxxx`), a
+  type, the name of a setting or header (`"FERN_API_TOKEN"`, `X-Fern-Token`), a `pass:` test result and a one-time
+  sign-in token (`launch_token=<one-time token>`) are no value; nor is prose after a label. ORCH-2544: words after a label
+  are prose unless the first of them is a value (letters and digits mixed, a symbol inside the word, long random
+  letters; after a password word also a word that does not read like a sentence): `password: <password> for the admin
+  account`, `api key: <hex> from the vault` and `pass: <password> for root` are refused; quoted code (`key: t.key,`)
+  and a path of letter pieces stay no value. A bracket or quote inside the first word does not make it code: a piece
+  between them with letters and digits mixed (a generated password with a brace inside) is a value; only a closed
+  call or index with a plain name in front (`gid('ORCH-300')`, `Vec<u8>`) stays code, and after a password word
+  nothing else with such a mark does. Comments are read by the
+  same rule, so one that names keys passes. ORCH-2518: `$(command)`, `$name`, `{token}`, an angle placeholder with
+  more in it (`<base64(user:password)>`; not a random-looking word in brackets) and a cut example (`eyJ...`) are
+  references or placeholders too; a `${X:-default}` whose default is letters only with a test word in it (`gps-test`,
+  `dev-token`) is a local test setting; an Authorization scheme (`Bearer`, `Basic`, `Token`, `Reader`, ...) is read
+  past, so `Authorization: Bearer $API_TOKEN` and `"Bearer " + token` name no value. A doc comment line of a code
+  file (`///`, `//!`, `/** ... */`) is documentation: only the token patterns and the stored-key check read it.
+  In program code only a literal counts. A text that quotes program code
+  is read as the code file would be, in four narrow places: the parameters of a named function on its line
+  (`fn mac(secret: &[u8])`), a value that is a type (`&[u8]`, `Option<String>`, `[u8; 32]`, `auth::Token`), a call
+  of a dotted, `::` or snake_case name with only code after it (`make_token(&s)`, `std::env::var("X")`), and the
+  lines of a closed fenced block that names a programming language. There a bare word with a digit in it is still a
+  value (`password = hunter2`), stricter than in a code file. `orch secret scan` and the phone
+  view keep the full rule. A refusal of a file names the file and the line, of a text the field and the line.
 - Never prints the matched text or a key's value. Kinds: `private-key`, `orch-token`, `api-key`, `github-token`,
   `gitlab-or-slack-token`, `aws-key`, `jwt`, `bearer-token`, `api-token`, `password-in-url`, `webhook-token`,
   `secret-value`, `stored-key`.

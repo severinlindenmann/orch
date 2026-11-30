@@ -38,6 +38,7 @@
     const controls = make('div', 'qcontrols');
     if (plain) card.append(title, ...(question.text ? [make('p', 'muted', question.text)] : []), status, controls);
     else card.append(meta, title, make('p', 'muted', question.text), status, controls);
+    root.FileViewer?.linkify?.(card);
     el.replaceChildren(card);
     let phase, undoButton, draft = '';
     function choices() {

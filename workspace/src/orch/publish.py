@@ -425,6 +425,7 @@ def scan_files(
     scan_names(root, [n for n, _ in items], outer, what)
     hits: dict[tuple[str, int, str], None] = {}
     for name, data in items:
+        code = secretscan.is_code(name)  # program code: a secret name counts only with a literal (ORCH-2499)
         for blob, labels in secretscan.passes(data):  # a PNG's proven pixel runs skip only the label rules
             for text in _texts_of(blob):
                 # chunks with an overlap, so a big file is scanned in full and no token is cut in two
@@ -432,7 +433,9 @@ def scan_files(
                 while True:
                     end = min(pos + CHUNK, len(text))
                     line0 = text.count("\n", 0, pos)
-                    for f in secretscan.find(text[pos:end], root, strict=False, labels=labels):
+                    for f in secretscan.find(
+                        text[pos:end], root, strict=False, labels=labels, code=code, shape=True
+                    ):
                         hits[(name, f["line"] + line0, f["kind"])] = None
                     if end >= len(text):
                         break
@@ -739,8 +742,8 @@ def _ticket_label(root: Path, tid) -> str | None:
 
 CANT_REACH = "Publish can't be reached. People may not be able to open your links until it is back."
 LINK_NOTE_WORDS = (
-    "Stopping sharing closes the link and keeps your original file. "
-    "orch checks each file for passwords and keys first and stops if it finds one."
+    "Stop sharing to close the link. Your original file stays. "
+    "Files with passwords or secret keys cannot be shared."
 )
 
 

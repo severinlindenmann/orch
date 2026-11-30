@@ -79,7 +79,7 @@ When you see `New input on orch ticket <id>` or `Your task for orch ticket <id> 
 See what a run is doing with `orch run status <id>`; a person can send you a message with `orch run send <id> "<text>"`.
 New information for a running or idle helper always goes with `orch run send <id> "<text>"`; `orch run start <id> --text` is only the first brief of a new start.
 Every run at once: `orch run list` (signal `idle` = at its prompt with nothing running, `waiting` = on a person, a time or a command such as a CI watcher); the last lines of a live screen: `orch run screen <id>` (read-only).
-Look after every helper in one pass (for a script that repeats): `orch run tend` ends sessions whose ticket is finished or only waits, sends on a helper that stopped with open steps within a minute (the second time the ticket moves up to Opus), reminds any other helper idle 20 minutes once, starts it fresh when it is still idle 10 minutes later, and starts tickets waiting in line; `--dry-run` only says what it would do. Put a ticket in line with a priority: `orch run start <id> --priority high|normal|low` (used when every slot is taken).
+A live helper that stops at its prompt with open steps (no question, no wait, nothing running) is sent on by its own session within a minute, with no repeat set up. Look after every helper in one pass (for a script that repeats): `orch run tend` ends sessions whose ticket is finished or only waits, sends on a helper that stopped with open steps within a minute (the second time the ticket moves up to Opus), reminds any other helper idle 20 minutes once, starts it fresh when it is still idle 10 minutes later, and starts tickets waiting in line; `--dry-run` only says what it would do. Put a ticket in line with a priority: `orch run start <id> --priority high|normal|low` (used when every slot is taken).
 The dispatcher (only when the owner turned on `workflow.dispatcher`): the same pass starts more helpers up to a target that follows the weekly budget pace and the computer's load (`workflow.dispatcher_helpers` while on pace), high priority tickets first and low last, then Factory run work, Ready, then Backlog tickets; tickets with a question, a wait, a schedule or a person as owner are left alone.
 The Reviewer (for a script that repeats, only when the person turned on `workflow.reviewer`): `orch review tend` marks a ticket in Review Done for the person when its pull requests are merged with green checks, every task has evidence and the change is small; bigger changes, or a part of Done when that no task covers, stay in Review with one line why; `--dry-run` only says it. When the person also turned on `workflow.reviewer_answers`, the same pass answers a plain question for them with your recommended option after 30 minutes, unless it names concept, words, look, money, production or something that cannot be undone; so recommend the option you would pick. What it accepted and answered: `orch review accepted [--since yesterday]`. In Reviewer mode "propose" (`workflow.reviewer_mode`, set by the person) nothing closes by itself: the pass writes "The Reviewer proposes to accept" or "... to send it back" and the person clicks on Review.
 Its second look (only when the person also turned on `workflow.reviewer_look`): bigger work it leaves waits in line, and one helper on the small model checks each Done-when part and the pictures, then decides each ticket with `orch review verdict <ticket> accept|back|leave "<one line>" --point "<point>: shown"` (only for tickets in that line; never for your own ticket).
@@ -96,6 +96,8 @@ Security review (you were started as one by the release keeper, ticket "Security
 After you ran a check command (tests, a build, a linter), record it: `orch check record <id> c1 --cmd "<what ran>" --exit $?`
 (`--output <file in the project>` adds the last lines of its output). orch only writes it down and never runs it; the
 person then sees whether files changed since the check.
+A step that is not finished can hold a note (a hand-over, what is left): `orch check note <id> c1 "<note>"`. The step
+stays open.
 
 Evidence flags: `--command`, `--note`, `--pr`, `--commit`, `--file <path>`, `--url` (one or more). A file is copied
 into the ticket (files of the workspace or of your own working copy of this ticket, at most 25 MB; never another ticket's copy). Record what really happened. Never invent evidence.
@@ -269,6 +271,10 @@ Waiting on another ticket or a pull request costs nothing: the helper watcher lo
 only once it is finished, merged or closed (a merge-queue throw-out wakes you too, and a red check when the
 add-on is set to act on failed checks). Never wait for a
 time just to look whether a pull request merged or a ticket finished: every such wake-up is a whole helper run.
+
+Told to stand down or to stay out of a ticket: stop working on it and say so in one line. While another live
+session works on that ticket, orch sends you no reminders and starts no second helper on it. When nobody else
+does, mark it: `orch wait <id> --on "external:<who does it>"` (quiet, no reminders until it is cleared).
 
 **Sub-tickets**
 

@@ -34,6 +34,7 @@ class E:
         self.creds: dict[tuple[str, str], tuple[str, str]] = {}
         self.cleanup: list = []
         self._inited: set[str] = set()
+        self.places: dict[str, Path] = {}  # workspace name -> its folder, when it is not under ws_dir
         self._addons = False
         self._rules_done = False
         self.path = os.pathsep.join(
@@ -46,6 +47,9 @@ class E:
             "UV_TOOL_DIR": str(tmp / "uvtools"), "UV_TOOL_BIN_DIR": str(self.bin),
             "ORCH_REPO": str(repo), "ORCH_HOME": os.environ.get("E2E_ORCH_HOME") or str(tmp / "orch-tool"),
             "ORCH_HOME_STRICT": "1",
+            # as e2e/full and e2e/agents: a busy test machine never holds a helper start back (ORCH-2502's hold
+            # left Fernscout's helper unstarted on the Mac that also builds the phone app, ORCH-2530)
+            "ORCH_NO_LOAD_HOLD": "1",
             "GIT_AUTHOR_NAME": "e2e", "GIT_AUTHOR_EMAIL": "e2e@example.invalid",
             "GIT_COMMITTER_NAME": "e2e", "GIT_COMMITTER_EMAIL": "e2e@example.invalid",
             "GIT_CONFIG_GLOBAL": str(self.home / ".gitconfig"), "GIT_TERMINAL_PROMPT": "0",
@@ -146,7 +150,7 @@ class E:
     # -- workspaces --
     def ws(self, name: str) -> Path:
         """Pilatus (git), Home (no git), Reports (git + local bare remote). Created and `orch init`-ed once."""
-        d = self.ws_dir / name
+        d = self.places.get(name) or self.ws_dir / name  # a scenario's own folder (the W2W demo workspaces)
         if name not in self._inited:
             d.mkdir(parents=True, exist_ok=True)
             if name in ("Pilatus", "Reports"):
@@ -329,18 +333,19 @@ def main() -> int:
     ap.add_argument("--repo", required=True)
     ap.add_argument("--bins", default="")
     a = ap.parse_args()
-    import scenarios_ws, scenarios_addons, scenarios_pub, scenarios_rel, scenarios_misc, scenarios_v2, scenarios_phone_v3, scenarios_sim, scenarios_look, scenarios_sync, scenarios_factory, scenarios_lessons, scenarios_services, scenarios_usage, scenarios_queue, scenarios_people, scenarios_msgsig  # noqa: F401,E401
+    import scenarios_ws, scenarios_addons, scenarios_pub, scenarios_rel, scenarios_misc, scenarios_v2, scenarios_phone_v3, scenarios_sim, scenarios_look, scenarios_sync, scenarios_factory, scenarios_lessons, scenarios_services, scenarios_usage, scenarios_queue, scenarios_people, scenarios_msgsig, scenarios_w2w  # noqa: F401,E401
 
     ids = parts.select(a.what, REGISTRY, SMOKE, SMOKE_OFFLINE)
     for s in ids:
         if s not in REGISTRY:
             print(f"unknown scenario {s}; known: {', '.join(sorted(REGISTRY))}")
             return 2
-    if "V3-SIM" in ids and len(ids) > 1:
-        # V3-SIM never ends by itself (it waits for ctl/stop) and sorts before every V3-P*: in a list it would
-        # block the whole run (ORCH-1012, the V3 group hung for 20 minutes)
-        print("V3-SIM is a long-lived harness and runs alone: e2e/run.sh V3-SIM (stop it with ctl/stop)")
-        return 2
+    for h in parts.HARNESSES:
+        if h in ids and len(ids) > 1:
+            # a harness never ends by itself (it waits for ctl/stop) and V3-SIM sorts before every V3-P*: in a
+            # list it would block the whole run (ORCH-1012, the V3 group hung for 20 minutes)
+            print(f"{h} is a long-lived harness and runs alone: e2e/run.sh {h} (stop it with ctl/stop)")
+            return 2
     if a.fast:
         ids = [s for s in ids if not REGISTRY[s]["slow"]]
     tmp, repo = Path(a.tmp), Path(a.repo)

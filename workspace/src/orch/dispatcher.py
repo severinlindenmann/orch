@@ -6,14 +6,17 @@ Off until the owner turns it on (`orch config set workflow.dispatcher on`). Each
    is exactly on pace. The pace is the budget left divided by the share of the week left, over every
    subscription an add-on reports (aiming at 100 % at each reset): behind pace (budget to spare) the target
    rises, at most to 2 H; ahead of pace it falls; a used-up week or 5-hour window makes it 0. Unknown
-   budget: H. Never more than the helper limit (`workspace.live_max`) or 10.
+   budget: H. Never more than the helper limit (`workspace.live_max`), orch's own limit for the helpers it
+   starts by itself (`workspace.auto_max`, default 2: ORCH-2502) or 10.
 2. Holds every new start while automation is paused, a usage-limit stop is noted, the computer is busy
    (load above LOAD_PER_CORE per core, or runs_live's own load and disk check) or the disk is almost full.
 3. Starts tickets while fewer helpers work than the target: the ticket's priority first (high, normal,
-   low; ORCH-813), then work of a started Factory run, then Ready, then Backlog; inside each, the earliest
-   due date, then the oldest. Without a priority set the order is as before. A ticket with an open
-   question, a wait, its own schedule, a person as owner, a person's stop or a place in the line is never
-   picked. It never stops a helper: above the target, helpers finish on their own.
+   low; ORCH-813), then work of a started Factory run, then Ready; inside each, the earliest due date,
+   then the oldest. Without a priority set the order is as before. A ticket in Backlog is never picked
+   (ORCH-2502: people keep work for later there on purpose; it starts when a person starts it or moves
+   it to Ready), except the work of a Factory run a person started. A ticket with an open question, a
+   wait, its own schedule, a person as owner, a person's stop or a place in the line is never picked. It
+   never stops a helper: above the target, helpers finish on their own.
 
 Budget numbers come from any add-on that writes `.orch/addons/<name>/budget.json` (the Usage add-on does,
 from its 30-second look); core never reads an add-on's own files. Schema `orch.budget/1`:
@@ -44,7 +47,7 @@ BUDGET_MAX_BYTES = 64 * 1024
 LOAD_PER_CORE = 1.25  # no new helper above this 1-minute load per core (runs_live holds every start at 2.5)
 MAX_STARTS = 2  # at most this many new helpers per pass: the load of a new helper shows a little later
 HARD_MAX = 10
-PICKABLE = ("ready", "open")  # Ready, Backlog
+PICKABLE = ("ready", "open")  # Ready; Backlog only for the work of a started Factory run (candidates)
 
 
 def _ts(iso: object) -> float | None:
@@ -149,7 +152,7 @@ def target(root: Path, now: float | None = None, load=None) -> dict:
     reason a new start waits or None, "why": one plain line}."""
     now = time.time() if now is None else now
     h = config.dispatcher_helpers(root)
-    most = min(2 * h, HARD_MAX, runs_live.max_live(root) or HARD_MAX)
+    most = min(2 * h, HARD_MAX, runs_live.max_live(root) or HARD_MAX, config.auto_max(root))
     p = pace(budget_accounts(root, now), now)
     if p is None:
         n, why = h, f"budget unknown: {h} helpers"
@@ -235,15 +238,15 @@ def candidates(root: Path) -> list[dict]:
             continue
         if runs.read(root, tid) or _held_by_person(root, tid):
             continue
+        factory = _factory_work(t)
+        if t["status"] == "open" and not factory:
+            continue  # ORCH-2502: Backlog is kept for later on purpose; nothing there starts by itself
         prio = runs_live.PRIORITIES.index(tickets.priority(t))
-        rank = 0 if _factory_work(t) else 1 if t["status"] == "ready" else 2
+        rank = 0 if factory else 1
         due = t.get("due") if isinstance(t.get("due"), str) else "9999-99-99"
         rows.append((prio, rank, due, t.get("created_at") or "", tid, t))
     rows.sort(key=lambda r: r[:5])
-    return [
-        {"ticket": r[4], "key": r[5].get("key") or r[4], "rank": ("run", "ready", "backlog")[r[1]]}
-        for r in rows
-    ]
+    return [{"ticket": r[4], "key": r[5].get("key") or r[4], "rank": ("run", "ready")[r[1]]} for r in rows]
 
 
 # ---------------------------------------------------------------- the pass

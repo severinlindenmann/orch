@@ -262,3 +262,15 @@ def pytest_sessionfinish(session, exitstatus):
     if alive:
         print(f"\nLEAK: orch_dashboard servers started by the tests are still alive: {alive}")
         session.exitstatus = 1
+
+
+@pytest.fixture(autouse=True)
+def _no_own_terminal_host(request, monkeypatch):
+    """On Windows orch's own terminal host stands in for tmux (ORCH-2483): off in tests by default, as in
+    core's conftest, so a test without tmux gets no live session and no host process. Its own tests
+    (test_termbridge_ownhost.py) turn it on."""
+    if request.module.__name__.endswith("test_termbridge_ownhost"):
+        return
+    from orch import runs_live
+
+    monkeypatch.setattr(runs_live, "builtin_host", lambda: False)

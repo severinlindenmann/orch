@@ -935,6 +935,39 @@ def f3_focus_needs(e):
     w.o("run", "stop", tid)
 
 
+@scenario("V2-F4")
+def f4_type_into_the_terminal(e):
+    """ORCH-2508: a person opens a live helper in the dashboard, shows its Terminal, clicks into the screen and types;
+    the helper receives exactly that line, once. A real browser, the real sign-in, the real terminal bridge."""
+    from scenarios_look import browser_half, find_node, find_pw_dir
+
+    if not shutil.which("tmux", path=e.path):
+        raise Skip("tmux is not installed")
+    if not find_pw_dir() or not find_node(e.path):
+        raise Skip("node + playwright not available (set PW_DIR to a node_modules folder)")
+    w = W(e, "V2-F4", tmux=True).init()
+    w.agent(interactive=True)
+    tid = w.ticket("Live work", "step")
+    _focus_on(w)
+    r = w.j("run", "start", tid, "--mode", "live")
+    check(r["mode"] == "live", f"live start: {r}")
+    check(wait_for(lambda: (w.claim(tid) or {}).get("live", {}).get("state") == "idle", 40), "the live agent never became idle")
+    before = len(w.lines("input"))
+    url = w.j("dashboard", "status", by=None)["url"].rstrip("/")
+    launch = next((x["url"] for x in w.j("start", "--print-launch-url", by=None).get("launch") or [] if x.get("addon") == "dashboard"), "")
+    check(url and "#launch=" in launch, "the dashboard did not start with a sign-in link")
+    words = "typed in the browser 4711"
+    got = browser_half(e, "dash_term_type.cjs", url, launch, tid, words)
+    check(not got["errors"], f"typing into the terminal: {got}")
+    check(wait_for(lambda: any(x.endswith(words) for x in w.lines("input")[before:]), 20),
+          f"the helper never received what was typed: {w.lines('input')[before:]} ({got})")
+    time.sleep(1.0)
+    hits = [x for x in w.lines("input")[before:] if words in x]
+    check(hits == [words], f"the typed line arrived changed or more than once: {hits}")
+    w.o("run", "stop", tid)
+    return "a click into the terminal types; the helper received the line once"
+
+
 # ------------------------------------------------------------------------------------------------ demo bugs (6 Nov)
 
 

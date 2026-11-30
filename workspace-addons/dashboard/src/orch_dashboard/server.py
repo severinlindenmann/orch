@@ -1930,6 +1930,31 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             302, b"", "text/plain", {"Location": "/#launch=" + token, "Referrer-Policy": "no-referrer"}
         )
 
+    def _device_link(self):
+        """Mint the existing single-use launch link from a signed-in dashboard, never on a GET. Only the
+        sign-in link's own session may: the new link opens that same session, so a token login (bound to its
+        picked profile, ended when its token is taken back) must never get one."""
+        why = self._fence()
+        if why or getattr(self, "_frame", None) or not self._launch_session():
+            return self._send(403, b"Sign in to the dashboard, then try again.", "text/plain")
+        from orch import pagelaunch
+
+        token = pagelaunch.write_launch_token(self.root, "dashboard", life=pagelaunch.PRINTED_LIFE)
+        if not token:
+            return self._send(503, b"The link could not be made. Try again.", "text/plain")
+        return self._send(
+            200,
+            json.dumps(
+                {
+                    "fragment": "#launch=" + token,
+                    "base": pagelaunch.remote_base(self.root, "dashboard"),
+                    "valid_seconds": pagelaunch.PRINTED_LIFE,
+                }
+            ).encode(),
+            "application/json",
+            {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        )
+
     def _session_post(self):
         """POST /session: the page hands over the one-time sign-in token it got in the URL fragment; the server
         spends it and sets the session cookie (H1). Same fence as an action, from any computer."""
@@ -1965,6 +1990,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._frame_pass_post()
         if self._frame_bad:
             return self._frame_refused()
+        if path == "/session/device-link":
+            return self._device_link()
         if path == "/session":
             return self._session_post()
         if path in ("/session/profile", "/session/logout"):

@@ -147,3 +147,35 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-11-28 (owner's walk, O-13 / ORCH-2438, O-14 D / ORCH-2439, O-15 C, O-16 C, W-022 C): no button on a ticket row,
   a group line or a Board card; each ends in one state mark. "Top tickets only" is a filter, off at first. Under
   900 px of page area the list is the compact two-line rows. Board cards are two lines.
+- 2026-11-28 (owner, report r-1128-1616-ws / ORCH-2474, ORCH-2482): tmux is required on a Mac and on Linux. The install
+  line installs it (Homebrew, apt, dnf) or stops with one line that says how; with Focus on, a start that would open a
+  live terminal is refused while tmux is missing (no silent one-step run). Windows stays one step until ORCH-2483.
+- 2026-11-29 (owner 28 Nov: "tmux, or the Windows and Mac equivalent"; ORCH-2483): on Windows a live helper runs in
+  orch's own terminal host on the pseudo console (ConPTY), with no extra install. One code path: the host takes the
+  same commands orch gives tmux (`runs_live.host_argv`), so core, the dashboard's terminal and Focus do not know which
+  one runs. A Mac and Linux keep tmux (the own host is not used there). No new noun, no new setting.
+- 2026-11-29 (ORCH-2502, owner: orch never overloads the computer it runs on): a helper start no person made (a
+  repeat, a wait that is over, a role of orch's own, a problem report, the dispatcher) passes one check in core
+  (`runs_live.auto_hold`): at most `workspace.auto_max` such helpers at once (default 2, 1 to 10), none while the
+  5-minute load per processor core is over `workspace.background_load`, and one at a time, 30 seconds apart. The rest
+  keeps its place in the line and starts by itself; a person's own start is never held by it. The dispatcher's
+  target is bounded by the same number and it no longer picks tickets in Backlog (people park work there on purpose;
+  the work of a Factory run a person started is the exception). A new problem report still gets its helper
+  (`diag.report_tickets` is the person's choice), now under the same limit. When a helper ends or is stopped, the
+  processes its tool started (MCP servers, their browsers) end with it. `orch doctor` names the limit and the count.
+- 2026-11-29 (Fernscout reports 2 and 3 / ORCH-2509, ORCH-2510): an answer goes to the session of the helper that
+  asked (`from_ticket` when it asked on another ticket), never to a helper of the ticket it was asked on. A tool that
+  reads its prompt-submit hook's output (Claude Code, `live.notice_context`) gets the person's words with orch's notice
+  line; other tools still read them with `orch run input`. A live helper idle with open steps is sent on by its own
+  session (no repeat needed, at most 3 times a run). An agent session outside orch's runs that writes on a ticket
+  holds it while its process runs (4 h since its last write at most): no helper starts next to it (`--take-over` to
+  start anyway), no reminder goes to a helper on it. `orch check start` and the start prompt name related tickets
+  (parent, sub-tickets) that a helper works on now, with the same step.
+- 2026-11-29 (owner: workspaces must talk "clearly and automatically" without him passing messages; ORCH-2530): a task
+  handed over to another workspace tells what became of it by itself. When its ticket there reaches Review or Done,
+  that workspace's orch sends the summary and the files marked as result back, answering the hand-over, so they land
+  on the ticket the task came from and its helper is started; a helper that cannot start there is told once ("Not
+  started"). The sender's conversation says Allowed, Not started, Finished. Only for a hand-over message in the
+  receiver's own inbox. An allow card answered by a person goes back as that person's allow (before, the other
+  workspace refused it and "Always allow" never held); a card answered at a terminal is applied at once. A
+  workspace's message passed on to Chat names an answer the Chat helper may send (a plain text, no ticket: ORCH-2513).

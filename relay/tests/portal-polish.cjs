@@ -99,6 +99,12 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  w.fetch=demoFetch;w.history.replaceState(null,'','#config');await api.route();const configBefore=text();unblock();await racing;
  check('PFX-01 navigation rejects a late refresh result',()=>{assert.equal(text(),configBefore);assert.match(text(),/Shared tools/)});
  await go('overview');
+ check('ORCH-2486 keyboard can skip the connections table without changing the route',()=>{
+  const before=w.location.hash;
+  click(d.querySelector('a[href="#network-end"]'));
+  assert.equal(d.activeElement.id,'network-end');
+  assert.equal(w.location.hash,before);
+ });
  api.workspaceSheet(w.portalDemo.workspaces[1]);
  check('P-010 empty workspace connections explain the absence',()=>assert.match(d.querySelector('dialog[open]').textContent,/No workspace connections/));
  const editForm=d.querySelector('dialog[open] form');editForm.elements.name.value='';editForm.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,10));

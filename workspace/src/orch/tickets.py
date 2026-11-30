@@ -836,6 +836,10 @@ def apply_op(
         revision_from=info.get("revision"), revision_to=info.get("revision_to"),
         written=info.get("written", False),
     )  # fmt: skip
+    if info.get("written") and by.startswith("agent:"):  # ORCH-2510: an outside session working the ticket
+        from orch import holders
+
+        holders.touch(root, tid, by)
     return out
 
 
@@ -4061,13 +4065,20 @@ def _wont_do_yes(q: dict, ans: str) -> bool:
     return bool(canon.fullmatch(text.strip())) and bool(yeses) and (said in yeses or said == "yes")
 
 
-def _output_tail(root: Path, source: str | None) -> str | None:
-    """The last TAIL_MAX characters of a plain log file inside the workspace, control characters removed. Only
-    read as text, never run. All file rules live in saferead.safe_read_tail (no stdin, no dotfiles, no
-    links)."""
+def _output_tail(root: Path, source: str | None, tid: str | None = None) -> str | None:
+    """The last TAIL_MAX characters of a plain log file inside the workspace, or inside this ticket's own
+    working copy (ORCH-2511: a helper that works in the copy writes its logs there; the copy only, never
+    another ticket's), control characters removed. Only read as text, never run. All file rules live in
+    saferead.safe_read_tail (no stdin, no dotfiles, no links) and hold inside the copy as well."""
     if source is None:
         return None
-    data = saferead.safe_read_tail(root, source, 8192)
+    base = root
+    own = _own_copy(root, tid) if tid else None
+    if own is not None:
+        real = Path(os.path.realpath(Path.cwd() / source))  # where the file really is (a link is followed)
+        if real.is_relative_to(own) and not real.is_relative_to(Path(root).resolve()):
+            base = own
+    data = saferead.safe_read_tail(base, source, 8192)
     return clean_untrusted(data.decode("utf-8", "replace"), 100_000)[-TAIL_MAX:]
 
 
@@ -4098,7 +4109,7 @@ def check_record(
     sig = filesig.files_sig(root)
     if sig:
         ev["files_sig"] = sig
-    tail = _output_tail(root, output)
+    tail = _output_tail(root, output, tid)
     if tail:
         ev["output_tail"] = tail
     refuse_secret_in_evidence(root, [{"type": "command", "ref": cmd}, ev])  # as given and as it would be kept
@@ -4119,6 +4130,27 @@ def check_record(
     if exit_code and _failed_twice(item):
         _up_after_failures(root, tid, item)
     return t, item
+
+
+def check_note(root: Path, tid: str, cid: str, text: str, by: str) -> tuple[dict, dict]:
+    """ORCH-2513: a note on a step that is still open (a hand-over, what is left, where to look): ONE `note`
+    evidence. The step is not marked done (that stays `orch check done`), and a done step keeps its state."""
+    if not isinstance(text, str) or not text.strip():
+        raise Refused('Say what the note is, e.g. orch check note <id> <step> "what is left to do".')
+    raw = json.dumps({"type": "note", "ref": text.strip()})
+    _item(load(root, tid), cid)  # a wrong ticket or step is refused before anything else
+    refuse_secret_in_evidence(root, [raw])
+    ev = parse_evidence(raw)  # same checks as every proof
+    ev["by"], ev["at"] = by, now()
+
+    def op(t):
+        item = _item(t, cid)
+        _refuse_if_wont_do(item, tid, cid)
+        add_evidence(item, [ev])
+        add_history(t, by, f"Note on {cid}")
+        return item
+
+    return apply_op(root, tid, op, by=by)
 
 
 def _failed_twice(item: dict) -> bool:
@@ -4724,8 +4756,11 @@ def ask(
     due: str | None = None,
     ideas: list[str] | None = None,
     needs_answers: str | None = None,
+    from_ticket: str | None = None,
 ) -> tuple[dict, dict]:
-    """needs_answers (ORCH-2177): the refusal for a question that has no options and no ideas, said after
+    """from_ticket (ORCH-2509): the ticket of the helper run that asks, when that is another ticket (a
+    sub-ticket's helper asking on its parent, or the other way round); the answer goes to that helper.
+    needs_answers (ORCH-2177): the refusal for a question that has no options and no ideas, said after
     every other check of the question (a secret, a credential) and before anything is written. Only the
     CLI gives it, for a helper's plain question.
     ideas (ORCH-2186, Focused review E): IDEAS_MIN to IDEAS_MAX one-line ideas the person sorts one by one
@@ -4886,6 +4921,8 @@ def ask(
             q["said"] = quoted
         if due_at:  # RULE A (ORCH-2184)
             q["due"] = due_at
+        if from_ticket and from_ticket != ticket["id"]:  # RULE A (ORCH-2509): the asking helper's ticket
+            q["from_ticket"] = from_ticket
         if ideas:  # RULE A (ORCH-2186)
             q["ideas"] = ideas
         if card is not None:  # RULE A: only a card question carries these (old digests stay the same)
@@ -5914,7 +5951,9 @@ def _attach_file(
                 raise Refused(_too_big(cur_src.name))
             from orch import secretscan
 
-            secretscan.refuse_if_secret(data, "evidence file", root, verb="saved", strict=True)  # R5.2 (#942)
+            secretscan.refuse_if_secret(  # R5.2 (#942); the file's name: value shapes, code (ORCH-2511)
+                data, "evidence file", root, verb="saved", strict=True, name=cur_src.name
+            )
             out.write(data)
     except BaseException:
         with contextlib.suppress(OSError):
