@@ -63,7 +63,7 @@ module.exports = {
     // ORCH-2627: the row may scroll, but no tab loses its count and the cut edge shows a fade (background with a local layer)
     const tabInfo = await tabs.evaluate(e => ({ bg: getComputedStyle(e).backgroundImage, ox: getComputedStyle(e).overflowX,
       hidden: [...e.querySelectorAll('.tab-count')].filter(c => getComputedStyle(c).display === 'none').length }));
-    want(over <= 1 || (tabInfo.ox === 'auto' && /gradient/.test(tabInfo.bg)), `at 390 the tab row is ${over} px too wide and gives no sign that it scrolls`);
+    want(over <= 1 || (tabInfo.ox === 'auto' && /gradient/.test(tabInfo.bg)), `at 390 the tab row is ${over} px too wide and does not show that it scrolls`);
     want(!tabInfo.hidden, `at 390 ${tabInfo.hidden} tab counts are hidden`);
     const phone = await page.evaluate(id => {
       const strip = document.querySelector('[data-key="ticket-strip-' + id + '"]');
