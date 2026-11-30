@@ -9,6 +9,7 @@ import os
 import re
 import threading
 import time
+import traceback
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -31,6 +32,15 @@ def ws(proj, run, monkeypatch):
     return proj
 
 
+def _slots(root) -> str:
+    """The task slots of a workspace as they are right now, for a failure message."""
+    try:
+        d = Path(root) / ".orch/run/bg"
+        return ",".join(f"{s.name}={s.read_text()}" for s in sorted(d.glob("[0-9]*.slot")))
+    except (OSError, TypeError):
+        return "?"
+
+
 class _Fakes:
     """Fake child processes: Popen is replaced, and a pid is alive until its fake child ends."""
 
@@ -40,6 +50,8 @@ class _Fakes:
         self.started: list[list[str]] = []
         self.envs: list[dict] = []
         self.most = {True: 0, False: 0}  # the most alive at once: detached tasks (True), asked add-ons
+        self.who: dict[int, str] = {}  # per child: what started it (shown when a limit is passed)
+        self.peak: dict[bool, list[str]] = {True: [], False: []}  # the children alive at that most
         self.lock = threading.Lock()
         ids = itertools.count(FAKE_PIDS)
         real_alive = services.pid_alive
@@ -54,13 +66,24 @@ class _Fakes:
                 self.detached = kw.get("stdout") != procs.subprocess.PIPE and "--refresh-addon" not in argv
                 self.waited_for = kw.get("stdout") == procs.subprocess.PIPE
                 self.ended = threading.Event()
+                env = kw.get("env") or {}
+                stack = traceback.extract_stack(limit=7)[:-1]
+                who = (
+                    f"{' '.join(map(str, argv[-3:]))} root={env.get('ORCH_ROOT')} cwd={kw.get('cwd')} "
+                    f"thread={threading.current_thread().name} "
+                    f"from={' < '.join(f'{f.name}:{f.lineno}' for f in reversed(stack))}"
+                    f" slots={_slots(env.get('ORCH_ROOT')) if self.detached else ''}"
+                )
                 with fakes.lock:
                     fakes.started.append(list(argv))
-                    fakes.envs.append(dict(kw.get("env") or {}))
+                    fakes.envs.append(dict(env))
                     fakes.alive.add(self.pid)
                     fakes.kinds[self.pid] = self.detached
-                    now = sum(1 for p in fakes.alive if fakes.kinds[p] == self.detached)
-                    fakes.most[self.detached] = max(fakes.most[self.detached], now)
+                    fakes.who[self.pid] = who
+                    same = [p for p in fakes.alive if fakes.kinds[p] == self.detached]
+                    if len(same) > fakes.most[self.detached]:
+                        fakes.most[self.detached] = len(same)
+                        fakes.peak[self.detached] = [fakes.who[p] for p in sorted(same)]
                 if not self.waited_for:  # nobody waits for it: it ends by itself
                     t = threading.Timer(job_seconds, self._end)
                     t.daemon = True  # never keeps the test run open
@@ -155,6 +178,43 @@ def test_an_old_slot_whose_pid_now_belongs_to_another_program_is_free(ws, monkey
     assert procs.bg_count(ws) == 1  # start time unknown: held (never over the limit)
 
 
+def test_a_slot_is_never_seen_half_written(ws, monkeypatch):
+    """Develop was red with "5 background tasks at once, the budget is 4": handing a slot to the started
+    child rewrote the file in place, and a start that was part-way through reading it got the first bytes
+    of the starter's pid and the rest of the child's ("2453" + "000206"): a process that does not exist,
+    so the slot looked free. The new holder is written beside the slot and put in its place in one step."""
+    slot = procs.bg_claim(ws)
+    assert slot is not None
+    me, child = str(os.getpid()), FAKE_PIDS + 206
+    assert slot.read_text(encoding="ascii") == me
+    seen = []
+    real = procs.replace
+
+    def watch(src, dst):
+        seen.append((Path(dst).read_text(encoding="ascii"), Path(src).read_text(encoding="ascii")))
+        real(src, dst)
+
+    monkeypatch.setattr(procs, "replace", watch)
+    reader = None if os.name == "nt" else open(slot, encoding="ascii")  # noqa: SIM115  (Windows: no replace
+    try:  # while a reader holds the file open, which procs.replace waits out)
+        start = reader.read(1) if reader else ""
+        procs.bg_bind(slot, child)
+        if reader:
+            assert start + reader.read() == me  # the reader that had begun reads the old holder to its end
+    finally:
+        if reader:
+            reader.close()
+    assert seen == [(me, str(child))]  # whole old text in place until the whole new text takes its place
+    assert procs._slot_pid(slot) == child
+    assert [p.name for p in slot.parent.iterdir() if p.name != "lock"] == [
+        slot.name
+    ]  # nothing left beside it
+    monkeypatch.setattr(procs, "replace", real)
+    monkeypatch.setattr(services, "pid_alive", lambda pid: True)  # the child runs
+    again = procs.bg_claim(ws)  # a claim puts its holder in place the same way
+    assert again is not None and again != slot and again.read_text(encoding="ascii") == me
+
+
 def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
     """200 `orch needs` at once, each asking one add-on in line, starting the refresh of a late one and the
     look at pull requests: never more background tasks than the budget, and never more add-ons asked at
@@ -187,7 +247,9 @@ def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
     cap = procs.bg_limits(ws)[0]
     assert cap == procs.BG_MAX_DEFAULT == 4
     tasks, asks = f.most[True], f.most[False]
-    assert 1 <= tasks <= cap, f"{tasks} background tasks at once, the budget is {cap}"
+    assert 1 <= tasks <= cap, f"{tasks} background tasks at once, the budget is {cap}:\n" + "\n".join(
+        f.peak[True]
+    )
     assert 1 <= asks <= cap * procs.BG_ASK_TIMES, (
         f"{asks} add-ons asked at once, {cap * procs.BG_ASK_TIMES} may be"
     )

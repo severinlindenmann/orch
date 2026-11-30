@@ -231,6 +231,21 @@ def _slot_pid(slot: Path) -> int | None:
         return None
 
 
+def _slot_write(slot: Path, pid: int) -> None:
+    """The slot now names `pid`. Written beside the slot and put in its place in one step, so a reader gets
+    the whole old holder or the whole new one. Rewritten in place, a start that was part-way through the
+    starter's pid read the rest from the child's ("2453" + "000206"): a process that does not exist, the
+    slot looked free and one task more than the budget ran (develop red, 30 Nov). Raises OSError."""
+    new = slot.with_name(f"{slot.name}.{os.getpid()}-{threading.get_ident()}.new")
+    try:
+        new.write_text(str(pid), encoding="ascii")
+        replace(new, slot)
+    except OSError:
+        with contextlib.suppress(OSError):
+            new.unlink(missing_ok=True)
+        raise
+
+
 def _slot_held(slot: Path) -> bool:
     """True while the slot's process runs. A slot nobody can read counts as held (never over the limit); an
     old slot whose pid now belongs to a program that started after the slot was written is free."""
@@ -289,7 +304,7 @@ def bg_claim(root: Path, kind: str = "task") -> Path | None:
                 slot = d / f"{name}{i}.slot"
                 if slot.exists() and _slot_held(slot):
                     continue
-                slot.write_text(str(os.getpid()), encoding="ascii")
+                _slot_write(slot, os.getpid())
                 return slot
     except OSError:
         pass
@@ -300,7 +315,7 @@ def bg_bind(slot: Path, pid: object) -> None:
     """The slot now belongs to the started child: held until that process ends. Never raises."""
     try:
         if type(pid) is int and pid > 1:
-            slot.write_text(str(pid), encoding="ascii")
+            _slot_write(slot, pid)
         else:
             slot.unlink(missing_ok=True)
     except OSError:
