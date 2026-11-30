@@ -1,8 +1,8 @@
 # Message standard: one message format for every chat (proposal, v2)
 
 Status: **proposal** for ORCH-2535 (owner approved draft A round 2 on ORCH-2516, 29 Nov 2026). It is the base for
-ORCH-2536 (relay), ORCH-2537 (phone app), ORCH-2538 (dashboard chat) and the ORCH-2575 router. Nothing here is built
-yet; `message.schema.json` (`orch.msg/1`) stays valid and unchanged until the adapters in §7 are in place.
+ORCH-2536 (relay), ORCH-2537 (phone app), ORCH-2538 (dashboard chat) and the ORCH-2575 router. The relay part (§11,
+ORCH-2536) is built: relay-api.md "Message standard v2". `message.schema.json` (`orch.msg/1`) stays valid and unchanged.
 
 Files: this document (source of truth), `message-v2.schema.json` (shapes), `vectors/message-standard-v1.json`
 (cases), `validate.py` kind `message-standard` (the rules a schema cannot express: summary rule and byte limits, who may
