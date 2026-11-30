@@ -209,6 +209,38 @@ def test_the_sign_in_link_still_works(live):
     assert st == 200 and json.loads(body)["login"] == "link"
 
 
+def test_a_token_login_cannot_make_the_sign_in_link_for_another_device(live):
+    """Security finding of #3543: the link opens the sign-in link's own session, which is not tied to a
+    profile and outlives the token. A token login, with a picked profile too, never gets one."""
+    from orch import pagelaunch
+
+    root, start, _ = live
+    port = start()
+    token, _ = dashlogin.new_token(root)
+    _, cookie, page = login(port, token)
+    assert req(port, "POST", "/session/device-link", {}, cookie=cookie, page=page)[0] == 403
+    st, _, _ = req(port, "POST", "/session/profile", {"name": "Anna", "add": True}, cookie=cookie, page=page)
+    assert st == 200
+    st, _, body = req(port, "POST", "/session/device-link", {}, cookie=cookie, page=page)
+    assert st == 403 and b"launch" not in body
+    # the sign-in link's session still makes one
+    tok = pagelaunch.write_launch_token(root, "dashboard")
+    host = f"127.0.0.1:{port}"
+    st, ck, body = req(port, "POST", "/session", {"token": tok}, host=host, https=False)
+    assert st == 200
+    st, _, body = req(
+        port,
+        "POST",
+        "/session/device-link",
+        {},
+        host=host,
+        https=False,
+        cookie=ck.split(";")[0],
+        page=json.loads(body)["secret"],
+    )
+    assert st == 200 and json.loads(body)["fragment"].startswith("#launch=")
+
+
 def test_without_a_profile_a_token_login_cannot_report_or_type(live):
     root, start, _ = live
     port = start()
