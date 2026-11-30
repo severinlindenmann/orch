@@ -104,7 +104,7 @@ function chatBody(text, o = {}) {
 function chatOpenMessage(m) {
   if (typeof dialog !== 'function') return false;
   const who = clean(m.who || CHAT_HELPER);
-  const {d, actions} = dialog('Message from ' + (who === CHAT_HELPER ? 'your helper' : who), 'dialog dialog-fit');
+  const {d, actions} = dialog('Message from ' + (who === CHAT_HELPER ? 'your helper' : who), 'dialog dialog-fit dialog-read');  // the master's reading width (ORCH-2458)
   d.setAttribute?.('data-key', 'chat-message-dialog');
   if (actions.firstChild) actions.firstChild.textContent = 'Close';
   const text = String(m.text ?? '').replace(/!\[([^\]]*)\]\([^)\s]+\)/g, '$1');  // a picture link is its words: nothing is fetched
@@ -1034,13 +1034,14 @@ function chatDmSelect(ws) {
   chatFocus('[data-key="chat-title"]'); chatDmMarkRead(ws);
 }
 // Who wrote a line of a workspace conversation (O-26): you, the other workspace, this workspace's helper, or this
-// workspace when an older line of the sent log does not say who. Whether THEIR person or their helper wrote a
-// message is not on the wire, so a long one of theirs is shown short too and opens in full.
+// workspace when an older line of the sent log does not say who.
 function chatDmWho(m, title) {
   if (m.by === 'you' || m.by === 'person') return {mine:true, name:'You', helper:false};
   if (m.by === 'helper') return {mine:true, name:CHAT_HELPER, helper:true};
   if (m.by === 'workspace') return {mine:true, name:chatWorkspace(), helper:true};
-  return {mine:false, name:clean(title), helper:true};
+  // ORCH-2458: their text says who wrote it (wrote: person | helper); a person's long text stays as written.
+  // An older sender says nothing: then it is folded like a helper's, as before.
+  return {mine:false, name:clean(title), helper:m.wrote !== 'person'};
 }
 // One line of the conversation: words (a long helper text as a short entry, O-19), a file, or a handed-over task, and
 // under it what orch knows: not sent, sending, where it went, or that it waits.

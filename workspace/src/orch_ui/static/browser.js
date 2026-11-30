@@ -3,7 +3,9 @@
    on a canvas scaled to its box, shows the tabs and what the browser stopped as cards, and says the state.
    ORCH-1494 puts it in the ticket (next to the steps), adds Hide, pinch to zoom on a touch screen (the real
    1280-wide picture scaled to the width, never a re-flowed phone page) and the small live preview below.
-     UI.browserView({label, onStop() -> Promise<{ok, text}>, onHide()})  -> handle
+     UI.browserView({label, own, onStop() -> Promise<{ok, text}>, onHide()})  -> handle
+       own: true                        a person's own browser (the Browser page's "Your browser"): its own words
+                                        (UI.browserView.OWN_WORDS), no Give back, no helper named
        handle.el                        the element to put in the page
        handle.hello({generation})       a stream (re)started: the browser this view shows now
        handle.tabs([{title, url, current}])
@@ -83,7 +85,41 @@
     sendOff: 'To sign in, pick the site first: until then nothing you send leaves the browser.',
     sendEmpty: 'To sign in, add the site to this ticket’s list first: until then nothing you send leaves the browser.',
     allow: site => 'Allow ' + site,
+    label: 'The helper’s browser',
+    picture: 'Picture of the helper’s browser',
   };
+  /* A person's own browser (opts.own, the Browser page's "Your browser"): no helper is in it, so nothing is "given
+     back" (that would start it on a fresh page) and nobody is "paused". Same states, the person's words. */
+  const OWN_WORDS = Object.assign({}, WORDS, {
+    connecting: 'Connecting to your browser…',
+    live: 'Your browser is open',
+    none: 'Your browser is not open.',
+    stop: 'Close browser',
+    stopping: 'Closing…',
+    take: 'Use this browser',
+    takeAgain: 'Use this browser',
+    give: '',
+    back: 'Small view',
+    stepNow: '',
+    sayFinishing: 'Getting ready',
+    sayYou: 'You are using it',
+    sayOther: 'In use on another page',
+    sayPaused: 'Not in use',
+    finishing: 'Getting your browser ready…',
+    finishingMore: 'Then you can click and type.',
+    you: 'You are using your browser.',
+    youMore: 'What you type goes to the site, not to orch.',
+    youAfter: '',
+    other: 'Your browser is in use on another page.',
+    otherMore: '',
+    paused: 'Your browser is not in use.',
+    pausedMore: 'The page that used it went away.',
+    finishingOther: 'Another page is starting to use your browser.',
+    sendOn: site => 'Forms you send to ' + site + ' go through while you use the browser. Everything else stays blocked.',
+    sendEmpty: 'To sign in, add the site under Allowed sites first: until then nothing you send leaves the browser.',
+    label: 'Your browser',
+    picture: 'Picture of your browser',
+  });
   /* The keys that go to the site (the broker has the same list) and the modifier bits. */
   const KEYS = ['Enter', 'Tab', 'Backspace', 'Delete', 'Escape', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
   const SHORTCUTS = ['a', 'z', 'y'];
@@ -142,21 +178,22 @@
 
   function browserView(opts) {
     const o = opts || {};
+    const W = o.own ? OWN_WORDS : WORDS;  // a person's own browser has no helper in it: its own words, no Give back
     const el = make('section', 'bview');
-    el.setAttribute('aria-label', o.label || 'The helper’s browser');
+    el.setAttribute('aria-label', o.label || W.label);
     el.dataset.state = 'connecting';
     const bar = make('div', 'bview-bar');
-    const say = make('span', 'bview-say meta', WORDS.connecting);
+    const say = make('span', 'bview-say meta', W.connecting);
     say.setAttribute('role', 'status');
     const age = make('span', 'bview-age meta');
-    const stop = make('button', 'btn sm', WORDS.stop);
+    const stop = make('button', 'btn sm', W.stop);
     stop.type = 'button';
     stop.hidden = true;
-    const take = make('button', 'btn outline sm', WORDS.take);
+    const take = make('button', 'btn outline sm', W.take);
     take.type = 'button';
     take.hidden = true;
     bar.append(say, age, stop);
-    if (o.onHide) { const hide = make('button', 'btn ghost sm', WORDS.hide); hide.type = 'button'; hide.addEventListener('click', () => o.onHide()); bar.append(hide); }
+    if (o.onHide) { const hide = make('button', 'btn ghost sm', W.hide); hide.type = 'button'; hide.addEventListener('click', () => o.onHide()); bar.append(hide); }
     if (o.control) bar.insertBefore ? bar.insertBefore(take, stop) : bar.append(take);  // Take over before Stop
     const tabs = make('ol', 'bview-tabs');
     tabs.setAttribute('aria-label', 'Tabs');
@@ -165,7 +202,7 @@
     const screen = make('div', 'bview-screen');
     const canvas = make('canvas', 'bview-canvas');
     canvas.setAttribute('role', 'img');
-    canvas.setAttribute('aria-label', 'Picture of the helper’s browser');
+    canvas.setAttribute('aria-label', W.picture);
     const state = make('p', 'bview-state meta');
     state.hidden = true;
     screen.append(canvas, state);
@@ -233,7 +270,7 @@
     }, {passive: false});
 
     let generation = '', lastAt = 0, pending = null, decoding = false, disposed = false, ended = false, epoch = 0;
-    const setState = (s, words) => { el.dataset.state = s; say.textContent = words || WORDS[s] || ''; };
+    const setState = (s, words) => { el.dataset.state = s; say.textContent = words || W[s] || ''; };
 
     async function draw() {
       if (decoding || !pending || disposed) return;
@@ -256,9 +293,9 @@
 
     stop.addEventListener('click', async () => {
       if (!o.onStop) return;
-      stop.disabled = true; stop.textContent = WORDS.stopping;
+      stop.disabled = true; stop.textContent = W.stopping;
       const r = await o.onStop(generation);
-      if (!r || !r.ok) { stop.disabled = false; stop.textContent = WORDS.stop; }
+      if (!r || !r.ok) { stop.disabled = false; stop.textContent = W.stop; }
     });
 
     /* --- take over and give back --- */
@@ -361,7 +398,7 @@
       const sites = Array.isArray(ctlState.sites) ? ctlState.sites.filter(x => typeof x === 'string').slice(0, 30) : [];
       const on = typeof ctlState.send_site === 'string' && sites.includes(ctlState.send_site) ? ctlState.send_site : '';
       const sel = make('select', 'bview-send');
-      const none = make('option', '', WORDS.sendNone); none.value = '';
+      const none = make('option', '', W.sendNone); none.value = '';
       sel.append(none, ...sites.map(x => { const op = make('option', '', clip(x, 80)); op.value = x; return op; }));
       sel.value = on;
       sel.disabled = !sites.length;
@@ -370,9 +407,9 @@
         const r = await act(() => c.allowSends(sel.value));
         if (!r || !r.ok) { sel.value = on; sel.disabled = false; }
       });
-      const lab = make('label', 'bview-ctl-send meta', WORDS.sendLabel + ' ');
+      const lab = make('label', 'bview-ctl-send meta', W.sendLabel + ' ');
       lab.append(sel);
-      const hint = make('span', 'bview-ctl-sendhint', on ? WORDS.sendOn(on) : sites.length ? WORDS.sendOff : WORDS.sendEmpty);
+      const hint = make('span', 'bview-ctl-sendhint', on ? W.sendOn(on) : sites.length ? W.sendOff : W.sendEmpty);
       ctlSend.replaceChildren(lab, hint);
     }
 
@@ -384,15 +421,16 @@
       if (!live) { ctl.hidden = true; return; }
       const acts = [];
       let line = '', more = '', lead = '';
-      if (asking && c) { lead = WORDS.asking; line = clip(ctlState.asking, 200); acts.push(btn(WORDS.take, 'primary', () => act(c.take))); }
-      else if (st === 'finishing') { lead = mine ? WORDS.finishing : WORDS.finishingOther; line = mine ? WORDS.finishingMore : ''; if (mine && c) acts.push(btn(WORDS.stepNow, 'outline', () => act(c.cancel))); }
+      if (asking && c) { lead = W.asking; line = clip(ctlState.asking, 200); acts.push(btn(W.take, 'primary', () => act(c.take))); }
+      else if (st === 'finishing') { lead = mine ? W.finishing : W.finishingOther; line = mine ? W.finishingMore : ''; if (mine && c && W.stepNow) acts.push(btn(W.stepNow, 'outline', () => act(c.cancel))); }
       else if (st === 'person' && mine) {
-        lead = WORDS.you; line = WORDS.youMore; more = full ? WORDS.youAfter + ' ' + WORDS.youKeys : WORDS.youAfter;
+        lead = W.you; line = W.youMore; more = [W.youAfter, full ? W.youKeys : ''].filter(Boolean).join(' ');
         if (c && c.allowSends) sendPick();
-        if (c) acts.push(btn(WORDS.give, 'primary', () => act(c.give)), full ? btn(WORDS.back, 'ghost', () => setFull(false)) : btn(WORDS.full, 'outline', () => setFull(true)));
-        if (c && full && o.onStop) acts.push(btn(WORDS.stop, 'ghost', () => o.onStop(generation)));
-      } else if (st === 'person') { lead = WORDS.other; line = WORDS.otherMore; }
-      else if (st === 'paused') { lead = WORDS.paused; line = WORDS.pausedMore; more = c ? WORDS.youAfter : ''; if (c) acts.push(btn(WORDS.give, 'primary', () => act(c.give)), btn(WORDS.takeAgain, 'outline', () => act(c.take))); }
+        if (c && W.give) acts.push(btn(W.give, 'primary', () => act(c.give)));
+        if (c) acts.push(full ? btn(W.back, W.give ? 'ghost' : 'outline', () => setFull(false)) : btn(W.full, 'outline', () => setFull(true)));
+        if (c && full && o.onStop) acts.push(btn(W.stop, 'ghost', () => o.onStop(generation)));
+      } else if (st === 'person') { lead = W.other; line = W.otherMore; }
+      else if (st === 'paused') { lead = W.paused; line = W.pausedMore; more = c ? W.youAfter : ''; if (c && W.give) acts.push(btn(W.give, 'primary', () => act(c.give))); if (c) acts.push(btn(W.takeAgain, W.give ? 'outline' : 'primary', () => act(c.take))); }
       const picks = st === 'person' && mine && !!c && !!c.allowSends;
       if (!picks) ctlSend.replaceChildren();
       ctlSend.hidden = !picks;
@@ -403,7 +441,7 @@
       ctlMore.textContent = more; ctlMore.hidden = !more;
       ctlActs.replaceChildren(...acts);
       if (st === 'finishing' && mine) { const sp = make('span', 'spinner'); sp.setAttribute('aria-hidden', 'true'); ctlLine.prepend(sp); }
-      const words = asking ? WORDS.sayAsking : st === 'finishing' ? WORDS.sayFinishing : st === 'person' ? (mine ? WORDS.sayYou : WORDS.sayOther) : st === 'paused' ? WORDS.sayPaused : WORDS.live;
+      const words = asking ? W.sayAsking : st === 'finishing' ? W.sayFinishing : st === 'person' ? (mine ? W.sayYou : W.sayOther) : st === 'paused' ? W.sayPaused : W.live;
       if (el.dataset.state === 'live') say.textContent = words;
     }
     const setControl = next => {
@@ -418,7 +456,7 @@
 
     return {
       el,
-      hello(h) { generation = (h && h.generation) || ''; ended = false; live = true; state.hidden = true; stop.hidden = !o.onStop; stop.disabled = false; stop.textContent = WORDS.stop; setState('live'); paint(); },
+      hello(h) { generation = (h && h.generation) || ''; ended = false; live = true; state.hidden = true; stop.hidden = !o.onStop; stop.disabled = false; stop.textContent = W.stop; setState('live'); paint(); },
       control(next) { setControl(next); },
       tabs(list) {
         tabs.replaceChildren(...(Array.isArray(list) ? list : []).slice(0, 20).map(t => {
@@ -439,14 +477,14 @@
         /* ORCH-1779: a send stopped because its listed site was not picked: one click allows it (the holder only). */
         const sites = Array.isArray(ctlState.sites) ? ctlState.sites : [];
         if (typeof ev.allow === 'string' && sites.includes(ev.allow) && ctlState.state === 'person' && ctlState.mine && c && c.allowSends) {
-          card.append(btn(WORDS.allow(clip(ev.allow, 80)), 'outline', async () => { const r = await act(() => c.allowSends(ev.allow)); if (r && r.ok) card.remove(); }));
+          card.append(btn(W.allow(clip(ev.allow, 80)), 'outline', async () => { const r = await act(() => c.allowSends(ev.allow)); if (r && r.ok) card.remove(); }));
         }
         cards.prepend(card);
         while (cards.children.length > 3) cards.lastChild.remove();
       },
       show(s) { if (!ended) { setState(s === 'lost' ? 'lost' : 'connecting'); setControl(null); } },
       end(e) {
-        const why = clip((e && e.why) || WORDS.none, 160);
+        const why = clip((e && e.why) || W.none, 160);
         ended = true; live = false; stop.hidden = true; pending = null; epoch += 1; setControl(null);
         setState((e && e.final) ? 'ended' : 'none', why);  // said once, in the line on top
         tabs.hidden = true; state.hidden = true;
@@ -556,6 +594,7 @@
   browserView.clip = clip;
   browserView.fit = fit;
   browserView.WORDS = WORDS;
+  browserView.OWN_WORDS = OWN_WORDS;
   browserView.toPicture = toPicture;
   browserView.keyOf = keyOf;
   browserView.KEYS = KEYS;
