@@ -30,7 +30,7 @@ from orch.hider import (
 )
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
-VECTORS = json.loads((CONTRACTS / "vectors/secrets-v1.json").read_text())
+VECTORS = json.loads((CONTRACTS / "vectors/secrets-v1.json").read_text(encoding="utf-8"))
 TOKEN = 'AbCé/ Q"rStUvWxYz0123456'
 MARKER = "[hidden: token]"
 
@@ -64,7 +64,7 @@ def required_forms(value):
 
 def _reference():
     """The reference functions of contracts/validate.py, extracted without running that script."""
-    tree = ast.parse((CONTRACTS / "validate.py").read_text())
+    tree = ast.parse((CONTRACTS / "validate.py").read_text(encoding="utf-8"))
     wanted = {
         "SEC_MIN_LEN",
         "sec_b64_forms",
