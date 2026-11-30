@@ -63,6 +63,24 @@ Settings ends with **Let helpers finish tickets**, off by default. Browser actio
 
 The live dashboard listens on `/api/events` for changes, with a 20-second fallback refresh while connected and a 3-second refresh while disconnected. Shared snapshots make no requests.
 
+## The helper's terminal in the page
+
+A session's pane (Focus, Live, the side panel of Review) can show the helper's real screen: choose **Terminal**. A
+click into the screen types there; Esc twice or a click outside stops. Watch only is a setting (Settings → Add-ons,
+on the page of the add-on that shows the screen).
+
+A browser opens at most six connections to the dashboard, for all its tabs together, and every screen that updates
+holds one. So that a click and the keys always get through (ORCH-2508):
+
+- a tab nobody looks at gives its terminal connections back after 20 seconds and takes them again when it is shown;
+- one tab keeps at most four screens updating at once, terminals and browser views together;
+- a typing request that gets no answer in 10 seconds says so ("The screen did not answer, so that was not sent. Close
+  other dashboard tabs you do not need, then click the screen and type again."), never silence.
+
+The e2e scenario `V2-F4` does it like a person in a real browser: sign in, open the session, show Terminal, click,
+type a line, and the helper must receive that line once. The bridge itself is tested on macOS and Linux (tmux,
+`test_termbridge.py`) and on Windows (orch's own terminal host, `test_termbridge_ownhost.py`).
+
 ## Workspace look and the switcher
 
 Settings > General > **Workspace look** holds the icon and colour of this workspace, its description, and one switch. **Change** opens

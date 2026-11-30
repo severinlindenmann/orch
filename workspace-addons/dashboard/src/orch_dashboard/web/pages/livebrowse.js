@@ -186,11 +186,13 @@ function mountLiveBrowse() {
     if (browsePeekSay(b, browseRow(ticket), peek)) want.add(ticket);
   });
   let streams = 0;  // the open live view first, then the previews; at most MAX_BROWSE_STREAMS keep a connection
+  // ORCH-2508: the terminals a tab shows hold a connection each too; together never more than MAX_BROWSE_STREAMS
+  const most = Math.max(0, MAX_BROWSE_STREAMS - (window.LiveTerm?.streams?.() || 0));
   const order = [...liveBrowses].sort(([, x], [, y]) => (y.ui ? 1 : 0) - (x.ui ? 1 : 0));
   for (const [ticket, b] of order) {
     for (const [place, p] of b.peeks) if (!p.el.isConnected) { p.dispose(); b.peeks.delete(place); }
     if (b.ui && !b.ui.el.isConnected) { b.ui.dispose(); b.ui = null; }
-    if (want.has(ticket) && streams < MAX_BROWSE_STREAMS) { streams += 1; liveBrowseOpen(ticket, b); }
+    if (want.has(ticket) && streams < most) { streams += 1; liveBrowseOpen(ticket, b); }
     else { liveBrowseClose(b); clearTimeout(b.timer); }
     if (!b.ui && !b.peeks.size) liveBrowses.delete(ticket);
   }

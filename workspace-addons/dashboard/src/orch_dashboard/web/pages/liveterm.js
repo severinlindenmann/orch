@@ -15,7 +15,24 @@
 const LIVE_TERM_EVERY = 1000;      // ms between two looks at which terminals are still shown
 const LIVE_TERM_KEEP = 30000;      // ms a terminal no pane shows is kept (a pane closed and opened again)
 const LIVE_TERM_RETRY = 5000;      // ms before a stream that closed is opened again
+const LIVE_TERM_AWAY = 20000;      // ms a tab nobody looks at keeps its streams (ORCH-2508)
+const LIVE_TERM_POST = 10000;      // ms a typing, size or key request may take before the page says it did not go
+const LIVE_STREAMS_MOST = 4;       // screens that update at once in one tab, terminals and browser views together
 const liveTerms = new Map();       // session id -> {ui, es, seen, ended, retry}
+// ORCH-2508: a browser opens at most six connections to the dashboard, for all its tabs together, and every open
+// terminal holds one for as long as it shows. With a few terminals open in two tabs none was left: a click into
+// the screen turned typing on, but the request never left the browser, so nothing could be typed (and the rest of
+// the page waited too). Three rules keep connections free: a tab nobody looks at gives its terminal streams back
+// after LIVE_TERM_AWAY and takes them again when it is shown; terminals and browser views share LIVE_STREAMS_MOST
+// (pages/livebrowse.js asks liveTermStreams); and a request that gets no answer in LIVE_TERM_POST says so.
+let liveTermHiddenAt = 0;
+function liveTermAway(now = Date.now()) {
+  const hidden = typeof document === 'object' && document.visibilityState === 'hidden';
+  if (!hidden) { liveTermHiddenAt = 0; return false; }
+  if (!liveTermHiddenAt) liveTermHiddenAt = now;
+  return now - liveTermHiddenAt >= LIVE_TERM_AWAY;
+}
+const liveTermStreams = () => { let n = 0; for (const t of liveTerms.values()) if (t.es) n += 1; return n; };
 
 // Whether a pane body shows the terminal: a ticket's pane when the person chose Terminal (Chat | Terminal,
 // pages/livechat.js; Chat comes first as in draft D, and the bridge serves only a few pages at once), and the plain
@@ -28,18 +45,23 @@ function liveTermWanted(body) {
 }
 // The answer of a POST in the shape UI.term wants: {ok, status, text}.
 async function liveTermPost(path, payload) {
+  const stop = typeof AbortController === 'function' ? new AbortController() : null;
+  const late = stop ? setTimeout(() => stop.abort(), LIVE_TERM_POST) : null;  // never a request that waits for good
   try {
-    const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+    const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload), signal:stop ? stop.signal : undefined});
     return {ok:r.ok, status:r.status, text:r.ok ? '' : window.DashHelpers.answerText(r.status, await r.text()).slice(0, 300)};
   } catch (e) {
-    return {ok:false, status:0, text:''};
+    return {ok:false, status:0, text:stop && stop.signal.aborted ? LIVE_TERM_LATE : ''};
+  } finally {
+    clearTimeout(late);
   }
 }
+const LIVE_TERM_LATE = 'The screen did not answer, so that was not sent. Close other dashboard tabs you do not need, then click the screen and type again.';
 function liveTermSay(r) {
   if (r.status === 403) window.orch?.toast?.(r.text || 'Sign in to type here: open the dashboard with a sign-in link from orch.', 'error');
   else if (r.status === 409 && /Another page/.test(r.text)) window.orch?.toast?.(r.text, 'error');
   else if (r.status === 409) window.orch?.toast?.('The helper’s screen has closed; that was not sent. Start the helper again from its pane, then type again.', 'error');
-  else window.orch?.toast?.(r.text.slice(0, 120) || 'The screen did not take that. Try again.', 'error');
+  else window.orch?.toast?.(r.text.slice(0, 160) || 'The screen did not take that. Try again.', 'error');
 }
 const liveTermJSON = s => { try { return JSON.parse(s); } catch (e) { return null; } };
 // ORCH-1695: the one next step when there is no screen: a ticket's pane goes back to its chat (the same Chat | Terminal
@@ -75,6 +97,7 @@ function liveTermFor(id, label, plain, ticket) {
 const liveTermTold = () => { if (typeof window === 'object' && typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('orch:term-typing')); };
 if (typeof window === 'object') window.LiveTerm = {
   has: id => liveTerms.has(id),
+  streams: liveTermStreams,
   typing: id => !!liveTerms.get(id)?.ui.typing(),
   send: liveTermSend,
   mount: (host, id, label, plain) => liveTermMount(host, id, label, plain),
@@ -117,6 +140,7 @@ function liveTermMount(host, id, label, plain = false) {
 // Opens the session's stream (once; again after it closed and LIVE_TERM_RETRY passed).
 function liveTermOpen(id, t) {
   if (t.es || typeof EventSource !== 'function' || Date.now() < t.retry) return;
+  if (liveTermAway() || liveTermStreams() >= LIVE_STREAMS_MOST) return;  // opened by a later tick, once shown or one is free
   const es = new EventSource('/api/term/stream?ticket=' + encodeURIComponent(id));
   t.es = es; t.ended = false;
   es.addEventListener('hello', e => {
@@ -195,9 +219,14 @@ function liveTermApply(body, live) {
 }
 // A terminal no pane shows stops typing and closes its stream; after a while it is dropped.
 function liveTermTick() {
-  const now = Date.now();
+  const now = Date.now(), away = liveTermAway(now);
   for (const [id, t] of liveTerms) {
-    if (document.contains(t.ui.el)) { t.seen = now; continue; }
+    if (document.contains(t.ui.el)) {
+      t.seen = now;
+      // a tab nobody looks at gives its connection back (typing off: liveTermClose); shown again, it opens again
+      if (away) { if (t.es) liveTermClose(t); } else if (!t.es && !t.ended) liveTermOpen(id, t);
+      continue;
+    }
     if (t.ui.typing()) t.ui.setTyping(false);  // nothing is typed into a screen nobody sees
     if (t.es) liveTermClose(t);
     if (now - t.seen > LIVE_TERM_KEEP) { t.ui.dispose(); liveTerms.delete(id); }
@@ -205,5 +234,7 @@ function liveTermTick() {
 }
 if (typeof window === 'object' && typeof document === 'object' && !(typeof module === 'object' && module.exports)) {
   setInterval(liveTermTick, LIVE_TERM_EVERY);
+  // shown again: the screens come back at once, not at the next tick (a hidden tab's timers run late)
+  if (typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'hidden') liveTermTick(); });
 }
-if (typeof module === 'object' && module.exports) module.exports = {liveTermSend, liveTermMount, liveTermWanted, liveTermApply, liveTermTick, liveTerms, liveTermNext, liveLogNote};
+if (typeof module === 'object' && module.exports) module.exports = {liveTermStreams, liveTermPost, LIVE_TERM_LATE, liveTermSend, liveTermMount, liveTermWanted, liveTermApply, liveTermTick, liveTerms, liveTermNext, liveLogNote};
