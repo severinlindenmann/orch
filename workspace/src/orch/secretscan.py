@@ -758,7 +758,7 @@ def _expr(v: str) -> str:
     return v
 
 
-# `.pin::after{`, `a::before,`: a CSS pseudo element after a selector (letters, then a selector's next character)
+# `.pin::after{`, `a::before,`: a CSS pseudo element (letters, then a selector's next character)
 _PSEUDO = re.compile(r":[A-Za-z][A-Za-z-]*+(?=[\s{,:(.)>+~\[])")
 _STRING_INSIDE = re.compile(r"[^\s(){};]{0,200}+")  # a quote count of minified code misleads: then it is code
 
