@@ -1189,6 +1189,9 @@ def send_text(
         return msg
     if note:
         msg["view_note"] = note
+    if update in PHONE_CHAT_UPDATES and ticket and to_phone:
+        # before remember(): the line is part of what the phone already has, so no second quiet snapshot follows
+        _record_phone_update(root, ticket, text, msg)
     if update and ticket and to_phone and not isinstance(view, dict):  # a light update follows nothing new
         phone_view.remember(root, ticket, to)
     if general and not update and not sender == "you":
@@ -1218,6 +1221,30 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
         if _unreachable(e):
             raise  # no answer is ambiguous: never sent a third time
         return None
+
+
+# The updates the phone shows as bubbles in a ticket chat (message-standard.md §8: message result / update). Each
+# one sent to the phones is also a chat line of the ticket, with the message id as the line id, so the
+# dashboard's ticket chat shows the same messages as the phone (ORCH-2538) and the phone shows it once (it skips
+# a chat line whose id it already has as a relay message).
+PHONE_CHAT_UPDATES = ("result", "failure", "stopped")
+
+
+def _record_phone_update(root: Path, tid: str, text: str, msg: dict) -> None:
+    """One chat line per message id (a message kept in the outbox goes out later with the same id); a retry
+    with the same id writes nothing. No short line: orch never writes one (the views fold to the first line).
+    Never fails the send (the text is out already)."""
+    mid = _line_mid(msg)
+    if mid is None:
+        return
+
+    def put(t):
+        if any(isinstance(e, dict) and e.get("id") == mid for e in t.get("history") or []):
+            return tickets.NO_WRITE
+        tickets.add_history(t, tickets.current_actor(), text, chat=True, mid=mid)
+
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+        tickets.apply_op(root, tid, put, by=tickets.current_actor())
 
 
 def _line_mid(msg: dict) -> str | None:
@@ -1814,7 +1841,7 @@ def send_taken_back(root: Path, tid: str, q: dict) -> str | None:
     return next((m for m in sent if m), None)
 
 
-REASON_ANSWERED = "Answered in orch"
+REASON_ANSWERED = "Answered in the workspace"  # message-standard.md §6.2 place words
 REASON_REVIEW = "Review finished in orch"
 REASON_DROPPED = "Ticket dropped"
 REASON_DONE = "Ticket done"
