@@ -60,6 +60,12 @@ final class TicketChatsUITests: XCTestCase {
     /// Owner 21 Nov (q3): a ticket chat opened from Chats keeps everything the topic chat had: photo, file, location
     /// and voice in the box to write, and the chat's info with its Photos, Files and Links.
     func testTicketChatKeepsAttachmentsAndInfo() throws {
+        // Quarantined (ORCH-2572): in about two of five full CI runs the app itself hangs after "Send photo" here,
+        // on both tries ("process main thread busy for 30.0s", ci runs 46478792012 and 46490865960), never when this
+        // class runs alone (52 repeats). The cause in the app is not found yet. A manual run of mobile.yml with
+        // quarantined=true runs it and keeps a sample of the hanging app (app-busy-*.txt) for the fix.
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["ORCH_UITEST_QUARANTINED"] == "1",
+                          "quarantined (ORCH-2572): the app hangs after a photo is sent in a ticket chat; set TEST_RUNNER_ORCH_UITEST_QUARANTINED=1")
         let app = launch(["-fakePhoto", "YES", "-fakeLocation", "YES"])
         let row = el(app, "ticket-ws_pilatus001|t_7k3f9q")
         XCTAssertTrue(row.waitForExistence(timeout: wait), "the ticket chat is on Chats")

@@ -216,6 +216,8 @@ ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
 - **The phone suite by hand**: `gh workflow run mobile.yml --ref <branch>` runs the full suite on a branch;
   `-f only="OrchMobileUITests/<Class>" -f iterations=20` runs the named tests that often and stops at the first
   failure (to hunt a flaky test).
+  `-f quarantined=true` also runs the quarantined phone tests (now: the ticket chat attachments test, whose app
+  hang after "Send photo" is not found yet, ORCH-2572).
 
 - **Only trusted runs**: a push to develop, the nightly run, a manual run and a release pull request (into main, from
   a branch of this repository). Pull requests into develop, merge queue groups and every pull request from a fork

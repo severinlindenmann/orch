@@ -26,6 +26,10 @@ on:
         description: "with only: run each test this many times and stop at its first failure (no retry)"
         type: string
         default: ""
+      quarantined:
+        description: "also run the quarantined tests (they skip themselves otherwise; ORCH-2572)"
+        type: boolean
+        default: false
 jobs:
   test:
     runs-on: ${{ fromJSON(inputs.runs_on) }}
@@ -110,8 +114,10 @@ jobs:
           W2W: ${{ inputs.w2w && 'yes' || '' }}
           HUNT: ${{ github.event_name == 'workflow_dispatch' && inputs.only || '' }}
           HUNT_TIMES: ${{ github.event_name == 'workflow_dispatch' && inputs.iterations || '' }}
+          QUARANTINED: ${{ github.event_name == 'workflow_dispatch' && inputs.quarantined && '1' || '' }}
         run: |
           set -o pipefail
+          if [ -n "$QUARANTINED" ]; then export TEST_RUNNER_ORCH_UITEST_QUARANTINED=1; fi
           ONLY=""
           # CI only: a failed UI test gets one more try (-retry-tests-on-failure); the summary step below lists every retry so a flake
           # stays visible. Local runs have no retry, and the long loop test is skipped unless ORCH_UITEST_LONG=1 (not set here).
