@@ -302,6 +302,10 @@ def flow_c(e):
     mid2 = e.orchj(M, "relay", "delegate", i[F], "C2 photograph the plants", "--check", "Take the photos", "--ticket",
                    t2, by="agent:e2e")["id"]
     n.tick(F)
+    n.tick(M)  # ORCH-2549: no card and no allow goes back for a standing allow; Management still hears it is there
+    row = [m for m in n.thread(M, F) if m["id"] == mid2]
+    check(row and _state(row[0]) in ("Delivered", "Allowed", "Finished"),
+          f"under a standing allow Management's new task still says: {row and _state(row[0])!r}")
     ft2 = _copy(n, mid2)
     check(sum(1 for x in n.tickets(F) for q in x.get("questions") or [] if q.get("kind") == "relay:allow") == cards,
           "after Always, a new task asked Fernscout's person again")
@@ -372,21 +376,23 @@ def flow_d(e):
 
 @scenario("MSG-E", local_only=True)
 def flow_e(e):
-    """E. People: two people in Fernscout, each with a phone. Lea's text is answered on Lea's phone only; a
-    question on a task from Management is refused from Lea (she may only write) and counts from Max (he may
-    decide); the task then finishes and its result goes back to Management."""
+    """E. People: two people in Fernscout, Lea with a phone and a tablet, Max with a phone. Lea's text is
+    answered on Lea's devices only, with her question (ORCH-2551: the helper's one way to answer in Chat,
+    orch chat reply); a question on a task from Management is refused from Lea (she may only write) and
+    counts from Max (he may decide); the task then finishes and its result goes back to Management."""
     from scenarios_people import _pair
     from scenarios_phone_v3 import listing, ph_call, send
 
     n = net(e)
     i = n.ids
-    lea, mx = _pair(e, i[F], "Lea phone"), _pair(e, i[F], "Max phone")
+    lea, mx, tab = _pair(e, i[F], "Lea phone"), _pair(e, i[F], "Max phone"), _pair(e, i[F], "Lea tablet")
     e.orch(F, "relay", "refresh")
     e.person(F, "people", "on", "--name", "Sev")
     e.person(F, "people", "add", "Lea")
     e.person(F, "people", "add", "Max", "--rights", "write,decide")
     e.person(F, "people", "tie", lea[0], "Lea")
     e.person(F, "people", "tie", mx[0], "Max")
+    e.person(F, "people", "tie", tab[0], "Lea")
     people = {p["name"]: p["id"] for p in json.loads((e.ws(F) / ".orch/local/people.json").read_text())["people"]}
 
     def texts(ph):
@@ -397,6 +403,13 @@ def flow_e(e):
     check(any(x.startswith("Answer from Fernscout") and "E1 Lea here" in x for x in texts(lea)),
           f"Lea did not get the answer on her phone: {texts(lea)[:5]}")
     check(not any("E1 Lea here" in x for x in texts(mx)), f"the answer to Lea reached Max's phone: {texts(mx)[:5]}")
+    # ORCH-2551: the helper answered with the one line its prompt names, and orch sent it to Lea alone; her
+    # other device gets the answer with the question it answers
+    said = [ln for ln in n.log(F, "prompt") if "E1 Lea here" in ln]
+    check(said and all("To answer in Chat: orch chat reply" in ln and "orch relay send ph_" not in ln for ln in said),
+          f"the helper's prompt does not name the one way to answer in Chat: {said[-1][-400:] if said else said}")
+    check(any(x.startswith('You asked: "E1 Lea here') and "Answer from Fernscout" in x for x in texts(tab)),
+          f"Lea's tablet did not get the answer with her question: {texts(tab)[:5]}")
 
     t = e.orchj(M, "ticket", "new", "E: plant report")["id"]
     mid, ft = _hand_over(n, t, "E write the plant report", "Write it")
@@ -426,7 +439,7 @@ def flow_e(e):
     n.tick(M)
     check(any(h.startswith("Message from Fernscout: Finished: E write the plant report") for h in _hist(n.ticket(M, t))),
           f"the result did not go back to Management: {_hist(n.ticket(M, t))[-5:]}")
-    return "Lea's text answered on her phone only; her answer refused, Max's counts; the result went back to Management"
+    return "Lea's text answered on her devices only, with the question; her answer refused, Max's counts; the result went back to Management"
 
 
 @scenario("MSG-F", local_only=True)
@@ -520,10 +533,20 @@ def flow_f(e):
     row = [m for m in n.thread(M, F) if m["id"] == mid]
     check(row and _state(row[0]) == "Finished", f"Management's conversation does not say Finished after the new start: {row}")
     # 4. no phone is paired with Personal: a message "to the phones" reaches nobody
+    # (ORCH-2550: it was told "Message sent to the phones.")
+    line = "No phone is paired with this workspace, so no phone got this {}. To pair one: ask your admin"
     rc, out, err = e.orch(P, "relay", "send", "phones", "F4 hello phone", by="agent:e2e", ok=False)
-    notes += known(e, "Message sent to the phones." not in out, "ORCH-2550",
-                   "a workspace with no paired phone is told its message was sent to the phones")
-    return "offline: waits, in order; relay down: Not sent yet, then once; dead helper: person told, Management hears Not started, result after a new start" + notes
+    check(rc == 0 and out.startswith(line.format("message")) and "Message sent to the phones." not in out,
+          f"with no paired phone, Personal is not told that no phone got its message: {rc} {out[:200]!r} {err[:200]!r}")
+    tp = e.orchj(P, "ticket", "new", "F: a question with no phone")["id"]
+    rc, out, err = e.orch(P, "ask", tp, "F4 go on?", "--option", "Yes", "--option", "No", "--recommend", "Yes", "--phone",
+                          by="agent:e2e", ok=False)
+    check(rc == 0 and line.format("question") in out, f"ask --phone with no paired phone: {rc} {out[:300]!r} {err[:200]!r}")
+    recent = next(b for b in e.orchj(P, "relay", "view")["blocks"] if b.get("title") == "Recent messages")
+    row = [it for it in recent["items"] if "F4 hello phone" in (it.get("subtitle") or "")]
+    check(row and any(c.get("label") == "No phone is paired" for c in row[0].get("chips") or []),
+          f"the Relay tab does not say that no phone got it: {row}")
+    return "offline: waits, in order; relay down: Not sent yet, then once; dead helper: person told, Management hears Not started, result after a new start; no phone paired: said in one line" + notes
 
 
 @scenario("MSG-G", local_only=True)
@@ -584,11 +607,14 @@ def flow_g(e):
     check(any("Finished" in v for k, v in chips.items() if "G3 sort the list" in k), f"the Relay tab does not say the hand-over is finished: {chips}")
     check(any(str(c).startswith("Passed on to") for k, v in chips.items() if "G1 the first message" in k for c in v),
           f"the Relay tab does not say where G1 went: {chips}")
-    result_text = [m for m in mth if "Finished: G3 sort the list" in str(m.get("text"))]
-    notes += known(e, bool(result_text), "ORCH-2549", "the result's own text is on the ticket and in Show updates, not in the conversation")
-    notes += known(e, "status" in fby[m3] or "note" in fby[m3] and "decide" not in str(fby[m3].get("note", "")), "ORCH-2549",
-                   "the receiver's conversation does not say what became of a task it got")
-    return "text, answer, file, hand-over and result file on both sides, in order, each with what happened to it" + notes
+    # ORCH-2549: the result's own words are in both conversations, and Fernscout's says what became of the task
+    for name, th in (("Management", mth), ("Fernscout", fth)):
+        res = [k for k, m in enumerate(th) if str(m.get("text", "")).startswith("Finished: G3 sort the list")]
+        check(len(res) == 1 and res[0] > [m["id"] for m in th].index(m3),
+              f"{name}'s conversation does not show the result's text after the task: {res}")
+    check(_state(fby[m3]) == "Finished" and "went back to Management" in str(fby[m3]["task"].get("note")),
+          f"Fernscout's conversation does not say what became of the task it got: {fby[m3]}")
+    return "text, answer, file, hand-over, result text and result file on both sides, in order, each with what happened to it" + notes
 
 
 @scenario("MSG-SIM", local_only=True)

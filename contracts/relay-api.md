@@ -67,8 +67,9 @@ No new route, no new field: a receipt is an ordinary `text` message the receivin
 with `body.update.kind = "ack"` and `reply_to` = the id of the message it is about (message.schema.json, unchanged).
 
 - `body.text` is one of the fixed lines `Passed on to <KEY>` (`<KEY>` = the receiver's ticket key, e.g. `ORCH-1194`),
-  `Passed on to Chat`, `Passed on to a ticket` (a ticket without a key) or `Delivered` (it is there and waits for the
-  receiver's person: a `delegate` or `start` that needs an allow). No title, no content of the message goes back.
+  `Passed on to Chat`, `Passed on to a ticket` (a ticket without a key) or `Delivered` (it is there: a `delegate` or
+  `start` that waits for the receiver's person to allow it, or, ORCH-2549, one a standing allow lets through with no
+  question). No title, no content of the message goes back.
 - A text about a ticket carries `ticket` (the receiver's own ticket, the sender's rule for every message) and `key`;
   one that went to Chat carries `body.general: true` and no `ticket`.
 - At most one receipt per message. A receipt is an update: it is never passed on to a ticket and never answered

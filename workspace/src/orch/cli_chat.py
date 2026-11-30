@@ -90,7 +90,9 @@ def dispatch(args, root: Path) -> bool:
         r = chat.make_ticket(root, args.message_id, args.title, who)
         _out(args, r, r["key"])
     elif args.sub == "reply":
-        if not tickets.agent_tool():
+        # ORCH-2551: a helper in an orch run whose tool orch does not know is still the helper (R1.5): this
+        # is the one way to answer in Chat, so it must work for any agent command
+        if not tickets._helper_tool():
             raise Refused("Only the helper answers with this. Write in Chat from the dashboard.")
         refs = [
             {"kind": k, {"ticket": "key", "reference": "url", "proposal": "title"}.get(k, "path"): v}
