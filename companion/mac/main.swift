@@ -209,6 +209,10 @@ func selftest() -> Int32 {
     run("idle stays idle", [(0, nil), (100, nil)], [false, false], .idle)
     failed += updaterSelftest()
     failed += meetingsSelftest()
+    for (u, want) in [("https://t.example/", "https://t.example/v1/health"), ("https://t.example/api", "https://t.example/api/v1/health"),
+                      ("http://t.example", nil), ("https://user@t.example", nil), ("nonsense", nil)] as [(String, String?)] {
+        if healthURL(u)?.absoluteString != want { failed += 1; print("FAIL healthURL(\(u))") }
+    }
     failed += transcribeSelftest()
     print(failed == 0 ? "selftest passed" : "selftest FAILED: \(failed)")
     return failed == 0 ? 0 : 1
@@ -873,6 +877,12 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         return m
     }()
     let transcriptWindow = TranscriptWindow()
+    lazy var check: CheckCard = {
+        let c = CheckCard()
+        c.run = { [weak self] done in guard let self else { return }; runChecks(home: self.watcher.home, done: done) }
+        c.onFix = { [weak self] id in if id == "permissions" { self?.setup.show() } }
+        return c
+    }()
     let meetingsAnchor = NSMenuItem.separator()
     var meetingItems: [NSMenuItem] = []
 
@@ -957,6 +967,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     }
     @objc func menuJoined() { watcher.someoneJoined() }
     @objc func menuSetup() { setup.show() }
+    @objc func menuCheck() { check.show() }
     @objc func menuPick() { showPick() }
     func showPick() {
         guard let u = watcher.home.unpicked().first else { return }
@@ -1021,6 +1032,9 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         menu.addItem(tryAgainItem)
         menu.addItem(meetingsAnchor)  // recent meetings go right below it
         menu.addItem(wsAnchor)  // the workspace rows go right above it
+        let checkItem = NSMenuItem(title: "Check connection", action: #selector(menuCheck), keyEquivalent: "")
+        checkItem.target = self
+        menu.addItem(checkItem)
         let perm = NSMenuItem(title: "Permissions…", action: #selector(menuSetup), keyEquivalent: "")
         perm.target = self
         menu.addItem(perm)
@@ -1133,6 +1147,29 @@ if let i = args.firstIndex(of: "--render-ready"), i + 1 < args.count {
     let r = ReadyCard()
     r.tickets = { _, _, done in done([]) }
     exit(r.render(m, workspace: "Pilatus", to: args[i + 1]) ? 0 : 1)
+}
+// Support and review: the connection check as text (and as a picture with a path): --check-connection [out.png]
+if let i = args.firstIndex(of: "--check-connection") {
+    _ = NSApplication.shared
+    var lines: [CheckLine]?
+    runChecks(home: Home()) { lines = $0 }
+    while lines == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    for l in lines! { print("\(l.ok ? "ok  " : "FIX ") \(l.title): \(l.detail)") }
+    if i + 1 < args.count {
+        let c = CheckCard()
+        c.run = { done in done(lines!) }
+        c.show()
+        if let p = c.panel, let v = p.contentView {
+            p.orderOut(nil)
+            v.appearance = NSAppearance(named: .darkAqua)
+            v.layoutSubtreeIfNeeded()
+            if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                v.cacheDisplay(in: v.bounds, to: rep)
+                _ = rep.representation(using: .png, properties: [:]).map { FileManager.default.createFile(atPath: args[i + 1], contents: $0) }
+            }
+        }
+    }
+    exit(0)
 }
 // Tests and support: one round of meetings (transcript.md, delivery to the chosen ticket), then the list as text.
 if args.contains("--deliver-once") {

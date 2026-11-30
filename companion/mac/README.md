@@ -32,6 +32,9 @@ was chosen on the card (or "Make a new ticket after the call") orch puts the tra
 `orch workspace companion deliver` / `new-ticket` (secret scan, once per recording; `delivered.json` records it).
 When a transcript becomes ready the "Transcript ready" card (draft C) shows Recorded / Delivered / Ticket and
 offers Open, Put on a ticket… and Make a ticket while it has none (`--render-ready out.png` draws it).
+"Check connection" (menu) shows four lines without recording or starting anything: orch on this Mac, Microphone
+and call sound, the transcription service (one GET of its `/v1/health`, no key), and each workspace that takes
+meetings; `--check-connection [out.png]` prints them (and draws the card).
 `--deliver-once` runs one such round and prints each meeting (tests and support).
 
 Step 3 job: everyone agrees. When a call starts it asks "Record this call in Teams?" (a small window at the top

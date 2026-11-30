@@ -561,3 +561,185 @@ final class ReadyCard: NSObject, NSSearchFieldDelegate {
 
     func close() { panel?.close(); panel = nil; page = nil; search = nil; results = nil }
 }
+
+// MARK: - Check connection (draft C screen 7)
+
+/// One line of the check: a mark, the words, and a fix the person can click.
+struct CheckLine: Equatable {
+    let ok: Bool
+    let title: String
+    let detail: String
+    var fix: String? = nil  // a button title
+    var fixId: String? = nil  // permissions | open-orch | retry
+}
+
+/// Health address of a transcription service (no key is sent: contracts/transcription-api.md `/v1/health`).
+func healthURL(_ service: String) -> URL? {
+    guard var c = URLComponents(string: service), c.scheme == "https", c.host != nil, c.user == nil else { return nil }
+    c.path = (c.path.hasSuffix("/") ? String(c.path.dropLast()) : c.path) + "/v1/health"
+    c.query = nil
+    c.fragment = nil
+    return c.url
+}
+
+/// Runs the four looks: orch on this Mac, the two Mac permissions, the transcription service, each workspace that
+/// takes meetings. Nothing is recorded or started; the service gets one GET of its health address, no key, no audio.
+func runChecks(home: Home, done: @escaping ([CheckLine]) -> Void) {
+    let services = home.services()
+    let names = home.names()
+    let taking = home.wantedIds().compactMap { names[$0] }
+    DispatchQueue.global().async {
+        var out: [CheckLine] = []
+        var listed: [WorkspaceRow] = []
+        if let orch = findOrch() {
+            let a = runOrch(orch, ["list"], timeout: 10)
+            if let j = a.json, let d = try? JSONSerialization.data(withJSONObject: j), let rows = parseWorkspaceList(d) {
+                listed = rows
+                out.append(CheckLine(ok: true, title: "orch on this Mac", detail: "answers · \(rows.count) \(rows.count == 1 ? "workspace" : "workspaces")"))
+            } else {
+                out.append(CheckLine(ok: false, title: "orch on this Mac",
+                                     detail: a.unknownCommand ? "too old for orch Companion: update orch" : "did not answer"))
+            }
+        } else {
+            out.append(CheckLine(ok: false, title: "orch on this Mac", detail: "not installed"))
+        }
+        let mic = microphoneAllowed()
+        let sound = UserDefaults.standard.bool(forKey: "askedCallSound")
+        out.append(CheckLine(ok: mic && sound, title: "Microphone and call sound",
+                             detail: mic && sound ? "allowed" : !mic ? "the microphone is not allowed" : "call sound not asked yet",
+                             fix: mic && sound ? nil : "Permissions…", fixId: "permissions"))
+        if let s = services.values.first, let u = healthURL(s.url) {
+            var req = URLRequest(url: u, timeoutInterval: 6)
+            req.setValue("orch-companion/\(version)", forHTTPHeaderField: "User-Agent")
+            let sem = DispatchSemaphore(value: 0)
+            var ok = false
+            URLSession(configuration: .ephemeral).dataTask(with: req) { _, r, _ in
+                ok = (r as? HTTPURLResponse)?.statusCode == 200
+                sem.signal()
+            }.resume()
+            _ = sem.wait(timeout: .now() + 8)
+            out.append(CheckLine(ok: ok, title: "Transcription service", detail: ok ? "reachable" : "not reachable now"))
+        } else {
+            out.append(CheckLine(ok: false, title: "Transcription service",
+                                 detail: "no workspace hands one over yet: turn on Meetings in a workspace"))
+        }
+        if taking.isEmpty {
+            out.append(CheckLine(ok: false, title: "Workspaces", detail: "none takes meetings yet"))
+        } else {
+            let words = taking.map { n -> String in
+                let r = listed.filter { $0.name == n }
+                return r.count == 1 ? "\(n): answers" : "\(n): not found in orch"
+            }
+            let all = taking.allSatisfy { n in listed.filter { $0.name == n }.count == 1 }
+            out.append(CheckLine(ok: all, title: "Workspaces", detail: words.joined(separator: " · ")))
+        }
+        DispatchQueue.main.async { done(out) }
+    }
+}
+
+final class CheckCard: NSObject {
+    var panel: CardWindow?
+    var onFix: ((String) -> Void)?
+    var run: ((@escaping ([CheckLine]) -> Void) -> Void)?
+
+    func show() {
+        close()
+        let p = CardWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 160),
+                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.level = .floating
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.hidesOnDeactivate = false
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.onEscape = { [weak self] in self?.close() }
+        let bg = NSVisualEffectView()
+        bg.material = .hudWindow
+        bg.state = .active
+        bg.blendingMode = .behindWindow
+        bg.wantsLayer = true
+        bg.layer?.cornerRadius = 16
+        bg.layer?.masksToBounds = true
+        p.contentView = bg
+        panel = p
+        fill(nil)
+        if let screen = NSScreen.main {
+            let f = screen.visibleFrame
+            p.setFrameTopLeftPoint(NSPoint(x: f.maxX - 392, y: f.maxY - 8))
+        }
+        p.orderFrontRegardless()
+        again()
+    }
+
+    @objc func again() { fill(nil); run? { [weak self] lines in self?.fill(lines) } }
+
+    func fill(_ lines: [CheckLine]?) {
+        guard let p = panel, let bg = p.contentView else { return }
+        bg.subviews.forEach { $0.removeFromSuperview() }
+        let head = NSTextField(labelWithString: "ORCH COMPANION")
+        head.font = .systemFont(ofSize: 10, weight: .semibold)
+        head.textColor = .secondaryLabelColor
+        let title = NSTextField(labelWithString: "Check connection")
+        title.font = .boldSystemFont(ofSize: 14)
+        let good = lines?.filter(\.ok).count ?? 0
+        let sub = NSTextField(labelWithString: lines.map { "\(good) of \($0.count) are fine. Nothing was recorded or started." }
+                              ?? "Looking…")
+        sub.textColor = .secondaryLabelColor
+        var rows: [NSView] = [head, title, sub]
+        for (i, l) in (lines ?? []).enumerated() {
+            let mark = NSImageView(image: NSImage(systemSymbolName: l.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill",
+                                                  accessibilityDescription: l.ok ? "fine" : "needs a look")!)
+            mark.contentTintColor = l.ok ? .systemGreen : .systemRed
+            let t = NSTextField(labelWithString: l.title)
+            t.font = .systemFont(ofSize: 13, weight: .semibold)
+            let d = NSTextField(wrappingLabelWithString: l.detail)
+            d.font = .systemFont(ofSize: 11)
+            d.textColor = .secondaryLabelColor
+            var col: [NSView] = [t, d]
+            if let f = l.fix {
+                let b = NSButton(title: f, target: self, action: #selector(fix(_:)))
+                b.tag = i
+                b.controlSize = .small
+                col.append(b)
+            }
+            let c = NSStackView(views: col)
+            c.orientation = .vertical
+            c.alignment = .leading
+            c.spacing = 2
+            let r = NSStackView(views: [mark, c])
+            r.alignment = .top
+            rows.append(r)
+        }
+        let again = NSButton(title: "Check again", target: self, action: #selector(again))
+        let done = NSButton(title: "Done", target: self, action: #selector(closeIt))
+        done.keyEquivalent = "\r"
+        done.bezelColor = .controlAccentColor
+        let bar = NSStackView(views: [again, done])
+        bar.distribution = .fillEqually
+        rows.append(bar)
+        current = lines ?? []
+        let s = NSStackView(views: rows)
+        s.orientation = .vertical
+        s.alignment = .leading
+        s.spacing = 10
+        s.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        s.translatesAutoresizingMaskIntoConstraints = false
+        bg.addSubview(s)
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.widthAnchor.constraint(equalToConstant: 348).isActive = true
+        NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo: bg.leadingAnchor),
+                                     s.topAnchor.constraint(equalTo: bg.topAnchor),
+                                     s.widthAnchor.constraint(equalToConstant: 380)])
+        bg.layoutSubtreeIfNeeded()
+        let h = s.fittingSize.height
+        p.setFrame(NSRect(x: p.frame.minX, y: p.frame.maxY - h, width: 380, height: h), display: true)
+    }
+
+    private var current: [CheckLine] = []
+    @objc private func fix(_ b: NSButton) {
+        guard b.tag < current.count, let id = current[b.tag].fixId else { return }
+        onFix?(id)
+    }
+    @objc private func closeIt() { close() }
+    func close() { panel?.close(); panel = nil }
+}
