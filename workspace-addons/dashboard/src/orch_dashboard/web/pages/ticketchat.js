@@ -32,7 +32,6 @@ function tcRow(r) {
   const unread = tcUnread(r), last = clean(r.last?.summary || '') || chatPreview(tcPlain(r.last?.text));
   return h('button', {type:'button', className:'chat-list-row', 'data-chat-action':'select-ticket', 'data-id':r.id, 'data-key':'row-' + r.id,
     'aria-current':chatUi.open === r.id ? 'true' : null},
-    h('span', {className:'avatar chat-avatar chat-ticket-pic', 'aria-hidden':'true'}, iconEl('ticket')),
     h('span', {className:'chat-row-text'}, chatText('strong', '', r.title || r.key),
       // approved draft A (ORCH-2538): the key and where it stands, then the last message, as on the phone
       h('small', {className:'chat-row-preview'}, r.key ? r.key + ' · ' : '',
@@ -109,7 +108,7 @@ function tcLineShell(item, previous, g, ...body) {
   const named = !grouped && (!who.mine || who.typed);
   return h('article', {className:'thread-line msg-row' + (who.mine ? ' mine' : '') + (grouped ? ' cont' : ''), 'data-key':'message-' + item.key, 'data-message-id':e.id || null, tabindex:'-1'},
     chatAvatar(who.mine ? (who.typed || 'You') : who.member || (who.name === CHAT_HELPER ? 'Helper' : who.name), !!who.helper),
-    h('div', {className:'msg-bubble' + (item.kind === 'question' && body.some(b => b?.attrs?.['data-question'] || b?.dataset?.question) ? ' card' : '')},
+    h('div', {className:'msg-bubble' + (item.kind === 'question' && body.some(b => b?.attrs?.['data-question'] || b?.dataset?.question) ? ' is-card' : '')},
       named ? h('div', {className:'thread-line-head msg-from', 'data-key':'who-' + item.key}, label, who.ws ? chatText('span', 'chat-ws-label meta', who.ws) : null) : null,
       ...body,
       chatText('span', 'msg-time', [e.via === 'phone' ? 'from your phone' : '', tcWhen(e.at, true)].filter(Boolean).join(' · '))));

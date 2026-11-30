@@ -528,7 +528,7 @@ function chatComposer(g) {
 }
 // The box host: the composer fills it after drawing. Without the kit (a shared copy, tests) a plain form does the same.
 function chatBox(id, o) {
-  if (window.UI?.composer && typeof mounts === 'object') return h('div', {className:'chat-box-host', 'data-chat-box':id, 'data-key':'chat-box-' + id + (o.blocked ? '-blocked' : ''),
+  if (window.UI?.composer && typeof mounts === 'object') return h('div', {className:'chat-box-host' + (o.layout === 'row' ? ' composer-pill' : ''), 'data-chat-box':id, 'data-key':'chat-box-' + id + (o.blocked ? '-blocked' : ''),
     'data-label':o.label, 'data-attach':o.attach ? 'yes' : 'no', 'data-max':String(o.max || 2000), 'data-blocked':o.blocked ? 'yes' : 'no', 'data-layout':o.layout || null});
   const draft = chatUi.drafts[id] || '', sending = chatUi.sending.has(id);
   return h('form', {className:'chat-compose', 'data-key':'form-' + id},
