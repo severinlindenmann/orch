@@ -1,6 +1,6 @@
-"""ORCH-2538 (message-standard.md §5.5): an Always this workspace gave another workspace can be taken back, by a
-person only. It stays in the file for the history, its token is gone, and the next task from that workspace asks
-the person again. The chat info reads the standing Always per contact, never a token."""
+"""ORCH-2538 (message-standard.md §5.5): an Always this workspace gave another workspace can be taken back,
+by a person only. It stays in the file for the history, its token is gone, and the next task from that
+workspace asks the person again. The chat info reads the standing Always per contact, never a token."""
 
 from __future__ import annotations
 

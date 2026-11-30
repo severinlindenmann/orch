@@ -360,6 +360,16 @@ def _save_allows(root: Path, a: dict) -> None:
     net.write_json(_allows_path(root), a, True)
 
 
+def _edit_allows(root: Path, fn):
+    """Every read-modify-write of allows.json under one lock (never the inbox lock: a pull may hold that
+    one), so a give, a use or a received allow never undoes a Take back made in between. Gives fn's value."""
+    with locked(root, name="allows.lock"):
+        a = allows(root)
+        out = fn(a)
+        _save_allows(root, a)
+        return out
+
+
 def _check_id(mid: str) -> str:
     if not re.fullmatch(r"m_[a-z0-9]{16}", mid):
         raise Refused(f"{mid} is not a message id (m_ and 16 letters or digits).")
@@ -409,16 +419,16 @@ ALLOW_KINDS = ("delegate", "start")
 
 def take_back_allow(root: Path, peer: str, kind: str | None, by: str, via: str) -> dict:
     """Take back every standing Always (mode permanent) this workspace gave `peer` for `kind` (both kinds when
-    None): kept with taken_back_at / taken_back_by, its token removed, so `allowed` and may_give_tasks no longer
-    match it and the next task from that workspace asks the person again. A person's own action (the caller
-    checks). Work already running keeps running. Nothing to take back is refused."""
+    None): kept with taken_back_at / taken_back_by, its token removed, so `allowed` and may_give_tasks no
+    longer match it and the next task from that workspace asks the person again. A person's own action (the
+    caller checks). Work already running keeps running. Nothing to take back is refused."""
     kinds = ALLOW_KINDS if kind is None else (kind,)
     if any(k not in ALLOW_KINDS for k in kinds):
         raise Refused("Take back is for delegate (give tasks) or start (start work).")
     at = tickets.now()
     gone: list[str] = []
-    with locked(root, name="allows.lock"):  # never the inbox lock: a pull may hold that one
-        a = allows(root)
+
+    def take(a):
         for g in a["given"]:
             if (
                 isinstance(g, dict)
@@ -430,9 +440,10 @@ def take_back_allow(root: Path, peer: str, kind: str | None, by: str, via: str) 
                 g["taken_back_at"], g["taken_back_by"], g["taken_back_via"] = at, by, via
                 g["token"] = ""
                 gone.append(g["kind"])
-        if not gone:
-            raise Refused(f"{name_of(root, peer)} has no Always here to take back.")
-        _save_allows(root, a)
+
+    _edit_allows(root, take)
+    if not gone:
+        raise Refused(f"{name_of(root, peer)} has no Always here to take back.")
     return {"peer": peer, "kinds": sorted(set(gone)), "taken_back_at": at, "by": by}
 
 
@@ -478,9 +489,7 @@ def give_allow(
     if key:
         body["key"] = key
     # save the allow first: a second attempt (slow relay, stale lock) must see it and not give another
-    a = allows(root)
-    a["given"].append(entry)
-    _save_allows(root, a)
+    _edit_allows(root, lambda a: a["given"].append(entry))
     from orch import msgtrust
 
     # marked as a person's action only when a person gave it (answered_by is proven; the CLI only at a
@@ -490,9 +499,11 @@ def give_allow(
         with msgtrust.as_person(person):
             out = _message(root, msg["from"], "allow", body, reply_to=mid)
     except Refused:  # the relay said no: nothing was given
-        a = allows(root)
-        a["given"] = [g for g in a["given"] if g.get("token") != token]
-        _save_allows(root, a)
+
+        def drop(a):
+            a["given"] = [g for g in a["given"] if g.get("token") != token]
+
+        _edit_allows(root, drop)
         raise
     if (atid := _allow_ticket(root, mid)) is not None:  # allowed from any surface: the question is settled
         who = who if who else "someone"
@@ -513,11 +524,12 @@ def give_allow(
 
 
 def _use_once(root: Path, msg: dict) -> None:
-    a = allows(root)
-    for g in a["given"]:
-        if g.get("message_id") == msg["id"]:
-            g["used"] = True
-    _save_allows(root, a)
+    def use(a):
+        for g in a["given"]:
+            if g.get("message_id") == msg["id"]:
+                g["used"] = True
+
+    _edit_allows(root, use)
 
 
 def _received_token(root: Path, peer: str, kind: str, key: str | None) -> str | None:
@@ -1245,7 +1257,7 @@ def send_text(
     if note:
         msg["view_note"] = note
     if update in PHONE_CHAT_UPDATES and ticket and to_phone:
-        # before remember(): the line is part of what the phone already has, so no second quiet snapshot follows
+        # before remember(): the line is part of what the phone has, so no second quiet snapshot follows
         _record_phone_update(root, ticket, text, msg)
     if update and ticket and to_phone and not isinstance(view, dict):  # a light update follows nothing new
         phone_view.remember(root, ticket, to)
@@ -1278,10 +1290,10 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
         return None
 
 
-# The updates the phone shows as bubbles in a ticket chat (message-standard.md §8: message result / update). Each
-# one sent to the phones is also a chat line of the ticket, with the message id as the line id, so the
-# dashboard's ticket chat shows the same messages as the phone (ORCH-2538) and the phone shows it once (it skips
-# a chat line whose id it already has as a relay message).
+# The updates the phone shows as bubbles in a ticket chat (message-standard.md §8: message result / update).
+# Each one sent to the phones is also a chat line of the ticket, with the message id as the line id, so the
+# dashboard's ticket chat shows the same messages as the phone (ORCH-2538) and the phone shows it once (it
+# skips a chat line whose id it already has as a relay message).
 PHONE_CHAT_UPDATES = ("result", "failure", "stopped")
 
 
@@ -2642,11 +2654,12 @@ def _to_waiting_agent(root: Path, tid: str, q: dict, by: str) -> None:
 def _store_allow(root: Path, msg: dict) -> str:
     b = msg["body"]
     if b.get("mode") == "permanent":
-        a = allows(root)
-        a["received"].append(
-            {"token": b["token"], "peer": msg["from"], "kind": b["kind"], "key": b.get("key")}
+        _edit_allows(
+            root,
+            lambda a: a["received"].append(
+                {"token": b["token"], "peer": msg["from"], "kind": b["kind"], "key": b.get("key")}
+            ),
         )
-        _save_allows(root, a)
         return "permanent allow saved"
     return "one-time allow (nothing to keep)"
 

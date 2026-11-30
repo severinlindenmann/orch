@@ -1,6 +1,6 @@
-"""ORCH-2538: what the phone shows as a bubble in a ticket chat (a result, failure or stopped update) is also a
-chat line of the ticket, so the dashboard's ticket chat and chat list show the same messages as the phone. One
-line per message id; the phone skips a chat line whose id it already has. Questions answered in the
+"""ORCH-2538: what the phone shows as a bubble in a ticket chat (a result, failure or stopped update) is
+also a chat line of the ticket, so the dashboard's ticket chat and chat list show the same messages as the
+phone. One line per message id; the phone skips a chat line whose id it already has. Questions answered in the
 workspace close on the phone with the place words of message-standard.md §6.2."""
 
 import contextlib
@@ -16,7 +16,9 @@ PHONE = "ph_iphone0001"
 
 @pytest.fixture
 def conn(proj, run, rel):
-    rel.snapshot["workspaces"]["phones"] = [{"id": PHONE, "name": "iPhone", "online": True, "last_seen": None}]
+    rel.snapshot["workspaces"]["phones"] = [
+        {"id": PHONE, "name": "iPhone", "online": True, "last_seen": None}
+    ]
     assert run("relay", "connect", rel.url, "--workspace", WS, "--token", rel.token)[0] == 0
     return rel
 

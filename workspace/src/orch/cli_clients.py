@@ -777,7 +777,11 @@ def run_contacts(args, root: Path, out) -> None:
     elif sub == "take-back":
         via = tickets.PERSON_VIA if msgtrust.require_person_via("taking back an Always", root, by) else "cli"
         r = relay.take_back_allow(root, relay.resolve(root, args.peer), getattr(args, "kind", None), by, via)
-        out(args, r, f"Taken back. {relay.name_of(root, r['peer'])} asks you again before it gives you a task here.")
+        out(
+            args,
+            r,
+            f"Taken back. {relay.name_of(root, r['peer'])} asks you again before it gives you a task here.",
+        )
     elif sub == "unsigned":
         return run_unsigned_switch(args, root, out)
     elif sub == "refused":

@@ -2112,6 +2112,19 @@ button.gtree-row:hover{background:var(--surface-2)}
 .thread-line-head .meta{font-size:12px;font-weight:400}
 .thread-line-text{font-size:14px;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere}
 .thread-line>.thread-line-body{min-width:0;max-width:72ch;display:grid;gap:var(--s1)}
+/* Message fold (ORCH-2538, approved draft A, message-standard.md §4.4): a long message shows its writer's summary
+   first (.msg-summary), then about 12 lines of the message (.msg-fold, cut with a soft edge) and one Details row
+   (.msg-fold-more: the label and how long it reads). Open shows all of it in place (.msg-fold.open, "Show less");
+   on a wide chat the dashboard opens it in the right pane instead (.msg-reader). Gallery: Message fold. */
+.msg-summary{font-size:14px;line-height:20px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
+.msg-fold{max-height:240px;overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,var(--ink) 75%,transparent);mask-image:linear-gradient(to bottom,var(--ink) 75%,transparent)}
+.msg-fold.open{max-height:none;overflow:visible;-webkit-mask-image:none;mask-image:none}
+.msg-fold-more{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);width:100%;min-height:var(--touch,44px);padding:var(--s1) 0;border:0;border-top:1px solid var(--border);background:none;color:var(--brand);font:inherit;font-size:14px;font-weight:600;text-align:left;cursor:pointer}
+.msg-fold-more .meta{font-weight:400}
+.msg-fold-more:focus-visible{outline:2px solid var(--focus,var(--brand));outline-offset:2px;border-radius:4px}
+.msg-reader{display:grid;gap:var(--s3);align-content:start;min-width:0}
+.msg-reader-head{display:flex;align-items:center;justify-content:space-between;gap:var(--s3)}
+.msg-reader-body{overflow-wrap:anywhere}
 /* Messenger parts (ORCH-2171, lane chat-messenger option A): the day line between days, a file card under a message,
    the line under your own message that says what happened to it, and the status dot on a picture. */
 .day-line{display:flex;align-items:center;gap:var(--s3);color:var(--text-muted);font-size:12px;line-height:16px}
