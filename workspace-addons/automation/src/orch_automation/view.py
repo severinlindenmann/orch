@@ -636,6 +636,7 @@ def roles_table(root: Path, tickets: list[dict]) -> dict | None:
     return {
         "type": "table",
         "title": "What repeats found",
+        "compact": True,
         "columns": [
             {"key": "role", "label": "Runs by itself", "type": "text"},
             {"key": "runs", "label": "Runs", "type": "text"},
@@ -776,10 +777,10 @@ def build(root: Path, now: datetime | None = None) -> dict:
         )
 
     recent = []  # Recent starts: one line each (ORCH-537), ticket, when, how it ended
-    events_ = [(parse(r["at"]), r, None) for r in runs[-5:]] + [
+    events_ = [(parse(r["at"]), r, None) for r in runs[-20:]] + [
         (at, None, t) for at, t in _started(tickets, runs, load_state(root))
     ]
-    for _at, r, started in sorted(events_, key=lambda e: e[0], reverse=True)[:5]:
+    for _at, r, started in sorted(events_, key=lambda e: e[0], reverse=True):
         if started:
             recent.append(
                 {
@@ -808,6 +809,18 @@ def build(root: Path, now: datetime | None = None) -> dict:
         }
         if r["ticket"] in by_id:
             row["link"] = r["ticket"]
+        recent.append(row)
+    # the same line again and again (a repeat that ran three times in one minute) is one line with a count
+    folded: list[tuple[dict, int]] = []
+    for row in recent:
+        if folded and folded[-1][0] == row:
+            folded[-1] = (row, folded[-1][1] + 1)
+        else:
+            folded.append((row, 1))
+    recent = []
+    for row, n in folded[:5]:
+        if n > 1:
+            row["cells"]["ticket"] = f"{row['cells']['ticket']} \u00d7{n}"
         recent.append(row)
     if waiting_hooks:
         blocks.append(

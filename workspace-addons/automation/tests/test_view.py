@@ -830,3 +830,28 @@ def test_calendar_and_notice_name_their_zone(ws, set_tz, monkeypatch, here, now,
     (week,) = blocks(v, "calendar")
     assert week["meta"] == meta
     assert v["notice"] == notice
+
+
+def test_identical_recent_starts_fold_into_one_line_with_a_count(ws):
+    """The same repeat ending the same way in the same minute is one line, 'x3' (ORCH-2629)."""
+    add_ticket(ws, "t_wake009", title="Same", waiting_on={"kind": "time", "until": "2026-11-04T08:00:00Z"})
+    run = {"at": "2026-11-04T08:00:00Z", "ticket": "t_wake009", "exit": 0, "took": 60}
+    runs_ = [dict(run), dict(run), dict(run)]
+    import orch_automation.view as vw
+
+    orig = vw._runs
+    vw._runs = lambda root: runs_
+    try:
+        v = build(ws, T(9))
+    finally:
+        vw._runs = orig
+    rows = blocks(v, "table", "Recent starts")[0]["rows"]
+    assert len(rows) == 1 and rows[0]["cells"]["ticket"].endswith(" ×3")
+
+
+def test_what_repeats_found_is_compact_so_no_heading_is_pushed_out():
+    import inspect
+
+    import orch_automation.view as vw
+
+    assert '"compact": True' in inspect.getsource(vw.roles_table)
