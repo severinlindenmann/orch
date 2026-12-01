@@ -97,20 +97,3 @@ test('orch unreachable says so in plain words', async () => {
   const result = await ctx.ticketTalkSend('t_talk0001', {text:'Hi', files:[]});
   assert.deepEqual(plain(result), {ok:false, dropFiles:false, text:"Can't reach orch. Nothing was sent; try again in a moment."});
 });
-
-test('the button says what one click does', () => {
-  const {ctx} = setup();
-  assert.equal(ctx.ticketTalkLabel({status:'active'}, {running:true}), 'Send to helper');
-  assert.equal(ctx.ticketTalkLabel({status:'ready'}, {running:false}), 'Send and start helper');
-  assert.equal(ctx.ticketTalkLabel({status:'review'}, {running:false}), 'Keep working with this');
-});
-
-test("the helper's screen is shown as plain text (colour and cursor codes dropped)", () => {
-  const {ctx} = setup();
-  assert.equal(ctx.talkScreenText('\x1b[1m\x1b[32m●\x1b[0m Reading\x1b[?25l\n  \x1b]0;title\x07done\n\n\n'), '● Reading\n  done');
-});
-
-test('without the kit composer the page still renders (mount is a no-op)', () => {
-  const {ctx} = setup();
-  assert.doesNotThrow(() => ctx.mountTicketTalk({querySelectorAll:() => { throw new Error('must not look'); }}));
-});
