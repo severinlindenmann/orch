@@ -8,12 +8,7 @@
 .home-columns .home-message .btn{align-self:flex-start}
 .message-field{display:grid;gap:8px;margin:16px 0}
 .message-field input,.message-field textarea{width:100%;min-height:44px}
-.skeleton-heading,.skeleton-line{border-radius:6px;background:var(--surface-3);animation:home-shimmer 1.8s ease-in-out infinite}
-.skeleton-heading{height:28px;width:45%;margin:20px 0 28px}
-.skeleton-card{padding:20px;display:grid;gap:20px;min-height:160px}
-.skeleton-card.question{min-height:230px}.skeleton-line{height:18px}.skeleton-line.short{width:60%}
 #connection{flex-wrap:wrap}#connection details{max-width:100%}#connection summary{display:flex;align-items:center;cursor:pointer}
-@keyframes home-shimmer{50%{opacity:.45}}
 .home-section>h2{font-size:14px;margin:0 0 12px}
 /* Inline padding: a 44 px touch target that never stretches the line (no gap under a title, no tall meta line). */
 .home-columns .ticket-title a{text-decoration:none;padding:12px 0}
