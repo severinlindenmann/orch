@@ -119,6 +119,14 @@ Say in the no option where the step would run; a bare yes and no is refused. Nev
 production machine the owner listed, `orch config get workspace.protected_machines`) for a test: offer CI or a
 throwaway server. Wait for the answer. A yes marks the step won't do by itself; never tick or reopen it yourself.
 
+**iOS builds**
+
+When `orch config get workspace.ios_builds` says `ci`, never start an iOS Simulator or an Xcode build
+(`xcodebuild`, `xcrun simctl boot`, the Simulator app) on this computer, also not through a script: it overloads
+the computer the other helpers work on. Push your branch and let the project's CI workflow build and test the
+app, then read its result; for how a screen looks, read the code and the screenshots that exist. orch refuses such
+a command and names the workflow. Only the person changes the setting.
+
 **Files you make**
 
     orch ticket artifacts-dir <id>        # prints the folder (.orch/tickets/<id>/artifacts/) and creates it

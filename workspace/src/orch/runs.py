@@ -1557,7 +1557,15 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
         )
     if items:
         out.append("New since the work was asked for:\n" + _items_text(items))
+    out[2:2] = _ios_builds_plan(root)  # right behind "read the skill": a rule of this computer
     return "\n\n".join(out)[:12000]
+
+
+def _ios_builds_plan(root: Path) -> list[str]:
+    """ORCH-2601: with workspace.ios_builds = ci, every helper is told so at its start, whatever tool."""
+    from orch import iosbuilds
+
+    return iosbuilds.prompt_lines(root)
 
 
 PREPARE_MODEL = (
@@ -1698,6 +1706,7 @@ def resume_prompt(ticket: dict, items: list[dict], since: str | None, agent: str
         parts.append(f"Continue orch ticket {tid}: {_clip(ticket.get('title', ''), 200)}.")
     parts[:0] = _plan_first_plan(ticket) + prepared
     parts.extend(_done_when_plan(ticket) + _launcher_plan() + holders.family_plan(root, ticket))
+    parts.extend(_ios_builds_plan(root))
     return "\n\n".join(parts)[:12000]
 
 

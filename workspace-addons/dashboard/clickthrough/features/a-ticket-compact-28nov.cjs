@@ -189,7 +189,9 @@ module.exports = {
     orch('ticket', 'status', plainId, 'done');
     await page.setViewportSize({ width: 1440, height: 900 });
     await open('#ticket/' + plainId);
-    await page.locator(`[data-key="overview-latest-${plainId}"]`).waitFor({ timeout: 15000 });
+    // the ticket waits in Review: its result card is what the Overview shows (Latest is left out there, it would only
+    // repeat the result). Waiting for Latest only passed while the page still drew the ticket from before the move.
+    await page.locator(`[data-key="review-card-${plainId}"]`).waitFor({ timeout: 15000 });
     await page.waitForTimeout(600);
     for (const [w, h] of [[1440, 900], [1920, 1080]]) {
       await page.setViewportSize({ width: w, height: h });
