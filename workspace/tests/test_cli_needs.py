@@ -15,7 +15,7 @@ def test_needs_and_counts_when_nothing_waits(proj, run):
     assert json.loads(run("needs", "--json")[1]) == []
     code, out, _ = run("counts")
     assert code == 0 and "Needs you: 0 (0 questions, 0 results to review)" in out
-    assert "In progress: 0 (no helper running right now)" in out and "Stuck: 0" in out
+    assert "In progress: 0 (no helper running right now)" in out and "Blocked: 0" in out
     c = json.loads(run("counts", "--json")[1])
     assert c["needs_you"]["count"] == 0 and c["stuck"] == 0
 
@@ -46,7 +46,7 @@ def test_counts_text_pluralises_and_names_failed_helpers():
     c = {"needs_you": {"count": 3, "questions": 1, "results": 1, "failed": 2}, "working": 4, "stuck": 1}
     text = cli_needs._counts_text(c)
     assert "Needs you: 3 (1 question, 1 result to review, 2 helpers that could not start)" in text
-    assert "In progress: 0" in text and "Not started: 0" in text and "Stuck: 1" in text
+    assert "In progress: 0" in text and "Not started: 0" in text and "Blocked: 1" in text
 
 
 def test_needs_reads_each_listed_ticket_file_once(proj, run, new_ticket, monkeypatch):

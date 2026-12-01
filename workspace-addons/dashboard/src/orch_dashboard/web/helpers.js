@@ -423,13 +423,13 @@
   /* ORCH-61: the ONE state of a running helper, as the core words it (orch run status "helper"):
      {state: working|starting|you|waiting|idle|stuck|limit, word, detail}; null when no helper runs. An older core without
      the field: the same words from the claim, so the page never shows a second set. */
-  const HELPER_WORDS = {working: 'Working', starting: 'Starting', you: 'Needs you', waiting: 'On hold', idle: 'Idle', stuck: 'Stuck', limit: 'Stopped: usage limit'};
+  const HELPER_WORDS = {working: 'Working', starting: 'Starting', you: 'Needs you', waiting: 'On hold', idle: 'Idle', stuck: 'Blocked', limit: 'Stopped: usage limit'};
   function helperState(run, ticket) {
     const r = run || null;
     if (!r || (r.running !== true && r.state !== 'maybe-stale')) return null;
     const h = r.helper;
     if (h && typeof h === 'object' && HELPER_WORDS[h.state]) return {state: h.state, word: HELPER_WORDS[h.state], detail: typeof h.detail === 'string' ? h.detail : ''};
-    if (r.state === 'maybe-stale') return {state: 'stuck', word: 'Stuck', detail: 'No update for a while'};
+    if (r.state === 'maybe-stale') return {state: 'stuck', word: 'Blocked', detail: 'No update for a while'};
     const live = (r.claim && r.claim.live) || {}, asks = arr(ticket && ticket.questions).some(q => q && q.answer == null);
     const key = live.state === 'attention' || (asks && live.state !== 'working') ? 'you' : live.state === 'starting' ? 'starting' : live.state === 'idle' ? 'idle' : 'working';
     const ok = 'Your OK on the screen' + (typeof live.asks === 'string' && live.asks ? ': ' + live.asks : '');  // ORCH-1808: the call it waits on
@@ -618,7 +618,7 @@
     const fresh = {label: 'Start fresh', op: 'run.start', args: {ticket: id, fresh: true}};
     const since = claim.started_at ? ' · ' + span(nowMs - Date.parse(claim.started_at)) : '';
     // core: running is state == "alive"; a claim nobody renewed for a while is state "maybe-stale" with running false
-    if (r && r.state === 'maybe-stale') return {state: 'stuck', agent, status: 'may be stuck · quiet for a while' + since,
+    if (r && r.state === 'maybe-stale') return {state: 'stuck', agent, status: 'may be blocked · quiet for a while' + since,
       primary: start('Start anyway', {take_over: true}), items: [stop]};
     if (r && r.running === true) {
       const by = claim.by ? ' · started by ' + noPrefix(claim.by) : '';

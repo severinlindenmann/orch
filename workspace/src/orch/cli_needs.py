@@ -23,7 +23,7 @@ def add_parsers(sub, common) -> None:
         "something outside. A parked ticket asks nothing until it comes back",
     )
     sub.add_parser(
-        "counts", parents=[common], help="the numbers every page shows (needs you, working, stuck)"
+        "counts", parents=[common], help="the numbers every page shows (needs you, working, blocked)"
     )
 
 
@@ -48,7 +48,7 @@ def _counts_text(c: dict) -> str:
             + ")",
             f"In progress: {len(c.get('in_progress') or [])} ({_helpers_now(c.get('running', 0))})",
             f"Not started: {len(c.get('not_started') or [])}",
-            f"Stuck: {c['stuck']}",
+            f"Blocked: {c['stuck']}",  # owner, ORCH-2626: one word, Blocked
         ]
     )
 

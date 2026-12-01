@@ -12,7 +12,7 @@
 //   - Helpers (Home): the summary equals the rows, a ticket marked Working with no process has no row, and the
 //     step of a helper equals the core's step (a won't-do task counts) and the ticket page's tasks;
 //   - the ticket page: its progress line equals its task rows, and a task that will not be done says "Won't do";
-//   - Insights (its own server, the core's Stuck count): never "All good" beside "Stuck now" above 0.
+//   - Insights (its own server, the core's Stuck count): never "All good" beside "Blocked now" above 0.
 // The state is the shared fake workspace of the dashboard tests (state-chat-settings.json) with Review cards added.
 // Real dashboard web files in Chromium (own browser, mock keychain), every request answered in memory.
 // usage: [PW_DIR=..] [SHOTS_DIR=..] node --test e2e/dash_same_numbers.cjs
@@ -291,7 +291,7 @@ test('same numbers: every page shows the same count, date and state for the same
     noise('phone menu button', /\d/.test(phoneChrome.menuButton) ? phoneChrome.menuButton : '');
     await phone.close();
 
-    // ---- ORCH-476: Insights on its own fixture server; "Stuck now" is the core's Stuck count (one stuck ticket)
+    // ---- ORCH-476: Insights on its own fixture server; "Blocked now" is the core's Stuck count (one stuck ticket)
     const {start: startFixture} = require('./focus_insights_shots.cjs');
     const ins = await startFixture('workspace-addons/insights', 'e2e/focus_insights/insights_server.py', 'insights-same');
     let insights;
@@ -300,10 +300,10 @@ test('same numbers: every page shows the same count, date and state for the same
       const ip = await ic.newPage();
       ip.on('pageerror', e => errors.push('insights: ' + String(e).slice(0, 160)));
       await ip.goto(ins.base + '/');
-      await ip.waitForFunction(() => /Stuck now/.test(document.getElementById('team-stats')?.innerText || '') && !document.getElementById('health')?.hidden, null, {timeout: 30_000});
+      await ip.waitForFunction(() => /Blocked now/.test(document.getElementById('team-stats')?.innerText || '') && !document.getElementById('health')?.hidden, null, {timeout: 30_000});
       insights = await ip.evaluate(() => {
-        const tile = [...document.querySelectorAll('#team-stats > *')].find(e => /Stuck now/.test(e.innerText));
-        return {stuck: tile ? Number((/(\d+)/.exec(tile.innerText.replace('Stuck now', '')) || [])[1]) : null,
+        const tile = [...document.querySelectorAll('#team-stats > *')].find(e => /Blocked now/.test(e.innerText));
+        return {stuck: tile ? Number((/(\d+)/.exec(tile.innerText.replace('Blocked now', '')) || [])[1]) : null,
           health: document.getElementById('health').innerText.trim(), cards: document.querySelectorAll('#needs > *').length};
       });
       await ip.screenshot({path: path.join(OUT, 'insights.png')});
@@ -358,8 +358,8 @@ test('same numbers: every page shows the same count, date and state for the same
     if (byWord('Done') !== prog.done || byWord("Won't do") !== prog.wont_do || byWord('Working') !== prog.doing) problems.push(`ticket page PIL-2: task rows ${JSON.stringify(tasksPage.words)} do not match its progress "${tasksPage.line}"`);
     if (tasksPage.skipped) problems.push('ticket page PIL-2: says "skipped"; the word is "Won\'t do"');
     if (pil80.status !== 'active' || state.counts.tickets[pil80.id].helper !== null) problems.push('PIL-80: the core gives a ticket with no process a helper');
-    if (insights.stuck !== 1) problems.push(`Insights: "Stuck now" says ${insights.stuck}, the core counts 1 stuck ticket`);
-    if (insights.stuck && /All good/.test(insights.health)) problems.push(`Insights: "${insights.health}" beside "Stuck now ${insights.stuck}"`);
+    if (insights.stuck !== 1) problems.push(`Insights: "Blocked now" says ${insights.stuck}, the core counts 1 stuck ticket`);
+    if (insights.stuck && /All good/.test(insights.health)) problems.push(`Insights: "${insights.health}" beside "Blocked now ${insights.stuck}"`);
     else if (insights.stuck && int(insights.health) < insights.stuck) problems.push(`Insights: "${insights.health}" counts fewer than the ${insights.stuck} stuck`);
     assert.deepEqual(errors, [], 'page errors');
     assert.deepEqual(problems, [], 'screenshots in ' + OUT);
