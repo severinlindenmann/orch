@@ -419,6 +419,15 @@ function sync(target, source) {
     else if (target.value !== source.value) target.value = source.value;
   }
 }
+// ORCH-2557: a node moved in the document loses what lives on it: the field with the keyboard is left (a task's edit
+// field saves half-typed on that blur and closes) and an open menu in the top layer closes. A redraw never moves a
+// node that holds the keyboard or an open menu; it moves the others around it.
+function holdsPlace(node) {
+  if (node.nodeType !== 1 || typeof document !== 'object') return false;
+  const at = document.activeElement;
+  if (at && at !== document.body && node.contains(at)) return true;
+  try { return node.matches(':popover-open') || !!node.querySelector(':popover-open'); } catch (_) { return false; }  // a browser without popovers
+}
 function reconcile(target, source) {
   const old = [...target.childNodes], used = new Set();
   for (const fresh of [...source.childNodes]) {
@@ -428,7 +437,12 @@ function reconcile(target, source) {
     const existing = old.find(n => !used.has(n) && n.nodeType === fresh.nodeType && base(n).nodeName === fresh.nodeName && (key ? nodeKey(base(n)) === key : !nodeKey(base(n))));
     const node = existing || fresh;
     const at = target.childNodes[used.size];
-    if (node !== at) target.insertBefore(node, at || null);
+    if (node !== at && existing && at && holdsPlace(node)) {
+      // ORCH-2557: the node keeps its place and the ones still in front of it go behind it (they are placed or removed later)
+      const ahead = [];
+      for (let n = at; n && n !== node; n = n.nextSibling) ahead.push(n);
+      node.after(...ahead);
+    } else if (node !== at) target.insertBefore(node, at || null);
     if (existing) sync(base(existing), fresh);
     used.add(node);
   }
