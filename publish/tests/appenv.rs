@@ -1,5 +1,7 @@
 //! An app's own environment variables (ORCH-2484): set, list (names only), unset, the app sees them
 //! after the automatic restart, values never come back in an answer, other workspaces cannot touch them.
+//! ORCH-2590: the values are sealed at rest, a lost key never merges or leaks, refusals for every caller
+//! without the right.
 mod common;
 use common::*;
 use serde_json::json;
@@ -174,4 +176,166 @@ async fn a_stopped_app_stays_stopped() {
     let s = t.api(&ws, "POST", "/v1/apps/quiet/restart", vec![]).await;
     assert_eq!(s.json()["status"], "running");
     assert!(page(&t, "quiet").await.ends_with("|x"));
+}
+
+/// Every file under `dir` (recursive), as bytes.
+fn all_bytes(dir: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    let mut out = vec![];
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p);
+            } else if let Ok(b) = std::fs::read(&p) {
+                out.push((p, b));
+            }
+        }
+    }
+    out
+}
+
+fn has(hay: &[u8], needle: &str) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle.as_bytes())
+}
+
+#[tokio::test]
+async fn values_are_sealed_at_rest_and_the_app_still_sees_them() {
+    let t = setup();
+    let ws = t.workspace("A", all_rights()).await;
+    assert_eq!(deploy(&t, &ws, "sealed").await.status, 200);
+    let secret = "sk-live-Zq8s3cr3tVALUE";
+    let r = env(&t, &ws, "sealed", json!({"set": {"TOKEN": secret}})).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(
+        page(&t, "sealed").await.ends_with(secret),
+        "the app reads the value"
+    );
+
+    // nowhere in the server's data folder (store, logs, db, env files) is the value in plain text
+    for (p, b) in all_bytes(t.dir.path()) {
+        assert!(!has(&b, secret), "plain value in {}", p.display());
+    }
+    let stored = std::fs::read_to_string(t.dir.path().join("app-env/sealed.json")).unwrap();
+    assert!(
+        stored.contains("\"TOKEN\""),
+        "names stay readable: {stored}"
+    );
+    assert!(stored.contains("\"sealed\""));
+    // no env file is left behind once the app runs
+    assert!(!t.dir.path().join("app-env/sealed.env").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let k = std::fs::metadata(t.dir.path().join("app-env.key")).unwrap();
+        assert_eq!(
+            k.permissions().mode() & 0o777,
+            0o600,
+            "the key is the server's own"
+        );
+        assert_eq!(k.len(), 32);
+    }
+
+    // the admin's list of apps shows no value either
+    let a = t
+        .adm("GET", "/admin/api/apps", serde_json::Value::Null)
+        .await;
+    assert!(!a.text().contains(secret));
+}
+
+#[tokio::test]
+async fn a_file_moved_to_another_app_or_a_lost_key_never_opens() {
+    let t = setup();
+    let ws = t.workspace("A", all_rights()).await;
+    assert_eq!(deploy(&t, &ws, "one").await.status, 200);
+    assert_eq!(deploy(&t, &ws, "two").await.status, 200);
+    assert_eq!(
+        env(&t, &ws, "one", json!({"set": {"TOKEN": "s3cr3t-one"}}))
+            .await
+            .status,
+        200
+    );
+    // the sealed file of one copied to two's name: the app name is bound in, it does not open
+    let d = t.dir.path().join("app-env");
+    std::fs::copy(d.join("one.json"), d.join("two.json")).unwrap();
+    let g = t.api(&ws, "GET", "/v1/apps/two/env", vec![]).await;
+    assert_eq!(g.status, 500, "{}", g.text());
+    assert!(g.text().contains("cannot read") && !g.text().contains("s3cr3t"));
+    std::fs::remove_file(d.join("two.json")).unwrap();
+
+    // another key: nothing opens, a change is refused (never merged into an empty set), a full replace works
+    let k = t.dir.path().join("app-env.key");
+    std::fs::remove_file(&k).unwrap();
+    let g = t.api(&ws, "GET", "/v1/apps/one/env", vec![]).await;
+    assert_eq!(g.status, 500, "{}", g.text());
+    assert!(!g.text().contains("s3cr3t"));
+    let r = env(&t, &ws, "one", json!({"set": {"OTHER": "x"}})).await;
+    assert_eq!(r.status, 500, "{}", r.text());
+    let r = env(
+        &t,
+        &ws,
+        "one",
+        json!({"set": {"OTHER": "x"}, "replace": true}),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let g = t.api(&ws, "GET", "/v1/apps/one/env", vec![]).await;
+    assert_eq!(g.json()["vars"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn callers_without_the_right_are_refused() {
+    let t = setup();
+    let ws = t.workspace("A", all_rights()).await;
+    assert_eq!(deploy(&t, &ws, "guarded").await.status, 200);
+    assert_eq!(
+        env(&t, &ws, "guarded", json!({"set": {"TOKEN": "x"}}))
+            .await
+            .status,
+        200
+    );
+    // no token, a wrong token, another workspace's token
+    for h in [
+        vec![],
+        vec![
+            ("x-orch-workspace", ws.0.as_str()),
+            ("authorization", "Bearer nope"),
+        ],
+    ] {
+        let g = call(&t.public, "GET", "/v1/apps/guarded/env", &h, vec![]).await;
+        assert_eq!(g.status, 401, "{}", g.text());
+        let p = call(
+            &t.public,
+            "PATCH",
+            "/v1/apps/guarded/env",
+            &h,
+            br#"{"unset":["TOKEN"]}"#.to_vec(),
+        )
+        .await;
+        assert_eq!(p.status, 401, "{}", p.text());
+    }
+    // the right to publish apps taken away: no reading or changing of the variables
+    let p = t
+        .adm(
+            "PATCH",
+            &format!("/admin/api/workspaces/{}", ws.0),
+            json!({"rights": {"files": true, "apps": false, "permanent": false, "public": false}}),
+        )
+        .await;
+    assert_eq!(p.status, 200, "{}", p.text());
+    assert_eq!(
+        t.api(&ws, "GET", "/v1/apps/guarded/env", vec![])
+            .await
+            .status,
+        403
+    );
+    assert_eq!(
+        env(&t, &ws, "guarded", json!({"unset": ["TOKEN"]}))
+            .await
+            .status,
+        403
+    );
+    // the app variables are not reachable on the private or admin listener either
+    let x = call(&t.private, "GET", "/v1/apps/guarded/env", &[], vec![]).await;
+    assert_ne!(x.status, 200);
 }

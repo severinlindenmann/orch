@@ -241,8 +241,23 @@ impl From<&str> for StartFail {
     }
 }
 
-/// Starts the process under `key` and waits for the health check.
+/// Starts the process under `key` and waits for the health check. The app's private env file is removed
+/// when the start is over, whatever its outcome (ORCH-2590: no plain value stays on disk while it runs).
 async fn start_and_check(
+    st: &State,
+    key: &str,
+    name: &str,
+    dir: &FsPath,
+    m: &Manifest,
+    port: u16,
+    poll_ms: u64,
+) -> Result<(), StartFail> {
+    let r = start_and_check_run(st, key, name, dir, m, port, poll_ms).await;
+    crate::appenv::drop_env_file(&st.cfg, name);
+    r
+}
+
+async fn start_and_check_run(
     st: &State,
     key: &str,
     name: &str,
@@ -277,7 +292,10 @@ async fn start_and_check(
         env: Vec::new(),
         env_file: None,
     };
-    spec.env = crate::appenv::for_process(&st.cfg, name);
+    spec.env = crate::appenv::for_process(&st.cfg, name).map_err(|e| StartFail {
+        ended: false,
+        log: e,
+    })?;
     if crate::runner::sandboxed() || container_mode() {
         // systemd / the engine client read the values from a private file: none on a command line,
         // and none in the engine client's own environment (where a name could change its settings)
@@ -762,9 +780,15 @@ pub fn app_json(st: &State, a: &AppRow) -> Value {
 }
 
 /// The app's own variables (ORCH-2484): names and set times only, never values.
-pub fn env_names(st: &State, name: &str) -> Value {
-    let v = crate::appenv::load(&st.cfg, name);
-    json!({"name": name, "vars": crate::appenv::names(&v)})
+pub fn env_names(st: &State, name: &str) -> ApiResult<Value> {
+    let v = crate::appenv::load(&st.cfg, name).map_err(env_unreadable)?;
+    Ok(json!({"name": name, "vars": crate::appenv::names(&v)}))
+}
+
+/// The variables of an app cannot be opened (no key, another key, a broken file): the plain sentence, no value.
+fn env_unreadable(e: String) -> ApiError {
+    tracing::error!("app variables of an app cannot be read: {e}");
+    ApiError::new(500, "env_unreadable", e)
 }
 
 /// Sets and removes variables in one go (all or nothing), then restarts a running app so it sees them.
@@ -782,7 +806,12 @@ pub async fn env_change(
     let a = db::get_app(&st.db.lock().unwrap(), name)?
         .filter(|a| a.workspace == w.id)
         .ok_or_else(|| ApiError::not_found("No such app."))?;
-    let mut v = crate::appenv::load(&st.cfg, name);
+    // a file that cannot be opened any more (lost key) is only ever replaced as a whole, never merged into
+    let mut v = match crate::appenv::load(&st.cfg, name) {
+        Ok(v) => v,
+        Err(_) if replace => crate::appenv::Vars::default(),
+        Err(e) => return Err(env_unreadable(e)),
+    };
     crate::appenv::change(&mut v, set, unset, replace, &util::now()).map_err(ApiError::invalid)?;
     crate::appenv::save(&st.cfg, name, &v)
         .map_err(|_| ApiError::internal("The variables could not be saved."))?;

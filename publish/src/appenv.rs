@@ -1,11 +1,25 @@
 //! An app's own environment variables (ORCH-2484): API keys, tokens and settings the owner pushes with
-//! `orch publish env set`. Values are secrets: they live only in `<data>/app-env/<app>.json` (folder 0700,
-//! file 0600, the server's own data that sandboxed apps cannot see), are handed to the app process at start
-//! and never appear in an answer, a log line, the admin page or a command line. Names may be shown.
+//! `orch publish env set` (or the dashboard). Values are secrets: they live only in `<data>/app-env/<app>.json`
+//! (folder 0700, file 0600, the server's own data that sandboxed apps cannot see), are handed to the app
+//! process at start and never appear in an answer, a log line, the admin page or a command line. Names may be
+//! shown.
+//!
+//! At rest (ORCH-2590) the values are encrypted: AES-256-GCM with the server's own app-variable key
+//! (`ORCH_PUBLISH_ENV_KEY_FILE`, default `<data>/app-env.key`, 32 random bytes made on first use, 0600, refused
+//! when others may read it), a random 12-byte nonce per write and the app's name as AAD, so a file copied to
+//! another app's name does not open. The file keeps the names and set times in plain text (they may be shown)
+//! and the values only inside `sealed`. A file of the older plain form is read once and written sealed
+//! (`seal_old`, at server start). The env file a starting app reads is removed once the start is over
+//! (`drop_env_file`).
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
@@ -84,25 +98,181 @@ fn file(cfg: &Config, app: &str) -> Option<PathBuf> {
     crate::util::valid_app_name(app).then(|| dir(cfg).join(format!("{app}.json")))
 }
 
-pub fn load(cfg: &Config, app: &str) -> Vars {
-    let Some(p) = file(cfg, app) else {
-        return Vars::default();
-    };
-    std::fs::read(&p)
+/// The file as stored: names and set times in plain text, the values sealed.
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    v: u32,
+    names: Vec<Named>,
+    /// base64 of `nonce | ciphertext+tag`; the plain text is the JSON of `Vars`
+    sealed: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Named {
+    name: String,
+    set_at: String,
+}
+
+pub type Key = [u8; 32];
+
+const AAD_PREFIX: &str = "orch-publish app-env v2 ";
+
+/// Why the variables of an app could not be read. Never holds a value.
+pub const UNREADABLE: &str =
+    "The server cannot read this app's variables (its key is missing or changed). Ask the server's admin.";
+
+/// The app-variable key: read from its file, made (32 random bytes, 0600, never over an existing file) when
+/// there is none. A key file that others than the server may read is refused (fail closed).
+pub fn key(cfg: &Config) -> Result<Key, String> {
+    let p = &cfg.env_key_file;
+    let bad = |why: &str| format!("app variable key {}: {why}", p.display());
+    match read_key(p) {
+        Ok(k) => return Ok(k),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(bad(&e.to_string())),
+        Err(_) => {}
+    }
+    if let Some(d) = p.parent() {
+        private_dir_keep(d).map_err(|e| bad(&e.to_string()))?;
+    }
+    let mut k = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut k);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    match o
+        .open(p)
+        .and_then(|mut f| f.write_all(&k).and_then(|_| f.sync_all()))
+    {
+        Ok(()) => Ok(k),
+        // another start made it meanwhile: use that one
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            read_key(p).map_err(|e| bad(&e.to_string()))
+        }
+        Err(e) => Err(bad(&e.to_string())),
+    }
+}
+
+fn read_key(p: &Path) -> std::io::Result<Key> {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut f = o.open(p)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = f.metadata()?.permissions().mode();
+        if mode & 0o077 != 0 {
+            return Err(std::io::Error::other(
+                "others may read it: make it 0600 (owned by the server's user)",
+            ));
+        }
+    }
+    let mut raw = Vec::new();
+    std::io::Read::read_to_end(&mut f, &mut raw)?;
+    raw.try_into()
+        .map_err(|_| std::io::Error::other("it must hold exactly 32 random bytes"))
+}
+
+fn seal(key: &Key, app: &str, plain: &[u8]) -> Vec<u8> {
+    let c = Aes256Gcm::new(key.into());
+    let mut nonce = [0u8; 12];
+    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    let aad = format!("{AAD_PREFIX}{app}");
+    let ct = c
+        .encrypt(
+            Nonce::from_slice(&nonce),
+            Payload {
+                msg: plain,
+                aad: aad.as_bytes(),
+            },
+        )
+        .expect("aes-gcm encrypt");
+    let mut out = nonce.to_vec();
+    out.extend(ct);
+    out
+}
+
+fn open_sealed(key: &Key, app: &str, blob: &[u8]) -> Option<Vec<u8>> {
+    if blob.len() < 12 + 16 {
+        return None;
+    }
+    let aad = format!("{AAD_PREFIX}{app}");
+    Aes256Gcm::new(key.into())
+        .decrypt(
+            Nonce::from_slice(&blob[..12]),
+            Payload {
+                msg: &blob[12..],
+                aad: aad.as_bytes(),
+            },
+        )
         .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+}
+
+/// What a file holds: Ok((vars, true)) for the older plain form, Ok((vars, false)) for a sealed one.
+fn read_file(cfg: &Config, app: &str) -> Result<(Vars, bool), String> {
+    let Some(p) = file(cfg, app) else {
+        return Ok((Vars::default(), false));
+    };
+    let raw = match std::fs::read(&p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vars::default(), false)),
+        Err(_) => return Err(UNREADABLE.into()),
+    };
+    if let Ok(st) = serde_json::from_slice::<Stored>(&raw) {
+        let k = key(cfg).map_err(|_| UNREADABLE.to_string())?;
+        let blob = B64.decode(st.sealed).map_err(|_| UNREADABLE.to_string())?;
+        let plain = open_sealed(&k, app, &blob).ok_or_else(|| UNREADABLE.to_string())?;
+        let v = serde_json::from_slice(&plain).map_err(|_| UNREADABLE.to_string())?;
+        return Ok((v, false));
+    }
+    serde_json::from_slice::<Vars>(&raw)
+        .map(|v| (v, true))
+        .map_err(|_| UNREADABLE.to_string())
+}
+
+/// The app's variables. A missing file is none; a file that cannot be opened (no key, another key, broken)
+/// is an error that names no value.
+pub fn load(cfg: &Config, app: &str) -> Result<Vars, String> {
+    read_file(cfg, app).map(|(v, _)| v)
 }
 
 /// The values to hand to the app process, in name order. Reserved names are dropped again here
 /// (a file from an older server), so orch's own variables always win.
-pub fn for_process(cfg: &Config, app: &str) -> Vec<(String, String)> {
-    load(cfg, app)
+pub fn for_process(cfg: &Config, app: &str) -> Result<Vec<(String, String)>, String> {
+    Ok(load(cfg, app)?
         .vars
         .into_iter()
         .filter(|(k, _)| check_name(k).is_ok())
         .map(|(k, v)| (k, v.value))
-        .collect()
+        .collect())
+}
+
+/// Server start: every file still in the older plain form is written sealed (then no value stays plain on
+/// disk). Returns how many; a file that cannot be read is left as it is.
+pub fn seal_old(cfg: &Config) -> Result<usize, String> {
+    let Ok(rd) = std::fs::read_dir(dir(cfg)) else {
+        return Ok(0);
+    };
+    let mut n = 0;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some(app) = name.strip_suffix(".json") else {
+            continue;
+        };
+        if let Ok((v, true)) = read_file(cfg, app) {
+            save(cfg, app, &v).map_err(|e| format!("sealing the variables of {app}: {e}"))?;
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// Names and when each was set: what may be shown. Never values.
@@ -157,6 +327,14 @@ pub fn change(
     Ok(())
 }
 
+/// The key's folder: made 0700 when it is new; an existing one (such as /etc/orch-publish) keeps its mode.
+fn private_dir_keep(d: &Path) -> std::io::Result<()> {
+    if d.is_dir() {
+        return Ok(());
+    }
+    private_dir(d)
+}
+
 fn private_dir(d: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(d)?;
     #[cfg(unix)]
@@ -167,7 +345,7 @@ fn private_dir(d: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Writes the app's variables: a 0600 temp file next to it, flushed, then renamed into place
+/// Writes the app's variables, sealed: a 0600 temp file next to it, flushed, then renamed into place
 /// (never a half-written file). An empty set removes the file.
 pub fn save(cfg: &Config, app: &str, vars: &Vars) -> std::io::Result<()> {
     let p = file(cfg, app).ok_or_else(|| std::io::Error::other("bad app name"))?;
@@ -183,7 +361,21 @@ pub fn save(cfg: &Config, app: &str, vars: &Vars) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let body = serde_json::to_vec(vars).map_err(std::io::Error::other)?;
+    let k = key(cfg).map_err(std::io::Error::other)?;
+    let plain = serde_json::to_vec(vars).map_err(std::io::Error::other)?;
+    let stored = Stored {
+        v: 2,
+        names: vars
+            .vars
+            .iter()
+            .map(|(n, v)| Named {
+                name: n.clone(),
+                set_at: v.set_at.clone(),
+            })
+            .collect(),
+        sealed: B64.encode(seal(&k, app, &plain)),
+    };
+    let body = serde_json::to_vec(&stored).map_err(std::io::Error::other)?;
     let r = o
         .open(&tmp)
         .and_then(|mut f| f.write_all(&body).and_then(|_| f.sync_all()))
@@ -206,12 +398,20 @@ pub fn remove(cfg: &Config, app: &str) -> std::io::Result<()> {
     }
 }
 
-/// systemd sandbox: the EnvironmentFile systemd (root) reads when the unit starts. It stays in the
-/// server's private folder (the sandboxed app user cannot read it) for as long as the app lives, so a
-/// restart of the unit finds it. Values go in double quotes with `\` `"` `$` and backquote escaped; a
+/// systemd sandbox: the EnvironmentFile systemd (root) reads when the unit starts. It sits in the
+/// server's private folder (the sandboxed app user cannot read it) only while the app starts
+/// (`drop_env_file`); the unit has no restart of its own, every start goes through the server. Values go in double quotes with `\` `"` `$` and backquote escaped; a
 /// newline stays as it is (systemd keeps newlines inside double quotes).
 pub fn env_file(cfg: &Config, app: &str) -> Option<PathBuf> {
     crate::util::valid_app_name(app).then(|| dir(cfg).join(format!("{app}.env")))
+}
+
+/// Removes the env file once the start is over: systemd and the engine client have read it by then, and
+/// every start writes it again from the sealed store. No plain value stays on disk while the app runs.
+pub fn drop_env_file(cfg: &Config, app: &str) {
+    if let Some(p) = env_file(cfg, app) {
+        let _ = std::fs::remove_file(p);
+    }
 }
 
 pub fn env_file_text(vars: &[(String, String)]) -> String {
@@ -363,7 +563,7 @@ mod tests {
         change(&mut v, &m(&[("TOKEN", "abc")]), &[], false, "t").unwrap();
         save(&cfg, "my-app", &v).unwrap();
         assert_eq!(
-            for_process(&cfg, "my-app"),
+            for_process(&cfg, "my-app").unwrap(),
             vec![("TOKEN".to_string(), "abc".to_string())]
         );
         #[cfg(unix)]
@@ -374,11 +574,93 @@ mod tests {
             let dm = std::fs::metadata(d.path().join("app-env")).unwrap();
             assert_eq!(dm.permissions().mode() & 0o777, 0o700);
         }
-        write_env_file(&cfg, "my-app", &for_process(&cfg, "my-app"), false).unwrap();
+        write_env_file(&cfg, "my-app", &for_process(&cfg, "my-app").unwrap(), false).unwrap();
         assert!(d.path().join("app-env/my-app.env").exists());
         remove(&cfg, "my-app").unwrap();
-        assert!(for_process(&cfg, "my-app").is_empty());
+        assert!(for_process(&cfg, "my-app").unwrap().is_empty());
         assert!(!d.path().join("app-env/my-app.env").exists());
-        assert!(load(&cfg, "../x").vars.is_empty());
+        assert!(load(&cfg, "../x").unwrap().vars.is_empty());
+    }
+
+    #[test]
+    fn sealed_on_disk_and_bound_to_the_app() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = Config::new(d.path().to_path_buf(), "t".into());
+        let mut v = Vars::default();
+        change(&mut v, &m(&[("TOKEN", "s3cr3t-abc")]), &[], false, "t").unwrap();
+        save(&cfg, "app-a", &v).unwrap();
+        let raw = std::fs::read_to_string(d.path().join("app-env/app-a.json")).unwrap();
+        assert!(!raw.contains("s3cr3t") && raw.contains("TOKEN"), "{raw}");
+        // the same file under another app's name does not open
+        std::fs::copy(
+            d.path().join("app-env/app-a.json"),
+            d.path().join("app-env/app-b.json"),
+        )
+        .unwrap();
+        assert!(load(&cfg, "app-b").is_err());
+        // a changed byte does not open either
+        let mut st: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let mut b = B64.decode(st["sealed"].as_str().unwrap()).unwrap();
+        let last = b.len() - 1;
+        b[last] ^= 1;
+        st["sealed"] = B64.encode(b).into();
+        std::fs::write(d.path().join("app-env/app-a.json"), st.to_string()).unwrap();
+        let e = load(&cfg, "app-a").unwrap_err();
+        assert!(!e.contains("s3cr3t"));
+    }
+
+    #[test]
+    fn old_plain_files_are_sealed_once() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = Config::new(d.path().to_path_buf(), "t".into());
+        std::fs::create_dir_all(d.path().join("app-env")).unwrap();
+        let plain = r#"{"vars":{"TOKEN":{"value":"s3cr3t-old","set_at":"t"}}}"#;
+        std::fs::write(d.path().join("app-env/old-app.json"), plain).unwrap();
+        assert_eq!(
+            for_process(&cfg, "old-app").unwrap(),
+            vec![("TOKEN".to_string(), "s3cr3t-old".to_string())]
+        );
+        assert_eq!(seal_old(&cfg).unwrap(), 1);
+        let raw = std::fs::read_to_string(d.path().join("app-env/old-app.json")).unwrap();
+        assert!(!raw.contains("s3cr3t"), "{raw}");
+        assert_eq!(for_process(&cfg, "old-app").unwrap()[0].1, "s3cr3t-old");
+        assert_eq!(seal_old(&cfg).unwrap(), 0, "a sealed file is left as it is");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_others_may_read_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let mut cfg = Config::new(d.path().to_path_buf(), "t".into());
+        cfg.env_key_file = d.path().join("etc/app-env.key");
+        let k1 = key(&cfg).unwrap();
+        assert_eq!(key(&cfg).unwrap(), k1, "made once, then read");
+        std::fs::set_permissions(&cfg.env_key_file, std::fs::Permissions::from_mode(0o640))
+            .unwrap();
+        assert!(key(&cfg).is_err());
+        std::fs::set_permissions(&cfg.env_key_file, std::fs::Permissions::from_mode(0o600))
+            .unwrap();
+        std::fs::write(&cfg.env_key_file, b"short").unwrap();
+        assert!(
+            key(&cfg).is_err(),
+            "a key of the wrong size is refused, never replaced"
+        );
+        // a symlink in place of the key is not followed
+        std::fs::remove_file(&cfg.env_key_file).unwrap();
+        std::os::unix::fs::symlink(d.path().join("elsewhere"), &cfg.env_key_file).unwrap();
+        assert!(key(&cfg).is_err());
+    }
+
+    #[test]
+    fn the_env_file_is_dropped() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = Config::new(d.path().to_path_buf(), "t".into());
+        let p = write_env_file(&cfg, "my-app", &[("A".into(), "b".into())], true)
+            .unwrap()
+            .unwrap();
+        assert!(p.exists());
+        drop_env_file(&cfg, "my-app");
+        assert!(!p.exists());
     }
 }

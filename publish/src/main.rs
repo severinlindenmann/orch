@@ -69,6 +69,12 @@ async fn serve(allow_root: bool) -> Result<(), String> {
     let _lock = cli::lock_data_dir(&cli::data_dir_from_env(), "orch-publish")?;
     let cfg = Config::from_env();
     cfg.validate()?;
+    // the apps' own variables: the key is there (made on first start) and every value is sealed at rest
+    orch_publish::appenv::key(&cfg)?;
+    let sealed = orch_publish::appenv::seal_old(&cfg)?;
+    if sealed > 0 {
+        tracing::info!("sealed the variables of {sealed} apps at rest");
+    }
     // the private listener is optional: when its interface has no address, private apps stay hidden
     let private_listen = cfg.private_listen.clone().and_then(|l| {
         orch_publish::listen::resolve("ORCH_PUBLISH_PRIVATE_LISTEN", &l)

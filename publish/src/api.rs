@@ -398,7 +398,7 @@ pub async fn apps_env_get(
         return Err(ApiError::forbidden("This workspace may not publish apps."));
     }
     own_app(&st, &w, &name)?;
-    Ok(Json(apps::env_names(&st, &name)))
+    Ok(Json(apps::env_names(&st, &name)?))
 }
 
 /// Set and remove variables: `{"set": {"NAME": "value"}, "unset": ["NAME"], "replace": false}`. The
