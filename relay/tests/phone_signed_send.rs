@@ -462,3 +462,322 @@ async fn signed_only_refuses_a_phone_v2_message() {
     let (s, v) = t.phone(&p, "POST", "/v1/phone/messages", Some(m)).await;
     assert_eq!((s, v["error"].as_str()), (403, Some("not_allowed")), "{v}");
 }
+
+// ---- ORCH-2517: numbers that are not whole (contracts/msgsig.md, Numbers with a fraction) ------------------------
+
+async fn signed_only(t: &T, on: bool) {
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            "/admin/api/signing-keys/settings",
+            Some(json!({"require_signed": on})),
+        )
+        .await;
+    assert_eq!(s, 200);
+}
+
+/// The signed message for a send whose body is `body` (the request's own fields, as the relay copies them).
+fn signed_msg(id: &str, from: &str, to: &str, ticket: Option<&str>, body: &Value) -> Value {
+    let mut m = json!({"v": 1, "id": id, "from": from, "to": to, "type": "text", "created_ms": now_ms(),
+        "origin": "person", "body": body});
+    if let Some(t) = ticket {
+        m["ticket"] = t.into();
+    }
+    m
+}
+
+/// The request for `body` (which holds `client_id` like every phone body) with `env`.
+fn request_for(to: &str, ticket: Option<&str>, body: &Value, env: Option<Value>) -> Value {
+    let mut r = body.clone();
+    r["to"] = to.into();
+    if let Some(t) = ticket {
+        r["ticket"] = t.into();
+    }
+    if let Some(e) = env {
+        r["envelope"] = e;
+    }
+    r
+}
+
+async fn upload(t: &T, p: &(String, String), bytes: &[u8]) -> (String, String) {
+    use sha2::{Digest, Sha256};
+    let r = t
+        .http
+        .post(format!("{}/v1/phone/blobs", t.base))
+        .header("X-Orch-Phone", &p.0)
+        .header("Authorization", format!("Bearer {}", p.1))
+        .header("Content-Type", "audio/m4a")
+        .body(bytes.to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let v: Value = r.json().await.unwrap();
+    (
+        v["blob_id"].as_str().unwrap().to_string(),
+        hex::encode(Sha256::digest(bytes)),
+    )
+}
+
+const TICKET: &str = "t_q3sum1";
+
+fn pin_body(cid: &str, anchor: Value) -> Value {
+    json!({"client_id": cid, "feedback": {"artifact_id": "a_74db4d487faf", "artifact_rev": "f_0123456789abcdef",
+        "verdict": "changes", "pins": [{"n": 1, "anchor": anchor, "text": "Wrong total here."}]}})
+}
+
+#[tokio::test]
+async fn signed_only_takes_a_location_a_timed_recording_and_a_pinned_comment_in_whole_numbers() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let k = key(7);
+    let p = pair_with_key(&t, &a, Some(&k)).await;
+    let (blob, sha) = upload(&t, &p, &[9u8; 64]).await;
+    signed_only(&t, true).await;
+    let cids = [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+    ];
+    let location = json!({"client_id": cids[0], "location": {"lat_e6": 47050200, "lon_e6": -8309300,
+        "label": "Luzern Bahnhof", "accuracy_m": 12}});
+    let recording = json!({"client_id": cids[1], "attachments": [{"blob_id": blob, "kind": "voice",
+        "name": "voice.m4a", "size": 64, "mime": "audio/m4a", "duration": 7}]});
+    let pinned = pin_body(
+        cids[2],
+        json!({"type": "pdf", "page": 2, "x_e6": 420000, "y_e6": 180000}),
+    );
+    let files = json!([{"blob_id": blob, "size": 64, "sha256": sha}]);
+    for (n, (body, ticket, files)) in [
+        (&location, None, None),
+        (&recording, Some(TICKET), Some(&files)),
+        (&pinned, Some(TICKET), None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("m_aaaaaaaaaaaaaac{n}");
+        let mut m = signed_msg(&id, &p.0, &a.id, ticket, body);
+        if let Some(f) = files {
+            m["files"] = f.clone();
+        }
+        let env = envelope(&k, &signed_bytes(&m));
+        let (s, v) = t
+            .phone(
+                &p,
+                "POST",
+                "/v1/phone/send",
+                Some(request_for(&a.id, ticket, body, Some(env.clone()))),
+            )
+            .await;
+        assert_eq!(s, 201, "case {n}: {v}");
+        assert_eq!(v["id"], id.as_str());
+        let inbox = t.inbox(&a).await;
+        let got = inbox
+            .iter()
+            .find(|m| m["id"] == id.as_str())
+            .expect("in the inbox");
+        assert_eq!(got["envelope"], env, "case {n}: handed over unchanged");
+        assert_eq!(&got["body"], body, "case {n}: the body is the signed one");
+    }
+}
+
+/// (what, signed body or none = unsigned, request body, ticket, with the file list, expected error)
+type Case = (
+    &'static str,
+    Option<Value>,
+    Value,
+    Option<&'static str>,
+    bool,
+    &'static str,
+);
+
+#[tokio::test]
+async fn signed_only_refuses_the_older_forms_and_every_changed_whole_number() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let k = key(7);
+    let p = pair_with_key(&t, &a, Some(&k)).await;
+    let (blob, sha) = upload(&t, &p, &[9u8; 64]).await;
+    signed_only(&t, true).await;
+    let cid = "44444444-4444-4444-8444-444444444444";
+    let loc = |l: Value| json!({"client_id": cid, "location": l});
+    let rec = |d: Value| {
+        json!({"client_id": cid, "attachments": [{"blob_id": blob, "kind": "voice", "name": "voice.m4a",
+            "size": 64, "mime": "audio/m4a", "duration": d}]})
+    };
+    let files = json!([{"blob_id": blob, "size": 64, "sha256": sha}]);
+    let whole = json!({"lat_e6": 47050200, "lon_e6": 8309300});
+    let degrees = json!({"lat": 47.0502, "lon": 8.3093});
+    let spot = json!({"type": "image", "x_e6": 420000, "y_e6": 180000});
+    let cases: Vec<Case> = vec![
+        (
+            "degrees, unsigned",
+            None,
+            loc(degrees.clone()),
+            None,
+            false,
+            "missing_signature",
+        ),
+        (
+            "whole numbers, unsigned",
+            None,
+            loc(whole.clone()),
+            None,
+            false,
+            "missing_signature",
+        ),
+        (
+            "degrees in the signed bytes",
+            Some(loc(degrees.clone())),
+            loc(degrees.clone()),
+            None,
+            false,
+            "bad_json",
+        ),
+        (
+            "signed whole, sent as degrees",
+            Some(loc(whole.clone())),
+            loc(degrees.clone()),
+            None,
+            false,
+            "signed_mismatch",
+        ),
+        (
+            "one millionth moved",
+            Some(loc(whole.clone())),
+            loc(json!({"lat_e6": 47050201, "lon_e6": 8309300})),
+            None,
+            false,
+            "signed_mismatch",
+        ),
+        (
+            "the sign flipped",
+            Some(loc(whole.clone())),
+            loc(json!({"lat_e6": 47050200, "lon_e6": -8309300})),
+            None,
+            false,
+            "signed_mismatch",
+        ),
+        (
+            "accuracy added after signing",
+            Some(loc(whole.clone())),
+            loc(json!({"lat_e6": 47050200, "lon_e6": 8309300, "accuracy_m": 5})),
+            None,
+            false,
+            "signed_mismatch",
+        ),
+        (
+            "both forms in one location",
+            Some(loc(whole.clone())),
+            loc(json!({"lat_e6": 47050200, "lon_e6": 8309300, "lat": 47.0502, "lon": 8.3093})),
+            None,
+            false,
+            "invalid",
+        ),
+        (
+            "recording length, unsigned",
+            None,
+            rec(json!(7)),
+            Some(TICKET),
+            false,
+            "missing_signature",
+        ),
+        (
+            "recording length with a fraction in the signed bytes",
+            Some(rec(json!(7.4))),
+            rec(json!(7.4)),
+            Some(TICKET),
+            true,
+            "bad_json",
+        ),
+        (
+            "signed 7 seconds, sent 7.4",
+            Some(rec(json!(7))),
+            rec(json!(7.4)),
+            Some(TICKET),
+            true,
+            "signed_mismatch",
+        ),
+        (
+            "signed 7 seconds, sent 8",
+            Some(rec(json!(7))),
+            rec(json!(8)),
+            Some(TICKET),
+            true,
+            "signed_mismatch",
+        ),
+        (
+            "pin, unsigned",
+            None,
+            pin_body(cid, spot.clone()),
+            Some(TICKET),
+            false,
+            "missing_signature",
+        ),
+        (
+            "pin as a fraction in the signed bytes",
+            Some(pin_body(
+                cid,
+                json!({"type": "image", "x": 0.42, "y": 0.18}),
+            )),
+            pin_body(cid, json!({"type": "image", "x": 0.42, "y": 0.18})),
+            Some(TICKET),
+            false,
+            "bad_json",
+        ),
+        (
+            "pin moved after signing",
+            Some(pin_body(cid, spot.clone())),
+            pin_body(
+                cid,
+                json!({"type": "image", "x_e6": 420000, "y_e6": 180001}),
+            ),
+            Some(TICKET),
+            false,
+            "signed_mismatch",
+        ),
+        (
+            "signed spot, sent as a fraction",
+            Some(pin_body(cid, spot.clone())),
+            pin_body(cid, json!({"type": "image", "x": 0.42, "y": 0.18})),
+            Some(TICKET),
+            false,
+            "signed_mismatch",
+        ),
+    ];
+    for (n, (what, signed, req, ticket, with_files, want)) in cases.into_iter().enumerate() {
+        let env = signed.map(|b| {
+            let mut m = signed_msg(&format!("m_aaaaaaaaaaaaab{n:02}"), &p.0, &a.id, ticket, &b);
+            if with_files {
+                m["files"] = files.clone();
+            }
+            envelope(&k, &signed_bytes(&m))
+        });
+        let (s, v) = t
+            .phone(
+                &p,
+                "POST",
+                "/v1/phone/send",
+                Some(request_for(&a.id, ticket, &req, env)),
+            )
+            .await;
+        assert_eq!((s, v["error"].as_str()), (422, Some(want)), "{what}: {v}");
+    }
+    let inbox = t.inbox(&a).await;
+    assert!(
+        !inbox.iter().any(|m| m["from"] == p.0.as_str()),
+        "nothing refused reaches the workspace: {inbox:?}"
+    );
+    // With signed only off the older forms still go through, unsigned (phones before this change).
+    signed_only(&t, false).await;
+    let (s, v) = t
+        .phone(
+            &p,
+            "POST",
+            "/v1/phone/send",
+            Some(request_for(&a.id, None, &loc(degrees), None)),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+}

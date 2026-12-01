@@ -29,12 +29,23 @@ final class V3ContractTests: XCTestCase {
     }
     func testSendRequestEncodesLikeTheVectorBuiltBody() throws {
         let v = try vectors()
+        var older = 0
         for c in (v["send"] as! [[String: Any]]) where (c["ok"] as! Bool) {
             let r = try JSONCoding.decoder.decode(SendRequest.self, from: JSONSerialization.data(withJSONObject: c["request"]!))
             let enc = try JSONSerialization.jsonObject(with: JSONCoding.encoder.encode(r)) as! NSDictionary
+            // The older form (degrees, fractions 0..1) is still read; this phone writes whole numbers
+            // (ORCH-2517), so such a request is not written back the same.
+            if c["older_phone"] as? Bool == true {
+                older += 1
+                XCTAssertNotEqual(enc, c["request"] as! NSDictionary, c["name"] as! String)
+                XCTAssertNil(String(data: try JSONCoding.encoder.encode(r), encoding: .utf8)!.range(of: "[0-9]\\.[0-9]", options: .regularExpression),
+                             "no number with a fraction: \(c["name"]!)")
+                continue
+            }
             let want = (c["request"] as! [String: Any]).filter { !($0.value is NSNull) }      // null ticket/reply_to = left out
             XCTAssertEqual(enc, want as NSDictionary, c["name"] as! String)
         }
+        XCTAssertEqual(older, 2, "the older location and pin examples are still there")
     }
     func testBuiltMessagesDecodeAsTexts() throws {
         let v = try vectors()
