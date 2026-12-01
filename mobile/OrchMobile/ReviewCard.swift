@@ -207,11 +207,28 @@ struct CardFile: Codable, Equatable, Sendable {
 /// `answer_request.verdict` = message.schema.json `$defs/verdict`. Built by the phone; the workspace alone decides.
 struct ReviewVerdict: Codable, Equatable, Sendable {
     enum Word: String, Codable, Sendable { case ok, no, talk }
-    struct Voice: Codable, Equatable, Sendable { let blobId: String; var transcript: String; var lang: String; var duration: Double }
+    /// `duration` is sent in whole seconds (contracts/msgsig.md, Numbers with a fraction).
+    struct Voice: Codable, Equatable, Sendable {
+        let blobId: String; var transcript: String; var lang: String; var duration: Double
+        func encode(to e: Encoder) throws {
+            var c = e.container(keyedBy: CodingKeys.self)
+            try c.encode(blobId, forKey: .blobId); try c.encode(transcript, forKey: .transcript); try c.encode(lang, forKey: .lang)
+            try c.encode(WireNumber.whole(duration), forKey: .duration)
+        }
+    }
     struct Words: Codable, Equatable, Sendable { var text: String? = nil; var voice: [Voice]? = nil }
-    struct Pin: Codable, Equatable, Sendable { var n: Int; var on: String? = nil; var x: Double; var y: Double; var text: String? = nil }
+    /// The spot is sent as `x_e6` / `y_e6` (whole millionths) and read in that form or as `x` / `y`; never both.
+    struct Pin: Equatable, Sendable { var n: Int; var on: String? = nil; var x: Double; var y: Double; var text: String? = nil }
     /// A voice recording, picture or file the person added (a phone upload; ORCH-444). Filled in from the Outbox item when it is sent.
-    struct File: Codable, Equatable, Sendable { let blobId: String; let kind: MessageAttachment.Kind; let name: String; let size: Int; let mime: String; var duration: Double? = nil }
+    struct File: Codable, Equatable, Sendable {
+        let blobId: String; let kind: MessageAttachment.Kind; let name: String; let size: Int; let mime: String; var duration: Double? = nil
+        func encode(to e: Encoder) throws {
+            var c = e.container(keyedBy: CodingKeys.self)
+            try c.encode(blobId, forKey: .blobId); try c.encode(kind, forKey: .kind); try c.encode(name, forKey: .name)
+            try c.encode(size, forKey: .size); try c.encode(mime, forKey: .mime)
+            try c.encodeIfPresent(duration.map(WireNumber.whole), forKey: .duration)
+        }
+    }
     struct Note: Codable, Equatable, Sendable { var changes: [String]? = nil; var words: Words? = nil; var files: [File]? = nil; var pins: [Pin]? = nil }
     var verdict: Word
     var picked: String? = nil
@@ -240,6 +257,25 @@ struct ReviewVerdict: Codable, Equatable, Sendable {
             if (n.pins ?? []).count > 30 || (n.pins ?? []).contains(where: { !(0...1).contains($0.x) || !(0...1).contains($0.y) || ($0.text?.count ?? 0) > 500 || ($0.on?.count ?? 0) > 120 }) { return false }
         }
         return true
+    }
+}
+extension ReviewVerdict.Pin: Codable {
+    enum CodingKeys: String, CodingKey { case n, on, x, y, xE6, yE6, text }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        n = try c.decode(Int.self, forKey: .n); on = try c.decodeIfPresent(String.self, forKey: .on)
+        let (px, py) = try Spot.decode(c, x: .x, y: .y, xE6: .xE6, yE6: .yE6)
+        guard let px, let py else {
+            throw DecodingError.dataCorruptedError(forKey: .xE6, in: c, debugDescription: "A pin needs its spot.")
+        }
+        x = px; y = py
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+    }
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(n, forKey: .n); try c.encodeIfPresent(on, forKey: .on)
+        try c.encode(WireNumber.e6(x), forKey: .xE6); try c.encode(WireNumber.e6(y), forKey: .yE6)
+        try c.encodeIfPresent(text, forKey: .text)
     }
 }
 typealias PendingVerdict = ReviewVerdict

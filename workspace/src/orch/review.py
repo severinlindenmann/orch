@@ -753,6 +753,18 @@ def _clip(s: str, n: int) -> str:
     return s if len(s) <= n else s[: n - 1].rstrip() + "…"
 
 
+def _spot(pin: dict) -> dict:
+    """Where a pin sits, as parts 0..1 of the preview. A phone sends it in whole millionths (`x_e6`, `y_e6`:
+    contracts/msgsig.md, Numbers with a fraction); the kit page and older phones send the parts themselves.
+    It is kept in the one form the rest of orch reads. A mix of the two forms is no spot."""
+    if "x_e6" not in pin and "y_e6" not in pin:  # the form of before: read as before
+        return {k: pin.get(k) if isinstance(pin.get(k), (int, float)) else None for k in ("x", "y")}
+    from orch import msgsig  # here, not at the top: it loads the crypto library
+
+    x, y = msgsig.numbers(pin, "x", "y")
+    return {"x": x, "y": y}
+
+
 def _note(note) -> dict:
     """The person's own words: {changes:[str], words:{text}, pins:[{n,on,x,y,text}]}; JSON text or a dict."""
     if note in (None, ""):
@@ -801,8 +813,7 @@ def _note(note) -> dict:
             {
                 "n": p["n"],
                 "on": _text(p.get("on"), "pin target", 120) or "",
-                "x": p.get("x") if isinstance(p.get("x"), (int, float)) else None,
-                "y": p.get("y") if isinstance(p.get("y"), (int, float)) else None,
+                **_spot(p),
                 "text": _text(p.get("text"), "pin text", 500) or "",
             }
         )

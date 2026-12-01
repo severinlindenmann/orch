@@ -10,12 +10,33 @@ on:
         description: "ORCH-2530: run only the workspace-to-workspace phone walk (W2WPhoneE2ETests) against the MSG-SIM harness (three real test workspaces on a local relay), started here"
         type: boolean
         default: false
+  # A manual run on any branch (ORCH-2572): the full suite, or only the named tests, each run again and again to
+  # hunt a flaky one. ci.yml runs every other check too; this runs the phone suite alone.
+  workflow_dispatch:
+    inputs:
+      runs_on:
+        description: "where the job runs, as JSON (leave it: the phone suite stays on GitHub's Mac)"
+        type: string
+        default: '"macos-latest"'
+      only:
+        description: "tests to run, space separated (OrchMobileUITests/TicketChatsUITests); empty = the full suite"
+        type: string
+        default: ""
+      iterations:
+        description: "with only: run each test this many times and stop at its first failure (no retry)"
+        type: string
+        default: ""
+      quarantined:
+        description: "also run the quarantined tests (they skip themselves otherwise; ORCH-2572)"
+        type: boolean
+        default: false
 jobs:
   test:
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     # The full suite with UI tests took 30-55 min in the green runs of 16-17 Nov (macOS runner speed varies up to 2x,
     # ORCH-260); 50 min stopped a healthy run (ORCH-353). The PR smoke subset takes a few minutes.
-    timeout-minutes: 75
+    # ORCH-2572: 90, was 75: the wait for a calm simulator adds up to 8 minutes and green runs already took 60-70.
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: mobile
@@ -62,6 +83,27 @@ jobs:
         run: |
           NAME=$(xcrun simctl list devices available | grep -oE 'iPhone [0-9A-Za-z ]+ \(' | head -1 | sed 's/ ($//')
           echo "SIM_NAME=$NAME" >> "$GITHUB_ENV"
+          # ORCH-2572: start it now, before the build. A simulator's first start runs its background services for
+          # about ten minutes (health, mail, Siri, search index); on GitHub's Mac (3 cores, 7 GB) that used up the
+          # memory, the machine stood still for up to 90 seconds and UI queries timed out ("Timed out while
+          # evaluating UI query"). Started here, most of that is over when the build ends; the test step waits for the rest.
+          xcrun simctl boot "$NAME" || true
+          # the machine's load every few seconds, kept with a red run (at most 100 minutes; the job's end stops it).
+          # When the test log says the app's main thread is busy, also what the app is doing right then (a sample,
+          # at most 8 a run): the second cause of the red ticket chat test is a hang in the app itself after a photo
+          # is sent (ci run 46478792012: "process main thread busy for 30.0s" on a fast machine), not yet found.
+          ( seen=0; taken=0
+            for _ in $(seq 1 1200); do
+              { echo "== $(date -u +%T) load $(sysctl -n vm.loadavg) swap $(sysctl -n vm.swapusage)"
+                vm_stat | grep -E "Pages free|occupied by compressor|Swapouts|Swapins"
+                ps -Aro pcpu,rss,etime,args | head -9 | awk '{n=split($4,a,"/"); print $1,$2,$3,a[n],$5}'; } >> load.txt 2>&1
+              busy=$(grep -c "idle notification not received\|main thread busy" xcb.log 2>/dev/null || true)
+              if [ "${busy:-0}" -gt "$seen" ] && [ "$taken" -lt 8 ]; then
+                seen=$busy; taken=$((taken + 1)); pid=$(pgrep -x OrchMobile | head -1)
+                if [ -n "$pid" ]; then sample "$pid" 2 -file "app-busy-$taken.txt"; fi
+              fi
+              sleep 5
+            done ) > /dev/null 2>&1 &
       # Ad hoc signing (not CODE_SIGNING_ALLOWED=NO): an unsigned app has no Keychain in the Simulator.
       # Pull requests into develop: build + unit tests + a UI smoke subset (the classes below: onboarding/chats, conversation,
       # shell + settings, accessibility ids; a few minutes instead of the full ~18 min), so a UI break shows on the PR, not after the merge.
@@ -70,10 +112,21 @@ jobs:
         env:
           SMOKE: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && 'yes' || '' }}
           W2W: ${{ inputs.w2w && 'yes' || '' }}
+          HUNT: ${{ github.event_name == 'workflow_dispatch' && inputs.only || '' }}
+          HUNT_TIMES: ${{ github.event_name == 'workflow_dispatch' && inputs.iterations || '' }}
+          QUARANTINED: ${{ github.event_name == 'workflow_dispatch' && inputs.quarantined && '1' || '' }}
         run: |
           set -o pipefail
+          if [ -n "$QUARANTINED" ]; then export TEST_RUNNER_ORCH_UITEST_QUARANTINED=1; fi
           ONLY=""
-          if [ -n "$W2W" ]; then
+          # CI only: a failed UI test gets one more try (-retry-tests-on-failure); the summary step below lists every retry so a flake
+          # stays visible. Local runs have no retry, and the long loop test is skipped unless ORCH_UITEST_LONG=1 (not set here).
+          REPEAT="-retry-tests-on-failure -test-iterations 2"
+          if [ -n "$HUNT" ]; then
+            # a manual hunt (ORCH-2572): only the named tests; with a count each runs that often and stops at its first failure
+            for t in $HUNT; do case "$t" in OrchMobile*Tests|OrchMobile*Tests/[A-Za-z0-9_/]*) ONLY="$ONLY -only-testing:$t" ;; *) echo "not a test name: $t"; exit 1 ;; esac; done
+            case "$HUNT_TIMES" in "") ;; *[!0-9]*) echo "iterations is not a number"; exit 1 ;; *) REPEAT="-run-tests-until-failure -test-iterations $HUNT_TIMES" ;; esac
+          elif [ -n "$W2W" ]; then
             # only the walk; it reads the harness folder and writes its pictures (TEST_RUNNER_ reaches the test)
             ONLY="-only-testing:OrchMobileUITests/W2WPhoneE2ETests -parallel-testing-enabled NO"
             export TEST_RUNNER_ORCH_E2E_CTL="$W2W_CTL" TEST_RUNNER_ORCH_SHOTS="$RUNNER_TEMP/w2w/shots"
@@ -83,20 +136,26 @@ jobs:
           fi
           echo "UI tests: ${ONLY:-all (full suite)}"
           # ORCH-2599: the full suite also writes the draft A pictures (DraftAUITests.testShots) for the pull request
-          if [ -z "$W2W" ] && [ -z "$SMOKE" ]; then
+          if [ -z "$W2W" ] && [ -z "$SMOKE" ] && [ -z "$HUNT" ]; then
             mkdir -p "$RUNNER_TEMP/phone-shots"; export TEST_RUNNER_ORCH_DRAFT_SHOTS="$RUNNER_TEMP/phone-shots"
           fi
-          # CI only: a failed UI test gets one more try (-retry-tests-on-failure); the summary step below lists every retry so a flake
-          # stays visible. Local runs have no retry, and the long loop test is skipped unless ORCH_UITEST_LONG=1 (not set here).
-          # each finished test shows in the job log as it ends (ORCH-2599): a run stopped at the time limit used to say nothing
           rm -rf xcb.xcresult
           # this Mac's runner: one xcodebuild at a time with the helpers (scripts/mac-runner/lock.sh, ORCH-1125)
           LOCK=""; [ -n "${ORCH_MAC_RUNNER:-}" ] && LOCK="bash ../scripts/mac-runner/lock.sh run xcode ci-$GITHUB_RUN_ID --"
-          $LOCK xcodebuild test -scheme OrchMobile -destination "platform=iOS Simulator,name=$SIM_NAME" $ONLY \
-            -retry-tests-on-failure -test-iterations 2 -resultBundlePath xcb.xcresult \
-            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual 2>&1 \
-            | tee xcb.log | { grep --line-buffered -E "^Test Case .* (passed|failed) \\(" || true; } \
-            || { grep -E ":[0-9]+:[0-9]+: error:|error: " xcb.log | sort -u | head -60; tail -60 xcb.log; exit 1; }
+          XB=(-scheme OrchMobile -destination "platform=iOS Simulator,name=$SIM_NAME" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual)
+          red() { grep -E ":[0-9]+:[0-9]+: error:|error: " xcb.log | sort -u | head -60; tail -60 xcb.log; exit 1; }
+          $LOCK xcodebuild build-for-testing "${XB[@]}" > xcb.log 2>&1 || red
+          # ORCH-2572: the tests start when the simulator's first start is over: the load of the last minute is low, or
+          # clearly under the last five minutes' (it is falling). At most 8 minutes, then the tests run anyway.
+          for n in $(seq 0 48); do
+            read -r _ L1 L5 _ <<< "$(sysctl -n vm.loadavg)"
+            if awk -v a="$L1" -v b="$L5" 'BEGIN { exit !(a < 50 || a < 0.6 * b) }'; then break; fi
+            sleep 10
+          done
+          echo "simulator calm after $((n * 10)) s of waiting (load $L1, five minutes $L5)"
+          # each finished test shows in the job log as it ends (ORCH-2599): a run stopped at the time limit used to say nothing
+          $LOCK xcodebuild test-without-building "${XB[@]}" $ONLY $REPEAT -resultBundlePath xcb.xcresult 2>&1 \
+            | tee -a xcb.log | { grep --line-buffered -E "^Test Case .* (passed|failed) \\(" || true; } || red
           tail -60 xcb.log
       - name: The walk ran and passed (a skipped walk is not a green one)
         if: inputs.w2w
@@ -123,6 +182,21 @@ jobs:
         with:
           name: phone-shots
           path: ${{ runner.temp }}/phone-shots
+          if-no-files-found: ignore
+      # A red run keeps its evidence (ORCH-2572): the full log, the machine's load and the result bundle with the
+      # pictures and the screen's elements at the failure. Before, only the last 60 log lines were left of a flaky
+      # UI test. A manual run keeps them when green too (a hunt reads the load of a slow but green run).
+      - name: Keep the log, the load and the result bundle of a red run
+        if: failure() || (always() && github.event_name == 'workflow_dispatch')
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-red-run
+          path: |
+            mobile/xcb.log
+            mobile/load.txt
+            mobile/app-busy-*.txt
+            mobile/xcb.xcresult
+          retention-days: 7
           if-no-files-found: ignore
       - name: List tests that needed a retry
         if: always()

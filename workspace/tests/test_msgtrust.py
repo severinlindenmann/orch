@@ -1168,3 +1168,67 @@ def test_an_oversized_envelope_field_is_refused_before_decoding(field, value, mo
     with pytest.raises(msgsig.SigError) as e:
         msgsig.read_envelope(env)
     assert e.value.code == "bad_envelope"
+
+
+# ---------------------------------------------------------------- a phone's location and pins (ORCH-2517)
+
+
+def _ticket_text(ws, tid: str) -> str:
+    from orch import tickets
+
+    return "\n".join(h.get("text", "") for h in tickets.load(ws, tid)["history"])
+
+
+def _phone_text(tid: str, body: dict) -> dict:
+    return signed_msg(SEED_PHONE, frm=PHONE, body=body, origin="person", ticket=tid)
+
+
+def test_signed_only_takes_a_phones_location_and_pin_in_whole_numbers(ws, run, rel, person):
+    """Numbers with a fraction (contracts/msgsig.md): a phone signs degrees and a pin's spot as whole
+    millionths, and the workspace reads them from the signed bytes."""
+    tid, _qmid, _sha = _phone_question(ws, rel)
+    assert run("relay", "contacts", "unsigned", "refuse")[0] == 0
+    loc = _phone_text(tid, {"location": {"lat_e6": 47050200, "lon_e6": 8309300, "accuracy_m": 12}})
+    fb = {
+        "artifact_id": "a_000000000000",
+        "artifact_rev": "r1",
+        "verdict": "changes",
+        "pins": [{"n": 1, "anchor": {"type": "image", "x_e6": 420000, "y_e6": 180000}, "text": "Here."}],
+    }
+    pin = _phone_text(tid, {"feedback": fb})
+    rel.inbox += [loc, pin]
+    inbox(run)
+    assert {loc["id"], pin["id"]} <= handled_ids(ws), msgtrust.refused(ws)
+    text = _ticket_text(ws, tid)
+    assert "Location: 47.05020, 8.30930" in text
+    assert "the picture at 42% across, 18% down: Here." in text
+
+
+def test_signed_only_refuses_a_phones_location_unsigned_in_degrees_or_changed(ws, run, rel, person):
+    tid, _qmid, _sha = _phone_question(ws, rel)
+    assert run("relay", "contacts", "unsigned", "refuse")[0] == 0
+    whole = {"location": {"lat_e6": 47050200, "lon_e6": 8309300}}
+    degrees = {"location": {"lat": 47.0502, "lon": 8.3093}}
+    unsigned_old = _phone_text(tid, degrees)
+    unsigned_old.pop("envelope")
+    unsigned_new = _phone_text(tid, whole)
+    unsigned_new.pop("envelope")
+    in_degrees = _phone_text(tid, degrees)  # the signed bytes hold a number with a fraction
+    moved = _phone_text(tid, whole)
+    moved["body"] = {
+        "location": {"lat_e6": 46000000, "lon_e6": 8309300}
+    }  # the relay's copy says another place
+    as_degrees = _phone_text(tid, whole)
+    as_degrees["body"] = degrees
+    for m, code in (
+        (unsigned_old, "missing_signature"),
+        (unsigned_new, "missing_signature"),
+        (in_degrees, "bad_json"),
+        (moved, "signed_mismatch"),
+        (as_degrees, "signed_mismatch"),
+    ):
+        rel.inbox.append(m)
+        inbox(run)
+        assert m["id"] not in handled_ids(ws), code
+        assert msgtrust.refused(ws)[-1]["code"] == code
+    assert "Location" not in _ticket_text(ws, tid), "no refused place reaches the ticket"
