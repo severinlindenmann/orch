@@ -87,7 +87,7 @@ def test_today_counts_percent_and_money_per_source(tmp_path):
 def test_skipped_sources_say_why_in_plain_words(tmp_path):
     accs = ACCS + [_acc("a_off", "Copilot", "helper-tool", on=False), _acc("a_gone", "Old", state="missing")]
     rows = {r["label"]: r for r in spread.build(tmp_path, accs, AT)["sources"]}
-    assert rows["Company"]["skipped"] == "Its own limit is 50 % a week, so the next account takes its work"
+    assert rows["Company"]["skipped"] == "Its own limit is 50% a week, so the next account takes its work"
     assert rows["Claude API key 3"]["skipped"] == "$0 left, so the next account takes its work"
     assert rows["Copilot"]["skipped"].startswith("It is turned off")
     assert rows["Old"]["skipped"].startswith("It is not found")

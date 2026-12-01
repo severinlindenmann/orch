@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 CI = (WF / "ci.yml").read_text(encoding="utf-8")
 W2W = (WF / "e2e-w2w.yml").read_text(encoding="utf-8")
-FLOWS = ["MSG-A", "MSG-B", "MSG-C", "MSG-D", "MSG-E", "MSG-F", "MSG-G"]
+FLOWS = ["MSG-A", "MSG-B", "MSG-C", "MSG-D", "MSG-E", "MSG-F", "MSG-G", "MSG-H"]  # H: the new format to phones
 
 
 def _light():

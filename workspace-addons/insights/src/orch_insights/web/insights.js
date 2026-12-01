@@ -279,7 +279,7 @@ function renderTeam(team) {
     statTile('Helper time', team.time, team.time_note || 'Last 30 days'),
     statTile('Cost', team.cost, team.note || 'at list price'),
     statTile('Tickets finished', String(team.finished), team.each || 'Last 30 days'),
-    statTile('Stuck now', String(team.stuck), team.stuck ? 'See Stuck on the Tickets page' : 'Nothing is stuck'));
+    statTile('Blocked now', String(team.stuck), team.stuck ? 'See Blocked on the Tickets page' : 'Nothing is blocked'));
   const rows = byId('people-rows');
   rows.replaceChildren(...team.people.map(p => {
     const tr = node('tr');
@@ -342,7 +342,7 @@ function renderWeekly(view) {
   byId('weekly-lists').hidden = view.empty;
   if (view.empty) {
     byId('weekly-stats').replaceChildren();
-    paintState(state, 'empty', view.text, 'Tickets show here once they are done or get stuck.');
+    paintState(state, 'empty', view.text, 'Tickets show here once they are done or get blocked.');
     return;
   }
   state.replaceChildren();
@@ -350,7 +350,7 @@ function renderWeekly(view) {
     statTile('Done', String(view.done), view.done_text),
     statTile('Time to done', view.typical || '–', view.typical_text));
   weeklyList('weekly-done', view.done ? `Done · ${view.done}` : 'Done · none yet', view.done_rows, view.more, false);
-  weeklyList('weekly-stuck', view.stuck ? `Stuck now · ${view.stuck}` : 'Stuck now · nothing is stuck', view.stuck_rows, view.stuck_more, true);
+  weeklyList('weekly-stuck', view.stuck ? `Blocked now · ${view.stuck}` : 'Blocked now · nothing is blocked', view.stuck_rows, view.stuck_more, true);
 }
 async function loadWeekly(asked = read('/api/weekly')) {
   const mine = era;

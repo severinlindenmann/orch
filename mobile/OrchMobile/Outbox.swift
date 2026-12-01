@@ -55,6 +55,8 @@ struct MessageDraft: Sendable, Equatable {
     var feedback: DraftFeedback? = nil
     var replyTo: String? = nil
     var humanReview: Bool? = nil
+    /// Workspaces tagged with @ in a ticket chat (`team.mentions`, ORCH-1175; draft A @ picker, ORCH-2537).
+    var mentions: [String] = []
     init(text: String? = nil, files: [DraftFile] = [], voice: DraftVoice? = nil, location: LocationShare? = nil, feedback: DraftFeedback? = nil, replyTo: String? = nil, humanReview: Bool? = nil) {
         self.humanReview = humanReview
         self.text = text; self.files = files; self.voice = voice; self.location = location; self.feedback = feedback; self.replyTo = replyTo
@@ -105,6 +107,7 @@ struct OutboxItem: Codable, Sendable, Equatable, Identifiable {
     var general: Bool = false
     var humanReview: Bool? = nil
     var replyTo: String? = nil
+    var mentions: [String]? = nil
     var text: String? = nil
     var files: [PendingFile] = []
     var voice: PendingVoice? = nil
@@ -339,6 +342,7 @@ final class Outbox {
         item.text = (text?.isEmpty ?? true) ? nil : text
         item.joinAfter = joinAfter
         item.humanReview = item.isNewTopic ? draft.humanReview : nil
+        item.mentions = target.ticket != nil && item.text != nil && !draft.mentions.isEmpty ? Array(draft.mentions.prefix(7)) : nil
         item.location = draft.location
         try fm.createDirectory(at: folder(clientId), withIntermediateDirectories: true, attributes: [.protectionKey: Self.protection])
         do {
@@ -557,6 +561,7 @@ final class Outbox {
         var r = SendRequest(to: item.workspace, clientId: item.clientId, text: item.text, ticket: item.ticket,
                             general: item.general ? true : nil, replyTo: item.replyTo)
         r.humanReview = item.isNewTopic ? item.humanReview : nil
+        if let m = item.mentions, !m.isEmpty { r.team = TeamChoice(mentions: m) }
         if !item.files.isEmpty {
             r.attachments = try item.files.map { MessageAttachment(blobId: try blob($0), kind: $0.kind, name: $0.name, size: $0.size, mime: $0.mime, duration: $0.duration) }
         }

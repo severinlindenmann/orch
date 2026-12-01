@@ -706,3 +706,69 @@ async fn stack_change_alone_answers_try_again_not_private() {
     let r = orch_publish::apps::access_changed(&old, &new).unwrap();
     assert_eq!(r.status(), 401);
 }
+
+/// ORCH-2638: deploy, list and settings give an open private-network app's stable `~cap` address, the one
+/// phones and scripts need (a POST to the plain address gets the private page); other apps have none.
+#[tokio::test]
+async fn open_private_app_answers_with_its_stable_address() {
+    let t = setup_private();
+    let ws = t.workspace("A", all_rights()).await;
+    let r = put(&t, &ws, "sa", "reach = \"private\"\nauth = false").await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let cap = open_cap(&t, "sa").await;
+    let stable = format!("http://publish.internal{cap}");
+    assert_eq!(r.json()["stable_url"], stable.as_str());
+    assert_eq!(r.json()["url"], "http://publish.internal/a/sa");
+    assert_eq!(pget(&t.private, &cap).await.status, 200);
+    let post = call(
+        &t.private,
+        "POST",
+        "/a/sa/",
+        &[("host", "publish.internal")],
+        vec![],
+    )
+    .await;
+    assert_ne!(post.status, 200, "the plain address takes no POST");
+    put(&t, &ws, "pl", "reach = \"public\"\nauth = false").await;
+    put(&t, &ws, "pk", "reach = \"private\"").await;
+    let l = t.api(&ws, "GET", "/v1/apps", vec![]).await.json();
+    let of = |n: &str| {
+        l["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["name"] == n)
+            .unwrap()["stable_url"]
+            .clone()
+    };
+    assert_eq!(of("sa"), stable.as_str());
+    assert!(
+        of("pl").is_null(),
+        "an open internet app has no secret address"
+    );
+    assert!(
+        of("pk").is_null(),
+        "an app with a private link is opened with its link"
+    );
+    // settings answer with the address too, and a reach or auth change gives the new one
+    let s = t
+        .api(&ws, "PATCH", "/v1/apps/sa?auth=0", vec![])
+        .await
+        .json();
+    assert_eq!(s["stable_url"], stable.as_str());
+    let s = t
+        .api(&ws, "PATCH", "/v1/apps/sa?auth=1", vec![])
+        .await
+        .json();
+    assert!(s["stable_url"].is_null());
+    let s = t
+        .api(&ws, "PATCH", "/v1/apps/sa?auth=0", vec![])
+        .await
+        .json();
+    let cap2 = open_cap(&t, "sa").await;
+    assert_ne!(cap, cap2);
+    assert_eq!(
+        s["stable_url"],
+        format!("http://publish.internal{cap2}").as_str()
+    );
+}

@@ -152,7 +152,7 @@ def how_words(r: dict) -> str:
     """What the person does to renew, in words: the check's own step, else the sign-in command to run."""
     if r.get("how"):
         return r["how"]
-    return f"Open a terminal on this computer and run: {r['sign_in']}" if r.get("sign_in") else ""
+    return f"Open a terminal and run: {r['sign_in']}" if r.get("sign_in") else ""
 
 
 def sign_in_ok(value) -> bool:

@@ -651,6 +651,8 @@ def test_an_open_question_turns_looks_good_off(tk, run):
     assert card["card"]["blocked"] == (
         "A question on this ticket still waits for your answer. Answer it first, then press Close it."
     )
+    # ORCH-2521: the Review row's line says what is missing, never the page's own "Close it is off"
+    assert card["card"]["need"] == "A question on this ticket still waits for your answer"
     assert _ok(run, tid, card["digest"])[0] == 2
     assert run("review", "answer", tid, "q1", "--verdict", "ok", "--picked", "Start", "--by", ME)[0] == 0
     card = _check_card(run)

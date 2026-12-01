@@ -16,7 +16,7 @@ final class LookShotsUITests: XCTestCase {
             app.terminate()
         }
         try run("1-chats-list", [], wait: "workspace-badge-ws_pilatus001")
-        try run("2-workspace", ["-open", "workspace:ws_pilatus001"], wait: "workspace-badge-header-ws_pilatus001")
+        try run("2-workspace", ["-open", "workspace:ws_pilatus001"], wait: "general-ws_pilatus001")
         try run("3-info", ["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q", "-openInfo", "YES"], wait: "workspace-badge-info-ws_pilatus001")
     }
 }

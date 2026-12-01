@@ -71,9 +71,9 @@ test('tickets list: Due and Time · cost columns, stuck chip and line, This week
   assert.equal(due('c').attrs.className, '');
   assert.equal(text(nodes(row('a'), n => /spend-cell/.test(n.attrs?.className || ''))[0]), '1 h 40 min · $3.10');
   assert.equal(text(nodes(row('b'), n => /spend-cell/.test(n.attrs?.className || ''))[0]), '–');
-  assert.match(text(row('a')), /Stuck/);
+  assert.match(text(row('a')), /Blocked/);
   assert.match(text(row('a')), /Past its due date/);
-  assert.doesNotMatch(text(row('c')), /Stuck/);
+  assert.doesNotMatch(text(row('c')), /Blocked/);
   const chips = nodes(c.viewChips(), n => n.attrs?.['data-key']?.startsWith('view-chip-')).map(text);
   assert.ok(chips.includes('This week'));
   const stuckIds = c.filterTickets(items, '', false, '', '', 'stuck').map(t => t.id);

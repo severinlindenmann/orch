@@ -165,7 +165,17 @@ final class MuteUITests: XCTestCase {
 
     private func openGroup(_ app: XCUIApplication, host: String) {
         let row = app.descendants(matching: .any)["group-\(host.utf8.count)-\(host)-grp_t_mutepair"].firstMatch
-        XCTAssertTrue(app.descendants(matching: .any)["chat-search"].firstMatch.waitForExistence(timeout: 5))
+        // Draft A: a group sits under its workspace. Go back to the Workspaces list, then into the group's workspace.
+        let search = app.descendants(matching: .any)["chat-search"].firstMatch
+        for _ in 0..<3 where !search.exists {
+            let back = app.buttons["BackButton"].firstMatch
+            guard back.waitForExistence(timeout: 3) else { break }
+            back.tap()
+            _ = search.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        let room = app.buttons["room-" + host]
+        if room.waitForExistence(timeout: 5) { room.tap() }   // a group whose workspace is not listed stays on the first screen
         for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
         // Returning from a room preserves the list offset; the other host may be above it.
         for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeDown() }

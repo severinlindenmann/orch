@@ -96,6 +96,18 @@ final class VisualFixTests: XCTestCase {
                 options: review ? ["accept", "changes"] : ["Yes", "No"], recommended: nil, review: review ? true : nil)), workspaceName: ws)
     }
 
+    /// Draft A: no "Needs your OK" section on the first screen, so a question without a chat row gets one in its workspace.
+    func testQuestionOnATicketWithoutAChatRowGetsItsOwnRow() {
+        let qs = [question("a", from: "w1", ticket: "t1", at: "2026-11-12T10:00:00Z"),
+                  question("b", from: "w1", ticket: "t2", at: "2026-11-12T09:00:00Z"),
+                  question("b2", from: "w1", ticket: "t2", at: "2026-11-12T09:30:00Z"),
+                  question("c", from: "w1", ticket: nil, at: "2026-11-12T11:00:00Z"),
+                  question("d", from: "w2", ticket: "t3", at: "2026-11-12T12:00:00Z")]
+        XCTAssertEqual(WorkspaceChatsRules.questionsWithoutRow(qs, answers: [:], workspace: "w1", rows: ["t1"]).map(\.id), ["b"])
+        XCTAssertEqual(WorkspaceChatsRules.questionsWithoutRow(qs, answers: ["b": "Yes", "b2": "No"], workspace: "w1", rows: ["t1"]).count, 0)
+        XCTAssertEqual(WorkspaceChatsRules.questionsWithoutRow(qs, answers: [:], workspace: "w2", rows: []).map(\.id), ["d"])
+    }
+
     func testChatListCountsHaveOneMeaningEach() {
         let qs = [question("a", from: "w1", ticket: "t1", at: "2026-11-12T10:00:00Z"),
                   question("b", from: "w1", ticket: "t1", at: "2026-11-12T09:00:00Z"),
@@ -143,11 +155,6 @@ final class VisualFixTests: XCTestCase {
         let now = ISO8601DateFormatter().date(from: "2026-11-12T15:00:00Z")!
         let seen = ISO8601DateFormatter().date(from: "2026-11-12T14:02:00Z")!
         XCTAssertEqual(WorkspaceStatus.notReachable(.lastSeen(seen)).dotLabel(now: now, calendar: utc), "last seen 14:02")
-        XCTAssertTrue(ChatsRowRules.matches("All", unread: 0, needsYou: false))
-        XCTAssertTrue(ChatsRowRules.matches("Unread", unread: 2, needsYou: false))
-        XCTAssertFalse(ChatsRowRules.matches("Unread", unread: 0, needsYou: true))
-        XCTAssertTrue(ChatsRowRules.matches("Needs your OK", unread: 0, needsYou: true))
-        XCTAssertFalse(ChatsRowRules.matches("Needs your OK", unread: 3, needsYou: false))
         XCTAssertEqual(ChatsRowRules.preview("Hi", working: true), "Working…")
         XCTAssertEqual(ChatsRowRules.preview("Hi", starting: true, working: true), "Getting started…")
         XCTAssertEqual(WorkspaceView.helperLine(name: "Finance", anyWorking: true, lastLine: "Hi"), "Finance is working…")

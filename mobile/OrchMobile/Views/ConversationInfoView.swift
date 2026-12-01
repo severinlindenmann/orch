@@ -5,6 +5,8 @@ import UIKit
 @MainActor
 struct ConversationInfoView: View {
     let conversation: ConversationID
+    /// The "Media, links and files" screen (one tap from Chat info, draft A screens 23-25).
+    var mediaOnly = false
 
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
@@ -16,7 +18,7 @@ struct ConversationInfoView: View {
     @State private var loadingFile = false
     @State private var fileError: String?
 
-    init(conversation: ConversationID) { self.conversation = conversation }
+    init(conversation: ConversationID, mediaOnly: Bool = false) { self.conversation = conversation; self.mediaOnly = mediaOnly }
 
     private var workspaceName: String {
         model.workspace(conversation.workspace).map(WorkspaceAlias.name(for:)) ?? "Workspace"
@@ -80,38 +82,37 @@ struct ConversationInfoView: View {
         let all = entries
         let references = referenceRows
         let links = remainingLinks(all, rows: references)
+        let counts = Dictionary(uniqueKeysWithValues: InfoGroup.allCases.map { g in
+            (g, g == .links ? references.count + links.count : entries(in: g, from: all).count)
+        })
+        let shown = InfoGroup.visible(counts: counts)
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                header
-                if ticket == nil {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("SUMMARY").themeFont(12).foregroundStyle(Theme.muted)
-                        Text(summary).themeFont(15)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .padding(.horizontal, 16).padding(.vertical, 5)
-                            .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-                            .accessibilityIdentifier("info-summary")
-                    }
-                }
-                resultsSection
-                let counts = Dictionary(uniqueKeysWithValues: InfoGroup.allCases.map { g in
-                    (g, g == .links ? references.count + links.count : entries(in: g, from: all).count)
-                })
-                let shown = InfoGroup.visible(counts: counts)
-                if let current = InfoGroup.current(selection, visible: shown) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("Shared").themeFont(15, .semibold).accessibilityAddTraits(.isHeader)
-                            .accessibilityIdentifier("info-shared")
+                if mediaOnly {
+                    if let current = InfoGroup.current(selection, visible: shown) {
                         if InfoGroup.showsTabs(shown) { segments(shown, counts: counts, current: current) }
                         if current == .links { referenceContent(references, links: links) }
                         else { content(entries(in: current, from: all), group: current) }
+                    } else {
+                        Text("Nothing shared yet.").themeFont(15).foregroundStyle(Theme.muted)
                     }
+                } else {
+                    header
+                    mediaCard(all, total: counts.values.reduce(0, +))
+                    resultsSection
+                    membersSection
+                    whoMaySection
+                    HStack(spacing: 6) {
+                        Image(systemName: "lock").accessibilityHidden(true)
+                        Text("Only people in this chat can open what is shared here.")
+                    }.themeFont(13).foregroundStyle(Theme.muted).frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("info-private-line")
                 }
             }
             .padding(16).padding(.top, 8)
         }
         .foregroundStyle(Theme.text).background(Theme.bg)
-        .navigationTitle("Conversation info").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(mediaOnly ? "Media, links and files" : "Chat info").navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Theme.bg, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .tint(Theme.brand).preferredColorScheme(.dark)
@@ -122,6 +123,103 @@ struct ConversationInfoView: View {
         )) {
             Button("OK", role: .cancel) { fileError = nil }
         } message: { Text(fileError ?? "Please try again.") }
+    }
+
+    /// "Media, links and files · 10 ›" with the newest four as tiles; the count comes from what was shared, never from text.
+    @ViewBuilder private func mediaCard(_ all: [InfoEntry], total: Int) -> some View {
+        NavigationLink { ConversationInfoView(conversation: conversation, mediaOnly: true) } label: {
+            VStack(spacing: 0) {
+                HStack(spacing: 14) {
+                    Image(systemName: "photo.on.rectangle").themeFont(18).foregroundStyle(Theme.text).frame(width: 36, height: 36)
+                        .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous)).accessibilityHidden(true)
+                    Text("Media, links and files").themeFont(17)
+                    Spacer(minLength: 4)
+                    Text("\(total)").themeFont(17).foregroundStyle(Theme.muted)
+                    Image(systemName: "chevron.right").themeFont(14, .semibold).foregroundStyle(Theme.muted).accessibilityHidden(true)
+                }.padding(.horizontal, 14).frame(minHeight: 56)
+                let tiles = InfoGrouping.tiles(all)
+                if !tiles.isEmpty {
+                    Rectangle().fill(Theme.border).frame(height: 1)
+                    HStack(spacing: 8) {
+                        ForEach(tiles) { entry in
+                            Group {
+                                if entry.group == .photos { InfoThumbnail(blobID: entry.item.blobId) }
+                                else {
+                                    VStack(spacing: 6) {
+                                        Image(systemName: entry.group == .links ? "link" : "doc").themeFont(20)
+                                        Text(entry.group == .links ? "Link" : entry.kindLabel).themeFont(13).lineLimit(1)
+                                    }.foregroundStyle(Theme.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous))
+                                }
+                            }.frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit)
+                                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous))
+                        }
+                        ForEach(0..<max(0, 4 - tiles.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit) }
+                    }.padding(14).accessibilityHidden(true)
+                }
+            }.background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+        }.buttonStyle(PressStyle()).foregroundStyle(Theme.text)
+            .accessibilityLabel("Media, links and files").accessibilityValue("\(total)").accessibilityIdentifier("info-media")
+    }
+
+    private var members: [InfoMember] {
+        let group = conversation.ticket.flatMap { TeamChatRules.group(in: model.groups.groups, workspace: conversation.workspace, ticket: $0) }
+        return InfoMember.list(host: conversation.workspace, hostName: workspaceName, team: group?.members ?? [])
+    }
+
+    /// "2 in this chat": the workspaces (whose helpers answer here) and you.
+    @ViewBuilder private var membersSection: some View {
+        let list = members
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(list.count + 1) in this chat").themeFont(15).foregroundStyle(Theme.muted).padding(.leading, 12)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                ForEach(list) { m in
+                    memberRow(name: m.name, line: "Workspace · its helper answers here", tag: m.startedHere ? "started here" : nil,
+                              icon: model.workspace(m.id)?.icon, color: model.workspace(m.id)?.color)
+                    Rectangle().fill(Theme.border).frame(height: 0.5).padding(.leading, 70)
+                }
+                memberRow(name: "You", line: "Person · that is you", tag: nil, icon: nil, color: nil)
+            }.background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("info-members")
+    }
+
+    private func memberRow(name: String, line: String, tag: String?, icon: String?, color: String?) -> some View {
+        HStack(spacing: 14) {
+            WorkspaceBadge(name: name, icon: icon, color: color, size: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(name).themeFont(17, .semibold)
+                    Spacer(minLength: 4)
+                    if let tag { Text(tag).themeFont(14).foregroundStyle(Theme.muted) }
+                }
+                Text(line).themeFont(15).foregroundStyle(Theme.muted)
+            }
+        }.padding(.horizontal, 14).padding(.vertical, 10).accessibilityElement(children: .combine)
+    }
+
+    /// "Who may do what here": until the relay lists Always-allows (ORCH-2536), every workspace asks before it starts,
+    /// and spending money always asks (message standard §5.5, §5.6).
+    @ViewBuilder private var whoMaySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Who may do what here").themeFont(15).foregroundStyle(Theme.muted).padding(.leading, 12).accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                ForEach(members) { m in
+                    HStack(spacing: 12) {
+                        WorkspaceBadge(name: m.name, icon: model.workspace(m.id)?.icon, color: model.workspace(m.id)?.color, size: 28)
+                        (Text(m.name).fontWeight(.semibold) + Text(" asks you before it starts something here, unless you answered Always").foregroundColor(Theme.muted))
+                            .themeFont(15).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }.padding(.horizontal, 14).padding(.vertical, 12).accessibilityElement(children: .combine)
+                    Rectangle().fill(Theme.border).frame(height: 0.5).padding(.leading, 54)
+                }
+                HStack(spacing: 12) {
+                    Image(systemName: "lock").themeFont(13).frame(width: 28, height: 28).background(Theme.surface3, in: Circle()).accessibilityHidden(true)
+                    (Text("Spending money").fontWeight(.semibold) + Text(" always asks you").foregroundColor(Theme.muted)).themeFont(15)
+                    Spacer(minLength: 0)
+                }.padding(.horizontal, 14).padding(.vertical, 12).accessibilityElement(children: .combine)
+            }.background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("info-who-may")
     }
 
     @ViewBuilder private var resultsSection: some View {
@@ -159,51 +257,22 @@ struct ConversationInfoView: View {
     }
 
     @ViewBuilder private var header: some View {
-        if let ticket {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(ticket.displayTitle).themeFont(22, .semibold).accessibilityAddTraits(.isHeader)
-                DisclosureGroup("Details") {
-                    Text([ticket.key, workspaceName].compactMap { $0 }.joined(separator: " · "))
-                        .foregroundStyle(Theme.muted)
-                }.themeFont(13)
-                TicketStatusChip(status: TopicStatus(ticket)).accessibilityIdentifier("info-summary")
+        VStack(spacing: 8) {
+            if let ticket {
+                WorkspaceBadge(name: ticket.displayTitle, size: 100, id: "info-\(conversation.workspace)")
+                Text(ticket.displayTitle).themeFont(24, .bold).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+                Text([ticket.key, workspaceName].compactMap { $0 }.joined(separator: " · ")).themeFont(16).foregroundStyle(Theme.muted)
+                Text(InfoHeaderRules.status(ticket)).themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("info-summary")
                 if let due = TicketDue.words(ticket.view?.due, status: ticket.view?.status) {
                     Text(due).themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("info-due")
                 }
-                if let description = ticket.view?.summary, !description.isEmpty {
-                    Text(ArtifactMentions.attributed(description, attachments: ticket.view?.attachments ?? []))
-                        .themeFont(13).foregroundStyle(Theme.muted)
-                        .environment(\.openURL, OpenURLAction { url in
-                            guard let id = ArtifactMentions.attachmentId(from: url) else { return .systemAction }
-                            if let attachment = ticket.view?.attachments.first(where: { $0.id == id }) {
-                                viewer = ArtifactItem(attachment, in: conversation)
-                            }
-                            return .handled
-                        })
-                }
-                if let progress = InfoGroup.progressText(done: ticket.view?.done ?? ticket.view.map { $0.checklist.filter(\.done).count },
-                                                         total: ticket.view?.totalCount ?? 0) {
-                    HStack {
-                        Text("Progress").themeFont(16, .medium)
-                        Spacer(minLength: 8)
-                        Text(progress).themeFont(15).foregroundStyle(Theme.muted)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44).padding(.horizontal, 16)
-                    .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("info-progress")
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            VStack(spacing: 16) {
+            } else {
                 WorkspaceBadge(name: workspaceName, icon: model.workspace(conversation.workspace)?.icon,
-                               color: model.workspace(conversation.workspace)?.color, size: 96, id: "info-\(conversation.workspace)")
-                Text(title).themeFont(22, .semibold).multilineTextAlignment(.center)
-                    .accessibilityAddTraits(.isHeader)
-                Text(conversation.ticket == nil ? "Workspace conversation" : workspaceName)
-                    .themeFont(15).foregroundStyle(Theme.muted)
-            }.frame(maxWidth: .infinity)
-        }
+                               color: model.workspace(conversation.workspace)?.color, size: 100, id: "info-\(conversation.workspace)")
+                Text(title).themeFont(24, .bold).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+                Text(summary).themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("info-summary")
+            }
+        }.frame(maxWidth: .infinity).padding(.bottom, 4)
     }
 
     /// One row of short tabs. They share the width
@@ -487,6 +556,8 @@ private struct InfoThumbnail: View {
 
 /// Which attachments of a conversation go into Photos / Files / References / Artifacts, newest first and without duplicates.
 enum InfoGrouping {
+    /// The newest four shared items for the Chat info card (photos, files and links alike).
+    static func tiles(_ all: [InfoEntry]) -> [InfoEntry] { Array(all.sorted { $0.at > $1.at }.prefix(4)) }
     static func entries(messages: [ConvItem], ticketAttachments: [TicketSnapshot.Attachment], ticketAt: String,
                         conversation: ConversationID) -> [InfoEntry] {
         var result: [InfoEntry] = []
@@ -547,5 +618,28 @@ enum ThumbnailCache {
         let image = UIImage(cgImage: cg)
         cache.setObject(image, forKey: id as NSString)
         return image
+    }
+}
+
+/// A workspace in the chat: the ticket's own workspace first ("started here"), then the ones added to it.
+struct InfoMember: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let startedHere: Bool
+
+    static func list(host: String, hostName: String, team: [GroupMember]) -> [InfoMember] {
+        var out = [InfoMember(id: host, name: hostName, startedHere: true)]
+        for m in team where m.ws != host && !out.contains(where: { $0.id == m.ws }) { out.append(InfoMember(id: m.ws, name: m.name, startedHere: false)) }
+        return out
+    }
+}
+
+/// "Helper is working · 3 of 5 done": the status line under the chat title.
+enum InfoHeaderRules {
+    static func status(_ ticket: Ticket) -> String {
+        let words = WorkspaceChatsRules.status(TopicSummary(id: .topic(workspace: ticket.workspace, ticket: ticket.ticket ?? ""), title: "", key: nil,
+                                                            status: TopicStatus(ticket), lastLine: "", lastAt: nil, unread: 0, isStarting: false, ticket: ticket)).words
+        let progress = InfoGroup.progressText(done: ticket.view?.done ?? ticket.view.map { $0.checklist.filter(\.done).count }, total: ticket.view?.totalCount ?? 0)
+        return [words, progress].compactMap { $0 }.joined(separator: " · ")
     }
 }

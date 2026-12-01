@@ -21,7 +21,6 @@ final class ReviewChangedTests: XCTestCase {
         XCTAssertEqual(changed, [q.id])
         let stack = ReviewStackRules.stack(questions: model.questions + model.questionLog.values.filter { changed.contains($0.id) }, answers: model.answers, pending: pending, changed: changed)
         XCTAssertEqual(stack.first?.id, q.id)
-        XCTAssertEqual(ReviewStateText.text(.changed), "This changed. Look again.")
     }
 
     func testAnOlderResultDoesNotCloseAFreshAnswer() throws {

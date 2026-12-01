@@ -563,7 +563,9 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 .ref-list{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;margin:0;padding:0;list-style:none;container-type:inline-size}
 .ref-list>li{min-width:0;position:relative}
 .ref-list>li.ref-sep{border-top:1px solid var(--border);margin-top:var(--s1);padding-top:var(--s1)}
-.ref-row{display:flex;align-items:center;gap:var(--s2);height:var(--s6);padding:0 var(--s2);margin:0 calc(-1 * var(--s2));border-radius:var(--r1);color:var(--text);text-decoration:none;font-size:var(--fs-2);line-height:20px;min-width:0}
+/* The hover box reaches into the left gutter so the icon lines up with the text above; the right edge stays inside the
+   list (ORCH-2460: reaching past it made a scrolling column scroll sideways). */
+.ref-row{display:flex;align-items:center;gap:var(--s2);height:var(--s6);padding:0 var(--s2);margin:0 0 0 calc(-1 * var(--s2));border-radius:var(--r1);color:var(--text);text-decoration:none;font-size:var(--fs-2);line-height:20px;min-width:0}
 .ref-row:hover{background:var(--surface-2)}
 .ref-row:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .ref-row:hover .ref-text,.ref-row:focus-visible .ref-text{text-decoration:underline;text-underline-offset:2px}
@@ -574,7 +576,7 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 .ref-state:empty{min-width:64px}
 .ref-state:not(:empty):before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--text-faint)}
 .ref-state.active:before{background:var(--working)}.ref-state.done:before{background:var(--done)}.ref-state.bad:before{background:var(--failed)}
-.ref-x{position:absolute;right:calc(-1 * var(--s2));top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--r1);background:var(--surface-2);color:var(--text-muted);cursor:pointer;opacity:0}
+.ref-x{position:absolute;right:0;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--r1);background:var(--surface-2);color:var(--text-muted);cursor:pointer;opacity:0}
 .ref-x .ic{width:14px;height:14px}.ref-list>li:hover .ref-x,.ref-x:focus-visible{opacity:1}.ref-x:hover{color:var(--text)}
 @media(hover:none){.ref-x{opacity:1;background:none}}
 .ref-add{color:var(--text-muted);background:none;border:0;width:calc(100% + 2 * var(--s2));text-align:left;cursor:pointer;font:inherit}
@@ -1315,8 +1317,9 @@ button.live-pt:hover{color:var(--brand)}
 .live-link{display:inline-flex;align-items:center;min-height:24px;overflow-wrap:anywhere}  /* a 24 px tap target (WCAG 2.5.8) now the chat fits its pane and the links show (ORCH-1328) */
 .live-chat-empty{margin:auto 0}
 /* a chat that is the ticket's summary, not the helper's conversation, says so in one small line that stays at the top
-   while it scrolls, with Open terminal for the real screen (ORCH-2204) */
-.live-chat-src{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin:0;padding-bottom:var(--s1);background:var(--surface)}
+   while it scrolls, with Open terminal for the real screen (ORCH-2204); z-index 3: above every layer inside a result
+   card (its cover 1, its header buttons 2), also for checkers that do not follow the card's isolation (ORCH-2661) */
+.live-chat-src{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin:0;padding-bottom:var(--s1);background:var(--surface)}
 /* the files a sent message carried (ORCH-695): a picture's thumbnail or a file chip, a click opens the big preview */
 .live-chat-files{display:flex;flex-wrap:wrap;gap:var(--s2);justify-content:flex-end}
 .live-chat-file{display:inline-flex;gap:var(--s2);align-items:center;max-width:min(100%,240px);min-height:var(--touch);padding:var(--s1);border:1px solid var(--border);border-radius:var(--r1);background:var(--surface-2);color:var(--text);font:inherit;font-size:var(--fs-meta);line-height:16px;cursor:pointer}
@@ -1502,14 +1505,16 @@ html:has(>body[data-live-layer=full]){overflow:hidden}
 .lbar-newfail>.bad{min-width:0;overflow-wrap:anywhere}
 .lbar-newfail>.btn{flex:none}
 .live-opt>.spinner{flex:none;margin-left:auto}
-body[data-live-bar] .page{padding-bottom:calc(var(--s8) + var(--s5))}
-html:has(>body[data-live-bar]){scroll-padding-bottom:calc(var(--s8) + var(--s5))}
+/* ORCH-2480: the page keeps the bar's room itself only while no Live layer does; with the layer on, the shell keeps it
+   (body[data-live-layer] .shell-body, --live-pad), so the room was kept twice and a page that fits above the bar scrolled */
+body[data-live-bar]:not([data-live-layer]) .page{padding-bottom:calc(var(--s8) + var(--s5))}
+html:has(>body[data-live-bar]:not([data-live-layer])){scroll-padding-bottom:calc(var(--s8) + var(--s5))}
 body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-height) - var(--s8) - 1px)}
 @media(max-width:720px){
   .lbar{left:0;gap:var(--s1);padding:var(--s1) var(--s3)}
   .lbar-cnt,.lbar-home{min-height:var(--touch)}
-  html:has(>body[data-live-bar]){scroll-padding-bottom:calc(var(--touch) + var(--s8) + var(--s7))}
-  body[data-live-bar]:has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s8) + var(--s7) + env(safe-area-inset-bottom))}
+  html:has(>body[data-live-bar]:not([data-live-layer])){scroll-padding-bottom:calc(var(--touch) + var(--s8) + var(--s7))}
+  body[data-live-bar]:not([data-live-layer]):has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s8) + var(--s7) + env(safe-area-inset-bottom))}
   /* ORCH-1698: a full-height add-on page ends above the phone tabs and the live bar, not under them; the empty Chat grows with its suggestions */
   body:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
   body[data-live-bar]:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--touch) - var(--s3) - var(--s2) - var(--s8) - 2px - env(safe-area-inset-bottom))}
@@ -1683,6 +1688,8 @@ body:has(.swipe-scrim) .ui-toasts{top:max(16px,env(safe-area-inset-top));bottom:
 .glance strong{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .glance .when{flex:none;min-width:var(--s7);font-variant-numeric:tabular-nums}
 .glance .side{flex:none;margin-left:auto}
+/* a how-to line (a part not set up or stopped) wraps instead of being cut (ORCH-2526) */
+.glance.wraps strong{white-space:normal}
 /* a [[link]] between notes, shown as a quiet brand-coloured link */
 .wikilink{color:var(--brand);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
 .wikilink:hover{text-decoration-thickness:2px}

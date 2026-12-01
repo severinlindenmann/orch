@@ -66,7 +66,7 @@
    A rejected stack()/answered() with error.code 'needs_person' (or 401/403) shows the plain sign-in state. */
 (()=>{'use strict';const UI=window.UI=window.UI||{};
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
-const KIND={draft:['Draft','page'],check:['Review','check'],link:['Publish','link'],choice:['Choose','cards'],plan:['Plan','note'],run:['Run','code'],stuck:['Stuck','pause']};
+const KIND={draft:['Draft','page'],check:['Review','check'],link:['Publish','link'],choice:['Choose','cards'],plan:['Plan','note'],run:['Run','code'],stuck:['Blocked','pause']};
 /* The twelve kinds of card in four families (owner's pick R3 B, 25 Nov 2026; orch/cardkinds.py names them on every
    stack item as card_kind {family, kind, name, lane}). A card without one (a page's own card: stuck, a Factory draft)
    gets its lane from its plain kind. Lanes are the list's groups, in order (R2 A): what holds up work first. */
@@ -116,7 +116,11 @@ const safeOpen=u=>typeof u==='string'&&/^https?:\/\//i.test(u)?u:undefined;
 const safeHere=u=>typeof u==='string'&&/^#[A-Za-z0-9/_%?=&.-]{1,300}$/.test(u)?u:undefined;/* a link inside the same page (#ticket/<id>), opened in the same tab */
 /* R6 A (owner, 25 Nov): a finished-work card says what changed as its title (the helper's first summary sentence, orch's
    headline); the ticket's name stays in the card's quiet line. The headline is then not shown twice. */
-const resultTitle=k=>k.kind==='check'&&k.preview&&typeof k.preview.headline==='string'&&k.preview.headline.trim()?k.preview.headline.trim().slice(0,200):'';
+/* ORCH-2521: a headline in a helper's own shorthand (a pull request number, a port, an item code such as "O-02") is no
+   title for the person; the card keeps the ticket's name as its title then and the headline stays inside the card */
+const SHORTHAND=/\b(?:PR|[Pp]ull request)\s*#?\d+|#\d{2,}\b|(?:localhost|127\.0\.0\.1)?:\d{4,5}\b|(?<![A-Za-z0-9-])[A-Z]{1,3}-\d{1,3}\b/;
+const plainHead=h=>h&&!SHORTHAND.test(h)?h:'';
+const resultTitle=k=>k.kind==='check'&&k.preview&&typeof k.preview.headline==='string'?plainHead(k.preview.headline.trim()).slice(0,200):'';
 const mapCard=(c,api,now)=>{const k0=c.card||{},head=resultTitle(k0),k=head?Object.assign({},k0,{title:head,preview:Object.assign({},k0.preview,{headline:undefined})}):k0,ck=cardKindOf(c),pr=c.proposal&&typeof c.proposal==='object'&&(c.proposal.verdict==='accept'||c.proposal.verdict==='back')?c.proposal:null;
  return {id:c.id,kind:k.kind,cardKind:ck.kind,kindLabel:ck.name,icon:ck.icon,lane:ck.lane,openParts:(Array.isArray(k.open_parts)?k.open_parts:[]).filter(x=>x&&typeof x.asked==='string'&&x.asked).slice(0,5).map(x=>({asked:x.asked.slice(0,200),got:typeof x.got==='string'?x.got.slice(0,300):''})),laneName:LANES[ck.lane],proposal:pr?{verdict:pr.verdict,why:typeof pr.why==='string'?pr.why.slice(0,300):''}:undefined,ticket:c.ticket_key||(/^(q[0-9]+|review)$/.test(c.key||'')?c.ticket:c.key)||c.ticket,ticketId:c.ticket,ticketTitle:c.ticket_title,about:c.about,task:c.task,when:fmtTime(c.since,now),need:k.need,title:k.title||'Review',
   why:k.why,hint:typeof k.hint==='string'?k.hint.slice(0,300):'',okLabel:k.ok_label,then:k.then,noThen:typeof k.no_then==='string'?k.no_then.slice(0,200):'',checkSuggest:k.kind==='check'&&(k.suggest==='ok'||k.suggest==='no')?k.suggest:undefined,left:k.kind==='check'&&k.left&&typeof k.left.title==='string'?{tone:k.left.tone==='warn'?'warn':'ok',title:k.left.title.slice(0,80),text:typeof k.left.text==='string'?k.left.text.slice(0,300):'',fill:typeof k.left.fill==='string'?k.left.fill.slice(0,600):''}:undefined,blocked:typeof k.blocked==='string'?k.blocked:'',open:safeOpen(k.open),href:safeHere(c.href),preview:mapPreview(k.preview,c,api),digest:c.digest,raw:c,run:k.kind==='run'&&k.run&&typeof k.run==='object'?k.run:undefined,noLabel:typeof k.no_label==='string'&&k.no_label?k.no_label.slice(0,40):undefined,noWords:k.no_words===true,phoneRun:c.phone_run===true,runLast:c.run_last&&typeof c.run_last==='object'?c.run_last:undefined,runTerminal:c.run_terminal===true,runLogin:c.run_login&&typeof c.run_login==='object'?c.run_login:undefined,

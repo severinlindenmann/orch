@@ -135,6 +135,10 @@ jobs:
             for c in OnboardingFlowUITests ConversationUITests M1ShellUITests AccessibilityIdUITests; do ONLY="$ONLY -only-testing:OrchMobileUITests/$c"; done
           fi
           echo "UI tests: ${ONLY:-all (full suite)}"
+          # ORCH-2599: the full suite also writes the draft A pictures (DraftAUITests.testShots) for the pull request
+          if [ -z "$W2W" ] && [ -z "$SMOKE" ] && [ -z "$HUNT" ]; then
+            mkdir -p "$RUNNER_TEMP/phone-shots"; export TEST_RUNNER_ORCH_DRAFT_SHOTS="$RUNNER_TEMP/phone-shots"
+          fi
           rm -rf xcb.xcresult
           # this Mac's runner: one xcodebuild at a time with the helpers (scripts/mac-runner/lock.sh, ORCH-1125)
           LOCK=""; [ -n "${ORCH_MAC_RUNNER:-}" ] && LOCK="bash ../scripts/mac-runner/lock.sh run xcode ci-$GITHUB_RUN_ID --"
@@ -149,7 +153,9 @@ jobs:
             sleep 10
           done
           echo "simulator calm after $((n * 10)) s of waiting (load $L1, five minutes $L5)"
-          $LOCK xcodebuild test-without-building "${XB[@]}" $ONLY $REPEAT -resultBundlePath xcb.xcresult >> xcb.log 2>&1 || red
+          # each finished test shows in the job log as it ends (ORCH-2599): a run stopped at the time limit used to say nothing
+          $LOCK xcodebuild test-without-building "${XB[@]}" $ONLY $REPEAT -resultBundlePath xcb.xcresult 2>&1 \
+            | tee -a xcb.log | { grep --line-buffered -E "^Test Case .* (passed|failed) \\(" || true; } || red
           tail -60 xcb.log
       - name: The walk ran and passed (a skipped walk is not a green one)
         if: inputs.w2w
@@ -169,6 +175,13 @@ jobs:
         with:
           name: w2w-phone
           path: ${{ runner.temp }}/w2w
+          if-no-files-found: ignore
+      - name: Keep the draft A pictures
+        if: always() && !inputs.w2w
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-shots
+          path: ${{ runner.temp }}/phone-shots
           if-no-files-found: ignore
       # A red run keeps its evidence (ORCH-2572): the full log, the machine's load and the result bundle with the
       # pictures and the screen's elements at the failure. Before, only the last 60 log lines were left of a flaky

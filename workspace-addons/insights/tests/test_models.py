@@ -150,7 +150,7 @@ def test_page_has_the_team_section():
         assert part in html
     checkup = web.joinpath("checkup.js").read_text()
     assert "hour12: false" in checkup, "check-up time is 24 hours like the rest of orch"
-    for word in ("Helper time", "at list price", "Tickets finished", "Stuck now"):
+    for word in ("Helper time", "at list price", "Tickets finished", "Blocked now"):
         assert word in js
 
 

@@ -442,6 +442,76 @@ def test_deploy_auth_precedence(tmp_path):
     assert r["auth"] is False and r["link"] == "https://h/a/x"
 
 
+STABLE = "http://pub.internal/a/gps/~" + "0123456789abcdef" * 2 + "/"
+
+
+def test_an_open_private_network_app_shows_its_stable_address(proj, run, pub, monkeypatch):
+    """ORCH-2638: deploy, list (also from this computer's record when publish is away) and settings show the
+    stable ~<cap> address of an open private-network app, the one phones and scripts need; other apps keep
+    their address or private link."""
+    connect(run, pub)
+    rows = [
+        {
+            "name": "gps",
+            "reach": "private",
+            "auth": False,
+            "public": True,
+            "status": "running",
+            "url": "http://pub.internal/a/gps",
+            "stable_url": STABLE,
+            "expires_at": None,
+        },
+        {
+            "name": "web",
+            "reach": "public",
+            "auth": False,
+            "public": True,
+            "status": "running",
+            "url": "https://pub.test/a/web",
+            "stable_url": None,
+            "expires_at": None,
+        },
+    ]
+    down = {"on": False}
+
+    def api(root, method, path, body=None, **kw):
+        if path.startswith("/v1/files"):
+            if down["on"]:
+                raise Refused("Publish can't be reached (timed out).")
+            return {"items": [], "next": None}
+        if path == "/v1/apps":
+            return {"items": [dict(r) for r in rows], "next": None}
+        if method == "PUT":
+            return {
+                "name": "gps",
+                "url": rows[0]["url"],
+                "stable_url": STABLE,
+                "status": "running",
+                "expires_at": None,
+                "view_token": None,
+            }
+        if method == "PATCH":
+            return {**rows[0], "view_token": None}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(publish, "_api", api)
+    folder = proj / "gps"
+    folder.mkdir()
+    (folder / "app.toml").write_text('name = "gps"\nstack = "static"\nreach = "private"\nauth = false\n')
+    (folder / "index.html").write_text("<h1>hi</h1>")
+    code, out, _ = run("publish", "app", "gps")
+    assert code == 0 and STABLE in out
+    code, out, _ = run("publish", "list")
+    assert code == 0 and STABLE in out and "https://pub.test/a/web\n" in out + "\n"
+    links = {a["name"]: a.get("link") or a["url"] for a in publish.list_all(proj)["apps"]}
+    assert links == {"gps": STABLE, "web": "https://pub.test/a/web"}
+    down["on"] = True
+    monkeypatch.setattr(publish, "unreachable", lambda e: True)
+    kept = {a["name"]: a.get("link") for a in publish.list_all(proj, quick=True)["apps"]}
+    assert kept["gps"] == STABLE
+    assert publish.app_settings(proj, "gps", None, False, None, False, False)["link"] == STABLE
+
+
 @pytest.mark.parametrize(
     ("fields", "words"),
     [
@@ -771,6 +841,8 @@ def test_view_json_lists_files_without_any_key(proj, run, pub):
     files = next(b for b in v["blocks"] if b["type"] == "list" and b["title"] == "Shared now")
     row = files["items"][0]
     assert files["compact"] is True and files["meta"].startswith("1 link")
+    # one link is "it", not "them" (ORCH-2526)
+    assert files["meta"] == "1 link \u00b7 anyone with the link can open it"
     assert (
         row["title"] == "a.txt" and "link" not in row
     )  # no https link: it is copied by its id, with the key kept here

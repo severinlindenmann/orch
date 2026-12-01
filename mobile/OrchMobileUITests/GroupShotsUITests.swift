@@ -26,6 +26,7 @@ final class GroupShotsUITests: XCTestCase {
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES", "-mockGroups", "YES"]
         app.launch()
         XCTAssertTrue(element(app, "chat-search").waitForExistence(timeout: 15))
+        app.openWorkspace("ws_finance001")   // draft A: a group sits under its workspace
         let row = reveal(app, "group-13-ws_finance001-grp_t_cartax2027")
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         try shot(app, "list")

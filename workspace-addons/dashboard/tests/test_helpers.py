@@ -315,8 +315,9 @@ def test_a_background_helper_says_why_it_has_no_screen_and_what_to_do():
     assert "this computer" not in why.lower() and "this machine" not in why.lower()
     plain = call("backgroundWhy", {"agent": "claude", "mode": "oneshot"})  # asked for, or an API key start
     assert plain == "The helper works in the background; its screen is not shown here."
-    page = (WEB / "pages" / "ticket.js").read_text(encoding="utf-8")
-    assert "DashHelpers.backgroundWhy(run.claim)" in page
+    # ORCH-2460: the unused ticket write box went; the live screen (liveterm.js) says the reason now
+    page = (WEB / "pages" / "liveterm.js").read_text(encoding="utf-8")
+    assert "DashHelpers.noLiveWhy(live?.no_live)" in page
 
 
 @node

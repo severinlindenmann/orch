@@ -27,7 +27,7 @@ It only reads `orch record counts --json`. It never changes anything and never s
 
     orch record counts --days 30 --json
 
-**The last 7 days: tickets done, stuck now, time to done**
+**The last 7 days: tickets done, blocked now, time to done**
 
     orch insights week          # plain words; --json for the answer the page reads
 
