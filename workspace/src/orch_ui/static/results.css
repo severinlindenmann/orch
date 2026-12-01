@@ -2,7 +2,9 @@
    big = on a ticket page, the overlay = one result large over the page. Tokens only. */
 .result-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,224px),1fr));gap:var(--s3);align-items:start}
 .result-grid.big{grid-template-columns:repeat(auto-fill,minmax(min(100%,400px),1fr))}
-.result{position:relative;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:var(--s2);min-width:0;padding:var(--s2) var(--s3) var(--s2);border:1px solid var(--border);border-radius:var(--r1);background:var(--surface);color:var(--text)}
+/* isolation: the card's cover button and header buttons (z-index 1 and 2) stay inside the card, so a label that
+   stays at the top of a scrolling list (the chat's Open terminal) is never drawn under a card (ORCH-2496). */
+.result{position:relative;isolation:isolate;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:var(--s2);min-width:0;padding:var(--s2) var(--s3) var(--s2);border:1px solid var(--border);border-radius:var(--r1);background:var(--surface);color:var(--text)}
 .result[data-size=sm]{height:168px}
 .result[data-size=lg]{min-height:240px;padding:var(--s3) var(--s4)}
 .result:has(.result-open:hover){border-color:var(--border-strong)}
