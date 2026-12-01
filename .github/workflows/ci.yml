@@ -418,7 +418,7 @@ jobs:
       against_develop: true
   catch-up:
     # GitHub drops or delays the scheduled runs (#2657): every push to develop starts live-check when its newest run
-    # is 2 h old and e2e when its nightly did not come for 26 h (scripts/ci_catch_up.py). Never fails, not in gate.
+    # is 2 h old and e2e and perf when their nightly did not come for 26 h (scripts/ci_catch_up.py). Never fails, not in gate.
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     timeout-minutes: 3
