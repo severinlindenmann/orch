@@ -2322,6 +2322,26 @@ def publish_connected(root: Path, orch_bin: str | None) -> bool:
     return isinstance(who, dict) and isinstance(who.get("id"), str) and bool(who["id"]) and "error" not in who
 
 
+def load_app_env(root: Path, orch_bin: str | None, name) -> dict:
+    """The names of a published app's own variables and when each was set (ORCH-2590). The server never gives a
+    value back, and only names and times pass here. `unreachable` when Publish gave no answer."""
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+        return {"vars": [], "error": "That is not an app name."}
+    if not publish_connected(root, orch_bin):
+        return {"vars": [], "unreachable": True}
+    raw = run_orch(orch_bin, ["publish", "env", "list", name, "--json"], root, timeout=20.0)
+    rows = raw.get("vars") if isinstance(raw, dict) else None
+    if not isinstance(rows, list):
+        return {"vars": [], "unreachable": True}
+    out = []
+    for v in rows:
+        n = v.get("name") if isinstance(v, dict) else None
+        if isinstance(n, str) and re.fullmatch(r"[A-Z_][A-Z0-9_]{0,63}", n):
+            at = v.get("set_at")
+            out.append({"name": n, "set_at": at if isinstance(at, str) and len(at) <= 40 else None})
+    return {"vars": out}
+
+
 def load_links(root: Path, orch_bin: str | None) -> dict:
     if not publish_connected(root, orch_bin):
         return {"links": [], "apps": []}

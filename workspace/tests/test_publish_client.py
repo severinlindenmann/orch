@@ -1306,6 +1306,27 @@ def test_a_token_after_a_manifest_comment_or_flag_is_refused(tmp_path):
         assert PLANT not in str(e.value), tail
 
 
+def test_an_app_refusal_points_to_the_apps_variables(tmp_path):
+    """ORCH-2590: a key found in an app folder: the refusal says where a real key belongs
+    (orch publish env set), names the app, and never quotes the value.
+    A plain file share keeps its short advice."""
+    d = tmp_path / "app"
+    d.mkdir()
+    (d / "app.toml").write_text('name = "shop"\n')
+    (d / "config.js").write_text(f'const TOKEN = "{PLANT}";\n')
+    with pytest.raises(Refused) as e:
+        publish.pack(d, None, None, None, name="shop")
+    msg = str(e.value)
+    assert "orch publish env set shop NAME" in msg and "encrypted on the server" in msg, msg
+    assert PLANT not in msg
+    with pytest.raises(Refused) as e:
+        publish.pack(d, None, None, None)
+    assert "orch publish env set <app> NAME" in str(e.value)
+    with pytest.raises(Refused) as e:
+        publish.scan_files(None, [("notes.txt", f"TOKEN={PLANT}\n".encode())])
+    assert "env set" not in str(e.value) and "Remove it from the file" in str(e.value)
+
+
 # ---- an app's own variables (ORCH-2484) ---------------------------------------------------------------
 
 
