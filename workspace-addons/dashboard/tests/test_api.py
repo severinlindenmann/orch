@@ -1022,6 +1022,41 @@ def test_links_carry_each_app_with_its_private_link(monkeypatch, tmp_path):
     assert out[5]["copy"] is False  # a public app not under the saved publish address
 
 
+def test_an_open_private_network_app_copies_its_stable_address(monkeypatch, tmp_path):
+    """ORCH-2638: Copy link and Open give an open private-network app's stable ~<cap> address (phones and
+    scripts need it), and only when it is this app's own address plus that part."""
+    from orch_dashboard import data
+
+    cap = "0123456789abcdef" * 2
+    base = "http://private.example.test/a/"
+    row = {"reach": "private", "auth": False, "status": "running"}
+    apps = [
+        {**row, "name": "gps", "url": base + "gps", "stable_url": f"{base}gps/~{cap}/"},
+        {**row, "name": "other", "url": base + "other", "stable_url": f"{base}gps/~{cap}/"},
+        {**row, "name": "odd", "url": base + "odd", "stable_url": f"{base}odd/~{cap}/x"},
+        {**row, "name": "plain", "url": base + "plain"},
+        {
+            **row,
+            "reach": "public",
+            "name": "web",
+            "url": "https://pub.example.test/a/web",
+            "stable_url": f"https://pub.example.test/a/web/~{cap}/",
+        },
+    ]
+    monkeypatch.setattr(data, "publish_connected", lambda root, orch_bin: True)
+    monkeypatch.setattr(data, "run_orch", lambda *a, **k: {"files": [], "apps": apps})
+    (tmp_path / ".orch" / "secrets").mkdir(parents=True)
+    (tmp_path / ".orch" / "secrets" / "publish.json").write_text(
+        json.dumps({"url": "https://pub.example.test"})
+    )
+    out = {a["name"]: a for a in data.load_links(tmp_path, "orch")["apps"]}
+    assert out["gps"]["link"] == f"{base}gps/~{cap}/" and out["gps"]["copy"] is True
+    assert out["other"]["link"] == base + "other"  # another app's address is never taken
+    assert out["odd"]["link"] == base + "odd"
+    assert out["plain"]["link"] == base + "plain"  # an older server sends none
+    assert out["web"]["link"] == "https://pub.example.test/a/web"  # open on the internet: no secret address
+
+
 def test_page_csp_allows_blob_pictures(server):
     _code, _body, h = get(server + "/")
     assert "img-src 'self' data: blob:" in h["Content-Security-Policy"]
