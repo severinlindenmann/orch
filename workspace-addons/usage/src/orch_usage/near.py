@@ -74,7 +74,11 @@ def _pick(accounts: list[dict], root: Path) -> tuple[str, str, dict | None] | No
     resets = (row.get("use") or {}).get(name, {}).get("resets_at")
     if resets:
         try:
-            return text, f"wait until it resets ({when.words(resets, when.zone(root))}) or add an API credit with orch usage add", None
+            return (
+                text,
+                f"wait until it resets ({when.words(resets, when.zone(root))}) or add an API credit with orch usage add",
+                None,
+            )
         except (TypeError, ValueError):
             pass
     return text, "wait until it resets or add an API credit with orch usage add", None

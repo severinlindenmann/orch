@@ -384,13 +384,17 @@ def test_page_model_carries_the_status_line(cli, fake_switcher, ws):
     _seed(cli)
     m = page.build(usage_cli.gather(ws), ws)
     assert m["status"]["account"] == "first" and m["status"]["tone"] == "attn"  # over its own 5-hour limit
-    assert m["status"]["text"] == "first in use · 0% left in this 5-hour window"  # of its own limit, not of 100
+    assert (
+        m["status"]["text"] == "first in use · 0% left in this 5-hour window"
+    )  # of its own limit, not of 100
     assert m["status"]["resets_at"].startswith("2026-11-16T19:29")
 
 
 def test_left_counts_against_the_own_limit_the_card_shows():
     """ORCH-2522: the card says 51% of 98%, so the top line says 47% left (not 49%)."""
-    bars = [{"period": "week", "label": "This week", "unit": "%", "used": 51.0, "limit": 98.0, "limit_unit": "%"}]
+    bars = [
+        {"period": "week", "label": "This week", "unit": "%", "used": 51.0, "limit": 98.0, "limit_unit": "%"}
+    ]
     line = page.status_line([_acc("P1", active=True, bars=bars)])
     assert line["text"] == "P1 in use · 47% left this week"
 

@@ -435,4 +435,6 @@ def test_a_limit_past_80_percent_is_one_warning_with_the_fix_on_the_command_line
     assert got["near"] == (
         "TEAMCO used 44% of its own weekly limit of 50%. Fix: raise it with orch usage limit TEAMCO 100% --period week"
     )
-    assert got["near_fix"]["period"] == "week" and got["near_fix"]["value"] == "100%"  # the page's button (ORCH-2522)
+    assert (
+        got["near_fix"]["period"] == "week" and got["near_fix"]["value"] == "100%"
+    )  # the page's button (ORCH-2522)

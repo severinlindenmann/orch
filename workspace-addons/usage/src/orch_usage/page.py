@@ -100,7 +100,11 @@ def _left(bar: dict) -> tuple[float, str, float] | None:
         return None
     if bar.get("unit") == "%":
         lim = bar.get("limit")  # an own % limit is what counts: the card says "51% of 98%", so 47% is left
-        cap = float(lim) if bar.get("limit_unit") == "%" and isinstance(lim, (int, float)) and 0 < lim < 100 else 100.0
+        cap = (
+            float(lim)
+            if bar.get("limit_unit") == "%" and isinstance(lim, (int, float)) and 0 < lim < 100
+            else 100.0
+        )
         left = max(0.0, cap - used)
         return left, "%", left / cap * 100
     lim = bar.get("limit")
@@ -352,7 +356,9 @@ def build(data: dict, root: Path) -> dict:
         "flapping": switch_flapping(root),
         # the page draws its own banner for "every account is at its limit": no second box with the same sentence
         "near": data.get("near"),  # the same line `orch usage list` prints (near.warning)
-        "near_fix": data.get("near_fix"),  # the click that raises that limit (near.button): the page shows a button
+        "near_fix": data.get(
+            "near_fix"
+        ),  # the click that raises that limit (near.button): the page shows a button
         "warnings": [w for w in data["warnings"] if not (all_at_limit and w == switching.ALL_AT_LIMIT_ALERT)],
         # kinds of work whose starts wait now (routing): one line each, in the kinds' order
         "waiting": [
