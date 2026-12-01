@@ -24,8 +24,9 @@ final class TeamChatUITests: XCTestCase {
         }
     }
     private func openTicketChat(_ app: XCUIApplication) {
-        let row = el(app, "ticket-ws_pilatus001|t_7k3f9q")   // the Chats row id since ORCH-1169
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "PIL-13 is in Ticket chats")
+        app.openWorkspace("ws_pilatus001")
+        let row = el(app, "ticket-ws_pilatus001|t_7k3f9q")
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "PIL-13 is in the chats of its workspace")
         app.reveal(row); row.tap()
         XCTAssertTrue(el(app, "team-chat-members").waitForExistence(timeout: 15), "the strip shows who is in the chat")
     }

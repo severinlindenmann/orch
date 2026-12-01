@@ -19,6 +19,7 @@ final class GroupRoomScrollUITests: XCTestCase {
                                 "-mockGroups", "YES", "-mockLongGroup", "YES"]
         app.launch()
         XCTAssertTrue(element(app, "chat-search").waitForExistence(timeout: 15))
+        app.openWorkspace("ws_finance001")   // draft A: a group sits under its workspace
         return app
     }
 

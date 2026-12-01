@@ -94,11 +94,7 @@ struct QuestionCard: View {
                     .foregroundStyle(Theme.brand).background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
             }.accessibilityIdentifier("question-reply").disabled(model.pendingAnswers[q.id] != nil)
         } else if q.isAllow {
-            VStack(spacing: 12) {
-                ForEach(q.message.body.options, id: \.self) { option in
-                    optionButton(q, option: option)
-                }
-            }
+            allowButtons(q)
         } else if previews.count == 1, let option = previews.first, let id = q.previewId(for: option) {
             preview(q, id: id, suggested: q.message.body.recommended == option)
             VStack(spacing: 12) {
@@ -119,9 +115,10 @@ struct QuestionCard: View {
                 }
             }
         } else {
-            // Equal-width full rows, stacked: they grow with Dynamic Type instead of squeezing side by side.
-            VStack(spacing: 12) {
-                ForEach(q.message.body.options, id: \.self) { option in optionButton(q, option: option) }
+            // One button style: the suggested (else the first) answer filled, the others outlined.
+            let primary = AnswerButtonRules.primary(q.message.body.options, recommended: q.message.body.recommended)
+            answerRow {
+                ForEach(q.message.body.options, id: \.self) { option in choiceButton(q, option: option, primary: option == primary) }
             }
         }
         if !isStale, item.answer == nil, ConversationRules.showsWriteOwn(q) {
@@ -131,6 +128,47 @@ struct QuestionCard: View {
             }.buttonStyle(.plain).accessibilityIdentifier("question-write-own")
                 .disabled(model.pendingAnswers[q.id] != nil)
         }
+    }
+
+    /// Wants-to cards: Allow once (filled) · No · More; "Always" and its scope wait behind More (round 2 challenge, §5.5).
+    @ViewBuilder private func allowButtons(_ q: Question) -> some View {
+        let split = AnswerButtonRules.allowSplit(q.message.body.options)
+        answerRow {
+            ForEach(split.shown, id: \.self) { option in choiceButton(q, option: option, primary: option == split.shown.first) }
+            if !split.more.isEmpty {
+                Menu {
+                    ForEach(split.more, id: \.self) { option in
+                        Button(label(q, option)) { model.chooseAnswer(q, option) }.accessibilityIdentifier("answer-\(option)")
+                    }
+                } label: { Text("More") }
+                    .buttonStyle(ChoiceButtonStyle()).disabled(model.pendingAnswers[q.id] != nil)
+                    .accessibilityIdentifier("answer-more").accessibilityHint("Always allow, with what it covers")
+            }
+        }
+    }
+
+    /// The answers side by side when they fit, else one under the other. Plain stacks, no custom layout: with the
+    /// flow layout the cards of team and group chats stalled the app in the CI runs (main thread busy for 30 s).
+    private func answerRow<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let buttons = content()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { buttons }
+            VStack(alignment: .leading, spacing: 10) { buttons }
+        }
+    }
+
+    private func choiceButton(_ q: Question, option: String, primary: Bool) -> some View {
+        let pending = model.pendingAnswers[q.id]
+        let text = label(q, option)
+        let recommended = q.message.body.recommended == option
+        return Button { model.chooseAnswer(q, option) } label: {
+            HStack(spacing: 6) {
+                if pending == option { Image(systemName: "checkmark").accessibilityHidden(true) }
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            }
+        }.buttonStyle(ChoiceButtonStyle(primary: primary, faded: pending != nil && pending != option))
+            .disabled(pending != nil).accessibilityLabel(text + (recommended ? ", recommended" : ""))
+            .accessibilityValue(pending == option ? "Selected" : "").accessibilityIdentifier("answer-\(option)")
     }
 
     private func previewHeading(_ option: String) -> String {
@@ -150,15 +188,10 @@ struct QuestionCard: View {
             Button { model.chooseAnswer(q, option) } label: {
                 HStack(spacing: 6) {
                     if pending == option { Image(systemName: "checkmark").accessibilityHidden(true) }
-                    Text(text).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                }.themeFont(15, .medium).padding(.horizontal, 12).padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .foregroundStyle(primary && !recommended ? Theme.onBrand : Theme.text)
-                    .background(recommended ? Theme.brand.opacity(0.16) : primary ? Theme.brand : Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(recommended ? Theme.brand : .clear))
-                    .opacity(pending != nil && pending != option ? 0.45 : 1)
-                    .contentShape(Rectangle())
-            }.disabled(pending != nil).accessibilityLabel(text + (recommended ? ", recommended" : ""))
+                    Text(text).fixedSize(horizontal: false, vertical: true)
+                }.frame(maxWidth: .infinity)
+            }.buttonStyle(ChoiceButtonStyle(primary: primary || recommended, faded: pending != nil && pending != option))
+                .disabled(pending != nil).accessibilityLabel(text + (recommended ? ", recommended" : ""))
                 .accessibilityValue(pending == option ? "Selected" : "").accessibilityIdentifier("answer-\(option)")
         }
     }
@@ -378,5 +411,22 @@ struct FlowLayout: Layout {
             x += size.width + spacing
         }
         return (CGSize(width: width.map { $0.isFinite ? $0 : usedWidth } ?? usedWidth, height: y + rowHeight), frames)
+    }
+}
+
+/// Which answer is filled and which wait behind More (message standard §9: one button style, No always there,
+/// Always behind More with its scope).
+enum AnswerButtonRules {
+    static func primary(_ options: [String], recommended: String?) -> String? {
+        if let r = recommended, options.contains(r) { return r }
+        return options.first
+    }
+
+    /// Permission answers: Once first, then No; Always (and any other) behind More.
+    static func allowSplit(_ options: [String]) -> (shown: [String], more: [String]) {
+        let once = options.filter { AnswerWord.parse($0) == .once || $0 == "Once" }
+        let no = options.filter { AnswerWord.parse($0) == .no }
+        let rest = options.filter { !once.contains($0) && !no.contains($0) }
+        return (once + no, rest)
     }
 }
