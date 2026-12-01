@@ -508,9 +508,9 @@ test('the pane header follows the live session: ended is no helper, needs you sa
   assert.equal(L.liveLayerHelper(null, own), own, 'before the first answer the page state stays');
 });
 
-test('before the page state arrives a working session keeps the API word (Stuck, On hold)', () => {
-  const x = L.liveLayerHelper({status:'working', word:'Stuck', detail:'No update for a while'}, null);
-  assert.equal(x.state, 'stuck'); assert.equal(x.word, 'Stuck');
+test('before the page state arrives a working session keeps the API word (Blocked, On hold)', () => {
+  const x = L.liveLayerHelper({status:'working', word:'Blocked', detail:'No update for a while'}, null);
+  assert.equal(x.state, 'stuck'); assert.equal(x.word, 'Blocked');
   assert.equal(L.liveLayerHelper({status:'working', word:'Working'}, null).word, 'Working');
 });
 

@@ -192,7 +192,7 @@ test('ORCH-62: a chip only for an Idle or Stuck helper, with how long nothing ra
   const i = c.helperChip({id:'i', status:'active'});
   assert.equal(text(i.chip), 'Idle');
   assert.equal(i.line, 'Nothing running for 18 min');
-  assert.equal(text(c.helperChip({id:'s', status:'active'}).chip), 'Stuck');
+  assert.equal(text(c.helperChip({id:'s', status:'active'}).chip), 'Blocked');
   assert.equal(c.helperChip({id:'w', status:'active'}), null, 'a working helper gets no chip');
   assert.equal(c.helperChip({id:'n', status:'open'}), null);
   assert.doesNotMatch(listSrc, /'Owner', 'Steps done'|'Status', 'Owner'/, 'no Status or Owner column');

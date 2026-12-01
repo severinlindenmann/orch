@@ -111,7 +111,7 @@ test('ORCH-1108: mapCard names a stuck card Stuck and keeps only a link inside t
   const {UI} = load();
   const c = card('s', {href: '#ticket/t_abc123', answers: [{label: 'Remind', picked: 'nudge'}]}); c.card = {kind: 'stuck', title: 'The helper is idle.'};
   const it = UI.review.mapCard(c, fakeApi([[]]), NOW);
-  assert.equal(it.kindLabel, 'Stuck'); assert.equal(it.icon, 'pause'); assert.equal(it.href, '#ticket/t_abc123');
+  assert.equal(it.kindLabel, 'Blocked'); assert.equal(it.icon, 'pause'); assert.equal(it.href, '#ticket/t_abc123');
   assert.deepEqual(JSON.parse(JSON.stringify(it.answers)), [{label: 'Remind', picked: 'nudge'}]);
   for (const bad of ['javascript:alert(1)', 'https://x.example/t', '//evil', '#ticket/<b>']) assert.equal(UI.review.mapCard(card('b', {href: bad}), fakeApi([[]]), NOW).href, undefined, bad);
 });

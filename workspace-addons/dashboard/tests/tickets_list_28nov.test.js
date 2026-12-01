@@ -123,8 +123,8 @@ test('O-15 C: a row ends in one state mark in its own column, and holds no butto
 test('O-15 C: the words of the mark: a stuck helper, an idle one, a failed start, a wait, paused, changes asked', () => {
   const c = listCtx([]);
   const word = (t, run) => { c.state.runs = run ? {[t.id]:run} : {}; return c.ticketMarkState(t).word; };
-  assert.equal(word({id:'a', status:'active'}, {running:true, helper:{state:'stuck'}}), 'Stuck');
-  assert.equal(word({id:'a', status:'active', stuck:'quiet'}), 'Stuck');
+  assert.equal(word({id:'a', status:'active'}, {running:true, helper:{state:'stuck'}}), 'Blocked');
+  assert.equal(word({id:'a', status:'active', stuck:'quiet'}), 'Blocked');
   assert.equal(word({id:'a', status:'active'}, {running:true, helper:{state:'idle'}}), 'Idle');
   assert.equal(word({id:'a', status:'active'}), 'In progress', 'Working is said only while a helper runs');
   assert.equal(word({id:'a', status:'waiting', waiting_on:{kind:'time', until:'2030-01-01T00:00:00Z'}}), 'Waiting');

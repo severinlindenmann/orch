@@ -11,7 +11,7 @@ let ticketTop = false;
 // ORCH-1081: the Calendar layout shows a month or a week; calDay is a day in it ('' = today).
 let calMode = 'month', calDay = '';
 // Saved views live on the address: #tickets?view=needs-you|this-week|stuck|working|waiting|done-week.
-const TICKET_VIEWS = [['', 'All'], ['needs-you', 'Needs you'], ['this-week', 'This week'], ['stuck', 'Stuck'], ['working', 'Working'], ['waiting', 'Waiting'], ['backlog', 'Backlog'], ['done-week', 'Done this week']];
+const TICKET_VIEWS = [['', 'All'], ['needs-you', 'Needs you'], ['this-week', 'This week'], ['stuck', 'Blocked'], ['working', 'Working'], ['waiting', 'Waiting'], ['backlog', 'Backlog'], ['done-week', 'Done this week']];
 // Views reached only by a link (Home's "All finished today"), with no chip of their own.
 const LINK_VIEWS = [['done-today', 'Finished today']];
 function savedView() {
@@ -356,7 +356,7 @@ function toggleTop(event) {
 }
 function stuckLabel() {
   const n = ticketParents(tickets()).filter(isStuck).length;
-  return n ? 'Stuck ' + n : 'Stuck';
+  return n ? 'Blocked ' + n : 'Blocked';
 }
 // ORCH-2159: leave typing in the native input; coalesce costly page redraws after a short pause.
 // Keep the URL and server debounce current immediately, so a slow previous reply cannot win.
@@ -412,7 +412,7 @@ function ticketMarkState(t) {
   if (questions(t).length && !parkedAsk(t)) return {pill:'needs', word:'Question'};
   if (window.DashHelpers.startFailure(t, run, state?.settings)) return {helper:'stuck', word:'Start failed'};
   if (status === 'review') return {pill:'check', word:'Result'};
-  if (st?.state === 'stuck' || t.stuck) return {helper:'stuck', word:'Stuck'};
+  if (st?.state === 'stuck' || t.stuck) return {helper:'stuck', word:'Blocked'};
   if (changesPending(t)) return {pill:'needs', word:'Changes'};
   if (ticketWaitsOnly(t) || status === 'blocked') return {pill:'todo', word:'Waiting'};
   if (st) return ['working', 'starting'].includes(st.state) ? {pill:'working', word:st.word} : st.state === 'you' ? {pill:'needs', word:'Needs you'} : {helper:st.state, word:st.state === 'limit' ? 'Usage limit' : st.word};
@@ -470,7 +470,7 @@ function ticketColumn(t) { const status = shown(t).status; return questions(t).l
 function helperChip(t) {
   const run = state?.runs?.[t.id], st = window.DashHelpers.helperState(run, t);
   if ((!st || st.state !== 'stuck') && t.stuck && window.DashHelpers.columnOf(shown(t).status) !== 'done') {
-    return {chip:window.UI?.helperPill ? window.UI.helperPill('stuck', 'Stuck') : chip('Stuck', 'danger'), line:window.DashHelpers.stuckWords(t, Date.now())};
+    return {chip:window.UI?.helperPill ? window.UI.helperPill('stuck', 'Blocked') : chip('Blocked', 'danger'), line:window.DashHelpers.stuckWords(t, Date.now())};
   }
   if (!st || !['idle', 'stuck'].includes(st.state)) return null;
   const mins = Number.isFinite(run?.idle_seconds) ? Math.floor(run.idle_seconds / 60) : null;

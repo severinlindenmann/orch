@@ -74,7 +74,7 @@ def test_view_words():
     assert v["done"] == 7 and v["done_text"] == "2 fewer than the 7 days before"
     assert v["typical"] == "about 4 h" and v["typical_text"] == "from new to Done; the longest took 7 h"
     assert len(v["done_rows"]) == 5 and v["more"] == 2
-    assert [r["why"] for r in v["stuck_rows"]] == ["Past its due date", "Stuck"] and v["stuck"] == 2
+    assert [r["why"] for r in v["stuck_rows"]] == ["Past its due date", "Blocked"] and v["stuck"] == 2
     assert v["empty"] is False
     one = weekly.view({"schema": weekly.SCHEMA, "done": [{"key": "A", "took": 50}], "done_before": 0})
     assert one["typical"] == "about 1 min" and one["typical_text"] == "from new to Done"
@@ -106,7 +106,7 @@ def test_cli_week(week_ws, capsys):
     assert answer["schema"] == weekly.SCHEMA and len(answer["stuck"]) == 1
     assert cli.main(["--dir", str(week_ws), "week"]) == 0
     out = capsys.readouterr().out
-    assert out.startswith("Last 7 days\n") and "Stuck now: 1" in out
+    assert out.startswith("Last 7 days\n") and "Blocked now: 1" in out
     assert "Next: look at a stuck ticket with `orch ticket show ORCH-aaa006`." in out
 
 
