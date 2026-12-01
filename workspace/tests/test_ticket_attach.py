@@ -179,6 +179,28 @@ def test_attach_exact_name_is_written_once(proj, run):
         tickets.attach(proj, tid, "", b"x", "human:t", exact="../evil.md")
 
 
+@pytest.mark.parametrize(
+    "hint,final",
+    [
+        ("Frühlingskatalog März 2027.pptx", "Frühlingskatalog März 2027.pptx"),
+        ("Frühling.pptx", "Frühling.pptx"),  # macOS hands names out decomposed: kept as one ü (NFC)
+        ("Crème brûlée Øre ß.pdf", "Crème brûlée Øre ß.pdf"),
+        ("Отчёт 東京 हिन्दी.docx", "Отчёт 東京 हिन्दी.docx"),  # Devanagari vowel marks are combining marks
+        ("Fr​üh<ling>.pdf", "Früh_ling_.pdf"),  # invisible characters still go, unsafe ones become _
+        ("a／b∕c.pdf", "a_b_c.pdf"),  # slash look-alikes are no letters
+        ("COM¹.pdf", "_COM¹.pdf"),  # Windows treats COM¹ as a device too
+    ],
+)
+def test_attach_name_keeps_letters_with_accents_and_other_scripts(proj, run, hint, final):
+    """ORCH-2455 / R1.6: Frühling stays Frühling, not Fr_hling, on disk and in the list."""
+    assert tickets.attach_name(hint, originals=True) == final
+    tid = _new(run)
+    data = b"%PDF-1.4 x" if final.endswith(".pdf") else b"PK\x03\x04x"
+    r = tickets.attach(proj, tid, hint, data, "human:t", originals=True)
+    assert r["name"] == final and (proj / r["path"]).read_bytes() == data
+    assert [f["name"] for f in tickets.artifacts_list(proj, tid)] == [final]
+
+
 def test_attach_name_edges():
     assert tickets.attach_name("CON.txt") == "_CON.txt"
     assert tickets.attach_name(("a" * 79) + " .md").endswith("a.md")

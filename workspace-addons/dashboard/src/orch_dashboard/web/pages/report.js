@@ -87,7 +87,28 @@ function reportPageSnapshot() {
   clone.querySelectorAll('*').forEach(n => { for (const name of n.getAttributeNames()) if (name.startsWith('data-')) n.removeAttribute(name); });
   const seen = '<!-- orch: the page when Report a problem was opened, ' + new Date().toISOString() + '; window ' + window.innerWidth + 'x' + window.innerHeight +
     ' px, scrolled ' + Math.round(window.scrollX) + ',' + Math.round(window.scrollY) + ', zoom ' + Math.round((window.devicePixelRatio || 1) * 100) + '% -->';
-  return ('<!doctype html>\n' + seen + '\n' + clone.outerHTML).slice(0, 1500000);
+  return ('<!doctype html>\n' + seen + '\n<!-- orch: drawn: ' + reportDrawn().replace(/--/g, '- -') + ' -->\n' + clone.outerHTML).slice(0, 1500000);
+}
+// What the window really drew when the dialog opened (ORCH-2580). Twice the person's picture showed Settings > Add-ons
+// blank under the tabs (one thin line) while the saved page held the whole list; the page alone cannot tell "not in
+// the page", "no size" and "covered" apart. One line: the shown tab panel (or the page), its box and look, its first
+// part's box, and what is on top at the panel's start and at the window's middle. Names only: no text, no data-*.
+function reportDrawn(doc = document, win = window) {
+  try {
+    const name = n => !n || !n.tagName ? 'nothing' : n.tagName.toLowerCase() + (n.id ? '#' + n.id : '')
+      + (typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/).slice(0, 3).join('.') : '');
+    const box = n => { const b = n.getBoundingClientRect(); return Math.round(b.width) + 'x' + Math.round(b.height) + ' at ' + Math.round(b.left) + ',' + Math.round(b.top); };
+    const main = doc.querySelector('main');
+    const panel = main?.querySelector('[role=tabpanel]:not([hidden])') || main;
+    if (!panel) return 'no page';
+    const b = panel.getBoundingClientRect(), cs = win.getComputedStyle(panel), first = panel.firstElementChild;
+    const top = (x, y) => { const n = doc.elementFromPoint(x, y); return name(n) + (n && !panel.contains(n) ? ' (outside it)' : ''); };
+    return name(panel) + ' ' + box(panel) + ', ' + panel.children.length + ' parts, display ' + cs.display + ', opacity ' + cs.opacity + ', visibility ' + cs.visibility
+      + '; first part ' + (first ? name(first) + ' ' + box(first) : 'none') + '; on top at its start: ' + top(b.left + 24, b.top + 12)
+      + '; at the window middle: ' + top(win.innerWidth / 2, win.innerHeight / 2);
+  } catch (_) {
+    return 'unknown';
+  }
 }
 // The checks' own names are ids; the good news line reads them as plain words.
 const REPORT_NAMES = {clock_skew:'Clock', dead_lock_holder:'Locks', diag_dropped:'Problem log', disk_low:'Disk space', hook_lines_missing:'Helper reminders',
