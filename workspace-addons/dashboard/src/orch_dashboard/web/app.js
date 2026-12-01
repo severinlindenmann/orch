@@ -245,7 +245,8 @@ function skeletonFor(kind) {
   // The person last looked at tickets as a board: the loading shape is then columns, not rows.
   const boardChosen = () => { try { return localStorage.getItem('orch.tickets.view') === 'board'; } catch (_) { return false; } };
   const stack = (n, cls = 'sk-card') => h('div', {className:'sk-stack', 'aria-hidden':'true'}, Array.from({length:n}, () => bar(cls)));
-  const shape = kind === 'home' ? [bar('sk-title'), h('div', {className:'sk-columns', 'aria-hidden':'true'}, stack(3), stack(1))]
+  // Home (O-01, 28 Nov): title, Blocked now and the Review line full width, the one row of numbers, then Finished | Helpers
+  const shape = kind === 'home' ? [bar('sk-title'), bar('sk-card sk-band'), bar('sk-row'), bar('line short'), h('div', {className:'sk-columns', 'aria-hidden':'true'}, stack(2), stack(1))]
     : kind === 'tickets' ? [bar('sk-title'), bar('sk-toolbar'), boardChosen()
       ? h('div', {className:'sk-board', 'aria-hidden':'true'}, [3, 2, 1, 2].map(n => stack(n)))  // columns, like the board
       : stack(5, 'sk-row')]
