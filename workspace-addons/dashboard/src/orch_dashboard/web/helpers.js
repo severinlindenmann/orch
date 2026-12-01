@@ -52,6 +52,8 @@
       const other = arr(all).find(o => o && (o.id === ref || (o.key && String(o.key).toLowerCase() === ref.toLowerCase())));
       return 'Waits for ' + (other ? other.key || other.title : 'another ticket');
     }
+    // ORCH-2523: a wake time that has passed is due now, never "Waits until" a time that is gone
+    if (w.kind === 'time' && w.until && Date.parse(w.until) <= Date.now()) return 'Due now, set for ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
     if (w.kind === 'time' && w.until) return 'Waits until ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
     // ORCH-1688: a helper that could not start says so in plain words, never the tool's own text ("Please run /login")
     if (w.start === true) return 'Waits: the helper could not start, ' + plainStartReason(ref);
