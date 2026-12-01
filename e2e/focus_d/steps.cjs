@@ -452,6 +452,9 @@ async function openTerminalStaysOnTop(page, chat) {
     if (hit) throw new Error(hit);
   } finally {
     await page.setViewportSize(size);
+    // the page draws its panes again on the resize (one frame later): wait for it, so the next check does not race
+    // the new chat box (ORCH-2661: with the label in at once, the keyboard check ran into that redraw)
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 50)))));
   }
 }
 
