@@ -2,6 +2,24 @@ import XCTest
 @testable import OrchMobile
 
 final class ConversationViewTests: XCTestCase {
+    /// ORCH-2672: the jump row is 56 pt high and takes that from the list when it shows. Its coming or going alone
+    /// must never switch "at the end": that fed itself without end and the app stood still after a sent photo.
+    func testTheJumpRowsOwnHeightNeverSwitchesAtTheEnd() {
+        // the numbers of the hang (mobile run 46561612748): messages 983 pt high, list 576 pt, scrolled to 234
+        let onTheWay = ConversationRules.distanceToEnd(contentHeight: 983, offset: 234, containerHeight: 576)
+        XCTAssertEqual(onTheWay, 173)
+        XCTAssertEqual(ConversationRules.distanceToEnd(contentHeight: 983, offset: 407, containerHeight: 576), 0, "scrolled to the end")
+        XCTAssertTrue(ConversationRules.reachedEnd(0)); XCTAssertTrue(ConversationRules.reachedEnd(-10), "pulled past the end")
+        XCTAssertFalse(ConversationRules.reachedEnd(onTheWay)); XCTAssertTrue(ConversationRules.leftEnd(onTheWay))
+        let jumpRow: CGFloat = 56
+        for d in stride(from: CGFloat(-20), through: 400, by: 1) {
+            XCTAssertFalse(ConversationRules.reachedEnd(d) && ConversationRules.leftEnd(d), "never both at \(d)")
+            // the row goes when the end is reached and gives its height back: that is not "left the end"
+            if ConversationRules.reachedEnd(d) { XCTAssertFalse(ConversationRules.leftEnd(d + jumpRow), "row gone at \(d)") }
+            // the row comes when the end is left and takes its height: that is not "reached the end"
+            if ConversationRules.leftEnd(d) { XCTAssertFalse(ConversationRules.reachedEnd(d - jumpRow), "row shown at \(d)") }
+        }
+    }
     func testClockTextHasTwoDigitMinutes() {
         XCTAssertEqual(clockText(1), "00:01")
         XCTAssertEqual(clockText(5.9), "00:05")
