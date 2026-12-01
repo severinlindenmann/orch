@@ -79,7 +79,8 @@ it). Set them on the server instead; the app reads them like the variables above
   (ORCH-2590: AES-256-GCM with the server's own key, `ORCH_PUBLISH_ENV_KEY_FILE`, default `<data>/app-env.key`,
   0600, which no app can read; the app's name is bound in, so a file under another app's name does not open). Names
   and set times are stored readable, values only sealed. It hands them to the app process only (systemd and the
-  container engine read them from a private file that is removed again once the start is over): never on a command
+  container engine read them from a private file of that one start, removed again once the start is over; the engine
+  keeps them in the container's own settings while it runs, which only the server can read): never on a command
   line, in its answers, the admin page or orch's logs. A value is never shown again after it is saved; to change it,
   set it again. The build and `test` steps do not get them. What the app itself prints or serves is up to the app: never log or show a key.
 - Setting variables is as powerful as uploading the app (the same workspace may do both). On a server without a

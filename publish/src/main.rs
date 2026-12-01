@@ -71,6 +71,13 @@ async fn serve(allow_root: bool) -> Result<(), String> {
     cfg.validate()?;
     // the apps' own variables: the key is there (made on first start) and every value is sealed at rest
     orch_publish::appenv::key(&cfg)?;
+    if cfg.env_key_file.starts_with(&cfg.data_dir) {
+        tracing::warn!(
+            "the app variable key is inside the data folder: a copy of that folder holds the key too. \
+             Set ORCH_PUBLISH_ENV_KEY_FILE to a file outside it (see deploy/install.sh)."
+        );
+    }
+    orch_publish::appenv::remove_env_files(&cfg, None);
     let sealed = orch_publish::appenv::seal_old(&cfg)?;
     if sealed > 0 {
         tracing::info!("sealed the variables of {sealed} apps at rest");

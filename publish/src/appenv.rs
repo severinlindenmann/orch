@@ -10,7 +10,7 @@
 //! another app's name does not open. The file keeps the names and set times in plain text (they may be shown)
 //! and the values only inside `sealed`. A file of the older plain form is read once and written sealed
 //! (`seal_old`, at server start). The env file a starting app reads is removed once the start is over
-//! (`drop_env_file`).
+//! (`EnvFile`); files left by a crash or an older server go at server start (`remove_env_files`).
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -162,9 +162,12 @@ fn read_key(p: &Path) -> std::io::Result<Key> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        o.custom_flags(libc::O_NOFOLLOW);
+        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let mut f = o.open(p)?;
+    if !f.metadata()?.is_file() {
+        return Err(std::io::Error::other("it is not a plain file"));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -226,16 +229,25 @@ fn read_file(cfg: &Config, app: &str) -> Result<(Vars, bool), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vars::default(), false)),
         Err(_) => return Err(UNREADABLE.into()),
     };
-    if let Ok(st) = serde_json::from_slice::<Stored>(&raw) {
+    let obj: serde_json::Value =
+        serde_json::from_slice(&raw).map_err(|_| UNREADABLE.to_string())?;
+    let has = |k: &str| obj.get(k).is_some();
+    // a sealed file (or anything that looks like one) is opened as sealed or not at all, never read as empty
+    if has("sealed") || has("v") || has("names") {
+        let st: Stored = serde_json::from_value(obj).map_err(|_| UNREADABLE.to_string())?;
         let k = key(cfg).map_err(|_| UNREADABLE.to_string())?;
         let blob = B64.decode(st.sealed).map_err(|_| UNREADABLE.to_string())?;
         let plain = open_sealed(&k, app, &blob).ok_or_else(|| UNREADABLE.to_string())?;
         let v = serde_json::from_slice(&plain).map_err(|_| UNREADABLE.to_string())?;
         return Ok((v, false));
     }
-    serde_json::from_slice::<Vars>(&raw)
-        .map(|v| (v, true))
-        .map_err(|_| UNREADABLE.to_string())
+    // the older plain form: an object with `vars` and nothing else
+    match obj.as_object() {
+        Some(o) if o.len() == 1 && o.contains_key("vars") => serde_json::from_value::<Vars>(obj)
+            .map(|v| (v, true))
+            .map_err(|_| UNREADABLE.to_string()),
+        _ => Err(UNREADABLE.into()),
+    }
 }
 
 /// The app's variables. A missing file is none; a file that cannot be opened (no key, another key, broken)
@@ -268,6 +280,9 @@ pub fn seal_old(cfg: &Config) -> Result<usize, String> {
             continue;
         };
         if let Ok((v, true)) = read_file(cfg, app) {
+            if v.vars.is_empty() {
+                continue; // nothing to seal; never a removal at start
+            }
             save(cfg, app, &v).map_err(|e| format!("sealing the variables of {app}: {e}"))?;
             n += 1;
         }
@@ -391,26 +406,58 @@ pub fn remove(cfg: &Config, app: &str) -> std::io::Result<()> {
     let Some(p) = file(cfg, app) else {
         return Ok(());
     };
-    let _ = std::fs::remove_file(env_file(cfg, app).unwrap_or_default());
+    remove_env_files(cfg, Some(app));
     match std::fs::remove_file(p) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
 }
 
-/// systemd sandbox: the EnvironmentFile systemd (root) reads when the unit starts. It sits in the
-/// server's private folder (the sandboxed app user cannot read it) only while the app starts
-/// (`drop_env_file`); the unit has no restart of its own, every start goes through the server. Values go in double quotes with `\` `"` `$` and backquote escaped; a
-/// newline stays as it is (systemd keeps newlines inside double quotes).
-pub fn env_file(cfg: &Config, app: &str) -> Option<PathBuf> {
-    crate::util::valid_app_name(app).then(|| dir(cfg).join(format!("{app}.env")))
+/// The plain env file of one start: systemd's `EnvironmentFile=` (root reads it when the unit starts) or the
+/// engine client's `--env-file`. One file per start (`<app>.<random>.env`), in the server's private folder (the
+/// sandboxed app user cannot read it); it is removed when the start is over (`EnvFile` is dropped), so two
+/// starts of one app (a wake beside a restart) never remove each other's file. The unit and the container
+/// have no restart of their own: every start goes through the server and writes a new file from the sealed
+/// store. (In container mode the engine keeps the values in the container's own settings while it runs,
+/// readable only through the engine socket, which apps cannot reach.)
+fn env_file(cfg: &Config, app: &str) -> Option<PathBuf> {
+    crate::util::valid_app_name(app)
+        .then(|| dir(cfg).join(format!("{app}.{}.env", crate::util::rand_id(12))))
 }
 
-/// Removes the env file once the start is over: systemd and the engine client have read it by then, and
-/// every start writes it again from the sealed store. No plain value stays on disk while the app runs.
-pub fn drop_env_file(cfg: &Config, app: &str) {
-    if let Some(p) = env_file(cfg, app) {
-        let _ = std::fs::remove_file(p);
+/// A written env file; removed when dropped.
+#[derive(Debug)]
+pub struct EnvFile(PathBuf);
+
+impl EnvFile {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for EnvFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Removes plain env files left on disk: of one app (`Some`), or every one and every unfinished temp file
+/// (`None`, at server start, before any app starts: a crash or an older server may have left them).
+pub fn remove_env_files(cfg: &Config, app: Option<&str>) {
+    let Ok(rd) = std::fs::read_dir(dir(cfg)) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        let plain = n.ends_with(".env") || n.contains(".tmp-");
+        let mine = match app {
+            // app names have no dot: `<app>.env` (older) and `<app>.<random>.env` are this app's only
+            Some(a) => n.strip_prefix(a).is_some_and(|r| r.starts_with('.')) && n.ends_with(".env"),
+            None => plain,
+        };
+        if mine {
+            let _ = std::fs::remove_file(e.path());
+        }
     }
 }
 
@@ -441,21 +488,19 @@ pub fn docker_env_file_text(vars: &[(String, String)]) -> String {
         .collect()
 }
 
-/// Writes (or removes, for no variables) the private env file the runner points at (systemd's
-/// `EnvironmentFile=` or the engine's `--env-file`); Some(path) when there is one.
+/// Writes the private env file of one start (systemd's `EnvironmentFile=` or the engine's `--env-file`);
+/// None for no variables. The file is removed when the returned `EnvFile` is dropped.
 pub fn write_env_file(
     cfg: &Config,
     app: &str,
     vars: &[(String, String)],
     docker: bool,
-) -> std::io::Result<Option<PathBuf>> {
-    let p = env_file(cfg, app).ok_or_else(|| std::io::Error::other("bad app name"))?;
+) -> std::io::Result<Option<EnvFile>> {
     if vars.is_empty() {
-        let _ = std::fs::remove_file(&p);
         return Ok(None);
     }
+    let p = env_file(cfg, app).ok_or_else(|| std::io::Error::other("bad app name"))?;
     private_dir(&dir(cfg))?;
-    let tmp = p.with_extension(format!("env.tmp-{}", crate::util::rand_id(8)));
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]
@@ -463,21 +508,16 @@ pub fn write_env_file(
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let r = o
-        .open(&tmp)
-        .and_then(|mut f| {
-            let text = if docker {
-                docker_env_file_text(vars)
-            } else {
-                env_file_text(vars)
-            };
-            f.write_all(text.as_bytes()).and_then(|_| f.sync_all())
-        })
-        .and_then(|_| std::fs::rename(&tmp, &p));
-    if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    r.map(|_| Some(p))
+    let text = if docker {
+        docker_env_file_text(vars)
+    } else {
+        env_file_text(vars)
+    };
+    let f = o.open(&p)?;
+    let guard = EnvFile(p); // from here on the file goes again on any error
+    let mut f = f;
+    f.write_all(text.as_bytes()).and_then(|_| f.sync_all())?;
+    Ok(Some(guard))
 }
 
 #[cfg(test)]
@@ -574,11 +614,15 @@ mod tests {
             let dm = std::fs::metadata(d.path().join("app-env")).unwrap();
             assert_eq!(dm.permissions().mode() & 0o777, 0o700);
         }
-        write_env_file(&cfg, "my-app", &for_process(&cfg, "my-app").unwrap(), false).unwrap();
-        assert!(d.path().join("app-env/my-app.env").exists());
+        let kept = write_env_file(&cfg, "my-app", &for_process(&cfg, "my-app").unwrap(), false)
+            .unwrap()
+            .unwrap();
+        assert!(kept.path().exists());
+        let p = kept.path().to_path_buf();
+        std::mem::forget(kept); // as if the server stopped mid-start
         remove(&cfg, "my-app").unwrap();
         assert!(for_process(&cfg, "my-app").unwrap().is_empty());
-        assert!(!d.path().join("app-env/my-app.env").exists());
+        assert!(!p.exists());
         assert!(load(&cfg, "../x").unwrap().vars.is_empty());
     }
 
@@ -653,14 +697,66 @@ mod tests {
     }
 
     #[test]
-    fn the_env_file_is_dropped() {
+    fn env_files_are_per_start_and_dropped() {
         let d = tempfile::tempdir().unwrap();
         let cfg = Config::new(d.path().to_path_buf(), "t".into());
-        let p = write_env_file(&cfg, "my-app", &[("A".into(), "b".into())], true)
+        let v = [("A".to_string(), "b".to_string())];
+        let one = write_env_file(&cfg, "my-app", &v, true).unwrap().unwrap();
+        let two = write_env_file(&cfg, "my-app", &v, true).unwrap().unwrap();
+        assert_ne!(one.path(), two.path(), "two starts never share a file");
+        let p1 = one.path().to_path_buf();
+        drop(one);
+        assert!(!p1.exists() && two.path().exists());
+        assert!(write_env_file(&cfg, "my-app", &[], true).unwrap().is_none());
+        // left-overs (a crash, an older server) go at start; another app's file is not this app's
+        let p2 = two.path().to_path_buf();
+        std::mem::forget(two);
+        let other = write_env_file(&cfg, "my-app-2", &v, false)
             .unwrap()
             .unwrap();
-        assert!(p.exists());
-        drop_env_file(&cfg, "my-app");
-        assert!(!p.exists());
+        let po = other.path().to_path_buf();
+        std::mem::forget(other);
+        std::fs::write(d.path().join("app-env/my-app.env"), "A=b").unwrap();
+        std::fs::write(d.path().join("app-env/x.json.tmp-abc"), "{}").unwrap();
+        remove_env_files(&cfg, Some("my-app"));
+        assert!(!p2.exists() && !d.path().join("app-env/my-app.env").exists());
+        assert!(po.exists(), "my-app-2 is another app");
+        remove_env_files(&cfg, None);
+        assert!(!po.exists() && !d.path().join("app-env/x.json.tmp-abc").exists());
+    }
+
+    #[test]
+    fn a_damaged_sealed_file_is_never_read_as_empty_or_removed() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = Config::new(d.path().to_path_buf(), "t".into());
+        let mut v = Vars::default();
+        change(&mut v, &m(&[("TOKEN", "abc")]), &[], false, "t").unwrap();
+        save(&cfg, "app-a", &v).unwrap();
+        let f = d.path().join("app-env/app-a.json");
+        let mut st: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        st.as_object_mut().unwrap().remove("names");
+        std::fs::write(&f, st.to_string()).unwrap();
+        assert!(load(&cfg, "app-a").is_err());
+        for odd in [r#"{"other":1}"#, r#"{"vars":{},"x":1}"#, "[]", "not json"] {
+            std::fs::write(d.path().join("app-env/app-b.json"), odd).unwrap();
+            assert!(load(&cfg, "app-b").is_err(), "{odd}");
+        }
+        std::fs::write(d.path().join("app-env/app-c.json"), r#"{"vars":{}}"#).unwrap();
+        assert_eq!(seal_old(&cfg).unwrap(), 0);
+        assert!(
+            f.exists() && d.path().join("app-env/app-c.json").exists(),
+            "nothing removed at start"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_that_is_no_plain_file_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let mut cfg = Config::new(d.path().to_path_buf(), "t".into());
+        cfg.env_key_file = d.path().join("keydir");
+        std::fs::create_dir(&cfg.env_key_file).unwrap();
+        assert!(key(&cfg).is_err());
     }
 }

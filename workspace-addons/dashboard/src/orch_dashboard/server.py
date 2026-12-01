@@ -95,7 +95,7 @@ WRITE_SLICE = 64 * 1024  # bytes per send of an answer (see _send)
 MID_BODY = (
     400 * 1024
 )  # an add-on click: a Save carries its text (at most 160 KB as UTF-8, escaped twice as JSON)
-MID_OPS = ("addon.act",)
+MID_OPS = ("addon.act", "app.env.set")  # app.env.set: an 8 KB value may double when escaped as JSON
 BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.share")
 _BIG_READS = threading.BoundedSemaphore(1)
 KIT_NAME = re.compile(r"(?:samples/)?[A-Za-z0-9][A-Za-z0-9._-]*")  # one file name, or one under samples/

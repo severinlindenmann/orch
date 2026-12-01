@@ -241,23 +241,8 @@ impl From<&str> for StartFail {
     }
 }
 
-/// Starts the process under `key` and waits for the health check. The app's private env file is removed
-/// when the start is over, whatever its outcome (ORCH-2590: no plain value stays on disk while it runs).
+/// Starts the process under `key` and waits for the health check.
 async fn start_and_check(
-    st: &State,
-    key: &str,
-    name: &str,
-    dir: &FsPath,
-    m: &Manifest,
-    port: u16,
-    poll_ms: u64,
-) -> Result<(), StartFail> {
-    let r = start_and_check_run(st, key, name, dir, m, port, poll_ms).await;
-    crate::appenv::drop_env_file(&st.cfg, name);
-    r
-}
-
-async fn start_and_check_run(
     st: &State,
     key: &str,
     name: &str,
@@ -296,15 +281,22 @@ async fn start_and_check_run(
         ended: false,
         log: e,
     })?;
-    if crate::runner::sandboxed() || container_mode() {
-        // systemd / the engine client read the values from a private file: none on a command line,
-        // and none in the engine client's own environment (where a name could change its settings)
-        spec.env_file = crate::appenv::write_env_file(&st.cfg, name, &spec.env, container_mode())
-            .map_err(|_| StartFail {
-            ended: false,
-            log: "The app's variables could not be prepared.".into(),
-        })?;
-    }
+    // systemd / the engine client read the values from a private file: none on a command line, and none in
+    // the engine client's own environment (where a name could change its settings). ORCH-2590: the file of
+    // this start only, held until this function returns (any outcome) and then removed: no plain value stays
+    // on disk while the app runs
+    let _env_file = if crate::runner::sandboxed() || container_mode() {
+        let f = crate::appenv::write_env_file(&st.cfg, name, &spec.env, container_mode()).map_err(
+            |_| StartFail {
+                ended: false,
+                log: "The app's variables could not be prepared.".into(),
+            },
+        )?;
+        spec.env_file = f.as_ref().map(|f| f.path().to_path_buf());
+        f
+    } else {
+        None
+    };
     st.runner.spawn(key, &spec).await.map_err(|e| StartFail {
         ended: false,
         log: e.to_string(),
