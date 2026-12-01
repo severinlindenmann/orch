@@ -185,7 +185,7 @@ def test_attach_exact_name_is_written_once(proj, run):
         ("Frühlingskatalog März 2027.pptx", "Frühlingskatalog März 2027.pptx"),
         ("Frühling.pptx", "Frühling.pptx"),  # macOS hands names out decomposed: kept as one ü (NFC)
         ("Crème brûlée Øre ß.pdf", "Crème brûlée Øre ß.pdf"),
-        ("Отчёт 東京 हिन्दी.docx", "Отчёт 東京 हिन्दी.docx"),  # Devanagari vowel signs are combining marks
+        ("Отчёт 東京 हिन्दी.docx", "Отчёт 東京 हिन्दी.docx"),  # Devanagari vowel marks are combining marks
         ("Fr​üh<ling>.pdf", "Früh_ling_.pdf"),  # invisible characters still go, unsafe ones become _
         ("a／b∕c.pdf", "a_b_c.pdf"),  # slash look-alikes are no letters
         ("COM¹.pdf", "_COM¹.pdf"),  # Windows treats COM¹ as a device too
