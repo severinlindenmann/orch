@@ -323,20 +323,29 @@ async fn messages(
 
 /// The v2 items of a phone, oldest first (?1 phone id, ?2 seq cursor, ?3 JSON workspace list, ?4 paired-at,
 /// ?5 batch size): what its workspaces sent to it or to `phones`, what it sent to them, and the commands sent to
-/// its workspaces (their cards: the phone's person decides them, §5.4). UNION drops a row two parts both find.
-pub const ITEMS_SQL: &str = "SELECT seq,id,from_addr,to_addr,type,created_at,ticket,reply_to,payload,acked_at FROM (
-        SELECT m.* FROM json_each(?3) j CROSS JOIN messages m
+/// its workspaces (their cards: the phone's person decides them, §5.4). Each part gives at most one page of
+/// sequence numbers (the earliest of each is enough for the earliest of all), UNION drops a number two parts both
+/// find, and only that one page of messages is read: the work is bounded by the page, not by the history.
+pub const ITEMS_SQL: &str = "SELECT seq,id,from_addr,to_addr,type,created_at,ticket,reply_to,payload,acked_at
+     FROM messages WHERE seq IN (
+       SELECT seq FROM (
+        SELECT seq FROM (SELECT m.seq FROM json_each(?3) j CROSS JOIN messages m
           WHERE m.type LIKE 'm2:%' AND m.to_addr='phones' AND m.from_addr=j.value AND m.stored_at>=?4 AND m.seq>?2
+          ORDER BY m.seq LIMIT ?5)
         UNION
-        SELECT m.* FROM json_each(?3) j CROSS JOIN messages m
+        SELECT seq FROM (SELECT m.seq FROM json_each(?3) j CROSS JOIN messages m
           WHERE m.type LIKE 'm2:%' AND m.to_addr=?1 AND m.from_addr=j.value AND m.seq>?2
+          ORDER BY m.seq LIMIT ?5)
         UNION
-        SELECT m.* FROM json_each(?3) j CROSS JOIN messages m
+        SELECT seq FROM (SELECT m.seq FROM json_each(?3) j CROSS JOIN messages m
           WHERE m.type LIKE 'm2:%' AND m.from_addr=?1 AND m.to_addr=j.value AND m.seq>?2
+          ORDER BY m.seq LIMIT ?5)
         UNION
-        SELECT m.* FROM json_each(?3) j CROSS JOIN messages m
+        SELECT seq FROM (SELECT m.seq FROM json_each(?3) j CROSS JOIN messages m
           WHERE m.type LIKE 'm2:command:%' AND m.to_addr=j.value AND m.stored_at>=?4 AND m.seq>?2
-     ) ORDER BY seq ASC LIMIT ?5";
+          ORDER BY m.seq LIMIT ?5)
+       ) ORDER BY seq LIMIT ?5
+     ) ORDER BY seq ASC";
 
 /// `GET /v1/phone/items?after=&limit=`: the phone's orch.msg/2 items in the order the relay stored them, oldest
 /// first, so state folds in order (message-standard.md §6): messages, requests, state (read, item, grant) and
