@@ -159,10 +159,10 @@ test('ticket page: the state pill, the last activity line and a Stop that says w
 // ORCH-218: the master widget for a terminal command to copy.
 test('commandCopy: the command as text, a lead line and one Copy button named for the command', () => {
   const UI = kit();
-  const box = UI.commandCopy('az login', {lead: 'Open a terminal on this computer and run:', dataKey: 'k'});
+  const box = UI.commandCopy('az login', {lead: 'Open a terminal and run:', dataKey: 'k'});
   assert.equal(box.className, 'cmd-copy');
   assert.equal(box.dataset.key, 'k');
-  assert.deepEqual(texts(box), ['Open a terminal on this computer and run:', 'az login', 'Copy']);
+  assert.deepEqual(texts(box), ['Open a terminal and run:', 'az login', 'Copy']);
   const b = box.children[1].children[1];
   assert.equal(b.tagName, 'button');
   assert.equal(b.attrs['aria-label'], 'Copy az login');
