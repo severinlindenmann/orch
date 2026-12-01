@@ -2255,8 +2255,86 @@ function appSettings(app) {
     h('label', {className:'field'}, 'Who can reach it', reach), h('label', {className:'field'}, 'Link', auth), h('label', {className:'field'}, 'Keep it', keep), run);
   actions.append(save);
   refresh();
-  d.append(list, fields, note, actions);
+  d.append(list, fields, appVariables(app, d, down), note, actions);
   window.orch.open(d);
+}
+// An app's own variables (ORCH-2590): passwords, keys and settings it reads. Only names are shown; a value is typed
+// here, sent once (to `orch publish env set` on stdin, never a command line) and never shown again. To change one,
+// type a new value under its name (Replace). Publish keeps them encrypted.
+const APP_VAR_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
+function appVariables(app, d, down) {
+  const rows = h('div', {className:'card', role:'list', 'aria-label':'Variables', 'data-key':'app-vars'});
+  const status = h('p', {className:'meta', role:'status'});
+  const failed = h('p', {className:'meta', role:'alert', hidden:true});
+  const nameIn = h('input', {className:'input', type:'text', maxLength:'64', autocomplete:'off', spellcheck:'false', autocapitalize:'characters', 'data-key':'app-var-name'});
+  const valueIn = h('input', {className:'input', type:'password', autocomplete:'new-password', spellcheck:'false', 'data-key':'app-var-value'});
+  let names = [], busy = false;
+  const fail = text => { failed.textContent = text; failed.hidden = false; };
+  const check = () => {
+    const n = nameIn.value.trim();
+    add.textContent = names.includes(n) ? 'Replace' : 'Add';
+    add.disabled = busy || down || !n || !valueIn.value;
+  };
+  const add = button('Add', 'outline', async () => {
+    const name = nameIn.value.trim(), value = valueIn.value;
+    if (add.disabled) return;
+    failed.hidden = true;
+    if (!APP_VAR_NAME.test(name)) { fail('A name has 1 to 64 characters: A-Z, 0-9 and _, not starting with a digit.'); return; }
+    if (/[\r\n]/.test(value)) { fail('The value has a line break: give it as one line.'); return; }
+    busy = true; check();
+    const label = add.textContent; add.textContent = 'Saving…';
+    const result = await act('app.env.set', {name:app.name, var:name, value});
+    busy = false; add.textContent = label;
+    if (!result.ok) { fail(result.text || 'That did not work. Try again.'); check(); return; }
+    nameIn.value = ''; valueIn.value = '';
+    const running = app.status === 'running';
+    window.orch.toast('Saved ' + name + '. ' + (running ? app.name + ' restarted and uses it now.' : 'It applies when ' + app.name + ' starts.'), 'ok');
+    await load();
+  });
+  const draw = () => {
+    rows.replaceChildren(...names.map(name => {
+      const replace = button('Replace', 'ghost sm', () => { nameIn.value = name; valueIn.value = ''; check(); valueIn.focus(); });
+      replace.setAttribute('aria-label', 'Replace ' + name);
+      const remove = button('Remove', 'ghost sm', async () => {
+        await window.orch.close(d);
+        settingsConfirm('Remove ' + name + ' from ' + app.name + '?', (app.status === 'running' ? app.name + ' restarts without it. ' : '') + 'Its value is gone; to use it again, add it again.', '', 'Remove', async () => {
+          const result = await act('app.env.unset', {name:app.name, var:name});
+          window.orch.toast(result.ok ? 'Removed ' + name + '.' : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+        });
+      });
+      remove.setAttribute('aria-label', 'Remove ' + name);
+      if (down) { replace.disabled = true; remove.disabled = true; }
+      return h('div', {className:'list-row', role:'listitem', 'data-var':name}, h('code', {className:'grow'}, name), replace, remove);
+    }));
+    rows.hidden = !names.length;
+  };
+  async function load() {
+    status.textContent = 'Loading the variables…';
+    let data = null;
+    try {
+      const res = await fetch('/api/app-env?name=' + encodeURIComponent(app.name), {cache:'no-store'});
+      if (res.status === 200) data = await res.json();
+    } catch (_) { data = null; }
+    if (!data || data.unreachable || !Array.isArray(data.vars)) {
+      names = []; draw();
+      status.textContent = "The variables can't be read right now. Try again in a few minutes.";
+      check(); return;
+    }
+    names = data.vars.map(v => v.name).filter(n => typeof n === 'string');
+    draw();
+    status.textContent = names.length ? '' : 'No variables yet.';
+    check();
+  }
+  [nameIn, valueIn].forEach(x => x.addEventListener('input', () => { failed.hidden = true; check(); }));
+  valueIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add.click(); } });
+  check();
+  load();
+  return h('section', {className:'stack', 'aria-label':'Variables'},
+    h('h3', {}, 'Variables'),
+    h('p', {className:'meta'}, 'Passwords, keys and settings the app reads. Publish keeps them encrypted; a saved value is never shown again.'),
+    rows, status,
+    h('div', {className:'form-fields'}, h('label', {className:'field'}, 'Name', nameIn), h('label', {className:'field'}, 'Value', valueIn), h('div', {className:'row'}, add)),
+    failed);
 }
 const SHARE_MAX = 3 * 1024 * 1024;  // the same limit as the server (actions.share_file)
 // "Share a file": pick a file here (or start from a ticket file: `start` = {name, url}); the dashboard hands it to the

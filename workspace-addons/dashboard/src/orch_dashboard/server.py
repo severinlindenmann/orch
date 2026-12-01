@@ -1205,6 +1205,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(
                 200, json.dumps(load_links(self.root, self.orch_bin)).encode(), "application/json"
             )
+        if path == "/api/app-env":  # a published app's own variables (ORCH-2590): names only, never a value
+            from .data import load_app_env
+
+            name = (parse_qs(query).get("name") or [""])[0]
+            return self._send(
+                200, json.dumps(load_app_env(self.root, self.orch_bin, name)).encode(), "application/json"
+            )
         m_ticket = re.fullmatch(r"/api/ticket/([A-Za-z0-9_-]{1,40})", path)
         if (
             m_ticket

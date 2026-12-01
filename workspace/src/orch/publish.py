@@ -445,10 +445,16 @@ def scan_files(
         return
     name, line, kind = sorted(hits, key=lambda h: (h[0], h[1]))[0]
     more = f" (and {len(hits) - 1} more)" if len(hits) > 1 else ""
-    raise Refused(
-        f"Nothing was shared: {name!r} has {secretscan.WORDS.get(kind, 'a secret')} on line {line}{more}. "
-        "Remove it from the file and share again."
-    )
+    fix = "Remove it from the file and share again."
+    if what == "app":  # ORCH-2590: a real key belongs in the app's own variables (encrypted on the server)
+        app = outer if outer and NAME_RE.match(outer) else "<app>"
+        fix = (
+            "Put real keys in the app's variables instead (orch publish env set "
+            f"{app} NAME): the app reads them as environment variables, encrypted on the server and never "
+            "in its files. Then remove it from the file and share again."
+        )
+    found = secretscan.WORDS.get(kind, "a secret")
+    raise Refused(f"Nothing was shared: {name!r} has {found} on line {line}{more}. {fix}")
 
 
 NAME_HIDDEN = "(a name that is not shown: it has a secret in it)"
