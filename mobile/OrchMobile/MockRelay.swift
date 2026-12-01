@@ -148,9 +148,75 @@ actor MockRelay: RelayAPI {
             for (id, name) in GroupMock.names where names[id] == nil { names[id] = name }
             received += Self.earlierDays()
         }
+        // Command cards, the Always list and Take back (ORCH-2600): Management asks Pilatus to start a ticket, Reports may
+        // make tickets in Pilatus without asking. Opt-in keeps other counts unchanged.
+        if UserDefaults.standard.bool(forKey: "mockCommands") {
+            phoneSettings.msg = V2Caps(versions: [1])   // the relay knows v1 only until the app says it reads v2
+            v2Log = MockV2.seed()
+        }
         let ms = UserDefaults.standard.integer(forKey: "mockLatencyMs")
         self.latency = latency ?? .milliseconds(ms > 0 ? ms : 150)
     }
+
+    // MARK: orch.msg/2 (ORCH-2600)
+
+    /// Every v2 item the phone can list, oldest first, and every v2 message the phone sent (tests read both).
+    private(set) var v2Log: [PhoneItem] = []
+    private(set) var v2Sent: [JSONValue] = []
+    private var v2Rev: [String: Int] = [:]
+    func seedV2(_ items: [PhoneItem]) { v2Log = items }
+    /// Test hook: what the relay says this phone reads (nil = an older relay without `msg`).
+    func setSettingsMsg(_ caps: V2Caps?) { phoneSettings.msg = caps }
+    func appendV2(_ item: PhoneItem) { v2Log.append(item) }
+
+    func items(after: String?, limit: Int?) async throws -> PhoneItemsPage {
+        try await check()
+        let start = after.flatMap(Int.init) ?? 0
+        guard start >= 0, start <= v2Log.count else { throw Self.invalid("`after` is not a place in this list.") }
+        let n = min(max(limit ?? 100, 1), 200)
+        let page = Array(v2Log[start..<min(v2Log.count, start + n)])
+        return PhoneItemsPage(items: page, next: page.isEmpty ? nil : String(start + page.count), more: start + page.count < v2Log.count)
+    }
+
+    func sendV2(_ m: JSONValue) async throws -> V2Receipt {
+        try await check()
+        guard m["schema"]?.string == V2.schema, let id = m["id"]?.string, m["from"]?.string == "ph_iphone0001" else {
+            throw Self.invalid("Send an orch.msg/2 message here.")
+        }
+        if let same = v2Sent.first(where: { $0["id"]?.string == id }) {
+            if same == m { return V2Receipt(id: id, duplicate: true) }
+            throw RelayError.api(status: 409, code: "conflict", message: "This message id was already used for another message.")
+        }
+        guard let to = m["to"]?.string, reachable(to) else {
+            throw RelayError.api(status: 403, code: "not_allowed", message: "That workspace is not on this phone's list.")
+        }
+        v2Sent.append(m)
+        v2Log.append(PhoneItem(message: m, workspaceName: names[to]))
+        // the workspace's answer, as commands.sync would send it on its next pull
+        switch (m["kind"]?.string, m["subtype"]?.string) {
+        case ("message", "decision"):
+            guard let of = m["reply_to"]?.string, let card = v2Log.first(where: { $0.message["id"]?.string == of }) else { break }
+            let choice = m["decision"]?["choice"]?.string
+            let value = choice == "no" ? "refused" : "allowed"
+            v2Log.append(MockV2.item(of: of, from: to, value: value, rev: nextRev(of), where_: "phone", by: "human:ph_iphone0001"))
+            if choice == "always", let cmd = card.message.object {
+                let scope = m["decision"]?["grant"]?["scope"] ?? .object(["of": .string("chat"), "chat": cmd["chat"] ?? .null])
+                v2Log.append(MockV2.grant(id: "g_mock" + V2.randomTail(8), sender: cmd["from"]?.string ?? "", receiver: to,
+                                          action: cmd["subtype"]?.string ?? "start_ticket", scope: scope))
+            }
+        case ("state", "grant"):
+            if var g = m["state"]?["grant"]?.object {
+                g["taken_back_by"] = .string("human:ph_iphone0001")
+                v2Log.append(PhoneItem(message: MockV2.state(from: to, chat: m["chat"]?.string, subtype: "grant",
+                                                             state: ["grant": .object(g), "at": .string(V2.now())]), workspaceName: names[to]))
+            }
+        case ("command", _):
+            v2Log.append(MockV2.item(of: id, from: to, value: "open", rev: nextRev(id), where_: nil, by: nil))
+        default: break
+        }
+        return V2Receipt(id: id)
+    }
+    private func nextRev(_ of: String) -> Int { v2Rev[of, default: 1] += 1; return v2Rev[of]! }
 
     static var makeTicketQuestion: Question {
         Question(message: QuestionMessage(schema: "orch.msg/1", id: "m_maketicket00001", from: pilatus,
@@ -730,6 +796,7 @@ actor MockRelay: RelayAPI {
         if let v = p.speak { phoneSettings.speak = v }
         if let v = p.swissGerman { phoneSettings.swissGerman = v }
         if let v = p.ttsCapUsd { phoneSettings.ttsCapUsd = v }
+        if let v = p.msg { phoneSettings.msg = v }
         return phoneSettings
     }
     func redeem(code: String) async throws -> RedeemResponse {
@@ -777,3 +844,48 @@ actor MockRelay: RelayAPI {
     }
 }
 
+
+/// The v2 sample data of the mock (ORCH-2600): one command card waiting in Pilatus, one Always of Reports.
+enum MockV2 {
+    static let management = "ws_mgmt000001"
+    static let commandId = "m_mockcommand0001"
+    static let grantId = "g_mockreports001"
+
+    static func state(from: String, chat: String?, subtype: String, state: [String: JSONValue], ticket: JSONValue? = nil) -> JSONValue {
+        var m: [String: JSONValue] = [
+            "schema": .string(V2.schema), "id": .string(V2.newId()), "from": .string(from), "to": .string("phones"),
+            "chat": .string(chat ?? V2.generalChat(from)), "created_at": .string(V2.now()), "kind": .string("state"),
+            "subtype": .string(subtype), "state": .object(state)]
+        if let ticket { m["ticket"] = ticket }
+        return .object(m)
+    }
+    static func item(of: String, from: String, value: String, rev: Int, where_: String?, by: String?) -> PhoneItem {
+        var st: [String: JSONValue] = ["of": .string(of), "value": .string(value), "rev": .int(rev), "at": .string(V2.now())]
+        if let where_ { st["where"] = .string(where_) }
+        if let by { st["by"] = .string(by) }
+        return PhoneItem(message: state(from: from, chat: nil, subtype: "item", state: st), workspaceName: nil)
+    }
+    static func grant(id: String, sender: String, receiver: String, action: String, scope: JSONValue) -> PhoneItem {
+        let g: [String: JSONValue] = ["id": .string(id), "sender": .string(sender), "receiver": .string(receiver), "action": .string(action),
+                                      "scope": scope, "created_at": .string("2026-11-30T09:00:00Z"), "created_by": .string("human:Severin")]
+        return PhoneItem(message: state(from: receiver, chat: scope["chat"]?.string, subtype: "grant", state: ["grant": .object(g), "at": .string(V2.now())]),
+                         workspaceName: nil)
+    }
+    static func command() -> PhoneItem {
+        let target = MockRelay.pilatus, chat = V2.generalChat(target)
+        var cmd: [String: JSONValue] = ["target": .string(target), "title": .string("Test the second server"),
+                                        "task": .string("Run the switch-over test on Friday and send me the result.")]
+        cmd["params_sha256"] = .string(V2.paramsSha(subtype: "start_ticket", chat: chat, command: cmd))
+        let m: JSONValue = .object([
+            "schema": .string(V2.schema), "id": .string(commandId), "from": .string(management), "to": .string(target),
+            "chat": .string(chat), "created_at": .string("2026-11-30T09:10:00Z"), "kind": .string("command"),
+            "subtype": .string("start_ticket"), "summary": .string("Test the second server"), "command": .object(cmd),
+            "via": .object(["by": .string("workspace")])])
+        return PhoneItem(message: m, workspaceName: "Pilatus Workspace")
+    }
+    static func seed() -> [PhoneItem] {
+        [command(),
+         item(of: commandId, from: MockRelay.pilatus, value: "open", rev: 1, where_: nil, by: nil),
+         grant(id: grantId, sender: MockRelay.reports, receiver: MockRelay.pilatus, action: "make_ticket", scope: .object(["of": .string("workspace")]))]
+    }
+}

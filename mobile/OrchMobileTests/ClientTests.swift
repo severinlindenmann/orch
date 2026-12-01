@@ -20,8 +20,12 @@ final class ClientTests: XCTestCase {
         let req = StubProtocol.seen[0]
         XCTAssertEqual(req.httpMethod, "POST"); XCTAssertEqual(req.url?.path, "/v1/phone/pair")
         XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"))
-        let body = try JSONSerialization.jsonObject(with: StubProtocol.seenBodies[0]) as! [String: String]
-        XCTAssertEqual(body, ["code": "pc_Tg5Yh7Uj9Ik2Ol4Pz6Xc8V", "name": "Severin's iPhone"])
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: StubProtocol.seenBodies[0]) as? [String: Any])
+        XCTAssertEqual(body["code"] as? String, "pc_Tg5Yh7Uj9Ik2Ol4Pz6Xc8V"); XCTAssertEqual(body["name"] as? String, "Severin's iPhone")
+        // what the phone reads, told with the sign-in (message-standard.md §7.2, ORCH-2600)
+        let msg = try XCTUnwrap(body["msg"] as? [String: Any])
+        XCTAssertEqual(msg["versions"] as? [Int], [1, 2]); XCTAssertEqual((msg["actions"] as? [String])?.count, 0)
+        XCTAssertEqual(Set(body.keys), ["code", "name", "msg"])
     }
 
     func testWorkspacesDecodeWithPhoneAuth() async throws {
@@ -148,6 +152,28 @@ final class ClientTests: XCTestCase {
         do { _ = try await c.transcribe(audio: Data([1]), language: nil); XCTFail() }
         catch { XCTAssertTrue(VoiceInput.shouldUseOnDevice(error)) }
     }
+    // The new message format (ORCH-2600): the item list keeps the message's own field names; a v2 message goes as its
+    // canonical bytes; an older relay's 404 is a plain RelayError the app reads as "no item list".
+    func testItemsAndSendV2() async throws {
+        StubProtocol.seen = []; StubProtocol.seenBodies = []
+        let page = #"{"items":[{"message":{"schema":"orch.msg/2","id":"m_aaaaaaaaaaaaaaaa","from":"ws_pilatus001","to":"phones","chat":"c_263cee090abd8e80","created_at":"2026-12-01T10:00:00Z","kind":"state","subtype":"read","state":{"reader":"human:workspace","read_up_to":3,"at":"2026-12-01T10:00:00Z"}},"workspace_name":"Pilatus Workspace"}],"next":"c1","more":false}"#
+        StubProtocol.handler = { req in
+            req.url?.path == "/v1/phone/items" ? (200, Data(page.utf8)) : (201, Data(#"{"id":"m_bbbbbbbbbbbbbbbb"}"#.utf8))
+        }
+        let c = URLSessionRelayClient(base: base, credentials: creds, session: StubProtocol.session())
+        let p = try await c.items(after: "c0", limit: 50)
+        XCTAssertEqual(p.next, "c1"); XCTAssertEqual(p.items.first?.workspaceName, "Pilatus Workspace")
+        XCTAssertEqual(p.items.first?.message["state"]?["read_up_to"]?.int, 3, "snake_case fields stay as sent")
+        XCTAssertEqual(StubProtocol.seen[0].url?.query, "after=c0&limit=50")
+        let msg = V2Build.read(workspace: "ws_pilatus001", ticket: "t_7k3f9q", key: "PIL-13", upTo: 2, phone: "ph_iphone0001")
+        let r = try await c.sendV2(msg)
+        XCTAssertEqual(r.id, "m_bbbbbbbbbbbbbbbb")
+        XCTAssertEqual(StubProtocol.seen[1].url?.path, "/v1/phone/messages"); XCTAssertEqual(StubProtocol.seen[1].httpMethod, "POST")
+        XCTAssertEqual(String(decoding: StubProtocol.seenBodies[1], as: UTF8.self), msg.canonical)
+        StubProtocol.handler = { _ in (404, Data(#"{"error":"not_found","message":"Not found."}"#.utf8)) }
+        do { _ = try await c.items(after: nil, limit: nil); XCTFail("an older relay has no item list") }
+        catch RelayError.api(let status, _, _) { XCTAssertEqual(status, 404) }
+    }
 }
 
 @MainActor
@@ -198,4 +224,5 @@ final class VoiceFallbackTests: XCTestCase {
         await v.toggle(current: ""); await v.toggle(current: "")
         XCTAssertEqual(v.error, "Couldn't transcribe, try again.")
     }
+
 }

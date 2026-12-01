@@ -968,6 +968,8 @@ struct PhoneSettings: Codable, Sendable, Equatable {
     var ttsUsedUsdMonth: Double = 0
     var muteAllUntil: String? = nil
     var groupMutes: [GroupMute]? = nil
+    /// What the relay knows this phone reads (ORCH-2622). nil = an older relay that does not take it: v1 only.
+    var msg: V2Caps? = nil
     /// Read-aloud budget left this month (never below 0).
     var ttsLeftUsd: Double { max(0, ttsCapUsd - ttsUsedUsdMonth) }
 }
@@ -976,7 +978,9 @@ struct SettingsPatch: Codable, Sendable, Equatable {
     var speak: PhoneSettings.Speak? = nil
     var swissGerman: Bool? = nil
     var ttsCapUsd: Double? = nil
-    var isValid: Bool { (speak != nil || swissGerman != nil || ttsCapUsd != nil) && (ttsCapUsd.map { $0 >= 0 && $0 <= 100 } ?? true) }
+    /// What this phone reads (message-standard.md §7.2).
+    var msg: V2Caps? = nil
+    var isValid: Bool { (speak != nil || swissGerman != nil || ttsCapUsd != nil || msg != nil) && (ttsCapUsd.map { $0 >= 0 && $0 <= 100 } ?? true) }
 }
 /// `POST /v1/phone/blobs`.
 /// The wire envelope of a signed message: `{sig_v, key_id, signed, sig}` (contracts/msgsig.md).

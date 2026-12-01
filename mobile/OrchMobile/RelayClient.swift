@@ -33,6 +33,11 @@ protocol RelayAPI: Sendable {
     func signOut() async throws
     /// Raw bytes of a relay blob (images in a ticket chat). Only ever called with the paired credentials.
     func blob(id: String) async throws -> Data
+    /// The phone's orch.msg/2 items, oldest first (`GET /v1/phone/items`, ORCH-2622): command cards, their state, the
+    /// Always list and read marks. An older relay answers 404: the phone then simply has none.
+    func items(after: String?, limit: Int?) async throws -> PhoneItemsPage
+    /// One orch.msg/2 message from this phone (`POST /v1/phone/messages`): a decision, a read mark, a Take back, a command.
+    func sendV2(_ message: JSONValue) async throws -> V2Receipt
 }
 
 extension RelayAPI {
@@ -119,7 +124,8 @@ struct URLSessionRelayClient: RelayAPI {
     }
 
     func pair(code: String, name: String, publicKey: String?) async throws -> PairResponse {
-        struct Req: Encodable { let code: String; let name: String; let publicKey: String? }
+        // `msg`: what this phone reads (message-standard.md §7.2); an older relay ignores the field
+        struct Req: Encodable { let code: String; let name: String; let publicKey: String?; var msg = V2Caps.phone }
         let d = try await request("POST", "/v1/phone/pair", body: Req(code: code, name: name, publicKey: publicKey), auth: false)
         return try JSONCoding.decoder.decode(PairResponse.self, from: d)
     }
@@ -202,6 +208,18 @@ struct URLSessionRelayClient: RelayAPI {
         return try JSONCoding.decoder.decode(Transcript.self, from: d)
     }
     func signOut() async throws { _ = try await request("POST", "/v1/phone/signout") }
+    func items(after: String?, limit: Int?) async throws -> PhoneItemsPage {
+        var q: [String] = []
+        if let after { q.append("after=\(after.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? after)") }
+        if let limit { q.append("limit=\(limit)") }
+        // the message itself is read without key conversion: its fields stay as the relay sent them
+        return try JSONDecoder().decode(PhoneItemsPage.self, from: try await request("GET", "/v1/phone/items" + (q.isEmpty ? "" : "?" + q.joined(separator: "&"))))
+    }
+    func sendV2(_ message: JSONValue) async throws -> V2Receipt {
+        // the exact bytes, keys as the contract names them (no snake-case conversion of a built message)
+        try JSONDecoder().decode(V2Receipt.self, from: try await request("POST", "/v1/phone/messages",
+                                                                         raw: (Data(message.canonical.utf8), "application/json"), keepURLError: true))
+    }
     func blob(id: String) async throws -> Data {
         guard BlobID.isValid(id) else { throw RelayError.api(status: 404, code: "not_found", message: "Image not found.") }
         guard let c = credentials, RelayURL.isSafe(base) else { throw RelayError.unauthorized }

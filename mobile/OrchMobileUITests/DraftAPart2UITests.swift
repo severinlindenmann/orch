@@ -1,0 +1,84 @@
+import XCTest
+
+/// Draft A part 2 (ORCH-2600): a command card from the relay with Allow once / No / More, the Always list in chat info
+/// with Take back, on the mock relay (`-mockCommands YES`: Management asks Pilatus to start a ticket, Reports may make
+/// tickets in Pilatus without asking).
+final class DraftAPart2UITests: XCTestCase {
+    override func setUp() { continueAfterFailure = false }
+
+    private func launch(_ extra: [String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockCommands", "YES"] + extra
+        app.launch()
+        return app
+    }
+
+    func testCommandCardAllowOnceShowsItsState() {
+        let app = launch(["-open", "general:ws_pilatus001"])
+        let card = app.descendants(matching: .any)["command-m_mockcommand0001"]
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        app.revealWhole(card)
+        XCTAssertEqual(app.staticTexts["command-headline"].label, "Another workspace wants to start a ticket here")
+        XCTAssertEqual(app.staticTexts["command-task"].label, "Run the switch-over test on Friday and send me the result.", "the whole task on the card")
+        XCTAssertTrue(app.buttons["command-no"].exists)
+        XCTAssertFalse(app.buttons["command-always-workspace"].exists, "Always waits behind More")
+        app.buttons["command-allow-once"].tap()
+        let state = app.staticTexts["command-state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 10))
+        XCTAssertEqual(state.label, "Allowed on the phone")
+        XCTAssertFalse(app.buttons["command-allow-once"].exists, "the buttons go after the decision")
+    }
+
+    func testMoreSpellsOutTheAlwaysScope() {
+        let app = launch(["-open", "general:ws_pilatus001"])
+        let more = app.buttons["command-more"]
+        XCTAssertTrue(more.waitForExistence(timeout: 15))
+        app.revealWhole(more)
+        more.tap()
+        let always = app.buttons["command-always-chat"]
+        XCTAssertTrue(always.waitForExistence(timeout: 5))
+        XCTAssertEqual(always.label, "Always let Another workspace start tickets in this chat")
+        XCTAssertTrue(app.buttons["command-always-workspace"].exists)
+        always.tap()
+        XCTAssertTrue(app.staticTexts["command-state"].waitForExistence(timeout: 10))
+    }
+
+    func testChatInfoListsTheAlwaysAndTakesItBack() {
+        let app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q", "-openInfo", "YES"])
+        let whoMay = app.descendants(matching: .any)["info-who-may"]
+        XCTAssertTrue(whoMay.waitForExistence(timeout: 15))
+        app.revealWhole(whoMay)
+        let line = app.staticTexts["grant-line-g_mockreports001"]
+        XCTAssertTrue(line.waitForExistence(timeout: 10))
+        XCTAssertEqual(line.label, "Reports may make tickets anywhere in this workspace without asking")
+        let takeBack = app.buttons["grant-take-back-g_mockreports001"]
+        XCTAssertTrue(takeBack.exists)
+        takeBack.tap()
+        // the workspace takes it back and says so: the line goes, Reports asks first again
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: line)
+        waitForExpectations(timeout: 10)
+    }
+
+    /// Pictures of the card, its states and the Always list, for the review (full suite only, like DraftAUITests.testShots).
+    func testShots() throws {
+        let env = ProcessInfo.processInfo.environment
+        let home = env["SIMULATOR_HOST_HOME"] ?? NSHomeDirectory()
+        let out = env["ORCH_DRAFT_SHOTS"].map { URL(fileURLWithPath: $0) }
+            ?? URL(fileURLWithPath: home).appendingPathComponent("orch-dev/state/phone-draft-a/shots")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: out.path), "no shots folder")
+        func snap(_ app: XCUIApplication, _ name: String) throws {
+            sleep(2); try app.screenshot().pngRepresentation.write(to: out.appendingPathComponent("\(name).png"))
+        }
+        var app = launch(["-open", "general:ws_pilatus001"])
+        let card = app.descendants(matching: .any)["command-m_mockcommand0001"]
+        XCTAssertTrue(card.waitForExistence(timeout: 15)); app.revealWhole(card); try snap(app, "p2-01-command-card")
+        app.buttons["command-more"].tap(); XCTAssertTrue(app.buttons["command-always-chat"].waitForExistence(timeout: 5)); try snap(app, "p2-02-command-more")
+        app.buttons["command-always-chat"].tap(); XCTAssertTrue(app.staticTexts["command-state"].waitForExistence(timeout: 10)); try snap(app, "p2-03-command-allowed")
+        app.terminate()
+        app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q", "-openInfo", "YES"])
+        let whoMay = app.descendants(matching: .any)["info-who-may"]
+        XCTAssertTrue(whoMay.waitForExistence(timeout: 15)); app.revealWhole(whoMay); try snap(app, "p2-04-who-may-take-back")
+        app.terminate()
+    }
+}
