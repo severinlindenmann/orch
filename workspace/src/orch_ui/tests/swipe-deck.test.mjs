@@ -135,8 +135,8 @@ test('a card with its own answers (a Factory start): its buttons in place of the
 });
 
 test('ORCH-1108: a stuck card has only its own buttons (Nudge, Start fresh) and an Open link in the page; none at all is still no Close it', async () => {
-  const stuck = {id:'s', kind:'stuck', kindLabel:'Stuck', title:'The checks of step 2 failed 3 times.', href:'#ticket/t_abc123', preview:{type:'doc'}, answers:[{label:'Nudge', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}]};
-  const bare = {id:'p', kind:'stuck', kindLabel:'Stuck', title:'The helper waits for your OK on its screen.', href:'#ticket/t_abc124', preview:{type:'doc'}};
+  const stuck = {id:'s', kind:'stuck', kindLabel:'Blocked', title:'The checks of step 2 failed 3 times.', href:'#ticket/t_abc123', preview:{type:'doc'}, answers:[{label:'Nudge', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}]};
+  const bare = {id:'p', kind:'stuck', kindLabel:'Blocked', title:'The helper waits for your OK on its screen.', href:'#ticket/t_abc124', preview:{type:'doc'}};
   const {host, decided, noBtn, talkBtn, okBtn} = deck([stuck, bare]);
   assert.deepEqual([noBtn.hidden, talkBtn.hidden, okBtn.hidden], [true, true, true]);
   const open = host.querySelectorAll('.swipe-here').find(a => !a.closest('.swipe-card').className.includes('under'));
@@ -171,16 +171,16 @@ test('ORCH-2431: with notNow a card of a ticket has "Not now" in its foot; the p
 // FX-05 (owner, 28 Nov): Home and Tickets show the red "!" pill "Stuck"; the Review card and list showed a pause mark
 // with the word in grey. One pill everywhere: UI.helperPill('stuck').
 test('FX-05: a stuck card and its list row wear the shared Stuck pill, never the pause mark', () => {
-  const stuck = {id:'s', kind:'stuck', kindLabel:'Stuck', icon:'pause', lane:'holds_up', laneName:'Holds up work now', title:'The checks failed.', ticket:'ORCH-7', href:'#ticket/t_abc123', preview:{type:'doc'}};
+  const stuck = {id:'s', kind:'stuck', kindLabel:'Blocked', icon:'pause', lane:'holds_up', laneName:'Holds up work now', title:'The checks failed.', ticket:'ORCH-7', href:'#ticket/t_abc123', preview:{type:'doc'}};
   const {host} = deck([stuck, check('a', {ticket:'ORCH-8', lane:'look', laneName:'Look at the result'})], {list:true});
   const card = host.querySelectorAll('.swipe-card').find(c => !c.className.includes('under'));
   const pill = card.querySelector('.swipe-meta').querySelector('.helper-pill');
   assert.ok(pill, 'the card meta line holds the pill');
-  assert.equal(pill.className, 'pill helper-pill failed'); assert.equal(pill.dataset.state, 'stuck'); assert.equal(pill.textContent, 'Stuck');
+  assert.equal(pill.className, 'pill helper-pill failed'); assert.equal(pill.dataset.state, 'stuck'); assert.equal(pill.textContent, 'Blocked');
   assert.equal(card.querySelector('.swipe-meta').querySelectorAll('.swipe-kind').length, 0, 'no grey kind word beside it');
   const row = host.querySelectorAll('.review-row').find(r => r.dataset.item === 's');
   if (row) {  // the list is drawn when the deck has one
-    assert.equal(row.querySelector('.review-row-stuck').querySelector('.helper-pill').textContent, 'Stuck');
+    assert.equal(row.querySelector('.review-row-stuck').querySelector('.helper-pill').textContent, 'Blocked');
     assert.match(row.querySelector('.review-row-stuck').textContent, /ORCH-7/);
     assert.equal(row.querySelector('.review-row-icon').className, 'review-row-icon failed');
   }
@@ -189,7 +189,7 @@ test('FX-05: a stuck card and its list row wear the shared Stuck pill, never the
 });
 
 test('ORCH-1804: with ticketLink every card has "Open ticket" (its ticket beside the deck, same tab) in place of the plain Open', () => {
-  const stuck = {id:'s', kind:'stuck', kindLabel:'Stuck', title:'The checks failed.', ticket:'ORCH-7', ticketId:'t_abc123', href:'#ticket/t_abc123', preview:{type:'doc'}};
+  const stuck = {id:'s', kind:'stuck', kindLabel:'Blocked', title:'The checks failed.', ticket:'ORCH-7', ticketId:'t_abc123', href:'#ticket/t_abc123', preview:{type:'doc'}};
   const {host} = deck([check('a', {ticket:'ORCH-8', ticketId:'t_abc124'}), stuck], {ticketLink:it => '#review?ticket=' + it.ticketId});
   const open = host.querySelectorAll('.swipe-ticket').filter(a => !a.closest('.swipe-card').className.includes('under'));
   assert.equal(open.length, 1, 'one on the card on screen, none on the cards behind it');

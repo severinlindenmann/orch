@@ -103,7 +103,7 @@ function reviewStuckHint(row) {
 }
 async function reviewStuckAnswer(id, digest, picked) {
   const m = STUCK_CARD.exec(String(id || '')), row = m && reviewStuckRows().find(r => r.id === m[1]);
-  if (!row) return {ok:false, error:{code:'decided', message:'This is not stuck any more.'}};
+  if (!row) return {ok:false, error:{code:'decided', message:'This is not blocked any more.'}};
   // the card as it was shown: a newer commit or a newer stop is a new card, never merged or nudged unseen
   if (digest !== reviewStuckDigest(row)) return {ok:false, error:{code:'changed', message:'This card changed.'}};
   if (reviewStuckBusy.has(id)) return {ok:false, error:{code:'busy', message:'That button is already running.'}};
