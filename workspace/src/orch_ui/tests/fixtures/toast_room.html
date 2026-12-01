@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark">
+<title>Toast room · orch master fixture</title>
+<!-- ORCH-2485: the real master scripts and styles, nothing page-local. Used by tests/toast_room.cjs. A ticket page in the
+     shell: controls across the top of the page and Properties' + Add at its foot, the Focus bar fixed under it. -->
+<link rel="stylesheet" href="../../static/tokens.css"><link rel="stylesheet" href="../../static/components.css"><link rel="stylesheet" href="../../static/motion.css"><link rel="stylesheet" href="../../static/widgets.css"><link rel="stylesheet" href="../../static/interaction.css">
+<script src="../../static/icons.js"></script><script src="../../static/motion.js"></script><script src="../../static/overlay.js"></script><script src="../../static/components.js"></script>
+</head><body class="has-shell">
+<div class="shell">
+  <nav class="sidebar" aria-label="Side menu"><a href="#home">Home</a></nav>
+  <div class="shell-body">
+    <header class="topbar"><span class="meta breadcrumb">Tickets</span></header>
+    <main class="page" id="main">
+      <div class="row" id="top-row"><a href="#tickets" id="back">Tickets</a><button type="button" class="btn outline sm grow" id="top-1">Open in Focus</button><button type="button" class="btn outline sm grow" id="top-2">Set up a helper</button><button type="button" class="btn outline sm grow" id="top-3">Actions</button><button type="button" class="btn outline sm grow" id="top-4">Share</button></div>
+      <h1>Rename field X in ingestion job</h1>
+      <section class="card pad stack" id="rows"></section>
+      <section class="card pad stack" aria-labelledby="props-h">
+        <h2 id="props-h">Properties</h2>
+        <div class="row"><p class="grow">I review the result</p><button type="button" class="btn ghost sm" id="add-left">+ Add</button><button type="button" class="btn ghost sm" id="add-mid">+ Link</button><button type="button" class="btn ghost sm" id="add">+ Add</button></div>
+      </section>
+    </main>
+  </div>
+</div>
+<div class="lbar" id="live-bar" data-toast-clear><strong>Focus</strong></div>
+<script>
+const rows = document.getElementById('rows');
+for (let i = 1; i <= 14; i++) {
+  const r = document.createElement('div'); r.className = 'row';
+  const p = document.createElement('p'); p.className = 'grow'; p.textContent = 'Step ' + i;
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'btn ghost sm'; b.textContent = 'Open step ' + i;
+  r.append(p, b); rows.append(r);
+}
+</script>
+</body></html>

@@ -42,10 +42,14 @@ test('a desk window keeps the desktop button sizes: 44 px only on a touch screen
   assert.ok(touch.some(m => /\.ticket-tabs button\{\s*min-height:\s*44px/.test(m.body)), 'the tabs too');
 });
 
-test('the room under the page is reserved once: the ticket page adds none of its own and drops the second Live-bar padding', () => {
+test('the room under the page is reserved once: the ticket page adds none of its own; the master keeps the Live bar room once (ORCH-2480)', () => {
   const own = top.filter(r => r.sel === '.ticket-page' && /padding-bottom/.test(r.body));
   assert.deepEqual(own.map(r => r.body.trim()), [], 'no padding-bottom on .ticket-page');
-  assert.ok(top.some(r => /body\[data-live-layer\] \.shell-body>\.page:has\(>\.ticket-page\)/.test(r.sel) && /padding-bottom:var\(--s5\)/.test(r.body)));
+  // the page-local override is gone: the master rule (widgets.css) no longer doubles the room (e2e/dash_live_room.cjs)
+  assert.doesNotMatch(css, /\.shell-body>\.page:has\(>\.ticket-page\)/);
+  const kit = fs.readFileSync(path.join(WEB, '..', '..', '..', '..', '..', 'workspace', 'src', 'orch_ui', 'static', 'widgets.css'), 'utf8');
+  assert.match(kit, /body\[data-live-bar\]:not\(\[data-live-layer\]\) \.page\{padding-bottom:calc\(var\(--s8\) \+ var\(--s5\)\)\}/);
+  assert.doesNotMatch(kit, /body\[data-live-bar\] \.page\{/);
 });
 
 test('long parts scroll in their own area: the Result file rows; Latest is three short lines', () => {
