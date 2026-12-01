@@ -634,6 +634,7 @@ async fn deploy_inner(
     Ok(json!({
         "name": name,
         "url": app_url(st, &m.reach, name, &w.id),
+        "stable_url": stable_url(st, &row),
         "status": "running",
         "expires_at": expires_at,
         "view_token": view_token,
@@ -740,11 +741,22 @@ fn app_url(st: &State, reach: &str, name: &str, workspace: &str) -> String {
     format!("{base}/a/{name}")
 }
 
+/// ORCH-2638: the stable `~<cap>` address of an open private-network app, where its pages, phones and scripts
+/// reach it directly (the plain address only redirects a GET there). Other apps have none.
+fn stable_url(st: &State, a: &AppRow) -> Option<String> {
+    if !(a.public && a.reach == "private") {
+        return None;
+    }
+    let base = st.cfg.private_url.as_ref()?;
+    Some(format!("{base}/a/{}/~{}/", a.name, app_cap(st, a)?))
+}
+
 pub fn app_json(st: &State, a: &AppRow) -> Value {
     json!({
         "name": a.name, "stack": a.stack, "store": a.store, "public": a.public,
         "reach": a.reach, "auth": !a.public,
         "status": status_of(st, a), "awake": is_awake(st, a), "url": app_url(st, &a.reach, &a.name, &a.workspace),
+        "stable_url": stable_url(st, a),
         "expires_at": a.expires_at, "updated_at": a.updated_at,
     })
 }
