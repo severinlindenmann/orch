@@ -15,7 +15,14 @@ module.exports = {
     await open('#home');
     await until(s => (s.addons || []).some(a => a.dashboard?.panel === 'phone') && s.mobile_mode, 'the relay turned on and connected');
     await open('#settings/phone');
-    must((await text()).includes('Connected'), 'Settings > Relay does not say Connected:\n' + (await text()).slice(0, 500));
+    // The panel reads the relay add-on's detail from the settings load, not from /api/state: a settings load made
+    // before the connect landed still says "Connect this workspace". Reload (as a person would) until it says
+    // Connected, up to 15 s (seen in CI: ORCH-2496, three queue groups red on this line only).
+    for (let i = 0; i < 15 && !(await text()).includes('Connected'); i++) {
+      await page.waitForTimeout(1000);
+      await reload();
+    }
+    must((await text()).includes('Connected'),'Settings > Relay does not say Connected:\n' + (await text()).slice(0, 500));
 
     const sw = page.getByTestId('mobile-mode-switch');
     await sw.waitFor({ timeout: 20000 }).catch(async () => { throw new Error('no "Send questions to my phone" switch:\n' + (await text()).slice(0, 600)); });
