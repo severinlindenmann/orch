@@ -33,6 +33,8 @@
   const TICKETS = {label: 'Open tickets', href: '/#tickets', target: '_top'};  // where helpers make files: the one next step of an empty page
   // Folds accents one character at a time, so the folded text keeps its length (marks land on the right letters)
   const fold = s => { let o = ''; for (const ch of String(s)) { const b = ch.normalize('NFD')[0].toLowerCase(); o += ch.length === 1 && b.length === 1 ? b : ch; } return o; };
+  // Hidden technical folders and files (a name that starts with a dot) come after the person's own ones (ORCH-2526).
+  const dotLast = (a, b) => (a.startsWith('.') ? 1 : 0) - (b.startsWith('.') ? 1 : 0);
   const leaf = path => path === '' ? (S.status.workspace || 'Your folders') : path.split('/').pop();
   const fileUrl = u => Frame.url(P + '/' + u);
   const VERSION = /^(.+?)[-_ .]?v(?:ersion)?[-_ ]?(\d{1,3})$/i;
@@ -65,7 +67,7 @@
       if (!S.kids.has(parent)) S.kids.set(parent, []);
       S.kids.get(parent).push(f.path);
     });
-    S.kids.forEach(v => v.sort((a, b) => leaf(a).localeCompare(leaf(b), undefined, {sensitivity: 'base'})));
+    S.kids.forEach(v => v.sort((a, b) => dotLast(leaf(a), leaf(b)) || leaf(a).localeCompare(leaf(b), undefined, {sensitivity: 'base'})));
     if (!S.loaded) S.kids.forEach((v, k) => { if (k !== '') S.closed.add(k); });  // every folder starts folded, the top shows
     S.kids.forEach(v => v.forEach(p => { if (S.kids.has(p) && !S.loaded) S.closed.add(p); }));
   }
@@ -100,7 +102,7 @@
     const key = S.sort || (q || S.place !== 'folder' ? null : 'name');
     if (key) {
       const val = r => r.type === 'folder' ? (key === 'name' ? leaf(r.path).toLowerCase() : key === 'size' ? r.count : '') : key === 'name' ? r.f.title.toLowerCase() : key === 'kind' ? r.f.word : r.f[key];
-      rows.sort((a, b) => (a.type === b.type ? 0 : a.type === 'folder' ? -1 : 1) || (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * S.dir);
+      rows.sort((a, b) => (a.type === b.type ? 0 : a.type === 'folder' ? -1 : 1) || (key === 'name' ? dotLast(a.type === 'folder' ? leaf(a.path) : a.f.title, b.type === 'folder' ? leaf(b.path) : b.f.title) : 0) || (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * S.dir);
     }
     rows.forEach(r => { r.key = r.type === 'folder' ? 'dir:' + r.path : r.f.path; });
     S.rows = rows;
@@ -141,7 +143,7 @@
       }
       const b = btn('files-node'); b.append(o.icon, el('span', 'nm', o.label)); b.title = o.label + (o.key ? ' (' + o.key + ')' : '');
       if (o.key) b.append(el('span', 'k', o.key));
-      if (o.count != null) b.append(el('span', 'n', Number(o.count).toLocaleString('en-US')));
+      if (o.count != null) b.append(el('span', 'n', Number(o.count).toLocaleString('en-US') + (o.unit ? ' ' + o.unit + (o.count === 1 ? '' : 's') : '')));
       if (o.current) b.setAttribute('aria-current', 'true');
       b.onclick = o.go; row.append(b); host.append(row);
     };
@@ -163,8 +165,8 @@
     const from = el('p', 'eyebrow', 'From tickets'); from.id = 'files-from'; host.append(from);
     if (!S.groups.length) host.append(el('p', 'meta files-treefoot', 'Files helpers make for your tickets show up here.'));
     S.groups.forEach(g => {
-      node({label: g.label, icon: kitIcon('ticket'), count: g.tickets.reduce((a, x) => a + x.files.length, 0), current: browsing && S.place === 'tickets' && S.node === g.id, go: goNode(g.id), depth: 0, twist: g.id, has: true});
-      if (!S.closed.has(g.id)) g.tickets.forEach(tn => node({label: tn.title, key: tn.key, icon: svg(IC.folder), count: tn.files.length, current: browsing && S.place === 'tickets' && S.node === 't:' + tn.id, go: goNode('t:' + tn.id), depth: 2}));
+      node({label: g.label, icon: kitIcon('ticket'), count: g.tickets.reduce((a, x) => a + x.files.length, 0), unit: 'file', current: browsing && S.place === 'tickets' && S.node === g.id, go: goNode(g.id), depth: 0, twist: g.id, has: true});
+      if (!S.closed.has(g.id)) g.tickets.forEach(tn => node({label: tn.title, key: tn.key, icon: svg(IC.folder), count: tn.files.length, unit: 'file', current: browsing && S.place === 'tickets' && S.node === 't:' + tn.id, go: goNode('t:' + tn.id), depth: 2}));
     });
     host.append(el('p', 'meta files-treefoot', plural(S.status.total || 0, 'file') + ' in this workspace'));
     host.scrollTop = keep;
