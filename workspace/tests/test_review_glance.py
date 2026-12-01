@@ -153,7 +153,7 @@ def test_result_card_with_an_open_step_and_an_uncovered_part_names_both():
     t["checklist"][1]["evidence"] = [{"type": "note", "ref": "only two widths"}]
     t["done_when"] = "It ships and the poster hangs at the door."
     card = review.check_card(t)
-    assert card["need"] == "Done when is not fully covered"
+    assert card["need"] == "A part you asked for may be missing"
     left = card["left"]
     assert left["title"].startswith("1 step is left, ") and "no step" in left["title"]
     assert left["fill"].startswith("Ship it\n")
