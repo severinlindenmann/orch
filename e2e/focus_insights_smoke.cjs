@@ -29,7 +29,7 @@ const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
 process.env.FOCUS_SHOTS_SETTLE_MS = process.env.FOCUS_SHOTS_SETTLE_MS || '2500';
 const FOCUS_PARTS = 2;
 const PARTS = ['all', 'pages', ...Array.from({ length: FOCUS_PARTS }, (_, i) => `focus-${i + 1}`)];
-const DASH_TESTS = ['dash_lessons', 'dash_run_now', 'dash_allow_script', 'dash_sync_card', 'dash_page_health', 'dash_same_numbers', 'focus_insights_retry'];
+const DASH_TESTS = ['dash_lessons', 'dash_run_now', 'dash_allow_script', 'dash_sync_card', 'dash_page_health', 'dash_same_numbers', 'dash_live_room', 'focus_insights_retry'];
 
 const argv = process.argv.slice(2);
 const part = argv[0] === '--part' ? argv[1] : argv.length ? null : 'all';
@@ -118,6 +118,8 @@ async function screens() {
   }
   at('Dialog close lifecycle (ORCH-2060): Cancel, Escape, nested, trigger gone, next dialog, file viewer');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/dialog_close.cjs')]) !== 0) return false;
+  at('Toast room (ORCH-2485): an error toast that stays hides no control of the page, at 1440 and 390');
+  if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/toast_room.cjs')]) !== 0) return false;
   return true;
 }
 

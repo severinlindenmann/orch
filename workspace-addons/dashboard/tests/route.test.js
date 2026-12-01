@@ -110,6 +110,9 @@ test('skeletonFor draws the page shape, busy, with one status text and hidden sh
   assert.equal(count(ctx.skeletonFor('tickets'), 'sk-row'), 5);
   assert.equal(count(ctx.skeletonFor('tickets'), 'sk-toolbar'), 1);
   assert.equal(count(ctx.skeletonFor('home'), 'sk-columns'), 1);
+  // the new Home (O-01): Blocked now and the Review line full width, one row of numbers, then two columns
+  const home = ctx.skeletonFor('home').kids.filter(k => k.tag === 'div').map(k => k.attrs.className);
+  assert.deepEqual(home, ['skeleton sk-title', 'skeleton sk-card sk-band', 'skeleton sk-row', 'skeleton line short', 'sk-columns']);
   assert.equal(count(ctx.skeletonFor('ticket'), 'sk-side'), 1);
   assert.equal(ctx.hashKind('#ticket/t_1'), 'ticket');
   assert.equal(ctx.hashKind('#tickets?view=x'), 'tickets');

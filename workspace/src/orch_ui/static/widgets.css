@@ -1504,14 +1504,16 @@ html:has(>body[data-live-layer=full]){overflow:hidden}
 .lbar-newfail>.bad{min-width:0;overflow-wrap:anywhere}
 .lbar-newfail>.btn{flex:none}
 .live-opt>.spinner{flex:none;margin-left:auto}
-body[data-live-bar] .page{padding-bottom:calc(var(--s8) + var(--s5))}
-html:has(>body[data-live-bar]){scroll-padding-bottom:calc(var(--s8) + var(--s5))}
+/* ORCH-2480: the page keeps the bar's room itself only while no Live layer does; with the layer on, the shell keeps it
+   (body[data-live-layer] .shell-body, --live-pad), so the room was kept twice and a page that fits above the bar scrolled */
+body[data-live-bar]:not([data-live-layer]) .page{padding-bottom:calc(var(--s8) + var(--s5))}
+html:has(>body[data-live-bar]:not([data-live-layer])){scroll-padding-bottom:calc(var(--s8) + var(--s5))}
 body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-height) - var(--s8) - 1px)}
 @media(max-width:720px){
   .lbar{left:0;gap:var(--s1);padding:var(--s1) var(--s3)}
   .lbar-cnt,.lbar-home{min-height:var(--touch)}
-  html:has(>body[data-live-bar]){scroll-padding-bottom:calc(var(--touch) + var(--s8) + var(--s7))}
-  body[data-live-bar]:has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s8) + var(--s7) + env(safe-area-inset-bottom))}
+  html:has(>body[data-live-bar]:not([data-live-layer])){scroll-padding-bottom:calc(var(--touch) + var(--s8) + var(--s7))}
+  body[data-live-bar]:not([data-live-layer]):has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s8) + var(--s7) + env(safe-area-inset-bottom))}
   /* ORCH-1698: a full-height add-on page ends above the phone tabs and the live bar, not under them; the empty Chat grows with its suggestions */
   body:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
   body[data-live-bar]:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--touch) - var(--s3) - var(--s2) - var(--s8) - 2px - env(safe-area-inset-bottom))}

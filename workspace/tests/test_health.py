@@ -520,10 +520,10 @@ def test_an_own_check_can_say_how_to_sign_in(proj, run):
 def test_the_line_names_the_sign_in_command():
     row = {"label": "Azure CLI", "state": "renew", "ends_at": None, "stops": [], "chosen": False}
     assert cli_health.line({**row, "sign_in": "az login"}).endswith(
-        "no longer works. Open a terminal on this computer and run: az login"
+        "no longer works. Open a terminal and run: az login"
     )
     assert cli_health.line({**row, "sign_in": "az login", "how": "Ask IT."}).endswith("Ask IT.")
-    assert health.how_words({"sign_in": "az login"}) == "Open a terminal on this computer and run: az login"
+    assert health.how_words({"sign_in": "az login"}) == "Open a terminal and run: az login"
 
 
 def test_only_the_helper_this_workspace_uses_shows(proj, new_ticket, monkeypatch):

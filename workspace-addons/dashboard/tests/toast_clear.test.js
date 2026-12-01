@@ -13,9 +13,11 @@ const rect = (top, height, width = 1000) => ({top, bottom:top + height, left:0, 
 
 // host: the toast stack (bottom 24 px by its CSS, 50 px high unless a page rule moved it up); marks: rects of the
 // [data-toast-clear] elements.
-function place(marks, {hostTop = VH - 24 - 50, inDialog = false} = {}) {
-  const body = {};
+function place(marks, {hostTop = VH - 24 - 50, inDialog = false, error = false, room = null} = {}) {
+  const vars = {};
+  const body = {dataset:{}, style:{setProperty:(k, v) => { vars[k] = v; }, removeProperty:k => { delete vars[k]; }}};
   const host = {firstChild:{}, parentElement:inDialog ? {} : body, style:{bottom:''},
+    querySelector:s => (s === '.ui-toast.error' && error ? {} : null),
     getBoundingClientRect() { const b = parseFloat(this.style.bottom); return b ? rect(VH - b - 50, 50, 400) : rect(hostTop, 50, 400); }};
   const els = marks.map(r => ({getBoundingClientRect:() => r}));
   const document = {body, documentElement:{clientHeight:VH}, addEventListener() {},
@@ -24,6 +26,7 @@ function place(marks, {hostTop = VH - 24 - 50, inDialog = false} = {}) {
   const c = {window:{}, document, navigator:{}, setTimeout, clearTimeout, innerHeight:VH};
   vm.createContext(c); vm.runInContext(KIT, c);
   c.window.UI.toastPlace();
+  if (room) Object.assign(room, {at:body.dataset.toastRoom || null, px:vars['--toast-room'] || null});
   return host.style.bottom;
 }
 
@@ -53,4 +56,18 @@ test('nothing near the bottom, a toast at the top or in a dialog: it stays where
 test('the toast places itself when shown and when the window changes size', () => {
   assert.match(KIT, /host\.append\(box\);UI\.toastPlace\(\);/);
   assert.match(KIT, /addEventListener\('resize',\(\)=>UI\.toastPlace\(\)\)/);
+});
+
+// ORCH-2485: an error toast stays, so the page makes room for it (interaction.css reads body[data-toast-room])
+test('an error toast that stays gives the page room where it sits; a toast that goes away gives none', () => {
+  const r = {};
+  place([rect(VH - 44, 44)], {error:true, room:r});
+  assert.deepEqual(r, {at:'bottom', px:50 + 16 + 'px'}, 'at the bottom: room at the end of the page');
+  place([rect(VH - 44, 44)], {error:true, hostTop:64, room:r});
+  assert.deepEqual(r, {at:'top', px:50 + 8 + 'px'}, 'at the top: the page starts under it');
+  place([rect(VH - 44, 44)], {room:r});
+  assert.deepEqual(r, {at:null, px:null}, 'a toast that goes away by itself');
+  place([rect(VH - 44, 44)], {error:true, inDialog:true, room:r});
+  assert.deepEqual(r, {at:null, px:null}, 'a toast inside an open dialog');
+  assert.match(KIT, /x\.onclick=\(\)=>\{host\.replaceChildren\(\);UI\.toastPlace\(\)\}/, 'Dismiss gives the room back');
 });

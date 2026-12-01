@@ -1,0 +1,53 @@
+// Settings > Add-ons lists every installed add-on, drawn on screen (ORCH-2580). Twice the person's picture showed
+// the tab blank under the tabs while the page held the list (ORCH-1117, the Management workspace on release 55), so
+// this checks what is drawn, not only what is in the page: each row has a size and is the thing on top at its own spot.
+// The demo home is set up like a long-used workspace: eight add-ons on, Relay and Publish among them (the Relay tab
+// shows), and the tab is reached in each way a person does: a tab click, the address, Back from another tab, a reload.
+const ON = ['automation', 'factory', 'focus', 'lessons', 'pull-requests', 'sync', 'relay', 'publish'];
+
+module.exports = {
+  name: 'Add-ons: every installed add-on is listed and drawn, however the tab is opened',
+  covers: ['page:settings/addons'],
+  async run({ page, open, reload, must, addonOn, until, settle }) {
+    for (const name of ON) addonOn(name);
+    await open('#home');
+    const st = await until(s => ON.every(n => (s.settings?.addons || []).some(a => a.name === n && a.active)), 'eight add-ons on');
+    const installed = st.settings.addons.filter(a => a.name !== 'dashboard').map(a => a.name);
+    must(installed.length >= ON.length, 'the state lists ' + installed.length + ' add-ons');
+
+    const drawn = async how => {
+      const panel = page.locator('#settings-panel-addons');
+      await panel.getByRole('heading', { name: 'Add-ons', exact: true }).waitFor({ timeout: 20000 });
+      must(await page.locator('#settings-tab-addons').getAttribute('aria-selected') === 'true', how + ': the Add-ons tab is not the chosen one');
+      for (const name of installed) {
+        const row = panel.locator(`[data-key="settings-addon-${name}"]`);
+        must(await row.count() === 1, `${how}: no row for ${name}`);
+        await row.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        // what the window draws at the row's own spot is the row (or inside it): not covered, not without a size
+        const hit = await row.evaluate(el => {
+          const b = el.getBoundingClientRect();
+          if (b.width < 200 || b.height < 20) return `no size (${Math.round(b.width)}x${Math.round(b.height)})`;
+          const top = document.elementFromPoint(b.left + 24, b.top + b.height / 2);
+          return top && el.contains(top) ? true : top ? 'covered by ' + top.outerHTML.slice(0, 120) : 'nothing drawn';
+        });
+        must(hit === true, `${how}: ${name}: ${hit}`);
+      }
+    };
+
+    await open('#settings');
+    await page.locator('#settings-tab-addons').click();
+    await settle();
+    await drawn('tab click');
+    await page.waitForTimeout(2500);  // at least one redraw from the next state
+    await drawn('after a redraw');
+    await page.locator('#settings-tab-about').click();
+    await page.locator('#settings-panel-about').waitFor();
+    await page.goBack();
+    await settle();
+    await drawn('Back from About');
+    await open('#settings/addons');
+    await drawn('by address');
+    await reload();
+    await drawn('after a reload');
+  },
+};
