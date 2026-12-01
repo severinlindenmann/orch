@@ -39,7 +39,8 @@ final class GroupRoomScrollUITests: XCTestCase {
         let card = element(app, "group-approval")
         waitUntilHittable(card.buttons["Allow once"])
         // The whole footer (thinking line, To: line, field): the card was first clipped by the To: line.
-        XCTAssertLessThanOrEqual(card.frame.maxY, element(app, "group-composer").frame.minY, "card not behind the composer")
+        // 1 pt slack: the frames are on half points and once differed by 0.5 pt (mobile run 46754104165, ORCH-2675).
+        XCTAssertLessThanOrEqual(card.frame.maxY, element(app, "group-composer").frame.minY + 1, "card not behind the composer")
         let jump = element(app, "jump-latest")
         waitUntilHittable(jump)
         // Messages below the card were not seen yet: opening at the card must not mark them read (P55).
