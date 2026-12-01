@@ -393,9 +393,18 @@ function stoppedServicesRow() {
     (names.length > 1 ? 'Their' : 'Its') + ' work waits. Your tickets and everything else still work.', start);
 }
 // After an automatic update (Settings > About & updates): the new version and what changed, or a plain note that it
-// failed and orch stays on the old version. "Got it" clears it.
+// failed and orch stays on the old version. "Got it" clears it. While an update waits and orch is many changes behind
+// (or has waited long), one line says so and why, with the way to update now (ORCH-2660); it goes away by itself.
 function autoUpdateNote() {
   const n = state.auto_update_note;
+  if (n && n.state === 'behind') {
+    const count = Number.isInteger(n.behind) && n.behind > 1 ? n.behind + ' changes' : null;
+    const why = clean(n.why || '').replace(/[.\s]+$/, '');
+    return h('div', {className:'banner info', 'data-key':'auto-update-note', role:'status'}, h('p', {className:'grow'},
+      (count ? 'orch is ' + count + ' behind the newest version.' : 'A newer version of orch has waited for a while.') +
+      ' It updates itself at the next quiet moment' + (why ? ' (now: ' + why + ').' : '.')),
+      h('a', {className:'btn outline sm', href:'#settings/about', 'data-key':'auto-update-now'}, 'Update now'));
+  }
   if (!n || (n.state !== 'updated' && n.state !== 'failed')) return null;
   // "orch 17" is a release ("17", as drawn); a development build ("orch develop 5d59166f") is a test version: never a
   // branch name or commit id on Home (report r-1118-0907)

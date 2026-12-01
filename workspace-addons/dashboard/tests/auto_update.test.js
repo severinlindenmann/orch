@@ -77,6 +77,16 @@ test('Home: an update with no changes never says "Nothing to do for you" (report
 
 test('Home: nothing when there is no note', () => { assert.equal(homeNote(null), null); });
 
+test('Home: many changes behind says how many, why it waits and where to update now (ORCH-2660)', () => {
+  const view = homeNote({state:'behind', at:1, to:'orch develop 5d59166f', behind:37, why:'3 helpers are working'});
+  assert.equal(text(view), 'orch is 37 changes behind the newest version. It updates itself at the next quiet moment (now: 3 helpers are working). Update now');
+  assert.equal(all(view, n => n.tag === 'a')[0].attrs.href, '#settings/about');
+  assert.equal(all(view, n => n.attrs?.['data-action'] === 'auto-update-note-ok').length, 0);  // it goes away by itself
+  assert.doesNotMatch(text(view), /develop|5d59166f/);
+  const long = text(homeNote({state:'behind', at:1, to:'orch 17', behind:1, why:''}));
+  assert.equal(long, 'A newer version of orch has waited for a while. It updates itself at the next quiet moment. Update now');
+});
+
  test('W-020: at most three nonempty release highlights with a link to all changes', () => {
   const view = homeNote({state:'updated', to:'orch 17', changes:['One', '', 'Two', 'Three', 'Four']});
   assert.deepEqual(all(view, n => n.tag === 'li').map(text), ['One', 'Two', 'Three']);
