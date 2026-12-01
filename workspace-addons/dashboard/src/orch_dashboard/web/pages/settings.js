@@ -1295,8 +1295,9 @@ function settingsConfirm(title, text, cls, label, send) {
     if (pending) return;
     pending = true;
     actions.querySelectorAll('button').forEach(control => { control.disabled = true; });
-    await send();
+    const then = await send();
     await window.orch.close(d);
+    if (typeof then === 'function') then();  // a toast after the window is gone (a toast inside it would go with it)
   });
   actions.append(confirm);
   const [lead, ...rest] = String(text).split('\n');
@@ -2299,7 +2300,7 @@ function appVariables(app, d, down) {
         await window.orch.close(d);
         settingsConfirm('Remove ' + name + ' from ' + app.name + '?', (app.status === 'running' ? app.name + ' restarts without it. ' : '') + 'Its value is gone; to use it again, add it again.', '', 'Remove', async () => {
           const result = await act('app.env.unset', {name:app.name, var:name});
-          window.orch.toast(result.ok ? 'Removed ' + name + '.' : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+          return () => window.orch.toast(result.ok ? 'Removed ' + name + '.' : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
         });
       });
       remove.setAttribute('aria-label', 'Remove ' + name);
@@ -2309,7 +2310,7 @@ function appVariables(app, d, down) {
     rows.hidden = !names.length;
   };
   async function load() {
-    status.textContent = 'Loading the variables…';
+    status.textContent = 'Loading the variables…'; status.hidden = false;
     let data = null;
     try {
       const res = await fetch('/api/app-env?name=' + encodeURIComponent(app.name), {cache:'no-store'});
@@ -2323,13 +2324,14 @@ function appVariables(app, d, down) {
     names = data.vars.map(v => v.name).filter(n => typeof n === 'string');
     draw();
     status.textContent = names.length ? '' : 'No variables yet.';
+    status.hidden = !status.textContent;
     check();
   }
   [nameIn, valueIn].forEach(x => x.addEventListener('input', () => { failed.hidden = true; check(); }));
   valueIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add.click(); } });
   check();
   load();
-  return h('section', {className:'stack', 'aria-label':'Variables'},
+  return h('section', {className:'stack space-top', 'aria-label':'Variables'},
     h('h3', {}, 'Variables'),
     h('p', {className:'meta'}, 'Passwords, keys and settings the app reads. Publish keeps them encrypted; a saved value is never shown again.'),
     rows, status,
