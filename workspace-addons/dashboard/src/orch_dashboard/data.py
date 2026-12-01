@@ -2393,6 +2393,17 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
                 link,
             )
         )
+        stable = a.get("stable_url")
+        # ORCH-2638: an open private-network app's stable address (phones and scripts need it: the plain one only
+        # redirects a page visit); only this app's checked address plus its ~<cap>/ part
+        if (
+            ok
+            and not auth
+            and not public
+            and isinstance(stable, str)
+            and re.fullmatch(re.escape(link) + r"/~[0-9a-f]{32}/", stable)
+        ):
+            link = stable
         apps.append(
             {
                 "name": name,
