@@ -189,7 +189,7 @@ def apply(root: Path, m: dict) -> str:
     if sub == "grant":
         from orch import commands
 
-        return commands.take_back_request(root, m)  # a phone asks to take back an Always (ORCH-2622)
+        return commands.phone_ends_always(root, m)  # a phone asks to take back an Always (ORCH-2622)
     if sub != "read":
         # item and ticket state of other workspaces' items: this workspace shows none of them yet
         return f"a {clean(sub)} update for something this workspace does not show"

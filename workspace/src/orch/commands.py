@@ -12,7 +12,7 @@ arrives as `orch.msg/2`. This module is the thin part that is new; everything el
 - a phone's decision (`decide`) answers the same allow question a dashboard click answers.
 - out: `sync` tells the phones the state of each command (waiting, allowed, started, finished, failed, not
   allowed, no longer needed) and every Always given or taken back, as `state` messages.
-- Take back from a phone (`take_back_request`): a paired phone whose person may decide here asks; this
+- Take back from a phone (`phone_ends_always`): a paired phone whose person may decide here asks; this
   workspace keeps the grant and takes it back itself (grants.end_as).
 
 One lock (`commands.lock`) covers decide, take back and start (§5.5): a command let through by an Always that
@@ -489,7 +489,7 @@ def _forget_scope(root: Path, rec: dict) -> None:
             _save(root, d)
 
 
-def take_back_request(root: Path, m: dict) -> str:
+def phone_ends_always(root: Path, m: dict) -> str:
     """Take back from a phone (ORCH-2622): a paired phone whose person may decide here asks to take back one
     Always of this workspace. This workspace keeps the grant: it is taken back here (kept for the history),
     what it let through and has not started is no longer needed, and the phones hear it with the next `sync`.
@@ -530,12 +530,19 @@ def _item_msg(own: str, rec: dict) -> dict:
     }
     if rec.get("where") and rec["state"] != "waiting":
         st["where"] = rec["where"]
-    by = str(rec.get("by") or "")
-    if rec["state"] != "waiting" and (by == "orch" or by.startswith("human:")):
-        st["by"] = by[:66]
+    # who settled it, from this workspace's own record (written from a checked person, or "orch")
+    actor = _actor(rec.get("by"))
+    if rec["state"] != "waiting" and actor:
+        st["by"] = actor
     if rec.get("reason") and rec["state"] in ("expired", "failed", "refused"):
         st["reason"] = str(rec["reason"])[:200]
     return _state_msg(own, rec.get("chat"), "item", st)
+
+
+def _actor(v) -> str | None:
+    """`orch` or `human:<name>` as the state message carries it, else None."""
+    s = str(v or "")
+    return s[:66] if s == "orch" or (s.startswith("human:") and len(s) > 6) else None
 
 
 def _state_msg(own: str, chat, subtype: str, state: dict) -> dict:

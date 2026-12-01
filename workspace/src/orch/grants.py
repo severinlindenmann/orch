@@ -150,7 +150,7 @@ def end(root: Path, gid: str, by: str | None = None) -> dict:
 
 def end_as(root: Path, gid: str, who: str) -> dict:
     """Take one Always back for a person the caller has checked (`end` at this computer; a paired phone whose
-    person may decide here, commands.take_back_request). Under the commands lock, so a command the grant let
+    person may decide here, commands.phone_ends_always). Under the commands lock, so a command the grant let
     through and that has not started never starts after this (message-standard.md section 5.5)."""
     from orch import commands
 
