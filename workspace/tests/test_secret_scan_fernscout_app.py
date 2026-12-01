@@ -165,3 +165,34 @@ def test_a_placeholder_password_in_a_web_address_is_none():
     assert secretscan.find("url = postgres://app:hunter2@db/x", None, strict=False, shape=True)
     # the phone view and other strict scans keep the plain pattern
     assert secretscan.find("// smtps://user:pass@host:465", None, strict=False)
+
+
+# ORCH-2597 (security review of #3598): a comparison is no value only after a weak name (a pressed key, a
+# sign-in step); a password or token name compared with a human-chosen literal is a hard-coded secret
+@pytest.mark.parametrize(
+    "line",
+    [
+        'if password == "Sommer2024!": ok()',
+        "if (password === 'Winter2025') login();",
+        'if token == "blue-horse": allow()',
+        'if admin_password == "Hunter2024!":',
+        "if (apiToken === 'orch-production') allow();",
+    ],
+)
+def test_a_password_or_token_compared_with_a_literal_counts(line):
+    assert secretscan.find(line, None, strict=False, code=True, shape=True)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "if (e.key === 'ArrowRight') go(1);",
+        "if (authStep === 'code') show();",
+        "if (token === '') return;",
+        "if (password === confirmPassword) ok();",
+        "if (token == null) return",
+        'if token == "": return',
+    ],
+)
+def test_a_comparison_after_a_weak_name_or_with_no_value_passes(line):
+    assert secretscan.find(line, None, strict=False, code=True, shape=True) == []
