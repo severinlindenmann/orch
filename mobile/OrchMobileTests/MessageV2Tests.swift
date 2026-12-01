@@ -128,6 +128,32 @@ final class MessageV2Tests: XCTestCase {
         XCTAssertEqual(f.reads[chat]?.workspace, MockRelay.pilatus)
     }
 
+    func testOnlyTheTicketsWorkspaceMovesItsReadMark() {
+        let t: JSONValue = .object(["id": .string("t_7k3f9q"), "owner": .string(MockRelay.pilatus)])
+        let chat = V2.chatId(workspace: MockRelay.pilatus, ticket: "t_7k3f9q")
+        let st: [String: JSONValue] = ["reader": .string("human:workspace"), "read_up_to": .int(9), "at": .string("2026-12-01T10:00:00Z")]
+        let fromOther = message(MockV2.state(from: MockRelay.reports, chat: chat, subtype: "read", state: st, ticket: t))
+        let otherChat = message(MockV2.state(from: MockRelay.pilatus, chat: V2.generalChat(MockRelay.pilatus), subtype: "read", state: st, ticket: t))
+        XCTAssertTrue(V2Fold.fold([fromOther, otherChat]).reads.isEmpty)
+    }
+
+    func testAGrantIdOfAnotherWorkspaceReplacesNothing() throws {
+        let mine = MockV2.grant(id: "g_aaaaaaaaaaaa", sender: MockRelay.reports, receiver: MockRelay.pilatus, action: "make_ticket", scope: .object(["of": .string("workspace")]))
+        let same = MockV2.grant(id: "g_aaaaaaaaaaaa", sender: MockV2.management, receiver: MockRelay.reports, action: "start_ticket", scope: .object(["of": .string("workspace")]))
+        let f = V2Fold.fold([message(mine.message), message(same.message)])
+        XCTAssertEqual(f.grants["g_aaaaaaaaaaaa"]?.receiver, MockRelay.pilatus)
+        XCTAssertEqual(f.grants["g_aaaaaaaaaaaa"]?.sender, MockRelay.reports)
+    }
+
+    @MainActor
+    func testAReadMarkReadsOnlyItsLines() {
+        let lines = (1...5).map { TicketSnapshot.Line(at: "2026-12-01T10:0\($0):00Z", by: "Claude", role: "agent", text: "line \($0)", chat: true) }
+        XCTAssertEqual(AppModel.readUpTo(lines: lines, upTo: 2, markAt: "2026-12-01T11:00:00Z"), "2026-12-01T10:02:00Z")
+        XCTAssertEqual(AppModel.readUpTo(lines: lines, upTo: 50, markAt: "2026-12-01T11:00:00Z"), "2026-12-01T10:05:00Z")
+        XCTAssertEqual(AppModel.readUpTo(lines: lines, upTo: 5, markAt: "2026-12-01T10:03:00Z"), "2026-12-01T10:03:00Z", "never past the mark")
+        XCTAssertNil(AppModel.readUpTo(lines: lines, upTo: 0, markAt: "2026-12-01T11:00:00Z"))
+    }
+
     // MARK: what the phone writes
 
     func testDecisionShapes() throws {

@@ -13,6 +13,7 @@ extension AppModel {
     /// new items and apply the workspaces' read marks.
     func syncV2() async {
         await declareCaps()
+        if readsV2 { await flushKept() }
         await loadItems()
         applyReadMarks()
     }
@@ -48,16 +49,27 @@ extension AppModel {
         setV2(fold)
     }
 
-    /// Read on the computer = read here (§6.3): a workspace's mark of a ticket chat marks this phone's copy of that chat
-    /// read up to the time of the mark (the phone does not number the host's lines; what came after stays unread).
+    /// Read on the computer = read here (§6.3): a workspace's mark of `n` chat lines marks this phone's copy of that chat
+    /// read up to the n-th chat line it knows (never past the time of the mark). The phone's lines are the ticket's
+    /// newest ones, so on a long history it marks fewer, never more, than the computer read.
     private func applyReadMarks() {
         var r = readState
         for (chat, mark) in v2.reads {
             guard let t = mark.ticket, (v2ReadApplied[chat] ?? -1) < mark.upTo else { continue }
             v2ReadApplied[chat] = mark.upTo
-            r.markRead(ReadState.ticketKey(mark.workspace, t), upTo: mark.at)
+            guard let at = Self.readUpTo(lines: self.ticket(mark.workspace, t)?.view?.historyTail ?? [], upTo: mark.upTo, markAt: mark.at) else { continue }
+            r.markRead(ReadState.ticketKey(mark.workspace, t), upTo: at)
         }
         setReadState(r)
+    }
+
+    /// The time up to which `upTo` chat lines are read: the `upTo`-th chat line of the history (oldest first), or the
+    /// last one the phone has when the mark goes further; never later than the mark itself. nil = nothing read.
+    static func readUpTo(lines: [TicketSnapshot.Line], upTo: Int, markAt: String) -> String? {
+        let chat = lines.filter { $0.chat && $0.at != nil }
+        guard upTo > 0, !chat.isEmpty else { return nil }
+        let line = chat[min(upTo, chat.count) - 1].at!
+        return min(line, markAt)
     }
 
     /// Read here = read on the computer: the number of chat lines of the ticket this phone has seen. Sent once per new
@@ -94,6 +106,7 @@ extension AppModel {
         let key = card.id + "|" + choice + "|" + (scope?.rawValue ?? "")
         let cid = v2ClientIds[key] ?? UUID().uuidString.lowercased()
         v2ClientIds[key] = cid
+        UserDefaults.standard.set(v2ClientIds, forKey: "v2ClientIds")   // the same choice keeps its id after a restart (§3.1)
         let msg = V2Build.decision(card, choice: choice, scope: scope, phone: phone, clientId: cid)
         do {
             _ = try await relayClient.sendV2(msg)
@@ -128,10 +141,39 @@ extension AppModel {
         let key = self.ticket(host, ticket)?.key
         for ws in mentions where ws != host && workspace(ws) != nil {
             let msg = V2Build.taskCommand(to: ws, text: text, title: title, host: host, ticket: ticket, ticketKey: key, phone: phone, seed: seed)
-            do { _ = try await relayClient.sendV2(msg) }
-            catch { showProblem(Self.v2Problem(error, workspace: senderName(ws))) }
+            await sendKept(msg, workspace: ws)
         }
         await loadItems()
+    }
+
+    /// Send a command; when it did not reach the relay, keep the exact message (same id, same bytes) and send it again
+    /// with the next refresh, so a retry is the same command (§6.4) and the tagged workspace still gets it.
+    private func sendKept(_ msg: JSONValue, workspace ws: String) async {
+        do { _ = try await relayClient.sendV2(msg); dropKept(msg) }
+        catch {
+            if Self.isRetryable(error) { keep(msg) } else { dropKept(msg) }
+            showProblem(Self.v2Problem(error, workspace: senderName(ws)))
+        }
+    }
+    static func isRetryable(_ error: Error) -> Bool {
+        if error is URLError { return true }
+        if case RelayError.network = error { return true }
+        if case RelayError.api(let status, _, _) = error { return status == 408 || status == 429 || status >= 500 }
+        return false
+    }
+    private static let keptKey = "v2KeptCommands"
+    private var kept: [JSONValue] {
+        get { (UserDefaults.standard.data(forKey: Self.keptKey)).flatMap { try? JSONDecoder().decode([JSONValue].self, from: $0) } ?? [] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(Array(newValue.suffix(20))), forKey: Self.keptKey) }
+    }
+    private func keep(_ m: JSONValue) { if !kept.contains(where: { $0["id"] == m["id"] }) { kept += [m] } }
+    private func dropKept(_ m: JSONValue) { kept = kept.filter { $0["id"] != m["id"] } }
+    /// The kept commands, once per refresh; a refusal (not a lost connection) drops it.
+    func flushKept() async {
+        for m in kept {
+            do { _ = try await relayClient.sendV2(m); dropKept(m) }
+            catch { if !Self.isRetryable(error) { dropKept(m) } else { break } }
+        }
     }
 
     private func announceV2(_ text: String) { showAnnouncement(text) }

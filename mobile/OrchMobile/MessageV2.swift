@@ -303,15 +303,20 @@ struct V2Fold: Equatable, Sendable {
             }
         case "grant":
             guard let g = st["grant"], let id = g["id"]?.string, g["receiver"]?.string == m.from else { return }
+            // the same id from another workspace never replaces a grant (each workspace keeps only its own)
+            if let old = grants[id], old.receiver != m.from || old.sender != (g["sender"]?.string ?? "") { return }
             // a Take back stays taken back: a later copy without it (an older send) never brings it to life again
             if let old = grants[id], old.takenBackAt != nil, g["taken_back_at"] == nil { return }
             grants[id] = GrantItem(raw: g)
         case "read":
-            guard let up = st["read_up_to"]?.int, let chat = m.chat else { return }
-            let at = st["at"]?.string ?? m.createdAt
-            let ws = m.ticketOwner ?? (m.from.hasPrefix("ws_") ? m.from : m.to)
+            // only the ticket's own workspace tells its person's mark, and only for that ticket's chat (§6.3, §6.5);
+            // this phone's own marks are already applied here
+            guard let up = st["read_up_to"]?.int, up >= 0, let chat = m.chat, let t = m.ticketId, let owner = m.ticketOwner,
+                  m.from == owner, chat == V2.chatId(workspace: owner, ticket: t) else { return }
+            // never a time later than the message itself (a mark cannot read what was not written yet)
+            let at = min(st["at"]?.string ?? m.createdAt, m.createdAt.isEmpty ? (st["at"]?.string ?? "") : m.createdAt)
             if let old = reads[chat], old.upTo >= up { return }
-            reads[chat] = ReadMark(upTo: up, at: at, ticket: m.ticketId, workspace: ws)
+            reads[chat] = ReadMark(upTo: up, at: at, ticket: t, workspace: owner)
         default: break
         }
     }
