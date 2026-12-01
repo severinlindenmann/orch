@@ -123,3 +123,10 @@ Home: the question is body text; answering moves the card out, the next one in, 
 - Helpers (CX-01): a finished ticket with nothing running reads "Finished" with Open ticket; one whose process still runs says "Ticket finished; helper still running" and keeps Stop; a run that cannot be read says "Not known".
 - Preview controls: Loaded, Loading, Day one (W-017: "Write your first ticket", one filled New ticket), Blocked, Nothing blocked. `?paused` shows the calm line of a paused automation, `?line` the full start line, `?login=soon` a login that runs out soon (quiet row at the foot).
 - The rows use the product's own page sheet (`pages/home.css`), linked like `chat.html` links its page sheet.
+
+## 1 Dec 2026 (ORCH-2660, orch far behind)
+
+- `?behind` shows the line Home gives while an automatic update waits and orch is 20 or more changes behind (or the
+  update has waited six hours): how many changes, that it updates itself at the next quiet moment, why not now, and one
+  "Update now" that opens Settings > About & updates. Same banner as the note after an update; it has no "Got it" and
+  goes away when the update ran.
