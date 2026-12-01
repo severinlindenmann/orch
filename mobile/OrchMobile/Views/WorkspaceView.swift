@@ -115,7 +115,7 @@ struct WorkspaceView: View {
         toast = ArchiveToast(text: "Chat archived") { model.moveBack(id) }
     }
     @ViewBuilder private func chatMenu(_ id: ConversationID, status: TopicStatus?) -> some View {
-        // The first trailing action is outermost and handles a full swipe.
+        // A long swipe only shows the two buttons: it never archives or deletes on its own.
         Button { archive(id) } label: { Label("Archive", systemImage: "archivebox") }.tint(Theme.brand)
         if ArchiveStore.canDelete(status) {
             Button(role: .destructive) { deleting = id } label: { Label("Delete", systemImage: "trash") }.tint(Theme.danger)
@@ -128,7 +128,7 @@ struct WorkspaceView: View {
                          status: nil, preview: Self.helperLine(name: name, anyWorking: runningCount > 0, lastLine: summary?.general.lastLine ?? "", unread: summary?.general.unread ?? 0),
                          at: summary?.general.lastAt, unread: summary?.general.unread ?? 0)
         }.buttonStyle(PressStyle()).foregroundStyle(Theme.text).accessibilityIdentifier("general-\(workspaceId)").navigationLinkIndicatorVisibility(.hidden)
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) { chatMenu(.general(workspace: workspaceId), status: nil) }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) { chatMenu(.general(workspace: workspaceId), status: nil) }
             .contextMenu { chatMenu(.general(workspace: workspaceId), status: nil) }
     }
 
@@ -154,7 +154,7 @@ struct WorkspaceView: View {
             NavigationLink(value: ChatRoute.ticket(workspace: workspaceId, ticket: ticket)) { label }
                 .buttonStyle(PressStyle()).foregroundStyle(Theme.text).navigationLinkIndicatorVisibility(.hidden)
                 .accessibilityIdentifier("ticket-\(workspaceId)|\(ticket)")
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) { chatMenu(topic.id, status: topic.status) }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) { chatMenu(topic.id, status: topic.status) }
                 .contextMenu { chatMenu(topic.id, status: topic.status) }
         } else {
             label.accessibilityElement(children: .combine).accessibilityIdentifier("ticket-" + ReadState.key(topic.id))
