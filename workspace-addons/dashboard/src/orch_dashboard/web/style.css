@@ -9,7 +9,7 @@
 .preserve-lines{white-space:pre-wrap}
 .addon-rows{display:grid;grid-template-columns:minmax(80px,1fr) minmax(0,3fr);gap:8px 16px}.addon-rows .addon-page{grid-column:1/-1;margin:0}
 .addon-loading{height:56px}
-.loading-home{display:grid;gap:16px}.lh-title{height:32px;width:40%}.lh-card{height:96px}
+.loading-home{display:grid;gap:16px}
 .chips,.tags,.stats{display:flex;gap:8px;flex-wrap:wrap}
 #addon-blocks{display:grid;gap:12px}
 .blk-title,.blk-more,.blk-none{padding:12px}
