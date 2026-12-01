@@ -279,6 +279,11 @@ def test_a_linked_recording_folder_is_never_read_by_name(cli, ws, companion_home
 SVC_KEY = "ort_" + "A1b2C3d4E5" * 4 + "xyz"
 
 
+# The way in runs in a clean environment without libfaketime (clock.yml): it reads the real time while write_now
+# stamps the moved one, so Companion never looks seen there (same reason as test_meetings_live).
+@pytest.mark.skipif(
+    "faketime" in os.environ.get("LD_PRELOAD", ""), reason="the way in sees the real clock, not libfaketime's"
+)
 def test_the_page_sets_up_companion_in_one_click_and_says_where_it_is(cli, ws, monkeypatch, companion_home):  # noqa: F811
     assert jrun(cli, "add", "meetings")[0] == 0
     setup = lambda: api.meetings_list(ws, api.Who(helper=False, by="person"))["setup"]
