@@ -1697,7 +1697,6 @@ pub fn accept(c: &Connection, key: &Key, sender: &str, mut m: Value, via: Value)
         refusal(c, sender, &to, &ms_authorize(&ctx))?;
     }
     check_attachments(c, sender, &m)?;
-    check_reply(c, key, sender, &m)?;
     // who settled it comes from the sign-in, never from the body (§3.2): a phone's person is set here; a
     // workspace speaks for its own dashboard sign-in and its receiver checks the person again (ms_decide)
     if let Some(p) = via["person"].as_str() {
@@ -1715,6 +1714,8 @@ pub fn accept(c: &Connection, key: &Key, sender: &str, mut m: Value, via: Value)
             m["state"]["grant"]["taken_back_by"] = p.into();
         }
     }
+    // after the person is set: a phone need not name itself, the relay does (a workspace must name its person)
+    check_reply(c, key, sender, &m)?;
     m["via"] = via;
     let is_state = s(&m, "kind") == "state";
     if valid_id(&to, "ws_", 10) && reads_v2(c, &to) {

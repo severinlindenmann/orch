@@ -441,8 +441,10 @@ async fn a_phones_decision_reaches_a_workspace_that_takes_only_commands_and_the_
     assert_eq!(s, 403, "{v}");
     let (s, v) = post(&t, &c, &allowed(&c.id, &b.id)).await;
     assert_eq!(s, 403, "{v}");
-    // the real one: stored as v2 for the workspace although it lists no `message` action
-    let d = decision(&p.0, sha, "allow_once");
+    // the real one: stored as v2 for the workspace although it lists no `message` action. The phone need not
+    // name its person: the relay sets it from the sign-in
+    let mut d = decision(&p.0, sha, "allow_once");
+    d["decision"].as_object_mut().unwrap().remove("by");
     let (s, v) = psend(&t, &p, &d).await;
     assert_eq!(s, 201, "{v}");
     let inbox = t.inbox(&b).await;

@@ -373,3 +373,55 @@ def test_start_on_a_ticket_that_is_already_here(proj, run, conn, new_ticket):  #
     theirs = command("m_cmdstart0000011b", ticket={"id": tid, "owner": PEER})
     _pull(proj, conn, theirs)
     assert _rec(proj, theirs)["state"] == "expired"
+
+
+def test_a_scope_picked_on_the_phone_never_serves_another_persons_always(proj, run, conn, monkeypatch):  # noqa: F811
+    """More… on the phone may pick the whole workspace (§5.5), but only for that person's own Always: a scope
+    left by a phone answer that was not taken never widens an Always given in the dashboard."""
+    cmd = command("m_cmdstart0000012a")
+    _pull(proj, conn, cmd)
+    wide = {
+        "id": "g_a1a1a1a1a1a1",
+        "sender": PHONE,
+        "receiver": WS,
+        "action": "start_ticket",
+        "scope": {"of": "workspace"},
+        "created_at": "2026-12-01T09:00:00Z",
+        "created_by": f"human:{PHONE}",
+    }
+
+    def refuse(*a, **kw):
+        raise tickets.Refused("not now")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(tickets, "answer", refuse)
+        _pull(proj, conn, decision("m_decide00000000012a"[:18], cmd, "always", grant=wide))
+    assert "always" not in _rec(proj, cmd) and grants.listing(proj) == []
+    saved = relay.load_message(proj, cmd["id"])
+    commands.give(proj, saved, "permanent", "human:Severin", "dashboard", proven=True)
+    (g,) = grants.listing(proj)
+    assert g["scope"] == {"of": "chat", "chat": CHAT}
+
+
+def test_more_on_the_phone_can_give_the_whole_workspace(proj, run, conn):  # noqa: F811
+    cmd = command("m_cmdstart0000013a")
+    _pull(proj, conn, cmd)
+    wide = {
+        "id": "g_a1a1a1a1a1a1",
+        "sender": PHONE,
+        "receiver": WS,
+        "action": "start_ticket",
+        "scope": {"of": "workspace"},
+        "created_at": "2026-12-01T09:00:00Z",
+        "created_by": f"human:{PHONE}",
+    }
+    _pull(proj, conn, decision("m_decide000000013a", cmd, "always", grant=wide))
+    (g,) = grants.listing(proj)
+    assert g["scope"] == {"of": "workspace"} and g["action"] == "start_ticket" and g["sender"] == PHONE
+    other = command("m_cmdstart0000013b", chat=OTHER_CHAT)
+    _pull(proj, conn, other)
+    assert _rec(proj, other)["state"] == "allowed"
+    # never another action
+    make = command("m_cmdmake00000013c", sub="make_ticket")
+    _pull(proj, conn, make)
+    assert _rec(proj, make)["state"] == "waiting"

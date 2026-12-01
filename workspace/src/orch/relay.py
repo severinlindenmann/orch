@@ -3513,7 +3513,8 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
         options = commands.options(root, msg)
     _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:allow", action=json.dumps(action))
     if v2:
-        commands.note(root, msg, "waiting")  # its card now waits for the person, here and on the phones
+        with contextlib.suppress(Refused, OSError):
+            commands.note(root, msg, "waiting")  # its card now waits for the person, here and on the phones
     # the binding (guarded home) of this question to this message: ext.relay is synced, a peer can change it.
     # Sync-free: nothing is written (no peer; allow_message decides, as before; enabling sync adopts it, see
     # history.adopt_local_objects). Not written: the question is not "ours" and its answer is never applied
@@ -3734,6 +3735,7 @@ def sync_phone_views(root: Path) -> None:
         from orch import chatstate
 
         chatstate.sync(root)  # read on the dashboard: read on the phones too (ORCH-2596)
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         from orch import commands
 
         commands.sync(root)  # the state of each v2 command and every Always, to the phones (ORCH-2622)
@@ -4004,17 +4006,21 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
             if commands.is_command(m):
                 # a v2 command (ORCH-2622): checked and recorded, then it goes on in the form the allow path
                 # reads, so the person is asked or an Always lets it run exactly as for every hand-over
-                with locked(root):
-                    if m["id"] in seen(root):
-                        continue  # another reader handled it meanwhile
-                    conv, why = commands.receive(root, m)
-                    if conv is None:
-                        _mark_seen(root, m["id"])  # last
+                try:
+                    with locked(root):
+                        if m["id"] in seen(root):
+                            continue  # another reader handled it meanwhile
+                        conv, why = commands.receive(root, m)
+                        if conv is None:
+                            _mark_seen(root, m["id"])  # last
+                except (Refused, OSError):
+                    continue  # busy right now: not marked seen, the next pull takes it (the record is kept)
                 if conv is None:
                     diag.log("relay.command_not_used", root=root, id=str(m["id"]), note=why)
                     continue
                 m = conv
-                commands.arrived(root, m)
+                with contextlib.suppress(Refused, OSError):
+                    commands.arrived(root, m)
             typ = m.get("type")
             gres = _group_step(root, m) if m.get("schema") != "orch.msg/2" else None
             if m.get("schema") == "orch.msg/2":

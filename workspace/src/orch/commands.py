@@ -342,7 +342,11 @@ def give(root: Path, msg: dict, mode: str, by: str | None, via: str | None, prov
             raise Refused("This command is no longer needed: it was not answered in time.")
         gid = None
         if mode == "permanent":
-            gid = grants.record(root, rec["sender"], rec["action"], _scope(rec, rec.get("always")), who)["id"]
+            # the scope a phone's card showed counts only for that person's own Always from that phone;
+            # every other Always is for this chat (the scope the question names)
+            picked = rec.get("always") if isinstance(rec.get("always"), dict) else {}
+            want = picked.get("scope") if via == "phone" and picked.get("by") == who else None
+            gid = grants.record(root, rec["sender"], rec["action"], _scope(rec, want), who)["id"]
         entry = {
             "peer": msg["from"],
             "kind": msg["type"],
@@ -356,6 +360,7 @@ def give(root: Path, msg: dict, mode: str, by: str | None, via: str | None, prov
             "v2": True,
         }
         relay.edit_allows(root, lambda a: a["given"].append(entry))
+        rec.pop("always", None)
         _move(rec, "allowed", by=who, where=where, grant=gid)
         _save(root, d)
     return {"id": msg["id"], "to": msg["from"], "body": {"mode": mode, "kind": msg["type"]}, "grant": gid}
@@ -452,7 +457,8 @@ def decide(root: Path, m: dict) -> str:
             return "a decision this workspace could not read"
         if choice == "always":
             try:
-                rec["always"] = _scope(rec, dec.get("grant", {}).get("scope") if dec.get("grant") else None)
+                want = dec.get("grant", {}).get("scope") if dec.get("grant") else None
+                rec["always"] = {"scope": _scope(rec, want), "by": by}
             except (Refused, AttributeError):
                 return "a decision whose Always does not cover the command: not used"
             _save(root, d)
@@ -461,6 +467,7 @@ def decide(root: Path, m: dict) -> str:
         t = tickets.load(root, tid) if tid else None
         q = next(x for x in t["questions"] if x.get("kind") == "relay:allow" and x.get("answer") is None)
     except (Refused, OSError, StopIteration, TypeError, KeyError):
+        _forget_scope(root, rec)
         return "a decision for a command that does not wait for an answer here"
     label = q["options"][{"allow_once": 0, "always": 1, "no": 2}[choice]]
     if who is not None:
@@ -469,8 +476,17 @@ def decide(root: Path, m: dict) -> str:
         with people.acting(who):
             tickets.answer(root, t["id"], q["id"], label, by, "phone")
     except Refused as e:
+        _forget_scope(root, rec)  # the answer was not taken: its scope must not serve a later Always
         return f"a decision that could not be used: {relay.clean_untrusted(str(e), 200)}"
     return f"decided on the phone ({choice}): {rec.get('title') or rec['id']}"
+
+
+def _forget_scope(root: Path, rec: dict) -> None:
+    with lock(root):
+        d = _load(root)
+        cur = d["runs"].get(_key({"from": rec["sender"], "id": rec["id"]}))
+        if isinstance(cur, dict) and cur.pop("always", None) is not None:
+            _save(root, d)
 
 
 def take_back_request(root: Path, m: dict) -> str:

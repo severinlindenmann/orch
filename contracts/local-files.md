@@ -268,8 +268,13 @@ Reject absolute paths, `..`, drive letters, and symlinks or hard links in archiv
    **The Always list** (ORCH-2536): `orch relay always` lists every live Always this workspace gave (v1 permanent allows
    as scope `workspace`, and `grants`); `orch relay always add <sender> <open_chat|make_ticket|start_ticket> [--scope
    workspace|chat:c_…|ticket:t_…]` gives one, `orch relay always take-back <g_…>` takes one back (kept for the history; a
-   v1 allow loses its token, so that sender's next delegate or start asks again). Only a person at this computer gives
-   or takes back. "May open new requests here" for the router (ORCH-2575) is a `make_ticket` grant
+   v1 allow loses its token, so that sender's next delegate or start asks again). A person gives one at this computer
+   (`always add`) or with Always on a command's card (dashboard or phone); a person takes one back at this computer,
+   on the dashboard, or from a paired phone (ORCH-2622: the phone asks with a `state` `grant` message, this workspace
+   keeps the grant and takes it back itself when that phone's person may decide here). A helper never does either.
+   `.orch/run/relay/commands.json` (not tracked) holds one record per sender and command id of the v2 commands that
+   came (received, waiting, allowed, started, finished, failed, not allowed, no longer needed), under
+   `.orch/commands.lock`, and what the phones were told. "May open new requests here" for the router (ORCH-2575) is a `make_ticket` grant
    (`grants.may_open_requests`). A grant for the whole workspace also lets that sender's v1 `delegate` (make_ticket) or `start`
    (start_ticket) run without asking; a taken-back v1 allow no longer covers any message, the one it was given for
    included. allows.json is changed under `.orch/allows.lock`.
