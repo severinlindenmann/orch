@@ -26,14 +26,11 @@ final class OnboardingFlowUITests: XCTestCase {
         XCTAssertTrue(app.buttons["room-ws_pilatus001"].waitForExistence(timeout: 15))
     }
 
-    /// Chats -> ticket chat -> answer a question (with its undo window). Ticket chats sit on Chats (owner 21 Nov, ORCH-1169).
+    /// Workspaces -> workspace -> ticket chat -> answer a question (with its undo window), draft A (ORCH-2537).
     func testChatsToWorkspaceToAnswerToTicketChat() {
         let app = paired()
         XCTAssertTrue(app.buttons["room-ws_pilatus001"].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["ticket-ws_pilatus001|t_q3sum1"].exists, "a finished ticket chat is collapsed under Done")
-        let done = app.buttons["done-toggle"]
-        XCTAssertTrue(done.waitForExistence(timeout: 10))
-        app.reveal(done); done.tap()
+        app.buttons["room-ws_pilatus001"].tap()
         XCTAssertTrue(app.buttons["ticket-ws_pilatus001|t_q3sum1"].waitForExistence(timeout: 10), "ticket chat row with its key")
         // Questions live in their topic (v3): open PIL-13, answer there.
         let topic = app.buttons["ticket-ws_pilatus001|t_7k3f9q"]
@@ -121,7 +118,7 @@ final class OnboardingFlowUITests: XCTestCase {
         app.terminate()
         let list = paired()
         XCTAssertTrue(list.buttons["new-chat"].waitForExistence(timeout: 15))
-        for screen in ["Chats", "Settings"] {
+        for screen in ["Workspaces", "Settings"] {
             if screen == "Settings" { list.buttons["settings-button"].tap(); sleep(1) }
             for b in list.buttons.allElementsBoundByIndex where b.exists && b.isHittable {
                 XCTAssertFalse(b.label.trimmingCharacters(in: .whitespaces).isEmpty, "unlabelled button on \(screen): \(b.identifier)")

@@ -141,6 +141,7 @@ actor MockRelay: RelayAPI {
             all.append(GroupMock.question(at: Self.now()))
         }
         if UserDefaults.standard.bool(forKey: "mockMemo") { received.append(Self.memo) }
+        if UserDefaults.standard.bool(forKey: "mockLong") { received.append(Self.longReport) }   // draft A Details shots (ORCH-2537)
         if let state = UserDefaults.standard.string(forKey: "mockToolAlert") { received.append(Self.toolAlert(state)) }
         if UserDefaults.standard.bool(forKey: "mockChatDays") { let d = Self.chatDays(); sentMessages += d.sent; received += d.received }
         if UserDefaults.standard.bool(forKey: "mockEarlier") {
@@ -234,6 +235,28 @@ actor MockRelay: RelayAPI {
                                       body: TextBody(text: "The Q3 numbers are in. Revenue is up eight percent, costs are flat, and the board summary will be ready this afternoon.",
                                                      speak: SpeakHint(lang: "en", summary: "Q3 is up eight percent."))),
                  workspaceName: "Pilatus Workspace") }
+    /// A long helper message with markdown, a table, code and a pull request: summary first, the rest under Details.
+    static var longReport: PhoneMessage { PhoneMessage(message: TextMessage(id: "m_longreport000001", from: pilatus, to: "ph_iphone0001", type: "text",
+        createdAt: now(), ticket: "t_7k3f9q",
+        body: TextBody(text: """
+        **The ingestion job now reads TIMESTAMP;** nothing else needs you.
+
+        What I changed:
+        - field X renamed in the job and the two reports
+        - PIL-14 can start once you agree, see PR 3612
+
+        | Report | Rows | State |
+        |---|---|---|
+        | Monthly | 12,400 | checked |
+        | Weekly | 3,100 | checked |
+
+        The check I ran:
+        ```
+        uv run pytest -q tests/test_ingest.py
+        42 passed in 3.1s
+        ```
+        If you want the old name back, say so and I undo it in one step.
+        """), key: "PIL-13"), workspaceName: "Pilatus Workspace") }
     private var sentMessages: [PhoneMessage] = [
         PhoneMessage(message: TextMessage(id: "m_seedsent00000001", from: "ph_iphone0001", to: pilatus, type: "text",
                                           createdAt: "2026-11-05T10:32:00Z", ticket: nil, body: TextBody(text: "Can you make the Q3 summary for the board?")),

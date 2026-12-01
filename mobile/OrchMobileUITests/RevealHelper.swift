@@ -1,15 +1,20 @@
 import XCTest
 
 extension XCUIApplication {
-    /// Scrolls a list row up until it sits clear of the pinned "New topic" bar at the bottom (a row under the bar still counts as
-    /// "hittable", but a tap or swipe at its centre lands on the bar and opens the New topic sheet).
+    /// Scrolls a list row up until it sits clear of the bottom edge.
     func reveal(_ row: XCUIElement) {
-        let bar = buttons["New topic"]
         for _ in 0..<5 {
-            let limit = bar.exists ? bar.frame.minY - 24 : frame.maxY - 24
+            let limit = frame.maxY - 24
             if row.exists, row.frame.midY < limit, row.frame.midY > 0 { return }
             swipeUp()
         }
+    }
+
+    /// Draft A: the chats of a workspace sit one tap under the Workspaces list.
+    func openWorkspace(_ workspace: String, timeout: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
+        let room = buttons["room-" + workspace]
+        XCTAssertTrue(room.waitForExistence(timeout: timeout), "\(workspace) is on the Workspaces list", file: file, line: line)
+        room.tap()
     }
 
     /// Scrolls up until the WHOLE element is on screen and clear of the home-indicator strip. `isHittable` only checks the

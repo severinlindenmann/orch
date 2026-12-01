@@ -1167,7 +1167,6 @@ final class AppModel {
             path = [.workspace(ws), .general(ws)]
             return
         }
-        if q.message.body.digest != nil, ReviewStackRules.isStackQuestion(q) { path = [.review(workspace: nil)]; return }   // opens the stack (all workspaces) at that card
         path = q.message.ticket.map { [.workspace(ws), .ticket(workspace: ws, ticket: $0)] } ?? [.workspace(ws)]
     }
 
@@ -1252,7 +1251,6 @@ final class AppModel {
             case "topic" where p.count == 3: path = [.workspace(p[1]), .ticket(workspace: p[1], ticket: p[2])]
             case "group" where p.count == 3: path = [.group(host: p[1], id: p[2])]   // `group:<host>:<id>`: UI tests skip the list swipes
             case "workspace" where p.count == 2: path = [.workspace(p[1])]
-            case "review" where p.count == 2: path = [.review(workspace: p[1])]
             case "settings": tab = .settings
             default: break
             }
