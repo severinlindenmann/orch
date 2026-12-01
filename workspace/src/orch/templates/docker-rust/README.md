@@ -8,3 +8,7 @@ A Rust app for orch publish (stack `docker`): the host builds the `Dockerfile` a
 - `test` runs `/app/server --check` inside the built image (it must exit 0 before the switch).
 
 Edit `src/main.rs`; add crates to `Cargo.toml` (keep the binary name `server`). Then: `orch publish app .`
+
+Caching crates in the `Dockerfile` (a build with a placeholder `src/main.rs` first)? Run `touch src/main.rs` before the
+real `cargo build --release`: uploaded files keep their old times, so cargo can keep the placeholder binary, and the app
+then stops at once with exit code 0 and an empty log.
