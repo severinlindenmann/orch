@@ -378,6 +378,7 @@ def meetings_list(root: Path, who: Who) -> dict:
         "write": p["write"],
         "consent": "Ask everyone on the call before you record. Helpers never get the sound.",
         "now": None if who.helper else meetings_live.live(root),
+        "setup": None if who.helper else meetings_live.setup(root),
     }
 
 
@@ -1278,6 +1279,15 @@ def calendar_source(root: Path, who: Who, source: str) -> dict:
 def meetings_companion(root: Path, who: Who) -> dict:
     need_person(who, "add the orch Companion way in")
     return meetings_live.add_companion(root)
+
+
+def meetings_setup_companion(root: Path, who: Who) -> dict:
+    """One click: add the orch Companion way in when it is missing, then turn it on."""
+    need_person(who, "set up orch Companion")
+    if not (ways_mod.folder(root) / meetings_live.COMPANION_WAY).exists():
+        meetings_live.add_companion(root)
+    way_turn(root, who, meetings_live.COMPANION_WAY, True)
+    return {"way": meetings_live.COMPANION_WAY, "on": True}
 
 
 def meetings_service(root: Path, who: Who, url: str | None, token: str | None, off: bool) -> dict:

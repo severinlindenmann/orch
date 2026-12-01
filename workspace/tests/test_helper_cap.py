@@ -203,11 +203,17 @@ def _tree_script(tmp_path, own_group: bool):
     """A stand-in for the tool: starts an "MCP server" child, which starts a "browser" in a process group of
     its own (as a browser server does), writes their pids, then ends (0) or waits to be stopped."""
     pids = tmp_path / "pids.txt"
-    browser = "import os,time; os.setsid(); time.sleep(300)" if own_group else "import time; time.sleep(300)"
+    # the browser writes its own pid once it is in its own group: a pid written by its parent at once let the
+    # test stop the tree while the browser was still starting, and a setsid() in between left it running
+    # (macOS CI runners, ORCH-2713)
+    mine = f"open({str(pids)!r},'a').write(f'{{os.getpid()}}\\n');"
+    browser = (
+        f"import os,time; os.setsid(); {mine} time.sleep(300)"
+        if own_group
+        else f"import os,time; {mine} time.sleep(300)"
+    )
     server = (
-        "import subprocess,sys,time;"
-        f"b=subprocess.Popen([sys.executable,'-c',{browser!r}]);"
-        f"open({str(pids)!r},'a').write(f'{{b.pid}}\\n'); time.sleep(300)"
+        f"import subprocess,sys,time;b=subprocess.Popen([sys.executable,'-c',{browser!r}]);time.sleep(300)"
     )
     tool = (
         "import os,subprocess,sys,time;"

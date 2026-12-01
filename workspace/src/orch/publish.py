@@ -274,7 +274,7 @@ def _forget(root: Path, ident: str) -> None:
         net.write_json(_ledger_path(root), led, True)
 
 
-APP_KEEP = ("name", "stack", "reach", "auth", "public", "url", "expires_at", "updated_at")
+APP_KEEP = ("name", "stack", "reach", "auth", "public", "url", "stable_url", "expires_at", "updated_at")
 
 
 def _sync_ledger(root: Path, files: list, apps: list | None = None) -> None:
@@ -426,6 +426,7 @@ def scan_files(
     hits: dict[tuple[str, int, str], None] = {}
     for name, data in items:
         code = secretscan.is_code(name)  # program code: a secret name counts only with a literal (ORCH-2499)
+        test = secretscan.is_test(name)  # a test file: its test values are no secrets (ORCH-2573)
         for blob, labels in secretscan.passes(data):  # a PNG's proven pixel runs skip only the label rules
             for text in _texts_of(blob):
                 # chunks with an overlap, so a big file is scanned in full and no token is cut in two
@@ -434,7 +435,7 @@ def scan_files(
                     end = min(pos + CHUNK, len(text))
                     line0 = text.count("\n", 0, pos)
                     for f in secretscan.find(
-                        text[pos:end], root, strict=False, labels=labels, code=code, shape=True
+                        text[pos:end], root, strict=False, labels=labels, code=code, shape=True, test=test
                     ):
                         hits[(name, f["line"] + line0, f["kind"])] = None
                     if end >= len(text):
@@ -444,10 +445,16 @@ def scan_files(
         return
     name, line, kind = sorted(hits, key=lambda h: (h[0], h[1]))[0]
     more = f" (and {len(hits) - 1} more)" if len(hits) > 1 else ""
-    raise Refused(
-        f"Nothing was shared: {name!r} has {secretscan.WORDS.get(kind, 'a secret')} on line {line}{more}. "
-        "Remove it from the file and share again."
-    )
+    fix = "Remove it from the file and share again."
+    if what == "app":  # ORCH-2590: a real key belongs in the app's own variables (encrypted on the server)
+        app = outer if outer and NAME_RE.match(outer) else "<app>"
+        fix = (
+            "Put real keys in the app's variables instead (orch publish env set "
+            f"{app} NAME): the app reads them as environment variables, encrypted on the server and never "
+            "in its files. Then remove it from the file and share again."
+        )
+    found = secretscan.WORDS.get(kind, "a secret")
+    raise Refused(f"Nothing was shared: {name!r} has {found} on line {line}{more}. {fix}")
 
 
 NAME_HIDDEN = "(a name that is not shown: it has a secret in it)"
@@ -676,10 +683,14 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
 
 
 def _app_links(root: Path, apps: list) -> list:
-    """An app that needs its private link gets it ("link", with the view token saved on this computer)."""
+    """An app that needs its private link gets it ("link", with the view token saved on this computer). An
+    open private-network app gets its stable address (ORCH-2638): phones and scripts reach it there, the
+    plain one only redirects a page visit."""
     tokens = net.read_json(_tokens_path(root), {})
     for a in apps:
-        if (
+        if a.get("stable_url"):
+            a["link"] = a["stable_url"]
+        elif (
             ("auth" in a and a["auth"] or "auth" not in a and not a.get("public"))
             and a.get("url")
             and a["name"] in tokens
@@ -853,7 +864,9 @@ def view(root: Path) -> dict:
             ),
         }
     else:
-        count = f"{len(files)} link{'s' if len(files) != 1 else ''} \u00b7 anyone with the link can open them"
+        one = len(files) == 1
+        links = f"{len(files)} link{'' if one else 's'}"
+        count = f"{links} \u00b7 anyone with the link can open {'it' if one else 'them'}"
         empty = {"title": "No shared links", "text": "Share a file to create a private link."}
     blocks: list = [
         {
@@ -1244,7 +1257,7 @@ def deploy(
         tokens[m["name"]] = res["view_token"]
         net.write_json(_tokens_path(root), tokens, True)
     if not needs_link:
-        res["link"] = res["url"]
+        res["link"] = res.get("stable_url") or res["url"]
     elif tokens.get(m["name"]):
         res["link"] = f"{res['url']}/?token={tokens[m['name']]}"
         res["view_token"] = tokens[m["name"]]

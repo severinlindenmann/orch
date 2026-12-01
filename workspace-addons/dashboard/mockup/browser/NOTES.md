@@ -7,7 +7,9 @@ picture; the product gets the real pictures from the browser add-on's stream.
 ## browser.html: Browser (add-on nav tab, panel "browser")
 - "Live now · N": a card per ticket, its title (a link to the ticket) and its wide small live preview; a click on the
   preview opens the live view in the ticket. "Ended today · N": one line per ticket, a link with "ended at 10:02".
-- Empty (`?state=empty`): "No helper is using a browser right now" and one sentence. No Preview tag. Home shows nothing.
+- Empty (`?state=empty`): "Your browser" and "Allowed sites" stay, as in the product; between them one quiet line "No helper
+  is using a browser right now. When one opens a web page for a ticket, you can watch it here." (ORCH-2458). No
+  Preview tag. Home shows nothing.
 - Error (`?state=error`): the list did not load: "The browsers did not load", "The dashboard could not read them just
   now. It tries again on its own." and Try again; the page looks again every 5 s and the list replaces it.
 - Off (`?state=off`): the dashboard has the tab but the add-on answers that it is off: "The browser is turned off in
@@ -42,7 +44,8 @@ picture; the product gets the real pictures from the browser add-on's stream.
 Design note: `contracts/addons/browse/signin-design.md`.
 - `ticket-browser.html?state=offer`: after Give back, one banner "Keep me signed in on <site>?" with Keep (filled) and Not now
   (outline). Keep turns it into one quiet line "Signed in on <site> is kept." with a Forget sign-in link; Not now closes it.
-- `browser.html`: card "Signed-in sites · N" under Live now: a line per site with "Signed in" (or "Sign-in ended" on the needs
+- `browser.html?signin=draft` (the product has no such part yet, so the plain page does not show it, ORCH-2458): card
+  "Signed-in sites · N" under Live now: a line per site with "Signed in" (or "Sign-in ended" on the needs
   colour, with one sentence under the list) and "Forget sign-in" (one click, the line goes, no typed confirm).
   `?signin=none`: the empty state "No sign-in kept"; it shows too after the last Forget.
 
@@ -55,5 +58,10 @@ Design note: `contracts/addons/browse/signin-design.md`.
   the count ("1,004 sites"), a search field once the list is longer than a glance, at most twenty rows ("And 999
   more sites. Search to find one."). "Add sites" takes one or a pasted list; before saving the page says what is
   stored under another name ("*.nzz.ch → nzz.ch") and what cannot be a site, then "Add 2 sites". Remove has Undo.
-- Not yet in the mockup's `?state=empty` view: the product keeps "Your browser" and "Allowed sites" on the page
-  when no helper uses a browser (one quiet line says so); the mockup's empty view still hides the whole list.
+- Opening (`?state=opening`, ORCH-2458): starting can take over 10 s. From then on the row says the step and how
+  long it has taken ("Starting the browser · 14 s. It can take up to a minute.") and has Cancel next to the busy
+  "Opening…" button. Cancel puts the form back at once ("Cancelled. No browser stays open."); a browser that still
+  comes up is closed again.
+- While your own browser runs its live view uses the master's own words (`UI.browserView({own: true})`): "Your
+  browser is open" with "Use this browser", then "You are using your browser. What you type goes to the site, not
+  to orch." with Small view and Close browser. No helper is named and there is no Give back.

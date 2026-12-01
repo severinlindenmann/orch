@@ -619,19 +619,26 @@ def test_looks_good_after_you_sent_it_back(tk, run, clock):
     assert out["error"].startswith("You sent it back today "), out
 
 
-def test_an_open_step_turns_looks_good_off_with_the_reason(tk, run):
-    """Owner 18 Nov (ORCH-548): open steps stop Looks good, like the ticket page's button (ORCH-250); the card
-    says why and what to press, and an answer that comes anyway is refused with the same line."""
+def test_an_open_step_is_left_and_close_it_says_so(tk, run):
+    """ORCH-2593 (owner picked draft C, 30 Nov; was ORCH-548): an open step no longer turns the close button
+    off. The card says what is left, suggests Keep working with the step written in, and Close it says it
+    closes with the step not done."""
     root, tid = tk
     _in_review(root, tid, finished=False)
     card = _check_card(run)
-    assert card["card"]["blocked"] == "1 step is not finished. Send it back to get it done."
-    assert card["card"]["need"] == "Looks good is off"
-    code, out, _ = _ok(run, tid, card["digest"])
-    assert code == 2 and out["code"] == "refused" and out["error"] == card["card"]["blocked"], out
-    assert tickets.load(root, tid)["status"] == "review"
+    assert "blocked" not in card["card"]
+    left = card["card"]["left"]
+    assert left["tone"] == "warn" and left["title"] == "1 step is left" and left["fill"] == left["text"]
+    assert card["card"]["suggest"] == "no"
+    assert card["card"]["then"].startswith("Closes with 1 step not done. Nothing else starts.")
     wire = review.wire_card(card["card"], {})
-    assert wire["then"] == "Looks good is off: 1 step is not finished. Send it back to get it done."
+    assert (
+        wire["then"].startswith("1 step is left: ")
+        and "Close it: Closes with 1 step not done." in wire["then"]
+    )
+    assert wire["then"].endswith("Keep working: A helper starts on it in this ticket.")
+    assert _ok(run, tid, card["digest"])[0] == 0
+    assert tickets.load(root, tid)["status"] == "done"
 
 
 def test_an_open_question_turns_looks_good_off(tk, run):
@@ -642,8 +649,10 @@ def test_an_open_question_turns_looks_good_off(tk, run):
     tickets.set_status(root, tid, "review", "agent:claude")
     card = _check_card(run)
     assert card["card"]["blocked"] == (
-        "A question on this ticket still waits for your answer. Answer it first, then press Looks good."
+        "A question on this ticket still waits for your answer. Answer it first, then press Close it."
     )
+    # ORCH-2521: the Review row's line says what is missing, never the page's own "Close it is off"
+    assert card["card"]["need"] == "A question on this ticket still waits for your answer"
     assert _ok(run, tid, card["digest"])[0] == 2
     assert run("review", "answer", tid, "q1", "--verdict", "ok", "--picked", "Start", "--by", ME)[0] == 0
     card = _check_card(run)
@@ -665,15 +674,14 @@ def test_an_unmerged_pull_request_and_a_second_look_only_say_so(tk, run):
     for r in t["refs"]:  # as the pull-requests add-on keeps them
         r.update(kind="github-pr", status="ready to merge")
     assert review.check_card(t, root)["then"] == (
-        "The ticket is done, although pull request #12 is not merged yet. Nothing else starts: no new"
-        " ticket, no more work." + review._CHECK_SEND_BACK
+        "The ticket is done, although pull request #12 is not merged yet. Nothing else starts."
     )
     lookreview.queue(root, tid, "the look of a page changed")
     t = tickets.load(root, tid)
     for r in t["refs"]:
         r.update(kind="github-pr", status="merged")
     assert review.check_card(t, root)["then"] == (
-        review.CHECK_DONE + " The Reviewer's second look is not needed then." + review._CHECK_SEND_BACK
+        review.CHECK_DONE + " The Reviewer's second look is not needed then."
     )
     assert "blocked" not in review.check_card(t, root)
     assert _ok(run, tid, _check_card(run)["digest"])[0] == 0
@@ -914,3 +922,18 @@ def test_change_from_the_terminal_without_a_shown_card_still_replaces(tk, run):
     )
     assert code == 0, out + err
     assert json.loads(out)["decision"]["replaces"] == qid
+
+
+def test_note_pins_in_whole_millionths_are_kept_as_parts():
+    """ORCH-2517: a phone sends a pin's spot as x_e6 / y_e6 (whole millionths); orch keeps it as before."""
+    n = review._note({"pins": [{"n": 1, "x_e6": 420000, "y_e6": 180000, "text": "Here"}]})
+    assert n["pins"] == [{"n": 1, "on": "", "x": 0.42, "y": 0.18, "text": "Here"}]
+    old = review._note({"pins": [{"n": 1, "x": 0.42, "y": 0.18, "text": "Here"}]})
+    assert old["pins"] == n["pins"]
+    for bad in (
+        {"n": 1, "x_e6": 420000, "y_e6": 180000, "x": 0.9, "y": 0.9},  # both forms
+        {"n": 1, "x_e6": 420000, "y": 0.18},  # a mix
+        {"n": 1, "x_e6": 0.42, "y_e6": 0.18},  # not whole
+        {"n": 1, "x_e6": "420000", "y_e6": "180000"},
+    ):
+        assert review._note({"pins": [bad]})["pins"][0]["x"] is None, bad

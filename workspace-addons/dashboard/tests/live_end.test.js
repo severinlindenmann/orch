@@ -61,10 +61,10 @@ test('the one question before End, in plain words; the terminal keeps nothing', 
 test('ORCH-2201: a quiet session has no notice; only a helper that looks stuck (or lost its login) gets the slim line', () => {
   const quiet = liveEndModel({id:'t_abc123', kind:'', status:'idle', word:'Idle', lines:[]});
   assert.equal(quiet.hung, true); assert.equal(quiet.stuck, false);  // Restart stays reachable, but no line shows
-  assert.equal(liveEndModel({id:'t_abc123', kind:'', status:'working', word:'Stuck', lines:[]}).stuck, true);
+  assert.equal(liveEndModel({id:'t_abc123', kind:'', status:'working', word:'Blocked', lines:[]}).stuck, true);
   assert.equal(liveEndModel({id:'t_man', kind:'manager', status:'idle', word:'Idle', lines:[]}).stuck, false);
   assert.equal(liveEndModel({id:'t_abc123', kind:'', status:'working', word:'Working', lines:['Please run /login']}).stuck, true);
-  assert.deepEqual(liveEndIdleText({login:false}), {head:'Looks stuck', tail:''});
+  assert.deepEqual(liveEndIdleText({login:false}), {head:'Looks blocked', tail:''});
   assert.match(liveEndIdleText({login:true}).head, /login changed/);
   assert.match(source, /box\.hidden = !m\.stuck/);
   assert.match(source, /'data-live-end':'restart'[^\n]*'Restart'\)/);

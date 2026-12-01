@@ -20,7 +20,7 @@ function reviewCards() { return [...reviewStuckCards(), ...array(state?.review?.
 // that keep failing, a helper waiting for an OK on its screen, a ticket the Reviewer was not sure about) is a card here
 // too, first in line as on Home, so THE number and the Waiting cards are the same count. The same rows as needsToday()
 // stuck; a ticket the Reviewer was not sure about that waits in Check is its Check card (counted once, as on Home).
-// Its buttons are Home's (helperRow): Merge and Nudge, or Nudge and Start fresh, or none; Open goes to the ticket.
+// Its buttons are Home's (helperRow): Merge and Remind, or Remind and Start fresh, or none; Open goes to the ticket.
 const STUCK_CARD = /^stuck:(.{1,200})$/;
 function reviewStuckRows() {
   if (!state || typeof needsToday !== 'function') return [];
@@ -49,8 +49,8 @@ function reviewStuckLinks(row) {
 }
 function reviewStuckAnswers(row) {
   if (row.kind === 'helper:permission' || row.kind === 'reviewer:unsure') return [];  // the answer is on the ticket page: Open
-  if (row.kind === 'helper:unmerged') return [{label:'Merge', picked:'merge'}, {label:state.runs?.[row.ticket]?.running === true ? 'Nudge' : 'Start helper', picked:'nudge'}];
-  return [{label:'Nudge', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}];
+  if (row.kind === 'helper:unmerged') return [{label:'Merge', picked:'merge'}, {label:state.runs?.[row.ticket]?.running === true ? 'Remind' : 'Start helper', picked:'nudge'}];
+  return [{label:'Remind', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}];
 }
 // A button pressed on a stuck card does not end the stopped work (Home keeps its row too): the card comes back in
 // Waiting with what was done and when, so the number and the cards stay the same count. Kept per page.
@@ -98,12 +98,12 @@ function reviewStuckHint(row) {
   if (row.kind === 'reviewer:unsure') return 'Open the ticket to review the result yourself.';
   // W-040: a button that starts paid helper work says what it costs (the estimate, or that it is not known)
   const cost = reviewCostWords(typeof ticketOf === 'function' ? ticketOf(row.ticket) : null), running = state.runs?.[row.ticket]?.running === true;
-  if (row.kind === 'helper:unmerged') return 'Merge puts the pull request in. ' + (running ? 'Nudge asks the helper' : 'Start helper starts paid helper work (' + cost + ') that asks it') + ' to merge or say why it stays open.';
-  return 'Nudge asks the helper to go on with the next step. Start fresh stops it and starts a new helper on this ticket (' + cost + ').';
+  if (row.kind === 'helper:unmerged') return 'Merge puts the pull request in. ' + (running ? 'Remind asks the helper' : 'Start helper starts paid helper work (' + cost + ') that asks it') + ' to merge or say why it stays open.';
+  return 'Remind asks the helper to go on with the next step. Start fresh stops it and starts a new helper on this ticket (' + cost + ').';
 }
 async function reviewStuckAnswer(id, digest, picked) {
   const m = STUCK_CARD.exec(String(id || '')), row = m && reviewStuckRows().find(r => r.id === m[1]);
-  if (!row) return {ok:false, error:{code:'decided', message:'This is not stuck any more.'}};
+  if (!row) return {ok:false, error:{code:'decided', message:'This is not blocked any more.'}};
   // the card as it was shown: a newer commit or a newer stop is a new card, never merged or nudged unseen
   if (digest !== reviewStuckDigest(row)) return {ok:false, error:{code:'changed', message:'This card changed.'}};
   if (reviewStuckBusy.has(id)) return {ok:false, error:{code:'busy', message:'That button is already running.'}};
@@ -137,14 +137,14 @@ function reviewDraftCards() {
 }
 // A Factory proposal reads like Home's card (ORCH-183): its title as the question, the goal and the time in two short
 // lines, not the whole frozen proposal (that stays on the ticket). Any other card is left as it is.
-// W-040 / CX-02: a result to review shows its pull request (state and Open) and says that Send back is paid helper work.
+// W-040 / CX-02: a result to review shows its pull request (state and Open) and says that Keep working is paid helper work.
 function reviewCheckCard(c) {
   if (c?.card?.kind !== 'check' || typeof c.ticket !== 'string') return c;
   const t = typeof ticketOf === 'function' ? ticketOf(c.ticket) : null, have = new Set(array(c.links).map(l => l && l.url));
   const pulls = array(t?.refs).filter(r => r && typeof r.url === 'string' && /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[0-9]+/.test(r.url) && !have.has(r.url))
     .map(r => ({label:('Pull request' + reviewPullNumber(r.url) + (r.status ? ' · ' + clean(r.status) : '')).slice(0, 60), url:r.url}));
   const links = [...array(c.links), ...pulls].slice(0, 5);
-  const card = c.card.hint || c.card.blocked ? c.card : {...c.card, hint:'Send back: ' + reviewSendBackWords(t).replace(/^S/, 's')};
+  const card = c.card.hint || c.card.blocked ? c.card : {...c.card, hint:'Keep working: ' + reviewCostWords(t) + '.'};
   return {...c, card, ...(links.length ? {links} : {})};
 }
 function reviewPlainCard(c) {
@@ -183,9 +183,9 @@ function reviewWord(answer) {
   const own = Array.isArray(it.answers) && it.answers.find(x => x.picked === note.picked);
   if (answer.verdict === 'ok' && own) return own.label;
   if (answer.verdict === 'ok' && note.ideas && window.UI?.ideasWord) return window.UI.ideasWord(note.ideas, (it.ideas || []).length);  // ORCH-2186
-  if (answer.verdict === 'ok') return note.picked ? 'Use ' + note.picked : it.okLabel || 'Looks good';
-  if (answer.verdict === 'no') return it.preview?.type === 'options' ? 'None' : it.kind === 'check' ? 'Sent back' : "Don't do";
-  return 'Sent back';
+  if (answer.verdict === 'ok') return note.picked ? 'Use ' + note.picked : it.okLabel || (it.kind === 'check' ? 'Close it' : 'Looks good');
+  if (answer.verdict === 'no') return it.preview?.type === 'options' ? 'None' : it.kind === 'check' ? 'Keep working' : "Don't do";
+  return it.kind === 'check' ? 'Keep working' : 'Sent back';
 }
 // ORCH-548: Looks good on a Check card waits 6 s for Undo, then its save takes seconds more (3 s in the middle,
 // 18 s at worst on a busy workspace). Meanwhile the ticket shows Done on every page, with one line that it is being
@@ -572,7 +572,7 @@ function reviewAcceptedRow(a) {
   const undone = a.undone === true || reviewUndone.has(key);
   const sent = !undone && (a.sent_back === true || reviewSentBack.has(a.ticket));
   const accept = !a.answer && !a.back, earlier = a.earlier === true;
-  const open = !accept || sent || earlier || undone || snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-key':key + '-send'}, 'Send back');
+  const open = !accept || sent || earlier || undone || snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-key':key + '-send'}, 'Keep working');
   const undo = !a.undo || undone || snapshot ? null : h('button', {type:'button', className:'btn ghost sm', 'data-key':key + '-undo'}, 'Undo');
   // The reason takes the full card width under the title; Send back and Undo sit on their own line below it
   // (the side column is narrow at 1280).
@@ -592,11 +592,11 @@ function reviewAcceptedRow(a) {
     const close = () => { if (busy) return; comp?.destroy?.(); locks.delete(key); host.replaceChildren(head); open.focus(); };
     const cancel = h('button', {type:'button', className:'btn ghost sm'}, 'Cancel');
     cancel.onclick = close;
-    // CX-02: Send back asks for paid helper work; the box says so, with the estimate when one is known
+    // CX-02: Keep working asks for paid helper work; the box says so, with the estimate when one is known
     host.replaceChildren(head, h('p', {className:'meta', 'data-key':key + '-cost'}, reviewSendBackWords(typeof ticketOf === 'function' ? ticketOf(a.ticket) : null)), box, h('div', {className:'row'}, cancel));
     if (!window.UI?.composer || typeof FEEDBACK_BOX === 'undefined') return;
-    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'What should change?', sendLabel:'Send back', interrupt:false, hint:'',
-      emptyError:'Write what should change, or add a file or a voice note.', dropTarget:host, dropLabel:'Drop to send back with this', sendingText:'Sending…',
+    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'What should change?', sendLabel:'Keep working', interrupt:false, hint:'',
+      emptyError:'Write what should change, or add a file or a voice note.', dropTarget:host, dropLabel:'Drop to keep working with this', sendingText:'Sending…',
       onSend:async message => {
         busy = true;
         try {

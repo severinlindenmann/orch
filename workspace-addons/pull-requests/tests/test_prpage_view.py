@@ -420,3 +420,59 @@ def test_polish_single_check_and_conditional_needs_you_keep_queue_first(prws):
     assert needs["items"][0]["title"] == "Change 2"
     assert needs["items"][0]["link"] == "t_aaaaa1"
     assert "lint failed" in needs["items"][0]["subtitle"]
+
+
+def test_the_page_reads_the_linked_tickets_from_the_last_pass_not_every_ticket(prws):
+    """ORCH-2529: reading every ticket in full (`orch ticket list --all`) for each page open took 7 to 12 s at
+    2,600 tickets on a busy machine, longer than the dashboard waits. The job's pass keeps which ticket links
+    each pull request; the page reads that, and the run list only for a red pull request with a ticket."""
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    # a finished ticket whose pull request GitHub no longer answers about: not kept, so not in the map
+    add_ticket(prws, "t_aaaaa2", [{"url": PR.format(5)}], status="done")
+    poll.once(prws, fetch=FakeGitHub({"acme/app": [gql_pr(1), gql_pr(2, draft=True, checks=[])]}))
+    assert poll.load(prws)["linked"] == {PR.format(1): {"id": "t_aaaaa1", "key": "DM-1"}}  # kept rows only
+    before = len(calls(prws))
+    v = valid(view.build(prws, running=True, queue_alive=True))
+    assert calls(prws)[before:] == []  # no ticket list, and no run list: nothing is red
+    (table,) = [b for b in v["blocks"] if b["type"] == "table"]
+    row = next(r for r in table["rows"] if r["cells"]["num"] == "#1")
+    assert row["cells"]["ticket"] == "DM-1" and row["links"]["ticket"] == "t_aaaaa1"
+
+
+def test_the_page_reads_every_ticket_without_the_map_or_for_a_queue_ticket_outside_it(prws, monkeypatch):
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    add_ticket(prws, "t_aaaaa9")
+    poll.once(prws, fetch=FakeGitHub({"acme/app": [gql_pr(1)]}))
+    data = poll.load(prws)
+
+    def lists():
+        before = len(calls(prws))
+        view.build(prws, running=True, queue_alive=True)
+        return [c["args"][:2] for c in calls(prws)[before:]].count(["ticket", "list"])
+
+    assert lists() == 0
+    del data["linked"]  # a prs.json from before this change
+    poll.save(prws, data)
+    assert lists() == 1
+    poll.once(prws, fetch=FakeGitHub({"acme/app": [gql_pr(1)]}))
+    rows = [{"url": PR.format(7), "repo": "acme/app", "number": 7, "ticket": "DM-9", "state": "waiting",
+             "added": "2026-11-29T07:00:00Z"}]  # fmt: skip
+    monkeypatch.setattr(view, "_queue_rows", lambda root: rows)
+    assert lists() == 1
+    v = view.build(prws, running=True, queue_alive=True)
+    (table,) = [b for b in v["blocks"] if b["type"] == "table"]
+    assert next(r for r in table["rows"] if r["cells"]["num"] == "#7")["cells"]["ticket"] == "DM-9"
+
+
+def test_a_red_pull_request_no_ticket_links_is_not_needs_you(prws):
+    """Report r-1130-1253-ws: 'Needs you 108', 100 of them other projects' pull requests no ticket links (their
+    repository was read because a ticket names it). They stay in the table, out of Needs you."""
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    red = fail_run("lint")
+    poll.once(prws, fetch=FakeGitHub({"acme/app": [gql_pr(1, checks=red), gql_pr(7, checks=red)]}))
+    v = valid(view.build(prws, running=True, queue_alive=True))
+    (needs,) = [b for b in v["blocks"] if b.get("title") == "Needs you"]
+    assert needs["count"] == 1 and needs["items"][0]["link"] == "t_aaaaa1"
+    (table,) = [b for b in v["blocks"] if b.get("title") == "Open pull requests"]
+    other = next(r for r in table["rows"] if r["cells"]["num"] == "#7")
+    assert other["cells"]["state"] == "Checks failed" and "make a ticket" in other["cells"]["why"]

@@ -11,7 +11,7 @@ let ticketTop = false;
 // ORCH-1081: the Calendar layout shows a month or a week; calDay is a day in it ('' = today).
 let calMode = 'month', calDay = '';
 // Saved views live on the address: #tickets?view=needs-you|this-week|stuck|working|waiting|done-week.
-const TICKET_VIEWS = [['', 'All'], ['needs-you', 'Needs you'], ['this-week', 'This week'], ['stuck', 'Stuck'], ['working', 'Working'], ['waiting', 'Waiting'], ['backlog', 'Backlog'], ['done-week', 'Done this week']];
+const TICKET_VIEWS = [['', 'All'], ['needs-you', 'Needs you'], ['this-week', 'This week'], ['stuck', 'Blocked'], ['working', 'Working'], ['waiting', 'Waiting'], ['backlog', 'Backlog'], ['done-week', 'Done this week']];
 // Views reached only by a link (Home's "All finished today"), with no chip of their own.
 const LINK_VIEWS = [['done-today', 'Finished today']];
 function savedView() {
@@ -166,7 +166,7 @@ function inView(t, view, nowMs = Date.now()) {
   // ORCH-236: exactly what the one Needs you number counts (open questions and results to check), so the header and the
   // filter agree; changes waiting to be added show on Home and on the card, not here.
   // ORCH-1687: the same tickets Home's Needs you counts (a helper that could not start too), not a list of its own
-  if (view === 'needs-you') return status !== 'done' && (questions(t).length > 0 || status === 'review' || (typeof needsYouTicketIds === 'function' && needsYouTicketIds().has(t.id)));
+  if (view === 'needs-you') return !FINISHED.includes(status) && ((questions(t).length > 0 && !parkedAsk(t)) || status === 'review' || (typeof needsYouTicketIds === 'function' && needsYouTicketIds().has(t.id)));
   if (view === 'working') return status === 'active';
   if (view === 'this-week') return window.DashHelpers.inThisWeek(t, status, nowMs);
   if (view === 'stuck') return isStuck(t);
@@ -244,7 +244,12 @@ function ticketParents(items) {  // boardParent for every ticket, with maps (ORC
 // ORCH-62: a waiting ticket without an open question only waits (for another ticket, a time or the outside): its own
 // group, never Needs you, and not counted as Needs you.
 // ORCH-1687: a ticket whose helper could not start needs the person (Try again): it is in Needs you, as Home counts it
-const ticketWaitsOnly = t => window.DashHelpers.columnOf(shown(t).status) === 'waiting' && !questions(t).length && t.waiting_on?.start !== true;
+// Report r-1130-1253-ws: a parked ticket (ORCH-2431: it waits on a time, a ticket or the outside) asks nothing now, even
+// with a question open: it waits, as Home, Review and the one Needs you number (state.counts) say.
+const countedNeeds = () => { const ids = state?.counts?.needs_you?.tickets; return Array.isArray(ids) ? new Set(ids) : null; };
+const PARK_KINDS = ['time', 'ticket', 'external'], FINISHED = ['done', 'dropped', 'superseded'];  // finished asks nothing (counts.OPEN_DONE)
+const parkedAsk = t => { const ids = countedNeeds(), w = t.waiting_on; return !!ids && !ids.has(t.id) && window.DashHelpers.columnOf(shown(t).status) === 'waiting' && PARK_KINDS.includes(w?.kind) && w?.start !== true; };
+const ticketWaitsOnly = t => window.DashHelpers.columnOf(shown(t).status) === 'waiting' && (!questions(t).length || parkedAsk(t)) && t.waiting_on?.start !== true;
 function ticketGroupOf(t) { return ticketWaitsOnly(t) ? 'blocked' : ticketColumn(t); }
 function ticketGroups(items) {
   const groups = ['waiting', 'active', 'blocked', 'ready', 'open', 'review', 'done'].map(status => ({status, title:status === 'blocked' ? blockedTitle(items) : window.DashHelpers.STATUS_WORD[status], tickets:[]}));
@@ -292,7 +297,7 @@ function waitsLine(t) {
 // `section`: the group or column the row sits in; its own status chip is left out there. Done shows when it finished.
 function ticketAttentionChip(t, section) {
   const status = shown(t).status;
-  if (questions(t).length && status !== 'done') return section === 'waiting' ? null : chip('Needs you', 'attn');
+  if (questions(t).length && status !== 'done' && !parkedAsk(t)) return section === 'waiting' ? null : chip('Needs you', 'attn');
   if (status === 'done') { const at = window.DashHelpers.doneAt(t); return at ? h('span', {className:'meta ticket-finished'}, 'Finished ' + localDay(at)) : null; }
   if (section && (window.DashHelpers.columnOf(status) === section || ticketGroupOf(t) === section || boardLane(t) === section)) return null;
   return statusChip(t);
@@ -351,7 +356,7 @@ function toggleTop(event) {
 }
 function stuckLabel() {
   const n = ticketParents(tickets()).filter(isStuck).length;
-  return n ? 'Stuck ' + n : 'Stuck';
+  return n ? 'Blocked ' + n : 'Blocked';
 }
 // ORCH-2159: leave typing in the native input; coalesce costly page redraws after a short pause.
 // Keep the URL and server debounce current immediately, so a slow previous reply cannot win.
@@ -404,10 +409,10 @@ function ticketMarkState(t) {
   const status = shown(t).status, run = state?.runs?.[t.id], st = window.DashHelpers.helperState(run, t);
   if (status === 'done') return {pill:'done', word:'Done'};
   if (status === 'dropped' || status === 'superseded') return {pill:'todo', word:t.superseded_by || status === 'superseded' ? 'Superseded' : "Won't do"};
-  if (questions(t).length) return {pill:'needs', word:'Question'};
+  if (questions(t).length && !parkedAsk(t)) return {pill:'needs', word:'Question'};
   if (window.DashHelpers.startFailure(t, run, state?.settings)) return {helper:'stuck', word:'Start failed'};
   if (status === 'review') return {pill:'check', word:'Result'};
-  if (st?.state === 'stuck' || t.stuck) return {helper:'stuck', word:'Stuck'};
+  if (st?.state === 'stuck' || t.stuck) return {helper:'stuck', word:'Blocked'};
   if (changesPending(t)) return {pill:'needs', word:'Changes'};
   if (ticketWaitsOnly(t) || status === 'blocked') return {pill:'todo', word:'Waiting'};
   if (st) return ['working', 'starting'].includes(st.state) ? {pill:'working', word:st.word} : st.state === 'you' ? {pill:'needs', word:'Needs you'} : {helper:st.state, word:st.state === 'limit' ? 'Usage limit' : st.word};
@@ -465,7 +470,7 @@ function ticketColumn(t) { const status = shown(t).status; return questions(t).l
 function helperChip(t) {
   const run = state?.runs?.[t.id], st = window.DashHelpers.helperState(run, t);
   if ((!st || st.state !== 'stuck') && t.stuck && window.DashHelpers.columnOf(shown(t).status) !== 'done') {
-    return {chip:window.UI?.helperPill ? window.UI.helperPill('stuck', 'Stuck') : chip('Stuck', 'danger'), line:window.DashHelpers.stuckWords(t, Date.now())};
+    return {chip:window.UI?.helperPill ? window.UI.helperPill('stuck', 'Blocked') : chip('Blocked', 'danger'), line:window.DashHelpers.stuckWords(t, Date.now())};
   }
   if (!st || !['idle', 'stuck'].includes(st.state)) return null;
   const mins = Number.isFinite(run?.idle_seconds) ? Math.floor(run.idle_seconds / 60) : null;
@@ -617,7 +622,7 @@ function boardFactsIcon(t) {
 function boardSignal(t, lane, parts) {
   const status = shown(t).status;
   // O-15 C / O-16 C: a card has no button; its state is the word here and the icon in its top right corner
-  if (questions(t).length && status !== 'done') return h('span', {className:'tile-sig warn'}, 'Question');
+  if (questions(t).length && status !== 'done' && !parkedAsk(t)) return h('span', {className:'tile-sig warn'}, 'Question');
   if (status === 'review') return h('span', {className:'tile-sig'}, 'Result');
   if (t.due && overdue(t)) return h('span', {className:'tile-sig warn'}, dueText(t));
   const helper = helperChip(t);
@@ -682,7 +687,7 @@ const COLUMN_EMPTY = {open:'New tickets land here', ready:'Nothing picked to do 
 // ORCH-152: the lanes a card can move to from its menu (Needs you comes only from a helper's question).
 const BOARD_MOVES = window.DashHelpers.MOVE_CHOICES;
 const CAPPED_LANES = BOARD_ROWS;  // every row: two rows of tiles, then "Show N more"
-const boardLane = t => window.DashHelpers.laneOf(t, shown(t).status, questions(t).length > 0);
+const boardLane = t => window.DashHelpers.laneOf(t, shown(t).status, questions(t).length > 0 && !parkedAsk(t));
 // The bar over a scoped board: "In Release 27 › Parts of epic ORCH-546 Fast fix path · Done · 3 tickets, all levels".
 function boardScopeBar(members) {
   const where = BOARD_ROWS.map(lane => [lane, members.filter(t => boardLane(t) === lane).length]).filter(([, n]) => n).map(([lane, n]) => n + ' ' + boardLaneName(lane).toLowerCase()).join(' · ');
@@ -1207,7 +1212,8 @@ function phoneList(visible, always = false) {
       rows:cut.map(row => ({key:typeof row.ticket.key === 'string' ? row.ticket.key : '', title:clean(row.ticket.title), href:ticketOpenHref(row.ticket), child:row.depth > 0,
         fact:[window.DashHelpers.kindWord(row.ticket), partsWords(row.ticket), shortFact(row.ticket, row), row.parentMissing && !isRel ? partOfWords(row.ticket) : ''].filter(Boolean).join(' · '), side:shortSide(row.ticket), dataKey:'short-' + row.ticket.id})),
       more:!all && (cut.length < shownRows.length || fetchMore) ? {label:Math.max(shownRows.length - cut.length, total - cut.length) + ' more', onClick:() => { phoneMore.add(status); render(); }} : null});
-    sec.querySelectorAll('.short-title').forEach(title => title.classList.add('truncate'));
+    // ORCH-2627: a phone title wraps to two lines (widgets.css clamps it there, with …); the full title stays in the tooltip
+    sec.querySelectorAll('.short-title').forEach(title => { if (!title.getAttribute('title')) title.setAttribute('title', title.textContent); });
     sec.querySelectorAll('.short-row').forEach(rowEl => {
       const t = cut.find(row => 'short-' + row.ticket.id === rowEl.dataset.key)?.ticket;
       if (t && !snapshot) rowEl.querySelector('.short-side')?.append(ticketMenu(t, 'short'));

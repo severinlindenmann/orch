@@ -69,3 +69,30 @@ test('O-03: connected sharing starts ticked, one untick saves locally, and no re
     assert.equal(payload.page, 'demo page');
   }
 });
+
+test('the report says what the window drew: a blank tab panel reads as no size, with what is on top (ORCH-2580)', () => {
+  const report = read('pages/report.js');
+  const snap = between(report, 'function reportPageSnapshot()', '\n}\n');
+  assert.match(snap, /'\\n<!-- orch: drawn: ' \+ reportDrawn\(\)/, 'the drawn line follows the first line, so line 1 stays the window line');
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(between(report, 'function reportDrawn(', '\n}\n') + '\n}', ctx);
+  const el = (tag, cls, rect, kids = [], id = '') => {
+    const n = {tagName:tag.toUpperCase(), className:cls, id, children:kids, firstElementChild:kids[0] || null,
+      getBoundingClientRect:() => rect, contains:x => x === n || kids.some(k => k.contains(x))};
+    return n;
+  };
+  // Settings > Add-ons as in the picture: the panel is there, its list card has no height, the page shows through
+  const card = el('div', 'card', {left:16, top:200, width:1000, height:0});
+  const panel = el('section', 'set-sec', {left:16, top:200, width:1000, height:0}, [card], 'settings-panel-addons');
+  const main = el('main', 'page', {left:0, top:0, width:1093, height:700}, [panel], 'content');
+  const doc = {querySelector:s => s === 'main' ? {querySelector:q => q === '[role=tabpanel]:not([hidden])' ? panel : null} : null,
+    elementFromPoint:() => main};
+  const win = {innerWidth:1093, innerHeight:700, getComputedStyle:() => ({display:'flex', opacity:'1', visibility:'visible'})};
+  const line = ctx.reportDrawn(doc, win);
+  assert.equal(line, 'section#settings-panel-addons.set-sec 1000x0 at 16,200, 1 parts, display flex, opacity 1, visibility visible; '
+    + 'first part div.card 1000x0 at 16,200; on top at its start: main#content.page (outside it); at the window middle: main#content.page (outside it)');
+  // never breaks the report: a page it cannot read says so
+  assert.equal(ctx.reportDrawn({querySelector() { throw new Error('gone'); }}, win), 'unknown');
+  assert.equal(ctx.reportDrawn({querySelector:() => null}, win), 'no page');
+});

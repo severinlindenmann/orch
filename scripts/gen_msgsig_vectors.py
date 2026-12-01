@@ -13,6 +13,7 @@ The seeds below are TEST keys made from public labels; they sign nothing real.
 from __future__ import annotations
 
 import base64
+import decimal
 import hashlib
 import json
 import sys
@@ -236,6 +237,175 @@ signed_case(
     receiver=rx(accepted={PH_P: [P.hex()]}),
     relay_ctx=relay(caller=PH_P, registered=[P.hex()]),
 )
+# ---- what a phone sends with numbers that are not whole (ORCH-2517; msgsig.md, Numbers with a fraction)
+PHONE_CID = "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70"
+
+
+def phone_case(name, note, n, body, expect="ok", files=None, ticket=None, raw=None):
+    m = msg(id=f"m_00000000000001{n:02x}", **{"from": PH_P}, to=WS_B, ticket=ticket, body=body, files=files)
+    signed_case(
+        name,
+        note,
+        raw(compact(m)) if raw else compact(m),
+        expect,
+        sd=SEEDS["ph_p"],
+        receiver=rx(accepted={PH_P: [P.hex()]}),
+        relay_ctx=relay(caller=PH_P, registered=[P.hex()]),
+    )
+
+
+phone_case(
+    "good_phone_location",
+    "A location in whole millionths of a degree (lat_e6, lon_e6) and whole metres.",
+    1,
+    {
+        "client_id": PHONE_CID,
+        "location": {"lat_e6": 47050200, "lon_e6": 8309300, "label": "Luzern Bahnhof", "accuracy_m": 12},
+    },
+)
+phone_case(
+    "good_phone_location_south_west",
+    "Negative millionths are whole numbers too.",
+    2,
+    {"client_id": PHONE_CID, "location": {"lat_e6": -33868800, "lon_e6": -151209300}},
+)
+phone_case(
+    "good_phone_timed_attachment",
+    "A recording with its length in whole seconds; the file is listed with size and hash.",
+    3,
+    {
+        "client_id": PHONE_CID,
+        "attachments": [
+            {
+                "blob_id": "b_0000000000000011",
+                "kind": "voice",
+                "name": "voice.m4a",
+                "size": 48211,
+                "mime": "audio/m4a",
+                "duration": 7,
+            }
+        ],
+    },
+    files=[{"blob_id": "b_0000000000000011", "size": 48211, "sha256": hashlib.sha256(b"voice").hexdigest()}],
+    ticket="t_abc123",
+)
+phone_case(
+    "good_phone_pinned_comment",
+    "A comment pinned to a spot: x_e6, y_e6 in whole millionths of the page.",
+    4,
+    {
+        "client_id": PHONE_CID,
+        "feedback": {
+            "artifact_id": "a_74db4d487faf",
+            "artifact_rev": "f_0123456789abcdef",
+            "verdict": "changes",
+            "pins": [
+                {
+                    "n": 1,
+                    "anchor": {"type": "pdf", "page": 2, "x_e6": 420000, "y_e6": 180000},
+                    "text": "Wrong total here.",
+                }
+            ],
+        },
+    },
+    ticket="t_abc123",
+)
+phone_case(
+    "strict_phone_location_in_degrees",
+    "The older form (degrees with a fraction) cannot be signed: refused, never read.",
+    5,
+    {"client_id": PHONE_CID, "location": {"lat_e6": 47050200, "lon_e6": 8309300}},
+    expect="bad_json",
+    raw=lambda b: b.replace(b'"lat_e6":47050200,"lon_e6":8309300', b'"lat":47.0502,"lon":8.3093'),
+)
+phone_case(
+    "strict_phone_recording_length_with_fraction",
+    "A recording length with a fraction cannot be signed.",
+    6,
+    {
+        "client_id": PHONE_CID,
+        "attachments": [
+            {
+                "blob_id": "b_0000000000000011",
+                "kind": "voice",
+                "name": "voice.m4a",
+                "size": 48211,
+                "mime": "audio/m4a",
+                "duration": 7,
+            }
+        ],
+    },
+    expect="bad_json",
+    files=[{"blob_id": "b_0000000000000011", "size": 48211, "sha256": hashlib.sha256(b"voice").hexdigest()}],
+    raw=lambda b: b.replace(b'"duration":7', b'"duration":7.4'),
+)
+phone_case(
+    "strict_phone_pin_as_fraction",
+    "A pin's spot as a fraction 0..1 cannot be signed.",
+    7,
+    {
+        "client_id": PHONE_CID,
+        "feedback": {
+            "artifact_id": "a_74db4d487faf",
+            "artifact_rev": "f_0123456789abcdef",
+            "verdict": "changes",
+            "pins": [{"n": 1, "anchor": {"type": "image", "x_e6": 420000, "y_e6": 180000}, "text": "Here."}],
+        },
+    },
+    expect="bad_json",
+    ticket="t_abc123",
+    raw=lambda b: b.replace(b'"x_e6":420000,"y_e6":180000', b'"x":0.42,"y":0.18'),
+)
+
+# The one rule every sender uses to make a whole number (and every reader to show it again).
+# e6: the nearest whole millionth (no example sits on a half: binary numbers cannot hold one exactly).
+# whole: the nearest whole number, a half goes up, and anything above zero is at least 1 (a short recording
+# is never "no length").
+WHOLE_NUMBERS = {
+    "e6": [
+        {"value": "0", "e6": 0},
+        {"value": "1", "e6": 1000000},
+        {"value": "0.42", "e6": 420000},
+        {"value": "0.18", "e6": 180000},
+        {"value": "0.9999996", "e6": 1000000},
+        {"value": "0.0000004", "e6": 0},
+        {"value": "0.0000006", "e6": 1},
+        {"value": "0.3333333333", "e6": 333333},
+        {"value": "0.6666666667", "e6": 666667},
+        {"value": "47.0502", "e6": 47050200},
+        {"value": "8.3093", "e6": 8309300},
+        {"value": "47.376887", "e6": 47376887},
+        {"value": "47.3768874999", "e6": 47376887},
+        {"value": "-33.8688", "e6": -33868800},
+        {"value": "-151.2093", "e6": -151209300},
+        {"value": "-0.0000004", "e6": 0},
+        {"value": "-0.0000016", "e6": -2},
+        {"value": "90", "e6": 90000000},
+        {"value": "-180", "e6": -180000000},
+        {"value": "179.9999999", "e6": 180000000},
+    ],
+    "whole": [
+        {"value": "0", "whole": 0},
+        {"value": "0.04", "whole": 1},
+        {"value": "0.4", "whole": 1},
+        {"value": "1.4", "whole": 1},
+        {"value": "1.5", "whole": 2},
+        {"value": "2.5", "whole": 3},
+        {"value": "7.4", "whole": 7},
+        {"value": "7.5", "whole": 8},
+        {"value": "12", "whole": 12},
+        {"value": "65.37", "whole": 65},
+        {"value": "119.6", "whole": 120},
+    ],
+}
+for _c in WHOLE_NUMBERS["e6"]:
+    _d = decimal.Decimal(_c["value"]) * 1000000
+    assert int(_d.quantize(decimal.Decimal(1), rounding=decimal.ROUND_HALF_UP)) == _c["e6"], _c
+for _c in WHOLE_NUMBERS["whole"]:
+    _d = decimal.Decimal(_c["value"])
+    _w = int(_d.quantize(decimal.Decimal(1), rounding=decimal.ROUND_HALF_UP))
+    assert (max(1, _w) if _d > 0 else 0) == _c["whole"], _c
+
 signed_case(
     "good_group",
     "To a group: host, group id and member-list version are signed.",
@@ -806,7 +976,8 @@ doc = {
     "about": "Signed messages v1, contracts/relay-api.md 'Signed messages'. "
     "Made by scripts/gen_msgsig_vectors.py; "
     "do not edit by hand. Seeds are public TEST keys. Python (workspace), Rust (relay) and Swift (phone) "
-    "run every section; Swift skips 'sign' (CryptoKit signatures are randomized).",
+    "run every section; Swift skips 'sign' (CryptoKit signatures are randomized). whole_numbers: how a phone "
+    "writes a number that is not whole so it can be signed (value is the number as decimal text).",
     "constants": {
         "tag": "orch-sig-v1",
         "purposes": ["msg", "report", "key-rotate", "key-withdraw"],
@@ -822,6 +993,7 @@ doc = {
     "strict_json": [{"name": k, "hex": v.hex(), "ok": False} for k, v in STRICT_BAD.items()]
     + [{"name": k, "hex": v.hex(), "ok": True} for k, v in STRICT_GOOD.items()],
     "messages": cases,
+    "whole_numbers": WHOLE_NUMBERS,
     "wycheproof": wycheproof,
 }
 names = [c["name"] for c in cases]

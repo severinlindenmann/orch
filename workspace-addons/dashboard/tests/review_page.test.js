@@ -178,7 +178,7 @@ test('W-036: the same order in every layout: the card, the list, then the Review
     {iconEl:x => x, document:{addEventListener(){}, getElementById:id => id === 'answered' ? {hidden:false} : null}});
   const am = nodes(a.reviewPage()).find(x => x.attrs?.['data-key'] === 'review-main');
   assert.deepEqual(am.children.map(x => x.attrs['data-key']), ['review-nav', 'review-accepted', 'review-closed', 'review-host']);
-  assert.match(text(am.children[1]), /What the Reviewer did.*merged\./); assert.deepEqual(buttons(am.children[1]).map(text), ['Send back', 'Undo']);
+  assert.match(text(am.children[1]), /What the Reviewer did.*merged\./); assert.deepEqual(buttons(am.children[1]).map(text), ['Keep working', 'Undo']);
   // W-043: what closed by itself today says so in one line; an older one is history
   assert.match(text(am.children[2]), /^Closed without youDT-9 · Lunch.*Closed by itself · Automation runs again, so this needs no answer\.$/);
   assert.doesNotMatch(text(am.children[2]), /old/);
@@ -303,7 +303,7 @@ test('"What the Reviewer did": hidden when empty, a link and the why line per ro
   assert.match(text(card), /pull request #12 merged, 17 checks green\./);
   const buttons = nodes(card).filter(n => n.tag === 'button');
   assert.equal(buttons.length, 1, 'only the row that is not sent back has the button');
-  assert.equal(text(buttons[0]), 'Send back');
+  assert.equal(text(buttons[0]), 'Keep working');
   assert.match(text(card), /Sent back/);
   // W-036: the block is on Answered, not in the rail under the list
   assert.ok(!nodes(c.reviewPage()).some(n => n.attrs?.['data-key'] === 'review-accepted'));
@@ -403,7 +403,7 @@ test('What the Reviewer did: each decision says who and what, and Undo takes it 
   assert.match(t, /Reviewer · AcceptedsmallUndone/);
   const undos = nodes(card).filter(n => n.tag === 'button' && text(n) === 'Undo');
   assert.equal(undos.length, 2);
-  const sends = nodes(card).filter(n => n.tag === 'button' && text(n) === 'Send back');
+  const sends = nodes(card).filter(n => n.tag === 'button' && text(n) === 'Keep working');
   assert.equal(sends.length, 1, 'Send back only on an accept that is not undone');
   await undos[1].onclick();
   await undos[0].onclick();
@@ -456,7 +456,7 @@ test('ORCH-1108: Review\'s number and its Waiting cards are the same count, stuc
   assert.equal(stack.indexOf(stuck[0]), 0);
   const by = id => stuck.find(x => x.ticket === id);
   assert.equal(JSON.stringify(by('t_aaaa01').answers), JSON.stringify([{label:'Merge', picked:'merge'}, {label:'Start helper', picked:'nudge'}]), 'no helper running: Start helper, as on Home');
-  assert.equal(JSON.stringify(by('t_aaaa02').answers), JSON.stringify([{label:'Nudge', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}]));
+  assert.equal(JSON.stringify(by('t_aaaa02').answers), JSON.stringify([{label:'Remind', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}]));
   assert.equal(by('t_aaaa04').answers.length, 0, 'a helper waiting for an OK on its screen: Open only');
   assert.equal(by('t_aaaa02').href, '#ticket/t_aaaa02'); assert.equal(by('t_aaaa02').ticket_key, 'DT-2');
   // the context the owner asked for (q1 sent back: "not enough context what it is about"): the ticket's name, what was
@@ -464,14 +464,14 @@ test('ORCH-1108: Review\'s number and its Waiting cards are the same count, stuc
   assert.equal(by('t_aaaa02').card.title, 'Docs'); assert.equal(by('t_aaaa02').text, 'Stopped: helper:idle');
   assert.equal(by('t_aaaa02').about, 'Write the setup guide for new staff.');
   assert.equal(by('t_aaaa02').card.why, 'Stopped at: Write the guide · 1 of 2 tasks done.');
-  assert.match(by('t_aaaa02').card.hint, /^Nudge asks the helper .* Start fresh stops it/);
+  assert.match(by('t_aaaa02').card.hint, /^Remind asks the helper .* Start fresh stops it/);
   assert.match(by('t_aaaa04').card.hint, /^Open the ticket/);
   assert.equal(by('t_aaaa03').about, undefined, 'no description: no About line');
-  assert.equal(stuckHome({t_aaaa01:{running:true}}).reviewStuckCards()[0].answers[1].label, 'Nudge', 'a helper running: Nudge');
+  assert.equal(stuckHome({t_aaaa01:{running:true}}).reviewStuckCards()[0].answers[1].label, 'Remind', 'a helper running: Remind');
   // the shared kit draws it as a Stuck card with those buttons and the Open link
   const reviewKit = {}; vm.runInContext(fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/review.js'), 'utf8'), vm.createContext({window:reviewKit}));
   const item = reviewKit.UI.review.mapCard(by('t_aaaa01'), {fileUrl:() => ''}, new Date('2026-11-15T12:00:00Z'));
-  assert.equal(item.kindLabel, 'Stuck'); assert.equal(item.ticket, 'DT-1'); assert.equal(item.href, '#ticket/t_aaaa01');
+  assert.equal(item.kindLabel, 'Blocked'); assert.equal(item.ticket, 'DT-1'); assert.equal(item.href, '#ticket/t_aaaa01');
   assert.equal(item.title, 'Invoice export'); assert.equal(item.text, 'Stopped: helper:unmerged'); assert.match(item.hint, /^Merge puts the pull request in\. Start helper/);
 });
 test('#2385: with the core counting the stopped work, Home adds nothing of its own and says the same number', () => {
@@ -494,7 +494,7 @@ test('ORCH-1108: a stuck card\'s buttons do what Home\'s do; a row that is gone,
   assert.deepEqual({...await press('t_aaaa01', 'merge')}, {ok:true});
   assert.deepEqual(JSON.parse(JSON.stringify(c.acts.at(-1))), ['pull.merge', {ticket:'t_aaaa01', url:'https://github.com/acme/app/pull/12', head:'a'.repeat(40)}]);
   await press('t_aaaa02', 'nudge');
-  assert.deepEqual(c.acts.slice(-2).map(a => a[0]), ['run.send', 'run.start'], 'Nudge: the words, then a start when no helper runs');
+  assert.deepEqual(c.acts.slice(-2).map(a => a[0]), ['run.send', 'run.start'], 'Remind: the words, then a start when no helper runs');
   assert.match(c.acts.at(-2)[1].text, /idle for a while/);
   await press('t_aaaa03', 'fresh');
   assert.deepEqual(JSON.parse(JSON.stringify(c.acts.at(-1))), ['run.start', {ticket:'t_aaaa03', fresh:true}]);
@@ -503,11 +503,11 @@ test('ORCH-1108: a stuck card\'s buttons do what Home\'s do; a row that is gone,
   assert.equal(after.length, stuck.length, 'still one card per thing counted');
   const idle = after.find(x => x.ticket === 't_aaaa02');
   assert.notEqual(idle.digest, card('t_aaaa02').digest);
-  assert.match(idle.card.why, /^Helper started /, 'no helper was running, so Nudge started one');
+  assert.match(idle.card.why, /^Helper started /, 'no helper was running, so Remind started one');
   assert.equal(after.find(x => x.ticket === 't_aaaa04').card.why, undefined);
   const before = c.acts.length;
   assert.equal((await press('t_aaaa02', 'nudge')).error.code, 'changed', 'the old card (shown before the press) is not pressed twice');
-  assert.equal((await press('t_aaaa04', 'nudge')).error.code, 'refused', 'no Nudge on a helper waiting for an OK on its screen');
+  assert.equal((await press('t_aaaa04', 'nudge')).error.code, 'refused', 'no Remind on a helper waiting for an OK on its screen');
   assert.equal((await press('t_aaaa01', 'fresh', {digest:after[0].digest})).error.code, 'refused', 'Start fresh is not on a pull request card');
   assert.equal((await api.answer({id:'stuck:core:idle:t_zzzzzz', verdict:'ok', picked:'nudge'})).error.code, 'decided', 'gone: the page says so and reloads');
   assert.equal(c.acts.length, before, 'nothing was sent');
@@ -576,7 +576,7 @@ test('What the Reviewer did: an earlier verdict of a ticket says so and has no b
   ];
   const card = ctx({review:{cards:[], accepted:rows}}).reviewAcceptedCard();
   assert.match(text(card), /Earlier verdict: a newer one counts/);
-  assert.equal(nodes(card).filter(n => n.tag === 'button' && text(n) === 'Send back').length, 0);
+  assert.equal(nodes(card).filter(n => n.tag === 'button' && text(n) === 'Keep working').length, 0);
 });
 test('ORCH-1804: "Open ticket" shows the card\'s ticket beside the deck (#review?ticket=), the ticket page itself, in place of All cards', () => {
   const at = hash => ({location:{hash}, snapshot:false, array:v => Array.isArray(v) ? v : [], history:{state:null, replaceState(){}},
@@ -729,23 +729,23 @@ test('W-040: a pull request card shows one evidence line (which one, check and m
   // the card reads: what happened, the evidence, what the buttons do and cost (W-042); other stuck cards keep their step line
   assert.equal(idle.card.why, 'Stopped at: Write the guide · 1 of 2 tasks done.');
 });
-test('W-040 / CX-02: a result to review links its pull request with its state, and says that Send back is paid helper work', async () => {
+test('W-040 / CX-02: a result to review links its pull request with its state, and says that Keep working is paid helper work', async () => {
   const check = {...CARD, id:'core:review:t_abcdef', key:'review', card:{kind:'check', title:'Result'}, links:[{label:'Preview', url:'https://example.com/p'}]};
   const t = {id:'t_abcdef', refs:[{url:'https://github.com/acme/app/pull/7', kind:'github-pr', status:'ready to merge'}, {url:'https://example.com/doc'}]};
   const c = ctx({review:{cards:[check, CARD]}}, {ticketOf:id => id === t.id ? t : null});
   const [got, other] = await c.reviewApi().stack();
   assert.equal(JSON.stringify(got.links), JSON.stringify([{label:'Preview', url:'https://example.com/p'}, {label:'Pull request #7 · ready to merge', url:'https://github.com/acme/app/pull/7'}]));
-  assert.equal(got.card.hint, 'Send back: sends your changes for a helper to work on · cost not known.');
+  assert.equal(got.card.hint, 'Keep working: cost not known.');
   assert.equal(other, CARD, 'a question is left as it is');
   t.estimate = {minutes:45, cost:2};
-  assert.equal((await c.reviewApi().stack())[0].card.hint, "Send back: sends your changes for a helper to work on · this ticket's estimate: about 45 min · $2.00.");
+  assert.equal((await c.reviewApi().stack())[0].card.hint, "Keep working: this ticket's estimate: about 45 min · $2.00.");
   assert.equal(check.card.hint, undefined, 'the state itself is not changed');
   // the Reviewer's own row: the Send back box says it above its button
   const row = {ticket:'t_abcdef', key:'DT-41', title:'Fix', why:'merged.', sent_back:false};
   const a = ctx({review:{cards:[], accepted:[row]}}, {ticketOf:() => t, FEEDBACK_BOX:{}, window:{DashHelpers:helpers, UI:{...kit.UI, composer:() => ({field:{focus() {}}, destroy() {}})}, orch:{toast() {}}}});
   const node = a.reviewAcceptedRow(row);
   node.replaceChildren = (...kids) => { node.children = kids; };
-  nodes(node).find(n => n.tag === 'button' && text(n) === 'Send back').onclick();
+  nodes(node).find(n => n.tag === 'button' && text(n) === 'Keep working').onclick();
   const kids = node.children.map(text);
   assert.equal(kids[1], "Sends your changes for a helper to work on · this ticket's estimate: about 45 min · $2.00.");
   assert.ok(kids.indexOf(kids[1]) < node.children.findIndex(n => String(n.attrs?.id || '').endsWith('-box')), 'above the box with its button');

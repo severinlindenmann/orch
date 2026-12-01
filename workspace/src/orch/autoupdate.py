@@ -13,6 +13,17 @@ minutes, and a commit whose update failed is not tried again; the next newer com
 It waits for working helpers at most an hour (a demo's stand-in helpers never end); a person's click, a
 running update and a service restart still hold it back.
 
+A workspace whose helpers are always at work still gets its update (ORCH-2660), and no working helper is
+ever stopped for it:
+  - a helper session that sits idle at its prompt, or waits for a person, is not "at work": the pause
+    between two pieces of work is the quiet moment (on Windows an open session still counts: its program
+    holds orch's own files, and the reinstall would fail);
+  - a release build that waited an hour for working helpers asks orch to start no new helper by itself
+    for at most half an hour (runs_live.auto_hold reads start_hold): the ones at work finish, the update
+    runs, the waiting starts go on. A person's own start is never held. Not quiet by then: the starts go
+    on, and it tries the same again an hour later;
+  - Home says so when orch is many changes behind or has waited long (note(): state "behind").
+
 Machine-wide, in the orch home: one install serves every workspace. Files: auto-update.json (the setting),
 auto-update-state.json (next check, the update under way), auto-update-note.json (the note for Home)."""
 
@@ -34,6 +45,12 @@ RETRY_BUSY = 300  # not a quiet moment: look again after five minutes
 RETRY_FAILED = 6 * 3600  # an update that failed: try again after six hours
 QUIET_AFTER_CLICK = 120  # a person clicked in the dashboard less than two minutes ago: not quiet yet
 NOTE_MAX_AGE = 14 * 86400  # an unread note is dropped after two weeks
+HOLD_AFTER = 3600  # a release build waited this long for working helpers: no new helper starts by itself
+HOLD_MAX = 1800  # ... for at most this long; then the starts go on and the wait begins again
+HOLD_LOOK = 60  # while starts are held: look every minute, so they wait no longer than needed
+HOLD_STALE = 300  # a hold nobody renewed (the dashboard went away) ends by itself after this
+BEHIND_CHANGES = 20  # Home says so when this many changes wait to be installed
+BEHIND_AFTER = 6 * 3600  # ... or when an update has waited this long
 
 
 def _home() -> Path:
@@ -93,8 +110,22 @@ def _every() -> float:
 # ------------------------------------------------------------------ a quiet moment
 
 
+def _at_work(rec: dict) -> bool:
+    """This claim is a helper working right now. A live session stays open between two pieces of work: idle
+    at its prompt or waiting for a person it does nothing an update could disturb, and it uses the new
+    version from its next start. Windows: its program holds orch's own files, so there it still counts."""
+    from orch import runs
+
+    if not rec.get("run") or runs.state(rec) != "alive":
+        return False
+    if os.name == "nt" or rec.get("mode") != "live":
+        return True
+    live = rec.get("live")
+    return not (isinstance(live, dict) and live.get("state") in ("idle", "attention"))
+
+
 def _helpers_at_work(roots) -> int:
-    """Helpers working right now (a live claim) in these workspaces."""
+    """Helpers working right now in these workspaces (see _at_work)."""
     from orch import runs
 
     n = 0
@@ -109,7 +140,7 @@ def _helpers_at_work(roots) -> int:
                 rec = json.loads(f.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if isinstance(rec, dict) and rec.get("run") and runs.state(rec) == "alive":
+            if isinstance(rec, dict) and _at_work(rec):
                 n += 1
     return n
 
@@ -180,14 +211,15 @@ def busy_reason(
 # ------------------------------------------------------------------ the note for Home
 
 
-def note() -> dict | None:
-    """The note Home shows after an automatic update, or None."""
+def note(now: float | None = None) -> dict | None:
+    """The note Home shows after an automatic update (or while one waits and orch is far behind), or None."""
+    now = time.time() if now is None else now
     d = _read("auto-update-note.json")
     if d.get("state") not in ("updated", "failed") or not isinstance(d.get("at"), (int, float)):
-        return None
-    if time.time() - d["at"] > NOTE_MAX_AGE or not _note_still_true(d):
+        return _behind_note(now)
+    if now - d["at"] > NOTE_MAX_AGE or not _note_still_true(d):
         _write("auto-update-note.json", None)
-        return None
+        return _behind_note(now)
     from orch.services import _printable
 
     out = {
@@ -200,6 +232,65 @@ def note() -> dict | None:
     if d["state"] == "failed":
         out["reason"] = _printable(str(d.get("reason") or ""))[:160]
     return out
+
+
+def _behind_note(now: float | None = None) -> dict | None:
+    """Home's line while an update waits: orch is many changes behind, or has waited long (ORCH-2660). Kept
+    by tick() in the state file; gone once the update runs, orch is current, the setting is off or a person
+    updated by hand (the installed commit is then another one)."""
+    b = _read("auto-update-state.json").get("behind")
+    if not isinstance(b, dict) or not isinstance(b.get("since"), (int, float)) or not enabled():
+        return None
+    now = time.time() if now is None else now
+    n = (
+        b.get("changes")
+        if isinstance(b.get("changes"), int) and not isinstance(b.get("changes"), bool)
+        else 0
+    )
+    if n < BEHIND_CHANGES and now - b["since"] < BEHIND_AFTER:
+        return None
+    from orch import updateinfo
+    from orch.services import _printable
+
+    try:
+        have = updateinfo.installed()["sha"]
+    except Exception:  # noqa: BLE001 - unknown: keep the line
+        have = None
+    if have and b.get("from_sha") and have != b["from_sha"]:
+        return None
+    return {
+        "state": "behind",
+        "at": int(b["since"]),
+        "to": _printable(str(b.get("to") or ""))[:60],
+        "behind": max(0, min(n, 9999)),
+        "why": _printable(str(b.get("why") or ""))[:120],
+    }
+
+
+def _keep_behind(st: dict, info: dict, now: float, why: str | None) -> None:
+    """Remember what waits (for _behind_note): since when, how many changes, and why it has not run."""
+    have, newest = info.get("installed") or {}, info.get("newest") or {}
+    old = st.get("behind") if isinstance(st.get("behind"), dict) else {}
+    same = old.get("from_sha") == have.get("sha") and isinstance(old.get("since"), (int, float))
+    n = info.get("behind")
+    st["behind"] = {
+        "since": old["since"] if same else now,
+        "from_sha": have.get("sha"),
+        "to": newest.get("label"),
+        "changes": n if isinstance(n, int) else len(info.get("changes") or []),
+        "why": why,
+    }
+
+
+def start_hold(now: float | None = None) -> str | None:
+    """Why orch starts no new helper by itself right now, or None: an update has waited an hour for the
+    helpers at work, so they finish first and the update runs (tick renews this while it lasts, at most
+    HOLD_MAX; a hold nobody renewed ends by itself). For runs_live.auto_hold; a person's start never waits."""
+    until = _read("auto-update-state.json").get("hold_until")
+    now = time.time() if now is None else now
+    if not isinstance(until, (int, float)) or not now < until <= now + HOLD_STALE or not enabled():
+        return None
+    return "orch updates itself as soon as the helpers at work have finished"
 
 
 SHA_IN_LABEL = re.compile(r"\b([0-9a-f]{7,40})$")
@@ -296,6 +387,7 @@ def _settle(root: Path, st: dict, now: float) -> str:
         else:
             st.update(next=now + RETRY_FAILED)
     st.pop("attempt", None)
+    st.pop("behind", None)  # the next look says again what waits
     updateinfo.forget()
     return "updated" if ok else "failed"
 
@@ -328,23 +420,37 @@ def tick(
     info = updateinfo.info(use_cache=False)
     if info.get("update_available") is not True or not info.get("newest"):
         st["next"] = now + _every()
-        st.pop("busy_since", None)
+        st.pop("hold_until", None)
+        if info.get("newest"):  # current. A look that got no answer (offline) keeps the wait it counted
+            st.pop("busy_since", None)
+            st.pop("behind", None)
         _write("auto-update-state.json", st)
         return "current" if info.get("newest") else "unknown"
     if st.get("failed_sha") and info["newest"].get("sha") == st["failed_sha"]:
         st["next"] = now + _every()  # this commit failed before: wait for a newer one
+        st.pop("hold_until", None)
         _write("auto-update-state.json", st)
         return "later"
     why = busy_reason(root, last_click, clicking)
-    if why and why.endswith(" working") and _ref() != "main":
+    held = False
+    if why and why.endswith(" working"):
         since = st.get("busy_since")
         since = since if isinstance(since, (int, float)) else now
-        if now - since >= BRANCH_MAX_WAIT:  # a development build: helpers held it back long enough
-            why = busy_reason(root, last_click, clicking, helpers=False)
-        else:
-            st["busy_since"] = since
+        st["busy_since"] = since
+        if _ref() != "main":
+            if now - since >= BRANCH_MAX_WAIT:  # a development build: helpers held it back long enough
+                why = busy_reason(root, last_click, clicking, helpers=False)
+        elif now - since >= HOLD_AFTER + HOLD_MAX:  # they did not finish in time: starts go on, wait again
+            st["busy_since"] = now
+        elif now - since >= HOLD_AFTER:  # a release build: the helpers at work finish, no new one starts
+            held = True
+    if held:
+        st["hold_until"] = now + HOLD_LOOK + 120
+    else:
+        st.pop("hold_until", None)
     if why:
-        st["next"] = now + RETRY_BUSY
+        st["next"] = now + (HOLD_LOOK if held else RETRY_BUSY)
+        _keep_behind(st, info, now, why)
         _write("auto-update-state.json", st)
         return f"waiting: {why}"
     st.pop("busy_since", None)
@@ -353,7 +459,8 @@ def tick(
             st = _read("auto-update-state.json")
             if st.get("attempt"):
                 return "updating"
-            st.pop("busy_since", None)
+            for k in ("busy_since", "hold_until", "behind"):
+                st.pop(k, None)
             have, newest = info["installed"], info["newest"]
             st["attempt"] = {
                 "at": int(now),

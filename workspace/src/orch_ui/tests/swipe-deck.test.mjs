@@ -55,19 +55,19 @@ function deck(items, o = {}, extra = {}) {
 const wait = ms => new Promise(r => setTimeout(r, ms));
 // R4 A (ORCH-2316): Comment first turns on pointing when the card has something to point at; "Whole card" opens the box
 const comment = (host, talkBtn) => { talkBtn.click(); const w = host.querySelector('.swipe-commenting'); if (w) w.querySelectorAll('button').find(b => b.textContent === 'Whole card').click(); return host.querySelector('.swipe-sheet'); };
-const check = (id, extra = {}) => ({id, kind: 'check', kindLabel: 'Review', title: 'Spring catalogue ' + id, okLabel: 'Looks good', preview: {type: 'doc', heading: 'What was done', paras: ['In short: done.']}, ...extra});
+const check = (id, extra = {}) => ({id, kind: 'check', kindLabel: 'Review', title: 'Spring catalogue ' + id, okLabel: 'Close it', preview: {type: 'doc', heading: 'What was done', paras: ['In short: done.']}, ...extra});
 const draft = id => ({id, kind: 'draft', kindLabel: 'Draft', title: 'Home block ' + id, preview: {type: 'doc', heading: 'Words', paras: ['x']}});
 
-test('a Check card: Send back opens the text box (nothing is sent without words); Comment shows too (R4 A, ORCH-2316)', async () => {
+test('a Check card: Keep working opens the text box (nothing is sent without words); Comment shows too (R4 A, ORCH-2316)', async () => {
   const {d, host, decided, noBtn, talkBtn} = deck([check('a'), check('b')]);
-  assert.equal(noBtn.textContent.includes('Send back'), true);
+  assert.equal(noBtn.textContent.includes('Keep working'), true);
   assert.equal(talkBtn.hidden, false, 'one Comment on every card, a result too (R4 A)');
   noBtn.click();
   const sheet = host.querySelector('.swipe-sheet');
   assert.ok(sheet, 'the text box opens');
   assert.equal(d.busy, true);
   assert.equal(decided.length, 0, 'nothing sent yet');
-  const ta = sheet.querySelector('textarea'), send = sheet.querySelectorAll('button').find(b => b.textContent === 'Send back for changes');
+  const ta = sheet.querySelector('textarea'), send = sheet.querySelectorAll('button').find(b => b.textContent === 'Keep working');
   assert.equal(send.disabled, true, 'no words: cannot send');
   ta.value = 'Use the new logo'; ta.listeners.input.forEach(f => f());
   assert.equal(send.disabled, false);
@@ -134,16 +134,16 @@ test('a card with its own answers (a Factory start): its buttons in place of the
   assert.equal(own.hidden, true, 'the next card has the usual three answers');
 });
 
-test('ORCH-1108: a stuck card has only its own buttons (Nudge, Start fresh) and an Open link in the page; none at all is still no Looks good', async () => {
-  const stuck = {id:'s', kind:'stuck', kindLabel:'Stuck', title:'The checks of step 2 failed 3 times.', href:'#ticket/t_abc123', preview:{type:'doc'}, answers:[{label:'Nudge', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}]};
-  const bare = {id:'p', kind:'stuck', kindLabel:'Stuck', title:'The helper waits for your OK on its screen.', href:'#ticket/t_abc124', preview:{type:'doc'}};
+test('ORCH-1108: a stuck card has only its own buttons (Remind, Start fresh) and an Open link in the page; none at all is still no Close it', async () => {
+  const stuck = {id:'s', kind:'stuck', kindLabel:'Blocked', title:'The checks of step 2 failed 3 times.', href:'#ticket/t_abc123', preview:{type:'doc'}, answers:[{label:'Remind', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}]};
+  const bare = {id:'p', kind:'stuck', kindLabel:'Blocked', title:'The helper waits for your OK on its screen.', href:'#ticket/t_abc124', preview:{type:'doc'}};
   const {host, decided, noBtn, talkBtn, okBtn} = deck([stuck, bare]);
   assert.deepEqual([noBtn.hidden, talkBtn.hidden, okBtn.hidden], [true, true, true]);
   const open = host.querySelectorAll('.swipe-here').find(a => !a.closest('.swipe-card').className.includes('under'));
   assert.equal(open.href, '#ticket/t_abc123');
   assert.equal(open.target, undefined, 'the ticket opens in the same tab');
   const own = host.querySelector('.swipe-own');
-  assert.deepEqual(own.children.map(b => b.textContent), ['Nudge', 'Start fresh']);
+  assert.deepEqual(own.children.map(b => b.textContent), ['Remind', 'Start fresh']);
   host.listeners.keydown.forEach(f => f({key:'ArrowRight', target:host, preventDefault() {}}));
   await wait(160);
   assert.equal(decided.length, 0, 'the arrow keys do not nudge for the person');
@@ -171,16 +171,16 @@ test('ORCH-2431: with notNow a card of a ticket has "Not now" in its foot; the p
 // FX-05 (owner, 28 Nov): Home and Tickets show the red "!" pill "Stuck"; the Review card and list showed a pause mark
 // with the word in grey. One pill everywhere: UI.helperPill('stuck').
 test('FX-05: a stuck card and its list row wear the shared Stuck pill, never the pause mark', () => {
-  const stuck = {id:'s', kind:'stuck', kindLabel:'Stuck', icon:'pause', lane:'holds_up', laneName:'Holds up work now', title:'The checks failed.', ticket:'ORCH-7', href:'#ticket/t_abc123', preview:{type:'doc'}};
+  const stuck = {id:'s', kind:'stuck', kindLabel:'Blocked', icon:'pause', lane:'holds_up', laneName:'Holds up work now', title:'The checks failed.', ticket:'ORCH-7', href:'#ticket/t_abc123', preview:{type:'doc'}};
   const {host} = deck([stuck, check('a', {ticket:'ORCH-8', lane:'look', laneName:'Look at the result'})], {list:true});
   const card = host.querySelectorAll('.swipe-card').find(c => !c.className.includes('under'));
   const pill = card.querySelector('.swipe-meta').querySelector('.helper-pill');
   assert.ok(pill, 'the card meta line holds the pill');
-  assert.equal(pill.className, 'pill helper-pill failed'); assert.equal(pill.dataset.state, 'stuck'); assert.equal(pill.textContent, 'Stuck');
+  assert.equal(pill.className, 'pill helper-pill failed'); assert.equal(pill.dataset.state, 'stuck'); assert.equal(pill.textContent, 'Blocked');
   assert.equal(card.querySelector('.swipe-meta').querySelectorAll('.swipe-kind').length, 0, 'no grey kind word beside it');
   const row = host.querySelectorAll('.review-row').find(r => r.dataset.item === 's');
   if (row) {  // the list is drawn when the deck has one
-    assert.equal(row.querySelector('.review-row-stuck').querySelector('.helper-pill').textContent, 'Stuck');
+    assert.equal(row.querySelector('.review-row-stuck').querySelector('.helper-pill').textContent, 'Blocked');
     assert.match(row.querySelector('.review-row-stuck').textContent, /ORCH-7/);
     assert.equal(row.querySelector('.review-row-icon').className, 'review-row-icon failed');
   }
@@ -189,7 +189,7 @@ test('FX-05: a stuck card and its list row wear the shared Stuck pill, never the
 });
 
 test('ORCH-1804: with ticketLink every card has "Open ticket" (its ticket beside the deck, same tab) in place of the plain Open', () => {
-  const stuck = {id:'s', kind:'stuck', kindLabel:'Stuck', title:'The checks failed.', ticket:'ORCH-7', ticketId:'t_abc123', href:'#ticket/t_abc123', preview:{type:'doc'}};
+  const stuck = {id:'s', kind:'stuck', kindLabel:'Blocked', title:'The checks failed.', ticket:'ORCH-7', ticketId:'t_abc123', href:'#ticket/t_abc123', preview:{type:'doc'}};
   const {host} = deck([check('a', {ticket:'ORCH-8', ticketId:'t_abc124'}), stuck], {ticketLink:it => '#review?ticket=' + it.ticketId});
   const open = host.querySelectorAll('.swipe-ticket').filter(a => !a.closest('.swipe-card').className.includes('under'));
   assert.equal(open.length, 1, 'one on the card on screen, none on the cards behind it');
@@ -269,7 +269,7 @@ test('what just happened is one line in the top row, a long title goes by its ti
   assert.equal(note.hidden, true, 'nothing to say yet');
   okBtn.click(); await wait(160);
   assert.equal(note.hidden, false);
-  assert.equal(note.textContent, 'Looks good: PIL-8');
+  assert.equal(note.textContent, 'Close it: PIL-8');
   assert.equal(toasts.length, 0, 'no floating box over the card or the header');
 });
 
@@ -288,7 +288,7 @@ test('Compare mode: off by default; two ticked wait for Compare, each side has i
   d.showPair(); assert.equal(d.comparing, true);
   assert.equal(host.querySelector('.swipe-actions').hidden, true, 'no shared bar: each side answers itself');
   assert.equal(panes(host).length, 2);
-  assert.match(panes(host)[0].querySelector('.swipe-then').textContent, /If it looks good: Done\./);
+  assert.match(panes(host)[0].querySelector('.swipe-then').textContent, /Close it: Done\.Keep working: A helper starts on it in this ticket\./);
   d.tick('x'); assert.deepEqual([...d.ticked], ['a', 'b'], 'a third tick is refused');
   const ok = panes(host)[1].querySelector('.swipe-pair-ok'); ok.click();
   assert.deepEqual(decided.map(x => [x.id, x.v]), [['b', 'ok']]);
@@ -354,14 +354,14 @@ test('no suggestion, or both sides suggested: every answer outlined (never "the 
   const one = deck([check('a'), check('b', {suggest: 'ok'})]);
   one.d.compare(['a', 'b']); assert.deepEqual(filled(one.host).map(b => b.dataset.item), ['b']);
 });
-test('Send back on one side opens the words box for that card; Close goes back to one card', async () => {
+test('Keep working on one side opens the words box for that card; Close goes back to one card', async () => {
   const {d, host, decided} = deck([check('a'), check('b')]);
   d.compare(['a', 'b']);
-  panes(host)[1].querySelectorAll('.btn').find(b => /Send back/.test(b.textContent)).click();
+  panes(host)[1].querySelectorAll('.btn').find(b => /Keep working/.test(b.textContent)).click();
   const sheet = host.querySelector('.swipe-sheet');
   assert.ok(sheet); assert.equal(sheet.children[2].textContent, 'Spring catalogue b');
   host.querySelector('.swipe-sheet textarea').value = 'Shorter'; host.querySelector('.swipe-sheet textarea').listeners.input[0]();
-  sheet.querySelectorAll('button').find(b => b.textContent === 'Send back for changes').click(); await wait(260);
+  sheet.querySelectorAll('button').find(b => b.textContent === 'Keep working').click(); await wait(260);
   assert.deepEqual(decided.map(x => [x.id, x.v]), [['b', 'talk']]);
   const e = deck([check('a'), check('b')]); e.d.compare(['a', 'b']);
   e.host.querySelector('.swipe-pair-close').click();
@@ -400,10 +400,10 @@ test('a PDF tile shows its first page through the browser\'s own PDF view (FileV
   host.querySelector('.swipe-file').click();
   assert.equal(viewed[0].shots[0].preview.type, 'pdf');
 });
-test('the "If you approve" line is in the pinned answers bar, not at the card\'s end', () => {
+test('the "If you close it" line is in the pinned answers bar, not at the card\'s end', () => {
   const {host} = deck([check('a', {then: 'The ticket is done.'})]);
   const bar = host.querySelector('.swipe-actions');
-  assert.match(bar.querySelector('.swipe-bar-then').textContent, /If it looks good: The ticket is done\./);
+  assert.match(bar.querySelector('.swipe-bar-then').textContent, /Close it: The ticket is done\.Keep working: /);
   assert.equal(host.querySelector('.swipe-card').querySelector('.swipe-then'), null);
 });
 
@@ -520,7 +520,7 @@ test('R4 A: words never open large; a picture does', () => {
   assert.ok(pic.host.querySelector('.swipe-expand'), 'a picture opens large');
 });
 
-test('R6 A: a part still open sits on top of a result, and Send back is the filled button', () => {
+test('R6 A: a part still open sits on top of a result, and Keep working is the filled button', () => {
   const {host, noBtn, okBtn} = deck([check('a', {blocked: '1 step is not finished. Send it back to get it done.'}), check('b')]);
   const open = host.querySelector('.swipe-open');
   assert.ok(open && open.textContent.includes('Still open'));
@@ -528,7 +528,7 @@ test('R6 A: a part still open sits on top of a result, and Send back is the fill
   assert.equal(okBtn.classList.contains('suggested'), false);
 });
 
-test('R4 A: a written comment makes Send back the filled button, so Looks good never sends it along', async () => {
+test('R4 A: a written comment makes Keep working the filled button, so Close it never sends it along', async () => {
   const {host, noBtn} = deck([check('a'), check('b')]);
   assert.equal(noBtn.classList.contains('suggested'), false);
   noBtn.click();
@@ -537,7 +537,7 @@ test('R4 A: a written comment makes Send back the filled button, so Looks good n
   const close = sheet.querySelectorAll('button').find(b => /close|cancel/i.test(b.attrs['aria-label'] || b.textContent));
   close.click(); await wait(300);
   assert.equal(noBtn.classList.contains('suggested'), true);
-  assert.match(noBtn.textContent, /Send back with your comment/);
+  assert.match(noBtn.textContent, /Keep working with your note/);
 });
 
 test('Reviewer mode propose: the card says what the Reviewer proposes', () => {
@@ -620,7 +620,7 @@ test('decision first: 1 2 3 answer, digits show on the buttons, J and K move, U 
   key(host, '2'); await wait(160);
   assert.deepEqual(decided.map(x => x.v), ['ok', 'no']);
 });
-test('decision first: a Check card has three answers (Comment, Send back, Looks good), so 1 2 3; M opens More; Esc goes to o.onEscape', () => {
+test('decision first: a Check card has three answers (Comment, Keep working, Close it), so 1 2 3; M opens More; Esc goes to o.onEscape', () => {
   let esc = 0;
   const {host, noBtn, okBtn} = deck([check('a', {open: 'https://example.com/pr/1'}), check('b')], {decisionFirst: true, onEscape: () => { esc++; }});
   assert.deepEqual([noBtn, okBtn].map(b => b.querySelector('kbd').textContent), ['2', '3'], 'Comment is 1 (R4 A: on every card)');
@@ -808,6 +808,13 @@ test('R2 A: the list is called by o.listTitle and a Review row says why it waits
   const list = new N('div'); d.drawList(list);
   assert.equal(list.querySelector('.review-list-title').textContent, 'Needs you');
   assert.deepEqual(list.querySelectorAll('.review-row-sub').map(x => x.textContent), ['A helper waits for this · DEM-4', '2 pictures · DEM-7']);
+});
+test('ORCH-2521: a finished-work row without pictures says it is ready for your check, never the kind name Test results', () => {
+  const res = {...check('t'), lane: 'look', laneName: 'Look at the result', ticket: 'DEM-8', kindLabel: 'Test results'};
+  const doc = {...draft('u'), lane: 'look', laneName: 'Look at the result', ticket: 'DEM-9', kindLabel: 'Document'};
+  const {d} = deck([res, doc]);
+  const list = new N('div'); d.drawList(list);
+  assert.deepEqual(list.querySelectorAll('.review-row-sub').map(x => x.textContent), ['Ready for your check · DEM-8', 'Document · DEM-9']);
 });
 // O-06 (owner, 28 Nov): the Review page's deck has no Compare at all
 test('O-06: a deck with compare:false has no Compare button, no ticks and no pair, in the list beside it and in the phone list', () => {

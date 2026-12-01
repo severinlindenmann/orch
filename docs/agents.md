@@ -50,6 +50,11 @@ the temp folder: the agent could then change orch's own settings.
 
 Live sessions close by themselves after an hour of waiting (or an hour after the ticket is Done); Continue picks the
 conversation up again. Change the hour: `orch config set workspace.live_idle_minutes 120`.
+A simulator or an Xcode build takes most of a computer for minutes. To keep them off this computer:
+`orch config set workspace.ios_builds ci` (back: `here`). Every helper is then told at its start that builds and
+tests of the iOS app run in CI only, and orch refuses a helper's command that starts an iOS Simulator or an Xcode
+build (`xcodebuild`, `xcrun simctl boot`, the Simulator app) with the name of the CI workflow to use instead. Only
+a person changes the setting. It reads the command as text: a script that runs `xcodebuild` is not seen.
 Any number of helpers may work at once. To allow fewer, pick a number in Settings > Helper > Helpers at
 once (or `orch config set workspace.live_max 3`; `none` is no limit again): the next start waits in line
 until one is finished.
@@ -94,8 +99,10 @@ A live session runs in [tmux](https://github.com/tmux/tmux). The install line ge
 with Homebrew, apt or dnf when one of them is there, else it stops with one line that says how to get it.
 
 With Focus on (the live page of every helper), a start that would open a live session is refused while tmux is
-missing, with the line that installs it (`brew install tmux` on a Mac); `orch doctor` and `orch focus setup` say the
-same. A helper then never works out of sight because one program is missing.
+missing, with the line that installs it (`brew install tmux` on a Mac); `orch doctor` says the same. A helper then
+never works out of sight because one program is missing. A computer installed before the installer got tmux gets it
+when Focus is turned on and after every update (`orch focus setup`, the same package managers as the installer, never
+asking a password).
 
 Without Focus, and for agents that cannot run live, `run start` runs the task once and stops when the agent exits:
 you see its steps in its output file (`.orch/run/logs/<id>-<run>.log`), and `orch run attach` says so instead of

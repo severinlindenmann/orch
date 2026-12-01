@@ -32,7 +32,14 @@ develop runs only what R3.4 asks for: the e2e smoke (the fake-agent F1/F2 scenar
 `workspace-addons/`, `e2e/` or `install.sh`, and the Windows + macOS CLI smoke when it touches `workspace/`,
 `workspace-addons/`, the installers or `e2e/ci/`; plus, by path, contracts (seconds), the phone smoke set (the phone
 build is not in queue groups, owner 20 Nov) and the dashboard pictures (its review card reads them from the pull
-request's own run). The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
+request's own run). A pull request that touches the relay path also runs the workspace-to-workspace flows MSG-A to
+MSG-G (ORCH-2552, `e2e-w2w.yml`: one job, three test workspaces on a local relay with a scripted helper), and so does
+its queue group, so a break of workspace messaging is red before the merge. The relay path is the filter `w2w` in
+`ci.yml`: `relay/`, the relay client, Chat, messaging and phone view modules of `workspace/src/orch/`, the automation
+add-on's code, the relay contracts and the flows themselves. The servers' build comes from a cache that only a run
+on develop writes, so the push to develop that changes the relay path runs the job too. The phone walk in the iOS
+Simulator stays nightly and by hand (`w2w-phone.yml`). With `group_check = local` such a group is checked on GitHub
+(`W2W` in `scripts/ci_light.py`). The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
 process or path code), the page smoke, the add-on suites and click-throughs, clock, relay, publish and transcription.
 
 Before a group is pushed the merge queue runs `python scripts/ci_light.py --rules` (the whole-tree checks above that
@@ -85,6 +92,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | Windows install as a standard user | | with the Windows parts ¹ | runs | runs | required, in the release check |
 | CLI smoke, Windows + macOS | required (R3.4) | required, always | | | required |
 | e2e smoke (5 minutes) | required (R3.4) | required, always | | | required |
+| workspace-to-workspace flows MSG-A to MSG-G on a local relay (`e2e-w2w` workflow, one job, about 6 minutes; ORCH-2552) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
 | add-on suites | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | page smoke (Focus and Insights pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | (ORCH-1118 q6) | required, always | runs, also when proven (ORCH-1457) | | required |
 | dashboard click-throughs | in light (changed add-ons only) | required, always | runs unless proven | | required |
@@ -209,6 +217,15 @@ ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
 - **The phone suite stays on GitHub's Mac** (owner 23 Nov, after the trial): on this Mac's runner the phone build
   and UI tests did not finish in 75 minutes (GitHub: 45-48) and held the one runner and the xcodebuild lock that
   helpers' phone builds need, so the `mobile` job never follows the route.
+  GitHub's Mac has 3 cores and 7 GB: a simulator's first start fills that for about ten minutes, and UI queries
+  timed out in that time (ORCH-2572). So the job starts the simulator before the build and starts the tests when
+  the load is falling (at most 8 minutes of waiting). A red run keeps `mobile-red-run`: the full log, the machine's
+  load (`load.txt`), the result bundle and, when the app's main thread was busy, what the app was doing (`app-busy-*.txt`).
+- **The phone suite by hand**: `gh workflow run mobile.yml --ref <branch>` runs the full suite on a branch;
+  `-f only="OrchMobileUITests/<Class>" -f iterations=20` runs the named tests that often and stops at the first
+  failure (to hunt a flaky test).
+  `-f quarantined=true` also runs the quarantined phone tests (now: the ticket chat attachments test, whose app
+  hang after "Send photo" is not found yet, ORCH-2572).
 
 - **Only trusted runs**: a push to develop, the nightly run, a manual run and a release pull request (into main, from
   a branch of this repository). Pull requests into develop, merge queue groups and every pull request from a fork

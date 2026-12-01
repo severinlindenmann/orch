@@ -216,7 +216,32 @@ async fn health_ok(st: &State, port: u16, path: &str) -> bool {
     }
 }
 
-/// Starts the process under `key` and waits for the health check. Err = log tail.
+/// A deploy refusal: says the old version is still running only when there is one.
+fn kept(msg: &str, old: bool) -> String {
+    if old {
+        format!("{msg} The old version is still running.")
+    } else {
+        msg.to_string()
+    }
+}
+
+/// Why a start failed: `ended` = the process stopped by itself before it answered (else it ran but
+/// never answered in time); `log` = the tail of its log, led by a plain line when it ended.
+struct StartFail {
+    ended: bool,
+    log: String,
+}
+
+impl From<&str> for StartFail {
+    fn from(log: &str) -> Self {
+        StartFail {
+            ended: false,
+            log: log.into(),
+        }
+    }
+}
+
+/// Starts the process under `key` and waits for the health check.
 async fn start_and_check(
     st: &State,
     key: &str,
@@ -225,13 +250,16 @@ async fn start_and_check(
     m: &Manifest,
     port: u16,
     poll_ms: u64,
-) -> Result<(), String> {
+) -> Result<(), StartFail> {
     let image = if m.stack == "docker" {
         let v = vdir_of(st, name, dir).ok_or("no version folder")?;
         Some(
             crate::runner::ensure_image(name, &v, dir, st.cfg.build_secs)
                 .await
-                .ok_or("The app's image could not be built.")?,
+                .ok_or_else(|| StartFail {
+                    ended: false,
+                    log: "The app's image could not be built.".into(),
+                })?,
         )
     } else {
         None
@@ -249,34 +277,68 @@ async fn start_and_check(
         env: Vec::new(),
         env_file: None,
     };
-    spec.env = crate::appenv::for_process(&st.cfg, name);
-    if crate::runner::sandboxed() || container_mode() {
-        // systemd / the engine client read the values from a private file: none on a command line,
-        // and none in the engine client's own environment (where a name could change its settings)
-        spec.env_file = crate::appenv::write_env_file(&st.cfg, name, &spec.env, container_mode())
-            .map_err(|_| "The app's variables could not be prepared.".to_string())?;
-    }
-    st.runner
-        .spawn(key, &spec)
-        .await
-        .map_err(|e| e.to_string())?;
+    spec.env = crate::appenv::for_process(&st.cfg, name).map_err(|e| StartFail {
+        ended: false,
+        log: e,
+    })?;
+    // systemd / the engine client read the values from a private file: none on a command line, and none in
+    // the engine client's own environment (where a name could change its settings). ORCH-2590: the file of
+    // this start only, held until this function returns (any outcome) and then removed: no plain value stays
+    // on disk while the app runs
+    let _env_file = if crate::runner::sandboxed() || container_mode() {
+        let f = crate::appenv::write_env_file(&st.cfg, name, &spec.env, container_mode()).map_err(
+            |_| StartFail {
+                ended: false,
+                log: "The app's variables could not be prepared.".into(),
+            },
+        )?;
+        spec.env_file = f.as_ref().map(|f| f.path().to_path_buf());
+        f
+    } else {
+        None
+    };
+    st.runner.spawn(key, &spec).await.map_err(|e| StartFail {
+        ended: false,
+        log: e.to_string(),
+    })?;
+    let started = Instant::now();
     let deadline = Instant::now() + Duration::from_secs(st.cfg.health_secs);
     let path = m.health.clone().unwrap_or_else(|| "/".into());
+    let mut ended = None;
     loop {
         if !st.runner.is_alive(key) {
+            ended = Some(st.runner.exit_code(key));
             break;
         }
         if health_ok(st, port, &path).await {
             return Ok(());
         }
         if Instant::now() > deadline {
+            if !st.runner.is_alive(key) {
+                ended = Some(st.runner.exit_code(key));
+            }
             break;
         }
         tokio::time::sleep(Duration::from_millis(poll_ms)).await;
     }
+    let secs = started.elapsed().as_secs();
     st.runner.stop(key).await;
     let log = std::fs::read_to_string(st.cfg.log_path(name)).unwrap_or_default();
-    Err(util::tail(&log, 4000))
+    let mut out = util::tail(&log, 4000);
+    if let Some(code) = &ended {
+        let code = code.as_deref().unwrap_or("no exit code");
+        let quiet = if log.trim().is_empty() {
+            " It wrote nothing to its log."
+        } else {
+            ""
+        };
+        out =
+            format!("The app stopped by itself {secs} s after it started ({code}).{quiet}\n{out}");
+    }
+    Err(StartFail {
+        ended: ended.is_some(),
+        log: out,
+    })
 }
 
 /// One workspace's place in `State::deploys`, given back when its deploy task ends.
@@ -430,7 +492,7 @@ async fn deploy_inner(
             return Err(ApiError::new(
                 422,
                 "test_failed",
-                "Building the app's image failed. The old version is still running.",
+                kept("Building the app's image failed.", existing.is_some()),
             )
             .with_output(util::tail(&out, 4000)));
         }
@@ -458,7 +520,10 @@ async fn deploy_inner(
             return Err(ApiError::new(
                 422,
                 "test_failed",
-                "Installing the app's requirements failed. The old version is still running.",
+                kept(
+                    "Installing the app's requirements failed.",
+                    existing.is_some(),
+                ),
             )
             .with_output(util::tail(&out, 4000)));
         }
@@ -482,7 +547,7 @@ async fn deploy_inner(
             return Err(ApiError::new(
                 422,
                 "test_failed",
-                "The app's test failed. The old version is still running.",
+                kept("The app's test failed.", existing.is_some()),
             )
             .with_output(util::tail(&out, 4000)));
         }
@@ -492,19 +557,21 @@ async fn deploy_inner(
     let mut port = 0;
     if m.stack != "static" {
         port = choose_port(st)?;
-        if let Err(out) =
-            start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await
+        if let Err(f) = start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await
         {
-            return Err(ApiError::new(
-                422,
-                "health_failed",
-                if container_mode() {
-                    "The app did not answer its health check. Does the app listen on $HOST (not 127.0.0.1)? The old version is still running."
-                } else {
-                    "The app did not answer its health check. The old version is still running."
-                },
-            )
-            .with_output(out));
+            let why = if f.ended && m.stack == "docker" {
+                "The app stopped by itself before it answered its health check: check that the image runs your server."
+            } else if f.ended {
+                "The app stopped by itself before it answered its health check."
+            } else if container_mode() {
+                "The app did not answer its health check. Does the app listen on $HOST (not 127.0.0.1)?"
+            } else {
+                "The app did not answer its health check."
+            };
+            return Err(
+                ApiError::new(422, "health_failed", kept(why, existing.is_some()))
+                    .with_output(f.log),
+            );
         }
     }
     std::fs::create_dir_all(&data_dir)?;
@@ -576,7 +643,8 @@ async fn deploy_inner(
     }
     Ok(json!({
         "name": name,
-        "url": app_url(st, &m.reach, name),
+        "url": app_url(st, &m.reach, name, &w.id),
+        "stable_url": stable_url(st, &row),
         "status": "running",
         "expires_at": expires_at,
         "view_token": view_token,
@@ -669,8 +737,13 @@ fn is_awake(st: &State, a: &AppRow) -> bool {
     a.status != "stopped" && (a.stack == "static" || st.runner.is_alive(&a.name))
 }
 
-/// The address of an app on the listener it is served on.
-fn app_url(st: &State, reach: &str, name: &str) -> String {
+/// The address of an app on the listener it is served on (its own host name when the operator gave it one).
+fn app_url(st: &State, reach: &str, name: &str, workspace: &str) -> String {
+    if reach == "public" {
+        if let Some(h) = st.cfg.host_of(name, workspace) {
+            return format!("{}://{h}", host_scheme(st));
+        }
+    }
     let base = match (reach, &st.cfg.private_url) {
         ("private", Some(u)) => u,
         _ => &st.cfg.public_url,
@@ -678,19 +751,36 @@ fn app_url(st: &State, reach: &str, name: &str) -> String {
     format!("{base}/a/{name}")
 }
 
+/// ORCH-2638: the stable `~<cap>` address of an open private-network app, where its pages, phones and scripts
+/// reach it directly (the plain address only redirects a GET there). Other apps have none.
+fn stable_url(st: &State, a: &AppRow) -> Option<String> {
+    if !(a.public && a.reach == "private") {
+        return None;
+    }
+    let base = st.cfg.private_url.as_ref()?;
+    Some(format!("{base}/a/{}/~{}/", a.name, app_cap(st, a)?))
+}
+
 pub fn app_json(st: &State, a: &AppRow) -> Value {
     json!({
         "name": a.name, "stack": a.stack, "store": a.store, "public": a.public,
         "reach": a.reach, "auth": !a.public,
-        "status": status_of(st, a), "awake": is_awake(st, a), "url": app_url(st, &a.reach, &a.name),
+        "status": status_of(st, a), "awake": is_awake(st, a), "url": app_url(st, &a.reach, &a.name, &a.workspace),
+        "stable_url": stable_url(st, a),
         "expires_at": a.expires_at, "updated_at": a.updated_at,
     })
 }
 
 /// The app's own variables (ORCH-2484): names and set times only, never values.
-pub fn env_names(st: &State, name: &str) -> Value {
-    let v = crate::appenv::load(&st.cfg, name);
-    json!({"name": name, "vars": crate::appenv::names(&v)})
+pub fn env_names(st: &State, name: &str) -> ApiResult<Value> {
+    let v = crate::appenv::load(&st.cfg, name).map_err(env_unreadable)?;
+    Ok(json!({"name": name, "vars": crate::appenv::names(&v)}))
+}
+
+/// The variables of an app cannot be opened (no key, another key, a broken file): the plain sentence, no value.
+fn env_unreadable(e: String) -> ApiError {
+    tracing::error!("app variables of an app cannot be read: {e}");
+    ApiError::new(500, "env_unreadable", e)
 }
 
 /// Sets and removes variables in one go (all or nothing), then restarts a running app so it sees them.
@@ -708,7 +798,12 @@ pub async fn env_change(
     let a = db::get_app(&st.db.lock().unwrap(), name)?
         .filter(|a| a.workspace == w.id)
         .ok_or_else(|| ApiError::not_found("No such app."))?;
-    let mut v = crate::appenv::load(&st.cfg, name);
+    // a file that cannot be opened any more (lost key) is only ever replaced as a whole, never merged into
+    let mut v = match crate::appenv::load(&st.cfg, name) {
+        Ok(v) => v,
+        Err(_) if replace => crate::appenv::Vars::default(),
+        Err(e) => return Err(env_unreadable(e)),
+    };
     crate::appenv::change(&mut v, set, unset, replace, &util::now()).map_err(ApiError::invalid)?;
     crate::appenv::save(&st.cfg, name, &v)
         .map_err(|_| ApiError::internal("The variables could not be saved."))?;
@@ -922,7 +1017,8 @@ fn cookie_value(req: &Request, cname: &str) -> Option<String> {
 
 /// Every response under /a/<name>/ is sandboxed: the page gets an opaque origin, so one app's
 /// script can never read another app's pages (all apps share one origin). Never add
-/// `allow-same-origin` or `allow-top-navigation`; there is deliberately no opt-out.
+/// `allow-same-origin` or `allow-top-navigation`; there is deliberately no opt-out here. An app with its own
+/// host name (ORCH-2646, operator only) has its own origin and is served by `serve_host` without it.
 const APP_CSP: &str = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
 
 /// Not expired and not paused: only then does any CORS answer or capability count.
@@ -1000,6 +1096,9 @@ fn sanitize_proxied(resp: &mut Response, app: &AppRow) {
 }
 
 async fn handle(st: State, name: String, rest: String, req: Request) -> Response {
+    if let Some(r) = moved_to_own_host(&st, &name, &req) {
+        return r;
+    }
     let origin_null = req
         .headers()
         .get(header::ORIGIN)
@@ -1033,9 +1132,13 @@ async fn handle(st: State, name: String, rest: String, req: Request) -> Response
             header::ACCESS_CONTROL_ALLOW_METHODS,
             "GET, POST, PUT, PATCH, DELETE".parse().unwrap(),
         );
+        // authorization: an app's own Bearer key (its sign-in), set by the page's script; the browser
+        // never adds it by itself, and orch keys and Basic/Digest are dropped before the app (app_authorization)
         h.insert(
             header::ACCESS_CONTROL_ALLOW_HEADERS,
-            "content-type, accept, x-requested-with".parse().unwrap(),
+            "content-type, accept, x-requested-with, authorization"
+                .parse()
+                .unwrap(),
         );
         h.insert(header::ACCESS_CONTROL_MAX_AGE, "600".parse().unwrap());
         r
@@ -1257,7 +1360,270 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
     if app.stack == "static" {
         return serve_static(&app, &rest).await;
     }
-    proxy(&st, &app, &rest, &query, req).await
+    proxy(&st, &app, &rest, &query, req, false).await
+}
+
+// ---------- apps on their own host name (ORCH-2646) ----------
+
+/// Cookie that holds a private app's capability on its own host (host-only, never sent to the app).
+const HOST_COOKIE: &str = "orch_app";
+
+/// `https` unless the server itself runs on plain http (tests, a local try-out).
+fn host_scheme(st: &State) -> &'static str {
+    if st.cfg.public_url.starts_with("http://") {
+        "http"
+    } else {
+        "https"
+    }
+}
+
+/// The old address `/a/<name>/...` of an app that has its own host name: a temporary redirect there,
+/// keeping the rest of the path and the query (a `~<cap>` or a token is redeemed on the host).
+fn moved_to_own_host(st: &State, name: &str, req: &Request) -> Option<Response> {
+    let app = visible(
+        db::get_app(&st.db.lock().unwrap(), name).ok().flatten(),
+        req,
+    )?;
+    if app.reach != "public" {
+        return None;
+    }
+    let host = st.cfg.host_of(&app.name, &app.workspace)?;
+    // the path as the browser sent it (still percent-encoded), minus `/a/<name>`
+    let raw = req.uri().path();
+    let after = raw
+        .strip_prefix("/a/")
+        .and_then(|r| r.find('/').map(|i| &r[i + 1..]))
+        .unwrap_or("");
+    let q = req
+        .uri()
+        .query()
+        .map(|q| format!("?{q}"))
+        .unwrap_or_default();
+    let loc = format!("{}://{host}/{after}{q}", host_scheme(st));
+    Some(
+        (
+            StatusCode::TEMPORARY_REDIRECT,
+            [
+                (header::LOCATION, loc),
+                (header::CACHE_CONTROL, "no-store".to_string()),
+                (header::REFERRER_POLICY, "no-referrer".to_string()),
+            ],
+        )
+            .into_response(),
+    )
+}
+
+/// Set-Cookie an app on its own host may send: any path and prefix, but host-only (no Domain, so never
+/// a cookie for the parent domain or a sibling) and never an `orch_` name.
+fn host_cookie_allowed(v: &str) -> bool {
+    let mut parts = v.split(';');
+    let cname = parts
+        .next()
+        .unwrap_or("")
+        .split('=')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    !cname.is_empty()
+        && !cname.starts_with("orch_")
+        && !parts.any(|a| {
+            a.split_once('=')
+                .map_or(a, |(k, _)| k)
+                .trim()
+                .eq_ignore_ascii_case("domain")
+        })
+}
+
+/// A private app's cookie is SameSite=Lax, and every sibling `*.<domain>` name is the same site: a write
+/// (anything but GET/HEAD/OPTIONS) is let through only when the browser says it comes from the app's own
+/// origin, or says nothing (a non-browser client).
+fn same_origin_write(req: &Request, origin: &str) -> bool {
+    use axum::http::Method;
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+        return true;
+    }
+    let h = req.headers();
+    if let Some(o) = h.get(header::ORIGIN) {
+        if o.as_bytes() != origin.as_bytes() {
+            return false;
+        }
+    }
+    h.get("sec-fetch-site")
+        .is_none_or(|v| v.as_bytes() == b"same-origin" || v.as_bytes() == b"none")
+}
+
+/// `%XX` decoded; None for a broken escape or bytes that are not UTF-8.
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(h, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// What a proxied response may not carry on an app's own host.
+fn sanitize_own_host(resp: &mut Response) {
+    let h = resp.headers_mut();
+    // its "cookies" part clears cookies of the whole registrable domain (severin.io and every sibling)
+    h.remove("clear-site-data");
+    let kept: Vec<_> = h
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter(|v| v.to_str().is_ok_and(host_cookie_allowed))
+        .cloned()
+        .collect();
+    h.remove(header::SET_COOKIE);
+    for v in kept {
+        h.append(header::SET_COOKIE, v);
+    }
+}
+
+fn not_here() -> Response {
+    crate::web::notice(
+        404,
+        "link",
+        "This app isn\u{2019}t available",
+        "Check the link or ask the sender for a new one.",
+        false,
+    )
+}
+
+/// A request on an app's own host name: the whole path belongs to the app. Its own origin, so no
+/// sandbox and no CORS answer from here; cookies and storage work. Only apps with reach public, owned by
+/// the workspace the operator named.
+pub async fn serve_host(st: State, ah: crate::config::AppHost, req: Request) -> Response {
+    let app = db::get_app(&st.db.lock().unwrap(), &ah.app)
+        .ok()
+        .flatten()
+        .filter(|a| a.workspace == ah.workspace && a.reach == "public");
+    let Some(app) = app else {
+        return not_here();
+    };
+    let query = req.uri().query().unwrap_or("").to_string();
+    let rest = req.uri().path().trim_start_matches('/').to_string();
+    let mut resp = host_inner(&st, &app, &ah.host, rest, query, req).await;
+    if !app.public {
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
+    }
+    resp
+}
+
+async fn host_inner(
+    st: &State,
+    app: &AppRow,
+    host: &str,
+    rest: String,
+    query: String,
+    req: Request,
+) -> Response {
+    if app
+        .expires_at
+        .as_deref()
+        .is_some_and(|e| e <= util::now().as_str())
+    {
+        return crate::web::notice(
+            410,
+            "clock",
+            "This app has expired",
+            "It is no longer available. Ask the owner to share it again.",
+            false,
+        );
+    }
+    let mut rest = rest;
+    if !app.public {
+        let Some(cap) = app_cap(st, app) else {
+            return private_page();
+        };
+        let origin = format!("{}://{host}", host_scheme(st));
+        if !same_origin_write(&req, &origin) {
+            return private_page();
+        }
+        // a view token in the address or an old `~<cap>` address: keep it in a host-only cookie and
+        // move to the clean address (temporary, not cached, no referrer)
+        let mut redeem = false;
+        if let Some((c, inner)) = split_cap(&rest) {
+            if !util::ct_eq(c, &cap) {
+                return private_page();
+            }
+            redeem = true;
+            rest = inner.to_string();
+        }
+        let qtoken = query
+            .split('&')
+            .find_map(|p| p.strip_prefix("token="))
+            .map(str::to_string);
+        if let Some(t) = qtoken {
+            let ok = app
+                .view_token_hash
+                .as_deref()
+                .is_some_and(|h| util::ct_eq(&util::sha256_hex(&t), h));
+            if !ok {
+                return private_page();
+            }
+            redeem = true;
+        }
+        if redeem {
+            if req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD {
+                return private_page();
+            }
+            let rest_q: Vec<&str> = query
+                .split('&')
+                .filter(|p| !p.starts_with("token=") && !p.is_empty())
+                .collect();
+            // absolute on the app's own host: a path such as `//elsewhere` stays a path here
+            let loc = format!(
+                "{origin}/{}{}",
+                rest.trim_start_matches(['/', '\\']),
+                if rest_q.is_empty() {
+                    String::new()
+                } else {
+                    format!("?{}", rest_q.join("&"))
+                }
+            );
+            let secure = if host_scheme(st) == "https" {
+                "; Secure"
+            } else {
+                ""
+            };
+            let cookie = format!("{HOST_COOKIE}={cap}; HttpOnly; SameSite=Lax; Path=/{secure}");
+            return (
+                StatusCode::FOUND,
+                [
+                    (header::LOCATION, loc),
+                    (header::SET_COOKIE, cookie),
+                    (header::CACHE_CONTROL, "no-store".to_string()),
+                    (header::REFERRER_POLICY, "no-referrer".to_string()),
+                ],
+            )
+                .into_response();
+        }
+        match cookie_value(&req, HOST_COOKIE) {
+            Some(c) if util::ct_eq(&c, &cap) => {}
+            _ => return private_page(),
+        }
+    }
+    if app.status == "stopped" {
+        return paused_page();
+    }
+    if app.stack == "static" {
+        // files by their decoded names, as under /a/<name>/ (serve_static refuses `..` and dot names after this)
+        let Some(path) = percent_decode(&rest) else {
+            return text(404, "Not found.");
+        };
+        return serve_static(app, &path).await;
+    }
+    proxy(st, app, &rest, &query, req, true).await
 }
 
 const HOP_BY_HOP: [&str; 8] = [
@@ -1271,7 +1637,26 @@ const HOP_BY_HOP: [&str; 8] = [
     "upgrade",
 ];
 
-async fn proxy(st: &State, app: &AppRow, rest: &str, query: &str, req: Request) -> Response {
+/// True when an app may receive this Authorization value: a `Bearer` value (an API key its phone app
+/// sends) that holds none of this server's own keys (workspace `orp_`, app view `apv_`, in any case).
+/// Basic and Digest never pass: a browser keeps those per origin, and every app shares this origin, so
+/// one app could ask for another app's saved login.
+fn app_authorization(v: &axum::http::HeaderValue) -> bool {
+    let Ok(s) = v.to_str() else {
+        return false;
+    };
+    let low = s.to_ascii_lowercase();
+    low.starts_with("bearer ") && !low.contains("orp_") && !low.contains("apv_")
+}
+
+async fn proxy(
+    st: &State,
+    app: &AppRow,
+    rest: &str,
+    query: &str,
+    req: Request,
+    own_host: bool,
+) -> Response {
     // WebSockets are not forwarded (the proxy speaks plain HTTP request/response)
     if req.headers().contains_key(header::UPGRADE) {
         return crate::web::notice(
@@ -1330,7 +1715,7 @@ async fn proxy(st: &State, app: &AppRow, rest: &str, query: &str, req: Request) 
         if k == header::HOST
             || HOP_BY_HOP.contains(&n)
             || k == header::COOKIE
-            || k == header::AUTHORIZATION
+            || (k == header::AUTHORIZATION && !app_authorization(v))
             || n.starts_with("x-orch-")
         {
             continue;
@@ -1349,7 +1734,8 @@ async fn proxy(st: &State, app: &AppRow, rest: &str, query: &str, req: Request) 
                 .map(|s| s.trim().to_string())
                 .collect::<Vec<_>>()
         })
-        .filter(|c| !c.is_empty() && !c.starts_with("orch_app_") && !c.starts_with("orch_admin="))
+        // orch's own cookies (private-app tokens and caps, admin) never reach the app
+        .filter(|c| !c.is_empty() && !c.starts_with("orch_"))
         .collect();
     if !others.is_empty() {
         b = b.header(header::COOKIE, others.join("; "));
@@ -1360,7 +1746,11 @@ async fn proxy(st: &State, app: &AppRow, rest: &str, query: &str, req: Request) 
     match st.http.request(r).await {
         Ok(resp) => {
             let mut resp = resp.map(Body::new);
-            sanitize_proxied(&mut resp, app);
+            if own_host {
+                sanitize_own_host(&mut resp);
+            } else {
+                sanitize_proxied(&mut resp, app);
+            }
             // the request stays in flight until the body is done (SSE, long downloads)
             match guard {
                 Some(g) => resp.map(|b| Body::new(Guarded { inner: b, _g: g })),
@@ -1619,8 +2009,8 @@ async fn wake(st: &State, name: &str) -> Result<AppRow, Box<Response>> {
     };
     let dir = PathBuf::from(&row.code_dir);
     let key = format!("{name}~wake");
-    if let Err(log) = start_and_check(st, &key, name, &dir, &m, port, 25).await {
-        return Err(wake_fail(st, name, log));
+    if let Err(f) = start_and_check(st, &key, name, &dir, &m, port, 25).await {
+        return Err(wake_fail(st, name, f.log));
     }
     // commit: still the same app, still asleep, not stopped/deleted/redeployed meanwhile
     let _g = st.app_lock.lock().await;

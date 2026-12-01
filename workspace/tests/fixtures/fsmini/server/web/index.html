@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sevi + Viki unterwegs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../lib/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="owner" hidden>
+  <span id="ownerText"></span>
+  <span class="grow"></span>
+  <span class="seg" id="asSeg" role="group" aria-label="Ansehen als"><span class="lbl">Ansehen als</span><button data-as="public">Öffentlich</button><button data-as="guest">Gast</button></span>
+  <button id="syncBtn" class="btn dark">Synchronisieren</button>
+</div>
+
+<div id="map"></div>
+
+<div id="mock">
+  <button id="mockBtn" aria-haspopup="true" aria-expanded="false">Mockup</button>
+  <div id="mockMenu" hidden>
+    <a href="../index.html">Übersicht</a>
+    <button id="mLocal"></button>
+    <button id="mReset">Zurücksetzen</button>
+  </div>
+</div>
+
+<div id="ctl">
+  <button id="replay" class="round" aria-label="Route abspielen" title="Route abspielen"></button>
+  <button id="fit" class="btn light" title="Ganze Route"></button>
+</div>
+
+<div id="scrub" aria-label="Zeitleiste"><div id="scrubTrack"><i id="scrubFill"></i><b id="scrubHandle" tabindex="0" role="slider" aria-label="Tag"></b><span id="scrubTip"></span></div></div>
+
+<aside id="panel">
+  <header id="phead">
+    <div id="grab" aria-hidden="true"><i></i></div>
+    <div class="trow">
+      <h1 id="title"></h1>
+      <div class="tools">
+        <div id="langSeg" class="seg" role="group" aria-label="Sprache"><button data-l="de">DE</button><button data-l="en">EN</button><button data-l="hu">HU</button></div>
+        <button id="acc" class="btn light"></button>
+      </div>
+    </div>
+    <div class="sub"><span id="range"></span><span id="dayno"></span></div>
+    <div id="now"></div>
+    <nav id="tabs" role="tablist"><button data-t="days">Tage</button><button data-t="budget">Budget</button><button data-t="trips">Reisen</button></nav>
+  </header>
+  <div id="pbody"></div>
+</aside>
+
+<div id="veil" hidden></div>
+<div id="sheet" role="dialog" aria-modal="true" hidden></div>
+<div id="lb" hidden></div>
+
+<script>window.MINI_ROOT='../';</script>
+<script src="../lib/leaflet.js"></script>
+<script src="../lib/topojson-client.min.js"></script>
+<script src="../lib/icons.js"></script>
+<script src="kit.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

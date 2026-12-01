@@ -601,7 +601,12 @@
     }
     // past 80% of a limit, with the fix: the same line `orch usage list` prints; the stronger boxes above already say it
     if (m.near && !m.all_at_limit && !(m.waiting || []).length) {
-      parts.push(h('div', {className: 'banner attn', role: 'status', 'data-near': ''}, h('p', {className: 'grow', text: m.near})));
+      // ORCH-2522: a limit of its own gets a button, never a typed command; the CLI line keeps the command
+      const fix = m.near_fix;
+      const text = fix ? m.near.replace(/ Fix: .*$/, '') : m.near;
+      parts.push(h('div', {className: 'banner attn', role: 'status', 'data-near': ''}, h('p', {className: 'grow', text}),
+        fix ? h('button', {className: 'btn', type: 'button', 'data-near-fix': '', text: 'Raise it to ' + fix.value,
+          onclick: e => act('limit', fix.account + ':' + fix.period + ':' + fix.value, e.currentTarget)}) : null));
     }
     if (m.flapping) {
       parts.push(h('div', {className: 'banner attn', role: 'alert'}, h('div', {className: 'grow'},

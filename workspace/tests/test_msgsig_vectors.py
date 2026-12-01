@@ -106,6 +106,21 @@ def test_msgsig_relay_gate(case):
     assert got == case["expect_relay"], case["note"]
 
 
+@pytest.mark.parametrize("case", VEC["whole_numbers"]["e6"], ids=lambda c: c["value"])
+def test_msgsig_whole_millionths_read_back(case):
+    """Numbers with a fraction (msgsig.md): the workspace only reads; a phone writes. What it reads is the
+    value to the nearest millionth, and only from a whole number."""
+    got = msgsig.from_e6(case["e6"])
+    assert got == case["e6"] / 1_000_000
+    assert abs(got - float(case["value"])) <= 0.5e-6 + 1e-12
+    assert round(got * 1_000_000) == case["e6"], "read and written again it is the same whole number"
+
+
+@pytest.mark.parametrize("bad", [1.0, 47050200.5, "47050200", True, None, [1], 2**53])
+def test_msgsig_whole_millionths_refuse_anything_but_a_whole_number(bad):
+    assert msgsig.from_e6(bad) is None
+
+
 def test_msgsig_wycheproof():
     wrong = []
     for t in VEC["wycheproof"]["cases"]:

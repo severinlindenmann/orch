@@ -75,7 +75,7 @@ def test_a_long_answer_carries_the_helpers_own_short_line(proj, run, new_ticket,
     [line] = _chat_lines(proj, tid)
     assert line["text"] == long and line["summary"] == "Poster first, then the mail."
     code, out, err = run("chat", "reply", "Short.", "--ticket", tid, "--summary", "x" * 201)
-    assert code == 2 and "1 to 200 characters" in out + err
+    assert code == 2 and "at most 200" in out + err
     assert len(_chat_lines(proj, tid)) == 1
     code, out, err = run("chat", "reply", "No short line.", "--ticket", tid)
     assert code == 0 and "summary" not in _chat_lines(proj, tid)[-1]

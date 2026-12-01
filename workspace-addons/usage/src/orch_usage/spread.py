@@ -64,7 +64,7 @@ def _num(v) -> float | None:
 
 def _amount(v: float, unit: str) -> str:
     text = f"{v:.2f}".rstrip("0").rstrip(".")
-    return f"${text}" if unit == "$" else f"{text} %"
+    return f"${text}" if unit == "$" else f"{text}%"
 
 
 def skipped(acc: dict) -> str | None:

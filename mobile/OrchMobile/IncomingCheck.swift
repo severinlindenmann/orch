@@ -16,16 +16,17 @@ enum IncomingCheck {
     }
 
     static func check(_ m: TextMessage, me: String, accepted: [String: [[UInt8]]], hints: [String: [UInt8]],
-                      nowMs: Int64 = MessageSigner.nowMs(), seen: Set<[String]> = []) -> Verdict {
-        shown(m, me: me, accepted: accepted, hints: hints, nowMs: nowMs, seen: seen).0
+                      nowMs: Int64 = MessageSigner.nowMs(), seen: Set<[String]> = [], signedOnly: Bool = false) -> Verdict {
+        shown(m, me: me, accepted: accepted, hints: hints, nowMs: nowMs, seen: seen, signedOnly: signedOnly).0
     }
 
     /// The check plus the copy to show (ORCH-1296, design section 7): for a signed message it is rebuilt from the
-    /// signed bytes, never from the relay's JSON fields; an unsigned one (until the hard cut) stays as it came.
+    /// signed bytes, never from the relay's JSON fields; an unsigned one stays as it came, and is refused once
+    /// this phone's "Accepted workspaces only" is on (`signedOnly`).
     static func shown(_ m: TextMessage, me: String, accepted: [String: [[UInt8]]], hints: [String: [UInt8]],
-                      nowMs: Int64 = MessageSigner.nowMs(), seen: Set<[String]> = []) -> (Verdict, TextMessage?) {
+                      nowMs: Int64 = MessageSigner.nowMs(), seen: Set<[String]> = [], signedOnly: Bool = false) -> (Verdict, TextMessage?) {
         let (v, s) = SignedCheck.run(envelope: m.envelope?.wire, from: m.from, id: m.id, type: m.type, me: me,
-                                     accepted: accepted, hints: hints, nowMs: nowMs, seen: seen)
+                                     accepted: accepted, hints: hints, nowMs: nowMs, seen: seen, signedOnly: signedOnly)
         switch v {
         case .unsigned: return (v, m)
         case .refused: return (v, nil)
@@ -36,9 +37,9 @@ enum IncomingCheck {
     }
 
     static func shown(_ q: QuestionMessage, me: String, accepted: [String: [[UInt8]]], hints: [String: [UInt8]],
-                      nowMs: Int64 = MessageSigner.nowMs()) -> (Verdict, QuestionMessage?) {
+                      nowMs: Int64 = MessageSigner.nowMs(), signedOnly: Bool = false) -> (Verdict, QuestionMessage?) {
         let (v, s) = SignedCheck.run(envelope: q.envelope?.wire, from: q.from, id: q.id, type: q.type, me: me,
-                                     accepted: accepted, hints: hints, nowMs: nowMs)
+                                     accepted: accepted, hints: hints, nowMs: nowMs, signedOnly: signedOnly)
         switch v {
         case .unsigned: return (v, q)
         case .refused: return (v, nil)

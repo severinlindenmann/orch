@@ -86,7 +86,7 @@
     },
     "anchor": {
       "type": "object", "additionalProperties": false, "required": ["type"],
-      "description": "Where a pin sits. html: CSS selector and/or quoted text of the element, plus the vertical scroll offset in CSS px at viewport width viewport_w. pdf: page (from 1) and x/y. image: x/y. x and y are fractions 0..1 of the page or image width and height, from the top-left corner.",
+      "description": "Where a pin sits. html: CSS selector and/or quoted text of the element, plus the vertical scroll offset in CSS px at viewport width viewport_w. pdf: page (from 1) and the spot. image: the spot. The spot is x_e6 and y_e6: millionths (0..1000000) of the page or image width and height, from the top-left corner; whole numbers (msgsig.md, Numbers with a fraction). An older phone sends x and y (fractions 0..1) instead, unsigned; never both forms.",
       "properties": {
         "type": { "enum": ["html", "pdf", "image"] },
         "selector": { "type": "string", "minLength": 1, "maxLength": 500 },
@@ -95,12 +95,22 @@
         "viewport_w": { "type": "integer", "minimum": 1 },
         "page": { "type": "integer", "minimum": 1 },
         "x": { "type": "number", "minimum": 0, "maximum": 1 },
-        "y": { "type": "number", "minimum": 0, "maximum": 1 }
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "x_e6": { "$ref": "#/$defs/part_e6" },
+        "y_e6": { "$ref": "#/$defs/part_e6" }
       },
       "allOf": [
-        { "if": { "properties": { "type": { "const": "html" } } }, "then": { "anyOf": [{ "required": ["selector"] }, { "required": ["quote"] }], "not": { "anyOf": [{ "required": ["page"] }, { "required": ["x"] }, { "required": ["y"] }] } } },
-        { "if": { "properties": { "type": { "const": "pdf" } } }, "then": { "required": ["page", "x", "y"] } },
-        { "if": { "properties": { "type": { "const": "image" } } }, "then": { "required": ["x", "y"], "not": { "required": ["page"] } } }
+        { "if": { "properties": { "type": { "const": "html" } } }, "then": { "anyOf": [{ "required": ["selector"] }, { "required": ["quote"] }], "not": { "anyOf": [{ "required": ["page"] }, { "required": ["x"] }, { "required": ["y"] }, { "required": ["x_e6"] }, { "required": ["y_e6"] }] } } },
+        { "if": { "properties": { "type": { "const": "pdf" } } }, "then": { "required": ["page"], "allOf": [{ "$ref": "#/$defs/spot" }] } },
+        { "if": { "properties": { "type": { "const": "image" } } }, "then": { "allOf": [{ "$ref": "#/$defs/spot" }], "not": { "required": ["page"] } } }
+      ]
+    },
+    "part_e6": { "type": "integer", "minimum": 0, "maximum": 1000000, "description": "A part of a whole in millionths: 0 = 0, 1000000 = 1 (msgsig.md, Numbers with a fraction)." },
+    "spot": {
+      "description": "A spot on a page or picture in exactly one form: x_e6 and y_e6 (whole millionths), or x and y (fractions 0..1, older phones, unsigned).",
+      "oneOf": [
+        { "required": ["x_e6", "y_e6"], "not": { "anyOf": [{ "required": ["x"] }, { "required": ["y"] }] } },
+        { "required": ["x", "y"], "not": { "anyOf": [{ "required": ["x_e6"] }, { "required": ["y_e6"] }] } }
       ]
     },
     "team": {
@@ -145,7 +155,7 @@
               "name": { "type": "string", "minLength": 1, "maxLength": 255, "description": "As the phone says, unchecked. The workspace cleans it before using it as a file name (no / or \\, no leading dots, no control characters)." },
               "size": { "type": "integer", "minimum": 1, "maximum": 26214400 },
               "mime": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.+-]{0,63}/[a-z0-9][a-z0-9.+-]{0,63}$", "description": "As the phone says, unchecked (the relay serves every blob as application/octet-stream); a hint only, never trusted." },
-              "duration": { "type": "number", "minimum": 0, "maximum": 3600, "description": "Seconds, voice only." }
+              "duration": { "type": "number", "minimum": 0, "maximum": 3600, "description": "Seconds, voice only. Newer phones write whole seconds (msgsig.md, Numbers with a fraction)." }
             }
           }
         },
@@ -160,13 +170,19 @@
           }
         },
         "location": {
-          "type": "object", "additionalProperties": false, "required": ["lat", "lon"],
-          "description": "A current location, sent once (not live).",
+          "type": "object", "additionalProperties": false,
+          "description": "A current location, sent once (not live), in exactly one form: lat_e6 and lon_e6 (whole millionths of a degree; msgsig.md, Numbers with a fraction), or lat and lon (degrees, older phones, unsigned).",
+          "oneOf": [
+            { "required": ["lat_e6", "lon_e6"], "not": { "anyOf": [{ "required": ["lat"] }, { "required": ["lon"] }] } },
+            { "required": ["lat", "lon"], "not": { "anyOf": [{ "required": ["lat_e6"] }, { "required": ["lon_e6"] }] } }
+          ],
           "properties": {
             "lat": { "type": "number", "minimum": -90, "maximum": 90 },
             "lon": { "type": "number", "minimum": -180, "maximum": 180 },
+            "lat_e6": { "type": "integer", "minimum": -90000000, "maximum": 90000000 },
+            "lon_e6": { "type": "integer", "minimum": -180000000, "maximum": 180000000 },
             "label": { "type": "string", "minLength": 1, "maxLength": 200 },
-            "accuracy_m": { "type": "number", "minimum": 0 }
+            "accuracy_m": { "type": "number", "minimum": 0, "description": "Metres. Newer phones write whole metres." }
           }
         },
         "feedback": { "$ref": "#/$defs/feedback" },
@@ -333,7 +349,9 @@
                 "size": { "type": "integer", "minimum": 1, "maximum": 26214400 },
                 "mime": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.+-]{0,63}/[a-z0-9][a-z0-9.+-]{0,63}$" },
                 "duration": { "type": "number", "minimum": 0, "maximum": 600, "description": "Seconds, voice only." } } } },
-            "pins": { "type": "array", "maxItems": 30, "items": { "type": "object", "additionalProperties": false, "required": ["n", "x", "y"], "properties": {
+            "pins": { "type": "array", "maxItems": 30, "items": { "type": "object", "additionalProperties": false, "required": ["n"], "allOf": [{ "$ref": "#/$defs/spot" }], "properties": {
+              "x_e6": { "$ref": "#/$defs/part_e6" },
+              "y_e6": { "$ref": "#/$defs/part_e6" },
               "n": { "type": "integer", "minimum": 1, "maximum": 999 },
               "on": { "allOf": [{ "$ref": "#/$defs/card_opt_text" }], "maxLength": 120, "description": "Which preview the pin is on (a card_files name, \"preview\", or an option id)." },
               "x": { "type": "number", "minimum": 0, "maximum": 1 },

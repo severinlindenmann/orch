@@ -2025,9 +2025,11 @@ def run(args: argparse.Namespace) -> None:
                 else None,
                 from_ticket=_asking_ticket(root),
             )
+        lone = False
         if card:
             pass
         elif args.phone:
+            lone = relay.no_phone(root, check=True)  # ORCH-2550: before the send, so its log says the same
             cli_clients.send_phone_question(root, t["id"], q, args.preview, args.scope)
         elif mobile_mode.question_to_phone(root, t["id"], os.environ.get("ORCH_TICKET")):
             # Mobile mode, or a ticket from the phone (or one its agent made): also to the phone
@@ -2038,6 +2040,7 @@ def run(args: argparse.Namespace) -> None:
             q,
             f"Asked {q['id']}" + (f" on {q['check']}" if q.get("check") else "") + f", waiting. {t['title']} "
             "is now waiting for an answer."
+            + ("\n" + relay.NO_PHONE.format("question") if lone else "")
             + (
                 "\nHint: the question holds an orch command. A person copies or runs it in one click on "
                 'a run card: orch ask <id> "<question>" --run "<command>" (then take this one back).'
@@ -2070,6 +2073,11 @@ def run(args: argparse.Namespace) -> None:
         who = tickets.acting_by(args)
         if who.startswith("agent:") and relay.asked_to_phones(root, args.id, args.question):
             raise Refused("This question was sent to the phones. Only a human answers it.")
+        if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:request":
+            # ORCH-2575: whether a workspace's new request is worked on here is the person's call
+            raise Refused(
+                "This new request from another workspace waits for your person's OK. Only they answer it."
+            )
         # ORCH-582: a draft is answered only with the signed-in dashboard's one-time person grant
         granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
         person = ownerpick.is_draft_card(shown_q) and granted

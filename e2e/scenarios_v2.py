@@ -951,6 +951,10 @@ def f4_type_into_the_terminal(e):
     _focus_on(w)
     r = w.j("run", "start", tid, "--mode", "live")
     check(r["mode"] == "live", f"live start: {r}")
+    # The agent says idle as it starts, but orch types the start notice only once the screen is calm (runs_live
+    # CALM_SECONDS): keys typed before it read the task can land on the notice's own line and be lost (ORCH-2697,
+    # nightly 1 Dec). Wait until the task was read and the agent is idle again, as V2-L1 does.
+    check(wait_for(lambda: w.lines("input"), 40), "the task never reached the live agent")
     check(wait_for(lambda: (w.claim(tid) or {}).get("live", {}).get("state") == "idle", 40), "the live agent never became idle")
     before = len(w.lines("input"))
     url = w.j("dashboard", "status", by=None)["url"].rstrip("/")

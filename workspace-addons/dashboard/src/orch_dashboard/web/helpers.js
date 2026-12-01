@@ -52,6 +52,8 @@
       const other = arr(all).find(o => o && (o.id === ref || (o.key && String(o.key).toLowerCase() === ref.toLowerCase())));
       return 'Waits for ' + (other ? other.key || other.title : 'another ticket');
     }
+    // ORCH-2523: a wake time that has passed is due now, never "Waits until" a time that is gone
+    if (w.kind === 'time' && w.until && Date.parse(w.until) <= Date.now()) return 'Due now, set for ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
     if (w.kind === 'time' && w.until) return 'Waits until ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
     // ORCH-1688: a helper that could not start says so in plain words, never the tool's own text ("Please run /login")
     if (w.start === true) return 'Waits: the helper could not start, ' + plainStartReason(ref);
@@ -421,13 +423,13 @@
   /* ORCH-61: the ONE state of a running helper, as the core words it (orch run status "helper"):
      {state: working|starting|you|waiting|idle|stuck|limit, word, detail}; null when no helper runs. An older core without
      the field: the same words from the claim, so the page never shows a second set. */
-  const HELPER_WORDS = {working: 'Working', starting: 'Starting', you: 'Needs you', waiting: 'On hold', idle: 'Idle', stuck: 'Stuck', limit: 'Stopped: usage limit'};
+  const HELPER_WORDS = {working: 'Working', starting: 'Starting', you: 'Needs you', waiting: 'On hold', idle: 'Idle', stuck: 'Blocked', limit: 'Stopped: usage limit'};
   function helperState(run, ticket) {
     const r = run || null;
     if (!r || (r.running !== true && r.state !== 'maybe-stale')) return null;
     const h = r.helper;
     if (h && typeof h === 'object' && HELPER_WORDS[h.state]) return {state: h.state, word: HELPER_WORDS[h.state], detail: typeof h.detail === 'string' ? h.detail : ''};
-    if (r.state === 'maybe-stale') return {state: 'stuck', word: 'Stuck', detail: 'No update for a while'};
+    if (r.state === 'maybe-stale') return {state: 'stuck', word: 'Blocked', detail: 'No update for a while'};
     const live = (r.claim && r.claim.live) || {}, asks = arr(ticket && ticket.questions).some(q => q && q.answer == null);
     const key = live.state === 'attention' || (asks && live.state !== 'working') ? 'you' : live.state === 'starting' ? 'starting' : live.state === 'idle' ? 'idle' : 'working';
     const ok = 'Your OK on the screen' + (typeof live.asks === 'string' && live.asks ? ': ' + live.asks : '');  // ORCH-1808: the call it waits on
@@ -616,7 +618,7 @@
     const fresh = {label: 'Start fresh', op: 'run.start', args: {ticket: id, fresh: true}};
     const since = claim.started_at ? ' · ' + span(nowMs - Date.parse(claim.started_at)) : '';
     // core: running is state == "alive"; a claim nobody renewed for a while is state "maybe-stale" with running false
-    if (r && r.state === 'maybe-stale') return {state: 'stuck', agent, status: 'may be stuck · quiet for a while' + since,
+    if (r && r.state === 'maybe-stale') return {state: 'stuck', agent, status: 'may be blocked · quiet for a while' + since,
       primary: start('Start anyway', {take_over: true}), items: [stop]};
     if (r && r.running === true) {
       const by = claim.by ? ' · started by ' + noPrefix(claim.by) : '';
@@ -806,7 +808,7 @@
   const needSignIn = item => needOwnStep(item) && typeof item.sign_in === 'string' && /^[A-Za-z0-9][A-Za-z0-9 ._:=\/@,'"+-]{0,119}$/.test(item.sign_in) ? item.sign_in : '';
   /* What the person does to renew when orch cannot start it (ORCH-48): the check's own plain step, else the lead line of
      its sign-in command; none when a Renew or Replace button is there or it works. */
-  const needHow = item => !needOwnStep(item) ? '' : typeof item.how === 'string' && item.how ? item.how : needSignIn(item) ? 'Open a terminal on this computer and run:' : '';
+  const needHow = item => !needOwnStep(item) ? '' : typeof item.how === 'string' && item.how ? item.how : needSignIn(item) ? 'Open a terminal and run:' : '';
   /* The rows of the last check, cleaned: [{name, label, kind, state, ends_at, chosen, stops:[{id, key, title}]}]. */
   function needItems(logins) {
     return arr(logins && logins.items).filter(i => i && ['works', 'soon', 'renew', 'unreachable'].includes(i.state))

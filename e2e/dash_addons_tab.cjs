@@ -5,7 +5,8 @@
 // and a new revision on every read, so the page redraws as it does at home.
 // Flow, at 1366 and 390 px: open Settings, Add-ons tab, the heading and every row are on screen; About, then the
 // browser's Back to Add-ons, the rows again. Then the report: open it, the page redraws behind the dialog, Create,
-// and the saved page is the one from before the change, with the window size on its first line.
+// and the saved page is the one from before the change, with the window size on its first line and what was drawn
+// on its second (ORCH-2580).
 // usage: [PW_DIR=<node_modules holding playwright>] node --test e2e/dash_addons_tab.cjs
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -108,6 +109,10 @@ test('Settings › Add-ons shows its rows; the report saves the page as it was w
         const saved = reports[0].page;
         assert.match(saved.split('\n')[1], /^<!-- orch: the page when Report a problem was opened, .*; window 1366x869 px, scrolled \d+,\d+, zoom \d+% -->$/);
         assert.ok(saved.includes('>Usage<') && !saved.includes('Usage renamed later'), 'the saved page is the one from when the dialog opened');
+        // ORCH-2580: the second line says what the window drew; here the list panel has a size and is on top at its start
+        const drawn = saved.split('\n')[2];
+        assert.match(drawn, /^<!-- orch: drawn: section#settings-panel-addons\.set-sec \d+x(\d+) at /);
+        assert.ok(Number(/x(\d+) at /.exec(drawn)[1]) > 100 && /on top at its start: [^;]+;/.test(drawn) && !/start: [^;]*outside it/.test(drawn), drawn);
         assert.ok(!saved.includes('report-dialog'), 'the dialog itself is not in it');
       }
       assert.deepEqual(errors, []);

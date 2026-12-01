@@ -142,6 +142,61 @@ def tmux_how() -> str:
     return "install tmux with your package manager"
 
 
+BREW_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin")  # as install.sh looks
+INSTALL_TIMEOUT = 4 * 60  # each try; three apt tries stay inside the 15 minutes orch gives a setup
+
+
+def install_tmux() -> bool:
+    """Get tmux the way the installer does (ORCH-2482), for a computer that was installed before the installer
+    did it and only ever updated since (ORCH-2579): Homebrew (never as root), else apt-get or dnf as root or
+    through a sudo that asks no password. Nothing waits for a person: input is closed, no password is asked.
+    True when tmux is there afterwards; Windows needs none (orch's own terminal host)."""
+    if os.name == "nt" or tmux_bin():
+        return True
+    brew = shutil.which("brew") or next(
+        (p for d in BREW_DIRS if os.access(p := os.path.join(d, "brew"), os.X_OK)), None
+    )
+    root_user = hasattr(os, "geteuid") and os.geteuid() == 0
+    admin = [] if root_user else ["sudo", "-n"] if shutil.which("sudo") else None
+    tries: list[list[str]] = []
+    if brew and not root_user:
+        tries = [[brew, "install", "tmux"]]
+    elif admin is not None and shutil.which("apt-get"):
+        apt = [
+            *admin,
+            "env",
+            "DEBIAN_FRONTEND=noninteractive",
+            "apt-get",
+        ]  # sudo drops it from the environment
+        tries = [[*apt, "install", "-y", "tmux"], [*apt, "update"]]
+        tries.append(tries[0])
+    elif admin is not None and shutil.which("dnf"):
+        tries = [[*admin, "dnf", "install", "-y", "tmux"]]
+    env = {**os.environ, "HOMEBREW_NO_AUTO_UPDATE": "1"}
+    for argv in tries:
+        try:  # its own process group: a try that runs out of time is stopped with everything it started
+            p = subprocess.Popen(  # noqa: S603 - a fixed package manager command, no shell
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=env,
+                start_new_session=True,
+            )
+        except OSError:
+            continue
+        try:
+            p.wait(timeout=INSTALL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(OSError):
+                os.killpg(p.pid, 9)
+            p.wait()
+            continue
+        if tmux_bin():
+            return True
+    return bool(tmux_bin())
+
+
 def live_view_on(root: Path) -> bool:
     """An active add-on shows every helper's live session: [page] live_session of its manifest."""
     from orch import addons
@@ -483,10 +538,18 @@ def auto_hold(root: Path, tid: str, by: str) -> str | None:
       - none starts while the 5-minute load per processor core is high (procs.helpers_busy),
       - and one starts at a time, AUTO_PACE_SECONDS apart: after `orch resume` (or a night's worth of due
         repeats) the work that became due starts one after the other, never all at once.
+      - and none starts while an automatic update waits for the helpers at work to finish (ORCH-2660,
+        autoupdate.start_hold: at most half an hour).
     A person's own start is never held by this (R8.6); a start that waits keeps its place in the line
     (_queue_for_slot) and starts by itself when a place is free."""
     if brake.is_person(by):
         return None
+    from orch import autoupdate
+
+    with contextlib.suppress(Exception):  # ORCH-2660: the helpers at work finish, then orch updates itself
+        wait = autoupdate.start_hold()
+        if wait:
+            return wait
     load = procs.helpers_busy(root)
     if load is not None:
         return f"the computer is busy (load {load:.1f} per processor core over the last 5 minutes)"

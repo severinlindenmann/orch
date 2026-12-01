@@ -20,6 +20,7 @@ from orch.errors import Refused
 READER_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 DEFAULT_READER = "you"
 LAST_CLIP = 160
+FINISHED = ("done", "dropped")
 # Lines written before core put chat_message on every line (the same cut as the dashboard's
 # mobile.is_chat_entry): only a person's dashboard line counts then; a later line without the flag never.
 CHAT_FLAG_SINCE = "2026-11-08T14:15:00+00:00"
@@ -57,11 +58,20 @@ def is_chat_line(e) -> bool:
     return e.get("via") == tickets.PERSON_VIA and history.is_person_line(e)
 
 
+# The questions a ticket chat shows as cards: a plain question, and the owner cards of another workspace's
+# request (the router's "Work on it / No", ORCH-2575) and of a task it wants to give or start (Allow once /
+# Always / No): owner 30 Nov, ORCH-2538: they show in the dashboard chat like on the phone.
+CHAT_QUESTION_KINDS = (None, "plain", "relay:request", "relay:allow")
+
+
 def _open_questions(t: dict) -> list[dict]:
     return [
         q
         for q in t.get("questions") or []
-        if isinstance(q, dict) and q.get("answer") is None and q.get("kind") in (None, "plain")
+        if isinstance(q, dict)
+        and q.get("answer") is None
+        and not q.get("taken_back")  # no longer needed: never "Waiting for your answer"
+        and q.get("kind") in CHAT_QUESTION_KINDS
     ]
 
 
@@ -101,9 +111,17 @@ def from_other_workspace(e: dict, peers: set[str]) -> bool:
     return e.get("via") == "relay" and e.get("by") in peers
 
 
-def _row(root: Path, t: dict, mark: dict | None, peers: set[str] | None = None) -> dict | None:
+def _row(
+    root: Path, t: dict, mark: dict | None, peers: set[str] | None = None, parked: bool = False
+) -> dict | None:
     lines = _chat_lines(root, t)
-    asks = [q for q in _open_questions(t) if isinstance(q.get("text"), str)]
+    # report r-1130-1253-ws: a finished ticket asks nothing (its open questions close with it), and a parked
+    # one asks nothing until it comes back (ORCH-2431), as the one Needs you number (counts.needs_you)
+    asks = (
+        []
+        if t.get("status") in FINISHED
+        else [q for q in _open_questions(t) if isinstance(q.get("text"), str)]
+    )
     if not lines and not asks:
         return None
     # a question from before asked_at existed falls back to when the ticket was made: a fixed time, so a later
@@ -143,10 +161,16 @@ def _row(root: Path, t: dict, mark: dict | None, peers: set[str] | None = None) 
             "by": last.get("by") if kind == "line" else None,
             # the typed name, shown as typed and "not signed in" (contracts/history.md, chat lines)
             **({"by_name": name} if name else {}),
+            # the writer's own short line of a long message: the list shows it in place of the text's start
+            **(
+                {"summary": _clip(last["summary"])}
+                if kind == "line" and isinstance(last.get("summary"), str)
+                else {}
+            ),
             "text": _clip(last["text"]),
         },
         "lines": len(lines),
-        "open_questions": len(asks),
+        "open_questions": 0 if parked else len(asks),
         "unread": unread,
     }
 
@@ -154,7 +178,7 @@ def _row(root: Path, t: dict, mark: dict | None, peers: set[str] | None = None) 
 def chats(root: Path, reader: str | None = None) -> list[dict]:
     """Every ticket with chat lines or an open question, newest first (last line or question), with an unread
     count for `reader`. Hidden tickets (the workspace Chat, Manager, sessions) are not ticket chats."""
-    from orch import ticketindex
+    from orch import parked, ticketindex
 
     marks = reads(root, reader)
     peers: dict[str, set[str]] = {}
@@ -165,27 +189,38 @@ def chats(root: Path, reader: str | None = None) -> list[dict]:
     except Exception:  # noqa: BLE001 - an unreadable group file never hides the chat list
         peers = {}
     out = []
+    status_of = parked.lookup(ticketindex.rows(root))
     # only tickets with a chat line or an open question are read (ORCH-1621: every ticket was, 2 s at 10,000)
     for t in ticketindex.load_where(root, lambda r: bool(r.get("chat_lines") or r.get("questions_open"))):
-        row = _row(root, t, marks.get(t["id"]), peers.get(t["id"]))
+        resting = bool(parked.why(t, None, status_of))
+        row = _row(root, t, marks.get(t["id"]), peers.get(t["id"]), parked=resting)
         if row:
             out.append(row)
     out.sort(key=lambda r: (r["last_at"], r["id"]), reverse=True)
     return out
 
 
-def mark_read(root: Path, ref: str, reader: str | None = None, at: str | None = None) -> dict:
-    """The reader has seen the ticket's chat up to now (or `at`): its unread count starts again from there."""
+def mark_read(
+    root: Path, ref: str, reader: str | None = None, at: str | None = None, up_to: int | None = None
+) -> dict:
+    """The reader has seen the ticket's chat up to now (or `at`, or its first `up_to` chat lines: a read mark
+    from a phone, message-standard.md §6.3): its unread count starts again from there."""
     r = _reader(reader)
     tid = tickets.resolve(root, ref)
     t = tickets.load(root, tid)
     if tickets.is_hidden(t):
         raise Refused("That is not a ticket chat.")
-    when = _when(at) if at else datetime.now(UTC)
-    if when is None:
-        raise Refused("A time looks like 2026-11-21T08:00:00Z.")
     lines = _chat_lines(root, t)
-    seen = len(lines) if not at else sum(1 for e in lines if _when(e["at"]) <= when)
+    if up_to is not None:  # never past the last line; the time is the last line read
+        seen = max(0, min(up_to, len(lines)))
+        if not seen:
+            return {"ticket": t["id"], "key": t.get("key") or t["id"], "reader": r, "read_at": None}
+        when = _when(lines[seen - 1]["at"])
+    else:
+        when = _when(at) if at else datetime.now(UTC)
+        if when is None:
+            raise Refused("A time looks like 2026-11-21T08:00:00Z.")
+        seen = len(lines) if not at else sum(1 for e in lines if _when(e["at"]) <= when)
     mark = {"at": when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "lines": seen}
     with tickets._locked(root, "chat-reads"):
         d = net.read_json(_reads_path(root), {})

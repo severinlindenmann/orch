@@ -1,6 +1,6 @@
 import XCTest
 
-/// W5-S: ticket chats show their status on Chats (they left the workspace screen, owner 21 Nov, ORCH-1169), and the info screen lists References.
+/// W5-S: ticket chats show their status under their workspace (draft A, ORCH-2599), and the info screen lists References.
 final class StatusRefsUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
@@ -18,43 +18,36 @@ final class StatusRefsUITests: XCTestCase {
     }
     private func el(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
-    func testTicketChatsShowStatusAndDoneIsCollapsed() {
-        let app = launch(nil)
+    func testTicketChatsShowStatusUnderTheirWorkspace() {
+        let app = launch("ws_pilatus001")
         let open = app.buttons["ticket-ws_pilatus001|t_7k3f9q"]
-        XCTAssertTrue(open.waitForExistence(timeout: 20), "the ticket chat with an open question is on Chats")
+        XCTAssertTrue(open.waitForExistence(timeout: 20), "the ticket chat with an open question is under its workspace")
         XCTAssertTrue(open.label.contains("Needs your OK"), open.label)
-        XCTAssertTrue(app.buttons["ticket-ws_reports001|t_9k2m4q"].exists, "a working ticket chat too")
-        let done = app.buttons["done-toggle"]
-        XCTAssertTrue(done.exists)
-        XCTAssertFalse(app.buttons["ticket-ws_pilatus001|t_q3sum1"].exists, "Done is collapsed")
-        shot(app, "1-ticket-chats")
-        app.reveal(done); done.tap()
+        XCTAssertFalse(app.buttons["ticket-ws_reports001|t_9k2m4q"].exists, "another workspace's chat is not listed here")
+        XCTAssertFalse(app.buttons["done-toggle"].exists, "no Done fold (draft A): finished chats are in the same list")
         let q3 = app.buttons["ticket-ws_pilatus001|t_q3sum1"]
-        XCTAssertTrue(q3.waitForExistence(timeout: 5))
         app.reveal(q3)
-        XCTAssertLessThan(done.frame.minY, q3.frame.minY, "the finished chat sits under the toggle")
-        shot(app, "2-ticket-chats-done-open")
+        XCTAssertTrue(q3.waitForExistence(timeout: 5), "the finished chat is listed")
+        shot(app, "1-ticket-chats")
     }
 
-    func testWorkspaceScreenListsNoTopics() {
+    func testWorkspaceScreenListsItsChats() {
         let app = launch("ws_reports001")
         XCTAssertTrue(app.buttons["general-ws_reports001"].waitForExistence(timeout: 20))
-        XCTAssertFalse(app.buttons["ticket-ws_reports001|t_9k2m4q"].exists)
-        XCTAssertFalse(app.buttons["done-toggle"].exists)
-        XCTAssertTrue(app.buttons["New topic"].exists, "a new topic still starts here")
-        shot(app, "3-workspace-general-only")
+        XCTAssertTrue(app.buttons["ticket-ws_reports001|t_9k2m4q"].exists, "the working ticket chat")
+        XCTAssertTrue(app.buttons["workspace-new-chat"].exists, "a new chat starts here")
+        shot(app, "3-workspace-chats")
     }
 
     func testInfoScreenListsReferences() {
-        let app = launch(nil)
-        XCTAssertTrue(app.buttons["done-toggle"].waitForExistence(timeout: 20))
-        app.reveal(app.buttons["done-toggle"]); app.buttons["done-toggle"].tap()
+        let app = launch("ws_pilatus001")
         let q3 = app.buttons["ticket-ws_pilatus001|t_q3sum1"]
-        XCTAssertTrue(q3.waitForExistence(timeout: 5))
+        XCTAssertTrue(q3.waitForExistence(timeout: 20))
         app.reveal(q3)
         q3.tap()
         let info = el(app, "chat-info")
         XCTAssertTrue(info.waitForExistence(timeout: 10)); info.tap()
+        XCTAssertTrue(app.buttons["info-media"].waitForExistence(timeout: 10)); app.buttons["info-media"].tap()
         let tab = app.buttons["info-tab-links"]
         XCTAssertTrue(tab.waitForExistence(timeout: 10))
         XCTAssertTrue(tab.label.hasPrefix("Links"), tab.label)
@@ -97,7 +90,7 @@ final class StatusRefsUITests: XCTestCase {
         let chats = XCUIApplication()
         chats.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES"]
         chats.launch()
-        let search = el(chats, "chat-search"), top = el(chats, "new-chat")
+        let search = el(chats, "chat-search"), top = chats.staticTexts["Workspaces"].firstMatch   // the title sits between the buttons and the search field
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         XCTAssertLessThan(search.frame.minY - top.frame.maxY, 40, "search sits right below the title row")
         shot(chats, "8-chats-no-gap")

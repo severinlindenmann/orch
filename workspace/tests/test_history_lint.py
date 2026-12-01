@@ -69,6 +69,7 @@ PERSON_OK = {
     ("workspace/src/orch/people.py", "who_sent"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/people.py", "phones_view"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/people.py", "answer_still_ok"): "a device record of the people list, not a ticket",
+    ("workspace/src/orch/people.py", "phones_of_writer"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/cli_people.py", "dispatch"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/cli_people.py", "_list_text"): "a phone row of the people list, not a ticket",
     (
@@ -131,6 +132,14 @@ SHOWN = {
         "workspace/src/orch/relay.py",
         "apply_allow_answers",
     ): "t = history.shown_ticket(...); `raw` only for the proof (history.answer_proven)",
+    (
+        "workspace/src/orch/relay.py",
+        "_waiting_request",
+    ): "t = history.shown_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
+    (
+        "workspace/src/orch/relay.py",
+        "apply_request_answers",
+    ): "t = history.shown_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
     (
         "workspace/src/orch/releasekeeper.py",
         "deploy_answer",

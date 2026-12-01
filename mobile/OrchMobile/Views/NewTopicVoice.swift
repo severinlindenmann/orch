@@ -81,6 +81,7 @@ struct NewTopicVoiceView: View {
             if hint { Text("Too short. Hold on a little longer.").themeFont(14).foregroundStyle(Theme.warn) }
             if let error { Text(error).themeFont(14).foregroundStyle(Theme.danger).multilineTextAlignment(.center) }
             Spacer(minLength: 0)
+            if KeepAwake.isOn { ScreenStaysOnChip() }
             Button { Task { await done() } } label: {
                 Image(systemName: "checkmark").font(.system(size: 36, weight: .bold)).foregroundStyle(Theme.onBrand)
                     .frame(width: 96, height: 96).background(Theme.brand, in: Circle())

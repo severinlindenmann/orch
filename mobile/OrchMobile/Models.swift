@@ -399,8 +399,16 @@ struct MessageAttachment: Codable, Sendable, Equatable, Identifiable {
     let name: String
     let size: Int
     let mime: String
+    /// Seconds. Sent whole (the form the phone signs).
     var duration: Double? = nil
     var id: String { blobId }
+
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(blobId, forKey: .blobId); try c.encode(kind, forKey: .kind); try c.encode(name, forKey: .name)
+        try c.encode(size, forKey: .size); try c.encode(mime, forKey: .mime)
+        try c.encodeIfPresent(duration.map(WireNumber.whole), forKey: .duration)
+    }
 }
 /// `body.voice`: the recording and what was said.
 struct VoiceMemo: Codable, Sendable, Equatable {
@@ -410,11 +418,58 @@ struct VoiceMemo: Codable, Sendable, Equatable {
     let lang: String
     let langSource: LangSource
 }
+/// Numbers that are not whole, written so the phone can sign them (contracts/msgsig.md, Numbers with a fraction;
+/// shared examples: msgsig-v1.json `whole_numbers`). Signed bytes hold whole numbers only, so a degree or a spot on a
+/// page goes out in whole millionths (`lat_e6`, `x_e6`) and a length in whole seconds or metres.
+enum WireNumber {
+    /// The nearest whole millionth. Not a number, or far outside any real value: 0 or the limit, never a crash.
+    static func e6(_ v: Double) -> Int {
+        guard v.isFinite else { return 0 }
+        return Int((min(1e9, max(-1e9, v)) * 1_000_000).rounded())
+    }
+    static func fromE6(_ n: Int) -> Double { Double(n) / 1_000_000 }
+    /// The nearest whole number (a half goes up); anything above zero is at least 1, so a short recording has a length.
+    static func whole(_ v: Double) -> Int {
+        guard v.isFinite, v > 0 else { return 0 }
+        return max(1, Int(min(1e9, v).rounded()))
+    }
+}
+
+/// `body.location`. Sent as `lat_e6` / `lon_e6` (whole millionths of a degree) and whole metres; read in that form
+/// or in degrees (`lat` / `lon`: phones before signing, and what this phone kept from before). Never both.
 struct LocationShare: Codable, Sendable, Equatable {
-    let lat: Double
-    let lon: Double
+    let latE6: Int
+    let lonE6: Int
     var label: String? = nil
     var accuracyM: Double? = nil
+    var lat: Double { WireNumber.fromE6(latE6) }
+    var lon: Double { WireNumber.fromE6(lonE6) }
+
+    init(lat: Double, lon: Double, label: String? = nil, accuracyM: Double? = nil) {
+        latE6 = WireNumber.e6(lat); lonE6 = WireNumber.e6(lon); self.label = label
+        self.accuracyM = accuracyM.map { Double(WireNumber.whole($0)) }
+    }
+    enum CodingKeys: String, CodingKey { case lat, lon, latE6, lonE6, label, accuracyM }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        let whole = c.contains(.latE6) || c.contains(.lonE6), degrees = c.contains(.lat) || c.contains(.lon)
+        guard whole != degrees else {
+            throw DecodingError.dataCorruptedError(forKey: .latE6, in: c, debugDescription: "A location has one form: lat_e6 and lon_e6, or lat and lon.")
+        }
+        if whole {
+            latE6 = try c.decode(Int.self, forKey: .latE6); lonE6 = try c.decode(Int.self, forKey: .lonE6)
+        } else {
+            latE6 = WireNumber.e6(try c.decode(Double.self, forKey: .lat)); lonE6 = WireNumber.e6(try c.decode(Double.self, forKey: .lon))
+        }
+        label = try c.decodeIfPresent(String.self, forKey: .label)
+        accuracyM = try c.decodeIfPresent(Double.self, forKey: .accuracyM)
+    }
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(latE6, forKey: .latE6); try c.encode(lonE6, forKey: .lonE6)
+        try c.encodeIfPresent(label, forKey: .label)
+        try c.encodeIfPresent(accuracyM.map(WireNumber.whole), forKey: .accuracyM)
+    }
 }
 /// Feedback on one artifact revision (`body.feedback`). Never an approval to publish.
 struct Feedback: Codable, Sendable, Equatable {
@@ -432,7 +487,9 @@ struct Pin: Codable, Sendable, Equatable {
     var transcript: String? = nil
 }
 /// Where a pin sits: html {selector and/or quote, offset, viewportW}, pdf {page, x, y}, image {x, y}; x/y are fractions 0..1.
-struct Anchor: Codable, Sendable, Equatable {
+/// The spot is sent as `x_e6` / `y_e6` (whole millionths, the form the phone signs) and read in that form or as
+/// `x` / `y` (phones before signing); never both.
+struct Anchor: Sendable, Equatable {
     enum Kind: String, Codable, Sendable { case html, pdf, image }
     let type: Kind
     var selector: String? = nil
@@ -442,6 +499,38 @@ struct Anchor: Codable, Sendable, Equatable {
     var page: Int? = nil
     var x: Double? = nil
     var y: Double? = nil
+}
+extension Anchor: Codable {
+    enum CodingKeys: String, CodingKey { case type, selector, quote, offset, viewportW, page, x, y, xE6, yE6 }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        type = try c.decode(Kind.self, forKey: .type)
+        selector = try c.decodeIfPresent(String.self, forKey: .selector); quote = try c.decodeIfPresent(String.self, forKey: .quote)
+        offset = try c.decodeIfPresent(Int.self, forKey: .offset); viewportW = try c.decodeIfPresent(Int.self, forKey: .viewportW)
+        page = try c.decodeIfPresent(Int.self, forKey: .page)
+        (x, y) = try Spot.decode(c, x: .x, y: .y, xE6: .xE6, yE6: .yE6)
+    }
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(type, forKey: .type)
+        try c.encodeIfPresent(selector, forKey: .selector); try c.encodeIfPresent(quote, forKey: .quote)
+        try c.encodeIfPresent(offset, forKey: .offset); try c.encodeIfPresent(viewportW, forKey: .viewportW)
+        try c.encodeIfPresent(page, forKey: .page)
+        try c.encodeIfPresent(x.map(WireNumber.e6), forKey: .xE6); try c.encodeIfPresent(y.map(WireNumber.e6), forKey: .yE6)
+    }
+}
+/// A spot on a page or picture in its one form on the wire: `x_e6` and `y_e6`, or `x` and `y`. A mix is refused.
+enum Spot {
+    static func decode<K: CodingKey>(_ c: KeyedDecodingContainer<K>, x: K, y: K, xE6: K, yE6: K) throws -> (Double?, Double?) {
+        let whole = c.contains(xE6) || c.contains(yE6), parts = c.contains(x) || c.contains(y)
+        if whole && parts {
+            throw DecodingError.dataCorruptedError(forKey: xE6, in: c, debugDescription: "A spot has one form: x_e6 and y_e6, or x and y.")
+        }
+        if whole {
+            return (WireNumber.fromE6(try c.decode(Int.self, forKey: xE6)), WireNumber.fromE6(try c.decode(Int.self, forKey: yE6)))
+        }
+        return (try c.decodeIfPresent(Double.self, forKey: x), try c.decodeIfPresent(Double.self, forKey: y))
+    }
 }
 
 /// `{alg, public_key, key_id}` the relay lists for a workspace (a hint, never trust).
@@ -704,6 +793,28 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         return result
     }
 
+    /// ORCH-2540: the workspace puts a shared file's key only on snapshots it sends to this one phone, never on a
+    /// broadcast to all phones (other systems may read those). A newer snapshot that brings the same shared file
+    /// link without its key keeps the key an earlier snapshot of this ticket gave.
+    func keepingLinkKeys(of older: TicketSnapshot?) -> TicketSnapshot {
+        guard let older else { return self }
+        var known: [String: String] = [:]
+        for a in older.attachments {
+            guard let raw = a.url, let u = URL(string: raw), PublishLink(u) != nil else { continue }
+            known[Self.address(raw)] = raw
+        }
+        guard !known.isEmpty else { return self }
+        var result = self
+        result.attachments = attachments.map { a in
+            guard let raw = a.url, let u = URL(string: raw), PublishLink(u) == nil, PublishLink.isPublishedFile(u),
+                  let keyed = known[Self.address(raw)] else { return a }
+            var b = a; b.url = keyed; return b
+        }
+        return result
+    }
+    /// The link without its `#` part.
+    static func address(_ raw: String) -> String { String(raw.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? "") }
+
     /// Steps done with proof (a Won't do step is not counted).
     var doneCount: Int { done ?? checklist.filter(\.done).count }
     var wontDoCount: Int { wontDo ?? checklist.filter(\.wontDo).count }
@@ -953,7 +1064,7 @@ struct SendRequest: Codable, Sendable, Equatable {
                 let a = p.anchor
                 let inRange = [a.x, a.y].allSatisfy { $0.map { $0 >= 0 && $0 <= 1 } ?? true }
                 switch a.type {
-                case .html: if a.selector == nil && a.quote == nil { throw Problem.badFeedback }
+                case .html: if (a.selector == nil && a.quote == nil) || a.page != nil || a.x != nil || a.y != nil { throw Problem.badFeedback }
                 case .pdf: if a.page == nil || a.x == nil || a.y == nil { throw Problem.badFeedback }
                 case .image: if a.x == nil || a.y == nil { throw Problem.badFeedback }
                 }

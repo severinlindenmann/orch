@@ -274,8 +274,20 @@ pub fn notice(status: u16, icon_name: &str, title: &str, msg: &str, retry: bool)
     } else {
         ""
     };
+    card_page(status, icon_name, title, msg, button, "Made with orch.")
+}
+
+/// The card page; `extra` and `note` are trusted HTML (callers escape what they put in).
+fn card_page(
+    status: u16,
+    icon_name: &str,
+    title: &str,
+    msg: &str,
+    extra: &str,
+    note: &str,
+) -> Response {
     let html = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"dark\"><meta name=\"referrer\" content=\"no-referrer\"><title>{t} · orch</title>{ICON_LINKS}<link rel=\"stylesheet\" href=\"/_/style.css\"></head><body class=\"public\"><div class=\"shell\"><main class=\"content\"><header class=\"public-brand\"><a class=\"brand\" href=\"/\">{LOGO}orch</a></header><section class=\"card public-card\"><div class=\"file-icon\">{ic}</div><h1>{t}</h1><p>{m}</p>{button}</section><p class=\"public-note\">Made with orch.</p></main></div></body></html>",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"dark\"><meta name=\"referrer\" content=\"no-referrer\"><title>{t} · orch</title>{ICON_LINKS}<link rel=\"stylesheet\" href=\"/_/style.css\"></head><body class=\"public\"><div class=\"shell\"><main class=\"content\"><header class=\"public-brand\"><a class=\"brand\" href=\"/\">{LOGO}orch</a></header><section class=\"card public-card\"><div class=\"file-icon\">{ic}</div><h1>{t}</h1><p>{m}</p>{extra}</section><p class=\"public-note\">{note}</p></main></div></body></html>",
         t = esc(title),
         m = esc(msg),
         ic = icon(icon_name),
@@ -297,14 +309,38 @@ pub fn notice(status: u16, icon_name: &str, title: &str, msg: &str, retry: bool)
     r
 }
 
-/// The bare address: say what this is instead of "not available".
-pub async fn root() -> Response {
-    notice(
+/// Where "Get orch on GitHub" on the start page leads.
+pub const ORCH_REPO_URL: &str = "https://github.com/severinlindenmann/orch";
+
+/// The bare address: say what this is, what orch is, where to get your own, and who runs this server
+/// (only when the operator settings are filled in).
+pub async fn root(St(st): St<State>) -> Response {
+    let c = &st.cfg;
+    let extra = format!(
+        "<p class=\"public-pitch\">orch gives your AI helpers a shared to-do list and a private way to reach you. You can run your own.</p><a class=\"button primary\" href=\"{ORCH_REPO_URL}\" rel=\"noopener\">Get orch on GitHub</a>"
+    );
+    let note = match c.operator_name.as_deref() {
+        Some(name) => {
+            let who = match c.operator_url.as_deref() {
+                Some(u) => format!("<a href=\"{}\" rel=\"noopener\">{}</a>", esc(u), esc(name)),
+                None => esc(name),
+            };
+            let role = c
+                .operator_role
+                .as_deref()
+                .map(|r| format!(", {}", esc(r)))
+                .unwrap_or_default();
+            format!("This server is run by {who}{role}")
+        }
+        None => "Made with orch.".to_string(),
+    };
+    card_page(
         404,
         "link",
         "This is a private orch server",
         "Links you were sent open their page directly.",
-        false,
+        &extra,
+        &note,
     )
 }
 

@@ -68,7 +68,7 @@
   // O-16 C: the card's state as an icon in its top right corner, with its word for a screen reader and on hover
   const STATE = { needs: ['needs', 'Question'], check: ['check', 'Result'], working: ['working', 'Working'], waiting: ['todo', 'Waiting'], todo: ['todo', 'To do'], backlog: ['todo', 'Backlog'], done: ['done', 'Done'], wontdo: ['todo', "Won't do"] };
   function stateIcon(t) {
-    const [look, word] = t.helper?.kind === 'stuck' ? ['needs', 'Stuck'] : t.q ? STATE.needs : STATE[t.lane] || STATE.todo;
+    const [look, word] = t.helper?.kind === 'stuck' ? ['needs', 'Blocked'] : t.q ? STATE.needs : STATE[t.lane] || STATE.todo;
     const svg = window.UI?.statusIcon ? window.UI.statusIcon(look).outerHTML : '';
     return `<span class="nowrap" role="img" title="${word}" aria-label="${word}" data-state="${look}">${svg}</span>`;
   }

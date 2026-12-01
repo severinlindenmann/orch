@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-from orch import cardtext, net, publish, relay, templates, term, tickets
+from orch import cardtext, msgsummary, net, publish, relay, templates, term, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -245,7 +245,11 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--update", choices=relay.UPDATE_KINDS, help="mark the text as a work update of --ticket")
     x.add_argument("--reply-to", help="id of the message this answers")
     x.add_argument("--speak", action="store_true", help="a phone can read this out loud (long answers)")
-    x.add_argument("--summary", help="what to read out instead of the whole text (with --speak)")
+    x.add_argument(
+        "--summary",
+        help="what the person must know or do, at most 200 characters (shown first, read out with --speak); "
+        "a helper's text longer than that needs one",
+    )
     x.add_argument(
         "--ref",
         action="append",
@@ -282,6 +286,16 @@ def add_parsers(sub, common) -> None:
     g = x.add_mutually_exclusive_group(required=True)
     g.add_argument("--once", action="store_true")
     g.add_argument("--permanent", action="store_true")
+    x = rel.add_parser(
+        "always",
+        parents=[common],
+        help="the Always list: who may do what here without asking; give or take back",
+    )
+    x.add_argument("asub", nargs="?", choices=["list", "add", "take-back"], default="list")
+    x.add_argument("args", nargs="*", help="add: <sender> <action>; take-back: <grant id>")
+    x.add_argument("--scope", default="workspace", help="add: workspace (default), chat:c_… or ticket:t_…")
+    x.add_argument("--sender", help="list: only this sender")
+    x.add_argument("--all", action="store_true", help="list: taken-back ones too")
     rel.add_parser("refresh", parents=[common], help="update settings and the workspace list")
     x = rel.add_parser("download", parents=[common], help="save the file of a file message")
     x.add_argument("id")
@@ -1089,11 +1103,14 @@ def _run_relay(args, root: Path, out) -> None:
         r = relay.pickup_started(root, args.started, args.run, args.not_started)
         out(args, r, f"Recorded for {args.started}.")
     elif sub == "pickups":
+        with contextlib.suppress(Refused, OSError):
+            relay.apply_request_answers(root)  # ORCH-2575: a request the person said yes to may start now
         rows = relay.pickups(root, args.waiting)
         lines = []
         for r in rows:
             where = "Chat" if r.get("general") else _ticket_word(root, r["ticket"])
             state = f"run {r['run']}" if r.get("run") else r.get("not_started") or "waits for a helper"
+            state = "waits for your OK" if r.get("hold") else state
             lines.append(f"{r['id']}  from {relay.name_of(root, r['from'])}  to {where}  {state}")
         out(args, rows, "\n".join(lines) or "No messages from other workspaces were passed on.")
     elif sub in ("send", "delegate", "start") and dry:
@@ -1101,8 +1118,13 @@ def _run_relay(args, root: Path, out) -> None:
             m = _build_send(root, args, sub, t)
         out(args, _preview_dict(m), _preview_text(m))
     elif sub == "send":
+        # ORCH-2550: looked up before the send (never in _sent_line), so the sent log says the same
+        lone = args.workspace == "phones" and relay.no_phone(root, check=True)
         m = _build_send(root, args, sub, t)
-        out(args, m, _sent_line(root, m, "Message sent to {}.") + "\n" + _left_line(m))
+        line = _sent_line(root, m, "Message sent to {}.")
+        if lone and m.get("sent") is not False:
+            m, line = {**m, "no_phone": True}, relay.NO_PHONE.format("message")
+        out(args, m, line + "\n" + _left_line(m))
         _view_hint(m, t, args.update)
     elif sub == "topic":
         r = relay.topic(root, args.message, args.title, tickets.current_actor())
@@ -1123,6 +1145,8 @@ def _run_relay(args, root: Path, out) -> None:
         # receiver takes it (ORCH-1202; without it every CLI allow was marked as a helper's and refused)
         m = relay.give_allow(root, args.id, mode, tickets.current_actor(getattr(args, "by", None)), "cli")
         out(args, m, f"Allowed ({m['body']['mode']}). {relay.name_of(root, m['to'])} has been told.")
+    elif sub == "always":
+        _always(args, root, out)
     elif sub == "refresh":
         line = relay.refresh(root)
         out(args, {"ok": True, "result": line}, line)
@@ -1180,20 +1204,27 @@ def _build_send(root: Path, args, sub: str, t: str | None) -> dict:
         return relay.send_start(root, args.workspace, args.key, args.text, t)
     if args.file and (args.update or args.speak):
         raise Refused("--update and --speak go with a text, not a file.")
-    if args.summary and not args.speak:
-        raise Refused("--summary goes with --speak.")
+    if args.summary and not args.text:
+        raise Refused("--summary goes with a text: the summary first, the text opens under Details.")
+    # ORCH-2539 (message-standard.md 4.1): a helper's text longer than a summary needs --summary
+    summary = msgsummary.require(args.text, args.summary)
+    text = f"{summary}\n\n{args.text}" if summary else args.text  # section 7: v1 text = summary, details
     if args.file:
-        return relay.send_file(root, args.workspace, Path(args.file), args.text or None, t, args.reply_to)
+        return relay.send_file(root, args.workspace, Path(args.file), text or None, t, args.reply_to)
     if not args.text:
         raise Refused("Nothing to send. Give a text or --file.")
-    speak = relay.speak_hint(root, t, args.text, args.summary) if args.speak else None
+    speak = relay.speak_hint(root, t, args.text, summary) if args.speak else None
     refs = [
         {"kind": k, {"ticket": "key", "reference": "url", "proposal": "title"}.get(k, "path"): v}
         for k, _, v in (r.partition(":") for r in args.ref)
     ]
-    return relay.send_text(
-        root, args.workspace, args.text, t, args.update, args.reply_to, speak=speak, refs=refs
-    )
+    m = relay.send_text(root, args.workspace, text, t, args.update, args.reply_to, speak=speak, refs=refs)
+    if summary and m.get("id") and not m.get("dry_run"):
+        from orch import chat
+
+        with contextlib.suppress(Exception):  # the dashboard Chat shows it first; the text is sent already
+            chat._set_summary(root, m["id"], summary)
+    return m
 
 
 def _preview_dict(m: dict) -> dict:
@@ -1208,6 +1239,9 @@ def _preview_text(m: dict) -> str:
     for k, v in m["body"].items():
         if k == "ticket_card":
             lines.extend(_card_lines(v))
+            continue
+        if k == "via" and m["type"] == "text":  # ORCH-2458: who wrote it goes along, in plain words
+            lines.append("written by: " + ("a helper" if v == "helper" else "a person"))
             continue
         v = "; ".join(map(str, v)) if isinstance(v, list) else v
         lines.append(f"{k}: {v if k != 'allow_token' else '(permission token)'}")
@@ -1402,3 +1436,38 @@ def send_phone_question(
         raise Refused(
             f"The question is saved on the ticket, but it could not be sent to the phones. {e}"
         ) from None
+
+
+def _always(args, root, out) -> None:
+    """`orch relay always`: the Always list with Take back (message-standard.md §5.5, ORCH-2536)."""
+    from orch import grants
+    from orch.errors import Refused
+
+    by = getattr(args, "by", None)
+    if args.asub == "list":
+        if args.args:
+            raise Refused("orch relay always [--sender <id>] [--all] lists; add and take-back change it.")
+        items = grants.listing(root, args.sender, args.all)
+        out(args, {"items": items}, "\n".join(grants.line(root, g) for g in items) or "No Always given here.")
+    elif args.asub == "add":
+        if len(args.args) != 2:
+            raise Refused("orch relay always add <sender> <action> [--scope workspace|chat:c_…|ticket:t_…]")
+        g = grants.give(root, args.args[0], args.args[1], args.scope, by)
+        out(args, g, "Always given: " + grants.line(root, g).split("  ", 1)[1])
+    else:
+        if len(args.args) != 1:
+            raise Refused("orch relay always take-back <grant id> (see them with: orch relay always)")
+        from orch import msgtrust
+
+        # the dashboard's Take back in a chat's info (ORCH-2538): the signed-in page session's one-time grant
+        # is the same proof as a terminal (msgtrust.require_person_via); a helper is refused either way
+        person = msgtrust.require_person_via("taking back an Always", root, by)
+        with msgtrust.as_person(True) if person else contextlib.nullcontext():
+            g = grants.end(root, args.args[0], by)
+        out(
+            args,
+            g,
+            "Taken back: "
+            + grants.line(root, g).split("  ", 1)[1].split(", taken back")[0]
+            + ". Next time it asks again.",
+        )

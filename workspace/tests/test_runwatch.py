@@ -295,9 +295,18 @@ def test_screen_returns_the_last_lines_read_only(proj, new_ticket, run, monkeypa
         ("waiting", [{"kind": "command", "label": "the pull request checks", "seconds": 1080, "what": "x"}],
          60,
          ("waiting", "On hold", "Waiting for the pull request checks · 18 min")),
+        # r-1130-1252-ws: the screen says working, the ticket waits: Home, Live and the ticket page say so too
+        ("working", [{"kind": "ticket", "what": "ticket ORCH-2517", "ref": "t_x"}], None,
+         ("waiting", "On hold", "Waiting for ticket ORCH-2517")),
+        ("working", [{"kind": "person", "what": "an answer from the person", "ref": "q1"},
+                     {"kind": "command", "label": "pytest", "doing": "Running tests", "what": "x"}], None,
+         ("you", "Needs you", "Your answer")),
+        ("working", [{"kind": "ticket", "what": "ticket ORCH-2517", "ref": "t_x"},
+                     {"kind": "command", "label": "pytest", "doing": "Running tests", "what": "x"}], None,
+         ("working", "Working", "Running tests")),
         ("idle", [], 300, ("idle", "Idle", "Nothing running for 5 min")),
-        ("idle", [], runwatch.STUCK_MINUTES * 60, ("stuck", "Stuck", "Nothing running for 20 min")),
-        ("stale", [], None, ("stuck", "Stuck", "No update for a while")),
+        ("idle", [], runwatch.STUCK_MINUTES * 60, ("stuck", "Blocked", "Nothing running for 20 min")),
+        ("stale", [], None, ("stuck", "Blocked", "No update for a while")),
     ],
 )  # fmt: skip
 def test_helper_state_is_one_word_per_signal(sig, waits, idle, want):

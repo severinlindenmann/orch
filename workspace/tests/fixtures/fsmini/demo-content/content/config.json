@@ -1,0 +1,15 @@
+{
+ "title": "Beispielreise",
+ "tagline": "Demo content, nothing real",
+ "locales": [
+  "de",
+  "en"
+ ],
+ "baseCurrency": "CHF",
+ "visibility": "guest",
+ "live": {
+  "enabled": true,
+  "delayHours": 6,
+  "precision": "town"
+ }
+}

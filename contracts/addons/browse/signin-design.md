@@ -2,8 +2,8 @@
 
 Status: **design only, not built, waiting for the owner's OK.** Comes from the wish ORCH-1810 (owner picked A on
 24 Nov). Rules: R1.4, R5.2, R6.3, R7.1, R9.4 (also R1.3, R1.6, R2.4, R4.2, R4.3, R4.4, R7.3, R7.5, R8.4).
-Screens: `workspace-addons/dashboard/mockup/browser/` (`ticket-browser.html?state=offer`, `browser.html`,
-`browser.html?signin=none`). Words: `docs/wording.md`.
+Screens: `workspace-addons/dashboard/mockup/browser/` (`ticket-browser.html?state=offer`, `browser.html?signin=draft`,
+`browser.html?signin=none`; the plain `browser.html` shows only what the product has). Words: `docs/wording.md`.
 
 Goal: a person signs in to a site once by hand (take-over, ORCH-1495; MFA included). Later tickets that list that
 site start already signed in. The person decides per site, sees every kept sign-in on one list, and forgets one with
@@ -98,7 +98,7 @@ the owner: is the list heading acceptable, or should the list sit under Settings
 ## Screens (c7, R6.3)
 Drafted from the master library only (no new component: `.banner`, `.card`, `.row`, `.pill`, `.btn`):
 1. `ticket-browser.html?state=offer`: Keep / Not now banner after Give back, then "Signed in on <site> is kept."
-2. `browser.html`: "Signed-in sites · N": a line per site, `Signed in` or `Sign-in ended` tag, `Forget sign-in`.
+2. `browser.html?signin=draft`: "Signed-in sites · N": a line per site, `Signed in` or `Sign-in ended` tag, `Forget sign-in`.
 3. `browser.html?signin=none`: empty state "No sign-in kept" (shown after the last Forget too).
 Loading is not needed (reads a small local index); the error state is the plain line for an unreadable index.
 Screenshots at 1280, 1920 and 390 are on the ticket as evidence, not in git.

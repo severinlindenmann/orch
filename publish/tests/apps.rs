@@ -415,13 +415,37 @@ async fn apps_failed_health_keeps_old_version() {
     .await;
     assert_eq!(r.status, 422);
     assert_eq!(r.json()["error"], "health_failed");
-    assert!(r.json()["output"]
-        .as_str()
-        .unwrap()
-        .contains("crash-output"));
+    let (msg, out) = (r.json()["message"].clone(), r.json()["output"].clone());
+    let (msg, out) = (msg.as_str().unwrap(), out.as_str().unwrap());
+    assert!(out.contains("crash-output"));
+    // it ended by itself: the refusal says so, with its exit code
+    assert!(
+        msg.contains("stopped by itself before it answered"),
+        "{msg}"
+    );
+    assert!(msg.ends_with("The old version is still running."), "{msg}");
+    assert!(out.contains("(exit code 3)"), "{out}");
     assert_eq!(
         call(&t.public, "GET", "/a/hk/", &[], vec![]).await.text(),
         "hello / /a/hk"
+    );
+    // a first deploy that ends at once and prints nothing: no old version is claimed
+    let new = py_toml("hq", "public = true");
+    let r = deploy(
+        &t,
+        &ws,
+        "hq",
+        &[("app.toml", &new), ("main.py", "import sys\nsys.exit(0)")],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 422);
+    let (msg, out) = (r.json()["message"].clone(), r.json()["output"].clone());
+    let (msg, out) = (msg.as_str().unwrap(), out.as_str().unwrap());
+    assert!(!msg.contains("old version"), "{msg}");
+    assert!(
+        out.contains("(exit code 0). It wrote nothing to its log."),
+        "{out}"
     );
 }
 
@@ -504,6 +528,35 @@ async fn apps_proxy_strips_orch_credentials() {
             && h.get("x-orch-admin").is_none()
     );
     assert_eq!(h["cookie"], "mine=1");
+    // the app's own key in Authorization reaches it (a phone app that sends only this header);
+    // this server's own keys never do, in whatever scheme they come
+    for (sent, passed) in [
+        ("Bearer gps_k3y", true),
+        ("bearer gps_k3y", true),
+        ("Basic dXNlcjpwdw==", false),
+        ("Digest username=\"u\"", false),
+        ("Bearer x.APV_view", false),
+        ("Bearer \"orp_x\"", false),
+        ("Bearer apv_view", false),
+        ("Token orp_secret", false),
+        ("orp_secret", false),
+    ] {
+        let r = call(
+            &t.public,
+            "GET",
+            "/a/echo/",
+            &[("authorization", sent)],
+            vec![],
+        )
+        .await;
+        assert_eq!(r.status, 200, "{sent}");
+        let h = r.json();
+        if passed {
+            assert_eq!(h["authorization"], sent);
+        } else {
+            assert!(h.get("authorization").is_none(), "{sent} reached the app");
+        }
+    }
 }
 
 #[tokio::test]
@@ -772,7 +825,10 @@ async fn apps_public_proxy_sandbox_and_cors_for_null_origin() {
         &[
             ("origin", "null"),
             ("access-control-request-method", "POST"),
-            ("access-control-request-headers", "content-type"),
+            (
+                "access-control-request-headers",
+                "content-type, authorization",
+            ),
         ],
         vec![],
     )
@@ -785,7 +841,7 @@ async fn apps_public_proxy_sandbox_and_cors_for_null_origin() {
     );
     assert_eq!(
         pf.headers["access-control-allow-headers"],
-        "content-type, accept, x-requested-with"
+        "content-type, accept, x-requested-with, authorization"
     );
     assert_eq!(pf.headers["access-control-max-age"], "600");
     assert_sandboxed(&pf, "preflight");
@@ -1002,7 +1058,7 @@ async fn apps_expired_or_paused_private_app_ignores_its_cap_for_cors() {
     // fixed list, never a reflection
     assert_eq!(
         ok.headers["access-control-allow-headers"],
-        "content-type, accept, x-requested-with"
+        "content-type, accept, x-requested-with, authorization"
     );
     assert!(ok.headers.get_all("vary").iter().any(|v| v == "Origin"));
     // paused

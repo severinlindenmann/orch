@@ -119,6 +119,14 @@ Say in the no option where the step would run; a bare yes and no is refused. Nev
 production machine the owner listed, `orch config get workspace.protected_machines`) for a test: offer CI or a
 throwaway server. Wait for the answer. A yes marks the step won't do by itself; never tick or reopen it yourself.
 
+**iOS builds**
+
+When `orch config get workspace.ios_builds` says `ci`, never start an iOS Simulator or an Xcode build
+(`xcodebuild`, `xcrun simctl boot`, the Simulator app) on this computer, also not through a script: it overloads
+the computer the other helpers work on. Push your branch and let the project's CI workflow build and test the
+app, then read its result; for how a screen looks, read the code and the screenshots that exist. orch refuses such
+a command and names the workflow. Only the person changes the setting.
+
 **Files you make**
 
     orch ticket artifacts-dir <id>        # prints the folder (.orch/tickets/<id>/artifacts/) and creates it
@@ -363,7 +371,7 @@ person updates a tool (Settings > About & updates); a check file may add an `upd
 
 When the ticket reaches Review, orch sends its summary and files to the person by itself: add no task for that and don't write that it was sent. Answering a person's message is still your job.
 
-To tell the person something on the ticket (it shows in the ticket's history): `orch chat reply --ticket <id> "<one or two sentences>"`. When it has to be long, add `--summary "<one short line that says it>"`: the chat shows your line and opens the whole text on a click.
+To tell the person something on the ticket (it shows in the ticket's history): `orch chat reply --ticket <id> "<one or two sentences>"`. Longer than 200 characters needs `--summary "<what the person must know or do, at most 200 characters>"` (orch refuses it without one): the chat shows your line first and opens the whole text under Details.
 
 If work remains, leave it visible (open steps, a log line).
 

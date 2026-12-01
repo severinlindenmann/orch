@@ -93,13 +93,32 @@ def test_a_text_passed_on_to_a_ticket_gets_one_receipt(proj, run, rel, new_ticke
 
 
 def test_a_text_that_lands_in_chat_gets_the_chat_receipt(proj, run, rel):
+    from orch import tickets
+
     _listed(rel)
     connect(run, rel)
-    rel.inbox.append(msg("m_text000000000102", "text", {"text": "Hello over there"}))
+    gid = tickets.ensure_general(proj, "human:tester")
+    rel.inbox.append(msg("m_text000000000102", "text", {"text": "Hello over there"}, ticket=gid))
     run("relay", "inbox")
     (r,) = _receipts_sent(rel)
     assert r["body"]["text"] == "Passed on to Chat" and r["body"]["general"] is True
     assert "ticket" not in r and r["reply_to"] == "m_text000000000102"
+    _valid(r)
+
+
+def test_a_new_request_gets_the_key_of_its_new_ticket(proj, run, rel):
+    """ORCH-2575: a text that names no ticket here gets a ticket of its own; the sender hears its key."""
+    from orch import relay, tickets
+
+    _listed(rel)
+    connect(run, rel)
+    rel.inbox.append(msg("m_text000000000105", "text", {"text": "Please check our invoice"}))
+    run("relay", "inbox")
+    (r,) = _receipts_sent(rel)
+    tid = relay.pickups(proj)[0]["ticket"]
+    key = tickets.load(proj, tid)["key"]
+    assert r["body"]["text"] == f"Passed on to {key}" and r["ticket"] == tid
+    assert r["reply_to"] == "m_text000000000105" and "general" not in r["body"]
     _valid(r)
 
 
@@ -161,12 +180,12 @@ def test_the_senders_ticket_and_relay_page_show_passed_on(proj, run, rel, new_ti
     rec = msg("m_text000000000110", "text", {"text": "Passed on to RPT-12", "update": {"kind": "ack"}})
     rel.inbox.append({**rec, "reply_to": mid, "ticket": "t_theirs"})
     out = run("relay", "inbox")[1]
-    assert "Reports: Passed on to RPT-12" in out
+    assert "Reports: On their ticket RPT-12" in out
     run("relay", "inbox")
-    assert _history(proj, tid).count("Message to Reports: Passed on to RPT-12") == 1
-    assert _states(proj)["Can you check the numbers?"] == "Passed on to RPT-12"
+    assert _history(proj, tid).count("Message to Reports: On their ticket RPT-12") == 1
+    assert _states(proj)["Can you check the numbers?"] == "On their ticket RPT-12"
     assert relay.receipts(proj)["got"][mid]["state"] == "passed_on"
-    assert "Passed on to RPT-12" in run("ticket", "show", tid)[1]
+    assert "On their ticket RPT-12" in run("ticket", "show", tid)[1]
 
 
 def test_delivered_then_passed_on_and_never_back(proj, run, rel, new_ticket):
@@ -178,9 +197,9 @@ def test_delivered_then_passed_on_and_never_back(proj, run, rel, new_ticket):
     for n, text in enumerate(("Delivered", "Passed on to Chat", "Delivered")):
         rel.inbox.append(msg(f"m_text00000000012{n}", "text", {"text": text, **ack}, reply_to=mid))
         run("relay", "inbox")
-    assert _states(proj)["Can you check the numbers?"] == "Passed on to Chat"
+    assert _states(proj)["Can you check the numbers?"] == "In their Chat"  # whose Chat (r-1130-1253-ws-6)
     lines = [h for h in _history(proj, tid) if h.startswith("Message to Reports")]
-    assert lines == ["Message to Reports: Delivered", "Message to Reports: Passed on to Chat"]
+    assert lines == ["Message to Reports: Delivered", "Message to Reports: In their Chat"]
 
 
 def test_receipt_words_are_data(proj, run, rel, new_ticket):
@@ -196,6 +215,16 @@ def test_receipt_words_are_data(proj, run, rel, new_ticket):
     run("relay", "inbox")
     assert _states(proj)["Can you check the numbers?"] == "Delivered"
     assert not any("rm -rf" in h for h in _history(proj, tid))
+
+
+def test_receipt_label_says_whose_chat_or_ticket():
+    """Report r-1130-1253-ws-6: "Passed on to Chat" on our own message did not say whose Chat."""
+    label = relay.receipt_label
+    assert label({"state": "passed_on", "where": "Chat"}) == "In their Chat"
+    assert label({"state": "passed_on", "where": "FERN-12"}) == "On their ticket FERN-12"
+    assert label({"state": "passed_on", "where": "a ticket"}) == "On one of their tickets"
+    assert label({"state": "passed_on", "where": "rm -rf ~"}) == "On one of their tickets"
+    assert label({"state": "delivered"}) == "Delivered" and label(None) is None
 
 
 def test_only_the_workspace_we_wrote_to_can_say_where_it_went(proj, run, rel, new_ticket):
@@ -214,7 +243,7 @@ def test_only_the_workspace_we_wrote_to_can_say_where_it_went(proj, run, rel, ne
     out = run("relay", "inbox")[1]
     assert "did not send there" in out
     assert relay.receipts(proj)["got"] == {} and _states(proj)["Can you check the numbers?"] == "Sent"
-    assert "Passed on" not in run("relay", "inbox")[1]  # handled once, not listed again and again
+    assert "In their Chat" not in run("relay", "inbox")[1]  # handled once, not listed again and again
 
 
 # ---------------------------------------------------------------- no answer: one question for the person
@@ -261,7 +290,7 @@ def test_the_question_names_what_the_other_side_said(proj, run, rel, new_ticket)
     _age_sent(proj, mid, 3.1)
     run("relay", "inbox")
     (q,) = _no_answer_questions(proj, tid)
-    assert "Passed on to RPT-3." in q["text"]  # a receipt is not an answer
+    assert "On their ticket RPT-3." in q["text"]  # a receipt is not an answer
 
 
 def test_an_answer_or_a_closed_ticket_asks_nothing(proj, run, rel, new_ticket):

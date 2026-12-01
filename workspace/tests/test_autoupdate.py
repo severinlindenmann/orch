@@ -317,3 +317,150 @@ def test_a_person_clicking_still_holds_a_branch_build_back(ws, branch):
     late = NOW + autoupdate.BRANCH_MAX_WAIT + 1
     assert autoupdate.tick(ws.root, start, clicking=True, now=late).startswith("waiting: a person")
     assert start.calls == 0
+
+
+# ---- ORCH-2660: a workspace whose helpers are always at work still gets its update
+
+
+def live_helper(root, state, pid=None):
+    rec = {
+        "run": "r_1",
+        "ticket": "t_abc123",
+        "pid": pid or os.getpid(),
+        "mode": "live",
+        "live": {"state": state},
+    }
+    (root / ".orch" / "run" / "tickets" / "t_abc123.json").write_text(json.dumps(rec))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="on Windows an open session holds orch's files: it still counts")
+@pytest.mark.parametrize("state", ["idle", "attention"])
+def test_a_session_idle_between_two_pieces_of_work_is_a_quiet_moment(ws, state):
+    autoupdate.set_enabled(True)
+    live_helper(ws.root, state)  # open, but waiting at its prompt or for a person
+    assert autoupdate.tick(ws.root, Starter(), now=NOW) == "started"
+
+
+@pytest.mark.parametrize("state", ["starting", "working"])
+def test_a_live_session_at_work_is_never_updated_under(ws, state):
+    autoupdate.set_enabled(True)
+    live_helper(ws.root, state)
+    start = Starter()
+    assert autoupdate.tick(ws.root, start, now=NOW) == "waiting: 1 helper is working"
+    assert start.calls == 0
+
+
+def test_a_release_build_holds_new_starts_after_an_hour_then_updates_when_they_finished(ws):
+    autoupdate.set_enabled(True)
+    live_helper(ws.root, "working")
+    start = Starter()
+    assert autoupdate.tick(ws.root, start, now=NOW) == "waiting: 1 helper is working"
+    assert autoupdate.start_hold(now=NOW + 1) is None  # the first hour: helpers start as always
+    t = NOW + autoupdate.HOLD_AFTER + 1
+    assert autoupdate.tick(ws.root, start, now=t) == "waiting: 1 helper is working"
+    assert "updates itself" in autoupdate.start_hold(now=t + 1)
+    assert autoupdate.tick(ws.root, start, now=t + 5) == "later"
+    assert autoupdate.tick(ws.root, start, now=t + autoupdate.HOLD_LOOK + 1).startswith(
+        "waiting"
+    )  # every minute
+    assert start.calls == 0  # the helper at work is never stopped
+    (ws.root / ".orch" / "run" / "tickets" / "t_abc123.json").unlink()  # it finished
+    t += 2 * autoupdate.HOLD_LOOK + 2
+    assert autoupdate.tick(ws.root, start, now=t) == "started"
+    assert start.calls == 1
+    assert autoupdate.start_hold(now=t + 1) is None
+
+
+def test_the_hold_ends_after_half_an_hour_and_by_itself_when_nobody_renews_it(ws):
+    autoupdate.set_enabled(True)
+    live_helper(ws.root, "working")
+    start = Starter()
+    autoupdate.tick(ws.root, start, now=NOW)
+    t = NOW + autoupdate.HOLD_AFTER + 1
+    autoupdate.tick(ws.root, start, now=t)
+    assert autoupdate.start_hold(now=t + 1)
+    assert autoupdate.start_hold(now=t + 3600) is None  # the dashboard went away: no start waits for ever
+    t = NOW + autoupdate.HOLD_AFTER + autoupdate.HOLD_MAX + 1
+    assert autoupdate.tick(ws.root, start, now=t) == "waiting: 1 helper is working"
+    assert autoupdate.start_hold(now=t + 1) is None  # not quiet in time: the starts go on
+    assert autoupdate.tick(ws.root, start, now=t + autoupdate.RETRY_BUSY + 1).startswith("waiting")
+    assert autoupdate.start_hold(now=t + autoupdate.RETRY_BUSY + 2) is None  # and the hour begins again
+    assert start.calls == 0
+
+
+def test_the_hold_is_off_with_the_setting(ws):
+    autoupdate.set_enabled(True)
+    live_helper(ws.root, "working")
+    autoupdate.tick(ws.root, Starter(), now=NOW)
+    t = NOW + autoupdate.HOLD_AFTER + 1
+    autoupdate.tick(ws.root, Starter(), now=t)
+    autoupdate.set_enabled(False)
+    assert autoupdate.start_hold(now=t + 1) is None
+
+
+def test_a_start_orch_makes_by_itself_waits_for_the_update_a_persons_does_not(ws, monkeypatch):
+    from orch import runs_live, tickets
+
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)  # the test itself may run inside an agent tool
+    monkeypatch.setattr(autoupdate, "start_hold", lambda now=None: "orch updates itself as soon as ...")
+    assert runs_live.auto_hold(ws.root, "t_abc123", "agent:automation").startswith("orch updates itself")
+    assert runs_live.auto_hold(ws.root, "t_abc123", "human:owner") is None
+
+
+def test_a_look_without_an_answer_keeps_the_wait_it_counted(ws, branch, monkeypatch):
+    autoupdate.set_enabled(True)
+    helper_running(ws.root, os.getpid())
+    start = Starter()
+    assert autoupdate.tick(ws.root, start, now=NOW).startswith("waiting")
+    answer = updateinfo.info
+    monkeypatch.setattr(
+        updateinfo, "info", lambda use_cache=True: {"newest": None, "update_available": False}
+    )
+    assert autoupdate.tick(ws.root, start, now=NOW + autoupdate.RETRY_BUSY + 1) == "unknown"  # offline
+    monkeypatch.setattr(updateinfo, "info", answer)
+    assert autoupdate.tick(ws.root, start, now=NOW + autoupdate.BRANCH_MAX_WAIT + 1) == "started"
+
+
+def test_home_says_when_orch_is_many_changes_behind(ws, monkeypatch):
+    autoupdate.set_enabled(True)
+    live_helper(ws.root, "working")
+    info = updateinfo.info()
+    monkeypatch.setattr(updateinfo, "info", lambda use_cache=True: {**info, "behind": 37})
+    assert autoupdate.tick(ws.root, Starter(), now=NOW) == "waiting: 1 helper is working"
+    n = autoupdate.note(now=NOW + 60)
+    assert n == {
+        "state": "behind",
+        "at": int(NOW),
+        "to": "orch 17",
+        "behind": 37,
+        "why": "1 helper is working",
+    }
+    ws.installed["sha"] = NEW  # a person ran orch update by hand: nothing waits any more
+    assert autoupdate.note(now=NOW + 120) is None
+
+
+def test_home_says_nothing_for_a_few_changes_until_the_update_has_waited_long(ws):
+    autoupdate.set_enabled(True)
+    live_helper(ws.root, "working")
+    assert autoupdate.tick(ws.root, Starter(), now=NOW).startswith("waiting")
+    assert autoupdate.note(now=NOW + 3600) is None
+    t = NOW + 3600
+    while t < NOW + autoupdate.BEHIND_AFTER + 600:  # the looks go on; the wait is counted from the first
+        autoupdate.tick(ws.root, Starter(), now=t)
+        t += autoupdate.RETRY_BUSY + 1
+    n = autoupdate.note(now=t)
+    assert n["state"] == "behind" and n["at"] == int(NOW) and n["behind"] == 2
+    autoupdate.set_enabled(False)
+    assert autoupdate.note(now=t) is None
+
+
+def test_the_behind_line_goes_when_the_update_runs(ws, monkeypatch):
+    autoupdate.set_enabled(True)
+    live_helper(ws.root, "working")
+    info = updateinfo.info()
+    monkeypatch.setattr(updateinfo, "info", lambda use_cache=True: {**info, "behind": 37})
+    autoupdate.tick(ws.root, Starter(), now=NOW)
+    assert autoupdate.note(now=NOW + 1)["state"] == "behind"
+    (ws.root / ".orch" / "run" / "tickets" / "t_abc123.json").unlink()
+    assert autoupdate.tick(ws.root, Starter(), now=NOW + autoupdate.RETRY_BUSY + 1) == "started"
+    assert autoupdate.note(now=NOW + autoupdate.RETRY_BUSY + 2) is None

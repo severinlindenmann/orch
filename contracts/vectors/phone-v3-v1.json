@@ -152,7 +152,7 @@
   {
    "name": "location-only",
    "ok": true,
-   "why": "",
+   "why": "the older form (degrees / fractions 0..1): still taken, only without an envelope",
    "request": {
     "to": "ws_home000001",
     "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
@@ -177,7 +177,8 @@
       "accuracy_m": 12
      }
     }
-   }
+   },
+   "older_phone": true
   },
   {
    "name": "feedback-html-pins",
@@ -256,7 +257,7 @@
   {
    "name": "feedback-pdf-pin",
    "ok": true,
-   "why": "",
+   "why": "the older form (degrees / fractions 0..1): still taken, only without an envelope",
    "request": {
     "to": "ws_pilatus001",
     "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
@@ -305,7 +306,8 @@
       ]
      }
     }
-   }
+   },
+   "older_phone": true
   },
   {
    "name": "feedback-looks-good",
@@ -648,6 +650,420 @@
     "to": "ph_iphone0002",
     "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
     "text": "Hi"
+   }
+  },
+  {
+   "name": "location-whole-numbers",
+   "ok": true,
+   "why": "lat_e6 / lon_e6: whole millionths of a degree (msgsig.md, Numbers with a fraction)",
+   "request": {
+    "to": "ws_home000001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "location": {
+     "lat_e6": 47050200,
+     "lon_e6": 8309300,
+     "label": "Luzern Bahnhof",
+     "accuracy_m": 12
+    }
+   },
+   "built": {
+    "schema": "orch.msg/1",
+    "from": "ph_iphone0001",
+    "to": "ws_home000001",
+    "type": "text",
+    "body": {
+     "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+     "location": {
+      "lat_e6": 47050200,
+      "lon_e6": 8309300,
+      "label": "Luzern Bahnhof",
+      "accuracy_m": 12
+     }
+    }
+   }
+  },
+  {
+   "name": "location-whole-numbers-south-west",
+   "ok": true,
+   "why": "negative millionths",
+   "request": {
+    "to": "ws_home000001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "location": {
+     "lat_e6": -33868800,
+     "lon_e6": -151209300
+    }
+   },
+   "built": {
+    "schema": "orch.msg/1",
+    "from": "ph_iphone0001",
+    "to": "ws_home000001",
+    "type": "text",
+    "body": {
+     "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+     "location": {
+      "lat_e6": -33868800,
+      "lon_e6": -151209300
+     }
+    }
+   }
+  },
+  {
+   "name": "feedback-pdf-pin-whole-numbers",
+   "ok": true,
+   "why": "x_e6 / y_e6: millionths of the page",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "ticket": "t_q3sum1",
+    "feedback": {
+     "artifact_id": "a_74db4d487faf",
+     "artifact_rev": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+     "verdict": "changes",
+     "pins": [
+      {
+       "n": 1,
+       "anchor": {
+        "type": "pdf",
+        "page": 2,
+        "x_e6": 420000,
+        "y_e6": 180000
+       },
+       "text": "Wrong total here."
+      }
+     ]
+    }
+   },
+   "built": {
+    "schema": "orch.msg/1",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "ticket": "t_q3sum1",
+    "body": {
+     "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+     "feedback": {
+      "artifact_id": "a_74db4d487faf",
+      "artifact_rev": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "verdict": "changes",
+      "pins": [
+       {
+        "n": 1,
+        "anchor": {
+         "type": "pdf",
+         "page": 2,
+         "x_e6": 420000,
+         "y_e6": 180000
+        },
+        "text": "Wrong total here."
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "feedback-image-pin-whole-numbers",
+   "ok": true,
+   "why": "x_e6 / y_e6: millionths of the picture, edges included",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "ticket": "t_q3sum1",
+    "feedback": {
+     "artifact_id": "a_74db4d487faf",
+     "artifact_rev": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+     "verdict": "changes",
+     "pins": [
+      {
+       "n": 1,
+       "anchor": {
+        "type": "image",
+        "x_e6": 0,
+        "y_e6": 1000000
+       },
+       "text": "Wrong total here."
+      }
+     ]
+    }
+   },
+   "built": {
+    "schema": "orch.msg/1",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "ticket": "t_q3sum1",
+    "body": {
+     "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+     "feedback": {
+      "artifact_id": "a_74db4d487faf",
+      "artifact_rev": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "verdict": "changes",
+      "pins": [
+       {
+        "n": 1,
+        "anchor": {
+         "type": "image",
+         "x_e6": 0,
+         "y_e6": 1000000
+        },
+        "text": "Wrong total here."
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "timed-attachment-whole-seconds",
+   "ok": true,
+   "why": "a recording's length in whole seconds",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "ticket": "t_q3sum1",
+    "attachments": [
+     {
+      "blob_id": "b_ph0nev0ice000003",
+      "kind": "voice",
+      "name": "voice.m4a",
+      "size": 48211,
+      "mime": "audio/m4a",
+      "duration": 7
+     }
+    ]
+   },
+   "built": {
+    "schema": "orch.msg/1",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "ticket": "t_q3sum1",
+    "body": {
+     "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+     "attachments": [
+      {
+       "blob_id": "b_ph0nev0ice000003",
+       "kind": "voice",
+       "name": "voice.m4a",
+       "size": 48211,
+       "mime": "audio/m4a",
+       "duration": 7
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "location-both-forms",
+   "ok": false,
+   "why": "one form only: lat/lon or lat_e6/lon_e6",
+   "request": {
+    "to": "ws_home000001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "location": {
+     "lat": 47.0502,
+     "lon": 8.3093,
+     "lat_e6": 47050200,
+     "lon_e6": 8309300
+    }
+   }
+  },
+  {
+   "name": "location-mixed-forms",
+   "ok": false,
+   "why": "one form only",
+   "request": {
+    "to": "ws_home000001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "location": {
+     "lat_e6": 47050200,
+     "lon": 8.3093
+    }
+   }
+  },
+  {
+   "name": "location-half-whole-form",
+   "ok": false,
+   "why": "lat_e6 needs lon_e6",
+   "request": {
+    "to": "ws_home000001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "location": {
+     "lat_e6": 47050200
+    }
+   }
+  },
+  {
+   "name": "location-whole-out-of-range",
+   "ok": false,
+   "why": "lat_e6 within +-90000000",
+   "request": {
+    "to": "ws_home000001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "location": {
+     "lat_e6": 90000001,
+     "lon_e6": 0
+    }
+   }
+  },
+  {
+   "name": "location-whole-form-with-fraction",
+   "ok": false,
+   "why": "lat_e6 is a whole number",
+   "request": {
+    "to": "ws_home000001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "location": {
+     "lat_e6": 47050200.5,
+     "lon_e6": 8309300
+    }
+   }
+  },
+  {
+   "name": "location-whole-form-as-text",
+   "ok": false,
+   "why": "lat_e6 is a number, not text",
+   "request": {
+    "to": "ws_home000001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "location": {
+     "lat_e6": "47050200",
+     "lon_e6": "8309300"
+    }
+   }
+  },
+  {
+   "name": "pin-both-forms",
+   "ok": false,
+   "why": "one form only: x/y or x_e6/y_e6",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "ticket": "t_q3sum1",
+    "feedback": {
+     "artifact_id": "a_74db4d487faf",
+     "artifact_rev": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+     "verdict": "changes",
+     "pins": [
+      {
+       "n": 1,
+       "anchor": {
+        "type": "image",
+        "x": 0.42,
+        "y": 0.18,
+        "x_e6": 420000,
+        "y_e6": 180000
+       },
+       "text": "Wrong total here."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "pin-mixed-forms",
+   "ok": false,
+   "why": "one form only",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "ticket": "t_q3sum1",
+    "feedback": {
+     "artifact_id": "a_74db4d487faf",
+     "artifact_rev": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+     "verdict": "changes",
+     "pins": [
+      {
+       "n": 1,
+       "anchor": {
+        "type": "image",
+        "x_e6": 420000,
+        "y": 0.18
+       },
+       "text": "Wrong total here."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "pin-whole-out-of-range",
+   "ok": false,
+   "why": "x_e6 within 0..1000000",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "ticket": "t_q3sum1",
+    "feedback": {
+     "artifact_id": "a_74db4d487faf",
+     "artifact_rev": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+     "verdict": "changes",
+     "pins": [
+      {
+       "n": 1,
+       "anchor": {
+        "type": "image",
+        "x_e6": 1000001,
+        "y_e6": 0
+       },
+       "text": "Wrong total here."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "pdf-pin-whole-without-page",
+   "ok": false,
+   "why": "a pdf pin needs its page",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "ticket": "t_q3sum1",
+    "feedback": {
+     "artifact_id": "a_74db4d487faf",
+     "artifact_rev": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+     "verdict": "changes",
+     "pins": [
+      {
+       "n": 1,
+       "anchor": {
+        "type": "pdf",
+        "x_e6": 420000,
+        "y_e6": 180000
+       },
+       "text": "Wrong total here."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "html-pin-with-whole-spot",
+   "ok": false,
+   "why": "an html pin has no spot",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "6f1c2a9e-3b7d-4c8e-9a10-2b3c4d5e6f70",
+    "ticket": "t_q3sum1",
+    "feedback": {
+     "artifact_id": "a_74db4d487faf",
+     "artifact_rev": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+     "verdict": "changes",
+     "pins": [
+      {
+       "n": 1,
+       "anchor": {
+        "type": "html",
+        "quote": "Ausblick",
+        "x_e6": 420000,
+        "y_e6": 180000
+       },
+       "text": "Wrong total here."
+      }
+     ]
+    }
    }
   }
  ],

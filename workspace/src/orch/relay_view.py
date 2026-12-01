@@ -76,24 +76,39 @@ def is_update(type_: str, line: str, kind) -> bool:
     return line.startswith("Taken back:") or re.match(r"\S+ is stuck\. ", line) is not None
 
 
+SHOWN_UPDATES = ("note", "result", "failure")
+
+
 def shown_update(body) -> bool:
     """ORCH-2519: a note sent to one workspace with `orch relay send --update note` is written for the person:
-    it is shown in the conversation in Chat like a plain text, with its title. Every other update kind, a
-    group's notes, a "Seen" and orch's own automatic lines stay automatic."""
+    it is shown in the conversation in Chat like a plain text, with its title. ORCH-2549: so is a result or a
+    failure ("Finished: ...", "Not started: ..."): what became of a handed-over task is read where the task
+    is. Every other update kind, a group's notes, a "Seen" and orch's own automatic lines stay automatic."""
     if not isinstance(body, dict) or {"group", "seen"} & set(body):
         return False
     upd = body.get("update")
     text = str(body.get("text") or "").strip()
-    return isinstance(upd, dict) and upd.get("kind") == "note" and not is_update("text", text, None)
+    return isinstance(upd, dict) and upd.get("kind") in SHOWN_UPDATES and not is_update("text", text, None)
 
 
 def note_text(body: dict, limit: int) -> str:
     """The words of a shown update note (shown_update): its title on the first line, then the text."""
     text = str(body.get("text") or "")
-    title = (body.get("update") or {}).get("title")
+    upd = body.get("update") or {}
+    title = upd.get("title") if upd.get("kind") == "note" else None  # a result says its task itself
     if isinstance(title, str) and title.strip() and title.strip() not in text:
         text = f"{title.strip()}\n{text}"
     return clean_untrusted(text, limit)
+
+
+def wrote(body) -> str | None:
+    """ORCH-2458: who wrote a text another workspace sent, as it says itself (body.via, relay-api.md "Who
+    wrote a text"): "person" or "helper"; None when it does not say (an older sender). A display hint only:
+    it decides whether Chat folds a long text, nothing else."""
+    via = body.get("via") if isinstance(body, dict) else None
+    if via == "helper":
+        return "helper"
+    return "person" if via == tickets.PERSON_VIA else None
 
 
 def _is_receipt(peer, upd) -> bool:
@@ -152,19 +167,24 @@ def record_sent(root: Path, msg: dict) -> None:
         msg["type"] == "text"
         and str(msg["to"]).startswith("ws_")
         and isinstance(upd, dict)
-        and upd.get("kind") == "note"
+        and upd.get("kind") in SHOWN_UPDATES
         and not {"group", "seen"} & set(body)
         and not is_update("text", line, None)
     ):
         # ORCH-2519: a note sent with `orch relay send --update note` to one workspace is written for the
         # person there: the sender keeps its words too, so the conversation shows it, its title first.
         words = str(body.get("text") or "")
-        title = upd.get("title")
+        title = upd.get("title") if upd["kind"] == "note" else None  # a result says its task itself
         if isinstance(title, str) and title.strip() and title.strip() not in words:
             words = f"{title.strip()}\n{words}"
         entry["text"], entry["shown"] = clean_untrusted(words, SENT_TEXT_MAX), True
         with contextlib.suppress(Exception):
-            entry["by"] = "helper" if tickets.current_actor().startswith("agent:") else "person"
+            if tickets.current_actor().startswith("agent:"):
+                entry["by"] = "helper"
+            elif upd["kind"] == "note":  # a result or failure not from a helper is orch's own, never "You"
+                entry["by"] = "person"
+    if msg["to"] == "phones" and relay.no_phone(root):
+        entry["no_phone"] = True  # ORCH-2550: the Relay page says nobody's phone got it
     path = _sent_path(root)
     if path is None:
         return
@@ -234,6 +254,7 @@ def _peers(root: Path) -> list[dict]:
     d = relay._read_dir(root)
     rows = []
     a = relay.allows(root)
+    live = relay.live_given(root)  # an Always taken back no longer shows as Yes
     for kind, label in (("workspaces", "Workspace"), ("phones", "Your phone")):
         for w in d.get(kind, []):
             if not isinstance(w, dict) or not isinstance(w.get("id"), str):
@@ -245,7 +266,7 @@ def _peers(root: Path) -> list[dict]:
             ] = []  # "Messages and files" is plain text in the subtitle, not a pill that looks like a button
             if kind == "workspaces":
                 mine = _yes(a["received"], pid, "delegate"), _yes(a["received"], pid, "start")
-                theirs = _yes(a["given"], pid, "delegate"), _yes(a["given"], pid, "start")
+                theirs = _yes(live, pid, "delegate"), _yes(live, pid, "start")
                 detail += [
                     {"label": "You may give them tasks", "value": "Yes" if mine[0] else "Not yet"},
                     {"label": "You may start their work", "value": "Yes" if mine[1] else "Not yet"},
@@ -397,6 +418,8 @@ def _pickup_state(root: Path, item: dict, m: dict, rec: dict | None, handled: bo
         run = f"Run {plain(rec['run'], 40)}, started {_stamp(rec.get('started_at')) or '-'}"
     elif rec.get("not_started"):
         run = f"No helper started: {plain(rec['not_started'], 120)}"
+    elif rec.get("hold"):
+        run = "Waits for your OK"
     else:
         run = "Waits for a helper"
     item["chips"] = [*keep, {"label": plain(f"Picked up · {where}", 40), "tone": "good"}]
@@ -420,6 +443,51 @@ def _question_state(root: Path, entry: dict) -> str:
     return ""
 
 
+TASK_ASKS = "Asks your helper to work on it. You decide here whether it may."
+
+
+def _task_tickets(root: Path) -> dict[str, dict]:
+    """Message id of a received task -> the ticket it became (ext.relay.message), else the ticket that asks
+    whether it may (ext.relay.allow_message)."""
+    out: dict[str, dict] = {}
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+        for t in tickets.list_all(root, ext="relay"):
+            r = (t.get("ext") or {}).get("relay")
+            if not isinstance(r, dict):
+                continue
+            if isinstance(r.get("message"), str) and r.get("origin") != "phone":
+                out[r["message"]] = t
+            elif isinstance(r.get("allow_message"), str):
+                out.setdefault(r["allow_message"], t)
+    return out
+
+
+def _got_task_state(root: Path, m: dict, t: dict | None, declined: dict) -> tuple[str, dict | None]:
+    """ORCH-2549: what became of a task another workspace handed over, from the ticket it became here: the
+    line under its title and its state, in the sender's own words (Allowed, Not started, Finished, Declined).
+    While the person has not decided it stays the question it is."""
+    mid = str(m["id"])
+    r = (t.get("ext") or {}).get("relay") if t else None
+    if not t or not isinstance(r, dict) or r.get("message") != mid:
+        if mid in declined or (t and t.get("status") == "dropped"):
+            return "You declined it. Nothing was started.", {"label": relay.DECLINED, "tone": "warn"}
+        return TASK_ASKS, None
+    key = plain(str(t.get("key") or ""), 40)
+    as_ = f" as {key}" if key else ""
+    if t.get("status") in ("review", "done"):
+        sent = isinstance(r.get("result_sent"), str) and r["result_sent"] != "not sent"
+        back = f" The result went back to {relay.name_of(root, m['from'])}." if sent else ""
+        return plain(f"Your helper worked on it{as_}.{back}", 200), {"label": relay.FINISHED, "tone": "good"}
+    if relay._helper_not_started(t):
+        return (
+            plain(f"Your helper could not start{' on ' + key if key else ''}. Start it again there.", 200),
+            {"label": relay.NOT_STARTED, "tone": "warn"},
+        )
+    if t.get("status") == "dropped":
+        return plain(f"Put aside here{as_}.", 200), None
+    return plain(f"Your helper works on it{as_}.", 200), {"label": relay.ALLOWED, "tone": "good"}
+
+
 def _peer_items(
     root: Path, received: list[dict], sent: list[dict], picked: dict, handled
 ) -> dict[str, list[tuple[str, dict]]]:
@@ -433,11 +501,13 @@ def _peer_items(
     for m in relay.outbox_list(root):
         waiting.setdefault(str(m.get("to")), []).append(m)
     allowed = relay.allows(root)["received"]
-    got = relay.receipts(root)["got"]
+    receipts = relay.receipts(root)
+    got, got_declined = receipts["got"], receipts["declined"]
     silent: dict[str, int] = {}
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         silent = {e["id"]: e["days"] for e in relay.no_answer(root)}
     by_peer: dict[str, list[tuple[str, dict]]] = {}
+    became: dict[str, dict] | None = None  # the tickets received tasks became, read once and only when needed
 
     def add(peer: str, at: str, item: dict) -> None:
         by_peer.setdefault(peer, []).append((at, item))
@@ -450,19 +520,25 @@ def _peer_items(
             continue
         at = str(m.get("created_at") or "")
         item: dict = {"id": str(m["id"]), "who": "them", "at": _stamp(at) or "-"}
+        if note and body["update"]["kind"] != "note":
+            item["auto"] = True  # a result or failure: in the conversation, not one more row of the log
         if m["type"] == "file":
             item["file"] = {"name": line, **({"size": extra} if extra else {})}
         elif m["type"] in ("delegate", "start"):
-            item["task"] = {
-                "title": line,
-                "note": "Asks your helper to work on it. You decide here whether it may.",
-            }
+            if became is None:
+                became = _task_tickets(root)
+            words, state = _got_task_state(root, m, became.get(str(m["id"])), got_declined)
+            item["task"] = {"title": line, "note": words}
+            if state:
+                item["state"] = state
         else:
             item["text"] = line
             if note:
                 item["full"] = note_text(body, SENT_TEXT_MAX)
             else:
                 item["full"] = clean_untrusted(str(body.get("text") or ""), SENT_TEXT_MAX)
+                if who := wrote(body):
+                    item["wrote"] = who
         if m["type"] in ("text", "file"):  # where orch passed it on (#2051)
             tmp: dict = {}
             _pickup_state(root, tmp, m, picked.get(m["id"]), m["id"] in handled)
@@ -477,6 +553,8 @@ def _peer_items(
             continue
         at = str(e.get("at") or "")
         item = {"id": str(e["id"]), "who": "you", "at": _stamp(at) or "-"}
+        if e.get("update") in ("result", "failure"):
+            item["auto"] = True
         pid = e["to"]
         name = relay.name_of(root, pid)
         if e["type"] == "file":
@@ -521,8 +599,9 @@ def _peer_items(
 def thread(root: Path, ws: str) -> list[dict]:
     """O-26 (owner, 28 Nov): what was said with one workspace over the relay, oldest first, for its
     conversation in Chat (chat.dm_conversation): texts, files and handed-over tasks, each {id, at, by,
-    text | file | task, status?, note?, detail?}. `by` is the workspace's id for theirs; for ours "helper" or
-    "person" when the sent log says who wrote it, else "workspace". `text` is all of it, `cut: true` when only
+    text | file | task, status?, note?, detail?, wrote?}. `by` is the workspace's id for theirs (`wrote`:
+    "person" or "helper" when their text says who wrote it, ORCH-2458); for ours "helper" or "person" when the
+    sent log says who wrote it, else "workspace". `text` is all of it, `cut: true` when only
     its start was kept. Local files only, nothing is written."""
     picked = {r["id"]: r for r in relay.pickups(root)}
     pairs = _peer_items(root, _received(root), _sent(root), picked, relay.seen(root)).get(ws, [])
@@ -537,7 +616,7 @@ def thread(root: Path, ws: str) -> list[dict]:
             row["text"] = it["full"]
             if it.get("cut"):
                 row["cut"] = True
-        for k in ("file", "task", "note", "detail"):
+        for k in ("file", "task", "note", "detail", "wrote"):
             if k in it:
                 row[k] = it[k]
         if "state" in it:
@@ -556,6 +635,8 @@ def _log_rows(root: Path, by_peer: dict) -> list[tuple[str, dict, tuple]]:
             continue
         name = relay.name_of(root, pid)
         for at, it in pairs:
+            if it.get("auto"):
+                continue  # a result or failure (ORCH-2549): the task's own row says it
             title = f"{name} → you" if it["who"] == "them" else f"you → {name}"
             item: dict = {"title": plain(title, 200)}
             chips: list[dict] = []
@@ -721,20 +802,25 @@ def view(root: Path) -> dict:
             continue
         if _is_receipt(e["to"], e.get("update")):
             continue  # the receipt orch gave by itself: nothing a person needs to read
-        (updates if auto else rows).append(
-            row(
-                str(e.get("at") or ""),
-                relay.name_of(root, e["to"]),
-                "out",
-                e["type"],
-                line,
-                str(e.get("extra") or ""),
-                e["to"] == "phones",
-                auto,
-                _about(root, e.get("ticket"), e.get("about")),
-                _question_state(root, e) if e["type"] == "question" else "",
-            )
+        settled = _question_state(root, e) if e["type"] == "question" else ""
+        r = row(
+            str(e.get("at") or ""),
+            relay.name_of(root, e["to"]),
+            "out",
+            e["type"],
+            line,
+            str(e.get("extra") or ""),
+            e["to"] == "phones",
+            auto,
+            _about(root, e.get("ticket"), e.get("about")),
+            settled,
         )
+        if e.get("no_phone") is True and not auto and not settled:
+            # ORCH-2550: said where the person looks, with the step (not on a question answered elsewhere)
+            r[1]["chips"] = [*r[1].get("chips", []), {"label": relay.NO_PHONE_CHIP, "tone": "warn"}]
+            what = "question" if e["type"] == "question" else "message"
+            r[1]["detail"] = [{"label": "Not on a phone", "value": relay.NO_PHONE.format(what)}]
+        (updates if auto else rows).append(r)
     rows.sort(key=lambda r: r[0], reverse=True)
     updates.sort(key=lambda r: r[0], reverse=True)
     rows = fold(rows)
@@ -780,10 +866,12 @@ def view(root: Path) -> dict:
             },
         }
     )
+    # phones sit in the same list: its title says so (report r-1130-1253-ws-6)
+    phones = any(p["subtitle"].startswith("Your phone") for p in peers)
     out["blocks"].append(
         {
             "type": "list",
-            "title": "Workspaces",
+            "title": "Workspaces and phones" if phones else "Workspaces",
             "span": "half",
             "count": len(peers),
             "items": peers[:50],

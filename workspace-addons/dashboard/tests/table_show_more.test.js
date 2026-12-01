@@ -67,6 +67,15 @@ test('a compact week has one row per day, folds empty days and puts frequent rep
   assert.equal(rows[1].kids[1].textContent, 'Nothing planned');
 });
 
+test('a compact week with only pill repeats does not say Nothing planned', () => {
+  const five = {time: '', every: 'Every 5 min', title: 'Helper watcher', link: 't_role00098'};
+  const days = ['2026-11-04', '2026-11-05', '2026-11-06'].map(date => ({date, items: [five]}));
+  const s = draw({type: 'calendar', title: 'Coming up', compact: true, days});
+  assert.equal(s.find('a', 'pill').length, 1);
+  assert.equal(s.find('ol').length, 0);
+  assert.equal(s.find('span', 'week-none').length, 0);
+});
+
 test('a cell with no value is marked so a compact row at phone width leaves it out; a tab names its count apart', () => {
   const cols = [{key: 'pr', label: 'Pull request', type: 'text'}, {key: 'ticket', label: 'Ticket', type: 'text'},
     {key: 'state', label: 'State', type: 'text'}, {key: 'wait', label: 'In line for', type: 'duration'}];

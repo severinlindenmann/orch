@@ -55,4 +55,8 @@ xcrun stapler staple "$app"
 rm "$zip"
 ditto -c -k --keepParent "$app" "$zip"
 make_dmg "$app" "$version"
+# What installed Companions read first (setup.swift pickLatest): upload it to the fixed "companion-latest" release
+# with --clobber after the companion-v<version> release has its zip (README: Release).
+printf '{"v":1,"version":"%s","zip":"https://github.com/severinlindenmann/orch/releases/download/companion-v%s/orch-Companion-%s.zip"}\n' \
+  "$version" "$version" "$version" > "$out/companion-latest.json"
 echo "$zip"
