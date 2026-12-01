@@ -1193,7 +1193,9 @@ pub fn store_type(m: &Value) -> String {
 pub fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS msg_caps(addr TEXT PRIMARY KEY, versions TEXT NOT NULL, actions TEXT NOT NULL,
-            at INTEGER NOT NULL);",
+            at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS msg_grants(id TEXT NOT NULL, receiver TEXT NOT NULL, sender TEXT NOT NULL,
+            taken_back INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY(receiver, id));",
     )
 }
 
@@ -1278,6 +1280,73 @@ pub fn caps_or_v1(c: &Connection, addr: &str) -> Value {
         .unwrap_or_else(|| json!({"versions": [1], "actions": ["message", "files", "request"]}))
 }
 
+/// Forget what `addr` reads (a phone that signs in again without saying it, or signs out: v1 only from then on).
+pub fn clear_caps(c: &Connection, addr: &str) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM msg_caps WHERE addr=?1", [addr])?;
+    Ok(())
+}
+
+/// The grants a workspace told its phones about (`state` `grant`, §6.5): the relay's record of "a grant on
+/// record". A phone may ask to take back only one of these (ORCH-2622).
+fn note_grant(c: &Connection, m: &Value) -> rusqlite::Result<()> {
+    let g = &m["state"]["grant"];
+    c.execute(
+        "INSERT INTO msg_grants(id,receiver,sender,taken_back,at) VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(receiver,id) DO UPDATE SET taken_back=MAX(taken_back,?4), at=?5",
+        params![
+            s(g, "id"),
+            s(g, "receiver"),
+            s(g, "sender"),
+            has(g, "taken_back_at") as i64,
+            now()
+        ],
+    )?;
+    Ok(())
+}
+
+/// Is grant `id` of workspace `receiver` one that workspace told its phones about, with the same sender?
+fn grant_on_record(c: &Connection, receiver: &str, id: &str, sender: &str) -> bool {
+    c.query_row(
+        "SELECT sender FROM msg_grants WHERE receiver=?1 AND id=?2",
+        params![receiver, id],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some_and(|x| x == sender)
+}
+
+/// How a message to `phones` or to one phone is stored (ORCH-2622, §7.2): `Some(true)` as v2, `Some(false)` as its
+/// v1 translation, `None` = no phone there can read it.
+/// - one phone: v2 when that phone said it reads v2.
+/// - `phones`: v2 when every paired phone of the sender reads v2, or when v1 cannot carry it and at least one
+///   phone reads v2 (older phones keep today's behaviour, §7.3); else the v1 translation, which every phone
+///   reads.
+fn phones_take_v2(c: &Connection, sender: &str, to: &str, has_down: bool) -> Option<bool> {
+    if to != "phones" {
+        return if reads_v2(c, to) {
+            Some(true)
+        } else if has_down {
+            Some(false)
+        } else {
+            None
+        };
+    }
+    let phones = store::phones_of(c, sender).unwrap_or_default();
+    let v2 = phones
+        .iter()
+        .filter(|p| list_has_num(&p["msg"]["versions"], 2))
+        .count();
+    if v2 > 0 && (v2 == phones.len() || !has_down) {
+        Some(true)
+    } else if has_down {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 pub fn reads_v2(c: &Connection, addr: &str) -> bool {
     caps(c, addr).is_some_and(|v| list_has_num(&v["versions"], 2))
 }
@@ -1310,6 +1379,34 @@ pub fn storage_row(m: &Value) -> Value {
         row["reply_to"] = r.into();
     }
     row
+}
+
+/// The push of a v2 message stored for phones, in the form `phone::push_message` reads (the v1 fields it looks
+/// at): the summary alone (§4.6), never details or links. `None` = no push: state (§6.1), answers, decisions and
+/// receipts, and anything not sent to a phone.
+pub fn push_form(m: &Value) -> Option<Value> {
+    let to = s(m, "to");
+    if to != "phones" && !valid_id(to, "ph_", 10) {
+        return None;
+    }
+    let typ = match (s(m, "kind"), s(m, "subtype")) {
+        ("request", _) => "question",
+        ("message", "answer" | "decision" | "receipt") => return None,
+        ("message", _) => "text",
+        _ => return None,
+    };
+    let mut body = json!({"text": s(m, "summary")});
+    for k in ["update", "by", "group", "group_ref"] {
+        if let Some(v) = m["body"].get(k) {
+            body[k] = v.clone();
+        }
+    }
+    let mut q = json!({"id": m["id"], "from": m["from"], "to": m["to"], "type": typ, "body": body});
+    if let Some(t) = m["ticket"]["id"].as_str() {
+        q["ticket"] = t.into();
+        q["key"] = m["ticket"]["key"].clone();
+    }
+    Some(q)
 }
 
 /// What the relay does with a checked v2 message.
@@ -1388,7 +1485,27 @@ fn check_state(c: &Connection, key: &Key, sender: &str, m: &Value) -> Res<()> {
             }
         }
         "grant" => {
-            if s(&st["grant"], "receiver") == sender {
+            let g = &st["grant"];
+            if sender_kind(sender) == "ph" {
+                // Take back from a phone (ORCH-2622): a request to the grant's receiver, which keeps the grant
+                // and checks the person again. Only a Take back, only of a grant that workspace told its phones
+                // about, only by a phone on that workspace's list. A phone never gives an Always this way.
+                if s(g, "receiver") != to {
+                    return refuse("a Take back goes to the workspace that gave the Always");
+                }
+                if !has(g, "taken_back_at") {
+                    return refuse(
+                        "a phone takes an Always back; it gives one on the command's card",
+                    );
+                }
+                if !store::phone_reaches(c, sender, to)
+                    || !grant_on_record(c, to, s(g, "id"), s(g, "sender"))
+                {
+                    return refuse("there is no such Always for this phone to take back");
+                }
+                return Ok(());
+            }
+            if s(g, "receiver") == sender {
                 Ok(())
             } else {
                 refuse("only the receiving workspace keeps its grants")
@@ -1593,15 +1710,28 @@ pub fn accept(c: &Connection, key: &Key, sender: &str, mut m: Value, via: Value)
         if s(&m, "kind") == "state" && s(&m, "subtype") == "read" {
             m["state"]["reader"] = p.into();
         }
+        // and so is its Take back: who took it back is the sign-in, never the body (§6.5)
+        if s(&m, "kind") == "state" && s(&m, "subtype") == "grant" && kind == "ph" {
+            m["state"]["grant"]["taken_back_by"] = p.into();
+        }
     }
     m["via"] = via;
+    let is_state = s(&m, "kind") == "state";
     if valid_id(&to, "ws_", 10) && reads_v2(c, &to) {
         // a receiver that reads v2 but did not list an action this message needs gets it as v1, or not at all
         let listed = caps(c, &to)
             .map(|v| v["actions"].clone())
             .unwrap_or_default();
-        let missing =
-            s(&m, "kind") != "state" && ms_actions(&m).iter().any(|a| !list_has(&listed, a));
+        // a decision belongs to its command: a workspace that takes that command as v2 takes its decision too
+        // (it need not read every other message as v2 for that)
+        let needs: Vec<String> = if s(&m, "kind") == "message" && s(&m, "subtype") == "decision" {
+            stored(c, key, s(&m, "reply_to"))?
+                .map(|cmd| vec![s(&cmd, "subtype").to_string()])
+                .unwrap_or_default()
+        } else {
+            ms_actions(&m).iter().map(|a| a.to_string()).collect()
+        };
+        let missing = !is_state && needs.iter().any(|a| !list_has(&listed, a));
         if !missing {
             return Ok(Out::V2(m));
         }
@@ -1610,7 +1740,26 @@ pub fn accept(c: &Connection, key: &Key, sender: &str, mut m: Value, via: Value)
     if let Some(o) = down.as_object_mut() {
         o.remove("via");
     }
-    match ms_down(&down) {
+    let down = ms_down(&down);
+    if to == "phones" || valid_id(&to, "ph_", 10) {
+        // phones that said they read v2 get the message as it is (ORCH-2622); older ones its translation
+        match phones_take_v2(c, sender, &to, down.is_some()) {
+            Some(true) => {
+                if is_state && s(&m, "subtype") == "grant" {
+                    note_grant(c, &m)?;
+                }
+                return Ok(Out::V2(m));
+            }
+            Some(false) => {}
+            None if is_state => {
+                return Err(needs_update(
+                    "The phones read only older messages; this update is not sent to them.",
+                ))
+            }
+            None => return Err(needs_update("The phone needs an update for this.")),
+        }
+    }
+    match down {
         Some(v1) => Ok(Out::V1(v1)),
         None if s(&m, "kind") == "state" => Err(needs_update(format!(
             "{} reads only older messages; this update is not sent to it.",

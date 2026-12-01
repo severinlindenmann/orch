@@ -979,7 +979,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "^g_[a-z0-9]{12}$"
+          "pattern": "^g_[a-z0-9]{12,16}$"
         },
         "sender": {
           "type": "string",
