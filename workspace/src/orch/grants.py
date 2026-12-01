@@ -8,7 +8,9 @@ workspace, and Take back works the same for it (its token is removed, so its sen
 start asks again).
 
 Only a person gives or takes back a grant: a helper never widens its own sender's rights (§5.4). Taken-
-back grants are kept with `taken_back_at` / `taken_back_by` for the history, never deleted.
+back grants are kept with `taken_back_at` / `taken_back_by` for the history, never deleted. A person gives
+one with `orch relay always add`, or with Always on a command's card (dashboard or phone, commands.give);
+takes one back with `orch relay always take-back`, the dashboard, or from a paired phone (ORCH-2622).
 
 "May open new requests here" (the ORCH-2575 router) is a grant for `make_ticket`: `may_open_requests()` is
 the router's lookup (a read, no AI call).
@@ -117,7 +119,14 @@ def give(root: Path, sender: str, action: str, scope: str = "workspace", by: str
         raise Refused("The sender is a workspace (ws_…), a phone (ph_…) or a webhook (webhook:wh_…).")
     if action not in ACTIONS:
         raise Refused(f"The action is one of {', '.join(ACTIONS)}.")
-    sc = _scope(scope)
+    return record(root, sender, action, _scope(scope), who)
+
+
+def record(root: Path, sender: str, action: str, sc: dict, who: str) -> dict:
+    """Write one Always for a person the caller has checked (`give` at this computer; a proven Always answer
+    on a command's card, commands.give). The same live grant again changes nothing and returns it."""
+    if not str(who).startswith("human:") or not SENDER.fullmatch(sender) or action not in ACTIONS:
+        raise Refused("Only a person gives an Always, for a known sender and action.")
     for g in listing(root, sender):
         if g["action"] == action and g["scope"] == sc and not g.get("v1"):
             return g
@@ -136,7 +145,17 @@ def give(root: Path, sender: str, action: str, scope: str = "workspace", by: str
 
 def end(root: Path, gid: str, by: str | None = None) -> dict:
     """Take one Always back. Kept for the history; a v1 allow also loses its token. Twice: same answer."""
-    who = _person(by)
+    return end_as(root, gid, _person(by))
+
+
+def end_as(root: Path, gid: str, who: str) -> dict:
+    """Take one Always back for a person the caller has checked (`end` at this computer; a paired phone whose
+    person may decide here, commands.take_back_request). Under the commands lock, so a command the grant let
+    through and that has not started never starts after this (message-standard.md section 5.5)."""
+    from orch import commands
+
+    if not str(who).startswith("human:"):
+        raise Refused("Only a person takes an Always back.")
     at = tickets.now()
     me = _me(root)
 
@@ -156,7 +175,12 @@ def end(root: Path, gid: str, by: str | None = None) -> dict:
                 return _from_v1(g, me) or x
         return None
 
-    out = relay.edit_allows(root, back)
+    with commands.lock(root):
+        out = relay.edit_allows(root, back)
+        if out is not None:
+            d = commands._load(root)
+            commands.grant_taken_back(root, d, gid)
+            commands._save(root, d)
     if out is None:
         raise Refused(f"No Always {gid} here. See them with: orch relay always")
     return out
