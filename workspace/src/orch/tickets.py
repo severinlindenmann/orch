@@ -98,6 +98,7 @@ _WIN_RESERVED = {
     "nul",
     *(f"com{i}" for i in range(1, 10)),
     *(f"lpt{i}" for i in range(1, 10)),
+    *(f"{d}{c}" for d in ("com", "lpt") for c in "\u00b9\u00b2\u00b3"),  # Windows reads COM¹ as COM1
 }
 _ID_RE = re.compile(r"^t_[a-z0-9]{6,16}$")
 # the ticket id of the unattributed record run (secretrun); never a real ticket
@@ -5805,8 +5806,20 @@ def sessions_for(root: Path, tid: str, ticket: dict, agent: str, host: str) -> s
 # ---------------------------------------------------------------- proof files
 
 
+def _name_chars(name: str) -> str:
+    """R1.6 (ORCH-2455): letters and digits of any script stay (Frühling, Crème, 東京; NFC, so a decomposed
+    macOS name keeps one ü), with combining marks for scripts that need them; `.`, `_`, ` ` and `-` stay;
+    every other character (path and shell characters, look-alike slashes, symbols) becomes `_`."""
+    return "".join(
+        ch
+        if ch in "._ -" or unicodedata.category(ch)[0] in "LN" or unicodedata.category(ch) in ("Mn", "Mc")
+        else "_"
+        for ch in unicodedata.normalize("NFC", name)
+    )
+
+
 def _proof_name(name: str) -> str:
-    n = re.sub(r"[^A-Za-z0-9._ -]", "_", name).strip(" .") or "file"
+    n = _name_chars(name).strip(" .") or "file"
     if n.split(".")[0].lower() in _WIN_RESERVED:
         n = "_" + n
     return n[:120]
@@ -6148,7 +6161,7 @@ def attach_name(hint, originals: bool = False) -> str:
     A name from a browser or a phone is a hint, never a path. `originals`: a file a helper made (a
     presentation, a document, a spreadsheet, a PDF) is allowed too."""
     base = re.split(r"[\\/]", clean_untrusted(str(hint), 1000))[-1].strip().strip(". ")
-    base = re.sub(r"[^A-Za-z0-9._ -]", "_", base)
+    base = _name_chars(base)
     base = re.sub(r"\.{2,}", ".", base)
     stem, dot, ext = base.rpartition(".")
     ext = ext.lower()
