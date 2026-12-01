@@ -1896,7 +1896,7 @@ window.DOCS_SAMPLE = {
      ],
      [
       "orch insights week",
-      "the last 7 days: done, stuck, time to done"
+      "the last 7 days: done, blocked, time to done"
      ],
      [
       "orch insights checkup start",

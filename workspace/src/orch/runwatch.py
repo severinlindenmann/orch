@@ -318,14 +318,14 @@ def signal(rec: dict | None, waits: list[dict]) -> str:
     return "waiting" if waits else "idle"
 
 
-STUCK_MINUTES = 20  # idle at its prompt this long with nothing to wait on: Stuck, not Idle
+STUCK_MINUTES = 20  # idle at its prompt this long with nothing to wait on: Blocked, not Idle
 HELPER_WORDS = {
     "working": "Working",
     "starting": "Starting",
     "you": "Needs you",
     "waiting": "On hold",  # never a bare "Waiting": the owner's word for a waiting ticket is Needs you
     "idle": "Idle",
-    "stuck": "Stuck",
+    "stuck": "Blocked",  # owner, ORCH-2626: one word, Blocked
     "limit": "Stopped: usage limit",  # ORCH-643: noted by the watcher (limitstop); it continues by itself
 }
 

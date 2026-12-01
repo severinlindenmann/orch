@@ -64,4 +64,4 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 
 ## Last 7 days (ORCH-2037)
 
-- insights.html: a "Last 7 days" card after the team section: Done and Time to done tiles, then Done and Stuck now lists by name (stuck rows carry the reason). The empty view shows the card's empty state. Same words and parts as the product (`orch insights week`).
+- insights.html: a "Last 7 days" card after the team section: Done and Time to done tiles, then Done and Blocked now lists by name (stuck rows carry the reason). The empty view shows the card's empty state. Same words and parts as the product (`orch insights week`).

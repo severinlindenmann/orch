@@ -350,16 +350,16 @@ function liveAskWhy(q) {
 // disagree (the page's own state is polled at another time): a session that ended has no helper (never Working), one
 // that needs you says Needs you. Without an answer of the API yet, the page's own helper state (`own`) stays.
 const LIVE_LAYER_HELPER = {'needs-you':'you', working:'working', idle:'idle'};
-const LIVE_LAYER_FINE = {Starting:'starting', 'On hold':'waiting', Stuck:'stuck', 'Stopped: usage limit':'limit'};
+const LIVE_LAYER_FINE = {Starting:'starting', 'On hold':'waiting', Blocked:'stuck', 'Stopped: usage limit':'limit'};
 function liveLayerHelper(live, own) {
   if (!live || typeof live.status !== 'string') return own || null;
   const st = LIVE_LAYER_HELPER[live.status];
   if (!st) return null;  // in line or closed: no helper runs
   if (own && (own.state === st || (st === 'working' && ['working', 'starting', 'waiting', 'stuck', 'limit'].includes(own.state)))) return own;
-  // a working session keeps the API's finer word (Starting, On hold, Stuck, Stopped: usage limit)
+  // a working session keeps the API's finer word (Starting, On hold, Blocked, Stopped: usage limit)
   const fine = st === 'working' ? LIVE_LAYER_FINE[live.word] : null;
-  // ORCH-2201: a helper at its prompt reads "Quiet 2 d", the time it has been quiet, instead of Idle or Stuck
-  const quiet = st === 'idle' || live.word === 'Stuck';
+  // ORCH-2201: a helper at its prompt reads "Quiet 2 d", the time it has been quiet, instead of Idle or Blocked
+  const quiet = st === 'idle' || LIVE_LAYER_FINE[live.word] === 'stuck';
   return {state:fine || st, word:quiet && typeof liveQuietWord === 'function' ? liveQuietWord(live.idle_seconds) : fine ? live.word : {you:'Needs you', working:'Working', idle:'Idle'}[st], detail:typeof live.detail === 'string' ? live.detail : ''};
 }
 // ORCH-1362 (UX checklist D5): Add beside is never greyed. When nothing can go beside, its menu says why and what to

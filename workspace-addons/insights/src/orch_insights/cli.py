@@ -156,7 +156,7 @@ def main(argv=None):
     pr = commands.add_parser("propose", help="a check-up run sends one proposal (JSON)")
     pr.add_argument("--draft")
     pr.add_argument("--json", action="store_true")
-    week = commands.add_parser("week", help="the last 7 days: tickets done, stuck now, time to done")
+    week = commands.add_parser("week", help="the last 7 days: tickets done, blocked now, time to done")
     week.add_argument("--json", action="store_true")
     needs = commands.add_parser("needs", help="rows for `orch needs`")
     needs.add_argument("--json", action="store_true")
