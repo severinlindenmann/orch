@@ -2260,8 +2260,8 @@ function appSettings(app) {
   window.orch.open(d);
 }
 // An app's own variables (ORCH-2590): passwords, keys and settings it reads. Only names are shown; a value is typed
-// here, sent once (to `orch publish env set` on stdin, never a command line) and never shown again. To change one,
-// type a new value under its name (Replace). Publish keeps them encrypted.
+// here, sent once (to the app's `env set` command on stdin, never a command line) and never shown again. To change
+// one, type a new value under its name (Replace). The sharing server keeps them encrypted.
 const APP_VAR_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
 function appVariables(app, d, down) {
   const rows = h('div', {className:'card', role:'list', 'aria-label':'Variables', 'data-key':'app-vars'});
@@ -2333,7 +2333,7 @@ function appVariables(app, d, down) {
   load();
   return h('section', {className:'stack space-top', 'aria-label':'Variables'},
     h('h3', {}, 'Variables'),
-    h('p', {className:'meta'}, 'Passwords, keys and settings the app reads. Publish keeps them encrypted; a saved value is never shown again.'),
+    h('p', {className:'meta'}, 'Passwords, keys and settings the app reads. They are kept encrypted on the server; a saved value is never shown again.'),
     rows, status,
     h('div', {className:'form-fields'}, h('label', {className:'field'}, 'Name', nameIn), h('label', {className:'field'}, 'Value', valueIn), h('div', {className:'row'}, add)),
     failed);
