@@ -31,4 +31,4 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/develop' }}
       - name: Flows MSG-A to MSG-G
         timeout-minutes: 25
-        run: e2e/run.sh MSG-A,MSG-B,MSG-C,MSG-D,MSG-E,MSG-F,MSG-G --mode local
+        run: e2e/run.sh MSG-A,MSG-B,MSG-C,MSG-D,MSG-E,MSG-F,MSG-G,MSG-H --mode local

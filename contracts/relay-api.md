@@ -226,25 +226,55 @@ relay's copy of the contract rules (`relay/src/msgv2.rs`, replaying `vectors/mes
 6. **Answers and decisions** name the request or command they settle (`reply_to`, a stored v2 message): an answer goes
    to the asker from the one asked (a phone also for a request to `phones`); a decision goes from the command's
    target back to its sender, or from a phone on the target's list to the target; its `params_sha256` must be the
-   command's and `by` a person (`human:…`); an answer must pick an option of the request (or own words where
+   command's and `by` a person (`human:…`; a phone need not send it, the relay sets it from the sign-in); an answer must pick an option of the request (or own words where
    `free_text` is on) and neither may come after the request or command expired (`422`). The first answer or decision on each way wins: a second one →
    `409 already_answered` / `409 already_decided`. The owner of the item settles it for good (§6.2).
 7. **State** (`kind: state`): an `item` only from the item's owner (the asker of a request, the target of a command;
    for a v1 question its asker), a `ticket` snapshot only from `ticket.owner`, a `grant` only from its receiver, a
    `read` mark only from a phone (its `reader` is set to the phone's person) or from a workspace to its phones (a
-   workspace does not read). Else `403`.
+   workspace does not read). Else `403`. One more way for a `grant` (ORCH-2622, **Take back from a phone**): a phone
+   may send a `grant` that carries `taken_back_at` to the grant's receiver. It is a request, the workspace keeps the
+   grant and decides: the relay takes it only when the receiver is on the phone's list and that workspace told its
+   phones about this grant before (same id, same sender); it sets `taken_back_by` to the phone's person. A grant
+   without `taken_back_at` from a phone (giving an Always), an id the workspace never told, another sender in it,
+   another workspace as `to` → `403`.
 8. **Signed messages**: an `orch.msg/2` message with `envelope` is refused for now (`422`); with "Signed messages
    only" on, an unsigned one is refused `422 missing_signature` as for v1.
 
 **Versions and translation** (§7.2, §7.3): a workspace says what it reads with `PATCH /v1/me {msg: …}`. A v2 message
-to a workspace that lists version 2 and every action the message needs is stored and delivered as is (`/v1/inbox` hands out the v2 envelope). For any
-other receiver, every phone included until the phone app tells its versions (ORCH-2537), the relay translates it
+to a workspace that lists version 2 and every action the message needs is stored and delivered as is (`/v1/inbox` hands out the v2 envelope). A
+decision belongs to its command: it is delivered as v2 to a workspace that lists the command's action (the workspace
+need not list `message` for it). For any
+other receiver the relay translates it
 down (`ms_down`, same id, `reply_to`, ticket and key) and the translation then passes every v1 rule and push of
 this document. What v1 cannot carry (an expiring command, a command on an existing ticket, `open_chat`, a request
 v1 cannot answer back, most state) → `422 needs_update` ("Fernscout needs an update for this.").
 
+**Phones read v2** (ORCH-2622). A phone says what it reads with `msg: {versions: [1, 2], actions?}` in
+`POST /v1/phone/pair` (its sign-in) or later with `PATCH /v1/phone/settings {msg}`; the answer and
+`GET /v1/phone/settings` carry the stored `msg` (`{versions: [1], …}` when never told; no `msg` at all = an older
+relay that does not take it). A new pairing without `msg` reads v1 only. A bad value → `422`, nothing stored. Its
+workspaces see it as `msg` of that phone in their refresh snapshot.
+
+- To one phone (`to: ph_…`): stored as v2 when that phone reads v2, else translated down, else `422 needs_update`.
+- To `phones`: stored as v2 when every paired phone of the sender reads v2, or when v1 cannot carry it (a read mark,
+  a grant, most item state) and at least one of them reads v2 (the older phones keep today's behaviour); otherwise
+  the v1 translation, which every phone reads; with no phone that can read it → `422 needs_update`.
+- A v2 message or request stored for phones is pushed with its `summary` alone (never details or links); state,
+  answers, decisions and receipts are never pushed. Mutes and the text budget count as for v1.
+- `GET /v1/phone/items?after=&limit=` (phone auth): the phone's `orch.msg/2` items **oldest first**, in the order
+  the relay stored them, so state folds in order: what workspaces on its list sent to it or to `phones` (to `phones`
+  only since this phone paired), what it sent to them, and every `command` sent to a workspace on its list (the
+  command's card: the phone's person decides it, §5.4). `{items: [{message, workspace_name}], next, more}`;
+  `limit` 1 to 200 (default 100); `next` is the place after the last item, sent back as `after` (`null` = nothing
+  new, keep the one you have); `more` = call again now. Filtered by the phone's list as it is at read time. A bad
+  `after` → `422`. v1 messages stay in `/v1/phone/messages`, `/v1/phone/questions` and `/v1/phone/updates`.
+- A command's state reaches the phone as `state` `item` from the command's target (`open` = it waits for the
+  person, then `allowed` / `refused` / `expired`, `started`, `finished` / `failed`, each with `rev`); an Always given
+  or taken back as `state` `grant`.
+
 **Phone** `POST /v1/phone/messages` (phone auth), one `orch.msg/2` message with `from` = the phone: a `message`
-(note, answer, decision), a `state` `read` mark, or a `command` `open_chat` (New chat), `make_ticket` or
+(note, answer, decision), a `state` `read` mark or a Take back (`state` `grant` with `taken_back_at`, rule 7), or a `command` `open_chat` (New chat), `make_ticket` or
 `start_ticket` (Start a ticket) to a workspace on its list (else `403`; a `request` → `403`). The workspace runs a
 phone's command only with its own grant for that phone; otherwise it shows its person the card with Allow this phone
 (§5.7). An answer or decision needs its `client_id` (`422` without); the same `client_id` again with the same content
@@ -282,6 +312,7 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 | DELETE | `/v1/phone/workspaces/<ws>` | – | `204`. Drops the workspace from this phone's list (same as the admin unticking it: the workspace gets a refresh-hint and can no longer reach the phone). Only an invitation adds it again. Not on the list → `404` |
 | GET | `/v1/phone/questions` | – | list of `{message, workspace_name}`, open questions only (sent to `phones` or to this phone by a workspace on its list) |
 | GET | `/v1/phone/messages?after=&limit=` | – | list of `{message, workspace_name, delivered_at, client_id}`, newest first: `text` messages that workspaces on its list sent to this phone or to `phones`, and the texts this phone sent to them (`workspace_name` = the other side). General texts (no `ticket`) are listed like all others. `delivered_at` = when the receiving workspace acked the phone's own text (`POST /v1/inbox/ack`), else `null`; `client_id` = the text's `body.client_id`. Both are `null` on workspace texts. See Phone app v3 |
+| GET | `/v1/phone/items?after=&limit=` | – | The phone's `orch.msg/2` items, oldest first: `{items: [{message, workspace_name}], next, more}`. See **Phones read v2** (Message standard v2) |
 | GET | `/v1/phone/updates?workspace=&ticket=&after=&limit=` | – | A read view over the same stored `text` messages as `/v1/phone/messages` (no second store, nothing is written): only texts with `body.update` that a workspace sent to this phone or to `phones`, filtered by the phone's workspace list **as it is at read time** (a workspace removed from the list disappears at once). **Grouped** (no `ticket`): one item per (workspace, ticket) with its newest update, newest first, at most `limit` (1–100, default 50) items; no paging, `next` is always `null`; `workspace` optionally narrows it. **One ticket** (`ticket` + `workspace`): that ticket's updates, newest first, `limit` per page; `after` = the `id` of an item of this same filtered view (the last item of the previous page), `next` = the last item's `id` when more exist, else `null`. `ticket` without `workspace` → `422 invalid`; an `after` that is not in this phone's filtered view of that ticket → `422 invalid`; a `workspace` that is not on the phone's list answers exactly like an unknown one: `200 {items: [], next: null}` (never `403`, so nothing tells them apart). Items: `{id, workspace, workspace_name, ticket, key, kind, title, text, reply_to, at, ticket_view}` (`key` = the ticket's display key from the message, e.g. `DM1-12`, or `null`); `title`/`text` are plain text from the message, never HTML `ticket_view` = the message's `body.ticket_view` (message.schema.json), else `null`; in the **grouped** view it is the newest `ticket_view` of that ticket (looked for in the same bounded rows as the title), so a newer update without one keeps the last snapshot. The relay passes it through as stored |
 | POST | `/v1/phone/blobs` | Body = the raw bytes, any `Content-Type` (image/jpeg, image/png, image/heic, application/pdf, audio/m4a, text/plain, application/octet-stream, …), max 25 MB | `201 {blob_id, size, sha256}`. `413 too_large` over 25 MB, `422 invalid` when empty. Stored like workspace blobs (encrypted at rest), kept **90 days** after the upload, then deleted (`404`). Readable only by this phone (`GET /v1/phone/blobs/<id>`) and by the workspace a text of this phone names it in (`GET /v1/blobs/<id>`). A retried upload makes a new blob; an unused one simply expires. The `Content-Type` is not stored or checked: every blob is served as `application/octet-stream`. No upload rate limit or storage cap in v3 besides the 25 MB per blob |
 | GET | `/v1/phone/blobs/<blob_id>` | – | raw bytes (`application/octet-stream`) of a proof file a workspace on the phone's list named in a `body.ticket_view` attachment of a text it sent to this phone or to `phones` (the same filter as `/v1/phone/messages`), of a card file such a workspace named in `body.card_files[].blob_id` of a **question** it sent to this phone or to `phones` (same filter: uploaded by that workspace, the workspace on the list at read time, a question to `phones` only when stored after this phone was paired; answered or not, while the question is stored), or of a blob this phone uploaded; anything else, an unknown id included, answers `404` |
@@ -292,7 +323,7 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 | POST | `/v1/phone/signout` | – | `204`. Deletes the token and the push registration; the old token gets `401` from now on |
 | GET | `/v1/phone/speech/<message_id>` | optional `?lang=de\|en` | `200` `audio/mpeg`: the text read aloud (see Speech). `404` unless the message is a text to this phone or to `phones` from a workspace on its list (the `/v1/phone/messages` filter) **and** (it has `body.speak` and the phone's `speak` setting is not `never`, or the setting is `always`). Empty spoken text → `404`. `?lang` other than `de`/`en` → `422 invalid`. `402 tts_cap_reached`, `503 tts_off`, `502 tts_failed` |
 | GET | `/v1/phone/settings` | – | `{speak, swiss_german, tts_cap_usd, tts_used_usd_month, mute_all_until, group_mutes}` (`mute_all_until`: `null`, a time or `"forever"`; `group_mutes`: the ACTIVE group mutes `[{host, id, muted_until}]`; both absent from an older relay = off/none). Defaults: `auto`, `false`, `10`. `tts_used_usd_month` = read-aloud cost of this phone in the current calendar month (UTC) |
-| PATCH | `/v1/phone/settings` | `{speak?: auto\|always\|never, swiss_german?: bool, tts_cap_usd?: 0..100, mute_all_until?: <time> \| null \| "forever"}` (at least one) | `200` the settings as for GET. A bad value → `422 invalid`; unknown fields are ignored (common.md) |
+| PATCH | `/v1/phone/settings` | `{speak?: auto\|always\|never, swiss_german?: bool, tts_cap_usd?: 0..100, mute_all_until?: <time> \| null \| "forever", msg?: {versions, actions?}}` (at least one; `msg`: what the phone reads, **Phones read v2**) | `200` the settings as for GET. A bad value → `422 invalid`; unknown fields are ignored (common.md) |
 | POST | `/v1/phone/invitations/redeem` | `{code}` (phone auth) | `200 {workspaces: [{id, name}]}` = the invitation's workspaces, now all on this phone's list (ones already there stay). The code comes from the same `orch://pair?relay=…&code=pc_…` link or QR as pairing and works once: unknown → `404 not_found`, used or expired → `410 gone` (also an invitation of the other kind: a phone never redeems a browser's invitation, nor back). The phone entry the admin made with that invitation is removed (it was never paired); the added workspaces get a refresh-hint. At most 10 calls a minute per phone, else `429 rate_limited` |
 
 ## Mobile mode

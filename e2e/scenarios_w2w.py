@@ -644,6 +644,169 @@ def flow_g(e):
     return "text, answer, file, hand-over, result text and result file on both sides, in order, each with what happened to it" + notes
 
 
+def _phone_command(ph: tuple, to: str, sub: str, title: str, task: str, chat: str) -> dict:
+    """One orch.msg/2 command as a phone sends it (message-standard.md 5.3: the hash binds the Allow)."""
+    import hashlib
+    import secrets
+
+    cmd = {"target": to, "title": title, "task": task, "limits": {"money": False}}
+    canon = json.dumps({"subtype": sub, "target": to, "chat": chat, **{k: cmd[k] for k in ("title", "task", "limits")}},
+                       sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    cmd["params_sha256"] = hashlib.sha256(canon.encode()).hexdigest()
+    return {"schema": "orch.msg/2", "id": "m_" + secrets.token_hex(8), "from": ph[0], "to": to, "chat": chat,
+            "created_at": "2026-12-01T09:00:00Z", "kind": "command", "subtype": sub, "summary": f"Start: {title}"[:200],
+            "command": cmd}
+
+
+@scenario("MSG-H", local_only=True)
+def flow_h(e):
+    """H. The new message format to phones (ORCH-2622, message-standard.md): Personal's phone tells the relay it
+    reads the new format and starts a ticket there with a command. Personal asks its person (Allow this phone);
+    the card and its state are in the phone's list; Always on the phone gives the phone that right for this chat,
+    the helper works the ticket and the phone hears started and finished. The next command runs with no question.
+    Take back from the phone ends the Always, and the command after that asks again; No ends it.
+    (Personal, not Fernscout: flow E turns Fernscout's people list on, which this phone is not part of.)"""
+    import uuid
+
+    from scenarios_people import _pair
+    from scenarios_phone_v3 import ph_call
+
+    n = net(e)
+    i = n.ids
+    ph = _pair(e, i[P], "Personal iPhone")
+    r = ph_call(e, ph, "PATCH", "/v1/phone/settings", {"msg": {"versions": [1, 2]}})
+    check(r.status == 200 and r.json()["msg"]["versions"] == [1, 2], f"the phone could not say what it reads: {r}")
+    e.orch(P, "relay", "refresh")
+    chat = "c_" + uuid.uuid4().hex[:16]
+    seen: dict = {"after": None, "items": []}
+
+    def feed() -> list[dict]:
+        """Everything in the phone's list so far, oldest first (it keeps its place between calls)."""
+        while True:
+            path = "/v1/phone/items" + (f"?after={seen['after']}" if seen["after"] else "")
+            got = ph_call(e, ph, "GET", path)
+            check(got.status == 200, f"the phone's list: {got}")
+            j = got.json()
+            seen["items"] += [x["message"] for x in j["items"]]
+            seen["after"] = j["next"] or seen["after"]
+            if not j["more"]:
+                return seen["items"]
+
+    def states(mid: str) -> list[str]:
+        return [m["state"]["value"] for m in feed() if m["kind"] == "state" and m["subtype"] == "item" and m["state"]["of"] == mid]
+
+    def grants() -> list[dict]:
+        """Every Always the workspace told this phone about (not the phone's own Take back request)."""
+        return [m["state"]["grant"] for m in feed() if m["kind"] == "state" and m["subtype"] == "grant" and m["from"] == i[P]]
+
+    def start(title: str) -> dict:
+        cmd = _phone_command(ph, i[P], "start_ticket", title, f"Do this for the owner: {title}", chat)
+        sent = None
+        for _ in range(4):  # Personal tells the relay what it takes with its first pulls after the phone paired
+            sent = ph_call(e, ph, "POST", "/v1/phone/messages", cmd)
+            if sent.status != 422:
+                break
+            n.tick(P)
+        check(sent.status == 201, f"the phone's command was not taken: {sent}")
+        return cmd
+
+    def decide(cmd: dict, choice: str) -> None:
+        d = {"schema": "orch.msg/2", "id": "m_" + uuid.uuid4().hex[:16], "from": ph[0], "to": i[P], "chat": chat,
+             "created_at": "2026-12-01T09:01:00Z", "kind": "message", "subtype": "decision", "reply_to": cmd["id"],
+             "summary": "Decided on the phone",
+             "decision": {"choice": choice, "params_sha256": cmd["command"]["params_sha256"], "client_id": str(uuid.uuid4())}}
+        got = ph_call(e, ph, "POST", "/v1/phone/messages", d)
+        check(got.status == 201, f"the phone's decision ({choice}): {got}")
+
+    def ticket_of(cmd: dict) -> dict | None:
+        got = [t for t in n.tickets(P) if ((t.get("ext") or {}).get("relay") or {}).get("message") == cmd["id"]]
+        return got[0] if got else None
+
+    def card(cmd: dict) -> dict | None:
+        """The ticket that asks the person about this command (it carries the allow question)."""
+        got = [t for t in n.tickets(P) if ((t.get("ext") or {}).get("relay") or {}).get("allow_message") == cmd["id"]
+               and any(q.get("kind") == "relay:allow" for q in t.get("questions") or [])]
+        return got[0] if got else None
+
+    # 1. the first command asks: nothing runs, the card is on Personal's dashboard and in the phone's list
+    c1 = start("H1 water the ferns")
+    n.tick(P)
+    t1 = card(c1)
+    check(t1 is not None and t1["status"] == "waiting", f"Personal did not ask its person: {[t['title'] for t in n.tickets(P)][-4:]}")
+    q = t1["questions"][0]
+    check(q["options"][1] == "Always allow tasks from this phone in this chat" and "wants to start a ticket here: H1 water the ferns" in q["text"],
+          f"the card does not say Allow this phone with its scope: {q}")
+    check(ticket_of(c1) is None, "the command became a ticket before the Allow")
+    n.tick(P)  # the pass that tells the phones
+    check(any(m["id"] == c1["id"] and m["kind"] == "command" for m in feed()), "the command's card is not in the phone's list")
+    check(states(c1["id"]) == ["open"], f"the phone does not hear that the command waits: {states(c1['id'])}")
+
+    # 2. Always on the phone: a grant for this phone, this action, this chat; the helper works; the phone hears it
+    decide(c1, "always")
+    n.tick(P)
+    n.tick(P)
+    made = ticket_of(c1)
+    check(made is not None and made["id"] == t1["id"], f"the allowed command did not become the card's ticket: {made and made['title']}")
+    check(made["questions"][0].get("via") == "phone", f"the Allow is not recorded as given on the phone: {made['questions'][0]}")
+
+    def finished(cmd):
+        """The helper's work on the command's ticket ends (the scripted helper finishes only tickets with a
+        task, a command carries none: the helper's last step, Review, is done here), then the pass that tells."""
+        def heard_start():
+            n.tick(P)  # a pass tells the phones what the pass before did
+            return "started" in states(cmd["id"])
+
+        check(wait_for(heard_start, 60, 1), f"the phone did not hear that it started: {states(cmd['id'])}")
+        e.orch(P, "ticket", "status", ticket_of(cmd)["id"], "review", by="agent:e2e")
+        n.tick(P)
+        return states(cmd["id"])[-1:] == ["finished"]
+
+    check(finished(c1), f"the phone did not hear the end of H1: {states(c1['id'])}")
+    got = states(c1["id"])
+    check(got == ["open", "allowed", "started", "finished"], f"H1's states on the phone: {got}")
+    live = [g for g in grants() if not g.get("taken_back_at")]
+    check(len(live) == 1 and live[0]["sender"] == ph[0] and live[0]["action"] == "start_ticket"
+          and live[0]["scope"] == {"of": "chat", "chat": chat}, f"the Always is not on the phone as a grant for this chat: {grants()}")
+
+    # 3. the next command in this chat runs with no question
+    c2 = start("H2 count the moss")
+    n.tick(P)
+    check(card(c2) is None, "the second command asked although the phone has an Always for this chat")
+    n.tick(P)
+    check(finished(c2), f"the phone did not hear the end of H2: {states(c2['id'])}")
+    check("open" not in states(c2["id"]), f"H2 was shown as waiting: {states(c2['id'])}")
+
+    # 4. Take back from the phone: Personal keeps the grant and ends it; the phone hears it
+    back = dict(live[0], taken_back_at="2026-12-01T10:00:00Z", taken_back_by="human:someone else")
+    tb = {"schema": "orch.msg/2", "id": "m_" + uuid.uuid4().hex[:16], "from": ph[0], "to": i[P], "chat": chat,
+          "created_at": "2026-12-01T10:00:00Z", "kind": "state", "subtype": "grant",
+          "state": {"grant": back, "at": "2026-12-01T10:00:00Z"}}
+    got = ph_call(e, ph, "POST", "/v1/phone/messages", tb)
+    check(got.status == 201, f"Take back from the phone: {got}")
+    forged = dict(tb, id="m_" + uuid.uuid4().hex[:16], state={"grant": dict(back, id="g_" + "0" * 16), "at": "2026-12-01T10:00:00Z"})
+    check(ph_call(e, ph, "POST", "/v1/phone/messages", forged).status == 403, "the relay took a Take back for an Always that is not there")
+    n.tick(P)
+    n.tick(P)
+    ended = [g for g in grants() if g.get("taken_back_at")]
+    check(len(ended) == 1 and ended[0]["id"] == live[0]["id"] and ended[0]["taken_back_by"] == "human:Personal iPhone",
+          f"the phone did not hear the Take back (by the phone's own person): {ended}; Personal's list: "
+          f"{e.orch(P, 'relay', 'always', '--all')[1][-300:]}")
+    rc, out, _ = e.orch(P, "relay", "always")
+    check(live[0]["id"] not in out, f"Personal still lists the Always: {out[-300:]}")
+
+    # 5. so the command after that asks again, and No on the phone ends it
+    c3 = start("H3 prune the ivy")
+    n.tick(P)
+    t3 = card(c3)
+    check(t3 is not None and t3["status"] == "waiting", "after Take back the next command did not ask again")
+    decide(c3, "no")
+    n.tick(P)
+    n.tick(P)
+    check(states(c3["id"])[-1:] == ["refused"], f"the phone did not hear Not allowed: {states(c3['id'])}")
+    check(ticket_of(c3) is None and n.ticket(P, t3["id"])["status"] == "dropped", "the refused command still has a live ticket")
+    return "phone command -> Allow this phone card -> Always on the phone -> worked, states on the phone; next one with no question; Take back from the phone; then asks again; No"
+
+
 @scenario("MSG-SIM", local_only=True)
 def sim(e):
     """The harness of the phone run in the iOS Simulator (W2WPhoneE2ETests, the w2w-phone workflow; never a
