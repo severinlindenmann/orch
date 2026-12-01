@@ -55,9 +55,9 @@ final class DraftAPart2UITests: XCTestCase {
         XCTAssertTrue(takeBack.exists)
         takeBack.tap()
         // the workspace takes it back and says so: the line goes, Reports asks first again
-        let gone = NSPredicate(format: "exists == false")
-        expectation(for: gone, evaluatedWith: line)
-        waitForExpectations(timeout: 10)
+        let deadline = Date().addingTimeInterval(10)
+        while line.exists && Date() < deadline { usleep(200_000) }
+        XCTAssertFalse(line.exists, "the Always is gone from the list")
     }
 
     /// Pictures of the card, its states and the Always list, for the review (full suite only, like DraftAUITests.testShots).
