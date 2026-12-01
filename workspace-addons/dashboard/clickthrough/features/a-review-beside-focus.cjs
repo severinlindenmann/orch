@@ -104,6 +104,9 @@ module.exports = {
       must(r.sideways <= 1 && r.pageSideways <= 1, at + 'the page scrolls sideways ' + JSON.stringify(r));
       // O-04: the list beside the card ends above the Live panel (it scrolls in itself, nothing of it under the panel)
       await page.locator('.review-side').getByRole('button', {name:/^All /}).click();
+      // measured where the list sticks under the top bar (the page scrolled to its end), not at whatever scroll the
+      // steps before left: with the Live bar's room kept once (ORCH-2480) that scroll is no longer always far enough
+      await page.evaluate(() => window.scrollTo(0, document.scrollingElement.scrollHeight));
       await settle();
       const all = await look();
       must(all.side && all.side.bottom <= all.h - all.pad + 1, at + 'the list runs under the Live panel ' + JSON.stringify(all));
