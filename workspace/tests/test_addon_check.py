@@ -145,7 +145,7 @@ def test_every_shipped_manifest_matches_the_contract_schema(folder):
 
 def test_dashboard_icon_names_agree_everywhere():
     """One fixed set of add-on icons: core, contract schema and dashboard list the same names, and the master
-    icon library draws the Skills icon (spark, W-015)."""
+    icon library draws every one of them (W-015, ORCH-2463)."""
     import re
 
     schema = json.loads((REPO / "contracts" / "addon-manifest.schema.json").read_text(encoding="utf-8"))
@@ -164,4 +164,4 @@ def test_dashboard_icon_names_agree_everywhere():
         )
     )
     assert in_schema == set(addons.ICONS) == in_dashboard
-    assert "spark" in in_schema and "spark" in drawn
+    assert not in_schema - drawn, f"icons.js draws no {sorted(in_schema - drawn)} (ORCH-2463)"
