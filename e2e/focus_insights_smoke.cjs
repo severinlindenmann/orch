@@ -118,6 +118,8 @@ async function screens() {
   }
   at('Dialog close lifecycle (ORCH-2060): Cancel, Escape, nested, trigger gone, next dialog, file viewer');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/dialog_close.cjs')]) !== 0) return false;
+  at('Add-on menu icons (ORCH-2463): every allowed icon name draws');
+  if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/icons_draw.cjs')]) !== 0) return false;
   return true;
 }
 
