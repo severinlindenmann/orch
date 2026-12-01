@@ -48,7 +48,7 @@ function watchBoxes(tid) {
   look();
 }
 
-async function open(browser, tid, talkGate) {
+async function open(browser, tid, talkHold) {
   const state = JSON.parse(fs.readFileSync(FIX, 'utf8'));
   delete state._note; delete state.chat_activity; delete state.act_answer;
   state.addons.push(FOCUS);
@@ -77,7 +77,7 @@ async function open(browser, tid, talkGate) {
     }
     if (url.pathname === '/api/talk/' + tid) {
       talks.push(performance.now());
-      await talkGate();
+      await talkHold();
       return json({available: false, turns: [], more: false});
     }
     if (url.pathname === '/api/act') return json(state);
@@ -96,9 +96,9 @@ async function open(browser, tid, talkGate) {
 
 // One load (the first or a reload): /api/talk is held until the pane was drawn again, then answered; the label must
 // show at once, in the box on the page now.
-async function loadAndCheck(page, tid, gate, load) {
+async function loadAndCheck(page, tid, latch, load) {
   const box = `#live-dock [data-live-chat="${tid}"]`;
-  gate.hold();
+  latch.hold();
   await load();
   await page.waitForSelector(box, {timeout: 20000});
   // held: the pane was drawn without the label (orch has not said yet that it cannot read the conversation)
@@ -107,7 +107,7 @@ async function loadAndCheck(page, tid, gate, load) {
   await page.waitForFunction(() => window.__boxes.length >= 2, null, {timeout: 15000});
   const before = await page.evaluate(() => window.__boxes.length);
   const answered = await page.evaluate(() => performance.now());
-  gate.release();
+  latch.release();
   // at once: well before the next state change could draw the pane again
   const seen = await page.waitForFunction(([s, n]) => {
     const b = document.querySelector(s);
@@ -132,17 +132,17 @@ test('Focus: "Summary from the ticket" shows as soon as /api/talk answered, also
   const state = JSON.parse(fs.readFileSync(FIX, 'utf8'));
   const tid = state.tickets[0].id;
   let open1 = () => {}, held = null;
-  const gate = {
+  const latch = {
     hold() { held = new Promise(r => { open1 = r; }); },
     release() { open1(); },
   };
   const browser = await headless.launch(playwright().chromium);
   try {
     const {page, errors, talks} = await open(browser, tid, () => held);
-    await loadAndCheck(page, tid, gate, () => page.goto(BASE + '/#tickets'));
+    await loadAndCheck(page, tid, latch, () => page.goto(BASE + '/#tickets'));
     await page.screenshot({path: path.join(OUT, 'focus-summary-label-first.png')});
     const n = talks.length;
-    await loadAndCheck(page, tid, gate, () => page.reload());
+    await loadAndCheck(page, tid, latch, () => page.reload());
     assert.ok(talks.length > n, 'the reload read the conversation again');
     await page.screenshot({path: path.join(OUT, 'focus-summary-label-reload.png')});
     assert.deepEqual(errors, []);
