@@ -59,6 +59,47 @@ final class GroupRoomScrollUITests: XCTestCase {
         waitUntilHittable(sent)
     }
 
+    /// ORCH-2675 (the group room's ORCH-2672 loop): "at the end" comes from the scroll position, never from the end
+    /// marker coming and going. At the end, sent messages make the list grow and follow it, and the jump row must stay
+    /// away and the app must keep answering (before, the jump row's own height and the marker switched each other
+    /// without end and the app stood still: XCUITest then fails with "main thread busy"). Leaving the end is the
+    /// person's own scroll: the jump row shows then, and its tap brings the list back to the end and the row goes.
+    @MainActor func testJumpRowFollowsTheScrollNotTheLayout() {
+        let app = launch()
+        revealInList(app, "group-13-ws_finance001-grp_t_cartax2027").tap()
+        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: 10))
+        let jump = element(app, "jump-latest")
+        waitUntilHittable(jump)
+        jump.tap()
+        waitUntilHittable(app.staticTexts["Group scroll message 25"])
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 10), "at the end: no jump row")
+
+        let field = element(app, "composer-field")
+        let send = element(app, "composer-send")
+        for n in 1...3 {
+            waitUntilHittable(field)
+            field.tap()
+            let text = "Group end follow \(n)"
+            field.typeText(text)
+            waitUntilHittable(send)
+            send.tap()
+            let sent = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            XCTAssertTrue(sent.waitForExistence(timeout: 10), "sent message \(n) shows")
+            waitUntilHittable(sent)
+            XCTAssertFalse(jump.exists, "the list grew at its end: it follows, the jump row stays away (message \(n))")
+        }
+
+        // The person scrolls away from the end: the jump row shows once the scroll stops (and the app still answers).
+        let list = element(app, "group-messages")
+        if app.keyboards.firstMatch.exists { list.swipeDown() }   // the first swipe may only close the keyboard
+        list.swipeDown()
+        list.swipeDown()
+        waitUntilHittable(jump)
+        jump.tap()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 10), "back at the end: the jump row goes")
+        waitUntilHittable(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Group end follow 3")).firstMatch)
+    }
+
     /// "Open the Finance topic" in the info sheet pushes the topic once the sheet has closed; Back returns to the room.
     @MainActor private func openTopicFromInfo(_ app: XCUIApplication) {
         element(app, "group-members").tap()
