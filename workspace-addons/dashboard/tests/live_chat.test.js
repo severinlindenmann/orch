@@ -221,3 +221,32 @@ test('O-19: a helper\'s long chat line keeps its whole text and its own short li
   assert.ok(!('full' in rows[2]), 'what a person wrote is never made short');
   assert.match(source, /chatBody\(r\.full, \{helper:true, summary:r\.summary/);
 });
+
+// ORCH-2661: a reload draws the pane again while orch reads the conversation; the answer fills the box that is on the
+// page now (the label "Summary from the ticket" comes as soon as /api/talk answers, not at the next state change).
+test('the talk answer fills the chat box on the page now, not the one a redraw replaced', async () => {
+  const boxes = [];
+  const box = () => { const b = {dataset: {liveChat: 't_abc123'}, hidden: false, isConnected: true}; boxes.push(b); return b; };
+  let answer;
+  const page = {
+    document: {querySelectorAll: sel => (assert.equal(sel, '[data-live-chat]'), boxes.filter(b => b.isConnected))},
+    fetch: () => new Promise(r => { answer = r; }),
+  };
+  vm.createContext(page);
+  vm.runInContext(source.slice(0, source.indexOf('// The newest message stays whole')), page);
+  const filled = [];
+  page.liveChatFill = b => filled.push(b);
+  const first = box();
+  page.liveTalkLoad('t_abc123', first);
+  first.isConnected = false;  // the redraw: the first box leaves, a new one takes its place
+  const now = box(), other = box();
+  other.dataset.liveChat = 't_other1';  // another session's box stays as it is
+  answer({ok: true, json: () => ({available: false, turns: []})});
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(filled, [now], 'the box on the page now is filled, the replaced one is not');
+  assert.deepEqual(plain(vm.runInContext("liveTalk.get('t_abc123').data", page)), {available: false, turns: []});
+  // the next redraw paints with the answer the page has: no new read, the label at once
+  filled.length = 0;
+  page.liveTalkLoad('t_abc123', box());
+  assert.deepEqual(filled, []);
+});
