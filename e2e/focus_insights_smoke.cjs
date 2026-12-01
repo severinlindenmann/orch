@@ -119,6 +119,8 @@ async function screens() {
   }
   at('Dialog close lifecycle (ORCH-2060): Cancel, Escape, nested, trigger gone, next dialog, file viewer');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/dialog_close.cjs')]) !== 0) return false;
+  at('Portal look picker (ORCH-2462): Icon and colour chips use the master look');
+  if (await run([path.join(__dirname, 'look_picker_chips.cjs')]) !== 0) return false;
   at('Toast room (ORCH-2485): an error toast that stays hides no control of the page, at 1440 and 390');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/toast_room.cjs')]) !== 0) return false;
   return true;
