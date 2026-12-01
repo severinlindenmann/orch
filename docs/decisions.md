@@ -202,3 +202,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   recording lengths in whole seconds, accuracy in whole metres; the message format of ORCH-1027 itself is unchanged
   (whole numbers only, no canonical form). The older forms stay readable, but only without an envelope. The phone
   gets its own switch "Accepted workspaces only" (Settings), off until a person turns it on.
+- 2026-12-01 (ORCH-2601, owner rule of 28 Nov): **a workspace can keep iOS builds off its computer.**
+  `orch config set workspace.ios_builds ci` (a person only; default `here`): every helper is told at its start, and
+  the before-tool hook that already guards the protected machines refuses a simulator or Xcode start and names the
+  CI workflow. A light guard against a helper's mistake, like the protected machines; no new hook, no new noun.
