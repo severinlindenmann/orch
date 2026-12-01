@@ -471,7 +471,7 @@ test('ORCH-1108: Review\'s number and its Waiting cards are the same count, stuc
   // the shared kit draws it as a Stuck card with those buttons and the Open link
   const reviewKit = {}; vm.runInContext(fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/review.js'), 'utf8'), vm.createContext({window:reviewKit}));
   const item = reviewKit.UI.review.mapCard(by('t_aaaa01'), {fileUrl:() => ''}, new Date('2026-11-15T12:00:00Z'));
-  assert.equal(item.kindLabel, 'Stuck'); assert.equal(item.ticket, 'DT-1'); assert.equal(item.href, '#ticket/t_aaaa01');
+  assert.equal(item.kindLabel, 'Blocked'); assert.equal(item.ticket, 'DT-1'); assert.equal(item.href, '#ticket/t_aaaa01');
   assert.equal(item.title, 'Invoice export'); assert.equal(item.text, 'Stopped: helper:unmerged'); assert.match(item.hint, /^Merge puts the pull request in\. Start helper/);
 });
 test('#2385: with the core counting the stopped work, Home adds nothing of its own and says the same number', () => {

@@ -40,7 +40,7 @@ KINDS = {  # kind -> (family, the name on the card)
     "put_live": ("click", "Put it live"),
     "run_it": ("click", "Run it"),
     "try_yourself": ("help", "Try it yourself"),
-    "stuck": ("help", "Stuck"),
+    "stuck": ("help", "Blocked"),  # owner, ORCH-2626
 }
 # lane -> the group's heading, in the order the list shows them (the approved draft r2-a, ORCH-2316)
 LANES = {

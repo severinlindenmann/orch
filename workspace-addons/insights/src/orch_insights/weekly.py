@@ -17,9 +17,9 @@ WHY = {  # the dashboard's words for a stuck ticket (helpers.js stuckWords)
     "question": "Question waits",
     "quiet": "Quiet for a day",
     "overdue": "Past its due date",
-    "helper": "Helper is stuck",
+    "helper": "Helper is blocked",
 }
-EMPTY = "Nothing was finished in the last 7 days and nothing is stuck."
+EMPTY = "Nothing was finished in the last 7 days and nothing is blocked."
 ERROR = "Insights could not read the tickets."
 
 
@@ -96,7 +96,7 @@ def collect(root, now=None):
         took = int((at - made).total_seconds()) if made and made <= at else None
         done.append({**_name(t), "at": at.isoformat().replace("+00:00", "Z"), "took": took})
     done.sort(key=lambda d: d["at"], reverse=True)
-    # every unfinished ticket, an epic too: the same Stuck count as "Stuck now" on every page
+    # every unfinished ticket, an epic too: the same Blocked count as "Blocked now" on every page
     open_ = [t for t in found if t.get("status") not in FINISHED and t.get("general") is not True]
     why = _stuck(root, open_)
     stuck = [{**_name(t), "why": why[t["id"]]} for t in open_ if t["id"] in why]
@@ -149,7 +149,7 @@ def view(answer):
     done = _rows(
         answer.get("done") or [], lambda r: {"took": _count(r.get("took")) if r.get("took") else None}
     )
-    stuck = _rows(answer.get("stuck") or [], lambda r: {"why": WHY.get(r.get("why"), "Stuck")})
+    stuck = _rows(answer.get("stuck") or [], lambda r: {"why": WHY.get(r.get("why"), "Blocked")})
     took = [d["took"] for d in done if d["took"]]
     return {
         "window": "Last 7 days",
@@ -184,7 +184,7 @@ def text(v):
         lines.append(f"  and {v['more']} more")
     if v["typical"]:
         lines.append(f"Time to done: {v['typical']} {v['typical_text']}")
-    lines.append(f"Stuck now: {v['stuck']}")
+    lines.append(f"Blocked now: {v['stuck']}")
     lines += [f"  {r['key']}  {r['title']} ({r['why']})" for r in v["stuck_rows"]]
     if v["stuck_more"]:
         lines.append(f"  and {v['stuck_more']} more")

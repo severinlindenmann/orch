@@ -26,7 +26,7 @@ test('helperState takes the core words as they are; null when no helper runs', (
   assert.equal(helpers.helperState({running:false}, {}), null);
   assert.equal(helpers.helperState(null, {}), null);
   assert.equal(helpers.helperState({running:true, helper:{state:'bogus'}}, {}).state, 'working');  // unknown: the fallback
-  assert.equal(helpers.helperState({running:false, state:'maybe-stale'}, {}).word, 'Stuck');
+  assert.equal(helpers.helperState({running:false, state:'maybe-stale'}, {}).word, 'Blocked');
 });
 
 test('helperState without the core field: the same words from the claim (older core)', () => {
@@ -114,7 +114,7 @@ test('kit: the Helpers list shows ORCH-n, title, the worded pill and the row but
   assert.equal(row.dataset.state, 'idle'); assert.equal(button.dataset.key, 'k-nudge');
   button.onclick(); assert.equal(pressed, 'nudge');
   assert.match(texts(UI.helperList([], {empty:'No helper is running.'})).join(' '), /No helper is running\./);
-  assert.match(UI.helperPill('stuck', 'Stuck').className, /pill helper-pill failed/);
+  assert.match(UI.helperPill('stuck', 'Blocked').className, /pill helper-pill failed/);
 });
 
 // CX-01 (28 Nov): finished work whose session is still open is Finished with Open ticket, never an idle helper with Stop.

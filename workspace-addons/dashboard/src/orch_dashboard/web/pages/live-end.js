@@ -24,9 +24,9 @@ function liveEndModel(s) {
   const login = on && !terminal && liveEndLogin(s.lines);
   return {on, kind, stop:on && !terminal, busy:on && !terminal && !login && (st === 'working' || st === 'needs-you'),
     hung:on && !terminal && (st === 'idle' || login), login,
-    // ORCH-2201: only a ticket's helper that really looks stuck (Stuck: at its prompt 20 min with nothing to wait on, or no
+    // ORCH-2201: only a ticket's helper that really looks stuck (Blocked: at its prompt 20 min with nothing to wait on, or no
     // update) or whose login changed gets the slim line; a quiet session shows its pill and nothing else
-    stuck:on && !terminal && (login || (!kind && s.word === 'Stuck')),
+    stuck:on && !terminal && (login || (!kind && s.word === 'Blocked')),
     stopOp:['run.interrupt', {ticket:s.id}],
     endOp:kind ? ['session.end', {kind}] : ['run.stop', {ticket:s.id}],
     startOp:kind ? ['session.new', {kind}] : ['run.start', {ticket:s.id}]};
@@ -50,7 +50,7 @@ function liveFailText(text, fallback) {
 // ORCH-2201 (owner, ORCH-2188 L a): no notice for a quiet session, only the pill ("Quiet 2 d", liveQuietWord). A helper
 // that looks stuck gets one slim line with Restart; a changed login says so in the same line.
 function liveEndIdleText(m) {
-  return m.login ? {head:'Its login changed', tail:'Restart to use the new login'} : {head:'Looks stuck', tail:''};
+  return m.login ? {head:'Its login changed', tail:'Restart to use the new login'} : {head:'Looks blocked', tail:''};
 }
 // The status pill's word for a session at its prompt: "Quiet 2 d", "Quiet 20 min", "Quiet" without a time.
 function liveQuietWord(seconds) {
@@ -126,7 +126,7 @@ if (typeof module === 'object' && module.exports) {
       item('ask', 'power', 'End session', m.kind === 'terminal' ? 'Closes the terminal.' : 'Ends the helper. It moves to History.', {'data-key':'live-end-end'}));
   }
   window.liveEndMenu = liveEndMenu;
-  // The slim line of a helper that looks stuck (ORCH-2201): "Looks stuck · Restart". Quiet sessions have none.
+  // The slim line of a helper that looks stuck (ORCH-2201): "Looks blocked · Restart". Quiet sessions have none.
   window.liveEndIdleFill = function liveEndIdleFill(box, id) {
     const m = liveEndModel(liveEndSession(id));
     box.hidden = !m.stuck;
