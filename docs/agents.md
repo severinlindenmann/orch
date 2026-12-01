@@ -50,6 +50,11 @@ the temp folder: the agent could then change orch's own settings.
 
 Live sessions close by themselves after an hour of waiting (or an hour after the ticket is Done); Continue picks the
 conversation up again. Change the hour: `orch config set workspace.live_idle_minutes 120`.
+A simulator or an Xcode build takes most of a computer for minutes. To keep them off this computer:
+`orch config set workspace.ios_builds ci` (back: `here`). Every helper is then told at its start that builds and
+tests of the iOS app run in CI only, and orch refuses a helper's command that starts an iOS Simulator or an Xcode
+build (`xcodebuild`, `xcrun simctl boot`, the Simulator app) with the name of the CI workflow to use instead. Only
+a person changes the setting. It reads the command as text: a script that runs `xcodebuild` is not seen.
 Any number of helpers may work at once. To allow fewer, pick a number in Settings > Helper > Helpers at
 once (or `orch config set workspace.live_max 3`; `none` is no limit again): the next start waits in line
 until one is finished.
