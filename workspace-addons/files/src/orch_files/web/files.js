@@ -33,7 +33,7 @@
   const TICKETS = {label: 'Open tickets', href: '/#tickets', target: '_top'};  // where helpers make files: the one next step of an empty page
   // Folds accents one character at a time, so the folded text keeps its length (marks land on the right letters)
   const fold = s => { let o = ''; for (const ch of String(s)) { const b = ch.normalize('NFD')[0].toLowerCase(); o += ch.length === 1 && b.length === 1 ? b : ch; } return o; };
-  // Hidden technical folders and files (.agents, .claude) come after the person's own ones (ORCH-2526).
+  // Hidden technical folders and files (a name that starts with a dot) come after the person's own ones (ORCH-2526).
   const dotLast = (a, b) => (a.startsWith('.') ? 1 : 0) - (b.startsWith('.') ? 1 : 0);
   const leaf = path => path === '' ? (S.status.workspace || 'Your folders') : path.split('/').pop();
   const fileUrl = u => Frame.url(P + '/' + u);
