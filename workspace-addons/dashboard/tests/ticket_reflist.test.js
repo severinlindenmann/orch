@@ -58,3 +58,15 @@ test('the page builds rows with textContent-safe nodes only (no innerHTML of lin
   assert.match(block, /data-action':'link-add'/);
   assert.doesNotMatch(src, /'Ticket ' \+ t\.key/);  // the footer line under Properties is gone
 });
+
+// ORCH-2460: the master's reference rows keep their right edge inside the list (no negative right margin, the remove
+// button not past it), so a scrolling column never scrolls sideways and the ticket page needs no 8 px of extra room.
+test('master reference rows never reach past the right edge of their list', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  const rule = sel => (css.match(new RegExp('(?:^|\\n)' + sel.replace('.', '\\.') + '\\{([^}]*)\\}')) || [])[1] || '';
+  const row = rule('.ref-row'), x = rule('.ref-x');
+  assert.match(row, /margin:0 0 0 calc\(-1 \* var\(--s2\)\)/);
+  assert.match(x, /right:0;/);
+  const page = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/ticket.css'), 'utf8');
+  assert.doesNotMatch(page, /\.links-card\{[^}]*padding-right/);
+});

@@ -8,6 +8,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const helpers = require('../src/orch_dashboard/web/helpers.js');
 const source = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/ticket.js'), 'utf8');
+const app = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/app.js'), 'utf8');
 
 function context(extra = {}) {
   const ctx = {array:v => Array.isArray(v) ? v : [], h:(tag, attrs, ...children) => ({tag, attrs, children}), iconEl:n => n, clean:s => String(s ?? ''),
@@ -63,6 +64,9 @@ test('O-07: the Overview order in detail(): the result, one tasks line, the last
   assert.doesNotMatch(body, /ticketTalkCard|overviewHistory|ticketHelperDid|ticketProgress\(|ticketWidgetsCard/, 'the chat is on Ticket chat, the tasks on Tasks');
   assert.match(body, /panel\('activity', 'Activity', \[ticketDecided\(t\), ticketHistoryPanel\(t\)\]\)/, 'the answers given in Review moved to Activity with the history');
   assert.doesNotMatch(source, /function overviewHistory|function ticketTalkCard|data-ticket-talk'/);
+  // ORCH-2460: the old write box's code (box, screen poll, mount) is gone with it; the send path (ticketTalkSend) stays
+  assert.doesNotMatch(source, /function ticketTalk\(|function mountTicketTalk|function ticketTalkLabel|function talkScreenText|talkStartOps|TALK_POLL/);
+  assert.doesNotMatch(app, /mountTicketTalk/);
 });
 
 // #1781 / #1782 / #1783: what the helper said, the runs and the add-on that wrote a line, in plain words
