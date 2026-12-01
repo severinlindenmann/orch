@@ -581,7 +581,8 @@ Durations come from the `--dur-*` tokens (never above 240 ms for a one-shot; onl
 Skip link; semantic landmarks; ordered headings; named icon buttons; visible 2 px focus with 3 px offset; no clipped focus rings on ordinary cards. Native radio, checkbox, disclosure, select and dialog behaviours are intentional. Status has readable words and a symbol (BP-15, BP-75–77). Toolbar controls are normally 32–40 px, never below 24×24. No essential hover-only controls. In forced-colours mode, buttons/status boundaries and focus remain visible.
 
 Layers and overlays (ORCH-1360): anything fixed over the page (the Focus layer and bar) keeps the page's room for itself
-(`--live-pad`, and `scroll-padding-bottom` on the root so Tab scrolls the next link clear of it); a full-screen layer makes
+(`--live-pad`, and `scroll-padding-bottom` on the root so Tab scrolls the next link clear of it; the room is kept once: while
+the layer is on, `.page` keeps only its own bottom gap, ORCH-2480); a full-screen layer makes
 the page and the side menu inert. Something only shown behind (the cards under a review card) is `aria-hidden` and inert.
 A focusable resize grip (`role=separator`) says `aria-valuemin`, `aria-valuemax` and `aria-valuenow`. A box that
 scrolls has something focusable in it or is focusable itself. `UI.progress(value, max, unit, label)` names its bar
