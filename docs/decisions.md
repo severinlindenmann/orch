@@ -202,6 +202,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   recording lengths in whole seconds, accuracy in whole metres; the message format of ORCH-1027 itself is unchanged
   (whole numbers only, no canonical form). The older forms stay readable, but only without an envelope. The phone
   gets its own switch "Accepted workspaces only" (Settings), off until a person turns it on.
+- 2026-12-01 (ORCH-2622): **Take back works from the phone.** The owner picked it with the ticket; before, only a
+  person at the computer took an Always back. The phone sends a request (`state` `grant` with `taken_back_at`), the
+  workspace keeps the grant and takes it back itself when the phone is paired and its person may decide there; the
+  relay lets through only a Take back of a grant that workspace told its phones about. A phone gives an Always only
+  on a command's card. Phones tell the relay what they read (`msg` at pairing and in settings) and get the new
+  format in their own list (`GET /v1/phone/items`).
 - 2026-12-01 (ORCH-2601, owner rule of 28 Nov): **a workspace can keep iOS builds off its computer.**
   `orch config set workspace.ios_builds ci` (a person only; default `here`): every helper is told at its start, and
   the before-tool hook that already guards the protected machines refuses a simulator or Xcode start and names the

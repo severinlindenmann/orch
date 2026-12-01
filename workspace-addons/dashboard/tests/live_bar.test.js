@@ -166,12 +166,14 @@ test('the ticket page and every ticket row use the one Focus button; a pane has 
 test('Runs on: the usual tool and model preselected, a pick sent only when it changes the start (ORCH-710, ORCH-1660)', () => {
   const agents = [{name:'claude', label:'Claude Code', models:true, chosen:true}, {name:'codex', label:'Codex', models:false}, {name:'gone', found:false}];
   const r = bar.liveBarRunsOn([], agents, {tool:'', model:''});
-  assert.deepEqual(r.tools.map(t => t.name), ['claude', 'codex'], 'only the tools found on this computer');
+  assert.deepEqual(r.tools.map(t => t.name), ['claude'], 'only the tool chosen for this workspace (ORCH-2528)');
+  assert.deepEqual(bar.liveBarRunsOn([], [{name:'claude', label:'Claude'}, {name:'codex', label:'Codex'}], null).tools.map(t => t.name), ['claude', 'codex'], 'none chosen: every tool found');
   assert.equal(r.usual, 'claude'); assert.equal(r.tool, 'claude'); assert.equal(r.takesModel, true);
   assert.equal(r.model, bar.LIVEBAR_EMPTY_MODEL, 'none made yet: orch\'s pick'); assert.equal(r.usualModel, 'sonnet');
   const sessions = [{id:'t_emp', kind:'empty', model:'haiku'}, {id:'t_gen', kind:'chat', model:'opus'}];
   assert.equal(bar.liveBarRunsOn(sessions, agents, null).model, 'haiku', 'the Empty helper\'s own model');
-  const codex = bar.liveBarRunsOn(sessions, agents, {tool:'codex', model:'opus'});
+  const both = [{name:'claude', label:'Claude Code', models:true, chosen:true}, {name:'codex', label:'Codex', models:false, chosen:true}];
+  const codex = bar.liveBarRunsOn(sessions, both, {tool:'codex', model:'opus'});
   assert.equal(codex.tool, 'codex'); assert.equal(codex.takesModel, false, 'a tool with no model choice: no model picker');
   assert.equal(bar.liveBarRunsOn([], [], null), null, 'no tool: no row');
   assert.equal(bar.liveBarRunsOn([], agents, {tool:'nope'}).tool, 'claude', 'a tool that went away: the usual one');
@@ -186,6 +188,7 @@ test('Runs on: the usual tool and model preselected, a pick sent only when it ch
   assert.deepEqual(bar.liveBarNewArgs('chat', {tool:'codex', model:'haiku'}, codex, sessions), {kind:'chat', agent:'codex'}, 'another tool, which takes no model');
   assert.deepEqual(bar.liveBarNewArgs('empty', {tool:'claude', model:''}, usual, sessions), {kind:'empty'}, 'the usual tool is not named');
   assert.deepEqual(bar.liveBarNewArgs('terminal', {tool:'codex', model:'haiku'}, codex, sessions), {kind:'terminal'}, 'a plain terminal runs no helper');
+  assert.deepEqual(bar.LIVEBAR_NEW.map(n => n.say), ['Start a helper', 'Start a chat', 'Open a terminal', 'Start the manager'], 'buttons say what they do (ORCH-2528)');
   assert.deepEqual(bar.LIVEBAR_MODELS.map(m => m[0]), ['sonnet', 'opus', 'haiku', 'fable']);
 });
 

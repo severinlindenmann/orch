@@ -223,6 +223,14 @@ the right for the action (a grant with the phone as sender); otherwise the works
 person the card with **Allow this phone** (once or always) instead of a dead end. Phone answers and decisions keep
 `client_id` and first-answer-wins.
 
+**How the workspace does it** (ORCH-2622, `workspace/src/orch/commands.py`): it takes `make_ticket` and `start_ticket`
+(`open_chat` is not listed yet, so it is not offered). The execution record (§6.4) is written first; a live grant
+that covers the command lets it run, otherwise the person gets the card they know (Allow this task / Always allow
+tasks from … in this chat / Decline; for a phone "Your phone … wants to …" and "this phone"). Always from the
+dashboard is for this chat; a phone's decision may carry the scope its card showed under More… (this chat, this
+ticket, the whole workspace), which counts only for that person's own Always. The phones get the command's state
+(`open` while it waits, then as §6.2) and every Always given or taken back.
+
 ### 5.8 Webhooks
 - **In**: each webhook is its own sender (`webhook:wh_…`), authenticated by its secret address and, where the service
   proves its calls (GitHub, Stripe), by its HMAC over the raw body with a timestamp and replay window. Default actions:
@@ -299,8 +307,9 @@ A ticket chat a workspace hosts (ORCH-2596): `chat` = `c_` + the first 16 hex ch
 `"<workspace id>/<ticket id>"` (the same on every side that knows both), `seq` n = the n-th chat line of the ticket in
 the order written, so `read_up_to` = the number of chat lines read. The workspace sends its person's dashboard mark to
 `phones` with `reader: "human:workspace"` (a phone takes it as its own person's) once it grew; a phone's mark moves the
-dashboard's forward, never back and never past the last line. The workspace lists `msg: {versions: [1, 2], actions: []}`
-(it reads only `state` as v2; every other kind reaches it as v1). Phones and relays that answer `422` (they read only
+dashboard's forward, never back and never past the last line. The workspace lists
+`msg: {versions: [1, 2], actions: [make_ticket, start_ticket]}` (ORCH-2622: it reads `state`, these two commands and
+their decisions as v2; every other kind reaches it as v1). Phones and relays that answer `422` (they read only
 v1) get no mark for an hour; the newest one goes after that.
 
 ### 6.4 Retries never act twice
@@ -320,7 +329,7 @@ today) and the receivers check it again:
 | `item` of a request | the workspace that sent the request (a phone or another workspace answers; the owner settles) |
 | `item` of a command | the command's target workspace (the sender can never mark its own command allowed or finished); allowed or refused only with the person's decision or a fitting grant on record |
 | `read` | the person themself, from their phone or dashboard sign-in |
-| `grant` | the receiving workspace of the grant; a new grant only with the person's Always decision it came from (same person), a Take back only of a grant on record, by a person who may decide there, as that person's recorded Take back |
+| `grant` | the receiving workspace of the grant; a new grant only with the person's Always decision it came from (same person), a Take back only of a grant on record, by a person who may decide there, as that person's recorded Take back. **From a phone** (ORCH-2622): only a Take back request to that workspace (`taken_back_at` set, a grant the workspace told its phones about); the workspace takes it back itself when the phone is paired and its person may decide there, then sends its own `grant` state. A phone never gives an Always with a `grant` state |
 | `ticket` | the ticket's owner, as the receiver's own record of that ticket says (never the owner named in the message) |
 
 State read from an older message (§7.4) passes the same writer check before any view or fold uses it.
@@ -341,8 +350,8 @@ stay in v2.
 
 ### 7.2 Agreeing on a version
 Each workspace and phone tells the relay what it reads: `msg: {versions: [1, 2], actions: ["message", …]}` on
-`PATCH /v1/me` (workspace) and in the phone's sign-in. The relay keeps it and hands it out with refresh (members,
-phones). Senders send v2 only to receivers that read v2; the relay translates for older receivers (§7.3); a command
+`PATCH /v1/me` (workspace) and in the phone's sign-in (`POST /v1/phone/pair`, later `PATCH /v1/phone/settings`;
+relay-api.md "Phones read v2"). The relay keeps it and hands it out with refresh (members, phones). Senders send v2 only to receivers that read v2; the relay translates for older receivers (§7.3); a command
 the receiver does not list is not offered (the sender's card says "Fernscout needs an update for this").
 
 ### 7.3 v2 to v1 (`ms_down`)

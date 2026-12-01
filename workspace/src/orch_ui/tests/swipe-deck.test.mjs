@@ -134,8 +134,8 @@ test('a card with its own answers (a Factory start): its buttons in place of the
   assert.equal(own.hidden, true, 'the next card has the usual three answers');
 });
 
-test('ORCH-1108: a stuck card has only its own buttons (Nudge, Start fresh) and an Open link in the page; none at all is still no Close it', async () => {
-  const stuck = {id:'s', kind:'stuck', kindLabel:'Blocked', title:'The checks of step 2 failed 3 times.', href:'#ticket/t_abc123', preview:{type:'doc'}, answers:[{label:'Nudge', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}]};
+test('ORCH-1108: a stuck card has only its own buttons (Remind, Start fresh) and an Open link in the page; none at all is still no Close it', async () => {
+  const stuck = {id:'s', kind:'stuck', kindLabel:'Blocked', title:'The checks of step 2 failed 3 times.', href:'#ticket/t_abc123', preview:{type:'doc'}, answers:[{label:'Remind', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}]};
   const bare = {id:'p', kind:'stuck', kindLabel:'Blocked', title:'The helper waits for your OK on its screen.', href:'#ticket/t_abc124', preview:{type:'doc'}};
   const {host, decided, noBtn, talkBtn, okBtn} = deck([stuck, bare]);
   assert.deepEqual([noBtn.hidden, talkBtn.hidden, okBtn.hidden], [true, true, true]);
@@ -143,7 +143,7 @@ test('ORCH-1108: a stuck card has only its own buttons (Nudge, Start fresh) and 
   assert.equal(open.href, '#ticket/t_abc123');
   assert.equal(open.target, undefined, 'the ticket opens in the same tab');
   const own = host.querySelector('.swipe-own');
-  assert.deepEqual(own.children.map(b => b.textContent), ['Nudge', 'Start fresh']);
+  assert.deepEqual(own.children.map(b => b.textContent), ['Remind', 'Start fresh']);
   host.listeners.keydown.forEach(f => f({key:'ArrowRight', target:host, preventDefault() {}}));
   await wait(160);
   assert.equal(decided.length, 0, 'the arrow keys do not nudge for the person');
@@ -808,6 +808,13 @@ test('R2 A: the list is called by o.listTitle and a Review row says why it waits
   const list = new N('div'); d.drawList(list);
   assert.equal(list.querySelector('.review-list-title').textContent, 'Needs you');
   assert.deepEqual(list.querySelectorAll('.review-row-sub').map(x => x.textContent), ['A helper waits for this · DEM-4', '2 pictures · DEM-7']);
+});
+test('ORCH-2521: a finished-work row without pictures says it is ready for your check, never the kind name Test results', () => {
+  const res = {...check('t'), lane: 'look', laneName: 'Look at the result', ticket: 'DEM-8', kindLabel: 'Test results'};
+  const doc = {...draft('u'), lane: 'look', laneName: 'Look at the result', ticket: 'DEM-9', kindLabel: 'Document'};
+  const {d} = deck([res, doc]);
+  const list = new N('div'); d.drawList(list);
+  assert.deepEqual(list.querySelectorAll('.review-row-sub').map(x => x.textContent), ['Ready for your check · DEM-8', 'Document · DEM-9']);
 });
 // O-06 (owner, 28 Nov): the Review page's deck has no Compare at all
 test('O-06: a deck with compare:false has no Compare button, no ticks and no pair, in the list beside it and in the phone list', () => {

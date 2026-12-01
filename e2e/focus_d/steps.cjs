@@ -1987,7 +1987,8 @@ async function noTicket(page, dash, width) {
   await page.evaluate(() => { location.hash = '#addon/focus'; });
   await page.waitForSelector('[data-key="live-new"] [data-live-new="empty"]', { timeout: 10000 });
   const buttons = await page.$$eval('[data-key="live-new"] [data-live-new]', els => els.map(el => el.innerText.trim()));
-  if (buttons.join('|') !== NO_TICKET.map(n => n[1]).join('|')) throw new Error(`the top of Focus has ${buttons.join(', ')}`);
+  // all four are open by now, so each button says where it goes (ORCH-2528: "Go to <name>", "Start ..." while not open)
+  if (buttons.join('|') !== NO_TICKET.map(n => 'Go to ' + n[1]).join('|')) throw new Error(`the top of Focus has ${buttons.join(', ')}`);
   // the wall shows them in the Pinned band (a session without a ticket is pinned until it is unpinned, ORCH-361)
   for (const [, title, id] of NO_TICKET) {
     if (!await page.$(`[data-band="pin"] [data-tile="${id}"]`)) throw new Error(`the wall does not show the ${title} as pinned`);

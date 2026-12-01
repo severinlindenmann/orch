@@ -36,8 +36,9 @@ PERSON = "human:workspace"  # whose mark a workspace sends: its own person's (a 
 BACK_OFF = 3600  # seconds without a send after the relay said the phones (or itself) do not read v2 yet
 CAPS_EVERY = 6 * 3600  # seconds between two looks at what the relay knows this workspace reads
 SEND_MAX = 20  # read marks per pull: a first run with many read chats sends them over a few pulls
-# what this workspace reads as v2 (§7.2): only state; every other kind comes as v1, as today
-READS = {"versions": [1, 2], "actions": []}
+# what this workspace reads as v2 (§7.2): state, and the commands make a ticket and start a ticket with their
+# decisions (commands.py, ORCH-2622); every other kind comes as v1, as today
+READS = {"versions": [1, 2], "actions": ["make_ticket", "start_ticket"]}
 
 
 def _path(root: Path) -> Path:
@@ -178,11 +179,19 @@ def apply(root: Path, m: dict) -> str:
     """One arriving v2 `state` message. Returns a plain note for the debug log (bad input never raises)."""
     from orch import relay
 
+    if m.get("kind") == "message" and m.get("subtype") == "decision":
+        from orch import commands
+
+        return commands.decide(root, m)  # a phone decided a waiting command (ORCH-2622)
     if m.get("kind") != "state":
         return "a newer kind of message this workspace does not show yet"
     sub = m.get("subtype")
+    if sub == "grant":
+        from orch import commands
+
+        return commands.phone_ends_always(root, m)  # a phone asks to take back an Always (ORCH-2622)
     if sub != "read":
-        # item, grant and ticket state of other workspaces' items: this workspace shows none of them yet
+        # item and ticket state of other workspaces' items: this workspace shows none of them yet
         return f"a {clean(sub)} update for something this workspace does not show"
     frm = str(m.get("from", ""))
     if not frm.startswith("ph_") or relay._paired_phone(root, frm) is None:

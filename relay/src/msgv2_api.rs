@@ -1,6 +1,6 @@
 //! `POST /v1/phone/messages`: a phone sends one orch.msg/2 message (message-standard.md §5.7): a message, an
 //! answer, a decision, a read mark, or the commands New chat (`open_chat`), make a ticket and Start a ticket, to a
-//! workspace on its list. The workspace runs a command only with a grant for this phone, else it asks its person
+//! workspace on its list, or a Take back of an Always that workspace told it about (`state` `grant`). The workspace runs a command only with a grant for this phone, else it asks its person
 //! (Allow this phone once / always / No). The relay sets `via` and the person from the sign-in.
 use crate::api::parse_body;
 use crate::auth;
@@ -53,12 +53,13 @@ pub async fn phone_send(
         let sub = msg["subtype"].as_str().unwrap_or("");
         let ok_kind = match kind {
             "message" | "command" => true,
-            "state" => sub == "read",
+            // a read mark, or a Take back of an Always (the workspace keeps the grant and decides, ORCH-2622)
+            "state" => sub == "read" || sub == "grant",
             _ => false,
         };
         if !ok_kind {
             return Err(not_allowed(
-                "A phone sends messages, answers, decisions, read marks and commands.",
+                "A phone sends messages, answers, decisions, read marks, commands and a Take back.",
             ));
         }
         let is_settle = kind == "message" && (sub == "answer" || sub == "decision");

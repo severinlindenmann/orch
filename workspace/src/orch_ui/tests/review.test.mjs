@@ -109,10 +109,10 @@ test('ORCH-2183: mapCard carries the quote with its day; words taken away or cha
 });
 test('ORCH-1108: mapCard names a stuck card Stuck and keeps only a link inside the page as its Open', () => {
   const {UI} = load();
-  const c = card('s', {href: '#ticket/t_abc123', answers: [{label: 'Nudge', picked: 'nudge'}]}); c.card = {kind: 'stuck', title: 'The helper is idle.'};
+  const c = card('s', {href: '#ticket/t_abc123', answers: [{label: 'Remind', picked: 'nudge'}]}); c.card = {kind: 'stuck', title: 'The helper is idle.'};
   const it = UI.review.mapCard(c, fakeApi([[]]), NOW);
   assert.equal(it.kindLabel, 'Blocked'); assert.equal(it.icon, 'pause'); assert.equal(it.href, '#ticket/t_abc123');
-  assert.deepEqual(JSON.parse(JSON.stringify(it.answers)), [{label: 'Nudge', picked: 'nudge'}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(it.answers)), [{label: 'Remind', picked: 'nudge'}]);
   for (const bad of ['javascript:alert(1)', 'https://x.example/t', '//evil', '#ticket/<b>']) assert.equal(UI.review.mapCard(card('b', {href: bad}), fakeApi([[]]), NOW).href, undefined, bad);
 });
 test('mapCard keeps option previews and picks a kind label', () => {
@@ -638,6 +638,18 @@ test('R6 A: a finished-work card says what changed as its title, the ticket stay
   assert.equal(it.title, 'The spring sale email is written, with a phone version.');
   assert.equal(it.ticketTitle, 'Spring sale');
   assert.equal(it.preview.headline, undefined, 'the headline is not shown twice');
+});
+
+test('ORCH-2521: a headline in helper shorthand (pull request number, port, item code) is no title; the ticket name is', () => {
+  const {UI} = load();
+  for (const head of ['O-02 A built in draft PR 3487: a click beside a dialog closes it', '201 sketches + 12 wording options live at :8783.', 'Merged pull request #3501']) {
+    const c = card('r', {ticket_title: 'Dialogs close only with Esc', card: {kind: 'check', title: 'Dialogs close only with Esc', preview: {type: 'doc', headline: head, paras: ['x']}}});
+    const it = UI.review.mapCard(c, fakeApi([[]]), NOW);
+    assert.equal(it.title, 'Dialogs close only with Esc', head);
+    assert.equal(it.preview.headline, head, 'the headline stays inside the card');
+  }
+  const ok = card('s', {ticket_title: 'Plan', card: {kind: 'check', title: 'Plan', preview: {type: 'doc', headline: 'The top-10 list sends at 08:00.', paras: ['x']}}});
+  assert.equal(UI.review.mapCard(ok, fakeApi([[]]), NOW).title, 'The top-10 list sends at 08:00.', 'plain words with numbers stay the title');
 });
 
 test('Reviewer mode propose: the card carries the proposal and suggests its button', () => {

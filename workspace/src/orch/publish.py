@@ -854,7 +854,9 @@ def view(root: Path) -> dict:
             ),
         }
     else:
-        count = f"{len(files)} link{'s' if len(files) != 1 else ''} \u00b7 anyone with the link can open them"
+        one = len(files) == 1
+        links = f"{len(files)} link{'' if one else 's'}"
+        count = f"{links} \u00b7 anyone with the link can open {'it' if one else 'them'}"
         empty = {"title": "No shared links", "text": "Share a file to create a private link."}
     blocks: list = [
         {
