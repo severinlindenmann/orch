@@ -784,9 +784,12 @@ def _literal(
     if lenient:
         if any(_random_piece(c) for c in _strings(value)):
             return True  # a random-looking literal anywhere after the name, as before (also `/* , */ "x9.."`)
-        if value.lstrip().startswith("="):
-            return False  # e.key === 'ArrowRight', authStep == 'code': a comparison with a plain word
         value = _expr(value)
+        if value.lstrip().startswith("="):  # e.key === 'ArrowRight', authStep == 'code': a comparison
+            # after a password or token name the compared literal is judged as an assigned one (ORCH-2597)
+            return _strong_name(name) and any(
+                c.strip() and _secret_text(c, name, test) for c in _strings(value)[:1]
+            )
     again = {"name": name, "test": test, "lenient": lenient}
     if typed and (m := _TYPED_VALUE.match(value)) is not None and _literal(value[m.end() :], False, **again):
         return True
