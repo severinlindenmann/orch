@@ -1782,15 +1782,15 @@ function ticketPhone(q) {
   const title = q.delivered ? 'Delivered to your phone' : 'Also sent to your phone';
   return h('span', {className:'ticket-phone', title, 'aria-label':title}, ticketGlyph('phone'));
 }
-// ORCH-238 (owner, 17 Nov): "Add to this ticket" on the ticket page itself, needs no add-on. A person writes what is
-// new, pastes screenshots or adds files; one click puts the files on the ticket (`ticket.attach`) and tells the helper
-// (`run.send`, and `run.start` when no helper is on it; `ticket.changes` for a ticket in Review). The helper's live
-// screen (the dashboard's read-only /api/term) sits above the box, so the person sees the conversation it goes into.
+// ORCH-238 (owner, 17 Nov): what a person adds to a ticket (words, screenshots, files) reaches the helper in one path:
+// the files go on the ticket (`ticket.attach`), then the helper is told (`run.send`, and `run.start` when no helper is
+// on it; `ticket.changes` for a ticket in Review). Ticket chat, Review and the session panes send through it (O-07, 28 Nov:
+// the write box left the ticket's Overview).
 const TALK_SEND_MAX = 2000;  // run.send's limit (actions.MAX_TEXT)
 const TALK_TYPED_MAX = 1500;  // what the box takes; the rest is the line that names the files
 const TALK_TYPES = ['txt', 'md', 'csv', 'tsv', 'json', 'log', 'yml', 'yaml', 'toml', 'ini', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'webm', 'ogg', 'm4a', 'mp3', 'wav'];  // orch ticket attach
 const TALK_AUDIO = /\.(webm|ogg|m4a|mp3|wav)$/i;
-const TALK_FILE_MAX = 25 * 1024 * 1024, TALK_FILES = 10, TALK_POLL = 2000;
+const TALK_FILE_MAX = 25 * 1024 * 1024, TALK_FILES = 10;
 // The one feedback box (ORCH-422): words, a pasted screenshot, a dropped or picked file and a voice note, on Send back,
 // Add note and Add to this ticket alike. Same limits as every ticket file (orch ticket attach decides).
 const FEEDBACK_BOX = {accept:TALK_TYPES, maxFiles:TALK_FILES, maxBytes:TALK_FILE_MAX, voice:true,
@@ -1842,107 +1842,13 @@ async function ticketTalkSend(tid, message) {
   if (delivered) return {ok:true, said:text, text:'Sent. The helper reads it now.'};
   if (r.state !== 'none') return {ok:true, said:text, text:'Sent. The helper reads it when it finishes what it is doing.'};
   // nothing on the ticket: start a helper, it reads this first. Through the one starter (ORCH-475): Starting… until it
-  // runs, one run for a double click, and the way the person picked in the Start choice (else the usual start).
-  const ops = talkStartOps.get(tid) || [['run.start', {ticket:tid}]];
-  talkStartOps.delete(tid);
+  // runs, one run for a double click.
+  const ops = [['run.start', {ticket:tid}]];
   const starter = window.UI?.startStarter;
   const started = starter ? await starter.start(tid, ops) : await act('run.start', {ticket:tid});
   if (started.again) return {ok:true, said:text, text:'Sent. The helper is starting and reads it first.'};
   if (started.queued) return {ok:true, said:text, text:'Sent. The ticket waits in line for a free helper place; the helper reads it first.'};
   return started.ok ? {ok:true, said:text, text:'Sent. A helper starts and reads it first.'} : {ok:true, said:text, text:'Saved on the ticket. Start the helper to go on.'};
-}
-// The helper's screen as plain text: colours and cursor codes dropped (the kit's dock shows text only).
-function talkScreenText(screen) { return String(screen || '').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\x1b[@-_]/g, '').replace(/\s+$/, ''); }
-const talkStartOps = new Map();  // ticket id -> the start picked in the Start choice next to Send and start helper
-function ticketTalkLabel(t, run) {
-  if (t?.status === 'review') return 'Keep working with this';
-  return window.DashHelpers.helperAlive(t, run) ? 'Send to helper' : 'Send and start helper';
-}
-function ticketTalk(host, tid) {
-  const dot = el('span', 'live-dot'); dot.setAttribute('aria-hidden', 'true');
-  const title = el('b', '', 'Helper conversation'), when = el('span', 'meta');
-  const head = el('div', 'session-dock-h'); head.append(dot, title, el('span', 'grow'), when);
-  const body = el('div', 'session-dock-b'); body.tabIndex = 0; body.setAttribute('role', 'log'); body.setAttribute('aria-label', 'The helper’s screen, read only');
-  const quiet = el('div', 'session-dock-state');
-  const dock = el('div', 'session-dock in-card'); dock.dataset.key = 'ticket-talk-dock'; dock.append(head, body, quiet);
-  dock.hidden = true;  // until the first look says a helper is live
-  const box = el('div'); box.id = 'ticket-composer-' + tid;
-  host.append(dock, box);
-  const composer = window.UI.composer(box, {...FEEDBACK_BOX, label:'Add to this ticket', placeholder:'Write what is new, paste a screenshot, drop files or record…',
-    sendLabel:ticketTalkLabel(ticketOf(tid), state.runs?.[tid]), interrupt:false, maxFiles:TALK_FILES, maxBytes:TALK_FILE_MAX, maxLength:TALK_TYPED_MAX,
-    hint:'Text files, pictures and voice notes · Cmd/Ctrl+V pastes a screenshot · Cmd/Ctrl+Enter sends', sendStyle:'outline',  // the page keeps its one filled button (Start, Watch live)
-    emptyError:'Write something or add a file.',
-    dropTarget:host, dropLabel:'Drop to add to this ticket', sendingText:'Sending…',
-    onSend:async message => { const result = await ticketTalkSend(tid, message); render(); return result; }});
-  box.classList.add('one-line');  // ORCH-777: one line until it is selected or has text or files (kit composer.css)
-  let timer = null, last = null, busy = false;
-  const show = (live, text) => {
-    // ORCH-777: the box is one line; the helper's screen shows above it only while a helper is live (the send button
-    // already says whether it starts one)
-    body.hidden = !live; quiet.hidden = live; dot.hidden = !live; dock.hidden = !live;
-    if (!live) { if (quiet.textContent !== text) quiet.textContent = text; when.textContent = ''; return; }
-    if (text === last) return;
-    const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 24;
-    last = text; body.textContent = text || 'The helper is starting…';
-    if (atEnd || !body.dataset.seen) { body.scrollTop = body.scrollHeight; body.dataset.seen = '1'; }
-    when.textContent = 'Live';
-  };
-  const idle = t => t?.status === 'review' ? 'No helper is working on this ticket. Keep working starts a helper on what you send.'
-    : 'No helper is working on this ticket right now. What you send is read when it starts.';
-  async function poll() {
-    const t = ticketOf(tid), run = state.runs?.[tid];
-    if (!t || busy || document.hidden) return;
-    // Any run on the ticket (also one that is starting or could not start) may have a screen worth seeing; no run, no ask.
-    if (!run?.claim && !window.DashHelpers.helperAlive(t, run)) { show(false, idle(t)); return; }
-    if (run?.claim?.mode === 'oneshot') { show(false, window.DashHelpers.backgroundWhy(run.claim)); return; }
-    busy = true;
-    try {
-      const res = await fetch('/api/term?ticket=' + encodeURIComponent(tid), {cache:'no-store'});
-      const snap = res.ok ? await res.json() : null;
-      if (snap?.state === 'live') show(true, talkScreenText(snap.screen));
-      else show(false, window.DashHelpers.helperAlive(t, run) ? 'The helper is working; its screen is not available yet.' : idle(t));
-    } catch (_) { /* the next poll tries again */ }
-    finally { busy = false; }
-  }
-  const submit = box.querySelector('[type=submit]');
-  // Send and start helper has the caret of the one Start button (ORCH-475, mockup ticket/ticket-start.html): a picked way
-  // to start sends the box first (when something is in it), then starts that way.
-  const caretFacts = () => {
-    const t = ticketOf(tid);
-    return t && typeof startFacts === 'function' ? {...startFacts(t), caretHidden:ticketTalkLabel(t, state.runs?.[tid]) !== 'Send and start helper'} : null;
-  };
-  let caret = null;
-  if (submit && window.UI?.startButton && caretFacts()) {
-    const slot = el('span');
-    submit.before(slot);
-    caret = window.UI.startButton(slot, {ticket:tid, caretOnly:true, mainEl:submit, label:'Send and start helper', send:(op, args) => act(op, args, {quiet:true}),
-      toast:(text, kind, again) => window.orch.toast(text, kind || 'ok', again), ...caretFacts(),
-      before:async ops => {
-        const typed = box.querySelector('textarea')?.value.trim(), staged = box.querySelectorAll('.attachment-tile').length;
-        if (!typed && !staged) return [];  // nothing to send: just start that way
-        talkStartOps.set(tid, ops);
-        box.querySelector('form')?.requestSubmit();
-        return null;
-      }});
-  }
-  return {
-    update() {
-      const label = ticketTalkLabel(ticketOf(tid), state.runs?.[tid]);
-      if (submit && submit.textContent !== label) submit.textContent = label;
-      if (caret) { const f = caretFacts(); if (f) caret.update(f); }
-      if (!timer) { poll(); timer = setInterval(poll, TALK_POLL); }
-    },
-    destroy() { clearInterval(timer); timer = null; composer.destroy?.(); },
-  };
-}
-// Called after each render: the box and the screen are built once per ticket page and kept (mounts skip reconcile).
-function mountTicketTalk(main) {
-  if (!window.UI?.composer) return;
-  main.querySelectorAll('[data-ticket-talk]').forEach(host => {
-    let mounted = mounts.get(host);
-    if (!mounted) { mounted = ticketTalk(host, host.dataset.ticketTalk); mounts.set(host, mounted); }
-    mounted.update();
-  });
 }
 async function ticketSendChanges(t, note) {
   const text = String(note || '').trim();
