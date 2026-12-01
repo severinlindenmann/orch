@@ -38,7 +38,8 @@ final class V3ContractTests: XCTestCase {
             if c["older_phone"] as? Bool == true {
                 older += 1
                 XCTAssertNotEqual(enc, c["request"] as! NSDictionary, c["name"] as! String)
-                XCTAssertFalse(String(data: try JSONCoding.encoder.encode(r), encoding: .utf8)!.contains("."), "no number with a fraction: \(c["name"]!)")
+                XCTAssertNil(String(data: try JSONCoding.encoder.encode(r), encoding: .utf8)!.range(of: "[0-9]\\.[0-9]", options: .regularExpression),
+                             "no number with a fraction: \(c["name"]!)")
                 continue
             }
             let want = (c["request"] as! [String: Any]).filter { !($0.value is NSNull) }      // null ticket/reply_to = left out
