@@ -6,6 +6,9 @@ set by a person; a name is an ssh name or an address). A tool's before-tool hook
 mosh to a listed machine, the hook answers with a refusal and a plain reason. Only a step that is a release
 or deploy step (its text starts with "Release" or "Deploy") may connect.
 
+The same hook also keeps simulator and Xcode starts off this computer when the workspace says phone
+builds run in CI only (orch.iosbuilds, ORCH-2601).
+
 Light security: a guard against a helper's mistake, not against a person or a malicious helper. The command
 is read as text; a name inside a script file is not seen. Aliases of ~/.ssh/config are followed both ways
 (an alias and its HostName count as the same machine).
@@ -132,6 +135,11 @@ def hook_answer(data) -> str | None:
         env = os.environ.get("ORCH_ROOT")  # a run in its own copy sits outside the workspace folder
         root = Path(env) if env else workcheck.find_root(Path(data.get("cwd") or os.getcwd()))
         why = verdict(root, command, os.environ.get("ORCH_TICKET"))
+        if not why:  # ORCH-2601: with "iOS builds in CI only" on, no simulator and no Xcode build here
+            from orch import iosbuilds
+
+            cwd = data.get("cwd")
+            why = iosbuilds.verdict(root, command, Path(cwd) if isinstance(cwd, str) and cwd else None)
         if not why:
             return None
         return json.dumps(

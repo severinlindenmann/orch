@@ -146,7 +146,7 @@ def test_off_end_order_and_remove_land_in_the_history(cli, ws, no_switcher):
     _add(cli, "Claude API key 3", "key-3")
     assert jrun(cli, "off", "Claude API key 3", "--by", "human:owner")[0] == 0
     assert jrun(cli, "on", "Claude API key 3", "--by", "human:owner")[0] == 0
-    assert jrun(cli, "end", "Claude API key 1", "2026-12-01", "--by", "human:owner")[0] == 0
+    assert jrun(cli, "end", "Claude API key 1", "2031-12-01", "--by", "human:owner")[0] == 0
     assert jrun(cli, "order", "Claude API key 3", "1", "--by", "human:owner")[0] == 0
     assert jrun(cli, "left", "Claude API key 3", "$74", "--by", "human:owner")[0] == 0
     assert jrun(cli, "remove", "Claude API key 1", "--by", "human:owner")[0] == 0
@@ -166,12 +166,12 @@ def test_off_end_order_and_remove_land_in_the_history(cli, ws, no_switcher):
 
 def test_a_credit_end_is_the_credit_s_own_time_not_a_rule_end(cli, ws, no_switcher):
     _add(cli)
-    code, d = jrun(cli, "end", "Claude API key 1", "2026-12-01T08:00", "--by", "human:owner")
+    code, d = jrun(cli, "end", "Claude API key 1", "2031-12-01T08:00", "--by", "human:owner")
     a = d["account"]
-    assert code == 0 and a["credit_ends"] == store.utc_text(datetime(2026, 12, 1, 8, 0).astimezone())
+    assert code == 0 and a["credit_ends"] == store.utc_text(datetime(2031, 12, 1, 8, 0).astimezone())
     assert a["rule"]["ends"] is None  # a rule end falls back; the credit's own end does not
     code, out, _ = cli("list")
-    assert "Claude API key 1 (on, ends 2026-12-01 08:00" in out  # a zone follows the time (ORCH-612)
+    assert "Claude API key 1 (on, ends 2031-12-01 08:00" in out  # a zone follows the time (ORCH-612)
     row = next(r for r in jrun(cli, "list")[1]["accounts"] if r["label"] == "Claude API key 1")
     assert row["credit_ends"] == a["credit_ends"]
     code, d = jrun(cli, "end", "Claude API key 1", "none", "--by", "human:owner")

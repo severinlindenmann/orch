@@ -38,6 +38,7 @@ KEYS = (
     "workspace.description",
     "workspace.tags",
     "workspace.protected_machines",
+    "workspace.ios_builds",
     "workspace.permissions",
     "workspace.live_idle_minutes",
     "workspace.live_max",
@@ -311,6 +312,7 @@ def _config(args, root: Path) -> None:
             "workspace.description": lambda: config.workspace_description(root),
             "workspace.tags": lambda: config.workspace_tags(root),
             "workspace.protected_machines": lambda: config.protected_machines(root),
+            "workspace.ios_builds": lambda: config.ios_builds(root),
             "workspace.permissions": lambda: config.permissions(root),
             "workspace.live_idle_minutes": lambda: config.live_idle_minutes(root),
             "workspace.live_max": lambda: config.live_max(root) or "none",
@@ -688,6 +690,17 @@ def _config(args, root: Path) -> None:
             "Helpers cannot connect to them outside a release or deploy step."
             if v
             else "Saved: no protected machines."
+        )
+        _out(args, {args.key: v}, text)
+    elif args.sub == "set" and args.key == "workspace.ios_builds":
+        if _actor(args).startswith("agent:"):
+            raise Refused("Only a person changes where iOS builds run.")
+        v = config.set_ios_builds(root, args.value)
+        text = (
+            "Saved: iOS builds and tests run in CI only. Helpers start no iOS Simulator and no Xcode "
+            "build on this computer."
+            if v == "ci"
+            else "Saved: helpers may build and test the iOS app on this computer."
         )
         _out(args, {args.key: v}, text)
     elif args.sub == "set" and args.key == "workspace.code":

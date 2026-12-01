@@ -207,3 +207,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   open session holds orch's files). A release build that waited an hour for working helpers lets orch start no new
   helper by itself for at most half an hour, so the ones at work finish and the update runs; a person's own start is
   never held. Home says so when orch is 20 or more changes behind or an update has waited six hours.
+- 2026-12-01 (ORCH-2601, owner rule of 28 Nov): **a workspace can keep iOS builds off its computer.**
+  `orch config set workspace.ios_builds ci` (a person only; default `here`): every helper is told at its start, and
+  the before-tool hook that already guards the protected machines refuses a simulator or Xcode start and names the
+  CI workflow. A light guard against a helper's mistake, like the protected machines; no new hook, no new noun.
