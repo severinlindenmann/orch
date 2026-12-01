@@ -508,6 +508,8 @@ ACT_ARGS = {
     "app.stop": {"name": "rust-test"},
     "app.delete": {"name": "rust-test"},
     "app.set": {"name": "rust-test", "auth": True},
+    "app.env.unset": {"name": "rust-test", "var": "TOKEN"},
+    "app.env.set": {"name": "rust-test", "var": "TOKEN", "value": "x"},
     "answer": {"ticket": TID, "question": "q1", "digest": "a" * 64, "answer": "x"},
     "review.answer": {"ticket": TID, "key": "q1", "verdict": "ok", "digest": "a" * 64},
     "ticket.changes": {"ticket": TID, "text": "more"},

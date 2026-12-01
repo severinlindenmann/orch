@@ -22,11 +22,16 @@ ORCH_PUBLISH_ENGINE_SOCKET=$SOCK
 ORCH_PUBLISH_DATA_DIR=/var/lib/orch-publish
 ORCH_PUBLISH_APPS_DIR=/srv/orch-publish/apps
 ORCH_PUBLISH_ADMIN_TOKEN_FILE=/etc/orch-publish/admin-token
+ORCH_PUBLISH_ENV_KEY_FILE=/etc/orch-publish/app-env.key
 ORCH_PUBLISH_PUBLIC_ORIGIN=https://publish.severin.io
 ORCH_PUBLISH_SANDBOX=container
 EOF
 chown orch-publish:orch-publish /etc/orch-publish/admin-token
 chmod 0600 /etc/orch-publish/admin-token
+# the key that encrypts the apps' own variables at rest (ORCH-2590): apart from the data folder, only the server reads it
+[ -f /etc/orch-publish/app-env.key ] || (umask 077 && head -c 32 /dev/urandom > /etc/orch-publish/app-env.key)
+chown orch-publish:orch-publish /etc/orch-publish/app-env.key
+chmod 0600 /etc/orch-publish/app-env.key
 install -m 0644 "$(dirname "$0")/orch-publish.service" /etc/systemd/system/orch-publish.service
 systemctl daemon-reload && systemctl enable --now orch-publish
 echo "Add the Caddy site (deploy/publish.caddy into /etc/caddy/sites/), then: curl -s localhost:8102/health"
