@@ -1144,6 +1144,29 @@ def set_protected_machines(root: Path, value: str) -> list[str]:
     return names
 
 
+IOS_BUILDS = ("here", "ci")
+
+
+def ios_builds(root: Path | None) -> str:
+    """[workspace] ios_builds = "ci": helpers start no iOS Simulator and no Xcode build on this computer,
+    the iOS app is built and tested in CI (orch.iosbuilds). "here" (the default): no such rule."""
+    if root is None:
+        return "here"
+    try:
+        v = (read(root).get("workspace") or {}).get("ios_builds")
+    except Refused:
+        return "here"
+    return v if v in IOS_BUILDS else "here"
+
+
+def set_ios_builds(root: Path, value: str) -> str:
+    v = (value or "").strip().lower()
+    if v not in IOS_BUILDS:
+        raise Refused("Use ci (iOS builds and tests run in CI only) or here (also on this computer).")
+    set_key(root, "workspace", "ios_builds", v if v == "ci" else None)
+    return v
+
+
 # ---- who set the workspace profile (name, description, tags)
 # Kept per machine in the orch home, keyed by the workspace's real path, like the look's `look_set_by`: an
 # agent that edits config.toml cannot fake "agent" to unlock a person's choice.
