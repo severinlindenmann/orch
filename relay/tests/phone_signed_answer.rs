@@ -269,3 +269,154 @@ async fn signed_only_refuses_an_unsigned_phone_answer() {
         .await;
     assert_eq!((st, code(&v)), (422, "missing_signature"), "{v}");
 }
+
+// ---- ORCH-2517: a review answer with pins and recordings (contracts/msgsig.md, Numbers with a fraction) ----------
+
+const DIGEST: &str = "46eb5ba8391f7ef3efad8d07111dce416b57326ecf440a211a86e67ec5bf6161";
+
+/// A signed review question (its body has a digest, so an answer may carry a verdict).
+async fn ask_review(s: &Setup, qid: &str) -> (String, String) {
+    let id = mid();
+    let body = json!({"question_id": qid, "title": "T", "text": "?", "options": [], "recommended": null,
+        "digest": DIGEST});
+    let bytes = serde_json::to_vec(&json!({"v": 1, "id": id, "from": s.ws.id, "to": "phones",
+        "type": "question", "created_ms": now_ms(), "origin": "helper", "ticket": TICKET, "body": body}))
+    .unwrap();
+    let m = json!({"schema": "orch.msg/1", "id": id, "from": s.ws.id, "to": "phones", "type": "question",
+        "created_at": "2026-11-26T10:00:00Z", "ticket": TICKET, "body": body,
+        "envelope": envelope(&sk(11), &bytes)});
+    let (st, v) = s.t.call(&s.ws, "POST", "/v1/messages", Some(m)).await;
+    assert_eq!(st, 201, "{v}");
+    (id, hex::encode(Sha256::digest(&bytes)))
+}
+
+async fn upload_voice(s: &Setup) -> (String, String) {
+    let bytes = vec![5u8; 80];
+    let r =
+        s.t.http
+            .post(format!("{}/v1/phone/blobs", s.t.base))
+            .header("X-Orch-Phone", &s.phone.0)
+            .header("Authorization", format!("Bearer {}", s.phone.1))
+            .header("Content-Type", "audio/m4a")
+            .body(bytes.clone())
+            .send()
+            .await
+            .unwrap();
+    assert_eq!(r.status(), 201);
+    let v: Value = r.json().await.unwrap();
+    (
+        v["blob_id"].as_str().unwrap().to_string(),
+        hex::encode(Sha256::digest(&bytes)),
+    )
+}
+
+fn talk(blob: &str, duration: Value, pin: Value) -> Value {
+    json!({"verdict": "talk", "digest": DIGEST, "note": {
+        "words": {"voice": [{"blob_id": blob, "transcript": "Move it up", "lang": "en", "duration": duration}]},
+        "pins": [pin]}})
+}
+
+/// A verdict answer: signed over `signed_verdict` (none = unsigned), sent with `sent_verdict`.
+async fn post_verdict(
+    s: &Setup,
+    qmid: &str,
+    sha: &str,
+    blob: (&str, &str),
+    signed_verdict: Option<&Value>,
+    sent_verdict: &Value,
+) -> (u16, Value) {
+    let mut req = json!({"question_message_id": qmid, "answer": "talk", "client_id": CID, "verdict": sent_verdict});
+    if let Some(sv) = signed_verdict {
+        let mut m = answer_obj(s, qmid, "q1", sha, "talk");
+        m["body"]["verdict"] = sv.clone();
+        m["files"] = json!([{"blob_id": blob.0, "size": 80, "sha256": blob.1}]);
+        req["envelope"] = envelope(&s.pk, &serde_json::to_vec(&m).unwrap());
+    }
+    s.t.phone(&s.phone, "POST", "/v1/phone/answer", Some(req))
+        .await
+}
+
+#[tokio::test]
+async fn signed_only_takes_a_review_answer_with_pins_and_recordings_only_in_whole_numbers() {
+    let s = setup().await;
+    let (qmid, sha) = ask_review(&s, "q1").await;
+    let (blob, bsha) = upload_voice(&s).await;
+    let b = (blob.as_str(), bsha.as_str());
+    let (st, _) =
+        s.t.admin_json(
+            "PUT",
+            "/admin/api/signing-keys/settings",
+            Some(json!({"require_signed": true})),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let whole = talk(
+        &blob,
+        json!(7),
+        json!({"n": 1, "x_e6": 420000, "y_e6": 180000, "text": "Here"}),
+    );
+    let older = talk(
+        &blob,
+        json!(7.4),
+        json!({"n": 1, "x": 0.42, "y": 0.18, "text": "Here"}),
+    );
+    let moved = talk(
+        &blob,
+        json!(7),
+        json!({"n": 1, "x_e6": 420001, "y_e6": 180000, "text": "Here"}),
+    );
+    let longer = talk(
+        &blob,
+        json!(8),
+        json!({"n": 1, "x_e6": 420000, "y_e6": 180000, "text": "Here"}),
+    );
+    let both = talk(
+        &blob,
+        json!(7),
+        json!({"n": 1, "x_e6": 420000, "y_e6": 180000, "x": 0.42, "y": 0.18, "text": "Here"}),
+    );
+    for (what, signed, sent, want) in [
+        ("whole numbers, unsigned", None, &whole, "missing_signature"),
+        ("older form, unsigned", None, &older, "missing_signature"),
+        (
+            "fractions in the signed bytes",
+            Some(&older),
+            &older,
+            "bad_json",
+        ),
+        (
+            "signed whole, sent in the older form",
+            Some(&whole),
+            &older,
+            "signed_mismatch",
+        ),
+        (
+            "pin moved after signing",
+            Some(&whole),
+            &moved,
+            "signed_mismatch",
+        ),
+        (
+            "recording length changed after signing",
+            Some(&whole),
+            &longer,
+            "signed_mismatch",
+        ),
+        ("both forms on one pin", Some(&whole), &both, "invalid"),
+    ] {
+        let (st, v) = post_verdict(&s, &qmid, &sha, b, signed, sent).await;
+        assert_eq!((st, code(&v)), (422, want), "{what}: {v}");
+    }
+    assert!(
+        !s.t.inbox(&s.ws).await.iter().any(|m| m["type"] == "answer"),
+        "no refused answer reaches the workspace"
+    );
+    let (st, v) = post_verdict(&s, &qmid, &sha, b, Some(&whole), &whole).await;
+    assert_eq!(st, 201, "{v}");
+    let items = s.t.inbox(&s.ws).await;
+    let a = items
+        .iter()
+        .find(|m| m["type"] == "answer")
+        .expect("the answer reaches the workspace");
+    assert_eq!(a["body"]["verdict"], whole, "the verdict is the signed one");
+}

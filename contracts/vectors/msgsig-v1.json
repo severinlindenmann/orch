@@ -1,6 +1,6 @@
 {
  "name": "msgsig-v1",
- "about": "Signed messages v1, contracts/relay-api.md 'Signed messages'. Made by scripts/gen_msgsig_vectors.py; do not edit by hand. Seeds are public TEST keys. Python (workspace), Rust (relay) and Swift (phone) run every section; Swift skips 'sign' (CryptoKit signatures are randomized).",
+ "about": "Signed messages v1, contracts/relay-api.md 'Signed messages'. Made by scripts/gen_msgsig_vectors.py; do not edit by hand. Seeds are public TEST keys. Python (workspace), Rust (relay) and Swift (phone) run every section; Swift skips 'sign' (CryptoKit signatures are randomized). whole_numbers: how a phone writes a number that is not whole so it can be signed (value is the number as decimal text).",
  "constants": {
   "tag": "orch-sig-v1",
   "purposes": [
@@ -563,6 +563,216 @@
     "seen": {}
    },
    "expect_relay": "ok"
+  },
+  {
+   "name": "good_phone_location",
+   "note": "A location in whole millionths of a degree (lat_e6, lon_e6) and whole metres.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "1a55d274cfb3c2fe",
+    "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMDEwMSIsImZyb20iOiJwaF9wcHBwcHBwcHBwIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJib2R5Ijp7ImNsaWVudF9pZCI6IjZmMWMyYTllLTNiN2QtNGM4ZS05YTEwLTJiM2M0ZDVlNmY3MCIsImxvY2F0aW9uIjp7ImxhdF9lNiI6NDcwNTAyMDAsImxvbl9lNiI6ODMwOTMwMCwibGFiZWwiOiJMdXplcm4gQmFobmhvZiIsImFjY3VyYWN5X20iOjEyfX19",
+    "sig": "rfCRA9LniLJqA9eXPslUXy-lbtfdL9k6q5M1oeDPtqEouM0Mi-fatuPaemiX7u6yESv-EAwtEqDP8V57OKxpBA"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ph_pppppppppp": [
+      "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "ok",
+   "relay": {
+    "caller": "ph_pppppppppp",
+    "registered": [
+     "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "ok"
+  },
+  {
+   "name": "good_phone_location_south_west",
+   "note": "Negative millionths are whole numbers too.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "1a55d274cfb3c2fe",
+    "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMDEwMiIsImZyb20iOiJwaF9wcHBwcHBwcHBwIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJib2R5Ijp7ImNsaWVudF9pZCI6IjZmMWMyYTllLTNiN2QtNGM4ZS05YTEwLTJiM2M0ZDVlNmY3MCIsImxvY2F0aW9uIjp7ImxhdF9lNiI6LTMzODY4ODAwLCJsb25fZTYiOi0xNTEyMDkzMDB9fX0",
+    "sig": "EkxKtKtqVZlYzlsRpGlgd27kWkc7-XgU5xx8y-uwrNjtqbegB4T8W6t_FM07ZKj7fmXqsh4Uv8M1OllP4dZwBw"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ph_pppppppppp": [
+      "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "ok",
+   "relay": {
+    "caller": "ph_pppppppppp",
+    "registered": [
+     "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "ok"
+  },
+  {
+   "name": "good_phone_timed_attachment",
+   "note": "A recording with its length in whole seconds; the file is listed with size and hash.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "1a55d274cfb3c2fe",
+    "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMDEwMyIsImZyb20iOiJwaF9wcHBwcHBwcHBwIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJ0aWNrZXQiOiJ0X2FiYzEyMyIsImJvZHkiOnsiY2xpZW50X2lkIjoiNmYxYzJhOWUtM2I3ZC00YzhlLTlhMTAtMmIzYzRkNWU2ZjcwIiwiYXR0YWNobWVudHMiOlt7ImJsb2JfaWQiOiJiXzAwMDAwMDAwMDAwMDAwMTEiLCJraW5kIjoidm9pY2UiLCJuYW1lIjoidm9pY2UubTRhIiwic2l6ZSI6NDgyMTEsIm1pbWUiOiJhdWRpby9tNGEiLCJkdXJhdGlvbiI6N31dfSwiZmlsZXMiOlt7ImJsb2JfaWQiOiJiXzAwMDAwMDAwMDAwMDAwMTEiLCJzaXplIjo0ODIxMSwic2hhMjU2IjoiYzU3ZDdlOTIwMTk3MDhiNjE0YzkwZmEzNjg1Y2Q2NDRmNTQzYTYwMTUzZmI5OWVjOWI2N2MzODFhMjQ1ZmIyYSJ9XX0",
+    "sig": "MlJTjMyzidQYYCbk5YTrWe4_2WJNWpd0JeuL6WVQSQKZPX2HQ-h59QdJpRzJyZtJuOtZoL3LrPWkMv3JJ9hiCw"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ph_pppppppppp": [
+      "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "ok",
+   "relay": {
+    "caller": "ph_pppppppppp",
+    "registered": [
+     "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "ok"
+  },
+  {
+   "name": "good_phone_pinned_comment",
+   "note": "A comment pinned to a spot: x_e6, y_e6 in whole millionths of the page.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "1a55d274cfb3c2fe",
+    "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMDEwNCIsImZyb20iOiJwaF9wcHBwcHBwcHBwIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJ0aWNrZXQiOiJ0X2FiYzEyMyIsImJvZHkiOnsiY2xpZW50X2lkIjoiNmYxYzJhOWUtM2I3ZC00YzhlLTlhMTAtMmIzYzRkNWU2ZjcwIiwiZmVlZGJhY2siOnsiYXJ0aWZhY3RfaWQiOiJhXzc0ZGI0ZDQ4N2ZhZiIsImFydGlmYWN0X3JldiI6ImZfMDEyMzQ1Njc4OWFiY2RlZiIsInZlcmRpY3QiOiJjaGFuZ2VzIiwicGlucyI6W3sibiI6MSwiYW5jaG9yIjp7InR5cGUiOiJwZGYiLCJwYWdlIjoyLCJ4X2U2Ijo0MjAwMDAsInlfZTYiOjE4MDAwMH0sInRleHQiOiJXcm9uZyB0b3RhbCBoZXJlLiJ9XX19fQ",
+    "sig": "RED7_GvVGOFyO9R3o1vk42rPM5XkC-CPdWdTeEtc7imWYvp7h_pKEnvxhk6jSHbY7HduoJvQ3Poe-Yxo7w-PBQ"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ph_pppppppppp": [
+      "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "ok",
+   "relay": {
+    "caller": "ph_pppppppppp",
+    "registered": [
+     "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "ok"
+  },
+  {
+   "name": "strict_phone_location_in_degrees",
+   "note": "The older form (degrees with a fraction) cannot be signed: refused, never read.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "1a55d274cfb3c2fe",
+    "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMDEwNSIsImZyb20iOiJwaF9wcHBwcHBwcHBwIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJib2R5Ijp7ImNsaWVudF9pZCI6IjZmMWMyYTllLTNiN2QtNGM4ZS05YTEwLTJiM2M0ZDVlNmY3MCIsImxvY2F0aW9uIjp7ImxhdCI6NDcuMDUwMiwibG9uIjo4LjMwOTN9fX0",
+    "sig": "knSpnVBxLiz8wAUWfrBndYHfCXPbhUpRta7wCwUI_MLmRCTUzCEvWtT_prUJ6qX-iFDA-evXGfyM42YxhT4wDg"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ph_pppppppppp": [
+      "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "bad_json",
+   "relay": {
+    "caller": "ph_pppppppppp",
+    "registered": [
+     "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "bad_json"
+  },
+  {
+   "name": "strict_phone_recording_length_with_fraction",
+   "note": "A recording length with a fraction cannot be signed.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "1a55d274cfb3c2fe",
+    "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMDEwNiIsImZyb20iOiJwaF9wcHBwcHBwcHBwIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJib2R5Ijp7ImNsaWVudF9pZCI6IjZmMWMyYTllLTNiN2QtNGM4ZS05YTEwLTJiM2M0ZDVlNmY3MCIsImF0dGFjaG1lbnRzIjpbeyJibG9iX2lkIjoiYl8wMDAwMDAwMDAwMDAwMDExIiwia2luZCI6InZvaWNlIiwibmFtZSI6InZvaWNlLm00YSIsInNpemUiOjQ4MjExLCJtaW1lIjoiYXVkaW8vbTRhIiwiZHVyYXRpb24iOjcuNH1dfSwiZmlsZXMiOlt7ImJsb2JfaWQiOiJiXzAwMDAwMDAwMDAwMDAwMTEiLCJzaXplIjo0ODIxMSwic2hhMjU2IjoiYzU3ZDdlOTIwMTk3MDhiNjE0YzkwZmEzNjg1Y2Q2NDRmNTQzYTYwMTUzZmI5OWVjOWI2N2MzODFhMjQ1ZmIyYSJ9XX0",
+    "sig": "fW19dTE7vrRAlQuMN6fuDmkcyM3sVsSxoUQ_Xm5tVgA1vIXMS8hZ00etI-PU_2z503QwWay7kEyfmKdX20KUAQ"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ph_pppppppppp": [
+      "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "bad_json",
+   "relay": {
+    "caller": "ph_pppppppppp",
+    "registered": [
+     "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "bad_json"
+  },
+  {
+   "name": "strict_phone_pin_as_fraction",
+   "note": "A pin's spot as a fraction 0..1 cannot be signed.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "1a55d274cfb3c2fe",
+    "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMDEwNyIsImZyb20iOiJwaF9wcHBwcHBwcHBwIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJ0aWNrZXQiOiJ0X2FiYzEyMyIsImJvZHkiOnsiY2xpZW50X2lkIjoiNmYxYzJhOWUtM2I3ZC00YzhlLTlhMTAtMmIzYzRkNWU2ZjcwIiwiZmVlZGJhY2siOnsiYXJ0aWZhY3RfaWQiOiJhXzc0ZGI0ZDQ4N2ZhZiIsImFydGlmYWN0X3JldiI6ImZfMDEyMzQ1Njc4OWFiY2RlZiIsInZlcmRpY3QiOiJjaGFuZ2VzIiwicGlucyI6W3sibiI6MSwiYW5jaG9yIjp7InR5cGUiOiJpbWFnZSIsIngiOjAuNDIsInkiOjAuMTh9LCJ0ZXh0IjoiSGVyZS4ifV19fX0",
+    "sig": "BzmsZQBUmvvx9L0jrpGDSKIVJ2fEq23mD5HW3TbViXPnIGZBDUhda7NT8PikaumQP2mgyW9tWDGO3oEob6sFBw"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ph_pppppppppp": [
+      "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "bad_json",
+   "relay": {
+    "caller": "ph_pppppppppp",
+    "registered": [
+     "afd9817ca3db077ce7d20e79ef8157e5bf44d0af8af5b866d2798d934c4b0696"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "bad_json"
   },
   {
    "name": "good_group",
@@ -2718,6 +2928,136 @@
    "expect_relay": "bad_envelope"
   }
  ],
+ "whole_numbers": {
+  "e6": [
+   {
+    "value": "0",
+    "e6": 0
+   },
+   {
+    "value": "1",
+    "e6": 1000000
+   },
+   {
+    "value": "0.42",
+    "e6": 420000
+   },
+   {
+    "value": "0.18",
+    "e6": 180000
+   },
+   {
+    "value": "0.9999996",
+    "e6": 1000000
+   },
+   {
+    "value": "0.0000004",
+    "e6": 0
+   },
+   {
+    "value": "0.0000006",
+    "e6": 1
+   },
+   {
+    "value": "0.3333333333",
+    "e6": 333333
+   },
+   {
+    "value": "0.6666666667",
+    "e6": 666667
+   },
+   {
+    "value": "47.0502",
+    "e6": 47050200
+   },
+   {
+    "value": "8.3093",
+    "e6": 8309300
+   },
+   {
+    "value": "47.376887",
+    "e6": 47376887
+   },
+   {
+    "value": "47.3768874999",
+    "e6": 47376887
+   },
+   {
+    "value": "-33.8688",
+    "e6": -33868800
+   },
+   {
+    "value": "-151.2093",
+    "e6": -151209300
+   },
+   {
+    "value": "-0.0000004",
+    "e6": 0
+   },
+   {
+    "value": "-0.0000016",
+    "e6": -2
+   },
+   {
+    "value": "90",
+    "e6": 90000000
+   },
+   {
+    "value": "-180",
+    "e6": -180000000
+   },
+   {
+    "value": "179.9999999",
+    "e6": 180000000
+   }
+  ],
+  "whole": [
+   {
+    "value": "0",
+    "whole": 0
+   },
+   {
+    "value": "0.04",
+    "whole": 1
+   },
+   {
+    "value": "0.4",
+    "whole": 1
+   },
+   {
+    "value": "1.4",
+    "whole": 1
+   },
+   {
+    "value": "1.5",
+    "whole": 2
+   },
+   {
+    "value": "2.5",
+    "whole": 3
+   },
+   {
+    "value": "7.4",
+    "whole": 7
+   },
+   {
+    "value": "7.5",
+    "whole": 8
+   },
+   {
+    "value": "12",
+    "whole": 12
+   },
+   {
+    "value": "65.37",
+    "whole": 65
+   },
+   {
+    "value": "119.6",
+    "whole": 120
+   }
+  ]
+ },
  "wycheproof": {
   "source": "C2SP/wycheproof testvectors_v1/ed25519_test.json (Apache-2.0)",
   "count": 210,
