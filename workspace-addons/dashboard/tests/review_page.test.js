@@ -456,7 +456,7 @@ test('ORCH-1108: Review\'s number and its Waiting cards are the same count, stuc
   assert.equal(stack.indexOf(stuck[0]), 0);
   const by = id => stuck.find(x => x.ticket === id);
   assert.equal(JSON.stringify(by('t_aaaa01').answers), JSON.stringify([{label:'Merge', picked:'merge'}, {label:'Start helper', picked:'nudge'}]), 'no helper running: Start helper, as on Home');
-  assert.equal(JSON.stringify(by('t_aaaa02').answers), JSON.stringify([{label:'Nudge', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}]));
+  assert.equal(JSON.stringify(by('t_aaaa02').answers), JSON.stringify([{label:'Remind', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}]));
   assert.equal(by('t_aaaa04').answers.length, 0, 'a helper waiting for an OK on its screen: Open only');
   assert.equal(by('t_aaaa02').href, '#ticket/t_aaaa02'); assert.equal(by('t_aaaa02').ticket_key, 'DT-2');
   // the context the owner asked for (q1 sent back: "not enough context what it is about"): the ticket's name, what was
@@ -464,10 +464,10 @@ test('ORCH-1108: Review\'s number and its Waiting cards are the same count, stuc
   assert.equal(by('t_aaaa02').card.title, 'Docs'); assert.equal(by('t_aaaa02').text, 'Stopped: helper:idle');
   assert.equal(by('t_aaaa02').about, 'Write the setup guide for new staff.');
   assert.equal(by('t_aaaa02').card.why, 'Stopped at: Write the guide · 1 of 2 tasks done.');
-  assert.match(by('t_aaaa02').card.hint, /^Nudge asks the helper .* Start fresh stops it/);
+  assert.match(by('t_aaaa02').card.hint, /^Remind asks the helper .* Start fresh stops it/);
   assert.match(by('t_aaaa04').card.hint, /^Open the ticket/);
   assert.equal(by('t_aaaa03').about, undefined, 'no description: no About line');
-  assert.equal(stuckHome({t_aaaa01:{running:true}}).reviewStuckCards()[0].answers[1].label, 'Nudge', 'a helper running: Nudge');
+  assert.equal(stuckHome({t_aaaa01:{running:true}}).reviewStuckCards()[0].answers[1].label, 'Remind', 'a helper running: Remind');
   // the shared kit draws it as a Stuck card with those buttons and the Open link
   const reviewKit = {}; vm.runInContext(fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/review.js'), 'utf8'), vm.createContext({window:reviewKit}));
   const item = reviewKit.UI.review.mapCard(by('t_aaaa01'), {fileUrl:() => ''}, new Date('2026-11-15T12:00:00Z'));
@@ -494,7 +494,7 @@ test('ORCH-1108: a stuck card\'s buttons do what Home\'s do; a row that is gone,
   assert.deepEqual({...await press('t_aaaa01', 'merge')}, {ok:true});
   assert.deepEqual(JSON.parse(JSON.stringify(c.acts.at(-1))), ['pull.merge', {ticket:'t_aaaa01', url:'https://github.com/acme/app/pull/12', head:'a'.repeat(40)}]);
   await press('t_aaaa02', 'nudge');
-  assert.deepEqual(c.acts.slice(-2).map(a => a[0]), ['run.send', 'run.start'], 'Nudge: the words, then a start when no helper runs');
+  assert.deepEqual(c.acts.slice(-2).map(a => a[0]), ['run.send', 'run.start'], 'Remind: the words, then a start when no helper runs');
   assert.match(c.acts.at(-2)[1].text, /idle for a while/);
   await press('t_aaaa03', 'fresh');
   assert.deepEqual(JSON.parse(JSON.stringify(c.acts.at(-1))), ['run.start', {ticket:'t_aaaa03', fresh:true}]);
@@ -503,11 +503,11 @@ test('ORCH-1108: a stuck card\'s buttons do what Home\'s do; a row that is gone,
   assert.equal(after.length, stuck.length, 'still one card per thing counted');
   const idle = after.find(x => x.ticket === 't_aaaa02');
   assert.notEqual(idle.digest, card('t_aaaa02').digest);
-  assert.match(idle.card.why, /^Helper started /, 'no helper was running, so Nudge started one');
+  assert.match(idle.card.why, /^Helper started /, 'no helper was running, so Remind started one');
   assert.equal(after.find(x => x.ticket === 't_aaaa04').card.why, undefined);
   const before = c.acts.length;
   assert.equal((await press('t_aaaa02', 'nudge')).error.code, 'changed', 'the old card (shown before the press) is not pressed twice');
-  assert.equal((await press('t_aaaa04', 'nudge')).error.code, 'refused', 'no Nudge on a helper waiting for an OK on its screen');
+  assert.equal((await press('t_aaaa04', 'nudge')).error.code, 'refused', 'no Remind on a helper waiting for an OK on its screen');
   assert.equal((await press('t_aaaa01', 'fresh', {digest:after[0].digest})).error.code, 'refused', 'Start fresh is not on a pull request card');
   assert.equal((await api.answer({id:'stuck:core:idle:t_zzzzzz', verdict:'ok', picked:'nudge'})).error.code, 'decided', 'gone: the page says so and reloads');
   assert.equal(c.acts.length, before, 'nothing was sent');

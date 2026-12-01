@@ -771,6 +771,8 @@ def test_view_json_lists_files_without_any_key(proj, run, pub):
     files = next(b for b in v["blocks"] if b["type"] == "list" and b["title"] == "Shared now")
     row = files["items"][0]
     assert files["compact"] is True and files["meta"].startswith("1 link")
+    # one link is "it", not "them" (ORCH-2526)
+    assert files["meta"] == "1 link \u00b7 anyone with the link can open it"
     assert (
         row["title"] == "a.txt" and "link" not in row
     )  # no https link: it is copied by its id, with the key kept here
