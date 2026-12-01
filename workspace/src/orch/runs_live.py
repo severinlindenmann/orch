@@ -538,10 +538,18 @@ def auto_hold(root: Path, tid: str, by: str) -> str | None:
       - none starts while the 5-minute load per processor core is high (procs.helpers_busy),
       - and one starts at a time, AUTO_PACE_SECONDS apart: after `orch resume` (or a night's worth of due
         repeats) the work that became due starts one after the other, never all at once.
+      - and none starts while an automatic update waits for the helpers at work to finish (ORCH-2660,
+        autoupdate.start_hold: at most half an hour).
     A person's own start is never held by this (R8.6); a start that waits keeps its place in the line
     (_queue_for_slot) and starts by itself when a place is free."""
     if brake.is_person(by):
         return None
+    from orch import autoupdate
+
+    with contextlib.suppress(Exception):  # ORCH-2660: the helpers at work finish, then orch updates itself
+        wait = autoupdate.start_hold()
+        if wait:
+            return wait
     load = procs.helpers_busy(root)
     if load is not None:
         return f"the computer is busy (load {load:.1f} per processor core over the last 5 minutes)"

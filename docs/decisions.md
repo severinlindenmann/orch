@@ -202,3 +202,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   recording lengths in whole seconds, accuracy in whole metres; the message format of ORCH-1027 itself is unchanged
   (whole numbers only, no canonical form). The older forms stay readable, but only without an envelope. The phone
   gets its own switch "Accepted workspaces only" (Settings), off until a person turns it on.
+- 2026-12-01 (ORCH-2660): **an automatic update never waits for ever on a busy workspace, and never stops a working
+  helper.** A helper session idle at its prompt or waiting for a person is a quiet moment (not on Windows, where an
+  open session holds orch's files). A release build that waited an hour for working helpers lets orch start no new
+  helper by itself for at most half an hour, so the ones at work finish and the update runs; a person's own start is
+  never held. Home says so when orch is 20 or more changes behind or an update has waited six hours.
