@@ -32,6 +32,7 @@ pub fn router() -> Router<AppState> {
             "/v1/phone/messages",
             get(messages).post(crate::msgv2_api::phone_send),
         )
+        .route("/v1/phone/items", get(items))
         .route("/v1/phone/updates", get(updates))
         .route(
             "/v1/phone/blobs",
@@ -80,6 +81,8 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
     let code = v["code"].as_str().unwrap_or("");
     // The phone's own public key (ORCH-1204); a bad key refuses the pairing before the code is used.
     let phone_key = crate::phonekeys::from_pair_request(&v)?;
+    // What the phone reads (message-standard.md §7.2); a bad value refuses the pairing before the code is used.
+    let caps = v.get("msg").map(crate::msgv2::parse_caps).transpose()?;
     let mut c = app.db.lock().unwrap();
     let row: Option<(String, i64, bool)> = c
         .query_row(
@@ -117,6 +120,11 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
             r.get(0)
         })?;
     crate::phonekeys::set_on_pair(&tx, &pid, phone_key.as_deref().filter(|_| is_phone))?;
+    // a new sign-in that says nothing reads v1 only, whatever an earlier sign-in of this entry said
+    match &caps {
+        Some(caps) => crate::msgv2::set_caps(&tx, &pid, caps)?,
+        None => crate::msgv2::clear_caps(&tx, &pid)?,
+    }
     tx.commit()?;
     let (list, dev_name): (String, String) = c.query_row(
         "SELECT workspaces,name FROM phones WHERE id=?1",
@@ -131,7 +139,10 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
         .collect();
     Ok((
         StatusCode::CREATED,
-        Json(json!({"phone_id": pid, "token": token, "name": dev_name, "workspaces": ws})),
+        Json(
+            json!({"phone_id": pid, "token": token, "name": dev_name, "workspaces": ws,
+            "msg": crate::msgv2::caps_or_v1(&c, &pid)}),
+        ),
     ))
 }
 
@@ -308,6 +319,85 @@ async fn messages(
         None
     };
     Ok(Json(json!({"items": items, "next": next})))
+}
+
+/// The v2 items of a phone, oldest first (?1 phone id, ?2 seq cursor, ?3 JSON workspace list, ?4 paired-at,
+/// ?5 batch size): what its workspaces sent to it or to `phones`, what it sent to them, and the commands sent to
+/// its workspaces (their cards: the phone's person decides them, §5.4). Each part gives at most one page of
+/// sequence numbers (the earliest of each is enough for the earliest of all), UNION drops a number two parts both
+/// find, and only that one page of messages is read: the work is bounded by the page, not by the history.
+pub const ITEMS_SQL: &str = "SELECT seq,id,from_addr,to_addr,type,created_at,ticket,reply_to,payload,acked_at
+     FROM messages WHERE seq IN (
+       SELECT seq FROM (
+        SELECT seq FROM (SELECT m.seq FROM json_each(?3) j CROSS JOIN messages m
+          WHERE m.type LIKE 'm2:%' AND m.to_addr='phones' AND m.from_addr=j.value AND m.stored_at>=?4 AND m.seq>?2
+          ORDER BY m.seq LIMIT ?5)
+        UNION
+        SELECT seq FROM (SELECT m.seq FROM json_each(?3) j CROSS JOIN messages m
+          WHERE m.type LIKE 'm2:%' AND m.to_addr=?1 AND m.from_addr=j.value AND m.seq>?2
+          ORDER BY m.seq LIMIT ?5)
+        UNION
+        SELECT seq FROM (SELECT m.seq FROM json_each(?3) j CROSS JOIN messages m
+          WHERE m.type LIKE 'm2:%' AND m.from_addr=?1 AND m.to_addr=j.value AND m.seq>?2
+          ORDER BY m.seq LIMIT ?5)
+        UNION
+        SELECT seq FROM (SELECT m.seq FROM json_each(?3) j CROSS JOIN messages m
+          WHERE m.type LIKE 'm2:command:%' AND m.to_addr=j.value AND m.stored_at>=?4 AND m.seq>?2
+          ORDER BY m.seq LIMIT ?5)
+       ) ORDER BY seq LIMIT ?5
+     ) ORDER BY seq ASC";
+
+/// `GET /v1/phone/items?after=&limit=`: the phone's orch.msg/2 items in the order the relay stored them, oldest
+/// first, so state folds in order (message-standard.md §6): messages, requests, state (read, item, grant) and
+/// the command cards of its workspaces. Filtered by the phone's workspace list as it is at read time. `next` is
+/// the place after the last item (send it as `after` next time); `null` = nothing new, keep the one you have.
+async fn items(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Res<Json<Value>> {
+    let limit = q
+        .get("limit")
+        .and_then(|l| l.parse::<usize>().ok())
+        .unwrap_or(100)
+        .clamp(1, 200);
+    let after = match q.get("after") {
+        None => 0,
+        Some(c) => {
+            decode_cursor(c).ok_or_else(|| invalid("`after` is not a place in this list."))?
+        }
+    };
+    let c = app.db.lock().unwrap();
+    let (pid, _, ws) = auth::phone(&c, &h)?;
+    let since: i64 = c.query_row(
+        "SELECT COALESCE(paired_at, created_at) FROM phones WHERE id=?1",
+        [&pid],
+        |r| r.get(0),
+    )?;
+    let list = serde_json::to_string(&ws).unwrap_or("[]".into());
+    let mut st = c.prepare(ITEMS_SQL)?;
+    let mut rows: Vec<crate::store::Msg> = st
+        .query_map(
+            params![pid, after, list, since, limit as i64 + 1],
+            msg_from_row,
+        )?
+        .collect::<Result<_, _>>()?;
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|m| {
+            // the workspace the item belongs to: the other side, or for a command card its target
+            let peer = if m.from == pid || m.typ.starts_with("m2:command:") {
+                &m.to
+            } else {
+                &m.from
+            };
+            json!({"message": msg_json(&app.key, m), "workspace_name": store::ws_name(&c, peer)})
+        })
+        .collect();
+    let next = rows.last().map(|m| encode_cursor(m.seq));
+    Ok(Json(json!({"items": items, "next": next, "more": more})))
 }
 
 /// Work-update texts for a phone, newest first (?1 phone id, ?2 JSON workspace list, ?3 paired-at, ?4 ticket or NULL,
@@ -1124,10 +1214,18 @@ async fn upload_blob(
     ))
 }
 
+/// The phone's settings plus `msg`: what it told the relay it reads (message-standard.md §7.2; v1 only when it
+/// never said). An older relay sends no `msg`: the phone then knows its versions were not taken.
+fn settings_json(c: &rusqlite::Connection, pid: &str) -> Value {
+    let mut v = store::phone_settings(c, pid);
+    v["msg"] = crate::msgv2::caps_or_v1(c, pid);
+    v
+}
+
 async fn get_settings(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     let c = app.db.lock().unwrap();
     let (pid, ..) = auth::phone(&c, &h)?;
-    Ok(Json(store::phone_settings(&c, &pid)))
+    Ok(Json(settings_json(&c, &pid)))
 }
 
 /// The highest TTS spend cap a phone may set; larger values are clamped to it.
@@ -1144,6 +1242,7 @@ async fn patch_settings(
     check("settings_patch_request", &v)?;
     // parse before any write: a bad time must not leave the other fields half saved
     let mute_all = v.get("mute_all_until").map(mute_until).transpose()?;
+    let caps = v.get("msg").map(crate::msgv2::parse_caps).transpose()?;
     let tts_cap = match v.get("tts_cap_usd") {
         None => None,
         Some(n) => match n.as_f64() {
@@ -1182,7 +1281,15 @@ async fn patch_settings(
             None => c.execute("DELETE FROM phone_mute_all WHERE phone=?1", [&pid])?,
         };
     }
-    Ok(Json(store::phone_settings(&c, &pid)))
+    if let Some(caps) = &caps {
+        // its workspaces hear it with their next refresh (the phone's `msg` in their phone list)
+        // (only on a change: the app says it on every start)
+        if crate::msgv2::caps(&c, &pid).as_ref() != Some(caps) {
+            crate::msgv2::set_caps(&c, &pid, caps)?;
+            store::bump_and_hint(&c, &app.key, &store::phone_workspaces(&c, &pid))?;
+        }
+    }
+    Ok(Json(settings_json(&c, &pid)))
 }
 
 /// A `muted_until` / `mute_all_until` value: a future UTC time, `"forever"`, or off (`null`, a past time).
