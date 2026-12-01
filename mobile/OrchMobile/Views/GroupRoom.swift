@@ -47,8 +47,10 @@ struct GroupRoomView: View {
                                     .onAppear { if let id = row.groupMessage?.id { visible.insert(id); markRead(group) } }
                                     .onDisappear { if let id = row.groupMessage?.id { visible.remove(id) } }
                                 }
+                                // Only the place to scroll to (ORCH-2599, as ORCH-2672 in ConversationView): its onAppear /
+                                // onDisappear set atBottom, the jump row below took its height from the list, and a card
+                                // that changed height made the two switch each other without end: the app stood still.
                                 Color.clear.frame(height: 1).id("group-bottom")
-                                    .onAppear { atBottom = true; markRead(group) }.onDisappear { atBottom = false }
                             }.padding(16)
                         }
                         .defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
@@ -60,6 +62,14 @@ struct GroupRoomView: View {
                                     JumpToLatestButton(count: model.readState.unread(GroupRoomRules.readKey(group), in: GroupRoomRules.readItems(group)))
                                 }.buttonStyle(PressStyle()).frame(maxWidth: .infinity, alignment: .trailing).padding(12)
                             }
+                        }
+                        // atBottom from the scroll position, in two halves that cannot feed each other (ORCH-2672 rules):
+                        // reaching the end counts at once; leaving it is read only when the person's scroll glides or stops.
+                        .onScrollGeometryChange(for: Bool.self) { ConversationRules.reachedEnd(ConversationRules.distanceToEnd($0)) } action: { _, reached in
+                            if reached && !atBottom { atBottom = true; markRead(group) }
+                        }
+                        .onScrollPhaseChange { _, phase, context in
+                            if phase != .animating && atBottom && ConversationRules.leftEnd(ConversationRules.distanceToEnd(context.geometry)) { atBottom = false }
                         }
                         .onChange(of: rows.count) { old, new in
                             // Follow new rows only when already at the bottom or the newest row is this phone's own:
