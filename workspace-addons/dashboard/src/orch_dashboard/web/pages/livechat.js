@@ -191,8 +191,16 @@ function liveTalkLoad(id, box) {
   fetch('/api/talk/' + encodeURIComponent(id)).then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
     // a failed read keeps what the chat shows; the first one shows the summary
     liveTalk.set(id, {at:Date.now(), data:data && typeof data === 'object' ? data : hit?.data || {available:false}, busy:false});
-    if (box.isConnected && !box.hidden) liveChatFill(box);
+    // every box of this session on the page now: a redraw (a reload's first state, a status change) while orch read
+    // put a new box there (ORCH-2661: the answer landed on the old box, the label came only with the next change)
+    for (const b of liveChatBoxesNow(id, box)) if (!b.hidden) liveChatFill(b);
   });
+}
+// The chat boxes of this session on the page now (the one asked for, when it is still there, among them).
+function liveChatBoxesNow(id, box) {
+  const all = typeof document === 'object' && document.querySelectorAll
+    ? [...document.querySelectorAll('[data-live-chat]')].filter(b => b.dataset.liveChat === String(id)) : [];
+  return box?.isConnected && !all.includes(box) ? [box, ...all] : all;
 }
 function liveViewsNow() {
   if (!liveViews) liveViews = liveViewRead(typeof liveLayerStore === 'function' ? liveLayerStore() : null);

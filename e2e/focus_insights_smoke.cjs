@@ -7,7 +7,8 @@
 // Then it runs the UX checks of the master gallery (workspace/src/orch_ui/tests/ux_checks.cjs: self-test first, then
 // sideways scroll, target size, focus mark, reduced motion, text contrast), and the click-through of the new Focus
 // (e2e/focus_d/clickthrough.cjs: its ready steps at three widths), and the six dashboard browser tests plus the Insights retry test (e2e/dash_*.cjs, e2e/focus_insights_retry.cjs:
-// Lessons, Run now, Allow script, Sync card, page health at 1280/1920/390/320, same numbers on every page). They run here
+// Lessons, Run now, Allow script, Sync card, page health at 1280/1920/390/320, same numbers on every page, Live bar
+// room, Focus summary label after a reload). They run here
 // because the CI job `page-smoke` is the one that has Chromium. The dashboard click-throughs (every dashboard feature)
 // have their own job, `dashboard-clickthroughs` (they no longer fit in this job's 10 minutes).
 //
@@ -29,7 +30,7 @@ const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
 process.env.FOCUS_SHOTS_SETTLE_MS = process.env.FOCUS_SHOTS_SETTLE_MS || '2500';
 const FOCUS_PARTS = 2;
 const PARTS = ['all', 'pages', ...Array.from({ length: FOCUS_PARTS }, (_, i) => `focus-${i + 1}`)];
-const DASH_TESTS = ['dash_lessons', 'dash_run_now', 'dash_allow_script', 'dash_sync_card', 'dash_page_health', 'dash_same_numbers', 'dash_live_room', 'focus_insights_retry'];
+const DASH_TESTS = ['dash_lessons', 'dash_run_now', 'dash_allow_script', 'dash_sync_card', 'dash_page_health', 'dash_same_numbers', 'dash_live_room', 'dash_focus_summary_label', 'focus_insights_retry'];
 
 const argv = process.argv.slice(2);
 const part = argv[0] === '--part' ? argv[1] : argv.length ? null : 'all';
