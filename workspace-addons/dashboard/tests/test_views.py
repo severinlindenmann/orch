@@ -652,7 +652,9 @@ def test_settings_wording_and_one_toast_at_a_time():
     assert "AGENTS.md has the orch entry" not in js.split("settings-share")[1][:400]
     motion = (KITDIR / "motion.js").read_text()
     assert "toastQueue" not in motion and "host.replaceChildren()" in motion and "remaining=4000" in motion
-    assert ".mm-hours" not in (WEBDIR / "style.css").read_text()  # Mobile mode and its hours are gone (ORCH-2833)
+    assert ".mm-hours" not in (WEBDIR / "style.css").read_text(
+        encoding="utf-8"
+    )  # Mobile mode and its hours are gone (ORCH-2833)
 
 
 def test_one_name_for_the_ai_and_plain_description_help():

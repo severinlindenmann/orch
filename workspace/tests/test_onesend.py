@@ -16,7 +16,7 @@ from test_phone_proposal import PHONE, conn  # noqa: F401  (the fixture)
 from orch import chatstate, commands, msgsig, msgtrust, onesend, relay, tickets
 
 _C = Path(__file__).resolve().parents[2] / "contracts"
-VEC = json.loads((_C / "vectors" / "message-standard-v1.json").read_text())
+VEC = json.loads((_C / "vectors" / "message-standard-v1.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("case", VEC["up"], ids=[c["name"] for c in VEC["up"]])

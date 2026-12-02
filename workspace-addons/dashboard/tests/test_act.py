@@ -517,7 +517,9 @@ def test_dashboard_source_names_no_addon():
 
     src = Path(actions.__file__).parent
     text = "".join((src / f).read_text() for f in ("actions.py", "server.py", "data.py"))
-    assert "relay" in (src / "mobile.py").read_text()  # the one file allowed to name an add-on: relay clicks
+    assert "relay" in (src / "mobile.py").read_text(
+        encoding="utf-8"
+    )  # the one file allowed to name an add-on: relay clicks
     for name in ("scheduler", "automation", "relay", "focus", "wiki"):
         assert not re.search(rf"\b{name}\b", text, re.IGNORECASE), name
 
