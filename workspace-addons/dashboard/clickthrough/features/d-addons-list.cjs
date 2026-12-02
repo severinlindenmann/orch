@@ -3,14 +3,18 @@
 // this checks what is drawn, not only what is in the page: each row has a size and is the thing on top at its own spot.
 // The demo home is set up like a long-used workspace: eight add-ons on, Relay and Publish among them (the Relay tab
 // shows), and the tab is reached in each way a person does: a tab click, the address, Back from another tab, a reload.
+// At the end the add-ons it turned on are off again: the next click-through on the same server expects them off
+// (ORCH-2853: Focus left on made q-docs read "On" and hid the Chat info beside the Focus panel).
 const ON = ['automation', 'factory', 'focus', 'lessons', 'pull-requests', 'sync', 'relay', 'publish'];
 
 module.exports = {
   name: 'Add-ons: every installed add-on is listed and drawn, however the tab is opened',
   covers: ['page:settings/addons'],
-  async run({ page, open, reload, must, addonOn, until, settle }) {
-    for (const name of ON) addonOn(name);
+  async run({ page, open, reload, must, addonOn, addonOff, until, settle }) {
     await open('#home');
+    const before = await until(() => true, 'the state');
+    const wasOn = new Set((before.settings?.addons || []).filter(a => a.active).map(a => a.name));
+    for (const name of ON) addonOn(name);
     const st = await until(s => ON.every(n => (s.settings?.addons || []).some(a => a.name === n && a.active)), 'eight add-ons on');
     const installed = st.settings.addons.filter(a => a.name !== 'dashboard').map(a => a.name);
     must(installed.length >= ON.length, 'the state lists ' + installed.length + ' add-ons');
@@ -49,5 +53,6 @@ module.exports = {
     await drawn('by address');
     await reload();
     await drawn('after a reload');
+    for (const name of ON) if (!wasOn.has(name)) await addonOff(name);
   },
 };
