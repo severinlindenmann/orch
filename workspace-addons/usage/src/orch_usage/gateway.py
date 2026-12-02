@@ -209,4 +209,103 @@ def check(root: Path, a: dict) -> dict:
             "next": f'Set it up again: orch usage gateway "{a["label"]}" --url <address>',
         }
     r = core.check(cfg)
-    return {**out, "ok": r["ok"], "fact": r["fact"], "next": r["next"]}
+    out = {**out, "ok": r["ok"], "fact": r["fact"], "next": r["next"]}
+    remember(root, a["id"], out)
+    return out
+
+
+# ---- the Usage page: last check, the save item ----------------------------------------------------------------
+
+CHECKS = "gateway-check.json"  # this workspace's last check of each gateway (the key store is per workspace)
+
+
+def _checks_path(root: Path) -> Path:
+    from . import computer
+
+    return computer.local_dir(root) / CHECKS
+
+
+def last_checks(root: Path) -> dict:
+    import json
+
+    try:
+        data = json.loads(_checks_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def remember(root: Path, account_id: str, r: dict) -> None:
+    """Keep the check's plain words for the page (never the token or the address)."""
+    import json
+    import os
+    import tempfile
+
+    data = last_checks(root)
+    data[account_id] = {
+        "ok": bool(r.get("ok")),
+        "fact": str(r.get("fact", ""))[:200],
+        "next": str(r.get("next", ""))[:200],
+        "at": store.now(),
+    }
+    p = _checks_path(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".gwcheck.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, p)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def item(account_id: str | None) -> str:
+    """The page's opaque item for a gateway form (the dashboard's Save: `e_` + 24 hex): a new one, or one account."""
+    import hashlib
+
+    return "e_" + hashlib.sha256(f"usage-gateway:{account_id or 'new'}".encode()).hexdigest()[:24]
+
+
+def revision(root: Path) -> str:
+    """Changes when a gateway is added or removed: a Save from an older page is refused."""
+    import hashlib
+
+    ids = sorted(a["id"] for a in store.load(root)["accounts"] if a.get("gateway") and not a.get("removed"))
+    return hashlib.sha256(("gw:" + ",".join(ids)).encode()).hexdigest()
+
+
+def save(root: Path, who: str, target: str, rev: str, text: str) -> dict:
+    """The page's Save of a gateway form (the dashboard sends the form on stdin only, never in the argv):
+    {"label", "url", "token", "for": [...], "limit": "100"}. Answers {"saved", "revision", "changed", "check"}."""
+    import json
+
+    if rev != revision(root):
+        raise store.Refused("The gateways changed since the page was opened. Reload it and try again.")
+    try:
+        form = json.loads(text)
+    except ValueError:
+        form = None
+    if not isinstance(form, dict):
+        raise store.Refused("That form could not be read. Reload the page and try again.")
+    gws = [a for a in store.load(root)["accounts"] if a.get("gateway") and not a.get("removed")]
+    have = next((a for a in gws if item(a["id"]) == target), None)
+    if have is None and target != item(None):
+        raise store.Refused("That gateway is not there any more. Reload the page.")
+    label = have["label"] if have else str(form.get("label") or "").strip()
+    url = str(form.get("url") or "").strip() or None
+    token = str(form.get("token") or "").strip() or None
+    kinds = form.get("for") if isinstance(form.get("for"), list) else []
+    kinds = store.parse_kinds([",".join(str(k) for k in kinds)]) if kinds else None
+    limit = None
+    raw = str(form.get("limit") or "").strip().replace("$", "")
+    if raw and not have:
+        try:
+            limit = float(raw)
+        except ValueError:
+            raise store.Refused("Write the limit as a number, like 100, or leave it empty.") from None
+        if not 0 < limit <= store.LEFT_MAX:
+            raise store.Refused("Write the limit as a number above 0, or leave it empty.")
+    a, added = setup(root, who, label, url, token, None, kinds=kinds, limit=limit)
+    r = check(root, a)
+    return {"saved": True, "revision": revision(root), "changed": True, "added": added, "check": r}

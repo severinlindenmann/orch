@@ -261,3 +261,61 @@ def test_a_gateway_account_without_its_key_name_cannot_be_read(ws, no_switcher, 
     }
     p.write_text(json.dumps({"schema": store.SCHEMA, "accounts": [bad]}))
     assert store.load(ws)["unreadable"] == 1
+
+
+# ---------------------------------------------------------------- the Usage page: Save (form on stdin), Check
+
+
+def _page(ws):
+    from orch_usage import cli as cli_mod
+    from orch_usage import page
+
+    return page.build(cli_mod.gather(ws), ws)
+
+
+def _save(cli, monkeypatch, item, rev, form):
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(form)))
+    return cli("act", "save", "--value", rev, "--by", "human:owner", "--", item)
+
+
+def test_the_page_adds_a_gateway_with_the_token_on_stdin_only(setup, cli, ws, standin, monkeypatch):
+    m = _page(ws)
+    new = m["gateway_new"]
+    form = {"label": "Databricks EU", "url": standin.host, "token": TOKEN, "for": ["code"], "limit": "50"}
+    code, out, err = _save(cli, monkeypatch, new["item"], new["revision"], form)
+    assert code == 0, out + err
+    ans = json.loads(out)
+    assert ans["saved"] is True and ans["check"]["ok"] is True and len(ans["revision"]) == 64
+    assert TOKEN not in out + err
+    m = _page(ws)
+    gw = next(a for a in m["accounts"] if a.get("gateway"))
+    assert gw["label"] == "Databricks EU" and gw["for"] == ["code"] and gw["limits"][0]["value"] == 50
+    assert gw["gateway"]["here"] is True and gw["gateway"]["check"]["ok"] is True
+    assert TOKEN not in json.dumps(m) and "127.0.0.1:" not in json.dumps(m["accounts"])
+    # an old page (before this gateway was added) cannot add another one blindly
+    code, out, err = _save(cli, monkeypatch, new["item"], new["revision"], {**form, "label": "Second"})
+    assert code == 2 and "Reload it" in out + err
+    # a new token for the same gateway, from its own card
+    code, out, _ = _save(
+        cli, monkeypatch, gw["gateway"]["item"], m["gateway_new"]["revision"], {"token": TOKEN}
+    )
+    assert code == 0 and json.loads(out)["added"] is False
+
+
+def test_a_helper_cannot_save_a_gateway_from_the_page_path(setup, cli, ws, monkeypatch):
+    new = _page(ws)["gateway_new"]
+    monkeypatch.setenv("ORCH_RUN", "r_1")
+    code, out, err = _save(
+        cli, monkeypatch, new["item"], new["revision"], {"label": "X", "url": "https://x", "token": TOKEN}
+    )
+    assert code == 2 and "A person sets up a gateway" in out + err
+
+
+def test_the_page_check_keeps_the_last_result_for_the_card(setup, cli, ws, standin):
+    setup()
+    acc = store.load(ws)["accounts"][0]
+    standin.close()
+    code, _, _ = cli("act", "check", "--by", "human:owner", "--", acc["id"])
+    assert code == 0  # the click worked; the result is on the card
+    gw = _page(ws)["accounts"][0]["gateway"]
+    assert gw["check"]["ok"] is False and "could not be reached" in gw["check"]["fact"]

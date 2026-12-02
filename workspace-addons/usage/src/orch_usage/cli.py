@@ -965,7 +965,7 @@ def _check_cmd(args, root: Path) -> int:
     bad = [r for r in rows if not r["ok"]]
     nxt = "Next: orch usage list" if not bad else "Next: fix it, then run orch usage check again"
     _emit(args, {"checks": rows, "next": nxt}, f"{text}\n{nxt}")
-    return 0 if not bad else 3
+    return 0 if not bad or args.json else 3  # JSON (the page's Check): the answer says it, the click worked
 
 
 def _loop_cmd(args, root: Path) -> int:
@@ -1313,6 +1313,7 @@ def main(argv=None) -> int:
     s = p("act", "A change from the Usage page (the page uses it)")
     s.add_argument("verb", help="limit, period, order, on, off, end or switching")
     s.add_argument("target", help="what to change, for example main:90")
+    s.add_argument("--value", help=argparse.SUPPRESS)  # save: the revision the page loaded
     s.add_argument("--by", help=BY)
     s = p("run", "Run the Usage page and the switcher in this window")
     s.add_argument("--once", action="store_true", help="look once and stop")
@@ -1326,6 +1327,13 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     args.json = bool(getattr(args, "json", False)) or "--json" in (argv if argv is not None else sys.argv)
     try:
+        if args.cmd == "act" and args.verb == "save":  # a gateway form from the page: the form on stdin only
+            root, who = _root(args.dir), _actor(args.by)
+            if who.startswith("agent:") or _helper_run():
+                raise Refused("A person sets up a gateway (its token goes into the key store).")
+            out = gateway.save(root, who, args.target, args.value or "", sys.stdin.read(64 * 1024))
+            print(json.dumps(out, ensure_ascii=False))
+            return 0
         if args.cmd == "act":
             from . import acts
 
