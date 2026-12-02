@@ -669,8 +669,8 @@ def _leading_parsers(sub, common):
     x.add_argument(
         "--code",
         help="code for ticket keys: 2 to 4 letters or digits, e.g. MEC gives MEC-1 "
-        "(default: the first letters of the folder name's words, or the first 3 characters of a one-word name; "
-        "kunde-a gives KA)",
+        "(default: the first letters of the folder name's words, "
+        "or the first 3 characters of a one-word name; kunde-a gives KA)",
     )
     x.add_argument(
         "--starter",
