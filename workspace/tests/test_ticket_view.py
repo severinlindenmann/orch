@@ -1120,3 +1120,15 @@ def test_with_link_keys_leaves_the_view_alone_without_publish(proj):
     assert view["attachments"][0]["url"] == f"{PUB}/f/AbCdEf12"  # a copy: the cached view keeps no key
     odd = {"attachments": [{"url": f"{PUB}/f/AbCdEf12?x=1"}, {"url": f"{PUB}/f/Unknown1"}, {"url": "no url"}]}
     assert phone_view.with_link_keys(proj, odd) == odd
+
+
+def test_with_own_link_keys_puts_the_key_back_on_whole_links_only(proj):
+    """ORCH-2765: the dashboard review cards (live page) open a link this workspace shared with its key."""
+    kept = f"{PUB}/f/AbCdEf12#k=…"
+    card = {"open": kept, "paras": [kept, f"see {kept}", f"{PUB}/f/Unknown1#k=…"], "n": 3}
+    assert phone_view.with_own_link_keys(proj, card) == card  # nothing shared: as it is
+    _shared(proj)
+    out = phone_view.with_own_link_keys(proj, card)
+    full = f"{PUB}/f/AbCdEf12#k={FILE_KEY}"
+    assert out == {"open": full, "paras": [full, f"see {kept}", f"{PUB}/f/Unknown1#k=…"], "n": 3}
+    assert card["open"] == kept  # a copy
