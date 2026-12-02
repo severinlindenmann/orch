@@ -1,5 +1,5 @@
 """orch usage list|needs|seen|history|limit|period|order|on|off|end|left|spent|for|model|together|add|remove|restore|ask|
-share|pick|switching|act|run|start|stop|status|before-start
+share|pick|switching|act|run|start|stop|status|before-start|gateway|check
 (store: store.py; readers: readers/; early switching: switching.py; background process: service.py)."""
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import left, near, page, picker, routing, store, switching, when
+from . import gateway, left, near, page, picker, routing, store, switching, when
 from . import share as share_mod
 from .readers import cswap
 from .store import PERIOD_WORDS, Refused
@@ -742,6 +742,10 @@ def run(args) -> int:
         )
     if cmd in ("add", "together"):
         return _whole_file_cmd(args, root, who)
+    if cmd == "gateway":
+        return _gateway_cmd(args, root, who)
+    if cmd == "check":
+        return _check_cmd(args, root)
     tz, at = when.zone(root), _now()
     end_words = getattr(args, "end", None) or getattr(args, "when", None)
     reset, wants_reset = None, when.is_reset(end_words)
@@ -890,6 +894,76 @@ def _whole_file_cmd(args, root: Path, who: str) -> int:
         changed = bool(rows)
     nxt = SAVED if changed else "Already like that. Nothing changed."
     return _emit(args, {**data, "changed": changed, "next": nxt}, f"{text}\n{nxt}")
+
+
+def _token(args) -> str | None:
+    """The gateway token: from stdin with `--token -`, or typed (hidden) in a terminal. Never a word on the command
+    line: it would stay in the shell's history and the process list."""
+    if args.token is not None and args.token != "-":
+        raise Refused("Never put the token on the command line. Pipe it in with --token - or leave --token out to type it.")
+    if args.token == "-":
+        return sys.stdin.read(8192).strip() or None
+    if sys.stdin.isatty():
+        import getpass
+
+        return getpass.getpass("Gateway token (not shown): ").strip() or None
+    return None
+
+
+def _gateway_cmd(args, root: Path, who: str) -> int:
+    """`orch usage gateway <label> --url <workspace address>`: add a model gateway account, or set a new address,
+    token or model names on one (gateway.py)."""
+    if who.startswith("agent:") or _helper_run():
+        raise Refused("A person sets up a gateway (its token goes into the key store). Ask them to run this.")
+    value, unit = parse_value(args.limit) if args.limit else (None, None)
+    if unit == "%":
+        raise Refused("The limit of a gateway is in dollars, like $100.")
+    models = {"opus": args.opus, "sonnet": args.sonnet, "haiku": args.haiku}
+    a, added = gateway.setup(
+        root,
+        who,
+        args.label,
+        args.url,
+        _token(args),
+        models,
+        kinds=store.parse_kinds(args.kinds) if args.kinds else None,
+        limit=value,
+        first=args.first,
+    )
+    r = gateway.check(root, a)
+    result = {k: v for k, v in a.items() if k != "source"}
+    text = (
+        f"{a['label']} {'added' if added else 'set again'}: {_rule_text(a['rule'])}, place {a['order']}."
+        + f"
+{'Works' if r['ok'] else 'Does not work yet'}: {r['fact']}"
+        + (f" {r['next']}" if r.get("next") else "")
+    )
+    nxt = SAVED + " Helpers start on it by its place in the order; check it again with: orch usage check"
+    return _emit(args, {"account": result, "added": added, "check": r, "next": nxt}, f"{text}\n{nxt}")
+
+
+def _check_cmd(args, root: Path) -> int:
+    """`orch usage check [<account>]`: does each model gateway answer (one tiny message each)."""
+    accounts = [a for a in store.load(root)["accounts"] if a.get("gateway") and not a.get("removed")]
+    if args.account:
+        accounts = [store.find(accounts, args.account)] if accounts else []
+        if not accounts:
+            raise Refused(f"No gateway called '{args.account}'. Run `orch usage list` to see the accounts.")
+    rows = [gateway.check(root, a) for a in accounts]
+    if not rows:
+        return _emit(
+            args,
+            {"checks": [], "next": "Add one: orch usage gateway <name> --url <workspace address>"},
+            "No gateway is set up.\nNext: orch usage gateway <name> --url <workspace address>",
+        )
+    text = "\n".join(
+        f"{'ok     ' if r['ok'] else 'problem'}  {r['account']}: {r['fact']}" + (f" {r['next']}" if r["next"] else "")
+        for r in rows
+    )
+    bad = [r for r in rows if not r["ok"]]
+    nxt = "Next: orch usage list" if not bad else "Next: fix it, then run orch usage check again"
+    _emit(args, {"checks": rows, "next": nxt}, f"{text}\n{nxt}")
+    return 0 if not bad else 3
 
 
 def _loop_cmd(args, root: Path) -> int:
@@ -1167,6 +1241,19 @@ def main(argv=None) -> int:
     s.add_argument("--first", action="store_true", help="use it first")
     s.add_argument("--left", help="what is left on it now, as read at the provider, e.g. $74")
     s.add_argument("--by", help=BY)
+    s = p("gateway", "Add a model gateway (Databricks AI Gateway) helpers run through, or set it again")
+    s.add_argument("label", help="what to call it on the page, e.g. 'Databricks EU'")
+    s.add_argument("--url", help="the Databricks workspace address, e.g. https://adb-123.azuredatabricks.net")
+    s.add_argument("--token", help="- to read the token from stdin (leave it out to type it; never the token here)")
+    s.add_argument("--opus", help="the gateway's name for Opus (default: the newest the workspace lists)")
+    s.add_argument("--sonnet", help="the gateway's name for Sonnet (default: the newest the workspace lists)")
+    s.add_argument("--haiku", help="the gateway's name for Haiku (default: the newest the workspace lists)")
+    s.add_argument("--for", dest="kinds", nargs="+", help="the kinds of work it is used for (default: every kind)")
+    s.add_argument("--limit", help="a monthly limit in dollars, e.g. $100")
+    s.add_argument("--first", action="store_true", help="use it first")
+    s.add_argument("--by", help=BY)
+    s = p("check", "Does each model gateway answer (one tiny message each)")
+    s.add_argument("account", nargs="?", help="only this gateway")
     s = p("left", "Write down what is left on an API credit now")
     s.add_argument("account", help=ACC)
     s.add_argument("amount", help="what is left now, as read at the provider: $74, 0, or none")
