@@ -19,7 +19,9 @@ def _run(home: Path, shell="/bin/bash", answer="yes", orig_path="/usr/bin:/bin")
     env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "SHELL": shell}
     if answer is not None:
         env["ORCH_INSTALL_PATH"] = answer
-    return subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return subprocess.run(
+        ["sh", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL
+    )
 
 
 def test_bash_yes_is_found_by_ssh_command(tmp_path):
@@ -34,7 +36,9 @@ def test_bash_yes_is_found_by_ssh_command(tmp_path):
     exe.chmod(0o755)
     out = subprocess.run(
         ["bash", "-c", f". {tmp_path}/.bashrc; command -v orch"],
-        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}, capture_output=True, text=True,
+        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
     )
     assert out.stdout.strip() == str(exe)
 
