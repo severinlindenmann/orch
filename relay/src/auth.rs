@@ -30,7 +30,7 @@ pub fn workspace(c: &Connection, h: &HeaderMap) -> Res<String> {
     match hash {
         Some(hh) if ct_eq(&hh, &token_hash(tok)) => {
             c.execute(
-                "UPDATE workspaces SET last_seen=?2 WHERE id=?1",
+                "UPDATE workspaces SET last_seen=?2, idle_warned_at=NULL WHERE id=?1",
                 rusqlite::params![id, now()],
             )?;
             Ok(id.to_string())
@@ -54,7 +54,7 @@ pub fn phone(c: &Connection, h: &HeaderMap) -> Res<(String, String, Vec<String>)
     match row {
         Some((Some(hh), name, ws)) if ct_eq(&hh, &token_hash(tok)) => {
             c.execute(
-                "UPDATE phones SET last_seen=?2 WHERE id=?1",
+                "UPDATE phones SET last_seen=?2, idle_warned_at=NULL WHERE id=?1",
                 rusqlite::params![id, now()],
             )?;
             Ok((id.to_string(), name, store::parse_ws_list(&ws)))
