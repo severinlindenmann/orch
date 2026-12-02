@@ -33,8 +33,60 @@
     if (raw) { b = raw; h['Content-Type'] = raw.type || 'application/octet-stream'; } else if (body !== undefined) { b = JSON.stringify(body); h['Content-Type'] = 'application/json'; }
     const r = await fetch(path, { method, headers: h, body: b, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
     if (r.status === 401) throw new Cut();
-    if (!r.ok) { let e = {}; try { e = await r.json(); } catch (_) { /* no body */ } const err = new Error((e.error && e.error.message) || 'Something went wrong. Try again.'); err.status = r.status; throw err; }
+    if (!r.ok) {
+      let e = {}; try { e = await r.json(); } catch (_) { /* no body */ }
+      const words = (e.error && e.error.message) || (typeof e.message === 'string' && e.message) || 'Something went wrong. Try again.';
+      const err = new Error(words); err.status = r.status; err.code = typeof e.error === 'string' ? e.error : ''; err.body = e; throw err;
+    }
     return r.status === 204 ? null : r.json();
+  }
+
+  // ---- this browser's own key (message-standard.md §12.5, D4) ----
+  // Made with WebCrypto at pairing, never extractable, kept in this browser's IndexedDB under the device id. The
+  // public half goes with the pairing; every answer, decision and read mark is signed with it. A browser without
+  // Ed25519 pairs without a key: it reads everything but answers nothing on the new cards.
+  const KEYDB = 'orch.relay.keys';
+  const enc = (s) => new TextEncoder().encode(s);
+  const cat = (...parts) => { const n = parts.reduce((a, p) => a + p.length, 0), out = new Uint8Array(n); let i = 0; for (const p of parts) { out.set(p, i); i += p.length; } return out; };
+  const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  function b64u(buf) {
+    const b = new Uint8Array(buf); let s = '';
+    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function idb() {
+    return new Promise((ok, no) => {
+      const r = indexedDB.open(KEYDB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('k');
+      r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+    });
+  }
+  async function keyStore(mode, fn) {
+    const db = await idb();
+    try {
+      return await new Promise((ok, no) => {
+        const tx = db.transaction('k', mode), q = fn(tx.objectStore('k'));
+        tx.oncomplete = () => ok(q ? q.result : undefined); tx.onerror = () => no(tx.error); tx.onabort = () => no(tx.error);
+      });
+    } finally { db.close(); }
+  }
+  const keyGet = (id) => keyStore('readonly', (s) => s.get(id)).catch(() => null);
+  const keyPut = (id, k) => keyStore('readwrite', (s) => s.put({ priv: k.priv, pub: k.pub, kid: k.kid }, id));
+  const keysDrop = () => keyStore('readwrite', (s) => { s.clear(); }).catch(() => {});
+  async function makeKey() {
+    try {
+      const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify']);
+      const raw = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+      const h = new Uint8Array(await crypto.subtle.digest('SHA-256', cat(enc('ed25519'), raw)));
+      return { priv: kp.privateKey, pub: b64u(raw), kid: hex(h.subarray(0, 8)) }; // key_id as msgsig.md
+    } catch (_) { return null; }
+  }
+  let DKEY = null; // this device's key, read from IndexedDB at start; null = this browser only reads the new cards
+  // The msgsig.md envelope, purpose msg: the signed bytes are the orch.msg/2 message itself, without `envelope`.
+  async function signedBody(m) {
+    const bytes = enc(JSON.stringify(m));
+    const sig = await crypto.subtle.sign({ name: 'Ed25519' }, DKEY.priv, cat(enc('orch-sig-v1'), [0], enc('msg'), [0], bytes));
+    return { ...m, envelope: { sig_v: 1, key_id: DKEY.kid, signed: b64u(bytes), sig: b64u(sig) } };
   }
 
   // ---- data ----
@@ -49,7 +101,7 @@
   function looseQs(wsId) { return D.questions.filter((q) => q.message.from === wsId && !D.tickets.some((t) => t.ws === wsId && t.ticket === q.message.ticket)); }
   function qOpen(t) { return D.questions.filter((q) => q.message.from === t.ws && q.message.ticket === t.ticket && !V.answered[q.message.id]); }
   function status(t) {
-    if (qOpen(t).length) return 'needs';
+    if (qOpen(t).length || v2Open(t.ws, t.ticket).length) return 'needs';
     const s = t.view && t.view.status;
     if (s === 'review') return 'review';
     if (s === 'done' || s === 'dropped') return 'done';
@@ -81,6 +133,7 @@
     D.questions = Array.isArray(qs) ? qs : qs.items || [];
     D.messages = Array.isArray(ms) ? ms : ms.items || [];
     D.loaded = true;
+    mergeV2Tickets();
   }
   async function loadThread() {
     const t = tById(V.id), gen = V.gen;
@@ -88,6 +141,95 @@
     const r = await api('GET', '/v1/phone/updates?workspace=' + encodeURIComponent(t.ws) + '&ticket=' + encodeURIComponent(t.ticket) + '&limit=100');
     // Another conversation was opened while this one loaded: drop the answer, never show it under the wrong title.
     if (gen === V.gen) D.thread = r.items || [];
+  }
+
+  // ---- the one feed (message-standard.md §12, ORCH-2832) ----
+  // /v1/feed, then the live stream /v1/feed/live (resumed with Last-Event-ID). Request and command cards, every
+  // state of them as the relay keeps it, read marks. Nothing lives only in this tab: a card's label comes from the
+  // state items in the feed. It runs next to the old /v1/phone/* view until the cut-over (ORCH-2836).
+  const F = { rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), conn: 'off', retryAt: 0, tries: 0, ctl: null, timer: null, dog: null, gen: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, moreOpen: null };
+  const RANK = { open: 0, read: 1, answered: 2, allowed: 2, refused: 2, expired: 2, taken_back: 2, started: 3, finished: 4, failed: 4 };
+  const SETTLED = new Set(['answered', 'allowed', 'refused', 'expired', 'taken_back']);
+  const isWs = (a) => /^ws_/.test(a || ''), isDev = (a) => /^ph_/.test(a || '');
+  // The workspace an item belongs to: the other side of a device write, a command's target, else its sender.
+  const wsOfItem = (m) => (isDev(m.from) || m.kind === 'command' ? m.to : m.from);
+  const tidOf = (m) => (m.ticket && m.ticket.id) || null;
+
+  function feedTake(it) {
+    const m = it && it.message;
+    if (!m || typeof m !== 'object' || m.schema !== 'orch.msg/2' || typeof m.id !== 'string') return;
+    if (it.cursor) F.cursor = it.cursor;
+    if (F.ids.has(m.id)) return;
+    F.ids.add(m.id);
+    m.workspace_name = it.workspace_name;
+    const s = m.state || {};
+    if (m.kind === 'state' && m.subtype === 'item' && s.of) {
+      if (!F.states.has(s.of)) F.states.set(s.of, []);
+      F.states.get(s.of).push(m);
+      return;
+    }
+    if (m.kind === 'state' && m.subtype === 'read' && m.chat && Number.isInteger(s.read_up_to)) {
+      // one mark per reader (§12.6): a workspace's dashboard, or a device's person; the highest wins
+      const who = isWs(m.from) ? m.from + '/' + s.reader : String(s.reader || '');
+      const where = isWs(m.from) ? 'workspace' : (m.via && m.via.by) || 'phone';
+      if (!F.marks.has(m.chat)) F.marks.set(m.chat, new Map());
+      const per = F.marks.get(m.chat), old = per.get(who);
+      if (!old || s.read_up_to > old.upto) per.set(who, { upto: s.read_up_to, where, mine: s.reader === 'human:' + (DEV && DEV.id), at: s.at });
+      return;
+    }
+    if (m.kind === 'state' && m.subtype === 'ticket' && tidOf(m) && s.ticket_view) {
+      const k = wsOfItem(m) + '/' + tidOf(m), old = F.tview.get(k);
+      if (!old || (s.rev || 0) >= old.rev) F.tview.set(k, { rev: s.rev || 0, view: { ...(s.light && old ? old.view : {}), ...s.ticket_view }, at: s.at });
+      return;
+    }
+    if (m.kind === 'state') return; // grants are the workspace's; not shown here
+    F.rows.push(m);
+  }
+
+  // §12.4: events in rev order, the owner's after the relay's at the same rev. The relay only moves a value forward
+  // and never over a settled one; the owner moves forward, confirms or overrides a settled value, never back.
+  function itemState(id) {
+    const evs = (F.states.get(id) || []).slice().sort((a, b) => (a.state.rev || 0) - (b.state.rev || 0) || (a.relay ? 0 : 1) - (b.relay ? 0 : 1));
+    let cur = { value: 'open', rev: 0, relay: false };
+    for (const m of evs) {
+      const s = m.state, v = s.value;
+      if (!(v in RANK)) continue;
+      if (m.relay) { if (RANK[cur.value] >= 2 || RANK[v] <= RANK[cur.value]) continue; }
+      else if (RANK[v] < RANK[cur.value] || (RANK[v] === RANK[cur.value] && !SETTLED.has(v) && v !== cur.value)) continue;
+      cur = { value: v, rev: s.rev || cur.rev, where: s.where, by: s.by, at: s.at, reason: s.reason, relay: !!m.relay };
+    }
+    return cur;
+  }
+  const PLACE = { workspace: 'in the workspace', phone: 'on the phone', browser: 'in the browser', other_workspace: 'in another workspace', orch: 'by orch' };
+  function stateLabel(st) {
+    const place = st.by && DEV && st.by === 'human:' + DEV.id ? 'from this browser' : PLACE[st.where] || '';
+    const w = { answered: 'Answered ' + place, allowed: 'Allowed ' + place, refused: 'Not allowed ' + place, expired: 'No longer needed', taken_back: 'No longer needed', started: 'Started', finished: 'Finished', failed: 'Failed' }[st.value] || '';
+    return w.trim() + (st.relay ? ' · from the relay' : ''); // "from the relay" until the owner confirms (§12.4)
+  }
+  const isCard = (m) => m.kind === 'request' || m.kind === 'command';
+  function mayAct(m) {
+    if (m.kind === 'command') return true; // a command to a workspace on this browser's list: its person decides (D4)
+    const who = (m.request && m.request.respondents) || [];
+    return who.includes('human:owner') || who.includes('human:' + DEV.id);
+  }
+  const cardOpen = (m) => RANK[itemState(m.id).value] < 2 && mayAct(m) && !(m[m.kind] && m[m.kind].expires_at && Date.parse(m[m.kind].expires_at) <= Date.now());
+  // The items of one conversation: a ticket of a workspace, or the workspace's own chat (no ticket).
+  const v2Of = (ws, tid) => F.rows.filter((m) => wsOfItem(m) === ws && tidOf(m) === (tid || null));
+  const v2Open = (ws, tid) => v2Of(ws, tid).filter((m) => isCard(m) && cardOpen(m));
+  // §12.6 view rule: "read" for the person = the highest mark of any of the person's devices and dashboard.
+  function personMark(chat) { let n = 0; for (const x of (F.marks.get(chat) || new Map()).values()) n = Math.max(n, x.upto); return n; }
+  const unreadOf = (ws, tid) => v2Of(ws, tid).filter((m) => !isDev(m.from) && Number.isInteger(m.seq) && m.chat && m.seq > personMark(m.chat)).length;
+  // Tickets that so far reach this browser only as orch.msg/2 items join the list next to the old ones.
+  function mergeV2Tickets() {
+    for (const m of F.rows) {
+      const tid = tidOf(m), ws = wsOfItem(m);
+      if (!tid || !wsById(ws)) continue;
+      const id = ws + '/' + tid, tv = F.tview.get(id), view = tv ? tv.view : null;
+      let t = tById(id);
+      if (!t) { t = { id, ws, ticket: tid, key: m.ticket.key || '', title: (view && view.title) || m.ticket.key || 'Ticket', view, at: m.created_at, last: m.summary || '', v2: true }; D.tickets.push(t); }
+      else if (t.v2) { if (view) { t.view = view; t.title = view.title || t.title; } if (!isDev(m.from) && m.summary && Date.parse(m.created_at) >= Date.parse(t.at || 0)) { t.at = m.created_at; t.last = m.summary; } }
+    }
+    D.tickets.sort((a, b) => Date.parse(b.at || 0) - Date.parse(a.at || 0));
   }
 
   // ---- render ----
@@ -112,6 +254,55 @@
       <div class="qoptions x-qoptions">${opts.map((o) => `<button type="button" class="btn qoption${o === qb.recommended ? ' suggested' : ''}" data-answer="${esc(o)}" data-q="${esc(m.id)}"><span>${esc(label[o] || o)}</span>${o === qb.recommended ? '<span class="suggested-label">Suggested</span>' : ''}</button>`).join('')}</div></section>`;
   }
 
+  // ---- cards of the new format (message-standard.md §5.3, §9: filled primary, No always there, Always behind More…) ----
+  const NOKEY = 'To answer here, sign out and open a new invitation link in this browser.';
+  function settledLine(m) {
+    const st = itemState(m.id);
+    if (RANK[st.value] < 2) return '';
+    const ok = st.value === 'answered' || st.value === 'allowed' || st.value === 'started' || st.value === 'finished';
+    return `<p class="qstatus ${ok ? 'sent' : 'undone'}" role="status" data-settled="${esc(st.value)}">${esc(stateLabel(st))}</p>${st.reason ? `<p class="meta">${esc(st.reason)}</p>` : ''}`;
+  }
+  const detailsFold = (m) => (m.details ? `<details class="x-details"><summary class="meta">Details</summary><p class="x-pre">${esc(m.details)}</p></details>` : '');
+  function cardFoot(m, open) {
+    if (!open) return '';
+    if (F.busy[m.id]) return `<p class="qstatus pending" role="status"><span class="spinner x-spin" aria-hidden="true"></span> Sending…</p>`;
+    return DKEY ? '' : `<p class="meta">${esc(NOKEY)}</p>`;
+  }
+  function requestCard(m) {
+    const st = itemState(m.id), open = RANK[st.value] < 2 && cardOpen(m), rq = m.request || {}, dis = F.busy[m.id] || !DKEY ? ' disabled' : '';
+    const opts = Array.isArray(rq.options) ? rq.options : [];
+    const buttons = open ? `<div class="qoptions x-qoptions">${opts.map((o) => `<button type="button" class="btn qoption${o.recommended ? ' suggested' : ''}" data-v2-answer="${esc(o.id)}" data-item="${esc(m.id)}"${dis}><span>${esc(o.label)}</span>${o.recommended ? '<span class="suggested-label">Suggested</span>' : ''}</button>`).join('')}</div>` : '';
+    const waits = RANK[st.value] < 2 && !mayAct(m) ? '<p class="meta">Someone else answers this.</p>' : '';
+    return `<section class="qcard" aria-label="Question" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}Question</p><h3>${esc(m.summary)}</h3>${detailsFold(m)}${buttons}${cardFoot(m, open)}${waits}${settledLine(m)}</section>`;
+  }
+  const DOES = { start_ticket: 'start a ticket here', make_ticket: 'make a ticket here', open_chat: 'open a chat with you' };
+  const DOING = { start_ticket: 'start tickets', make_ticket: 'make tickets', open_chat: 'open chats' };
+  function senderName(m) {
+    if (isDev(m.from)) return m.via && m.via.by === 'browser' ? 'A browser of yours' : 'Your phone';
+    const w = wsById(m.from);
+    return w ? w.name : 'Another workspace';
+  }
+  function commandCard(m) {
+    const st = itemState(m.id), open = RANK[st.value] < 2 && cardOpen(m), c = m.command || {}, who = senderName(m);
+    const target = (wsById(c.target) || {}).name || m.workspace_name || 'this workspace';
+    const dis = F.busy[m.id] || !DKEY ? ' disabled' : '';
+    const tkt = c.ticket && c.ticket.key ? c.ticket.key : 'a new ticket';
+    // Always states its scope before the tap (§5.5): this chat by default; this ticket or the whole workspace under More…
+    const scopes = [['chat', `Always let ${who} ${DOING[m.subtype] || 'do this'} in this chat`]];
+    if (c.ticket && c.ticket.id && c.ticket.owner === c.target) scopes.push(['ticket', `Always let ${who} ${DOING[m.subtype] || 'do this'} on ${c.ticket.key || 'this ticket'}`]);
+    scopes.push(['workspace', `Always let ${who} ${DOING[m.subtype] || 'do this'} anywhere in ${target}`]);
+    const buttons = open ? `<div class="x-decide"><button type="button" class="btn primary" data-v2-decide="allow_once" data-item="${esc(m.id)}"${dis}>Allow once</button><button type="button" class="btn" data-v2-decide="no" data-item="${esc(m.id)}"${dis}>No</button>
+      <details class="x-more" data-more="${esc(m.id)}"${F.moreOpen === m.id ? ' open' : ''}><summary class="btn ghost"${dis ? ' aria-disabled="true"' : ''}>More…</summary><div class="x-more-pop">${scopes.map(([k, w]) => `<button type="button" class="btn" data-v2-decide="always" data-scope="${k}" data-item="${esc(m.id)}"${dis}>${esc(w)}</button>`).join('')}</div></details></div>` : '';
+    return `<section class="qcard" aria-label="Command" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}${esc(who)} wants to ${esc(DOES[m.subtype] || 'do something here')}</p>
+      <h3>${esc(c.title || m.summary)}</h3><p class="meta">In ${esc(target)} · ${esc(tkt)}</p>${c.task ? `<p class="x-pre x-task">${esc(c.task)}</p>` : ''}<p class="meta">Spending money always asks you.</p>${detailsFold(m)}${buttons}${cardFoot(m, open)}${settledLine(m)}</section>`;
+  }
+  // "Read on the phone" under the last line another reader of this person saw (§12.6: shows the others' marks).
+  function othersRead(chat) {
+    let best = null;
+    for (const x of (F.marks.get(chat) || new Map()).values()) if (!x.mine && (!best || x.upto > best.upto)) best = x;
+    return best;
+  }
+
   function threadItems() {
     const t = tById(V.id);
     const out = [];
@@ -126,6 +317,11 @@
         else if (m.from === V.id) out.push({ k: 'helper', at: m.created_at, text: (m.body && m.body.text) || '', id: m.id });
       }
     }
+    const ws = t ? t.ws : wsById(V.id) ? V.id : null;
+    if (ws) for (const m of v2Of(ws, t ? t.ticket : null)) {
+      if (m.kind === 'message' && ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // shown as the card's label
+      out.push({ k: 'v2', at: m.created_at, id: m.id, m });
+    }
     const seen = new Set();
     return out.filter((x) => (seen.has(x.id) ? false : seen.add(x.id))).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   }
@@ -137,7 +333,19 @@
     if (w && !reachable(w)) h += `<div class="banner attn x-banner" role="status"><div class="grow"><strong>${esc(w.name)} is not reachable right now</strong><p>The computer it runs on may be asleep. Your messages wait here and are sent when it is back.</p></div></div>`;
     const items = threadItems();
     if (!items.length) h += `<div class="empty"><p>${tById(V.id) ? 'Nothing here yet.' : 'Write here to start something new. Each new message starts a ticket.'}</p></div>`;
+    // the last line each chat's other readers saw: "Read on the phone" goes under it
+    const readAt = new Map();
+    for (const it of items) {
+      const m = it.m, o = m && m.chat && Number.isInteger(m.seq) ? othersRead(m.chat) : null;
+      if (o && m.seq <= o.upto) readAt.set(m.chat, { id: m.id, o });
+    }
     for (const m of items) {
+      if (m.k === 'v2') {
+        h += v2Html(m.m);
+        const r = readAt.get(m.m.chat);
+        if (r && r.id === m.id) h += `<p class="meta x-read" data-read-mark>${ic('check', 12)} Read ${esc(PLACE[r.o.where] || 'elsewhere')}</p>`;
+        continue;
+      }
       if (m.k === 'me') h += `<div class="msg me"><p>${esc(m.text)}</p>${(m.files || []).map(fileChip).join('')}<p class="meta">${m.delivered ? esc(when(m.at)) + ' · Sent' : ic('clock', 12) + ' Waiting to send'}</p></div>`;
       else if (m.kind === 'ack' || m.kind === 'working') h += `<p class="meta x-step">${esc(m.text)}</p>`;
       else h += `<div class="msg"><p class="meta">${m.kind === 'result' ? '<span class="badge done">Result</span> ' : ''}Your helper · ${esc(when(m.at))}</p><p>${esc(m.text)}</p></div>`;
@@ -157,6 +365,15 @@
     return `<div class="msgs">${h}</div>`;
   }
 
+  function v2Html(m) {
+    if (m.kind === 'request') return requestCard(m);
+    if (m.kind === 'command') return commandCard(m);
+    const text = esc(m.summary || '') + '', more = detailsFold(m);
+    if (isDev(m.from)) return `<div class="msg me"><p>${text}</p>${more}<p class="meta">${esc(when(m.created_at))} · ${m.from === DEV.id ? 'Sent' : m.via && m.via.by === 'browser' ? 'From another browser' : 'From the phone'}</p></div>`;
+    if (m.subtype === 'update') return `<p class="meta x-step">${text}</p>`;
+    return `<div class="msg"><p class="meta">${m.subtype === 'result' ? '<span class="badge done">Result</span> ' : ''}Your helper · ${esc(when(m.created_at))}</p><p>${text}</p>${more}</div>`;
+  }
+
   function composerHtml() {
     const t = tById(V.id), w = wsById(V.id) || wsById(t && t.ws);
     if (!w) return '';
@@ -170,23 +387,25 @@
 
   function render() {
     if (!V.id || (!tById(V.id) && !wsById(V.id))) V.id = (D.tickets[0] && D.tickets[0].id) || (D.ws[0] && D.ws[0].id) || null;
-    const needs = D.tickets.filter((t) => status(t) === 'needs').length + D.ws.filter((w) => looseQs(w.id).some((q) => !V.answered[q.message.id])).length;
+    const needs = D.tickets.filter((t) => status(t) === 'needs').length + D.ws.filter((w) => looseQs(w.id).some((q) => !V.answered[q.message.id]) || v2Open(w.id, null).length).length;
     let h = `<div class="segmented" role="group" aria-label="Show"><button type="button" class="btn" data-filter="all" aria-pressed="${V.filter === 'all'}">All</button><button type="button" class="btn" data-filter="needs" aria-pressed="${V.filter === 'needs'}">Needs you${needs ? ' <span class="count">' + needs + '</span>' : ''}</button></div>`;
     let any = false;
     for (const w of D.ws) {
       const ts = D.tickets.filter((t) => t.ws === w.id && (V.filter === 'all' || status(t) === 'needs'));
-      const loose = looseQs(w.id).filter((q) => !V.answered[q.message.id]).length;
+      const loose = looseQs(w.id).filter((q) => !V.answered[q.message.id]).length + v2Open(w.id, null).length;
+      const newHere = unreadOf(w.id, null);
       if (V.filter === 'needs' && !ts.length && !loose) continue;
       any = true;
       h += `<section class="b-group" aria-label="${esc(w.name)}"><div class="b-group-h">${wsb(w, 's26')}<strong class="grow truncate">${esc(w.name)}</strong><span class="meta">${reachDot(w)} ${reachable(w) ? 'Online' : 'Not reachable'}</span></div>
-        ${V.filter === 'all' || loose ? `<button type="button" class="b-row" data-open="${esc(w.id)}" aria-current="${V.id === w.id}"><span class="${loose ? 'dot needs' : 'b-ic muted'}" aria-hidden="true">${loose ? '' : ic('pencil', 16)}</span><span class="grow"><strong>New message</strong><span class="meta">${loose ? 'Waiting for your answer' : 'Starts a new ticket'}</span></span></button>` : ''}
-        ${ts.map((t) => { const st = status(t); return `<button type="button" class="b-row" data-open="${esc(t.id)}" aria-current="${V.id === t.id}"><span class="dot ${st === 'needs' ? 'needs' : st === 'done' ? 'ok' : 'working'}" aria-hidden="true"></span><span class="grow"><strong class="truncate">${esc(t.title)}</strong><span class="meta truncate">${t.key ? '<span class="key">' + esc(t.key) + '</span> · ' : ''}${esc(st === 'needs' ? 'Waiting for your answer' : t.last)}</span></span><span class="meta a-side">${esc(when(t.at))}</span></button>`; }).join('')}</section>`;
+        ${V.filter === 'all' || loose ? `<button type="button" class="b-row" data-open="${esc(w.id)}" aria-current="${V.id === w.id}"><span class="${loose ? 'dot needs' : 'b-ic muted'}" aria-hidden="true">${loose ? '' : ic('pencil', 16)}</span><span class="grow"><strong>New message</strong><span class="meta">${loose ? 'Waiting for your answer' : 'Starts a new ticket'}</span></span>${newHere ? `<span class="count a-side" aria-label="${newHere} new">${newHere}</span>` : ''}</button>` : ''}
+        ${ts.map((t) => { const st = status(t), n = unreadOf(t.ws, t.ticket); return `<button type="button" class="b-row" data-open="${esc(t.id)}" aria-current="${V.id === t.id}"><span class="dot ${st === 'needs' ? 'needs' : st === 'done' ? 'ok' : 'working'}" aria-hidden="true"></span><span class="grow"><strong class="truncate">${esc(t.title)}</strong><span class="meta truncate">${t.key ? '<span class="key">' + esc(t.key) + '</span> · ' : ''}${esc(st === 'needs' ? 'Waiting for your answer' : t.last)}</span></span><span class="a-side x-side"><span class="meta">${esc(when(t.at))}</span>${n ? `<span class="count" aria-label="${n} new">${n}</span>` : ''}</span></button>`; }).join('')}</section>`;
     }
     if (!D.ws.length) h += `<div class="empty"><p>No workspace is shared with this browser yet.</p></div>`;
     else if (!any) h += `<div class="empty"><p>Nothing needs you right now.</p></div>`;
     $('#b-list').innerHTML = h;
     const off = D.ws.filter((w) => !reachable(w));
     $('#b-reach').innerHTML = off.length === 1 ? `<span class="badge">${reachDot(off[0])} ${esc(off[0].name)} is not reachable</span>` : off.length > 1 ? `<span class="badge"><span class="dot idle" aria-hidden="true"></span> ${off.length} workspaces are not reachable</span>` : '';
+    connRender();
     const t = tById(V.id), w = wsById(V.id) || wsById(t && t.ws);
     const scroll = $('.b-scroll'), keep = scroll ? scroll.scrollTop : null;
     const draft = V.shown === V.id ? $('[data-composer] [name=text]') : null, draftText = draft ? draft.value : '', hadFocus = draft && document.activeElement === draft;
@@ -206,6 +425,7 @@
     if (nd) { nd.value = draftText; if (hadFocus) nd.focus(); }
     const me = DEV.name || 'This browser';
     $('#me-name').textContent = me; $('#me-letter').textContent = me.charAt(0).toUpperCase(); $('#me-line').textContent = 'Signed in as ' + me;
+    sendReadMarks();
   }
 
   function toast(text, bad) {
@@ -213,6 +433,141 @@
     if (!box) { box = document.createElement('div'); box.className = 'toasts'; box.setAttribute('role', 'status'); document.body.append(box); }
     box.innerHTML = `<div class="toast${bad ? ' bad' : ''}">${ic(bad ? 'x' : 'check', 16)}<span>${esc(text)}</span></div>`;
     clearTimeout(toast.t); toast.t = setTimeout(() => { box.innerHTML = ''; }, 5000);
+  }
+
+  // ---- the live connection (relay-api.md /v1/feed/live) ----
+  // fetch, not EventSource: the device signs in with headers. One stream per tab; a dropped stream comes back with
+  // Last-Event-ID after 1, 2, 4 … at most 30 s (60 s when the relay says too many streams); 70 s without a byte
+  // (the relay pings every 25 s) counts as dropped. A 401 is the sign-out page, never a retry.
+  const CONN = { live: 'Live', connecting: 'Connecting…', retry: 'Offline', busy: 'Open in too many tabs' };
+  function connRender() {
+    const el = $('#b-conn'); if (!el) return;
+    const c = F.conn === 'off' ? 'connecting' : F.conn, secs = Math.max(0, Math.ceil((F.retryAt - Date.now()) / 1000));
+    const tip = c === 'live' ? 'New items show here at once.' : c === 'connecting' ? 'Connecting to the relay.' : c === 'busy' ? 'Close this page in another tab; trying again in ' + secs + ' s.' : 'No connection to the relay; trying again in ' + secs + ' s.';
+    el.dataset.conn = c;
+    el.innerHTML = `<span class="dot ${c === 'live' ? 'ok' : c === 'connecting' ? 'working' : 'bad'}" aria-hidden="true"></span><span class="x-conn-word">${esc(CONN[c])}</span>${c === 'retry' || c === 'busy' ? '<button type="button" class="btn ghost xs" data-conn-retry>Try now</button>' : ''}`;
+    el.title = tip; el.setAttribute('aria-label', CONN[c] + '. ' + tip);
+  }
+  function setConn(c, wait) { F.conn = c; F.retryAt = wait ? Date.now() + wait : 0; connRender(); }
+  let drawSoon = null;
+  const redraw = () => { if (!drawSoon) drawSoon = setTimeout(() => { drawSoon = null; if (DEV && document.body.dataset.state === 'app') { mergeV2Tickets(); render(); } }, 60); };
+  async function feedCatchUp() {
+    for (let i = 0; i < 50; i++) { // at most 10 000 rows at once; the live stream sends whatever is left
+      const r = await api('GET', '/v1/feed?limit=200' + (F.cursor ? '&after=' + encodeURIComponent(F.cursor) : ''));
+      for (const it of r.items || []) feedTake(it);
+      if (r.next) F.cursor = r.next;
+      if (!r.more) break;
+    }
+  }
+  function feedStop() { F.gen += 1; if (F.ctl) F.ctl.abort(); F.ctl = null; clearTimeout(F.timer); clearTimeout(F.dog); F.conn = 'off'; }
+  function feedReset() { feedStop(); Object.assign(F, { rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), tries: 0, busy: {}, pend: {}, sentMark: {}, marking: {} }); }
+  function feedAgain(gen, busy) {
+    if (gen !== F.gen || !DEV) return;
+    F.tries += 1;
+    const wait = busy ? 60000 : Math.min(30000, 1000 * 2 ** Math.min(F.tries - 1, 5)) + Math.floor(Math.random() * 500);
+    setConn(busy ? 'busy' : 'retry', wait);
+    clearTimeout(F.timer); F.timer = setTimeout(() => feedLive(), wait);
+    clearInterval(feedAgain.tick); feedAgain.tick = setInterval(() => { if (F.conn === 'retry' || F.conn === 'busy') connRender(); else clearInterval(feedAgain.tick); }, 1000);
+  }
+  async function feedLive() {
+    if (!DEV) return;
+    feedStop();
+    const gen = F.gen, ctl = (F.ctl = new AbortController());
+    setConn('connecting');
+    let r;
+    try {
+      const h = { 'X-Orch-Phone': DEV.id, Authorization: 'Bearer ' + DEV.token, Accept: 'text/event-stream' };
+      if (F.cursor) h['Last-Event-ID'] = F.cursor;
+      r = await fetch('/v1/feed/live', { headers: h, signal: ctl.signal, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+    } catch (_) { return feedAgain(gen, false); }
+    if (gen !== F.gen) return;
+    if (r.status === 401) return cut();
+    if (!r.ok || !r.body) return feedAgain(gen, r.status === 429);
+    setConn('live'); F.tries = 0;
+    const pet = () => { clearTimeout(F.dog); F.dog = setTimeout(() => ctl.abort(), 70000); };
+    pet();
+    const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = '', ev = {};
+    try {
+      for (;;) {
+        const { value, done } = await rd.read();
+        if (done) break;
+        pet();
+        buf += value;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          let line = buf.slice(0, i); buf = buf.slice(i + 1);
+          if (line.endsWith('\r')) line = line.slice(0, -1);
+          if (line === '') {
+            if (ev.data != null && (!ev.event || ev.event === 'msg')) { try { feedTake(JSON.parse(ev.data)); } catch (_) { /* not one item: skipped */ } redraw(); }
+            if (ev.id) F.cursor = ev.id;
+            ev = {}; continue;
+          }
+          if (line.startsWith(':')) continue; // the relay's ping
+          const c = line.indexOf(':'), f = c < 0 ? line : line.slice(0, c);
+          let v = c < 0 ? '' : line.slice(c + 1); if (v.startsWith(' ')) v = v.slice(1);
+          if (f === 'data') ev.data = ev.data == null ? v : ev.data + '\n' + v; else if (f === 'id') ev.id = v; else if (f === 'event') ev.event = v;
+        }
+      }
+    } catch (_) { /* dropped, or stopped here */ }
+    clearTimeout(F.dog);
+    if (gen === F.gen) feedAgain(gen, false);
+  }
+
+  // ---- writes of this browser on the new cards: signed, to the item's workspace ----
+  const rid = (p, n) => p + Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
+  const nowZ = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  const v2msg = (to, chat, kind, subtype, extra) => ({ schema: 'orch.msg/2', id: rid('m_', 16), from: DEV.id, to, chat, created_at: nowZ(), kind, subtype, ...extra });
+  const findRow = (id) => F.rows.find((m) => m.id === id);
+  async function v2Settle(m, key, build) {
+    if (F.busy[m.id]) return;
+    if (!DKEY) return toast(NOKEY, true);
+    // A retry of the same choice is the same message (id, client_id, words): the relay answers it with the first result.
+    const pk = m.id + '|' + key, msg = (F.pend[pk] = F.pend[pk] || build());
+    F.busy[m.id] = true; render();
+    try {
+      await api('POST', '/v1/feed/messages', await signedBody(msg));
+      delete F.pend[pk];
+    } catch (x) {
+      if (x instanceof Cut) return cut();
+      if (x.status === 409 && x.body && x.body.settled) { delete F.pend[pk]; const s = x.body.settled; toast((m.kind === 'command' ? 'Already decided: ' : 'Already answered: ') + stateLabel({ value: s.value, where: s.where }) + '.', true); }
+      else if (x.status && x.status < 500 && x.status !== 429) { delete F.pend[pk]; toast(x.message, true); }
+      else toast(x.status ? x.message : 'The relay could not be reached. Press again to retry.', true);
+    } finally { delete F.busy[m.id]; }
+    if (F.conn !== 'live') { try { await feedCatchUp(); } catch (_) { /* the next refresh tries again */ } }
+    redraw();
+  }
+  function answer(m, optId) {
+    const o = ((m.request && m.request.options) || []).find((x) => x.id === optId); if (!o) return;
+    return v2Settle(m, optId, () => v2msg(wsOfItem(m), m.chat, 'message', 'answer', { reply_to: m.id, summary: o.label, answer: { option: o.id, label: o.label, client_id: cid() } }));
+  }
+  function decide(m, choice, scope) {
+    const c = m.command || {};
+    return v2Settle(m, choice + ':' + (scope || ''), () => {
+      const d = { choice, params_sha256: c.params_sha256, client_id: cid() };
+      if (choice === 'always') {
+        const sc = scope === 'ticket' ? { of: 'ticket', ticket: c.ticket.id } : scope === 'workspace' ? { of: 'workspace' } : { of: 'chat', chat: m.chat };
+        d.grant = { id: rid('g_', 14), sender: m.from, receiver: c.target, action: m.subtype, scope: sc, created_at: nowZ(), created_by: 'human:' + DEV.id };
+      }
+      const words = { allow_once: 'Allowed once', always: 'Always allowed', no: 'Not allowed' }[choice];
+      return v2msg(wsOfItem(m), m.chat, 'message', 'decision', { reply_to: m.id, summary: words, decision: d });
+    });
+  }
+  // This browser's own read mark (§12.6): sent when an open conversation shows a line no device of this person and
+  // no dashboard has read yet. Once per chat and line; a refusal is not retried until a newer line comes.
+  function sendReadMarks() {
+    if (!DKEY || document.hidden || document.body.dataset.state !== 'app') return;
+    if (matchMedia('(max-width:720px)').matches && document.body.dataset.pane !== 'thread') return;
+    const t = tById(V.id), ws = t ? t.ws : wsById(V.id) ? V.id : null; if (!ws) return;
+    const top = new Map();
+    for (const m of v2Of(ws, t ? t.ticket : null)) if (m.chat && Number.isInteger(m.seq) && !isDev(m.from)) top.set(m.chat, Math.max(top.get(m.chat) || 0, m.seq));
+    for (const [chat, upto] of top) {
+      if (upto <= personMark(chat) || upto <= (F.sentMark[chat] || 0) || F.marking[chat]) continue;
+      F.marking[chat] = true; F.sentMark[chat] = upto;
+      const msg = v2msg(ws, chat, 'state', 'read', { state: { reader: 'human:' + DEV.id, read_up_to: upto, at: nowZ() } });
+      signedBody(msg).then((b) => api('POST', '/v1/feed/messages', b)).then(() => { feedTake({ message: { ...msg, via: { by: 'browser' } } }); redraw(); })
+        .catch((x) => { if (x instanceof Cut) cut(); }).finally(() => { delete F.marking[chat]; });
+    }
   }
 
   function setState(st) {
@@ -224,18 +579,26 @@
       b.innerHTML = busy ? '<span class="spinner x-spin" aria-hidden="true"></span> Connecting…' : 'Sign in';
     });
   }
-  function cut() { dropDev(); DEV = null; clearInterval(timer); setState('cut'); }
+  function cut() { feedReset(); dropDev(); keysDrop(); DEV = null; DKEY = null; clearInterval(timer); setState('cut'); }
 
   let timer = null, busy = false;
   async function refresh(withThread) {
     if (busy || !DEV) return;
     busy = true;
-    try { await loadAll(); if (withThread !== false) await loadThread(); render(); } catch (e) { if (e instanceof Cut) cut(); } finally { busy = false; }
+    try {
+      if (F.conn !== 'live') await feedCatchUp().catch((e) => { if (e instanceof Cut) throw e; }); // the stream is down: read the feed here
+      await loadAll(); if (withThread !== false) await loadThread(); render();
+    } catch (e) { if (e instanceof Cut) cut(); } finally { busy = false; }
   }
   async function startApp(welcome) {
     setState('app');
     clearInterval(timer);
-    try { await loadAll(); render(); await loadThread(); render(); } catch (e) { if (e instanceof Cut) return cut(); toast('The relay could not be reached. Trying again.', true); }
+    const dev = DEV;
+    DKEY = (await keyGet(dev.id)) || null;
+    if (DEV !== dev) return;
+    feedReset();
+    try { await feedCatchUp(); await loadAll(); render(); await loadThread(); render(); } catch (e) { if (e instanceof Cut) return cut(); toast('The relay could not be reached. Trying again.', true); }
+    feedLive();
     if (welcome) toast('You are signed in. This browser is called ' + (DEV.name || 'This browser') + '.');
     timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
     if (!startApp.seen) { startApp.seen = true; document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); }); }
@@ -280,11 +643,15 @@
     const err = $('[data-signin-error]'); err.hidden = true;
     const sent = CODE;
     try {
-      const r = await fetch('/v1/phone/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: sent, name: 'Browser' }), credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+      const key = await makeKey(); // this browser's own key (§12.5); without one it pairs as a reader
+      const pair = { code: sent, name: 'Browser' };
+      if (key) pair.public_key = key.pub;
+      const r = await fetch('/v1/phone/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pair), credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
       if (r.status === 401 || r.status === 404 || r.status === 410) { return setState(useSent(sent) ? 'invite' : 'used'); }
       if (!r.ok) throw new Error('pair ' + r.status);
       const j = await r.json();
       const newer = useSent(sent);
+      if (key) await keyPut(j.phone_id, key).catch(() => {}); // a private window may keep no key: it reads only
       DEV = { id: j.phone_id, token: j.token, name: j.name || '' };
       saveDev(DEV);
       if (newer) return setState('invite'); // signed in; the newer link adds its workspaces on Sign in
@@ -297,9 +664,15 @@
 
   // ---- events ----
   document.addEventListener('click', async (e) => {
-    const el = e.target.closest('[data-signin],[data-answer],[data-signout],[data-signout-yes],[data-close-dialog],[data-open],[data-back],[data-filter]');
+    const el = e.target.closest('[data-v2-answer],[data-v2-decide],[data-conn-retry],[data-signin],[data-answer],[data-signout],[data-signout-yes],[data-close-dialog],[data-open],[data-back],[data-filter]');
     if (!el) return;
     if (el.matches('[data-signin]')) return signIn();
+    if (el.matches('[data-conn-retry]')) { F.tries = 0; return feedLive(); }
+    if (el.matches('[data-v2-answer],[data-v2-decide]')) {
+      const m = findRow(el.dataset.item); if (!m || el.disabled) return;
+      const d = el.closest('details'); if (d) d.open = false;
+      return el.matches('[data-v2-answer]') ? answer(m, el.dataset.v2Answer) : decide(m, el.dataset.v2Decide, el.dataset.scope);
+    }
     if (el.matches('[data-open]')) { if (V.sending) return; V.id = el.dataset.open; V.gen += 1; V.staged = null; V.sendId = null; document.body.dataset.pane = 'thread'; D.thread = []; render(); try { await loadThread(); render(); } catch (x) { if (x instanceof Cut) cut(); } return; }
     if (el.matches('[data-back]')) { document.body.dataset.pane = 'list'; return render(); }
     if (el.matches('[data-filter]')) { V.filter = el.dataset.filter; return render(); }
@@ -328,9 +701,11 @@
         // 401 = the relay already cut it off. Anything else: the token still works, so stay and say it.
         if (!(x instanceof Cut)) { toast('Sign-out did not work. Check the connection and try again.', true); return; }
       }
-      dropDev(); DEV = null; clearInterval(timer); setState('left');
+      feedReset(); dropDev(); keysDrop(); DEV = null; DKEY = null; clearInterval(timer); setState('left');
     }
   });
+  // an open More… stays open while new items redraw the page
+  document.addEventListener('toggle', (e) => { const d = e.target; if (!d.matches || !d.matches('[data-more]')) return; if (d.open) F.moreOpen = d.dataset.more; else if (F.moreOpen === d.dataset.more) F.moreOpen = null; }, true);
   document.addEventListener('input', (e) => { if (e.target.matches('[data-composer] [name=text]') && !V.sending) V.sendId = null; });
   document.addEventListener('change', (e) => {
     if (!e.target.matches('[data-attach]')) return;
@@ -381,7 +756,7 @@
   window.addEventListener('hashchange', () => {
     const c = codeFromHash(); if (!c) return;
     history.replaceState(null, '', location.pathname); CODE = c; keepCode(c);
-    clearInterval(timer); $$('dialog[open]').forEach((d) => d.close()); setState('invite');
+    clearInterval(timer); feedStop(); $$('dialog[open]').forEach((d) => d.close()); setState('invite');
   });
   if (DEV && !CODE) startApp(false);
   else setState(CODE ? 'invite' : 'nocode');
