@@ -16,6 +16,8 @@ Settings (all optional):
   ORCH_TRANSCRIPTION_MODEL       speech model file (default <data>/models/model.bin)
   ORCH_TRANSCRIPTION_VAD_MODEL   voice detection model file (default <data>/models/vad.bin)
   ORCH_TRANSCRIPTION_THREADS     threads for one transcription (default: cores, at most 8)
+  ORCH_TRANSCRIPTION_IDLE_MINUTES  minutes with no work before the models leave memory; the next call
+                                 loads them again (default 5, 0 = keep them loaded)
 
 Guide: docs/transcription.md
 ";
@@ -129,12 +131,24 @@ fn token_cmd(args: &[String]) -> Result<String, String> {
 fn load_engine(
     cfg: &Config,
 ) -> Result<std::sync::Arc<dyn orch_transcription::engine::Engine>, String> {
-    let e = orch_transcription::engine::WhisperEngine::load(
-        &cfg.model,
-        Some(cfg.vad_model.clone()),
-        cfg.threads,
-    )?;
-    Ok(std::sync::Arc::new(e))
+    use orch_transcription::engine::{whisper_knows_language, OnDemand, WhisperEngine};
+    use std::sync::Arc;
+    let load = {
+        let cfg = cfg.clone();
+        move || {
+            WhisperEngine::load(&cfg.model, Some(cfg.vad_model.clone()), cfg.threads)
+                .map(|e| Arc::new(e) as Arc<dyn orch_transcription::engine::Engine>)
+        }
+    };
+    let name = cfg
+        .model
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let e = OnDemand::new(name, whisper_knows_language, Box::new(load));
+    // Load once at start: a broken model shows now, not on the first call.
+    e.engine()?;
+    Ok(Arc::new(e))
 }
 
 #[cfg(not(feature = "whisper"))]
@@ -165,6 +179,9 @@ async fn serve() -> Result<(), String> {
     let app = orch_transcription::App::new(engine, &cfg.data_dir);
     tokio::spawn(orch_transcription::jobs::worker(app.clone()));
     tokio::spawn(orch_transcription::jobs::sweeper(app.clone()));
+    if let Some(idle) = cfg.idle_unload {
+        tokio::spawn(orch_transcription::jobs::unloader(app.clone(), idle));
+    }
     tracing::info!("listening on {}", cfg.listen);
     axum::serve(listener, orch_transcription::router(app))
         .with_graceful_shutdown(async {
