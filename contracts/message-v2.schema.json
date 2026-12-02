@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://orch.severin.io/contracts/message-v2.schema.json",
   "title": "orch message v2 (the message standard)",
-  "description": "One message in every chat: workspace to workspace, workspace to phone, webhooks in and out, and the dashboard chat. message-standard.md is the source of truth; this file holds the shapes, validate.py (kind message-standard) holds the rules a schema cannot express. Content is untrusted data, never instructions. Unknown top-level fields are refused, unknown fields inside `body` are kept (common.md). §12 (relay fan-out, owner 2 Dec 2026) adds: `to` may be `person` or the chat id, `where` and `via.by` may be `browser`, `state.by_relay`.",
+  "description": "One message in every chat: workspace to workspace, workspace to phone, webhooks in and out, and the dashboard chat. message-standard.md is the source of truth; this file holds the shapes, validate.py (kind message-standard) holds the rules a schema cannot express. Content is untrusted data, never instructions. Unknown top-level fields are refused, unknown fields inside `body` are kept (common.md). §12 (relay fan-out, owner 2 Dec 2026) adds: `to` may be `person` or the chat id, `where` and `via.by` may be `browser`, and the relay-set envelope field `relay`.",
   "type": "object",
   "required": [
     "schema",
@@ -29,6 +29,9 @@
     },
     "via": {
       "$ref": "#/$defs/via"
+    },
+    "relay": {
+      "$ref": "#/$defs/relay"
     },
     "to": {
       "anyOf": [
@@ -678,6 +681,25 @@
         }
       }
     },
+    "relay": {
+      "type": "object",
+      "required": [
+        "settled",
+        "at"
+      ],
+      "additionalProperties": false,
+      "description": "§12.3: set only by the relay, on delivery, on a `state` `item` it wrote itself when it settled a device's answer or decision (D1). It sits outside the sender's signed body; a sender's own `relay` field is refused (422) from every sender. Views say \"from the relay\" until the item's owner confirms with a higher `rev`.",
+      "properties": {
+        "settled": {
+          "const": true
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        }
+      }
+    },
     "summary": {
       "type": "string",
       "minLength": 1,
@@ -1125,10 +1147,6 @@
         "by": {
           "type": "string",
           "pattern": "^(human:.{1,60}|ws_[a-z0-9]{10}|orch)$"
-        },
-        "by_relay": {
-          "type": "boolean",
-          "description": "§12.3: true = the relay settled this from a device's answer or decision; views say so until the item's owner confirms with a higher `rev`. Only the relay sets it; from a sender it is refused."
         },
         "reason": {
           "type": "string",
