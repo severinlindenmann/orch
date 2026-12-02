@@ -62,6 +62,9 @@ mobile/OrchMobile/TrustStore.swift
 mobile/OrchNotify/NotificationService.swift
 mobile/OrchMobileTests/SignedPushAndListsTests.swift
 relay/tests/push_signed.rs
+relay/tests/signed_v2.rs              # v2 messages to the phones carry the envelope too (ORCH-2743)
+workspace/tests/test_chat_state_phone.py  # checks the read mark's envelope (ORCH-2743)
+workspace/tests/test_relay_commands.py    # checks the envelope of a command's state to the phones (ORCH-2743)
 scripts/mac-runner/setup.sh          # reads GitHub's fork setting; its API path and field name contain the word
 companion/mac/*                      # Apple code signing and notarization of the Mac app (Developer ID, ORCH-1497); "gate" = the agreement check
 workspace-addons/personal/tests/test_companion_update.py  # tests the Apple code-signing rule of orch Companion updates (ORCH-1497)

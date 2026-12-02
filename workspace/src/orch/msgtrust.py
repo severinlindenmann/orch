@@ -406,6 +406,36 @@ def seal_outgoing(root: Path, msg: dict, origin: str | None = None) -> dict:
     return {**msg, "envelope": env}
 
 
+V2_SCHEMA = "orch.msg/2"
+
+
+def seal_v2(root: Path, msg: dict) -> dict:
+    """An `orch.msg/2` message (a read mark, a command's state to the phones) with its `envelope`: the signed
+    bytes are the message itself, exactly as sent without the envelope (contracts/msgsig.md, Signed v2
+    messages, ORCH-2743). Unchanged when this workspace has no signing key yet or the message cannot be
+    written in the strict signed form (then a relay or phone with signed only refuses it)."""
+    from orch import signkey
+
+    if msg.get("schema") != V2_SCHEMA or "envelope" in msg:
+        return msg
+    try:
+        pub = signkey.public_key(root)
+    except Refused:
+        return msg
+    if pub is None:
+        return msg
+    try:
+        data = json.dumps(msg, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        msgsig.read_strict_json(data)
+    except (ValueError, UnicodeEncodeError, msgsig.SigError):
+        return msg
+    if len(data) > msgsig.MAX_SIGNED_BYTES:
+        return msg
+    sig = signkey.sign_bytes(root, msgsig.signature_input("msg", data))
+    env = {"sig_v": 1, "key_id": msgsig.key_id(pub), "signed": msgsig.b64url(data), "sig": msgsig.b64url(sig)}
+    return {**msg, "envelope": env}
+
+
 # ---------------------------------------------------------------- receiving: the gate
 
 
