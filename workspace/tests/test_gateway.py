@@ -440,3 +440,15 @@ def test_the_tools_that_can_run_through_a_gateway_come_from_their_adapters():
 
     names = gateway.tools()
     assert names and all(gateway.spec(adapters.load(n)) for n in names)
+
+
+def test_doctor_shows_whether_each_gateway_answers(gw_ws, standin):
+    from orch import cli_leave
+
+    root, _ = gw_ws
+    rows = [r for r in cli_leave.doctor(root)["checks"] if r["name"].startswith("gateway ")]
+    assert [r["ok"] for r in rows] == [True] and "answers with gw-claude-haiku" in rows[0]["fact"]
+    standin.close()
+    rows = [r for r in cli_leave.doctor(root)["checks"] if r["name"].startswith("gateway ")]
+    assert rows[0]["ok"] is False and "could not be reached" in rows[0]["fact"] and rows[0]["next"]
+    assert TOKEN not in json.dumps(rows)
