@@ -362,21 +362,19 @@ async fn ws_delete(
 ) -> ApiResult<StatusCode> {
     check(&st, &h)?;
     get_ws(&st, &id)?;
-    let (fids, names) = {
-        let c = st.db.lock().unwrap();
-        let f = db::file_ids_of(&c, &id)?;
-        let n: Vec<String> = db::all_apps(&c)?
-            .into_iter()
-            .filter(|a| a.workspace == id)
-            .map(|a| a.name)
-            .collect();
-        (f, n)
-    };
+    let fids = db::file_ids_of(&st.db.lock().unwrap(), &id)?;
     for f in fids {
         files::remove(&st, &f);
     }
+    // one hold of the app lock from listing the apps to deleting the workspace: an app move (which takes the
+    // same lock) lands either before (and its app is listed here) or after (and finds no workspace)
+    let _g = st.app_lock.lock().await;
+    let names: Vec<String> = db::all_apps(&st.db.lock().unwrap())?
+        .into_iter()
+        .filter(|a| a.workspace == id)
+        .map(|a| a.name)
+        .collect();
     for n in names {
-        let _g = st.app_lock.lock().await;
         apps::remove(&st, &n).await;
     }
     db::delete_workspace(&st.db.lock().unwrap(), &id)?;
@@ -434,7 +432,7 @@ async fn app_restart(
 ) -> ApiResult<Json<Value>> {
     check(&st, &h)?;
     app_exists(&st, &n)?;
-    apps::restart(&st, &n).await.map(Json)
+    apps::restart(&st, &n, None).await.map(Json)
 }
 
 async fn app_stop(
@@ -444,7 +442,7 @@ async fn app_stop(
 ) -> ApiResult<Json<Value>> {
     check(&st, &h)?;
     app_exists(&st, &n)?;
-    apps::stop(&st, &n).await.map(Json)
+    apps::stop(&st, &n, None).await.map(Json)
 }
 
 async fn app_delete(

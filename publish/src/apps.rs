@@ -855,18 +855,25 @@ async fn start_existing(st: &State, a: &AppRow) -> &'static str {
     "running"
 }
 
-pub async fn restart(st: &State, name: &str) -> ApiResult<Value> {
+/// The app under the lock, and (for a workspace's own call) still owned by it: a move or a delete may have
+/// happened while the caller waited for the lock.
+fn locked_app(st: &State, name: &str, owner: Option<&str>) -> ApiResult<AppRow> {
+    db::get_app(&st.db.lock().unwrap(), name)?
+        .filter(|a| owner.is_none_or(|o| a.workspace == o))
+        .ok_or_else(|| ApiError::not_found("No such app."))
+}
+
+/// `owner`: the calling workspace (checked under the lock); `None` for the admin.
+pub async fn restart(st: &State, name: &str, owner: Option<&str>) -> ApiResult<Value> {
     let _g = st.app_lock.lock().await;
-    let a = db::get_app(&st.db.lock().unwrap(), name)?
-        .ok_or_else(|| ApiError::not_found("No such app."))?;
+    let a = locked_app(st, name, owner)?;
     let status = start_existing(st, &a).await;
     Ok(json!({"name": name, "status": status}))
 }
 
-pub async fn stop(st: &State, name: &str) -> ApiResult<Value> {
+pub async fn stop(st: &State, name: &str, owner: Option<&str>) -> ApiResult<Value> {
     let _g = st.app_lock.lock().await;
-    let mut a = db::get_app(&st.db.lock().unwrap(), name)?
-        .ok_or_else(|| ApiError::not_found("No such app."))?;
+    let mut a = locked_app(st, name, owner)?;
     st.runner.stop(name).await;
     st.sleep.sleeping.lock().unwrap().remove(name);
     a.status = "stopped".into();

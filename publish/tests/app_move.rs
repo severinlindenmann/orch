@@ -381,3 +381,69 @@ fn move_words_name_the_exact_host_line() {
     );
     assert!(out.contains("restarted"), "{out}");
 }
+
+/// Codex review: a delete, stop or restart by the old workspace that passed its owner check before the
+/// move and waited for the app lock must not touch the app once it belongs to the new workspace.
+#[tokio::test]
+async fn a_request_of_the_old_workspace_queued_behind_the_move_is_refused() {
+    let t = setup();
+    let a = t.workspace("A", all_rights()).await;
+    let b = t.workspace("B", all_rights()).await;
+    let r = t
+        .api(
+            &a,
+            "PUT",
+            "/v1/apps/site",
+            bundle(&[("app.toml", OPEN_TOML), ("index.html", "hi")]),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    for (method, uri) in [
+        ("DELETE", "/v1/apps/site"),
+        ("POST", "/v1/apps/site/stop"),
+        ("POST", "/v1/apps/site/restart"),
+    ] {
+        let g = t.st.app_lock.lock().await;
+        let (router, auth, ws) = (t.public.clone(), format!("Bearer {}", a.1), a.0.clone());
+        let req = tokio::spawn(async move {
+            call(
+                &router,
+                method,
+                uri,
+                &[("x-orch-workspace", &ws), ("authorization", &auth)],
+                vec![],
+            )
+            .await
+        });
+        // let it pass the first owner check and wait for the lock
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // the move lands while it waits (what move_to writes under this lock)
+        {
+            let c = t.st.db.lock().unwrap();
+            let mut row = orch_publish::db::get_app(&c, "site").unwrap().unwrap();
+            let back = row.workspace.clone();
+            row.workspace = if back == a.0 {
+                b.0.clone()
+            } else {
+                a.0.clone()
+            };
+            orch_publish::db::put_app(&c, &row, "2026-12-02T00:00:00Z").unwrap();
+        }
+        drop(g);
+        let r = req.await.unwrap();
+        assert_eq!(r.status, 404, "{method} {uri}: {}", r.text());
+        assert_eq!(names(&t, &b).await, ["site"], "{method} {uri}");
+        assert_eq!(
+            call(&t.public, "GET", "/a/site/", &[], vec![]).await.status,
+            200
+        );
+        // give it back to A for the next round
+        let c = t.st.db.lock().unwrap();
+        let mut row = orch_publish::db::get_app(&c, "site").unwrap().unwrap();
+        row.workspace = a.0.clone();
+        orch_publish::db::put_app(&c, &row, "2026-12-02T00:00:00Z").unwrap();
+    }
+}
