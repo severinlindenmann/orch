@@ -840,51 +840,23 @@ def run_unsigned_switch(args, root: Path, out) -> None:
     )
 
 
+MOBILE_GONE = (
+    "Mobile mode is gone: every question and result goes to all your devices (phones and the browser app). "
+    "To get fewer, mute this workspace on the phone."
+)
+
+
 def _add_mobile(rel, common) -> None:
-    mob = rel.add_parser(
-        "mobile",
-        parents=[common],
-        help="Mobile mode: questions also go to the phone, this computer stays awake",
-    ).add_subparsers(dest="mobile", required=True)
-    x = mob.add_parser("on", parents=[common], help="turn Mobile mode on")
-    x.add_argument(
-        "--hours", type=int, help="switch off by itself after 4, 8, 12 or 24 hours (default: the saved one)"
-    )
-    mob.add_parser("off", parents=[common], help="turn Mobile mode off")
-    mob.add_parser("status", parents=[common], help="is Mobile mode on, until when")
-    x = mob.add_parser("hours", parents=[common], help="save how long Mobile mode stays on by default")
-    x.add_argument("hours", type=int)
-    mob.add_parser("ack", parents=[common], help="dismiss the 'Mobile mode ended' notice")
-    mob.add_parser("keeper", parents=[common], help=argparse.SUPPRESS)
-
-
-def _mobile_line(st: dict) -> str:
-    if not st["on"]:
-        return (st.get("ended") or {}).get("text") or "Mobile mode is off."
-    awake = "" if st["awake"] != "could_not_keep_awake" else " Could not keep this computer awake."
-    return f"Mobile mode is on since {st['since']}, ends {st['ends_at']}.{awake}"
+    """`orch relay mobile …` from before ORCH-2833: kept hidden, so an old script or skill hears what
+    changed."""
+    x = rel.add_parser("mobile", parents=[common], help=argparse.SUPPRESS)
+    x.add_argument("rest", nargs=argparse.REMAINDER)
 
 
 def run_mobile(args, root: Path, out) -> None:
-    from orch import mobile_mode as mm
-
-    sub = args.mobile
-    if sub == "keeper":
-        mm.run_keeper(root)
-        return
-    if sub == "on":
-        st = mm.turn_on(root, args.hours)
-    elif sub == "off":
-        st = mm.turn_off(root)
-    elif sub == "hours":
-        mm.set_default_hours(root, args.hours)
-        st = mm.status(root)
-    elif sub == "ack":
-        mm.acknowledge_ended(root)
-        st = mm.status(root)
-    else:
-        st = mm.status(root)
-    out(args, st, _mobile_line(st))
+    if "--json" in (getattr(args, "rest", None) or []):
+        args.json = True
+    out(args, {"mobile_mode": "removed"}, MOBILE_GONE)
 
 
 def _problem(args, root: Path, out) -> None:

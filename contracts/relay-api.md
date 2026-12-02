@@ -200,6 +200,19 @@ pairing, so a stolen phone token never binds a key. Its workspaces
 see the key in the directory (`phones[].signing_key`, `workspaces.schema.json`) as a HINT only and accept the phone
 once by its fingerprint; the phone shows its own fingerprint in Settings, computed from its own key.
 
+### What the relay serves (ORCH-2833, additive)
+
+`GET /v1/whoami` and `GET /v1/refresh` carry `serves`: a list of words for what this relay does beyond the base API.
+A relay without the field serves none of them. Words so far:
+
+| Word | Meaning | A workspace then |
+|---|---|---|
+| `fanout` | message-standard.md §12: `POST /v1/messages` takes `to` = `person` or the chat, stores once and fans out | sends every item for the person's devices once, as `orch.msg/2` to `person` (§12.8), never to `phones` or `ph_…`; re-checks device answers and decisions (§12.3) |
+| `signed_v2` | `POST /v1/messages` takes a workspace's msgsig envelope (purpose `msg`) on an `orch.msg/2` message; the signed bytes are the message itself without `envelope`, as for a device write | signs each v2 item it sends |
+
+Until a relay says `fanout`, a workspace keeps sending v1 to `phones` (today's path). The cut-over (§12.9, ORCH-2836)
+removes that fallback and this check: after it every relay serves `fanout`.
+
 ### Message standard v2 (ORCH-2536)
 
 The relay part of `message-standard.md` (§11). `orch.msg/1` keeps working unchanged; a message with

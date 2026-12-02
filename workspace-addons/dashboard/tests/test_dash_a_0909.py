@@ -15,8 +15,8 @@ def test_home_has_no_next_step_line_and_lists_the_whole_needs_list():
 
 def test_new_ticket_button_stays_right_with_hidden_switch():
     css = (webjs.WEB / "style.css").read_text()
-    assert ".mm-toggle:not([hidden])+.btn.primary{margin-left:0}" in css  # fb29
-    assert ".mm-toggle+.btn.primary{margin-left:0}" not in css
+    assert ".topbar>.topbar-actions{display:flex;flex:0 0 auto;flex-wrap:nowrap;gap:8px;align-items:center;margin-left:auto}" in css
+    assert "mm-toggle" not in css  # the phone switch is gone (ORCH-2833): nothing sits before the actions
 
 
 def test_send_button_states_and_live_session_strip():

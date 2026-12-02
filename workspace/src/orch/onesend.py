@@ -54,6 +54,16 @@ def _serves_path(root: Path) -> Path:
     return root / ".orch" / "run" / "relay" / "serves.json"
 
 
+def _linked(p: Path, root: Path) -> bool:
+    """Never write through a link: the run folder (or the file) put somewhere else (as commands._linked)."""
+    return any(x.is_symlink() for x in (root / ".orch", root / ".orch" / "run", p.parent, p))
+
+
+def _write(root: Path, p: Path, d: dict) -> None:
+    if not _linked(p, root):
+        net.write_json(p, d)
+
+
 def note_serves(root: Path, doc) -> None:
     """Remember what the relay says it serves, from a refresh snapshot or a whoami answer. A document without
     `serves` (an older relay) means: nothing of §12. Never fails the caller."""
@@ -68,7 +78,7 @@ def note_serves(root: Path, doc) -> None:
     with contextlib.suppress(OSError, Refused):
         p = _serves_path(root)
         if net.read_json(p, {}) != {"serves": have}:
-            net.write_json(p, {"serves": have})
+            _write(root, p, {"serves": have})
 
 
 def serves(root: Path, what: str = FANOUT) -> bool:
@@ -79,6 +89,20 @@ def serves(root: Path, what: str = FANOUT) -> bool:
 
 def is_device_target(to) -> bool:
     return to == "phones" or (isinstance(to, str) and bool(_PHONE.fullmatch(to)))
+
+
+def relay_ready(root: Path) -> bool:
+    """The relay add-on is on and connected: every question and result also goes to the person's devices
+    (D3: always all devices, no Mobile mode; the person mutes on the phone)."""
+    from orch import addons
+
+    try:
+        if "relay" not in addons.active(root):
+            return False
+        net.load_service(root, "relay")
+    except Refused:
+        return False
+    return True
 
 
 # ---- v1 -> v2 (the sender side of §8; validate.py ms_up) ---------------------------------------------------
@@ -227,6 +251,24 @@ def up(v1: dict) -> dict | None:
             return None
         st = {"of": v1["reply_to"], "value": "allowed", "where": "other_workspace", "at": v1["created_at"]}
         return {**m, "kind": "state", "subtype": "item", "state": st}
+    if t in ("delegate", "start"):
+        from orch import commands
+
+        cmd = {
+            "target": v1["to"],
+            "title": (b.get("title") or b.get("key"))[:120],
+            "task": (b.get("text") or "")[:8000],
+        }
+        out = {
+            **m,
+            "kind": "command",
+            "subtype": "make_ticket" if t == "delegate" else "start_ticket",
+            "summary": fallback_summary(b.get("title") or b.get("text") or b.get("key")),
+            "summary_source": "first_line",
+            "command": cmd,
+        }
+        cmd["params_sha256"] = commands.params_sha(out)
+        return out
     return None
 
 
@@ -297,7 +339,7 @@ def to_person(root: Path, v1: dict) -> dict | None:
         if keep:
             m["body"] = {**m["body"], **keep}
     elif v1.get("type") == "text" and "taken_back" in b:
-        m["state"]["rev"] = next_rev(root, f"item:{m['state']['of']}")
+        m["state"]["rev"] = seen_rev(root, f"item:{m['state']['of']}") + 1
         m["state"]["where"] = "workspace"
     return m
 
@@ -331,7 +373,7 @@ def seen_rev(root: Path, key: str) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) else 0
 
 
-def _keep_rev(d: dict, key: str, rev: int) -> None:
+def _keep_rev(d: dict, key: str, rev) -> None:
     d.pop(key, None)
     d[key] = rev
     while len(d) > REVS_KEEP:
@@ -347,7 +389,7 @@ def note_rev(root: Path, key: str, rev) -> None:
         d = _revs(root)
         if rev > int(d.get(key) or 0):
             _keep_rev(d, key, rev)
-            net.write_json(_revs_path(root), d)
+            _write(root, _revs_path(root), d)
 
 
 def next_rev(root: Path, key: str, at_least: int = 1) -> int:
@@ -356,13 +398,14 @@ def next_rev(root: Path, key: str, at_least: int = 1) -> int:
         d = _revs(root)
         rev = max(int(d.get(key) or 0) + 1, at_least)
         _keep_rev(d, key, rev)
-        net.write_json(_revs_path(root), d)
+        _write(root, _revs_path(root), d)
     return rev
 
 
 def _ready(root: Path, m: dict) -> dict:
     """Checks every v2 item built here passes before it leaves (§12.3, §12.9): no sender-set `relay` or `via`,
-    a target the relay takes, and a `state` `item` rev above every rev seen for that item."""
+    a target the relay takes, and a `state` `item` rev above every rev seen or sent for that item (the same
+    message again keeps the rev it got)."""
     m = {k: v for k, v in m.items() if k not in RELAY_ADDED}
     to = m.get("to")
     if not (
@@ -378,16 +421,26 @@ def _ready(root: Path, m: dict) -> dict:
         and isinstance(st, dict)
         and _MID.fullmatch(str(st.get("of")))
     ):
-        key = f"item:{st['of']}"
-        rev = st.get("rev") if isinstance(st.get("rev"), int) else 0
-        if rev <= seen_rev(root, key):
-            m["state"] = {**st, "rev": next_rev(root, key, rev)}
-        else:
-            note_rev(root, key, rev)
-    for k in ("summary", "details"):
-        if isinstance(m.get(k), str):
-            m[k] = _CTRL.sub("", m[k]) if k == "summary" else m[k]
+        m["state"] = {**st, "rev": _claim_rev(root, f"item:{st['of']}", st.get("rev"), str(m.get("id")))}
+    if isinstance(m.get("summary"), str):
+        m["summary"] = _CTRL.sub("", m["summary"])
     return m
+
+
+def _claim_rev(root: Path, key: str, rev, mid: str) -> int:
+    """`rev` when it is above every rev known for `key` (or this message holds it already), else the next."""
+    rev = rev if isinstance(rev, int) and not isinstance(rev, bool) and rev > 0 else 0
+    with tickets._locked(root, "relay-revs"):
+        d = _revs(root)
+        known = int(d.get(key) or 0)
+        if rev > known or (rev == known and d.get("id:" + key) == mid):
+            out = rev
+        else:
+            out = known + 1
+        _keep_rev(d, key, out)
+        _keep_rev(d, "id:" + key, mid)
+        _write(root, _revs_path(root), d)
+    return out
 
 
 def signed(root: Path, m: dict) -> dict:
@@ -484,7 +537,7 @@ def note_relay_state(root: Path, m: dict) -> str:
         }
         while len(d) > REVS_KEEP:
             d.pop(next(iter(d)))
-        net.write_json(_state_path(root), d)
+        _write(root, _state_path(root), d)
     words = f"{VALUE_WORDS.get(value, 'updated')} {WHERE_WORDS.get(where or '', '')}".strip()
     return f"settled by the relay: {words}"
 
@@ -496,7 +549,7 @@ def _owner_settled(root: Path, of: str, value: str, where: str | None, rev: int)
         d[of] = {"value": value, "where": where, "rev": rev, "from_relay": False}
         while len(d) > REVS_KEEP:
             d.pop(next(iter(d)))
-        net.write_json(_state_path(root), d)
+        _write(root, _state_path(root), d)
 
 
 def label(root: Path, of: str) -> str | None:
@@ -579,8 +632,14 @@ def owner_state(
     own = _own(root)
     if own is None:
         return None
-    rev = next_rev(root, f"item:{of}")
-    st = {"of": of, "value": value, "rev": rev, "at": tickets.now(), "where": where, "by": "orch"}
+    st = {
+        "of": of,
+        "value": value,
+        "rev": seen_rev(root, f"item:{of}") + 1,
+        "at": tickets.now(),
+        "where": where,
+    }
+    st["by"] = "orch"
     if reason:
         st["reason"] = reason[:200]
     m = {
@@ -596,8 +655,9 @@ def owner_state(
     }
     if isinstance(ticket, dict):
         m["ticket"] = ticket
-    _owner_settled(root, of, value, where, rev)
     try:
+        m = _ready(root, m)
+        _owner_settled(root, of, value, where, m["state"]["rev"])
         return send(root, m)
     except Refused as e:
         relay.log_send_failure(root, "the owner's state of an answer", e)

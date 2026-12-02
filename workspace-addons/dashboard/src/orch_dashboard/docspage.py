@@ -73,15 +73,6 @@ def live(root: Path, state: dict, rows: list[dict]) -> dict:
         "tone": "",
         "note": "",
     }
-    mm = state.get("mobile_mode")
-    if isinstance(mm, dict):
-        phones = mm.get("phones")
-        out["phone"] = {
-            "label": "Phone",
-            "value": "Questions go to your phone" if mm.get("on") else "Off",
-            "tone": "done" if mm.get("on") else "off",
-            "note": f"{phones} phone{'' if phones == 1 else 's'} paired" if isinstance(phones, int) else "",
-        }
     return out
 
 

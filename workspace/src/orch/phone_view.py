@@ -1981,14 +1981,11 @@ def sync(root: Path, now: float | None = None) -> list[str]:
     every DEBOUNCE seconds (a change in between waits for the next pull). Quiet (kind note, never pushed),
     except when the ticket just moved to Review or Done: then a pushed `result` (fb11), unless the agent sent
     one itself (remember() then already saw the new status). A ticket nobody follows yet that moves to Review
-    or Done sends its result to the phones too, in Mobile mode or when it (or a parent) came from the phone.
-    Returns the ticket ids sent."""
-    from orch import mobile_mode, relay
+    or Done sends its result to the person's devices too (D3, ORCH-2833: always all devices, no Mobile mode;
+    the person mutes on the phone). Returns the ticket ids sent."""
+    from orch import relay
 
     now = time.time() if now is None else now
-    on = False
-    with contextlib.suppress(Refused, OSError, ValueError):
-        on = mobile_mode.routes_to_phone(root)
     # every ticket's status from the index rows; read in full only the followed tickets and the ones that go
     # out (ORCH-1622: every ticket was read, minutes at 10,000)
     all_ = ticketindex.rows(root)
@@ -2026,9 +2023,8 @@ def sync(root: Path, now: float | None = None) -> list[str]:
             if tid in state["tickets"] or not _just_finished(prev, t):
                 continue
             with contextlib.suppress(Refused, OSError, ValueError):
-                if (on or mobile_mode.from_phone(root, tid)) and (whole := get(tid)) is not None:
-                    if fin := _claim_result(state, tid, "phones"):
-                        due.append((tid, "phones", whole, fin, prev, None))
+                if (whole := get(tid)) is not None and (fin := _claim_result(state, tid, "phones")):
+                    due.append((tid, "phones", whole, fin, prev, None))
         due.extend(_retry_results(state, current, {d[0] for d in due if d[3]}, get))
 
     update_state(root, claim)

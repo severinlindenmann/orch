@@ -40,7 +40,7 @@ def acts(act_orch):
         c
         for c in calls(act_orch)
         if c[0] not in ("addon", "needs", "status", "agents")
-        and c[:3] not in (["relay", "mobile", "status"], ["relay", "group", "list"])
+        and c[:3] != ["relay", "group", "list"]
         and c[:2]
         not in (
             ["run", "status"],
@@ -517,7 +517,7 @@ def test_dashboard_source_names_no_addon():
 
     src = Path(actions.__file__).parent
     text = "".join((src / f).read_text() for f in ("actions.py", "server.py", "data.py"))
-    assert "relay" in (src / "mobile.py").read_text()  # the one file allowed to name an add-on: Mobile mode
+    assert "relay" in (src / "mobile.py").read_text()  # the one file allowed to name an add-on: relay clicks
     for name in ("scheduler", "automation", "relay", "focus", "wiki"):
         assert not re.search(rf"\b{name}\b", text, re.IGNORECASE), name
 
@@ -752,7 +752,7 @@ def test_settings_ops_argv_and_checks(act_orch, ws):
                     ["review", "list"],
                     ["review", "accepted"],
                 )
-                and c[:3] not in (["relay", "mobile", "status"], ["relay", "group", "list"])
+                and c[:3] != ["relay", "group", "list"]
                 and c[0] != "look"
                 and c[:2] != ["private", "--json"]
             ][-1]
