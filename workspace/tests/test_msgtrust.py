@@ -1232,3 +1232,52 @@ def test_signed_only_refuses_a_phones_location_unsigned_in_degrees_or_changed(ws
         assert m["id"] not in handled_ids(ws), code
         assert msgtrust.refused(ws)[-1]["code"] == code
     assert "Location" not in _ticket_text(ws, tid), "no refused place reaches the ticket"
+
+
+def test_resend_reads_the_signature_bytes_decoded(proj, run, rel):
+    """ORCH-2733: a signature is random base64url and one in a few thousand held a run like "-sk_..." that
+    reads as an API key; the flush dropped a good group message (a red ci run on develop). The signed bytes
+    are scanned decoded, so a secret inside them is still caught."""
+    from test_relay_client import PEER as RELAY_PEER
+    from test_relay_client import connect
+
+    from orch import relay
+    from orch.errors import Refused
+
+    connect(run, rel)
+    token = "ghp_" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0"  # built at run time: no token literal in the repo
+
+    ob = proj / ".orch" / "outbox"
+    ob.mkdir(parents=True, exist_ok=True)
+    me = relay._cfg(proj)["workspace"]
+    base = {
+        "from": me,
+        "to": RELAY_PEER,
+        "type": "text",
+        "created_at": "2026-01-01T00:00:00Z",
+        "body": {"text": "x"},
+    }
+
+    def env(signed: dict, sig: str) -> dict:
+        signed_text = msgsig.b64url(json.dumps(signed).encode())
+        return {"sig_v": 1, "key_id": "f909bf0968920336", "signed": signed_text, "sig": sig}
+
+    looks_like_a_key = "A-sk_" + "Q" * 80 + "A"  # 86 characters: 64 bytes, as every signature
+    assert len(looks_like_a_key) == 86 and msgsig.b64url_decode_strict(looks_like_a_key)
+    with pytest.raises(Refused):
+        relay.scan_outgoing(
+            proj, {"sig": looks_like_a_key}
+        )  # read as text it is a key: the old flush dropped it
+    good, bad = "m_" + "g" * 16, "m_" + "h" * 16
+    (ob / f"{good}.json").write_bytes(
+        json.dumps(
+            {**base, "id": good, "envelope": env({"id": good, "body": {"text": "x"}}, looks_like_a_key)}
+        ).encode()
+    )
+    hidden = {"id": bad, "body": {"text": f"key {token}"}}  # the secret only inside the signed bytes
+    (ob / f"{bad}.json").write_bytes(
+        json.dumps({**base, "id": bad, "envelope": env(hidden, "A" * 86)}).encode()
+    )
+    res = relay.resend_outbox(proj)
+    assert res["sent"] == [good] and [f["id"] for f in res["failed"]] == [bad], res
+    assert token not in json.dumps(res) and [s["id"] for s in rel.sent] == [good]
