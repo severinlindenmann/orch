@@ -2663,6 +2663,34 @@ def set_priority(root: Path, tid: str, value: str, by: str, if_revision: int | N
     return apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
 
 
+KEPT_OPEN_ON = "Kept open"
+KEPT_OPEN_OFF = "No longer kept open"
+
+
+def kept_open(ticket: dict) -> bool:
+    """ORCH-2581: a ticket that stays open for good (a role kept by hand). The Tickets page shows it under
+    Ongoing, beside the repeating tickets, not among the work. No field means off."""
+    return ticket.get("kept_open") is True
+
+
+def set_kept_open(root: Path, tid: str, on: bool, by: str, if_revision: int | None = None) -> dict:
+    """ORCH-2581: mark a ticket as kept open, or take the mark off. Off is stored as no field."""
+    me = load(root, tid)
+    if kept_open(me) == on and (if_revision is None or me.get("revision") == if_revision):
+        return me  # nothing changes: no write, no history line (a stale revision is still refused below)
+
+    def op(ticket):
+        if kept_open(ticket) == on:
+            return
+        if on:
+            ticket["kept_open"] = True
+        else:
+            ticket.pop("kept_open", None)
+        add_history(ticket, by, KEPT_OPEN_ON if on else KEPT_OPEN_OFF)
+
+    return apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
+
+
 PARENT_DEPTH = 50  # a parent chain longer than this is broken data: never followed further
 
 
