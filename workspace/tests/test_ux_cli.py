@@ -146,19 +146,13 @@ def test_wrong_status_filter_is_a_value_not_a_command(proj, run, capsys, new_tic
     t = new_ticket()
     before = {p.name: p.read_bytes() for p in (proj / ".orch" / "tickets").iterdir()}
     names = ", ".join(tickets.STATUSES)
-    for argv in (["--status", "working"], ["--status", "Working", "--json"]):
-        with pytest.raises(SystemExit) as e:
-            run("ticket", "list", *argv)
-        cap = capsys.readouterr()
-        assert e.value.code == 2 and cap.out == ""
-        assert cap.err == (
-            f'"{argv[1]}" is not a status to filter by. Choose one of: {names}.\n'
-            "The dashboard says Working for active: orch ticket list --status active\n"
-        )
+    for argv in (["--status", "working"], ["--status", "Working", "--json"]):  # ORCH-2772: the shown name works
+        code, _, err = run("ticket", "list", *argv)
+        assert code == 0, err
     code, err = _exit(run, capsys, "ticket", "list", "--status", "nonsense")
     assert code == 2 and err == f'"nonsense" is not a status to filter by. Choose one of: {names}.\n'
-    code, err = _exit(run, capsys, "ticket", "list", "--status", "won't do")
-    assert code == 2 and "Won't do for dropped: orch ticket list --status dropped" in err
+    code, _, err = run("ticket", "list", "--status", "won't do")  # ORCH-2772: Won't do is dropped
+    assert code == 0, err
     assert {p.name: p.read_bytes() for p in (proj / ".orch" / "tickets").iterdir()} == before
 
     code, out, _ = run("ticket", "list", "--status", "active", "--json")
@@ -166,8 +160,10 @@ def test_wrong_status_filter_is_a_value_not_a_command(proj, run, capsys, new_tic
     run("ticket", "status", t, "active")
     code, out, _ = run("ticket", "list", "--status", "active", "--json")
     assert code == 0 and [x["id"] for x in json.loads(out)] == [t]
-    code, err = _exit(run, capsys, "ticket", "status", t, "working")
-    assert code == 2 and err == f'"working" is not a ticket status. Choose one of: {names}.\n'
+    code, err = _exit(run, capsys, "ticket", "status", t, "nonsense")
+    assert code == 2 and err == f'"nonsense" is not a ticket status. Choose one of: {names}.\n'
+    code, _, err = run("ticket", "status", t, "Working")  # ORCH-2772: the name ticket show prints
+    assert code == 0, err
 
 
 def test_a_shipped_addon_that_is_off_says_how_to_turn_it_on(proj, run, capsys, monkeypatch):
