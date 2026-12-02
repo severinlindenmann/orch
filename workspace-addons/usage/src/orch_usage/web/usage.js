@@ -18,7 +18,7 @@
     on: t => nameOf(t) + ': on', off: t => nameOf(t) + ': off', end: t => nameOf(t) + ': end', switching: () => 'Switching by itself',
     for: t => nameOf(t) + ': kinds of work', model: t => nameOf(t) + ': model', remove: t => nameOf(t) + ' removed',
     together: t => 'All ' + providerWord(t.split(':')[0]) + ' accounts together: limit', add: t => t.split(':').slice(6).join(':') + ' added',
-    left: t => nameOf(t) + ': left now', restore: t => removedName(t) + ' is back',
+    left: t => nameOf(t) + ': left now', check: t => nameOf(t) + ': checked', restore: t => removedName(t) + ' is back',
     share: () => 'How work is spread', switcher: t => t === 'follow' ? 'Follow' : 'Take over'};
   const removedName = id => model?.removed?.find(r => r.id === id)?.label || 'It';
   const providerWord = id => model?.providers?.find(p => p.id === id)?.label || id;
@@ -70,9 +70,29 @@
   addEventListener('message', e => {
     const d = e.data;
     if ((e.origin !== location.origin && !(window.OrchFrame || {}).on) || e.source !== window.parent || !d || typeof d !== 'object' || !asked.has(d.id)) return;
-    if (d.type === 'orch.act.done') asked.get(d.id)({ok: true, answer: d.answer});
-    else if (d.type === 'orch.act.failed') asked.get(d.id)({ok: false, error: typeof d.error === 'string' ? d.error.slice(0, 300) : ''});
+    if (d.type === 'orch.act.done' || d.type === 'orch.save.done') asked.get(d.id)({ok: true, answer: d.answer});
+    else if (d.type === 'orch.act.failed' || d.type === 'orch.save.failed') asked.get(d.id)({ok: false, error: typeof d.error === 'string' ? d.error.slice(0, 300) : ''});
   });
+  // A model gateway's form (ORCH-2795): the dashboard's Save sends it to `orch usage act save` on stdin only, so the
+  // token never reaches a command line, a log or an answer. Only right after the person's own click.
+  function saveGateway(itemId, revision, form, control) {
+    if (!embedded) { say('Open Usage from the dashboard to change it.', 'error'); return; }
+    if (busy) return;
+    busy = true;
+    if (control) control.disabled = true;
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
+    new Promise(resolve => {
+      const timer = setTimeout(() => finish({ok: false, error: 'The dashboard did not answer. Reload the page and try again.'}), 60000);
+      function finish(r) { clearTimeout(timer); asked.delete(id); resolve(r); }
+      asked.set(id, finish);
+      window.parent.postMessage({type: 'orch.save', id, target: itemId, revision, text: JSON.stringify(form), chan: (window.OrchFrame || {}).chan}, location.origin);
+    }).then(async r => {
+      busy = false;
+      if (r.ok) say((form.label || 'Gateway') + ' saved. The check below says whether it works.');
+      else say(r.error || 'That could not be saved. Nothing was changed.', 'error');
+      await load(true);
+    });
+  }
   function askDashboard(verb, target) {
     return new Promise(resolve => {
       const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
@@ -310,6 +330,85 @@
         h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn ghost sm', onclick: () => { box.replaceChildren(h('div', {className: 'row'}, open)); }}, 'Cancel'), add)];
     }
     return box;
+  }
+
+  // A model gateway (ORCH-2795): helpers run through it by its place in the order, for its kinds of work, up to its
+  // limit. Its address and token stay in the key store; the card shows only whether it answers (its last check).
+  function gatewayForm(m, a, onCancel) {
+    const label = h('input', {className: 'input', autocomplete: 'off', maxlength: '64', value: a ? a.label : 'Databricks EU', disabled: a ? true : null, 'aria-label': 'Name shown here'});
+    const url = h('input', {className: 'input', autocomplete: 'off', inputmode: 'url', placeholder: 'https://adb-123.azuredatabricks.net', 'aria-label': 'Databricks workspace address'});
+    const token = h('input', {className: 'input', type: 'password', autocomplete: 'new-password', 'aria-label': 'Token'});
+    const limit = h('input', {className: 'input amount', inputmode: 'decimal', placeholder: 'none', 'aria-label': 'Limit in $ per month'});
+    const kinds = new Set();
+    const chips = KINDS.map(([k, word]) => h('button', {type: 'button', className: 'chip-btn', 'aria-pressed': 'false', 'data-kind': k,
+      onclick: e => { const on = !kinds.has(k); if (on) kinds.add(k); else kinds.delete(k); e.currentTarget.classList.toggle('sel', on); e.currentTarget.setAttribute('aria-pressed', String(on)); }}, word));
+    const save = h('button', {type: 'button', className: 'btn primary sm', onclick: e => {
+      const l = label.value.trim(), u = url.value.trim(), t = token.value.trim(), v = limit.value.trim().replace(/[\s$]/g, '');
+      if (!a && !/^[A-Za-z0-9][A-Za-z0-9 /._()&+-]{0,63}$/.test(l)) { label.setAttribute('aria-invalid', 'true'); return say('Give it a short name with letters and numbers.', 'error'); }
+      if (!a && !u) { url.setAttribute('aria-invalid', 'true'); return say('Paste the Databricks workspace address, like https://adb-123.azuredatabricks.net.', 'error'); }
+      if (!t && !u) { token.setAttribute('aria-invalid', 'true'); return say('Paste a token from the Databricks workspace.', 'error'); }
+      if (!a && !t) { token.setAttribute('aria-invalid', 'true'); return say('Paste a token from the Databricks workspace.', 'error'); }
+      if (v && !/^\d{1,7}(\.\d{1,4})?$/.test(v)) { limit.setAttribute('aria-invalid', 'true'); return say('Write a number, like 100, or leave it empty for no limit.', 'error'); }
+      const form = {label: a ? a.label : l, url: u, token: t, for: KINDS.map(x => x[0]).filter(x => kinds.has(x)), limit: v};
+      token.value = '';
+      saveGateway(a ? a.gateway.item : m.gateway_new.item, m.gateway_new.revision, form, e.currentTarget);
+    }}, a ? 'Save' : 'Add');
+    return [
+      h('h3', {text: a ? 'Set ' + a.label + ' up again' : 'Add a model gateway'}),
+      h('p', {className: 'meta', text: 'Helpers run through the AI Gateway of your Databricks workspace; it bills the use.'}),
+      h('div', {className: 'row'}, h('label', {className: 'field meta'}, 'Name shown here', label),
+        h('label', {className: 'field meta'}, 'Workspace address', url)),
+      h('div', {className: 'row'}, h('label', {className: 'field meta'}, a ? 'New token (empty: keep the one saved)' : 'Token', token),
+        a ? null : h('label', {className: 'field meta'}, 'Limit in $ per month', limit)),
+      a ? null : h('div', {className: 'row'}, h('span', {className: 'meta', text: 'For'}), chips),
+      h('p', {className: 'meta', text: 'The token goes into this workspace\'s key store. It is never shown here again.'}),
+      h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn ghost sm', onclick: onCancel}, 'Cancel'), save)];
+  }
+  function gatewayAdd(m) {
+    const box = h('div', {className: 'card pad stack', 'data-gateway-add': ''});
+    const open = h('button', {type: 'button', className: 'btn outline sm', onclick: () => { box.replaceChildren(...gatewayForm(m, null, closed)); box.querySelector('input')?.focus(); }}, 'Add a model gateway');
+    const closed = () => box.replaceChildren(h('div', {className: 'row'}, open));
+    closed();
+    return box;
+  }
+  function gatewayCard(m) {
+    return (a, i, list) => {
+      const g = a.gateway || {}, c = g.check, cr = a.credit || {};
+      let [stateText, stateClass] = STATE[a.state] || STATE.ready;
+      if (!g.here) [stateText, stateClass] = ['Not set up here', 'pill attn'];
+      else if (c && !c.ok) [stateText, stateClass] = ['Does not answer', 'pill needs'];
+      const move = (way, to) => h('button', {type: 'button', className: 'btn ghost sm', disabled: !to || null,
+        'aria-label': (way === 'up' ? 'Use ' + a.label + ' earlier' : 'Use ' + a.label + ' later'),
+        onclick: e => act('order', a.id + ':' + to.order, e.currentTarget)}, way === 'up' ? '↑' : '↓');
+      const on = h('input', {className: 'switch', type: 'checkbox', checked: a.on || null, 'aria-label': 'Use ' + a.label});
+      const onWord = h('span', {className: 'meta', text: a.on ? 'On' : 'Off'});
+      on.addEventListener('change', () => { onWord.textContent = on.checked ? 'On' : 'Off'; act(on.checked ? 'on' : 'off', a.id, on); });
+      const box = h('div', {className: 'card pad stack', role: 'listitem', 'data-acc': a.id, 'data-gateway': ''});
+      const checkLine = !g.here
+        ? h('p', {className: 'meta', text: 'Set up in another workspace on this computer. Set it up here to use it here too.'})
+        : c ? h('p', {className: c.ok ? 'meta' : '', role: c.ok ? null : 'status'},
+          h('strong', {text: c.ok ? 'Works: ' : 'Does not work: '}), c.fact + (c.next ? ' ' + c.next : '') + ' (checked ' + stamp(c.at) + ')')
+          : h('p', {className: 'meta', text: 'Not checked yet.'});
+      const body = () => [
+        h('div', {className: 'row between'},
+          h('div', {className: 'row'}, h('span', {className: 'badge', text: String(i + 1)}), h('h3', {text: a.label})),
+          list.length > 1 ? h('div', {className: 'row'}, move('up', list[i - 1]), move('down', list[i + 1])) : null),
+        h('div', {className: 'row'}, h('span', {className: 'meta', text: a.provider_label + ' AI Gateway'}), h('span', {className: stateClass, text: stateText})),
+        checkLine,
+        h('p', {className: 'meta', text: 'Spent today ' + usd(cr.spent_today || 0) + ' · this month ' + usd(cr.spent_month || 0)}),
+        a.limits.length ? h('div', {className: 'row'}, h('span', {className: 'meta', text: 'Stops at'}), a.limits.map(l => limitRow(a, l, false))) : null,
+        h('div', {className: 'row between'},
+          h('div', {className: 'row'},
+            g.here ? h('button', {type: 'button', className: 'btn outline sm', onclick: e => act('check', a.id, e.currentTarget)}, 'Check') : null,
+            h('button', {type: 'button', className: 'btn ghost sm', onclick: () => { box.replaceChildren(...gatewayForm(m, a, () => box.replaceChildren(...body()))); box.querySelector('input:not([disabled])')?.focus(); }}, g.here ? 'New token' : 'Set up here')),
+          h('label', {className: 'row'}, onWord, on)),
+        kindsRow(a),
+        h('div', {className: 'row between'}, h('span'),
+          h('button', {type: 'button', className: 'btn ghost sm', 'aria-label': 'Remove ' + a.label,
+            onclick: e => act('remove', a.id, e.currentTarget)}, 'Remove'))];
+      box.append(...body());
+      return box;
+    };
   }
 
   // An API credit (ORCH-628): what is left (the owner's figure minus the spend since), spent today and this month,
@@ -573,7 +672,8 @@
     // one account: the empty card below says why switching is off; no second sentence up here
     note.hidden = m.switcher || !embedded;
     note.textContent = m.switcher ? '' : 'Switching needs the account switcher on this computer. Usage shows and warns.';
-    const subs = m.accounts.filter(a => a.type === 'subscription'), credits = m.accounts.filter(a => a.type === 'api-key'),
+    const subs = m.accounts.filter(a => a.type === 'subscription'), credits = m.accounts.filter(a => a.type === 'api-key' && !a.gateway),
+      gateways = m.accounts.filter(a => a.gateway),
       tools = m.accounts.filter(a => a.type === 'helper-tool');
     const parts = [];
     // ORCH-943: another workspace on this computer switches the accounts; this one follows it, or a person takes over
@@ -635,6 +735,10 @@
       if (back) creditSection.append(back);
       parts.push(creditSection);
     }
+    // ORCH-2795: model gateways (Databricks AI Gateway): helpers run through them like on any other account
+    const gwSection = section('Model gateways', 'Helpers run here by the order, for the kinds of work you pick, up to the limit.', gateways, gatewayCard(m));
+    if (m.gateway_new) gwSection.append(gatewayAdd(m));
+    parts.push(gwSection);
     const toolSection = section('Helper tools', 'Helpers ask here which one to use and stop at the limit.', tools);
     // a limit over all accounts of a provider is not offered any more (owner, ORCH-624); one saved earlier still
     // counts, so it shows here until it is cleared
