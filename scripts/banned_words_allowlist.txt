@@ -76,3 +76,8 @@ workspace-addons/dashboard/mockup/relay/NOTES.md        # names that page in the
 # Verified webhooks in (ORCH-2536): GitHub's and Stripe's own proof header names (X-Hub-Signature-256, Stripe-Signature)
 relay/src/webhook_proof.rs
 relay/tests/webhook_proof.rs
+# Relay fan-out (owner decisions D1 and D4, 2 Dec 2026, message-standard.md §12.3, §12.5): devices sign their
+# answers, decisions and read marks with their own key and the relay checks it before it settles (ORCH-2829/2830).
+relay/src/fanout.rs
+relay/src/feed.rs
+relay/tests/feed.rs

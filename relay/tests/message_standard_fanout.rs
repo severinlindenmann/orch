@@ -46,7 +46,7 @@ fn every_list_is_replayed() {
         "settle",
         "fold",
         "read",
-        // the owning workspace's re-check (ORCH-2832 workspace) and subscriber events (ORCH-2831 S5) are not the
+        // the owning workspace's re-check (ORCH-2833 S7, workspace) and subscriber events (ORCH-2831 S5) are not the
         // relay's part of S3/S4; their tickets replay them
         "recheck",
         "subscriber",

@@ -304,7 +304,7 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| POST | `/v1/phone/pair` | `{code, name, public_key?}` (no auth; one-time code from the link; `public_key`: the phone's own signing key, see **Signing key of a phone**; a bad key → `422 invalid` and the code stays unused) | `201 {phone_id, token, name, workspaces: [{id, name}]}` (`name` = the device name now stored). A browser keeps the admin's name (`name` is ignored for it) and keeps no phone key (a `public_key` it sends is ignored) |
+| POST | `/v1/phone/pair` | `{code, name, public_key?}` (no auth; one-time code from the link; `public_key`: the phone's own signing key, see **Signing key of a phone**; a bad key → `422 invalid` and the code stays unused) | `201 {phone_id, token, name, workspaces: [{id, name}]}` (`name` = the device name now stored). A browser keeps the admin's name (`name` is ignored for it) and registers its `public_key` like a phone (message-standard.md §12.5, D4) |
 | POST | `/v1/phone/push` | `{apns_token, sandbox: bool}` | `204` |
 | GET | `/v1/phone/workspaces` | – | list of `{id, name, description, tags, icon, color, online, last_seen, open_questions, muted_until}` (only workspaces this phone may reach; `icon`/`color` = the workspace look or `null`, look.md: unknown values and missing fields fall back to letter + Automatic colour). `online` = called the relay in the last 2 minutes (unchanged); the phone itself shows a workspace as online while `last_seen` is at most 5 minutes old. `muted_until`: `null`, a time, or `"forever"`; plus `mobile_mode` = `{on, since, ends_at, machine}` (always present; `on: false` and the other three `null` when off; see **Mobile mode**); `can` = `{chat, files, tasks}` booleans (optional; absent = the phone shows no permission chips), derived only from this phone’s pairing list and workspace existence, as for `/v1/phone/send`: `chat` and `files` true for an existing workspace on its list, `files` is a UI hint, not authorization (uploads are checked on send); `tasks` follows `chat` (a phone gives work as a chat text; the relay has no separate task rule). Order of keys is not significant; all three true = no chips on the phone, all false = no access |
 | PATCH | `/v1/phone/workspaces/<ws>` | `{muted_until: <time> \| null \| "forever"}` | `200` the workspace item as listed. While muted (`"forever"`, or a time in the future) the relay sends this phone no push for anything from that workspace (texts and questions); messages are still stored and listed. `null` or a past time = not muted. A workspace not on the phone's list → `404` |
@@ -891,6 +891,32 @@ relay stores the row once and fans it out as a read view (§12.1, §12.2). A mes
 | GET | `/v1/feed?after=&limit=` (device auth: `X-Orch-Phone` + `Authorization: Bearer`, origin rule) **new in §12** | – | `{items: [{cursor, workspace_name, message}], next, more}`: the device's rows oldest first in store order (§12.2): items to `person` of a workspace on its list, items of its workspaces' group chats, command cards and device writes to its workspaces, and the state of all of them. `message` is the stored `orch.msg/2` with the relay's `via` and, on state it settled, `relay`. Filtered by the device's list at read time; only rows since the device was paired. `limit` 1 to 200 (default 100); `next` = the cursor to send as `after` (`null` = nothing new); `more` = call again now. A bad `after` → `422` |
 | GET | `/v1/feed/live` (device auth) **new in §12** | `Last-Event-ID` = a cursor (or `?after=`) | `200 text/event-stream`: `id: <cursor>`, `event: msg`, `data: <the feed item on one line>`; first everything after the cursor, then live. `: ping` every 25 s. Closed when the device is cut. At most 2 open streams per device (`429 too_many_streams`). The browser uses it; the phone may use push plus `/v1/feed` |
 | POST | `/v1/feed/messages` (device auth) **new in §12** | one `orch.msg/2` from the device to one workspace on its list, with the msgsig.md `envelope` (purpose `msg`, the device's key) | an answer or decision: `201 {id, settled: {value, rev, where, at}}` (settled at once, §12.3); `409 already_answered` / `409 already_decided` `{settled: {value, where, at}}`; same `client_id` and content → `200 {…, duplicate: true}`, other content → `409`. A read mark: `201 {id, read_up_to}` or `200 {kept: true}`. A device without a key → `403 no_key`; wrong key or signature → `422 bad_signature`; not on its list → `403 not_allowed`; beyond the chat's last `seq` → `422`; a chat the relay does not know → `404` |
+
+**As built (ORCH-2829, ORCH-2830).** Details the table leaves open:
+
+- **Device signature.** The signed bytes of a `POST /v1/feed/messages` write are the `orch.msg/2` message itself, as
+  JSON, without `envelope`. The envelope is the msgsig.md one (purpose `msg`, `key_id` of the key the device sent at
+  pairing); the bytes are read strictly (msgsig.md) and must say exactly what the request says (else
+  `422 signed_mismatch`). The v1 field rules of msgsig.md (`type`, `origin`, …) are for v1 messages and do not apply.
+  The stored write keeps the envelope, so the owner's inbox gets it for its re-check; `via` = `{by: phone|browser,
+  person: "human:<device id>", verified: true}`.
+- **Other device writes** (a note, a command, a Take back) on `/v1/feed/messages` follow the rules of
+  `POST /v1/phone/messages`, signed as above. A retry of a settled answer or decision (same `client_id`, same
+  content) answers `200 {id, client_id, settled, duplicate: true}` with the item's state now.
+- **Workspace read mark.** `POST /v1/messages` with `kind: state`, `subtype: read`, `to: person` (or the chat),
+  `state.reader: "human:workspace"` (anything else `403`): `201 {id}` when the mark grew, `200 {id, kept: true,
+  read_up_to}` when not (nothing stored or fanned out), `422` beyond the last `seq`, `404` for a chat the relay does
+  not know, `403` for a chat it is not in. The chat's last `seq` is the highest `seq` the relay stored for that chat.
+- **Owner state.** A `state` `item` from the item's owner must carry a `rev` above the relay's for that item (else
+  `409`, "Send yours with a higher rev") and may not move the value back (`409`); it confirms or overrides a value
+  the relay settled. The same rule is applied without refusing to owner state sent by the old routes.
+- **Storage.** A forward-only, idempotent change: new tables (`fan_chats`, `fan_rows`: one index line per row and
+  workspace it reaches, `item_state`, `read_marks`) and two added columns on `messages` (`chat`, `chat_seq`).
+  Nothing is dropped or rewritten. Rows stored before it stay as read-only history behind the old routes (no
+  migration of stored data); new `orch.msg/2` rows of the old routes are indexed too, so devices see command cards,
+  device writes and items to `phones` in their feed until the cut-over.
+- Items to `person` are not pushed yet; the phone reads them with `/v1/feed`. Subscriber events (§12.7) come with
+  S5 (ORCH-2831).
 
 **Relay-written state (§12.3).** After a settle the relay writes `state` `item` from the item's owner with the next
 `rev`, `where: phone|browser`, `by: human:<device id>` and the envelope field `relay: {settled: true, at}`, and
