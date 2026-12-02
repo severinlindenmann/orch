@@ -1881,6 +1881,20 @@ def load_paused(root: Path) -> dict | None:
     return {"reason": why or ""}
 
 
+def _own_link_keys(root: Path, obj):
+    """ORCH-2765: the cards with the key back on every link this workspace shared (the ticket keeps `#k=…`),
+    so Open and a copy of the Link line keep the whole link. The cards are for the live page only (a snapshot
+    carries none). An older core without the helper: the cards as they are."""
+    try:
+        from orch.phone_view import with_own_link_keys
+    except ImportError:
+        return obj
+    try:
+        return with_own_link_keys(root, obj)
+    except Exception:  # noqa: BLE001 - an unreadable key file: the cards as they are, the page still loads
+        return obj
+
+
 def load_review(root: Path, orch_bin: str | None) -> dict:
     """The Review page's data: what waits (`orch review list --json`) and what was decided
     (`orch review list --answered --json`). Empty lists when orch cannot say."""
@@ -1894,6 +1908,7 @@ def load_review(root: Path, orch_bin: str | None) -> dict:
         cards = cards.get("cards")
     if isinstance(done, dict):
         done = done.get("answered", done.get("entries"))
+    cards, done = _own_link_keys(root, cards), _own_link_keys(root, done)
     return {
         "cards": [c for c in cards if isinstance(c, dict)] if isinstance(cards, list) else [],
         # newest first; the live state carries the newest ANSWERED_MAX only (ORCH-522: thousands at 10,000 tickets)

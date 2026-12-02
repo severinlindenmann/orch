@@ -1172,6 +1172,31 @@ def with_link_keys(root: Path, view: dict) -> dict:
     return fit(out) if full else out  # the keys make it longer: still under the snapshot budget
 
 
+def with_own_link_keys(root: Path, obj):
+    """A copy of `obj` in which every string that is a whole link (no space in it) to a file this workspace
+    shared carries its key again (`#k=<key>`, also where the ticket kept `#k=…`). ORCH-2765: a review card's
+    Open and its Link line on this workspace's own signed-in dashboard (the live page, never a snapshot or a
+    send) keep the whole link, so the shared page opens and a copy of it works. The ticket file keeps the link
+    without the key (R5.1). Links of other workspaces and text around a link stay as they are."""
+    origin = _publish_origin(root)
+    if origin is None:
+        return obj
+    files = _saved(net.secrets_dir(root) / "files" / "keys.json")
+    if not files:
+        return obj
+
+    def walk(o):
+        if isinstance(o, str):
+            return _with_key(o, origin, files) if "/f/" in o and not any(c.isspace() for c in o) else o
+        if isinstance(o, dict):
+            return {k: walk(v) for k, v in o.items()}
+        if isinstance(o, list):
+            return [walk(v) for v in o]
+        return o
+
+    return walk(obj)
+
+
 def _not_sent(root: Path, tid: str, state: dict | None, name: str, sha: str, verdict: str) -> None:
     """A file the scan refused: one line in the ticket history per name and content, never a failed send."""
     why = (
