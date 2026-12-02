@@ -1002,6 +1002,9 @@ def _run_relay(args, root: Path, out) -> None:
         if fp:
             st["fingerprint"] = fp
             text += f"\nSigning key fingerprint: {fp}"
+        if st["configured"] and (idle := relay.idle_notices(root)):  # ORCH-2798: removed soon for silence
+            st["idle_notices"] = idle
+            text += "".join(f"\n{x['text']}" for x in idle)
         if st["configured"] and (n := len(relay.outbox_list(root))):  # queued stays visible (R1.1, R3.1)
             st["waiting"], problem = n, relay.outbox_problem(root)
             text += f"\n{n} message{'s' if n != 1 else ''} not sent yet: " + (
@@ -1057,7 +1060,7 @@ def _run_relay(args, root: Path, out) -> None:
         left = relay.outbox_list(root)
         lines = [f"{m['id']}  to {relay.name_of(root, m['to'])}  {m['type']}" for m in left]
         for d in (res or {}).get("dropped", []):
-            lines.append(f"Not sent, the relay refused {d['id']}: {d['reason']}")
+            lines.append(_dropped_line(root, d, refused=True))
         for d in (res or {}).get("failed", []):
             lines.append(f"Not sent {d['id']}: {d['reason']}")
         if res and res["sent"]:
@@ -1374,11 +1377,21 @@ def _resend_waiting(root: Path) -> None:
     for d in res["failed"]:
         print(f"A saved message was not sent: {d['reason']} [{d['id']}]", file=sys.stderr)
     for d in res["dropped"]:
-        print(
-            f"A saved message could not be sent and was removed: {d['reason']} [{d['id']}]", file=sys.stderr
-        )
+        print(_dropped_line(root, d), file=sys.stderr)
     if res.get("problem"):
         print(f"Saved messages are waiting: {res['problem']}", file=sys.stderr)
+
+
+def _dropped_line(root: Path, d: dict, refused: bool = False) -> str:
+    """ORCH-2797: a saved message the relay refused, named: to whom (a phone by name and id), what, why.
+    refused: the words of `orch relay outbox --resend` ("The relay refused …")."""
+    to = str(d.get("to") or "")
+    who = relay.phone_label(root, to) if to.startswith("ph_") else relay.name_of(root, to) if to else ""
+    what = f' "{d["summary"]}"' if d.get("summary") else ""
+    dest = f" to {'the phone ' if to.startswith('ph_') else ''}{who}" if who else ""
+    if refused:
+        return f"The relay refused a saved message{dest}{what}; it was removed: {d['reason']} [{d['id']}]"
+    return f"A saved message{dest}{what} could not be sent and was removed: {d['reason']} [{d['id']}]"
 
 
 def _inbox_line(i: dict, root: Path) -> str:

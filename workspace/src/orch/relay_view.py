@@ -724,6 +724,11 @@ def view(root: Path) -> dict:
         out["notice_tone"] = "warn"
         out["header"] = {"status": {"label": "Waiting to send", "tone": "warn"}}
         out["button"] = {"label": "Try now", "action": {"op": "addon.refresh"}}
+    elif idle := relay.idle_notices(root):  # ORCH-2798: a phone or workspace is removed soon for silence
+        more = len(idle) - 1
+        out["notice"] = idle[0]["text"] + (f" ({more} more in orch relay status.)" if more else "")
+        out["notice_tone"] = "warn"
+        out["header"] = {"status": {"label": "Connected", "tone": "good"}}
     else:
         out["notice"] = "Connected. Write to the workspaces your admin connected."
         out["notice_tone"] = "good"  # the page shows the pill instead of a banner for this one
