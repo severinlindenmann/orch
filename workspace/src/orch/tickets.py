@@ -3242,7 +3242,7 @@ def tidy(
     the history: "Title tidied from: ...") and owner / due / done_when,
     filled only where still empty, and the agent's description (what and why, its own field, never the
     person's note) when there is none yet, and the helper's time and cost estimate (ORCH-189: made in the same
-    first run, shown on the ticket) when there is none yet. Once.
+    first run, shown on the ticket) when there is none yet. Once; later only extra may still be added.
     extra (Prepare, ORCH-740), each filled only while empty: asked_by (who asked for the work, e.g. the sender
     of the email), maybe_same (a ticket that looks like the same work: shown, never merged) and needs_ok (what
     the plan will need the person's OK for)."""
@@ -3262,7 +3262,19 @@ def tidy(
 
     def op(ticket):
         if tidied(root, ticket):
-            raise Refused("This ticket was already tidied.")
+            # Once tidied, only the Prepare fields (a related ticket found later) may still be added.
+            if not more or fields or description or est or kind_name:
+                raise Refused(
+                    "This ticket was already tidied. Only --maybe-same, --asked-by and --needs-ok "
+                    "can still be added; leave everything else out."
+                )
+            added = [k for k in PREPARE_FIELDS if k in more and not ticket.get(k)]
+            for k in added:
+                ticket[k] = more[k]
+                add_history(ticket, by, PREPARE_FIELDS[k] + ": " + _field_words(root, k, more[k]))
+            if not added:
+                add_history(ticket, by, "Ticket tidied: nothing to change")
+            return
         old = str(ticket.get("title") or "")
         was_auto = bool(ticket.get("title_auto"))
         edited = any(  # someone renamed it after it was created: that title is theirs, tidy leaves it

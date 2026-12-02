@@ -153,6 +153,21 @@ def test_maybe_same_needs_another_existing_ticket(proj):
     assert not tickets.tidied(proj, tickets.load(proj, t["id"]))  # nothing written
 
 
+def test_a_tidied_ticket_still_takes_a_related_ticket_later(proj):
+    same = tickets.create(proj, "Safari sign-in broken", "human:t")
+    t = tickets.create(proj, "sign-in fails", "human:t")
+    tickets.tidy(proj, t["id"], "Sign-in fails on Safari", "agent:claude")
+    t = tickets.tidy(proj, t["id"], "Sign-in fails on Safari", "agent:claude", extra={"maybe_same": same["id"]})
+    assert t["maybe_same"] == same["id"]
+    assert any(x.startswith("Maybe the same as: ") for x in _texts(t))
+    # anything else stays once-only
+    with pytest.raises(Refused, match="already tidied"):
+        tickets.tidy(proj, t["id"], "Other title", "agent:claude", description="new text")
+    with pytest.raises(Refused, match="already tidied"):
+        tickets.tidy(proj, t["id"], "Other title", "agent:claude")
+    assert tickets.load(proj, t["id"])["title"] == "Sign-in fails on Safari"
+
+
 def test_prepared_writes_one_line_once_after_the_fields_are_filled(proj):
     t = tickets.create(proj, "sign-in fails", "human:t", fields={"owner": "Severin"})
     with pytest.raises(Refused, match="suggested plan first"):
