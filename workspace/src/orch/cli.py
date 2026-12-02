@@ -666,7 +666,12 @@ def _leading_parsers(sub, common):
     x = sub.add_parser("init", parents=[common], help="set up this folder (safe to repeat)")
     x.add_argument("--yes", action="store_true", help="do not ask; take the first AI tool found")
     x.add_argument("--recommended", action="store_true", help="also turn on the recommended add-ons")
-    x.add_argument("--code", help="code for ticket keys, e.g. MEC gives MEC-1 (default: from the folder)")
+    x.add_argument(
+        "--code",
+        help="code for ticket keys: 2 to 4 letters or digits, e.g. MEC gives MEC-1 "
+        "(default: the first letters of the folder name's words, "
+        "or the first 3 characters of a one-word name; kunde-a gives KA)",
+    )
     x.add_argument(
         "--starter",
         action=argparse.BooleanOptionalAction,
