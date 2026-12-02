@@ -157,7 +157,9 @@ def test_a_tidied_ticket_still_takes_a_related_ticket_later(proj):
     same = tickets.create(proj, "Safari sign-in broken", "human:t")
     t = tickets.create(proj, "sign-in fails", "human:t")
     tickets.tidy(proj, t["id"], "Sign-in fails on Safari", "agent:claude")
-    t = tickets.tidy(proj, t["id"], "Sign-in fails on Safari", "agent:claude", extra={"maybe_same": same["id"]})
+    t = tickets.tidy(
+        proj, t["id"], "Sign-in fails on Safari", "agent:claude", extra={"maybe_same": same["id"]}
+    )
     assert t["maybe_same"] == same["id"]
     assert any(x.startswith("Maybe the same as: ") for x in _texts(t))
     # anything else stays once-only
