@@ -861,17 +861,17 @@ def _shape_ticket(
 
 def _mark_repeat(t: dict) -> None:
     """ORCH-2581: `repeat` on a ticket that repeats by itself ({cron, tz, next_run, paused}), so the Tickets page puts
-    it under Ongoing without naming an add-on in page code. The automation add-on keeps its repeat in the ticket's
-    ext (as the role page reads it, rolefiles.py); only plain strings and a bool go to the page."""
+    it under Ongoing. The add-on that runs the repeat keeps it in its own ext block with `recurring: true` (as the
+    role page reads it, rolefiles.py); this names no add-on (R1.2) and only plain strings and a bool go to the page."""
     t.pop("repeat", None)
     ext = t.get("ext") if isinstance(t.get("ext"), dict) else {}
-    auto = ext.get("automation")
-    if not isinstance(auto, dict) or auto.get("recurring") is not True:
+    block = next((b for b in ext.values() if isinstance(b, dict) and b.get("recurring") is True), None)
+    if block is None:
         return
-    view: dict = {"paused": auto.get("paused") is True}
+    view: dict = {"paused": block.get("paused") is True}
     for k in ("cron", "tz", "next_run"):
-        if isinstance(auto.get(k), str) and len(auto[k]) <= 100:
-            view[k] = auto[k]
+        if isinstance(block.get(k), str) and len(block[k]) <= 100:
+            view[k] = block[k]
     t["repeat"] = view
 
 
