@@ -399,3 +399,45 @@ def test_only_an_allow_token_shape_is_skipped_everything_else_under_protocol_nam
         with pytest.raises(Refused) as e:
             relay.scan_outgoing(proj, body)
         assert TOKEN not in str(e.value), body
+
+
+def test_resend_reads_the_signature_bytes_decoded(proj, run, on):
+    """ORCH-2733: a signature is random base64url and one in a few thousand held a run like "-sk_..." that
+    reads as an API key; the flush dropped a good group message (a red ci run on develop). The signed bytes
+    are scanned decoded, so a secret inside them is still caught."""
+    from orch import msgsig, relay
+
+    ob = proj / ".orch" / "outbox"
+    ob.mkdir(parents=True, exist_ok=True)
+    me = relay._cfg(proj)["workspace"]
+    base = {
+        "from": me,
+        "to": PEER,
+        "type": "text",
+        "created_at": "2026-01-01T00:00:00Z",
+        "body": {"text": "x"},
+    }
+
+    def env(signed: dict, sig: str) -> dict:
+        signed_text = msgsig.b64url(json.dumps(signed).encode())
+        return {"sig_v": 1, "key_id": "f909bf0968920336", "signed": signed_text, "sig": sig}
+
+    looks_like_a_key = "A-sk_" + "Q" * 80 + "A"  # 86 characters: 64 bytes, as every signature
+    assert len(looks_like_a_key) == 86 and msgsig.b64url_decode_strict(looks_like_a_key)
+    with pytest.raises(Refused):
+        relay.scan_outgoing(
+            proj, {"sig": looks_like_a_key}
+        )  # read as text it is a key: the old flush dropped it
+    good, bad = "m_" + "g" * 16, "m_" + "h" * 16
+    (ob / f"{good}.json").write_bytes(
+        json.dumps(
+            {**base, "id": good, "envelope": env({"id": good, "body": {"text": "x"}}, looks_like_a_key)}
+        ).encode()
+    )
+    hidden = {"id": bad, "body": {"text": f"key {TOKEN}"}}  # the secret only inside the signed bytes
+    (ob / f"{bad}.json").write_bytes(
+        json.dumps({**base, "id": bad, "envelope": env(hidden, "A" * 86)}).encode()
+    )
+    res = relay.resend_outbox(proj)
+    assert res["sent"] == [good] and [f["id"] for f in res["failed"]] == [bad], res
+    assert TOKEN not in json.dumps(res) and [s["id"] for s in on.sent] == [good]
