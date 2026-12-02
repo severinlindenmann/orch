@@ -212,7 +212,7 @@ def test_a_relay_that_knows_v2_hears_once_that_this_workspace_reads_state(proj, 
     conn.me["msg"] = {"versions": [1], "actions": ["message", "files", "request"]}
     chatstate._path(proj).unlink(missing_ok=True)  # the connect looked already
     chatstate.sync(proj, now=100.0)
-    assert patched == [{"msg": {"versions": [1, 2], "actions": ["make_ticket", "start_ticket"]}}]
+    assert patched == [{"msg": {"versions": [1, 2], "actions": ["open_chat", "make_ticket", "start_ticket"]}}]
     chatstate.sync(proj, now=100.0 + chatstate.CAPS_EVERY + 1)
     assert len(patched) == 1  # it says so already
 

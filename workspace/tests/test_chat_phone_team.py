@@ -83,7 +83,9 @@ def _notes_to_phone(rel, mid_):
     return [
         m
         for m in rel.sent
-        if m.get("to") == PHONE and m.get("reply_to") == mid_ and (m["body"].get("update") or {}).get("kind") == "note"
+        if m.get("to") == PHONE
+        and m.get("reply_to") == mid_
+        and (m["body"].get("update") or {}).get("kind") == "note"
     ]
 
 

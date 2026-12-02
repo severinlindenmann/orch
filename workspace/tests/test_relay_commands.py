@@ -106,7 +106,11 @@ def _allow_ticket(proj, cmd):
 
 
 def _states(rel, sub="item"):
-    out = [m for m in rel.sent if m.get("schema") == "orch.msg/2" and m.get("subtype") == sub]
+    out = [
+        m
+        for m in rel.sent
+        if m.get("schema") == "orch.msg/2" and m.get("subtype") == sub and m.get("to") == "phones"
+    ]
     for m in out:
         _valid(m)
         assert m["to"] == "phones" and m["from"] == WS and m["kind"] == "state"
@@ -118,7 +122,7 @@ def _values(rel, cmd):
 
 
 def test_the_workspace_tells_the_relay_it_takes_these_commands():
-    assert chatstate.READS == {"versions": [1, 2], "actions": ["make_ticket", "start_ticket"]}
+    assert chatstate.READS == {"versions": [1, 2], "actions": ["open_chat", "make_ticket", "start_ticket"]}
     assert tuple(chatstate.READS["actions"]) == commands.TAKES
 
 
@@ -261,7 +265,7 @@ def test_commands_that_are_not_used(proj, run, conn):  # noqa: F811
     bad_hash = command("m_cmdbad000000001b")
     bad_hash["command"]["task"] = "Something the person never saw"
     unknown = command("m_cmdbad000000001c", frm="ph_stranger01")
-    not_taken = command("m_cmdbad000000001d", sub="open_chat")
+    not_taken = command("m_cmdbad000000001d", sub="close_chat")  # open_chat is taken since ORCH-2678
     late = command("m_cmdbad000000001e", expires_at="2026-11-01T00:00:00Z")
     gone = command("m_cmdbad000000001f", ticket={"id": "t_nothere01", "owner": WS})
     before = len(tickets.list_all(proj))
