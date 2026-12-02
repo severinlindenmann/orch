@@ -364,6 +364,19 @@ def test_check_start_warns_when_a_related_ticket_does_the_same_step(proj, run, n
     assert "Upload the build to App Store Connect" in out
 
 
+def test_check_start_does_not_warn_against_the_callers_own_run(proj, run, new_ticket, child, monkeypatch):
+    """ORCH-2773: one run on the parent step that tracks a sub-ticket step is not a second worker."""
+    parent = new_ticket("Release 3")
+    a = _sub(run, parent, "Build for the store")
+    assert run("check", "add", parent, "Upload the build")[0] == 0
+    assert run("check", "add", a, "Upload the build")[0] == 0
+    _live(proj, parent, child().pid)
+    monkeypatch.setenv("ORCH_RUN", runs.read(proj, parent)["run"])
+    code, out, err = run("check", "start", a, "c1")
+    assert code == 0, err
+    assert "Careful" not in out
+
+
 def test_check_start_says_nothing_when_nobody_works_the_related_ticket(proj, run, new_ticket):
     parent = new_ticket("Release 3")
     a = _sub(run, parent, "Build for the store")
