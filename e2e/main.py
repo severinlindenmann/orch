@@ -249,6 +249,13 @@ class E:
             self.cleanup.append(lambda: self.rel.admin.call("PUT", "/admin/api/rules", {"rules": old}))
             self._rules_done = True
             self.accept_relay_peers()
+        if not getattr(self, "_unsigned_let_in", False):
+            # These scenarios hand-post raw messages without an envelope (e.rapi), as an old peer would; the
+            # default refuses those (ORCH-2764), so each receiver's person lets them in here. The default itself
+            # runs in the w2w flows (MSG-*, real sends) and R19 (scenarios_msgsig.py).
+            for n in ("Pilatus", "Home", "Reports"):
+                self.person_at_terminal(n, "relay", "contacts", "unsigned", "allow")
+            self._unsigned_let_in = True
         return ids
 
     # -- relay as a workspace (raw api) --

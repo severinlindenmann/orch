@@ -263,6 +263,18 @@ def _no_own_terminal_host(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _unsigned_let_in_for_older_tests(request, monkeypatch):
+    """Unsigned messages from workspaces are refused by default (ORCH-2764). Most tests hand over plain
+    messages from a fake peer: for them the default is off; the tests of the default (marked
+    unsigned_refused_default) keep it on."""
+    if request.node.get_closest_marker("unsigned_refused_default"):
+        return
+    from orch import msgtrust
+
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", False)
+
+
+@pytest.fixture(autouse=True)
 def _no_bundled_catalogue(request, monkeypatch):
     """The bundled manifests of the shipped add-ons (shipped_addons.json) would list six not-installed
     add-ons in every `addon list` of a test without a source folder. Off by default; the catalogue tests

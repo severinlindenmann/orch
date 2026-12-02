@@ -217,3 +217,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   `orch config set workspace.ios_builds ci` (a person only; default `here`): every helper is told at its start, and
   the before-tool hook that already guards the protected machines refuses a simulator or Xcode start and names the
   CI workflow. A light guard against a helper's mistake, like the protected machines; no new hook, no new noun.
+- 2026-12-02 (ORCH-2764, owner): **message envelopes are required by default, not an option** (msgsig.md). Every
+  workspace refuses an unsigned message from another workspace unless a person let them in on that computer; the
+  phone's "Accepted workspaces only" is on unless the person turned it off. Phones stay let in at the workspace
+  for now (a phone needs to pair again, and `orch.msg/2` from a phone has no envelope yet). The relay's own switch
+  stays the relay admin's (on in production since release 56).

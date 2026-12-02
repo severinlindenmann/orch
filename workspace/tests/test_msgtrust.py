@@ -1281,3 +1281,97 @@ def test_resend_reads_the_signature_bytes_decoded(proj, run, rel):
     res = relay.resend_outbox(proj)
     assert res["sent"] == [good] and [f["id"] for f in res["failed"]] == [bad], res
     assert token not in json.dumps(res) and [s["id"] for s in rel.sent] == [good]
+
+
+# ---------------------------------------------------------------- signed only by default (ORCH-2764)
+
+
+def _plain(frm: str = PEER, type_: str = "text", **extra) -> dict:
+    m = signed_msg(SEED_PEER, frm=frm, type_=type_)
+    m.pop("envelope")
+    m.update(extra)
+    return m
+
+
+@pytest.mark.unsigned_refused_default
+def test_unsigned_from_a_workspace_is_refused_by_default_as_needing_an_update(ws, run, rel):
+    assert msgtrust.SIGNED_ONLY_DEFAULT is True  # the shipped default, not a test's setting
+    m = _plain()
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] not in handled_ids(ws) and m["id"] in rel.acked
+    assert msgtrust.refused(ws)[-1]["code"] == "missing_signature"
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    # an old peer forged nothing: never Not valid, counted and said in plain words
+    assert c["state"] != "not_valid" and c["not_valid"] == 0 and c["unsigned"] == 1
+    code, out, _ = run("relay", "contacts")
+    assert code == 0 and "1 unsigned refused: it needs an orch update" in out
+    code, out, _ = run("relay", "contacts", "refused")
+    assert code == 0 and "unsigned: the sender needs an orch update" in out
+    code, out, _ = run("relay", "contacts", "unsigned", "status", "--json")
+    assert code == 0 and json.loads(out) == {"refuse_unsigned": True, "default": True}
+
+
+@pytest.mark.unsigned_refused_default
+def test_an_accepted_workspace_that_suddenly_sends_unsigned_is_not_valid(ws, run, rel, person):
+    accept(ws, PEER)
+    m = _plain()
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] not in handled_ids(ws)
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "not_valid" and c["not_valid"] == 1  # the signature may have been stripped
+
+
+@pytest.mark.unsigned_refused_default
+def test_phones_and_relay_made_messages_still_pass_unsigned_by_default(ws):
+    phone = "ph_iphone0001"
+    assert (
+        msgtrust.check_incoming(ws, _plain(frm=phone)).kind == "plain"
+    )  # a phone signs only after pairing again
+    read = {
+        "schema": "orch.msg/2",
+        "id": _mid(),
+        "from": phone,
+        "to": WS,
+        "kind": "state",
+        "subtype": "read",
+        "created_at": "2026-12-02T10:00:00Z",
+    }
+    assert msgtrust.check_incoming(ws, read).kind == "plain"  # a phone cannot sign v2 yet
+    hint = dict(_plain(frm="admin", type_="refresh-hint"), body={"version": 1})
+    assert msgtrust.check_incoming(ws, hint).kind == "plain"
+
+
+@pytest.mark.unsigned_refused_default
+def test_a_trust_list_from_before_gets_the_default(ws):
+    # a workspace whose list was written before this release keeps `signed_only: false` from the old default:
+    # nobody chose that, so the new default counts
+    msgtrust.check_incoming(ws, _plain(frm="ph_iphone0001"))  # writes the list
+    p = msgtrust._path(ws)
+    from orch import home as orch_home
+
+    st = json.loads(orch_home._read_guarded(p).decode())
+    st["signed_only"] = False
+    st.pop("signed_only_by", None)
+    orch_home._write_private(p, json.dumps(st))
+    assert msgtrust.refuse_unsigned(ws) is True
+    assert msgtrust.check_incoming(ws, _plain()).code == "missing_signature"
+
+
+@pytest.mark.unsigned_refused_default
+def test_a_person_lets_unsigned_in_again_or_refuses_phones_too(ws, run, person):
+    assert run("relay", "contacts", "unsigned", "allow")[0] == 0
+    assert msgtrust.check_incoming(ws, _plain()).kind == "plain"
+    code, out, _ = run("relay", "contacts", "unsigned", "status", "--json")
+    assert json.loads(out) == {"refuse_unsigned": False, "default": False}
+    assert run("relay", "contacts", "unsigned", "refuse")[0] == 0
+    assert msgtrust.check_incoming(ws, _plain(frm="ph_iphone0001")).code == "missing_signature"
+    assert msgtrust.check_incoming(ws, _plain()).code == "missing_signature"
+
+
+@pytest.mark.unsigned_refused_default
+def test_only_a_person_changes_the_default(ws, run):
+    code, _, err = run("relay", "contacts", "unsigned", "allow")
+    assert code != 0  # a helper (no terminal) cannot open the door
+    assert msgtrust.unsigned_choice(ws) is None
