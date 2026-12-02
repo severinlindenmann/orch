@@ -12,7 +12,7 @@ from referencing import Registry, Resource
 from test_phone_proposal import PHONE, conn  # noqa: F401  (the fixture)
 from test_relay_client import PEER
 
-from orch import chatstate, commands, grants, msgtrust, relay, tickets
+from orch import chatstate, commands, grants, msgsig, msgtrust, relay, tickets
 
 CHAT = "c_00000000000000aa"
 OTHER_CHAT = "c_00000000000000bb"
@@ -110,7 +110,24 @@ def _states(rel, sub="item"):
     for m in out:
         _valid(m)
         assert m["to"] == "phones" and m["from"] == WS and m["kind"] == "state"
+        # signed like every other message (ORCH-2743): the signed bytes are the message itself
+        signed = msgsig.read_strict_json(msgsig.b64url_decode_strict(m["envelope"]["signed"]))
+        assert signed == {k: v for k, v in m.items() if k != "envelope"}
     return out
+
+
+def test_a_commands_state_to_the_phones_is_signed_with_this_workspaces_key(proj, run, conn):  # noqa: F811
+    from test_chat_state_phone import _signed_as_sent
+
+    cmd = command("m_cmdsigned000001a")
+    _pull(proj, conn, cmd)
+    commands.sync(proj)
+    _pull(proj, conn, decision("m_decidesigned001a", cmd, "always"))
+    commands.sync(proj)
+    sent = _states(conn) + _states(conn, "grant")
+    assert {m["subtype"] for m in sent} == {"item", "grant"}
+    for m in sent:
+        _signed_as_sent(proj, m)
 
 
 def _values(rel, cmd):
