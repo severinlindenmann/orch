@@ -123,9 +123,19 @@ Admin commands talk to the running server's admin port; they read the admin toke
 ```
 orch-publish admin workspaces list
 orch-publish admin workspaces remove <id> --dry-run   # then without --dry-run: its files and apps go with it
+orch-publish admin apps move <name> <workspace id> --dry-run   # then without --dry-run
 ```
 Publish has no groups (they live on the relay). `GET /admin/api/workspaces/<id>/removal` answers
 `removes: {files, apps}` (a separate route, so an older server answers 404 instead of deleting).
+
+`apps move` gives an app to another workspace (ORCH-2844). Its name, code, data folder and variables stay where they
+are (all are keyed by the app's name) and it is not restarted. The receiving workspace needs the apps right, and the
+public right when the app opens without a link on the internet. The old workspace no longer lists, changes or redeploys
+it; its private view link stops (the new workspace makes a new one: `orch publish settings <name> --new-token`) and an
+open private-network app gets a new `~<key>` address. The server logs one line `app moved to another workspace`.
+An app with its own host name answers nothing there until `ORCH_PUBLISH_APP_HOSTS` names the new workspace and the
+server restarted; the command prints the exact line to write. Routes: `GET /admin/api/apps/<name>/move?to=<id>`
+(preview, changes nothing) and `POST /admin/api/apps/<name>/move` with `{"to": "<id>"}`.
 
 When the private network is down, the admin reaches the admin page through an ssh port forward, as for the relay
 (`docs/relay.md`, "When the private network is down"), with port 8411:

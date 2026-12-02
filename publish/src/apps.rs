@@ -898,6 +898,85 @@ pub async fn remove(st: &State, name: &str) {
     let _ = db::delete_app(&st.db.lock().unwrap(), name);
 }
 
+/// Hands an app to another workspace (admin only, ORCH-2844). Its name, code, data and variables stay where
+/// they are: all of them are keyed by the app's name, not its workspace. What the old workspace held stops:
+/// the private view link (the new workspace makes a new one) and the open private-network address (a new cap).
+/// An operator host name (ORCH_PUBLISH_APP_HOSTS) names the workspace, so the answer gives the exact line
+/// to change; until then the host answers nothing. `apply = false` only says what would happen.
+pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult<Value> {
+    let _g = if apply {
+        Some(st.app_lock.lock().await)
+    } else {
+        None
+    };
+    let (a, from, dest) = {
+        let c = st.db.lock().unwrap();
+        let a = db::get_app(&c, name)?.ok_or_else(|| ApiError::not_found("No such app."))?;
+        let dest = db::get_workspace(&c, to)?
+            .ok_or_else(|| ApiError::not_found("No such workspace to move the app to."))?;
+        let from = db::get_workspace(&c, &a.workspace)?;
+        (a, from, dest)
+    };
+    if a.workspace == dest.id {
+        return Err(ApiError::conflict(
+            "The app already belongs to that workspace.",
+        ));
+    }
+    if !dest.rights.apps {
+        return Err(ApiError::forbidden(
+            "That workspace may not have apps. Give it the apps right first.",
+        ));
+    }
+    // the same rule as a deploy: an app open to everyone on the internet needs the public right
+    if a.reach != "private" && a.public && !dest.rights.public {
+        return Err(ApiError::forbidden(
+            "That workspace may not make public apps. Give it the public right first.",
+        ));
+    }
+    let hosts: Vec<Value> = st
+        .cfg
+        .app_hosts
+        .iter()
+        .filter(|h| h.app == a.name)
+        .map(|h| {
+            json!({
+                "host": h.host,
+                "line_now": format!("{}={}@{}", h.host, h.app, h.workspace),
+                "line_after": format!("{}={}@{}", h.host, h.app, dest.id),
+                "ready": h.workspace == dest.id,
+            })
+        })
+        .collect();
+    let link_reset = !a.public && a.view_token_hash.as_deref().is_some_and(|h| !h.is_empty());
+    let open_address_reset = a.public && a.reach == "private";
+    let out = json!({
+        "name": a.name,
+        "from": a.workspace,
+        "from_name": from.map(|w| w.name).unwrap_or_default(),
+        "to": dest.id,
+        "to_name": dest.name,
+        "dry_run": !apply,
+        "keeps": ["name", "code", "data", "variables", "reach", "expiry"],
+        "link_reset": link_reset,
+        "open_address_reset": open_address_reset,
+        "hosts": hosts,
+    });
+    if !apply {
+        return Ok(out);
+    }
+    let row = AppRow {
+        workspace: dest.id.clone(),
+        // the old workspace's private link stops; the new one asks for a new link
+        view_token_hash: None,
+        cap_nonce: util::rand_token("", 16),
+        updated_at: util::now(),
+        ..a.clone()
+    };
+    db::put_app(&st.db.lock().unwrap(), &row, &util::now())?;
+    tracing::info!(app = %a.name, from = %a.workspace, to = %dest.id, "app moved to another workspace (admin)");
+    Ok(out)
+}
+
 /// Container mode, before the listeners start: removes leftover step containers and containers of
 /// apps that are not in the database (this instance only).
 pub async fn startup_sweep(st: &State) {

@@ -48,6 +48,10 @@ pub fn router(st: State) -> Router {
         .route("/admin/api/apps/:name/restart", post(app_restart))
         .route("/admin/api/apps/:name/stop", post(app_stop))
         .route("/admin/api/apps/:name", delete(app_delete))
+        .route(
+            "/admin/api/apps/:name/move",
+            get(app_move_preview).post(app_move),
+        )
         .with_state(st)
 }
 
@@ -453,4 +457,32 @@ async fn app_delete(
     let _g = st.app_lock.lock().await;
     apps::remove(&st, &n).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct MoveTo {
+    to: String,
+}
+
+/// What moving an app to another workspace would do. A separate GET route, so an older server answers 404
+/// instead of moving.
+async fn app_move_preview(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+    Query(q): Query<MoveTo>,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    apps::move_to(&st, &n, &q.to, false).await.map(Json)
+}
+
+/// Move an app to another workspace: name, code, data and variables kept (ORCH-2844).
+async fn app_move(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+    Json(b): Json<MoveTo>,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    apps::move_to(&st, &n, &b.to, true).await.map(Json)
 }
