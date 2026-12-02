@@ -70,6 +70,14 @@ One transcription at a time (the model uses all its threads); 4 more may wait, t
 pieces of about 5 minutes cut at a quiet moment, and a short voice memo goes between two pieces. Per token: a
 per-minute limit (default 30) and at most 4 open jobs. All stored recordings together: 2 GB.
 
+## Memory when idle
+
+After 5 minutes with no call and no waiting or running job the service drops the speech model and is back to about
+20 MB; the next call or job loads it again and waits in the same line (about 2 s when the file is in the disk cache,
+about 10 s from a cold disk, measured with the 1.1 GB Swiss German model). `GET /v1/health` says `model_loaded`
+and never loads it. `ORCH_TRANSCRIPTION_IDLE_MINUTES` changes the time; `0` keeps the model loaded. The service
+loads the model once at start, so a broken model file shows at once.
+
 ## Tests
 
 `cargo test` in `transcription/`: the API, sign-in and jobs with a fake engine; the real engine with the tiny Whisper
