@@ -84,7 +84,8 @@ def test_read_on_the_dashboard_goes_to_the_phones_once(proj, run, conn, shared):
     assert m["chat"] == chatstate.chat_id(WS, tid) and m["ticket"]["id"] == tid
     assert m["state"]["read_up_to"] == 2 and m["state"]["reader"] == chatstate.PERSON
     assert set(m) <= {"schema", "id", "from", "to", "chat", "ticket", "created_at", "kind", "subtype"} | {
-        "state"
+        "state",
+        "envelope",
     }
     assert chatstate.sync(proj) == []  # nothing new read: nothing sent
     _say(proj, tid, "Line 3", "2026-11-30T09:05:00+00:00")
@@ -92,6 +93,46 @@ def test_read_on_the_dashboard_goes_to_the_phones_once(proj, run, conn, shared):
     ticketchats.mark_read(proj, tid, chatstate.READER)
     assert chatstate.sync(proj) == [tid]
     assert [m["state"]["read_up_to"] for m in _reads(conn)] == [2, 3]
+
+
+def _signed_as_sent(proj, m):
+    """The read mark's envelope checks out with this workspace's own key and says exactly the message."""
+    from orch import msgsig, signkey
+
+    env = m["envelope"]
+    pub = signkey.public_key(proj)
+    assert env["key_id"] == msgsig.key_id(pub)
+    data = msgsig.b64url_decode_strict(env["signed"])
+    sig = msgsig.b64url_decode_strict(env["sig"])
+    assert msgsig.verify_raw(pub, msgsig.signature_input("msg", data), sig)
+    assert msgsig.read_strict_json(data) == {k: v for k, v in m.items() if k != "envelope"}
+
+
+def test_a_read_mark_to_the_phones_is_signed(proj, run, conn, shared):  # noqa: F811
+    # ORCH-2743: a relay with signed messages only refused every read mark ("The message is not signed.")
+    tid = _chat(proj, run)
+    ticketchats.mark_read(proj, tid, chatstate.READER)
+    assert chatstate.sync(proj) == [tid]
+    [m] = _reads(conn)
+    _signed_as_sent(proj, m)
+
+
+def test_a_relay_that_refuses_unsigned_takes_the_read_mark(proj, run, conn, shared):  # noqa: F811
+    refused = []
+
+    def strict(meth, q, raw):
+        body = json.loads(raw)
+        if "envelope" not in body:  # the relay's signed messages only (relay-api.md, signgate.rs)
+            refused.append(body)
+            return 422, {"error": "missing_signature", "message": "The message is not signed."}
+        conn.sent.append(body)
+        return 201, {"id": body["id"]}
+
+    conn.routes.insert(0, ("POST", "/v1/messages", strict))
+    tid = _chat(proj, run)
+    ticketchats.mark_read(proj, tid, chatstate.READER)
+    assert chatstate.sync(proj) == [tid]
+    assert refused == [] and len(_reads(conn)) == 1
 
 
 def test_the_relay_inbox_pull_sends_it(proj, run, conn, shared):  # noqa: F811

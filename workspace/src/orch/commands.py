@@ -663,7 +663,7 @@ def sync(root: Path, now: float | None = None) -> list[str]:
     if not stop:
         for what, ident, msg in todo[:SEND_MAX]:
             try:
-                relay._api(root, "POST", "/v1/messages", msg)
+                relay.post_v2(root, msg)
             except Refused as e:
                 status = getattr(e, "status", None)
                 if not (

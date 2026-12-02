@@ -71,6 +71,21 @@ def _api(root: Path, method: str, path: str, body=None, timeout: float = 60, nam
             scan_outgoing(root, body, "request")
         else:
             raise Refused("orch can only send text or a file here, so nothing was sent.")
+    return _call(root, method, path, body, timeout)
+
+
+def post_v2(root: Path, msg: dict):
+    """Post one `orch.msg/2` message (a read mark, a command's state to the phones) signed like every other
+    message (ORCH-2743): a relay with signed messages only refuses one without its envelope. The message is
+    scanned as written; the envelope then only repeats it in base64 (its random signature bytes are no
+    secret to scan)."""
+    from orch import msgtrust
+
+    scan_outgoing(root, msg, "request")
+    return _call(root, "POST", "/v1/messages", msgtrust.seal_v2(root, msg), 60)
+
+
+def _call(root: Path, method: str, path: str, body, timeout: float):
     cfg = _cfg(root)
     try:
         return net.call_json(method, cfg["url"] + path, net.auth_headers(cfg), body, timeout)
