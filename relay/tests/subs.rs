@@ -1686,3 +1686,41 @@ mod v2 {
         assert_eq!(st, 404, "format 2 events carry no files");
     }
 }
+
+#[tokio::test]
+async fn v2_state_of_an_item_from_before_the_subscriber_is_not_an_event() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let q = json!({"schema": "orch.msg/2", "id": mid(), "from": a.id, "to": "person", "chat": "c_secondserver0001",
+        "created_at": "2026-12-02T09:00:00Z", "kind": "request", "subtype": "question", "seq": 1,
+        "ticket": {"id": "t_nm391q", "key": "ORCH-2535", "owner": a.id},
+        "summary": "Plan ready. Start work?", "request": {"options": [{"id": "start", "label": "Start work"}, {"id": "change", "label": "Change"}],
+            "respondents": ["human:owner"], "question_id": "q1"}});
+    assert_eq!(
+        t.call(&a, "POST", "/v1/messages", Some(q.clone())).await.0,
+        201
+    );
+    // the subscriber is made later (its creation time is in whole seconds: move the question back)
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE messages SET stored_at=stored_at-10 WHERE id=?1",
+            [q["id"].as_str().unwrap()],
+        )
+        .unwrap();
+    let s = add_sub(
+        &t,
+        json!({"name": "Bot", "workspaces": [a.id], "format": 2}),
+    )
+    .await;
+    let st = json!({"schema": "orch.msg/2", "id": mid(), "from": a.id, "to": "person", "chat": "c_secondserver0001",
+        "created_at": "2026-12-02T09:00:00Z", "kind": "state", "subtype": "item", "reply_to": q["id"],
+        "state": {"of": q["id"], "value": "expired", "where": "workspace", "by": "human:workspace", "rev": 1,
+            "at": "2026-12-02T09:00:00Z"}});
+    let (code, v) = t.call(&a, "POST", "/v1/messages", Some(st)).await;
+    assert_eq!(code, 201, "{v}");
+    let (_, v) = events(&t, &s, "").await;
+    assert!(ids(&v).is_empty(), "{v}");
+}

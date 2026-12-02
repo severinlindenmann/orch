@@ -552,10 +552,17 @@ fn event_v2(
     let mut cc = json!({"message": msg, "receives": receives,
         "workspace_name": store::ws_name(c, &m.from).unwrap_or_default()});
     if msg["kind"] == "state" && msg["subtype"] == "item" {
-        if let Some(of) = msg["state"]["of"].as_str() {
-            if let Some(it) = msgv2::stored(c, key, of)? {
-                cc["of_kind"] = it["kind"].clone();
-            }
+        // the state of an item this subscriber could have seen only: still stored, and stored after it was made
+        // (as for v1 answers); an unknown item gives no event, so no switch is skipped
+        let of = msg["state"]["of"].as_str().unwrap_or("");
+        let seen: Option<i64> = c
+            .query_row("SELECT stored_at FROM messages WHERE id=?1", [of], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        match (seen, msgv2::stored(c, key, of)?) {
+            (Some(at), Some(it)) if at >= s.created_at => cc["of_kind"] = it["kind"].clone(),
+            _ => return Ok(None),
         }
     }
     let e = fanout::ms_sub_event(&cc);
