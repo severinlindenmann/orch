@@ -80,12 +80,18 @@ pub fn set_limits(c: &Connection, v: &Value) -> Result<Limits, String> {
             None => {}
             Some(n) => match n.as_i64().filter(|n| (1..=MAX_DAYS).contains(n)) {
                 Some(n) => *slot = n,
-                None => return Err(format!("`{k}` is a whole number of days from 1 to {MAX_DAYS}.")),
+                None => {
+                    return Err(format!(
+                        "`{k}` is a whole number of days from 1 to {MAX_DAYS}."
+                    ))
+                }
             },
         }
     }
-    let raw = serde_json::to_vec(&json!({"phone_days": l.phone_days, "workspace_days": l.workspace_days}))
-        .unwrap_or_default();
+    let raw = serde_json::to_vec(
+        &json!({"phone_days": l.phone_days, "workspace_days": l.workspace_days}),
+    )
+    .unwrap_or_default();
     c.execute(
         "INSERT INTO settings(k,v) VALUES(?1,?2) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
         params![SETTING, raw],
@@ -189,7 +195,7 @@ pub fn unlinked(c: &Connection, ws: &str) -> bool {
 pub fn unlinked_refusal(c: &Connection, ws: &str) -> String {
     let name = store::ws_name(c, ws).unwrap_or_else(|| ws.to_string());
     format!(
-        "{name} was unlinked from the relay after a long time without contact, so nothing is kept for it. Ask the admin to link it again (relay admin > Workspaces > New token)."
+        "{name} was unlinked from the relay after a long time without contact, so nothing is kept for it. Ask the admin to link it again: in the relay admin, open it and choose Replace access key."
     )
 }
 
@@ -283,6 +289,9 @@ pub struct Swept {
     pub pushes: Vec<(bool, String, Value)>,
 }
 
+/// (id, name, last contact or added, warned at, push token, sandbox, paired)
+type PhoneRow = (String, String, i64, Option<i64>, Option<String>, bool, bool);
+
 /// One look at `at`: warn what is close to its limit, remove what passed it after a full warning.
 pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
     let l = limits(c);
@@ -290,7 +299,7 @@ pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
     let mut hint: Vec<String> = vec![];
     // phones and browsers
     let plim = l.phone_days * DAY;
-    let rows: Vec<(String, String, i64, Option<i64>, Option<String>, bool, bool)> = c
+    let rows: Vec<PhoneRow> = c
         .prepare(
             "SELECT id,name,MAX(COALESCE(last_seen,0),created_at),idle_warned_at,apns_token,sandbox<>0,
                 token_hash IS NOT NULL FROM phones",
@@ -302,7 +311,10 @@ pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
     for (pid, name, base, warned, apns, sandbox, paired) in rows {
         match warned {
             None if at >= base + plim - warn_secs(plim) => {
-                c.execute("UPDATE phones SET idle_warned_at=?2 WHERE id=?1", params![pid, at])?;
+                c.execute(
+                    "UPDATE phones SET idle_warned_at=?2 WHERE id=?1",
+                    params![pid, at],
+                )?;
                 let u = until(base, Some(at), plim, at);
                 if let (Some(tok), true) = (apns, paired) {
                     let body = format!(
@@ -335,7 +347,10 @@ pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
     for (ws, base, warned) in rows {
         match warned {
             None if at >= base + wlim - warn_secs(wlim) => {
-                c.execute("UPDATE workspaces SET idle_warned_at=?2 WHERE id=?1", params![ws, at])?;
+                c.execute(
+                    "UPDATE workspaces SET idle_warned_at=?2 WHERE id=?1",
+                    params![ws, at],
+                )?;
                 hint.extend(store::related(c, &ws));
                 out.warned_workspaces.push(ws);
             }
