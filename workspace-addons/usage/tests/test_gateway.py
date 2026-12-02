@@ -1,0 +1,263 @@
+"""A model gateway account (ORCH-2795, gateway.py): set up from the CLI with the token on stdin (never a word on the
+command line, never in accounts.json), picked like any other account (order, kinds of work, limits), and checked
+with one tiny message. Against a local stand-in that answers like the Databricks AI Gateway."""
+
+import io
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from conftest import jrun
+
+from orch_usage import gateway, routing, store
+
+TOKEN = "dapi" + "0123456789abcdef" * 2  # the shape of a Databricks token; made up
+ENDPOINTS = ["gw-sonnet-4-5", "gw-haiku-4-5", "gw-opus-4-5", "gw-opus-4"]
+
+
+class StandIn:
+    def __init__(self):
+        self.seen = []
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _ok(self):
+                return self.headers.get("Authorization") == "Bearer " + TOKEN
+
+            def do_GET(self):
+                outer.seen.append(("GET", self.path))
+                if not self._ok():
+                    return self._send(401, {})
+                self._send(200, {"endpoints": [{"name": n} for n in ENDPOINTS]})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                outer.seen.append(("POST", self.path, body.get("model")))
+                if not self._ok():
+                    return self._send(401, {})
+                if body.get("model") not in ENDPOINTS:
+                    return self._send(404, {})
+                self._send(200, {"type": "message", "model": body["model"], "content": []})
+
+            def _send(self, code, obj):
+                data = json.dumps(obj).encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.host = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def standin():
+    s = StandIn()
+    yield s
+    s.close()
+
+
+def _key_store_here(monkeypatch):
+    """TEST-ONLY (as the core's tests/conftest.py _legacy_trust): the workspace sits in pytest's temp folder, which
+    the real pairing refuses for a key store; its orch home is the test's ORCH_HOME (isolated_orch_home)."""
+    import os
+    from pathlib import Path
+
+    from orch import home as orch_home
+    from orch import winacl
+
+    def test_home(root):
+        home = Path(os.environ["ORCH_HOME"])
+        home.mkdir(parents=True, exist_ok=True)
+        os.chmod(home, 0o700)
+        winacl.allow_home(home)
+        return home
+
+    monkeypatch.setattr(orch_home, "guarded_home", test_home)
+
+
+@pytest.fixture
+def setup(cli, ws, standin, monkeypatch, no_switcher):
+    monkeypatch.setattr("orch.tickets.agent_tool", lambda: None)  # a person in a terminal, not a helper
+    _key_store_here(monkeypatch)
+
+    def go(label="Databricks EU", token=TOKEN, *extra):
+        monkeypatch.setattr("sys.stdin", io.StringIO(token + "\n"))
+        return cli("gateway", label, "--url", standin.host, "--token", "-", "--json", *extra)
+
+    return go
+
+
+def _helper_tool(ws):
+    return gateway.tool(ws)
+
+
+def req(ws, **kw):
+    tool = _helper_tool(ws)
+    return {
+        "schema": "orch.before-start/1",
+        "ticket": "t_aaaaaa",
+        "key": "X-1",
+        "title": "Some work",
+        "parent": None,
+        "manager": False,
+        "chat": False,
+        "ext": {},
+        "by": "agent:automation",
+        "mode": None,
+        "agent": "main-tool",
+        "agents": ["main-tool", tool],
+        "model": None,
+        "chosen": {"agent": False, "model": False},
+        **kw,
+    }
+
+
+def test_the_gateway_is_set_up_with_the_token_in_the_key_store_only(setup, ws, standin):
+    from orch import keystore
+
+    code, out, err = setup()
+    assert code == 0, err
+    data = json.loads(out)
+    acc = data["account"]
+    assert data["added"] is True and data["check"]["ok"] is True
+    assert acc["provider"] == "databricks" and acc["type"] == "api-key" and acc["tool"] == _helper_tool(ws)
+    assert acc["gateway"] == {"keyname": "usage-gateway-" + acc["id"][2:]}
+    # the key store holds the address, the token and the newest model of each family the workspace lists
+    from orch import gateway as core
+
+    cfg = core.read(ws, acc["gateway"]["keyname"])
+    assert cfg["url"] == standin.host + "/ai-gateway/anthropic" and cfg["token"] == TOKEN
+    assert cfg["models"] == {"opus": "gw-opus-4-5", "sonnet": "gw-sonnet-4-5", "haiku": "gw-haiku-4-5"}
+    assert cfg["headers"] == {"x-databricks-use-coding-agent-mode": "true"}
+    assert any(r["name"] == acc["gateway"]["keyname"] for r in keystore.list_keys(ws))
+    # Usage's own files: never the token or the address
+    for p in store.usage_dir(ws).iterdir():
+        if p.is_file():
+            text = p.read_text(encoding="utf-8", errors="replace")
+            assert TOKEN not in text and "127.0.0.1" not in text, p
+    assert TOKEN not in out + err
+    assert ("POST", "/ai-gateway/anthropic/v1/messages", "gw-haiku-4-5") in standin.seen
+
+
+def test_the_token_is_never_taken_from_the_command_line(setup, cli, ws, standin):
+    code, _, err = cli("gateway", "Databricks EU", "--url", standin.host, "--token", TOKEN)
+    assert code == 2 and "Never put the token on the command line" in err and TOKEN not in err
+    assert not store.load(ws)["accounts"]
+
+
+def test_a_helper_cannot_set_up_a_gateway(setup, monkeypatch):
+    monkeypatch.setenv("ORCH_RUN", "r_1")
+    code, out, _ = setup()
+    assert code == 2 and "A person sets up a gateway" in out
+
+
+def test_a_wrong_token_is_saved_and_the_check_says_what_to_do(setup, ws):
+    code, out, _ = setup(
+        "Databricks EU", "dapi" + "f" * 32, "--opus", "gw-opus-4-5", "--haiku", "gw-haiku-4-5"
+    )
+    assert code == 0
+    r = json.loads(out)["check"]
+    assert r["ok"] is False and "refused the token (401)" in r["fact"] and r["next"]
+
+
+def test_without_a_model_list_the_person_names_the_models(setup, ws):
+    code, out, _ = setup("Databricks EU", "dapi" + "f" * 32)  # the list is refused with this token
+    assert code == 2 and "Name them: --opus" in out
+    assert not store.load(ws)["accounts"]  # nothing half saved
+
+
+def test_setting_it_again_keeps_the_account_and_changes_the_key(setup, ws, cli, monkeypatch):
+    from orch import gateway as core
+
+    setup()
+    code, out, _ = setup("Databricks EU", TOKEN, "--sonnet", "gw-sonnet-4-5")
+    assert code == 0 and json.loads(out)["added"] is False
+    accs = store.load(ws)["accounts"]
+    assert len(accs) == 1
+    assert core.read(ws, accs[0]["gateway"]["keyname"])["models"]["sonnet"] == "gw-sonnet-4-5"
+
+
+def test_check_says_whether_each_gateway_answers(setup, cli, ws, standin):
+    code, out, _ = cli("check", "--json")
+    assert code == 0 and json.loads(out)["checks"] == []
+    setup()
+    code, out, _ = cli("check")
+    assert code == 0 and out.startswith("ok       Databricks EU: 127.0.0.1 answers with gw-haiku-4-5.")
+    standin.close()
+    code, out, _ = cli("check", "Databricks EU")
+    assert code == 3 and "problem  Databricks EU: 127.0.0.1 could not be reached" in out
+
+
+# ---------------------------------------------------------------- picked like the other accounts
+
+
+def test_usage_picks_the_gateway_by_its_place_and_names_its_key(setup, ws):
+    setup()
+    acc = store.load(ws)["accounts"][0]
+    ans = routing.decide(ws, req(ws))
+    assert ans == {
+        "go": True,
+        "account": "Databricks EU",
+        "agent": _helper_tool(ws),
+        "keyname": acc["gateway"]["keyname"],
+        "say": "Runs on Databricks EU for Helpers.",
+    }
+    ans = routing.decide(ws, req(ws, model="fable"))
+    assert ans["model"] == "opus"  # the gateway names opus, sonnet and haiku
+
+
+def test_the_gateway_only_serves_its_kinds_of_work_and_stops_at_its_limit(setup, ws, cli):
+    setup("Databricks EU", TOKEN, "--for", "reviews", "--limit", "$5")
+    assert "keyname" not in routing.decide(ws, req(ws))  # Helpers: not allowed on it
+    crew = {"factory": {"role": "crew", "order": "t_bbbbbb", "task": "x", "crew_role": "reviewer"}}
+    assert "keyname" in routing.decide(ws, req(ws, ext=crew))
+    log = ws / ".orch" / "run" / "helper-spend.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(json.dumps({"t": store.now(), "id": "r:1", "account": "Databricks EU", "usd": 5.2}) + "\n")
+    ans = routing.decide(ws, req(ws, ext=crew))
+    assert ans["go"] is False and "Databricks EU reached $5 (month)" in ans["why"]
+    listed = jrun(cli, "list")[1]["accounts"][0]
+    assert listed["use"]["month"]["spent"] == 5.2  # the spend of helper runs on it counts in Usage
+
+
+def test_a_gateway_set_up_in_another_workspace_is_not_picked_here(setup, ws, monkeypatch):
+    from orch import keystore
+
+    setup()
+    name = store.load(ws)["accounts"][0]["gateway"]["keyname"]
+    keystore.remove(ws, name)  # as in a workspace whose key store does not hold it
+    assert "keyname" not in routing.decide(ws, req(ws))
+
+
+def test_a_switched_off_gateway_is_not_picked(setup, ws, cli):
+    setup()
+    assert cli("off", "Databricks EU")[0] == 0
+    assert "keyname" not in routing.decide(ws, req(ws))
+
+
+def test_a_gateway_account_without_its_key_name_cannot_be_read(ws, no_switcher, cli):
+    jrun(cli, "list")
+    p = store.usage_dir(ws) / "accounts.json"
+    bad = {
+        "id": "a_gw0001",
+        "label": "Broken",
+        "type": "api-key",
+        "provider": "databricks",
+        "tool": "x",
+        "gateway": {"keyname": "../x"},
+        "on": True,
+        "order": 1,
+        "rule": store.empty_rule(),
+    }
+    p.write_text(json.dumps({"schema": store.SCHEMA, "accounts": [bad]}))
+    assert store.load(ws)["unreadable"] == 1

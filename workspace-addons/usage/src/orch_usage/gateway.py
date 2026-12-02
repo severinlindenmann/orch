@@ -18,7 +18,9 @@ from pathlib import Path
 from . import store
 
 PROVIDER = "databricks"
-ANTHROPIC_PATH = "/ai-gateway/anthropic"  # Databricks AI Gateway: the Anthropic Messages API for coding agents
+ANTHROPIC_PATH = (
+    "/ai-gateway/anthropic"  # Databricks AI Gateway: the Anthropic Messages API for coding agents
+)
 HEADERS = {"x-databricks-use-coding-agent-mode": "true"}  # Databricks' own setup for coding agents sends it
 
 
@@ -39,7 +41,9 @@ def base_url(workspace: str) -> str:
     try:
         p = urllib.parse.urlsplit(s)
     except ValueError:
-        raise store.Refused("The workspace address is not a web address, like https://adb-123.azuredatabricks.net.") from None
+        raise store.Refused(
+            "The workspace address is not a web address, like https://adb-123.azuredatabricks.net."
+        ) from None
     if not p.hostname:
         raise store.Refused("Give the workspace address, like https://adb-123.azuredatabricks.net.")
     path = p.path.rstrip("/")
@@ -199,6 +203,10 @@ def check(root: Path, a: dict) -> dict:
     try:
         cfg = core.read(root, a["gateway"]["keyname"])
     except _core_refused() as e:
-        return {**out, "fact": str(e), "next": f'Set it up again: orch usage gateway "{a["label"]}" --url <address>'}
+        return {
+            **out,
+            "fact": str(e),
+            "next": f'Set it up again: orch usage gateway "{a["label"]}" --url <address>',
+        }
     r = core.check(cfg)
     return {**out, "ok": r["ok"], "fact": r["fact"], "next": r["next"]}

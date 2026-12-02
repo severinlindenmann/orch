@@ -1083,7 +1083,9 @@ def add_gateway(
         raise Refused("That gateway cannot be saved. Try again.")
     gone = next((a for a in accounts if a.get("removed") and a["label"].lower() == label.lower()), None)
     if gone:
-        raise Refused(f"'{gone['label']}' was removed. Bring it back: orch usage restore \"{gone['label']}\".")
+        raise Refused(
+            f"'{gone['label']}' was removed. Bring it back: orch usage restore \"{gone['label']}\"."
+        )
     if any(a["label"].lower() == label.lower() for a in accounts):
         raise Refused(f"An account called '{label}' is already listed.")
     limits = [{"value": limit, "unit": "$", "period": "month"}] if limit is not None else []

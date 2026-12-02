@@ -39,7 +39,13 @@ class StandIn:
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
-                outer.seen.append({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
+                outer.seen.append(
+                    {
+                        "path": self.path,
+                        "headers": {k.lower(): v for k, v in self.headers.items()},
+                        "body": body,
+                    }
+                )
                 if self.headers.get("Authorization") != "Bearer " + TOKEN:
                     return self._send(401, {"error_code": "UNAUTHENTICATED", "message": "Invalid token"})
                 if not self.path.endswith("/ai-gateway/anthropic/v1/messages"):
@@ -63,7 +69,13 @@ class StandIn:
                     return self._send(401, {"error_code": "UNAUTHENTICATED"})
                 if self.path != "/api/2.0/serving-endpoints":
                     return self._send(404, {"error_code": "NOT_FOUND"})
-                names = ["gw-claude-sonnet-4", "gw-claude-sonnet-4-5", "gw-claude-haiku-4-5", "gw-llama-3", "bad name"]
+                names = [
+                    "gw-claude-sonnet-4",
+                    "gw-claude-sonnet-4-5",
+                    "gw-claude-haiku-4-5",
+                    "gw-llama-3",
+                    "bad name",
+                ]
                 self._send(200, {"endpoints": [{"name": n} for n in names]})
 
             def _send(self, code, obj):
@@ -170,9 +182,16 @@ def test_claude_gets_the_gateway_as_its_own_settings_and_no_other_sign_in():
     assert env["ANTHROPIC_BASE_URL"] == "https://gw.example.test/ai-gateway/anthropic"
     assert env["ANTHROPIC_AUTH_TOKEN"] == TOKEN
     assert env["ANTHROPIC_DEFAULT_OPUS_MODEL"] == "gw-claude-opus"
-    assert env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "gw-claude-haiku"  # subagents on haiku use the gateway's name
+    assert (
+        env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "gw-claude-haiku"
+    )  # subagents on haiku use the gateway's name
     assert env["ANTHROPIC_CUSTOM_HEADERS"] == "x-databricks-use-coding-agent-mode: true"
-    for gone in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_MODEL", "CLAUDE_CODE_USE_BEDROCK"):
+    for gone in (
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "ANTHROPIC_MODEL",
+        "CLAUDE_CODE_USE_BEDROCK",
+    ):
         assert gone not in env
     assert [k for k, v in env.items() if TOKEN in v] == ["ANTHROPIC_AUTH_TOKEN"]
 
@@ -358,7 +377,11 @@ def test_an_answer_with_a_keyname_is_passed_on_with_its_account(monkeypatch, pro
     ans = {"go": True, "account": "Databricks EU", "keyname": "usage-gateway-abc123", "say": "Runs on it."}
     monkeypatch.setattr(startask, "_ask", lambda *a: ans)
     out, notes = startask.ask(proj, tid, "agent:automation", None, "claude", False)
-    assert out["key"] == "usage-gateway-abc123" and out["account"] == "Databricks EU" and out["why"] == "Runs on it."
+    assert (
+        out["key"] == "usage-gateway-abc123"
+        and out["account"] == "Databricks EU"
+        and out["why"] == "Runs on it."
+    )
     monkeypatch.setattr(startask, "_ask", lambda *a: {**ans, "keyname": "../../etc"})
     assert "key" not in startask.ask(proj, tid, "agent:automation", None, "claude", False)[0]
 
@@ -371,7 +394,12 @@ def test_a_picked_gateway_start_runs_through_it_even_from_inside_a_helper(gw_ws,
     monkeypatch.setattr(
         startask,
         "_ask",
-        lambda *a: {"go": True, "account": "Databricks EU", "keyname": "usage-gateway-abc123", "say": "Runs on it."},
+        lambda *a: {
+            "go": True,
+            "account": "Databricks EU",
+            "keyname": "usage-gateway-abc123",
+            "say": "Runs on it.",
+        },
     )
     monkeypatch.setenv("ORCH_TICKET", "t_parent")  # as inside a helper
     rec = runs.start(root, tid, "agent:claude", agent="claude")
@@ -386,7 +414,9 @@ def test_a_picked_key_that_is_not_here_starts_as_usual_with_a_note(gw_ws, monkey
     tid = tickets.create(root, "Sub task", "human:t")["id"]
     monkeypatch.setattr(startask, "askers", lambda r: {"usage": {"run": "x"}})
     monkeypatch.setattr(
-        startask, "_ask", lambda *a: {"go": True, "account": "Databricks EU", "keyname": "usage-gateway-zzzzzz"}
+        startask,
+        "_ask",
+        lambda *a: {"go": True, "account": "Databricks EU", "keyname": "usage-gateway-zzzzzz"},
     )
     picked: dict = {}
     notes: list = []

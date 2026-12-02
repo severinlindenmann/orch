@@ -726,6 +726,8 @@ def run(args) -> int:
         else:
             print(ans["why"])
         return 0 if ans["go"] else 3
+    if cmd == "check":
+        return _check_cmd(args, root)
     who = _actor(args.by)
     if cmd == "spent":  # a credit skill reports what one call cost; the amount left counts down from it
         a = find_credit(store.load(root)["accounts"], args.account, args.provider)
@@ -744,8 +746,6 @@ def run(args) -> int:
         return _whole_file_cmd(args, root, who)
     if cmd == "gateway":
         return _gateway_cmd(args, root, who)
-    if cmd == "check":
-        return _check_cmd(args, root)
     tz, at = when.zone(root), _now()
     end_words = getattr(args, "end", None) or getattr(args, "when", None)
     reset, wants_reset = None, when.is_reset(end_words)
@@ -900,7 +900,9 @@ def _token(args) -> str | None:
     """The gateway token: from stdin with `--token -`, or typed (hidden) in a terminal. Never a word on the command
     line: it would stay in the shell's history and the process list."""
     if args.token is not None and args.token != "-":
-        raise Refused("Never put the token on the command line. Pipe it in with --token - or leave --token out to type it.")
+        raise Refused(
+            "Never put the token on the command line. Pipe it in with --token - or leave --token out to type it."
+        )
     if args.token == "-":
         return sys.stdin.read(8192).strip() or None
     if sys.stdin.isatty():
@@ -934,8 +936,7 @@ def _gateway_cmd(args, root: Path, who: str) -> int:
     result = {k: v for k, v in a.items() if k != "source"}
     text = (
         f"{a['label']} {'added' if added else 'set again'}: {_rule_text(a['rule'])}, place {a['order']}."
-        + f"
-{'Works' if r['ok'] else 'Does not work yet'}: {r['fact']}"
+        + f"\n{'Works' if r['ok'] else 'Does not work yet'}: {r['fact']}"
         + (f" {r['next']}" if r.get("next") else "")
     )
     nxt = SAVED + " Helpers start on it by its place in the order; check it again with: orch usage check"
@@ -957,7 +958,8 @@ def _check_cmd(args, root: Path) -> int:
             "No gateway is set up.\nNext: orch usage gateway <name> --url <workspace address>",
         )
     text = "\n".join(
-        f"{'ok     ' if r['ok'] else 'problem'}  {r['account']}: {r['fact']}" + (f" {r['next']}" if r["next"] else "")
+        f"{'ok     ' if r['ok'] else 'problem'}  {r['account']}: {r['fact']}"
+        + (f" {r['next']}" if r["next"] else "")
         for r in rows
     )
     bad = [r for r in rows if not r["ok"]]
@@ -1244,11 +1246,15 @@ def main(argv=None) -> int:
     s = p("gateway", "Add a model gateway (Databricks AI Gateway) helpers run through, or set it again")
     s.add_argument("label", help="what to call it on the page, e.g. 'Databricks EU'")
     s.add_argument("--url", help="the Databricks workspace address, e.g. https://adb-123.azuredatabricks.net")
-    s.add_argument("--token", help="- to read the token from stdin (leave it out to type it; never the token here)")
+    s.add_argument(
+        "--token", help="- to read the token from stdin (leave it out to type it; never the token here)"
+    )
     s.add_argument("--opus", help="the gateway's name for Opus (default: the newest the workspace lists)")
     s.add_argument("--sonnet", help="the gateway's name for Sonnet (default: the newest the workspace lists)")
     s.add_argument("--haiku", help="the gateway's name for Haiku (default: the newest the workspace lists)")
-    s.add_argument("--for", dest="kinds", nargs="+", help="the kinds of work it is used for (default: every kind)")
+    s.add_argument(
+        "--for", dest="kinds", nargs="+", help="the kinds of work it is used for (default: every kind)"
+    )
     s.add_argument("--limit", help="a monthly limit in dollars, e.g. $100")
     s.add_argument("--first", action="store_true", help="use it first")
     s.add_argument("--by", help=BY)

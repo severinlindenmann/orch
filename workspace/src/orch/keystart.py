@@ -246,7 +246,9 @@ def handoff(root: Path, run: str, tid: str, name: str, credit: dict, env: dict, 
     return Handoff(out, (r,), value, r, w)
 
 
-def _gateway_handoff(root: Path, run: str, tid: str, name: str, credit: dict, env: dict, program: str) -> Handoff:
+def _gateway_handoff(
+    root: Path, run: str, tid: str, name: str, credit: dict, env: dict, program: str
+) -> Handoff:
     """A gateway start: the address, token and model names in the helper process's environment only (the way
     the gateway's own setup for this tool does it); the wrapper's own environment never holds them."""
     from orch import gateway

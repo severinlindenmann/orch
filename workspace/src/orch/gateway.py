@@ -88,9 +88,7 @@ def parse(value: object) -> dict:
     ):
         raise Refused("The gateway key has no usable token. Set the gateway up again.")
     raw = d.get("models") if isinstance(d.get("models"), dict) else {}
-    models = {
-        k: v for k, v in raw.items() if k in MODELS and isinstance(v, str) and MODEL_RE.match(v)
-    }
+    models = {k: v for k, v in raw.items() if k in MODELS and isinstance(v, str) and MODEL_RE.match(v)}
     if not models:
         raise Refused("The gateway key names no model. Set the gateway up again with its model names.")
     rawh = d.get("headers") if isinstance(d.get("headers"), dict) else {}
@@ -160,7 +158,9 @@ def models(base_url: str, token: str, timeout: float = TIMEOUT, opener=None) -> 
     `GET <host>/api/2.0/serving-endpoints`): per family the newest endpoint whose name has the family's word.
     {} when the list cannot be read (the person then names them)."""
     p = urllib.parse.urlsplit(base_url)
-    req = urllib.request.Request(urllib.parse.urlunsplit((p.scheme, p.netloc, "/api/2.0/serving-endpoints", "", "")))
+    req = urllib.request.Request(
+        urllib.parse.urlunsplit((p.scheme, p.netloc, "/api/2.0/serving-endpoints", "", ""))
+    )
     req.add_header("Authorization", "Bearer " + token)
     try:
         with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
@@ -205,7 +205,12 @@ def spec(adapter: dict) -> dict | None:
         return None
     env_re = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
     url_env, token_env = s.get("url_env"), s.get("token_env")
-    if not (isinstance(url_env, str) and env_re.match(url_env) and isinstance(token_env, str) and env_re.match(token_env)):
+    if not (
+        isinstance(url_env, str)
+        and env_re.match(url_env)
+        and isinstance(token_env, str)
+        and env_re.match(token_env)
+    ):
         return None
     models_env = s.get("models_env") or {}
     if not isinstance(models_env, dict) or not all(
@@ -217,7 +222,9 @@ def spec(adapter: dict) -> dict | None:
         return None
     sets = s.get("set") or {}
     drop = s.get("drop") or []
-    if not isinstance(sets, dict) or not all(env_re.match(str(k)) and isinstance(v, str) for k, v in sets.items()):
+    if not isinstance(sets, dict) or not all(
+        env_re.match(str(k)) and isinstance(v, str) for k, v in sets.items()
+    ):
         return None
     if not isinstance(drop, list) or not all(isinstance(d, str) and env_re.match(d) for d in drop):
         return None
