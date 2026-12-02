@@ -223,13 +223,25 @@ the right for the action (a grant with the phone as sender); otherwise the works
 person the card with **Allow this phone** (once or always) instead of a dead end. Phone answers and decisions keep
 `client_id` and first-answer-wins.
 
-**How the workspace does it** (ORCH-2622, `workspace/src/orch/commands.py`): it takes `make_ticket` and `start_ticket`
-(`open_chat` is not listed yet, so it is not offered). The execution record (§6.4) is written first; a live grant
+**How the workspace does it** (ORCH-2622, `workspace/src/orch/commands.py`): it takes `open_chat` (ORCH-2678),
+`make_ticket` and `start_ticket`. The execution record (§6.4) is written first; a live grant
 that covers the command lets it run, otherwise the person gets the card they know (Allow this task / Always allow
 tasks from … in this chat / Decline; for a phone "Your phone … wants to …" and "this phone"). Always from the
 dashboard is for this chat; a phone's decision may carry the scope its card showed under More… (this chat, this
 ticket, the whole workspace), which counts only for that person's own Always. The phones get the command's state
-(`open` while it waits, then as §6.2) and every Always given or taken back.
+(`open` while it waits, then as §6.2) and every Always given or taken back; a workspace that sent the command gets
+the same `state` `item` messages (ORCH-2678; one that does not read v2 state yet refuses them and keeps its v1
+receipts).
+
+**open_chat** (ORCH-2678, ORCH-2814): without `command.ticket` it is **New chat**: once allowed, the target makes a
+ticket (its chat is the new chat, titled "From <sender>: <title>") and adds the `members`. With `command.ticket` (an
+open ticket of the target) it is **Add to this chat**: the target, as the chat's host, adds the `members` to that
+ticket's chat with the same rule as every Add (connected both ways for text, at most 8). orch does both itself as
+soon as the command is allowed (no helper picks it up) and ends the command `finished`, or `failed` with the reason
+when a workspace could not join the chat it was asked into. The card says "Allow this chat" / "Always allow chats
+from …" / "Decline". There is no separate invite: a pair both ways is the member's standing acceptance of a chat
+from its host (chat-groups.md); a workspace that is not connected both ways cannot join, and the reason says to ask
+the admin.
 
 ### 5.8 Webhooks
 - **In**: each webhook is its own sender (`webhook:wh_…`), authenticated by its secret address and, where the service
@@ -308,8 +320,8 @@ A ticket chat a workspace hosts (ORCH-2596): `chat` = `c_` + the first 16 hex ch
 the order written, so `read_up_to` = the number of chat lines read. The workspace sends its person's dashboard mark to
 `phones` with `reader: "human:workspace"` (a phone takes it as its own person's) once it grew; a phone's mark moves the
 dashboard's forward, never back and never past the last line. The workspace lists
-`msg: {versions: [1, 2], actions: [make_ticket, start_ticket]}` (ORCH-2622: it reads `state`, these two commands and
-their decisions as v2; every other kind reaches it as v1). Phones and relays that answer `422` (they read only
+`msg: {versions: [1, 2], actions: [open_chat, make_ticket, start_ticket]}` (ORCH-2622, ORCH-2678: it reads `state`,
+these three commands and their decisions as v2; every other kind reaches it as v1). Phones and relays that answer `422` (they read only
 v1) get no mark for an hour; the newest one goes after that.
 
 ### 6.4 Retries never act twice

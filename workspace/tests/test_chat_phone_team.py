@@ -89,17 +89,13 @@ def _notes_to_phone(rel, mid_):
     ]
 
 
-def test_the_phone_hears_that_the_workspace_was_added_once(proj, run, rel, host):
-    """ORCH-2814: the phone that asked gets the result as a note on its Add (reply_to = its text), once."""
+def test_an_add_that_worked_needs_no_note(proj, run, rel, host):
+    """ORCH-2814: the phones hear it through the group's member_added (one line in the chat, not two)."""
     m = team_text(host, HOME, i=11)
     inbox(run, rel, m)
-    notes = _notes_to_phone(rel, m["id"])
-    assert len(notes) == 1 and notes[0]["body"]["text"].startswith("Added ")
-    assert notes[0]["ticket"] == host
-    all_contract_clean(rel)
-    rel.sent.clear()
-    inbox(run, rel, team_text(host, HOME, i=11))
     assert not _notes_to_phone(rel, m["id"])
+    added = [x for x in rel.sent if (x["body"].get("group_event") or {}).get("kind") == "member_added"]
+    assert "phones" in {x["to"] for x in added}
 
 
 def test_the_phone_hears_why_a_workspace_could_not_be_added(proj, run, rel, host):
@@ -107,10 +103,13 @@ def test_the_phone_hears_why_a_workspace_could_not_be_added(proj, run, rel, host
     m = team_text(host, "ws_stranger01", i=12)
     inbox(run, rel, m)
     notes = _notes_to_phone(rel, m["id"])
-    assert len(notes) == 1
+    assert len(notes) == 1 and notes[0]["ticket"] == host
     text = notes[0]["body"]["text"]
     assert text.startswith("Could not add ") and "Ask the admin" in text
     all_contract_clean(rel)
+    rel.sent.clear()
+    inbox(run, rel, team_text(host, "ws_stranger01", i=12))  # the same text again: told once
+    assert not _notes_to_phone(rel, m["id"])
 
 
 def test_the_phone_hears_when_the_workspace_is_already_in(proj, run, rel, host):

@@ -3155,19 +3155,20 @@ def phone_team(root: Path, tid: str, msg: dict, by: str) -> dict | None:
 
 def _team_reply(root: Path, tid: str, msg: dict, ws: str, out: dict) -> None:
     """ORCH-2814: the phone that asked hears what came of its Add, once (a note with reply_to = its text):
-    added, already in this chat, or why not with what to do. Before, a refusal stayed in this workspace's
-    history and the phone showed "Adding…" until it gave up."""
+    why not with what to do, or that it is already in this chat. Before, a refusal stayed in this
+    workspace's history and the phone showed "Adding…" until it gave up. An Add that worked needs no note:
+    the phones get the group's `member_added` like every Add."""
     from orch import relay
 
+    if out.get("added"):
+        return
     st = relay._v3_state(root)
     done = st["team_told"] if isinstance(st.get("team_told"), list) else []
     if msg["id"] in done:
         return
     e = _entry(root, ws) or {}
     name = _line(e.get("name") or "That workspace", 60) or "That workspace"
-    if out.get("added"):
-        text = f"Added {name} to this chat."
-    elif out.get("error"):
+    if out.get("error"):
         text = f"Could not add {name}: {clean_untrusted(str(out['error']), 240)}"
     else:
         text = f"{name} is already in this chat."
