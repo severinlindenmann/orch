@@ -831,7 +831,9 @@ def _ticket_parsers(sub, common):
     x.add_argument("field", metavar="ADDON.FIELD")
     x.add_argument("value", help="the new value (empty clears it)")
     x.add_argument("--if-revision", type=int, metavar="N", help="refused when the ticket changed meanwhile")
-    x = t.add_parser("summary", parents=[common], help="where things stand, one or two sentences")
+    x = t.add_parser(
+        "summary", parents=[common], help="where things stand, one or two sentences, at most 200 characters"
+    )
     x.add_argument("id")
     x.add_argument("text")
     x = t.add_parser("outcome", parents=[common], help="what changed and why, for the Notes page")
