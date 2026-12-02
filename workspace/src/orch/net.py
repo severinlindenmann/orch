@@ -305,8 +305,32 @@ def load_service(root: Path, name: str) -> dict:
     return cfg
 
 
+_VERSION: list[str] = []
+
+
+def orch_version_header() -> str:
+    """This install's version as `orch --version` names it, without "orch " ("33", "develop b2f532fb"):
+    sent as X-Orch-Version so the relay admin page can show it (ORCH-2820). Read once per process; plain
+    printable text only, never an error."""
+    if not _VERSION:
+        try:
+            from orch import updateinfo
+
+            label = updateinfo.current_label(with_build=False)
+        except Exception:  # noqa: BLE001 - best effort: the call goes on without a known version
+            label = ""
+        text = "".join(ch for ch in label.removeprefix("orch ") if " " <= ch <= "~").strip()[:60]
+        _VERSION.append(text)
+    return _VERSION[0]
+
+
+def _with_version(hdrs: dict) -> dict:
+    v = orch_version_header()
+    return {**hdrs, "X-Orch-Version": v} if v else hdrs
+
+
 def auth_headers(cfg: dict) -> dict:
-    return {"X-Orch-Workspace": cfg["workspace"], "Authorization": f"Bearer {cfg['token']}"}
+    return _with_version({"X-Orch-Workspace": cfg["workspace"], "Authorization": f"Bearer {cfg['token']}"})
 
 
 def connect_service(root: Path, name: str, skill: str, url: str, workspace: str, token: str, prefix: str):
@@ -320,7 +344,7 @@ def connect_service(root: Path, name: str, skill: str, url: str, workspace: str,
     sk = root / ".agents" / "skills" / "orch"
     if not (harness.is_link(sk) or sk.is_dir()):  # a link is not traversed (WinError 448, #438)
         init_mod.init(root)
-    hdrs = {"X-Orch-Workspace": workspace, "Authorization": f"Bearer {token}"}
+    hdrs = _with_version({"X-Orch-Workspace": workspace, "Authorization": f"Bearer {token}"})
     _, who = call_json("GET", url + "/v1/whoami", hdrs, timeout=30)
     write_json(secrets_dir(root) / f"{name}.json", {"url": url, "workspace": workspace, "token": token}, True)
     skills.ensure_gitignore(root)  # the skill and AGENTS block come from `orch addon add <name>`
