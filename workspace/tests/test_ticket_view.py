@@ -517,8 +517,8 @@ def test_no_second_result_when_the_agent_sent_one(proj, run, new_ticket, conn):
 
 
 def test_every_finished_ticket_pushes_a_result(proj, run, new_ticket, conn):
-    """D3 (ORCH-2833): no Mobile mode, no channel choice: a ticket that moves to Review sends its result to all
-    the person's devices, followed or not."""
+    """D3 (ORCH-2833): no Mobile mode, no channel choice: a ticket that moves to Review sends its result to
+    all the person's devices, followed or not."""
     tid = new_ticket("Nobody follows me")
     assert phone_view.sync(proj) == []  # first look: only remembered
     _review(proj, tid)
