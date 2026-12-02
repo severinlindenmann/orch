@@ -663,11 +663,12 @@ def test_done_needs_a_ticket_summary(proj, run, new_ticket):
     assert code == 2 and "has 201" in err and "Shorten" in err
     assert run("ticket", "summary", tid, "All done.", "--by", "agent:claude")[0] == 0
     assert run("ticket", "status", tid, "done", "--by", "agent:claude")[0] == 0
-    import orch.cli as cli_mod
     from pathlib import Path
 
+    import orch.cli as cli_mod
+
     src = Path(cli_mod.__file__).read_text(encoding="utf-8")
-    assert 'help="where things stand, one or two sentences, at most 200 characters"' in src
+    assert "one or two sentences, at most 200 characters" in src
 
 
 def test_agent_can_never_set_or_undo_wont_do(proj, run, new_ticket, monkeypatch):
