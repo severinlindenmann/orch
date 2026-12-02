@@ -12,6 +12,7 @@ final class LocalSnapshotTests: XCTestCase {
         let name = "snap-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: name)!; defaults.removePersistentDomain(forName: name)
         defaults.set(true, forKey: AppModel.installedMarkerKey)
+        defaults.set(false, forKey: AppModel.signedOnlyKey)   // the sample rows carry no envelope (ORCH-2764: on by default)
         Keychain.save(Credentials(relay: URL(string: "https://relay.test")!, phoneId: phone, token: "orn_snap", phoneName: "Test"))
     }
     override func tearDown() {
