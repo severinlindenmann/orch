@@ -2901,6 +2901,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
 # so the options are made per question (allow_options); old answers (Allow once, Always, Ignore, No) count.
 ALLOW_OPTIONS = ("Allow this task", "Always allow tasks from {peer}", "Decline")
 _ALWAYS_PREFIX = "always allow tasks from "
+_ALWAYS_CHATS = "always allow chats from "  # New chat and Add to this chat (open_chat, ORCH-2678)
 
 
 def allow_options(peer: str) -> list[str]:
@@ -2913,10 +2914,11 @@ def allow_choice(answer) -> str | None:
     from orch import chat_groups
 
     text = " ".join(str(answer or "").split()).casefold()
-    if text == "allow this task":
+    if text in ("allow this task", "allow this chat"):  # chat: an open_chat's card (commands.options)
         return "once"
-    if text.startswith(_ALWAYS_PREFIX) and len(text) > len(_ALWAYS_PREFIX):
-        return "always"
+    for pre in (_ALWAYS_PREFIX, _ALWAYS_CHATS):
+        if text.startswith(pre) and len(text) > len(pre):
+            return "always"
     if text == "decline":
         return "no"
     return chat_groups.parse_allow_answer(answer)
@@ -4026,6 +4028,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
             and f"{m.get('from')}/{f.stem}" not in seen(root)
         ):
             pending.append(m)
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+        from orch import commands
+
+        commands.run_allowed(root)  # an open_chat allowed since the last pull (on the dashboard or phone)
     out = []
     for m in sorted(
         pending,
@@ -4212,6 +4218,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                 "allowed": _allowed_or_made(root, m),
             }
         )
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+        from orch import commands
+
+        commands.run_allowed(root)  # an open_chat an Always let in with this pull: orch does it now
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         ask_no_answer(root)  # last: an answer that came with this pull is counted first
     return out
@@ -5227,6 +5237,8 @@ def done(root: Path, mid: str) -> dict:
             elif tid is None and v2:
                 # put aside while it waited: its card closes on the phones too
                 commands.note(root, msg, "refused", where="workspace", reason="Put aside in the workspace")
+            if v2 and commands.is_open_chat(root, msg):
+                commands.open_chat_done(root, msg, tid)  # orch adds the members itself (ORCH-2678)
             res["ticket"] = tid
         _mark_seen(root, mid)
         return res
@@ -5249,10 +5261,14 @@ def _ticket_for(root: Path, msg: dict) -> str:
             if (atid := _allow_ticket(root, msg["id"])) is not None and atid != on:
                 _merge_allow(root, atid, on, by)
             said = " ".join(clean_untrusted(str(b.get("title") or ""), 200).split()) or "a task"
+            line = f"{peer} asked to start this: {said}"
+            if commands.is_open_chat(root, msg):  # Add to this chat (ORCH-2814)
+                who = commands._names(root, (commands.record(root, msg) or {}).get("members") or [])
+                line = f"{peer} asked to add {who or 'a workspace'} to this chat"
             tickets.apply_op(
                 root,
                 on,
-                lambda tk: tickets.add_history(tk, by, f"{peer} asked to start this: {said}"[:300], "relay"),
+                lambda tk: tickets.add_history(tk, by, line[:300], "relay"),
                 by=by,
             )
             more = [*t.get("ext", {}).get("relay", {}).get("messages", []), msg["id"]]

@@ -1356,7 +1356,8 @@ def _connected(root: Path, ws: str, need: tuple[str, ...] = ("text",)) -> dict:
     cs, af = e.get("can_send") or {}, e.get("accepts_from") or {}
     if not (cs.get("text") and af.get("text")):
         raise Refused(
-            f"{e.get('name') or ws} is not connected both ways for text, so it can't join the group."
+            f"{e.get('name') or ws} is not connected both ways for text, so it can't join the group. "
+            "Ask the admin to let both workspaces send texts to each other."
         )
     for k in need:
         if k != "text" and not cs.get(k):
@@ -3142,12 +3143,40 @@ def phone_team(root: Path, tid: str, msg: dict, by: str) -> dict | None:
     if not (isinstance(ws, str) and WS_RE.fullmatch(ws)):
         return None
     try:
-        return add_member(root, tid, ws, by)
+        out = add_member(root, tid, ws, by)
     except Refused as e:
         # In the chat, so the person sees why on the phone and the computer.
         why = clean_untrusted(str(e), 200)
         _history(root, tid, "agent:relay", f"Could not add the workspace: {why}", chat=True)
-        return {"added": False, "error": str(e)}
+        out = {"added": False, "ws": ws, "error": str(e)}
+    _team_reply(root, tid, msg, ws, out)
+    return out
+
+
+def _team_reply(root: Path, tid: str, msg: dict, ws: str, out: dict) -> None:
+    """ORCH-2814: the phone that asked hears what came of its Add, once (a note with reply_to = its text):
+    why not with what to do, or that it is already in this chat. Before, a refusal stayed in this
+    workspace's history and the phone showed "Adding…" until it gave up. An Add that worked needs no note:
+    the phones get the group's `member_added` like every Add."""
+    from orch import relay
+
+    if out.get("added"):
+        return
+    st = relay._v3_state(root)
+    done = st["team_told"] if isinstance(st.get("team_told"), list) else []
+    if msg["id"] in done:
+        return
+    e = _entry(root, ws) or {}
+    name = _line(e.get("name") or "That workspace", 60) or "That workspace"
+    if out.get("error"):
+        text = f"Could not add {name}: {clean_untrusted(str(out['error']), 240)}"
+    else:
+        text = f"{name} is already in this chat."
+    done.append(msg["id"])
+    st["team_told"] = done[-200:]
+    relay._v3_save(root, st)  # first: never twice
+    with contextlib.suppress(Refused, OSError):
+        relay.send_text(root, msg["from"], text, tid, "note", msg["id"])
 
 
 # ---- member side ----------------------------------------------------------------------------------------

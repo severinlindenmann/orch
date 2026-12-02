@@ -1044,22 +1044,46 @@ final class AppModel {
     static func teamKey(_ workspace: String, _ ticket: String) -> String { workspace + "|" + ticket }
 
     /// The person's Add in a ticket chat: a text with the choice to the ticket's workspace, which adds the workspace
-    /// (only one it may add) and sends the change to the phones. Returns false when it could not be asked; an older relay
-    /// drops the choice (no `team: true` in the reply), then the text stands alone and the app says so.
+    /// (only one it may add) and sends the change to the phones. The text carries the phone's envelope like every other
+    /// send (ORCH-2814: it went without one, so a workspace or relay that takes only texts with an envelope dropped it).
+    /// The phone then waits a few seconds for the outcome: the new member in the chat's list, or the workspace's note
+    /// on this text saying why it could not add it. `nil` = it could not be asked (the error is in `message`); an older relay drops the choice (no
+    /// `team: true` in the reply), then the text stands alone and the app says so.
     @discardableResult
-    func addToTicketChat(workspace: String, ticket: String, add: Workspace) async -> Bool {
-        let request = SendRequest(to: workspace, clientId: UUID().uuidString.lowercased(),
+    func addToTicketChat(workspace: String, ticket: String, add: Workspace, waitTries: Int = 6) async -> TeamAddOutcome? {
+        var request = SendRequest(to: workspace, clientId: UUID().uuidString.lowercased(),
                                   text: TeamChatRules.addText(WorkspaceAlias.name(for: add)), ticket: ticket,
                                   team: TeamChoice(add: add.id))
         do {
             try request.validate()
+            request.envelope = MessageSigner.envelope(forText: request, phoneId: credentials?.phoneId)
             let receipt = try await client.send(request)
             await refresh(quiet: true)
-            guard receipt.team == true else { message = TeamChatRules.notReady; announcement = message; return false }
-            teamAsked[Self.teamKey(workspace, ticket), default: [:]][add.id] = Date()
+            guard receipt.team == true else { message = TeamChatRules.notReady; announcement = message; return nil }
+            let key = Self.teamKey(workspace, ticket)
+            teamAsked[key, default: [:]][add.id] = Date()
             message = nil
-            return true
-        } catch { handle(error); return false }
+            for i in 0..<max(waitTries, 1) {
+                if i > 0 { try? await Task.sleep(for: .milliseconds(700)); await refresh(quiet: true) }
+                let group = TeamChatRules.group(in: groups.groups, workspace: workspace, ticket: ticket)
+                let members = TeamChatRules.members(group, workspace: workspace, workspaceName: self.workspace(workspace)?.displayName ?? "")
+                let note = teamNote(replyingTo: receipt.id, from: workspace)
+                switch TeamChatRules.outcome(add: add.id, members: members, note: note) {
+                case .asked: continue
+                case .refused(let why):
+                    teamAsked[key]?[add.id] = nil   // it can be picked again at once
+                    announcement = why
+                    return .refused(why)
+                case let other: return other
+                }
+            }
+            return .asked
+        } catch { handle(error); return nil }
+    }
+    /// The ticket's workspace's note on the person's Add text (ORCH-2814), newest first.
+    func teamNote(replyingTo id: String, from workspace: String) -> String? {
+        // the note, not the "Got it" ack every phone text gets with the same reply_to
+        messages.first { $0.message.replyTo == id && $0.message.from == workspace && $0.message.body.update?.kind == "note" }?.message.body.text
     }
 
     /// Asks the workspace to leave Mobile mode; the banner goes once its next heartbeat says so.
