@@ -7,6 +7,8 @@ address. Schema `orch.usage/1`:
     {"schema": "orch.usage/1", "accounts": [{
         "id": "a_xxxxxx", "label": "...", "type": "subscription|api-key|helper-tool", "provider": "...",
         "source": {"reader": "cswap", "key": "c_..."},          # how a reader finds it; never a secret
+        "tool": "<helper tool>", "gateway": {"keyname": "..."},  # optional: a model gateway (gateway.py): the
+                                                                 # key-store NAME of its address and token
         "on": true, "order": 1,
         "rule": {"limits": [{"value": 95, "unit": "%", "period": "5h"}], "for": [], "ends": null,
                  "model": "small" | "first",                     # optional: which model its kinds may use
@@ -190,7 +192,24 @@ def _check_account(a) -> bool:
         return False
     if a.get("removed") is not None and not isinstance(a["removed"], bool):
         return False
+    if a.get("gateway") is not None and not _check_gateway(a):
+        return False
     return _check_rule(a.get("rule")) and (a.get("prev") is None or _check_rule(a["prev"]))
+
+
+_KEYNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # a key-store name (orch.keystore.NAME_RE)
+
+
+def _check_gateway(a: dict) -> bool:
+    """A model gateway account (ORCH-2795, gateway.py): an API credit whose helper tool runs through the gateway
+    kept under `keyname` in the workspace's key store. Only that name here: never the address or the token."""
+    g = a["gateway"]
+    return (
+        a.get("type") == "api-key"
+        and isinstance(g, dict)
+        and bool(_KEYNAME.fullmatch(str(g.get("keyname", ""))))
+        and isinstance(a.get("tool"), str)
+    )
 
 
 def load(root: Path) -> dict:
@@ -911,7 +930,7 @@ def set_model(a: dict, rows: list[dict], who: str, model: str | None, end: str |
 # ---------------------------------------------------------------- one money limit over several accounts
 
 
-PROVIDER_WORDS = {"anthropic": "Anthropic", "openai": "OpenAI"}
+PROVIDER_WORDS = {"anthropic": "Anthropic", "openai": "OpenAI", "databricks": "Databricks"}
 
 
 def provider_words(provider: str) -> str:
@@ -1037,6 +1056,55 @@ def add_account(
     accounts.append(a)
     _renumber(accounts)
     rows.append(_line(who, "account added", a, None, {"label": label, "order": a["order"]}))
+    return a
+
+
+def add_gateway(
+    accounts: list[dict],
+    rows: list[dict],
+    who: str,
+    *,
+    label: str,
+    provider: str,
+    keyname: str,
+    spend_log: str,
+    tool: str,
+    kinds: list[str] | None = None,
+    limit: float | None = None,
+    first: bool = False,
+) -> dict:
+    """A model gateway account (an API credit its helper tool runs through, gateway.py). Its address and token are
+    in the key store under `keyname`; Usage keeps only that name, the label and where orch logs the spend of the
+    helper runs on it (keystart.py, `.orch/run/helper-spend.jsonl`, counted by the label)."""
+    label = (label or "").strip()
+    if not label or len(label) > 64 or _SECRETISH.search(label):
+        raise Refused("Give the gateway a short name (at most 64 letters) that is not a login or key.")
+    if not _PROVIDER.fullmatch(provider) or not _KEYNAME.fullmatch(keyname):
+        raise Refused("That gateway cannot be saved. Try again.")
+    gone = next((a for a in accounts if a.get("removed") and a["label"].lower() == label.lower()), None)
+    if gone:
+        raise Refused(
+            f"'{gone['label']}' was removed. Bring it back: orch usage restore \"{gone['label']}\"."
+        )
+    if any(a["label"].lower() == label.lower() for a in accounts):
+        raise Refused(f"An account called '{label}' is already listed.")
+    limits = [{"value": limit, "unit": "$", "period": "month"}] if limit is not None else []
+    a = {
+        "id": new_id(accounts),
+        "label": label,
+        "type": "api-key",
+        "provider": provider,
+        "source": {"reader": "spend-log", "path": spend_log, "name": label},
+        "on": True,
+        "order": 0 if first else len(accounts) + 1,
+        "rule": {"limits": limits, "for": [k for k in KINDS if k in (kinds or [])], "ends": None},
+        "prev": None,
+        "tool": tool,
+        "gateway": {"keyname": keyname},
+    }
+    accounts.append(a)
+    _renumber(accounts)
+    rows.append(_line(who, "gateway added", a, None, {"label": label, "order": a["order"]}))
     return a
 
 

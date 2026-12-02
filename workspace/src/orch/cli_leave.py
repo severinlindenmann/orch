@@ -312,6 +312,20 @@ def addon_checks(root: Path) -> list[dict]:
     return rows
 
 
+def gateway_checks(root: Path) -> list[dict]:
+    """ORCH-2795: each model gateway in this workspace's key store answers (one tiny message, gateway.py)."""
+    from orch import gateway
+
+    rows = []
+    for name in gateway.keys(root):
+        try:
+            r = gateway.check(gateway.read(root, name), timeout=8.0)
+        except Refused as e:
+            r = {"ok": False, "fact": str(e), "next": "Set the gateway up again."}
+        rows.append(_row(f"gateway {name}", r["ok"], f"Model gateway {name}: {r['fact']}", r.get("next")))
+    return rows
+
+
 def _import_fails(root: Path, module: str) -> str | None:
     """Import the add-on's package the way orch starts it (own process, -P), or None when it loads."""
     try:
@@ -370,6 +384,7 @@ def doctor(root: Path) -> dict:
     if (root / ".orch").is_dir():
         rows += ticket_file_checks(root)
         rows += addon_checks(root)
+        rows += gateway_checks(root)
     run_checks = []
     if (root / ".orch").is_dir():
         from orch import cli_diag
