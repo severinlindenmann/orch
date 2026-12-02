@@ -117,7 +117,11 @@ def connect(root: Path, url: str, workspace: str, token: str) -> tuple[dict, str
 
 
 def whoami(root: Path) -> dict:
-    return _api(root, "GET", "/v1/whoami")[1]
+    who = _api(root, "GET", "/v1/whoami")[1]
+    from orch import onesend
+
+    onesend.note_serves(root, who)  # what the relay serves (§12: send once to person, a chat or a workspace)
+    return who
 
 
 def whoami_quick(root: Path) -> dict:
@@ -763,11 +767,16 @@ def _message(
     scan_outgoing(root, {k: v for k, v in msg.items() if k != "body"})  # envelope fields too (#915)
     if _DRY_RUN.get():
         return {**msg, "dry_run": True}
-    from orch import msgtrust
+    from orch import msgtrust, onesend
 
-    sealed = msgtrust.seal_outgoing(root, msg)  # every message carries its envelope (ORCH-1202)
-    if type_ == "question" and isinstance(sealed.get("envelope"), dict):
-        _note_signed_question(root, msg["id"], sealed["envelope"])
+    out = onesend.wire(root, msg)  # §12.8: for the person's devices, once as orch.msg/2 to `person`
+    if out is not msg:
+        scan_outgoing(root, out)
+        sealed = onesend.signed(root, out)
+    else:
+        sealed = msgtrust.seal_outgoing(root, msg)  # every message carries its envelope (ORCH-1202)
+        if type_ == "question" and isinstance(sealed.get("envelope"), dict):
+            _note_signed_question(root, msg["id"], sealed["envelope"])
     raw = json.dumps(sealed).encode("utf-8")
     path = _write_outbox(root, msg["id"], raw)
     from orch import relay_view
@@ -1161,7 +1170,7 @@ def send_text(
     unless sender is "you" (the person, from the dashboard), via = helper for an agent, else dashboard.
     A plain text to another workspace carries body.via the same way (who wrote it, ORCH-2458).
     refs: cards for the History (local only, never on the wire)."""
-    from orch import chat, phone_view
+    from orch import chat, onesend, phone_view
 
     body: dict = {"text": text}
     scan_outgoing(root, {"text": text})  # also for the paths that only record locally first (proposal)
@@ -1213,7 +1222,10 @@ def send_text(
         note = "orch could not read the ticket or check the stored keys"
     # ORCH-2540: the keys of this workspace's shared links go only to ONE paired phone (`ph_…`): the relay
     # shows a send to all `phones` to the admin's subscribers too (relay-api.md), never a send to one phone
-    if tv and to.startswith("ph_"):
+    # §12 (D3): with the relay fanning out, the one item to `person` goes to the person's own devices only;
+    # subscriber events never carry a body (message-standard.md §12.7), so the keys ride in it, no copies
+    fanout = to_phone and onesend.serves(root)
+    if tv and (to.startswith("ph_") or fanout):
         tv = phone_view.with_link_keys(root, tv)
     if update and ticket and tv:
         mid = mid or new_id()  # the fallback reuses it: the relay drops a message it already stored
@@ -1282,7 +1294,7 @@ def send_text(
         phone_view.remember(root, ticket, to)
     sent_view = msg.get("body", {}).get("ticket_view")
     # a light view has no links; the update is sent already: a copy never fails it
-    if to == "phones" and update and ticket and sent_view and not isinstance(view, dict):
+    if to == "phones" and update and ticket and sent_view and not isinstance(view, dict) and not fanout:
         with contextlib.suppress(Refused, OSError, ValueError):
             _key_copies(root, ticket, body, sent_view)
     if general and not update and not sender == "you":
@@ -5500,6 +5512,9 @@ def refresh(root: Path) -> str:
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     _keep_policy(root, snap.get("policy"))
+    from orch import onesend
+
+    onesend.note_serves(root, snap)
     skillrender.refresh_skills(root)
     sync_phone_views(root)
     with locked(root):  # the refresh-hints waiting in the inbox are handled now

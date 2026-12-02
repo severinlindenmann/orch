@@ -435,13 +435,15 @@ def decide(root: Path, m: dict) -> str:
     """A phone's v2 decision on a waiting command: it answers the command's allow question as that phone's
     person (the same question a dashboard click answers; relay.apply_allow_answers then applies it with its
     own checks). Returns a plain note; bad input never raises."""
-    from orch import people, relay
+    from orch import onesend, people, relay
 
     dec = m.get("decision") if isinstance(m.get("decision"), dict) else {}
     try:
         by, who = _phone(root, m)
     except Refused as e:
         return f"a decision that is not used: {e}"
+    if (why := onesend.checked_decision(root, m)) is not None:
+        return why  # §12.3: an Allow runs nothing unless the device's signature checks here
     with lock(root):
         d = _load(root)
         recs = [r for r in d["runs"].values() if r.get("id") == m.get("reply_to")]
@@ -620,7 +622,7 @@ def _settle(root: Path, d: dict) -> None:
 def sync(root: Path, now: float | None = None) -> list[str]:
     """Tell the phones what changed: the state of each command and every Always given or taken back. Best
     effort, called on every relay pull; returns the ids told. Nothing is sent while the lock is held."""
-    from orch import addons, grants, relay
+    from orch import addons, grants, onesend, relay
 
     if "relay" not in addons.active(root):
         return []
@@ -663,7 +665,7 @@ def sync(root: Path, now: float | None = None) -> list[str]:
     if not stop:
         for what, ident, msg in todo[:SEND_MAX]:
             try:
-                relay._api(root, "POST", "/v1/messages", msg)
+                onesend.send(root, msg)  # §12.8: once to `person` when the relay fans out
             except Refused as e:
                 status = getattr(e, "status", None)
                 if not (
