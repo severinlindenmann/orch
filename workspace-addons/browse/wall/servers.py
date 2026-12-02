@@ -155,6 +155,12 @@ def _http(who: str, host: str, port: int, log, pages: dict | None):
         address_family = family
         allow_reuse_address = True
 
+        def server_bind(self):
+            # HTTPServer.server_bind asks the name server for the address's full name (getfqdn); in the test
+            # network that lookup can hang for seconds, so the self-check started before evil.test listened.
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = host, port
+
     srv = S((host, port), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
