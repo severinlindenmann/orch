@@ -42,4 +42,5 @@ markers = [
     "slow: starts a local server",
     "real_start_guard: keep the real adapters.check_start_folder (see conftest)",
     "real_bundle: keep the real bundled shipped add-on manifests (see conftest)",
+    "unsigned_refused_default: keep the shipped default that refuses unsigned messages from workspaces (see conftest)",
 ]

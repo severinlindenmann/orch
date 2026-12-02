@@ -23,9 +23,14 @@ The receiver is the decisive gate. It never trusts the relay's own check:
 - Everything lives in the guarded orch home (keys/<workspace>/trust.json and held/), outside the workspace
   folder, so no helper, sync or relay can change who is accepted. Seen ids are kept 30 days.
 
-`signed_only` is this computer's own switch (off until the cut-over, ORCH-1205). Off: an unsigned message
-still goes through as today; a signed one is checked all the same. On: an unsigned one is refused too. No
-relay flag or message can change it; only a person (`set_refuse_unsigned`).
+Signed only is on by default (ORCH-2764, the owner: signing is not an option). Every workspace, new or
+existing, refuses an unsigned message from another workspace: each one makes and registers its key by itself
+when it connects (ORCH-1200), so only an old peer still sends unsigned, and that is refused and counted on its
+contact as "needs an orch update", never as forged. Phones are let in unsigned by default for now: a phone
+has a key only after it paired again, and it cannot sign an `orch.msg/2` message yet. A person on this
+computer can refuse every unsigned message (`orch relay contacts unsigned refuse`, phones too) or let them
+in again (`allow`); that choice is kept with `signed_only_by`. No relay flag or message can change it; only a
+person (`set_refuse_unsigned`). What the relay itself makes (`RELAY_MADE_TYPES`) always goes through.
 """
 
 from __future__ import annotations
@@ -130,7 +135,7 @@ def _empty(root: Path | None = None) -> dict:
     return {
         "schema": SCHEMA,
         "floor_ms": _now_ms() if used else 0,
-        "signed_only": False,
+        "signed_only": False,  # read only once a person chose (signed_only_by); else the default
         "contacts": {},
         "seen": {},
         "refused": [],
@@ -179,11 +184,38 @@ def _contact(st: dict, peer: str) -> dict:
     return st["contacts"].setdefault(peer, {"keys": [], "not_valid": 0})
 
 
+# a refusal code in plain words, with what to do (orch relay contacts refused)
+REFUSED_WORDS = {"missing_signature": "unsigned: the sender needs an orch update"}
+
+# The shipped default (ORCH-2764). tests/conftest.py turns it off for the older tests that hand over unsigned
+# messages; the tests of the default turn it back on.
+SIGNED_ONLY_DEFAULT = True
+
+
+def _refuses_unsigned(st: dict, m: dict) -> bool:
+    """Whether an unsigned message `m` is refused here: what a person chose on this computer, else the default
+    (refused from a workspace; a phone is let in until phones sign everything)."""
+    if st.get("signed_only_by") is not None:
+        return bool(st.get("signed_only"))
+    return SIGNED_ONLY_DEFAULT and str(m.get("from", "")).startswith("ws_")
+
+
 def refuse_unsigned(root: Path) -> bool:
+    """True when unsigned messages from workspaces are refused (the default, or a person's choice)."""
     try:
-        return bool(_load(root).get("signed_only"))
+        st = _load(root)
     except Refused:
         return True  # a damaged list never opens the door
+    return _refuses_unsigned(st, {"from": "ws_"})
+
+
+def unsigned_choice(root: Path) -> bool | None:
+    """What a person chose on this computer (True refuse, False let in), or None: the default."""
+    try:
+        st = _load(root)
+    except Refused:
+        return True
+    return None if st.get("signed_only_by") is None else bool(st.get("signed_only"))
 
 
 def set_refuse_unsigned(root: Path, on: bool, by: str) -> dict:
@@ -475,6 +507,13 @@ def _refuse(st: dict, m: dict, code: str, peer: str | None = None) -> Verdict:
     if peer and peer != frm:
         rec["author"] = peer
     st["refused"] = [*st.get("refused", []), rec][-REFUSED_KEEP:]
+    if code == "missing_signature" and _PEER.fullmatch(who) and not _accepted(st, who):
+        # an old peer that does not sign yet (ORCH-2764): it needs an update, it forged nothing. A peer whose
+        # key was accepted and that suddenly sends unsigned stays Not valid (the signature may be stripped).
+        c = _contact(st, who)
+        c["unsigned"] = int(c.get("unsigned", 0)) + 1
+        c["last_unsigned"] = rec["at"]
+        return Verdict("refused", code, m, who)
     if code in NOT_VALID_CODES and _PEER.fullmatch(who):
         c = _contact(st, who)
         c["not_valid"] = int(c.get("not_valid", 0)) + 1
@@ -611,7 +650,7 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None) -> Verdict:
         if typ in RELAY_MADE_TYPES and env is None:
             return Verdict("plain", "relay_made", plain)
         if env is None:
-            if st.get("signed_only"):
+            if _refuses_unsigned(st, m):
                 return _refuse(st, m, "missing_signature")
             return Verdict("plain", "unsigned", plain)
         if not _PEER.fullmatch(frm):
@@ -936,6 +975,7 @@ def contacts(root: Path) -> list[dict]:
                 "state": state_of(st, peer, hint),
                 "held": counts.get(peer, 0),
                 "not_valid": int((st["contacts"].get(peer) or {}).get("not_valid", 0)),
+                "unsigned": int(c.get("unsigned", 0)),  # refused unsigned: it needs an update (ORCH-2764)
             }
         )
     return out
