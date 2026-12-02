@@ -133,6 +133,7 @@ def w4(e):
     check(rc == 2 and "evidence" in err.lower(), f"expected refusal, got rc={rc} {err!r}")
     d["checklist"][0]["evidence"] = [{"type": "note", "ref": "checked by hand"}]
     p.write_text(json.dumps(d))
+    e.orch(ws, "ticket", "summary", t, "W4 done.", by="agent:e2e")
     e.orch(ws, "ticket", "status", t, "done", by="agent:e2e")
     # an UNCHECKED item blocks done too; a dropped ticket is not affected
     t2 = e.orchj(ws, "ticket", "new", "W4 unchecked")["id"]
@@ -196,6 +197,7 @@ def w8(e):
     e.orch(ws, "check", "done", t, "c1", "--commit", "abc1234", by="agent:e2e")
     c = tload(ws, t)["checklist"]
     check(all(x["done"] and x["evidence"] for x in c), f"every item needs its evidence: {c}")
+    e.orch(ws, "ticket", "summary", t, "W8 done.", by="agent:e2e")
     e.orch(ws, "ticket", "status", t, "done", by="agent:e2e")
     st = tload(ws, t)["status"]  # an agent's finish goes to a person's review
     check(st in ("done", "review"), f"ticket must finish once every item has evidence: {st}")

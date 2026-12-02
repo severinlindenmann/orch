@@ -25,6 +25,7 @@ def proj(proj, monkeypatch):
 @pytest.mark.parametrize("path", ["status", "patch"])
 def test_agent_finish(proj, run, new_ticket, path):
     tid = new_ticket()
+    tickets.set_summary(proj, tid, "Finished.", "human:tester")
     args = (
         ("status", tid, "done")
         if path == "status"
@@ -89,6 +90,7 @@ def test_a_persons_done_on_a_fresh_workspace_is_saved(proj, run):
 
 def test_switch(proj, run, new_ticket):
     tid = new_ticket()
+    tickets.set_summary(proj, tid, "Finished.", "human:tester")
     assert not config.agents_may_finish(proj)
     assert run("config", "set", "workflow.agents_may_finish", "on")[0] == 0
     assert config.agents_may_finish(proj)
@@ -132,6 +134,7 @@ def test_patch_without_status_keeps_done(proj, new_ticket):
 @pytest.mark.parametrize("allowed", [False, True])
 def test_finish_with_proof(proj, run, new_ticket, patch, allowed):
     tid = new_ticket()
+    tickets.set_summary(proj, tid, "Finished.", "human:tester")
     run("check", "add", tid, "Test it")
     assert run("check", "done", tid, "c1", "--note", "Verified")[0] == 0
     config.set_agents_may_finish(proj, allowed, "human:tester")
@@ -145,6 +148,7 @@ def test_finish_with_proof(proj, run, new_ticket, patch, allowed):
 
 def test_actor_from_environment_and_explicit_override(proj, run, new_ticket, monkeypatch):
     tid = new_ticket()
+    tickets.set_summary(proj, tid, "Finished.", "human:tester")
     monkeypatch.setattr(tickets, "agent_tool", lambda: "generic")
     assert run("ticket", "status", tid, "done")[1].splitlines()[0] == tickets.REVIEW_MESSAGE
     assert tickets.load(proj, tid)["status"] == "review"
@@ -184,6 +188,7 @@ def test_list_order_and_closed_filter(proj, run, new_ticket):
 @pytest.mark.parametrize("allowed", [False, True])
 def test_status_history_uses_resolved_actor(proj, run, new_ticket, monkeypatch, path, status, allowed):
     tid = new_ticket()
+    tickets.set_summary(proj, tid, "Finished.", "human:tester")
     config.set_agents_may_finish(proj, allowed, "human:tester")
     before = tickets.load(proj, tid)
     monkeypatch.setenv("ORCH_AGENT", "generic")
