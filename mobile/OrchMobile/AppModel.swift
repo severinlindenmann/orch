@@ -1044,10 +1044,10 @@ final class AppModel {
     static func teamKey(_ workspace: String, _ ticket: String) -> String { workspace + "|" + ticket }
 
     /// The person's Add in a ticket chat: a text with the choice to the ticket's workspace, which adds the workspace
-    /// (only one it may add) and sends the change to the phones. The text is signed like every other send (ORCH-2814:
-    /// it went unsigned, so a workspace that takes only signed texts dropped it). The phone then waits a few seconds
-    /// for the outcome: the new member in the chat's list, or the workspace's note on this text saying why it could
-    /// not add it. `nil` = it could not be asked (the error is in `message`); an older relay drops the choice (no
+    /// (only one it may add) and sends the change to the phones. The text carries the phone's envelope like every other
+    /// send (ORCH-2814: it went without one, so a workspace or relay that takes only texts with an envelope dropped it).
+    /// The phone then waits a few seconds for the outcome: the new member in the chat's list, or the workspace's note
+    /// on this text saying why it could not add it. `nil` = it could not be asked (the error is in `message`); an older relay drops the choice (no
     /// `team: true` in the reply), then the text stands alone and the app says so.
     @discardableResult
     func addToTicketChat(workspace: String, ticket: String, add: Workspace, waitTries: Int = 6) async -> TeamAddOutcome? {
@@ -1056,9 +1056,7 @@ final class AppModel {
                                   team: TeamChoice(add: add.id))
         do {
             try request.validate()
-            if let phone = credentials?.phoneId, let key = PhoneKey.current() {
-                request.envelope = MessageSigner.sign(request, phoneId: phone, key: key) { _ in nil }
-            }
+            request.envelope = MessageSigner.envelope(forText: request, phoneId: credentials?.phoneId)
             let receipt = try await client.send(request)
             await refresh(quiet: true)
             guard receipt.team == true else { message = TeamChatRules.notReady; announcement = message; return nil }
