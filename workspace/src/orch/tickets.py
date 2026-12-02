@@ -1650,6 +1650,12 @@ def _check_can_finish(ticket: dict, root: Path | None = None) -> None:
             f"Not done: {', '.join(bad)} is checked without evidence. "
             f"Add evidence that fits each step{source}:\n" + "\n".join(hints)
         )
+    if ticket.get("status") not in ("review", "done") and not str(ticket.get("summary") or "").strip():
+        # (a ticket already in Review is accepted by the Reviewer as it is: the summary was due when it got there)
+        raise Refused(
+            "Not done: the ticket has no summary yet. Write it first (at most 200 characters): "
+            'orch ticket summary <ticket> "<what was done and what is left>"'
+        )
 
 
 def _open_questions(ticket: dict) -> list[str]:
@@ -2519,7 +2525,9 @@ def clean_field(key: str, value):
             "Shorten them to one plain line and keep the details in the note."
         )
     if key == "summary" and len(v) > 200:
-        raise Refused("A summary is at most 200 characters.")
+        raise Refused(
+            f"A summary is at most 200 characters; this one has {len(v)}. Nothing was changed. Shorten it to one or two plain sentences."
+        )
     if key == "due":
         v = clean_due(v)
     return v

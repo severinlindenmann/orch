@@ -649,7 +649,25 @@ def test_wont_do_counts_for_finishing_the_ticket(proj, run, new_ticket, monkeypa
     except tickets.Refused:
         pass
     run("check", "wont-do", tid, "c2", "--by", "human:tester")
+    tickets.set_summary(proj, tid, "Done, one step skipped.", "human:tester")
     tickets._check_can_finish(tickets.load(proj, tid))  # resolved without proof: no refusal
+
+
+def test_done_needs_a_ticket_summary(proj, run, new_ticket):
+    """ORCH-2781: a refused or missing summary must not let an agent's done reach Review."""
+    tid = with_checks(proj, run, new_ticket, n=1)
+    run("check", "done", tid, "c1", "--note", "ok", "--by", "human:tester")
+    code, _, err = run("ticket", "status", tid, "done", "--by", "agent:claude")
+    assert code == 2 and "no summary" in err and "at most 200 characters" in err
+    code, _, err = run("ticket", "summary", tid, "x" * 201, "--by", "agent:claude")
+    assert code == 2 and "has 201" in err and "Shorten" in err
+    assert run("ticket", "summary", tid, "All done.", "--by", "agent:claude")[0] == 0
+    assert run("ticket", "status", tid, "done", "--by", "agent:claude")[0] == 0
+    import orch.cli as cli_mod
+    from pathlib import Path
+
+    src = Path(cli_mod.__file__).read_text(encoding="utf-8")
+    assert 'help="where things stand, one or two sentences, at most 200 characters"' in src
 
 
 def test_agent_can_never_set_or_undo_wont_do(proj, run, new_ticket, monkeypatch):
