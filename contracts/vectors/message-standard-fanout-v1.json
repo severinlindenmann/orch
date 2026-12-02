@@ -87,6 +87,10 @@
     ]
    }
   },
+  "conversations": {
+   "c_secondserver0001": "ws_orchdev001",
+   "c_fernscoutbug0001": "ws_fernscout1"
+  },
   "items": {
    "m_00000000000000q1": {
     "schema": "orch.msg/2",
@@ -3105,6 +3109,101 @@
      "refused_not_reader",
      "refused_no_key",
      "refused_signature"
+    ],
+    "marks": {}
+   }
+  },
+  {
+   "name": "a chat the relay does not know, or another workspace's chat, is refused",
+   "last_seq": {
+    "c_secondserver0001": 12,
+    "c_b1218685f724c9c5": 30,
+    "c_unknownchat00001": 9
+   },
+   "writes": [
+    {
+     "message": {
+      "schema": "orch.msg/2",
+      "id": "m_000000000000rd16",
+      "from": "ph_iphone0001",
+      "to": "ws_orchdev001",
+      "chat": "c_unknownchat00001",
+      "created_at": "2026-12-02T09:00:00Z",
+      "kind": "state",
+      "subtype": "read",
+      "state": {
+       "reader": "human:ph_iphone0001",
+       "read_up_to": 3,
+       "at": "2026-12-02T10:00:00Z"
+      }
+     },
+     "envelope": {
+      "key_id": "k_iphone0001",
+      "sig_ok": true
+     }
+    },
+    {
+     "message": {
+      "schema": "orch.msg/2",
+      "id": "m_000000000000rd17",
+      "from": "ws_orchdev001",
+      "to": "person",
+      "chat": "c_unknownchat00001",
+      "created_at": "2026-12-02T09:00:00Z",
+      "kind": "state",
+      "subtype": "read",
+      "state": {
+       "reader": "human:workspace",
+       "read_up_to": 3,
+       "at": "2026-12-02T10:00:00Z"
+      }
+     }
+    },
+    {
+     "message": {
+      "schema": "orch.msg/2",
+      "id": "m_000000000000rd18",
+      "from": "ws_orchdev001",
+      "to": "person",
+      "chat": "c_fernscoutbug0001",
+      "created_at": "2026-12-02T09:00:00Z",
+      "kind": "state",
+      "subtype": "read",
+      "state": {
+       "reader": "human:workspace",
+       "read_up_to": 3,
+       "at": "2026-12-02T10:00:00Z"
+      }
+     }
+    },
+    {
+     "message": {
+      "schema": "orch.msg/2",
+      "id": "m_000000000000rd19",
+      "from": "ph_browser001",
+      "to": "ws_orchdev001",
+      "chat": "c_fernscoutbug0001",
+      "created_at": "2026-12-02T09:00:00Z",
+      "kind": "state",
+      "subtype": "read",
+      "state": {
+       "reader": "human:ph_browser001",
+       "read_up_to": 3,
+       "at": "2026-12-02T10:00:00Z"
+      }
+     },
+     "envelope": {
+      "key_id": "k_browser001",
+      "sig_ok": true
+     }
+    }
+   ],
+   "result": {
+    "results": [
+     "refused_unknown_chat",
+     "refused_unknown_chat",
+     "refused_not_reader",
+     "refused_not_reader"
     ],
     "marks": {}
    }

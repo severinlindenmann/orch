@@ -2495,9 +2495,12 @@ def ms_read_marks(c):
     for w in c["writes"]:
         m = w["message"]
         frm, chat, upto = m["from"], m["chat"], m["state"]["read_up_to"]
-        ch = c.get("chats", {}).get(chat)  # a group chat (registered by its host) or one workspace's own conversation
-        own = m["to"] if re.fullmatch(MS_DEVICE, frm) else frm
-        inside = ch["members"] if ch else [own]
+        ch = c.get("chats", {}).get(chat)  # a group chat its host registered, or one workspace's own chat the relay
+        conv = c.get("conversations", {}).get(chat)  # stored rows for (`conversations`: chat -> that workspace)
+        if not ch and not conv:
+            out.append("refused_unknown_chat")
+            continue
+        inside = ch["members"] if ch else [conv]
         if re.fullmatch(MS_DEVICE, frm):
             chk = ms_device_write(w, c["devices"])
             if chk != "ok":
@@ -2638,7 +2641,8 @@ def kind_message_standard():
         got = ms_fold_relay(c["events"])
         _expect(f"message-standard fanout fold {c['name']}", {k: got[k] for k in c["result"]}, c["result"])
     for c in fan["read"]:
-        _expect(f"message-standard fanout read {c['name']}", ms_read_marks({"devices": fan["world"]["device_keys"], "chats": fan["world"]["chats"], **c}), c["result"])
+        _expect(f"message-standard fanout read {c['name']}", ms_read_marks({"devices": fan["world"]["device_keys"], "chats": fan["world"]["chats"],
+                                                                                    "conversations": fan["world"]["conversations"], **c}), c["result"])
         for w in c["writes"]:
             _expect(f"message-standard fanout read {c['name']} {w['message']['id']} is a valid orch.msg/2", _msgs(vm2, w["message"]), [])
     for c in fan["subscriber"]:
