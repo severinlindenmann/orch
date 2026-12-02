@@ -78,3 +78,53 @@ def test_w043_a_paused_automation_is_in_the_state_with_its_reason(ws, tmp_path):
     assert load_state(ws, orch_bin=orch)["paused"] is None  # a shared copy never says it
     brake.resume(ws)
     assert load_paused(ws) is None
+
+
+# ORCH-2765: a review card's Open (and its Link line) keeps the key of a link this workspace shared. The ticket keeps
+# the link as `#k=…` (R5.1); the live page gets the whole link back, so the shared page opens and a copy works.
+PUB = "https://pub.example"
+FILE_KEY = "Kk0123456789abcdefghijklmnopqrstuvwxyzABCDE"
+
+
+def _link_card(url, extra=None):
+    return {
+        "id": "core:q:t_abcdef:q3",
+        "ticket": "t_abcdef",
+        "key": "q3",
+        "digest": "b" * 64,
+        "links": [{"label": "Page", "url": url}],
+        "card": {
+            "kind": "link",
+            "title": "Page review",
+            "open": url,
+            "preview": {"type": "doc", "heading": "Link", "paras": [url, *(extra or [])]},
+        },
+    }
+
+
+def _share(ws):
+    from orch import net
+
+    d = net.secrets_dir(ws)
+    net.write_json(d / "publish.json", {"url": PUB, "workspace": "ws_x", "token": "pt_x"}, True)
+    net.write_json(d / "files" / "keys.json", {"AbCdEf12": FILE_KEY}, True)
+
+
+def test_a_card_link_this_workspace_shared_opens_with_its_key(ws, tmp_path):
+    kept = f"{PUB}/f/AbCdEf12#k=…"
+    text = f"See {PUB}/f/AbCdEf12#k=… please"  # text around a link stays as it is
+    other = "https://other.example/f/AbCdEf12#k=…"  # another server never gets this workspace's key
+    unknown = f"{PUB}/f/Unknown1#k=…"  # a file this workspace did not share
+    card = _link_card(kept, [text, other, unknown])
+    orch = fake(tmp_path, {"workspace": "w", "cards": [card]}, [_link_card(kept)])
+    assert load_review(ws, orch)["cards"] == [card]  # nothing shared here: as it is
+    _share(ws)
+    got = load_review(ws, orch)
+    full = f"{PUB}/f/AbCdEf12#k={FILE_KEY}"
+    c = got["cards"][0]
+    assert c["card"]["open"] == full and c["links"][0]["url"] == full
+    assert c["card"]["preview"]["paras"] == [full, text, other, unknown]
+    assert got["answered"][0]["card"]["open"] == full
+    assert card["card"]["open"] == kept  # a copy: what orch said is not changed
+    assert load_state(ws, orch_bin=orch, with_settings=True)["review"]["cards"][0]["card"]["open"] == full
+    assert FILE_KEY not in str(load_state(ws, orch_bin=orch))  # a snapshot never carries a key
