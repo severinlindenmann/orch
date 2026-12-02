@@ -4,6 +4,7 @@ pub mod auth;
 pub mod cli;
 pub mod crypto;
 pub mod error;
+pub mod fanout;
 pub mod groups;
 pub mod listen;
 pub mod look;
