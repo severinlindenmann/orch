@@ -974,6 +974,25 @@ def send_waiting(root: Path) -> None:
             stamp.unlink(missing_ok=True)
 
 
+def _scan_view(msg: dict) -> dict:
+    """What the outbox scan reads of a saved message: its envelope's signature bytes swapped for what they
+    carry. `sig` is 64 random bytes and `signed` the message itself, both in base64url; read as text, about
+    3 in 10,000 looked like an API key (a "-sk_" run, ORCH-2733) and the flush dropped a good message. The
+    signed bytes are scanned decoded, so a secret inside them is still caught; an envelope that does not
+    read as one (or bytes that are not JSON) is scanned as it is."""
+    env = msg.get("envelope")
+    if not isinstance(env, dict):
+        return msg
+    from orch import msgsig
+
+    try:
+        signed = json.loads(msgsig.read_envelope(env).signed)
+    except (msgsig.SigError, ValueError):
+        return msg
+    rest = {k: v for k, v in env.items() if k not in ("signed", "sig")}
+    return {**msg, "envelope": {**rest, "signed": signed}}
+
+
 def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
     """resend_outbox without applying allow answers; also returns the relay's refusal per dropped id."""
     res: dict = {"sent": [], "waiting": [], "dropped": [], "failed": []}
@@ -1000,7 +1019,7 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                     res["dropped"].append({"id": m["id"], "reason": why})
                     p.unlink(missing_ok=True)
                     continue
-                scan_outgoing(root, msg)  # the whole message, every field, as decoded (escapes resolved)
+                scan_outgoing(root, _scan_view(msg))  # every field, as decoded (escapes, signed bytes)
             else:
                 secretscan.refuse_if_secret(raw, "message", root)  # not a message we know: scan the bytes
         except Refused as e:
