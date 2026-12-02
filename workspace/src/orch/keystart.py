@@ -82,7 +82,7 @@ def spec(name: str, root: Path | None = None) -> dict | None:
 
 
 def gateway_spec(name: str, root: Path | None = None) -> dict | None:
-    """The adapter's `gateway` block (gateway.py), checked; None when the tool cannot run through a gateway."""
+    """The adapter's `gateway` block (gateway.py), checked; None when the tool cannot use a gateway."""
     from orch import gateway
 
     try:
@@ -93,8 +93,9 @@ def gateway_spec(name: str, root: Path | None = None) -> dict | None:
 
 def check(root: Path, name: str, credit: dict, picked: bool = False) -> dict:
     """The credit as it is kept: plain strings ({"account", "key", "why"}, plus "via": "gateway" for a gateway
-    key, gateway.py). Refused (plain words) when asked from inside a helper, the tool cannot start on a key, the
-    name is not a key-store name, or this workspace has no such token or gateway key. The value is never read here.
+    key, gateway.py). Refused (plain words) when asked from inside a helper, the tool cannot start on a key,
+    the name is not a key-store name, or this workspace has no such token or gateway key. The value is never
+    read here.
     picked: the credit was picked by an add-on's before-start answer (Usage), not named by the caller, so a
     helper starting a ticket may run on it."""
     if not picked:
@@ -316,7 +317,7 @@ def _num(v) -> float | None:
 
 def turn_spend(name: str, out: str, root: Path | None = None, credit: dict | None = None) -> dict:
     """{"usd": dollars | None (unknown), "tokens": n | None} of one turn, from the helper's own output. A
-    gateway start (credit "via": "gateway") counts the tokens of each model at orch's price list (gateway.py)."""
+    gateway start (credit "via": "gateway") counts the tokens of each model at orch's prices (gateway.py)."""
     if credit and credit.get("via") == "gateway":
         from orch import gateway
 

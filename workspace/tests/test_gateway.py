@@ -1,5 +1,5 @@
-"""A helper runs Claude through a model gateway (ORCH-2795, gateway.py): the gateway's address, token and model
-names live in the key store as one json key; a start on it hands them to the helper process only (Claude Code's
+"""A helper runs through a model gateway (ORCH-2795, gateway.py): the gateway's address, token and model
+names live in the key store as one json key; a start on it hands them to the helper process only (the tool's
 own gateway settings), its spend is counted from the tokens per model, and a check sends one tiny message.
 
 Tested against a local stand-in that answers like the Databricks AI Gateway's Anthropic address
@@ -222,7 +222,7 @@ def test_spend_without_tokens_per_model_takes_the_tools_dollars_and_none_is_unkn
     assert gateway.turn_spend("no result line") == {"usd": None, "tokens": None}
 
 
-# ---- does it work: the stand-in -----------------------------------------------------------------------------
+# ---- does it work: the stand-in ---------------------------------------------------------------------
 
 
 def test_the_check_sends_one_tiny_message_with_the_bearer_token(standin):
@@ -257,7 +257,7 @@ def test_the_check_of_a_gateway_that_is_not_there_says_so():
     assert r["ok"] is False and "could not be reached" in r["fact"]
 
 
-# ---- a helper start through the gateway (the run's wrapper, a fake Claude that calls the stand-in) ----------
+# ---- a helper start through the gateway (the run's wrapper, a fake tool that calls the stand-in) ----
 
 FAKE = r"""
 import json, os, sys, urllib.request
@@ -269,7 +269,8 @@ if args[:1] == ["--version"]:
 base, token = os.environ.get("ANTHROPIC_BASE_URL", ""), os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
 model = os.environ.get("ANTHROPIC_DEFAULT_SONNET_MODEL", "claude-sonnet")
 req = urllib.request.Request(base + "/v1/messages", method="POST",
-    data=json.dumps({"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "x"}]}).encode())
+    data=json.dumps({"model": model, "max_tokens": 5,
+                     "messages": [{"role": "user", "content": "x"}]}).encode())
 req.add_header("Authorization", "Bearer " + token)
 req.add_header("Content-Type", "application/json")
 for line in filter(None, os.environ.get("ANTHROPIC_CUSTOM_HEADERS", "").splitlines()):
@@ -277,10 +278,12 @@ for line in filter(None, os.environ.get("ANTHROPIC_CUSTOM_HEADERS", "").splitlin
 ans = json.loads(urllib.request.urlopen(req, timeout=10).read())
 rep = {"base": base, "model": model, "args": args,
        "token_in": sorted(k for k, v in os.environ.items() if token and token in v),
-       "inherited": [k for k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR") if k in os.environ]}
+       "inherited": [k for k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR")
+                     if k in os.environ]}
 open(os.environ["FAKE_REPORT"], "a").write(json.dumps(rep) + "\n")
 u = ans["usage"]
-print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok", "total_cost_usd": 0,
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok",
+                  "total_cost_usd": 0,
                   "modelUsage": {ans["model"] + "-4-5": {"inputTokens": u["input_tokens"],
                                                         "outputTokens": u["output_tokens"]}}}))
 """

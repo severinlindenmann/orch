@@ -1,23 +1,23 @@
 """A helper that runs through a model gateway (ORCH-2795), e.g. the Databricks AI Gateway: the gateway's
-Anthropic-compatible address and its token live in this workspace's key store as ONE json key, never in a file of
-the workspace, a log or the run record:
+Anthropic-compatible address and its token live in this workspace's key store as ONE json key, never in a file
+of the workspace, a log or the run record:
 
     {"url": "https://<host>/ai-gateway/anthropic",     the Anthropic-compatible base (POST <url>/v1/messages)
      "token": "<the gateway's token>",                    sent as `Authorization: Bearer`
-     "models": {"opus": "<gateway model name>", ...},    the gateway's names for orch's models (opus, sonnet, haiku)
+     "models": {"opus": "<gateway model name>", ...},    the gateway's names for opus, sonnet and haiku
      "headers": {"x-...": "..."}}                         optional plain headers the gateway asks for
 
-A start on such a key is a start on an API key (keystart.py): the key's name, the account label and the reason are
-the only things kept. Right before each turn the wrapper reads the key and gives the helper process alone the
-address, the token and the model names, the way its adapter says (agents/*.json `gateway`). The helper's own
-subagents run in that process, so they use the gateway too.
+A start on such a key is a start on an API key (keystart.py): the key's name, the account label and the reason
+are the only things kept. Right before each turn the wrapper reads the key and gives the helper process alone
+the address, the token and the model names, the way its adapter says (agents/*.json `gateway`). The helper's
+own subagents run in that process, so they use the gateway too.
 
 The gateway's spend: the tokens of each model in the turn's result line, at orch's price list (usage.PRICES; a
 gateway that bills at the model maker's price list, like Databricks, costs the same). When the result line
 has no tokens per model, the dollars the tool reports.
 
-`check()` sends one tiny message (1 output token) to see that the address, the token and a model answer. It never
-prints or returns the token or the gateway's raw answer.
+`check()` sends one tiny message (1 output token) to see that the address, the token and a model answer. It
+never prints or returns the token or the gateway's raw answer.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def _loopback(host: str) -> bool:
 
 
 def check_url(url: object) -> str:
-    """The base address, checked: https (http only to this computer, for a stand-in), no login or query in it."""
+    """The base address, checked: https (http only to this computer, for a stand-in), no login or query."""
     s = str(url or "").strip().rstrip("/")
     if not s or len(s) > URL_MAX:
         raise Refused("The gateway address is missing or too long.")
@@ -261,8 +261,8 @@ def helper_env(s: dict, cfg: dict, env: dict) -> dict:
 
 
 def turn_spend(out: str) -> dict:
-    """{"usd", "tokens"} of one turn from the tool's last result line: the tokens of each model at orch's price
-    list; without them, the dollars the tool reports; nothing: unknown (None), never 0."""
+    """{"usd", "tokens"} of one turn from the tool's last result line: the tokens of each model at orch's
+    price list; without them, the dollars the tool reports; nothing: unknown (None), never 0."""
     from orch import usage
 
     last = None
@@ -314,8 +314,8 @@ def _test_model(cfg: dict) -> tuple[str, str]:
 
 
 def check(cfg: dict, timeout: float = TIMEOUT, opener=None) -> dict:
-    """Send one tiny message through the gateway. {"ok", "fact", "next", "model", "status"}: plain words, never
-    the token or the gateway's raw answer."""
+    """Send one tiny message through the gateway. {"ok", "fact", "next", "model", "status"}: plain words,
+    never the token or the gateway's raw answer."""
     fam, model = _test_model(cfg)
     body = json.dumps(
         {"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "ping"}]}
