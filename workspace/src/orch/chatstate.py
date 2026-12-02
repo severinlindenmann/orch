@@ -187,7 +187,7 @@ def apply(root: Path, m: dict) -> str:
     if m.get("kind") == "message" and m.get("subtype") == "answer" and frm.startswith("ph_"):
         from orch import onesend
 
-        # §12.3: a device's signed answer the relay settled: checked again here before it is used
+        # §12.3: a device's answer the relay settled: checked again here (its key) before it is used
         return onesend.device_answer(root, m)[0]
     if m.get("kind") != "state":
         return "a newer kind of message this workspace does not show yet"

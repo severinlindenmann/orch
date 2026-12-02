@@ -443,7 +443,7 @@ def decide(root: Path, m: dict) -> str:
     except Refused as e:
         return f"a decision that is not used: {e}"
     if (why := onesend.checked_decision(root, m)) is not None:
-        # §12.3: an Allow runs nothing unless the device's signature checks here. The command is refused here
+        # §12.3: an Allow runs nothing unless the device's key checks here. The command is refused here
         # too (one state everywhere); `sync` tells every device why, above the relay's rev
         with lock(root):
             d = _load(root)
