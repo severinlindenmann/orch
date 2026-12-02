@@ -187,3 +187,38 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   sides, a received task says what became of it (Allowed, Not started, Finished, Declined), and a task a standing
   allow lets through is answered with Delivered. A workspace with no paired phone is told that no phone got its
   message or question, with the step to pair one; the message still goes out (the admin's subscribers read it).
+- 2026-11-30 (ORCH-2540, issue 3547): a file link a workspace shared opens on its own paired phone with its key.
+  The owner chose to send the key in the ticket view to the paired phone (the relay keeps it encrypted at rest and
+  its admin could read it) over sealing it for the phone. Ticket files, other workspaces and groups still never
+  get the key; app links keep their token at home. An update to all phones is also read by the admin's
+  subscribers, so it stays keyless and each paired phone gets a quiet note copy with the key (owner q2).
+- 2026-11-30 (ORCH-2645 q2/q3, ORCH-2646): **a published app can get its own host name, and there it runs without the
+  sandbox.** The owner chose a host name per app (first: Fernscout's travel app at travel.severin.io) over
+  allow-same-origin on the shared origin. Only the server operator assigns one (`ORCH_PUBLISH_APP_HOSTS`, bound to app
+  and workspace); the app keeps host-only cookies, storage and service workers there. Apps on the shared address stay
+  sandboxed with no opt-out. Accepted limit: names under severin.io share a site (cookie tossing), so only trusted apps.
+- 2026-11-30 (ORCH-2517): **a phone writes numbers that are not whole as whole numbers** (contracts/msgsig.md,
+  Numbers with a fraction). Degrees and pin spots go out in whole millionths (`lat_e6`, `lon_e6`, `x_e6`, `y_e6`),
+  recording lengths in whole seconds, accuracy in whole metres; the message format of ORCH-1027 itself is unchanged
+  (whole numbers only, no canonical form). The older forms stay readable, but only without an envelope. The phone
+  gets its own switch "Accepted workspaces only" (Settings), off until a person turns it on.
+- 2026-12-01 (ORCH-2660): **an automatic update never waits for ever on a busy workspace, and never stops a working
+  helper.** A helper session idle at its prompt or waiting for a person is a quiet moment (not on Windows, where an
+  open session holds orch's files). A release build that waited an hour for working helpers lets orch start no new
+  helper by itself for at most half an hour, so the ones at work finish and the update runs; a person's own start is
+  never held. Home says so when orch is 20 or more changes behind or an update has waited six hours.
+- 2026-12-01 (ORCH-2622): **Take back works from the phone.** The owner picked it with the ticket; before, only a
+  person at the computer took an Always back. The phone sends a request (`state` `grant` with `taken_back_at`), the
+  workspace keeps the grant and takes it back itself when the phone is paired and its person may decide there; the
+  relay lets through only a Take back of a grant that workspace told its phones about. A phone gives an Always only
+  on a command's card. Phones tell the relay what they read (`msg` at pairing and in settings) and get the new
+  format in their own list (`GET /v1/phone/items`).
+- 2026-12-01 (ORCH-2601, owner rule of 28 Nov): **a workspace can keep iOS builds off its computer.**
+  `orch config set workspace.ios_builds ci` (a person only; default `here`): every helper is told at its start, and
+  the before-tool hook that already guards the protected machines refuses a simulator or Xcode start and names the
+  CI workflow. A light guard against a helper's mistake, like the protected machines; no new hook, no new noun.
+- 2026-12-02 (ORCH-2764, owner): **message envelopes are required by default, not an option** (msgsig.md). Every
+  workspace refuses an unsigned message from another workspace unless a person let them in on that computer; the
+  phone's "Accepted workspaces only" is on unless the person turned it off. Phones stay let in at the workspace
+  for now (a phone needs to pair again, and `orch.msg/2` from a phone has no envelope yet). The relay's own switch
+  stays the relay admin's (on in production since release 56).

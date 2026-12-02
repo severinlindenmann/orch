@@ -120,14 +120,24 @@ E2E_SMOKE_STEP = {"name": "e2e smoke", "cwd": ".", "cmd": "e2e/run.sh smoke-offl
 # schema sent groups to GitHub that no server reads); the rest is checked here by contracts/validate.py and the
 # workspace tests. brand/tests/test_ci_group_set.py fails when server or phone code names a contract not listed.
 SERVER_CONTRACTS = (
-    r"contracts/(look|relay-api|publish-api|crypto|msgsig|tool-alert|blocks|chat-groups|transcription)[^/]*$"
-    r"|contracts/(message|phone-api|workspaces|subscriber-event)\.schema\.json$"
+    r"contracts/(look|relay-api|publish-api|crypto|msgsig|tool-alert|blocks|chat-groups|transcription"
+    r"|message-standard)[^/]*$"
+    r"|contracts/(message|message-v2|phone-api|workspaces|subscriber-event)\.schema\.json$"
     r"|contracts/(look|vectors|review|examples/message)/|contracts/examples/ticket/valid-refs\.json$"
+)
+# The relay path outside relay/ (ORCH-2552): ci.yml's filter w2w. A group that changes it runs the workspace-to-workspace
+# flows MSG-A to MSG-G on GitHub (e2e-w2w.yml: they need the built relay), so it is never checked here alone.
+# brand/tests/test_ci_w2w.py keeps this and the filter the same over every file of the repository.
+W2W = (
+    r"workspace/src/orch/builtin/relay/|workspace/src/orch/(relay|chat|msg|phone_)[^/]*\.py$"
+    r"|workspace/src/orch/(cli_chat|people|cli_people|ticketchats)\.py$|workspace-addons/automation/src/"
+    r"|contracts/(relay-api|message|phone-api)[^/]*$|e2e/scenarios_w2w\.py$|e2e/fixtures/w2w-agent/"
+    r"|\.github/workflows/e2e-w2w\.yml$"
 )
 GITHUB_ONLY = re.compile(
     r"^(relay/|publish/|mobile/|transcription/|install\.ps1$|workspace-addons/services/|e2e/walkthrough/"
     r"|e2e/scenarios_services\.py$|e2e/dash_services_tab\.cjs$|workspace/src/orch_ui/static/tokens\.css$"
-    r"|workspace/src/orch/templates/|" + SERVER_CONTRACTS + ")"
+    r"|workspace/src/orch/templates/|" + W2W + "|" + SERVER_CONTRACTS + ")"
 )
 GITHUB_ONLY_EXIT = 2  # the local check's code for broken: the group is checked on GitHub as before
 # Focus or Insights, or a script the page smoke itself runs (group 2409 of 21 Nov: red in e2e/focus_d/ on GitHub),

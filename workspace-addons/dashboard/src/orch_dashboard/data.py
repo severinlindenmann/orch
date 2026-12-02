@@ -1898,6 +1898,20 @@ def load_paused(root: Path) -> dict | None:
     return {"reason": why or ""}
 
 
+def _own_link_keys(root: Path, obj):
+    """ORCH-2765: the cards with the key back on every link this workspace shared (the ticket keeps `#k=…`),
+    so Open and a copy of the Link line keep the whole link. The cards are for the live page only (a snapshot
+    carries none). An older core without the helper: the cards as they are."""
+    try:
+        from orch.phone_view import with_own_link_keys
+    except ImportError:
+        return obj
+    try:
+        return with_own_link_keys(root, obj)
+    except Exception:  # noqa: BLE001 - an unreadable key file: the cards as they are, the page still loads
+        return obj
+
+
 def load_review(root: Path, orch_bin: str | None) -> dict:
     """The Review page's data: what waits (`orch review list --json`) and what was decided
     (`orch review list --answered --json`). Empty lists when orch cannot say."""
@@ -1911,6 +1925,7 @@ def load_review(root: Path, orch_bin: str | None) -> dict:
         cards = cards.get("cards")
     if isinstance(done, dict):
         done = done.get("answered", done.get("entries"))
+    cards, done = _own_link_keys(root, cards), _own_link_keys(root, done)
     return {
         "cards": [c for c in cards if isinstance(c, dict)] if isinstance(cards, list) else [],
         # newest first; the live state carries the newest ANSWERED_MAX only (ORCH-522: thousands at 10,000 tickets)
@@ -2339,6 +2354,26 @@ def publish_connected(root: Path, orch_bin: str | None) -> bool:
     return isinstance(who, dict) and isinstance(who.get("id"), str) and bool(who["id"]) and "error" not in who
 
 
+def load_app_env(root: Path, orch_bin: str | None, name) -> dict:
+    """The names of a published app's own variables and when each was set (ORCH-2590). The server never gives a
+    value back, and only names and times pass here. `unreachable` when Publish gave no answer."""
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+        return {"vars": [], "error": "That is not an app name."}
+    if not publish_connected(root, orch_bin):
+        return {"vars": [], "unreachable": True}
+    raw = run_orch(orch_bin, ["publish", "env", "list", name, "--json"], root, timeout=20.0)
+    rows = raw.get("vars") if isinstance(raw, dict) else None
+    if not isinstance(rows, list):
+        return {"vars": [], "unreachable": True}
+    out = []
+    for v in rows:
+        n = v.get("name") if isinstance(v, dict) else None
+        if isinstance(n, str) and re.fullmatch(r"[A-Z_][A-Z0-9_]{0,63}", n):
+            at = v.get("set_at")
+            out.append({"name": n, "set_at": at if isinstance(at, str) and len(at) <= 40 else None})
+    return {"vars": out}
+
+
 def load_links(root: Path, orch_bin: str | None) -> dict:
     if not publish_connected(root, orch_bin):
         return {"links": [], "apps": []}
@@ -2410,6 +2445,17 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
                 link,
             )
         )
+        stable = a.get("stable_url")
+        # ORCH-2638: an open private-network app's stable address (phones and scripts need it: the plain one only
+        # redirects a page visit); only this app's checked address plus its ~<cap>/ part
+        if (
+            ok
+            and not auth
+            and not public
+            and isinstance(stable, str)
+            and re.fullmatch(re.escape(link) + r"/~[0-9a-f]{32}/", stable)
+        ):
+            link = stable
         apps.append(
             {
                 "name": name,

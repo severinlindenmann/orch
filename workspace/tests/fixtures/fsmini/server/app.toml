@@ -1,0 +1,10 @@
+name = "travel"
+about = "Single-user read-only travel blog: content folder synced from the laptop, phone GPS, guest comments"
+stack = "docker"
+store = "sqlite"
+health = "/health"
+test = "/app/server --check"
+# reach: public = on the internet, private = only on the private network
+reach = "private"
+# auth: false = the app does its own access control (guest code, sync token, GPS token)
+auth = false

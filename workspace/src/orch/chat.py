@@ -16,7 +16,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from orch import net, phone_view, relay, runs, runs_live, tickets
+from orch import msgsummary, net, phone_view, relay, runs, runs_live, tickets
 from orch.errors import Refused
 
 CUT_HOUR = 4  # local wall clock: before 04:00 still belongs to the day before
@@ -501,7 +501,7 @@ def reply(
     text = (text or "").strip()
     if not text or len(text) > MAX_TEXT:
         raise Refused("A Chat text has 1 to 20000 characters.")
-    short = tickets.clean_summary(summary)
+    short = tickets.clean_summary(summary) or msgsummary.require(text, None, "Chat answer")  # ORCH-2539
     tickets.no_secret(root, {"text": text, **({"summary": short} if short else {})}, "Chat text")
     gid = tickets.general_id(root)
     if not gid or tickets.resolve(root, ticket) != gid:
@@ -623,7 +623,7 @@ def reply_ticket(root: Path, ref: str, text: str, summary: str | None = None) ->
     """The helper answers in a ticket's chat (`orch chat reply --ticket <id>` on a ticket that is not the
     workspace Chat): one chat line on the ticket by the helper."""
     text = _ticket_text(text)
-    short = tickets.clean_summary(summary)
+    short = tickets.clean_summary(summary) or msgsummary.require(text, None, "chat answer")  # ORCH-2539
     tickets.no_secret(root, {"text": text, **({"summary": short} if short else {})}, "chat message")
     t = _chat_ticket(root, ref)
     who = tickets.current_actor()
@@ -914,6 +914,9 @@ def helper_prompt(root: Path, ticket: dict, items: list[dict], news: str) -> str
         "--reply-to the answer reaches the person who wrote that message. "
         "Add --ref ticket:<KEY> for a ticket you opened, --ref reference:<url> or --ref file:<path> "
         "for something you point to: they show as cards.",
+        "Start with what the person must know or do. An answer longer than 200 characters needs "
+        '--summary "<that, in at most 200 characters>": it shows first, the answer opens under Details '
+        "(orch refuses a long answer without one). No file paths, line numbers or commit ids in the summary.",
         "When you sum up what is open or done, write a few short lines in everyday words, one line per kind "
         "of thing (for example: 11 plant checks wait for your OK). Never list ticket keys or ids in the text "
         "and do not use board words like Backlog; instead add --ref ticket:<KEY> for each ticket the person "
@@ -1173,6 +1176,11 @@ def _contacts_list(root: Path) -> list[dict]:
     directory = relay._read_dir(root)
     rows = directory.get("workspaces") if isinstance(directory, dict) else None
     out = {}
+    always: list[dict] = []
+    with contextlib.suppress(Exception):  # an unreadable allows file never hides the contacts
+        from orch import grants
+
+        always = grants.listing(root)
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not _DM_WS.fullmatch(row["id"]):
             continue
@@ -1199,6 +1207,13 @@ def _contacts_list(root: Path) -> list[dict]:
         ]
         if tags := [t for t in tags if t]:
             item["tags"] = tags
+        # chat info, who may do what here (ORCH-2538): the live Always this workspace gave them (the Always list,
+        # grants.py), with Take back by its id; never a token
+        item["always"] = [
+            {k: g[k] for k in ("id", "action", "scope", "created_at", "created_by") if k in g}
+            for g in always
+            if g.get("sender") == ws
+        ]
         count, last_at, unread = _dm_summary(root, ws)
         item.update(count=count, last_at=last_at, unread=unread)
         out[ws] = item
@@ -1400,8 +1415,8 @@ def dm_conversation(root: Path, ws: str, by: str | None = None) -> dict:
     """O-26 (owner, 28 Nov): the whole conversation with one workspace for Chat. The stored thread (what the
     person typed and every text that came in), and from the relay's own records (relay_view.thread) what else
     was said: a text this workspace's helper sent, files, handed-over tasks, and what orch knows about each
-    one's delivery (`status`) or where it passed a message on (`note`). A pure read: the stored thread keeps
-    its order, the rest is put in by time."""
+    one's delivery (`status`) or where it passed a message on (`note`, and `detail`: which ticket and helper run
+    took it). A pure read: the stored thread keeps its order, the rest is put in by time."""
     data = dm_read(root, ws, by)
     try:
         from orch import relay_view
@@ -1421,7 +1436,8 @@ def dm_conversation(root: Path, ws: str, by: str | None = None) -> dict:
                 and len(e["text"]) > len(str(known.get("text") or ""))
             ):
                 known["text"] = e["text"]  # imported before the whole text was kept
-            for k in ("status", "note"):
+            # detail: which ticket and helper run took it (ORCH-2552); wrote: person or helper (ORCH-2458)
+            for k in ("status", "note", "wrote", "detail"):
                 if k in e and not (k == "status" and known.get("state") == "failed"):
                     known[k] = e[k]
             continue
@@ -1563,6 +1579,8 @@ def _dm_sync_contacts(root: Path, peers: list[dict], wait: float = 5.0) -> None:
                         else relay.clean_untrusted(body["text"], MAX_TEXT)
                     ),
                     "state": "delivered",
+                    # ORCH-2458: who wrote it, when the text says so (a person's long text stays as written)
+                    **({"wrote": who} if not note and (who := relay_view.wrote(body)) else {}),
                 }
             )
             ids[ws].add(mid)

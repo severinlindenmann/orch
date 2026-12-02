@@ -9,6 +9,8 @@ name: perf
 # only shown, and it fails only when a row is more than 30% slower than develop's newest numbers
 # (check_limits.py --against). No develop numbers yet: it passes and says so. develop's times are first rewritten for
 # this runner's speed (scripts/perf_calibrate.py, ORCH-2399), so a slow runner is not a slow orch.
+# When GitHub drops the nightly, a push to develop starts it as "perf (catch-up)" (scripts/ci_catch_up.py, ORCH-2699).
+run-name: ${{ inputs.catch_up && 'perf (catch-up)' || github.workflow }}
 on:
   schedule:
     - cron: "41 2 * * *"
@@ -18,6 +20,11 @@ on:
         type: boolean
         default: false
   workflow_dispatch:
+    inputs:
+      catch_up:
+        description: "started by scripts/ci_catch_up.py for a nightly GitHub dropped (read like the nightly)"
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read  # against_develop: reads develop's numbers from its newest perf run

@@ -112,6 +112,7 @@ def test_a_second_copy_is_named_on_the_row():
     mine = _skill("orch-mockup", "How a mockup is built.")
     ws = dict(_skill("orch-mockup", "How a mockup is built here."), id="skill:workspace:orch-mockup", where="workspace")
     mine["copy"], ws["copy"] = "A different copy is also in this workspace", "A different copy is also on your computer"
+    mine["copy_row"] = ws["copy_row"] = "Helpers can get both: open it to keep one."
     js = str(resources.files("orch_skills").joinpath("web", "skills.js"))
     out = subprocess.run(
         ["node", "-e", DOM, json.dumps({"skills": [mine, ws]}), js],
@@ -121,6 +122,7 @@ def test_a_second_copy_is_named_on_the_row():
     texts = [r["text"] for r in json.loads(out.stdout)["rows"]]
     assert len(texts) == 2
     assert any("also on your computer" in t for t in texts) and any("also in this workspace" in t for t in texts)
+    assert all("Helpers can get both: open it to keep one." in t for t in texts)  # what it means (r-1130-1253-ws-6)
 
 
 WIDE_DOM = DOM.replace(
@@ -176,9 +178,20 @@ def test_beside_the_focus_panel_from_sits_under_the_name_and_state_keeps_its_wid
 def test_a_wide_page_keeps_the_from_column_and_one_line(width):
     page = {"skills": [{**_skill("weekly-summary", LONG_LINE + "."), "from": "Your workspace"}]}
     got = _list_at(width, page)
-    assert got["heads"] == ["On", "Name", "From", "State"]
-    _switch, name, where, _state = got["cells"][0]
+    assert got["heads"] == ["On", "Name", "From"]  # no row needs a look: no State column, empty in every row
+    _switch, name, where = got["cells"][0]
     assert where["cls"] == "nowrap" and "truncate" in name["lines"][1]["cls"]
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_the_state_column_shows_only_when_a_row_needs_a_look(width):
+    """Report r-1130-1253-ws-6: State was an empty column in every row (only Needs a look has a pill, W-058a)."""
+    good = _skill("daily-report", "Summarises the day.")
+    problem = _skill("missing-tool", "Needs a program.", ["A required program is missing."])
+    assert "State" not in _list_at(width, {"skills": [good]})["heads"]
+    got = _list_at(width, {"skills": [good, problem]})
+    assert got["heads"][-1] == "State"
+    assert all(len(cells) == len(got["heads"]) for cells in got["cells"])
 
 
 def test_only_needs_a_look_has_a_pill():

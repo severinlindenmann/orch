@@ -302,7 +302,7 @@ final class CallSoundCapture: Capture {
     }
 
     func objects() -> [AudioObjectID] {
-        audioProcesses().filter { bundles.contains($0.bundle) }.map { $0.object }.sorted()
+        audioProcesses().filter { p in bundles.contains { p.bundle == $0 || p.bundle.hasPrefix($0 + ".") } }.map { $0.object }.sorted()
     }
 
     func start(_ deliver: @escaping Deliver) throws {

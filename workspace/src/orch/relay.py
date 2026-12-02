@@ -360,6 +360,16 @@ def _save_allows(root: Path, a: dict) -> None:
     net.write_json(_allows_path(root), a, True)
 
 
+def edit_allows(root: Path, fn):
+    """Read, change and write allows.json under its own lock, so a Take back and a new allow never undo each
+    other (`fn(a)` changes `a` in place; its result is returned)."""
+    with locked(root, name="allows.lock"):
+        a = allows(root)
+        out = fn(a)
+        _save_allows(root, a)
+        return out
+
+
 def _check_id(mid: str) -> str:
     if not re.fullmatch(r"m_[a-z0-9]{16}", mid):
         raise Refused(f"{mid} is not a message id (m_ and 16 letters or digits).")
@@ -380,11 +390,17 @@ def allowed(root: Path, msg: dict) -> str | None:
     """'once', 'permanent' or None for a delegate/start message."""
     if msg.get("type") not in ("delegate", "start"):
         return None
+    if isinstance(msg.get("v2"), dict):  # a v2 command: its record, the person's Allow or a scoped Always
+        from orch import commands
+
+        return commands.allowed(root, msg)
     kind, key = msg["type"], msg.get("body", {}).get("key")
     tok = msg.get("body", {}).get("allow_token")
-    for g in allows(root)["given"]:
+    for g in live_given(root):
         if g.get("peer") != msg.get("from") or g.get("kind") != kind:
             continue
+        if g.get("taken_back_at"):
+            continue  # taken back on the Always list (grants.py): every message asks again
         if g.get("message_id") == msg["id"] and not g.get("used"):
             # the message the human just allowed runs once, for --once and --permanent alike
             return "once" if g.get("mode") == "once" else "permanent"
@@ -392,18 +408,46 @@ def allowed(root: Path, msg: dict) -> str | None:
             g.get("mode") == "permanent"
             and (kind != "start" or g.get("key") == key)
             and isinstance(tok, str)
+            and g.get("token")
             and hmac.compare_digest(tok, str(g.get("token", "")))
         ):
             return "permanent"
+    # an Always for the whole workspace given on the Always list (grants.py) covers a v1 delegate / start too;
+    # a v1 sender has no chat, so only the workspace scope fits
+    from orch import grants
+
+    g = grants.fits(root, str(msg.get("from")), grants.V1_ACTION[kind])
+    if g is not None and not g.get("v1") and (g.get("scope") or {}).get("of") == "workspace":
+        return "permanent"
     return None
 
 
+def live_given(root: Path) -> list[dict]:
+    """The allows this workspace gave that still count: one taken back stays in the file for the history
+    (taken_back_at / taken_back_by, message-standard.md §5.5) but never lets anything in again."""
+    return [g for g in allows(root)["given"] if isinstance(g, dict) and not g.get("taken_back_at")]
+
+
 def give_allow(
-    root: Path, mid: str, mode: str, by: str | None = None, via: str | None = None, name: str | None = None
+    root: Path,
+    mid: str,
+    mode: str,
+    by: str | None = None,
+    via: str | None = None,
+    name: str | None = None,
+    proven: bool = False,
 ) -> dict:
     msg = load_message(root, mid)
     if msg.get("type") not in ("delegate", "start"):
         raise Refused("Only a delegate or start message can be allowed.")
+    if isinstance(msg.get("v2"), dict):
+        # a v2 command (ORCH-2622): no token goes back; the Allow is bound to this command, an Always is a
+        # scoped grant, and the phones hear the state (commands.sync)
+        from orch import commands
+
+        out = commands.give(root, msg, mode, by, via, proven=proven)
+        _settle_allow_question(root, msg, mid, mode, by, via, name or by)
+        return out
     kind = msg["type"]
     key = msg.get("body", {}).get("key") if kind == "start" else None
     token = "ora_" + secrets.token_urlsafe(16)[:22]
@@ -416,6 +460,7 @@ def give_allow(
         "mode": mode,
         "message_id": mid,
         "used": False,
+        "created_at": tickets.now(),  # the Always list shows when it was given (grants._from_v1)
     }
     if by:
         entry["by"], entry["via"] = who, via
@@ -423,9 +468,7 @@ def give_allow(
     if key:
         body["key"] = key
     # save the allow first: a second attempt (slow relay, stale lock) must see it and not give another
-    a = allows(root)
-    a["given"].append(entry)
-    _save_allows(root, a)
+    edit_allows(root, lambda a: a["given"].append(entry))
     from orch import msgtrust
 
     # marked as a person's action only when a person gave it (answered_by is proven; the CLI only at a
@@ -435,13 +478,27 @@ def give_allow(
         with msgtrust.as_person(person):
             out = _message(root, msg["from"], "allow", body, reply_to=mid)
     except Refused:  # the relay said no: nothing was given
-        a = allows(root)
-        a["given"] = [g for g in a["given"] if g.get("token") != token]
-        _save_allows(root, a)
+
+        def drop(a):
+            a["given"] = [g for g in a["given"] if g.get("token") != token]
+
+        edit_allows(root, drop)
         raise
-    if (atid := _allow_ticket(root, mid)) is not None:  # allowed from any surface: the question is settled
+    _settle_allow_question(root, msg, mid, mode, by, via, who)
+    return out
+
+
+def _settle_allow_question(root: Path, msg: dict, mid: str, mode: str, by, via, who) -> None:
+    """Allowed from any surface: the allow question of this message is settled (answered when the CLI did
+    it), with one history line."""
+    if (atid := _allow_ticket(root, mid)) is not None:
         who = who if who else "someone"
-        word = allow_options(_shown_name(root, msg["from"], "this workspace"))[0 if mode == "once" else 1]
+        if isinstance(msg.get("v2"), dict):
+            from orch import commands
+
+            word = commands.options(root, msg)[0 if mode == "once" else 1]
+        else:
+            word = allow_options(_shown_name(root, msg["from"], "this workspace"))[0 if mode == "once" else 1]
 
         def settle(tk):
             q = next((x for x in tk["questions"] if x.get("kind") == "relay:allow"), None)
@@ -454,15 +511,15 @@ def give_allow(
 
         tickets.apply_op(root, atid, settle, by=tickets.SYSTEM)
         # the ticket stays: `relay done` turns it into the task's ticket (one delegate = one ticket)
-    return out
 
 
 def _use_once(root: Path, msg: dict) -> None:
-    a = allows(root)
-    for g in a["given"]:
-        if g.get("message_id") == msg["id"]:
-            g["used"] = True
-    _save_allows(root, a)
+    def use(a):
+        for g in a["given"]:
+            if g.get("message_id") == msg["id"]:
+                g["used"] = True
+
+    edit_allows(root, use)
 
 
 def _received_token(root: Path, peer: str, kind: str, key: str | None) -> str | None:
@@ -917,6 +974,25 @@ def send_waiting(root: Path) -> None:
             stamp.unlink(missing_ok=True)
 
 
+def _scan_view(msg: dict) -> dict:
+    """What the outbox scan reads of a saved message: its envelope's signature bytes swapped for what they
+    carry. `sig` is 64 random bytes and `signed` the message itself, both in base64url; read as text, about
+    3 in 10,000 looked like an API key (a "-sk_" run, ORCH-2733) and the flush dropped a good message. The
+    signed bytes are scanned decoded, so a secret inside them is still caught; an envelope that does not
+    read as one (or bytes that are not JSON) is scanned as it is."""
+    env = msg.get("envelope")
+    if not isinstance(env, dict):
+        return msg
+    from orch import msgsig
+
+    try:
+        signed = json.loads(msgsig.read_envelope(env).signed)
+    except (msgsig.SigError, ValueError):
+        return msg
+    rest = {k: v for k, v in env.items() if k not in ("signed", "sig")}
+    return {**msg, "envelope": {**rest, "signed": signed}}
+
+
 def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
     """resend_outbox without applying allow answers; also returns the relay's refusal per dropped id."""
     res: dict = {"sent": [], "waiting": [], "dropped": [], "failed": []}
@@ -943,7 +1019,7 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                     res["dropped"].append({"id": m["id"], "reason": why})
                     p.unlink(missing_ok=True)
                     continue
-                scan_outgoing(root, msg)  # the whole message, every field, as decoded (escapes resolved)
+                scan_outgoing(root, _scan_view(msg))  # every field, as decoded (escapes, signed bytes)
             else:
                 secretscan.refuse_if_secret(raw, "message", root)  # not a message we know: scan the bytes
         except Refused as e:
@@ -1083,6 +1159,7 @@ def send_text(
     (body.general, no ticket, only the ack and working updates). speak: body.speak.
     Chat texts carry body.by / via / day (chat-groups.md section 1): by = this workspace (its helper)
     unless sender is "you" (the person, from the dashboard), via = helper for an agent, else dashboard.
+    A plain text to another workspace carries body.via the same way (who wrote it, ORCH-2458).
     refs: cards for the History (local only, never on the wire)."""
     from orch import chat, phone_view
 
@@ -1100,6 +1177,11 @@ def send_text(
             actor = tickets.current_actor()
             body["by"] = "you" if sender == "you" else _cfg(root)["workspace"]
             body["via"] = via or ("helper" if actor.startswith("agent:") else tickets.PERSON_VIA)
+    if to.startswith("ws_") and not general and not update:
+        # ORCH-2458: a text to another workspace says who wrote it (body.via, relay-api.md "Who wrote a
+        # text"): the receiver's Chat shows a person's long text as written and folds only a helper's
+        helper = tickets.current_actor().startswith("agent:")
+        body["via"] = via or ("helper" if helper else tickets.PERSON_VIA)
     if speak:
         body["speak"] = speak
     if update:
@@ -1129,6 +1211,10 @@ def send_text(
     note = ""  # why a wanted ticket page is not in this message (the sender is told; never on the wire)
     if view and not isinstance(view, dict) and update and ticket and not tv:
         note = "orch could not read the ticket or check the stored keys"
+    # ORCH-2540: the keys of this workspace's shared links go only to ONE paired phone (`ph_…`): the relay
+    # shows a send to all `phones` to the admin's subscribers too (relay-api.md), never a send to one phone
+    if tv and to.startswith("ph_"):
+        tv = phone_view.with_link_keys(root, tv)
     if update and ticket and tv:
         mid = mid or new_id()  # the fallback reuses it: the relay drops a message it already stored
         try:
@@ -1189,8 +1275,16 @@ def send_text(
         return msg
     if note:
         msg["view_note"] = note
+    if update in PHONE_CHAT_UPDATES and ticket and to_phone:
+        # before remember(): the line is part of what the phone has, so no second quiet snapshot follows
+        _record_phone_update(root, ticket, text, msg)
     if update and ticket and to_phone and not isinstance(view, dict):  # a light update follows nothing new
         phone_view.remember(root, ticket, to)
+    sent_view = msg.get("body", {}).get("ticket_view")
+    # a light view has no links; the update is sent already: a copy never fails it
+    if to == "phones" and update and ticket and sent_view and not isinstance(view, dict):
+        with contextlib.suppress(Refused, OSError, ValueError):
+            _key_copies(root, ticket, body, sent_view)
     if general and not update and not sender == "you":
         # a real text to the General conversation: kept in its history: the dashboard shows both ways
         try:
@@ -1198,6 +1292,24 @@ def send_text(
         except (Refused, OSError):
             pass  # the text is sent; a missing history line never fails the send
     return msg
+
+
+def _key_copies(root: Path, ticket: str, body: dict, tv: dict) -> None:
+    """ORCH-2540 (owner q2, 30 Nov): an update to all `phones` carries no link keys (the admin's subscribers
+    read it too). When its view names a file this workspace shared, each paired phone gets a quiet copy of its
+    own: the same text as kind note (never pushed, no chat line on the phone) with the keys in the view. A
+    copy that fails is left out: the phone keeps the update and opens the link once a later copy comes."""
+    from orch import phone_view
+
+    phones = phone_view._paired(root)
+    keyed = phone_view.with_link_keys(root, tv) if phones else tv
+    if keyed == tv:
+        return
+    copy = {k: v for k, v in body.items() if k != "speak"}
+    copy["update"] = {**body.get("update", {}), "kind": "note"}
+    for ph in phones:
+        with contextlib.suppress(Refused, OSError, ValueError):
+            _message(root, ph, "text", {**copy, "ticket_view": keyed}, ticket, None, new_id())
 
 
 def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict | None:
@@ -1212,12 +1324,62 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
     fresh = phone_view.view_for(root, ticket)
     if not fresh:
         return None
+    if to.startswith("ph_"):  # as send_text: the keys of shared links only to one phone
+        fresh = phone_view.with_link_keys(root, fresh)
     try:
         return _message(root, to, "text", {**body, "ticket_view": fresh}, ticket, reply_to, mid)
     except Refused as e:
         if _unreachable(e):
             raise  # no answer is ambiguous: never sent a third time
         return None
+
+
+# The updates the phone shows as bubbles in a ticket chat (message-standard.md §8: message result / update).
+# Each one sent to the phones is also a chat line of the ticket, with the message id as the line id, so the
+# dashboard's ticket chat shows the same messages as the phone (ORCH-2538) and the phone shows it once (it
+# skips a chat line whose id it already has as a relay message).
+PHONE_CHAT_UPDATES = ("result", "failure", "stopped")
+
+
+SAME_UPDATE_SECONDS = 300
+
+
+def _seconds_since(at) -> float:
+    from datetime import datetime
+
+    try:
+        then = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    except ValueError:
+        return float("inf")
+    if then.tzinfo is None:
+        return float("inf")
+    return (datetime.now(then.tzinfo) - then).total_seconds()
+
+
+def _record_phone_update(root: Path, tid: str, text: str, msg: dict) -> None:
+    """One chat line per message id (a message kept in the outbox goes out later with the same id); a retry
+    with the same id writes nothing. No short line: orch never writes one (the views fold to the first line).
+    Never fails the send (the text is out already)."""
+    mid = _line_mid(msg)
+    if mid is None:
+        return
+
+    def put(t):
+        hist = [e for e in history.lines(root, t) if isinstance(e, dict)]
+        if any(e.get("id") == mid for e in hist):
+            return tickets.NO_WRITE
+        # the same update sent to two phones one by one (two message ids) is one message in the chat
+        last = next((e for e in reversed(hist) if e.get("chat_message") is True), None)
+        if (
+            last is not None
+            and last.get("text") == text
+            and _seconds_since(last.get("at")) < SAME_UPDATE_SECONDS
+        ):
+            return tickets.NO_WRITE
+        tickets.add_history(t, tickets.current_actor(), text, chat=True, mid=mid)
+
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+        tickets.apply_op(root, tid, put, by=tickets.current_actor())
 
 
 def _line_mid(msg: dict) -> str | None:
@@ -1814,7 +1976,7 @@ def send_taken_back(root: Path, tid: str, q: dict) -> str | None:
     return next((m for m in sent if m), None)
 
 
-REASON_ANSWERED = "Answered in orch"
+REASON_ANSWERED = "Answered in the workspace"  # owner 29 Nov (ORCH-2536), message-standard.md §6.2
 REASON_REVIEW = "Review finished in orch"
 REASON_DROPPED = "Ticket dropped"
 REASON_DONE = "Ticket done"
@@ -2560,11 +2722,12 @@ def _to_waiting_agent(root: Path, tid: str, q: dict, by: str) -> None:
 def _store_allow(root: Path, msg: dict) -> str:
     b = msg["body"]
     if b.get("mode") == "permanent":
-        a = allows(root)
-        a["received"].append(
-            {"token": b["token"], "peer": msg["from"], "kind": b["kind"], "key": b.get("key")}
+        edit_allows(
+            root,
+            lambda a: a["received"].append(
+                {"token": b["token"], "peer": msg["from"], "kind": b["kind"], "key": b.get("key")}
+            ),
         )
-        _save_allows(root, a)
         return "permanent allow saved"
     return "one-time allow (nothing to keep)"
 
@@ -2813,6 +2976,15 @@ def _num(v) -> float | None:
     return float(v) if isinstance(v, int | float) and not isinstance(v, bool) else None
 
 
+def _parts(d: dict, a: str, b: str) -> tuple[float | None, float | None]:
+    """Two phone numbers that are not whole (degrees, a spot on a page): in whole millionths (`lat_e6`), the
+    form a phone signs, or as older phones send them (contracts/msgsig.md, Numbers with a fraction)."""
+    from orch import msgsig  # here, not at the top: it loads the crypto library
+
+    x, y = msgsig.numbers(d, a, b)
+    return _num(x), _num(y)
+
+
 PHONE_BLOB_MAX = 25 * 1024 * 1024
 PHONE_TRIES = (
     5  # tries after a transient relay error, and at least PHONE_RETRY_SECONDS since the first failure,
@@ -2929,7 +3101,7 @@ def _pin_line(pin: dict) -> str:
         page = _int_in(a.get("page"), 1, 99999)
         where = f"page {page}" if page else "a page"
     else:
-        x, y = _frac(a.get("x")), _frac(a.get("y"))
+        x, y = map(_frac, _parts(a, "x", "y"))
         where = f"the picture at {x}% across, {y}% down" if x is not None and y is not None else "the picture"
     said = _line(pin.get("text") or pin.get("transcript") or "", 300)
     n = _int_in(pin.get("n"), 1, 50) or "-"
@@ -3006,7 +3178,7 @@ def _describe(root: Path, tid: str, mid: str, who: str, body: dict, final: bool 
     if len(atts) > LISTED:
         lines.append(_more(len(atts) - LISTED, "files"))
     loc = body.get("location")
-    lat, lon = (_num(loc.get("lat")), _num(loc.get("lon"))) if isinstance(loc, dict) else (None, None)
+    lat, lon = _parts(loc, "lat", "lon") if isinstance(loc, dict) else (None, None)
     if lat is not None and lon is not None:
         if -90 <= lat <= 90 and -180 <= lon <= 180:
             label = _line(loc.get("label", ""), 100)
@@ -3320,7 +3492,13 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
     """A delegate/start without an allow becomes a waiting ticket with the relay:allow question, once."""
     if (tid := _allow_ticket(root, msg["id"])) is not None:
         return tid
-    peer = _shown_name(root, msg["from"], "another workspace")
+    v2 = isinstance(msg.get("v2"), dict)  # a command in the new format (commands.py, ORCH-2622)
+    if v2:
+        from orch import commands
+
+        peer = commands.peer_name(root, msg)
+    else:
+        peer = _shown_name(root, msg["from"], "another workspace")
     me = _shown_name(root, _cfg(root)["workspace"], "")
     task, by = _task_of(msg), _by_relay(msg["from"])
     t = tickets.create(root, f"{peer} wants to: {task}"[:200], by)
@@ -3337,7 +3515,9 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
         "key": b.get("key") if msg["type"] == "start" else None,
     }
     grouped = msg_group(msg) and msg["type"] == "delegate"
-    if grouped:  # a group's question keeps its words: the phone's card reads them (chat-groups.md)
+    if v2:  # the exact action, who asks, the full task; Always names its scope (message-standard.md 5.3)
+        text = commands.question_text(root, msg)
+    elif grouped:  # a group's question keeps its words: the phone's card reads them (chat-groups.md)
         text = f"{peer} wants {me or 'this workspace'} to: {task}. Allow it?"
     else:  # RP4 A: who it is from, the task, their own words, and what allowing it does
         said = clean_untrusted(str(b.get("text") or b.get("note") or ""), 300)
@@ -3348,7 +3528,12 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
             f"and tools. It may send results, including files, back to {peer}."
         )
     options = ["once", "always", "no"] if grouped else allow_options(peer)  # G11 wire words for a group
+    if v2:
+        options = commands.options(root, msg)
     _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:allow", action=json.dumps(action))
+    if v2:
+        with contextlib.suppress(Refused, OSError):
+            commands.note(root, msg, "waiting")  # its card now waits for the person, here and on the phones
     # the binding (guarded home) of this question to this message: ext.relay is synced, a peer can change it.
     # Sync-free: nothing is written (no peer; allow_message decides, as before; enabling sync adopts it, see
     # history.adopt_local_objects). Not written: the question is not "ours" and its answer is never applied
@@ -3503,6 +3688,9 @@ def apply_allow_answers(root: Path) -> list[str]:
                 continue
             if choice == "ignore":
                 denied.append(mid)  # told to the group after relay.lock is released
+                from orch import commands
+
+                commands.declined(root, mid, by, via)  # a v2 command: not allowed, told to the phones
                 _drop_note(root, mid, f"ignored by {who} ({via})")
                 if mid not in seen(root):
                     _mark_seen(root, mid)
@@ -3513,7 +3701,7 @@ def apply_allow_answers(root: Path) -> list[str]:
                         # ORCH-2530: the actor (human:...), not the bare name: with the name alone the allow
                         # was never marked as a person's, so the other workspace refused it, kept showing
                         # "Waiting for <name>" and never got the token of an "Always allow"
-                        give_allow(root, mid, choice, by, via, name=who)
+                        give_allow(root, mid, choice, by, via, name=who, proven=True)
                 except Refused as e:
                     notes.append(f"could not allow {mid}: {e}")
                     continue
@@ -3562,6 +3750,14 @@ def sync_phone_views(root: Path) -> None:
         sync_closed(root)
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         send_working(root)
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+        from orch import chatstate
+
+        chatstate.sync(root)  # read on the dashboard: read on the phones too (ORCH-2596)
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+        from orch import commands
+
+        commands.sync(root)  # the state of each v2 command and every Always, to the phones (ORCH-2622)
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         from orch import phone_alerts
 
@@ -3824,9 +4020,47 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
     ):
         note, auto, applied = "", False, None
         try:
+            from orch import commands
+
+            if commands.is_command(m):
+                # a v2 command (ORCH-2622): checked and recorded, then it goes on in the form the allow path
+                # reads, so the person is asked or an Always lets it run exactly as for every hand-over
+                try:
+                    with locked(root):
+                        if m["id"] in seen(root):
+                            continue  # another reader handled it meanwhile
+                        conv, why = commands.receive(root, m)
+                        if conv is None:
+                            _mark_seen(root, m["id"])  # last
+                except (Refused, OSError):
+                    continue  # busy right now: not marked seen, the next pull takes it (the record is kept)
+                if conv is None:
+                    diag.log("relay.command_not_used", root=root, id=str(m["id"]), note=why)
+                    continue
+                m = conv
+                with contextlib.suppress(Refused, OSError):
+                    commands.arrived(root, m)
             typ = m.get("type")
-            gres = _group_step(root, m)
-            if gres is not None and gres.get("handled"):
+            gres = _group_step(root, m) if m.get("schema") != "orch.msg/2" else None
+            if m.get("schema") == "orch.msg/2":
+                # message-standard.md v2: this workspace lists only state (chatstate.READS); the relay sends
+                # every other kind as v1. A read mark from a phone clears unread here (ORCH-2596)
+                from orch import chatstate
+
+                with locked(root):
+                    if m["id"] in seen(root):
+                        continue  # another reader handled it meanwhile
+                    try:
+                        note = chatstate.apply(root, m)
+                    except (Refused, OSError) as e:
+                        note = f"could not use this update: {clean_untrusted(str(e), 200)}"
+                    _mark_seen(root, m["id"])  # last
+                diag.log("relay.state_applied", root=root, id=str(m["id"]), note=note)
+                if m.get("subtype") == "decision":  # a phone decided a command: applied now, not a pull later
+                    with contextlib.suppress(Refused):
+                        apply_allow_answers(root)
+                continue  # a state is never a message in the list (§6.1)
+            elif gres is not None and gres.get("handled"):
                 note, applied, auto = gres["note"], gres.get("applied"), bool(gres.get("auto"))
                 if auto:
                     with locked(root):  # keyed by sender too: a refused forgery can't use up a real id
@@ -4005,12 +4239,17 @@ def _receipts_edit(root: Path, fn) -> None:
 
 
 def receipt_label(rec) -> str | None:
-    """The words for a receipt we got: "Passed on to ORCH-12", "Passed on to Chat" or "Delivered"."""
+    """The words for a receipt we got, about the other workspace: "On their ticket ORCH-12", "In their Chat"
+    or "Delivered". The fixed wire text ("Passed on to Chat") did not say whose Chat (r-1130-1253-ws-6)."""
     if not isinstance(rec, dict):
         return None
     if rec.get("state") == "passed_on":
         where = str(rec.get("where") or "")
-        return f"Passed on to {where}" if _PASSED_ON.fullmatch(f"Passed on to {where}") else "Passed on"
+        if where == "Chat":
+            return "In their Chat"
+        if where != "a ticket" and _PASSED_ON.fullmatch(f"Passed on to {where}"):
+            return f"On their ticket {where}"
+        return "On one of their tickets"
     return {
         "delivered": "Delivered",
         "declined": DECLINED,
@@ -4643,7 +4882,7 @@ def may_give_tasks(root: Path, frm: str) -> bool:
     its tasks: a standing delegate allow, shown as "They may give you tasks: Yes (always)")."""
     return any(
         g.get("peer") == frm and g.get("kind") == "delegate" and g.get("mode") == "permanent"
-        for g in allows(root)["given"]
+        for g in live_given(root)
     )
 
 
@@ -4915,7 +5154,7 @@ def since(root: Path, seq: int, wait: int = 0) -> dict:
             {
                 "seq": e["seq"],
                 "id": e["id"],
-                "type": m.get("type"),
+                "type": m.get("type") or m.get("kind"),  # a v2 state message has a kind, no type
                 "from": m.get("from"),
                 "at": e.get("at"),
                 "seen": e["id"] in done_ids,
@@ -4954,8 +5193,13 @@ def done(root: Path, mid: str) -> dict:
     with locked(root):
         res: dict = {"id": mid, "new": mid not in seen(root), "ticket": None}
         if msg.get("type") in ("delegate", "start"):
+            from orch import commands
+
             tid = _ticket_by_message(root, mid)
-            if tid is None and allowed(root, msg):
+            v2 = isinstance(msg.get("v2"), dict)
+            # a v2 command: the Allow is checked again under the commands lock right before the start, so an
+            # Always taken back meanwhile never starts it (message-standard.md 5.5)
+            if tid is None and (commands.start(root, msg) if v2 else allowed(root, msg)):
                 try:
                     tid = _ticket_for(root, msg)
                     _use_once(root, msg)
@@ -4963,6 +5207,11 @@ def done(root: Path, mid: str) -> dict:
                     tid = None  # (seen below: no retry storm), the rest of the inbox goes on
                     with contextlib.suppress(Refused, OSError):
                         _use_once(root, msg)  # a once-allow is spent: the message is not offered again
+                if v2:
+                    commands.started(root, msg, tid)
+            elif tid is None and v2:
+                # put aside while it waited: its card closes on the phones too
+                commands.note(root, msg, "refused", where="workspace", reason="Put aside in the workspace")
             res["ticket"] = tid
         _mark_seen(root, mid)
         return res
@@ -4972,7 +5221,29 @@ def _ticket_for(root: Path, msg: dict) -> str:
     """A start reuses a ticket only for the same sender and key while it is open; else a new one."""
     b, by = msg["body"], f"agent:relay from {msg['from']}"
     peer = clean_untrusted(name_of(root, msg["from"]), 60) or msg["from"]
-    if msg["type"] == "start":
+    v2 = isinstance(msg.get("v2"), dict)
+    if v2:  # a v2 command (commands.py): a phone is named as the person's phone, never by its id
+        from orch import commands
+
+        peer = clean_untrusted(commands.peer_name(root, msg), 60) or msg["from"]
+        on = (commands.record(root, msg) or {}).get("ticket")
+        if on:  # start_ticket on a ticket that is already here: that ticket, with one line saying who asked
+            t = tickets.load(root, on)
+            if t.get("status") in tickets.CLOSED:
+                raise tickets.ClosedRefused(f"{on} is closed.")
+            if (atid := _allow_ticket(root, msg["id"])) is not None and atid != on:
+                _merge_allow(root, atid, on, by)
+            said = " ".join(clean_untrusted(str(b.get("title") or ""), 200).split()) or "a task"
+            tickets.apply_op(
+                root,
+                on,
+                lambda tk: tickets.add_history(tk, by, f"{peer} asked to start this: {said}"[:300], "relay"),
+                by=by,
+            )
+            more = [*t.get("ext", {}).get("relay", {}).get("messages", []), msg["id"]]
+            tickets.ext_set(root, on, "relay", json.dumps({"messages": more[-20:]}), by)
+            return on
+    if msg["type"] == "start" and not v2:
         for t in tickets.list_all(root):
             r = t.get("ext", {}).get("relay", {})
             if (
@@ -4987,6 +5258,9 @@ def _ticket_for(root: Path, msg: dict) -> str:
                 return t["id"]
         # outside text is data: the key is cleaned and cut as the inbox line and the allow question show it
         title = f"Relay task {' '.join(clean_untrusted(str(b['key']), 48).split()) or 'without a name'}"
+    elif v2:  # the command's own title, framed with who sent it (its key is only its id)
+        said = " ".join(clean_untrusted(str(b.get("title") or ""), 200).split()) or "a task"
+        title = f"From {peer}: {said}"[:200]
     else:
         if copy := _linked_copy(root, msg):
             # the sender's ticket was handed over before: this ticket is the copy, its title, checklist and

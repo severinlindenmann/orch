@@ -242,6 +242,8 @@ def test_rust_template(tmp_path):
     assert "{{" not in "".join(p.read_text() for p in folder.rglob("*") if p.is_file())
     assert "cargo build --release" in (folder / "Dockerfile").read_text()
     assert (folder / "src" / "main.rs").is_file() and (folder / ".dockerignore").is_file()
+    # ORCH-2623: a crate-cache step kept a placeholder binary (old file times); the README warns
+    assert "touch src/main.rs" in (folder / "README.md").read_text()
     import io
     import tarfile
 

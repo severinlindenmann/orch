@@ -96,7 +96,7 @@ Save ticket (then "Save without starting") shows "Saving…" on the button at on
 ### list.html
 
 - Every ticket sits in the group of its own status; a ticket that only waits for another one has its own group "Waiting for another ticket" with "Waits for ORCH-12" under the title.
-- Steps read "3/4" with a bar, on one line. No Status and no Owner column (the group says the status); a chip only for an Idle or Stuck helper, with "Nothing running for 18 min".
+- Steps read "3/4" with a bar, on one line. No Status and no Owner column (the group says the status); a chip only for an Idle or Blocked helper, with "Nothing running for 18 min".
 
 ## ORCH-69 (owner picked A, 16 Nov)
 - Board and list cards carry no Start helper or Resume button: starting a helper costs budget, so it is never the easiest click. A To do card shows its title, its line and its meta only; a paused card keeps its "Paused" line. A helper starts from the ticket page (Start helper / Resume) or from Home. New ticket keeps Start and Save.
@@ -132,8 +132,8 @@ Save ticket (then "Save without starting") shows "Saving…" on the button at on
 ## Manager view (ORCH-189, owner approved 17 Nov)
 
 - `list.html`: Due column (red when past, amber today) and Time · cost column (helper time and money at list price);
-  quick views This week and Stuck; the Stuck pill also for an old question, no news for a day or past due.
-- `../insights/insights.html`: Helper time, Cost, Tickets finished, Stuck now and a By person table on top.
+  quick views This week and Blocked; the Blocked pill also for an old question, no news for a day or past due.
+- `../insights/insights.html`: Helper time, Cost, Tickets finished, Blocked now and a By person table on top.
 - `../ticket/ticket-change.html`, `ticket-question.html`: Time · cost in Properties (the helper's first-run estimate
   beside what it took so far).
 - ORCH-297: a ticket nobody started shows "Before Start: about 20-40 min · $2.00-$4.00" in the same Time · cost

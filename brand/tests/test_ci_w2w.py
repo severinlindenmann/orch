@@ -1,0 +1,146 @@
+"""The workspace-to-workspace flows run before every merge that touches the relay path (ORCH-2552, R3.4).
+
+MSG-A to MSG-G (e2e/scenarios_w2w.py, ORCH-2530) ran nightly and by hand only, so a break of workspace messaging
+could merge. ci.yml now calls e2e-w2w.yml on every pull request and queue group whose files match its filter w2w; the
+queue's local check sends such a group to GitHub (scripts/ci_light.py W2W). The phone walk stays nightly and by hand.
+Plain text over the workflow files (no YAML package), like test_ci_queue_skip.py.
+"""
+
+import importlib.util
+import re
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+WF = ROOT / ".github" / "workflows"
+CI = (WF / "ci.yml").read_text(encoding="utf-8")
+W2W = (WF / "e2e-w2w.yml").read_text(encoding="utf-8")
+FLOWS = ["MSG-A", "MSG-B", "MSG-C", "MSG-D", "MSG-E", "MSG-F", "MSG-G", "MSG-H"]  # H: the new format to phones
+
+
+def _light():
+    spec = importlib.util.spec_from_file_location("ci_light_w2w", ROOT / "scripts" / "ci_light.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _job(text: str, name: str) -> str:
+    body = text[text.index("\njobs:\n") :]
+    m = re.search(rf"^  {re.escape(name)}:\n((?:(?!  \S).*\n|\n)*)", body + "\n", re.MULTILINE)
+    assert m, f"no job {name}"
+    return m.group(1)
+
+
+def _globs() -> list[str]:
+    m = re.search(r"^            w2w: \[(.+)\]$", CI, re.MULTILINE)
+    assert m, "ci.yml has no paths filter w2w"
+    return re.findall(r"'([^']+)'", m.group(1))
+
+
+def _glob_re(glob: str) -> re.Pattern[str]:
+    """The filter's glob as a pattern: ** is any path below, * is any text inside one name."""
+    out = ""
+    for part in re.split(r"(\*\*|\*)", glob):
+        out += ".*" if part == "**" else "[^/]*" if part == "*" else re.escape(part)
+    return re.compile(out + "$")
+
+
+def test_ci_runs_the_flows_by_path_on_pull_requests_queue_groups_and_the_develop_push():
+    job = _job(CI, "e2e-w2w")
+    # by path alone: a light pull request, a queue group and the push to develop (it writes the build cache), never
+    # the nightly run (the paths filter does not run on a schedule; the full e2e runs the flows that night)
+    assert re.search(r"^    if: needs\.changes\.outputs\.w2w == 'true'$", job, re.MULTILINE)
+    assert re.search(r"^    uses: \./\.github/workflows/e2e-w2w\.yml$", job, re.MULTILINE)
+    assert "secrets" not in job
+    assert "      w2w: ${{ steps.f.outputs.w2w }}\n" in CI
+    last = CI[CI.rindex("\n    needs: [") :].split("\n", 2)[1]  # the roll-up job GitHub requires is the last one
+    assert "e2e-w2w" in [n.strip() for n in last.split("[", 1)[1].rstrip("]").split(",")]  # a red flow: red check
+
+
+def test_the_filter_names_the_relay_path():
+    hit = [_glob_re(g) for g in _globs()]
+    for f in (
+        "relay/src/main.rs",
+        "relay/web/app.js",
+        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_view.py",
+        "workspace/src/orch/builtin/relay/skills/orch-relay/SKILL.md",
+        "workspace/src/orch/chat.py",
+        "workspace/src/orch/chat_groups.py",
+        "workspace/src/orch/cli_chat.py",
+        "workspace/src/orch/msgtrust.py",
+        "workspace/src/orch/phone_view.py",
+        "workspace/src/orch/people.py",
+        "workspace-addons/automation/src/orch_automation/loop.py",
+        "contracts/relay-api.md",
+        "contracts/message.schema.json",
+        "e2e/scenarios_w2w.py",
+        "e2e/fixtures/w2w-agent/agent.py",
+        ".github/workflows/e2e-w2w.yml",
+    ):
+        assert any(r.match(f) for r in hit), f
+    for f in (
+        "docs/x.md",
+        "workspace/src/orch/tickets.py",
+        "workspace/src/orch/phonebook.py",
+        "workspace-addons/dashboard/src/orch_dashboard/data.py",
+        "workspace-addons/automation/tests/test_loop.py",
+        "mobile/OrchMobile/App.swift",
+        "publish/src/main.rs",
+        "e2e/run.sh",
+        "e2e/scenarios_ws.py",
+    ):
+        assert not any(r.match(f) for r in hit), f
+
+
+def test_the_local_group_check_sends_the_same_files_to_github():
+    """group_check = local (ORCH-1124) cannot build the relay: a group on the relay path is checked on GitHub, where
+    the flows run. Every tracked file is on both lists or on neither (relay/ was GitHub only before)."""
+    light = _light()
+    hit = [_glob_re(g) for g in _globs()]
+    w2w = re.compile("^(relay/|" + light.W2W + ")")
+    files = subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=True, check=True, cwd=ROOT).stdout
+    files = [f for f in files.split("\0") if f] + [".github/workflows/e2e-w2w.yml", "workspace/src/orch/chat_new.py"]
+    assert len(files) > 1000
+    differ = [f for f in files if bool(w2w.match(f)) != any(r.match(f) for r in hit)]
+    assert not differ, differ[:10]
+    for f in ("workspace/src/orch/relay.py", "workspace-addons/automation/src/orch_automation/loop.py"):
+        assert light.github_only(["docs/x.md", f]) == [f], f
+
+
+def test_the_workflow_is_one_read_only_job_with_no_secrets_and_no_phone_walk():
+    head, body = W2W.split("\njobs:\n", 1)
+    assert head.endswith("\non:\n  workflow_call:\npermissions:\n  contents: read")  # called only; reads the code
+    assert "secrets" not in W2W.replace("no secrets", "") and "${{ inputs" not in W2W
+    assert re.findall(r"^  ([a-z0-9-]+):\n", body, re.MULTILINE) == ["flows"]  # one job
+    job = _job(W2W, "flows")
+    assert "runs-on: ubuntu-latest" in job and "macos" not in W2W and "mobile.yml" not in W2W
+    assert re.search(r"^    timeout-minutes: \d+", job, re.MULTILINE)
+    assert f"run: e2e/run.sh {','.join(FLOWS)} --mode local\n" in job
+    # the servers' build comes from the cache; only a run on develop writes it
+    assert "uses: Swatinem/rust-cache@v2" in job and "shared-key: e2e-w2w" in job
+    assert "save-if: ${{ github.ref == 'refs/heads/develop' }}" in job
+
+
+def test_the_flows_exist_and_run_sh_builds_the_relay_for_them():
+    text = (ROOT / "e2e" / "scenarios_w2w.py").read_text(encoding="utf-8")
+    for s in FLOWS:
+        assert f'@scenario("{s}", local_only=True)' in text, s
+    assert "|M*|" in (ROOT / "e2e" / "run.sh").read_text(encoding="utf-8")  # MSG-A,...: publish and relay are built
+
+
+def test_the_phone_walk_stays_nightly_and_by_hand():
+    phone = (WF / "w2w-phone.yml").read_text(encoding="utf-8")
+    on = phone.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+    assert "workflow_dispatch:" in on and "schedule:" in on and "pull_request" not in on and "workflow_call" not in on
+    assert "w2w-phone.yml" not in CI and "w2w: true" not in CI
+
+
+def test_the_docs_table_has_the_row():
+    doc = (ROOT / "docs" / "ci-checks.md").read_text(encoding="utf-8")
+    row = next(r for r in doc.splitlines() if r.startswith("| workspace-to-workspace flows"))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert "ORCH-2552" in cells[0] and "MSG-A to MSG-G" in cells[0]
+    assert cells[1].startswith("required") and cells[2].startswith("required")  # pull request, queue group
+    assert "also when proven" in cells[3]  # push to develop

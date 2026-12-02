@@ -164,12 +164,16 @@ struct NewTopicScreen: View {
                     } else { recipientPill }
                 }
                 reviewSwitch
-                Composer(target: selected.map { .newTopic(workspace: $0.id) }, placeholder: "Message…", autoFocus: true,
-                         reply: .constant(nil), onSent: { remember(); opened() }, fieldId: "topic-field", sendId: "topic-start", humanReview: humanReview)
                 Text("Start something with \(name).").themeFont(13).foregroundStyle(Theme.muted)
                 if selected == nil { Text("Add a workspace first.").themeFont(15).foregroundStyle(Theme.muted) }
                 ModelMessage()
             }.padding(16).padding(.top, asSheet ? 8 : 0)
+        }
+        // The field sits on the keyboard, like in a chat (owner 29 Nov: no empty space between the two; draft A screen 15).
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Composer(target: selected.map { .newTopic(workspace: $0.id) }, placeholder: "Message…", autoFocus: true,
+                     reply: .constant(nil), onSent: { remember(); opened() }, fieldId: "topic-field", sendId: "topic-start", humanReview: humanReview)
+                .padding(.horizontal, 16).padding(.vertical, 8).background(Theme.bg)
         }
     }
     private var reviewSwitch: some View {

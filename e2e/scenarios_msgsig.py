@@ -178,7 +178,14 @@ def r19(e):
     check(not any(saved("SigB", m[k]["id"]) for k in want), "a message the relay refused reached B")
     check(refused_codes("SigB") == before, "B saw a message the relay should have kept back")
 
-    # c3 relay bypassed: the same three dropped straight into B's inbox path; B refuses each itself
+    # ORCH-2764: signed only is on by default; nobody turned anything on yet, and B already refuses an unsigned
+    # message from a workspace (A was accepted, so it counts as Not valid: the signature may have been stripped)
+    d = run_py("SigA", _R19_MAKE, b, "R19-default")
+    check(run_py("SigB", _R19_DROP, stdin=json.dumps(d["missing"])) == [], "B let an unsigned message in by default")
+    check(refused_codes("SigB")[-1] == "missing_signature", f"B refused it as {refused_codes('SigB')[-1:]}")
+
+    # c3 relay bypassed: the same three dropped straight into B's inbox path; B refuses each itself (with every
+    # unsigned message refused now, phones too: the person's own switch)
     e.person_at_terminal("SigB", "relay", "contacts", "unsigned", "refuse")
     m = run_py("SigA", _R19_MAKE, b, "R19-bypass")
     for k, code in want.items():
@@ -189,7 +196,8 @@ def r19(e):
 
     # c4 Not valid: B shows A as not valid (forged messages in A's name) with A's fingerprint and the count
     c = row("SigB", a)
-    check(c["state"] == "not_valid" and c["fingerprint"] == fp["SigA"] and c.get("refused") == len(want), f"c4 Not valid: {c}")
+    check(c["state"] == "not_valid" and c["fingerprint"] == fp["SigA"] and c.get("refused") == len(want) + 1,
+          f"c4 Not valid: {c}")  # + the unsigned one refused by default above
 
     # c4 a changed key: B's key change (signed by its old key) approved on the relay; A shows the new key with the
     # accepted one beside it and no longer counts it as accepted (the relay's yes is no Accept): Changed, like the

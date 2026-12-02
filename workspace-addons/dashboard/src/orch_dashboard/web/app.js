@@ -107,8 +107,10 @@ function loadFullTicket(ref) {
     .catch(() => { fullMissing.add(key); return null; })
     .finally(() => { fullLoading.delete(key); if (typeof render === 'function') render(); });
 }
-const fullAsked = new Map();  // ticket id -> the live row's updated_at it was read again for (once per change, also when that read fails)
+const fullAsked = new Map();  // ticket id -> the live row's updated_at and revision it was read again for (once per change, also when that read fails)
 const PART_FIELDS = ['children', 'parts_done', 'parts_total'];
+// Is live row `a` a later state of the ticket than whole copy `b`? By the time, and by the revision (see ticketOf).
+const fullNewer = (a, b) => String(a.updated_at || '') > String(b.updated_at || '') || (Number.isInteger(a.revision) && Number.isInteger(b.revision) && a.revision > b.revision);
 // The live row of a ticket, by id or key. ORCH-2388: it was a scan of every ticket at each call (250 to 400 ms of the
 // Review page at 10,000 tickets); now one look-up in an index built once per ticket list. A row that is not where the
 // index says (a list changed in place) or not in it falls back to the scan, so the answer is always the scan's.
@@ -132,12 +134,23 @@ const liveRowOf = id => {
 };
 const ticketOf = id => {
   const row = liveRowOf(id);
-  if (row && !row.slim) return row;
+  if (row && !row.slim) {
+    // a whole row is the ticket: it replaces an older whole copy read before, or that copy came back for a moment
+    // when the next refresh cut the row short again, and a change sent then carried its old revision (#3675)
+    const had = fullTickets.get(row.id);
+    if (had && had !== row && fullNewer(row, had)) fullTickets.set(row.id, row);
+    return row;
+  }
   const full = row ? fullTickets.get(row.id) : [...fullTickets.values()].find(t => sameTicket(t, id));
   if (!full) return row;
   if (row) {
-    const at = String(row.updated_at || '');
-    if (at > String(full.updated_at || '') && fullAsked.get(row.id) !== at) { fullAsked.set(row.id, at); loadFullTicket(row.id); }  // changed since: read again once, show the last whole copy meanwhile
+    // changed since: read again once, show the last whole copy meanwhile. The time counts whole seconds, so a second
+    // change in the same second is seen by the revision: without it the first change's copy stayed, and the next
+    // change from the page carried that old revision and was refused as an edit conflict (#3675)
+    const mark = String(row.updated_at || '') + (Number.isInteger(row.revision) ? '#' + row.revision : '');
+    // marked as asked only when the read began: while an older read is under way none begins (one at a time), and
+    // that one may answer with the ticket as it was before this change; the redraw at its end then asks again
+    if (fullNewer(row, full) && fullAsked.get(row.id) !== mark && loadFullTicket(row.id)) fullAsked.set(row.id, mark);
     // its parts are counted at every build, also when only a part changed (the ticket's own time stays): the live row's count
     for (const k of PART_FIELDS) if (k in row) full[k] = row[k];
     // a Looks good still being saved (review.js acceptOverlay) marks the live row Done: the whole copy shows it too
@@ -210,7 +223,7 @@ function activity(t, where = '') {
     note ? h('p', {className:'meta'}, note) : null,
     open ? h('a', {className:'btn outline xs', href:open.url, 'data-key':'activity-open-' + t.id}, 'Open the live session') : null);
 }
-const reviewActions = t => !snapshot && t.status === 'review' ? h('div', {className:'row'}, [['done', 'Looks good'], ['active', 'Send back']].map(([status, label]) => h('button', {type:'button', className:'btn outline xs', 'data-action':'status-set', 'data-ticket':t.id, 'data-status':status}, label))) : null;
+const reviewActions = t => !snapshot && t.status === 'review' ? h('div', {className:'row'}, [['done', 'Close it'], ['active', 'Keep working']].map(([status, label]) => h('button', {type:'button', className:'btn outline xs', 'data-action':'status-set', 'data-ticket':t.id, 'data-status':status}, label))) : null;
 const statusSel = (t, value) => value === 'blocked' || value === 'superseded' || (t.status === 'dropped' && value === 'dropped') ? laneHere(t) === value : t.status !== 'dropped' && (moveHome(t.status) === value || t.status === value);
 const statusItems = (t, scope, choices = MOVE_CHOICES) => choices.map(([value, label]) => h('button', {type:'button', className:'menu-item' + (statusSel(t, value) ? ' sel' : ''), role:'menuitemradio', 'aria-checked':statusSel(t, value), 'data-action':'status-set', 'data-ticket':t.id, 'data-status':value, 'data-key':'status-' + scope + '-' + t.id + '-' + value}, label));
 // The visible "Move to" control: a labelled button (Apple HIG: a control says what it does; WCAG 2.5.3 label in name).
@@ -232,7 +245,8 @@ function skeletonFor(kind) {
   // The person last looked at tickets as a board: the loading shape is then columns, not rows.
   const boardChosen = () => { try { return localStorage.getItem('orch.tickets.view') === 'board'; } catch (_) { return false; } };
   const stack = (n, cls = 'sk-card') => h('div', {className:'sk-stack', 'aria-hidden':'true'}, Array.from({length:n}, () => bar(cls)));
-  const shape = kind === 'home' ? [bar('sk-title'), h('div', {className:'sk-columns', 'aria-hidden':'true'}, stack(3), stack(1))]
+  // Home (O-01, 28 Nov): title, Blocked now and the Review line full width, the one row of numbers, then Finished | Helpers
+  const shape = kind === 'home' ? [bar('sk-title'), bar('sk-card sk-band'), bar('sk-row'), bar('line short'), h('div', {className:'sk-columns', 'aria-hidden':'true'}, stack(2), stack(1))]
     : kind === 'tickets' ? [bar('sk-title'), bar('sk-toolbar'), boardChosen()
       ? h('div', {className:'sk-board', 'aria-hidden':'true'}, [3, 2, 1, 2].map(n => stack(n)))  // columns, like the board
       : stack(5, 'sk-row')]
@@ -406,6 +420,15 @@ function sync(target, source) {
     else if (target.value !== source.value) target.value = source.value;
   }
 }
+// ORCH-2557: a node moved in the document loses what lives on it: the field with the keyboard is left (a task's edit
+// field saves half-typed on that blur and closes) and an open menu in the top layer closes. A redraw never moves a
+// node that holds the keyboard or an open menu; it moves the others around it.
+function holdsPlace(node) {
+  if (node.nodeType !== 1 || typeof document !== 'object') return false;
+  const at = document.activeElement;
+  if (at && at !== document.body && node.contains(at)) return true;
+  try { return node.matches(':popover-open') || !!node.querySelector(':popover-open'); } catch (_) { return false; }  // a browser without popovers
+}
 function reconcile(target, source) {
   const old = [...target.childNodes], used = new Set();
   for (const fresh of [...source.childNodes]) {
@@ -415,7 +438,12 @@ function reconcile(target, source) {
     const existing = old.find(n => !used.has(n) && n.nodeType === fresh.nodeType && base(n).nodeName === fresh.nodeName && (key ? nodeKey(base(n)) === key : !nodeKey(base(n))));
     const node = existing || fresh;
     const at = target.childNodes[used.size];
-    if (node !== at) target.insertBefore(node, at || null);
+    if (node !== at && existing && at && holdsPlace(node)) {
+      // ORCH-2557: the node keeps its place and the ones still in front of it go behind it (they are placed or removed later)
+      const ahead = [];
+      for (let n = at; n && n !== node; n = n.nextSibling) ahead.push(n);
+      node.after(...ahead);
+    } else if (node !== at) target.insertBefore(node, at || null);
     if (existing) sync(base(existing), fresh);
     used.add(node);
   }
@@ -651,7 +679,6 @@ function render(arrived = new Set()) {
   if (r.kind === 'review') mountReview(main);
   if (r.kind === 'docs') mountDocs(main, r);
   if (r.kind === 'chat' && typeof mountChatBoxes === 'function') mountChatBoxes(main);  // the Chat message box (pages/chat.js)
-  if (r.kind === 'ticket' || (r.kind === 'review' && typeof reviewTicketId === 'function' && reviewTicketId())) mountTicketTalk(main);  // the ticket beside Review too (ORCH-1804)
   if (typeof mountLiveBrowse === 'function') mountLiveBrowse(main);
   if (r.kind === 'new') mountNewTicket(main);
   if (typeof startMount === 'function') startMount(main);  // every Start button (pages/start.js)

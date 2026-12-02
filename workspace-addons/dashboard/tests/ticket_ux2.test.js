@@ -176,7 +176,7 @@ test('ORCH-62: a ticket waiting for another names it; a time wait says until whe
   const items = [{id:'t_a', key:'ORCH-56', status:'active'}, {id:'b', status:'waiting', waiting_on:{kind:'ticket', ref:'t_a'}}];
   const c = listCtx({tickets:() => items});
   assert.equal(text(c.waitsLine(items[1])), 'Waits for ORCH-56');
-  assert.match(text(c.waitsLine({id:'x', status:'waiting', waiting_on:{kind:'time', until:'2026-11-17T08:00:00Z'}})), /^Waits until /);
+  assert.match(text(c.waitsLine({id:'x', status:'waiting', waiting_on:{kind:'time', until:'2999-11-17T08:00:00Z'}})), /^Waits until /);
   assert.equal(c.waitsLine({id:'q', status:'waiting', questions:[{text:'Which?'}]}), null);
   assert.equal(c.ticketGroups([{id:'x', status:'waiting', waiting_on:{kind:'time', until:'2026-11-17T08:00:00Z'}}]).find(g => g.status === 'blocked').title, 'Waiting');
 });
@@ -192,7 +192,7 @@ test('ORCH-62: a chip only for an Idle or Stuck helper, with how long nothing ra
   const i = c.helperChip({id:'i', status:'active'});
   assert.equal(text(i.chip), 'Idle');
   assert.equal(i.line, 'Nothing running for 18 min');
-  assert.equal(text(c.helperChip({id:'s', status:'active'}).chip), 'Stuck');
+  assert.equal(text(c.helperChip({id:'s', status:'active'}).chip), 'Blocked');
   assert.equal(c.helperChip({id:'w', status:'active'}), null, 'a working helper gets no chip');
   assert.equal(c.helperChip({id:'n', status:'open'}), null);
   assert.doesNotMatch(listSrc, /'Owner', 'Steps done'|'Status', 'Owner'/, 'no Status or Owner column');
@@ -270,17 +270,17 @@ test('ORCH-156: a failed save puts the cards back and says why', async () => {
   assert.deepEqual(toasts[0], ['Saving did not work.', 'error']);
 });
 
-test('ORCH-250: Looks good is off while a step is open, and the page says why; wont-do steps do not count', () => {
+test('ORCH-250 / ORCH-2593: an open step no longer turns Close it off, the page says what is left; only an open question does; wont-do steps do not count', () => {
   const hh = (...a) => Object.assign(h(...a), {append(...k) { this.children.push(...k); }});
   const c = {h:hh, document:{addEventListener(){}}, addEventListener(){}, array:v => Array.isArray(v) ? v : [], locks:new Set(), snapshot:false, render(){}, iconEl:n => n, window:{orch:{toast(){}}}, moveTicket(){},
     ticketButton:(label, cls, fn, attrs = {}) => { const b = hh('button', {className:'btn ' + cls, ...attrs}, label); return b; }};
   vm.createContext(c); vm.runInContext(ticketSrc, c); vm.runInContext(startSrc, c);
   const view = t => nodes(c.ticketChangesEditor(t));
   const open = view({id:'a', status:'review', checklist:[{done:true}, {done:false}]});
-  assert.equal(open.find(n => /Looks good/.test(text(n)) && n.tag === 'button').disabled, true);
+  assert.notEqual(open.find(n => /Close it/.test(text(n)) && n.tag === 'button').disabled, true, 'an open step does not turn it off');
   assert.match(text(open.find(n => n.attrs['data-key'] === 'ticket-review-open-steps')), /1 step is not finished/);
   const ok = view({id:'b', status:'review', checklist:[{done:true}, {done:false, wont_do:true}]});
-  assert.notEqual(ok.find(n => /Looks good/.test(text(n)) && n.tag === 'button').disabled, true);
+  assert.notEqual(ok.find(n => /Close it/.test(text(n)) && n.tag === 'button').disabled, true);
   assert.ok(!ok.some(n => n.attrs['data-key'] === 'ticket-review-open-steps'));
 });
 
@@ -347,4 +347,21 @@ test('ORCH-1716: the Part of choice shortens long titles with an ellipsis, never
   const sel = nodes(h('div', {}, c.ticketFilters())).find(n => n.attrs['data-key'] === 'ticket-group');
   const label = text(sel.children[1]);
   assert.ok(label.endsWith('…') && label.length <= 40, label);
+});
+test('report r-1130-1253-ws: a parked ticket with a question waits, as Home and Review count it (state.counts)', () => {
+  const parked = {id:'t_park01', status:'waiting', waiting_on:{kind:'time', until:'2999-01-01T09:00:00Z'}, questions:[{id:'q1', text:'Which menu?'}]};
+  const asks = {id:'t_asks01', status:'waiting', waiting_on:{kind:'question'}, questions:[{id:'q1', text:'Which colour?'}]};
+  const c = listCtx({state:{runs:{}, counts:{needs_you:{tickets:['t_asks01'], items:[{ticket:'t_asks01', question:'q1'}]}}}});
+  assert.ok(!c.inView(parked, 'needs-you'), 'parked: not in the Needs you filter');
+  assert.ok(c.inView(parked, 'waiting'), 'parked: in the Waiting filter');
+  assert.equal(c.ticketGroupOf(parked), 'blocked', 'parked: in the Waiting group, not Needs you');
+  assert.equal(c.ticketMarkState(parked).word, 'Waiting');
+  c.parkedCard = parked;
+  assert.equal(vm.runInContext('boardLane(parkedCard)', c), 'blocked', 'Board: the Waiting lane');
+  assert.ok(c.inView(asks, 'needs-you') && c.ticketGroupOf(asks) === 'waiting', 'a counted question still needs you');
+  assert.equal(c.ticketMarkState(asks).word, 'Question');
+  assert.ok(!c.inView({id:'t_drop01', status:'dropped', questions:[{id:'q1', text:'Which format?'}]}, 'needs-you'), 'a dropped ticket asks nothing');
+  // an older core without the counts: the page counts as before
+  const old = listCtx();
+  assert.ok(old.inView(parked, 'needs-you'));
 });

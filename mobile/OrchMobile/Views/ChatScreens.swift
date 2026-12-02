@@ -11,6 +11,20 @@ struct StartedChip: Identifiable, Equatable {
 
 /// Pure rules of the conversation screen (unit-tested).
 enum ConversationRules {
+    /// How far the end of the messages is below the lower edge of the list (0 = the end is on screen).
+    static func distanceToEnd(contentHeight: CGFloat, offset: CGFloat, containerHeight: CGFloat) -> CGFloat {
+        contentHeight - offset - containerHeight
+    }
+    static func distanceToEnd(_ g: ScrollGeometry) -> CGFloat {
+        distanceToEnd(contentHeight: g.contentSize.height, offset: g.contentOffset.y, containerHeight: g.containerSize.height)
+    }
+    /// The list has reached its end: the jump row goes and what is shown counts as read.
+    static func reachedEnd(_ distance: CGFloat) -> Bool { distance <= 24 }
+    /// The person has scrolled away from the end. The gap to `reachedEnd` is wider than the jump row is high (56 pt):
+    /// the row takes its height from the list when it shows, and that alone must never count as reaching or leaving
+    /// the end (ORCH-2672).
+    static func leftEnd(_ distance: CGFloat) -> Bool { distance > 96 }
+
     static func showsWriteOwn(_ q: Question) -> Bool {
         !q.isMakeTicket && !q.isAllow && !q.message.body.options.isEmpty
     }
@@ -277,7 +291,7 @@ struct ConversationView: View {
                     if let q = reviewQuestion {
                         ReviewBar(question: q) { reply = ReplyPreview(messageId: q.id, title: "Changes:", quote: "", answering: q) }.id(q.id)
                     }
-                    Composer(target: resolved.target, note: resolved.ticket == nil ? nil : ChatBuilder.composerNote(workspaceName: workspaceName, running: ticket.map { TopicStatus($0) == .working }, review: ticket.map { TopicStatus($0) == .review } ?? false, finished: ticket.map { [.done, .dropped, .stopped, .didntWork].contains(TopicStatus($0)) } ?? false), reply: $reply, currentReviewId: reviewQuestion?.id)
+                    Composer(target: resolved.target, note: resolved.ticket == nil ? nil : ChatBuilder.composerNote(workspaceName: workspaceName, running: ticket.map { TopicStatus($0) == .working }, review: ticket.map { TopicStatus($0) == .review } ?? false, finished: ticket.map { [.done, .dropped, .stopped, .didntWork].contains(TopicStatus($0)) } ?? false), reply: $reply, currentReviewId: reviewQuestion?.id, mentionables: mentionables)
                     }
                 }
             }
@@ -451,6 +465,14 @@ struct ConversationView: View {
         }.buttonStyle(PressStyle()).accessibilityLabel("\(text) waiting for you. Show the first")
             .accessibilityIdentifier("questions-banner")
     }
+    /// Ticket chats with more than one workspace: the @ picker lists them (relay `team.mentions`, ORCH-1175).
+    private var mentionables: [Mentionable] {
+        guard let ticketId = resolved.ticket,
+              let group = TeamChatRules.group(in: model.groups.groups, workspace: resolved.workspace, ticket: ticketId),
+              group.members.count > 1 else { return [] }
+        return group.members.map { Mentionable(id: $0.ws, name: $0.name) }
+    }
+
     private var tasksSheet: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -534,10 +556,9 @@ struct ConversationView: View {
                             }
                         }.id(row.id)
                     }
-                    // At the bottom exactly while this end marker is on screen (the jump row's own inset cannot confuse it).
+                    // Only the place to scroll to. It does not say whether the list is at its end: a lazy row comes and
+                    // goes with the layout, and the jump row below changes the layout (ORCH-2672).
                     Color.clear.frame(height: 1).id("conversation-bottom")
-                        .onAppear { atBottom = true; rememberRead() }
-                        .onDisappear { atBottom = false }
                 }.padding(.horizontal, 16).padding(.vertical, 10)
             }.defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment).scrollDismissesKeyboard(.interactively)
                 .accessibilityIdentifier("message-list")
@@ -548,6 +569,19 @@ struct ConversationView: View {
                             .buttonStyle(PressStyle()).accessibilityIdentifier("jump-latest")
                             .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 12).padding(.bottom, 12)
                     }
+                }
+                // ORCH-2672: `atBottom` comes from the scroll position, in two halves that cannot feed each other.
+                // Reaching the end counts at once, however the list got there. Leaving it is something the person does:
+                // it is read when a scroll of theirs glides or stops, or a jump to a question ends, never while the
+                // layout changes (a new row, the jump row itself) or while the list is on its way to the end.
+                // Before, the end marker's onAppear / onDisappear set it: when a sent photo made the list grow and
+                // scroll, the marker left, the jump row came and took height, the marker came back, the row went,
+                // and so on without end inside one update: the app stood still.
+                .onScrollGeometryChange(for: Bool.self) { ConversationRules.reachedEnd(ConversationRules.distanceToEnd($0)) } action: { _, reached in
+                    if reached && !atBottom { atBottom = true; rememberRead() }
+                }
+                .onScrollPhaseChange { _, phase, context in
+                    if phase != .animating && atBottom && ConversationRules.leftEnd(ConversationRules.distanceToEnd(context.geometry)) { atBottom = false }
                 }
                 .onChange(of: items.last?.rowID) { _, _ in
                     if atBottom || items.last?.side == .me { scroll(proxy, to: "conversation-bottom", anchor: .bottom) }
@@ -574,6 +608,13 @@ struct ConversationView: View {
         }
         if found == nil, let a = model.tickets.compactMap({ $0.view?.attachments.first { $0.id == id } }).first {
             found = ArtifactItem(a, in: resolved)
+        }
+        // ORCH-2540: a result message may carry a shared file link without its key; the ticket's snapshot to this phone has it.
+        if var keyless = found, let u = keyless.url, PublishLink(u) == nil,
+           let keyed = ticket?.view?.attachments.compactMap(\.url)
+               .first(where: { TicketSnapshot.address($0) == TicketSnapshot.address(u.absoluteString) }).flatMap(URL.init(string:)),
+           PublishLink(keyed) != nil {
+            keyless.url = keyed; found = keyless
         }
         guard let item = found else { return }
         if item.kind == ArtifactItem.Kind.link { if let url = item.safeLinkURL { openURL(url) } } else { viewing = item }

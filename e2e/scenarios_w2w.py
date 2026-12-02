@@ -81,6 +81,10 @@ class Net:
         return self.e.orchj(ws, "chat", "thread", self.ids[peer], "--sync", by="human:e2e")["messages"]
 
 
+# what the sender shows once the other side passed its message on (relay.receipt_label)
+PASSED_ON = ("On their ticket ", "In their Chat", "On one of their tickets")
+
+
 def net(e) -> Net:
     if not hasattr(e, "_w2w"):
         e._w2w = Net(e)
@@ -103,6 +107,17 @@ def _allow(n: Net, word: str) -> dict | None:
     check(len(waiting) == 1, f"one allow card expected, not {len(waiting)}: {[t['title'] for t in waiting]}")
     n.e.person(F, "answer", waiting[0]["id"], "q1", word)
     return waiting[0]
+
+
+def _work_on_it(n: Net, ws: str, word: str = "Work on it") -> dict:
+    """ORCH-2575: a text that names no ticket here became a ticket of its own with one card (Work on it / No);
+    the person of `ws` answers the one that waits. Until then no helper is started for it."""
+    waiting = [(t, q) for t in n.tickets(ws) if t["status"] == "waiting" for q in t.get("questions") or []
+               if q.get("kind") == "relay:request" and q.get("answer") is None]
+    check(len(waiting) == 1, f"{ws}: one new-request card expected, not {len(waiting)}: {[t['title'] for t, _ in waiting]}")
+    t, q = waiting[0]
+    n.e.person(ws, "answer", t["id"], q["id"], word)
+    return t
 
 
 def _copy(n: Net, mid: str) -> dict:
@@ -135,8 +150,9 @@ def _hand_over(n: Net, ticket: str, title: str, *checks: str, word: str = "Allow
 
 @scenario("MSG-A", local_only=True)
 def flow_a(e):
-    """A. Message: Management writes Fernscout (text of several lines with quoted code, then a file); Fernscout's
-    person sees the full text in Chat, the helper gets every line in its session, its answer comes back into the
+    """A. Message: Management writes Fernscout (text of several lines with quoted code, then a file). The helper's
+    long text needs a summary (ORCH-2539); at Fernscout it is a new request with a ticket of its own that waits for
+    the person's Work on it (ORCH-2575). Fernscout's person sees the full text in Chat, the helper gets every line in its session, its answer comes back into the
     same conversation and onto Management's ticket; a message on a named ticket reaches that ticket's helper;
     an update note is noted on the ticket it belongs to."""
     n = net(e)
@@ -144,7 +160,17 @@ def flow_a(e):
     notes = ""
     t = e.orchj(M, "ticket", "new", "A: plan the Fernscout release")["id"]
     text = "A1 Hello Fernscout.\nSecond line: look at `scan(path)` in scan.py, it returns None.\nThird line: thanks."
-    mid = e.orchj(M, "relay", "send", i[F], text, "--ticket", t, by="agent:e2e")["id"]
+    # ORCH-2539: a helper's text of more than two lines is refused without a summary, and says how to fix it
+    rc, out, err = e.orch(M, "relay", "send", i[F], text, "--ticket", t, by="agent:e2e", ok=False)
+    check(rc != 0 and "--summary" in (err or out), f"a helper's long text went out with no summary: {rc} {(err or out)[-200:]}")
+    short = "A1 Hello Fernscout: scan() returns None, please look."
+    mid = e.orchj(M, "relay", "send", i[F], text, "--summary", short, "--ticket", t, by="agent:e2e")["id"]
+    text = f"{short}\n\n{text}"  # what goes out: the summary first, then the text as it was
+    n.tick(F)
+    # ORCH-2575: it names no ticket at Fernscout, so it is a ticket of its own there and waits for the person
+    check(not [ln for ln in n.log(F, "prompt") if mid in ln], "a helper took Management's new request before the person's OK")
+    asked = _work_on_it(n, F)
+    check(asked["title"].startswith("From Management: A1 Hello Fernscout"), f"the new request's ticket: {asked['title']}")
     n.tick(F)
     # the person: the whole text in Chat, with where it went
     got = [m for m in n.thread(F, M) if m["id"] == mid]
@@ -160,7 +186,7 @@ def flow_a(e):
     th = n.thread(M, F)
     mine = [m for m in th if m["id"] == mid]
     back = [m for m in th if str(m.get("text", "")).startswith("Answer from Fernscout") and "A1 Hello" in m["text"]]
-    check(mine and _state(mine[0]).startswith("Passed on"), f"Management does not see what happened to {mid}: {mine}")
+    check(mine and _state(mine[0]).startswith(PASSED_ON), f"Management does not see what happened to {mid}: {mine}")
     check(len(back) == 1 and th.index(back[0]) > th.index(mine[0]),
           f"the answer is not in the same conversation, below the message: {[m.get('text') for m in th]}")
     check(any("Answer from Fernscout" in h for h in _hist(n.ticket(M, t))),
@@ -179,7 +205,7 @@ def flow_a(e):
     run = [ln for ln in n.log(F, "prompt") if f2 in ln and "Answer from Management" in ln]
     check(run, f"the helper of {f2} did not get Management's answer in its session")
     row = [m for m in n.thread(F, M) if m["id"] == q]
-    check(row and _state(row[0]).startswith("Passed on to"), f"Fernscout does not see where {q} went: {row}")
+    check(row and _state(row[0]).startswith(PASSED_ON), f"Fernscout does not see where {q} went: {row}")
 
     # a file
     f = e.ws(M) / "a-plan.md"
@@ -205,7 +231,8 @@ def flow_a(e):
     # ORCH-2519 (fixed on develop, 29 Nov): the note shows in both conversations
     check(any(m["id"] == note for m in n.thread(F, M)), "the update note is not in the sender's conversation")
     check(any(m["id"] == note for m in n.thread(M, F)), "the update note is not in the receiver's conversation")
-    return "text (3 lines, quoted code), answer, named ticket, file and update note all arrived by themselves" + notes
+    return ("text (3 lines, quoted code, with its summary) waited for Work on it, then answer, named ticket, file and "
+            "update note all arrived by themselves") + notes
 
 
 @scenario("MSG-B", local_only=True)
@@ -466,7 +493,7 @@ def flow_f(e):
     check(got == [f"F1 offline message {k}" for k in (1, 2, 3)], f"after Fernscout came back: {got}")
     n.tick(M)
     rows = {m["id"]: _state(m) for m in n.thread(M, F)}
-    check(all(str(rows.get(x)).startswith("Passed on") for x in ids), f"Management does not see where they went: {[rows.get(x) for x in ids]}")
+    check(all(str(rows.get(x)).startswith(PASSED_ON) for x in ids), f"Management does not see where they went: {[rows.get(x) for x in ids]}")
 
     # 2. the relay is down
     binary, env = _restart_relay(e)
@@ -590,8 +617,8 @@ def flow_g(e):
                for k in range(1, len(th)) if stamps[k] < stamps[k - 1]]
         check(not bad, f"{name}'s conversation is not in time order: {bad}")
     by = {m["id"]: m for m in mth}
-    check(_state(by[m1]).startswith("Passed on to "), f"G1 at Management: {by[m1]}")
-    check(_state(by[m2]).startswith("Passed on to "), f"G2 (file) at Management: {by[m2]}")
+    check(_state(by[m1]).startswith(PASSED_ON), f"G1 at Management: {by[m1]}")
+    check(_state(by[m2]).startswith(PASSED_ON), f"G2 (file) at Management: {by[m2]}")
     check(_state(by[m3]) == "Finished", f"G3 (hand-over) at Management: {by[m3]}")
     back = [m for m in mth if (m.get("file") or {}).get("name") == "result.md" and m.get("at") >= by[m3]["at"]]
     check(back and _state(back[-1]).startswith("Picked up"), f"the result file is not in Management's conversation with where it went: {back}")
@@ -605,7 +632,7 @@ def flow_g(e):
     recent = next(b for b in e.orchj(M, "relay", "view")["blocks"] if b.get("title") == "Recent messages")
     chips = {(it.get("subtitle") or "").split(" · ", 1)[-1]: [c["label"] for c in it.get("chips") or []] for it in recent["items"]}
     check(any("Finished" in v for k, v in chips.items() if "G3 sort the list" in k), f"the Relay tab does not say the hand-over is finished: {chips}")
-    check(any(str(c).startswith("Passed on to") for k, v in chips.items() if "G1 the first message" in k for c in v),
+    check(any(str(c).startswith(PASSED_ON) for k, v in chips.items() if "G1 the first message" in k for c in v),
           f"the Relay tab does not say where G1 went: {chips}")
     # ORCH-2549: the result's own words are in both conversations, and Fernscout's says what became of the task
     for name, th in (("Management", mth), ("Fernscout", fth)):
@@ -615,6 +642,169 @@ def flow_g(e):
     check(_state(fby[m3]) == "Finished" and "went back to Management" in str(fby[m3]["task"].get("note")),
           f"Fernscout's conversation does not say what became of the task it got: {fby[m3]}")
     return "text, answer, file, hand-over, result text and result file on both sides, in order, each with what happened to it" + notes
+
+
+def _phone_command(ph: tuple, to: str, sub: str, title: str, task: str, chat: str) -> dict:
+    """One orch.msg/2 command as a phone sends it (message-standard.md 5.3: the hash binds the Allow)."""
+    import hashlib
+    import secrets
+
+    cmd = {"target": to, "title": title, "task": task, "limits": {"money": False}}
+    canon = json.dumps({"subtype": sub, "target": to, "chat": chat, **{k: cmd[k] for k in ("title", "task", "limits")}},
+                       sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    cmd["params_sha256"] = hashlib.sha256(canon.encode()).hexdigest()
+    return {"schema": "orch.msg/2", "id": "m_" + secrets.token_hex(8), "from": ph[0], "to": to, "chat": chat,
+            "created_at": "2026-12-01T09:00:00Z", "kind": "command", "subtype": sub, "summary": f"Start: {title}"[:200],
+            "command": cmd}
+
+
+@scenario("MSG-H", local_only=True)
+def flow_h(e):
+    """H. The new message format to phones (ORCH-2622, message-standard.md): Personal's phone tells the relay it
+    reads the new format and starts a ticket there with a command. Personal asks its person (Allow this phone);
+    the card and its state are in the phone's list; Always on the phone gives the phone that right for this chat,
+    the helper works the ticket and the phone hears started and finished. The next command runs with no question.
+    Take back from the phone ends the Always, and the command after that asks again; No ends it.
+    (Personal, not Fernscout: flow E turns Fernscout's people list on, which this phone is not part of.)"""
+    import uuid
+
+    from scenarios_people import _pair
+    from scenarios_phone_v3 import ph_call
+
+    n = net(e)
+    i = n.ids
+    ph = _pair(e, i[P], "Personal iPhone")
+    r = ph_call(e, ph, "PATCH", "/v1/phone/settings", {"msg": {"versions": [1, 2]}})
+    check(r.status == 200 and r.json()["msg"]["versions"] == [1, 2], f"the phone could not say what it reads: {r}")
+    e.orch(P, "relay", "refresh")
+    chat = "c_" + uuid.uuid4().hex[:16]
+    seen: dict = {"after": None, "items": []}
+
+    def feed() -> list[dict]:
+        """Everything in the phone's list so far, oldest first (it keeps its place between calls)."""
+        while True:
+            path = "/v1/phone/items" + (f"?after={seen['after']}" if seen["after"] else "")
+            got = ph_call(e, ph, "GET", path)
+            check(got.status == 200, f"the phone's list: {got}")
+            j = got.json()
+            seen["items"] += [x["message"] for x in j["items"]]
+            seen["after"] = j["next"] or seen["after"]
+            if not j["more"]:
+                return seen["items"]
+
+    def states(mid: str) -> list[str]:
+        return [m["state"]["value"] for m in feed() if m["kind"] == "state" and m["subtype"] == "item" and m["state"]["of"] == mid]
+
+    def grants() -> list[dict]:
+        """Every Always the workspace told this phone about (not the phone's own Take back request)."""
+        return [m["state"]["grant"] for m in feed() if m["kind"] == "state" and m["subtype"] == "grant" and m["from"] == i[P]]
+
+    def start(title: str) -> dict:
+        cmd = _phone_command(ph, i[P], "start_ticket", title, f"Do this for the owner: {title}", chat)
+        sent = None
+        for _ in range(4):  # Personal tells the relay what it takes with its first pulls after the phone paired
+            sent = ph_call(e, ph, "POST", "/v1/phone/messages", cmd)
+            if sent.status != 422:
+                break
+            n.tick(P)
+        check(sent.status == 201, f"the phone's command was not taken: {sent}")
+        return cmd
+
+    def decide(cmd: dict, choice: str) -> None:
+        d = {"schema": "orch.msg/2", "id": "m_" + uuid.uuid4().hex[:16], "from": ph[0], "to": i[P], "chat": chat,
+             "created_at": "2026-12-01T09:01:00Z", "kind": "message", "subtype": "decision", "reply_to": cmd["id"],
+             "summary": "Decided on the phone",
+             "decision": {"choice": choice, "params_sha256": cmd["command"]["params_sha256"], "client_id": str(uuid.uuid4())}}
+        got = ph_call(e, ph, "POST", "/v1/phone/messages", d)
+        check(got.status == 201, f"the phone's decision ({choice}): {got}")
+
+    def ticket_of(cmd: dict) -> dict | None:
+        got = [t for t in n.tickets(P) if ((t.get("ext") or {}).get("relay") or {}).get("message") == cmd["id"]]
+        return got[0] if got else None
+
+    def card(cmd: dict) -> dict | None:
+        """The ticket that asks the person about this command (it carries the allow question)."""
+        got = [t for t in n.tickets(P) if ((t.get("ext") or {}).get("relay") or {}).get("allow_message") == cmd["id"]
+               and any(q.get("kind") == "relay:allow" for q in t.get("questions") or [])]
+        return got[0] if got else None
+
+    # 1. the first command asks: nothing runs, the card is on Personal's dashboard and in the phone's list
+    c1 = start("H1 water the ferns")
+    n.tick(P)
+    t1 = card(c1)
+    check(t1 is not None and t1["status"] == "waiting", f"Personal did not ask its person: {[t['title'] for t in n.tickets(P)][-4:]}")
+    q = t1["questions"][0]
+    check(q["options"][1] == "Always allow tasks from this phone in this chat" and "wants to start a ticket here: H1 water the ferns" in q["text"],
+          f"the card does not say Allow this phone with its scope: {q}")
+    check(ticket_of(c1) is None, "the command became a ticket before the Allow")
+    n.tick(P)  # the pass that tells the phones
+    check(any(m["id"] == c1["id"] and m["kind"] == "command" for m in feed()), "the command's card is not in the phone's list")
+    check(states(c1["id"]) == ["open"], f"the phone does not hear that the command waits: {states(c1['id'])}")
+
+    # 2. Always on the phone: a grant for this phone, this action, this chat; the helper works; the phone hears it
+    decide(c1, "always")
+    n.tick(P)
+    n.tick(P)
+    made = ticket_of(c1)
+    check(made is not None and made["id"] == t1["id"], f"the allowed command did not become the card's ticket: {made and made['title']}")
+    check(made["questions"][0].get("via") == "phone", f"the Allow is not recorded as given on the phone: {made['questions'][0]}")
+
+    def finished(cmd):
+        """The helper's work on the command's ticket ends (the scripted helper finishes only tickets with a
+        task, a command carries none: the helper's last step, Review, is done here), then the pass that tells."""
+        def heard_start():
+            n.tick(P)  # a pass tells the phones what the pass before did
+            return "started" in states(cmd["id"])
+
+        check(wait_for(heard_start, 60, 1), f"the phone did not hear that it started: {states(cmd['id'])}")
+        e.orch(P, "ticket", "status", ticket_of(cmd)["id"], "review", by="agent:e2e")
+        n.tick(P)
+        return states(cmd["id"])[-1:] == ["finished"]
+
+    check(finished(c1), f"the phone did not hear the end of H1: {states(c1['id'])}")
+    got = states(c1["id"])
+    check(got == ["open", "allowed", "started", "finished"], f"H1's states on the phone: {got}")
+    live = [g for g in grants() if not g.get("taken_back_at")]
+    check(len(live) == 1 and live[0]["sender"] == ph[0] and live[0]["action"] == "start_ticket"
+          and live[0]["scope"] == {"of": "chat", "chat": chat}, f"the Always is not on the phone as a grant for this chat: {grants()}")
+
+    # 3. the next command in this chat runs with no question
+    c2 = start("H2 count the moss")
+    n.tick(P)
+    check(card(c2) is None, "the second command asked although the phone has an Always for this chat")
+    n.tick(P)
+    check(finished(c2), f"the phone did not hear the end of H2: {states(c2['id'])}")
+    check("open" not in states(c2["id"]), f"H2 was shown as waiting: {states(c2['id'])}")
+
+    # 4. Take back from the phone: Personal keeps the grant and ends it; the phone hears it
+    back = dict(live[0], taken_back_at="2026-12-01T10:00:00Z", taken_back_by="human:someone else")
+    tb = {"schema": "orch.msg/2", "id": "m_" + uuid.uuid4().hex[:16], "from": ph[0], "to": i[P], "chat": chat,
+          "created_at": "2026-12-01T10:00:00Z", "kind": "state", "subtype": "grant",
+          "state": {"grant": back, "at": "2026-12-01T10:00:00Z"}}
+    got = ph_call(e, ph, "POST", "/v1/phone/messages", tb)
+    check(got.status == 201, f"Take back from the phone: {got}")
+    forged = dict(tb, id="m_" + uuid.uuid4().hex[:16], state={"grant": dict(back, id="g_" + "0" * 16), "at": "2026-12-01T10:00:00Z"})
+    check(ph_call(e, ph, "POST", "/v1/phone/messages", forged).status == 403, "the relay took a Take back for an Always that is not there")
+    n.tick(P)
+    n.tick(P)
+    ended = [g for g in grants() if g.get("taken_back_at")]
+    check(len(ended) == 1 and ended[0]["id"] == live[0]["id"] and ended[0]["taken_back_by"] == "human:Personal iPhone",
+          f"the phone did not hear the Take back (by the phone's own person): {ended}; Personal's list: "
+          f"{e.orch(P, 'relay', 'always', '--all')[1][-300:]}")
+    rc, out, _ = e.orch(P, "relay", "always")
+    check(live[0]["id"] not in out, f"Personal still lists the Always: {out[-300:]}")
+
+    # 5. so the command after that asks again, and No on the phone ends it
+    c3 = start("H3 prune the ivy")
+    n.tick(P)
+    t3 = card(c3)
+    check(t3 is not None and t3["status"] == "waiting", "after Take back the next command did not ask again")
+    decide(c3, "no")
+    n.tick(P)
+    n.tick(P)
+    check(states(c3["id"])[-1:] == ["refused"], f"the phone did not hear Not allowed: {states(c3['id'])}")
+    check(ticket_of(c3) is None and n.ticket(P, t3["id"])["status"] == "dropped", "the refused command still has a live ticket")
+    return "phone command -> Allow this phone card -> Always on the phone -> worked, states on the phone; next one with no question; Take back from the phone; then asks again; No"
 
 
 @scenario("MSG-SIM", local_only=True)

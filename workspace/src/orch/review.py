@@ -575,8 +575,17 @@ def wire_card(card: dict, refs: dict) -> dict:
     out = {k: v for k, v in card.items() if k in _CARD_TOP and v is not None and v != "" and k != "preview"}
     if card.get("kind") == "run":  # ORCH-860: the command as the phone shows it; runcard decides what runs
         out.update(_wire_run(card))
+    left = card.get("left")
+    if card.get("kind") == "check" and isinstance(left, dict) and left.get("title"):
+        # ORCH-2593: the phone's card has one "then" line: what is left, then what each button does
+        what = f"{left['title']}: {left['text']}." if left.get("text") else f"{left['title']}."
+        out["then"] = _clip(
+            f"{what.replace('..', '.')} {card.get('ok_label') or CHECK_OK_LABEL}: {card.get('then') or ''}"
+            f" {card.get('no_label') or CHECK_NO_LABEL}: {card.get('no_then') or CHECK_KEEP}",
+            _LIMITS["then"],
+        )
     if isinstance(card.get("blocked"), str) and card["blocked"]:  # ORCH-548: the phone's card says why, too
-        out["then"] = _clip("Looks good is off: " + card["blocked"], _LIMITS["then"])
+        out["then"] = _clip("Close it is off: " + card["blocked"], _LIMITS["then"])
     if isinstance(card.get("preview"), dict):
         out["preview"] = pv(card["preview"])
     check_wire_card(out, 20)
@@ -744,6 +753,18 @@ def _clip(s: str, n: int) -> str:
     return s if len(s) <= n else s[: n - 1].rstrip() + "…"
 
 
+def _spot(pin: dict) -> dict:
+    """Where a pin sits, as parts 0..1 of the preview. A phone sends it in whole millionths (`x_e6`, `y_e6`:
+    contracts/msgsig.md, Numbers with a fraction); the kit page and older phones send the parts themselves.
+    It is kept in the one form the rest of orch reads. A mix of the two forms is no spot."""
+    if "x_e6" not in pin and "y_e6" not in pin:  # the form of before: read as before
+        return {k: pin.get(k) if isinstance(pin.get(k), (int, float)) else None for k in ("x", "y")}
+    from orch import msgsig  # here, not at the top: it loads the crypto library
+
+    x, y = msgsig.numbers(pin, "x", "y")
+    return {"x": x, "y": y}
+
+
 def _note(note) -> dict:
     """The person's own words: {changes:[str], words:{text}, pins:[{n,on,x,y,text}]}; JSON text or a dict."""
     if note in (None, ""):
@@ -792,8 +813,7 @@ def _note(note) -> dict:
             {
                 "n": p["n"],
                 "on": _text(p.get("on"), "pin target", 120) or "",
-                "x": p.get("x") if isinstance(p.get("x"), (int, float)) else None,
-                "y": p.get("y") if isinstance(p.get("y"), (int, float)) else None,
+                **_spot(p),
                 "text": _text(p.get("text"), "pin text", 500) or "",
             }
         )
@@ -838,7 +858,8 @@ def summary(decision: dict, card: dict | None = None) -> str:
         n = len(changes)
         line = f"Use {picked} with {n} change{'' if n == 1 else 's'}: {tail}"
     elif act == "send_back":
-        line = f"Send back for changes: {tail}" if tail else "Send back for changes"
+        word = card.get("no_label") or "Send back for changes"  # a Check card: "Keep working" (ORCH-2593)
+        line = f"{word}: {tail}" if tail else word
     elif act == "dont":
         line = "Don't do"
     elif act == "none_of_these":
@@ -1158,56 +1179,71 @@ def _checks_chips(ticket: dict) -> list[dict]:
 
 
 def accept_blocked(ticket: dict) -> str:
-    """Why Looks good is off on this Test results, with what to press (ORCH-548, owner 18 Nov: open steps and
-    an open question stop it, like the ticket page's Looks good since ORCH-250); "" when nothing stops it."""
-    steps = sum(
-        1
-        for c in ticket.get("checklist") or []
-        if isinstance(c, dict) and not c.get("done") and not c.get("wont_do")
-    )
+    """Why Close it is off on this Test results, with what to press (ORCH-548); "" when nothing stops it.
+    Only an open question stops it: since ORCH-2593 (owner picked draft C, 30 Nov) an open step no longer
+    does; the card says what is left and Close it says "Closes with 1 step not done"."""
     asks = sum(
         1
         for q in ticket.get("questions") or []
         if isinstance(q, dict) and q.get("answer") is None and tickets.taken_back_text(q) is None
     )
-    out = []
-    if steps:
-        out.append(
-            "1 step is not finished. Send it back to get it done."
-            if steps == 1
-            else f"{steps} steps are not finished. Send it back to get them done."
-        )
-    if asks:
-        out.append(
-            "A question on this ticket still waits for your answer. Answer it first, then press Looks good."
-            if asks == 1
-            else f"{asks} questions on this ticket still wait for your answer. Answer them first, "
-            "then press Looks good."
-        )
-    return " ".join(out)
+    if not asks:
+        return ""
+    return (
+        "A question on this ticket still waits for your answer. Answer it first, then press Close it."
+        if asks == 1
+        else f"{asks} questions on this ticket still wait for your answer. Answer them first, "
+        "then press Close it."
+    )
 
 
-# What each button of a Check card does, in the card's own words (ORCH-585: the person could not tell
-# whether Looks good also starts follow-up work). Looks good only closes the ticket (tickets.accept_review);
-# Send back adds the note as a task and starts a helper on it (tickets.ask_for_changes). The record keeps
-# the first part (the line without its Send back ending).
-CHECK_DONE = "The ticket is done. Nothing else starts: no new ticket, no more work."
-CHECK_DONE_UNCOVERED = (
-    "The ticket is done as it is. The missing part is dropped: no new ticket is made for it."
-)
-_CHECK_SEND_BACK = (
-    " To change something, press Send back and say what; a helper then works on it in this ticket."
-)
-_CHECK_SEND_BACK_UNCOVERED = (
-    " To get it done, press Send back and say what is missing; a helper then works on it in this ticket."
-)
-CHECK_THEN = CHECK_DONE + _CHECK_SEND_BACK
-CHECK_THEN_UNCOVERED = CHECK_DONE_UNCOVERED + _CHECK_SEND_BACK_UNCOVERED
+# What each button of a Check card does, in the card's own words (ORCH-585, ORCH-2593 draft C): Close it only
+# closes the ticket (tickets.accept_review); Keep working adds the note as a task and starts a helper on it
+# (tickets.ask_for_changes). The card says what is left first ("left") and suggests the button that fits.
+CHECK_DONE = "The ticket is done. Nothing else starts."
+CHECK_DONE_UNCOVERED = "The ticket is done as it is. The missing part is dropped."
+CHECK_KEEP = "A helper starts on it in this ticket."
+CHECK_OK_LABEL = "Close it"
+CHECK_NO_LABEL = "Keep working"
+
+
+def _open_steps(ticket: dict) -> list[str]:
+    return [
+        _clip(str(c.get("text", "")), 120)
+        for c in ticket.get("checklist") or []
+        if isinstance(c, dict) and not c.get("done") and not c.get("wont_do")
+    ]
+
+
+def check_left(ticket: dict, uncovered: list) -> dict:
+    """What is left on a finished-work card (ORCH-2593 draft C): the strip above its two buttons. tone ok =
+    nothing is left (Close it is the suggested button), warn = a step is open or a Done-when part has no
+    task (Keep working is suggested, with the open part written in its box)."""
+    steps = _open_steps(ticket)
+    total = sum(1 for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do"))
+    parts = [_clip(str(p), 120) for p in uncovered]
+    if steps or parts:  # both kinds together when a ticket has both: nothing left out of the strip or the box
+        n, m = len(steps), len(parts)
+        heads = ([("1 step is left" if n == 1 else f"{n} steps are left")] if n else []) + (
+            [("1 part has no step" if m == 1 else f"{m} parts have no step")] if m else []
+        )
+        items = steps + parts
+        return {
+            "tone": "warn",
+            "title": ", ".join(heads),
+            "text": "; ".join(items[:3]) + ("…" if len(items) > 3 else ""),
+            "fill": "\n".join(items[:5]),
+        }
+    return {
+        "tone": "ok",
+        "title": "All steps are done",
+        "text": "The one step is done." if total == 1 else f"All {total} steps are done." if total else "",
+    }
 
 
 def _accept_then(ticket: dict, root: Path | None, uncovered: bool) -> str:
-    """What Looks good does (the card's "If you approve", ORCH-585), with what does not stop it said in the
-    same line (ORCH-548): a pull request not merged yet, the Reviewer's second look still to come. Only the
+    """What Close it does (ORCH-585, ORCH-2593), with what does not stop it said in the same line (ORCH-548):
+    a step still open, a pull request not merged yet, the Reviewer's second look still to come. Only the
     pull request's number, never its changing GitHub state, so the card (and its digest) changes only when it
     is merged."""
     prs = []
@@ -1220,7 +1256,15 @@ def _accept_then(ticket: dict, root: Path | None, uncovered: bool) -> str:
             m = _PR_NUMBER.search(str(r.get("url") or ""))
             if m and f"#{m.group(1)}" not in prs:
                 prs.append(f"#{m.group(1)}")
-    done = CHECK_DONE_UNCOVERED if uncovered else CHECK_DONE
+    n_open = len(_open_steps(ticket))
+    if n_open:
+        done = (
+            ("Closes with 1 step not done." if n_open == 1 else f"Closes with {n_open} steps not done.")
+            + (" The missing part is dropped." if uncovered else "")
+            + " Nothing else starts."
+        )
+    else:
+        done = CHECK_DONE_UNCOVERED if uncovered else CHECK_DONE
     if prs:
         head, rest = done.split(". ", 1)
         done = (
@@ -1242,7 +1286,7 @@ def _accept_then(ticket: dict, root: Path | None, uncovered: bool) -> str:
             waits = False
         if waits:
             done += " The Reviewer's second look is not needed then."
-    return done + (_CHECK_SEND_BACK_UNCOVERED if uncovered else _CHECK_SEND_BACK)
+    return done
 
 
 def _review_problem(ticket: dict, root: Path | None) -> str:
@@ -1314,8 +1358,8 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     paras += [_clip(f"No task covers: “{p}”", 600) for p in uncovered[:10]]
     if uncovered:  # what the person can do about it (ORCH-183)
         paras.append(
-            "What to do: send it back and say which part is missing,"
-            " or approve it if that part does not matter."
+            "What to do: press Keep working and say which part is missing,"
+            " or Close it if that part does not matter."
         )
     chips = _checks_chips(ticket)
     failed = any(c.get("tone") == "bad" for c in chips)
@@ -1325,14 +1369,21 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
         "title": ticket.get("title", ticket["id"]),
         "why": _check_why(problem, rows, open_parts, bool(uncovered), failed),
         "then": _accept_then(ticket, root, bool(uncovered)),
-        "ok_label": "Looks good",
+        "ok_label": CHECK_OK_LABEL,
+        "no_label": CHECK_NO_LABEL,
+        "no_then": CHECK_KEEP,
     }
+    left = check_left(ticket, uncovered)
+    card["left"] = left
+    card["suggest"] = "ok" if left["tone"] == "ok" else "no"
+    # the need is the Review row's second line: what to look at, in the person's words, never the page's own
+    # words for its buttons or fields (ORCH-2521: "Close it is off", "Done when is not fully covered")
     if uncovered:
-        card["need"] = "Done when is not fully covered"
+        card["need"] = "A part you asked for may be missing"
     blocked = accept_blocked(ticket)
-    if blocked:  # the page turns Looks good off and shows this line instead of "If you approve"
+    if blocked:  # the page turns Close it off and shows this line instead of what it does
         card["blocked"] = blocked
-        card["need"] = "Looks good is off"
+        card["need"] = blocked.split(". ")[0]  # "A question on this ticket still waits for your answer"
     if open_parts:  # R6 A (owner, 25 Nov): "You asked for / You got" for each part still open, on top
         card["open_parts"] = open_parts[:5]
     url = _check_open(ticket)
@@ -2037,16 +2088,11 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
             "approve": f"{card.get('ok_label') or 'Approved'}.",
             "use": f"Use {opt}.",
             "use_with_changes": f"Use {opt} WITH {n} CHANGE{'' if n == 1 else 'S'}.",
-            "send_back": "Sent back for changes.",
+            "send_back": f"{card.get('no_label') or 'Sent back for changes'}.",
             "dont": "Do not do this.",
             "none_of_these": "None of the options.",
         }.get(d.get("action"), d.get("summary", ""))
         then = card.get("then")
-        if card.get("kind") == "check" and isinstance(then, str):
-            # what happened, not the other button
-            for tail in (_CHECK_SEND_BACK, _CHECK_SEND_BACK_UNCOVERED):
-                if then.endswith(tail):
-                    then = then[: -len(tail)]
         if d.get("action") == "send_back" and card.get("kind") == "check":
             then = "The helper makes a new version."  # not the card's "The ticket is done."
         lines.append(

@@ -56,6 +56,7 @@ final class PerfTests: XCTestCase {
             default: return (200, emptyJSON)
             }
         }
+        UserDefaults.standard.set(false, forKey: AppModel.signedOnlyKey)   // the sample rows carry no envelope (ORCH-2764)
         let m = AppModel(useMock: false, session: StubProtocol.session())
         m.pageSize = 1000
         await m.refresh()
@@ -69,7 +70,10 @@ final class PerfTests: XCTestCase {
     }
     private var currentBox: MessageBox?
 
-    override func tearDown() async throws { Keychain.delete(); StubProtocol.handler = nil }
+    override func tearDown() async throws {
+        Keychain.delete(); StubProtocol.handler = nil
+        UserDefaults.standard.removeObject(forKey: AppModel.signedOnlyKey)
+    }
 
     /// Best of 5, in ms; prints "PERF <name> <ms>".
     @discardableResult

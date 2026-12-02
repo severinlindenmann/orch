@@ -486,6 +486,7 @@ def gather(root: Path) -> dict:
         "warnings": warnings,
         # one line when an account is past 80% of a limit, with the fix; the Usage page shows the same words
         "near": near.warning(out, root),
+        "near_fix": near.button(out, root),
         "prepare": prepare_use(root),
     }
 

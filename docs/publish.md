@@ -52,10 +52,17 @@ new one fails its test.
 that one app can never read another app's pages. Scripts, forms, popups and downloads work. But the page has no origin of its
 own: `localStorage`, `sessionStorage`, IndexedDB and cookies throw or stay empty. Keep state on the app's backend and
 identify people by a link token or a typed name. `fetch()` to the app's own paths works: the server answers the cross-origin
-check for public apps, and for private apps only under their own private address. A private app is served under a secret
+check for public apps, and for private apps only under their own private address. The check allows the headers `content-type`,
+`accept`, `x-requested-with` and `authorization`, so a page can send its own sign-in as `Authorization: Bearer ...` (the app
+receives it; Basic and orch's own keys are dropped). The page keeps that sign-in only in memory: it is gone after a reload. A private app is served under a secret
 `/a/<name>/~<key>/` address (the server redirects there after the view link or cookie check). That private link, and the address
 it opens, is the key to the app, as before; both change when the link is reset. The server keeps its key for these addresses in `app-cap.key` in the data folder; it must stay private to the publish user. Use relative links (`style.css`, `data.json`),
 not root-absolute ones (`/a/<name>/style.css`), or they get no access. An app cannot switch the sandbox off.
+
+**An app with its own host name is not sandboxed.** The server's operator can give an app a host name of its own
+(for example `travel.severin.io`, see [Apps on their own host name](#apps-on-their-own-host-name)). There the app has its
+own origin: cookies, `localStorage`, IndexedDB and service workers work, root-absolute links work, and the old
+`/a/<name>/` address redirects there. A workspace cannot pick a host name itself; ask the operator.
 
 ---
 
@@ -90,6 +97,7 @@ publish/
 - Blobs: `/var/lib/orch-publish/files/<id>` (ciphertext only).
 - Apps: `/srv/orch-publish/apps/<name>/` (code), `/var/lib/orch-publish/apps/<name>/data` (DATA_DIR).
 - Sweep every hour: deletes expired files and stops + removes expired apps. Env: `PUBLISH_MAX_FILE_MB` (100), `PUBLISH_DEFAULT_DAYS` (7), `PUBLISH_MAX_DAYS` (90).
+- Start page (the bare address): says it is a private server, one line on what orch is and a "Get orch on GitHub" button. `ORCH_PUBLISH_OPERATOR_NAME`, `ORCH_PUBLISH_OPERATOR_ROLE` and `ORCH_PUBLISH_OPERATOR_URL` (http/https) add "This server is run by <name>, <role>" below it; without a name it shows "Made with orch.".
 
 ## Tests
 - T0: `cargo test --test files -- upload` (one test file per area: files, apps, admin, auth).
@@ -165,6 +173,31 @@ Host setup on the VPS (Linux only):
    If the host has no general deny-from-app-subnet rule, also keep app containers out:
    `sudo ufw insert 1 deny in from <app subnets> to any port 80 proto tcp`.
    Check the order with `sudo ufw status numbered`. Do not add a public proxy route for the listener.
+
+## Apps on their own host name
+Only the operator gives an app a host name, with one setting (in `/etc/orch-publish/env`):
+
+    ORCH_PUBLISH_APP_HOSTS=travel.severin.io=travel@<publish workspace id>
+
+Several entries are separated by commas or spaces. Each binds a host name to an app name and the workspace that owns
+it (the id on the admin page's workspace list); when another workspace owns that name, the host answers `404`. A bad
+entry (no `@`, a bad host name, a host named twice, the publish server's own host) stops the server at start.
+Only apps with `reach = "public"` are served on a host name.
+
+On its host name the app gets every path (nothing of publish itself answers there) and:
+- no sandbox and no cross-origin answer from the server: the page is same-origin with its backend;
+- its own cookies with any `Path` and the `__Host-`/`__Secure-` prefixes, but never a `Domain` attribute (host-only)
+  and never an `orch_` name; `Clear-Site-Data` is dropped (it reaches every `*.severin.io` name); other headers pass;
+- a private app (view link) keeps its link: the view token or an old `~<key>` address is turned into a host-only
+  `orch_app` cookie (HttpOnly, SameSite=Lax, Secure on https) and the browser moves to the clean address; a new view
+  link logs everyone out. orch cookies never reach the app; `Authorization` passes as before (Bearer only, no orch keys);
+- `/a/<name>/...` on the shared address answers `307` to `https://<host>/...` (path and query kept, not cached).
+
+Outside the server: a DNS record for the name pointing at the publish server, and a Caddy site that proxies it to the
+same port as the main site (Caddy sets up https itself and keeps the `Host` header), see `deploy/publish.caddy`.
+Then restart `orch-publish`. Known limit: every `*.severin.io` name is the same site for the browser, so a page on an
+own host name could set a cookie for `severin.io` with JavaScript; give host names only to apps you trust. For apps of
+strangers a separate apps domain on the Public Suffix List is the later fix.
 
 ## Sandbox (`ORCH_PUBLISH_SANDBOX`)
 - unset: plain child process (development and tests). `systemd`: one transient unit per app (static, python, node).

@@ -15,7 +15,8 @@ Rules: R1.1, R4.2, R5.1, R9.4. Nothing here adds a noun, a stack, a setting or a
 
 `orch publish new docker --lang rust <folder> [--store none|json]` copies `workspace/src/orch/templates/docker-rust/`:
 `app.toml` (stack `docker`), a two-step `Dockerfile` (`rust:1-slim` builds, `debian:bookworm-slim` runs), `Cargo.toml`
-without crates (builds offline), `src/main.rs` (`/health`, a start page, a visit counter in `$DATA_DIR`), a short README.
+without crates (builds offline), `src/main.rs` (`/health`, a start page, a visit counter in `$DATA_DIR`), a short README
+(it warns that a crate-cache step needs `touch src/main.rs` before the real build, ORCH-2623).
 `test = "/app/server --check"` runs inside the built image before the switch. Then `orch publish app <folder>` as for any app.
 `--lang` is a template choice, not a new object: it only picks which folder is copied. It is refused for other stacks.
 

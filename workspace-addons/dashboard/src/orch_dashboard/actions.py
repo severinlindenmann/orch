@@ -1588,7 +1588,32 @@ def _app_set(a):
     return ["publish", "settings", name], flags, []
 
 
-APP_OPS = ("app.restart", "app.stop", "app.delete", "app.set")
+# An app's own variable (ORCH-2590): the name only ever on the command line; a value goes on stdin (app_env_set)
+APP_ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]{0,63}")
+APP_ENV_VALUE_MAX = 8 * 1024  # the publish server's limit per value
+
+
+def _app_name_of(a) -> str:
+    name = a.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+        raise BadRequest("That is not an app name.")
+    return name
+
+
+def _app_var_of(a) -> str:
+    var = a.get("var")
+    if not isinstance(var, str) or not APP_ENV_NAME.fullmatch(var):
+        raise BadRequest("A variable name has 1 to 64 characters: A-Z, 0-9 and _, not starting with a digit.")
+    return var
+
+
+def _app_env_unset(a):
+    """Remove one of an app's own variables (`orch publish env unset <app> NAME`); the app restarts without it."""
+    _only(a, ("name", "var"))
+    return ["publish", "env", "unset", _app_name_of(a), _app_var_of(a)], [], []
+
+
+APP_OPS = ("app.restart", "app.stop", "app.delete", "app.set", "app.env.unset")
 
 # op -> function(args) -> (words incl. ids, flags, free text after "--")
 OPS = {
@@ -1598,6 +1623,7 @@ OPS = {
     "app.stop": _app("stop"),
     "app.delete": _app("delete"),
     "app.set": _app_set,
+    "app.env.unset": _app_env_unset,
     "answer": _answer,
     "review.answer": _review_answer,
     "card.run": _card_run,
@@ -1770,7 +1796,9 @@ def _agent_exists(root: Path, orch_bin: str, name: str) -> bool:
 def _audit(root: Path, op: str, args: dict) -> None:
     """One line per settings change in .orch/run/dashboard/actions.log (local, gitignored): who, what, the exact command."""
     keep = {
-        k: v for k, v in args.items() if k in ("name", "command", "prompt_via", "on", "mode", "id", "days")
+        k: v
+        for k, v in args.items()
+        if k in ("name", "command", "prompt_via", "on", "mode", "id", "days", "var")
     }
     line = json.dumps(
         {
@@ -2036,6 +2064,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         return share_file(root, orch_bin, args, session)
     if op in LOGIN_INPUT_OPS:  # a pasted code or a new key: on stdin only (ORCH-46)
         return login_input(root, orch_bin, op, args, session)
+    if op == "app.env.set":  # an app's password or key (ORCH-2590): the value on stdin only
+        return app_env_set(root, orch_bin, args, session)
     if op == "link.connect":  # the admin's whole text, pasted on the Publish page: on stdin only (RP2)
         return publish_connect(root, orch_bin, args, session)
     if op in ("person.set", "person.add"):  # "You: <name>": a name only, kept here, nothing runs
@@ -2319,6 +2349,7 @@ PERSON_GRANT_OPS = frozenset(
         "card.run",
         "contact.accept",  # ORCH-1203: accepting a contact and Stop trusting are a signed-in person's own clicks
         "contact.withdraw",
+        "contact.take_back",  # ORCH-2538: Take back an Always is the signed-in person's own click too
     }
 )
 # a signed-in answer may pick a draft, and a signed-in Done may finish a ticket that carries one (ORCH-582)
@@ -2418,6 +2449,66 @@ def login_input(
         out = None
     if r.returncode == 0:
         return 200, "", out if isinstance(out, dict) else None
+    msg = out.get("error") if isinstance(out, dict) else None
+    if not msg:
+        msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")
+    return 422, str(msg)[:500], None
+
+
+def app_env_set(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:
+    """Add or replace one of a published app's own variables (ORCH-2590): `orch publish env set <app> NAME` with
+    the value on stdin, the same path as the terminal. The value is never on a command line, in the audit line,
+    the answer or a log; the page gets the names back only. Only the signed-in person may set one."""
+    if not isinstance(args, dict):
+        raise BadRequest("The arguments must be an object.")
+    _only(args, ("name", "var", "value"))
+    if not session:
+        raise NeedsPerson(SIGNIN)
+    name, var, value = _app_name_of(args), _app_var_of(args), args.get("value")
+    if not isinstance(value, str) or not value:
+        raise BadRequest("Type the value first.")
+    try:
+        size = len(value.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise BadRequest("The value holds a character that cannot be saved.") from None
+    if size > APP_ENV_VALUE_MAX:
+        raise BadRequest("The value is larger than 8 KB.")
+    if "\x00" in value:
+        raise BadRequest("The value holds a character that cannot be saved.")
+    if "\n" in value or "\r" in value:
+        raise BadRequest("The value has a line break: give it as one line (base64 a PEM key first).")
+    if not orch_bin:
+        raise Unavailable("The orch command is not available here.")
+    if not publish_connected(root, orch_bin):
+        raise BadRequest("Sharing is not set up here.")
+    env, fds = _person_env(root, orch_bin, "app.env.set", session)
+    try:
+        r = _run_with_fds(
+            [*argv0(orch_bin), "publish", "env", "set", name, var, "--by", actor(root), "--json"],
+            fds,
+            check=False,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            input=value,
+            timeout=120,  # a running app restarts with it and the server waits for its health check
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        forget_static()
+        return 504, "That took too long. Look at the app's variables, then try again.", None
+    except OSError:
+        raise Unavailable("The orch command could not be started.") from None
+    forget_static()
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        out = None
+    if r.returncode == 0:
+        _audit(root, "app.env.set", {"name": name, "var": var})
+        vars_ = out.get("vars") if isinstance(out, dict) else None
+        return 200, "", {"name": name, "vars": vars_ if isinstance(vars_, list) else []}
     msg = out.get("error") if isinstance(out, dict) else None
     if not msg:
         msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")

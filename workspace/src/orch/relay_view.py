@@ -101,6 +101,16 @@ def note_text(body: dict, limit: int) -> str:
     return clean_untrusted(text, limit)
 
 
+def wrote(body) -> str | None:
+    """ORCH-2458: who wrote a text another workspace sent, as it says itself (body.via, relay-api.md "Who
+    wrote a text"): "person" or "helper"; None when it does not say (an older sender). A display hint only:
+    it decides whether Chat folds a long text, nothing else."""
+    via = body.get("via") if isinstance(body, dict) else None
+    if via == "helper":
+        return "helper"
+    return "person" if via == tickets.PERSON_VIA else None
+
+
 def _is_receipt(peer, upd) -> bool:
     """The automatic "Passed on to ..." / "Delivered" text between two workspaces (an ack update)."""
     kind = upd.get("kind") if isinstance(upd, dict) else upd
@@ -244,6 +254,7 @@ def _peers(root: Path) -> list[dict]:
     d = relay._read_dir(root)
     rows = []
     a = relay.allows(root)
+    live = relay.live_given(root)  # an Always taken back no longer shows as Yes
     for kind, label in (("workspaces", "Workspace"), ("phones", "Your phone")):
         for w in d.get(kind, []):
             if not isinstance(w, dict) or not isinstance(w.get("id"), str):
@@ -255,7 +266,7 @@ def _peers(root: Path) -> list[dict]:
             ] = []  # "Messages and files" is plain text in the subtitle, not a pill that looks like a button
             if kind == "workspaces":
                 mine = _yes(a["received"], pid, "delegate"), _yes(a["received"], pid, "start")
-                theirs = _yes(a["given"], pid, "delegate"), _yes(a["given"], pid, "start")
+                theirs = _yes(live, pid, "delegate"), _yes(live, pid, "start")
                 detail += [
                     {"label": "You may give them tasks", "value": "Yes" if mine[0] else "Not yet"},
                     {"label": "You may start their work", "value": "Yes" if mine[1] else "Not yet"},
@@ -526,6 +537,8 @@ def _peer_items(
                 item["full"] = note_text(body, SENT_TEXT_MAX)
             else:
                 item["full"] = clean_untrusted(str(body.get("text") or ""), SENT_TEXT_MAX)
+                if who := wrote(body):
+                    item["wrote"] = who
         if m["type"] in ("text", "file"):  # where orch passed it on (#2051)
             tmp: dict = {}
             _pickup_state(root, tmp, m, picked.get(m["id"]), m["id"] in handled)
@@ -586,8 +599,9 @@ def _peer_items(
 def thread(root: Path, ws: str) -> list[dict]:
     """O-26 (owner, 28 Nov): what was said with one workspace over the relay, oldest first, for its
     conversation in Chat (chat.dm_conversation): texts, files and handed-over tasks, each {id, at, by,
-    text | file | task, status?, note?, detail?}. `by` is the workspace's id for theirs; for ours "helper" or
-    "person" when the sent log says who wrote it, else "workspace". `text` is all of it, `cut: true` when only
+    text | file | task, status?, note?, detail?, wrote?}. `by` is the workspace's id for theirs (`wrote`:
+    "person" or "helper" when their text says who wrote it, ORCH-2458); for ours "helper" or "person" when the
+    sent log says who wrote it, else "workspace". `text` is all of it, `cut: true` when only
     its start was kept. Local files only, nothing is written."""
     picked = {r["id"]: r for r in relay.pickups(root)}
     pairs = _peer_items(root, _received(root), _sent(root), picked, relay.seen(root)).get(ws, [])
@@ -602,7 +616,7 @@ def thread(root: Path, ws: str) -> list[dict]:
             row["text"] = it["full"]
             if it.get("cut"):
                 row["cut"] = True
-        for k in ("file", "task", "note", "detail"):
+        for k in ("file", "task", "note", "detail", "wrote"):
             if k in it:
                 row[k] = it[k]
         if "state" in it:
@@ -852,10 +866,12 @@ def view(root: Path) -> dict:
             },
         }
     )
+    # phones sit in the same list: its title says so (report r-1130-1253-ws-6)
+    phones = any(p["subtitle"].startswith("Your phone") for p in peers)
     out["blocks"].append(
         {
             "type": "list",
-            "title": "Workspaces",
+            "title": "Workspaces and phones" if phones else "Workspaces",
             "span": "half",
             "count": len(peers),
             "items": peers[:50],

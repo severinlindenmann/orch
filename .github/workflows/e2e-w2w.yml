@@ -1,0 +1,34 @@
+name: e2e-w2w
+# ORCH-2552: the workspace-to-workspace flows MSG-A to MSG-G (e2e/scenarios_w2w.py, ORCH-2530) on every pull request
+# and merge queue group that touches the relay path (ci.yml filter w2w: the relay server, the relay client, Chat,
+# messaging, the phone view, automation), so a break of workspace messaging is red before the merge (R3.4, R8.1).
+# One job on GitHub's machines: three real local workspaces on a local relay with a scripted helper, no real agent, no
+# browser, no secrets. About 4 minutes of scenarios plus the build of the two servers, which comes from the cache.
+# The cache is written only by a run on develop (a pull request's own cache is of no use to the next one), so
+# ci.yml also runs this job on the push to develop that changes the relay path.
+# The phone walk in the iOS Simulator stays nightly and by hand (w2w-phone.yml, e2e.yml scenario MSG-PHONE).
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  flows:
+    name: MSG-A to MSG-G
+    runs-on: ubuntu-latest
+    timeout-minutes: 30  # about 6 min with the build from the cache; room for a cold cargo build of both servers
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            publish
+            relay
+          shared-key: e2e-w2w
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - name: Flows MSG-A to MSG-G
+        timeout-minutes: 25
+        run: e2e/run.sh MSG-A,MSG-B,MSG-C,MSG-D,MSG-E,MSG-F,MSG-G,MSG-H --mode local

@@ -10,6 +10,7 @@ brand/tests/wording_allowlist.json   # counts the never-use words still in UI te
 .github/workflows/ci.yml             # the existing "gate" job
 brand/tests/test_mac_runner.py       # checks that job does not wait for the Mac route
 workspace/tests/fixtures/prwait/*.json  # recorded GitHub check lists of this repository: they name that job
+workspace/tests/fixtures/fsmini/*  # an outside app copied unchanged for the publish scan (ORCH-2573): its own sign-in words
 workspace-addons/sync/tests/test_pause.py  # imports the sync approval module until P3 (#799) replaces it
 workspace/tests/conftest.py  # test helper ensure_signing stays until P4 (#799) removes the Done signing
 workspace/src/orch/releasekeeper.py  # the CI roll-up job's own name and the release phase the keeper stores
@@ -72,3 +73,6 @@ relay/tests/map-harness/harness.py   # seeds the relay's existing key columns fo
 relay/tests/portal-polish.cjs        # clicks the existing page by its menu address and checks its words
 workspace-addons/dashboard/mockup/relay/portal-demo.js  # the mockup's stand-in for the existing API paths
 workspace-addons/dashboard/mockup/relay/NOTES.md        # names that page in the where-to-click table
+# Verified webhooks in (ORCH-2536): GitHub's and Stripe's own proof header names (X-Hub-Signature-256, Stripe-Signature)
+relay/src/webhook_proof.rs
+relay/tests/webhook_proof.rs

@@ -112,6 +112,11 @@ final class AppModel {
     private(set) var held: [String: [PhoneMessage]] = [:]
     /// Ids of messages refused per workspace (a wrong, missing or changed signature, or the relay's copy differs).
     private(set) var notValid: [String: Set<String>] = [:]
+    /// "Accepted workspaces only" (Settings, ORCH-2517; contracts/msgsig.md): this phone's own switch, kept on this
+    /// phone. On: a message without an envelope is not shown, from any workspace. No relay and no message can change
+    /// it, only the person.
+    private(set) var signedOnly: Bool
+    static let signedOnlyKey = "signedOnly"
     /// The in-process fake when `useMock` (tests flip its offline/delivery switches).
     let mock: MockRelay?
     private let session: URLSession
@@ -151,6 +156,7 @@ final class AppModel {
         self.voiceMode = voiceMode
         self.outboxDirectory = outboxDirectory
         self.defaults = defaults
+        self.signedOnly = AppModel.signedOnlyAtStart(defaults, useMock: useMock)
         self.credentialStore = credentialStore
         self.snapshotURL = LocalSnapshotStore.url(besideOutbox: outboxDirectory)
         var read = credentialStore.read()
@@ -227,8 +233,9 @@ final class AppModel {
     private func restoreSnapshot(phoneId: String) {
         guard let s = LocalSnapshotStore.load(from: snapshotURL, phoneId: phoneId) else { return }
         workspaces = s.workspaces
-        questions = s.questions
-        questionLog = s.questionLog
+        // With the switch on, kept questions get the full check again before the first frame (never an unchecked row).
+        questions = signedOnly ? checkedQuestions(s.questions) : s.questions
+        questionLog = signedOnly ? s.questionLog.filter { $0.value.message.envelope != nil } : s.questionLog
         updates = s.updates
         answers = s.answers
         messagesNext = s.messagesNext
@@ -619,7 +626,7 @@ final class AppModel {
             // Only this phone's own messages skip the check; one that claims another phone is never shown.
             if m.fromPhone { return m.message.from == me ? m : nil }
             // What is shown is rebuilt from the signed bytes, never the relay's JSON fields (ORCH-1296).
-            let (verdict, signed) = IncomingCheck.shown(m.message, me: me, accepted: accepted, hints: hints)
+            let (verdict, signed) = IncomingCheck.shown(m.message, me: me, accepted: accepted, hints: hints, signedOnly: signedOnly)
             let shown = signed.map { PhoneMessage(message: $0, workspaceName: m.workspaceName, deliveredAt: m.deliveredAt, clientId: m.clientId) }
             switch (verdict, shown) {
             case (.ok, let s?), (.unsigned, let s?): return s
@@ -639,7 +646,7 @@ final class AppModel {
         guard let me = credentials?.phoneId ?? (useMock ? "ph_mock000000" : nil) else { return [] }
         let accepted = trust.accepted(), hints = keyHints
         return items.compactMap { q in
-            let (verdict, signed) = IncomingCheck.shown(q.message, me: me, accepted: accepted, hints: hints)
+            let (verdict, signed) = IncomingCheck.shown(q.message, me: me, accepted: accepted, hints: hints, signedOnly: signedOnly)
             switch (verdict, signed) {
             case (.ok, let s?), (.unsigned, let s?): return Question(message: s, workspaceName: q.workspaceName)
             case (.held, _): return nil
@@ -648,6 +655,29 @@ final class AppModel {
                 return nil
             }
         }
+    }
+
+    /// "Accepted workspaces only" is on by default (ORCH-2764, not an option): a workspace's unsigned message
+    /// is not shown, unless the person turned the switch off in Settings (that choice is kept). The demo (mock relay)
+    /// keeps it off: its sample messages carry no envelope.
+    static func signedOnlyAtStart(_ defaults: UserDefaults, useMock: Bool) -> Bool {
+        if let chosen = defaults.object(forKey: signedOnlyKey) as? Bool { return chosen }
+        return !useMock
+    }
+
+    /// Turn "Accepted workspaces only" on or off (a person's tap in Settings). On: what is on screen without an
+    /// envelope goes away at once, and the next refresh counts it as not shown.
+    func setSignedOnly(_ on: Bool) {
+        guard on != signedOnly else { return }
+        signedOnly = on
+        defaults.set(on, forKey: AppModel.signedOnlyKey)
+        if on {
+            messages = messages.filter { $0.fromPhone || $0.message.envelope != nil }
+            questions = questions.filter { $0.message.envelope != nil }
+            questionLog = questionLog.filter { $0.value.message.envelope != nil }
+        }
+        revision &+= 1
+        Task { await refresh() }
     }
 
     /// The workspace's state for the Accept card in its chat.
@@ -1145,7 +1175,6 @@ final class AppModel {
             path = [.workspace(ws), .general(ws)]
             return
         }
-        if q.message.body.digest != nil, ReviewStackRules.isStackQuestion(q) { path = [.review(workspace: nil)]; return }   // opens the stack (all workspaces) at that card
         path = q.message.ticket.map { [.workspace(ws), .ticket(workspace: ws, ticket: $0)] } ?? [.workspace(ws)]
     }
 
@@ -1230,7 +1259,6 @@ final class AppModel {
             case "topic" where p.count == 3: path = [.workspace(p[1]), .ticket(workspace: p[1], ticket: p[2])]
             case "group" where p.count == 3: path = [.group(host: p[1], id: p[2])]   // `group:<host>:<id>`: UI tests skip the list swipes
             case "workspace" where p.count == 2: path = [.workspace(p[1])]
-            case "review" where p.count == 2: path = [.review(workspace: p[1])]
             case "settings": tab = .settings
             default: break
             }

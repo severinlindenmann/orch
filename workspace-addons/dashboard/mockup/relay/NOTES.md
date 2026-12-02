@@ -75,8 +75,8 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 
 ## 27 Nov 2026 (ORCH-2348, receipts)
 
-- An own message says what the other workspace's orch reported, in the same quiet line as "Sent": "Passed on to
-  MKT-12" (their ticket), "Passed on to Chat" or "Delivered". Nothing reported yet stays "Sent". A message about an
+- An own message says what the other workspace's orch reported, in the same quiet line as "Sent": "On their ticket
+  MKT-12", "In their Chat" or "Delivered" (30 Nov, report r-1130-1253-ws-6: "Passed on to Chat" did not say whose). Nothing reported yet stays "Sent". A message about an
   open ticket without an answer for 3 days reads "No answer for 3 days" (warn tone, no tick); the person is asked on
   the ticket. No new component: the existing `.handoff` line. Mirrors relay_view.py.
 
@@ -92,8 +92,8 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 
 - O-26: the conversations with workspaces are in Chat (`../chat/chat-workspace.html`). The page keeps the
   connection ("Connected", "Open Chat"), "Workspaces" (who is connected and what each may do; "Send a message" opens
-  the conversation in Chat) and "Recent messages": a short log, one row per message with its state ("Passed on to
-  MKT-12", "Not sent yet", "Picked up · ORCH-21", "Waiting for Marketing"). The list and the thread side by side
+  the conversation in Chat) and "Recent messages": a short log, one row per message with its state ("On their
+  ticket MKT-12", "Not sent yet", "Picked up · ORCH-21", "Waiting for Marketing"). The list and the thread side by side
   (`.split-view`) are gone from this page; the incoming task card on top is unchanged.
 - W-055: a row of a text opens that message in full on a click (the chevron row, the block's "Open a message to read
   all of it"): the dialog of `../chat/chat-message.html`, Close is back at the list. A file or a task row has
@@ -248,3 +248,9 @@ Out of scope: shared master edits, unselected alternatives, production, persiste
 ## c305 portal polish
 
 Product-source preview also covers the chosen c305 wording, field errors, dirty saves and Sign out. Use `portal.html?pending&peer#overview` for pending profile and configured peer-link fixtures. Full item status, tests and all 61 checklist answers: [PORTAL-POLISH.md](../publish/PORTAL-POLISH.md). Visual/owner review remains with the manager.
+
+## 30 Nov 2026 (report r-1130-1253-ws-6)
+
+- The list of who is connected is titled "Workspaces and phones" once a phone is paired ("Workspaces" without one).
+- A paired card's heading keeps its quiet text on the heading's line (right-aligned, wrapping inside the card padding)
+  instead of wrapping under the title against the card's left edge at 390 px.

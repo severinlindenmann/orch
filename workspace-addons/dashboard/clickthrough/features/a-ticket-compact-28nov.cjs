@@ -1,9 +1,9 @@
 // The owner's ticket-page decisions of 28 Nov, clicked through on real tickets:
-// O-07 the Overview is one compact screen (In short, the result, one tasks line, the last three events, Looks good /
-// Send back on the first screen); O-12 the task list is on the Tasks tab only, compact; O-10 Files is a list with tags
+// O-07 the Overview is one compact screen (In short, the result, one tasks line, the last three events, Close it /
+// Keep working on the first screen); O-12 the task list is on the Tasks tab only, compact; O-10 Files is a list with tags
 // and a click opens the file viewer; O-09 a presentation is listed and downloads as the same bytes; W-030 the note
-// shows itself, the data file and the presentation are rows; W-028 the one filled button is Looks good and the header
-// line jumps to it; W-029 Done from Actions and from the state word shows the result with Looks good first.
+// shows itself, the data file and the presentation are rows; W-028 the one filled button is Close it and the header
+// line jumps to it; W-029 Done from Actions and from the state word shows the result with Close it first.
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
@@ -43,7 +43,7 @@ module.exports = {
       throw new Error(what + ' did not take the click');
     };
 
-    // ---- O-07, W-028, W-030: the Overview of a result that waits for Looks good
+    // ---- O-07, W-028, W-030: the Overview of a result that waits for Close it
     await page.setViewportSize({ width: 1280, height: 800 });
     await open('#ticket/' + tid);
     const card = page.locator(`[data-key="review-card-${tid}"]`);
@@ -51,7 +51,7 @@ module.exports = {
     await card.locator('.file-row').first().waitFor({ timeout: 15000 });
     await page.waitForTimeout(600);
     const over = page.locator('#ticket-panel-overview');
-    const looks = card.getByRole('button', { name: 'Looks good', exact: true });
+    const looks = card.getByRole('button', { name: 'Close it', exact: true });
     // on the first screen at the sizes the owner works at (1440 and 1920 wide); a compact screen, not a fixed-height
     // promise: at 1280x800 this result with three files ends a little under the fold (reported in the pull request)
     const firstScreen = () => looks.evaluate(b => { const r = b.getBoundingClientRect(); return { bottom: Math.round(r.bottom), view: window.innerHeight, hit: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b }; });
@@ -60,13 +60,13 @@ module.exports = {
       await page.waitForTimeout(400);
       await page.evaluate(() => window.scrollTo(0, 0));
       const first = await firstScreen();
-      want(first.bottom <= first.view && first.hit, `at ${w}x${h} Looks good is not on the first screen (its bottom is at ${first.bottom} of ${first.view} px)`);
+      want(first.bottom <= first.view && first.hit, `at ${w}x${h} Close it is not on the first screen (its bottom is at ${first.bottom} of ${first.view} px)`);
     }
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.waitForTimeout(400);
     await page.evaluate(() => window.scrollTo(0, 0));
     const at1280 = await firstScreen();
-    want(at1280.bottom <= at1280.view + 64, `at 1280x800 Looks good is far under the first screen (its bottom is at ${at1280.bottom} of ${at1280.view} px)`);
+    want(at1280.bottom <= at1280.view + 64, `at 1280x800 Close it is far under the first screen (its bottom is at ${at1280.bottom} of ${at1280.view} px)`);
     want(await card.locator('[data-key="result-frame-report.md"]').count() === 1, 'the note does not show itself in the Result');
     want(await card.locator('[data-key="result-frame-sources.json"]').count() === 0 && await card.locator('[data-key="file-artifacts-sources.json"]').count() === 1, 'the data file is not one row');
     want(await card.locator('[data-key="file-artifacts-deck.pptx"]').count() === 1, 'the presentation is not a row of the Result');
@@ -74,7 +74,7 @@ module.exports = {
     want(await over.locator('.task-row').count() === 0, 'the task list is on the Overview again');
     want(await over.locator('[data-ticket-talk], .history-msg, .history-day').count() === 0, 'the write box or the history is on the Overview again');
     const filled = await page.locator('main .btn.primary:visible').allInnerTexts();
-    want(filled.length === 1 && filled[0].trim() === 'Looks good', 'the filled buttons on the page are: ' + JSON.stringify(filled));
+    want(filled.length === 1 && filled[0].trim() === 'Close it', 'the filled buttons on the page are: ' + JSON.stringify(filled));
     const live = page.locator('[data-key="ticket-open-layer"]');
     if (await live.count()) want(/(^| )outline( |$)/.test(await live.getAttribute('class')), 'Open in Live is filled while it is your turn');
     // re-check 28 Nov: under a result that waits for the person there is no Latest (it only repeated the result), so the
@@ -86,7 +86,7 @@ module.exports = {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.locator('[data-key="ticket-turn-jump"]').click();
     await page.waitForTimeout(500);
-    want(await looks.evaluate(b => b === document.activeElement), '"Your turn: look at the result." does not put the keyboard on Looks good');
+    want(await looks.evaluate(b => b === document.activeElement), '"Your turn: look at the result." does not put the keyboard on Close it');
     // O-07 improved: "Open the conversation" opens the Conversation tab (beside Overview), as many entries as its tab says
     // (on this ticket, a result in review, the way there is the tab; a plain ticket's Latest has the button, checked further down)
     await page.locator('#ticket-tab-conversation').click();
@@ -149,7 +149,7 @@ module.exports = {
     }
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    // ---- W-029: Done from Actions shows the result with Looks good first; Looks good is the one click that finishes
+    // ---- W-029: Done from Actions shows the result with Close it first; Close it is the one click that finishes
     const open1 = make('Write the summer report', 'active');
     await open('#ticket/' + open1);
     await page.locator(`[data-key="ticket-strip-${open1}"]`).waitFor();
@@ -162,9 +162,9 @@ module.exports = {
     want(await page.locator('dialog[open]').count() === 0, 'a confirm window opened');
     want((await page.evaluate(async id => (await (await fetch('/api/state?fresh=1', { cache: 'no-store' })).json()).tickets.find(t => t.id === id)?.status, open1)) === 'active', 'the ticket was closed before the result was seen');
     await shot('done-shows-result', ask);
-    await act('ticket.patch', () => ask.getByRole('button', { name: 'Looks good', exact: true }).click());
+    await act('ticket.patch', () => ask.getByRole('button', { name: 'Close it', exact: true }).click());
     await reload();
-    want(/^Done/.test((await page.locator('[data-key="ticket-sentence"]').innerText()).trim()), 'Looks good did not finish the ticket');
+    want(/^Done/.test((await page.locator('[data-key="ticket-sentence"]').innerText()).trim()), 'Close it did not finish the ticket');
 
     // ---- the same from the state word above the title; Not yet keeps the ticket where it is
     const open2 = make('Write the autumn report', 'active');
@@ -189,7 +189,9 @@ module.exports = {
     orch('ticket', 'status', plainId, 'done');
     await page.setViewportSize({ width: 1440, height: 900 });
     await open('#ticket/' + plainId);
-    await page.locator(`[data-key="overview-latest-${plainId}"]`).waitFor({ timeout: 15000 });
+    // the ticket waits in Review: its result card is what the Overview shows (Latest is left out there, it would only
+    // repeat the result). Waiting for Latest only passed while the page still drew the ticket from before the move.
+    await page.locator(`[data-key="review-card-${plainId}"]`).waitFor({ timeout: 15000 });
     await page.waitForTimeout(600);
     for (const [w, h] of [[1440, 900], [1920, 1080]]) {
       await page.setViewportSize({ width: w, height: h });

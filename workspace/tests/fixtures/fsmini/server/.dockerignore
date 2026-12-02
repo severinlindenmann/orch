@@ -1,0 +1,6 @@
+target/
+work/
+.data/
+.git/
+*.md
+loadtest/

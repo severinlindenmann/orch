@@ -289,7 +289,8 @@ input[type=checkbox],input[type=radio]{width:16px;height:16px;accent-color:var(-
 .tabs [aria-selected=true],.tabs [aria-current=page]{border-bottom-color:var(--brand);color:var(--text)}
 .tabs sup{font:13px var(--font-ui);color:var(--text-muted);vertical-align:baseline;margin-left:4px}
 /* Narrow screens: tabs stay one row and scroll sideways inside their bar, never wrap to a second row (ORCH-1693). */
-@media (max-width:640px){.tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.tabs>*{flex:none}}
+@media (max-width:640px){.tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.tabs>*{flex:none}
+  .tabs{background:linear-gradient(90deg,var(--bg) 30%,transparent) 0 0/28px 100% no-repeat local,linear-gradient(270deg,var(--bg) 30%,transparent) 100% 0/28px 100% no-repeat local,linear-gradient(90deg,rgba(128,128,128,.4),transparent) 0 0/10px 100% no-repeat scroll,linear-gradient(270deg,rgba(128,128,128,.4),transparent) 100% 0/10px 100% no-repeat scroll}}
 /* Status is a word + a distinct symbol, never just a colour. Add .sym for a CSS symbol when the text has none. */
 .badge,.chip{display:inline-flex;align-items:center;gap:4px;width:fit-content;padding:2px 8px;border:1px solid var(--border);border-radius:99px;font-size:12px;line-height:16px;font-weight:500;color:var(--text-muted);background:var(--surface-2);white-space:nowrap}
 a.chip,button.chip{min-height:24px}  /* a chip you can click is a 24 px target (WCAG 2.5.8, ORCH-1360) */
@@ -406,6 +407,7 @@ progress::-moz-progress-bar{background:var(--brand)}
 .sk-toolbar{height:32px;width:100%}
 .sk-card{height:120px;border-radius:var(--radius-card)}
 .sk-story{height:200px}
+.sk-band{height:72px}
 .sk-row{height:40px}
 .sk-board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:start}
 @media(max-width:899px){.sk-board{grid-template-columns:minmax(0,1fr)}.sk-board>:nth-child(n+2){display:none}}
@@ -460,6 +462,7 @@ details.menu>summary::-webkit-details-marker,.dropdown summary::-webkit-details-
 .start-opt-t{display:grid;gap:2px}
 .start-run{display:flex;flex-wrap:wrap;gap:var(--s1);margin-top:var(--s1)}
 .start-run .ui-select{width:auto}
+.start-pick{display:inline-flex;align-items:center;gap:var(--s1)}
 .start-run .ui-select-trigger,.start-run select{width:auto;min-height:28px;padding:2px var(--s2);font-size:var(--fs-meta);line-height:16px}
 .start-pop .live-hist{gap:0;padding:var(--s2) var(--s2) 0}
 .start-pop .live-hist-h{color:var(--text-muted);font-size:var(--fs-meta);font-weight:600}
@@ -494,6 +497,9 @@ dialog.dialog.dialog-fit[open]{display:flex;flex-direction:column;overflow:hidde
 dialog.dialog.dialog-fit>*{flex:none}
 dialog.dialog.dialog-fit>.dialog-body{flex:1 1 auto;min-height:0;overflow:hidden auto;margin:0 -24px;padding:4px 24px}
 dialog.dialog.dialog-fit>.actions{margin-top:16px}
+/* A dialog for reading one long text (a whole message, ORCH-2458): class dialog-read next to dialog-fit. Wide enough for
+   the reading measure (--reading-width) plus the dialog's padding; a narrow window keeps the 16 px margin. */
+dialog.dialog.dialog-read{width:min(calc(var(--reading-width) + 48px),calc(100% - 32px))}
 /* Tick boxes that belong together (W-060): one short block, the rows close to each other, one small line of help below. */
 .check-block{display:grid;gap:0;margin:0;padding:4px 12px;border:1px solid var(--border);border-radius:8px;min-width:0}
 .check-block>.meta{padding:4px 0 8px}

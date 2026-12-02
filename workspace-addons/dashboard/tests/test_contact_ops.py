@@ -34,6 +34,16 @@ def test_accept_and_withdraw_build_one_fixed_argv():
     assert argv[-2:] == ["--", "ws_abcdefghij"]
     argv = actions.build_argv("contact.withdraw", {"peer": "ph_abcdefghij"})
     assert argv[:3] == ["relay", "contacts", "withdraw"] and argv[-2:] == ["--", "ph_abcdefghij"]
+    argv = actions.build_argv("contact.take_back", {"grant": "g_0123456789abcdef"})
+    assert argv[:3] == ["relay", "always", "take-back"] and argv[-2:] == ["--", "g_0123456789abcdef"]
+
+
+@pytest.mark.parametrize(
+    "args", [{"grant": "ws_abcdefghij"}, {"grant": "g_short"}, {"grant": "--all"}, {"peer": "ws_abcdefghij"}]
+)
+def test_take_back_refuses_anything_but_one_grant_id(args):
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("contact.take_back", args)
 
 
 @pytest.mark.parametrize(
@@ -57,7 +67,7 @@ class _R:
     returncode, stdout, stderr = 0, json.dumps({"peer": "ws_abcdefghij", "state": "accepted"}), ""
 
 
-@pytest.mark.parametrize("op", ["contact.accept", "contact.withdraw"])
+@pytest.mark.parametrize("op", ["contact.accept", "contact.withdraw", "contact.take_back"])
 def test_only_a_signed_in_person_and_with_a_one_time_grant(ws, monkeypatch, op):
     from orch import renew
     from orch.pagesession import SELF
@@ -65,6 +75,8 @@ def test_only_a_signed_in_person_and_with_a_one_time_grant(ws, monkeypatch, op):
     seen = {}
     monkeypatch.setattr(actions, "_run", lambda argv, **kw: seen.update(argv=argv, kw=kw) or _R())
     args = {"peer": "ws_abcdefghij", **({"fingerprint": FP} if op == "contact.accept" else {})}
+    if op == "contact.take_back":
+        args = {"grant": "g_0123456789abcdef"}
     with pytest.raises(actions.NeedsPerson):  # watch-only: nothing runs
         actions.run_op(ws, SELF, op, args)
     assert seen == {}

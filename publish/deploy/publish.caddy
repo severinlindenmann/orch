@@ -8,3 +8,13 @@ publish.severin.io {
 	}
 	reverse_proxy 127.0.0.1:8102
 }
+
+# Apps with their own host name (ORCH_PUBLISH_APP_HOSTS in /etc/orch-publish/env): one block each, same backend,
+# after the DNS record points here. Caddy keeps the Host header, so the server knows which app it is.
+# travel.severin.io {
+# 	header Strict-Transport-Security "max-age=31536000"
+# 	request_body {
+# 		max_size 110MB
+# 	}
+# 	reverse_proxy 127.0.0.1:8102
+# }

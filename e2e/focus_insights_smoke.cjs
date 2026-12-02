@@ -7,7 +7,8 @@
 // Then it runs the UX checks of the master gallery (workspace/src/orch_ui/tests/ux_checks.cjs: self-test first, then
 // sideways scroll, target size, focus mark, reduced motion, text contrast), and the click-through of the new Focus
 // (e2e/focus_d/clickthrough.cjs: its ready steps at three widths), and the six dashboard browser tests plus the Insights retry test (e2e/dash_*.cjs, e2e/focus_insights_retry.cjs:
-// Lessons, Run now, Allow script, Sync card, page health at 1280/1920/390/320, same numbers on every page). They run here
+// Lessons, Run now, Allow script, Sync card, page health at 1280/1920/390/320, same numbers on every page, Live bar
+// room, Focus summary label after a reload). They run here
 // because the CI job `page-smoke` is the one that has Chromium. The dashboard click-throughs (every dashboard feature)
 // have their own job, `dashboard-clickthroughs` (they no longer fit in this job's 10 minutes).
 //
@@ -29,7 +30,7 @@ const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
 process.env.FOCUS_SHOTS_SETTLE_MS = process.env.FOCUS_SHOTS_SETTLE_MS || '2500';
 const FOCUS_PARTS = 2;
 const PARTS = ['all', 'pages', ...Array.from({ length: FOCUS_PARTS }, (_, i) => `focus-${i + 1}`)];
-const DASH_TESTS = ['dash_lessons', 'dash_run_now', 'dash_allow_script', 'dash_sync_card', 'dash_page_health', 'dash_same_numbers', 'focus_insights_retry'];
+const DASH_TESTS = ['dash_lessons', 'dash_run_now', 'dash_allow_script', 'dash_sync_card', 'dash_page_health', 'dash_same_numbers', 'dash_live_room', 'dash_focus_summary_label', 'focus_insights_retry'];
 
 const argv = process.argv.slice(2);
 const part = argv[0] === '--part' ? argv[1] : argv.length ? null : 'all';
@@ -118,6 +119,12 @@ async function screens() {
   }
   at('Dialog close lifecycle (ORCH-2060): Cancel, Escape, nested, trigger gone, next dialog, file viewer');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/dialog_close.cjs')]) !== 0) return false;
+  at('Portal look picker (ORCH-2462): Icon and colour chips use the master look');
+  if (await run([path.join(__dirname, 'look_picker_chips.cjs')]) !== 0) return false;
+  at('Toast room (ORCH-2485): an error toast that stays hides no control of the page, at 1440 and 390');
+  if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/toast_room.cjs')]) !== 0) return false;
+  at('Add-on menu icons (ORCH-2463): every allowed icon name draws');
+  if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/icons_draw.cjs')]) !== 0) return false;
   return true;
 }
 

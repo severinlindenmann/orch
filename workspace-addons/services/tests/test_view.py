@@ -517,6 +517,6 @@ def test_a_failing_service_with_an_empty_log_says_why_there_is_no_reason_and_wha
     assert not [e.message for e in validator(VIEW_SCHEMA).iter_errors(view)]
     failing, fine = view["blocks"][0]["groups"][0]["items"]
     assert failing["panel"]["log"]["empty"] == (
-        "Budget guard is not running and wrote no log, so there is no reason to show. Try Restart."
+        "Budget guard is not running and wrote no log, so no reason is known. Try Restart."
     )
     assert fine["panel"]["log"]["empty"] == "Alpha has not written anything yet."

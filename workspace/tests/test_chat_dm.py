@@ -57,6 +57,7 @@ def test_contacts_only_workspaces_and_malformed(dm, monkeypatch):
             "ws": WS,
             "name": "Home",
             "can": {"chat": True, "tasks": False, "files": True},
+            "always": [],
             "count": 0,
             "last_at": "",
             "unread": 0,
@@ -997,7 +998,60 @@ def test_the_conversation_adds_what_the_relay_records_to_the_stored_thread(dm, m
     assert chat.dm_conversation(root, WS)["messages"] == stored  # no relay records: the thread still reads
 
 
+def test_a_stored_message_that_got_a_ticket_says_which_helper_run_took_it(dm, monkeypatch):
+    """ORCH-2552 (found by the flow MSG-G): since ORCH-2575 a workspace's new text gets a ticket of its own.
+    Chat named that ticket ("Picked up · ORCH-9") but dropped which helper run took it for every message the
+    stored thread already had. The relay's `detail` now reaches such a message like its note."""
+    from orch import relay_view
+
+    root, _ = dm
+    stored = [
+        {
+            "id": "m_aaaaaaaaaaaaaaaa",
+            "at": "2026-11-30T10:00:00Z",
+            "by": WS,
+            "text": "Hello",
+            "state": "delivered",
+        }
+    ]
+    net.write_json(chat._dm_path(root, WS), {"schema": "orch.chat-dm/1", "ws": WS, "messages": stored}, True)
+    detail = [
+        {"label": "Passed to", "value": "ORCH-9"},
+        {"label": "Helper", "value": "Run r_abcdefgh, started 30 Nov 10:00"},
+    ]
+    extra = [{"id": "m_aaaaaaaaaaaaaaaa", "at": "2026-11-30T10:00:00Z", "by": WS, "text": "Hello",
+              "note": "Picked up · ORCH-9", "detail": detail}]  # fmt: skip
+    monkeypatch.setattr(relay_view, "thread", lambda r, ws: extra if ws == WS else [])
+    (msg,) = chat.dm_conversation(root, WS)["messages"]
+    assert msg["note"] == "Picked up · ORCH-9" and msg["detail"] == detail
+    assert chat.dm_read(root, WS)["messages"] == stored  # still a pure read
+
+
 def test_an_inbound_text_is_kept_in_full(dm):
     root, _ = dm
     _inbound(root, 1, "wall " * 1500)  # 7500 characters; before O-19 only 2000 were kept
     assert chat.dm_sync(root, WS)["messages"][0]["text"] == "wall " * 1500
+
+
+def test_an_inbound_text_keeps_who_wrote_it(dm):
+    """ORCH-2458: the stored conversation keeps `wrote` when the text says it (body.via), so a person's long
+    text stays as written in Chat even after the inbox file is gone; nothing is stored when it does not."""
+    root, _ = dm
+    for n, via in ((1, "dashboard"), (2, "helper"), (3, None), (4, "nobody")):
+        net.write_json(
+            root / ".orch/inbox" / f"m_in{n}.json",
+            {
+                "id": f"m_in{n:014d}",
+                "type": "text",
+                "from": WS,
+                "body": {"text": f"text {n}", **({"via": via} if via else {})},
+                "created_at": "2026-11-09T10:00:00Z",
+            },
+            True,
+        )
+    msgs = chat.dm_sync(root, WS)["messages"]
+    assert [m.get("wrote") for m in msgs] == ["person", "helper", None, None]
+    for f in (root / ".orch/inbox").glob("m_in*.json"):
+        f.unlink()
+    kept = chat.dm_conversation(root, WS)["messages"]
+    assert [m.get("wrote") for m in kept] == ["person", "helper", None, None]

@@ -83,7 +83,7 @@ window.D576 = {
   D.lanes.find(l => l.id === 'needs').total = 1;
   // Helper state (core).
   by('ORCH-547').helper = {kind:'quiet', text:'Quiet for 25 min'};
-  by('ORCH-507').helper = {kind:'stuck', text:'Stuck for 40 min'};
+  by('ORCH-507').helper = {kind:'stuck', text:'Blocked for 40 min'};
   // Add-on facts. tone: bad (failed), active (running now), watch (someone watching), info (scheduled or context), good.
   const A = (k, list) => { by(k).addons = list; };
   A('ORCH-545', [{a:'pull-requests', icon:'pull', tone:'bad', text:'Code checks failed on pull request #1611. A helper needs to fix them.', link:'Open pull request'}]);

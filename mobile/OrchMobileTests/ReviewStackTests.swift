@@ -88,7 +88,16 @@ final class ReviewCardCodableTests: XCTestCase {
                 if let d = x as? [String: Any] { return d.filter { !($0.value is NSNull) }.mapValues(strip) }
                 return x
             }
-            XCTAssertEqual(enc, strip(c["request"]!) as! NSDictionary, c["name"] as! String)
+            // The examples hold the older form (x / y as parts, lengths with a fraction): still read. The phone writes
+            // whole numbers (ORCH-2517; contracts/msgsig.md, Numbers with a fraction): x_e6 / y_e6 and whole seconds.
+            func whole(_ x: Any) -> Any {
+                if let a = x as? [Any] { return a.map(whole) }
+                guard var d = x as? [String: Any] else { return x }
+                for k in ["x", "y"] { if let v = d[k] as? Double { d[k] = nil; d[k + "_e6"] = WireNumber.e6(v) } }
+                if let v = d["duration"] as? Double { d["duration"] = WireNumber.whole(v) }
+                return d.mapValues(whole)
+            }
+            XCTAssertEqual(enc, whole(strip(c["request"]!)) as! NSDictionary, c["name"] as! String)
             XCTAssertTrue(r.verdict?.isValid ?? true, c["name"] as! String)
         }
         // no verdict: the old body, byte for byte the old keys

@@ -235,7 +235,7 @@ function homeNumbers(inProgress, notStarted, finishedToday, working, stuck = 0) 
   const part = (key, n, words, to) => h(to ? 'a' : 'span', {className:'home-number', 'data-key':'tile-' + key, ...(to ? {href:to} : {})}, h('strong', {}, String(n)), ' ' + words);
   return h('div', {className:'row home-numbers', 'data-key':'tiles'},
     part('in-progress', inProgress, 'in progress', '#tickets'),
-    h('span', {className:'row'}, part('helpers', working, working === 1 ? 'helper working' : 'helpers working'), ' · ', part('stuck', stuck, 'stuck', '#tickets?view=stuck')),
+    h('span', {className:'row'}, part('helpers', working, working === 1 ? 'helper working' : 'helpers working'), ' · ', part('stuck', stuck, 'blocked', '#tickets?view=stuck')),
     part('not-started', notStarted, 'not started', '#tickets'),
     part('finished-today', finishedToday, 'finished today', '#tickets?view=done-today'));
 }
@@ -393,9 +393,18 @@ function stoppedServicesRow() {
     (names.length > 1 ? 'Their' : 'Its') + ' work waits. Your tickets and everything else still work.', start);
 }
 // After an automatic update (Settings > About & updates): the new version and what changed, or a plain note that it
-// failed and orch stays on the old version. "Got it" clears it.
+// failed and orch stays on the old version. "Got it" clears it. While an update waits and orch is many changes behind
+// (or has waited long), one line says so and why, with the way to update now (ORCH-2660); it goes away by itself.
 function autoUpdateNote() {
   const n = state.auto_update_note;
+  if (n && n.state === 'behind') {
+    const count = Number.isInteger(n.behind) && n.behind > 1 ? n.behind + ' changes' : null;
+    const why = clean(n.why || '').replace(/[.\s]+$/, '');
+    return h('div', {className:'banner info', 'data-key':'auto-update-note', role:'status'}, h('p', {className:'grow'},
+      (count ? 'orch is ' + count + ' behind the newest version.' : 'A newer version of orch has waited for a while.') +
+      ' It updates itself at the next quiet moment' + (why ? ' (now: ' + why + ').' : '.')),
+      h('a', {className:'btn outline sm', href:'#settings/about', 'data-key':'auto-update-now'}, 'Update now'));
+  }
   if (!n || (n.state !== 'updated' && n.state !== 'failed')) return null;
   // "orch 17" is a release ("17", as drawn); a development build ("orch develop 5d59166f") is a test version: never a
   // branch name or commit id on Home (report r-1118-0907)
@@ -479,7 +488,7 @@ function finishedRow(t) {
   const at = finishedAt(t), said = finishedSaid(t);
   return h('div', {className:'card-row home-finished', 'data-key':'ticket-' + t.id},
     h('div', {className:'grow'}, h('h3', {className:'truncate'}, h('a', {href:href(t.id), title:clean(t.title)}, window.DashHelpers.keyTag(t, h), clean(t.title)), titleTag(t)),
-      h('p', {className:'meta tile-t', 'data-key':'finished-result-' + t.id, title:said || null}, said || 'No result written yet')),
+      said ? h('p', {className:'meta tile-t', 'data-key':'finished-result-' + t.id, title:said}, said) : null),
     at ? h('span', {className:'meta nowrap'}, time(at)) : null);
 }
 function finishedCard(all) {
@@ -545,7 +554,7 @@ function loginStoppedRow(item) {
 // One short line, never the list of waiting tickets (ORCH-1100: 112 links filled the screen; owner picked design B).
 // No reason (only the short pause between two starts): no banner, it passes within seconds.
 function lineWords(line) {
-  if (line.limit) return 'Helper limit reached.';
+  if (line.limit || /started by itself .*the most it starts/i.test(clean(line.why))) return 'Helper limit reached.';
   const why = clean(line.why);
   if (/^the usage limit/i.test(why)) return 'Usage limit reached.';
   if (/^the disk is almost full/i.test(why)) return 'Disk almost full.';
@@ -559,7 +568,7 @@ function lineBanner() {
   if (!array(line.waiting).some(id => known.has(id))) return null;
   return h('div', {className:'banner attn', role:'status', 'data-key':'start-line'},
     h('p', {className:'grow'}, h('strong', {}, lineWords(line))),
-    line.limit ? h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'start-line-limit'}, 'Allow more helpers') : null);
+    line.limit || /started by itself .*the most it starts/i.test(clean(line.why)) ? h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'start-line-limit'}, 'Allow more helpers') : null);
 }
 // Home (O-01 D, owner 28 Nov): blocked work first, then ONE line for what waits in Review, the numbers in one row,
 // Helpers and the five newest finished tickets. No question or result card is drawn here: Review has them all.
@@ -605,15 +614,24 @@ function home() {
   }
   const {inProgress, notStarted} = openLists(all, new Set([...groups.map(g => g.row.ticket), ...all.filter(t => t.status === 'review').map(t => t.id)].filter(Boolean)));
   const finishedToday = all.filter(t => t.status === 'done' && finishedAt(t)?.toDateString() === now().toDateString()).length;
+  const stuckCount = all.filter(isStuck).length;
   // a read-only copy has no run data: no Helpers card
   const helpersEl = helpers.length && window.UI?.helperList ? helpersCard(helpers) : null, finished = finishedCard(all);
   return fragment(head, banner,
-    blockedCard || h('section', {className:'card home-card', 'data-key':'blocked', 'data-empty':''}, h('div', {className:'card-row muted'}, 'Nothing is blocked.')),
+    blockedCard || calmBlocked(stuckCount),
     // one filled button on the page: a blocked row's own filled one (Renew a sign-in) is the main thing while it shows
     snapshot && !waiting ? null : reviewLine(waiting, questions, results, !snapshot && !blocked.some(holdsFilled)),
-    homeNumbers(inProgress.length, notStarted.length, finishedToday, window.DashHelpers.helpersWorking(helpers), all.filter(isStuck).length),
+    homeNumbers(inProgress.length, notStarted.length, finishedToday, window.DashHelpers.helpersWorking(helpers), stuckCount),
     helpersEl ? h('div', {className:'columns home-columns', 'data-key':'columns'}, h('div', {className:'stack', 'data-key':'left'}, finished), h('aside', {className:'stack', 'data-key':'right'}, helpersEl)) : finished,
     alsoCard);
+}
+// ORCH-2626: one word, Blocked (owner, 30 Nov). With no blocked row for the person but blocked tickets in the numbers
+// below, the empty card says so instead of "Nothing is blocked." next to "1 blocked".
+function calmBlocked(n) {
+  const row = !n ? h('div', {className:'card-row muted'}, 'Nothing is blocked.')
+    : h('div', {className:'card-row muted'}, h('span', {className:'grow'}, 'Nothing waits on you. ' + n + (n === 1 ? ' ticket is' : ' tickets are') + ' blocked.'),
+      h('a', {className:'btn ghost sm', href:'#tickets?view=stuck', 'data-key':'blocked-show'}, 'Show'));
+  return h('section', {className:'card home-card', 'data-key':'blocked', 'data-empty':''}, row);
 }
 // Three different states, three sets of words: nothing arrived (offline), the server answered with a failure
 // (error), the answer is only late (slow: no failure, nothing is held back).

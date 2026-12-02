@@ -75,10 +75,14 @@ def tone(pcm_bytes):
 
 
 class FakeService:
-    """contracts/transcription-api.md jobs, in memory. mode: ok | refuse (401) | fail (job failed)."""
+    """contracts/transcription-api.md jobs, in memory. mode: ok | refuse (401) | fail (job failed).
+    loading: polls a job stays `waiting` while the model loads, as our service does after an idle unload (ORCH-2644);
+    `GET /v1/health` says `model_loaded` false until then."""
 
-    def __init__(self, port=0, mode="ok"):
+    def __init__(self, port=0, mode="ok", loading=0):
         self.mode = mode
+        self.loading = loading
+        self.loaded = loading == 0
         self.jobs = {}
         self.posts = 0
         self.tries = 0  # every request that reached the service, also refused ones
@@ -122,6 +126,9 @@ class FakeService:
                     self._send(404, b'{"error":"not_found"}')
 
             def do_GET(self):
+                if self.path == "/v1/health":  # no key, never loads the model
+                    body = {"ok": True, "version": "0.2.0", "model_loaded": svc.loaded}
+                    return self._send(200, json.dumps(body).encode())
                 if not self._auth():
                     return
                 parts = self.path.split("/")
@@ -129,8 +136,14 @@ class FakeService:
                 if not job:
                     return self._send(404, b'{"error":"not_found"}')
                 if len(parts) == 4:
-                    job["polls"] += 1
-                    st = "running" if job["polls"] < 2 else ("failed" if svc.mode == "fail" else "done")
+                    if not svc.loaded and job["polls"] < svc.loading:
+                        job["polls"] += 1
+                        st = "waiting"  # the model loads first
+                    else:
+                        if not svc.loaded:
+                            svc.loaded, job["polls"] = True, 0
+                        job["polls"] += 1
+                        st = "running" if job["polls"] < 2 else ("failed" if svc.mode == "fail" else "done")
                     out = {"id": parts[3], "status": st}
                     if st == "failed":
                         out["error"] = "transcription_failed"
@@ -184,17 +197,20 @@ def companion_exe(tmp_path_factory):
 WS = hashlib.sha256(str(TEMPLATE.resolve()).encode()).hexdigest()[:16]
 
 
+YES_CALL = "0 com.microsoft.teams2 on\n3 answer yes\n9 com.microsoft.teams2 off\n"
+
+
 class Companion:
     """orch Companion headless with a fake call (yes at 3 s, call app off at 9 s) and fake audio; the wanted file
     is renewed every second as the workspace would, with the transcription service."""
 
-    def __init__(self, exe, home, port, others=None):
+    def __init__(self, exe, home, port, others=None, call=YES_CALL):
         self.home = home
         self.others = others or {}  # more workspaces that want calls: name -> service
         (home / "wanted").mkdir(parents=True)
         self.keys = home.parent / (home.name + "-keys")
         fake = home.parent / (home.name + ".txt")
-        fake.write_text("0 com.microsoft.teams2 on\n3 answer yes\n9 com.microsoft.teams2 off\n")
+        fake.write_text(call)
         self.service = {"url": f"http://127.0.0.1:{port}", "token": TOKEN}
         self.renew()
         env = {
@@ -289,6 +305,85 @@ def test_after_the_call_the_transcript_comes_back_with_times_and_me_and_others(t
     assert m["ref"] == d.name
     page = run({"action": "meeting", "values": {"ref": m["ref"], "rev": m["rev"], "cursor": None}})
     assert {x["who"] for x in page["transcript"]} == {"Me", "Others"}
+
+
+def way_in(user, req):
+    """The Personal Meetings way in (step 7) as the dashboard calls it, for the person whose home is `user`."""
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(user)}
+    out = subprocess.run(
+        [sys.executable, "-B", "meetings.py"],
+        cwd=TEMPLATE,
+        env=env,
+        input=json.dumps(req),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(out.stdout)
+
+
+@MAC
+def test_a_service_that_first_loads_its_model_is_waited_for_without_a_problem(tmp_path, companion_exe):
+    """ORCH-1195 c3 with ORCH-2644: our service drops its model when idle; the first job then waits while it
+    loads. Companion waits (no problem shown, nothing sent twice), gets the transcript, and Meetings shows it."""
+    svc = FakeService(loading=25)
+    user = tmp_path / "user"
+    c = Companion(companion_exe, user / "Library" / "Application Support" / "orch Companion", svc.port)
+    seen = []
+    try:
+        end = time.time() + 120
+        while time.time() < end:
+            _, t = c.transcript()
+            if t:
+                seen.append((t["state"], t.get("problem")))
+                if t["state"] == "done":
+                    break
+            time.sleep(0.2)
+    finally:
+        c.close()
+        svc.stop()
+    assert seen and seen[-1] == ("done", None), seen[-5:]
+    assert all(p is None for _, p in seen), [x for x in seen if x[1]]  # loading is not a problem
+    assert svc.loaded and svc.posts == len(svc.deleted)  # one job per piece, each deleted after use
+    assert {x["who"] for x in t["lines"]} == {"me", "others"}
+    (m,) = way_in(user, {"action": "meetings", "values": {}})["meetings"]
+    page = way_in(user, {"action": "meeting", "values": {"ref": m["ref"], "rev": m["rev"], "cursor": None}})
+    assert {x["who"] for x in page["transcript"]} == {"Me", "Others"}
+
+
+@MAC
+def test_without_yes_nothing_reaches_the_service_or_meetings(tmp_path, companion_exe):
+    """Only after everyone agreed: a call with no answer (or no) is not recorded, the service never hears of it
+    and Meetings lists nothing, though a workspace with a service wants calls the whole time."""
+    svc = FakeService()
+    user = tmp_path / "user"
+    home = user / "Library" / "Application Support" / "orch Companion"
+    c = Companion(
+        companion_exe,
+        home,
+        svc.port,
+        call="0 com.microsoft.teams2 on\n4 answer no\n9 com.microsoft.teams2 off\n",
+    )
+    try:
+        end = time.time() + 30
+        states = set()
+        while time.time() < end:
+            try:
+                now = json.loads((home / "now.json").read_text())
+            except (OSError, ValueError):
+                now = {}
+            states.add((now.get("state"), now.get("consent")))
+            if ("idle", None) in states and ("call", "declined") in states:
+                break
+            time.sleep(0.3)
+        time.sleep(6)  # more than one pass of the sender (every 5 s)
+    finally:
+        c.close()
+        svc.stop()
+    assert ("call", "declined") in states, states
+    assert svc.tries == 0
+    assert not (home / "recordings").exists() or not any((home / "recordings").iterdir())
+    assert way_in(user, {"action": "meetings", "values": {}})["meetings"] == []
 
 
 @MAC

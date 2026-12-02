@@ -284,19 +284,24 @@ test('O-18: opening a workspace conversation marks it read once, by the person\'
   vm.runInContext("Object.assign(chatDm.contacts[0], {unread:1, last_at:'2026-11-28T11:00:00Z'})", c);
   assert.equal(vm.runInContext('chatDmUnread(chatDm.contacts[0])', c), 1);   // a newer message counts again
 });
-test('O-19: a long helper message is a short entry (its own short line, else a labelled excerpt) with Open message', () => {
+test('Draft A (ORCH-2538): a long helper message shows its own short line, about 12 lines and one Details row', () => {
   const c = context();
   const own = JSON.stringify(vm.runInContext(`chatBody(${JSON.stringify(LONG)}, {helper:true, summary:'Numbers are in; two are off.', key:'message-1'})`, c));
-  assert.match(own, /Numbers are in; two are off\./); assert.match(own, /Open message/); assert.match(own, /"data-chat-short":"summary"/);
-  assert.doesNotMatch(own, /Excerpt|line 11/);
-  const cut = JSON.stringify(vm.runInContext(`chatBody(${JSON.stringify(LONG)}, {helper:true, key:'message-2'})`, c));
-  assert.match(cut, /"eyebrow"[^\]]*Excerpt/); assert.match(cut, /Weekly numbers - line 0/); assert.match(cut, /…/); assert.match(cut, /Open message/);
-  assert.doesNotMatch(cut, /line 11/);
+  assert.match(own, /"msg-summary"[^\]]*Numbers are in; two are off\./); assert.match(own, /"data-chat-short":"summary"/);
+  assert.match(own, /"msg-fold"|msg-fold"/); assert.match(own, /"msg-fold-more"/); assert.match(own, /Details/); assert.match(own, /1 min read/);
+  assert.match(own, /line 11/);                                    // the message itself is there, cut by the fold
+  assert.doesNotMatch(own, /Open message|Excerpt/);
+  const plain = JSON.stringify(vm.runInContext(`chatBody(${JSON.stringify(LONG)}, {helper:true, key:'message-2'})`, c));
+  assert.match(plain, /"data-chat-short":"message"/); assert.doesNotMatch(plain, /msg-summary/);   // no short line: none is made
+  // Details opens it in place; a second click folds it again
+  vm.runInContext("chatUi.folds.add('message-2')", c);
+  const opened = JSON.stringify(vm.runInContext(`chatBody(${JSON.stringify(LONG)}, {helper:true, key:'message-2'})`, c));
+  assert.match(opened, /msg-fold open/); assert.match(opened, /Show less/); assert.match(opened, /"aria-expanded":"true"/);
   // a person's message stays as written, however long; a short helper message too (a short line never replaces it)
   const person = JSON.stringify(vm.runInContext(`chatBody(${JSON.stringify(LONG)}, {helper:false})`, c));
-  assert.match(person, /line 11/); assert.doesNotMatch(person, /Open message|Excerpt/);
+  assert.match(person, /line 11/); assert.doesNotMatch(person, /Details|msg-fold/);
   const brief = JSON.stringify(vm.runInContext("chatBody('Done.', {helper:true, summary:'ignored'})", c));
-  assert.match(brief, /Done\./); assert.doesNotMatch(brief, /Open message|ignored/);
+  assert.match(brief, /Done\./); assert.doesNotMatch(brief, /Details|ignored/);
   assert.equal(vm.runInContext("chatExcerpt('word '.repeat(100)).length <= 161", c), true);
 });
 test('O-19: Open message shows the original text, when, and its delivery; a picture link is only its words', () => {
@@ -330,6 +335,26 @@ test('O-26: the workspace conversation shows helper texts short, files, tasks an
   assert.match(view, /No answer for 3 days/); assert.match(view, /Not picked up yet/);
   assert.doesNotMatch(view, /Picked up · ORCH-12/);               // an old "picked up" is in the opened message, not on every line
   assert.match(JSON.stringify(c.chatList()), /Thanks/);
+});
+test('ORCH-2458: a long text their PERSON wrote stays as written; their helper\'s (or one that does not say) is folded', () => {
+  const c = context();
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[
+    {id:'m1', at:'2026-11-28T09:00:00Z', by:'${WS}', wrote:'person', text:${JSON.stringify(LONG)}},
+    {id:'m2', at:'2026-11-28T09:10:00Z', by:'${WS}', wrote:'helper', text:${JSON.stringify(LONG)}},
+    {id:'m3', at:'2026-11-28T09:20:00Z', by:'${WS}', text:${JSON.stringify(LONG)}}]});`, c);
+  const shorts = (n, out = []) => { if (n && n.attrs && n.attrs['data-chat-short']) out.push(n); (n && n.children || []).forEach(k => shorts(k, out)); return out; };
+  assert.equal(shorts(c.chatDmThread()).length, 2);              // the person's own long text is not a short entry
+  assert.equal(vm.runInContext(`chatDmWho({by:'${WS}', wrote:'person'}, 'Home').helper`, c), false);
+  assert.equal(vm.runInContext(`chatDmWho({by:'${WS}', wrote:'helper'}, 'Home').helper`, c), true);
+  assert.equal(vm.runInContext(`chatDmWho({by:'${WS}'}, 'Home').helper`, c), true);
+  assert.equal(vm.runInContext(`chatDmWho({by:'${WS}', wrote:'person'}, 'Home').mine`, c), false);
+});
+test('ORCH-2458: the whole message opens in the master\'s reading dialog (wider than 480 px)', () => {
+  const c = context();
+  let cls = '';
+  c.dialog = (title, klass) => { cls = klass; return {d:{append() {}, setAttribute() {}}, actions:{firstChild:{textContent:'Cancel'}}}; };
+  assert.equal(vm.runInContext(`chatOpenMessage({text:'Hello', who:'Sales'})`, c), true);
+  assert.equal(cls, 'dialog dialog-fit dialog-read');
 });
 test('W-055: a Relay log link opens the message in place; an unknown one falls back to the conversation', async () => {
   const c = context();

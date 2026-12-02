@@ -1,0 +1,24 @@
+{
+ "id": "beispielreise-2026",
+ "title": "Beispielreise",
+ "tagline": "Drei Tage, drei Farbverlaeufe",
+ "intro": "Demo trip with generated images.",
+ "dates": {
+  "from": "2026-11-01",
+  "to": "2026-11-03"
+ },
+ "visibility": "public",
+ "people": [
+  {
+   "name": "Test Person",
+   "nickname": "Test"
+  }
+ ],
+ "costs": {
+  "budget": {
+   "total": 300,
+   "currency": "CHF"
+  }
+ },
+ "cover": "/media/beispielreise-2026/tag-1-ankunft/cover.jpg"
+}

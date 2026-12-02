@@ -1168,3 +1168,210 @@ def test_an_oversized_envelope_field_is_refused_before_decoding(field, value, mo
     with pytest.raises(msgsig.SigError) as e:
         msgsig.read_envelope(env)
     assert e.value.code == "bad_envelope"
+
+
+# ---------------------------------------------------------------- a phone's location and pins (ORCH-2517)
+
+
+def _ticket_text(ws, tid: str) -> str:
+    from orch import tickets
+
+    return "\n".join(h.get("text", "") for h in tickets.load(ws, tid)["history"])
+
+
+def _phone_text(tid: str, body: dict) -> dict:
+    return signed_msg(SEED_PHONE, frm=PHONE, body=body, origin="person", ticket=tid)
+
+
+def test_signed_only_takes_a_phones_location_and_pin_in_whole_numbers(ws, run, rel, person):
+    """Numbers with a fraction (contracts/msgsig.md): a phone signs degrees and a pin's spot as whole
+    millionths, and the workspace reads them from the signed bytes."""
+    tid, _qmid, _sha = _phone_question(ws, rel)
+    assert run("relay", "contacts", "unsigned", "refuse")[0] == 0
+    loc = _phone_text(tid, {"location": {"lat_e6": 47050200, "lon_e6": 8309300, "accuracy_m": 12}})
+    fb = {
+        "artifact_id": "a_000000000000",
+        "artifact_rev": "r1",
+        "verdict": "changes",
+        "pins": [{"n": 1, "anchor": {"type": "image", "x_e6": 420000, "y_e6": 180000}, "text": "Here."}],
+    }
+    pin = _phone_text(tid, {"feedback": fb})
+    rel.inbox += [loc, pin]
+    inbox(run)
+    assert {loc["id"], pin["id"]} <= handled_ids(ws), msgtrust.refused(ws)
+    text = _ticket_text(ws, tid)
+    assert "Location: 47.05020, 8.30930" in text
+    assert "the picture at 42% across, 18% down: Here." in text
+
+
+def test_signed_only_refuses_a_phones_location_unsigned_in_degrees_or_changed(ws, run, rel, person):
+    tid, _qmid, _sha = _phone_question(ws, rel)
+    assert run("relay", "contacts", "unsigned", "refuse")[0] == 0
+    whole = {"location": {"lat_e6": 47050200, "lon_e6": 8309300}}
+    degrees = {"location": {"lat": 47.0502, "lon": 8.3093}}
+    unsigned_old = _phone_text(tid, degrees)
+    unsigned_old.pop("envelope")
+    unsigned_new = _phone_text(tid, whole)
+    unsigned_new.pop("envelope")
+    in_degrees = _phone_text(tid, degrees)  # the signed bytes hold a number with a fraction
+    moved = _phone_text(tid, whole)
+    moved["body"] = {
+        "location": {"lat_e6": 46000000, "lon_e6": 8309300}
+    }  # the relay's copy says another place
+    as_degrees = _phone_text(tid, whole)
+    as_degrees["body"] = degrees
+    for m, code in (
+        (unsigned_old, "missing_signature"),
+        (unsigned_new, "missing_signature"),
+        (in_degrees, "bad_json"),
+        (moved, "signed_mismatch"),
+        (as_degrees, "signed_mismatch"),
+    ):
+        rel.inbox.append(m)
+        inbox(run)
+        assert m["id"] not in handled_ids(ws), code
+        assert msgtrust.refused(ws)[-1]["code"] == code
+    assert "Location" not in _ticket_text(ws, tid), "no refused place reaches the ticket"
+
+
+def test_resend_reads_the_signature_bytes_decoded(proj, run, rel):
+    """ORCH-2733: a signature is random base64url and one in a few thousand held a run like "-sk_..." that
+    reads as an API key; the flush dropped a good group message (a red ci run on develop). The signed bytes
+    are scanned decoded, so a secret inside them is still caught."""
+    from test_relay_client import PEER as RELAY_PEER
+    from test_relay_client import connect
+
+    from orch import relay
+    from orch.errors import Refused
+
+    connect(run, rel)
+    token = "ghp_" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0"  # built at run time: no token literal in the repo
+
+    ob = proj / ".orch" / "outbox"
+    ob.mkdir(parents=True, exist_ok=True)
+    me = relay._cfg(proj)["workspace"]
+    base = {
+        "from": me,
+        "to": RELAY_PEER,
+        "type": "text",
+        "created_at": "2026-01-01T00:00:00Z",
+        "body": {"text": "x"},
+    }
+
+    def env(signed: dict, sig: str) -> dict:
+        signed_text = msgsig.b64url(json.dumps(signed).encode())
+        return {"sig_v": 1, "key_id": "f909bf0968920336", "signed": signed_text, "sig": sig}
+
+    looks_like_a_key = "A-sk_" + "Q" * 80 + "A"  # 86 characters: 64 bytes, as every signature
+    assert len(looks_like_a_key) == 86 and msgsig.b64url_decode_strict(looks_like_a_key)
+    with pytest.raises(Refused):
+        relay.scan_outgoing(
+            proj, {"sig": looks_like_a_key}
+        )  # read as text it is a key: the old flush dropped it
+    good, bad = "m_" + "g" * 16, "m_" + "h" * 16
+    (ob / f"{good}.json").write_bytes(
+        json.dumps(
+            {**base, "id": good, "envelope": env({"id": good, "body": {"text": "x"}}, looks_like_a_key)}
+        ).encode()
+    )
+    hidden = {"id": bad, "body": {"text": f"key {token}"}}  # the secret only inside the signed bytes
+    (ob / f"{bad}.json").write_bytes(
+        json.dumps({**base, "id": bad, "envelope": env(hidden, "A" * 86)}).encode()
+    )
+    res = relay.resend_outbox(proj)
+    assert res["sent"] == [good] and [f["id"] for f in res["failed"]] == [bad], res
+    assert token not in json.dumps(res) and [s["id"] for s in rel.sent] == [good]
+
+
+# ---------------------------------------------------------------- signed only by default (ORCH-2764)
+
+
+def _plain(frm: str = PEER, type_: str = "text", **extra) -> dict:
+    m = signed_msg(SEED_PEER, frm=frm, type_=type_)
+    m.pop("envelope")
+    m.update(extra)
+    return m
+
+
+@pytest.mark.unsigned_refused_default
+def test_unsigned_from_a_workspace_is_refused_by_default_as_needing_an_update(ws, run, rel):
+    assert msgtrust.SIGNED_ONLY_DEFAULT is True  # the shipped default, not a test's setting
+    m = _plain()
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] not in handled_ids(ws) and m["id"] in rel.acked
+    assert msgtrust.refused(ws)[-1]["code"] == "missing_signature"
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    # an old peer forged nothing: never Not valid, counted and said in plain words
+    assert c["state"] != "not_valid" and c["not_valid"] == 0 and c["unsigned"] == 1
+    code, out, _ = run("relay", "contacts")
+    assert code == 0 and "1 unsigned refused: it needs an orch update" in out
+    code, out, _ = run("relay", "contacts", "refused")
+    assert code == 0 and "unsigned: the sender needs an orch update" in out
+    code, out, _ = run("relay", "contacts", "unsigned", "status", "--json")
+    assert code == 0 and json.loads(out) == {"refuse_unsigned": True, "default": True}
+
+
+@pytest.mark.unsigned_refused_default
+def test_an_accepted_workspace_that_suddenly_sends_unsigned_is_not_valid(ws, run, rel, person):
+    accept(ws, PEER)
+    m = _plain()
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] not in handled_ids(ws)
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "not_valid" and c["not_valid"] == 1  # the signature may have been stripped
+
+
+@pytest.mark.unsigned_refused_default
+def test_phones_and_relay_made_messages_still_pass_unsigned_by_default(ws):
+    phone = "ph_iphone0001"
+    assert (
+        msgtrust.check_incoming(ws, _plain(frm=phone)).kind == "plain"
+    )  # a phone signs only after pairing again
+    read = {
+        "schema": "orch.msg/2",
+        "id": _mid(),
+        "from": phone,
+        "to": WS,
+        "kind": "state",
+        "subtype": "read",
+        "created_at": "2026-12-02T10:00:00Z",
+    }
+    assert msgtrust.check_incoming(ws, read).kind == "plain"  # a phone cannot sign v2 yet
+    hint = dict(_plain(frm="admin", type_="refresh-hint"), body={"version": 1})
+    assert msgtrust.check_incoming(ws, hint).kind == "plain"
+
+
+@pytest.mark.unsigned_refused_default
+def test_a_trust_list_from_before_gets_the_default(ws):
+    # a workspace whose list was written before this release keeps `signed_only: false` from the old default:
+    # nobody chose that, so the new default counts
+    msgtrust.check_incoming(ws, _plain(frm="ph_iphone0001"))  # writes the list
+    p = msgtrust._path(ws)
+    from orch import home as orch_home
+
+    st = json.loads(orch_home._read_guarded(p).decode())
+    st["signed_only"] = False
+    st.pop("signed_only_by", None)
+    orch_home._write_private(p, json.dumps(st))
+    assert msgtrust.refuse_unsigned(ws) is True
+    assert msgtrust.check_incoming(ws, _plain()).code == "missing_signature"
+
+
+@pytest.mark.unsigned_refused_default
+def test_a_person_lets_unsigned_in_again_or_refuses_phones_too(ws, run, person):
+    assert run("relay", "contacts", "unsigned", "allow")[0] == 0
+    assert msgtrust.check_incoming(ws, _plain()).kind == "plain"
+    code, out, _ = run("relay", "contacts", "unsigned", "status", "--json")
+    assert json.loads(out) == {"refuse_unsigned": False, "default": False}
+    assert run("relay", "contacts", "unsigned", "refuse")[0] == 0
+    assert msgtrust.check_incoming(ws, _plain(frm="ph_iphone0001")).code == "missing_signature"
+    assert msgtrust.check_incoming(ws, _plain()).code == "missing_signature"
+
+
+@pytest.mark.unsigned_refused_default
+def test_only_a_person_changes_the_default(ws, run):
+    code, _, err = run("relay", "contacts", "unsigned", "allow")
+    assert code != 0  # a helper (no terminal) cannot open the door
+    assert msgtrust.unsigned_choice(ws) is None

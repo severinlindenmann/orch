@@ -103,32 +103,47 @@ window.ORCH_LOOK_DATA = {"badge":{"tint_dark":{"surface":"#15181d","alpha":0.18}
   }
 
   // Picker B (small): category chips + search, icon grid, 12 colours + Automatic. Calls onChange({icon, color}) per click.
+  // Chips, tiles and swatches are the master's look picker parts (.lk-chip, .lk-tile, .lk-sw in orch_ui widgets.css;
+  // look.css takes them over word for word, ORCH-2462), never bare browser buttons.
   function picker(opts) {
     const st = { icon: opts.icon || null, color: opts.color || null, cat: "all", q: "" };
     const root = document.createElement("div");
     root.className = "look-picker";
     const bar = document.createElement("div");
+    bar.className = "lk-chips";
     const search = document.createElement("input");
     search.type = "search";
+    search.className = "input";
     search.placeholder = "Search icons";
     search.setAttribute("aria-label", "Search icons");
     const grid = document.createElement("div");
     grid.setAttribute("role", "listbox");
     grid.setAttribute("aria-label", "Icons");
-    grid.style.display = "grid";
-    grid.style.gridTemplateColumns = "repeat(auto-fill,minmax(40px,1fr))";
-    grid.style.gap = "6px";
-    grid.style.maxHeight = "220px";
-    grid.style.overflow = "auto";
+    grid.className = "lk-grid";
     const colors = document.createElement("div");
-    colors.style.display = "flex";
-    colors.style.flexWrap = "wrap";
-    colors.style.gap = "6px";
+    colors.className = "lk-swatches";
+    colors.setAttribute("role", "group");
+    colors.setAttribute("aria-label", "Colour");
     const preview = document.createElement("div");
+    preview.className = "lk-pv-row";
     function chip(label, on, fn) {
       const b = document.createElement("button");
       b.type = "button";
+      b.className = "lk-chip";
       b.textContent = label;
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.addEventListener("click", fn);
+      return b;
+    }
+    // A colour dot (master .lk-sw); its name is the label and tooltip. Automatic is the rainbow dot.
+    function swatch(c, on, fn) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = c ? "lk-sw" : "lk-sw auto";
+      if (c) b.style.setProperty("--c", c[isLight() ? "light" : "dark"]);
+      const label = c ? c.label : "Automatic";
+      b.title = label;
+      b.setAttribute("aria-label", c ? label : "Automatic colour");
       b.setAttribute("aria-pressed", on ? "true" : "false");
       b.addEventListener("click", fn);
       return b;
@@ -150,6 +165,7 @@ window.ORCH_LOOK_DATA = {"badge":{"tint_dark":{"surface":"#15181d","alpha":0.18}
           .map((i) => {
             const b = document.createElement("button");
             b.type = "button";
+            b.className = "lk-tile";
             b.title = i.label;
             b.setAttribute("aria-label", i.label);
             b.setAttribute("role", "option");
@@ -160,11 +176,8 @@ window.ORCH_LOOK_DATA = {"badge":{"tint_dark":{"surface":"#15181d","alpha":0.18}
           })
       );
       colors.replaceChildren(
-        chip("Automatic", st.color === null, () => ((st.color = null), emit())),
-        ...D.colors.map((c) => {
-          const b = chip(c.label, st.color === c.id, () => ((st.color = c.id), emit()));
-          return b;
-        })
+        swatch(null, st.color === null, () => ((st.color = null), emit())),
+        ...D.colors.map((c) => swatch(c, st.color === c.id, () => ((st.color = c.id), emit())))
       );
       const none = chip("Letter only", st.icon === null, () => ((st.icon = null), emit()));
       preview.replaceChildren(badge(opts.name, st.icon, st.color, 48), none);

@@ -53,8 +53,8 @@ final class DoneReviewUITests: XCTestCase {
     }
 
     func testDoneResultsShowReviewInTopicList() {
-        let app = launch()   // Chats: the ticket chats list (owner 21 Nov, ORCH-1169)
-        XCTAssertTrue(app.descendants(matching: .any)["ticket-chats"].firstMatch.waitForExistence(timeout: 20))
+        let app = launch()   // the chats of a workspace sit under it (draft A, ORCH-2599)
+        app.openWorkspace("ws_pilatus001")
         for (id, title) in [("t_donerev1", "Done, verdict asked"), ("t_donerev2", "Done, no question")] {
             let row = app.buttons["ticket-ws_pilatus001|" + id]
             XCTAssertTrue(row.waitForExistence(timeout: 10))

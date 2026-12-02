@@ -175,10 +175,127 @@ final class SendSigningTests: XCTestCase {
         XCTAssertNil(MessageSigner.sign(r, phoneId: ph, key: k) { _ in nil }, "a file without its local copy is not signed")
     }
 
-    func testALocationWithFractionsGoesUnsigned() {
+    // MARK: ORCH-2517: numbers that are not whole are signed as whole numbers (contracts/msgsig.md)
+
+    /// The request as it goes on the wire, without its envelope: what the relay copies into the body it stores.
+    private func wire(_ r: SendRequest) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: JSONCoding.encoder.encode(r)) as? [String: Any])
+    }
+
+    func testALocationIsSignedInWholeMillionths() throws {
+        let k = Curve25519.Signing.PrivateKey()
         var r = SendRequest(to: ws, clientId: cid)
-        r.location = LocationShare(lat: 47.37, lon: 8.54)
-        XCTAssertNil(MessageSigner.sign(r, phoneId: ph, key: Curve25519.Signing.PrivateKey()) { _ in nil })
+        r.location = LocationShare(lat: 47.0502, lon: -8.3093, label: "Luzern Bahnhof", accuracyM: 11.6)
+        let e = try XCTUnwrap(MessageSigner.sign(r, phoneId: ph, key: k) { _ in nil }, "a location is signed")
+        let m = try check(e, key: k)
+        let want: MessageSignature.JSON = .object(["lat_e6": .int(47050200), "lon_e6": .int(-8309300),
+                                                   "label": .string("Luzern Bahnhof"), "accuracy_m": .int(12)])
+        XCTAssertEqual(m["body"], .object(["client_id": .string(cid), "location": want]))
+        // The request says the same as the signed body, or the relay refuses it (signed_mismatch).
+        let sent = try XCTUnwrap(try wire(r)["location"] as? NSDictionary)
+        XCTAssertEqual(sent, ["lat_e6": 47050200, "lon_e6": -8309300, "label": "Luzern Bahnhof", "accuracy_m": 12] as NSDictionary)
+    }
+
+    func testARecordingLengthIsSignedInWholeSeconds() throws {
+        let k = Curve25519.Signing.PrivateKey()
+        var r = SendRequest(to: ws, clientId: cid, ticket: "t_abc123")
+        r.attachments = [MessageAttachment(blobId: "b_0123456789abcdef", kind: .voice, name: "voice.m4a", size: 3, mime: "audio/m4a", duration: 7.4),
+                         MessageAttachment(blobId: "b_0123456789abcdeg", kind: .file, name: "clip.mov", size: 5, mime: "video/quicktime", duration: 0.3)]
+        let sha = String(repeating: "a", count: 64)
+        let e = try XCTUnwrap(MessageSigner.sign(r, phoneId: ph, key: k) { $0.hasSuffix("f") ? (3, sha) : (5, sha) }, "a timed recording is signed")
+        let m = try check(e, key: k)
+        let atts = try XCTUnwrap(m["body"]?.object?["attachments"]?.array)
+        XCTAssertEqual(atts.map { $0.object?["duration"] }, [.int(7), .int(1)], "whole seconds; a short clip still has a length")
+        let sent = try XCTUnwrap(try wire(r)["attachments"] as? [[String: Any]])
+        XCTAssertEqual(sent.map { $0["duration"] as? Int }, [7, 1])
+    }
+
+    func testAPinnedCommentIsSignedInWholeMillionths() throws {
+        let k = Curve25519.Signing.PrivateKey()
+        var r = SendRequest(to: ws, clientId: cid, ticket: "t_abc123")
+        r.feedback = Feedback(artifactId: "a_74db4d487faf", artifactRev: "f_0123456789abcdef", verdict: .changes, pins: [
+            Pin(n: 1, anchor: AnchorMaker.pdf(page: 2, x: 0.42, y: 0.18), text: "Wrong total here."),
+            Pin(n: 2, anchor: AnchorMaker.image(x: 1.0 / 3.0, y: 1), text: "Here."),
+            Pin(n: 3, anchor: try XCTUnwrap(AnchorMaker.html(selector: "#chart", quote: nil, offset: 640, viewportW: 390)), text: "Bigger."),
+        ])
+        XCTAssertNoThrow(try r.validate())
+        let e = try XCTUnwrap(MessageSigner.sign(r, phoneId: ph, key: k) { _ in nil }, "pinned comments are signed")
+        let m = try check(e, key: k)
+        let pins = try XCTUnwrap(m["body"]?.object?["feedback"]?.object?["pins"]?.array)
+        XCTAssertEqual(pins[0].object?["anchor"], .object(["type": .string("pdf"), "page": .int(2), "x_e6": .int(420000), "y_e6": .int(180000)]))
+        XCTAssertEqual(pins[1].object?["anchor"], .object(["type": .string("image"), "x_e6": .int(333333), "y_e6": .int(1000000)]))
+        XCTAssertEqual(pins[2].object?["anchor"], .object(["type": .string("html"), "selector": .string("#chart"), "offset": .int(640), "viewport_w": .int(390)]))
+    }
+
+    func testAReviewAnswerWithPinsAndRecordingsIsSigned() throws {
+        let wsKey = Curve25519.Signing.PrivateKey()
+        let q = MessageSigner.Draft(from: ws, to: "phones", type: "question", body: ["question_id": "q1", "text": "OK?"], ticket: "t_abc123")
+        let qEnv = try MessageSigner.envelope(q, key: wsKey)
+        let k = Curve25519.Signing.PrivateKey()
+        let digest = String(repeating: "d", count: 64)
+        var note = ReviewVerdict.Note()
+        note.words = ReviewVerdict.Words(text: nil, voice: [ReviewVerdict.Voice(blobId: "b_0123456789abcdef", transcript: "Move it up", lang: "en", duration: 6.6)])
+        note.files = [ReviewVerdict.File(blobId: "b_0123456789abcdeg", kind: .voice, name: "more.m4a", size: 5, mime: "audio/m4a", duration: 12.2)]
+        note.pins = [ReviewVerdict.Pin(n: 1, on: "preview", x: 0.42, y: 0.18, text: "Here")]
+        var r = AnswerRequest(questionMessageId: q.id, answer: "talk", clientId: cid)
+        r.verdict = ReviewVerdict(verdict: .talk, digest: digest, note: note)
+        let sha = String(repeating: "a", count: 64)
+        let e = try XCTUnwrap(MessageSigner.signAnswer(r, to: ws, ticket: "t_abc123", questionId: "q1", questionEnvelope: qEnv,
+                                                       phoneId: ph, key: k) { _ in (5, sha) }, "an answer with pins and recordings is signed")
+        let m = try check(e, key: k)
+        let n = try XCTUnwrap(m["body"]?.object?["verdict"]?.object?["note"]?.object)
+        XCTAssertEqual(n["pins"], .array([.object(["n": .int(1), "on": .string("preview"), "x_e6": .int(420000), "y_e6": .int(180000), "text": .string("Here")])]))
+        XCTAssertEqual(n["words"]?.object?["voice"]?.array?.first?.object?["duration"], .int(7))
+        XCTAssertEqual(n["files"]?.array?.first?.object?["duration"], .int(12))
+    }
+
+    /// The shared examples (msgsig-v1.json `whole_numbers`): the phone writes the same whole number as every other side reads.
+    func testWholeNumbersMatchTheSharedExamples() throws {
+        final class Token {}
+        let url = try XCTUnwrap(Bundle(for: Token.self).url(forResource: "msgsig-v1", withExtension: "json"))
+        let v = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let w = try XCTUnwrap(v["whole_numbers"] as? [String: [[String: Any]]])
+        let e6 = try XCTUnwrap(w["e6"]), whole = try XCTUnwrap(w["whole"])
+        XCTAssertGreaterThan(e6.count, 10); XCTAssertGreaterThan(whole.count, 5)
+        for c in e6 {
+            let text = c["value"] as! String, want = c["e6"] as! Int
+            XCTAssertEqual(WireNumber.e6(try XCTUnwrap(Double(text))), want, text)
+            XCTAssertEqual(WireNumber.e6(WireNumber.fromE6(want)), want, "read and written again: \(text)")
+        }
+        for c in whole {
+            let text = c["value"] as! String
+            XCTAssertEqual(WireNumber.whole(try XCTUnwrap(Double(text))), c["whole"] as? Int, text)
+        }
+        // Never a crash on a number that is none.
+        XCTAssertEqual(WireNumber.e6(.nan), 0); XCTAssertEqual(WireNumber.e6(.infinity), 0); XCTAssertEqual(WireNumber.whole(-.infinity), 0)
+        XCTAssertEqual(WireNumber.e6(1e300), 1_000_000_000_000_000); XCTAssertEqual(WireNumber.whole(-3), 0)
+    }
+
+    func testBothFormsAreReadAndAMixIsRefused() throws {
+        func decode<T: Decodable>(_ json: String) throws -> T { try JSONCoding.decoder.decode(T.self, from: Data(json.utf8)) }
+        let new: LocationShare = try decode(#"{"lat_e6":47050200,"lon_e6":8309300,"accuracy_m":12}"#)
+        let old: LocationShare = try decode(#"{"lat":47.0502,"lon":8.3093,"accuracy_m":12}"#)
+        XCTAssertEqual(new, old); XCTAssertEqual(new.lat, 47.0502, accuracy: 1e-9); XCTAssertEqual(new.lon, 8.3093, accuracy: 1e-9)
+        XCTAssertEqual(new, LocationShare(lat: 47.0502, lon: 8.3093, accuracyM: 12), "what is built equals what is read back (Outbox)")
+        for bad in [#"{"lat_e6":47050200,"lon_e6":8309300,"lat":47.0502,"lon":8.3093}"#, #"{"lat_e6":47050200,"lon":8.3093}"#,
+                    #"{"lat_e6":47050200}"#, #"{"lat_e6":47050200.5,"lon_e6":8309300}"#, #"{"lat_e6":"47050200","lon_e6":"8309300"}"#] {
+            XCTAssertThrowsError(try decode(bad) as LocationShare, bad)
+        }
+        let a: Anchor = try decode(#"{"type":"image","x_e6":420000,"y_e6":180000}"#)
+        XCTAssertEqual(a, try decode(#"{"type":"image","x":0.42,"y":0.18}"#) as Anchor)
+        XCTAssertEqual(a, AnchorMaker.image(x: 0.42, y: 0.18))
+        for bad in [#"{"type":"image","x_e6":420000,"y_e6":180000,"x":0.42,"y":0.18}"#, #"{"type":"image","x_e6":420000,"y":0.18}"#,
+                    #"{"type":"image","x_e6":420000}"#] {
+            XCTAssertThrowsError(try decode(bad) as Anchor, bad)
+        }
+        let p: ReviewVerdict.Pin = try decode(#"{"n":1,"x_e6":420000,"y_e6":180000}"#)
+        XCTAssertEqual(p, try decode(#"{"n":1,"x":0.42,"y":0.18}"#) as ReviewVerdict.Pin)
+        XCTAssertThrowsError(try decode(#"{"n":1,"x_e6":420000,"y_e6":180000,"x":0.42,"y":0.18}"#) as ReviewVerdict.Pin)
+        XCTAssertThrowsError(try decode(#"{"n":1}"#) as ReviewVerdict.Pin, "a pin needs its spot")
+        // A kept outbox item (plain coder, and one written before this change) still opens.
+        let kept = try JSONDecoder().decode(LocationShare.self, from: JSONEncoder().encode(new))
+        XCTAssertEqual(kept, new)
+        XCTAssertEqual(try JSONDecoder().decode(LocationShare.self, from: Data(#"{"lat":47.0502,"lon":8.3093,"accuracyM":12}"#.utf8)), new)
     }
 
     /// ORCH-1204 c9: an answer to a signed question is signed with the body the relay builds and names the question.

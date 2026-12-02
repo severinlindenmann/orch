@@ -181,6 +181,27 @@ def _stuck(waiting: list[dict], now: float) -> bool:
     return any((_since(r.get("added"), now) or 0) >= START_GRACE for r in waiting)
 
 
+def _tickets(root, data: dict, qrows: list[dict]) -> tuple[dict, dict, dict]:
+    """(owner, ids, keys): {pull request url: {"id", "key"}} of the linked tickets, {id or key: id} and {id: key}
+    for the tickets the merge queue names. From the job's last pass (prs.json "linked") when it covers every
+    ticket the queue names; else every ticket is read as before (an older prs.json, a queue row of a ticket that
+    links nothing kept). Reading all tickets in full took 7 to 12 s at 2,600 tickets on a busy machine, longer
+    than the dashboard waits for the page (ORCH-2529)."""
+    linked = data.get("linked")
+    if isinstance(linked, dict):
+        owner = {
+            u: {"id": t["id"], "key": str(t.get("key") or t["id"])}
+            for u, t in linked.items()
+            if isinstance(u, str) and isinstance(t, dict) and isinstance(t.get("id"), str)
+        }
+        ids = {t["id"]: t["id"] for t in owner.values()} | {t["key"]: t["id"] for t in owner.values()}
+        if all(str(q.get("ticket") or "") in ids for q in qrows if q.get("ticket")):
+            return owner, ids, {t["id"]: t["key"] for t in owner.values()}
+    ts = poll.tickets(root)
+    ids = {t["id"]: t["id"] for t in ts} | {str(t["key"]): t["id"] for t in ts if t.get("key")}
+    return poll.ticket_of(ts), ids, {t["id"]: t.get("key") or t["id"] for t in ts}
+
+
 def _queue_rows(root) -> list[dict]:
     try:
         rows = store.read(root)
@@ -531,10 +552,8 @@ def build(
 
         queue_alive = runner_alive(root)
     now = time.time() if now is None else now
-    ts = poll.tickets(root)
-    owner = poll.ticket_of(ts)
-    ids = {t["id"]: t["id"] for t in ts} | {str(t["key"]): t["id"] for t in ts if t.get("key")}
-    keys = {t["id"]: t.get("key") or t["id"] for t in ts}
+    qrows = _queue_rows(root)
+    owner, ids, keys = _tickets(root, data, qrows)
     repos = sorted(data["repos"].items(), key=lambda kv: kv[0].lower())
     every: list[dict] = []
     for repo, rec in repos:
@@ -544,9 +563,14 @@ def build(
             for r in data["prs"].values()
             if r.get("repo") == repo and r.get("number") in nums and r.get("state") == "OPEN"
         ]
-    qrows = _queue_rows(root)
     queue = _queue_state(qrows, queue_alive, now)
-    runs = _runs(root)
+    runs: list = []  # the live helper runs, read once and only when a red pull request with a ticket needs them
+
+    def repair(tk: dict | None) -> str:
+        if tk and not runs:
+            runs.append(_runs(root))
+        return repair_note(tk, runs[0] if tk else None)
+
     seen = {r["url"] for r in every}
     for q in qrows:  # in the queue but not read from a ticket's links: still shown, with what the queue knows
         if q["url"] not in seen:
@@ -560,7 +584,8 @@ def build(
         tk = owner.get(r["url"])
         q = queue.get(r["url"])
         if q is None:
-            order, state, note = _pr_state(r, repair_note(tk, runs), tk is not None)
+            failed = r.get("status") == "checks failed"
+            order, state, note = _pr_state(r, repair(tk) if failed else "", tk is not None)
             key, waited = (order, 0, -(r.get("number") or 0)), None
         else:
             state, note, waited = q["state"], q["note"], q["in_line"]
@@ -594,7 +619,9 @@ def build(
     charts = chart_blocks(root, data, now, tz)
     if every or flows or any(v for c in charts for x in c["series"] for v in x["values"]):
         blocks += flows
-    needs = [row for key, row in rows if key[0] == NEEDS]
+    # report r-1130-1253-ws: only a pull request of one of your tickets needs you; one no ticket links (another
+    # project's, read because a ticket names its repository) stays in the table with "make a ticket for it"
+    needs = [row for key, row in rows if key[0] == NEEDS and row["cells"]["ticket"]]
     if needs:
         blocks.append(
             {

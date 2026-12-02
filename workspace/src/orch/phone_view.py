@@ -1102,6 +1102,101 @@ def _url_art(source: str, url: str, kind_hint: str | None = None) -> tuple[str, 
     return "link", _short(url)
 
 
+# ORCH-2540 (issue 3547, owner's choice 30 Nov): a link THIS workspace shared opens on its own paired phone
+# with its key. The ticket file and every view keep the link without the key (R5.1, tickets.drop_link_keys);
+# only relay.send_text puts the key back, for a send to ONE paired phone (`ph_…`; a send to all `phones` is
+# also shown to the admin's subscribers), and only into the address (`url`) of a link, never into text the
+# phone shows. The relay keeps it encrypted at rest (its admin could read it: accepted by the owner for his
+# own phones). Other workspaces, groups and subscribers never get it; the phone keeps a key it got once.
+# App links (`?token=apv_…`) stay without their token: the outgoing secret scan (R5.2) refuses an app token.
+_SHARED_FILE = re.compile(r"/f/([A-Za-z0-9_-]{1,64})/?")
+
+
+def _publish_origin(root: Path) -> tuple[str, str] | None:
+    """(scheme, host[:port]) of the publish server this workspace shares on, or None when not connected."""
+    cfg = net.read_json(net.secrets_dir(root) / "publish.json", None)
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("url"), str):
+        return None
+    try:
+        p = urllib.parse.urlsplit(cfg["url"].strip())
+    except ValueError:
+        return None
+    if p.scheme not in ("http", "https") or not p.netloc:
+        return None
+    return p.scheme, p.netloc.lower()
+
+
+def _saved(path: Path) -> dict:
+    saved = net.read_json(path, {}) if path.is_file() else {}
+    return saved if isinstance(saved, dict) else {}
+
+
+def _with_key(url: str, origin: tuple[str, str], files: dict) -> str:
+    """`url` with its key when it is a file this workspace shared on its publish server, else as is."""
+    try:
+        p = urllib.parse.urlsplit(url)
+    except ValueError:
+        return url
+    if (p.scheme, p.netloc.lower()) != origin:
+        return url
+    if (m := _SHARED_FILE.fullmatch(p.path)) and not p.query:
+        key = files.get(m.group(1))
+        if isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]{16,128}", key):
+            return f"{origin[0]}://{origin[1]}/f/{m.group(1)}#k={key}"
+    return url
+
+
+def with_link_keys(root: Path, view: dict) -> dict:
+    """A copy of `view` in which the address (`url`) of every file link this workspace shared carries its
+    key (`#k=`). Only for a send to one paired phone of this workspace (ORCH-2540).
+    Text fields are never changed: the phone never shows a key as text. Nothing shared: `view` as it is."""
+    origin = _publish_origin(root)
+    if origin is None or not isinstance(view, dict):
+        return view
+    files = _saved(net.secrets_dir(root) / "files" / "keys.json")
+    if not files:
+        return view
+
+    def walk(obj):
+        if isinstance(obj, dict):
+            return {
+                k: (_with_key(v, origin, files) if k == "url" and isinstance(v, str) else walk(v))
+                for k, v in obj.items()
+            }
+        if isinstance(obj, list):
+            return [walk(v) for v in obj]
+        return obj
+
+    out = walk(view)
+    full = all(isinstance(out.get(k), list) for k in ("history_tail", "attachments", "checklist"))
+    return fit(out) if full else out  # the keys make it longer: still under the snapshot budget
+
+
+def with_own_link_keys(root: Path, obj):
+    """A copy of `obj` in which every string that is a whole link (no space in it) to a file this workspace
+    shared carries its key again (`#k=<key>`, also where the ticket kept `#k=…`). ORCH-2765: a review card's
+    Open and its Link line on this workspace's own signed-in dashboard (the live page, never a snapshot or a
+    send) keep the whole link, so the shared page opens and a copy of it works. The ticket file keeps the link
+    without the key (R5.1). Links of other workspaces and text around a link stay as they are."""
+    origin = _publish_origin(root)
+    if origin is None:
+        return obj
+    files = _saved(net.secrets_dir(root) / "files" / "keys.json")
+    if not files:
+        return obj
+
+    def walk(o):
+        if isinstance(o, str):
+            return _with_key(o, origin, files) if "/f/" in o and not any(c.isspace() for c in o) else o
+        if isinstance(o, dict):
+            return {k: walk(v) for k, v in o.items()}
+        if isinstance(o, list):
+            return [walk(v) for v in o]
+        return o
+
+    return walk(obj)
+
+
 def _not_sent(root: Path, tid: str, state: dict | None, name: str, sha: str, verdict: str) -> None:
     """A file the scan refused: one line in the ticket history per name and content, never a failed send."""
     why = (

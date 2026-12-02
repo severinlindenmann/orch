@@ -491,7 +491,10 @@ const OrchBlocks = (() => {
     }
     const label = d => d.toLocaleDateString('en-GB', {weekday: 'short'}) + ' ' + d.getDate();
     const ol = el('ol', 'week-rows');
+    // repeats on the pill line run all week: with only those, the week is not "Nothing planned"
+    const anyItem = days.some(d => arr(d.items).some(it => !banded(it)));
     for (let i = 0; i < days.length;) {
+      if (bands.length && !anyItem) break;
       const d = parseDate(days[i].date), items = arr(days[i].items).filter(it => !banded(it));
       const isToday = d.toDateString() === today;
       if (!items.length) {
@@ -508,7 +511,8 @@ const OrchBlocks = (() => {
       }
       li.append(runs); ol.append(li); i++;
     }
-    box.append(ol); s.append(box);
+    if (anyItem || !bands.length) box.append(ol);
+    s.append(box);
     return s;
   }
 

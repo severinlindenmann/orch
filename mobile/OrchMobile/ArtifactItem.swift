@@ -152,8 +152,8 @@ final class PinStore {
 // MARK: Anchors (contracts/relay-api.md "feedback")
 
 enum AnchorMaker {
-    /// Fractions of 0...1, clamped, from the top-left.
-    static func fraction(_ v: Double) -> Double { min(1, max(0, v)) }
+    /// Fractions of 0...1, clamped, from the top-left, to the millionth that is sent (so a kept pin equals the sent one).
+    static func fraction(_ v: Double) -> Double { WireNumber.fromE6(WireNumber.e6(min(1, max(0, v)))) }
 
     static func pdf(page: Int, x: Double, y: Double) -> Anchor { Anchor(type: .pdf, page: page, x: fraction(x), y: fraction(y)) }
     static func image(x: Double, y: Double) -> Anchor { Anchor(type: .image, x: fraction(x), y: fraction(y)) }

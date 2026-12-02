@@ -16,13 +16,16 @@ enum SignedCheck {
 
     /// `envelope` is the wire object `{sig_v, key_id, signed, sig}` or nil; `from`, `id` and `type` are the relay's
     /// routing fields (where it filed the message); they must match the signed ones. Returns the verdict and, for
-    /// `ok` and `held`, the signed message: the only copy the phone shows.
+    /// `ok` and `held`, the signed message: the only copy the phone shows. `signedOnly` is this phone's own switch
+    /// (Settings, ORCH-2517): on, a message without a signature is refused from every workspace, accepted or not.
     static func run(envelope: [String: Any]?, from: String, id: String, type: String, me: String,
                     accepted: [String: [[UInt8]]], hints: [String: [UInt8]], nowMs: Int64,
-                    seen: Set<[String]> = []) -> (Verdict, [String: MessageSignature.JSON]?) {
+                    seen: Set<[String]> = [], signedOnly: Bool = false) -> (Verdict, [String: MessageSignature.JSON]?) {
         // Once a person accepted the workspace, an unsigned message from it is refused: the relay may have
-        // stripped the signature (no downgrade).
-        guard let envelope else { return (accepted[from] == nil ? .unsigned : .refused("missing_signature"), nil) }
+        // stripped the signature (no downgrade). With "Accepted workspaces only" on, that holds for every workspace.
+        guard let envelope else {
+            return (accepted[from] == nil && !signedOnly ? .unsigned : .refused("missing_signature"), nil)
+        }
         func routed(_ s: [String: MessageSignature.JSON], _ v: Verdict) -> (Verdict, [String: MessageSignature.JSON]?) {
             guard s["id"]?.string == id, s["from"]?.string == from, s["type"]?.string == type else {
                 return (.refused("signed_mismatch"), nil)

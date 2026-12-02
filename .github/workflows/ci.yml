@@ -8,6 +8,7 @@ name: ci
 # A ready pull request into develop runs only the quick set (ORCH-1118 q6): banned-words, the light job (words, style,
 # ruff, picked tests), the e2e smoke and the Windows + macOS CLI smoke when it touches their files (R3.4), plus the
 # contracts, the phone smoke set and the dashboard pictures by path. Everything heavy runs once in its queue group.
+# A pull request or group that touches the relay path also runs the workspace-to-workspace flows (e2e-w2w, ORCH-2552).
 # Quarantined (ORCH-2363, owner 27 Nov): the click-throughs on QUARANTINED in the click-through runner and the suites at a
 # fake clock (clock.yml) are out of every run here; quarantine.yml runs them nightly and on release branches.
 # brand/tests/test_ci_queue_skip.py keeps ci.yml, addons.yml and docs/ci-checks.md in step.
@@ -51,6 +52,7 @@ jobs:
       workspace: ${{ steps.f.outputs.workspace }}
       smoke: ${{ steps.f.outputs.smoke }}
       e2e: ${{ steps.f.outputs.e2e }}
+      w2w: ${{ steps.f.outputs.w2w }}
       addons: ${{ steps.f.outputs.addons }}
       publish: ${{ steps.f.outputs.publish }}
       relay: ${{ steps.f.outputs.relay }}
@@ -101,6 +103,9 @@ jobs:
             workspace: ['workspace/**', 'workspace-addons/*/src/**', 'contracts/**', 'install.ps1', 'install.sh', 'e2e/windows/**', '.github/workflows/workspace.yml']
             smoke: ['workspace/**', 'workspace-addons/**', 'install.ps1', 'install.sh', 'e2e/ci/**', '.github/workflows/cli-smoke.yml']
             e2e: ['workspace/**', 'workspace-addons/**', 'e2e/**', 'install.sh', '.github/workflows/e2e-smoke.yml']
+            # the relay path (ORCH-2552): the relay server, the relay client, Chat, messaging, the phone view, the
+            # automation that carries every message, and the flows themselves. scripts/ci_light.py W2W is the same list.
+            w2w: ['relay/**', 'workspace/src/orch/builtin/relay/**', 'workspace/src/orch/relay*.py', 'workspace/src/orch/chat*.py', 'workspace/src/orch/cli_chat.py', 'workspace/src/orch/msg*.py', 'workspace/src/orch/phone_*.py', 'workspace/src/orch/people.py', 'workspace/src/orch/cli_people.py', 'workspace/src/orch/ticketchats.py', 'workspace-addons/automation/src/**', 'contracts/relay-api*', 'contracts/message*', 'contracts/phone-api*', 'e2e/scenarios_w2w.py', 'e2e/fixtures/w2w-agent/**', '.github/workflows/e2e-w2w.yml']
             addons: ['workspace-addons/**', 'workspace/**', 'contracts/**', 'e2e/focus_insights*', 'e2e/scenarios_services.py', 'e2e/dash_services_tab.cjs', '.github/workflows/addons.yml']
             publish: ['publish/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch/templates/**', '.github/workflows/publish.yml']
             relay: ['relay/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', '.github/workflows/relay.yml']
@@ -323,6 +328,14 @@ jobs:
     uses: ./.github/workflows/e2e-smoke.yml
     with:
       runs_on: ${{ needs.route.outputs.edge || '["ubuntu-latest"]' }}
+  # The workspace-to-workspace flows MSG-A to MSG-G on a local relay (ORCH-2552, R3.4): every pull request (light
+  # ones too) and every queue group that touches the relay path, so a break of workspace messaging never merges.
+  # One job, by path only. Also on the push to develop that changes the relay path, proven or not: only that run
+  # writes the build cache the pull requests read (e2e-w2w.yml). Never nightly: the full e2e runs the flows then.
+  e2e-w2w:
+    needs: changes
+    if: needs.changes.outputs.w2w == 'true'
+    uses: ./.github/workflows/e2e-w2w.yml
   addons:
     needs: [changes, route]
     # A push to develop that a green group proved runs only page-smoke (it runs the Focus click-through, ORCH-1457);
@@ -405,7 +418,7 @@ jobs:
       against_develop: true
   catch-up:
     # GitHub drops or delays the scheduled runs (#2657): every push to develop starts live-check when its newest run
-    # is 2 h old and e2e when its nightly did not come for 26 h (scripts/ci_catch_up.py). Never fails, not in gate.
+    # is 2 h old and e2e and perf when their nightly did not come for 26 h (scripts/ci_catch_up.py). Never fails, not in gate.
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -424,7 +437,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
   gate:
     if: "${{ always() && !(startsWith(github.head_ref, 'orch-queue/') && github.event.pull_request.head.repo.full_name == github.repository && vars.GROUP_CHECK == 'local' && contains(github.event.pull_request.body, 'orch-group-check: local')) }}"
-    needs: [changes, light, contracts, workspace, cli-smoke, e2e-smoke, addons, publish, relay, transcription, mobile, brand, dash-shots, perf]
+    needs: [changes, light, contracts, workspace, cli-smoke, e2e-smoke, e2e-w2w, addons, publish, relay, transcription, mobile, brand, dash-shots, perf]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

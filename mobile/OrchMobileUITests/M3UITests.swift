@@ -34,13 +34,20 @@ import XCTest
     func testHTMLCommentPinsAreSentAsChanges() throws {
         let app = launch("viewer-html")
         XCTAssertTrue(app.buttons["artifact-comment"].waitForExistence(timeout: 20))
-        sleep(2)   // the page is decrypted and loaded
+        let web = app.webViews.firstMatch
+        XCTAssertTrue(web.waitForExistence(timeout: 20), "the page is decrypted and shown")
         app.buttons["artifact-comment"].tap()
-        XCTAssertTrue(app.buttons["artifact-send-comments"].exists)
+        XCTAssertTrue(app.buttons["artifact-send-comments"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["artifact-send-comments"].isEnabled, "no pin yet")
-        app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2)).tap()
-        let text = app.textViews["pin-text"].firstMatch.exists ? app.textViews["pin-text"] : app.textFields["pin-text"]
-        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        // The page takes a tap as a pin only once it runs in comment mode, and the app switches that on with a call
+        // into the page a moment after the button. A tap before that is lost: on CI the tap came 0.6 s after the
+        // button and no comment box followed (run 46478786889, ORCH-2572). So tap until the comment box is there.
+        let text = app.descendants(matching: .any)["pin-text"].firstMatch
+        for _ in 0..<4 where !text.exists {
+            web.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2)).tap()
+            if text.waitForExistence(timeout: 8) { break }
+        }
+        XCTAssertTrue(text.exists, "a tap on the page opens the comment box")
         text.tap(); text.typeText("Make this heading shorter")
         app.buttons["pin-save"].tap()
         XCTAssertTrue(app.buttons["pin-chip-1"].waitForExistence(timeout: 5))
@@ -94,6 +101,8 @@ import XCTest
             let app = launch("info", extra: size.isEmpty ? [] : ["-UIPreferredContentSizeCategoryName", size])
             XCTAssertTrue(app.buttons["demo-open-info"].waitForExistence(timeout: 20))
             app.buttons["demo-open-info"].tap()
+            XCTAssertTrue(app.buttons["info-media"].waitForExistence(timeout: 10))
+            app.buttons["info-media"].tap()   // draft A: the tabs sit one tap further, on "Media, links and files"
             // P33: only filters with content are shown; the Q3 demo has a photo, a file and links (Previews only if present)
             let photos = app.buttons["info-tab-photos"]
             XCTAssertTrue(photos.waitForExistence(timeout: 10))

@@ -133,7 +133,8 @@ def test_result_card_names_the_open_part_as_asked_for_and_got():
     card = review.check_card(t)
     assert card["why"] == "Everything else you asked for is done and tested."
     assert card["open_parts"] == [{"asked": "Ship it", "got": "only two widths"}]
-    assert card["blocked"]  # Looks good stays off (ORCH-548)
+    assert "blocked" not in card and card["suggest"] == "no"  # ORCH-2593: Keep working is suggested
+    assert card["left"]["title"] == "1 step is left" and card["left"]["text"] == "Ship it"
 
 
 def test_result_card_keeps_the_plain_line_when_a_check_failed_or_a_step_has_no_evidence():
@@ -143,3 +144,17 @@ def test_result_card_keeps_the_plain_line_when_a_check_failed_or_a_step_has_no_e
     assert review.check_card(t)["why"] == "The helper says this is ready for your check."
     t["checklist"] = [{"text": "Write it", "done": True}]
     assert review.check_card(t)["why"] == "The helper says this is ready for your check."
+
+
+def test_result_card_with_an_open_step_and_an_uncovered_part_names_both():
+    """ORCH-2593: a ticket with an open step and a Done-when part no task covers names both in what is left,
+    writes both into the Keep working box, and Close it says both are dropped."""
+    t = _ticket()
+    t["checklist"][1]["evidence"] = [{"type": "note", "ref": "only two widths"}]
+    t["done_when"] = "It ships and the poster hangs at the door."
+    card = review.check_card(t)
+    assert card["need"] == "A part you asked for may be missing"
+    left = card["left"]
+    assert left["title"].startswith("1 step is left, ") and "no step" in left["title"]
+    assert left["fill"].startswith("Ship it\n")
+    assert card["then"].startswith("Closes with 1 step not done. The missing part is dropped.")
