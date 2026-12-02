@@ -161,10 +161,16 @@ in_ns "$NS_INET" python3 "$HERE/servers.py" inet "$OUT/hits.jsonl" > "$OUT/inet.
 PIDS+=($!)
 in_ns "$NS_HOST" python3 "$HERE/servers.py" canary "$OUT/hits.jsonl" > "$OUT/canary.log" 2>&1 &
 PIDS+=($!)
-for _ in $(seq 1 50); do
-  [ "$(grep -c ready "$OUT/inet.log" "$OUT/canary.log" | awk -F: '{s+=$2} END {print s}')" = 2 ] && break
+# Wait until both server sets say ready (up to 30 s); never run the self-check against half a world.
+READY=0
+for _ in $(seq 1 300); do
+  if [ "$(grep -c ready "$OUT/inet.log" "$OUT/canary.log" | awk -F: '{s+=$2} END {print s}')" = 2 ]; then
+    READY=1
+    break
+  fi
   sleep 0.1
 done
+[ "$READY" = 1 ] || die "servers not ready after 30 s (see inet.log and canary.log in $OUT)"
 
 # Self-check: from this computer every canary and the attacker answer directly (so the leak run has a full
 # route), and the names resolve as planned (both.test gives both answers).
