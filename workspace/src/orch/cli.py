@@ -758,7 +758,12 @@ def _ticket_parsers(sub, common):
     x = t.add_parser("tree", parents=[common], help="a ticket and its sub-tickets")
     x.add_argument("id")
     x = t.add_parser("list", parents=[common], help="the tickets that are not done")
-    x.add_argument("--status", choices=tickets.STATUSES, help="only tickets with this status")
+    x.add_argument(
+        "--status",
+        type=tickets.status_name,
+        choices=tickets.STATUSES,
+        help="only tickets with this status (Working = active, Backlog = open)",
+    )
     x.add_argument("--all", action="store_true", help="include done and dropped tickets")
     x.add_argument(
         "--ext",
@@ -783,7 +788,7 @@ def _ticket_parsers(sub, common):
     x.add_argument("id")
     x = t.add_parser("status", parents=[common], help="move a ticket to another status")
     x.add_argument("id")
-    x.add_argument("status", choices=tickets.STATUSES)
+    x.add_argument("status", type=tickets.status_name, choices=tickets.STATUSES, metavar="STATUS")
     x.add_argument(
         "--superseded-by",
         metavar="TICKET",
