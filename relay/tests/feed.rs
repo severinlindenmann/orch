@@ -629,6 +629,37 @@ async fn device_writes_are_signed_by_the_devices_own_key() {
     let mut person = m.clone();
     person["to"] = "person".into();
     assert_eq!(dsend(&t, &keyed, &person).await.0, 422);
+    // a request one workspace sent to another is not the device's to answer
+    t.rules(json!([
+        rule(&a, &fern, [true, false, false, false]),
+        rule(&fern, &a, [true, false, false, false])
+    ]))
+    .await;
+    let (s, v) = t
+        .call(
+            &fern,
+            "PATCH",
+            "/v1/me",
+            Some(json!({"msg": {"versions": [1, 2]}})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let mut between = request(&a);
+    between["to"] = fern.id.clone().into();
+    assert_eq!(post(&t, &a, &between).await.0, 201);
+    let (s, v) = dsend(
+        &t,
+        &keyed,
+        &answer(
+            &keyed,
+            &a,
+            &between,
+            "start",
+            "abababab-abab-4bab-8bab-abababababab",
+        ),
+    )
+    .await;
+    assert_eq!(s, 403, "{v}");
     // the honest write still works
     assert_eq!(dsend(&t, &keyed, &m).await.0, 201);
 }

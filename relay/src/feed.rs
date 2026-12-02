@@ -781,6 +781,18 @@ fn settle(
             "That is not a {wants} for this device to settle."
         )));
     }
+    // only an item this device sees in its feed (a request between two workspaces is not the person's to answer)
+    let visible: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM fan_rows f JOIN messages m ON m.seq=f.seq JOIN json_each(?2) j ON f.ws=j.value
+         WHERE m.id=?1 AND f.dev=1)",
+        params![rt, serde_json::to_string(list).unwrap()],
+        |r| r.get(0),
+    )?;
+    if !visible {
+        return Err(not_allowed(format!(
+            "That is not a {wants} for this device to settle."
+        )));
+    }
     let Some(cid) = msg[&sub]["client_id"].as_str().map(str::to_string) else {
         return Err(invalid(
             "An answer or decision from a device needs its client_id.",
