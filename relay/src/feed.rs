@@ -102,17 +102,40 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
 
 // ---------- chats ----------
 
-/// A registered group chat: `{host, members}`.
+/// A registered group chat: `{host, members}`. Only members still connected with the host (talk both ways) count:
+/// a rule taken away after the registration takes the member out at once.
 pub fn chat(c: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
-    c.query_row(
-        "SELECT host, members FROM fan_chats WHERE id=?1",
-        [id],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-    )
-    .optional()
-    .map(|o| {
-        o.map(|(h, m)| json!({"host": h, "members": serde_json::from_str::<Value>(&m).unwrap_or(json!([]))}))
-    })
+    let row: Option<(String, String)> = c
+        .query_row(
+            "SELECT host, members FROM fan_chats WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(row.map(|(h, m)| {
+        let members: Vec<String> = serde_json::from_str::<Vec<String>>(&m)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|w| *w == h || (talks(c, &h, w) && talks(c, w, &h)))
+            .collect();
+        json!({"host": h, "members": members})
+    }))
+}
+
+/// Is `ws` in group chat `ch`?
+fn member(ch: &Value, ws: &str) -> bool {
+    ch["members"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|x| x == ws))
+}
+
+/// The workspace a message speaks for in a chat: its sender, or for a device's write the workspace it wrote to.
+fn speaker(m: &Value) -> &str {
+    if fanout::is_device(s(m, "from")) {
+        s(m, "to")
+    } else {
+        s(m, "from")
+    }
 }
 
 fn talks(c: &Connection, a: &str, b: &str) -> bool {
@@ -180,16 +203,17 @@ async fn put_chat(
 /// The part of the relay's world one message needs: its chat, its item and the item's chat.
 fn world_for(c: &Connection, key: &crate::crypto::Key, m: &Value) -> rusqlite::Result<Value> {
     let mut w = json!({"chats": {}, "items": {}});
-    let mut chats = vec![s(m, "chat").to_string()];
+    // a chat counts only for a sender inside it (a message naming someone else's chat reaches no one through it)
+    let mut chats = vec![(s(m, "chat").to_string(), speaker(m).to_string())];
     if s(m, "kind") == "state" && s(m, "subtype") == "item" {
         let of = s(&m["state"], "of");
         if let Some(it) = msgv2::stored(c, key, of)? {
-            chats.push(s(&it, "chat").to_string());
+            chats.push((s(&it, "chat").to_string(), speaker(&it).to_string()));
             w["items"][of] = it;
         }
     }
-    for ch in chats.into_iter().filter(|x| !x.is_empty()) {
-        if let Some(v) = chat(c, &ch)? {
+    for (ch, who) in chats.into_iter().filter(|x| !x.0.is_empty()) {
+        if let Some(v) = chat(c, &ch)?.filter(|v| member(v, &who)) {
             w["chats"][ch] = v;
         }
     }
@@ -369,6 +393,20 @@ pub fn accept_ws(
             "An answer or decision goes to the workspace that asked.",
         ));
     }
+    let to = s(&m, "to").to_string();
+    if fanout::is_chat(&to) {
+        match chat(c, &to)? {
+            None => {
+                return Err(not_found(
+                    "No such chat. Its host registers it first (PUT /v1/chats/<chat>).",
+                ))
+            }
+            Some(ch) if !member(&ch, me) => {
+                return Err(not_allowed("You are not a member of this chat."))
+            }
+            Some(_) => {}
+        }
+    }
     let world = world_for(c, key, &m)?;
     if kind == "state" && sub == "read" {
         return ws_read(c, key, me, m, digest);
@@ -424,20 +462,23 @@ fn chat_members(c: &Connection, chat_id: &str) -> rusqlite::Result<Option<Vec<St
                 .collect(),
         ));
     }
-    let ws: Option<String> = c
-        .query_row(
-            "SELECT from_addr FROM messages WHERE chat=?1 AND from_addr LIKE 'ws\\_%' ESCAPE '\\' ORDER BY seq LIMIT 1",
-            [chat_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(ws.map(|w| vec![w]))
+    // a workspace's own conversation: every workspace that sent rows in it speaks only for itself (no first-writer
+    // owns the id); the reader still needs a workspace of its own in it
+    let mut st = c.prepare(
+        "SELECT DISTINCT from_addr FROM messages WHERE chat=?1 AND from_addr LIKE 'ws\\_%' ESCAPE '\\' LIMIT 16",
+    )?;
+    let ws: Vec<String> = st
+        .query_map([chat_id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(Some(ws).filter(|w| !w.is_empty()))
 }
 
-fn last_seq(c: &Connection, chat_id: &str) -> rusqlite::Result<i64> {
+/// The chat's last line: the highest `seq` its own workspaces stored (the host of a group chat gives them).
+fn last_seq(c: &Connection, chat_id: &str, inside: &[String]) -> rusqlite::Result<i64> {
     c.query_row(
-        "SELECT COALESCE(MAX(chat_seq),0) FROM messages WHERE chat=?1",
-        [chat_id],
+        "SELECT COALESCE(MAX(m.chat_seq),0) FROM messages m JOIN json_each(?2) j ON m.from_addr=j.value
+         WHERE m.chat=?1",
+        params![chat_id, serde_json::to_string(inside).unwrap()],
         |r| r.get(0),
     )
 }
@@ -448,7 +489,13 @@ enum Mark {
 }
 
 /// §12.6: move `reader`'s mark on `chat` (checked to be one the writer may read). Beyond the last seq → `422`.
-fn move_mark(c: &Connection, reader: &str, chat_id: &str, upto: i64) -> Res<Mark> {
+fn move_mark(
+    c: &Connection,
+    reader: &str,
+    chat_id: &str,
+    inside: &[String],
+    upto: i64,
+) -> Res<Mark> {
     let cur: i64 = c
         .query_row(
             "SELECT read_up_to FROM read_marks WHERE reader=?1 AND chat=?2",
@@ -457,7 +504,7 @@ fn move_mark(c: &Connection, reader: &str, chat_id: &str, upto: i64) -> Res<Mark
         )
         .optional()?
         .unwrap_or(0);
-    match fanout::mark_step(cur, upto, last_seq(c, chat_id)?) {
+    match fanout::mark_step(cur, upto, last_seq(c, chat_id, inside)?) {
         "refused_beyond_last" => Err(invalid("This chat has no line that far yet.")),
         "kept" => Ok(Mark::Kept(cur)),
         _ => {
@@ -492,7 +539,7 @@ fn ws_read(
         return Err(not_allowed("You are not in this chat."));
     }
     let upto = m["state"]["read_up_to"].as_i64().unwrap_or(0);
-    match move_mark(c, &reader, &chat_id, upto)? {
+    match move_mark(c, &reader, &chat_id, &inside, upto)? {
         Mark::Kept(n) => Ok(json!({"id": m["id"], "kept": true, "read_up_to": n})),
         Mark::Moved(_) => {
             m["via"] = json!({"by": "workspace"});
@@ -579,6 +626,8 @@ async fn device_send(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> 
         }
         check_device_sig(&c, &pid, &msg, env.as_ref())?;
         msgv2::check_shape(&msg)?;
+        // files a write names are ones this device uploaded, with the same size and hash (§4.5)
+        msgv2::check_attachments(&c, &pid, &msg)?;
         let kind = device_kind(&c, &pid)?;
         let digest = sha256_hex(&serde_json::to_vec(&msg).unwrap());
         let (k, sub) = (s(&msg, "kind").to_string(), s(&msg, "subtype").to_string());
@@ -650,7 +699,7 @@ fn device_read(
     }
     let reader = format!("human:{pid}");
     let upto = m["state"]["read_up_to"].as_i64().unwrap_or(0);
-    Ok(match move_mark(c, &reader, &chat_id, upto)? {
+    Ok(match move_mark(c, &reader, &chat_id, &inside, upto)? {
         Mark::Kept(n) => (
             StatusCode::OK,
             Json(json!({"id": m["id"], "kept": true, "read_up_to": n})),

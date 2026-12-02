@@ -925,3 +925,49 @@ fn the_schema_change_runs_twice_without_harm() {
         .unwrap();
     assert_eq!(cols, 2);
 }
+
+#[tokio::test]
+async fn a_chat_reaches_only_its_current_members() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let b = t.add_ws("Management").await;
+    let c3 = t.add_ws("Outsider").await;
+    t.rules(json!([
+        rule(&a, &b, [true, false, false, false]),
+        rule(&b, &a, [true, false, false, false])
+    ]))
+    .await;
+    let chat = orch_relay::fanout::ms_chat_id(&a.id, "t_nm391q");
+    assert_eq!(put_chat(&t, &a, &chat, json!([a.id, b.id])).await.0, 200);
+    // an outsider naming the chat on its own items reaches no member through it
+    let mut q = request(&c3);
+    q["chat"] = chat.clone().into();
+    assert_eq!(post(&t, &c3, &q).await.0, 201);
+    let mut st = owner_state(&c3, &q, "expired", 1);
+    st["chat"] = chat.clone().into();
+    assert_eq!(post(&t, &c3, &st).await.0, 201);
+    assert!(v2_inbox(&t, &b).await.is_empty());
+    assert!(v2_inbox(&t, &a).await.is_empty());
+    assert_eq!(
+        post(
+            &t,
+            &c3,
+            &read(&c3.id, "person", &chat, 1, "human:workspace")
+        )
+        .await
+        .0,
+        403
+    );
+    // a member whose talk rule is taken away is out at once
+    t.rules(json!([rule(&a, &b, [true, false, false, false])]))
+        .await;
+    let mut m = note(&a, 1);
+    m["to"] = chat.clone().into();
+    m["chat"] = chat.clone().into();
+    assert_eq!(post(&t, &a, &m).await.0, 201);
+    assert!(v2_inbox(&t, &b).await.is_empty());
+    let mut back = note(&b, 2);
+    back["to"] = chat.clone().into();
+    back["chat"] = chat.clone().into();
+    assert_eq!(post(&t, &b, &back).await.0, 403);
+}
