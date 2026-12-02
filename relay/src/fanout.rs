@@ -241,9 +241,9 @@ pub fn ms_fanout_targets(c: &Value) -> Value {
                     .into_iter()
                     .flatten()
                     .filter(|d| {
-                        d["workspaces"]
-                            .as_array()
-                            .is_some_and(|a| a.iter().filter_map(Value::as_str).any(|w| ws.contains(w)))
+                        d["workspaces"].as_array().is_some_and(|a| {
+                            a.iter().filter_map(Value::as_str).any(|w| ws.contains(w))
+                        })
                     })
                     .map(|d| s(d, "id").to_string())
                     .collect();
@@ -303,7 +303,10 @@ pub fn ms_device_key(c: &Value) -> &'static str {
 /// §12.5 in the model: every device write is signed by that device's own registered key (`envelope` there is
 /// `{key_id, sig_ok}`; the routes check the real msgsig envelope).
 pub fn ms_device_write(w: &Value, devices: &Value) -> &'static str {
-    let Some(d) = devices.get(s(&w["message"], "from")).filter(|d| d.is_object()) else {
+    let Some(d) = devices
+        .get(s(&w["message"], "from"))
+        .filter(|d| d.is_object())
+    else {
         return "refused_device";
     };
     if s(d, "key_id").is_empty() {
@@ -343,11 +346,15 @@ pub fn settle_step(item: &Value, cur: &Value, m: &Value, where_: &str, now: &str
     let person = format!("human:{}", s(m, "from"));
     let value = cur["value"].as_str().unwrap_or("open");
     let r = if is_cmd {
-        ms_decide(&json!({"command": item, "decision": m, "state": value, "now": now,
-            "signed_in_person": person, "deciders": [person]}))
+        ms_decide(
+            &json!({"command": item, "decision": m, "state": value, "now": now,
+            "signed_in_person": person, "deciders": [person]}),
+        )
     } else {
-        ms_answer(&json!({"request": item, "answer": m, "state": value, "now": now,
-            "owner_person": person, "signed_in_person": person}))
+        ms_answer(
+            &json!({"request": item, "answer": m, "state": value, "now": now,
+            "owner_person": person, "signed_in_person": person}),
+        )
     };
     match r {
         "answered" | "allowed" | "refused" => Settle::Settled(json!({"value": r,
@@ -426,8 +433,10 @@ pub fn ms_relay_settle(c: &Value) -> Value {
                 }
                 json!({"code": "settled", "event": ev, "relay": {"settled": true, "at": now}})
             }
-            Settle::Already(v) => json!({"code": if is_cmd {"already_decided"} else {"already_answered"},
-                "settled": v}),
+            Settle::Already(v) => {
+                json!({"code": if is_cmd {"already_decided"} else {"already_answered"},
+                "settled": v})
+            }
             Settle::Refused(r) => json!({"code": r}),
         };
         seen.insert(key, (content, res.clone()));
@@ -565,9 +574,11 @@ pub fn ms_read_marks(c: &Value) -> Value {
                 out.push(chk);
                 continue;
             }
-            c["devices"][frm]["workspaces"]
-                .as_array()
-                .is_some_and(|a| a.iter().filter_map(Value::as_str).any(|x| inside.contains(x)))
+            c["devices"][frm]["workspaces"].as_array().is_some_and(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .any(|x| inside.contains(x))
+            })
         } else {
             inside.contains(frm)
         };

@@ -1,0 +1,1047 @@
+//! Relay fan-out routes (message-standard.md §12, relay-api.md "Relay fan-out"; ORCH-2829 S3, ORCH-2830 S4).
+//!
+//! - **Store once** (§12.2): each message is one `messages` row. Who reads it is an index (`fan_rows`: one line per
+//!   workspace it reaches, with three flags: that workspace's inbox, its devices, its subscribers), never a copy
+//!   of the payload. A device feed and a workspace inbox are read views over it, filtered at read time.
+//! - **Addressing** (§12.1): a workspace sends to `person`, a registered group chat (`PUT /v1/chats/<chat>`, D6) or
+//!   a workspace (the old path, indexed too so the devices see command cards and device writes).
+//! - **Relay-written state** (§12.3, D1): a device's signed answer or decision is checked and settled at once with
+//!   compare-and-set on `item_state` (first wins), the relay writes a `state` `item` from the item's owner with the
+//!   envelope field `relay`, and the signed write goes to the owner's inbox for its re-check. The owner's later
+//!   state with a higher `rev` overrides; nothing moves backward (§12.4).
+//! - **Read marks** (§12.6): one per (reader, chat), the reader from the sign-in, highest wins, never past the
+//!   chat's last `seq`.
+//!
+//! Additive (§12.9): the v1 routes stay until the cut-over (ORCH-2836).
+use crate::api::parse_body;
+use crate::auth;
+use crate::error::*;
+use crate::fanout::{self, Fold, Settle};
+use crate::msgsig;
+use crate::msgv2::{self, Out, SCHEMA_V2};
+use crate::state::AppState;
+use crate::store::{self, msg_from_row, msg_json, MSG_COLS};
+use crate::util::*;
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use futures_util::StreamExt;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::time::Duration;
+
+/// Open live streams per device (relay-api.md: at most 2, else `429 too_many_streams`).
+pub const MAX_STREAMS: u32 = 2;
+
+/// Forward-only, idempotent schema change: new tables and two added columns; nothing is dropped or rewritten.
+/// Rows stored before it keep working through the old routes (read-only history for the new ones).
+pub fn init(c: &Connection) -> rusqlite::Result<()> {
+    for col in ["chat TEXT", "chat_seq INTEGER"] {
+        let has: bool = c.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name=?1",
+            [col.split(' ').next().unwrap()],
+            |r| r.get::<_, i64>(0).map(|n| n > 0),
+        )?;
+        if !has {
+            c.execute(&format!("ALTER TABLE messages ADD COLUMN {col}"), [])?;
+        }
+    }
+    c.execute_batch(
+        "CREATE INDEX IF NOT EXISTS msg_chat ON messages(chat, chat_seq);
+         CREATE TABLE IF NOT EXISTS fan_chats(id TEXT PRIMARY KEY, host TEXT NOT NULL, ticket TEXT NOT NULL,
+            members TEXT NOT NULL, at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS fan_rows(seq INTEGER NOT NULL, ws TEXT NOT NULL, inbox INTEGER NOT NULL,
+            dev INTEGER NOT NULL, sub INTEGER NOT NULL, acked_at INTEGER, PRIMARY KEY(seq, ws));
+         CREATE INDEX IF NOT EXISTS fan_rows_ws ON fan_rows(ws, seq);
+         CREATE TABLE IF NOT EXISTS item_state(item TEXT PRIMARY KEY, owner TEXT NOT NULL, value TEXT NOT NULL,
+            rev INTEGER NOT NULL, place TEXT, by TEXT, at TEXT, by_relay INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE IF NOT EXISTS read_marks(reader TEXT NOT NULL, chat TEXT NOT NULL, read_up_to INTEGER NOT NULL,
+            at INTEGER NOT NULL, PRIMARY KEY(reader, chat));",
+    )
+}
+
+/// Index lines of purged messages go with them (the item state and read marks are kept: they are small and
+/// a late write must still find the settled value).
+pub fn purge(c: &Connection) -> rusqlite::Result<usize> {
+    c.execute(
+        "DELETE FROM fan_rows WHERE seq NOT IN (SELECT seq FROM messages)",
+        [],
+    )
+}
+
+/// Routes with workspace auth (public listener).
+pub fn router() -> Router<AppState> {
+    Router::new().route("/v1/chats/:chat", put(put_chat))
+}
+
+/// Device routes; merged under the same-origin rule of the phone API (api.rs).
+pub fn device_router() -> Router<AppState> {
+    Router::new()
+        .route("/v1/feed", get(feed))
+        .route("/v1/feed/live", get(live))
+        .route("/v1/feed/messages", post(device_send))
+}
+
+fn err(status: StatusCode, code: &'static str, m: impl Into<String>) -> ApiError {
+    ApiError {
+        status,
+        code,
+        message: m.into(),
+    }
+}
+
+fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+// ---------- chats ----------
+
+/// A registered group chat: `{host, members}`.
+pub fn chat(c: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
+    c.query_row(
+        "SELECT host, members FROM fan_chats WHERE id=?1",
+        [id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    )
+    .optional()
+    .map(|o| {
+        o.map(|(h, m)| json!({"host": h, "members": serde_json::from_str::<Value>(&m).unwrap_or(json!([]))}))
+    })
+}
+
+fn talks(c: &Connection, a: &str, b: &str) -> bool {
+    store::rule_flags(c, a, b).is_some_and(|f| f[0])
+}
+
+/// `PUT /v1/chats/<chat>`: the host tells the relay who is in its group chat (§12.1, D6). The same call again
+/// replaces the list.
+async fn put_chat(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Res<Json<Value>> {
+    let v = parse_body(&body)?;
+    let c = app.db.lock().unwrap();
+    let me = auth::workspace(&c, &h)?;
+    let ticket = v["ticket"]
+        .as_str()
+        .filter(|t| t.starts_with("t_") && (3..=64).contains(&t.len()))
+        .ok_or_else(|| invalid("`ticket` must be the ticket id (t_…)."))?;
+    if !fanout::is_chat(&id) || id != fanout::ms_chat_id(&me, ticket) {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "not_host",
+            "Only the ticket's workspace registers its chat.",
+        ));
+    }
+    let members: Vec<String> = v["members"]
+        .as_array()
+        .ok_or_else(|| invalid("`members` must be a list of workspace ids."))?
+        .iter()
+        .map(|x| x.as_str().filter(|w| fanout::is_ws(w)).map(str::to_string))
+        .collect::<Option<_>>()
+        .ok_or_else(|| invalid("`members` must be a list of workspace ids."))?;
+    let uniq: std::collections::BTreeSet<&String> = members.iter().collect();
+    if !members.contains(&me) || uniq.len() != members.len() || !(2..=8).contains(&members.len()) {
+        return Err(invalid(
+            "A chat has 2 to 8 members, each once, the host among them.",
+        ));
+    }
+    for w in members.iter().filter(|w| **w != me) {
+        if store::ws_name(&c, w).is_none() || !talks(&c, &me, w) || !talks(&c, w, &me) {
+            return Err(not_allowed(
+                "Every member must be connected with you (talk both ways).",
+            ));
+        }
+    }
+    c.execute(
+        "INSERT INTO fan_chats(id,host,ticket,members,at) VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(id) DO UPDATE SET members=?4, at=?5",
+        params![
+            id,
+            me,
+            ticket,
+            serde_json::to_string(&members).unwrap(),
+            now()
+        ],
+    )?;
+    Ok(Json(json!({"chat": id, "host": me, "members": members})))
+}
+
+// ---------- the index ----------
+
+/// The part of the relay's world one message needs: its chat, its item and the item's chat.
+fn world_for(c: &Connection, key: &crate::crypto::Key, m: &Value) -> rusqlite::Result<Value> {
+    let mut w = json!({"chats": {}, "items": {}});
+    let mut chats = vec![s(m, "chat").to_string()];
+    if s(m, "kind") == "state" && s(m, "subtype") == "item" {
+        let of = s(&m["state"], "of");
+        if let Some(it) = msgv2::stored(c, key, of)? {
+            chats.push(s(&it, "chat").to_string());
+            w["items"][of] = it;
+        }
+    }
+    for ch in chats.into_iter().filter(|x| !x.is_empty()) {
+        if let Some(v) = chat(c, &ch)? {
+            w["chats"][ch] = v;
+        }
+    }
+    Ok(w)
+}
+
+/// Write the index lines of stored row `seq` (message `m` as it went in) and its chat columns. `as_person`: an old
+/// path row to `phones` is read like one to `person` (until the cut-over). Inbox lines leave out the row's own
+/// `to_addr`: the old inbox query already hands it there.
+fn index(
+    c: &Connection,
+    key: &crate::crypto::Key,
+    seq: i64,
+    m: &Value,
+    to_addr: &str,
+) -> rusqlite::Result<()> {
+    c.execute(
+        "UPDATE messages SET chat=?2, chat_seq=?3 WHERE seq=?1",
+        params![seq, m["chat"].as_str(), m["seq"].as_i64()],
+    )?;
+    let mut probe = m.clone();
+    if to_addr == "phones" {
+        probe["to"] = "person".into();
+    }
+    let t = match fanout::fanout_targets(&world_for(c, key, &probe)?, &probe) {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::debug!("no fan-out for {}: {e}", s(m, "id"));
+            return Ok(());
+        }
+    };
+    let all: std::collections::BTreeSet<&String> = t
+        .inboxes
+        .iter()
+        .chain(&t.devices)
+        .chain(&t.subscribers)
+        .collect();
+    for w in all {
+        c.execute(
+            "INSERT OR IGNORE INTO fan_rows(seq,ws,inbox,dev,sub) VALUES(?1,?2,?3,?4,?5)",
+            params![
+                seq,
+                w,
+                (t.inboxes.contains(w) && w != to_addr) as i64,
+                t.devices.contains(w) as i64,
+                t.subscribers.contains(w) as i64
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+fn seq_of(c: &Connection, id: &str) -> rusqlite::Result<i64> {
+    c.query_row("SELECT seq FROM messages WHERE id=?1", [id], |r| r.get(0))
+}
+
+/// Store one checked v2 message once and index it. `digest` = the submitted content's, for duplicate checks.
+fn store_once(
+    c: &Connection,
+    key: &crate::crypto::Key,
+    m: &Value,
+    digest: &str,
+) -> rusqlite::Result<i64> {
+    store::insert_message(c, key, &msgv2::storage_row(m), digest)?;
+    let seq = seq_of(c, s(m, "id"))?;
+    index(c, key, seq, m, s(m, "to"))?;
+    Ok(seq)
+}
+
+/// After the old path stored a v2 message (api.rs, msgv2_api.rs): index it so devices see command cards, device
+/// writes and items to `phones`, and note an owner's item state (never refused here: the old path keeps its rules).
+pub fn after_old_store(
+    c: &Connection,
+    key: &crate::crypto::Key,
+    m: &Value,
+) -> rusqlite::Result<()> {
+    let to = s(m, "to");
+    if to.starts_with("ph_") {
+        return Ok(()); // one phone: no longer a target in §12 (cut-over)
+    }
+    let seq = seq_of(c, s(m, "id"))?;
+    index(c, key, seq, m, to)?;
+    if s(m, "kind") == "state" && s(m, "subtype") == "item" {
+        let _ = owner_state(c, key, s(m, "from"), &m["state"]);
+    }
+    Ok(())
+}
+
+// ---------- item state (§12.3, §12.4) ----------
+
+/// The relay's state of one item: `{value, rev, where, by, at}` plus whether the relay wrote it.
+fn item_state(c: &Connection, item: &str) -> rusqlite::Result<(Value, bool)> {
+    Ok(c.query_row(
+        "SELECT value, rev, place, by, at, by_relay FROM item_state WHERE item=?1",
+        [item],
+        |r| {
+            Ok((
+                json!({"value": r.get::<_, String>(0)?, "rev": r.get::<_, i64>(1)?,
+                    "where": r.get::<_, Option<String>>(2)?, "by": r.get::<_, Option<String>>(3)?,
+                    "at": r.get::<_, Option<String>>(4)?}),
+                r.get::<_, i64>(5)? != 0,
+            ))
+        },
+    )
+    .optional()?
+    .unwrap_or((json!({"value": "open", "rev": 0}), false)))
+}
+
+/// An owner's `state` `item` (§12.4): it must name a `rev` above the relay's and move the item forward, confirm or
+/// override the relay's value. `Err` with the words for a `409`.
+fn owner_state(c: &Connection, key: &crate::crypto::Key, sender: &str, st: &Value) -> Res<()> {
+    let of = s(st, "of");
+    let Some(item) = msgv2::stored(c, key, of)? else {
+        return Ok(()); // a v1 question: no relay state for it
+    };
+    if fanout::owner_of(&item) != sender {
+        return Err(not_allowed(
+            "You may not send this state: only the item's owner settles it.",
+        ));
+    }
+    let (cur, by_relay) = item_state(c, of)?;
+    let rev = st["rev"].as_i64().unwrap_or(0);
+    let value = s(st, "value");
+    let fold = Fold {
+        value: s(&cur, "value").to_string(),
+        where_: cur["where"].as_str().map(str::to_string),
+        from_relay: by_relay,
+    };
+    let cur_rev = cur["rev"].as_i64().unwrap_or(0);
+    if rev <= cur_rev {
+        return Err(conflict(format!(
+            "The relay has a newer state of this item (rev {cur_rev}). Send yours with a higher rev."
+        )));
+    }
+    if value != fold.value && !fanout::fold_moves(&fold, value, false) {
+        return Err(conflict(format!(
+            "This item is {} already; a state never moves back.",
+            fold.value
+        )));
+    }
+    c.execute(
+        "INSERT INTO item_state(item,owner,value,rev,place,by,at,by_relay) VALUES(?1,?2,?3,?4,?5,?6,?7,0)
+         ON CONFLICT(item) DO UPDATE SET value=?3, rev=?4, place=?5, by=?6, at=?7, by_relay=0",
+        params![of, sender, value, rev, st["where"].as_str(), st["by"].as_str(), st["at"].as_str()],
+    )?;
+    Ok(())
+}
+
+// ---------- workspace sends to person or a chat ----------
+
+/// `POST /v1/messages` with `to` = `person` or a chat id (§12.1). Called by api.rs after auth, `from`, the
+/// envelope rule and the duplicate check. Returns the stored message.
+pub fn accept_ws(
+    c: &Connection,
+    key: &crate::crypto::Key,
+    me: &str,
+    mut m: Value,
+    digest: &str,
+) -> Res<Value> {
+    if fanout::ms_ingress(&m) == "refused_relay_field" {
+        return Err(invalid(
+            "`via` and `relay` are set only by the relay. Send the message without them.",
+        ));
+    }
+    msgv2::check_shape(&m)?;
+    if fanout::ms_cutover(&m) != "ok" {
+        return Err(invalid(
+            "A chat message goes to its own chat: `to` must equal `chat`.",
+        ));
+    }
+    let (kind, sub) = (s(&m, "kind").to_string(), s(&m, "subtype").to_string());
+    if kind == "command" {
+        return Err(invalid("A command goes to one workspace (its target)."));
+    }
+    if kind == "message" && (sub == "answer" || sub == "decision") {
+        return Err(invalid(
+            "An answer or decision goes to the workspace that asked.",
+        ));
+    }
+    let world = world_for(c, key, &m)?;
+    if kind == "state" && sub == "read" {
+        return ws_read(c, key, me, m, digest);
+    }
+    match fanout::reach(&world, &m) {
+        Err("unknown_chat") => {
+            return Err(not_found(
+                "No such chat. Its host registers it first (PUT /v1/chats/<chat>).",
+            ))
+        }
+        Err("refused_not_member") => return Err(not_allowed("You are not a member of this chat.")),
+        Err(e) => return Err(invalid(format!("This message cannot be sent ({e})."))),
+        Ok(_) => {}
+    }
+    if kind == "state" {
+        let st = &m["state"];
+        match sub.as_str() {
+            "item" => {
+                if msgv2::stored(c, key, s(st, "of"))?.is_none() {
+                    return Err(not_found("No such message to update."));
+                }
+                owner_state(c, key, me, st)?;
+            }
+            "grant" if s(&st["grant"], "receiver") != me => {
+                return Err(not_allowed(
+                    "You may not send this state: only the receiving workspace keeps its grants.",
+                ))
+            }
+            "ticket" if s(&m["ticket"], "owner") != me => {
+                return Err(not_allowed(
+                    "You may not send this state: only the ticket's workspace sends its status.",
+                ))
+            }
+            _ => {}
+        }
+    }
+    msgv2::check_attachments(c, me, &m)?;
+    m["via"] = json!({"by": "workspace"});
+    store_once(c, key, &m, digest)?;
+    Ok(m)
+}
+
+/// The chat a read mark names, as the relay knows it: a registered group chat's members, or the one workspace
+/// whose own rows carry that chat. `None` = unknown.
+fn chat_members(c: &Connection, chat_id: &str) -> rusqlite::Result<Option<Vec<String>>> {
+    if let Some(ch) = chat(c, chat_id)? {
+        return Ok(Some(
+            ch["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect(),
+        ));
+    }
+    let ws: Option<String> = c
+        .query_row(
+            "SELECT from_addr FROM messages WHERE chat=?1 AND from_addr LIKE 'ws\\_%' ESCAPE '\\' ORDER BY seq LIMIT 1",
+            [chat_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(ws.map(|w| vec![w]))
+}
+
+fn last_seq(c: &Connection, chat_id: &str) -> rusqlite::Result<i64> {
+    c.query_row(
+        "SELECT COALESCE(MAX(chat_seq),0) FROM messages WHERE chat=?1",
+        [chat_id],
+        |r| r.get(0),
+    )
+}
+
+enum Mark {
+    Moved(i64),
+    Kept(i64),
+}
+
+/// §12.6: move `reader`'s mark on `chat` (checked to be one the writer may read). Beyond the last seq → `422`.
+fn move_mark(c: &Connection, reader: &str, chat_id: &str, upto: i64) -> Res<Mark> {
+    let cur: i64 = c
+        .query_row(
+            "SELECT read_up_to FROM read_marks WHERE reader=?1 AND chat=?2",
+            params![reader, chat_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0);
+    match fanout::mark_step(cur, upto, last_seq(c, chat_id)?) {
+        "refused_beyond_last" => Err(invalid("This chat has no line that far yet.")),
+        "kept" => Ok(Mark::Kept(cur)),
+        _ => {
+            c.execute(
+                "INSERT INTO read_marks(reader,chat,read_up_to,at) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(reader,chat) DO UPDATE SET read_up_to=?3, at=?4",
+                params![reader, chat_id, upto, now()],
+            )?;
+            Ok(Mark::Moved(upto))
+        }
+    }
+}
+
+/// A workspace's own dashboard read mark (`reader: human:workspace`), sent once to `person` or its chat.
+fn ws_read(
+    c: &Connection,
+    key: &crate::crypto::Key,
+    me: &str,
+    mut m: Value,
+    digest: &str,
+) -> Res<Value> {
+    let Some(reader) = fanout::ms_reader(&m) else {
+        return Err(not_allowed(
+            "A workspace marks only its own dashboard as read (`reader: human:workspace`).",
+        ));
+    };
+    let chat_id = s(&m, "chat").to_string();
+    let Some(inside) = chat_members(c, &chat_id)? else {
+        return Err(not_found("No such chat."));
+    };
+    if !inside.iter().any(|w| w == me) {
+        return Err(not_allowed("You are not in this chat."));
+    }
+    let upto = m["state"]["read_up_to"].as_i64().unwrap_or(0);
+    match move_mark(c, &reader, &chat_id, upto)? {
+        Mark::Kept(n) => Ok(json!({"id": m["id"], "kept": true, "read_up_to": n})),
+        Mark::Moved(_) => {
+            m["via"] = json!({"by": "workspace"});
+            store_once(c, key, &m, digest)?;
+            Ok(m)
+        }
+    }
+}
+
+// ---------- device writes ----------
+
+/// The device's signature over the exact message it sends (§12.5): the msgsig.md envelope, purpose `msg`, made
+/// with the key it registered at pairing. The signed bytes are the `orch.msg/2` message itself (without the
+/// envelope), read strictly, and must say exactly what the request says.
+fn check_device_sig(c: &Connection, pid: &str, m: &Value, env: Option<&Value>) -> Res<()> {
+    let Some(raw) = crate::phonekeys::raw_key(c, pid) else {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "no_key",
+            "This device has no signing key. Pair it again to answer, decide or mark as read.",
+        ));
+    };
+    let bad = || {
+        err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "bad_signature",
+            "The signature does not check with this device's key.",
+        )
+    };
+    let env = env.ok_or_else(bad)?;
+    let e = msgsig::read_envelope(env).map_err(|_| bad())?;
+    if e.key_id != msgsig::key_id(&raw)
+        || !msgsig::verify_raw(&raw, &msgsig::signature_input("msg", &e.signed), &e.sig)
+    {
+        return Err(bad());
+    }
+    let signed = msgsig::read_strict_json(&e.signed).map_err(|_| bad())?;
+    if Value::Object(signed) != *m {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "signed_mismatch",
+            "The request does not say what the signed message says.",
+        ));
+    }
+    Ok(())
+}
+
+fn device_kind(c: &Connection, pid: &str) -> rusqlite::Result<String> {
+    c.query_row("SELECT kind FROM phones WHERE id=?1", [pid], |r| r.get(0))
+}
+
+fn conflict_with(code: &'static str, msg: &str, settled: Value) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({"error": code, "message": msg, "settled": settled})),
+    )
+        .into_response()
+}
+
+/// `POST /v1/feed/messages`: one signed `orch.msg/2` from a device to one workspace on its list (§12.3, §12.5).
+async fn device_send(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Response> {
+    let mut msg = parse_body(&body)?;
+    let env = msg.as_object_mut().and_then(|o| o.remove("envelope"));
+    let out = {
+        let c = app.db.lock().unwrap();
+        let (pid, _, list) = auth::phone(&c, &h)?;
+        if fanout::ms_ingress(&msg) == "refused_relay_field" {
+            return Err(invalid(
+                "`via` and `relay` are set only by the relay. Send the message without them.",
+            ));
+        }
+        if msg["schema"] != SCHEMA_V2 {
+            return Err(invalid("Send an orch.msg/2 message here."));
+        }
+        if msg["from"].as_str() != Some(&pid) {
+            return Err(forbidden("`from` must be this device."));
+        }
+        let to = s(&msg, "to").to_string();
+        if !fanout::is_ws(&to) {
+            return Err(invalid("A device sends to one workspace on its list."));
+        }
+        if !list.contains(&to) {
+            return Err(not_allowed("That workspace is not on this device's list."));
+        }
+        check_device_sig(&c, &pid, &msg, env.as_ref())?;
+        msgv2::check_shape(&msg)?;
+        let kind = device_kind(&c, &pid)?;
+        let digest = sha256_hex(&serde_json::to_vec(&msg).unwrap());
+        let (k, sub) = (s(&msg, "kind").to_string(), s(&msg, "subtype").to_string());
+        let env = env.unwrap_or(Value::Null);
+        if k == "message" && (sub == "answer" || sub == "decision") {
+            settle(&c, &app.key, &pid, &kind, &list, msg, env, &digest)?
+        } else {
+            // the same id again: identical = duplicate, else conflict
+            if let Some((d, f)) = c
+                .query_row(
+                    "SELECT digest,from_addr FROM messages WHERE id=?1",
+                    [s(&msg, "id")],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                )
+                .optional()?
+            {
+                if d == digest && f == pid {
+                    return Ok((
+                        StatusCode::OK,
+                        Json(json!({"id": msg["id"], "duplicate": true})),
+                    )
+                        .into_response());
+                }
+                return Err(conflict(
+                    "This message id was already used for another message.",
+                ));
+            }
+            if k == "state" && sub == "read" {
+                device_read(&c, &app.key, &pid, &kind, &list, msg, env, &digest)?
+            } else {
+                let via = json!({"by": kind, "person": format!("human:{pid}"), "verified": true});
+                match msgv2::accept(&c, &app.key, &pid, msg, via)? {
+                    Out::V2(mut m) => {
+                        m["envelope"] = env;
+                        store_once(&c, &app.key, &m, &digest)?;
+                        (StatusCode::CREATED, Json(json!({"id": m["id"]}))).into_response()
+                    }
+                    Out::V1(_) => {
+                        return Err(needs_update("That workspace needs an update for this."))
+                    }
+                }
+            }
+        }
+    };
+    app.notify.notify_waiters();
+    Ok(out)
+}
+
+/// A device read mark (§12.6): the reader is the device's person, whatever `state.reader` says.
+#[allow(clippy::too_many_arguments)]
+fn device_read(
+    c: &Connection,
+    key: &crate::crypto::Key,
+    pid: &str,
+    kind: &str,
+    list: &[String],
+    mut m: Value,
+    env: Value,
+    digest: &str,
+) -> Res<Response> {
+    let chat_id = s(&m, "chat").to_string();
+    let Some(inside) = chat_members(c, &chat_id)? else {
+        return Err(not_found("No such chat."));
+    };
+    if !inside.iter().any(|w| list.contains(w)) || !inside.contains(&s(&m, "to").to_string()) {
+        return Err(not_allowed(
+            "This chat is not one of this device's workspaces.",
+        ));
+    }
+    let reader = format!("human:{pid}");
+    let upto = m["state"]["read_up_to"].as_i64().unwrap_or(0);
+    Ok(match move_mark(c, &reader, &chat_id, upto)? {
+        Mark::Kept(n) => (
+            StatusCode::OK,
+            Json(json!({"id": m["id"], "kept": true, "read_up_to": n})),
+        )
+            .into_response(),
+        Mark::Moved(n) => {
+            m["state"]["reader"] = reader.clone().into();
+            m["via"] = json!({"by": kind, "person": reader, "verified": true});
+            m["envelope"] = env;
+            store_once(c, key, &m, digest)?;
+            (
+                StatusCode::CREATED,
+                Json(json!({"id": m["id"], "read_up_to": n})),
+            )
+                .into_response()
+        }
+    })
+}
+
+/// What an answer or decision that came by the old path settled (before the relay kept item state).
+fn old_settled(
+    c: &Connection,
+    key: &crate::crypto::Key,
+    item: &str,
+    sub: &str,
+) -> rusqlite::Result<Option<Value>> {
+    let id: Option<String> = c
+        .query_row(
+            "SELECT id FROM messages WHERE reply_to=?1 AND type=?2 ORDER BY seq LIMIT 1",
+            params![item, format!("m2:message:{sub}")],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(id) = id else { return Ok(None) };
+    let m = msgv2::stored(c, key, &id)?.unwrap_or_default();
+    let value = if sub == "answer" {
+        "answered"
+    } else if s(&m["decision"], "choice") == "no" {
+        "refused"
+    } else {
+        "allowed"
+    };
+    Ok(Some(
+        json!({"value": value, "where": "workspace", "at": m["created_at"]}),
+    ))
+}
+
+/// §12.3: check and settle a device's answer or decision at once (compare-and-set, first wins), write the relay's
+/// `state` `item`, and hand the signed write to the owner's inbox.
+#[allow(clippy::too_many_arguments)]
+fn settle(
+    c: &Connection,
+    key: &crate::crypto::Key,
+    pid: &str,
+    kind: &str,
+    list: &[String],
+    msg: Value,
+    env: Value,
+    digest: &str,
+) -> Res<Response> {
+    let sub = s(&msg, "subtype").to_string();
+    let rt = s(&msg, "reply_to").to_string();
+    let Some(item) = msgv2::stored(c, key, &rt)? else {
+        return Err(not_found(if sub == "answer" {
+            "No such request to answer."
+        } else {
+            "No such command to decide."
+        }));
+    };
+    let is_cmd = s(&item, "kind") == "command";
+    let owner = fanout::owner_of(&item).to_string();
+    let wants = if is_cmd { "command" } else { "request" };
+    if s(&item, "kind") != wants
+        || (sub == "decision") != is_cmd
+        || s(&msg, "to") != owner
+        || !list.contains(&owner)
+    {
+        return Err(not_allowed(format!(
+            "That is not a {wants} for this device to settle."
+        )));
+    }
+    let Some(cid) = msg[&sub]["client_id"].as_str().map(str::to_string) else {
+        return Err(invalid(
+            "An answer or decision from a device needs its client_id.",
+        ));
+    };
+    let (cur, _) = item_state(c, &rt)?;
+    let settled_now = |cur: &Value| json!({"value": cur["value"], "rev": cur["rev"], "where": cur["where"], "at": cur["at"]});
+    // the same client_id again: identical = the first result again, anything else = conflict (§3.1)
+    let old: Option<(String, String)> = c
+        .query_row(
+            "SELECT p.msg_id, m.digest FROM phone_client_ids p JOIN messages m ON m.id=p.msg_id
+             WHERE p.phone=?1 AND p.client_id=?2",
+            params![pid, cid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((old_id, d)) = old {
+        if d == digest {
+            return Ok((
+                StatusCode::OK,
+                Json(json!({"id": old_id, "client_id": cid, "settled": settled_now(&cur), "duplicate": true})),
+            )
+                .into_response());
+        }
+        return Err(conflict(
+            "This client_id was already used for another answer.",
+        ));
+    }
+    if c.query_row(
+        "SELECT 1 FROM messages WHERE id=?1",
+        [s(&msg, "id")],
+        |_| Ok(()),
+    )
+    .optional()?
+    .is_some()
+    {
+        return Err(conflict(
+            "This message id was already used for another message.",
+        ));
+    }
+    let already = |v: Value| {
+        let (code, words) = if is_cmd {
+            ("already_decided", "This command was already decided.")
+        } else {
+            ("already_answered", "This request was already answered.")
+        };
+        conflict_with(code, words, v)
+    };
+    if cur["rev"] == 0 {
+        if let Some(v) = old_settled(c, key, &rt, &sub)? {
+            return Ok(already(v));
+        }
+    }
+    let person = format!("human:{pid}");
+    let mut signed = msg.clone();
+    signed[&sub]["by"] = person.clone().into();
+    let at = fmt_time(now());
+    let st = match fanout::settle_step(&item, &cur, &signed, kind, &at) {
+        Settle::Already(v) => return Ok(already(v)),
+        Settle::Refused(r) => {
+            return Err(match r {
+                "refused_not_person" | "refused_not_respondent" => {
+                    not_allowed("This device's person may not settle this item.")
+                }
+                "refused_expired" => invalid("This item has expired."),
+                "refused_params" => invalid("The decision is for another version of this command."),
+                "refused_option" => invalid("That is not an option of this request."),
+                "refused_grant_scope" => invalid("The Always does not fit this command."),
+                other => invalid(format!("This answer is refused ({other}).")),
+            })
+        }
+        Settle::Settled(st) => st,
+    };
+    let tx = c.unchecked_transaction()?;
+    // compare-and-set: only from the state read above (the database lock makes this the only writer; the rev
+    // condition keeps it right even without it)
+    let n = tx.execute(
+        "INSERT INTO item_state(item,owner,value,rev,place,by,at,by_relay) VALUES(?1,?2,?3,?4,?5,?6,?7,1)
+         ON CONFLICT(item) DO UPDATE SET value=?3, rev=?4, place=?5, by=?6, at=?7, by_relay=1
+         WHERE item_state.rev=?8",
+        params![rt, owner, s(&st, "value"), st["rev"].as_i64(), kind, person, at, cur["rev"].as_i64().unwrap_or(0)],
+    )?;
+    if n != 1 {
+        drop(tx);
+        let (now_st, _) = item_state(c, &rt)?;
+        return Ok(already(settled_now(&now_st)));
+    }
+    // the signed write itself, to the owner's inbox (its re-check) and the owner's devices
+    let mut w = signed;
+    w["via"] = json!({"by": kind, "person": person, "verified": true});
+    w["envelope"] = env;
+    store_once(&tx, key, &w, digest)?;
+    tx.execute(
+        "INSERT INTO phone_client_ids(phone,client_id,msg_id) VALUES(?1,?2,?3)",
+        params![pid, cid, w["id"].as_str()],
+    )?;
+    // the relay's own state of the item, from its owner, labelled by the `relay` envelope field (§12.3)
+    let mut state = json!({"of": rt});
+    for (k, v) in st.as_object().unwrap() {
+        state[k] = v.clone();
+    }
+    let mut ev = json!({"schema": SCHEMA_V2, "id": rand_id("m_", 16), "from": owner,
+        "to": if is_cmd { s(&item, "from") } else { s(&item, "to") }, "created_at": at, "kind": "state",
+        "subtype": "item", "reply_to": rt, "state": state,
+        "via": {"by": "relay"}, "relay": {"settled": true, "at": at}});
+    for k in ["chat", "ticket"] {
+        if let Some(v) = item.get(k) {
+            ev[k] = v.clone();
+        }
+    }
+    let ev_digest = sha256_hex(&serde_json::to_vec(&ev).unwrap());
+    store_once(&tx, key, &ev, &ev_digest)?;
+    tx.commit()?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"id": w["id"], "settled": {"value": st["value"], "rev": st["rev"], "where": st["where"], "at": at}})),
+    )
+        .into_response())
+}
+
+// ---------- the device feed ----------
+
+/// One page of a device's feed (§12.2): rows it is a target of through a workspace on its list (read now), stored
+/// since it paired, after `after`, oldest first.
+fn page(
+    c: &Connection,
+    key: &crate::crypto::Key,
+    pid: &str,
+    after: i64,
+    limit: usize,
+) -> Res<(Vec<Value>, Option<i64>, bool)> {
+    let (list, since): (String, i64) = c.query_row(
+        "SELECT workspaces, COALESCE(paired_at, created_at) FROM phones WHERE id=?1",
+        [pid],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let list = serde_json::to_string(&store::parse_ws_list(&list)).unwrap_or("[]".into());
+    let mut st = c.prepare(&format!(
+        "SELECT {MSG_COLS} FROM messages WHERE seq IN (
+            SELECT f.seq FROM json_each(?1) j JOIN fan_rows f ON f.ws=j.value WHERE f.dev=1 AND f.seq>?2)
+         AND stored_at>=?3 ORDER BY seq LIMIT ?4"
+    ))?;
+    let mut out: Vec<store::Msg> = st
+        .query_map(params![list, after, since, limit as i64 + 1], msg_from_row)?
+        .collect::<Result<_, _>>()?;
+    let more = out.len() > limit;
+    out.truncate(limit);
+    let next = out.last().map(|m| m.seq);
+    let items = out
+        .iter()
+        .map(|m| {
+            // the workspace the item belongs to: the other side of a device write, a command card's target
+            let peer = if fanout::is_device(&m.from) || m.typ.starts_with("m2:command:") {
+                &m.to
+            } else {
+                &m.from
+            };
+            json!({"cursor": encode_cursor(m.seq), "workspace_name": store::ws_name(c, peer),
+                "message": msg_json(key, m)})
+        })
+        .collect();
+    Ok((items, next, more))
+}
+
+fn cursor_arg(a: Option<&String>) -> Res<i64> {
+    match a.filter(|a| !a.is_empty()) {
+        None => Ok(0),
+        Some(c) => decode_cursor(c).ok_or_else(|| invalid("`after` is not a place in this feed.")),
+    }
+}
+
+/// `GET /v1/feed?after=&limit=` (device auth).
+async fn feed(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Res<Json<Value>> {
+    let limit = q
+        .get("limit")
+        .and_then(|l| l.parse::<usize>().ok())
+        .unwrap_or(100)
+        .clamp(1, 200);
+    let after = cursor_arg(q.get("after"))?;
+    let c = app.db.lock().unwrap();
+    let (pid, _, _) = auth::phone(&c, &h)?;
+    let (items, next, more) = page(&c, &app.key, &pid, after, limit)?;
+    Ok(Json(
+        json!({"items": items, "next": next.map(encode_cursor), "more": more}),
+    ))
+}
+
+struct Slot {
+    app: AppState,
+    id: String,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut m = self.app.feed_streams.lock().unwrap();
+        if let Some(n) = m.get_mut(&self.id) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                m.remove(&self.id);
+            }
+        }
+    }
+}
+
+/// `GET /v1/feed/live` (device auth): SSE, `id:` = the cursor, first everything after `Last-Event-ID` (or
+/// `?after=`), then live. Ends when the device is cut (signed out, removed, paired again).
+async fn live(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Res<Response> {
+    let resume = h
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .map(String::from)
+        .or_else(|| q.get("after").cloned());
+    let start = cursor_arg(resume.as_ref())?;
+    let (pid, tok) = {
+        let c = app.db.lock().unwrap();
+        let (pid, _, _) = auth::phone(&c, &h)?;
+        let tok: String =
+            c.query_row("SELECT token_hash FROM phones WHERE id=?1", [&pid], |r| {
+                r.get(0)
+            })?;
+        (pid, tok)
+    };
+    {
+        let mut m = app.feed_streams.lock().unwrap();
+        let n = m.entry(pid.clone()).or_insert(0);
+        if *n >= MAX_STREAMS {
+            return Err(err(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_streams",
+                format!(
+                    "This device already has {MAX_STREAMS} open live streams. Close one first."
+                ),
+            ));
+        }
+        *n += 1;
+    }
+    let slot = Slot {
+        app: app.clone(),
+        id: pid.clone(),
+    };
+    let body = futures_util::stream::unfold(
+        (start, std::collections::VecDeque::<Value>::new()),
+        move |(mut cursor, mut queue)| {
+            let (app, pid, tok) = (app.clone(), pid.clone(), tok.clone());
+            async move {
+                loop {
+                    if let Some(e) = queue.pop_front() {
+                        return Some((e, (cursor, queue)));
+                    }
+                    let notified = app.notify.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    let more = {
+                        let c = app.db.lock().unwrap();
+                        let cur: Option<String> = c
+                            .query_row("SELECT token_hash FROM phones WHERE id=?1", [&pid], |r| {
+                                r.get(0)
+                            })
+                            .optional()
+                            .ok()
+                            .flatten();
+                        if cur.as_deref() != Some(tok.as_str()) {
+                            return None; // cut: signed out, removed or paired again
+                        }
+                        match page(&c, &app.key, &pid, cursor, 50) {
+                            Ok((items, next, more)) => {
+                                if let Some(n) = next {
+                                    cursor = n;
+                                }
+                                queue.extend(items);
+                                more
+                            }
+                            Err(e) => {
+                                tracing::warn!("feed stream: {}", e.message);
+                                return None;
+                            }
+                        }
+                    };
+                    if queue.is_empty() && !more {
+                        tokio::select! {
+                            _ = &mut notified => {}
+                            _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+                        }
+                    }
+                }
+            }
+        },
+    )
+    .map(move |item| {
+        let _open = &slot;
+        Ok::<_, Infallible>(
+            Event::default()
+                .id(item["cursor"].as_str().unwrap_or(""))
+                .event("msg")
+                .data(item.to_string()),
+        )
+    });
+    Ok(Sse::new(body)
+        .keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(25))
+                .text(" ping"),
+        )
+        .into_response())
+}

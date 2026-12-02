@@ -62,11 +62,26 @@ fn every_list_is_replayed() {
 #[test]
 fn valid_and_delivered() {
     for c in cases("valid") {
-        assert_eq!(validate_schema(&c["message"]), Ok(()), "valid {}", label(&c));
-        assert_eq!(ms_ingress(&c["message"]), "ok", "valid {} ingress", label(&c));
+        assert_eq!(
+            validate_schema(&c["message"]),
+            Ok(()),
+            "valid {}",
+            label(&c)
+        );
+        assert_eq!(
+            ms_ingress(&c["message"]),
+            "ok",
+            "valid {} ingress",
+            label(&c)
+        );
     }
     for c in cases("delivered") {
-        assert_eq!(validate_schema(&c["message"]), Ok(()), "delivered {}", label(&c));
+        assert_eq!(
+            validate_schema(&c["message"]),
+            Ok(()),
+            "delivered {}",
+            label(&c)
+        );
         assert_eq!(
             ms_ingress(&c["message"]),
             "refused_relay_field",
@@ -75,21 +90,35 @@ fn valid_and_delivered() {
         );
     }
     for c in cases("invalid") {
-        assert!(validate_schema(&c["message"]).is_err(), "invalid {}", label(&c));
+        assert!(
+            validate_schema(&c["message"]).is_err(),
+            "invalid {}",
+            label(&c)
+        );
     }
 }
 
 #[test]
 fn cutover() {
     for c in cases("cutover") {
-        assert_eq!(ms_ingress(&c["message"]), c["result"], "cutover {}", label(&c));
+        assert_eq!(
+            ms_ingress(&c["message"]),
+            c["result"],
+            "cutover {}",
+            label(&c)
+        );
     }
 }
 
 #[test]
 fn chat_register() {
     for c in cases("chat_register") {
-        assert_eq!(ms_chat_register(&c), c["result"], "chat_register {}", label(&c));
+        assert_eq!(
+            ms_chat_register(&c),
+            c["result"],
+            "chat_register {}",
+            label(&c)
+        );
     }
 }
 

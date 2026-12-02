@@ -69,11 +69,14 @@ pub fn router(app: AppState) -> Router {
                 .layer(DefaultBodyLimit::max(crate::transcribe::MAX_AUDIO + 1024)),
         )
         .merge(crate::problems::router())
+        .merge(crate::feed::router())
         .merge(
-            crate::phone::router().route_layer(axum::middleware::from_fn_with_state(
-                app.clone(),
-                crate::phone::same_origin_only,
-            )),
+            crate::phone::router()
+                .merge(crate::feed::device_router())
+                .route_layer(axum::middleware::from_fn_with_state(
+                    app.clone(),
+                    crate::phone::same_origin_only,
+                )),
         )
         .merge(crate::subs::router())
         .merge(icon_routes())
@@ -449,9 +452,21 @@ async fn post_message_v2(
                 "This message id was already used for another message.",
             ));
         }
+        // message-standard.md §12: to `person` or a group chat, stored once and fanned out (feed.rs)
+        let to = msg["to"].as_str().unwrap_or("");
+        if to == "person" || crate::fanout::is_chat(to) {
+            let m = crate::feed::accept_ws(&c, &app.key, &me, msg, &digest)?;
+            drop(c);
+            app.notify.notify_waiters();
+            if m.get("kept") == Some(&Value::Bool(true)) {
+                return Ok((StatusCode::OK, Json(m)));
+            }
+            return Ok((StatusCode::CREATED, Json(json!({"id": m["id"]}))));
+        }
         match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
             crate::msgv2::Out::V2(m) => {
                 store::insert_message(&c, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
+                crate::feed::after_old_store(&c, &app.key, &m)?;
                 // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
                 match crate::msgv2::push_form(&m) {
                     Some(q) => (q, true),
@@ -499,8 +514,12 @@ async fn inbox(
         let (items, last) = {
             let c = app.db.lock().unwrap();
             let me = auth::workspace(&c, &h)?;
+            // addressed to it, plus what the fan-out index hands its inbox (message-standard.md §12.2)
             let mut st = c.prepare(&format!(
-                "SELECT {MSG_COLS} FROM messages WHERE to_addr=?1 AND acked_at IS NULL AND seq>?2 ORDER BY seq LIMIT ?3"
+                "SELECT {MSG_COLS} FROM messages WHERE seq IN (
+                    SELECT seq FROM messages WHERE to_addr=?1 AND acked_at IS NULL AND seq>?2
+                    UNION SELECT seq FROM fan_rows WHERE ws=?1 AND inbox=1 AND acked_at IS NULL AND seq>?2)
+                 ORDER BY seq LIMIT ?3"
             ))?;
             let rows: Vec<store::Msg> = st
                 .query_map(params![me, after, limit], msg_from_row)?
@@ -538,6 +557,11 @@ async fn ack(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Stat
     for id in ids.iter().filter_map(Value::as_str) {
         c.execute(
             "UPDATE messages SET acked_at=?3 WHERE id=?1 AND to_addr=?2 AND acked_at IS NULL",
+            params![id, me, now()],
+        )?;
+        c.execute(
+            "UPDATE fan_rows SET acked_at=?3 WHERE ws=?2 AND inbox=1 AND acked_at IS NULL
+             AND seq=(SELECT seq FROM messages WHERE id=?1)",
             params![id, me, now()],
         )?;
     }

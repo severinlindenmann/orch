@@ -123,6 +123,7 @@ pub async fn phone_send(
         };
         let tx = c.unchecked_transaction()?;
         store::insert_message(&tx, &app.key, &msgv2::storage_row(&m), &digest)?;
+        crate::feed::after_old_store(&tx, &app.key, &m)?;
         if let Some(cid) = &cid {
             tx.execute(
                 "INSERT INTO phone_client_ids(phone,client_id,msg_id) VALUES(?1,?2,?3)",

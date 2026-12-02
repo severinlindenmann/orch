@@ -104,6 +104,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::signgate::init(c)?;
     crate::msgv2::init(c)?;
     crate::webhooks::init(c)?;
+    crate::feed::init(c)?;
     Ok(())
 }
 
