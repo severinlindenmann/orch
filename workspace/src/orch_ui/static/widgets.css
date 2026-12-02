@@ -2648,7 +2648,8 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-more-pop{display:grid;gap:var(--s2);margin-top:var(--s2)}
 .device-app .x-more-pop .btn{justify-content:flex-start;text-align:left;white-space:normal;height:auto}
 .device-app .x-read{display:flex;align-items:center;justify-content:flex-end;gap:var(--s1)}
-@media(max-width:720px){.device-app .x-decide>.btn{flex:1}.device-app .b-conn[data-conn=live] .x-conn-word{display:none}}
+.device-app .x-chosen{display:flex;align-items:center;gap:var(--s2);font-weight:500}
+@media(max-width:720px){.device-app .x-decide>.btn{flex:1}}
 /* Add-on page visuals (ORCH-746, contract addon-view.schema.json "chart", "flow", table "filter"/"fold"/"compact"):
    a bar chart per day, work moving left to right through stages, table tabs by one column, one-line rows. Tokens only. */
 .blk-pair:has(>.blk-chart){grid-template-columns:repeat(2,minmax(0,1fr))}

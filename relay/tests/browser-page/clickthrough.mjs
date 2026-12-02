@@ -259,7 +259,7 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   await card1.getByRole('button', { name: /Start work/ }).click();
   await card1.locator('[data-settled=answered]').waitFor();
   must((await card1.locator('[data-settled]').innerText()) === 'Answered from this browser · from the relay', 'settled by the relay at once: "from the relay"');
-  must((await card1.getByRole('button', { name: /Start work/ }).count()) === 0, 'the buttons go after the answer');
+  must((await card1.getByRole('button', { name: /Start work/ }).count()) === 0 && (await card1.locator('[data-chosen]').innerText()).trim() === 'Start work', 'the buttons go after the answer; the answer picked shows');
   const in3 = await inboxOf(ws3);
   const sAns = in3.find((m) => m.schema === 'orch.msg/2' && m.subtype === 'answer' && m.reply_to === rq1.id);
   must(sAns && sAns.from === dv.j.phone_id && sAns.envelope && sAns.envelope.sig && sAns.via.by === 'browser' && sAns.answer.option === 'start', 'the workspace got the answer signed by the browser key: ' + JSON.stringify(sAns && sAns.envelope).slice(0, 80));
@@ -276,7 +276,8 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   const pa = await devSend(ph, { schema: 'orch.msg/2', id: rid('m_'), from: ph.id, to: ws3.id, chat: chatB, created_at: nowZ(), kind: 'message', subtype: 'answer', reply_to: rq2.id, summary: 'Yes', answer: { option: 'yes', label: 'Yes', client_id: crypto.randomUUID() } });
   must(pa.s === 201, 'the phone answered ' + JSON.stringify(pa.j));
   await card2.locator('[data-settled]', { hasText: 'Answered on the phone · from the relay' }).waitFor();
-  must((await card2.getByRole('button', { name: 'Yes' }).count()) === 0, 'answered on the phone: shown in the browser, buttons gone');
+  await card2.locator('[data-chosen]', { hasText: 'Yes' }).waitFor();
+  must((await card2.getByRole('button', { name: 'Yes' }).count()) === 0, 'answered on the phone: shown in the browser with the phone\'s answer, buttons gone');
   // read marks: the browser sent its own (seen in the phone's feed); the dashboard's mark shows here
   let bm = [];
   for (let i = 0; i < 25 && !bm.some((m) => m.state.read_up_to === seqB); i++) {
@@ -306,6 +307,7 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   await kc.locator('.x-more-pop .btn').first().click();
   await kc.locator('[data-settled=allowed]').waitFor();
   must((await kc.locator('[data-settled]').innerText()) === 'Allowed from this browser · from the relay', 'Always in this chat: allowed by the relay at once');
+  await kc.locator('[data-chosen]', { hasText: 'Always, in this chat' }).waitFor();
   const dec = (await inboxOf(ws3)).find((m) => m.subtype === 'decision' && m.reply_to === k1.id);
   must(dec && dec.decision.choice === 'always' && dec.decision.grant.scope.of === 'chat' && dec.decision.grant.scope.chat === k1.chat && dec.envelope && dec.envelope.sig, 'the workspace got the signed Always with the chat scope');
   must((await inboxOf(mgmt)).some((m) => m.kind === 'state' && m.relay && m.state.of === k1.id && m.state.value === 'allowed'), 'the sender of the command got the relay state');
@@ -325,6 +327,8 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   await pv.screenshot({ path: OUT + '/feed-thread-390.png' });
   await pv.locator('[data-back]').click();
   await pv.screenshot({ path: OUT + '/feed-list-390.png' });
+  must(await pv.locator('#b-conn').getByText('Live').isVisible(), 'the connection state is in words at phone width too');
+  must(await pv.locator('.b-row', { hasText: 'Second server test' }).getByText('Answered on the phone').isVisible(), 'the list says the last question was answered, not the question again');
   await pv.setViewportSize({ width: 1280, height: 800 });
   // the same sign-in without its key (another profile copy): reads, and says how to answer
   const pr = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, storageState: await pctx.storageState() })).newPage();

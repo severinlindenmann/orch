@@ -153,7 +153,8 @@
   const isWs = (a) => /^ws_/.test(a || ''), isDev = (a) => /^ph_/.test(a || '');
   // The workspace an item belongs to: the other side of a device write, a command's target, else its sender.
   const wsOfItem = (m) => (isDev(m.from) || m.kind === 'command' ? m.to : m.from);
-  const tidOf = (m) => (m.ticket && m.ticket.id) || null;
+  // a ticket another workspace owns (a command's sender's own ticket) never shows under this item's workspace
+  const tidOf = (m) => (m.ticket && m.ticket.id && (!m.ticket.owner || m.ticket.owner === wsOfItem(m)) ? m.ticket.id : null);
 
   function feedTake(it) {
     const m = it && it.message;
@@ -227,7 +228,7 @@
       const id = ws + '/' + tid, tv = F.tview.get(id), view = tv ? tv.view : null;
       let t = tById(id);
       if (!t) { t = { id, ws, ticket: tid, key: m.ticket.key || '', title: (view && view.title) || m.ticket.key || 'Ticket', view, at: m.created_at, last: m.summary || '', v2: true }; D.tickets.push(t); }
-      else if (t.v2) { if (view) { t.view = view; t.title = view.title || t.title; } if (!isDev(m.from) && m.summary && Date.parse(m.created_at) >= Date.parse(t.at || 0)) { t.at = m.created_at; t.last = m.summary; } }
+      else if (t.v2) { if (view) { t.view = view; t.title = view.title || t.title; } if (!isDev(m.from) && m.summary && Date.parse(m.created_at) >= Date.parse(t.at || 0)) { t.at = m.created_at; t.last = isCard(m) && RANK[itemState(m.id).value] >= 2 ? stateLabel(itemState(m.id)) : m.summary; } }
     }
     D.tickets.sort((a, b) => Date.parse(b.at || 0) - Date.parse(a.at || 0));
   }
@@ -260,7 +261,19 @@
     const st = itemState(m.id);
     if (RANK[st.value] < 2) return '';
     const ok = st.value === 'answered' || st.value === 'allowed' || st.value === 'started' || st.value === 'finished';
-    return `<p class="qstatus ${ok ? 'sent' : 'undone'}" role="status" data-settled="${esc(st.value)}">${esc(stateLabel(st))}</p>${st.reason ? `<p class="meta">${esc(st.reason)}</p>` : ''}`;
+    const picked = chosen(m, st);
+    return `${picked ? `<p class="x-chosen" data-chosen>${ic('check', 14)} ${esc(picked)}</p>` : ''}<p class="qstatus ${ok ? 'sent' : 'undone'}" role="status" data-settled="${esc(st.value)}">${esc(stateLabel(st))}</p>${st.reason ? `<p class="meta">${esc(st.reason)}</p>` : ''}`;
+  }
+  // The answer or decision that settled the item, in the words the person picked (a device write in the feed).
+  function chosen(m, st) {
+    const sub = m.kind === 'command' ? 'decision' : 'answer';
+    const w = F.rows.find((r) => r.subtype === sub && r.reply_to === m.id && (!st.by || st.by === 'human:' + r.from || (r.via && r.via.person === st.by)));
+    if (!w) return '';
+    if (sub === 'answer') return (w.answer && (w.answer.label || w.answer.text)) || '';
+    const d = w.decision || {}, sc = (d.grant && d.grant.scope) || {};
+    if (d.choice === 'allow_once') return 'Allow once';
+    if (d.choice === 'always') return sc.of === 'workspace' ? 'Always, anywhere in this workspace' : sc.of === 'ticket' ? 'Always, on this ticket' : 'Always, in this chat';
+    return d.choice === 'no' ? 'No' : '';
   }
   const detailsFold = (m) => (m.details ? `<details class="x-details"><summary class="meta">Details</summary><p class="x-pre">${esc(m.details)}</p></details>` : '');
   function cardFoot(m, open) {
