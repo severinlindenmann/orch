@@ -10,7 +10,12 @@ pub struct Config {
     /// The voice detection model (Silero, ggml file). Default `<data>/models/vad.bin`.
     pub vad_model: PathBuf,
     pub threads: i32,
+    /// Drop the models after this long with no work; they load again on the next call. None = keep them.
+    pub idle_unload: Option<std::time::Duration>,
 }
+
+/// Default minutes with no work before the models leave memory (`ORCH_TRANSCRIPTION_IDLE_MINUTES`, 0 = never).
+pub const IDLE_MINUTES: u64 = 5;
 
 pub fn var(k: &str) -> Option<String> {
     std::env::var(format!("ORCH_TRANSCRIPTION_{k}"))
@@ -39,6 +44,7 @@ impl Config {
                 .unwrap_or_else(|| data_dir.join("models/vad.bin")),
             data_dir,
             threads,
+            idle_unload: idle_unload(var("IDLE_MINUTES")),
         }
     }
 
@@ -59,6 +65,20 @@ impl Config {
         if self.threads < 1 {
             return Err("ORCH_TRANSCRIPTION_THREADS must be 1 or more.".into());
         }
+        if var("IDLE_MINUTES").is_some_and(|v| v.trim().parse::<u64>().is_err()) {
+            return Err(
+                "ORCH_TRANSCRIPTION_IDLE_MINUTES must be a whole number of minutes (0 = keep the model loaded)."
+                    .into(),
+            );
+        }
         Ok(())
     }
+}
+
+/// `ORCH_TRANSCRIPTION_IDLE_MINUTES`: unset or unreadable = the default, 0 = never unload.
+pub fn idle_unload(raw: Option<String>) -> Option<std::time::Duration> {
+    let m = raw
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(IDLE_MINUTES);
+    (m > 0).then(|| std::time::Duration::from_secs(m * 60))
 }

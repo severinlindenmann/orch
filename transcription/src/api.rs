@@ -51,6 +51,19 @@ impl App {
             waiting: AtomicUsize::new(0),
         })
     }
+
+    /// Scale to zero: drop the model when nothing used it for `idle`, no call waits in line and no job waits
+    /// or runs. Holds the run slot meanwhile, so a transcription never starts on a model being dropped.
+    /// Blocking (freeing a GB takes a moment): call it on the blocking pool.
+    pub fn unload_if_idle(&self, idle: std::time::Duration) -> bool {
+        let Ok(_slot) = self.run.clone().try_acquire_owned() else {
+            return false;
+        };
+        if self.waiting.load(Ordering::SeqCst) > 0 || self.jobs.has_work() {
+            return false;
+        }
+        self.engine.unload_if_idle(idle)
+    }
 }
 
 /// Counts a caller in the line while it waits for the engine.
@@ -294,8 +307,13 @@ pub async fn job_delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn health() -> Json<Value> {
-    Json(json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}))
+/// Never loads the model; says whether it is in memory (false = the next call waits for it to load).
+pub async fn health(State(app): State<AppState>) -> Json<Value> {
+    Json(json!({
+        "ok": true,
+        "version": env!("CARGO_PKG_VERSION"),
+        "model_loaded": app.engine.loaded(),
+    }))
 }
 
 pub async fn fallback() -> ApiError {
