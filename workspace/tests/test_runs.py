@@ -103,6 +103,7 @@ def test_start_without_text_on_a_busy_ticket_queues_nothing(proj, new_ticket, ru
     assert code == 2 and "already working on this ticket" in err
     assert "orch run send" in err and "saved" not in err
     assert runs.undelivered(proj, tid) == [] and not runs.read(proj, tid).get("pending")
+    tickets.set_summary(proj, tid, "Nothing to do.", "agent:x")
     tickets.set_status(proj, tid, "done", "agent:x")  # nothing waits, so done is not refused
 
 
