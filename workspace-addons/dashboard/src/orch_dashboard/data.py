@@ -533,6 +533,11 @@ def _add_question_digests(t: dict, root: Path | None = None) -> None:
                         q.update(run_last(t, q, card, root))
                     except TypeError:  # an older core: no sign-in in the terminal
                         q.update(run_last(t, q, card))
+    # after the digests: a label is the page's, never part of what an answer is bound to
+    for qid, text in mobile.settled_labels(root, str(t.get("id"))).items():
+        for q in t["questions"]:
+            if isinstance(q, dict) and q.get("id") == qid and q.get("answer") is None:
+                q["settled_label"] = text[:120]
 
 
 # The live page's state (ORCH-522): open tickets and those finished in the last RECENT_DAYS (at most RECENT_MAX);

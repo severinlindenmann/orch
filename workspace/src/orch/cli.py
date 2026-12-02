@@ -2032,9 +2032,14 @@ def run(args: argparse.Namespace) -> None:
             lone = relay.no_phone(root, check=True)  # ORCH-2550: before the send, so its log says the same
             cli_clients.send_phone_question(root, t["id"], q, args.preview, args.scope)
         elif onesend.relay_ready(root):
-            # D3 (ORCH-2833): every question goes to all the person's devices; no Mobile mode, no choice
-            with contextlib.suppress(Refused):  # the question is saved either way
-                cli_clients.send_phone_question(root, t["id"], q)
+            # D3 (ORCH-2833): every question goes to all the person's devices; no Mobile mode, no choice. A
+            # relay that does not answer costs `orch ask` a few seconds at most: the outbox sends it later
+            tok = relay._post_timeout.set(onesend.ASK_POST_TIMEOUT)
+            try:
+                with contextlib.suppress(Refused):  # the question is saved either way
+                    cli_clients.send_phone_question(root, t["id"], q)
+            finally:
+                relay._post_timeout.reset(tok)
         _out(
             args,
             q,

@@ -90,18 +90,18 @@ def test_every_question_goes_to_the_devices_without_mobile_mode(proj, run, conn,
     assert [m for m in conn.sent[n:] if m.get("type") == "question" and m["to"] == "phones"]
 
 
-def test_with_fan_out_a_read_mark_goes_to_the_person(proj, run, conn, new_ticket):  # noqa: F811
+def test_with_fan_out_a_read_mark_goes_to_the_person(proj, run, conn):  # noqa: F811
+    from test_chat_state_phone import _chat
+
     from orch import ticketchats
 
     _serve(proj, conn, run, "fanout")
-    tid = new_ticket("Chat")
-    run("relay", "send", "phones", "Hello there", "--ticket", tid, "--update", "note")
+    tid = _chat(proj, run)
     ticketchats.mark_read(proj, tid, chatstate.READER)
     n = len(conn.sent)
-    sent = chatstate.sync(proj)
+    assert chatstate.sync(proj) == [tid]  # the chat was read: the mark goes once, as the workspace's reader
     marks = [m for m in conn.sent[n:] if m.get("subtype") == "read"]
-    if sent:  # a chat line to read exists: the mark goes to person, the workspace's own reader
-        assert marks and marks[0]["to"] == "person" and marks[0]["state"]["reader"] == "human:workspace"
+    assert len(marks) == 1 and marks[0]["to"] == "person" and marks[0]["state"]["reader"] == "human:workspace"
 
 
 def _relay_state(of, value, rev, where="phone"):
@@ -273,13 +273,20 @@ def test_an_answer_after_the_workspace_answered_keeps_its_value(proj, run, conn,
 
 
 def test_an_unsigned_device_decision_runs_nothing_once_the_relay_fans_out(proj, run, conn):  # noqa: F811
-    from test_relay_commands import command, decision
+    from test_relay_commands import _pull, command, decision
 
     _serve(proj, conn, run, "fanout")
     cmd = command("m_cmdcmdcmdcmdcm01")
+    _pull(proj, conn, cmd)
+    onesend.note_rev(proj, f"item:{cmd['id']}", 6)  # the relay settled it already (rev 6)
     note = commands.decide(proj, decision("m_decdecdecdecde01", cmd, "allow_once"))
     assert "could not check who answered" in note
-    assert conn.sent[-1]["state"]["value"] == "refused" and conn.sent[-1]["to"] == "person"
+    rec = commands.record(proj, cmd)
+    assert rec["state"] == "refused" and commands.allowed(proj, cmd) is None
+    commands.sync(proj)
+    st = [m for m in conn.sent if m.get("subtype") == "item" and m["state"]["of"] == cmd["id"]][-1]
+    assert st["to"] == "person" and st["state"]["value"] == "refused" and st["state"]["rev"] > 6
+    assert st["state"]["reason"] == onesend.CHECK_FAILED
 
 
 # ---- Mobile mode is gone (D3)
@@ -305,3 +312,15 @@ def test_an_old_mobile_mode_control_from_a_phone_is_only_marked_seen(proj, run, 
     out = relay.inbox(proj)
     assert any("Mobile mode is gone" in r["note"] for r in out) or "m_mobmobmobmobmob1" in relay.seen(proj)
     assert "m_mobmobmobmobmob1" in relay.seen(proj)
+
+
+def test_a_question_the_relay_settled_shows_from_the_relay_until_checked(proj, run, conn, new_ticket):  # noqa: F811
+    """§12.4: views say "· from the relay" for a question a device answered before this workspace checked."""
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    qid = _qstate(proj, tid)["id"]
+    chatstate.apply(proj, _relay_state(req["id"], "answered", 1))
+    assert onesend.question_labels(proj) == {(tid, qid): "Answered on the phone · from the relay"}
+    chatstate.apply(proj, _sign(key, _answer(req)))
+    assert onesend.question_labels(proj) == {}

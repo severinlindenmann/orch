@@ -45,6 +45,7 @@ _CTRL_ALL = re.compile("[\u0000-\u001f\u007f-\u009f​-‏  ‪-‮⁦-⁩�
 # what a relay adds on delivery, outside the sender's signed bytes (§3.2, §12.3)
 RELAY_ADDED = ("envelope", "via", "relay", "seq")
 REVS_KEEP = 2000  # items whose highest rev is remembered
+ASK_POST_TIMEOUT = 5  # seconds `orch ask` waits for the relay; a question that did not go waits in the outbox
 
 
 # ---- what the relay serves ---------------------------------------------------------------------------------
@@ -574,6 +575,24 @@ def from_relay(root: Path) -> dict[str, str]:
     }
 
 
+def question_labels(root: Path) -> dict[tuple[str, str], str]:
+    """{(ticket id, question id): label} of the questions this workspace sent whose state so far is only the
+    relay's (§12.4): a device answered, the relay settled it, and this workspace has not checked it yet. Views
+    show the label ("Answered on the phone · from the relay") until the owner's own state replaces it."""
+    pending = from_relay(root)
+    if not pending:
+        return {}
+    from orch import relay
+
+    asked = net.read_json(relay._asked_path(root), {})
+    out = {}
+    for of, text in pending.items():
+        a = asked.get(of) if isinstance(asked, dict) else None
+        if isinstance(a, dict) and isinstance(a.get("ticket"), str) and isinstance(a.get("question_id"), str):
+            out[(a["ticket"], a["question_id"])] = text
+    return out
+
+
 def _own(root: Path) -> str | None:
     try:
         w = net.load_service(root, "relay").get("workspace")
@@ -741,22 +760,11 @@ def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
 
 def checked_decision(root: Path, m: dict) -> str | None:
     """A device's v2 decision on a command: None when its signature checks with a key accepted here, or when
-    the relay does not serve §12 yet (today's phones do not sign it); else the note, and the command's owner
-    state says why it did not run (§12.3: an Allow runs nothing without this check)."""
+    the relay does not serve §12 yet (today's phones do not sign it); else why not (§12.3: an Allow runs
+    nothing without this check; commands.decide then refuses the command and tells the devices)."""
     if not serves(root):
         return None
     why = device_signature(root, m)
     if why == "ok":
         return None
-    of = str(m.get("reply_to") or "")
-    if _MID.fullmatch(of):
-        owner_state(
-            root,
-            of,
-            "refused",
-            "orch",
-            CHECK_FAILED,
-            m.get("chat"),
-            m.get("ticket") if isinstance(m.get("ticket"), dict) else None,
-        )
     return f"a decision that is not used: {CHECK_FAILED.lower()} ({why})"

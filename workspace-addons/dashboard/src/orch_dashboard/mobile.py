@@ -400,3 +400,19 @@ def mark_chat_history(t: dict) -> None:
     for e in t["history"]:
         if is_chat_entry(e):
             e["in_chat"] = True
+
+
+def settled_labels(root: Path | None, tid: str) -> dict[str, str]:
+    """{question id: label} for a ticket's questions a device answered and the relay settled, before this
+    workspace checked the answer itself (message-standard.md §12.4: "Answered on the phone · from the relay").
+    Empty with an older core or no relay add-on."""
+    if root is None:
+        return {}
+    try:
+        from orch import onesend
+    except ImportError:
+        return {}
+    try:
+        return {qid: text for (t, qid), text in onesend.question_labels(root).items() if t == tid}
+    except Exception:  # noqa: BLE001 - a label is extra: never fails the page
+        return {}
