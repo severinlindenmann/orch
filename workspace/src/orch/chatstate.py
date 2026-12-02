@@ -143,7 +143,7 @@ def sync(root: Path, now: float | None = None) -> list[str]:
                     done[tid] = n
                     continue
                 try:
-                    relay._api(root, "POST", "/v1/messages", _read_msg(own, t, n))
+                    relay.post_v2(root, _read_msg(own, t, n))
                 except Refused as e:
                     status = getattr(e, "status", None)
                     if status is None or status in (408, 429) or (isinstance(status, int) and status >= 500):
