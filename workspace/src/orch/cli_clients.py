@@ -742,7 +742,9 @@ def _add_contacts(rel, common) -> None:
     y = x.add_parser("withdraw", parents=[common], help="take your Accept back (a person only)")
     y.add_argument("peer")
     x.add_parser("refused", parents=[common], help="messages refused as forged or changed")
-    y = x.add_parser("unsigned", parents=[common], help="refuse every unsigned message (this computer only)")
+    y = x.add_parser(
+        "unsigned", parents=[common], help="unsigned messages are refused (on by default; this computer only)"
+    )
     y.add_argument("state", nargs="?", choices=["refuse", "allow", "status"], default="status")
 
 
@@ -755,6 +757,10 @@ _STATE_WORDS = {
     "withdrawn": "Withdrawn",
     "changed": "Changed",
 }
+
+
+# an old peer's unsigned message (ORCH-2764): plain words, and what to do
+_UNSIGNED = "unsigned refused: it needs an orch update"
 
 
 def run_contacts(args, root: Path, out) -> None:
@@ -788,13 +794,18 @@ def run_contacts(args, root: Path, out) -> None:
         out(
             args,
             {"items": items},
-            "\n".join(f"{i['at']}  {i['from']}  {i['code']}" for i in items) or "None.",
+            "\n".join(
+                f"{i['at']}  {i['from']}  {msgtrust.REFUSED_WORDS.get(i['code'], i['code'])}" for i in items
+            )
+            or "None.",
         )
     else:
         items = msgtrust.contacts(root)
         lines = [
             f"{clean_untrusted(c['name'], 60)}  {c['fingerprint'] or 'no key yet'}  "
-            f"{_STATE_WORDS[c['state']]}" + (f"  ({c['held']} held)" if c["held"] else "")
+            f"{_STATE_WORDS[c['state']]}"
+            + (f"  ({c['held']} held)" if c["held"] else "")
+            + (f"  ({c['unsigned']} {_UNSIGNED})" if c.get("unsigned") else "")
             for c in items
         ]
         out(args, {"items": items}, "\n".join(lines) or "No workspaces yet. Run: orch relay refresh")
@@ -804,12 +815,15 @@ def run_unsigned_switch(args, root: Path, out) -> None:
     from orch import msgtrust
 
     if args.state == "status":
-        on = msgtrust.refuse_unsigned(root)
-        out(
-            args,
-            {"refuse_unsigned": on},
-            "Unsigned messages are refused." if on else "Unsigned messages still let in.",
-        )
+        on, chosen = msgtrust.refuse_unsigned(root), msgtrust.unsigned_choice(root)
+        if chosen is None:
+            text = (
+                "Unsigned messages from workspaces are refused (the default). Phones are let in for now. "
+                "To refuse phones too: orch relay contacts unsigned refuse"
+            )
+        else:
+            text = "Unsigned messages are refused." if on else "Unsigned messages are let in (your choice)."
+        out(args, {"refuse_unsigned": on, "default": chosen is None}, text)
         return
     msgtrust.require_person(
         "changing what this computer lets in", root, tickets.current_actor(getattr(args, "by", None))

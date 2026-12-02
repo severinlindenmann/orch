@@ -175,7 +175,7 @@ gate). Statements are signed exactly like messages (`"orch-sig-v1" 0x00 purpose 
   through as before; a message WITH an envelope is always checked. When the admin turns it on, every message
   without an envelope is refused `422 missing_signature`. Relay-made messages (refresh-hint, webhook, control,
   subscriber answers) never carry an envelope and are not affected. Receivers keep their own local "signed only"
-  setting, which no relay switch can undo.
+  setting, on by default (ORCH-2764, msgsig.md), which no relay switch can undo.
 
 Admin API (admin token; the relay admin page **Signatures** uses it):
 
