@@ -81,11 +81,25 @@ def spec(name: str, root: Path | None = None) -> dict | None:
     return {"fd_env": fd_env, "env": env, "set": dict(sets), "drop": list(drop), "spend": s.get("spend")}
 
 
-def check(root: Path, name: str, credit: dict) -> dict:
-    """The credit as it is kept: three plain strings. Refused (plain words) when asked from inside a helper,
-    the tool cannot start on a key, the name is not a key-store name, or this workspace has no such token.
-    The value is never read here."""
-    check_starter()
+def gateway_spec(name: str, root: Path | None = None) -> dict | None:
+    """The adapter's `gateway` block (gateway.py), checked; None when the tool cannot use a gateway."""
+    from orch import gateway
+
+    try:
+        return gateway.spec(adapters.load(name, root))
+    except Refused:
+        return None
+
+
+def check(root: Path, name: str, credit: dict, picked: bool = False) -> dict:
+    """The credit as it is kept: plain strings ({"account", "key", "why"}, plus "via": "gateway" for a gateway
+    key, gateway.py). Refused (plain words) when asked from inside a helper, the tool cannot start on a key,
+    the name is not a key-store name, or this workspace has no such token or gateway key. The value is never
+    read here.
+    picked: the credit was picked by an add-on's before-start answer (Usage), not named by the caller, so a
+    helper starting a ticket may run on it."""
+    if not picked:
+        check_starter()
     if not isinstance(credit, dict):
         raise Refused("A start on an API key needs the credit's name and its key's name.")
     account = _plain(credit.get("account"), LABEL_MAX)
@@ -95,15 +109,19 @@ def check(root: Path, name: str, credit: dict) -> dict:
         raise Refused("A start on an API key needs the credit's name (as Usage shows it).")
     if not _KEYNAME.match(key):
         raise Refused("A start on an API key needs the name of a key in this workspace's key store.")
-    s = spec(name, root)
-    if s is None or (s["fd_env"] and os.name == "nt"):
-        label = name
-        with contextlib.suppress(Refused):
-            label = adapters.load(name, root)["label"]
-        raise Refused(f"{label} cannot start on an API key here.")
     rows = {r["name"]: r for r in keystore.list_keys(root) if r.get("state") != "shadowed"}
     if key not in rows:
         raise Refused(f"There is no key named {key} in this workspace's key store.")
+    label = name
+    with contextlib.suppress(Refused):
+        label = adapters.load(name, root)["label"]
+    if rows[key].get("type") == "json":  # a gateway key: address, token and model names (gateway.py)
+        if gateway_spec(name, root) is None:
+            raise Refused(f"{label} cannot run through a model gateway here.")
+        return {"account": account, "key": key, "why": why, "via": "gateway"}
+    s = spec(name, root)
+    if s is None or (s["fd_env"] and os.name == "nt"):
+        raise Refused(f"{label} cannot start on an API key here.")
     if rows[key].get("type") != "token":
         raise Refused(f"The key {key} is not stored as a token, so it is not an API key.")
     return {"account": account, "key": key, "why": why}
@@ -199,6 +217,8 @@ class Handoff:
 def handoff(root: Path, run: str, tid: str, name: str, credit: dict, env: dict, program: str) -> Handoff:
     """Read the key and prepare the helper's environment for one turn. Refused when the key cannot be read or
     its use cannot be recorded; then the helper does not start."""
+    if credit.get("via") == "gateway":
+        return _gateway_handoff(root, run, tid, name, credit, env, program)
     s = spec(name, root)
     if s is None:
         raise Refused("This helper cannot start on an API key here.")
@@ -225,6 +245,23 @@ def handoff(root: Path, run: str, tid: str, name: str, credit: dict, env: dict, 
     os.set_inheritable(r, True)
     out[s["fd_env"]] = str(r)
     return Handoff(out, (r,), value, r, w)
+
+
+def _gateway_handoff(
+    root: Path, run: str, tid: str, name: str, credit: dict, env: dict, program: str
+) -> Handoff:
+    """A gateway start: the address, token and model names in the helper process's environment only (the way
+    the gateway's own setup for this tool does it); the wrapper's own environment never holds them."""
+    from orch import gateway
+
+    s = gateway_spec(name, root)
+    if s is None:
+        raise Refused("This helper cannot run through a model gateway here.")
+    _record_use(root, run, tid, credit["key"], program, "env")
+    cfg = gateway.read(root, credit["key"])
+    h = Handoff(gateway.helper_env(s, cfg, env))
+    h.secret = cfg["token"]
+    return h
 
 
 def no_core_dumps() -> None:
@@ -278,8 +315,13 @@ def _num(v) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
 
 
-def turn_spend(name: str, out: str, root: Path | None = None) -> dict:
-    """{"usd": dollars | None (unknown), "tokens": n | None} of one turn, from the helper's own output."""
+def turn_spend(name: str, out: str, root: Path | None = None, credit: dict | None = None) -> dict:
+    """{"usd": dollars | None (unknown), "tokens": n | None} of one turn, from the helper's own output. A
+    gateway start (credit "via": "gateway") counts the tokens of each model at orch's prices (gateway.py)."""
+    if credit and credit.get("via") == "gateway":
+        from orch import gateway
+
+        return gateway.turn_spend(out)
     s = spec(name, root) or {}
     how = s.get("spend")
     if how == "result-cost":  # the turn's last result line says what this process cost

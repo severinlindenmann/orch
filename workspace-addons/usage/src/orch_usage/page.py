@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import computer, routing, share, spread, store, switching, when
+from . import computer, gateway, routing, share, spread, store, switching, when
 from .store import PERIOD_WORDS
 
 HISTORY_DAYS = 30
@@ -296,6 +296,7 @@ def build(data: dict, root: Path) -> dict:
     memory = switching._read(switching.memory_path(root))
     tz, now = when.zone(root), datetime.now(UTC)
     accounts, removed = [], []
+    checks = gateway.last_checks(root)
     for row in data["accounts"]:
         rule = row["rule"]
         if row.get("removed"):  # kept with its rule, amount left and history; the page offers Bring back
@@ -335,6 +336,14 @@ def build(data: dict, root: Path) -> dict:
                 "fetched_at": row.get("fetched_at"),
             }
         )
+        if row.get(
+            "gateway"
+        ):  # a model gateway (ORCH-2795): set up here or not, its last check, its Save item
+            accounts[-1]["gateway"] = {
+                "here": gateway.has_key(root, row),
+                "check": checks.get(row["id"]),
+                "item": gateway.item(row["id"]),
+            }
         acc = accounts[-1]
         # ORCH-1468: one state per account across the page: a ready account Today skips for its limit says so here too
         # ORCH-1837: also the account in use (Today skipped ALTYCA for its limit while Subscriptions said In use now)
@@ -372,6 +381,8 @@ def build(data: dict, root: Path) -> dict:
         # one money limit over every account of a provider (one row per provider with a money account)
         "together": _together(data, accounts),
         "providers": [{"id": p, "label": store.provider_words(p)} for p in store.PROVIDERS],
+        # adding a model gateway (ORCH-2795): the dashboard's Save item and the revision it must match
+        "gateway_new": {"item": gateway.item(None), "revision": gateway.revision(root)},
         "history": history_rows(root),
         "share": share.view(root, data["accounts"]),
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)

@@ -24,6 +24,7 @@ WHY_MAX = 200
 SAY_MAX = 200
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # a key-store name (keystore.NAME_RE)
 
 
 class Wait(Exception):
@@ -112,7 +113,8 @@ def ask(
     agent_given: bool,
     credit: dict | None = None,
 ) -> tuple[dict, list[str]]:
-    """{"agent"?, "model"?, "account"?} to use for this start and the notes to show. Raises Wait.
+    """{"agent"?, "model"?, "account"?, "key"?, "why"?} to use for this start and the notes to show. Raises
+    Wait. "key": the key-store name of the credit the start runs on (an answer's `keyname`, with its account).
     credit: a start on an API key ({"account": label, ...}); the request names it, so an add-on can refuse
     it."""
     from orch import adapters, modelpick
@@ -157,6 +159,10 @@ def ask(
         acc = _clean(ans.get("account"), 64)
         if acc and "account" not in out:
             out["account"] = acc
+            key = ans.get("keyname")
+            if isinstance(key, str) and _KEY.fullmatch(key) and not req.get("credit"):
+                out["key"] = key  # start on this credit (keystart.py checks it; the value is never sent)
+                out["why"] = say
         if say:
             notes.append(say)
     return out, notes
