@@ -91,20 +91,61 @@ if [ -z "${ORCH_HOME:-}" ] && [ "$(cd "$HOME" 2>/dev/null && pwd -P)" != "$(cd "
 else
   "$TOOL_BIN/orch" update --after-install || echo "Note: your add-ons could not be installed again. Run: orch update"
 fi
+# path-begin
+# PATH: offer to put ~/.local/bin on it. The line goes where a command run over ssh (`ssh host orch ...`) reads it
+# too: ~/.profile (login shells) and, for bash, the top of ~/.bashrc, above Ubuntu's early return for
+# non-interactive shells. ORCH_INSTALL_PATH=yes|no answers for a script; with no terminal and no answer it only prints.
 case "$(basename "${SHELL:-sh}")" in
-  zsh)  RC="~/.zshrc";  LINE="export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
-  bash) RC="~/.bashrc"; LINE="export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
-  fish) RC="~/.config/fish/config.fish"; LINE="fish_add_path \$HOME/.local/bin" ;;
-  *)    RC="your shell start file"; LINE="export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
+  zsh)  SH=zsh;  RC="~/.zshrc";  LINE="export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
+  bash) SH=bash; RC="~/.bashrc"; LINE="export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
+  fish) SH=fish; RC="~/.config/fish/config.fish"; LINE="fish_add_path \$HOME/.local/bin" ;;
+  *)    SH=sh;   RC="your shell start file"; LINE="export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
 esac
+MARK="# orch: PATH"
+add_path() {
+  case "$SH" in
+    bash)
+      touch "$HOME/.profile" "$HOME/.bashrc"
+      grep -q "$MARK" "$HOME/.profile" || printf '\n%s\n%s\n' "$MARK" "$LINE" >> "$HOME/.profile"
+      if ! grep -q "$MARK" "$HOME/.bashrc"; then
+        { printf '%s\n%s\n' "$MARK" "$LINE"; cat "$HOME/.bashrc"; } > "$HOME/.bashrc.orch-new" \
+          && cat "$HOME/.bashrc.orch-new" > "$HOME/.bashrc"; rm -f "$HOME/.bashrc.orch-new"
+      fi ;;
+    zsh)
+      touch "$HOME/.zshenv"
+      grep -q "$MARK" "$HOME/.zshenv" || printf '\n%s\n%s\n' "$MARK" "$LINE" >> "$HOME/.zshenv" ;;
+    fish)
+      mkdir -p "$HOME/.config/fish"; touch "$HOME/.config/fish/config.fish"
+      grep -q "$MARK" "$HOME/.config/fish/config.fish" || printf '\n%s\n%s\n' "$MARK" "$LINE" >> "$HOME/.config/fish/config.fish" ;;
+    *) return 1 ;;
+  esac
+}
 echo "orch is installed."
+PATH_DONE=no
 case ":$ORIG_PATH:" in
-  *":$BIN:"*) echo "Open a new terminal, go to your project folder and run one of these:" ;;
+  *":$BIN:"*) PATH_DONE=ok ;;
+  *)
+    ANSWER="${ORCH_INSTALL_PATH:-}"
+    if [ -z "$ANSWER" ] && [ "$SH" != sh ] && [ -r /dev/tty ] && [ -t 1 ]; then
+      printf "Add orch to your PATH, also for ssh commands (changes your shell start files)? [Y/n] "
+      read -r ANSWER </dev/tty || ANSWER=n
+      [ -n "$ANSWER" ] || ANSWER=yes
+    fi
+    case "$ANSWER" in
+      y|Y|yes|YES) if add_path; then PATH_DONE=yes; fi ;;
+    esac ;;
+esac
+case "$PATH_DONE" in
+  ok) echo "Open a new terminal, go to your project folder and run one of these:" ;;
+  yes) echo "orch is on your PATH (also for ssh commands). Open a new terminal, go to your project folder and run one of these:" ;;
   *)
     echo "Add this line to $RC, then open a new terminal:"
     echo "  $LINE"
+    echo "For commands run over ssh (ssh host orch ...) the line must also be in ~/.profile, and on Ubuntu"
+    echo "above the early 'return' for non-interactive shells at the top of ~/.bashrc; otherwise they will not find orch."
     echo "Then go to your project folder and run one of these:"
     ;;
 esac
+# path-end
 echo "  orch init                  local tickets: enough to start"
 echo "  orch init --recommended    the same, plus the dashboard (optional; asks first)"
