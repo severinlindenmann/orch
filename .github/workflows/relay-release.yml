@@ -1,0 +1,80 @@
+name: relay-release
+on:
+  push:
+    tags: ['relay-v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: relay-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: relay
+      - name: Identify build and check tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("relay/Cargo.toml", "rb"))["package"]["version"])')
+          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "relay-v$version" ]; then
+            echo 'Relay tag must match relay/Cargo.toml; update the package version before tagging.' >&2
+            exit 1
+          fi
+          echo "ORCH_RELEASE=$(git rev-parse --short=8 HEAD)" >> "$GITHUB_ENV"
+          echo "RELAY_TAG=relay-v$version" >> "$GITHUB_ENV"
+      - name: Check version and build
+        working-directory: relay
+        run: |
+          cargo test --locked --test cli help_and_version_print_and_never_start_a_server
+          cargo build --locked --release
+          test "$(target/release/orch-relay --version)" = "orch-relay ${RELAY_TAG#relay-v} ($ORCH_RELEASE)"
+      - name: Package binary and deploy folder
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: sh relay/deploy/package-release.sh relay/target/release/orch-relay "$ARCH" "$RELAY_TAG" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relay-release-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+  release:
+    # Manual branch runs validate packaging without publishing an unmerged release.
+    if: startsWith(github.ref, 'refs/tags/relay-v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: relay-release-*
+          path: dist
+      - name: Publish downloadable assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir assets
+          cp dist/relay-release-x86_64/* assets/
+          cp dist/relay-release-aarch64/orch-relay-linux-aarch64* assets/
+          gh release create "$TAG" assets/* --verify-tag --latest=false \
+            --title "orch relay ${TAG#relay-v}" \
+            --notes "Linux relay binaries and SHA-256 checksums. Download relay-deploy-$TAG.tar.gz for the deploy folder and fresh-server instructions in deploy/INSTALL.md. Each binary reports its source commit with --version."

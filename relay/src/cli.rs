@@ -7,6 +7,14 @@ use std::path::{Path, PathBuf};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub fn version_text() -> String {
+    format!(
+        "orch-relay {} ({})",
+        VERSION,
+        option_env!("ORCH_RELEASE").unwrap_or("dev")
+    )
+}
+
 pub const HELP: &str = "\
 orch-relay: the orch relay server (messages between workspaces and phones).
 
