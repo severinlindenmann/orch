@@ -1,6 +1,7 @@
-"""ORCH-2929: an `orch` command imports only the modules it runs (R8.3: local CLI under 300 ms; a 2-core Windows
-laptop paid ~480 ms for 351 modules on every command). Two parts: the tables in cli.py that route a command to
-its own module stay true, and a regression check on what `import orch.cli` and an everyday command load."""
+"""ORCH-2929: an `orch` command imports only the modules it runs (R8.3: local CLI under 300 ms; a 2-core
+Windows laptop paid ~480 ms for 351 modules on every command). Two parts: the tables in cli.py that route a
+command to its own module stay true, and a regression check on what `import orch.cli` and an everyday command
+load."""
 
 import argparse
 import importlib
@@ -22,7 +23,10 @@ COMMAND_BUDGET = {  # orch modules really loaded by the whole command (today 18 
     ("check", "add", "1", "x"): 60,
 }
 # Never loaded by an everyday local command: the relay and publish clients, crypto, web servers
-HEAVY = ("cryptography", "orch.publish", "orch.relay", "orch.cli_clients", "orch.chat", "http.server", "jsonschema")
+HEAVY = (
+    *("cryptography", "jsonschema", "http.server"),
+    *("orch.publish", "orch.relay", "orch.cli_clients", "orch.chat"),
+)
 
 
 def _full_tree() -> dict:
