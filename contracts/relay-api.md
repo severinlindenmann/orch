@@ -896,10 +896,11 @@ relay stores the row once and fans it out as a read view (§12.1, §12.2). A mes
 
 **As built (ORCH-2829, ORCH-2830).** Details the table leaves open:
 
-- **Device signature.** The signed bytes of a `POST /v1/feed/messages` write are the `orch.msg/2` message itself, as
-  JSON, without `envelope`. The envelope is the msgsig.md one (purpose `msg`, `key_id` of the key the device sent at
-  pairing); the bytes are read strictly (msgsig.md) and must say exactly what the request says (else
-  `422 signed_mismatch`). The v1 field rules of msgsig.md (`type`, `origin`, …) are for v1 messages and do not apply.
+- **Device signature.** A `POST /v1/feed/messages` write is signed like a workspace's `orch.msg/2` (msgsig.md,
+  ORCH-2743): the signed bytes are the message itself without `envelope`, purpose `msg`, checked with the key the
+  device sent at pairing, and must say exactly what the request says (else `422 signed_mismatch`). Any other
+  signature refusal is `422 bad_signature`; the same id with other signed bytes is `409`. A workspace's envelope on
+  a message to `person` or a chat is checked and handed on as on the other v2 routes.
   The stored write keeps the envelope, so the owner's inbox gets it for its re-check; `via` = `{by: phone|browser,
   person: "human:<device id>", verified: true}`.
 - **Other device writes** (a note, a command, a Take back) on `/v1/feed/messages` follow the rules of
