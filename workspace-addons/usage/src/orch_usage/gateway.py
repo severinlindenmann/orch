@@ -181,6 +181,7 @@ def setup(
             kinds=kinds,
             limit=limit,
             first=first,
+            workspace=store.workspace_id(root),  # its key is in this workspace's key store (ORCH-2746)
         )
         a["gateway"]["keyname"] = keyname(a["id"])
         save_key(root, a["gateway"]["keyname"], url, token, mods)
