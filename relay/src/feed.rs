@@ -989,8 +989,15 @@ fn page(
             } else {
                 &m.from
             };
-            json!({"cursor": encode_cursor(m.seq), "workspace_name": store::ws_name(c, peer),
-                "message": msg_json(key, m)})
+            let mut it = json!({"cursor": encode_cursor(m.seq), "workspace_name": store::ws_name(c, peer),
+                "message": msg_json(key, m)});
+            // who sent it, so a card says who asks even when that workspace is not on the device's list (ORCH-2854)
+            if !fanout::is_device(&m.from) {
+                if let Some(n) = store::ws_name(c, &m.from) {
+                    it["from_name"] = n.into();
+                }
+            }
+            it
         })
         .collect();
     Ok((items, next, more))

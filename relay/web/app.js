@@ -163,6 +163,7 @@
     if (F.ids.has(m.id)) return;
     F.ids.add(m.id);
     m.workspace_name = it.workspace_name;
+    if (typeof it.from_name === 'string' && it.from_name) m.from_name = it.from_name; // who sent it (ORCH-2854)
     const s = m.state || {};
     if (m.kind === 'state' && m.subtype === 'item' && s.of) {
       if (!F.states.has(s.of)) F.states.set(s.of, []);
@@ -293,7 +294,8 @@
   function senderName(m) {
     if (isDev(m.from)) return m.via && m.via.by === 'browser' ? 'A browser of yours' : 'Your phone';
     const w = wsById(m.from);
-    return w ? w.name : 'Another workspace';
+    // the relay names the sender even when it is not on this browser's list; an older relay does not
+    return w ? w.name : m.from_name || 'Another workspace';
   }
   function commandCard(m) {
     const st = itemState(m.id), open = RANK[st.value] < 2 && cardOpen(m), c = m.command || {}, who = senderName(m);
