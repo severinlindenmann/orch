@@ -25,7 +25,7 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 | text with `body.taken_back` | as text, plus the rules in "Question taken back" (a workspace tells the phones one of its questions was taken back; the relay checks `reply_to`, `to`, `ticket`, the fixed text and that no answer exists; never from a group, a phone or another workspace) |
 | question with `body.digest` / `card` / `card_files` | as question, plus the rules in "Review cards on the phone" (card size, file blobs uploaded by the sender, sizes and hashes, indexes) |
 | text (phone fields) | `body.client_id`, `attachments`, `voice`, `location` and `feedback` are set only by the relay on the texts it builds for `POST /v1/phone/send`; a workspace text with any of them → `422 invalid` |
-| text, question | to a workspace: pair rule `text` from → to. `to: "ph_…"`: that phone is paired (signed in) and the sender is on its list, else `403 not_allowed` ("That phone is not paired with <name>. In the relay admin, open Phones and tick <name> …"). `to: "phones"` = every paired phone with the sender on its list (none = stored, reaches nobody). Only text and questions go to phones |
+| text, question | to a workspace: pair rule `text` from → to. `to: "ph_…"`: that phone is paired (signed in) and the sender is on its list, else `403 not_allowed` naming the phone and why (`The phone "<name>" (ph_…) is not paired with <name>. In the relay admin, open Phones and tick <name> …`; signed out, removed or unknown: **Silent phones and workspaces**). A workspace unlinked for silence takes nothing: `403 not_allowed`. `to: "phones"` = every paired phone with the sender on its list (none = stored, reaches nobody). Only text and questions go to phones |
 | answer | `reply_to` is a `question` that `to` sent to `from` (questions to `phones` / `ph_…` are answered by phones only, `POST /v1/phone/answer`). `ticket` (absent when the question has none: a ticket proposal) and `question_id` are copied from that question, not trusted from the sender |
 | file | pair rule `files`, and the blob was uploaded by the sender; `size` and `sha256` must match the stored blob |
 | delegate / start | pair rule `delegate` / `start`. The relay does **not** check the allow; the receiver does (local-files.md) |
@@ -327,6 +327,37 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 | GET | `/v1/phone/settings` | – | `{speak, swiss_german, tts_cap_usd, tts_used_usd_month, mute_all_until, group_mutes}` (`mute_all_until`: `null`, a time or `"forever"`; `group_mutes`: the ACTIVE group mutes `[{host, id, muted_until}]`; both absent from an older relay = off/none). Defaults: `auto`, `false`, `10`. `tts_used_usd_month` = read-aloud cost of this phone in the current calendar month (UTC) |
 | PATCH | `/v1/phone/settings` | `{speak?: auto\|always\|never, swiss_german?: bool, tts_cap_usd?: 0..100, mute_all_until?: <time> \| null \| "forever", msg?: {versions, actions?}}` (at least one; `msg`: what the phone reads, **Phones read v2**) | `200` the settings as for GET. A bad value → `422 invalid`; unknown fields are ignored (common.md) |
 | POST | `/v1/phone/invitations/redeem` | `{code}` (phone auth) | `200 {workspaces: [{id, name}]}` = the invitation's workspaces, now all on this phone's list (ones already there stay). The code comes from the same `orch://pair?relay=…&code=pc_…` link or QR as pairing and works once: unknown → `404 not_found`, used or expired → `410 gone` (also an invitation of the other kind: a phone never redeems a browser's invitation, nor back). The phone entry the admin made with that invitation is removed (it was never paired); the added workspaces get a refresh-hint. At most 10 calls a minute per phone, else `429 rate_limited` |
+
+## Silent phones and workspaces (ORCH-2798)
+
+Owner decision (2 Dec): phones, browsers and workspaces come and go. The relay removes what stays silent, by its own
+rule at runtime (no one deletes anything by hand):
+
+- **Contact** = any signed-in call (a phone's or browser's API call, a workspace's API call or heartbeat). It sets
+  `last_seen` and clears a warning.
+- **Limits** are relay settings: phones and browsers `phone_days` (default **7**), workspaces `workspace_days` (default
+  **30**), each 1 to 365 (`GET/PUT /admin/api/idle-limits`).
+- **Warning first**: `min(3 days, limit / 2)` before the limit the relay marks it warned (`idle_warning: true`), sends a
+  push to a phone that has one (`{"aps": {"alert": {"title": "<phone name>", "body": "No contact for a while. Open orch
+  before <date> or this phone is removed and must be paired again."}}, "type": "idle_warning", "phone", "idle_until"}`)
+  and a refresh-hint to the workspaces that list it (phone) or are connected to it (workspace), so their dashboards and
+  `orch relay status` show the warning. Nothing is ever removed less than the full warning time after the warning, so a
+  relay that turns this on (or was down) never removes a long-silent phone or workspace at once.
+- **Phone or browser removed**: its row, pair codes and mutes go (as the admin's Remove does). Its token gets `401`; it
+  must be paired again with a new code (relay admin > Phones). A send to it is refused `403 not_allowed`, naming it:
+  `The phone "<name>" (ph_…) was removed after <n> days without contact, so nothing is kept for it. Pair it again …`
+  (the relay remembers a removed phone's name for 90 days, `removed_devices`; the admin's Remove says "was removed in
+  the relay admin").
+- **Workspace unlinked**: its token stops working (`401`), `unlinked_at` is set; name, rules and history stay. It is not
+  listed in any directory, and every message to it (workspace v1/v2, phone send) is refused `403 not_allowed`
+  (`<name> was unlinked from the relay …`). The admin's **Replace access key** (`POST /admin/api/workspaces/<id>/token`)
+  links it again; the limit then counts from that moment.
+- **Fields** (admin `GET /admin/api/phones` and `/admin/api/workspaces` items, and the directory cards in
+  `/v1/refresh` → `workspaces.workspaces[]` and `workspaces.phones[]`; workspaces.schema.json): `last_contact` (time or
+  null), `idle_until` (when it is removed/unlinked unless it makes contact; null once unlinked), `days_left` (whole days,
+  rounded up), `idle_warning` (bool); workspaces also `unlinked_at` (time or null). Older peers ignore them.
+- **Refusals name the phone** (ORCH-2797): a send to a `ph_…` that does not reach the sender says which phone (name and
+  id) and why: not paired with the sender, signed out, removed (idle or by the admin), or unknown.
 
 ## Mobile mode
 
@@ -809,6 +840,7 @@ Auth: `X-Orch-Admin: <admin token>` (file `/etc/orch-relay/admin-token`); the po
 | GET | `/admin` | – | Portal HTML |
 | GET / POST | `/admin/api/workspaces` | POST: `{name, description, tags: [], icon?, color?, group?: "grp_…", new_group?: "<name>"}` (at most one of `group` / `new_group`; `icon`/`color` given → `look_by = admin`) | list of `{id, name, description, tags, description_by, tags_by, icon, color, look_by, online, last_seen, unread, pending, group}` (`last_seen` null until the workspace first calls; `pending` as in whoami, or `null`; `group` = `grp_…` or `null`) / `201 {id, token, prompt, group, shared?}`. With `group` (an existing group) or `new_group` (creates a group with the defaults of `POST /admin/api/groups`), the workspace joins it and gets the group's tools at once (see Groups); `shared` = `{skills, mcp, credentials}` counts it got. Unknown group or both fields → `422`, a taken `new_group` name → `409`; nothing is created then. Without either, the workspace is in no group and gets no tools (the admin portal always sends one) |
 | PATCH | `/admin/api/workspaces/<id>` | `{name?, description?, tags?, icon?, color?, group?: "grp_…"}` | `200` (shows up in the next refresh). Admin-set description/tags are marked `description_by` / `tags_by` = `admin`. `icon`/`color`: only while `look_by` is `null` or `admin` (sets `look_by = admin`); once the workspace sent its own look (`look_by = workspace`) → `409 conflict` ("This workspace chooses its own icon.") and nothing in the body is stored (check and write in one transaction; a new token keeps the look and `look_by`); bad value → `422` (vectors/look-v1.json `admin_patch`). `group` moves it to that group (unknown → `422`): it gets the new group's tools and keeps the ones it has |
+| GET / PUT | `/admin/api/idle-limits` | PUT: `{phone_days?, workspace_days?}` (whole days 1 to 365) | `{phone_days, workspace_days, phone_warn_days, workspace_warn_days}` (defaults 7 and 30; **Silent phones and workspaces**). Bad value → `422 invalid` |
 | GET / POST | `/admin/api/groups` | POST: `{name, colour?, defaults?: {skills?, mcp?, credentials?}, talk?}` | `{items: [group]}` by name / `201 group`. group = `{id: "grp_…", name, colour, defaults: {skills, mcp, credentials}, talk, members: [ws…], gives: {skills, mcp, credentials}}`. `name`: one line of plain text (description rule), 1–40 characters, unique ignoring case (else `409 conflict`). `colour`: one of `teal, violet, amber, blue, pink`; left out = the one used least. `defaults` (each `true` when left out) = the kinds of shared tools members get; `talk` (default `true`) = members may send each other messages and files. `gives` = how many shared items of each kind a member gets now |
 | PATCH | `/admin/api/groups/<id>` | `{name?, colour?, defaults?: {…}, talk?}` | `200 group`. A default kind turned on is given to the current members at once: turning a default on grants all items of that kind, including any the admin took away from a member before; turned off takes nothing away. `404` unknown group |
 | DELETE | `/admin/api/groups/<id>` | – | `204`. Members stay, keep their tools and are in no group |

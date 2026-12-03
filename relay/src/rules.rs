@@ -124,10 +124,7 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
             }
             // A phone is reachable when the admin paired it with the sender (relay admin > Phones).
             if to != "phones" && !store::phone_reaches(c, &to, sender) {
-                let from_name = store::ws_name(c, sender).unwrap_or_default();
-                return Err(not_allowed(format!(
-                    "That phone is not paired with {from_name}. In the relay admin, open Phones and tick {from_name} for this phone (or add the phone there), then run `orch relay refresh`."
-                )));
+                return Err(not_allowed(crate::idle::phone_refusal(c, &to, sender)));
             }
         } else if valid_id(&to, "ws_", 10) {
             // Unknown id and "not connected" answer the same, so a workspace this one has no
@@ -138,6 +135,9 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
             let Some(to_name) = to_name else {
                 return Err(not_found(NO_REACHABLE));
             };
+            if crate::idle::unlinked(c, &to) {
+                return Err(not_allowed(crate::idle::unlinked_refusal(c, &to)));
+            }
             let ok = store::rule_flags(c, sender, &to).is_some_and(|f| f[idx]);
             if !ok {
                 let from_name = store::ws_name(c, sender).unwrap_or_default();
@@ -278,10 +278,7 @@ fn check_proposal_result(c: &Connection, key: &Key, sender: &str, msg: &Value) -
     }
     if to != "phones" {
         if !store::phone_reaches(c, to, sender) {
-            let from_name = store::ws_name(c, sender).unwrap_or_default();
-            return Err(not_allowed(format!(
-                "That phone is not paired with {from_name}. In the relay admin, open Phones and tick {from_name} for this phone (or add the phone there), then run `orch relay refresh`."
-            )));
+            return Err(not_allowed(crate::idle::phone_refusal(c, to, sender)));
         }
         let answered = c
             .query_row(
