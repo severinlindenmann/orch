@@ -277,16 +277,26 @@ async fn start_and_check(
         env: Vec::new(),
         env_file: None,
     };
-    spec.env = crate::appenv::for_process(&st.cfg, name);
-    if crate::runner::sandboxed() || container_mode() {
-        // systemd / the engine client read the values from a private file: none on a command line,
-        // and none in the engine client's own environment (where a name could change its settings)
-        spec.env_file = crate::appenv::write_env_file(&st.cfg, name, &spec.env, container_mode())
-            .map_err(|_| StartFail {
-            ended: false,
-            log: "The app's variables could not be prepared.".into(),
-        })?;
-    }
+    spec.env = crate::appenv::for_process(&st.cfg, name).map_err(|e| StartFail {
+        ended: false,
+        log: e,
+    })?;
+    // systemd / the engine client read the values from a private file: none on a command line, and none in
+    // the engine client's own environment (where a name could change its settings). ORCH-2590: the file of
+    // this start only, held until this function returns (any outcome) and then removed: no plain value stays
+    // on disk while the app runs
+    let _env_file = if crate::runner::sandboxed() || container_mode() {
+        let f = crate::appenv::write_env_file(&st.cfg, name, &spec.env, container_mode()).map_err(
+            |_| StartFail {
+                ended: false,
+                log: "The app's variables could not be prepared.".into(),
+            },
+        )?;
+        spec.env_file = f.as_ref().map(|f| f.path().to_path_buf());
+        f
+    } else {
+        None
+    };
     st.runner.spawn(key, &spec).await.map_err(|e| StartFail {
         ended: false,
         log: e.to_string(),
@@ -634,6 +644,7 @@ async fn deploy_inner(
     Ok(json!({
         "name": name,
         "url": app_url(st, &m.reach, name, &w.id),
+        "stable_url": stable_url(st, &row),
         "status": "running",
         "expires_at": expires_at,
         "view_token": view_token,
@@ -740,19 +751,36 @@ fn app_url(st: &State, reach: &str, name: &str, workspace: &str) -> String {
     format!("{base}/a/{name}")
 }
 
+/// ORCH-2638: the stable `~<cap>` address of an open private-network app, where its pages, phones and scripts
+/// reach it directly (the plain address only redirects a GET there). Other apps have none.
+fn stable_url(st: &State, a: &AppRow) -> Option<String> {
+    if !(a.public && a.reach == "private") {
+        return None;
+    }
+    let base = st.cfg.private_url.as_ref()?;
+    Some(format!("{base}/a/{}/~{}/", a.name, app_cap(st, a)?))
+}
+
 pub fn app_json(st: &State, a: &AppRow) -> Value {
     json!({
         "name": a.name, "stack": a.stack, "store": a.store, "public": a.public,
         "reach": a.reach, "auth": !a.public,
         "status": status_of(st, a), "awake": is_awake(st, a), "url": app_url(st, &a.reach, &a.name, &a.workspace),
+        "stable_url": stable_url(st, a),
         "expires_at": a.expires_at, "updated_at": a.updated_at,
     })
 }
 
 /// The app's own variables (ORCH-2484): names and set times only, never values.
-pub fn env_names(st: &State, name: &str) -> Value {
-    let v = crate::appenv::load(&st.cfg, name);
-    json!({"name": name, "vars": crate::appenv::names(&v)})
+pub fn env_names(st: &State, name: &str) -> ApiResult<Value> {
+    let v = crate::appenv::load(&st.cfg, name).map_err(env_unreadable)?;
+    Ok(json!({"name": name, "vars": crate::appenv::names(&v)}))
+}
+
+/// The variables of an app cannot be opened (no key, another key, a broken file): the plain sentence, no value.
+fn env_unreadable(e: String) -> ApiError {
+    tracing::error!("app variables of an app cannot be read: {e}");
+    ApiError::new(500, "env_unreadable", e)
 }
 
 /// Sets and removes variables in one go (all or nothing), then restarts a running app so it sees them.
@@ -770,7 +798,12 @@ pub async fn env_change(
     let a = db::get_app(&st.db.lock().unwrap(), name)?
         .filter(|a| a.workspace == w.id)
         .ok_or_else(|| ApiError::not_found("No such app."))?;
-    let mut v = crate::appenv::load(&st.cfg, name);
+    // a file that cannot be opened any more (lost key) is only ever replaced as a whole, never merged into
+    let mut v = match crate::appenv::load(&st.cfg, name) {
+        Ok(v) => v,
+        Err(_) if replace => crate::appenv::Vars::default(),
+        Err(e) => return Err(env_unreadable(e)),
+    };
     crate::appenv::change(&mut v, set, unset, replace, &util::now()).map_err(ApiError::invalid)?;
     crate::appenv::save(&st.cfg, name, &v)
         .map_err(|_| ApiError::internal("The variables could not be saved."))?;

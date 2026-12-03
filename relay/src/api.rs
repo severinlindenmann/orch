@@ -452,7 +452,11 @@ async fn post_message_v2(
         match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
             crate::msgv2::Out::V2(m) => {
                 store::insert_message(&c, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
-                (m, false)
+                // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
+                match crate::msgv2::push_form(&m) {
+                    Some(q) => (q, true),
+                    None => (m, false),
+                }
             }
             crate::msgv2::Out::V1(v1) => {
                 rules::validate_schema(&v1).map_err(invalid)?;

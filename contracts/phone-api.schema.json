@@ -171,7 +171,8 @@
         "tts_cap_usd": { "type": "number", "minimum": 0, "maximum": 100 },
         "tts_used_usd_month": { "type": "number", "minimum": 0 },
         "mute_all_until": { "$ref": "#/$defs/muted_until", "description": "Mute all: no push of any kind to this phone while \"forever\" or in the future. Absent from an older relay = off." },
-        "group_mutes": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/group_mute" }, "description": "Active group mutes of this phone (expired ones are not listed). Absent from an older relay = none." }
+        "group_mutes": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/group_mute" }, "description": "Active group mutes of this phone (expired ones are not listed). Absent from an older relay = none." },
+        "msg": { "$ref": "#/$defs/msg_caps", "description": "What this phone told the relay it reads (ORCH-2622). Absent from an older relay = the relay does not take it; the phone then gets v1 only." }
       }
     },
     "group_mute": {
@@ -195,12 +196,22 @@
       }
     },
     "settings_patch_request": {
-      "type": "object", "anyOf": [{ "required": ["speak"] }, { "required": ["swiss_german"] }, { "required": ["tts_cap_usd"] }, { "required": ["mute_all_until"] }],
+      "type": "object", "anyOf": [{ "required": ["speak"] }, { "required": ["swiss_german"] }, { "required": ["tts_cap_usd"] }, { "required": ["mute_all_until"] }, { "required": ["msg"] }],
       "properties": {
         "mute_all_until": { "$ref": "#/$defs/muted_until" },
+        "msg": { "$ref": "#/$defs/msg_caps" },
         "speak": { "enum": ["auto", "always", "never"] },
         "swiss_german": { "type": "boolean" },
         "tts_cap_usd": { "type": "number", "minimum": 0, "maximum": 100 }
+      }
+    },
+
+    "msg_caps": {
+      "description": "What this phone reads (message-standard.md 7.2): the message versions and the v2 actions. Sent with pairing and with PATCH /v1/phone/settings; the relay answers with the stored value. Without it the phone gets v1 only.",
+      "type": "object", "required": ["versions"], "additionalProperties": false,
+      "properties": {
+        "versions": { "type": "array", "minItems": 1, "items": { "enum": [1, 2] } },
+        "actions": { "type": "array", "items": { "enum": ["message", "files", "request", "open_chat", "make_ticket", "start_ticket"] } }
       }
     },
 

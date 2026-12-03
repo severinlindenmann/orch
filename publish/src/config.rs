@@ -12,6 +12,9 @@ pub struct Config {
     pub default_days: i64,
     pub max_days: i64,
     pub admin_token: String,
+    /// The key that seals the apps' own variables at rest (ORCH-2590): `ORCH_PUBLISH_ENV_KEY_FILE`, default
+    /// `<data dir>/app-env.key`, made on first use.
+    pub env_key_file: PathBuf,
     pub port_lo: u16,
     pub port_hi: u16,
     pub health_secs: u64,
@@ -113,6 +116,7 @@ impl Config {
     pub fn new(data_dir: PathBuf, admin_token: String) -> Self {
         Config {
             apps_dir: data_dir.join("apps"),
+            env_key_file: data_dir.join("app-env.key"),
             data_dir,
             public_url: "https://publish.severin.io".into(),
             private_listen: None,
@@ -148,6 +152,9 @@ impl Config {
         let mut c = Config::new(data_dir, token);
         if let Some(a) = var("APPS_DIR") {
             c.apps_dir = PathBuf::from(a);
+        }
+        if let Some(k) = var("ENV_KEY_FILE").filter(|k| !k.trim().is_empty()) {
+            c.env_key_file = PathBuf::from(k.trim());
         }
         c.public_url = var("PUBLIC_ORIGIN")
             .or_else(|| var("PUBLIC_URL"))

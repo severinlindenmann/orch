@@ -32,6 +32,7 @@ _RX = [
     # Google API key, Hugging Face, npm, PyPI, SendGrid, DigitalOcean
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}|\bhf_[A-Za-z0-9]{30,}|\bnpm_[A-Za-z0-9]{36}"),
     re.compile(r"\bpypi-AgE[A-Za-z0-9_-]{50,}|\bSG\.[\w-]{22}\.[\w-]{43}|\bdop_v1_[a-f0-9]{64}"),
+    re.compile(r"\bdapi[a-f0-9]{32}(?:-\d+)?\b"),  # Databricks personal access token (ORCH-2795)
     # user:password@ in any URL (postgres://u:p@db, https://bob:pw@git...): one start per scheme run, the user
     # part possessive and without `:`, the password part stops at the last `@` before the path (linear)
     re.compile(r"(?i)(?<![\w+.-])[a-z][a-z0-9+.-]*+://[^\s/?#@:]*+:[^\s/?#]*@"),
@@ -43,7 +44,7 @@ _RX = [
 
 KINDS = [
     "private-key", "orch-token", "api-key", "github-token", "gitlab-or-slack-token", "aws-key", "jwt",
-    "bearer-token", "api-token", "api-token", "password-in-url", "webhook-token",
+    "bearer-token", "api-token", "api-token", "api-token", "password-in-url", "webhook-token",
 ]  # fmt: skip
 assert len(KINDS) == len(_RX)
 PATTERNS = list(zip(KINDS, _RX, strict=True))  # (kind, compiled pattern)
@@ -784,9 +785,12 @@ def _literal(
     if lenient:
         if any(_random_piece(c) for c in _strings(value)):
             return True  # a random-looking literal anywhere after the name, as before (also `/* , */ "x9.."`)
-        if value.lstrip().startswith("="):
-            return False  # e.key === 'ArrowRight', authStep == 'code': a comparison with a plain word
         value = _expr(value)
+        if value.lstrip().startswith("="):  # e.key === 'ArrowRight', authStep == 'code': a comparison
+            # after a password or token name the compared literal is judged as an assigned one (ORCH-2597)
+            return _strong_name(name) and any(
+                c.strip() and _secret_text(c, name, test) for c in _strings(value)[:1]
+            )
     again = {"name": name, "test": test, "lenient": lenient}
     if typed and (m := _TYPED_VALUE.match(value)) is not None and _literal(value[m.end() :], False, **again):
         return True

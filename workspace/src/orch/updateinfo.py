@@ -83,9 +83,8 @@ def _plain(title: str) -> str:
     return (t[:1].upper() + t[1:])[:100]
 
 
-def changes_from(messages: list[str]) -> list[str]:
-    """Plain lines (newest first) from the merged pull requests in these commit messages (newest first):
-    the first MAX_LINES titles, then 'and N more'. Release merges are not a change of their own."""
+def _pr_titles(messages: list[str]) -> list[str]:
+    """The plain titles of the merged pull requests in these commit messages, each once."""
     titles = []
     for m in messages:
         hit = PR_MERGE.match(m or "")
@@ -94,6 +93,13 @@ def changes_from(messages: list[str]) -> list[str]:
         t = _plain(hit["title"])
         if t and t not in titles:
             titles.append(t)
+    return titles
+
+
+def changes_from(messages: list[str]) -> list[str]:
+    """Plain lines (newest first) from the merged pull requests in these commit messages (newest first):
+    the first MAX_LINES titles, then 'and N more'. Release merges are not a change of their own."""
+    titles = _pr_titles(messages)
     if len(titles) < MAX_LINES:  # the release titles are the release notes: they follow the pull requests
         for m in messages:
             hit = PR_MERGE.match(m or "")
@@ -383,6 +389,7 @@ def _compute() -> dict:
         out["update_available"] = True
         msgs = _fetch_messages("between", have["sha"], newest_sha)
         out["changes"] = changes_from(msgs or [])
+        out["behind"] = len(_pr_titles(msgs or []))  # how many changes wait (Home says so when it is many)
     elif not have["sha"]:
         out["update_available"] = None  # unknown: nothing recorded about the installed commit
     return out

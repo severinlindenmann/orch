@@ -42,7 +42,7 @@ Home: the question is body text; answering moves the card out, the next one in, 
 ## Work that stopped short (16 Nov 2026, ORCH-26)
 
 - Needs-you block, `home.html?stuck=1`: two rows with two one-click buttons each, built from the existing need row, no new style.
-- Stuck tickets (ORCH-426), same `?stuck=1`: all work that stopped is one block at the very top of Needs you, each row marked with the Helpers list pill (Stuck; Idle for a helper idle under 20 min): a helper waiting on your OK on its screen, a step whose checks keep failing (Open, Remind, Start fresh), the Reviewer not sure (Open), a pull request left open, an idle helper. Shown whether or not the ticket needs a person's review. The title and the Needs you pill count these rows ("4 stuck tickets · 1 idle helper" in the subtitle), and so do the top bar, Menu, the Focus bar and the wall: one number everywhere (ORCH-705); a ticket the Reviewer was not sure about is that row, not also a result to check. The same stuck rows reach a paired phone as one text each while the relay is on. `?shots=1` hides the Preview pill for pictures.
+- Stuck tickets (ORCH-426), same `?stuck=1`: all work that stopped is one block at the very top of Needs you, each row marked with the Helpers list pill (Blocked, owner ORCH-2626; Idle for a helper idle under 20 min): a helper waiting on your OK on its screen, a step whose checks keep failing (Open, Remind, Start fresh), the Reviewer not sure (Open), a pull request left open, an idle helper. Shown whether or not the ticket needs a person's review. The title and the Needs you pill count these rows ("4 stuck tickets · 1 idle helper" in the subtitle), and so do the top bar, Menu, the Focus bar and the wall: one number everywhere (ORCH-705); a ticket the Reviewer was not sure about is that row, not also a result to check. The same stuck rows reach a paired phone as one text each while the relay is on. `?shots=1` hides the Preview pill for pictures.
   "The pull request passed its checks but was not merged, and no helper is working on it." has `Merge` (the person's own GitHub login, exactly the commit shown) and `Start helper` (`Remind` when a helper sits idle on it).
   "The helper has been idle for 14 min with nothing running." has `Remind` and `Start fresh`.
   A click answers with a toast and the row leaves. Hidden without the flag, so the shared demo count (3) stays.
@@ -123,3 +123,10 @@ Home: the question is body text; answering moves the card out, the next one in, 
 - Helpers (CX-01): a finished ticket with nothing running reads "Finished" with Open ticket; one whose process still runs says "Ticket finished; helper still running" and keeps Stop; a run that cannot be read says "Not known".
 - Preview controls: Loaded, Loading, Day one (W-017: "Write your first ticket", one filled New ticket), Blocked, Nothing blocked. `?paused` shows the calm line of a paused automation, `?line` the full start line, `?login=soon` a login that runs out soon (quiet row at the foot).
 - The rows use the product's own page sheet (`pages/home.css`), linked like `chat.html` links its page sheet.
+
+## 1 Dec 2026 (ORCH-2660, orch far behind)
+
+- `?behind` shows the line Home gives while an automatic update waits and orch is 20 or more changes behind (or the
+  update has waited six hours): how many changes, that it updates itself at the next quiet moment, why not now, and one
+  "Update now" that opens Settings > About & updates. Same banner as the note after an update; it has no "Got it" and
+  goes away when the update ran.

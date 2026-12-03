@@ -202,7 +202,23 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   recording lengths in whole seconds, accuracy in whole metres; the message format of ORCH-1027 itself is unchanged
   (whole numbers only, no canonical form). The older forms stay readable, but only without an envelope. The phone
   gets its own switch "Accepted workspaces only" (Settings), off until a person turns it on.
+- 2026-12-01 (ORCH-2660): **an automatic update never waits for ever on a busy workspace, and never stops a working
+  helper.** A helper session idle at its prompt or waiting for a person is a quiet moment (not on Windows, where an
+  open session holds orch's files). A release build that waited an hour for working helpers lets orch start no new
+  helper by itself for at most half an hour, so the ones at work finish and the update runs; a person's own start is
+  never held. Home says so when orch is 20 or more changes behind or an update has waited six hours.
+- 2026-12-01 (ORCH-2622): **Take back works from the phone.** The owner picked it with the ticket; before, only a
+  person at the computer took an Always back. The phone sends a request (`state` `grant` with `taken_back_at`), the
+  workspace keeps the grant and takes it back itself when the phone is paired and its person may decide there; the
+  relay lets through only a Take back of a grant that workspace told its phones about. A phone gives an Always only
+  on a command's card. Phones tell the relay what they read (`msg` at pairing and in settings) and get the new
+  format in their own list (`GET /v1/phone/items`).
 - 2026-12-01 (ORCH-2601, owner rule of 28 Nov): **a workspace can keep iOS builds off its computer.**
   `orch config set workspace.ios_builds ci` (a person only; default `here`): every helper is told at its start, and
   the before-tool hook that already guards the protected machines refuses a simulator or Xcode start and names the
   CI workflow. A light guard against a helper's mistake, like the protected machines; no new hook, no new noun.
+- 2026-12-02 (ORCH-2764, owner): **message envelopes are required by default, not an option** (msgsig.md). Every
+  workspace refuses an unsigned message from another workspace unless a person let them in on that computer; the
+  phone's "Accepted workspaces only" is on unless the person turned it off. Phones stay let in at the workspace
+  for now (a phone needs to pair again, and `orch.msg/2` from a phone has no envelope yet). The relay's own switch
+  stays the relay admin's (on in production since release 56).

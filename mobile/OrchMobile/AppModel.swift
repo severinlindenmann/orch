@@ -179,7 +179,7 @@ final class AppModel {
         self.voiceMode = voiceMode
         self.outboxDirectory = outboxDirectory
         self.defaults = defaults
-        self.signedOnly = defaults.bool(forKey: AppModel.signedOnlyKey)
+        self.signedOnly = AppModel.signedOnlyAtStart(defaults, useMock: useMock)
         self.credentialStore = credentialStore
         self.snapshotURL = LocalSnapshotStore.url(besideOutbox: outboxDirectory)
         var read = credentialStore.read()
@@ -680,6 +680,14 @@ final class AppModel {
                 return nil
             }
         }
+    }
+
+    /// "Accepted workspaces only" is on by default (ORCH-2764, not an option): a workspace's unsigned message
+    /// is not shown, unless the person turned the switch off in Settings (that choice is kept). The demo (mock relay)
+    /// keeps it off: its sample messages carry no envelope.
+    static func signedOnlyAtStart(_ defaults: UserDefaults, useMock: Bool) -> Bool {
+        if let chosen = defaults.object(forKey: signedOnlyKey) as? Bool { return chosen }
+        return !useMock
     }
 
     /// Turn "Accepted workspaces only" on or off (a person's tap in Settings). On: what is on screen without an

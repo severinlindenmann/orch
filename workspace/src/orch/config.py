@@ -995,7 +995,9 @@ def suggest_code(name: str) -> str:
 def clean_code(value: str) -> str:
     code = value.strip().upper()
     if not CODE_RE.match(code):
-        raise Refused(f"'{value}' can't be a workspace code. Use 2 to 4 letters or digits, e.g. MEC.")
+        raise Refused(
+            f"'{value}' can't be a workspace code. Use 2 to 4 letters or digits, e.g. {suggest_code(value)}."
+        )
     return code
 
 

@@ -70,10 +70,18 @@ relay; a receiver reads nothing from a mix). Shared examples: `whole_numbers` an
 `strict_phone_*` messages in the vectors, the `*-whole-numbers` and `*-forms` send cases in
 `vectors/phone-v3-v1.json`. No canonical form comes with this: the receiver still checks the exact bytes.
 
-**Signed only on the phone.** Like a workspace (`orch relay contacts unsigned refuse`), a phone has its own
-switch (Settings, "Accepted workspaces only"), kept on the phone and off until a person turns it on. On: a message
-without an envelope is refused (`missing_signature`) from every workspace, accepted or not. No relay flag and no
-message can change it.
+**Signed only by default** (ORCH-2764, the owner, 2 Dec 2026: signing is not an option). A workspace refuses an
+unsigned message from another workspace unless a person on that computer let them in
+(`orch relay contacts unsigned allow`); every workspace makes and registers its key by itself when it connects. An
+old peer's unsigned message is refused and counted on its contact as "needs an orch update", never as Not valid;
+a workspace whose key was accepted and that sends unsigned is Not valid (the signature may have been stripped).
+Phones are let in unsigned by default for now (a phone has a key only after pairing again, and it cannot sign
+`orch.msg/2` yet); `orch relay contacts unsigned refuse` refuses them too.
+
+**Signed only on the phone.** Like a workspace, a phone has its own switch (Settings, "Accepted workspaces only"),
+kept on the phone and on by default (ORCH-2764) until a person turns it off; the demo (mock relay) keeps it off.
+On: a message without an envelope is refused (`missing_signature`) from every workspace, accepted or not. No relay
+flag and no message can change it.
 
 **Fields of a `msg`** (unknown fields are refused, never ignored; else `bad_field`):
 

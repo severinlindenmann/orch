@@ -37,6 +37,11 @@ dialog.ui-closing::backdrop{animation:ui-fade var(--ui-exit) reverse forwards}
 .ui-toast{display:flex;align-items:center;gap:12px;padding:12px 16px;border:1px solid var(--border,#ddd);border-radius:10px;background:var(--surface,#fff);box-shadow:0 8px 30px #17203425;animation:ui-enter 150ms ease-out}
 .ui-toast [role=status]{max-width:500px;flex:1;min-width:0}
 .ui-toast .btn{flex:none;white-space:nowrap}
+/* ORCH-2485: room for an error toast that stays (UI.toastPlace sets it): at the end of the page (inside it, so the shell
+   and its side menu grow with it), so its last control scrolls clear above the toast; above the page when the toast
+   sits at the top */
+body[data-toast-room=bottom] .shell-body>.page::after{content:"";flex:none;display:block;height:var(--toast-room,0px)}
+body[data-toast-room=top] .shell-body>.page{margin-top:var(--toast-room,0px)}
 .ui-calendar{width:360px}
 /* ORCH-185: a small calendar, not the 480 px dialog width (dialog.dialog is more specific than the line above) */
 dialog.ui-calendar{width:min(340px,calc(100% - 32px));padding:16px}
