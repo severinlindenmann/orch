@@ -11,7 +11,11 @@ struct RootView: View {
         }
         .task(id: watching) {
             guard watching else { return }
-            await model.watchWhileOpen()
+            // the 10 s pull and, on a relay with the feed, its live stream; both end when the app leaves the foreground
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await model.watchWhileOpen() }
+                group.addTask { await model.followFeedLive() }
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { model.reloadCredentialsIfNeeded() }
