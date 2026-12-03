@@ -25,6 +25,18 @@ test('the address holds view, search words and the board', () => {
   ctx.ticketPerson = 'anna';
   assert.equal(ctx.api.ticketAddress({view:''}), '#tickets?who=anna', 'ORCH-236: the Person filter is in the address');
 });
+test('ORCH-2883: the list names itself on the address when this browser keeps another layout', () => {
+  const ctx = load('#tickets?layout=list', 'board');
+  ctx.api.syncTicketAddress();
+  assert.equal(ctx.ticketView, 'list');
+  ctx.ticketTop = true;  // a change in the view row rewrites the address
+  ctx.api.writeTicketAddress();
+  assert.equal(ctx.location.hash, '#tickets?top=1&layout=list', 'without layout=list a reload shows the kept Board');
+  const fresh = load(ctx.location.hash, 'board');
+  fresh.api.syncTicketAddress();
+  assert.equal(fresh.ticketView, 'list');
+  assert.equal(load('#tickets', 'list').api.ticketAddress(), '#tickets', 'the list kept here stays off the address');
+});
 test('typing writes the address without a new history entry; a reload adopts it', () => {
   const ctx = load('#tickets');
   ctx.api.syncTicketAddress();
