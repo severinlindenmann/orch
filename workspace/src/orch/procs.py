@@ -88,8 +88,9 @@ def background_popen_kwargs() -> dict[str, int | bool]:
 # be restarted (ORCH-2372). Three brakes, all here, so every background start of orch's own passes them:
 #   1. one budget per workspace: at most `workspace.background_max` background tasks at once, each
 #      holding a slot file in .orch/run/bg/ (a slot whose process is gone is taken over). The add-ons a
-#      command asks for their needs have a pool of their own, BG_ASK_TIMES as large: one `orch needs` asks
-#      all its add-ons side by side and never waits behind background work, yet many at once stay bounded;
+#      command asks for their needs have a pool of their own, BG_ASK_TIMES as large but never more than the
+#      computer has cores (ask_pool): one `orch needs` asks its add-ons side by side and never waits behind
+#      background work, yet many at once stay bounded and a 2-core laptop is not flooded (ORCH-2929);
 #   2. a busy computer: while the 1-minute load per core is over `workspace.background_load`, heavy
 #      background work (checks, looks, cleanups) is not started (it is started by a later command);
 #   3. no start from inside: a background process carries ORCH_BG_DEPTH and never starts another one.
@@ -286,15 +287,31 @@ def bg_count(root: Path, kind: str | None = None) -> int:
         return 0
 
 
+def _cores() -> int:
+    """The processor cores this process may use (its affinity where Python can tell). Tests replace this."""
+    return (getattr(os, "process_cpu_count", None) or os.cpu_count)() or 1
+
+
+def ask_pool(root: Path | None) -> int:
+    """Add-ons asked for their needs at once in this workspace: background_max times BG_ASK_TIMES, but never
+    more than the cores (at least 2). ORCH-2929: on a 2-core laptop `orch needs` started 7-9 Python children
+    at once, each slowed the others, and the answer took 4 s instead of about one."""
+    return _ask_size(bg_limits(root)[0])
+
+
+def _ask_size(most: int) -> int:
+    return max(2, min(most * BG_ASK_TIMES, _cores()))
+
+
 def bg_claim(root: Path, kind: str = "task") -> Path | None:
     """Take one free slot for a process about to start, or None when that pool is used up. The slot names
     this process until bg_bind hands it to the child. Pools: "task" (orch's own background work, at most
-    background_max), "ask" (an add-on asked for its needs, BG_ASK_TIMES as many), "person" (a start a
+    background_max), "ask" (an add-on asked for its needs, ask_pool as many), "person" (a start a
     person asked for: its own slots, so it is never skipped and never takes a task's place), "service" (an
     add-on's long-running process, BG_SERVICES at once). Never raises."""
     try:
         most = bg_limits(root)[0]
-        size = {"task": most, "ask": most * BG_ASK_TIMES, "person": BG_OVER, "service": BG_SERVICES}[kind]
+        size = {"task": most, "ask": _ask_size(most), "person": BG_OVER, "service": BG_SERVICES}[kind]
         name = "" if kind == "task" else f"{kind}-"
         with _bg_lock(root) as got:
             if not got:
