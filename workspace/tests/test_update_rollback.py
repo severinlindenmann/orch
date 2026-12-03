@@ -293,7 +293,7 @@ def test_addon_add_or_remove_restarts_what_runs(tmp_path, monkeypatch):
     monkeypatch.setattr(addons, "_install_tool", lambda entries: None)
     monkeypatch.setattr(addons, "_save_registry", lambda entries: None)
     seen = []
-    monkeypatch.setattr(addons, "_restart_updated", lambda root=None: seen.append(root) or ["Restarted"])
+    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, **_: seen.append(root) or ["Restarted"])
     assert addons._reinstall([], save=True, then=[], root=tmp_path, done="x") is True
     assert seen == [tmp_path]
     addons._reinstall([], save=False, then=[], root=tmp_path, done="orch updated", restart=False)
@@ -327,8 +327,8 @@ def test_restart_waits_until_the_calling_service_has_answered(tmp_path, monkeypa
     monkeypatch.setattr(addons, "_install_tool", lambda entries: None)
     monkeypatch.setattr(addons, "_save_registry", lambda entries: None)
     now, later = [], []
-    monkeypatch.setattr(addons, "_restart_updated", lambda root=None: now.append(root) or [])
-    monkeypatch.setattr(addons, "_restart_later", lambda root, start=(): later.append(root))
+    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, **_: now.append(root) or [])
+    monkeypatch.setattr(addons, "_restart_later", lambda root, start=(), **_: later.append(root))
     monkeypatch.setattr(services, "pid_alive", lambda pid: True)
     monkeypatch.setattr(
         services, "running", lambda: [{"pid": os.getppid(), "addon": "dashboard", "workspace": "w"}]
@@ -347,7 +347,7 @@ def test_restartlater_waits_for_the_command_then_restarts(tmp_path, monkeypatch)
     monkeypatch.setattr(services, "pid_alive", lambda pid: next(alive))
     monkeypatch.setattr(restartlater.time, "sleep", lambda s: None)
     seen, started = [], []
-    monkeypatch.setattr(addons, "_restart_updated", lambda root=None: seen.append(root) or [])
+    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, **_: seen.append(root) or [])
     monkeypatch.setattr(addons, "_start_added", lambda root, names: started.append(list(names)) or [])
     assert restartlater.main([str(tmp_path), "4242", "factory", "../x"]) == 0
     assert seen == [tmp_path] and started == [["factory"]]
@@ -362,7 +362,7 @@ def test_an_added_addon_starts_its_service(tmp_path, monkeypatch):
     monkeypatch.setattr(addons, "tool_env_change_ok", lambda: None)
     monkeypatch.setattr(addons, "_install_tool", lambda entries: None)
     monkeypatch.setattr(addons, "_save_registry", lambda entries: None)
-    monkeypatch.setattr(addons, "_restart_updated", lambda root=None: [])
+    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, **_: [])
     calls = []
     monkeypatch.setattr(
         services,
@@ -377,7 +377,7 @@ def test_an_added_addon_starts_its_service(tmp_path, monkeypatch):
     assert addons._start_added(tmp_path, []) == []  # a removal starts nothing
     later = []
     monkeypatch.setattr(addons, "_called_by_a_service", lambda: True)
-    monkeypatch.setattr(addons, "_restart_later", lambda root, start=(): later.append(list(start)))
+    monkeypatch.setattr(addons, "_restart_later", lambda root, start=(), **_: later.append(list(start)))
     addons._reinstall([], save=True, then=[], root=tmp_path, done="x", start=["factory"])
     assert later == [["factory"]] and calls == [["factory"]]
     monkeypatch.setattr(
@@ -394,3 +394,68 @@ def test_fetch_failure_matches_whole_words_only():
     assert not keepold.fetch_failure("Failed to download and build `orch-x @ https://github.com/x.zip`")
     assert not keepold.fetch_failure("no module named settlsx")
     assert not keepold.fetch_failure(None)
+
+
+def _snap(**dists):
+    """A fake _tool_files snapshot: name=(digest, add-on names)."""
+    return {k: (v[0], frozenset(v[1])) for k, v in dists.items()}
+
+
+def test_changed_addons_names_only_what_the_reinstall_replaced():
+    """ORCH-2744: turning on an add-on in one workspace restarts only the add-ons whose code changed."""
+    before = _snap(orch_workspace=("c1", ()), orch_usage=("u1", ("usage",)), six=("s1", ()))
+    same = dict(before)
+    assert addons._changed_addons(before, same) == set()
+    added = {**before, **_snap(orch_dashboard=("d1", ("dashboard",)), jinja=("j1", ()))}
+    assert addons._changed_addons(before, added) == set()  # only new packages: nothing that runs changed
+    assert addons._changed_addons(before, {**before, **_snap(orch_usage=("u2", ("usage",)))}) == {"usage"}
+    assert addons._changed_addons(before, {**before, **_snap(orch_workspace=("c2", ()))}) is None  # orch
+    assert addons._changed_addons(before, {k: v for k, v in before.items() if k != "six"}) is None  # library
+    assert addons._changed_addons(None, before) is None and addons._changed_addons(before, None) is None
+
+
+def test_tool_files_reads_this_env_and_names_the_addons():
+    snap = addons._tool_files()
+    assert snap and "orch_workspace" in snap
+    assert all(len(d) in (32, 64) for d, _ in snap.values())
+    again = addons._tool_files()
+    assert {k: v for k, v in snap.items() if len(v[0]) == 64} == {
+        k: v for k, v in again.items() if len(v[0]) == 64
+    }  # the same files read twice: unchanged (editable installs always count as changed)
+
+
+def test_adding_a_new_addon_restarts_only_what_changed(tmp_path, monkeypatch):
+    """The reinstall that adds one add-on leaves other add-ons (in every workspace) running when their code
+    is the same; a changed add-on is the only one restarted."""
+    monkeypatch.setattr(winfinish, "needed", lambda: False)
+    monkeypatch.setattr(addons, "tool_env_change_ok", lambda: None)
+    monkeypatch.setattr(addons, "_install_tool", lambda entries: None)
+    monkeypatch.setattr(addons, "_save_registry", lambda entries: None)
+    old = _snap(orch_workspace=("c1", ()), orch_usage=("u1", ("usage",)))
+    snaps = iter([old, {**old, **_snap(orch_dashboard=("d1", ("dashboard",)))}])
+    monkeypatch.setattr(addons, "_tool_files", lambda: next(snaps))
+    seen = []
+    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, only=None: seen.append(only) or [])
+    addons._reinstall([], save=True, then=[], root=tmp_path, done="x", start=["dashboard"])
+    assert seen == [set()]
+    snaps = iter([old, {**old, **_snap(orch_workspace=("c2", ()))}])
+    addons._reinstall([], save=True, then=[], root=tmp_path, done="x")
+    assert seen == [set(), None]  # orch itself changed: everything restarts, as before
+
+
+def test_restart_later_hands_the_changed_addons_to_the_helper(tmp_path, monkeypatch):
+    from orch import restartlater, services
+
+    argv = []
+    monkeypatch.setattr(addons.subprocess, "Popen", lambda a, **k: argv.extend(a))
+    addons._restart_later(tmp_path, ["dashboard"], only={"usage"})
+    assert "--only=usage" in argv and "dashboard" in argv
+    assert restartlater._only(argv) == {"usage"}
+    assert restartlater._only(["--only="]) == set() and restartlater._only(["x"]) is None
+    seen = []
+    monkeypatch.setattr(restartlater.time, "sleep", lambda s: None)
+    monkeypatch.setattr(services, "pid_alive", lambda pid: False)
+    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, only=None: seen.append(only) or [])
+    monkeypatch.setattr(addons, "_start_added", lambda root, names: [])
+    assert restartlater.main([str(tmp_path), "4242", "dashboard", "--only="]) == 0
+    assert seen == [set()]

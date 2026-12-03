@@ -995,6 +995,50 @@ def _record_text(plan: dict) -> str:
     return orch_home.install_record_text(plan["kind"], plan["env"])
 
 
+def _tool_files() -> dict[str, tuple[str, frozenset[str]]] | None:
+    """What is installed in orch's tool env: {distribution: (hash of its code files, add-on names it ships)}.
+    The hash covers the RECORD lines of the package's own files (path and content hash), not its dist-info,
+    so the same code installed again counts as unchanged. None when it cannot be read (then everything that
+    runs restarts, as before)."""
+    import importlib.metadata as md
+    import sysconfig
+
+    try:
+        where = list(dict.fromkeys([sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]))
+        out: dict[str, tuple[str, frozenset[str]]] = {}
+        for d in md.distributions(path=where):
+            name = (d.metadata["Name"] or "").lower().replace("-", "_")
+            record = d.read_text("RECORD")
+            if not name or record is None:
+                return None
+            own = sorted(x for x in record.splitlines() if x.strip() and ".dist-info/" not in x.split(",")[0])
+            digest = hashlib.sha256("\n".join([d.version or "", *own]).encode("utf-8")).hexdigest()
+            if '"editable":true' in (d.read_text("direct_url.json") or "").replace(" ", ""):
+                digest = secrets.token_hex(16)  # its code lives elsewhere: count it as changed every time
+            names = frozenset(e.name for e in d.entry_points if e.group == "orch.addons")
+            out[name] = (digest, names)
+        return out
+    except Exception:  # noqa: BLE001 - unknown: restart everything, the safe old way
+        return None
+
+
+def _changed_addons(before, after) -> set[str] | None:
+    """Add-ons whose running services use code the reinstall replaced (ORCH-2744: an add-on turned on in one
+    workspace leaves the other workspaces' add-ons running). None = restart everything: orch itself or a
+    shared library changed or went away, or a snapshot is missing. A package that is only new changes no
+    running code (its services start through _start_added)."""
+    if before is None or after is None:
+        return None
+    changed: set[str] = set()
+    for dist, (digest, names) in before.items():
+        if after.get(dist, (None,))[0] == digest:
+            continue
+        if not names:
+            return None  # orch or a library every add-on imports
+        changed |= names
+    return changed
+
+
 def _install_tool(entries: list[dict]) -> list[dict]:
     from orch import home as orch_home
 
@@ -1131,13 +1175,16 @@ def _start_added(root: Path, names) -> list[str]:
     return lines
 
 
-def _restart_later(root: Path, start=(), job: str | None = None) -> None:
+def _restart_later(root: Path, start=(), job: str | None = None, only: set[str] | None = None) -> None:
     """Restart the running services (and start the add-ons in `start`) from a detached helper once this
     command has ended (+1 s), so the service that started it answers first. If it can not start: now.
-    `job`: the add-on job (addonjob) the helper marks finished once the services are back."""
+    `job`: the add-on job (addonjob) the helper marks finished once the services are back. `only`: restart
+    just these add-ons' services (see _restart_updated)."""
     argv = [sys.executable, "-I", "-P", "-m", "orch.restartlater", str(root), str(os.getpid()), *start]
     if job:
         argv.append(f"--job={job}")
+    if only is not None:
+        argv.append("--only=" + ",".join(sorted(only)))
     kw: dict = {"start_new_session": True}
     if sys.platform == "win32":
         kw = {"creationflags": 0x00000008 | 0x00000200}  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
@@ -1152,7 +1199,7 @@ def _restart_later(root: Path, start=(), job: str | None = None) -> None:
             **kw,
         )
     except OSError:
-        lines = _restart_updated(root) + _start_added(root, start)
+        lines = _restart_updated(root, only=only) + _start_added(root, start)
         if job:
             from orch import addonjob
 
@@ -1180,7 +1227,9 @@ def _reinstall(
     tool_env_change_ok()
     if not winfinish.needed():
         addonjob.progress("ready", "running")
+        files_before = _tool_files() if restart else None
         entries = _install_tool(entries)  # without add-ons the source turned out not to ship any more
+        only = _changed_addons(files_before, _tool_files()) if restart else None
         addonjob.progress("ready", "done")
         path = registry_path()
         before = path.read_bytes() if save and path.exists() else None
@@ -1208,11 +1257,11 @@ def _reinstall(
         if restart:  # what runs still uses the old files (an add-on add/remove replaced them): restart it
             if _called_by_a_service():
                 jid = addonjob.restarting()  # the helper marks the add-on job finished once all is back
-                _restart_later(root, start, job=jid) if jid else _restart_later(root, start)
+                _restart_later(root, start, job=jid, only=only)
                 _say("The running services restart in a moment.")
             else:
                 addonjob.progress("restart", "running")
-                lines = _restart_updated(root) + _start_added(root, start)
+                lines = _restart_updated(root, only=only) + _start_added(root, start)
                 addonjob.restarted(lines)
                 if lines:
                     _say("\n".join(lines))
@@ -3199,10 +3248,11 @@ def _malformed_running_entries() -> int:
 RESTART_BY_HAND = "run orch stop, then orch start, in"  # `orch start` alone leaves a running add-on as it is
 
 
-def _restart_updated(root: Path | None = None) -> list[str]:
+def _restart_updated(root: Path | None = None, only: set[str] | None = None) -> list[str]:
     """Restart the services ORCH_HOME's running.json records, whoever runs the update and whatever its cwd or
     HOME: an update replaces the code of all of them. Only registered workspaces (see above): any other entry
-    is listed, never touched. One lock around the whole thing."""
+    is listed, never touched. One lock around the whole thing. `only`: the add-ons whose code changed
+    (_changed_addons); every other running service, in any workspace, is left as it is."""
     from orch import services
 
     registered = _registered_workspaces(root)
@@ -3223,7 +3273,7 @@ def _restart_updated(root: Path | None = None) -> list[str]:
             f"{bad} unreadable entr{'y' if bad == 1 else 'ies'} in the list of running services ignored"
         )
     for e in services.running():
-        if not services.pid_alive(e.get("pid")):
+        if not services.pid_alive(e.get("pid")) or (only is not None and e.get("addon") not in only):
             continue
         if Path(e["workspace"]).resolve() in registered:
             by_ws.setdefault(e["workspace"], {})[e["addon"]] = e["pid"]
