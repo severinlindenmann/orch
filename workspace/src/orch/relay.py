@@ -2901,6 +2901,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     ok = []
     acked = []
     arrival = {}
+    held_at = {}  # held in this pull: its place in the relay's order, kept when the refresh lets it in
     rejournal = []  # saved by an earlier pull that failed before its journal: watchers still hear of it
     settle = False  # a first contact waits for the keys a refresh keeps (ORCH-2349)
     for n, m in enumerate(messages):
@@ -2923,6 +2924,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
                 log_send_failure(root, "keeping a held message", e)
                 continue
             acked.append(m["id"])
+            held_at[m["id"]] = n
             # a key our list does not know yet: the sender may have joined after our last refresh (ORCH-2749)
             settle = settle or due or v.code == msgtrust.NOT_LISTED
             continue
@@ -2962,12 +2964,16 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
             waited = {x["id"] for x in msgtrust.held(root)}
         with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
             refresh(root)
-        # let in by the refresh: journaled now, so watchers hear of them in this pull like any other
+        # let in by the refresh: journaled now, so watchers hear of them in this pull like any other. One
+        # held in THIS pull keeps its place in the relay's order: a new browser's Allow held for its key
+        # must not be handled before the command it answers, which came earlier and was not held (ORCH-2966)
         released = []
-        for mid in sorted(waited):
+        for mid in sorted(waited, key=lambda x: (held_at.get(x, -1), x)):
             r = net.read_json(d / f"{mid}.json", None)
             if isinstance(r, dict) and r.get("id") == mid and mid not in arrival:
                 released.append(r)
+                if mid in held_at:
+                    arrival[mid] = held_at[mid]
         if released:
             _journal(root, released)
             ok += released
