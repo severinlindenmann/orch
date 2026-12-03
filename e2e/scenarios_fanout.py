@@ -517,7 +517,7 @@ def msg_j(e, f: Fan):
         return st.get("value") in ("allowed", "started", "finished") and not st.get("relay") and st.get("rev", 0) >= 2
 
     check(wait_for(lambda: confirmed(ph.feed()), 30, 1),
-          f"phone after the owner's check: P {f.diag()[:150]}; {[(m['state'].get('value'), m['state'].get('rev'), bool(m.get('relay'))) for m in states(ph.items, cmd['id'])]}")
+          f"phone after the owner's check: P {f.diag()[:4000]}; {[(m['state'].get('value'), m['state'].get('rev'), bool(m.get('relay'))) for m in states(ph.items, cmd['id'])]}")
     check(wait_for(lambda: confirmed(f.inbox(M)), 15, 0.5), f"Management after the owner's check: {states(f.inbox(M), cmd['id'])}")
     check(wait_for(lambda: confirmed(sub.messages()), 15, 0.5),
           f"subscriber after the owner's check: {[m for m in sub.messages() if (m.get('state') or {}).get('of') == cmd['id']]}")
