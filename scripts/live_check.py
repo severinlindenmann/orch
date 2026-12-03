@@ -54,6 +54,8 @@ MIN_CERT_DAYS = 14
 MIN_HSTS_DAYS = 180
 OUTSIDE_MAX_AGE_H = 3
 DISPATCH_AFTER_MIN = 50  # GitHub's hourly plan started the outside job this recently: no extra run
+OUTSIDE_WAIT_S = 240  # a started outside run takes about 30 s to 2 min; wait at most this long for it
+OUTSIDE_POLL_S = 30  # GitHub allows 60 calls an hour without a login: at most 9 reads per wait
 RUNS_PER_DAY = 30  # automatic runs in a rolling 24 h: the hourly plan plus a few Try again (R8.6)
 TIMEOUT = 8
 RETRY_S = 5
@@ -254,24 +256,37 @@ def admin_gateway(url: str) -> str:
     return f"{url} answered 200"
 
 
-def outside_result(repo: str, now: dt.datetime | None = None, fetch=github_runs) -> str:
-    """The newest finished run of the outside job (GitHub Actions) must be green and recent."""
-    code, data = fetch(repo)
-    if code == 404:
-        raise Skip("the outside job (live-check.yml) is not on the default branch yet")
-    if code != 200:
-        raise AssertionError(f"GitHub answered {code} for the outside runs")
-    runs = data.get("workflow_runs") or []
-    if not runs:
-        raise Skip("no finished outside run yet (live-check.yml)")
-    r = runs[0]
-    started = dt.datetime.fromisoformat(r["created_at"])
-    age_h = ((now or dt.datetime.now(dt.UTC)) - started).total_seconds() / 3600
-    if r["conclusion"] != "success":
-        raise AssertionError(f"outside run {r['conclusion']}: {r['html_url']}")
-    if age_h > OUTSIDE_MAX_AGE_H:
-        raise AssertionError(f"newest outside run is {age_h:.1f} h old: {r['html_url']}")
-    return f"outside run passed {age_h:.1f} h ago"
+def outside_result(
+    repo: str, now: dt.datetime | None = None, fetch=github_runs, wait_s: float = 0, sleep=time.sleep
+) -> str:
+    """The newest finished run of the outside job (GitHub Actions) must be green and recent.
+
+    wait_s > 0 (this run just started a new outside run): a too-old result is read again every
+    OUTSIDE_POLL_S until the new run has finished, at most wait_s. Without it the first hourly run after
+    this computer was off fails on the old result although the started run would pass (2 Dec)."""
+    waited = 0.0
+    while True:
+        code, data = fetch(repo)
+        if code == 404:
+            raise Skip("the outside job (live-check.yml) is not on the default branch yet")
+        if code != 200:
+            raise AssertionError(f"GitHub answered {code} for the outside runs")
+        runs = data.get("workflow_runs") or []
+        if not runs:
+            raise Skip("no finished outside run yet (live-check.yml)")
+        r = runs[0]
+        started = dt.datetime.fromisoformat(r["created_at"])
+        clock = now + dt.timedelta(seconds=waited) if now else dt.datetime.now(dt.UTC)
+        age_h = (clock - started).total_seconds() / 3600
+        if r["conclusion"] != "success":
+            raise AssertionError(f"outside run {r['conclusion']}: {r['html_url']}")
+        if age_h <= OUTSIDE_MAX_AGE_H:
+            return f"outside run passed {age_h:.1f} h ago" + (f" (waited {waited:.0f} s)" if waited else "")
+        if waited >= wait_s:
+            more = f", the run started now did not finish within {wait_s:.0f} s" if wait_s else ""
+            raise AssertionError(f"newest outside run is {age_h:.1f} h old{more}: {r['html_url']}")
+        sleep(OUTSIDE_POLL_S)
+        waited += OUTSIDE_POLL_S
 
 
 def gh(*args: str) -> subprocess.CompletedProcess:
@@ -422,11 +437,19 @@ def run(a: argparse.Namespace) -> dict:
                     check(f"{name} through the private https gateway", lambda u=url: admin_gateway(u))
                 )
         if a.outside_from:
-            checks.append(
-                check("check from outside the private network", lambda: outside_result(a.outside_from))
-            )
+            # start first: when the newest outside result is too old, the run started here is waited for
+            start = None
             if getattr(a, "scheduled", False):
-                checks.append(check("start the next outside check", lambda: start_outside(a.outside_from)))
+                start = check("start the next outside check", lambda: start_outside(a.outside_from))
+            wait_s = OUTSIDE_WAIT_S if start and start["ok"] else 0
+            checks.append(
+                check(
+                    "check from outside the private network",
+                    lambda: outside_result(a.outside_from, wait_s=wait_s),
+                )
+            )
+            if start:
+                checks.append(start)
         checks.append(check("relay message round trip", lambda: relay_round_trip(a.relay_a, a.relay_b)))
         checks.append(check("publish file round trip", lambda: publish_round_trip(a.publish_ws, a.publish)))
     failed = [c for c in checks if c["ok"] is False]

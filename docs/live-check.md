@@ -14,7 +14,7 @@ plain program (no AI) and uses only the Python standard library.
 | Admin ports 8410-8412 closed on every public IPv4 and IPv6 address of both sites (an address this machine has no route to, such as IPv6 on GitHub's machines, is named in the line; none reachable fails) | outside only (GitHub Actions) |
 | Admin listeners answer 200 over the private network (direct: hostinger-vps.nb.severin.io:8412 and :8411) | inside only |
 | Admin pages answer 200 through the private https gateway (https://relay-admin.internal.severin.io/admin, https://publish-admin.internal.severin.io/admin; run by Management) | inside only |
-| Newest outside run is green and at most 3 hours old | inside, with `--outside-from` |
+| Newest outside run is green and at most 3 hours old; when it is older and this run just started a new one (the computer was off for hours), it waits up to 4 minutes for that run instead of alerting on the old result | inside, with `--outside-from` |
 | Starts the next outside run when the newest one is 50 minutes old or more (GitHub drops its own hourly plan) | inside by orch automation, with `--outside-from` |
 | A relay message from one check workspace reaches another | inside, with `--relay-a` / `--relay-b` |
 | A tiny file is published, fetched and deleted | inside, with `--publish-ws` |
