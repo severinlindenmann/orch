@@ -10,56 +10,35 @@ import re
 import sys
 from pathlib import Path
 
-from orch import (
-    addons,
-    cardkinds,
-    cli_addons,
-    cli_checks,
-    cli_clients,
-    cli_config,
-    cli_conn,
-    cli_diag,
-    cli_github,
-    cli_health,
-    cli_leave,
-    cli_look,
-    cli_manager,
-    cli_needs,
-    cli_people,
-    cli_report,
-    cli_review,
-    cli_run,
-    cli_screen,
-    cli_secret,
-    cli_session,
-    cli_shot,
-    cli_skill,
-    cli_status,
-    cli_tools,
-    cli_workspace,
-    diag,
-    diag_incident,
-    fields,
-    helptext,
-    history,
-    is_record_hook,
-    net,
-    nextstep,
-    onesend,
-    ownerpick,
-    people,
-    refs,
-    relay,
-    review,
-    runs_live,
-    services,
-    sharedfolder,
-    term,
-    tickets,
-    workcheck,
-)
-from orch import init as init_mod
+from orch import is_record_hook
 from orch.errors import Refused
+from orch.lazy import lazy
+
+# ORCH-2929: each module loads on first use, so a command pays only for what it runs (python -X importtime)
+addons = lazy("orch.addons")
+cardkinds = lazy("orch.cardkinds")
+cli_clients = lazy("orch.cli_clients")
+cli_review = lazy("orch.cli_review")
+diag = lazy("orch.diag")
+diag_incident = lazy("orch.diag_incident")
+fields = lazy("orch.fields")
+helptext = lazy("orch.helptext")
+history = lazy("orch.history")
+net = lazy("orch.net")
+nextstep = lazy("orch.nextstep")
+onesend = lazy("orch.onesend")
+ownerpick = lazy("orch.ownerpick")
+people = lazy("orch.people")
+refs = lazy("orch.refs")
+relay = lazy("orch.relay")
+review = lazy("orch.review")
+runs_live = lazy("orch.runs_live")
+services = lazy("orch.services")
+sharedfolder = lazy("orch.sharedfolder")
+term = lazy("orch.term")
+tickets = lazy("orch.tickets")
+workcheck = lazy("orch.workcheck")
+init_mod = lazy("orch.init")
 
 MAX_CHECK_FILES = 10  # files one `orch check done` may attach
 
@@ -573,6 +552,8 @@ def _hide_advanced(parser: argparse.ArgumentParser) -> None:
     top = parser._subparsers._group_actions[0]
     hide(top, ADVANCED_TOP)
     for name, names in ADVANCED_SUB.items():
+        if name not in top.choices:  # a one-command parser (build_parser's branch) holds only that command
+            continue
         for a in top.choices[name]._subparsers._group_actions:
             a.metavar = "<command>"
             hide(a, names)
@@ -627,24 +608,20 @@ def build_parser(
     p.add_argument("--version", action=_Version)
     sub = p.add_subparsers(dest="cmd", required=True, metavar="<command>")
 
-    # For an everyday invocation argparse only needs this command's branch. Help, discovery and
-    # unrecognised commands still use the complete tree, in the original display order.
-    branch = {
-        "ticket": _ticket_parsers,
-        "needs": cli_needs.add_parsers,
-        "counts": cli_needs.add_parsers,
-        "doctor": cli_leave.add_parsers,
-    }.get(command)
-    if branch:
-        branch(sub, common)
-        _drop_hidden(p)
-        return p
+    # For an everyday invocation argparse only needs this command's branch, and only its module is
+    # imported (ORCH-2929). Help, discovery and unrecognised commands still use the complete tree, in the
+    # original display order.
     if command == "--version":
         return p
+    branch = _branch(command) if command else None
+    if branch:
+        branch(sub, common)
+        _hide_advanced(p)
+        _drop_hidden(p)
+        return p
 
-    _leading_parsers(sub, common)
-    _ticket_parsers(sub, common)
-    _remaining_parsers(sub, common)
+    for build in _PARSERS:
+        _builder(build)(sub, common)
     p.formatter_class = argparse.RawDescriptionHelpFormatter
     notes = []
     if addon_lines:
@@ -665,6 +642,7 @@ def build_parser(
 
 
 def _leading_parsers(sub, common):
+    """The commands cli.py itself runs that come before the ticket commands in help."""
     x = sub.add_parser("init", parents=[common], help="set up this folder (safe to repeat)")
     x.add_argument("--yes", action="store_true", help="do not ask; take the first AI tool found")
     x.add_argument("--recommended", action="store_true", help="also turn on the recommended add-ons")
@@ -709,18 +687,6 @@ def _leading_parsers(sub, common):
         help="switch to the release or to the development build (the official source), or go back to "
         "release number N (later updates wait for a release newer than the one you left)",
     )
-
-    cli_status.add_parsers(sub, common)
-    cli_addons.add_parsers(sub, common)
-    cli_diag.add_parsers(sub, common)
-    cli_report.add_parsers(sub, common)
-    cli_leave.add_parsers(sub, common)
-    cli_people.add_parsers(sub, common)
-    cli_workspace.add_parsers(sub, common)
-    cli_health.add_parsers(sub, common)
-    cli_checks.add_parsers(sub, common)
-    cli_skill.add_parsers(sub, common)
-    cli_tools.add_parsers(sub, common)
 
 
 def _ticket_parsers(sub, common):
@@ -963,8 +929,7 @@ def _ticket_parsers(sub, common):
 
 
 def _remaining_parsers(sub, common):
-    from orch import cli_chat, cli_job, cli_record
-
+    """The commands cli.py itself runs that come after the ticket commands in help."""
     x = sub.add_parser("wait", parents=[common], help="same as: ticket wait")
     x.add_argument("id")
     x.add_argument("--until", metavar="TIME", help="a time, e.g. 2026-12-04T09:00 (your local time)")
@@ -1230,22 +1195,84 @@ def _remaining_parsers(sub, common):
     x.add_argument("id")
     x.add_argument("target", help="<add-on> or <add-on>.<key>")
     x.add_argument("--if-revision", type=int, metavar="N", help="refused when the ticket changed meanwhile")
-    cli_clients.add_parsers(sub, common)
-    cli_run.add_parsers(sub, common)
-    cli_needs.add_parsers(sub, common)
-    cli_review.add_parsers(sub, common)
-    cli_conn.add_parsers(sub, common)
-    cli_job.add_parsers(sub, common)
-    cli_record.add_parsers(sub, common)
-    cli_secret.add_parsers(sub, common)
-    cli_screen.add_parsers(sub, common)
-    cli_shot.add_parsers(sub, common)
-    cli_config.add_parsers(sub, common)
-    cli_github.add_parsers(sub, common)
-    cli_look.add_parsers(sub, common)
-    cli_chat.add_parsers(sub, common)
-    cli_manager.add_parsers(sub, common)
-    cli_session.add_parsers(sub, common)
+
+
+# ORCH-2929: who builds (add_parsers) and runs (dispatch) each command, so a command imports only its own
+# module. A name with "_" is a group cli.py builds and runs itself; any other is the orch module of that name.
+# The order of _PARSERS is the order of `orch --help-all`. tests/test_cli_lazy.py keeps both tables true.
+_PARSERS = (
+    "_leading_parsers",
+    *("cli_status", "cli_addons", "cli_diag", "cli_report", "cli_leave", "cli_people", "cli_workspace"),
+    *("cli_health", "cli_checks", "cli_skill", "cli_tools"),
+    "_ticket_parsers",
+    "_remaining_parsers",
+    *("cli_clients", "cli_run", "cli_needs", "cli_review", "cli_conn", "cli_job", "cli_record", "cli_secret"),
+    *("cli_screen", "cli_shot", "cli_config", "cli_github", "cli_look", "cli_chat", "cli_manager"),
+    "cli_session",
+)
+_OWNER = {
+    **dict.fromkeys(("init", "work-check", "tokens", "changes", "triage", "update"), "_leading_parsers"),
+    "ticket": "_ticket_parsers",
+    **dict.fromkeys(("wait", "check", "log", "ask", "answer", "ref", "ext"), "_remaining_parsers"),
+    **dict.fromkeys(("start", "stop", "restart", "status", "pause", "resume", "copy"), "cli_status"),
+    "addon": "cli_addons",
+    "diag": "cli_diag",
+    "report": "cli_report",
+    "doctor": "cli_leave",
+    "uninstall": "cli_leave",
+    "people": "cli_people",
+    "workspace": "cli_workspace",
+    "logins": "cli_health",
+    "checks": "cli_checks",
+    "skill": "cli_skill",
+    "tools": "cli_tools",
+    "publish": "cli_clients",
+    "relay": "cli_clients",
+    "run": "cli_run",
+    "needs": "cli_needs",
+    "counts": "cli_needs",
+    "review": "cli_review",
+    "conn": "cli_conn",
+    "job": "cli_job",
+    "record": "cli_record",
+    "secret": "cli_secret",
+    "shot": "cli_shot",
+    **dict.fromkeys(("agents", "share", "private", "config"), "cli_config"),
+    "github": "cli_github",
+    "look": "cli_look",
+    "chat": "cli_chat",
+    "manager": "cli_manager",
+    "session": "cli_session",
+}
+_RUN_HERE = frozenset({"cli_clients", "cli_job", "cli_record", "cli_chat"})  # run() calls these by name
+
+
+def _module(name: str):
+    import importlib
+
+    return importlib.import_module(f"orch.{name}")
+
+
+def _builder(name: str):
+    return globals()[name] if name.startswith("_") else _module(name).add_parsers
+
+
+def _branch(command: str):
+    """The parsers of one command only (None: unknown here, e.g. an add-on; the full tree decides)."""
+    name = _OWNER.get(command)
+    return _builder(name) if name else None
+
+
+def _core_only(cmd: str) -> bool:
+    """A core command: never a built-in add-on (relay, publish: both in cli_clients), so it needs no add-on
+    check and orch.addons is not imported for it."""
+    return _OWNER.get(cmd, "cli_clients") != "cli_clients"
+
+
+def _module_runs(cmd: str) -> bool:
+    """True when a cli_* module's dispatch runs `cmd` (the others are run() branches below)."""
+    name = _OWNER.get(cmd, "_")
+    return not name.startswith("_") and name not in _RUN_HERE
 
 
 def _person_at_terminal() -> bool:
@@ -1363,10 +1390,13 @@ def run(args: argparse.Namespace) -> None:
     root = _find_root()
     by = lambda: tickets.current_actor(getattr(args, "by", None))  # noqa: E731
     cmd, sub = args.cmd, getattr(args, "sub", None)
-    from orch import chat, service_guard
+    from orch import service_guard
 
     service_guard.command(root, cmd, sub, getattr(args, "by", None))
-    chat.guard(root, args)  # the Chat helper's role is enforced here (every command, init too)
+    if os.environ.get("ORCH_TICKET"):  # only a run can be the Chat helper (chat.is_helper): skip the import
+        from orch import chat
+
+        chat.guard(root, args)  # the Chat helper's role is enforced here (every command, init too)
     args.orch_root = root  # (after the guard: not an option) JSON output shows tickets as provable here
 
     if cmd == "init":
@@ -1496,27 +1526,8 @@ def run(args: argparse.Namespace) -> None:
         elif args.project_only and (args.json or not report):
             data = {"ok": True, "refreshed": done, **({"notes": notes} if args.json and notes else {})}
             _out(args, data, "Refreshed: " + ", ".join(done or ["nothing"]))
-    elif (
-        cli_status.dispatch(args, root)
-        or cli_addons.dispatch(args, root)
-        or cli_diag.dispatch(args, root)
-        or cli_report.dispatch(args, root)
-        or cli_leave.dispatch(args, root)
-        or cli_people.dispatch(args, root)
-        or cli_workspace.dispatch(args, root)
-        or cli_health.dispatch(args, root)
-        or cli_checks.dispatch(args, root)
-        or cli_skill.dispatch(args, root)
-        or cli_tools.dispatch(args, root)
-    ):
-        pass
-    elif (
-        cli_run.dispatch(args, root)
-        or cli_needs.dispatch(args, root)
-        or cli_review.dispatch(args, root)
-        or cli_config.dispatch(args, root)
-    ):
-        pass
+    elif _module_runs(cmd):  # ORCH-2929: only the module that runs this command is imported
+        _module(_OWNER[cmd]).dispatch(args, root)
     elif cmd == "job":
         from orch import cli_job
 
@@ -1529,15 +1540,6 @@ def run(args: argparse.Namespace) -> None:
         from orch import cli_chat
 
         cli_chat.dispatch(args, root)
-    elif cli_conn.dispatch(args, root) or cli_secret.dispatch(args, root) or cli_github.dispatch(args, root):
-        pass
-    elif (
-        cli_look.dispatch(args, root)
-        or cli_shot.dispatch(args, root)
-        or cli_manager.dispatch(args, root)
-        or cli_session.dispatch(args, root)
-    ):
-        pass
     elif cmd == "ticket" and sub == "new":
         if args.human_review == "no":
             _person_only_review_off(args)
@@ -2496,6 +2498,22 @@ def _asking_ticket(root) -> str | None:
         return None
 
 
+def _after_command(args, root: Path) -> None:
+    """Runs after every command inside an agent run: the footer, on stderr only (stdout stays as it was)."""
+    if getattr(args, "cmd", None) == "run" or (
+        getattr(args, "cmd", None) == "record" and getattr(args, "sub", None) == "hook"
+    ):
+        return  # the hook entry runs before every tool call and stays silent
+    from orch import runs
+
+    try:
+        line = runs.footer(root, getattr(args, "by", None), getattr(args, "id", None))
+    except Exception:  # a footer must never break the command it follows
+        return
+    if line:
+        print(line, file=sys.stderr)
+
+
 def main(argv: list[str] | None = None, watchdog=None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     if is_record_hook(argv):  # a tool's hook: exit 0 whatever happens (only --strict refuses), no parser
@@ -2538,7 +2556,12 @@ def main(argv: list[str] | None = None, watchdog=None) -> int:
             else frozenset()
         )
         parser = build_parser(show_all, lines, on, command=None if help_requested else argv[0])
-        if argv and argv[0] in addons.CORE_ADDONS and argv[0] not in addons.active(root):
+        if (
+            argv
+            and not _core_only(argv[0])
+            and argv[0] in addons.CORE_ADDONS
+            and argv[0] not in addons.active(root)
+        ):
             raise Refused(addons.not_on_message(root, argv[0]))  # built-in add-on that is off: no command
         if (
             argv
@@ -2561,7 +2584,7 @@ def main(argv: list[str] | None = None, watchdog=None) -> int:
                 # export: stdout is the handover itself (to paste or redirect), so its hint goes to stderr
                 to = sys.stderr if nextstep.leaf_path(parser, args) in nextstep.HINT_TO_STDERR else sys.stdout
                 print(f"Next: {line}", file=to)
-        cli_run.after_command(args, root, want_json)
+        _after_command(args, root)
     except Refused as e:
         return refuse(e)
     except Exception as e:  # an unexpected crash: freeze what is there before the traceback ends the program
