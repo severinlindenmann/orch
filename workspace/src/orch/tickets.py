@@ -58,6 +58,15 @@ def status_word(t: dict) -> str:
     return STATUS_WORDS.get(t.get("status"), str(t.get("status")))
 
 
+STATUS_NAMES = {**{w.lower(): k for k, w in STATUS_WORDS.items()}, "won't do": "dropped"}
+
+
+def status_name(value: str) -> str:
+    """The internal status for a typed word: the shown name (Working, Backlog) or the internal one."""
+    v = str(value).strip().lower()
+    return v if v in STATUSES else STATUS_NAMES.get(v, v)
+
+
 OPEN_STATUSES = tuple(s for s in STATUS_WORDS if s not in ("done", "dropped"))
 REVIEW_MESSAGE = "Moved to Review, not Done. A person marks a ticket Done."
 CLOSED_ITSELF_MESSAGE = (  # ORCH-1741: merged with nothing open, or a security review with an ok
@@ -2296,6 +2305,7 @@ def _keep_superseded(ticket: dict, status: str, other: str | None, given: bool) 
 def set_status(
     root: Path, tid: str, status: str, by: str, superseded_by: str | None = None, *, person: bool = False
 ) -> dict:
+    status = status_name(status)
     if status not in STATUSES:
         raise Refused(f"Status must be one of: {', '.join(STATUSES)}. Pick one of them and try again.")
     if superseded_by is not None and status != "dropped":
