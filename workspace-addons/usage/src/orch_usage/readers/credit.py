@@ -11,7 +11,11 @@ from . import CreditUse, spend_log
 
 def unknown(source: dict, since: str | None) -> CreditUse:
     """The stub: an account Usage knows but cannot measure yet."""
-    return CreditUse(spent=None, since=since, note="No reader for this account yet.")
+    return CreditUse(
+        spent=None,
+        since=since,
+        note="Spend is not counted yet: give it an API key here (orch usage key), or let its credit skill report it.",
+    )
 
 
 READERS = {"none": unknown, "spend-log": spend_log.read}
