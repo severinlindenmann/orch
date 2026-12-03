@@ -1,4 +1,4 @@
-"""An API key per workspace (ORCH-2747): a Claude (or OpenAI) API credit whose helpers start on its key.
+"""An API key per workspace (ORCH-2747): an Anthropic (or OpenAI) API credit whose helpers start on its key.
 
 Set by a person, once per workspace (`orch usage add <label> --provider anthropic --limit '$150' --key`, or
 `orch usage key <account>` for a credit already listed; the key typed hidden or piped in with `--key -`; or the

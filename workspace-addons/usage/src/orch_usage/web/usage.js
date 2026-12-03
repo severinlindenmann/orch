@@ -448,7 +448,7 @@
   // limit. The key goes through the dashboard's Save on stdin only (like a gateway token) and is never shown again.
   function keyForm(a, onCancel) {
     const kn = model.key_new || {}, provs = kn.providers || [];
-    const label = h('input', {className: 'input', autocomplete: 'off', maxlength: '64', value: 'Claude API', 'aria-label': 'Name shown here'});
+    const label = h('input', {className: 'input', autocomplete: 'off', maxlength: '64', value: ((provs[0] || {}).label || 'My') + ' API', 'aria-label': 'Name shown here'});
     const prov = h('select', {className: 'input', 'aria-label': 'Provider'}, provs.map(p => h('option', {value: p.id}, p.label)));
     const key = h('input', {className: 'input', type: 'password', autocomplete: 'new-password', 'aria-label': 'API key'});
     const limit = h('input', {className: 'input amount', inputmode: 'decimal', placeholder: 'none', 'aria-label': 'Limit in $ per month'});

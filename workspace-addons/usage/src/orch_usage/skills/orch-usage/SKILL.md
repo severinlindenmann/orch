@@ -53,12 +53,12 @@ skill already uses to find it):
 An API credit or helper tool added in a workspace belongs to that workspace: other workspaces on the computer do
 not see or use it (`--shared` keeps one for every workspace). Subscriptions are shared by every workspace.
 
-**An API key for this workspace** (the helpers here start on it, e.g. a Claude API key with $150 a month). Only a
+**An API key for this workspace** (the helpers here start on it, e.g. an Anthropic API key with $150 a month). Only a
 person sets it: the key goes into the workspace's key store, never on a command line, into a ticket or a chat. Ask
 them to run it (they paste the key when asked), or to use the Usage page (API credits, Add an API key):
 
-    orch usage add "Claude API" --provider anthropic --limit '$150' --key   # asks for the key, hidden
-    orch usage key "Claude API"                    # a new key, or a key for a credit already listed
+    orch usage add "Anthropic API" --provider anthropic --limit '$150' --key   # asks for the key, hidden
+    orch usage key "Anthropic API"                 # a new key, or a key for a credit already listed
 
 It comes first in the order; a start Usage picks it runs one step at a time on that key, and the spend the helper
 reports counts against its limit (at the limit, new starts wait).
