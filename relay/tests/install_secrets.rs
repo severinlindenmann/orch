@@ -7,14 +7,20 @@ fn installer_keys_are_copyable_private_and_preserved() {
     let dir = tempfile::tempdir().unwrap();
     let installer = include_str!("../deploy/install.sh");
     let start = installer.find("[ -f /etc/orch-relay/master.key ]").unwrap();
-    let end = installer.find("cat > /etc/orch-relay/env").unwrap();
+    let end = installer.find("[ -f /etc/orch-relay/env ]").unwrap();
     let script = format!(
         "{}{}",
         &installer[installer.find("set -eu").unwrap()..installer.find("BIN=\"$1\"").unwrap()],
         installer[start..end].replace("/etc/orch-relay", dir.path().to_str().unwrap())
     );
     let run = || {
-        let output = Command::new("sh").arg("-c").arg(&script).output().unwrap();
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg(&script)
+            .arg("installer-secrets")
+            .arg("unused-binary")
+            .output()
+            .unwrap();
         assert!(output.status.success());
         String::from_utf8(output.stdout).unwrap()
     };
