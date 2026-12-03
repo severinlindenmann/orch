@@ -383,6 +383,8 @@ class Fan:
         run = e.ws(P) / ".orch/run/relay"
         out = {"inbox before the pass": getattr(self, "pre_inbox", None)}
         out |= {p.name: p.read_text()[-600:] for p in sorted(run.glob("*.json")) if p.name in ("item-state.json", "serves.json")}
+        cj = net_read(run / "commands.json")  # the command records and a send back-off (quiet_until)
+        out["commands.json"] = {"quiet_until": cj.get("quiet_until"), "runs": list((cj.get("runs") or {}).values())[-3:]}
         for args in (("relay", "inbox"), ("relay", "status"), ("relay", "contacts", "refused")):
             _, o, err = e.orch(P, *args, ok=False)
             out[" ".join(args)] = (o + err)[-900:]
@@ -400,7 +402,7 @@ class Fan:
         text = json.dumps(out, indent=1)
         if os.environ.get("E2E_SHOTS"):
             (Path(os.environ["E2E_SHOTS"]) / f"diag-{self.tag}.json").write_text(text)
-        return text[:5000]
+        return text[:12000]
 
     def question(self, tid: str, qid: str) -> dict:
         t = self.n.ticket(self.P, tid)
@@ -516,8 +518,10 @@ def msg_j(e, f: Fan):
         st = fold(items, cmd["id"])
         return st.get("value") in ("allowed", "started", "finished") and not st.get("relay") and st.get("rev", 0) >= 2
 
-    check(wait_for(lambda: confirmed(ph.feed()), 30, 1),
-          f"phone after the owner's check: P {f.diag()[:4000]}; {[(m['state'].get('value'), m['state'].get('rev'), bool(m.get('relay'))) for m in states(ph.items, cmd['id'])]}")
+    if not wait_for(lambda: confirmed(ph.feed()), 30, 1):
+        print(f"MSG-J diagnosis (Personal): {f.diag()}", flush=True)  # the result line is cut at 300 characters
+    check(confirmed(ph.items),
+          f"phone after the owner's check: {[(m['state'].get('value'), m['state'].get('rev'), bool(m.get('relay'))) for m in states(ph.items, cmd['id'])]}")
     check(wait_for(lambda: confirmed(f.inbox(M)), 15, 0.5), f"Management after the owner's check: {states(f.inbox(M), cmd['id'])}")
     check(wait_for(lambda: confirmed(sub.messages()), 15, 0.5),
           f"subscriber after the owner's check: {[m for m in sub.messages() if (m.get('state') or {}).get('of') == cmd['id']]}")
