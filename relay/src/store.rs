@@ -620,6 +620,16 @@ pub fn rule_flags(c: &Connection, from: &str, to: &str) -> Option<[bool; 4]> {
     rule
 }
 
+/// ORCH-2846: `a` and `b` may send each other texts (pair rules or a talk group, both ways) and neither is unlinked:
+/// the admin already lets them chat, so either can be added to a chat the other hosts.
+pub fn talk_both_ways(c: &Connection, a: &str, b: &str) -> bool {
+    a != b
+        && rule_flags(c, a, b).is_some_and(|f| f[0])
+        && rule_flags(c, b, a).is_some_and(|f| f[0])
+        && !crate::idle::unlinked(c, a)
+        && !crate::idle::unlinked(c, b)
+}
+
 fn can(f: Option<[bool; 4]>) -> Value {
     let f = f.unwrap_or([false; 4]);
     json!({"text": f[0], "files": f[1], "delegate": f[2], "start": f[3]})
