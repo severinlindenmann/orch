@@ -271,6 +271,22 @@ fn seq_of(c: &Connection, id: &str) -> rusqlite::Result<i64> {
 }
 
 /// Store one checked v2 message once and index it. `digest` = the submitted content's, for duplicate checks.
+/// A workspace's own message on the new path: with its envelope handed on and the signed bytes' digest kept
+/// (signgate::V2Check), then indexed like every row.
+fn store_checked(
+    c: &Connection,
+    key: &crate::crypto::Key,
+    m: &mut Value,
+    digest: &str,
+    chk: &crate::signgate::V2Check,
+) -> Res<()> {
+    chk.attach(m);
+    chk.store(c, key, &msgv2::storage_row(m), digest)?;
+    let seq = seq_of(c, s(m, "id"))?;
+    index(c, key, seq, m, s(m, "to"))?;
+    Ok(())
+}
+
 fn store_once(
     c: &Connection,
     key: &crate::crypto::Key,
@@ -372,6 +388,7 @@ pub fn accept_ws(
     me: &str,
     mut m: Value,
     digest: &str,
+    chk: &crate::signgate::V2Check,
 ) -> Res<Value> {
     if fanout::ms_ingress(&m) == "refused_relay_field" {
         return Err(invalid(
@@ -409,7 +426,7 @@ pub fn accept_ws(
     }
     let world = world_for(c, key, &m)?;
     if kind == "state" && sub == "read" {
-        return ws_read(c, key, me, m, digest);
+        return ws_read(c, key, me, m, digest, chk);
     }
     match fanout::reach(&world, &m) {
         Err("unknown_chat") => {
@@ -445,7 +462,7 @@ pub fn accept_ws(
     }
     msgv2::check_attachments(c, me, &m)?;
     m["via"] = json!({"by": "workspace"});
-    store_once(c, key, &m, digest)?;
+    store_checked(c, key, &mut m, digest, chk)?;
     Ok(m)
 }
 
@@ -525,6 +542,7 @@ fn ws_read(
     me: &str,
     mut m: Value,
     digest: &str,
+    chk: &crate::signgate::V2Check,
 ) -> Res<Value> {
     let Some(reader) = fanout::ms_reader(&m) else {
         return Err(not_allowed(
@@ -543,7 +561,7 @@ fn ws_read(
         Mark::Kept(n) => Ok(json!({"id": m["id"], "kept": true, "read_up_to": n})),
         Mark::Moved(_) => {
             m["via"] = json!({"by": "workspace"});
-            store_once(c, key, &m, digest)?;
+            store_checked(c, key, &mut m, digest, chk)?;
             Ok(m)
         }
     }
@@ -570,14 +588,19 @@ fn check_device_sig(c: &Connection, pid: &str, m: &Value, env: Option<&Value>) -
         )
     };
     let env = env.ok_or_else(bad)?;
-    let e = msgsig::read_envelope(env).map_err(|_| bad())?;
-    if e.key_id != msgsig::key_id(&raw)
-        || !msgsig::verify_raw(&raw, &msgsig::signature_input("msg", &e.signed), &e.sig)
-    {
-        return Err(bad());
+    // the same check as a workspace's signed orch.msg/2 (msgsig.md, ORCH-2743), with the key from the pairing
+    let read_err = std::cell::RefCell::new(None);
+    let lookup = |id: &str| -> Option<String> { msgsig::stored_digest(c, id, &read_err) };
+    let (_, v) = msgsig::relay_check_v2(env, pid, &[raw], lookup).map_err(|e| match e {
+        msgsig::SigError::Replayed => {
+            conflict("This message id was already used for another message.")
+        }
+        _ => bad(),
+    })?;
+    if let Some(e) = read_err.into_inner() {
+        return Err(e.into());
     }
-    let signed = msgsig::read_strict_json(&e.signed).map_err(|_| bad())?;
-    if Value::Object(signed) != *m {
+    if Value::Object(v.msg) != *m {
         return Err(err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "signed_mismatch",

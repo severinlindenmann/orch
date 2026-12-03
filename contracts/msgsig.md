@@ -120,3 +120,15 @@ missing_signature` for a message without an envelope (the key and switch rules a
 come with the relay ticket). A group message
 is never an allow, an answer to a permission question or a start. A held person action is never run by itself on
 Accept.
+
+**Signed v2 messages** (ORCH-2743). An `orch.msg/2` message from a workspace (`message-standard.md`: a read
+mark, a command's item or grant state to the phones) carries the same `envelope`. Its signed bytes are the message
+itself, exactly as sent without `envelope`, signed with purpose `msg`; there is no separate signed object. The
+strict reading above applies; the signed object must carry `schema: "orch.msg/2"`, a message `id` (`m_` + 16) and
+`from` = the sender whose key verified (else `bad_field` / `wrong_sender`). The relay refuses an outer message
+that differs from the signed one in any field or type (`422 signed_mismatch`), runs the replay check as for v1,
+stores the envelope with the message and hands it on unchanged; a v1 translation for an older receiver goes on
+without it. A v1 signed object never passes as v2 (it has no `schema`) and v2 signed bytes never pass as v1
+(`schema` is an unknown v1 field). A message that cannot be written in the strict form goes unsigned and is
+refused wherever "signed only" is on. Code: `msgtrust.seal_v2`, `relay.post_v2`, `relay/src/msgsig.rs`
+`relay_check_v2`, `signgate::check_v2`; tests: `relay/tests/signed_v2.rs`.

@@ -855,7 +855,24 @@ def _shape_ticket(
         t["bring_back"] = _bring_back_view(back, _copy_review(orch_bin, root, t["id"]))
     _mark_missing_proofs(root, t, evidence_tail)
     mobile.mark_chat_history(t)
+    _mark_repeat(t)
     return t
+
+
+def _mark_repeat(t: dict) -> None:
+    """ORCH-2581: `repeat` on a ticket that repeats by itself ({cron, tz, next_run, paused}), so the Tickets page puts
+    it under Ongoing. The add-on that runs the repeat keeps it in its own ext block with `recurring: true` (as the
+    role page reads it, rolefiles.py); this names no add-on (R1.2) and only plain strings and a bool go to the page."""
+    t.pop("repeat", None)
+    ext = t.get("ext") if isinstance(t.get("ext"), dict) else {}
+    block = next((b for b in ext.values() if isinstance(b, dict) and b.get("recurring") is True), None)
+    if block is None:
+        return
+    view: dict = {"paused": block.get("paused") is True}
+    for k in ("cron", "tz", "next_run"):
+        if isinstance(block.get(k), str) and len(block[k]) <= 100:
+            view[k] = block[k]
+    t["repeat"] = view
 
 
 def _mark_tickets(root: Path, tickets: list[dict]) -> None:

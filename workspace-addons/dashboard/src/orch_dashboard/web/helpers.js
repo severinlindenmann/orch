@@ -893,6 +893,28 @@
     return raw;
   }
 
+  /* ORCH-2581 (owner picked draft B, 30 Nov): tickets that never finish live under Ongoing on the Tickets page, not
+     among the work. 'repeating' = it repeats by itself (the server's `repeat`, paused or not), 'kept' = a person
+     marked it Keep open, '' = work. A finished ticket (Done, Won't do) is work again: it shows with the finished ones. */
+  function ongoingKind(t) {
+    if (!t || ['done', 'dropped', 'superseded'].includes(t.status)) return '';
+    if (t.repeat && typeof t.repeat === 'object') return 'repeating';
+    return t.kept_open === true ? 'kept' : '';
+  }
+  /* The one line an Ongoing ticket shows: "Next today 07:25 · every 5 minutes", "Paused" or "Kept open". The next run
+     comes first, so a short card or phone row that cuts the line keeps it. */
+  function ongoingLine(t, stampFn) {
+    const kind = ongoingKind(t);
+    if (kind === 'kept') return 'Kept open';
+    if (kind !== 'repeating') return '';
+    const rep = t.repeat;
+    if (rep.paused === true) return 'Paused';
+    const every = rep.cron ? cronHuman(rep.cron) : '';
+    const next = typeof rep.next_run !== 'string' ? '' : typeof stampFn === 'function' ? stampFn(rep.next_run) : stamp(rep.next_run, Date.now());
+    const often = every ? every.charAt(0).toLowerCase() + every.slice(1) : '';
+    return next ? 'Next ' + next + (often ? ' · ' + often : '') : every || 'Repeats';
+  }
+
   /* A text from the phone, as the workspace wrote it into the history (relay `_describe`), split into parts the page can
      show: {head, text, parts:[{type:'voice'|'photo'|'sound'|'file'|'location'|'feedback'|'pin'|'note', ...}]}.
      Files are only trusted when they sit in this ticket's files folder. */
@@ -1145,5 +1167,5 @@
     next.tickets = order.map(id => byId.get(id));
     return next;
   }
-  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, mobileOn, personName, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needStoppedWord, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS};
+  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, mobileOn, personName, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needStoppedWord, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS};
 });

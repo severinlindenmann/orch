@@ -227,6 +227,10 @@ Any add-on can say which helper tool, model and account a start uses, or that th
 - Answer `{"go": true, "agent"?, "model"?, "account"?, "say"?}`: the core uses `agent` only when no tool was given for
   this start and it is one of the tools found here, `model` only when a person did not set the ticket's model, shows
   `say` as a note. The first add-on that names a tool or model wins. `account` is a label, never a key or login.
+  With `account`, an optional `keyname` (the NAME of a key in the workspace's key store, never its value) makes the
+  start run on that credit like a start on an API key (keystart.py: one step at a time, spend counted); a json key
+  shaped like a model gateway (workspace/src/orch/gateway.py) runs the tool through that gateway. A key the core
+  cannot use here leaves the start as usual, with a note (ORCH-2795).
 - Answer `{"go": false, "why", "until"?}`: an automatic start does not happen and is refused with "Not started: <why>";
   the ticket shows Waiting with `why` (`waiting_on` kind `time` with `until`, so the usual time wake starts it again;
   without `until` kind `external`), one history line per reason. A person's own start goes ahead with

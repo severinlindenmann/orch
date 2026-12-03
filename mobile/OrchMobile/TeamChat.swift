@@ -3,6 +3,16 @@ import Foundation
 /// Team chat step 2 in the app (ORCH-1175): who is in a ticket chat, who added them, and which workspaces can be added.
 /// The members come from the ticket's group (chat groups v2: the host copies `added_by`, `joined_at` and the versions
 /// into `group.members` on every copy it sends the phones). Pure and unit-tested.
+/// What came of the person's Add from the phone (ORCH-2814).
+enum TeamAddOutcome: Equatable, Sendable {
+    /// The workspace is in the chat now.
+    case added
+    /// The ticket's workspace could not add it; the words say why and what to do.
+    case refused(String)
+    /// Asked; no answer within the few seconds the sheet waits (it shows in the chat once it joined).
+    case asked
+}
+
 enum TeamChatRules {
     /// The one line under "Add" before the person picks a workspace (design note step 2, after the challenge).
     static let shareNotice = "They see this ticket and the earlier messages in this chat, including places, voice notes and file names."
@@ -65,6 +75,17 @@ enum TeamChatRules {
 
     /// The text the person's Add sends with the choice; it stays in the chat as their line.
     static func addText(_ name: String) -> String { "Add \(name) to this chat" }
+
+    /// The workspace's note when it could not add (contracts/phone-api.schema.json `team`): "Could not add <name>: <why>".
+    static let refusedPrefix = "Could not add "
+
+    /// What came of an Add so far (ORCH-2814): the workspace is in the member list, or the ticket's workspace answered
+    /// the Add text with a note (why not, or that it is already in), or nothing yet.
+    static func outcome(add: String, members: [GroupMember], note: String?) -> TeamAddOutcome {
+        if members.contains(where: { $0.ws == add }) { return .added }
+        guard let note = note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty else { return .asked }
+        return note.hasPrefix(refusedPrefix) ? .refused(note) : .added
+    }
 
     /// How long an Add shows "Adding…" before the workspace can be picked again (it was refused or did not arrive;
     /// a refusal is said in the chat).
