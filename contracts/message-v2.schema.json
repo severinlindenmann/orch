@@ -30,6 +30,10 @@
     "via": {
       "$ref": "#/$defs/via"
     },
+    "envelope": {
+      "type": "object",
+      "description": "The sender's envelope (msgsig.md, ORCH-2743): its bytes are this message exactly as sent, without `envelope` (and before the relay added `via`). Its fields and checks: msgsig.md, Envelope. Checked by the relay and handed on unchanged."
+    },
     "to": {
       "$ref": "message.schema.json#/$defs/address"
     },

@@ -237,6 +237,8 @@ def at_work(root: Path, tid: str) -> str | None:
 
     rec = runs.read(root, tid)
     if rec and runs.state(rec) == "alive":
+        if rec.get("run") and rec.get("run") == os.environ.get("ORCH_RUN"):
+            return None  # ORCH-2773: the caller's own run, tracking this step, is not "someone else"
         return f"agent:{rec.get('agent') or 'helper'}"
     h = holder(root, tid)
     return str(h["by"]) if h else None

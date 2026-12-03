@@ -81,6 +81,15 @@ struct URLSessionRelayClient: RelayAPI {
         self.base = base; self.credentials = credentials; self.session = session
     }
 
+    /// "iOS 1.4 (212)": the app version and build, sent as X-Orch-Version so the relay admin page shows which
+    /// version each phone runs (ORCH-2820).
+    static let appVersion: String = {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "iOS \(short) (\(build))"
+    }()
+
     private struct ErrorBody: Decodable { let error: String?; let message: String? }
 
     private func request(_ method: String, _ path: String, body: (any Encodable)? = nil, auth: Bool = true,
@@ -92,6 +101,7 @@ struct URLSessionRelayClient: RelayAPI {
         if auth, let c = credentials, RelayURL.isSafe(base) {
             req.setValue(c.phoneId, forHTTPHeaderField: "X-Orch-Phone")
             req.setValue("Bearer \(c.token)", forHTTPHeaderField: "Authorization")
+            req.setValue(Self.appVersion, forHTTPHeaderField: "X-Orch-Version")
         }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -208,6 +218,7 @@ struct URLSessionRelayClient: RelayAPI {
         var req = URLRequest(url: URL(string: "/v1/phone/blobs/\(id)", relativeTo: base)!.absoluteURL)
         req.setValue(c.phoneId, forHTTPHeaderField: "X-Orch-Phone")
         req.setValue("Bearer \(c.token)", forHTTPHeaderField: "Authorization")
+        req.setValue(Self.appVersion, forHTTPHeaderField: "X-Orch-Version")
         let bytes: URLSession.AsyncBytes, resp: URLResponse
         do { (bytes, resp) = try await session.bytes(for: req, delegate: RelayRedirects.guardian) } catch { throw RelayError.network("Could not reach your workspace server. Check your connection.") }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0

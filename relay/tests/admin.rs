@@ -926,3 +926,74 @@ async fn admin_phone_list_has_last_seen() {
     );
     assert!(p["last_seen"].as_str().unwrap().contains('T'));
 }
+
+/// ORCH-2820: the admin lists show the orch version each workspace and phone last sent (`X-Orch-Version`);
+/// null before one was sent, an odd value is ignored and never fails the call, and a call without it keeps it.
+#[tokio::test]
+async fn admin_lists_show_client_orch_version() {
+    let t = start().await;
+    let w = t.add_ws("W").await;
+    let p = t.pair_phone(&[&w]).await;
+    let ws_ver = |l: &Value| {
+        l["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == w.id.as_str())
+            .unwrap()["orch_version"]
+            .clone()
+    };
+    let ph_ver = |l: &Value| {
+        l["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == p.0.as_str())
+            .unwrap()["orch_version"]
+            .clone()
+    };
+    let (_, l) = t.admin_json("GET", "/admin/api/workspaces", None).await;
+    assert_eq!(ws_ver(&l), Value::Null);
+    let (_, l) = t.admin_json("GET", "/admin/api/phones", None).await;
+    assert_eq!(ph_ver(&l), Value::Null);
+
+    let send = |hdr: (&'static str, String), ver: &'static str| {
+        t.http
+            .get(format!("{}/v1/inbox", t.base))
+            .header(hdr.0, hdr.1)
+            .header("X-Orch-Version", ver)
+    };
+    let ws_auth =
+        |r: reqwest::RequestBuilder| r.header("Authorization", format!("Bearer {}", w.token));
+    let r = ws_auth(send(("X-Orch-Workspace", w.id.clone()), "develop b2f532fb"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let r = t
+        .http
+        .get(format!("{}/v1/phone/settings", t.base))
+        .header("X-Orch-Phone", &p.0)
+        .header("Authorization", format!("Bearer {}", p.1))
+        .header("X-Orch-Version", "iOS 1.4 (212)")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let (_, l) = t.admin_json("GET", "/admin/api/workspaces", None).await;
+    assert_eq!(ws_ver(&l), "develop b2f532fb");
+    let (_, l) = t.admin_json("GET", "/admin/api/phones", None).await;
+    assert_eq!(ph_ver(&l), "iOS 1.4 (212)");
+
+    // too long: ignored, the call still works and the last good version stays
+    let long: &'static str = Box::leak("9".repeat(61).into_boxed_str());
+    let r = ws_auth(send(("X-Orch-Workspace", w.id.clone()), long))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    // no header: kept
+    assert_eq!(t.call(&w, "GET", "/v1/inbox", None).await.0, 200);
+    let (_, l) = t.admin_json("GET", "/admin/api/workspaces", None).await;
+    assert_eq!(ws_ver(&l), "develop b2f532fb");
+}
