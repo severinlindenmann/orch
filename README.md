@@ -92,6 +92,41 @@ The **orch Companion** Mac menu bar app (it records calls for Meetings) is an op
 yourself from the releases page. orch and every other feature work the same without it, and `orch doctor` never
 reports a missing Companion as a problem.
 
+### Keep it running on a Linux server
+
+On a laptop, `orch start` runs the add-ons (dashboard and the others) as plain background programs, and you start
+them again after you sign in. On a Linux server nobody signs in after a restart, so they stay off; `orch start`
+says so there. To start them with the server, give them to your account's own service manager (no admin rights,
+except for `enable-linger` on some servers):
+
+```sh
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/orch.service <<'UNIT'
+[Unit]
+Description=orch add-ons of my workspace
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=%h/my-workspace
+ExecStart=%h/.local/bin/orch start --no-open
+ExecStop=%h/.local/bin/orch stop
+
+[Install]
+WantedBy=default.target
+UNIT
+systemctl --user daemon-reload
+systemctl --user enable --now orch.service
+loginctl enable-linger "$USER"     # your services start at boot, not at your first sign-in
+```
+
+Change `my-workspace` to your workspace folder (`%h` is your home folder) and the `orch` path to what
+`command -v orch` prints. One unit per workspace: copy it as `orch-<name>.service`. After a restart, check with
+`systemctl --user status orch.service` and `orch status`. If `loginctl enable-linger` is refused, ask the server's
+admin to run `sudo loginctl enable-linger <your user>` once.
+
 ## First steps
 
 In your project folder, run one of these:

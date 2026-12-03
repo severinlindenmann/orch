@@ -89,7 +89,7 @@ pub fn problem_limited() -> ApiError {
     e(
         StatusCode::TOO_MANY_REQUESTS,
         "rate_limited",
-        "This workspace shared many problems today. Try again tomorrow.",
+        "This workspace shared 20 problems in the last 24 hours, the most a day allows. Share this one tomorrow.",
     )
 }
 pub fn internal(m: impl std::fmt::Display) -> ApiError {
