@@ -1896,8 +1896,20 @@ def test_a_voice_note_is_a_ticket_file_like_a_picture():
     }
     assert actions.attachments("ticket.attach", args) == [("voice-note-0931.webm", rec)]
     # the dashboard's early check names exactly what orch itself accepts
-    core = set(tickets.ATTACH_TEXT) | set(tickets.ATTACH_IMAGES) | set(tickets.ATTACH_AUDIO)
+    core = (
+        set(tickets.ATTACH_TEXT)
+        | set(tickets.ATTACH_IMAGES)
+        | set(tickets.ATTACH_AUDIO)
+        | set(tickets.ATTACH_ORIGINALS)
+    )
     assert set(actions.ATTACH_EXT) == core
+    # ORCH-2742: New ticket takes a PDF (the wish: "only text files and pictures" refused it)
+    pdf = b"%PDF-1.4\n%%EOF\n"
+    got = actions.attachments(
+        "ticket.new",
+        {"files": [{"name": "orch-sandbox-ueberblick.pdf", "data": base64.b64encode(pdf).decode()}]},
+    )
+    assert got == [("orch-sandbox-ueberblick.pdf", pdf)]
     with pytest.raises(actions.BadRequest, match="voice recordings"):
         actions.attachments(
             "ticket.attach", {"ticket": "t_abcdef12", "files": [{"name": "clip.mov", "text": "x"}]}

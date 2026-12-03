@@ -86,6 +86,8 @@ workspace-addons/dashboard/mockup/relay/NOTES.md        # names that page in the
 # Verified webhooks in (ORCH-2536): GitHub's and Stripe's own proof header names (X-Hub-Signature-256, Stripe-Signature)
 relay/src/webhook_proof.rs
 relay/tests/webhook_proof.rs
+workspace/src/orch/onesend.py      # §12.3/§12.5 (owner D1, D4): the workspace re-checks a device's msgsig envelope (ORCH-2833)
+workspace/tests/test_onesend.py     # the tests of that re-check (ORCH-2833)
 # Relay fan-out (owner decisions D1 and D4, 2 Dec 2026, message-standard.md §12.3, §12.5): devices sign their
 # answers, decisions and read marks with their own key and the relay checks it before it settles (ORCH-2829/2830).
 relay/src/fanout.rs
@@ -97,6 +99,4 @@ relay/web/app.js
 relay/tests/browser-page/clickthrough.mjs
 relay/tests/browser.rs               # its D4 test builds the msgsig envelope (wire field `signed`)
 relay/tests/subs.rs                  # subscriber events (ORCH-2831): a device's signed answer as in D4, and the push's existing X-Orch-Signature header
-workspace/src/orch/onesend.py      # §12.3/§12.5 (owner D1, D4): the workspace re-checks a device's msgsig envelope (ORCH-2833)
-workspace/tests/test_onesend.py     # the tests of that re-check (ORCH-2833)
 e2e/scenarios_fanout.py              # ORCH-2835 S9: the e2e of the relay fan-out; devices sign their writes (owner D1, D4, §12.5)

@@ -930,7 +930,7 @@ def _ticket_parsers(sub, common):
     x = t.add_parser(
         "attach",
         parents=[common],
-        help="keep a file (read from stdin) with the ticket: text, a picture, or a pptx, docx, xlsx or pdf",
+        help="keep a file (read from stdin) with the ticket: text, a picture, a PDF or an Office document",
     )
     x.add_argument("id")
     x.add_argument("--name", required=True, help="a name hint; orch picks the final name")
@@ -1808,7 +1808,8 @@ def run(args: argparse.Namespace) -> None:
         data = sys.stdin.buffer.read(tickets.ATTACH_MAX + 1)
         folder = tickets.FEEDBACK_DIR if args.feedback else None
         # ORCH-2437: the command line keeps the original a helper made (pptx, docx, xlsx, pdf), not only
-        # pictures of it; a person's feedback or request file from the page stays text, pictures and voice
+        # pictures of it; ORCH-2742: a person's request or feedback file from the page may be a PDF or an
+        # Office document too (the dashboard attaches through this command)
         r = tickets.attach(
             root,
             args.id,
@@ -1817,7 +1818,7 @@ def run(args: argparse.Namespace) -> None:
             by(),
             folder=folder,
             request=args.request,
-            originals=not (args.feedback or args.request),
+            originals=True,
         )
         _out(args, r, f"Attached {r['name']} ({tickets._size_text(r['size'])}): {r['path']}")
     elif cmd == "ticket" and sub == "artifacts-dir":

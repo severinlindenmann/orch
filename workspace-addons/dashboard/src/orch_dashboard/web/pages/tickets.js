@@ -37,7 +37,9 @@ function ticketAddress(over = {}) {
   if (who) p.set('who', who);
   if (part) p.set('part', part);
   if (top) p.set('top', '1');
-  if (layout === 'board' || layout === 'calendar') p.set('layout', layout);
+  // the list is the default and stays off the address, unless this browser keeps another layout: then a reload of
+  // the list would show that one (ORCH-2883)
+  if (layout === 'board' || layout === 'calendar' || (layout === 'list' && listNotStored())) p.set('layout', layout);
   if (layout === 'calendar' && mode === 'week') p.set('cal', 'week');
   if (layout === 'calendar' && day) p.set('day', day);
   const text = p.toString();
@@ -69,6 +71,7 @@ function syncTicketAddress() {
   calMode = p.get('cal') === 'week' ? 'week' : 'month';
   calDay = window.DashHelpers?.calendar ? window.DashHelpers.calendar.okDay(p.get('day')) : '';  // an impossible day (2026-02-30) means today
 }
+const listNotStored = () => { try { return storedTicketView() !== 'list'; } catch (_) { return false; } };
 // The layout last picked on this computer: list, board or calendar.
 function storedTicketView() { const v = localStorage.getItem('orch.tickets.view'); return v === 'board' || v === 'calendar' ? v : 'list'; }
 // O-14: Top tickets only, kept per person (the picked name) in this browser.

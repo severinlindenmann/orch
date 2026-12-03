@@ -55,7 +55,7 @@ module.exports = {
     await shoot(page, 'ticket-pasted-screenshot');
     // a file of a kind tickets do not take: refused in the box with plain words, nothing added
     await box.locator('input[type=file]').setInputFiles({ name: 'setup.exe', mimeType: 'application/octet-stream', buffer: Buffer.from('MZ') });
-    must(/only text files, pictures and voice recordings/i.test(await box.locator('.attachment-error').textContent()), 'a refused file does not say why');
+    must(/only text files, pictures, voice recordings, PDF and Office documents/i.test(await box.locator('.attachment-error').textContent()), 'a refused file does not say why');
     must(!(await box.locator('.attachment-tile', { hasText: 'setup.exe' }).count()), 'a refused file was added');
     await shoot(page, 'ticket-refused-file');
     // drag a picture over the ticket: the drop label shows; dropping adds it to the box
