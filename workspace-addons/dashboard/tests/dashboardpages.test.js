@@ -487,7 +487,7 @@ test('shell: quiet footer, one phone control while on, Chat', () => {
   assert.equal(helpers.footerState({}, false), '');
   const web = f => fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/' + f), 'utf8');
   assert.match(web('style.css'), /\.side-foot:has\(#workspace-mode:empty\)\{display:none\}/);
-  assert.doesNotMatch(web('style.css'), /body\.mobile-mode-on \.sidebar>\.mm-toggle\{display:none\}/, 'the sidebar switch stays while on; the chip is in the top bar');
+  assert.doesNotMatch(web('style.css') + web('index.html'), /mm-toggle|mobile-mode/, 'Mobile mode is gone (ORCH-2833)');
   assert.match(web('index.html'), /aria-label="Chat"[^>]*>.*<span class="btn-word-wide">Chat<\/span><\/button>/); assert.doesNotMatch(web('index.html') + web('app.js'), /Open helper/);
   assert.doesNotMatch(web('app.js'), /tk\?\.key/); // no ticket key in the breadcrumb
 });
@@ -503,7 +503,6 @@ test('phone and zoom layout: nothing pushes the page sideways or hides a menu it
   assert.match(web('pages/ticket.css'), /@media\(max-width:1099px\)\{[^\n]*\.ticket-strip \.ticket-strip-actions\{flex:0 1 auto;min-width:0;justify-content:flex-start\}/);
   // the phone top bar wraps instead of overlapping; the phone chip stays in the menu; both helpers' buttons show as icons
   assert.match(phoneBlock, /\.topbar\{flex-wrap:wrap;/);
-  assert.match(phoneBlock, /\.topbar>#mm-chip\{display:none\}/);
   assert.doesNotMatch(style, /#open-agent\{display:none\}/);
   assert.match(web('index.html'), /id="report-problem"[^>]*aria-label="Report a problem"/);
   assert.match(web('index.html'), /id="open-agent"[^>]*aria-label="Chat"/);

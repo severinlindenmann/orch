@@ -516,10 +516,9 @@ def test_no_second_result_when_the_agent_sent_one(proj, run, new_ticket, conn):
     assert [m["body"]["update"]["kind"] for m in conn.sent[n:]] in ([], ["note"])
 
 
-def test_mobile_mode_finished_ticket_pushes_a_result(proj, run, new_ticket, conn, monkeypatch):
-    from orch import mobile_mode
-
-    monkeypatch.setattr(mobile_mode, "routes_to_phone", lambda root: True)
+def test_every_finished_ticket_pushes_a_result(proj, run, new_ticket, conn):
+    """D3 (ORCH-2833): no Mobile mode, no channel choice: a ticket that moves to Review sends its result to
+    all the person's devices, followed or not."""
     tid = new_ticket("Nobody follows me")
     assert phone_view.sync(proj) == []  # first look: only remembered
     _review(proj, tid)
@@ -530,15 +529,15 @@ def test_mobile_mode_finished_ticket_pushes_a_result(proj, run, new_ticket, conn
     assert phone_view.sync(proj, now=time.time() + 100) == [] and len(conn.sent) == n
 
 
-def test_without_mobile_mode_an_unfollowed_ticket_sends_nothing(proj, run, new_ticket, conn):
+def test_a_ticket_that_only_changes_status_sends_no_result(proj, run, new_ticket, conn):
     tid = new_ticket("Quiet")
     phone_view.sync(proj)
-    _review(proj, tid)
+    tickets.set_status(proj, tid, "active", "human:t")
     n = len(conn.sent)
     assert phone_view.sync(proj) == [] and len(conn.sent) == n
 
 
-def test_a_child_of_a_phone_ticket_pushes_its_result_without_mobile_mode(proj, run, new_ticket, conn):
+def test_a_child_of_a_phone_ticket_pushes_its_result(proj, run, new_ticket, conn):
     parent = new_ticket("From the phone")
     tickets.ext_set(proj, parent, "relay", json.dumps({"origin": "phone", "from": "ph_x"}), "human:t")
     child = json.loads(run("ticket", "new", "Part of it", "--parent", parent, "--json")[1])["id"]

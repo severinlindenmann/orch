@@ -578,7 +578,6 @@ HINTS = {
     "relay view": "orch relay inbox",
     "relay needs": "orch relay inbox",
     "relay profile": "orch relay status",
-    "relay mobile *": "orch relay mobile status",
     "relay contacts list": _relay_send_line,
     "relay contacts *": "orch relay contacts list",
     "relay inbox": lambda d, a: (

@@ -1689,7 +1689,8 @@ def test_phone_text_on_a_ticket_continues_it(proj, run, rel, new_ticket):
     assert said["chat_message"] is True and said["id"] == "m_phone00000000003", "a line of the ticket's chat"
     assert len(runs.undelivered(proj, tid)) == 1
     assert len(_tickets(run)) == 1, "no new ticket, no second agent"
-    acks = _replies(rel)
+    # the question and the Done result went to the phone too (ORCH-2833, D3: every item to all devices)
+    acks = [m for m in _replies(rel) if m.get("reply_to") == "m_phone00000000003"]
     assert len(acks) == 1 and acks[0]["ticket"] == tid and acks[0]["reply_to"] == "m_phone00000000003"
     assert acks[0]["body"]["update"]["kind"] == "ack", "a follow-up is acked once, with no new ticket"
 

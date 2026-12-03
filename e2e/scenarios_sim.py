@@ -7,7 +7,7 @@ for host commands in a control folder, so a person (or an XCUITest run next to i
   ctl/<n>.out - written when done (the code's `out`, or "ERR ..." on an exception)
   ctl/stop    - ends the harness
 
-Host helpers: mm_on(hours=4), mm_off(), mm_status(), keeper_pid(), ask_question(text), mk_done_topic(title).
+Host helpers: ask_question(text), mk_done_topic(title).
 Start:  E2E_SIM_CTL=<folder> e2e/run.sh V3-SIM      (the folder must exist; `info.json` appears in it when ready)
 """
 from __future__ import annotations
@@ -66,32 +66,8 @@ def sim(e):
     def inbox():
         return e.orch("Pilatus", "relay", "inbox")[1]
 
-    def mobile(*args) -> str:
-        return e.sh(["orch", "relay", "mobile", *args, "--json"],
-                    cwd=e.ws("Pilatus"), timeout=60, check_rc=True)[1]
-
-    def mm_on(hours=4) -> str:
-        return mobile("on", "--hours", str(hours))
-
-    def mm_off() -> str:
-        return mobile("off")
-
-    def mm_status() -> str:
-        return mobile("status")
-
-    def keeper_pid() -> str:
-        """Read this workspace's keeper PID; confirm it still names a keeper."""
-        state = e.ws("Pilatus") / ".orch/run/mobile-mode.json"
-        if not state.exists():
-            return ""
-        pid = json.loads(state.read_text()).get("keeper_pid")
-        if not isinstance(pid, int) or pid <= 0:
-            return ""
-        p = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True)
-        return str(pid) if p.returncode == 0 and "relay mobile keeper" in p.stdout else ""
-
     def ask_question(text) -> str:
-        """Return a new ticket ID; ask asynchronously, using Mobile mode's phone routing."""
+        """Return a new ticket ID; ask asynchronously (every question goes to the phone, ORCH-2833)."""
         tid = json.loads(e.orch("Pilatus", "ticket", "new", text, "--json")[1])["id"]
         p = subprocess.Popen(
             ["orch", "ask", tid, text, "--option", "Yes", "--option", "No", "--recommend", "Yes"],
@@ -116,7 +92,6 @@ def sim(e):
 
     scope = {"S": S, "ph": ph, "ws_send": ws_send, "inbox": inbox, "e": e,
              "relay_stop": relay_stop, "relay_start": relay_start, "ids": ids, "info": info,
-             "mm_on": mm_on, "mm_off": mm_off, "mm_status": mm_status, "keeper_pid": keeper_pid,
              "ask_question": ask_question, "mk_done_topic": mk_done_topic}
     return serve(ctl, scope)
 

@@ -88,8 +88,6 @@ SETTINGS_OPS = (
     "terminal-typing.set",  # ORCH-1656: the plain terminal's switch showed its old state until the full build
     "update.auto",
     "copies.set",
-    "mobile.set",
-    "mobile.hours",
 )
 WRITE_SLICE = 64 * 1024  # bytes per send of an answer (see _send)
 MID_BODY = (
@@ -1464,7 +1462,6 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if name in (
             "index.html",
             "app.js",
-            "mobile-mode.js",
             "people.js",
             "login.js",
             "look.js",

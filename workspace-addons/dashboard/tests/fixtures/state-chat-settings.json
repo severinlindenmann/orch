@@ -116,6 +116,5 @@
    {"name": "sync", "label": "Sync", "description": "Keep a copy of your tickets on this computer or another one.", "active": true}
   ]
  },
- "mobile_mode": {"on": false, "default_hours": 12, "hours_choices": [4, 8, 12, 24], "awake": null, "since": null, "ends_at": null, "machine": "Office Mac", "ended": null},
  "chat_activity": {"day": "2026-11-11", "phone_today": 8, "from_workspaces": {"Home": 10, "Reports": 32}, "running": 2}
 }
