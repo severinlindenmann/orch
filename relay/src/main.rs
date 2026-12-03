@@ -71,6 +71,7 @@ async fn run(allow_root: bool) -> Result<(), String> {
     orch_relay::spawn_purge(app.clone());
     orch_relay::subs_push::spawn(app.clone());
     orch_relay::mobile::spawn(app.clone());
+    orch_relay::idle::spawn(app.clone());
     tracing::info!("public on {pub_addr}, admin on {admin_addr}");
     let a = axum::serve(pl, api::router(app.clone()));
     let b = axum::serve(al, admin::router(app));

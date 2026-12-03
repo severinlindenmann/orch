@@ -1,0 +1,364 @@
+//! ORCH-2798 / ORCH-2797: a phone silent for 7 days and a workspace silent for 30 days are removed (phone) or
+//! unlinked (workspace) by the relay itself, always after a warning; after that nothing is stored for them, and
+//! a refused send names the phone (name and id) and why.
+mod common;
+use common::*;
+use orch_relay::idle::{self, DAY};
+use orch_relay::util::now;
+use serde_json::{json, Value};
+
+type P = (String, String);
+
+fn set_phone_seen(t: &T, pid: &str, at: i64) {
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE phones SET last_seen=?2, created_at=?2 WHERE id=?1",
+            rusqlite::params![pid, at],
+        )
+        .unwrap();
+}
+
+fn set_ws_seen(t: &T, ws: &str, at: i64) {
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE workspaces SET last_seen=?2, created_at=?2 WHERE id=?1",
+            rusqlite::params![ws, at],
+        )
+        .unwrap();
+}
+
+fn count(t: &T, sql: &str, p: &str) -> i64 {
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(sql, [p], |r| r.get(0))
+        .unwrap()
+}
+
+async fn admin_phone(t: &T, pid: &str) -> Option<Value> {
+    let (_, v) = t.admin_json("GET", "/admin/api/phones", None).await;
+    v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == pid)
+        .cloned()
+}
+
+async fn admin_ws(t: &T, id: &str) -> Value {
+    let (_, v) = t.admin_json("GET", "/admin/api/workspaces", None).await;
+    v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .cloned()
+        .unwrap()
+}
+
+async fn register_push(t: &T, p: &P) {
+    let (s, _) = t
+        .phone(
+            p,
+            "POST",
+            "/v1/phone/push",
+            Some(json!({"apns_token": "abcdef0001000000000000000000000000000000000000000000000000000099", "sandbox": true})),
+        )
+        .await;
+    assert_eq!(s, 204);
+}
+
+#[tokio::test]
+async fn limits_are_settings_with_defaults() {
+    let t = start().await;
+    let (s, v) = t.admin_json("GET", "/admin/api/idle-limits", None).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["phone_days"], 7);
+    assert_eq!(v["workspace_days"], 30);
+    assert_eq!(v["phone_warn_days"], 3.0);
+    for bad in [
+        json!({"phone_days": 0}),
+        json!({"workspace_days": 366}),
+        json!({"phone_days": "7"}),
+    ] {
+        let (s, _) = t
+            .admin_json("PUT", "/admin/api/idle-limits", Some(bad))
+            .await;
+        assert_eq!(s, 422);
+    }
+    let (s, v) = t
+        .admin_json(
+            "PUT",
+            "/admin/api/idle-limits",
+            Some(json!({"phone_days": 2})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        (v["phone_days"].as_i64(), v["workspace_days"].as_i64()),
+        (Some(2), Some(30))
+    );
+    // a short limit warns for half of it
+    assert_eq!(v["phone_warn_days"], 1.0);
+    // the public API never reaches the setting
+    let r = t
+        .http
+        .get(format!("{}/admin/api/idle-limits", t.base))
+        .send()
+        .await
+        .unwrap();
+    assert_ne!(r.status().as_u16(), 200);
+}
+
+#[tokio::test]
+async fn silent_phone_is_warned_then_removed_and_nothing_is_stored_for_it() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = t.pair_phone(&[&a]).await;
+    register_push(&t, &p).await;
+    let t0 = now();
+    set_phone_seen(&t, &p.0, t0 - 5 * DAY);
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM messages", [])
+        .unwrap();
+
+    // day 5 of 7: warned (push to the phone, refresh-hint to its workspace), not removed
+    let s = idle::sweep(&t.app, t0).await;
+    assert_eq!(s.warned_phones, vec![p.0.clone()]);
+    assert!(s.removed_phones.is_empty());
+    let sent = t.push.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].2["type"], "idle_warning");
+    assert!(sent[0].2["aps"]["alert"]["body"]
+        .as_str()
+        .unwrap()
+        .contains("paired again"));
+    assert_eq!(
+        count(
+            &t,
+            "SELECT COUNT(*) FROM messages WHERE to_addr=?1 AND type='refresh-hint'",
+            &a.id
+        ),
+        1
+    );
+    let card = admin_phone(&t, &p.0).await.unwrap();
+    assert_eq!(card["idle_warning"], true);
+    assert!(card["last_contact"].is_string(), "{card}");
+    let left = card["days_left"].as_i64().unwrap();
+    assert!((2..=3).contains(&left), "{card}");
+    // the workspace's directory shows it too (dashboard and `orch relay status` read it)
+    let (_, snap) = t.call(&a, "GET", "/v1/refresh", None).await;
+    let ph = &snap["workspaces"]["phones"][0];
+    assert_eq!(ph["idle_warning"], true, "{snap}");
+    assert!(ph["idle_until"].is_string());
+
+    // a second look the next day: no second push, still there
+    let s = idle::sweep(&t.app, t0 + DAY).await;
+    assert!(s.warned_phones.is_empty() && s.removed_phones.is_empty());
+    assert_eq!(t.push.sent.lock().unwrap().len(), 1);
+
+    // past the limit and a full warning: removed
+    let s = idle::sweep(&t.app, t0 + 3 * DAY + 1).await;
+    assert_eq!(s.removed_phones, vec![p.0.clone()]);
+    assert!(admin_phone(&t, &p.0).await.is_none());
+    let (st, _) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
+    assert_eq!(st, 401, "a removed phone must pair again");
+    // nothing is stored for it; the refusal names the phone and says why (ORCH-2797)
+    let before = count(&t, "SELECT COUNT(*) FROM messages WHERE to_addr=?1", &p.0);
+    let (st, v) = t.send(&a, &p.0, "text", json!({"text": "hi"})).await;
+    assert_eq!(st, 403, "{v}");
+    let msg = v["error"]["message"]
+        .as_str()
+        .or(v["message"].as_str())
+        .unwrap_or_default()
+        .to_string();
+    let msg = if msg.is_empty() { v.to_string() } else { msg };
+    assert!(msg.contains("Test iPhone") && msg.contains(&p.0), "{msg}");
+    assert!(
+        msg.contains("removed after 7 days without contact"),
+        "{msg}"
+    );
+    assert_eq!(
+        count(&t, "SELECT COUNT(*) FROM messages WHERE to_addr=?1", &p.0),
+        before
+    );
+    // its workspace's phone list no longer has it
+    let (_, snap) = t.call(&a, "GET", "/v1/refresh", None).await;
+    assert_eq!(snap["workspaces"]["phones"], json!([]), "{snap}");
+}
+
+#[tokio::test]
+async fn contact_clears_the_warning() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = t.pair_phone(&[&a]).await;
+    let t0 = now();
+    set_phone_seen(&t, &p.0, t0 - 6 * DAY);
+    idle::sweep(&t.app, t0).await;
+    assert_eq!(admin_phone(&t, &p.0).await.unwrap()["idle_warning"], true);
+    let (st, _) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
+    assert_eq!(st, 200);
+    let card = admin_phone(&t, &p.0).await.unwrap();
+    assert_eq!(card["idle_warning"], false);
+    assert_eq!(card["days_left"], 7);
+    let s = idle::sweep(&t.app, t0 + 3 * DAY + 1).await;
+    assert!(s.removed_phones.is_empty() && s.warned_phones.is_empty());
+}
+
+#[tokio::test]
+async fn nothing_is_removed_without_a_full_warning_first() {
+    // a relay that turns this on (or was down) never removes a long-silent phone or workspace at once
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let b = t.add_ws("Beta").await;
+    let p = t.pair_phone(&[&a]).await;
+    let t0 = now();
+    set_phone_seen(&t, &p.0, t0 - 100 * DAY);
+    set_ws_seen(&t, &b.id, t0 - 100 * DAY);
+    let s = idle::sweep(&t.app, t0).await;
+    assert_eq!(s.warned_phones, vec![p.0.clone()]);
+    assert_eq!(s.warned_workspaces, vec![b.id.clone()]);
+    assert!(s.removed_phones.is_empty() && s.unlinked_workspaces.is_empty());
+    assert_eq!(admin_phone(&t, &p.0).await.unwrap()["days_left"], 3);
+    let s = idle::sweep(&t.app, t0 + 3 * DAY - 60).await;
+    assert!(s.removed_phones.is_empty() && s.unlinked_workspaces.is_empty());
+    let s = idle::sweep(&t.app, t0 + 3 * DAY).await;
+    assert_eq!(s.removed_phones, vec![p.0.clone()]);
+    assert_eq!(s.unlinked_workspaces, vec![b.id.clone()]);
+    // Alpha was in touch (add_ws/pair just now): untouched
+    assert!(!idle::unlinked(&t.app.db.lock().unwrap(), &a.id));
+}
+
+#[tokio::test]
+async fn silent_workspace_is_unlinked_then_linked_again_with_a_new_token() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let b = t.add_ws("Beta").await;
+    t.rules(json!([rule(&a, &b, [true; 4]), rule(&b, &a, [true; 4])]))
+        .await;
+    let p = t.pair_phone(&[&b]).await;
+    let t0 = now();
+    set_ws_seen(&t, &b.id, t0 - 28 * DAY);
+    let s = idle::sweep(&t.app, t0).await;
+    assert_eq!(s.warned_workspaces, vec![b.id.clone()]);
+    // Alpha sees the warning in its directory; the admin sees last contact and days left
+    let (_, snap) = t.call(&a, "GET", "/v1/refresh", None).await;
+    let card = &snap["workspaces"]["workspaces"][0];
+    assert_eq!(
+        (card["id"].as_str(), card["idle_warning"].as_bool()),
+        (Some(b.id.as_str()), Some(true))
+    );
+    let w = admin_ws(&t, &b.id).await;
+    assert_eq!(w["idle_warning"], true);
+    assert!(
+        w["last_contact"].is_string() && w["unlinked_at"].is_null(),
+        "{w}"
+    );
+    assert_eq!(w["days_left"], 3);
+
+    let s = idle::sweep(&t.app, t0 + 3 * DAY).await;
+    assert_eq!(s.unlinked_workspaces, vec![b.id.clone()]);
+    let w = admin_ws(&t, &b.id).await;
+    assert!(w["unlinked_at"].is_string(), "{w}");
+    assert_eq!(w["days_left"], 0);
+    // Beta can no longer sign in; nothing is stored for it, from a workspace or a phone
+    assert_eq!(t.call(&b, "GET", "/v1/inbox", None).await.0, 401);
+    let before = count(&t, "SELECT COUNT(*) FROM messages WHERE to_addr=?1", &b.id);
+    let (st, v) = t.send(&a, &b.id, "text", json!({"text": "hi"})).await;
+    assert_eq!(st, 403, "{v}");
+    assert!(v.to_string().contains("unlinked"), "{v}");
+    let (st, _) = t
+        .phone(
+            &p,
+            "POST",
+            "/v1/phone/send",
+            Some(json!({"to": b.id, "text": "hello"})),
+        )
+        .await;
+    assert_eq!(st, 403);
+    assert_eq!(
+        count(&t, "SELECT COUNT(*) FROM messages WHERE to_addr=?1", &b.id),
+        before
+    );
+    // Alpha's directory no longer lists it
+    let (_, snap) = t.call(&a, "GET", "/v1/refresh", None).await;
+    assert_eq!(snap["workspaces"]["workspaces"], json!([]), "{snap}");
+    // a later look leaves it alone
+    let s = idle::sweep(&t.app, t0 + 40 * DAY).await;
+    assert!(!s.unlinked_workspaces.contains(&b.id) && !s.warned_workspaces.contains(&b.id));
+
+    // linked again: the admin's New token; rules and name are kept
+    let (st, v) = t
+        .admin_json(
+            "POST",
+            &format!("/admin/api/workspaces/{}/token", b.id),
+            None,
+        )
+        .await;
+    assert_eq!(st, 200, "{v}");
+    let b2 = Ws {
+        id: b.id.clone(),
+        token: v["token"].as_str().unwrap().into(),
+    };
+    assert_eq!(t.call(&b2, "GET", "/v1/inbox", None).await.0, 200);
+    let w = admin_ws(&t, &b.id).await;
+    assert!(
+        w["unlinked_at"].is_null() && w["idle_warning"] == false,
+        "{w}"
+    );
+    assert_eq!(
+        t.send(&a, &b.id, "text", json!({"text": "back"})).await.0,
+        201
+    );
+    // a new token that is not used yet still counts from the new link, not the old silence
+    let s = idle::sweep(&t.app, now()).await;
+    assert!(s.warned_workspaces.is_empty());
+}
+
+#[tokio::test]
+async fn refusal_names_the_phone_and_why() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let b = t.add_ws("Beta").await;
+    let p = t.pair_phone(&[&a]).await;
+    // paired, but not with Beta
+    let (st, v) = t.send(&b, &p.0, "text", json!({"text": "hi"})).await;
+    assert_eq!(st, 403);
+    let s = v.to_string();
+    assert!(
+        s.contains("\\\"Test iPhone\\\"") && s.contains(&p.0) && s.contains("not paired with Beta"),
+        "{s}"
+    );
+    // removed by the admin
+    let (st, _) = t
+        .admin_json("DELETE", &format!("/admin/api/phones/{}", p.0), None)
+        .await;
+    assert_eq!(st, 204);
+    let (st, v) = t.send(&a, &p.0, "text", json!({"text": "hi"})).await;
+    assert_eq!(st, 403);
+    let s = v.to_string();
+    assert!(
+        s.contains(&p.0) && s.contains("removed in the relay admin"),
+        "{s}"
+    );
+    // an id the relay never knew
+    let (st, v) = t
+        .send(&a, "ph_zzzzzzzzzz", "text", json!({"text": "hi"}))
+        .await;
+    assert_eq!(st, 403);
+    assert!(v.to_string().contains("ph_zzzzzzzzzz"), "{v}");
+    assert_eq!(
+        count(&t, "SELECT COUNT(*) FROM messages WHERE to_addr=?1", &p.0),
+        0
+    );
+}
