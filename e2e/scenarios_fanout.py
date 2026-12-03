@@ -105,6 +105,36 @@ class Device:
         return self.write({k: v for k, v in m.items() if v is not None})
 
 
+def accept_device(e, ws: str, dev_id: str) -> None:
+    """The person of `ws` accepts the device once by its fingerprint (§12.5), as for phones today."""
+    e.orch(ws, "relay", "refresh")
+    items = e.orchj(ws, "relay", "contacts", "list").get("items", [])
+    c = next((x for x in items if x.get("id") == dev_id), None)
+    check(c is not None and c.get("fingerprint"), f"{ws} does not list the device {dev_id} with a fingerprint: {items}")
+    if c.get("state") != "accepted":
+        e.person_at_terminal(ws, "relay", "contacts", "accept", dev_id, "--fingerprint", c["fingerprint"])
+
+
+def device(e, ws: str, ws_id: str, name: str) -> Device:
+    """A phone of `ws` with its own key, accepted there: what the phone app is since the cut-over (ORCH-2836)."""
+    d = Device(e, [ws_id], name)
+    accept_device(e, ws, d.id)
+    return d
+
+
+def feed_texts(dev: Device) -> list[dict]:
+    """The messages in a device's feed as the person reads them: summary, then details (§4.1)."""
+    out = []
+    for m in dev.feed():
+        if m.get("kind") != "message":
+            continue
+        t = m.get("ticket")
+        out.append({"id": m["id"], "from": m.get("from"), "ticket": t.get("id") if isinstance(t, dict) else t,
+                    "text": m.get("summary", "") + ("\n\n" + m["details"] if m.get("details") else ""),
+                    "update": ((m.get("body") or {}).get("update") or {}).get("kind")})
+    return out
+
+
 def states(items: list[dict], of: str) -> list[dict]:
     """The `state` `item` events of one item, in store order."""
     return [m for m in items if m.get("kind") == "state" and m.get("subtype") == "item" and (m.get("state") or {}).get("of") == of]
@@ -282,10 +312,7 @@ class Fan:
         self.ids = self.n.ids
         self.tag = tag
         self.done: list = []  # this scenario's own processes, ended when it ends (close)
-        # the cut-over switch (relay-api.md "What the relay serves"): on only for these scenarios, so the other
-        # flows of the same run (MSG-A..H) stay on today's path to the phones
-        r = e.rel.admin.call("PUT", "/admin/api/fanout", {"on": True})
-        check(r.status == 200, f"enabling relay fan-out failed: {r.status}")
+        # since the cut-over (ORCH-2836) the relay always serves §12: there is no switch to turn on
         self._refresh()
         serves = net_read(e.ws(P) / ".orch/run/relay/serves.json")
         if "fanout" not in (serves.get("serves") or []):
@@ -301,9 +328,6 @@ class Fan:
             with contextlib.suppress(Exception):
                 fn()
         self.done.clear()
-        self.e.rel.admin.call("PUT", "/admin/api/fanout", {"on": False})
-        with contextlib.suppress(Exception):
-            self._refresh()
 
     def phone(self, name: str) -> Device:
         d = Device(self.e, [self.ids[self.P]], f"{self.tag} {name}")
@@ -311,14 +335,7 @@ class Fan:
         return d
 
     def accept_device(self, dev_id: str) -> None:
-        """The person of P accepts the device once by its fingerprint (§12.5), as for phones today."""
-        e, P = self.e, self.P
-        e.orch(P, "relay", "refresh")
-        items = e.orchj(P, "relay", "contacts", "list").get("items", [])
-        c = next((x for x in items if x.get("id") == dev_id), None)
-        check(c is not None and c.get("fingerprint"), f"P does not list the device {dev_id} with a fingerprint: {items}")
-        if c.get("state") != "accepted":
-            e.person_at_terminal(P, "relay", "contacts", "accept", dev_id, "--fingerprint", c["fingerprint"])
+        accept_device(self.e, self.P, dev_id)
 
     def subscriber(self) -> Subscriber:
         return Subscriber(self.e, [self.ids[self.P]], f"{self.tag} bot")
@@ -366,6 +383,8 @@ class Fan:
         run = e.ws(P) / ".orch/run/relay"
         out = {"inbox before the pass": getattr(self, "pre_inbox", None)}
         out |= {p.name: p.read_text()[-600:] for p in sorted(run.glob("*.json")) if p.name in ("item-state.json", "serves.json")}
+        cj = net_read(run / "commands.json")  # the command records and a send back-off (quiet_until)
+        out["commands.json"] = {"quiet_until": cj.get("quiet_until"), "runs": list((cj.get("runs") or {}).values())[-3:]}
         for args in (("relay", "inbox"), ("relay", "status"), ("relay", "contacts", "refused")):
             _, o, err = e.orch(P, *args, ok=False)
             out[" ".join(args)] = (o + err)[-900:]
@@ -383,7 +402,7 @@ class Fan:
         text = json.dumps(out, indent=1)
         if os.environ.get("E2E_SHOTS"):
             (Path(os.environ["E2E_SHOTS"]) / f"diag-{self.tag}.json").write_text(text)
-        return text[:5000]
+        return text[:12000]
 
     def question(self, tid: str, qid: str) -> dict:
         t = self.n.ticket(self.P, tid)
@@ -499,8 +518,10 @@ def msg_j(e, f: Fan):
         st = fold(items, cmd["id"])
         return st.get("value") in ("allowed", "started", "finished") and not st.get("relay") and st.get("rev", 0) >= 2
 
-    check(wait_for(lambda: confirmed(ph.feed()), 30, 1),
-          f"phone after the owner's check: P {f.diag()[:150]}; {[(m['state'].get('value'), m['state'].get('rev'), bool(m.get('relay'))) for m in states(ph.items, cmd['id'])]}")
+    if not wait_for(lambda: confirmed(ph.feed()), 30, 1):
+        print(f"MSG-J diagnosis (Personal): {f.diag()}", flush=True)  # the result line is cut at 300 characters
+    check(confirmed(ph.items),
+          f"phone after the owner's check: {[(m['state'].get('value'), m['state'].get('rev'), bool(m.get('relay'))) for m in states(ph.items, cmd['id'])]}")
     check(wait_for(lambda: confirmed(f.inbox(M)), 15, 0.5), f"Management after the owner's check: {states(f.inbox(M), cmd['id'])}")
     check(wait_for(lambda: confirmed(sub.messages()), 15, 0.5),
           f"subscriber after the owner's check: {[m for m in sub.messages() if (m.get('state') or {}).get('of') == cmd['id']]}")

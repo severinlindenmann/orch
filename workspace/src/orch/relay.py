@@ -217,18 +217,6 @@ def _age_seconds(stamp) -> float | None:
     return (datetime.now(UTC) - then).total_seconds()
 
 
-def _is_mobile_off(m: dict) -> bool:
-    """A phone's old "turn off Mobile mode" control (relay-api.md, until the cut-over). Mobile mode is gone
-    (ORCH-2833, D3): such a control is only marked seen."""
-    b = m.get("body")
-    return (
-        m.get("type") == "control"
-        and str(m.get("from", "")).startswith("ph_")
-        and isinstance(b, dict)
-        and b.get("control") == "mobile_mode_off"
-    )
-
-
 def profile(root: Path, description: str | None, tags: list[str] | None) -> dict:
     return net.profile(root, "relay", description, tags)
 
@@ -2835,21 +2823,78 @@ def _settle_due(root: Path, peer: str | None) -> bool:
         return True
 
 
-def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
-    """Download, save every message first, journal the new ids, then ack. Marks nothing seen."""
-    wait = max(0, min(30, wait))
+# One pull reads at most this much of the inbox (ORCH-2885): the relay hands 100 per page, so a big backlog
+# takes a few pulls, and a relay that keeps sending new cursors cannot make a pull run or grow without end.
+INBOX_MAX_PAGES = 20
+INBOX_MAX_ITEMS = 2000
+ACK_BATCH = 200
+
+
+def _inbox_pages(root: Path, wait: int) -> tuple[list, bool]:
+    """(messages, cut): every inbox page within the budget, in the relay's order. cut = the relay had more
+    (the rest stays on the relay for the next pull). A repeated cursor or an empty page ends the read."""
     _, resp = _api(root, "GET", f"/v1/inbox?wait={wait}", timeout=wait + 30)
-    messages = list(net.items(resp))
+    messages = list(net.items(resp))[:INBOX_MAX_ITEMS]
     cursors = set()
+    pages = 1
     # Collect every page before processing: the state settling an answer can be on the next page.
     while isinstance(resp, dict):
         cursor = resp.get("next")
         if not isinstance(cursor, str) or not cursor or cursor in cursors:
-            break
+            return messages, False
+        if pages >= INBOX_MAX_PAGES or len(messages) >= INBOX_MAX_ITEMS:
+            return messages, True
         cursors.add(cursor)
         after = urllib.parse.quote(cursor, safe="")
         _, resp = _api(root, "GET", f"/v1/inbox?wait=0&after={after}", timeout=30)
-        messages.extend(net.items(resp))
+        pages += 1
+        page = list(net.items(resp))
+        if not page:  # a page with nothing on it moves nothing forward
+            return messages, False
+        messages.extend(page[: INBOX_MAX_ITEMS - len(messages)])
+    return messages, False
+
+
+def _unsettled_device_writes(root: Path, messages: list) -> set[str]:
+    """Ids of device answers and decisions whose relay-written state (§12.3, stored right after the write) is
+    not among `messages`: in a pull cut short by the budget they stay on the relay, unsaved and not acked,
+    so the next pull reads them together with their state. Only a write the device really signed (a key a
+    person accepted here) can wait: anything else is handled now, so a relay cannot park junk in front of
+    the inbox. When that would leave the pull nothing to save or ack, nothing waits (forward progress under
+    a fixed budget): the writes are handled in arrival order, as in an uncut pull."""
+    from orch import onesend
+
+    settled = {
+        str(m["state"].get("of"))
+        for m in messages
+        if isinstance(m, dict)
+        and m.get("kind") == "state"
+        and isinstance(m.get("relay"), dict)
+        and isinstance(m.get("state"), dict)
+    }
+    later = {
+        str(m.get("id"))
+        for m in messages
+        if isinstance(m, dict)
+        and m.get("schema") == onesend.SCHEMA_V2
+        and m.get("subtype") in ("answer", "decision")
+        and onesend._PHONE.fullmatch(str(m.get("from") or ""))
+        and str(m.get("reply_to")) not in settled
+        and onesend.device_signature(root, m) == "ok"
+    }
+    ids = {
+        str(m["id"])
+        for m in messages
+        if isinstance(m, dict) and re.fullmatch(r"m_[a-z0-9]{16}", str(m.get("id", "")))
+    }
+    return later if ids - later else set()
+
+
+def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
+    """Download, save every message first, journal the new ids, then ack. Marks nothing seen."""
+    wait = max(0, min(30, wait))
+    messages, cut = _inbox_pages(root, wait)
+    later = _unsettled_device_writes(root, messages) if cut else set()
     from orch import msgtrust
 
     d = root / ".orch" / "inbox"
@@ -2860,6 +2905,8 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     settle = False  # a first contact waits for the keys a refresh keeps (ORCH-2349)
     for n, m in enumerate(messages):
         if not isinstance(m, dict) or not re.fullmatch(r"m_[a-z0-9]{16}", str(m.get("id", ""))):
+            continue
+        if m["id"] in later:  # its state is beyond this pull's budget: the next pull takes both
             continue
         # the decisive check, here and not on the relay: only a verified (or, before the cut-over, unsigned)
         # message is ever saved where the rest of orch reads it (ORCH-1202)
@@ -2900,8 +2947,8 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         ok.append(m)
     if ok or rejournal:
         _journal(root, ok + rejournal)  # an id already journaled is skipped
-    if acked:
-        _api(root, "POST", "/v1/inbox/ack", {"ids": acked})
+    for i in range(0, len(acked), ACK_BATCH):
+        _api(root, "POST", "/v1/inbox/ack", {"ids": acked[i : i + ACK_BATCH]})
     if not settle:  # an earlier pull could not refresh: those still wait (ORCH-2749)
         with contextlib.suppress(Refused, OSError, ValueError, TypeError):
             settle = bool(msgtrust.not_listed(root))
@@ -4164,14 +4211,6 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     _group_after_answer(root, m, applied)
                 elif after == "allow":
                     _group_allow(root, m)
-            elif _is_mobile_off(m):
-                with locked(root):
-                    if m["id"] not in seen(root):
-                        _mark_seen(root, m["id"])
-                note, auto = (
-                    "a Mobile mode control: Mobile mode is gone, every item goes to all devices",
-                    True,
-                )
             elif typ == "text" and str(m.get("from", "")).startswith("ph_"):
                 with locked(root):
                     if m["id"] not in seen(root):

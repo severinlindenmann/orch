@@ -20,9 +20,10 @@ module.exports = {
 
     await line.fill('not the line');
     await act('relay.connect', () => page.locator('[data-key="phone-relay-connect"]').click(), { refused: true });
-    await page.getByText("I can't find the connect line in that text").first().waitFor({ timeout: 10000 });
+    await page.getByText('orch did not find a connect line in that text').first().waitFor({ timeout: 10000 });
 
-    await line.fill(`orch relay connect ${r.url} --workspace ${r.workspace} --token ${r.token}`);
+    // the admin's text since ORCH-2748: the token on its own line, never on the connect line
+    await line.fill(`  orch relay connect ${r.url} --workspace ${r.workspace}\nWhen it asks for the token, paste: ${r.token}\n`);
     await act('relay.connect', () => page.locator('[data-key="phone-relay-connect"]').click());
     await reload();
     await page.locator('[data-key="phone-relay-address"]', { hasText: 'Connected' }).waitFor({ timeout: 20000 });

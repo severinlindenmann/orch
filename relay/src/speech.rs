@@ -85,6 +85,21 @@ pub fn spoken_text(body: &Value) -> String {
     cut(&clean(raw))
 }
 
+/// The v1 text body read aloud for a stored `orch.msg/2` message: its whole text (summary, then details, as
+/// `msgv2::ms_down` builds it) and its `body.speak` hint.
+fn v2_body(m: &Value) -> Value {
+    let summary = m["summary"].as_str().unwrap_or("");
+    let text = match m["details"].as_str().filter(|d| !d.is_empty()) {
+        Some(d) => format!("{summary}\n\n{d}"),
+        None => summary.to_string(),
+    };
+    let mut b = serde_json::json!({"text": text});
+    if let Some(sp) = m["body"].get("speak").filter(|v| !v.is_null()) {
+        b["speak"] = sp.clone();
+    }
+    b
+}
+
 pub fn voice(lang: &str) -> &'static str {
     if lang == "de" {
         "aura-2-julius-de"
@@ -346,25 +361,35 @@ pub async fn generate(
             )
             .optional()?
             .ok_or_else(none)?;
-        // same filter as /v1/phone/messages: a text to this phone, or to `phones` after it paired, from its list
+        // a v1 text with the /v1/phone/messages filter: to this phone, or to `phones` after it paired, from its
+        // list; or (since the cut-over, ORCH-2836) a workspace's `message` in this device's feed (the /v1/feed
+        // filter: indexed for a workspace on its list, stored since it paired), sent by that workspace
+        let list = serde_json::to_string(workspaces).unwrap_or("[]".into());
         let m = c
             .query_row(
-                "SELECT id,payload FROM messages WHERE id=?1 AND type='text' AND from_addr IN (SELECT value FROM json_each(?2))
-                   AND ((to_addr='phones' AND stored_at>=?3) OR to_addr=?4)",
-                params![
-                    msg_id,
-                    serde_json::to_string(workspaces).unwrap_or("[]".into()),
-                    since,
-                    phone
-                ],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
+                "SELECT id,payload,type FROM messages WHERE id=?1 AND from_addr IN (SELECT value FROM json_each(?2))
+                   AND ((type='text' AND ((to_addr='phones' AND stored_at>=?3) OR to_addr=?4))
+                     OR (type LIKE 'm2:message:%' AND stored_at>=?3 AND seq IN (SELECT f.seq FROM fan_rows f
+                           JOIN json_each(?2) j ON f.ws=j.value WHERE f.dev=1)))",
+                params![msg_id, list, since, phone],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Vec<u8>>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                },
             )
             .optional()?
             .ok_or_else(none)?;
         let v: Value = crypto::open(key, &m.0, &m.1)
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or(Value::Null);
-        let body = v["body"].clone();
+        let body = if m.2.starts_with("m2:") {
+            v2_body(&v["extra"]["msg2"])
+        } else {
+            v["body"].clone()
+        };
         if body["speak"].is_null() && settings.speak != "always" {
             return Err(none());
         }

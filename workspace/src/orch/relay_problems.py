@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import tarfile
+import time
 from pathlib import Path
 
 from orch import diag_report, net, relay, secretscan
@@ -78,7 +79,7 @@ def _members(folder: Path, without_content: bool = False) -> list[Path]:
     return out
 
 
-def scan(root: Path, folder: Path, without_content: bool = False) -> None:
+def scan(root: Path, folder: Path, without_content: bool = False, files: list | None = None) -> None:
     """R5.2 for a report: every file is checked before anything leaves. The report's own JSON files are
     read as JSON and every text in them is checked (as for a message: a field that is merely NAMED key,
     like a ticket's key, is not a secret); everything else is checked as a whole file.
@@ -89,10 +90,11 @@ def scan(root: Path, folder: Path, without_content: bool = False) -> None:
     reads "secret:241" as a password; without this, one refused send would make every later report
     unsendable. The text around it is checked unchanged, so `password: a:b:1` is still refused.
 
-    A refusal in content/ names the row and how to send the report without it (ORCH-1772)."""
-    for p in _members(folder, without_content):
-        rel = p.relative_to(folder).as_posix()
-        data = p.read_bytes()
+    A refusal in content/ names the row and how to send the report without it (ORCH-1772).
+
+    What is checked is what would leave: the files as `payload` gives them (lines sent before left out)."""
+    for rel, data, _ in files if files is not None else payload(folder, without_content)[0]:
+        p = Path(rel)
         own = not rel.startswith("attachments/")
         wrote = own and not rel.startswith("screen/")  # orch's own writer made it
         try:
@@ -190,14 +192,88 @@ def _no_code_places(root: Path, doc):
     return doc
 
 
-def pack(folder: Path, without_content: bool = False) -> tuple[bytes, int]:
+SENT_WITHIN = 86400  # reports shared from here in this window count as "sent before" (the relay's day)
+SENT_AGAIN = ("logs/", "record/")  # line files orch wrote; a line sent before is not sent again (ORCH-2915)
+
+
+def _earlier(folder: Path) -> list[tuple[Path, str]]:
+    """(folder, problem id) of the reports shared from here in the last day, newest first: never this report,
+    never a fetched one. A report that was shared before itself sends again exactly what it would send
+    without them (its retry is the same send)."""
+    if (folder / SHARED).exists():
+        return []
+    out = []
+    for f in folder.parent.glob("r-*/" + SHARED):
+        d = f.parent
+        if d == folder or f.is_symlink() or d.is_symlink() or (d / FROM).exists():
+            continue
+        try:
+            at = f.stat().st_mtime
+        except OSError:
+            continue
+        got = net.read_json(f, None)
+        if time.time() - at <= SENT_WITHIN and isinstance(got, dict) and PID.fullmatch(str(got.get("id"))):
+            out.append((at, d, got["id"]))
+    return [(d, pid) for _, d, pid in sorted(out, key=lambda x: x[0], reverse=True)]
+
+
+def _lines(path: Path) -> set[bytes]:
+    try:
+        if path.is_symlink() or not path.is_file():
+            return set()
+        return set(path.read_bytes().splitlines())
+    except OSError:
+        return set()
+
+
+def _sent_before(n: int, files: int, used: list[tuple[str, str]]) -> str:
+    where = ", ".join(f"{ref} (problem {pid})" for ref, pid in used)
+    return (
+        f"\n(Sent before: {n} log lines in {files} files were already shared from this workspace with "
+        f"{where}, so they were not sent again.)\n"
+    )
+
+
+def payload(folder: Path, without_content: bool = False) -> tuple[list[tuple[str, bytes, int]], str]:
+    """What leaves this computer: [(path in the report, bytes, mtime)] and the note added to SUMMARY.md
+    ("" when nothing was left out). Many reports made in a row carry the same log lines (each takes the
+    last hours): a line of logs/ or record/ that a report shared from here in the last day already holds in
+    the same file is left out, and a file with nothing new is not sent at all. SUMMARY.md says which
+    reports hold them."""
+    earlier = _earlier(folder)
+    out, left, files, used = [], 0, 0, []
+    for p in _members(folder, without_content):
+        rel = p.relative_to(folder).as_posix()
+        data, mtime = p.read_bytes(), int(p.stat().st_mtime)
+        if earlier and rel.startswith(SENT_AGAIN) and rel.endswith(".jsonl"):
+            sent = [(d, pid, _lines(d.joinpath(*rel.split("/")))) for d, pid in earlier]
+            keep = []
+            for line in data.splitlines(keepends=True):
+                hit = next((x for x in sent if line.rstrip(b"\r\n") in x[2]), None)
+                if hit is None:
+                    keep.append(line)
+                elif (hit[0].name, hit[1]) not in used:
+                    used.append((hit[0].name, hit[1]))
+            dropped = len(data.splitlines()) - len(keep)
+            if dropped:
+                left, files, data = left + dropped, files + 1, b"".join(keep)
+                if not data:
+                    continue
+        out.append((rel, data, mtime))
+    note = _sent_before(left, files, used) if left else ""
+    if note:
+        out = [(r, d + note.encode() if r == "SUMMARY.md" else d, m) for r, d, m in out]
+    return out, note
+
+
+def pack(folder: Path, without_content: bool = False, files: list | None = None) -> tuple[bytes, int]:
     """(a plain .tar of the report folder, number of files). Not compressed, so each file stays readable."""
-    ref, buf, files = folder.name, io.BytesIO(), _members(folder, without_content)
+    ref, buf = folder.name, io.BytesIO()
+    files = files if files is not None else payload(folder, without_content)[0]
     with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
-        for p in files:
-            info = tarfile.TarInfo(f"{ref}/{p.relative_to(folder).as_posix()}")
-            data = p.read_bytes()
-            info.size, info.mode, info.mtime = len(data), 0o600, int(p.stat().st_mtime)
+        for rel, data, mtime in files:
+            info = tarfile.TarInfo(f"{ref}/{rel}")
+            info.size, info.mode, info.mtime = len(data), 0o600, mtime
             tar.addfile(info, io.BytesIO(data))
     data = buf.getvalue()
     if len(data) > MAX_ARCHIVE:
@@ -220,12 +296,13 @@ def shared(root: Path, ref: str) -> dict | None:
 def preview(root: Path, ref: str, without_content: bool = False) -> dict:
     """What would leave this computer: nothing is sent."""
     folder = _folder(root, ref)
-    files = _members(folder, without_content)
+    files, note = payload(folder, without_content)
     man = net.read_json(folder / "manifest.json", {}) or {}
     return {
         "ref": ref,
         "files": len(files),
-        "size": sum(p.stat().st_size for p in files),
+        "size": sum(len(d) for _, d, _ in files),
+        "sent_before": bool(note),
         "content": bool(man.get("content")) and not without_content,
         "attachments": [a.get("name") for a in man.get("attachments") or [] if isinstance(a, dict)],
         "page": (folder / "screen" / "page.html").is_file(),
@@ -240,8 +317,10 @@ def share(root: Path, ref: str, without_content: bool = False) -> dict:
     if not isinstance(man, dict) or man.get("kind") != "report":
         raise Refused("Only a report a person or helper made can be shared. Make one: orch diag report")
     net.load_service(root, "relay")  # a clear "not connected" before any work
-    scan(root, folder, without_content)
-    data, n = pack(folder, without_content)
+    files, note = payload(folder, without_content)  # read once: what is checked is exactly what is sent
+    scan(root, folder, without_content, files)
+    data, n = pack(folder, without_content, files)
+    tail = note + (LEFT_HERE if without_content else "")
     cfg = net.load_service(root, "relay")
     # not through relay._api: its whole-file check reads the archive as one text and takes every JSON
     # field named
@@ -261,10 +340,8 @@ def share(root: Path, ref: str, without_content: bool = False) -> dict:
         "expected": man.get("expected"),
         "more": man.get("more"),
         "problems": [str(x)[:60] for x in (man.get("problems") or [])][:20],
-        "summary": (folder / "SUMMARY.md").read_text(encoding="utf-8", errors="replace")[
-            : 20000 - (len(LEFT_HERE) if without_content else 0)
-        ]
-        + (LEFT_HERE if without_content else ""),
+        "summary": (folder / "SUMMARY.md").read_text(encoding="utf-8", errors="replace")[: 20000 - len(tail)]
+        + tail,
         "blob_id": blob["blob_id"],
         "size": len(data),
         "sha256": sha,

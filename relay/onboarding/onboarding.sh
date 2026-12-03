@@ -1,10 +1,13 @@
 #!/bin/sh
 # orch relay onboarding (macOS/Linux): installs orch if it is missing, then connects this folder to the relay.
-# Usage: curl -fsSL __RELAY_URL__/onboarding.sh | sh -s -- --workspace ws_xxxxxxxxxx --token orn_...
+# Usage: curl -fsSL __RELAY_URL__/onboarding.sh | sh -s -- --workspace ws_xxxxxxxxxx
+# It asks for the workspace token (typing stays hidden). Without a terminal it reads ORCH_RELAY_TOKEN.
+# The token is never put on a command line (ORCH-2748: shell history, the process list); it goes to orch on
+# standard input. --token still works for old texts.
 set -eu
 RELAY_URL="__RELAY_URL__"
 WORKSPACE=""
-TOKEN=""
+TOKEN="${ORCH_RELAY_TOKEN:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --workspace) WORKSPACE="$2"; shift 2 ;;
@@ -12,8 +15,19 @@ while [ $# -gt 0 ]; do
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
-if [ -z "$WORKSPACE" ] || [ -z "$TOKEN" ]; then
-  echo "Need --workspace and --token (from the relay admin)." >&2
+if [ -z "$WORKSPACE" ]; then
+  echo "Need --workspace (from the relay admin)." >&2
+  exit 2
+fi
+if [ -z "$TOKEN" ] && { : </dev/tty; } 2>/dev/null; then
+  printf 'Workspace token from your admin (typing stays hidden): ' >/dev/tty
+  stty -echo </dev/tty 2>/dev/null || true
+  IFS= read -r TOKEN </dev/tty || TOKEN=""
+  stty echo </dev/tty 2>/dev/null || true
+  printf '\n' >/dev/tty
+fi
+if [ -z "$TOKEN" ]; then
+  echo "No token given. Run it in a terminal and paste the token when asked, or set ORCH_RELAY_TOKEN for sh." >&2
   exit 2
 fi
 if ! command -v orch >/dev/null 2>&1; then
@@ -23,4 +37,4 @@ if ! command -v orch >/dev/null 2>&1; then
   export PATH
 fi
 orch addon add relay --yes
-orch relay connect "$RELAY_URL" --workspace "$WORKSPACE" --token "$TOKEN"
+printf '%s\n' "$TOKEN" | orch relay connect "$RELAY_URL" --workspace "$WORKSPACE"

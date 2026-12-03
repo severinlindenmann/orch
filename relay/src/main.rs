@@ -20,7 +20,7 @@ fn main() {
     };
     match cmd {
         Cmd::Help => print!("{}", cli::HELP),
-        Cmd::Version => println!("orch-relay {}", cli::VERSION),
+        Cmd::Version => println!("{}", cli::version_text()),
         Cmd::Admin(a) => match rt().block_on(cli::run_admin(a)) {
             Ok(out) => print!("{out}"),
             Err(e) => {
@@ -70,7 +70,6 @@ async fn run(allow_root: bool) -> Result<(), String> {
     let app = state::App::new(cfg, key, pusher)?;
     orch_relay::spawn_purge(app.clone());
     orch_relay::subs_push::spawn(app.clone());
-    orch_relay::mobile::spawn(app.clone());
     orch_relay::idle::spawn(app.clone());
     tracing::info!("public on {pub_addr}, admin on {admin_addr}");
     let a = axum::serve(pl, api::router(app.clone()));

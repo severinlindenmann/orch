@@ -293,25 +293,25 @@ def test_an_unsigned_device_decision_runs_nothing_once_the_relay_fans_out(proj, 
 # ---------------------------------------------------------------------------------
 
 
-def test_relay_mobile_says_it_is_gone_and_an_old_state_file_is_ignored(proj, run, conn):  # noqa: F811
+def test_relay_mobile_is_no_command_and_an_old_state_file_is_ignored(proj, run, conn):  # noqa: F811
+    """ORCH-2836: the hidden `orch relay mobile` notice is gone with the rest of Mobile mode."""
     old = proj / ".orch" / "run" / "mobile-mode.json"
     old.parent.mkdir(parents=True, exist_ok=True)
     old.write_text('{"on": true, "since": "2026-11-30T10:00:00Z", "ends_at": "2099-01-01T00:00:00Z"}')
-    rc, out, _ = run("relay", "mobile", "on", "--hours", "4")
-    assert rc == 0 and "Mobile mode is gone" in out
-    rc, out, _ = run("relay", "mobile", "status", "--json")
-    assert rc == 0 and json.loads(out)["mobile_mode"] == "removed"
+    with pytest.raises(SystemExit):
+        run("relay", "mobile", "on", "--hours", "4")
     assert run("relay", "inbox")[0] == 0  # nothing reads the old file, nothing crashes on it
 
 
-def test_an_old_mobile_mode_control_from_a_phone_is_only_marked_seen(proj, run, conn):  # noqa: F811
+def test_an_old_mobile_mode_control_from_a_phone_never_crashes_the_inbox(proj, run, conn):  # noqa: F811
+    """One stored before the cut-over may still be waiting: read as data, nothing acts on it (R3.2)."""
     conn.inbox.append({
         "schema": "orch.msg/1", "id": "m_mobmobmobmobmob1", "from": PHONE, "to": WS, "type": "control",
         "created_at": "2026-12-02T10:00:00Z", "body": {"control": "mobile_mode_off"},
     })  # fmt: skip
     out = relay.inbox(proj)
-    assert any("Mobile mode is gone" in r["note"] for r in out) or "m_mobmobmobmobmob1" in relay.seen(proj)
-    assert "m_mobmobmobmobmob1" in relay.seen(proj)
+    assert not any(r.get("applied") for r in out)
+    assert run("relay", "inbox")[0] == 0
 
 
 def test_a_question_the_relay_settled_shows_from_the_relay_until_checked(proj, run, conn, new_ticket):  # noqa: F811
@@ -430,11 +430,164 @@ def test_repeated_inbox_cursors_do_not_loop(proj, monkeypatch, cursors):
         pulls.append(path)
         # Fail promptly if a repeated cursor is followed, rather than hanging the test.
         assert len(pulls) <= len(cursors)
-        return 200, {"items": [], "next": cursors[len(pulls) - 1]}
+        return 200, {"items": [{"id": "junk"}], "next": cursors[len(pulls) - 1]}
 
     monkeypatch.setattr(relay, "_api", paged)
     assert relay._pull(proj, wait=0) == ([], {})
     assert pulls == ["/v1/inbox?wait=0"] + [f"/v1/inbox?wait=0&after={cursor}" for cursor in cursors[:-1]]
+
+
+def test_endless_distinct_inbox_cursors_stop_at_the_budget(proj, monkeypatch):
+    """ORCH-2885: a relay handing a new cursor on every page, empty or full, ends within the page and item
+    budget; nothing it did not save is acked."""
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 5)
+    monkeypatch.setattr(relay, "INBOX_MAX_ITEMS", 1000)
+    pulls, acks = [], []
+
+    def empty(root, method, path, body=None, **kwargs):
+        assert method == "GET"
+        pulls.append(path)
+        assert len(pulls) <= 3
+        return 200, {"items": [], "next": f"c{len(pulls)}"}
+
+    monkeypatch.setattr(relay, "_api", empty)
+    assert relay._pull(proj, wait=0) == ([], {})
+    assert len(pulls) == 2  # an empty page moves nothing forward
+
+    def full(root, method, path, body=None, **kwargs):
+        if method == "POST":
+            acks.append(body["ids"])
+            return 200, {}
+        pulls.append(path)
+        assert len(pulls) <= relay.INBOX_MAX_PAGES + 1
+        junk = [{"id": "not-a-message", "n": i} for i in range(100)]
+        return 200, {"items": junk, "next": f"cursor{len(pulls)}"}
+
+    pulls.clear()
+    monkeypatch.setattr(relay, "_api", full)
+    assert relay._pull(proj, wait=0) == ([], {})
+    assert len(pulls) == relay.INBOX_MAX_PAGES and acks == []
+
+    pulls.clear()
+    monkeypatch.setattr(relay, "INBOX_MAX_ITEMS", 250)
+    messages, cut = relay._inbox_pages(proj, 0)
+    assert cut and len(messages) == 250 and len(pulls) == 3
+
+
+def test_a_cut_pull_leaves_a_device_answer_for_the_pull_with_its_state(
+    proj,
+    run,
+    conn,  # noqa: F811
+    new_ticket,
+    monkeypatch,
+):
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 1)  # fixed: two items a pull, never raised
+    _serve(proj, conn, run, "fanout")
+    phone_signer = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    answer = _device_answer(phone_signer, req)
+    state = _relay_state(req["id"], "answered", 7)
+    other = _relay_state("m_" + "b" * 16, "answered", 2)
+    unacked = [other, answer, state]  # the answer ends page one, its state is on the next pull's page
+    _oldest_unacked_relay(proj, unacked, 2, monkeypatch)
+    relay.inbox(proj)  # cut after the answer: it stays on the relay, unsaved; `other` was saved and acked
+    assert unacked == [answer, state]
+    assert not (proj / ".orch" / "inbox" / f"{answer['id']}.json").exists()
+    relay.inbox(proj)  # the same budget: the answer now comes with its state
+    assert unacked == []
+    assert msgtrust.refused(proj) == []
+    assert _qstate(proj, tid)["answer"] == "Yes"
+    mine = [
+        m for m in conn.sent if m.get("kind") == "state" and (m.get("state") or {}).get("of") == req["id"]
+    ]
+    assert mine[-1]["state"]["rev"] > state["state"]["rev"]
+
+
+def _oldest_unacked_relay(proj, unacked, size, monkeypatch):
+    """A relay that pages the oldest unacked items `size` at a time, cursor = offset; acks remove items."""
+    api = relay._api
+
+    def paged(root, method, path, body=None, **kwargs):
+        if method == "GET" and path.startswith("/v1/inbox?"):
+            start = int(path.split("after=c")[1]) if "after=" in path else 0
+            page = unacked[start : start + size]
+            more = start + size < len(unacked)
+            return 200, {"items": page, "next": f"c{start + size}" if more else None}
+        if method == "POST" and path == "/v1/inbox/ack":
+            unacked[:] = [m for m in unacked if m["id"] not in body["ids"]]
+            return 200, {}
+        return api(root, method, path, body, **kwargs)
+
+    monkeypatch.setattr(relay, "_api", paged)
+
+
+def test_unsigned_device_writes_in_front_cannot_starve_the_inbox(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    """ORCH-2885 security review: a prefix filling the whole fixed budget with device-shaped, unsigned
+    answers lacking their state drains (refused and acked), and the valid message behind it arrives."""
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 2)  # a fixed budget of 4 items, never raised
+    _serve(proj, conn, run, "fanout")
+    _, req = _asked(proj, run, conn, new_ticket)
+    junk = [_answer(req) for _ in range(9)]
+    valid = _relay_state("m_" + "a" * 16, "answered", 3)
+    unacked = [*junk, valid]
+    _oldest_unacked_relay(proj, unacked, 2, monkeypatch)
+    for _ in range(5):
+        if not unacked:
+            break
+        relay.inbox(proj)
+    assert unacked == []
+    assert (proj / ".orch" / "inbox" / f"{valid['id']}.json").exists()
+
+
+def test_valid_deferred_answers_settle_under_a_fixed_budget(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    """ORCH-2885 security review: valid answers whose states are beyond the boundary still settle with a
+    fixed budget, nothing is lost, and the owner's rev ends above the relay's."""
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 1)  # a fixed budget of 3 items, never raised
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    pairs = [_asked(proj, run, conn, new_ticket) for _ in range(3)]
+    unacked = []
+    states = []
+    for n, (_, req) in enumerate(pairs):
+        states.append(_relay_state(req["id"], "answered", 7 + n))
+        unacked += [_device_answer(key, req), states[-1]]
+    ids = [m["id"] for m in unacked]
+    _oldest_unacked_relay(proj, unacked, 3, monkeypatch)  # the second answer's state is past page one
+    for _ in range(6):
+        if not unacked:
+            break
+        relay.inbox(proj)
+    assert unacked == []
+    assert all((proj / ".orch" / "inbox" / f"{i}.json").exists() for i in ids)
+    assert msgtrust.refused(proj) == []
+    for (tid, req), state in zip(pairs, states, strict=True):
+        assert _qstate(proj, tid)["answer"] == "Yes"
+        mine = [
+            m for m in conn.sent if m.get("kind") == "state" and (m.get("state") or {}).get("of") == req["id"]
+        ]
+        assert mine[-1]["state"]["rev"] > state["state"]["rev"]
+
+
+def test_acks_go_in_bounded_batches(proj, monkeypatch):
+    monkeypatch.setattr(relay, "ACK_BATCH", 2)
+    ids = [f"m_{i:016d}" for i in range(5)]
+    sent = []
+
+    def fake(root, method, path, body=None, **kwargs):
+        if method == "POST":
+            sent.append(body["ids"])
+        return 200, {"items": [], "next": None}
+
+    monkeypatch.setattr(relay, "_api", fake)
+    monkeypatch.setattr(relay, "_inbox_pages", lambda root, wait: ([{"id": i} for i in ids], False))
+    monkeypatch.setattr(
+        msgtrust, "check_incoming", lambda root, m, **kw: msgtrust.Verdict("refused", "unsigned", m)
+    )
+    relay._pull(proj, 0)
+    assert sent == [ids[:2], ids[2:4], ids[4:]]
 
 
 def test_without_fan_out_the_inbox_gate_decides_as_before(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
@@ -460,3 +613,26 @@ def test_other_device_writes_are_checked_at_the_gate(proj, run, conn, new_ticket
     assert bad.kind == "refused" and bad.code == "unknown_key"
     other = {**_relay_state("m_dddddddddddddddd", "answered", 1), "from": "ws_someother1"}  # not ours
     assert msgtrust.check_incoming(proj, other).code != "relay_state"
+
+
+def test_a_take_back_keeps_its_signature_when_the_relay_names_who_took_it_back(proj, run, conn):  # noqa: F811
+    """ORCH-2836 (found by MSG-H on the one feed): the relay sets `taken_back_by` from the sign-in after the
+    device signed (§6.5). That one field may differ, and only to the device's own person."""
+    key = _phone_key(proj, conn, run)
+    grant = {"id": "g_aaaaaaaaaaaaaa", "sender": PHONE, "receiver": WS, "action": "start_ticket",
+             "scope": {"of": "chat", "chat": "c_00000000000000aa"}, "created_at": "2026-12-01T09:00:00Z",
+             "created_by": f"human:{PHONE}", "taken_back_at": "2026-12-01T10:00:00Z",
+             "taken_back_by": "human:someone else"}  # fmt: skip
+    tb = {"schema": "orch.msg/2", "id": relay.new_id(), "from": PHONE, "to": WS, "chat": "c_00000000000000aa",
+          "created_at": "2026-12-01T10:00:00Z", "kind": "state", "subtype": "grant",
+          "state": {"grant": grant, "at": "2026-12-01T10:00:00Z"}}  # fmt: skip
+    signed = _sign(key, tb)
+
+    def by(who):
+        return {**signed, "state": {**tb["state"], "grant": {**grant, "taken_back_by": who}}}
+
+    assert onesend.device_signature(proj, by(f"human:{PHONE}")) == "ok"
+    assert onesend.device_signature(proj, by("human:ph_zzzzzzzzzz")) == "signed_mismatch"
+    other = by(f"human:{PHONE}")
+    other["state"]["grant"]["scope"] = {"of": "workspace"}  # anything else must be as signed
+    assert onesend.device_signature(proj, other) == "signed_mismatch"

@@ -99,7 +99,6 @@ pub fn router(app: AppState) -> Router {
             "/admin/api/shared/:kind/:name",
             put(put_shared).delete(del_shared),
         )
-        .route("/admin/api/fanout", get(get_fanout).put(put_fanout))
         .route(
             "/admin/api/voice",
             get(get_voice).put(put_voice).delete(del_voice),
@@ -160,6 +159,10 @@ fn parse_description(v: &Value) -> Res<String> {
     store::valid_description(v.as_str().unwrap_or("")).map_err(invalid)
 }
 
+/// The text the admin hands to a workspace. The token is never on a command line (ORCH-2748: shell history, the
+/// process list): `orch relay connect` and the onboarding scripts ask for it, or read it from standard input. No
+/// suggested command line holds the token either (no `printf '<token>' |`): it would land in shell history and in
+/// an agent's command log, so the fallback reads the whole text from a file (`--paste < relay.txt`).
 pub fn prompt(public: &str, ws: &str, token: &str, described: bool) -> String {
     // The admin already typed a description: do not ask the agent to describe itself.
     let describe = if described {
@@ -168,7 +171,7 @@ pub fn prompt(public: &str, ws: &str, token: &str, described: bool) -> String {
         "\nThen describe this workspace in one sentence and 2-4 tags: orch relay profile --description \"...\" --tags a,b"
     };
     format!(
-        "Connect this workspace to orch-relay. Run in the project folder:\n  orch addon add relay --yes\n  orch relay connect {public} --workspace {ws} --token {token}\nIf orch is not installed yet:\n  macOS/Linux: curl -fsSL {public}/onboarding.sh | sh -s -- --workspace {ws} --token {token}\n  Windows: & ([scriptblock]::Create((irm {public}/onboarding.ps1))) -Workspace {ws} -Token {token}{describe}"
+        "Connect this workspace to orch-relay. Run in the project folder:\n  orch addon add relay --yes\n  orch relay connect {public} --workspace {ws}\nWhen it asks for the token, paste: {token}\n(Without a terminal: save this whole text as relay.txt, run orch relay connect --paste < relay.txt, then delete relay.txt)\nIf orch is not installed yet (it asks for the same token):\n  macOS/Linux: curl -fsSL {public}/onboarding.sh | sh -s -- --workspace {ws}\n  Windows: & ([scriptblock]::Create((irm {public}/onboarding.ps1))) -Workspace {ws}{describe}"
     )
 }
 
@@ -1069,27 +1072,6 @@ fn needed_skills(
 }
 
 // ---------- webhooks ----------
-
-/// `GET /admin/api/fanout`: whether workspaces are told this relay serves §12 (the cut-over switch, ORCH-2835).
-async fn get_fanout(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
-    guard(&app, &h)?;
-    let c = app.db.lock().unwrap();
-    Ok(Json(
-        json!({"on": crate::feed::serves_on(&c)?, "serves": crate::feed::serves(&c)?}),
-    ))
-}
-
-/// `PUT /admin/api/fanout {"on": true|false}`: workspaces see it with their next refresh.
-async fn put_fanout(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Json<Value>> {
-    guard(&app, &h)?;
-    let v = parse_body(&body)?;
-    let Some(on) = v["on"].as_bool() else {
-        return Err(invalid("`on` must be true or false."));
-    };
-    let c = app.db.lock().unwrap();
-    crate::feed::set_serves(&c, on)?;
-    Ok(Json(json!({"on": on, "serves": crate::feed::serves(&c)?})))
-}
 
 async fn get_voice(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     guard(&app, &h)?;

@@ -294,6 +294,31 @@ def test_a_run_that_ends_on_the_limit_is_noted(proj, new_ticket):
     assert limitstop.active(proj) is not None or limitstop.due(proj) == [tid]
 
 
+def test_a_run_whose_stream_ends_in_a_limit_error_event_is_noted(proj, new_ticket):
+    """ORCH-2946: a stream that ends in error events (no result line) after a plain first line. Before, the
+    plain line was the reason, the limit went unnoticed and the ticket stayed Ready with no helper for good.
+    The words name no time orch can read: the hold is the unknown-time hour, then the start is tried again."""
+    tid = new_ticket()
+    msg = (
+        "You’ve hit your usage limit. Visit https://example.invalid/usage or try again at "
+        "Dec 10th, 2026 8:58 AM."
+    )
+    out = "\n".join(
+        [
+            "Reading additional input from stdin...",
+            '{"type":"turn.started"}',
+            json.dumps({"type": "error", "message": msg}),
+            json.dumps({"type": "turn.failed", "error": {"message": msg}}),
+        ]
+    )
+    now = 1_800_000_000
+    hit = limitstop.from_output(out, runs.failure_text(1, out), now)
+    assert hit is not None and hit["until"] is None
+    assert limitstop.note(proj, tid, hit, now)
+    assert limitstop.active(proj, now + 30 * 60) is not None
+    assert limitstop.due(proj, now + 61 * 60) == [tid]
+
+
 # ---------------------------------------------------------------- ORCH-642: the tool's own notices, a switch
 
 

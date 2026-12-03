@@ -31,6 +31,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - run: python3 -m unittest discover -s tests/release -v
       # The browser page (/app) like a person, in headless Chromium against this relay on loopback with a temp data
       # folder: sign-in, hostile workspace text, drafts, late answers, retried sends, sign-out, cut and used links
       # (relay/tests/browser-page, #2495). Same Playwright as the Services click-through (e2e/walkthrough).
@@ -64,6 +65,11 @@ jobs:
       # the release binary only after a merge (push) or on a manual run; PRs run cargo test only
       - run: ORCH_RELEASE="$(git rev-parse --short=8 HEAD)" cargo build --release  # /health names it (#1208)
         if: github.event_name != 'pull_request'
+      - name: Verify release identity
+        if: github.event_name != 'pull_request'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "$(target/release/orch-relay --version)" = "orch-relay $version ($(git rev-parse --short=8 HEAD))"
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:

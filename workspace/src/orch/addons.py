@@ -828,13 +828,27 @@ def _entry_spec(e: dict) -> str:
 
 
 def _which_uv() -> str | None:
-    """uv from PATH, but never one inside the current folder (a planted uv in the project)."""
-    found = shutil.which("uv")
-    if not found:
-        return None
-    try:
-        Path(found).resolve().relative_to(Path.cwd().resolve())
-    except ValueError:
+    """Find uv on PATH, allowing user installs even when running from home."""
+    home = real_home()
+    install_dirs = [home / ".local" / "bin", home / ".cargo" / "bin"]
+    for name in ("UV_INSTALL_DIR", "XDG_BIN_HOME"):
+        value = os.environ.get(name)
+        if value and Path(value).is_absolute():
+            install_dirs.append(Path(value))
+    install_dirs = [p.resolve() for p in install_dirs]
+    cwd = Path.cwd().resolve()
+    for entry in os.get_exec_path():
+        folder = Path(entry)
+        # Relative PATH entries must never choose a program from the project.
+        if not folder.is_absolute():
+            continue
+        # An absolute command also avoids Windows' implicit current-directory lookup.
+        found = shutil.which(str(folder / "uv"))
+        if not found:
+            continue
+        resolved = Path(found).resolve()
+        if resolved.is_relative_to(cwd) and resolved.parent not in install_dirs:
+            continue
         return found
     return None
 

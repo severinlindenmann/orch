@@ -1902,6 +1902,17 @@ def test_scan_finds_a_stored_key_value_and_a_password_line(ws, run, store, monke
     assert code == 2 and json.loads(out)["found"] == [{"kind": "secret-value", "line": 2}]
 
 
+def test_scan_passes_the_docs_command_with_a_token_placeholder(ws, run, monkeypatch):
+    """ORCH-2762: the docs' own relay connect command (placeholder after the token option) is no secret."""
+    opt = "--" + "token"
+    line = f"orch relay connect <address> --workspace <id> {opt} <token>\n"
+    code, out, _ = _scan(run, monkeypatch, line, "--json")
+    assert code == 0 and json.loads(out) == {"found": []}
+    code, out, err = _scan(run, monkeypatch, f"orch relay connect <address> {opt} hunter2hunter2\n", "--json")
+    assert code == 2 and json.loads(out)["found"] == [{"kind": "secret-value", "line": 1}]
+    assert "hunter2hunter2" not in out + err
+
+
 def test_scan_refuses_more_than_1_mb(ws, run, monkeypatch):
     code, out, _ = _scan(run, monkeypatch, "a" * 1_000_001, "--json")
     assert code == 2 and json.loads(out)["code"] == "too_large"
