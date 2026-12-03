@@ -621,6 +621,9 @@ actor MockRelay: RelayAPI {
                       tags: ["reports", "scheduler"], online: true, lastSeen: "2026-11-04T10:50:00Z", openQuestions: open(Self.reports),
                       can: WorkspaceCan(chat: true, tasks: false, files: false)),
         ]
+        // ORCH-2846: the admin lets Pilatus and Reports talk with each other; Home (when listed) with nobody.
+        list[0].talksWith = [Self.reports]
+        list[1].talksWith = [Self.pilatus]
         if names["ws_home000001"] != nil {
             list.append(Workspace(id: "ws_home000001", name: "Home", description: "", tags: [], online: false, lastSeen: nil, openQuestions: 0))
         }
