@@ -27,6 +27,7 @@ SKIP_DIRS = {"node_modules", ".venv", "target", "build", "__pycache__", ".git"}
 # vector -> why no consumer replays it, and the issue that settles it
 NO_CONSUMER = {
     "human-proof-v1": "human-proof was removed (docs/decisions.md 2026-11-15); only validate.py reads it (#3070)",
+    "message-standard-fanout-v1": "§12 fan-out is specified ahead of code; the relay replays it when it builds fan-out (ORCH-2829 S3, ORCH-2830 S4)",
     "screen-v1": "the live screen is the dashboard terminal bridge (ORCH-743), not the orch.screen/1 stream (#3071)",
 }
 

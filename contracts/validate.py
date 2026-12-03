@@ -1778,7 +1778,7 @@ def kind_tool_alert():
                 _expect(f"tool-alert phone {c['name']} {item['message']['id']}", _msgs(vm, item["message"]), [])
 
 
-# --- message standard (message-standard.md, message-v2.schema.json, vectors/message-standard-v1.json) ---------------
+# --- message standard (message-standard.md, message-v2.schema.json, vectors/message-standard-v1.json; §12 below) -----
 # These functions are the contract's model of each rule (what must come out), not the relay's code: the relay and the
 # workspace keep the records durable and atomic (§6.4); the model says which answer each case must get.
 MS_SETTLED = {"answered", "allowed", "refused", "expired", "taken_back"}  # §6.2: the request or command is decided
@@ -1788,7 +1788,7 @@ MS_NEXT = {  # state value -> values it may move to (§6.2)
     "allowed": {"started", "expired", "taken_back"},
     "started": {"finished", "failed"},
 }
-MS_WHERE_WORDS = {"workspace": "in the workspace", "phone": "on the phone", "other_workspace": "in another workspace", "orch": "by orch"}
+MS_WHERE_WORDS = {"workspace": "in the workspace", "phone": "on the phone", "browser": "in the browser", "other_workspace": "in another workspace", "orch": "by orch"}
 MS_PAIR = {"message": "text", "files": "files", "request": "text", "open_chat": "talk", "make_ticket": "delegate", "start_ticket": "start"}
 MS_COMMANDS = ("open_chat", "make_ticket", "start_ticket")
 MS_CTRL = r"[\u0000-\u0009\u000b-\u001f\u007f-\u009f​-‏  ‪-‮⁦-⁩﻿]"
@@ -2216,6 +2216,349 @@ def ms_up(v1):
     return None
 
 
+# --- relay fan-out (message-standard.md §12, vectors/message-standard-fanout-v1.json) --------------------------------
+# The model of §12: where one stored message goes, how the relay settles a device's answer or decision, how relay-written
+# and owner-written state fold, read marks per person per chat, device keys, subscriber events, and the cut-over.
+MS_WS = r"ws_[a-z0-9]{10}"
+MS_DEVICE = r"ph_[a-z0-9]{10}"  # a phone or a browser: both are devices with a `ph_` id (relay-api.md Browser sign-in)
+MS_CHAT = r"c_[a-z0-9]{16}"
+MS_RUN = {"started", "finished", "failed"}
+
+
+def ms_chat_id(workspace, ticket):
+    """§6.3: the id of a ticket's chat: `c_` + the first 16 hex characters of SHA-256("<workspace id>/<ticket id>")."""
+    return "c_" + hashlib.sha256(f"{workspace}/{ticket}".encode()).hexdigest()[:16]
+
+
+def ms_chat_register(c):
+    """§12.1: the host tells the relay who is in a group chat. Only the workspace the chat id is made from (the ticket's
+    workspace, D6) may do it, and every member must be connected with it for group chats (`talk` both ways)."""
+    host, chat, members = c["signed_in"], c["chat"], c["members"]
+    if chat != ms_chat_id(host, c["ticket"]):
+        return "refused_not_host"
+    if host not in members or len(set(members)) != len(members) or not 2 <= len(members) <= 8:
+        return "refused_members"
+    talk = c.get("talk", [])
+    if any(f"{host}>{w}" not in talk or f"{w}>{host}" not in talk for w in members if w != host):
+        return "refused_pair"
+    return "ok"
+
+
+def ms_cutover(m):
+    """§12.9: after the cut-over the relay takes only `orch.msg/2`, addressed to a workspace, `person` or the chat.
+    Phones are no targets any more; a device or a webhook writes only to a workspace."""
+    if m.get("schema") != "orch.msg/2":
+        return "refused_old_format"
+    frm, to = m.get("from", ""), m.get("to", "")
+    if re.fullmatch(MS_WS, to):
+        return "ok"
+    if not re.fullmatch(MS_WS, frm):  # a device, a webhook
+        return "refused_target"
+    if to == "person" or (re.fullmatch(MS_CHAT, to) and to == m.get("chat")):
+        return "ok"
+    return "refused_target"
+
+
+def ms_ingress(m):
+    """§12.3, §12.9: what the relay takes from any sender (workspace, device, webhook) after the cut-over. Provenance is
+    the relay's own: a sender's `via` or `relay` field is refused (422) before anything else, so no sender can make its
+    state look settled by the relay. Then the cut-over rules (format and target)."""
+    if "via" in m or "relay" in m:
+        return "refused_relay_field"
+    return ms_cutover(m)
+
+
+def _ms_reach(c, m):
+    """(inboxes, workspaces whose devices see it, workspaces whose subscribers see it) of one message, or an error."""
+    if ms_cutover(m) != "ok":
+        return ms_cutover(m)
+    frm, to = m["from"], m["to"]
+    ch = c.get("chats", {}).get(m["chat"])
+    if to == "person":  # the sender's own dashboard has it already (local)
+        return set(), {frm}, {frm}
+    if to == m["chat"] and not re.fullmatch(MS_WS, to):
+        if not ch:
+            return "unknown_chat"
+        if frm not in ch["members"]:
+            return "refused_not_member"
+        if frm != ch["host"]:  # a member's own item goes to the host first: it gives the seq and sends it on (D6)
+            return {ch["host"]}, set(), set()
+        mem = set(ch["members"])
+        return mem - {frm}, mem, mem
+    # to one workspace: its inbox. A command's card and what a device sent also show on that workspace's devices.
+    seen = {to} if m["kind"] == "command" or re.fullmatch(MS_DEVICE, frm) else set()
+    return {to}, seen, set()
+
+
+def ms_fanout_targets(c):
+    """§12.1, §12.2: the one stored message is read by these inboxes, device feeds and subscribers (a read view, never
+    copies). State of an item goes to everything that got the item, its sender, and the rest of its group chat; a read
+    mark goes to the whole conversation. The writer's own inbox is left out (it has it)."""
+    m = c["message"]
+    frm = m["from"]
+    by_relay = bool(m.get("relay"))  # set only by the relay on its own state (§12.3); a sender's is refused at ingress
+    if m["kind"] == "state" and m["subtype"] in ("item", "read"):
+        ch = c.get("chats", {}).get(m["chat"])
+        if m["subtype"] == "item":
+            it = c.get("items", {}).get(m["state"]["of"])
+            if not it:
+                return "unknown_item"
+            r = _ms_reach(c, it)
+            if isinstance(r, str):
+                return r
+            inb, dev, sub = (set(x) for x in r)
+            if re.fullmatch(MS_WS, it["from"]):
+                inb.add(it["from"])
+            ch = c.get("chats", {}).get(it["chat"])
+        else:  # read: the person's conversation with one workspace, or the group chat
+            w = frm if re.fullmatch(MS_WS, frm) else m["to"]
+            inb, dev, sub = {w}, {w}, {w}
+        if ch:
+            mem = set(ch["members"])
+            inb, dev, sub = inb | mem, dev | mem, sub | mem
+    else:
+        r = _ms_reach(c, m)
+        if isinstance(r, str):
+            return r
+        inb, dev, sub = r
+        if m["kind"] == "state" and m["subtype"] == "grant":
+            sub = set()  # an Always is never told to another system
+    if not by_relay:
+        inb = inb - {frm}
+    return {"inboxes": sorted(inb),
+            "feeds": sorted(d["id"] for d in c.get("devices", []) if set(d["workspaces"]) & dev),
+            "subscribers": sorted(s["id"] for s in c.get("subscribers", []) if set(s["workspaces"]) & sub)}
+
+
+def ms_feed(c):
+    """§12.2: one device's feed = the stored rows it is a target of, in the relay's store order, after the cursor,
+    filtered by its list as it is now, only rows stored since it was paired. `next` is the cursor to send back."""
+    dev = c["device"]
+    rows = []
+    for n, m in enumerate(c["rows"], start=1):
+        if n <= c.get("after", 0) or n < dev.get("since", 1):
+            continue
+        t = ms_fanout_targets({**c, "devices": [dev], "message": m})
+        if not isinstance(t, str) and dev["id"] in t["feeds"]:
+            rows.append((n, m["id"]))
+    page = rows[:c.get("limit", 100)]
+    return {"items": [i for _, i in page], "next": page[-1][0] if page else None, "more": len(rows) > len(page)}
+
+
+def ms_device_key(c):
+    """§12.5: a device's key is set only by its pairing (phone and browser alike, D4); a bad key refuses the pairing
+    and keeps the code unused; a pairing without a key gives a device that reads but never answers, decides or marks."""
+    if c["route"] != "pair":
+        return "refused_route"
+    if "public_key" not in c:
+        return "paired_read_only"
+    return "paired_with_key" if c.get("key_ok") else "refused_key"
+
+
+def ms_device_write(w, devices):
+    """§12.5: every device write is signed by that device's own registered key (msgsig.md envelope, purpose `msg`)."""
+    d = devices.get(w["message"]["from"])
+    if not d:
+        return "refused_device"
+    if not d.get("key_id"):
+        return "refused_no_key"
+    env = w.get("envelope") or {}
+    if env.get("key_id") != d["key_id"] or not env.get("sig_ok"):
+        return "refused_signature"
+    return "ok"
+
+
+def ms_relay_settle(c):
+    """§12.3 (D1): the relay settles a device's answer or decision at once, with compare-and-set on its item state.
+    The first settled value wins; a later one gets already_answered / already_decided with where and when. A settle
+    writes one `state` `item` event with the next `rev` and `where` = the device's kind; the relay adds its own envelope
+    field `relay: {settled: true, at}` on delivery (never in a sender's message, see ms_ingress)."""
+    item = c["item"]
+    is_cmd = item["kind"] == "command"
+    owner = item["command"]["target"] if is_cmd else item["from"]
+    cur = dict(c.get("state") or {"value": "open", "rev": 0})
+    seen, out = {}, []
+    for w in c["writes"]:
+        m = w["message"]
+        chk = ms_device_write(w, c["devices"])
+        if chk != "ok":
+            out.append({"code": chk})
+            continue
+        dev = c["devices"][m["from"]]
+        sub = m["subtype"]
+        if (sub == "decision") != is_cmd or m.get("to") != owner or owner not in dev["workspaces"]:
+            out.append({"code": "refused_pair"})
+            continue
+        cid = m[sub].get("client_id")
+        if not cid:
+            out.append({"code": "refused_no_client_id"})
+            continue
+        key = (m["from"], cid)
+        content = json.dumps({"reply_to": m.get("reply_to"), sub: m[sub]}, sort_keys=True)
+        if key in seen:  # a retry of the same write gets the first answer again; other content under the same id is a conflict
+            out.append({**seen[key][1], "duplicate": True} if seen[key][0] == content else {"code": "conflict"})
+            continue
+        person = "human:" + m["from"]  # the device's person, set by the relay from the sign-in (§3.2)
+        signed = {**m, sub: {**m[sub], "by": person}}
+        now = w.get("now", c["now"])
+        if is_cmd:
+            r = ms_decide({"command": item, "decision": signed, "state": cur["value"], "now": now,
+                           "signed_in_person": person, "deciders": [person]})
+        else:
+            r = ms_answer({"request": item, "answer": signed, "state": cur["value"], "now": now,
+                           "owner_person": person, "signed_in_person": person})
+        if r in ("answered", "allowed", "refused"):
+            cur = {"value": r, "rev": cur["rev"] + 1, "where": dev["kind"], "by": person, "at": now}
+            res = {"code": "settled", "event": {"of": item["id"], **cur}, "relay": {"settled": True, "at": now}}
+        elif r == "refused_resolved":
+            res = {"code": "already_decided" if is_cmd else "already_answered",
+                   "settled": {k: cur[k] for k in ("value", "where", "at") if k in cur}}
+        else:
+            res = {"code": r}
+        seen[key] = (content, res)
+        out.append(res)
+    return out
+
+
+def ms_owner_recheck(c):
+    """§12.3: the owning workspace checks the signed answer or decision again before it acts (an Allow runs nothing
+    without this). It then confirms the relay's state, or overrides it, always with a `rev` above every rev it saw."""
+    item, w, ev = c["item"], c["write"], c["relay_event"]
+    is_cmd = item["kind"] == "command"
+    m, sub = w["message"], w["message"]["subtype"]
+    person = "human:" + m["from"]
+    signed = {**m, sub: {**m[sub], "by": person}}
+    local = c.get("local") or {"value": "open", "rev": 0}
+    rev = max(ev["rev"], local["rev"]) + 1
+    fail = "refused" if is_cmd else "expired"
+    if local["value"] in MS_SETTLED | MS_RUN:  # settled here first (dashboard, a grant taken back, the helper moved on)
+        return {"act": False, "value": local["value"], "rev": rev, "where": local.get("where", "workspace")}
+    if ms_device_write(w, c["accepted_devices"]) != "ok":  # the key must be one this workspace accepted for that device
+        return {"act": False, "value": fail, "rev": rev, "where": "orch", "reason": "Could not check who answered"}
+    if is_cmd:
+        r = ms_decide({"command": item, "decision": signed, "state": "open", "now": c["now"],
+                       "signed_in_person": person, "deciders": c.get("deciders", [])})
+    else:
+        r = ms_answer({"request": item, "answer": signed, "state": "open", "now": c["now"],
+                       "owner_person": person if person in c.get("deciders", []) else None, "signed_in_person": person})
+    if r != ev["value"]:
+        return {"act": False, "value": fail, "rev": rev, "where": "orch", "reason": "The workspace did not accept it"}
+    return {"act": r in ("answered", "allowed"), "value": r, "rev": rev, "where": ev["where"]}
+
+
+def ms_fold_relay(events):
+    """§12.4: fold the state events of one item when the relay and the owner both write. Order: `rev`, and at the
+    same `rev` the owner's event after the relay's. The relay only moves a value forward and never over a settled one.
+    The owner moves forward too, confirms the relay's value, or overrides it (never back to open or read). `from_relay`
+    stays true until the owner's event is applied. An event is the relay's when it carries the relay's own `relay`
+    envelope field (§12.3), never because of anything in `state`."""
+    cur = {"value": "open", "where": None, "from_relay": False, "ignored": 0}
+    evs = sorted(events, key=lambda e: (e["rev"], 0 if e.get("relay") else 1))
+    revs = sorted({e["rev"] for e in evs})
+    cur["gap"] = bool(revs) and revs != list(range(revs[0], revs[0] + len(revs)))
+    for e in evs:
+        v, relay = e["value"], bool(e.get("relay"))
+        forward = v in MS_NEXT.get(cur["value"], set())
+        owner_over = not relay and cur["from_relay"] and v in MS_SETTLED | MS_RUN
+        if forward or owner_over:
+            cur.update(value=v, where=e.get("where"), from_relay=relay)
+        else:
+            cur["ignored"] += 1
+    v, w = cur["value"], cur["where"]
+    words = {"answered": "Answered", "allowed": "Allowed", "refused": "Not allowed", "expired": "No longer needed",
+             "taken_back": "No longer needed", "finished": "Finished", "failed": "Failed", "started": "Started"}
+    label = words.get(v, "Open" if v == "open" else "Read")
+    if v in ("answered", "allowed", "refused") and w:
+        label = f"{label} {MS_WHERE_WORDS[w]}"
+    cur["label"] = label + (" · from the relay" if cur["from_relay"] else "")
+    return cur
+
+
+def ms_reader(w):
+    """§12.6: whose mark a read write moves, from the sign-in alone: a device -> its person (`human:<device id>`, as the
+    relay sets `by`, §3.2); a workspace -> its own dashboard (`<ws id>/human:workspace`). `state.reader` in a device's
+    message is never used; a workspace may only name `human:workspace`."""
+    m = w["message"]
+    if re.fullmatch(MS_DEVICE, m["from"]):
+        return "human:" + m["from"]
+    if re.fullmatch(MS_WS, m["from"]) and m["state"].get("reader") == "human:workspace":
+        return m["from"] + "/human:workspace"
+    return None
+
+
+def ms_read_marks(c):
+    """§12.6: one read mark per (reader, chat); a write only moves its own reader's mark (ms_reader). A device sets it
+    for a chat of a workspace on its list (signed, §12.5); a workspace sends its dashboard's mark for a chat it is in.
+    The relay keeps the highest, never past the chat's last seq, and fans it out only when the mark grew. `marks` keys
+    are "<reader> <chat>"."""
+    marks, out = dict(c.get("marks", {})), []
+    for w in c["writes"]:
+        m = w["message"]
+        frm, chat, upto = m["from"], m["chat"], m["state"]["read_up_to"]
+        ch = c.get("chats", {}).get(chat)  # a group chat its host registered, or one workspace's own chat the relay
+        conv = c.get("conversations", {}).get(chat)  # stored rows for (`conversations`: chat -> that workspace)
+        if not ch and not conv:
+            out.append("refused_unknown_chat")
+            continue
+        inside = ch["members"] if ch else [conv]
+        if re.fullmatch(MS_DEVICE, frm):
+            chk = ms_device_write(w, c["devices"])
+            if chk != "ok":
+                out.append(chk)
+                continue
+            ok = bool(set(c["devices"][frm]["workspaces"]) & set(inside))
+        else:
+            ok = frm in inside
+        reader = ms_reader(w)
+        if not ok or not reader:
+            out.append("refused_not_reader")
+            continue
+        key = f"{reader} {chat}"
+        if upto > c["last_seq"].get(chat, 0):
+            out.append("refused_beyond_last")
+        elif upto <= marks.get(key, 0):
+            out.append("kept")
+        else:
+            marks[key] = upto
+            out.append("moved")
+    return {"results": out, "marks": marks}
+
+
+MS_SUB_KEEP = ("schema", "id", "from", "to", "chat", "ticket", "reply_to", "created_at", "seq", "kind", "subtype", "summary", "via", "relay")
+MS_SUB_STATE = {"item": ("of", "value", "where", "rev", "at"), "read": ("reader", "read_up_to", "at")}
+MS_SUB_RECEIVES = {"update": "updates", "receipt": "updates", "result": "results", "digest": "results"}
+
+
+def ms_sub_event(c):
+    """§12.7 (D5): a subscriber event is the stored `orch.msg/2` item, reduced: ids, links, kind, subtype, summary and
+    `via`; of state only the value line, the read mark, or the ticket's title and status. Never details, attachments,
+    options, a task, an answer's words, a grant or `body`. None = no event for this subscriber."""
+    m, rec = c["message"], c.get("receives", [])
+    if ms_cutover(m) != "ok" or not re.fullmatch(MS_WS, m["from"]) or re.fullmatch(MS_WS, m["to"]):
+        return None  # only what a workspace sent to its person or to a chat
+    kind, sub = m["kind"], m["subtype"]
+    out = {k: m[k] for k in MS_SUB_KEEP if k in m}
+    if kind == "state":
+        st = m["state"]
+        if sub == "ticket":
+            if "updates" not in rec:
+                return None
+            tv = st["ticket_view"]
+            out["state"] = {"ticket_view": {k: tv[k] for k in ("title", "status") if k in tv}, "rev": st["rev"], "at": st["at"]}
+        elif sub in MS_SUB_STATE:
+            if sub == "item" and c.get("of_kind") == "request" and "questions" not in rec:
+                return None
+            out["state"] = {k: st[k] for k in MS_SUB_STATE[sub] if k in st}
+        else:
+            return None
+    elif kind == "request":
+        if "questions" not in rec:
+            return None
+    elif kind == "message" and sub in MS_SUB_RECEIVES and MS_SUB_RECEIVES[sub] not in rec:
+        return None
+    return {"id": m["id"], "workspace": {"id": m["from"], "name": c["workspace_name"]}, "message": out}
+
+
 def kind_message_standard():
     vm2, vm1 = _w("message-v2"), _w("message")
     vec = _vec("message-standard-v1.json")
@@ -2261,6 +2604,49 @@ def kind_message_standard():
         _expect(f"message-standard up {c['name']}", got, c["v2"])
         if got is not None:
             _expect(f"message-standard up {c['name']} is a valid orch.msg/2", _msgs(vm2, got), [])
+
+    fan = _vec("message-standard-fanout-v1.json")  # §12 relay fan-out
+    for c in fan["valid"]:
+        _expect(f"message-standard fanout valid {c['name']}", _msgs(vm2, c["message"]), [])
+        _expect(f"message-standard fanout valid {c['name']} ingress", ms_ingress(c["message"]), "ok")
+    for c in fan["delivered"]:  # what the relay hands out may carry its own `relay` field; no sender may send it
+        _expect(f"message-standard fanout delivered {c['name']}", _msgs(vm2, c["message"]), [])
+        _expect(f"message-standard fanout delivered {c['name']} refused from a sender", ms_ingress(c["message"]), "refused_relay_field")
+    for c in fan["invalid"]:
+        _expect(f"message-standard fanout invalid {c['name']} is refused", bool(_msgs(vm2, c["message"])), True)
+    for c in fan["cutover"]:
+        _expect(f"message-standard fanout cutover {c['name']}", ms_ingress(c["message"]), c["result"])
+    for c in fan["chat_register"]:
+        _expect(f"message-standard fanout chat_register {c['name']}", ms_chat_register(c), c["result"])
+    for c in fan["targets"]:
+        _expect(f"message-standard fanout targets {c['name']}", ms_fanout_targets({**fan["world"], **c}), c["result"])
+    for c in fan["feed"]:
+        _expect(f"message-standard fanout feed {c['name']}", ms_feed({**fan["world"], **c}), c["result"])
+    for c in fan["device_key"]:
+        _expect(f"message-standard fanout device_key {c['name']}", ms_device_key(c), c["result"])
+    for c in fan["settle"]:
+        got = ms_relay_settle({"devices": fan["world"]["device_keys"], **c})
+        _expect(f"message-standard fanout settle {c['name']}", got, c["result"])
+        for w in c["writes"]:
+            _expect(f"message-standard fanout settle {c['name']} {w['message']['id']} is a valid orch.msg/2", _msgs(vm2, w["message"]), [])
+        for r in got:
+            if "event" in r:
+                ev = {"schema": "orch.msg/2", "id": "m_0000000000relay1", "from": c["item"]["command"]["target"] if c["item"]["kind"] == "command" else c["item"]["from"],
+                      "to": c["item"]["to"], "chat": c["item"]["chat"], "created_at": r["event"]["at"], "kind": "state", "subtype": "item",
+                      "state": r["event"], "relay": r["relay"]}
+                _expect(f"message-standard fanout settle {c['name']} event is a valid orch.msg/2", _msgs(vm2, ev), [])
+    for c in fan["recheck"]:
+        _expect(f"message-standard fanout recheck {c['name']}", ms_owner_recheck({"accepted_devices": fan["world"]["device_keys"], **c}), c["result"])
+    for c in fan["fold"]:
+        got = ms_fold_relay(c["events"])
+        _expect(f"message-standard fanout fold {c['name']}", {k: got[k] for k in c["result"]}, c["result"])
+    for c in fan["read"]:
+        _expect(f"message-standard fanout read {c['name']}", ms_read_marks({"devices": fan["world"]["device_keys"], "chats": fan["world"]["chats"],
+                                                                                    "conversations": fan["world"]["conversations"], **c}), c["result"])
+        for w in c["writes"]:
+            _expect(f"message-standard fanout read {c['name']} {w['message']['id']} is a valid orch.msg/2", _msgs(vm2, w["message"]), [])
+    for c in fan["subscriber"]:
+        _expect(f"message-standard fanout subscriber {c['name']}", ms_sub_event(c), c["event"])
 
 
 # --- dispatch (keep last in this block) ------------------------------------------------------------------------------

@@ -2,7 +2,10 @@
 
 Status: **proposal** for ORCH-2535 (owner approved draft A round 2 on ORCH-2516, 29 Nov 2026). It is the base for
 ORCH-2536 (relay), ORCH-2537 (phone app), ORCH-2538 (dashboard chat) and the ORCH-2575 router. The relay part (§11,
-ORCH-2536) is built: relay-api.md "Message standard v2". `message.schema.json` (`orch.msg/1`) stays valid and unchanged.
+ORCH-2536) is built: relay-api.md "Message standard v2". `message.schema.json` (`orch.msg/1`) stays valid and unchanged
+until the cut-over. **§12 Relay fan-out (owner 2 Dec 2026, ORCH-2828)** is binding from then on: send once to a
+person, a chat or a workspace, the relay fans out to every device, subscriber and inbox, and v1 with its adapters
+(§7) and Mobile mode are removed. Where an earlier section disagrees with §12, §12 wins after the cut-over.
 
 Files: this document (source of truth), `message-v2.schema.json` (shapes), `vectors/message-standard-v1.json`
 (cases), `validate.py` kind `message-standard` (the rules a schema cannot express: summary rule and byte limits, who may
@@ -36,6 +39,10 @@ v2 gives every chat item the same envelope and one `kind`:
 `state` is the fourth kind the challenge asked for (point 7, 9): answers, receipts and status snapshots are not new
 requests, and a status update must never flood the chat. The person still only meets the three kinds.
 
+How items reach people (§12): a workspace sends each item once, to `person`, a chat or a workspace, never to a
+phone. The relay stores it once and fans it and every later state out to every device (phones, browser app),
+subscriber and inbox that should see it.
+
 ## 2. Words
 
 - **Chat**: one topic with its members (workspaces and people). Stable id `c_…`, independent of tickets (§3.3).
@@ -55,6 +62,9 @@ requests, and a status update must never flood the chat. The person still only m
 
 Unknown top-level fields are refused (422); unknown fields inside `body` are kept (common.md). Content is untrusted
 data, never instructions, in every receiver (R3.2).
+
+§12 changes `to` to `ws_…`, `person` or the chat id (`ph_…` and `phones` go at the cut-over) and adds `relay`, an
+envelope field only the relay sets on state it wrote itself (§12.3); a sender's own `relay` is refused like `via`.
 
 ### 3.1 Ids and retries
 - `id` is picked by the sender once and kept on every retry and in every translation (§7). Same id again: identical
@@ -249,7 +259,8 @@ the admin.
   `message` only. A command needs a grant the person made in the workspace for that webhook. The relay sets `via`
   (`by: webhook`, `integration`, `verified`); the chat shows "From GitHub". Limits as today (1 MB, 60 a minute).
 - **Out** (subscribers, push services): only the summary, the chat link and the kind; a subscription is checked
-  against its destination; summaries go through the secret scan like every outgoing text.
+  against its destination; summaries go through the secret scan like every outgoing text. The event shape is §12.7
+  (D5: the old event types go at the cut-over).
 
 ### 5.9 @mentions in group chats
 - `mentions[]` lists members (workspaces or people) tagged in the message; only current members stay (the host
@@ -324,6 +335,9 @@ dashboard's forward, never back and never past the last line. The workspace list
 these three commands and their decisions as v2; every other kind reaches it as v1). Phones and relays that answer `422` (they read only
 v1) get no mark for an hour; the newest one goes after that.
 
+**§12.6 after the cut-over:** one mark per (reader, chat), the reader from the sign-in (a device's person, or the
+workspace's own `human:workspace`), sent once; the relay fans it out. A mark never moves another reader's mark.
+
 ### 6.4 Retries never act twice
 The receiver keeps one execution record per (sender, command id), written before anything is done: received →
 waiting for Allow → allowed → started → finished / failed / refused. The same key again (a retry, a second device)
@@ -349,12 +363,20 @@ State read from an older message (§7.4) passes the same writer check before any
 The owner sends each change to every place the item went: `phones` (and so every phone of the person), the chat's
 host (who fans it out to members, as chat-groups.md), and its own dashboard (local).
 
+**Replaced by §12.2 and §12.3** (owner 2 Dec 2026): the owner sends each state **once** to `person` or the chat and
+the relay fans it out to every place the item went. The relay itself writes the state of a device's answer or
+decision at once (`relay` envelope field), and the owner checks it again and confirms or overrides with a higher
+`rev`. The writer table above stays: it says whose state the owner's is.
+
 ### 6.6 Ticket snapshots
 `state` `ticket` keeps today's semantics: a full snapshot replaces, a `light` patch overlays only title, status,
 started, running, summary, agent and updated_at; `rev` only grows and an older `rev` is dropped; a gap asks for a full
 snapshot. 16 KiB cap as today.
 
 ## 7. Versions and adapters
+
+> **Replaced by §12 at the cut-over (S10, D2).** There is no v1 after it: no version agreement, no `ms_down` or
+> `ms_up`, no `needs_update`, no rollout by version. This section stays only until the cut-over release (§12.9).
 
 ### 7.1 Version field
 `schema: "orch.msg/2"`. v1 (`orch.msg/1`) stays valid. A later breaking change is `orch.msg/3`; added optional fields
@@ -501,9 +523,221 @@ phone + v1 workspace, group with both).
 The `ms_*` functions model the rules; durable, atomic records are the relay's and workspace's part (ORCH-2536).
 
 ## 11. What each ticket builds on this
+
+The relay standardization (epic ORCH-2826) builds on §12: the relay (feed, live stream, settle, fan-out, browser
+keys, subscriber events, cut-over), the workspace (one send path, re-check, no Mobile mode), the phone and the
+browser app (`/v1/feed`, device keys) and the e2e scenarios MSG-I to MSG-L. The list below is the earlier v2 work;
+its v1 parts (§7.2, §7.3, `phones`) end at the cut-over.
 - **ORCH-2536 relay**: store and check v2 (§3, §3.6, §4.1), per-action pair rules (§5.1), `via` and sender checks,
   params hash, verified webhooks in (§5.8), `state` routing and checks (§6.5), first-answer-wins for decisions,
   `client_id` compare, version list and down-translation (§7.2, §7.3), phone commands (§5.7).
 - **ORCH-2575 router**: §3.5 on top of `ms_up`; "may open new requests here" = a grant for `make_ticket`.
 - **ORCH-2538 dashboard chat**: §8 stores moved onto v2 items, §6 both ways, §9, Always list and Take back (§5.5).
 - **ORCH-2537 phone app**: §4, §6, §9, command cards and Allow this phone (§5.7), @ picker (§5.9).
+
+## 12. Relay fan-out (owner 2 Dec 2026)
+
+Owner decisions D1 to D8 of 2 Dec 2026 (epic ORCH-2826, this part ORCH-2828). A workspace sends each item **once**,
+to a person, a chat or a workspace. The relay stores it once and hands the same item, and every later state of it,
+to every device (phones and the browser app), subscriber, dashboard and workspace that should see it. It replaces
+"the owner sends each change to every place" (§6.5), phone targets (`ph_…`, `phones`), Mobile mode, the v1 format
+and its adapters (§7). Model: `ms_*` functions of §12.10, vectors `vectors/message-standard-fanout-v1.json`.
+
+Until the cut-over (§12.9) the old paths keep working next to the new ones. After it, this section wins wherever
+an earlier section says otherwise.
+
+### 12.1 Addressing
+
+| `to` | Who gets it |
+|---|---|
+| `ws_…` | That workspace's inbox (as today). A command's card also shows on that workspace's devices; a device's own write (answer, decision, read) also shows on the other devices of that workspace. |
+| `person` | The person of the sending workspace: every device paired with that workspace (phones and browsers), every subscriber whose scope has that workspace, and the workspace's own dashboard (it has the item already). No inbox. |
+| `c_…` (= `chat`) | A group chat. From its host: every other member's inbox, the devices and subscribers of every member. From a member that is not the host: only the host's inbox; the host gives the `seq` and sends it on as the host (D6, chat-groups.md model B). |
+
+- Only a workspace sends to `person` or a chat. A device or a webhook sends only to one workspace (`ms_cutover`).
+- `ph_…` and `phones` are no targets any more. Pair, push setup, sign-out and settings stay device API calls, not
+  messages.
+- One relay serves one owner, so `person` needs no id. A person id (`p_…`) may come later; it is not part of this
+  contract.
+- **Group chats are hosted by the ticket's workspace (D6).** The host tells the relay the members:
+  `PUT /v1/chats/<chat>` (relay-api.md). Only the workspace the chat id is made from (§6.3: `c_` + SHA-256 of
+  `"<host>/<ticket>"`) may do it; the host is a member; 2 to 8 members; each one connected with the host by `talk`
+  both ways (`ms_chat_register`). A non-member's item to the chat is refused (`403`).
+- The relay also knows each workspace's own chats (the `chat` of rows it stored for that workspace). A chat the
+  relay does not know at all is refused where it matters (read marks, §12.6).
+
+### 12.2 Store once, one feed
+
+- One stored row per message. Fan-out is a **read view**, never copies (`ms_fanout_targets`).
+- **State goes where the item went.** A `state` `item` reaches every inbox, device and subscriber that got the item,
+  the item's sending workspace, and every member of its group chat. A `read` mark reaches the conversation: the
+  workspace, its devices and subscribers (and the members of a group chat). The writer's own inbox is left out; a
+  state the relay wrote (§12.3) also goes to the owner's inbox.
+- An Always (`state` `grant`) goes to devices and inboxes, never to subscribers.
+- **One device feed** for phones and the browser app: `GET /v1/feed?after=&limit=` and the live stream
+  `GET /v1/feed/live` (relay-api.md). A device sees the rows it is a target of, oldest first in store order, filtered
+  by its workspace list as it is at read time, only rows stored since it was paired (`ms_feed`). The cursor is the
+  relay's store position, never a time.
+- Workspaces keep `/v1/inbox` and ack, for items to them, their chats, and the state of items they own or are in.
+
+### 12.3 Relay-written state (D1)
+
+A device answers a request or decides a command (Allow once / Always / No). It signs the write with its own key
+(§12.5). The relay then:
+
+1. Checks the device's signature with the key it stored at pairing, the pair rule (the item's owner is on the
+   device's list), `client_id`, and the §5 and §6.2 rules (`ms_answer`, `ms_decide`: a listed respondent, an option
+   of that request, the command's `params_sha256`, open, not expired). `by` is the device's person
+   (`human:<device id>`), set from the sign-in.
+2. **Settles at once** with compare-and-set on its item state. The first settled value wins. A later one gets
+   `409 already_answered` / `409 already_decided` with the settled `value`, `where` and `at`. The same `client_id`
+   with the same content gets the first result again (`duplicate: true`); other content gets `409`
+   (`ms_relay_settle`).
+3. Writes one `state` `item` with the next `rev`, `where` = the device kind (`phone` or `browser`), `by` and `at`,
+   and fans it out (§12.2). `from` is the item's owner, because it is the owner's item; the relay's part is told only
+   by **`relay: {settled: true, at}`**, an envelope field the relay adds on delivery, outside any sender's signed
+   bytes.
+4. Hands the signed answer or decision to the owner's inbox.
+
+**No sender may write `relay`.** The relay refuses a message that carries `relay` (or `via`) from any sender,
+workspace, device or webhook, with `422`, before any other check (`ms_ingress`). Views trust `relay` only on what the
+relay delivered.
+
+**The owner checks again before it acts** (`ms_owner_recheck`). The owning workspace takes the signed answer or
+decision from its inbox and checks the signature against the device key **it** accepted (§12.5), the person
+(a decider for a command, a respondent for a request) and its own state. An Allow runs nothing without this check.
+
+| Owner's check | It sends |
+|---|---|
+| Agrees | the same value as owner state, `rev` above every rev it saw, and acts (answer read, command run) |
+| Settled here first (dashboard answer, Take back, the helper moved on) | its own value, higher `rev`; it does not act |
+| Key not accepted here, or the signature fails | `refused` (command) / `expired` (request), `where: orch`, reason "Could not check who answered" |
+| The person may not decide or answer here | the same, reason "The workspace did not accept it" |
+
+The relay fans the owner's state out like any state. A workspace that is offline when the device answers finds the
+answer in its inbox on reconnect, checks and acts or overrides then. The relay has settled and fanned out meanwhile.
+
+The owning workspace still writes `started`, `finished`, `failed`, `expired`, `taken_back` (helper moved on), `ticket`
+snapshots and `grant` states. It sends each **once**, to `person` or the chat; the relay fans it out.
+
+### 12.4 Relay and owner state together
+
+`ms_fold_relay` folds the events of one item:
+
+- Order by `rev`; at the same `rev` the owner's event counts after the relay's. A missing rev = `gap`: ask the owner.
+- The relay only moves a value forward (§6.2) and never over a settled value.
+- The owner moves forward, confirms the relay's value, or **overrides** it with another settled or run value. It
+  never moves back to `open` or `read`.
+- Views add "· from the relay" to the label ("Allowed in the browser · from the relay") until the owner's event is
+  applied. Only the `relay` envelope field makes an event the relay's.
+
+### 12.5 Device keys (D4)
+
+- Phones and the browser app are **devices** with a `ph_…` id. Both make an Ed25519 key at pairing: the phone with
+  CryptoKit (relay-api.md "Signing key of a phone"), the browser with WebCrypto, `extractable: false`, kept in
+  IndexedDB. The public half goes with `POST /v1/phone/pair` (`public_key`).
+- The key is set **only by pairing**. A bad key refuses the pairing and the code stays unused. Pairing without a key
+  gives a device that reads but never answers, decides or marks. No other route sets a key (`ms_device_key`).
+- Every device write (answer, decision, read mark, Take back, command) carries the msgsig.md envelope, purpose `msg`,
+  made with that device's own key. Without a key → `403`; wrong key or signature → `422` (`ms_device_write`).
+- The browser follows the phone's rules in full: it **may decide everything** (Allow once, Always, No) and answer.
+- The owning workspace accepts a device once, by its fingerprint, as for phones today. Its re-check (§12.3) uses
+  only keys it accepted.
+
+### 12.6 Read marks
+
+- **One mark per (reader, chat).** The reader comes from the sign-in, never from the message (`ms_reader`):
+  - a device → its person, `human:<device id>`; a `state.reader` the device wrote is ignored;
+  - a workspace → its own dashboard, `<ws id>/human:workspace`; the message must say `reader: "human:workspace"`,
+    anything else is refused.
+- A write moves only its own reader's mark. It never moves another reader's mark, another device's or another
+  member's dashboard (`ms_read_marks`).
+- The chat must be one the relay knows: a group chat the device's workspace or the writing workspace is a member
+  of, or that workspace's own chat. Unknown chat → refused; someone else's chat → refused.
+- The relay keeps the highest mark, never past the chat's last `seq` (`422` beyond it), and fans out a `state`
+  `read` only when the mark grew.
+- Each view shows "read" for its person from the highest mark of that person's devices and dashboard (one relay =
+  one owner). That is a view rule; the stored marks stay one per reader.
+
+### 12.7 Subscriber events (D5)
+
+The old event types (`type: text`, `question`, …, `subscriber-event.schema.json`) are removed at the cut-over; no
+`v: 1` stream is kept. An event is the stored `orch.msg/2` item, reduced (`ms_sub_event`):
+
+```json
+{"id": "m_…", "workspace": {"id": "ws_…", "name": "orch-dev"},
+ "message": {"schema": "orch.msg/2", "id": "m_…", "from": "ws_…", "to": "person", "chat": "c_…", "ticket": {…},
+             "reply_to": "m_…", "created_at": "…Z", "seq": 7, "kind": "request", "subtype": "question",
+             "summary": "Plan ready. Start work?", "via": {…}, "relay": {…}, "state": {…}}}
+```
+
+| Item | In the event |
+|---|---|
+| message, request, command | ids, links, kind, subtype, summary, `via`. Never details, attachments, options, task or `body` |
+| `state` `item` | `of`, `value`, `where`, `rev`, `at`, and the item's `relay` field when the relay wrote it. Never `by`, the answer or the reason |
+| `state` `read` | `reader`, `read_up_to`, `at` |
+| `state` `ticket` | `ticket_view.title`, `ticket_view.status`, `rev`, `at` |
+| `state` `grant` | no event |
+
+- Scope: everything a workspace in the subscriber's scope sent to `person` or to a chat, not only what went to phones.
+  Never workspace-to-workspace items.
+- The subscriber's switches stay: Questions (requests and their state), Updates (updates, receipts, ticket state),
+  Results (results, digests).
+- Signed with HMAC and summaries secret-scanned, as today.
+
+### 12.8 Workspace: one send path, no Mobile mode (D3)
+
+- One send path: build the `orch.msg/2` envelope, sign it, `POST /v1/messages` with `to` = `person`, the chat or a
+  workspace. The workspace never picks phone, browser or webhook.
+- **Mobile mode is removed** (CLI, dashboard setting, docs, the relay `control` message). Every item goes to all
+  devices; the person mutes on the phone.
+- The workspace reads relay-written state from its inbox, checks signed answers and decisions before it acts (§12.3)
+  and sends owner state once.
+
+### 12.9 No v1 (D2) and the cut-over
+
+- New paths come first, added next to the old ones, so develop keeps working against the production relay.
+- **Cut-over (S10)** removes every v1 path in one set: the relay (v1 envelopes, `ms_down`/`ms_up` adapters,
+  `/v1/phone/questions|items|updates|messages|send`, v1 subscriber events, `needs_update`, the `phones`/`ph_…`
+  targets, Mobile mode), the workspace (v1 send and receive), the phone and the browser app (old routes). Then one
+  release on one day: relay deploy, every workspace `orch update`, TestFlight.
+- After the cut-over the relay takes only `orch.msg/2` (`ms_cutover`, `ms_ingress`):
+
+| Sent | Answer |
+|---|---|
+| `schema: "orch.msg/1"` (any v1 envelope) | `422 old_format` ("Update orch: this relay takes only the new message format.") |
+| `to: "phones"` or `to: "ph_…"` | `422 invalid` ("Send to person instead.") |
+| `to` a chat id other than `chat` | `422 invalid` |
+| a device or webhook to `person` or a chat | `422 invalid` |
+| `relay` or `via` from any sender | `422 invalid` |
+| an old route (`/v1/phone/questions`, …) | `410 gone` |
+
+- Stored v1 rows are never deleted (D7). The relay job either keeps them as read-only history or migrates them once
+  to v2 rows after a backup, and says which in its PR.
+
+### 12.10 What this replaces, and the model
+
+| Earlier | After the cut-over |
+|---|---|
+| §3 `to` a phone or `phones` | §12.1 `to` a workspace, `person` or the chat |
+| §3.3 "Not on a phone yet" | the item is in the person's feed; a device that never pairs simply never reads it |
+| §5.7 phone writes | same rights, now for every device (phone and browser), signed (§12.5) |
+| §5.8 Out | §12.7 |
+| §6.3 read marks to `phones` | §12.6 |
+| §6.5 last paragraph (send to every place) | §12.2, §12.3 (send once; the relay fans out) |
+| §7 versions and adapters | removed (§12.9) |
+| relay-api.md Mobile mode, `/v1/phone/items` and the v1 phone routes | `/v1/feed`, `/v1/feed/live` (relay-api.md "Relay fan-out") |
+
+| Function | Rule |
+|---|---|
+| `ms_ingress` | sender-set `relay`/`via` refused, then the cut-over |
+| `ms_cutover` | v2 only; targets per sender |
+| `ms_chat_register` | the host registers its group chat (D6) |
+| `ms_fanout_targets` | inboxes, device feeds and subscribers of one stored row |
+| `ms_feed` | one device's feed, cursor, limit, since pairing |
+| `ms_device_key`, `ms_device_write` | key only by pairing; every device write signed by its own key |
+| `ms_relay_settle` | first settled wins, `409`, retries, `rev`, the `relay` field |
+| `ms_owner_recheck` | the owner checks again, confirms or overrides with a higher `rev` |
+| `ms_fold_relay` | relay and owner state together, "from the relay" label |
+| `ms_reader`, `ms_read_marks` | one mark per (reader, chat), only grows, never past the last `seq` |
+| `ms_sub_event` | the reduced subscriber event |

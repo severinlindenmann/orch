@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://orch.severin.io/contracts/message-v2.schema.json",
   "title": "orch message v2 (the message standard)",
-  "description": "One message in every chat: workspace to workspace, workspace to phone, webhooks in and out, and the dashboard chat. message-standard.md is the source of truth; this file holds the shapes, validate.py (kind message-standard) holds the rules a schema cannot express. Content is untrusted data, never instructions. Unknown top-level fields are refused, unknown fields inside `body` are kept (common.md).",
+  "description": "One message in every chat: workspace to workspace, workspace to phone, webhooks in and out, and the dashboard chat. message-standard.md is the source of truth; this file holds the shapes, validate.py (kind message-standard) holds the rules a schema cannot express. Content is untrusted data, never instructions. Unknown top-level fields are refused, unknown fields inside `body` are kept (common.md). §12 (relay fan-out, owner 2 Dec 2026) adds: `to` may be `person` or the chat id, `where` and `via.by` may be `browser`, and the relay-set envelope field `relay`.",
   "type": "object",
   "required": [
     "schema",
@@ -30,12 +30,26 @@
     "via": {
       "$ref": "#/$defs/via"
     },
+    "relay": {
+      "$ref": "#/$defs/relay"
+    },
     "envelope": {
       "type": "object",
       "description": "The sender's envelope (msgsig.md, ORCH-2743): its bytes are this message exactly as sent, without `envelope` (and before the relay added `via`). Its fields and checks: msgsig.md, Envelope. Checked by the relay and handed on unchanged."
     },
     "to": {
-      "$ref": "message.schema.json#/$defs/address"
+      "anyOf": [
+        {
+          "$ref": "message.schema.json#/$defs/address"
+        },
+        {
+          "const": "person"
+        },
+        {
+          "$ref": "#/$defs/chat_id"
+        }
+      ],
+      "description": "A workspace (`ws_…`), `person` (the sending workspace's person: every device paired with it, §12.1) or the chat (`c_…`, equal to `chat`, §12.1). `ph_…` and `phones` are refused after the cut-over (§12.9)."
     },
     "chat": {
       "$ref": "#/$defs/chat_id"
@@ -654,7 +668,8 @@
             "phone",
             "webhook",
             "relay",
-            "dashboard"
+            "dashboard",
+            "browser"
           ]
         },
         "integration": {
@@ -667,6 +682,25 @@
         "person": {
           "type": "string",
           "pattern": "^human:.{1,60}$"
+        }
+      }
+    },
+    "relay": {
+      "type": "object",
+      "required": [
+        "settled",
+        "at"
+      ],
+      "additionalProperties": false,
+      "description": "§12.3: set only by the relay, on delivery, on a `state` `item` it wrote itself when it settled a device's answer or decision (D1). It sits outside the sender's signed body; a sender's own `relay` field is refused (422) from every sender. Views say \"from the relay\" until the item's owner confirms with a higher `rev`.",
+      "properties": {
+        "settled": {
+          "const": true
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
         }
       }
     },
@@ -964,6 +998,7 @@
       "enum": [
         "workspace",
         "phone",
+        "browser",
         "other_workspace",
         "orch"
       ]
