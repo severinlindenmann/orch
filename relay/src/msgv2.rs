@@ -1610,7 +1610,7 @@ fn check_reply(c: &Connection, key: &Key, sender: &str, m: &Value) -> Res<()> {
 }
 
 /// Every relay blob a message carries must be one the sender uploaded, with the same size and hash (§4.5).
-fn check_attachments(c: &Connection, sender: &str, m: &Value) -> Res<()> {
+pub(crate) fn check_attachments(c: &Connection, sender: &str, m: &Value) -> Res<()> {
     for a in m["attachments"].as_array().into_iter().flatten() {
         let id = s(a, "id");
         if !id.starts_with("b_") {
@@ -1644,9 +1644,9 @@ fn check_attachments(c: &Connection, sender: &str, m: &Value) -> Res<()> {
 
 /// Shape, summary rule and byte limits (§3, §3.6, §4.1). The repairable words come first.
 pub fn check_shape(m: &Value) -> Res<()> {
-    if m.get("via").is_some() {
+    if m.get("via").is_some() || m.get("relay").is_some() {
         return Err(invalid(
-            "`via` is set only by the relay. Send the message without it.",
+            "`via` and `relay` are set only by the relay. Send the message without them.",
         ));
     }
     // the summary rule first: its words say how to repair the message (§4.1)
@@ -1679,6 +1679,13 @@ pub fn accept(c: &Connection, key: &Key, sender: &str, mut m: Value, via: Value)
         if !connected || store::ws_name(c, &to).is_none() {
             return Err(not_found(crate::rules::NO_REACHABLE));
         }
+    }
+    // ORCH-2798: nothing is stored for an unlinked workspace; a send to a phone that is gone names it (ORCH-2797)
+    if valid_id(&to, "ws_", 10) && crate::idle::unlinked(c, &to) {
+        return Err(not_allowed(crate::idle::unlinked_refusal(c, &to)));
+    }
+    if kind == "ws" && valid_id(&to, "ph_", 10) && !store::phone_reaches(c, &to, sender) {
+        return Err(not_allowed(crate::idle::phone_refusal(c, &to, sender)));
     }
     if kind == "ph" && !valid_id(&to, "ws_", 10) {
         return Err(not_allowed("A phone sends to a workspace on its list."));

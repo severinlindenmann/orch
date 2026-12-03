@@ -28,6 +28,8 @@ const THREADS = {
     { k: 'me', t: 'Yesterday', text: 'Please update the price list for 2027: plus 3 % on all services, rounded to 5.' },
     { k: 'step', text: 'Step 1 of 3 done: 2026 list found' },
     { k: 'helper', t: '09:20', text: 'Working on it. I am applying the new prices to 42 lines and will show you the list before anything is sent.' },
+    { k: 'settled' },
+    { k: 'read', text: 'Read in the workspace' },
   ],
   'mkt-14': [
     { k: 'me', t: 'Mon', text: 'Write a short customer story from the interview with Bakery Frey.' },
@@ -41,6 +43,7 @@ const THREADS = {
   sev: [
     { k: 'helper', t: 'Mon', text: 'Hello Max. Write here to start something new. Each new message starts a ticket.' },
     { k: 'step', text: 'Started: ORCH-41 · Spring newsletter' },
+    { k: 'cmd' },
   ],
   mkt: [
     { k: 'helper', t: 'Mon', text: 'Hello Max. Write here to start something new. Each new message starts a ticket.' },
@@ -80,6 +83,9 @@ function threadHtml(id) {
     else if (m.k === 'helper') h += `<div class="msg"><p class="meta">${m.label ? '<span class="badge done">' + esc(m.label) + '</span> ' : ''}Claude · helper · ${esc(m.t)}</p><p>${esc(m.text)}</p></div>`;
     else if (m.k === 'step') h += `<p class="meta x-step">${esc(m.text)}</p>`;
     else if (m.k === 'q') h += questionCard('thread');
+    else if (m.k === 'cmd') h += `<section class="qcard" aria-label="Command"><p class="qmeta meta"><span class="badge needs">Needs you</span> Marketing wants to start a ticket here</p><h3>Spring offer page</h3><p class="meta">In Severin's workspace · a new ticket</p><p class="x-pre x-task">Make a page for the spring offer with the three prices from the newsletter.</p><p class="meta">Spending money always asks you.</p><div class="x-decide"><button type="button" class="btn primary">Allow once</button><button type="button" class="btn">No</button><details class="x-more"><summary class="btn ghost">More…</summary><div class="x-more-pop"><button type="button" class="btn">Always let Marketing start tickets in this chat</button><button type="button" class="btn">Always let Marketing start tickets anywhere in Severin's workspace</button></div></details></div></section>`;
+    else if (m.k === 'settled') h += `<section class="qcard" aria-label="Question" data-phase="sent"><p class="qmeta meta">Question</p><h3>Show you the list before it is sent?</h3><p class="x-chosen">${icon('check', 14)} Yes, show me first</p><p class="qstatus sent" role="status">Answered on the phone · from the relay</p></section>`;
+    else if (m.k === 'read') h += `<p class="meta x-read">${icon('check', 12)} ${esc(m.text)}</p>`;
   }
   return `<div class="msgs">${h}</div>`;
 }

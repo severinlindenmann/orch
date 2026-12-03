@@ -65,8 +65,10 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  check('P-021 waiting noun and phones reaching this workspace',()=>{const t=d.querySelector('dialog[open]').textContent;assert.match(t,/No messages waiting/);assert.match(t,/Demo phone → Marketing/)});
  check('ORCH-2820 workspace sheet shows the orch version it last sent',()=>assert.match(d.querySelector('dialog[open]').textContent,/Version: 33/));
  await go('phones');
+ check('ORCH-2798 last contact, days left and the two limits',()=>{const t=d.querySelector('#app').textContent;assert.match(t,/Last contact .* Removed in 7 days without contact/);assert.equal(d.querySelector('[name=phone_days]').value,'7');assert.equal(d.querySelector('[name=workspace_days]').value,'30');
+  assert.equal(api.networkStatus({idle_warning:true,days_left:2}),'Unlinked in 2 days without contact');assert.equal(api.networkStatus({unlinked_at:'2026-11-28T12:00:00Z'}),'Unlinked')});
  check('P-022 no-change form still precedes phone list; P-014 textual status unchanged',()=>{
-  const headings=[...d.querySelectorAll('#app h2')].map(n=>n.textContent);assert.deepEqual(headings,['New code or link','Your phones and browsers']);
+  const headings=[...d.querySelectorAll('#app h2')].map(n=>n.textContent);assert.deepEqual(headings,['New code or link','Your phones and browsers','When unused']);
   assert.equal(api.networkStatus({online:true}),'Online');assert.equal(api.networkStatus({online:false}),'Not connected yet');
   assert.equal(api.phoneState({paired:false}),'Waiting for its first scan');assert.equal(api.phoneState({paired:true,online:false}),'Set up · Not online');
  });

@@ -25,7 +25,7 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 | text with `body.taken_back` | as text, plus the rules in "Question taken back" (a workspace tells the phones one of its questions was taken back; the relay checks `reply_to`, `to`, `ticket`, the fixed text and that no answer exists; never from a group, a phone or another workspace) |
 | question with `body.digest` / `card` / `card_files` | as question, plus the rules in "Review cards on the phone" (card size, file blobs uploaded by the sender, sizes and hashes, indexes) |
 | text (phone fields) | `body.client_id`, `attachments`, `voice`, `location` and `feedback` are set only by the relay on the texts it builds for `POST /v1/phone/send`; a workspace text with any of them → `422 invalid` |
-| text, question | to a workspace: pair rule `text` from → to. `to: "ph_…"`: that phone is paired (signed in) and the sender is on its list, else `403 not_allowed` ("That phone is not paired with <name>. In the relay admin, open Phones and tick <name> …"). `to: "phones"` = every paired phone with the sender on its list (none = stored, reaches nobody). Only text and questions go to phones |
+| text, question | to a workspace: pair rule `text` from → to. `to: "ph_…"`: that phone is paired (signed in) and the sender is on its list, else `403 not_allowed` naming the phone and why (`The phone "<name>" (ph_…) is not paired with <name>. In the relay admin, open Phones and tick <name> …`; signed out, removed or unknown: **Silent phones and workspaces**). A workspace unlinked for silence takes nothing: `403 not_allowed`. `to: "phones"` = every paired phone with the sender on its list (none = stored, reaches nobody). Only text and questions go to phones |
 | answer | `reply_to` is a `question` that `to` sent to `from` (questions to `phones` / `ph_…` are answered by phones only, `POST /v1/phone/answer`). `ticket` (absent when the question has none: a ticket proposal) and `question_id` are copied from that question, not trusted from the sender |
 | file | pair rule `files`, and the blob was uploaded by the sender; `size` and `sha256` must match the stored blob |
 | delegate / start | pair rule `delegate` / `start`. The relay does **not** check the allow; the receiver does (local-files.md) |
@@ -318,7 +318,7 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| POST | `/v1/phone/pair` | `{code, name, public_key?}` (no auth; one-time code from the link; `public_key`: the phone's own signing key, see **Signing key of a phone**; a bad key → `422 invalid` and the code stays unused) | `201 {phone_id, token, name, workspaces: [{id, name}]}` (`name` = the device name now stored). A browser keeps the admin's name (`name` is ignored for it) and keeps no phone key (a `public_key` it sends is ignored) |
+| POST | `/v1/phone/pair` | `{code, name, public_key?}` (no auth; one-time code from the link; `public_key`: the phone's own signing key, see **Signing key of a phone**; a bad key → `422 invalid` and the code stays unused) | `201 {phone_id, token, name, workspaces: [{id, name}]}` (`name` = the device name now stored). A browser keeps the admin's name (`name` is ignored for it) and registers its `public_key` like a phone (message-standard.md §12.5, D4) |
 | POST | `/v1/phone/push` | `{apns_token, sandbox: bool}` | `204` |
 | GET | `/v1/phone/workspaces` | – | list of `{id, name, description, tags, icon, color, online, last_seen, open_questions, muted_until}` (only workspaces this phone may reach; `icon`/`color` = the workspace look or `null`, look.md: unknown values and missing fields fall back to letter + Automatic colour). `online` = called the relay in the last 2 minutes (unchanged); the phone itself shows a workspace as online while `last_seen` is at most 5 minutes old. `muted_until`: `null`, a time, or `"forever"`; plus `mobile_mode` = `{on, since, ends_at, machine}` (always present; `on: false` and the other three `null` when off; see **Mobile mode**); `can` = `{chat, files, tasks}` booleans (optional; absent = the phone shows no permission chips), derived only from this phone’s pairing list and workspace existence, as for `/v1/phone/send`: `chat` and `files` true for an existing workspace on its list, `files` is a UI hint, not authorization (uploads are checked on send); `tasks` follows `chat` (a phone gives work as a chat text; the relay has no separate task rule). Order of keys is not significant; all three true = no chips on the phone, all false = no access |
 | PATCH | `/v1/phone/workspaces/<ws>` | `{muted_until: <time> \| null \| "forever"}` | `200` the workspace item as listed. While muted (`"forever"`, or a time in the future) the relay sends this phone no push for anything from that workspace (texts and questions); messages are still stored and listed. `null` or a past time = not muted. A workspace not on the phone's list → `404` |
@@ -340,7 +340,41 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 | PATCH | `/v1/phone/settings` | `{speak?: auto\|always\|never, swiss_german?: bool, tts_cap_usd?: 0..100, mute_all_until?: <time> \| null \| "forever", msg?: {versions, actions?}}` (at least one; `msg`: what the phone reads, **Phones read v2**) | `200` the settings as for GET. A bad value → `422 invalid`; unknown fields are ignored (common.md) |
 | POST | `/v1/phone/invitations/redeem` | `{code}` (phone auth) | `200 {workspaces: [{id, name}]}` = the invitation's workspaces, now all on this phone's list (ones already there stay). The code comes from the same `orch://pair?relay=…&code=pc_…` link or QR as pairing and works once: unknown → `404 not_found`, used or expired → `410 gone` (also an invitation of the other kind: a phone never redeems a browser's invitation, nor back). The phone entry the admin made with that invitation is removed (it was never paired); the added workspaces get a refresh-hint. At most 10 calls a minute per phone, else `429 rate_limited` |
 
+## Silent phones and workspaces (ORCH-2798)
+
+Owner decision (2 Dec): phones, browsers and workspaces come and go. The relay removes what stays silent, by its own
+rule at runtime (no one deletes anything by hand):
+
+- **Contact** = any signed-in call (a phone's or browser's API call, a workspace's API call or heartbeat). It sets
+  `last_seen` and clears a warning.
+- **Limits** are relay settings: phones and browsers `phone_days` (default **7**), workspaces `workspace_days` (default
+  **30**), each 1 to 365 (`GET/PUT /admin/api/idle-limits`).
+- **Warning first**: `min(3 days, limit / 2)` before the limit the relay marks it warned (`idle_warning: true`), sends a
+  push to a phone that has one (`{"aps": {"alert": {"title": "<phone name>", "body": "No contact for a while. Open orch
+  before <date> or this phone is removed and must be paired again."}}, "type": "idle_warning", "phone", "idle_until"}`)
+  and a refresh-hint to the workspaces that list it (phone) or are connected to it (workspace), so their dashboards and
+  `orch relay status` show the warning. Nothing is ever removed less than the full warning time after the warning, so a
+  relay that turns this on (or was down) never removes a long-silent phone or workspace at once.
+- **Phone or browser removed**: its row, pair codes and mutes go (as the admin's Remove does). Its token gets `401`; it
+  must be paired again with a new code (relay admin > Phones). A send to it is refused `403 not_allowed`, naming it:
+  `The phone "<name>" (ph_…) was removed after <n> days without contact, so nothing is kept for it. Pair it again …`
+  (the relay remembers a removed phone's name for 90 days, `removed_devices`; the admin's Remove says "was removed in
+  the relay admin").
+- **Workspace unlinked**: its token stops working (`401`), `unlinked_at` is set; name, rules and history stay. It is not
+  listed in any directory, and every message to it (workspace v1/v2, phone send) is refused `403 not_allowed`
+  (`<name> was unlinked from the relay …`). The admin's **Replace access key** (`POST /admin/api/workspaces/<id>/token`)
+  links it again; the limit then counts from that moment.
+- **Fields** (admin `GET /admin/api/phones` and `/admin/api/workspaces` items, and the directory cards in
+  `/v1/refresh` → `workspaces.workspaces[]` and `workspaces.phones[]`; workspaces.schema.json): `last_contact` (time or
+  null), `idle_until` (when it is removed/unlinked unless it makes contact; null once unlinked), `days_left` (whole days,
+  rounded up), `idle_warning` (bool); workspaces also `unlinked_at` (time or null). Older peers ignore them.
+- **Refusals name the phone** (ORCH-2797): a send to a `ph_…` that does not reach the sender says which phone (name and
+  id) and why: not paired with the sender, signed out, removed (idle or by the admin), or unknown.
+
 ## Mobile mode
+
+> **Removed at the cut-over** (message-standard.md §12.8, D3): every item goes to all devices; the person mutes on
+> the phone. The heartbeat's `mobile_mode`, the `control` message and the phone's Mobile mode routes go with it.
 
 Shapes: `phone-api.schema.json` (`heartbeat_request`, `mobile_mode`, `control_request`), `message.schema.json` (`control`). Test vector:
 `vectors/mobile-mode-v1.json`. Mobile mode = the person left the desk: the workspace keeps its computer awake and sends every question to the
@@ -382,6 +416,9 @@ most 10 minutes old (an old request is acked and ignored, so a stale "off" canno
 message, and sends a heartbeat with `on: false, ended: "off"`. The relay does not know whether the workspace obeyed.
 
 ## Phone app v3 (messenger)
+
+> **Replaced by `/v1/feed` at the cut-over** (section "Relay fan-out" below, message-standard.md §12.9): the v1 phone
+> routes (`/v1/phone/messages`, `/questions`, `/updates`, `/items`, `/send`) answer `410 gone` after it.
 
 Shapes: `phone-api.schema.json` (requests and responses), `message.schema.json` (the stored text). Test vector:
 `vectors/phone-v3-v1.json`. Every phone write from app v3 carries a `client_id` (a UUID the phone keeps for that message on every
@@ -691,6 +728,10 @@ Phone onboarding link (from the admin portal, also as QR code, valid 24 h, one u
 
 ## Subscribers (other systems that listen)
 
+> **Event shape replaced at the cut-over** (message-standard.md §12.7, D5): events become reduced `orch.msg/2` items
+> (section "Relay fan-out" below); the `type: text|question|…` events and `subscriber-event.schema.json` go. Scope,
+> auth, limits and routes stay.
+
 A **subscriber** is another system or agent (a team chat bot, a script, a monitoring tool, another AI agent) that the admin
 adds in the portal. It sees what a paired phone with the same workspace list would see from workspaces to people, nothing
 else: never workspace-to-workspace traffic, shared tools, secrets, webhook payloads, or texts a workspace sent to one
@@ -811,6 +852,7 @@ Auth: `X-Orch-Admin: <admin token>` (file `/etc/orch-relay/admin-token`); the po
 | GET | `/admin` | – | Portal HTML |
 | GET / POST | `/admin/api/workspaces` | POST: `{name, description, tags: [], icon?, color?, group?: "grp_…", new_group?: "<name>"}` (at most one of `group` / `new_group`; `icon`/`color` given → `look_by = admin`) | list of `{id, name, description, tags, description_by, tags_by, icon, color, look_by, online, last_seen, unread, pending, group}` (`last_seen` null until the workspace first calls; `pending` as in whoami, or `null`; `group` = `grp_…` or `null`) / `201 {id, token, prompt, group, shared?}`. With `group` (an existing group) or `new_group` (creates a group with the defaults of `POST /admin/api/groups`), the workspace joins it and gets the group's tools at once (see Groups); `shared` = `{skills, mcp, credentials}` counts it got. Unknown group or both fields → `422`, a taken `new_group` name → `409`; nothing is created then. Without either, the workspace is in no group and gets no tools (the admin portal always sends one) |
 | PATCH | `/admin/api/workspaces/<id>` | `{name?, description?, tags?, icon?, color?, group?: "grp_…"}` | `200` (shows up in the next refresh). Admin-set description/tags are marked `description_by` / `tags_by` = `admin`. `icon`/`color`: only while `look_by` is `null` or `admin` (sets `look_by = admin`); once the workspace sent its own look (`look_by = workspace`) → `409 conflict` ("This workspace chooses its own icon.") and nothing in the body is stored (check and write in one transaction; a new token keeps the look and `look_by`); bad value → `422` (vectors/look-v1.json `admin_patch`). `group` moves it to that group (unknown → `422`): it gets the new group's tools and keeps the ones it has |
+| GET / PUT | `/admin/api/idle-limits` | PUT: `{phone_days?, workspace_days?}` (whole days 1 to 365) | `{phone_days, workspace_days, phone_warn_days, workspace_warn_days}` (defaults 7 and 30; **Silent phones and workspaces**). Bad value → `422 invalid` |
 | GET / POST | `/admin/api/groups` | POST: `{name, colour?, defaults?: {skills?, mcp?, credentials?}, talk?}` | `{items: [group]}` by name / `201 group`. group = `{id: "grp_…", name, colour, defaults: {skills, mcp, credentials}, talk, members: [ws…], gives: {skills, mcp, credentials}}`. `name`: one line of plain text (description rule), 1–40 characters, unique ignoring case (else `409 conflict`). `colour`: one of `teal, violet, amber, blue, pink`; left out = the one used least. `defaults` (each `true` when left out) = the kinds of shared tools members get; `talk` (default `true`) = members may send each other messages and files. `gives` = how many shared items of each kind a member gets now |
 | PATCH | `/admin/api/groups/<id>` | `{name?, colour?, defaults?: {…}, talk?}` | `200 group`. A default kind turned on is given to the current members at once: turning a default on grants all items of that kind, including any the admin took away from a member before; turned off takes nothing away. `404` unknown group |
 | DELETE | `/admin/api/groups/<id>` | – | `204`. Members stay, keep their tools and are in no group |
@@ -874,3 +916,71 @@ A browser is a device like a phone: the admin makes it on the relay admin page (
   origin is refused with `403 forbidden` before any handler runs (the phone app sends no `Origin`). The relay never
   sends CORS headers, so no other site can read a device answer.
 - A browser's name is the admin's label; the browser cannot rename itself at sign-in.
+- **New in §12** (message-standard.md §12.5, D4): a browser makes its own Ed25519 key with WebCrypto
+  (`extractable: false`, kept in IndexedDB) and sends `public_key` with `POST /v1/phone/pair` like a phone. The
+  relay stores it with the same checks and refusals as a phone key (a bad key → `422 invalid`, code unused). The
+  browser then signs its answers, decisions and read marks and may decide everything (Allow once, Always, No).
+  This replaces "a browser keeps no phone key" above at the same time.
+
+## Relay fan-out (new in §12, ORCH-2828)
+
+Contract: message-standard.md §12 (owner 2 Dec 2026). Model and cases: `validate.py` `ms_*` of §12.10,
+`vectors/message-standard-fanout-v1.json`. Built additively first; the old routes go at the cut-over (§12.9).
+
+**Sending (workspaces).** `POST /v1/messages` takes `to` = `ws_…`, `person` or the chat id (equal to `chat`). The
+relay stores the row once and fans it out as a read view (§12.1, §12.2). A message from any sender that carries
+`relay` or `via` → `422 invalid` before any other check.
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| PUT | `/v1/chats/<chat>` (workspace auth) **new in §12** | `{ticket: "t_…", members: [ws…]}` | `200 {chat, host, members}`. Only the host: `<chat>` must be `c_` + the first 16 hex characters of SHA-256(`"<caller>/<ticket>"`), else `403 not_host`; the caller is a member, 2 to 8 members, no repeats (`422`); every member connected with the host by `talk` both ways, else `403 not_allowed`. The same call again replaces the list (members that left stop getting the chat's items at once) |
+| GET | `/v1/feed?after=&limit=` (device auth: `X-Orch-Phone` + `Authorization: Bearer`, origin rule) **new in §12** | – | `{items: [{cursor, workspace_name, message}], next, more}`: the device's rows oldest first in store order (§12.2): items to `person` of a workspace on its list, items of its workspaces' group chats, command cards and device writes to its workspaces, and the state of all of them. `message` is the stored `orch.msg/2` with the relay's `via` and, on state it settled, `relay`. Filtered by the device's list at read time; only rows since the device was paired. `limit` 1 to 200 (default 100); `next` = the cursor to send as `after` (`null` = nothing new); `more` = call again now. A bad `after` → `422` |
+| GET | `/v1/feed/live` (device auth) **new in §12** | `Last-Event-ID` = a cursor (or `?after=`) | `200 text/event-stream`: `id: <cursor>`, `event: msg`, `data: <the feed item on one line>`; first everything after the cursor, then live. `: ping` every 25 s. Closed when the device is cut. At most 2 open streams per device (`429 too_many_streams`). The browser uses it; the phone may use push plus `/v1/feed` |
+| POST | `/v1/feed/messages` (device auth) **new in §12** | one `orch.msg/2` from the device to one workspace on its list, with the msgsig.md `envelope` (purpose `msg`, the device's key) | an answer or decision: `201 {id, settled: {value, rev, where, at}}` (settled at once, §12.3); `409 already_answered` / `409 already_decided` `{settled: {value, where, at}}`; same `client_id` and content → `200 {…, duplicate: true}`, other content → `409`. A read mark: `201 {id, read_up_to}` or `200 {kept: true}`. A device without a key → `403 no_key`; wrong key or signature → `422 bad_signature`; not on its list → `403 not_allowed`; beyond the chat's last `seq` → `422`; a chat the relay does not know → `404` |
+
+**As built (ORCH-2829, ORCH-2830).** Details the table leaves open:
+
+- **Device signature.** A `POST /v1/feed/messages` write is signed like a workspace's `orch.msg/2` (msgsig.md,
+  ORCH-2743): the signed bytes are the message itself without `envelope`, purpose `msg`, checked with the key the
+  device sent at pairing, and must say exactly what the request says (else `422 signed_mismatch`). Any other
+  signature refusal is `422 bad_signature`; the same id with other signed bytes is `409`. A workspace's envelope on
+  a message to `person` or a chat is checked and handed on as on the other v2 routes.
+  The stored write keeps the envelope, so the owner's inbox gets it for its re-check; `via` = `{by: phone|browser,
+  person: "human:<device id>", verified: true}`.
+- **Other device writes** (a note, a command, a Take back) on `/v1/feed/messages` follow the rules of
+  `POST /v1/phone/messages`, signed as above. A retry of a settled answer or decision (same `client_id`, same
+  content) answers `200 {id, client_id, settled, duplicate: true}` with the item's state now.
+- **Workspace read mark.** `POST /v1/messages` with `kind: state`, `subtype: read`, `to: person` (or the chat),
+  `state.reader: "human:workspace"` (anything else `403`): `201 {id}` when the mark grew, `200 {id, kept: true,
+  read_up_to}` when not (nothing stored or fanned out), `422` beyond the last `seq`, `404` for a chat the relay does
+  not know, `403` for a chat it is not in. The chat's last `seq` is the highest `seq` the relay stored for that chat.
+- **Owner state.** A `state` `item` from the item's owner must carry a `rev` above the relay's for that item (else
+  `409`, "Send yours with a higher rev") and may not move the value back (`409`); it confirms or overrides a value
+  the relay settled. The same rule is applied without refusing to owner state sent by the old routes.
+- **Storage.** A forward-only, idempotent change: new tables (`fan_chats`, `fan_rows`: one index line per row and
+  workspace it reaches, `item_state`, `read_marks`) and two added columns on `messages` (`chat`, `chat_seq`).
+  Nothing is dropped or rewritten. Rows stored before it stay as read-only history behind the old routes (no
+  migration of stored data); new `orch.msg/2` rows of the old routes are indexed too, so devices see command cards,
+  device writes and items to `phones` in their feed until the cut-over.
+- Items to `person` are not pushed yet; the phone reads them with `/v1/feed`. Subscriber events (§12.7) come with
+  S5 (ORCH-2831).
+
+**Relay-written state (§12.3).** After a settle the relay writes `state` `item` from the item's owner with the next
+`rev`, `where: phone|browser`, `by: human:<device id>` and the envelope field `relay: {settled: true, at}`, and
+fans it out to every feed, subscriber and inbox that saw the item, the owner's inbox included. The signed write
+itself goes to the owner's inbox. The owner's later state with a higher `rev` wins; the relay never moves a value
+back and never over a value the owner settled.
+
+**Read marks (§12.6).** One per (reader, chat): a device's mark is its person's (`human:<device id>`, from the
+sign-in, a `reader` in the message is ignored); a workspace's is its own dashboard (`reader: "human:workspace"`).
+A mark never moves another reader's mark. The relay keeps the highest and fans out `state` `read` only when it grew.
+
+**Subscriber events (§12.7, D5).** `/v1/sub/<token>/events` and `/stream` hand out
+`{id, workspace: {id, name}, message}`: the reduced `orch.msg/2` item (ids, links, kind, subtype, summary, `via`,
+`relay`; of state the value line, the read mark or the ticket's title and status; never details, attachments,
+options, task, `by`, a grant or `body`). SSE `event: msg`. Scope: everything a workspace in scope sent to `person` or
+a chat. HMAC and the secret scan as today. `POST /v1/sub/<token>/answer` stays.
+
+**Cut-over (§12.9).** After it: a v1 envelope → `422 old_format`; `to: phones` or `ph_…` → `422 invalid`; the v1
+phone routes and `/v1/phone/items` → `410 gone`; no `needs_update`. Stored v1 rows are kept (read-only history or a
+one-time migration after a backup; the relay job says which).

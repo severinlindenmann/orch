@@ -65,6 +65,7 @@ KEEP = 500  # execution records kept; the oldest settled ones go first
 SEND_MAX = 20  # state messages per pull
 BACK_OFF = 3600  # seconds without a send after the relay said the phones do not read v2 yet
 TAKEN_BACK = "Always was taken back"
+NOT_ITS_CHAT = "That chat is not the chat of this ticket: send it from the ticket's own chat"
 _SENDER = re.compile(r"(ws_[a-z0-9]{10}|ph_[a-z0-9]{10})")
 
 
@@ -174,6 +175,19 @@ def _own_open_ticket(root: Path, own: str, ref) -> str | None:
     return tid
 
 
+def _chat_fits(root: Path, rec: dict) -> bool:
+    """A command on a ticket here must name that ticket's own chat (chatstate.chat_id, message-standard.md
+    §6.3): a chat it names never gives it rights over another ticket (ORCH-2843). A grant for chat A then only
+    covers ticket A's chat. A command without a ticket (New chat, make a ticket) fits: it makes a new one."""
+    from orch import chatstate
+
+    tid = rec.get("ticket")
+    if not tid:
+        return True
+    own = _own(root)
+    return own is not None and rec.get("chat") == chatstate.chat_id(own, str(tid))
+
+
 def _v1(m: dict, own: str) -> dict:
     """The command in the form the allow path reads (§7.3 ms_down), the envelope kept under `v2`."""
     from orch import relay
@@ -245,6 +259,8 @@ def receive(root: Path, m: dict) -> tuple[dict | None, str]:
                 _move(rec, "expired", by="orch", where="orch", reason="It came too late")
             elif on is not None and (tid is None or sub not in ("start_ticket", "open_chat")):
                 _move(rec, "expired", by="orch", where="orch", reason="That ticket is not open here")
+            elif not _chat_fits(root, rec):  # chat A naming ticket B: never recorded as allowable (ORCH-2843)
+                _move(rec, "expired", by="orch", where="orch", reason=NOT_ITS_CHAT)
             d["runs"][_key(m)] = rec
             _save(root, d)
     if rec["state"] in ("expired", "refused"):
@@ -285,6 +301,8 @@ def _allowed(root: Path, msg: dict, rec: dict | None) -> tuple[str | None, str |
     from orch import grants, relay
 
     if rec is None or rec.get("state") in ("refused", "expired", "finished", "failed") or _late(rec):
+        return None, None
+    if not _chat_fits(root, rec):  # a record written before ORCH-2843: no Allow or Always lets it run
         return None, None
     for g in relay.live_given(root):
         if g.get("message_id") == msg["id"] and g.get("peer") == msg.get("from") and not g.get("used"):
@@ -389,6 +407,12 @@ def start(root: Path, msg: dict) -> bool:
         d = _load(root)
         rec = d["runs"].get(_key(msg))
         if not isinstance(rec, dict):
+            return False
+        if not _chat_fits(root, rec):  # chat A naming ticket B (a record from before ORCH-2843): never runs
+            if _move(rec, "expired", by="orch", where="orch", reason=NOT_ITS_CHAT) or _move(
+                rec, "failed", by="orch", where="orch", reason=NOT_ITS_CHAT
+            ):
+                _save(root, d)
             return False
         if rec.get("state") == "started":
             return True  # a second run after a crash finds the same ticket (relay._ticket_for)
@@ -879,6 +903,9 @@ def open_chat_done(root: Path, msg: dict, tid: str | None) -> None:
 
     rec = record(root, msg)
     if rec is None or rec.get("state") != "started":
+        return
+    if not _chat_fits(root, rec) or (rec.get("ticket") and tid != rec["ticket"]):  # ORCH-2843: only its own
+        note(root, msg, "failed", by="orch", where="orch", reason=NOT_ITS_CHAT)
         return
     if not tid:
         note(root, msg, "failed", by="orch", where="orch", reason="The chat could not be opened")

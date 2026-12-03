@@ -149,7 +149,8 @@ async fn the_phone_sees_each_workspace_key_as_a_hint() {
 }
 
 #[tokio::test]
-async fn a_browser_pairing_ignores_a_key() {
+/// message-standard.md §12.5 (D4): a browser registers its own WebCrypto key at pairing, like a phone.
+async fn a_browser_pairing_stores_its_key() {
     let t = start().await;
     let a = t.add_ws("A").await;
     let (k1, _, _) = keys();
@@ -178,10 +179,11 @@ async fn a_browser_pairing_ignores_a_key() {
         .unwrap();
     assert_eq!(r.status(), 201);
     let (_, d) = t.call(&a, "GET", "/v1/refresh", None).await;
-    let any_key = d["workspaces"]["phones"]
+    let keys: Vec<&Value> = d["workspaces"]["phones"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|p| !p["signing_key"].is_null());
-    assert!(!any_key, "{d}");
+        .map(|p| &p["signing_key"]["public_key"])
+        .collect();
+    assert_eq!(keys, vec![&json!(k1)], "{d}");
 }

@@ -129,6 +129,7 @@ pub fn router(app: AppState) -> Router {
             post(crate::signgate::admin_block),
         )
         .route("/admin/api/phones", get(list_phones).post(add_phone))
+        .route("/admin/api/idle-limits", get(get_idle).put(put_idle))
         .route(
             "/admin/api/phones/:id",
             axum::routing::patch(edit_phone).delete(del_phone),
@@ -199,6 +200,7 @@ async fn list_ws(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> 
                 |r| r.get::<_, Option<String>>(0),
             )?
             .into();
+        crate::idle::add_to(&c, w);
     }
     Ok(Json(json!({"items": items, "next": null})))
 }
@@ -403,8 +405,8 @@ async fn new_token(
     guard(&app, &h)?;
     let token = rand_token("orn_", 32);
     let n = app.db.lock().unwrap().execute(
-        "UPDATE workspaces SET token_hash=?2, pending_description=NULL, pending_tags=NULL, pending_at=NULL, pending_rev=NULL, sign_key=NULL, sign_key_at=NULL WHERE id=?1",
-        params![id, token_hash(&token)],
+        "UPDATE workspaces SET token_hash=?2, unlinked_at=NULL, idle_warned_at=NULL, linked_at=?3, pending_description=NULL, pending_tags=NULL, pending_at=NULL, pending_rev=NULL, sign_key=NULL, sign_key_at=NULL WHERE id=?1",
+        params![id, token_hash(&token), now()],
     )?;
     if n == 0 {
         return Err(not_found("No such workspace."));
@@ -1195,6 +1197,22 @@ fn check_ws_list(c: &Connection, v: &Value) -> Res<Vec<String>> {
     Ok(out)
 }
 
+/// ORCH-2798: how long a phone or browser and a workspace may stay silent before the relay removes (phone) or
+/// unlinks (workspace) it. Defaults 7 and 30 days.
+async fn get_idle(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    Ok(Json(crate::idle::limits(&c).json()))
+}
+
+async fn put_idle(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    let v = parse_body(&body)?;
+    let c = app.db.lock().unwrap();
+    let l = crate::idle::set_limits(&c, &v).map_err(invalid)?;
+    Ok(Json(l.json()))
+}
+
 async fn list_phones(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     guard(&app, &h)?;
     let c = app.db.lock().unwrap();
@@ -1208,6 +1226,10 @@ async fn list_phones(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Valu
                 "orch_version": r.get::<_, Option<String>>(6)?}))
         })?
         .collect::<Result<_, _>>()?;
+    let mut items = items;
+    for p in items.iter_mut() {
+        crate::idle::add_to(&c, p);
+    }
     Ok(Json(json!({"items": items, "next": null})))
 }
 
@@ -1310,13 +1332,11 @@ async fn del_phone(
 ) -> Res<StatusCode> {
     guard(&app, &h)?;
     let c = app.db.lock().unwrap();
-    let old = store::phone_workspaces(&c, &id);
-    let n = c.execute("DELETE FROM phones WHERE id=?1", [&id])?;
-    store::forget_phone_mutes(&c, &id);
-    c.execute("DELETE FROM pair_codes WHERE phone_id=?1", [&id])?;
-    if n == 0 {
+    if !store::phone_exists(&c, &id) {
         return Err(not_found("No such phone."));
     }
+    crate::idle::remember_removed(&c, &id, "admin", None);
+    let old = crate::idle::remove_phone(&c, &id)?;
     store::bump_and_hint(&c, &app.key, &old)?;
     Ok(StatusCode::NO_CONTENT)
 }

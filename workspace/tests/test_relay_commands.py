@@ -383,7 +383,7 @@ def test_take_back_right_before_the_start_wins(proj, run, conn):  # noqa: F811
 
 def test_start_on_a_ticket_that_is_already_here(proj, run, conn, new_ticket):  # noqa: F811
     tid = new_ticket("Winter routes")
-    cmd = command("m_cmdstart0000011a", ticket={"id": tid, "owner": WS})
+    cmd = command("m_cmdstart0000011a", chat=chatstate.chat_id(WS, tid), ticket={"id": tid, "owner": WS})
     _pull(proj, conn, cmd)
     assert "start a ticket that is already here" in _allow_ticket(proj, cmd)["questions"][0]["text"]
     _pull(proj, conn, decision("m_decide000000011a", cmd, "allow_once"))
