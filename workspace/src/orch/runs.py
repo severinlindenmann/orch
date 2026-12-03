@@ -2027,12 +2027,15 @@ def start(
     over_limit: bool = False,
     prepare: bool = False,
     _prepare: bool = False,
+    model: str | None = None,
 ) -> dict:
     """Start (or continue) the agent on a ticket. mode None = live in tmux when the agent and the machine can,
     else one turn at a time (oneshot). agent: a registry name for this run instead of [workspace] agent.
     credit: run on an API key ({"account", "key", "why"}, keystart.py): one step at a time, the key given only
     to the helper, the reason and the spend on the ticket.
     over_limit: start even when the helper limit is reached (a red develop must not wait, ORCH-699).
+    model: orch's model for this start (the security review helper: opus, ORCH-2950); an add-on's answer
+    does not change it, a person's choice on the ticket still wins.
     prepare: only prepare the ticket (Save without starting, ORCH-738); see start_prepare."""
     from orch import runs_live, worktrees
 
@@ -2063,6 +2066,10 @@ def start(
         name, model_hint = _ask_addons(
             root, tid, by, mode, name, agent is not None, notes, over_limit, picked
         )
+    from orch import modelpick
+
+    if model in modelpick.MODELS and not modelpick.by_person(tickets.load(root, tid)):
+        model_hint = model
     a = adapters.load(name, root)
     adapters.check_start_folder(name, root)  # live or oneshot, any agent: before anything is claimed
     if picked and not _prepare:
@@ -2574,12 +2581,16 @@ def term_release(root: Path, tid: str, run: str, current: dict) -> None:
         release(root, tid, run)
 
 
+STDIN_NOTICE = "Reading additional input from stdin"  # codex exec, when stdin is not a terminal
+
+
 def failure_text(rc: int, out: str) -> str | None:
     """Why a one-step run failed, in the tool's own words (its error result, else its last line); None when it
-    did not fail. A stream line with `"is_error": true` counts even with exit code 0."""
+    did not fail. A stream line with `"is_error": true` (or a codex `turn.failed`/`error` event) counts even
+    with exit code 0. A tool's notice that it reads stdin is never the reason (ORCH-2950)."""
     for line in reversed(out.strip().splitlines()):
         line = line.strip()
-        if not line:
+        if not line or line.startswith(STDIN_NOTICE):
             continue
         try:
             d = json.loads(line)
@@ -2587,6 +2598,10 @@ def failure_text(rc: int, out: str) -> str | None:
             return line[:200] if rc != 0 else None
         if isinstance(d, dict) and d.get("is_error") is True:
             msg = d.get("result")
+            return (msg if isinstance(msg, str) and msg.strip() else "no reason given")[:200]
+        if isinstance(d, dict) and d.get("type") in ("turn.failed", "error"):  # codex exec --json
+            err = d.get("error")
+            msg = err.get("message") if isinstance(err, dict) else d.get("message")
             return (msg if isinstance(msg, str) and msg.strip() else "no reason given")[:200]
         if rc == 0 or not isinstance(d, dict) or d.get("type") == "result":
             return None if rc == 0 else f"exit code {rc}"
