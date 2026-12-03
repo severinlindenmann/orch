@@ -253,7 +253,10 @@ private network (VPN), the local network or the cloud metadata address.
 3. Find the public network interface: `ip route show default` (the name after `dev`, used as `<public interface>`).
 4. If the host uses ufw, add these rules in this order (apps live in 10.213.0.0/16, one /28 per app; change the pool
    with `ORCH_PUBLISH_APP_SUBNETS`). `<kiri0 gateway>` is the address of `kiri0` (`ip -4 addr show kiri0`). Kiri's
-   image mirror port changes between runs, so the rule allows that one address, not a port:
+   image mirror port changes between runs, so the rule allows that one address, not a port. If ufw is not on yet
+   and you reach the server over the private network, first allow SSH there, or `ufw enable` cuts you off:
+   `sudo ufw allow in on wt0 to any port 22 proto tcp` (keep your public SSH rule too if you use one). Run the
+   rules one by one: if one fails, stop and fix it before the next, so ufw is never left half set up.
 
 ```
 sudo ufw allow in on kiri0 to <kiri0 gateway> proto tcp   # Kiri's builder reaches Kiri's image mirror only
@@ -268,9 +271,10 @@ sudo ufw route deny from 10.213.0.0/16 to 10.0.0.0/8
 sudo ufw route deny from 10.213.0.0/16 to 172.16.0.0/12
 sudo ufw route deny from 10.213.0.0/16 to 192.168.0.0/16
 sudo ufw route deny from 10.213.0.0/16 to 100.64.0.0/10   # the private network (VPN)
-sudo ufw route allow from 10.213.0.0/16 out on <public interface>
+sudo ufw route allow out on <public interface> from 10.213.0.0/16
 sudo ufw allow from 10.213.0.0/16 to 10.213.0.0/16 port 53 proto udp   # app DNS on its gateway only
 sudo ufw allow from 10.213.0.0/16 to 10.213.0.0/16 port 53 proto tcp
+sudo ufw enable                                          # or: sudo ufw reload, when ufw was already on
 ```
 
 The deny rules come first so the final allow only opens the public internet. The `kiri0` denies matter for image
