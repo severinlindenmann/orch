@@ -75,7 +75,7 @@
   });
   // A model gateway's form (ORCH-2795): the dashboard's Save sends it to `orch usage act save` on stdin only, so the
   // token never reaches a command line, a log or an answer. Only right after the person's own click.
-  function saveGateway(itemId, revision, form, control) {
+  function saveGateway(itemId, revision, form, control, done) {
     if (!embedded) { say('Open Usage from the dashboard to change it.', 'error'); return; }
     if (busy) return;
     busy = true;
@@ -88,7 +88,7 @@
       window.parent.postMessage({type: 'orch.save', id, target: itemId, revision, text: JSON.stringify(form), chan: (window.OrchFrame || {}).chan}, location.origin);
     }).then(async r => {
       busy = false;
-      if (r.ok) say((form.label || 'Gateway') + ' saved. The check below says whether it works.');
+      if (r.ok) say(done || ((form.label || 'Gateway') + ' saved. The check below says whether it works.'));
       else say(r.error || 'That could not be saved. Nothing was changed.', 'error');
       await load(true);
     });
@@ -444,10 +444,55 @@
     return h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn ghost sm', onclick: () => pick.toggle.click()}, 'Add an end'), pick.node);
   }
 
+  // An API credit's own key in this workspace (ORCH-2747): helpers here start on it, its spend counts against the
+  // limit. The key goes through the dashboard's Save on stdin only (like a gateway token) and is never shown again.
+  function keyForm(a, onCancel) {
+    const kn = model.key_new || {}, provs = kn.providers || [];
+    const label = h('input', {className: 'input', autocomplete: 'off', maxlength: '64', value: ((provs[0] || {}).label || 'My') + ' API', 'aria-label': 'Name shown here'});
+    const prov = h('select', {className: 'input', 'aria-label': 'Provider'}, provs.map(p => h('option', {value: p.id}, p.label)));
+    const key = h('input', {className: 'input', type: 'password', autocomplete: 'new-password', 'aria-label': 'API key'});
+    const limit = h('input', {className: 'input amount', inputmode: 'decimal', placeholder: 'none', 'aria-label': 'Limit in $ per month'});
+    const save = h('button', {type: 'button', className: 'btn primary sm', onclick: e => {
+      const l = label.value.trim(), k = key.value.trim(), v = limit.value.trim().replace(/[\s$]/g, '');
+      if (!a && !/^[A-Za-z0-9][A-Za-z0-9 /._()&+-]{0,63}$/.test(l)) { label.setAttribute('aria-invalid', 'true'); return say('Give it a short name with letters and numbers.', 'error'); }
+      if (!k || /\s/.test(k)) { key.setAttribute('aria-invalid', 'true'); return say('Paste the API key from the provider\'s console.', 'error'); }
+      if (v && !/^\d{1,7}(\.\d{1,4})?$/.test(v)) { limit.setAttribute('aria-invalid', 'true'); return say('Write a number, like 150, or leave it empty for no limit.', 'error'); }
+      const form = a ? {key: k} : {label: l, provider: prov.value, key: k, limit: v};
+      key.value = '';
+      saveGateway(a ? a.key.item : kn.item, kn.revision, form, e.currentTarget, (a ? a.label : l) + ' saved. Helpers here start on its key.');
+    }}, a ? 'Save' : 'Add');
+    return [
+      h('h3', {text: a ? 'API key for ' + a.label : 'Add an API key'}),
+      h('p', {className: 'meta', text: 'Helpers in this workspace start on this key and stop at the limit. The provider bills the use.'}),
+      a ? null : h('div', {className: 'row'}, h('label', {className: 'field meta'}, 'Name shown here', label),
+        provs.length > 1 ? h('label', {className: 'field meta'}, 'Provider', prov) : null),
+      h('div', {className: 'row'}, h('label', {className: 'field meta'}, a && a.key.set ? 'New API key' : 'API key', key),
+        a ? null : h('label', {className: 'field meta'}, 'Limit in $ per month', limit)),
+      h('p', {className: 'meta', text: 'The key goes into this workspace\'s key store. It is never shown here again.'}),
+      h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn ghost sm', onclick: onCancel}, 'Cancel'), save)].filter(Boolean);
+  }
+  function keyAdd() {
+    const box = h('div', {className: 'card pad stack', 'data-key-add': ''});
+    const open = h('button', {type: 'button', className: 'btn outline sm', onclick: () => { box.replaceChildren(...keyForm(null, closed)); box.querySelector('input')?.focus(); }}, 'Add an API key');
+    const closed = () => box.replaceChildren(h('div', {className: 'row'}, open));
+    closed();
+    return box;
+  }
+  function keyRow(a, box, body) {
+    const k = a.key;
+    if (!k || !k.can) return null;
+    const text = k.set && k.here ? 'API key saved. Helpers here start on it.'
+      : k.set ? 'Its API key is missing in this workspace.' : 'Give it an API key and helpers here start on it.';
+    return h('div', {className: 'row between', 'data-key': ''}, h('span', {className: k.set && !k.here ? 'pill attn' : 'meta', text}),
+      h('button', {type: 'button', className: 'btn ghost sm', onclick: () => { box.replaceChildren(...keyForm(a, () => box.replaceChildren(...body()))); box.querySelector('input')?.focus(); }},
+        k.set && k.here ? 'New key' : 'Set API key'));
+  }
+
   function creditCard(a, i, list) {
     const c = a.credit || {};
     let [stateText, stateClass] = STATE[a.state] || STATE.ready;
-    if (a.on && c.left == null) [stateText, stateClass] = ['Not set yet', 'pill attn'];
+    // a credit on its own key counts its spend against its limit: nothing to type
+    if (a.on && c.left == null && !(a.key && a.key.set)) [stateText, stateClass] = ['Not set yet', 'pill attn'];
     if (c.ends && new Date(c.ends) <= new Date()) [stateText, stateClass] = ['Ended', 'pill'];
     const move = (way, to) => h('button', {type: 'button', className: 'btn ghost sm', disabled: !to || null,
       'aria-label': (way === 'up' ? 'Use ' + a.label + ' earlier' : 'Use ' + a.label + ' later'),
@@ -469,7 +514,8 @@
     set.addEventListener('click', save);
     value.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
     const from = [a.provider_label, c.skill ? 'from the skill ' + c.skill : ''].filter(Boolean).join(' · ');
-    return h('div', {className: 'card pad stack', role: 'listitem', 'data-acc': a.id, 'data-credit': ''},
+    const box = h('div', {className: 'card pad stack', role: 'listitem', 'data-acc': a.id, 'data-credit': ''});
+    const body = () => [
       h('div', {className: 'row between'},
         h('div', {className: 'row'}, h('span', {className: 'badge', text: String(i + 1)}), h('h3', {text: a.label})),
         list.length > 1 ? h('div', {className: 'row'}, move('up', list[i - 1]), move('down', list[i + 1])) : null),
@@ -482,9 +528,12 @@
         h('div', {className: 'field meta'}, h('span', {text: 'Left now in $', 'aria-hidden': 'true'}), h('div', {className: 'row'}, value, set)),
         h('label', {className: 'row'}, onWord, on)),
       kindsRow(a),
+      keyRow(a, box, body),
       h('div', {className: 'row between'}, creditEnd(a),
         h('button', {type: 'button', className: 'btn ghost sm', 'aria-label': 'Remove ' + a.label,
-          onclick: e => act('remove', a.id, e.currentTarget)}, 'Remove')));
+          onclick: e => act('remove', a.id, e.currentTarget)}, 'Remove'))].filter(Boolean);
+    box.append(...body());
+    return box;
   }
 
   // Removed credits and helper tools stay with their history; one click brings one back (rule and amount left kept).
@@ -729,10 +778,13 @@
     if (subs.length) parts.push(section('Subscriptions', subsNote, subs));
     // API credits: each its own account, never added together per provider (owner, ORCH-624)
     const gone = m.removed || [];
-    if (credits.length || gone.some(r => r.type === 'api-key')) {
+    const canKey = !!(m.key_new && (m.key_new.providers || []).length);
+    if (credits.length || gone.some(r => r.type === 'api-key') || canKey) {
       const creditSection = section('API credits', 'Type what the provider shows as left; orch counts down from it. At 0, off or ended, calls are refused.', credits, creditCard);
       const back = removedRow(gone.filter(r => r.type === 'api-key'), 'credit');
       if (back) creditSection.append(back);
+      // ORCH-2747: an API credit with its own key: helpers in this workspace start on it
+      if (canKey) creditSection.append(keyAdd());
       parts.push(creditSection);
     }
     // ORCH-2795: model gateways (Databricks AI Gateway): helpers run through them like on any other account
@@ -751,7 +803,9 @@
     if (m.prepare) parts.push(prepareLine(m.prepare));
     if (m.share) parts.push(spread(m.share));
     parts.push(history(m.history || []));
-    parts.push(h('p', {className: 'meta', text: 'Logins and keys are never shown or kept here.'}));
+    // ORCH-2746: whose accounts these are
+    if (m.computer_wide) parts.push(h('p', {className: 'meta', text: 'Subscriptions are shared by every workspace on this computer; API credits and helper tools added here belong to this workspace.'}));
+    parts.push(h('p', {className: 'meta', text: 'Logins and keys are never shown here.'}));
     if (!embedded) {
       // opened outside the dashboard: a read-only page, so nothing may look clickable (ORCH-93 finding 5)
       parts.unshift(h('div', {className: 'banner info', role: 'status'}, h('p', {className: 'grow', text: 'Open Usage from the dashboard to change it.'})));

@@ -131,6 +131,10 @@ CONFIG_OPS: dict[str, dict] = {
                                "off": "Bigger finished work waits for you without a second look"},
     "workflow.auto_reviewer": {"values": _ONOFF, "on": "New tickets start with “I review the result” off",
                                "off": "New tickets start with “I review the result” on"},
+    "workflow.dispatcher": {"values": _ONOFF,  # ORCH-2964: an answer on the dashboard or phone turns it on
+                            "on": "orch starts Ready tickets by itself, as many helpers as the weekly budget "
+                                  "and the computer allow",
+                            "off": "Ready tickets start only when someone starts them"},
     "workflow.release_merge": {"values": _ONOFF,
                                "on": "Releases with every check green merge without your click",
                                "off": "Releases wait for your Merge click"},

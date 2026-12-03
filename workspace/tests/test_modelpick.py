@@ -393,3 +393,21 @@ def test_usage_counts_fable_as_its_own_family():
     from orch import usage
 
     assert usage.family("claude-fable-5-2") == "fable"
+
+
+def test_a_model_given_for_the_start_wins_over_an_addons_answer_not_over_a_person(proj, monkeypatch):
+    # ORCH-2950: the security review helper starts on Opus even when the Usage add-on would pick Sonnet
+    from orch import runs_live
+
+    seen = []
+    monkeypatch.setattr(runs, "_ask_addons", lambda *a, **k: ("claude", "sonnet"))
+    # a live start needs tmux; a runner without it (Windows CI) would fall back to a real one-step run
+    monkeypatch.setattr(runs_live, "available", lambda adapter: True)
+    monkeypatch.setattr(runs_live, "start_live", lambda *a, **kw: seen.append(kw["model_hint"]) or {})
+    # one ticket per start, so no start can find its ticket busy
+    a, b, c = (tickets.create(proj, f"Fix a typo on the Home page {n}", "human:t") for n in (1, 2, 3))
+    runs.start(proj, a["id"], "human:t", mode="live", agent="claude", model="opus")
+    runs.start(proj, b["id"], "human:t", mode="live", agent="claude")
+    tickets.set_model(proj, c["id"], "sonnet", "human:severin")
+    runs.start(proj, c["id"], "human:t", mode="live", agent="claude", model="opus")
+    assert seen == ["opus", "sonnet", "sonnet"]

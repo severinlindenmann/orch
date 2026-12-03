@@ -609,3 +609,43 @@ def test_a_group_ok_is_never_carried_to_a_new_head(tmp_path):
         keep={f"40:{R}:{H}": {"kind": "same"}},
     )
     assert "security-keep:#40" not in out["did"] and "security-review:#40" in out["did"]
+
+
+@POSIX
+def test_a_command_that_reads_the_prompt_file_gets_no_stdin(tmp_path):
+    # ORCH-2950: codex with a prompt argument waits on an open stdin ("Reading additional input from stdin")
+    by_file = _script(
+        tmp_path,
+        "byfile",
+        'test -s "$1" || exit 9\ntest -z "$(cat)" || exit 5\necho \'{"verdict": "ok"}\'\n',
+    )
+    by_stdin = _script(tmp_path, "bystdin", 'grep -q PRDIFF || exit 6\necho \'{"verdict": "ok"}\'\n')
+    assert seccall.run_commands(seccall.commands(f"{by_file} {{prompt}}"), "PRDIFF")[1] is not None
+    assert seccall.run_commands(seccall.commands(by_stdin), "PRDIFF")[1] is not None
+
+
+def test_the_review_helper_starts_on_claude_with_opus(tmp_path, monkeypatch):
+    # ORCH-2950 (owner, 3 Dec): security review helpers run on Claude (Opus); the tool is named for the start
+    # so the Usage add-on cannot move it to Codex. Without Claude here the workspace's usual tool does it.
+    from orch import adapters
+
+    seen = []
+    monkeypatch.setattr(runs, "start", lambda root, tid, by, **kw: seen.append((tid, by, kw)) or {})
+    monkeypatch.setattr(adapters, "found_names", lambda root=None: ["codex", "claude"])
+    secreview.start_helper(tmp_path, "t_sec1")
+    assert seen[-1] == (
+        "t_sec1",
+        secreview.BY,
+        {"priority": "high", "agent": "claude", "model": "opus"},
+    )
+    monkeypatch.setattr(adapters, "found_names", lambda root=None: ["codex"])
+    secreview.start_helper(tmp_path, "t_sec1")
+    assert seen[-1][2]["agent"] is None and seen[-1][2]["model"] == "opus"
+
+
+def test_the_keeper_and_the_call_start_the_helper_the_same_way(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(secreview, "start_helper", lambda root, tid: seen.append(tid))
+    w = rk.World.__new__(rk.World)
+    w.root, w.sim, w.dry, w.did = tmp_path, None, False, []
+    assert w.start_review_helper("t_sec9") == "helper started" and seen == ["t_sec9"]
