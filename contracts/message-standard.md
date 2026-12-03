@@ -716,6 +716,12 @@ The old event types (`type: text`, `question`, …, `subscriber-event.schema.jso
 
 - Stored v1 rows are never deleted (D7). The relay job either keeps them as read-only history or migrates them once
   to v2 rows after a backup, and says which in its PR.
+- **Status (3 Dec 2026, ORCH-2836 part 1):** the relay always serves `fanout` (no switch), pushes the person's phones
+  for items to `person` or a chat, and Mobile mode is gone (`410`). Still to do in part 2, in this order: the phone
+  app and the browser app read and write only the feed; then the old phone routes answer `410`, `phones`/`ph_…`
+  answer `422`, the workspace drops its `serves` check and v1 builders for devices, subscribers take only format 2;
+  then workspace-to-workspace items move to v2 both ways, and only then v1 envelopes get `422 old_format`, the
+  adapters go and the relay says `v2_only` (MSG-L).
 
 ### 12.10 What this replaces, and the model
 

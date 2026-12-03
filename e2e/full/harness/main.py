@@ -124,7 +124,7 @@ def main() -> int:
         repo = wt
         sha = subprocess.run(["git", "-C", str(wt), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     want = [x for x in (a.lanes.split(",") if a.lanes else
-                        (["A", "B", "G", "Z"] if quick else ["A", "B", "C", "D", "W", "G", "R", "N", "M", "U", "L", "UP", "Z"] + ([] if a.no_windows else ["X"])))]
+                        (["A", "B", "G", "Z"] if quick else ["A", "B", "C", "D", "W", "G", "R", "N", "U", "L", "UP", "Z"] + ([] if a.no_windows else ["X"])))]
     if a.phone and "P" not in want:
         want.append("P")
     hist = load_history()
@@ -232,8 +232,6 @@ def main() -> int:
             lanes.append({**_save(lanes_py.lane_r(env, outdir / "R")), "dir": "R"})
         if "G" in want:
             lanes.append({**_save(lanes_py.lane_g(env, outdir / "G")), "dir": "G"})
-        if "M" in want:
-            lanes.append({**_save(lanes_py.lane_m(env, outdir / "M")), "dir": "M"})
         if "U" in want:
             lanes.append({**_save(lanes_py.lane_u(env, outdir / "U", rcv)), "dir": "U"})
         if "P" in want:

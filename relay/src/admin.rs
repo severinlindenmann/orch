@@ -99,7 +99,6 @@ pub fn router(app: AppState) -> Router {
             "/admin/api/shared/:kind/:name",
             put(put_shared).delete(del_shared),
         )
-        .route("/admin/api/fanout", get(get_fanout).put(put_fanout))
         .route(
             "/admin/api/voice",
             get(get_voice).put(put_voice).delete(del_voice),
@@ -1071,27 +1070,6 @@ fn needed_skills(
 }
 
 // ---------- webhooks ----------
-
-/// `GET /admin/api/fanout`: whether workspaces are told this relay serves §12 (the cut-over switch, ORCH-2835).
-async fn get_fanout(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
-    guard(&app, &h)?;
-    let c = app.db.lock().unwrap();
-    Ok(Json(
-        json!({"on": crate::feed::serves_on(&c)?, "serves": crate::feed::serves(&c)?}),
-    ))
-}
-
-/// `PUT /admin/api/fanout {"on": true|false}`: workspaces see it with their next refresh.
-async fn put_fanout(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Json<Value>> {
-    guard(&app, &h)?;
-    let v = parse_body(&body)?;
-    let Some(on) = v["on"].as_bool() else {
-        return Err(invalid("`on` must be true or false."));
-    };
-    let c = app.db.lock().unwrap();
-    crate::feed::set_serves(&c, on)?;
-    Ok(Json(json!({"on": on, "serves": crate::feed::serves(&c)?})))
-}
 
 async fn get_voice(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     guard(&app, &h)?;

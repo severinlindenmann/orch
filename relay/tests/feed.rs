@@ -1003,33 +1003,72 @@ async fn a_chat_reaches_only_its_current_members() {
     assert_eq!(post(&t, &b, &back).await.0, 403);
 }
 
-/// A workspace learns from the relay itself that it serves §12 (relay-api.md "What the relay serves"): only then
-/// does it switch to the one send path (ORCH-2833). Off until the admin turns it on (the cut-over switch, so a
-/// deploy never moves workspaces away from what today's phone app reads); both reads carry the same words.
+/// A workspace learns from the relay itself that it serves §12 (relay-api.md "What the relay serves"). Since the
+/// cut-over (ORCH-2836) it always does: there is no admin switch any more, and both reads carry the same words.
 #[tokio::test]
-async fn whoami_and_refresh_say_what_the_relay_serves_once_switched_on() {
+async fn whoami_and_refresh_always_say_the_relay_serves_fanout() {
     let t = start().await;
     let w = t.add_ws("Serves").await;
-    for (on, want) in [
-        (None, json!([])),
-        (Some(true), json!(["fanout"])),
-        (Some(false), json!([])),
-    ] {
-        if let Some(on) = on {
-            let (s, v) = t
-                .admin_json("PUT", "/admin/api/fanout", Some(json!({"on": on})))
-                .await;
-            assert_eq!((s, &v["on"], &v["serves"]), (200, &json!(on), &want));
-        }
-        let (s, me) = t.call(&w, "GET", "/v1/whoami", None).await;
-        assert_eq!((s, &me["serves"]), (200, &want));
-        let (s, snap) = t.call(&w, "GET", "/v1/refresh", None).await;
-        assert_eq!((s, &snap["serves"]), (200, &want));
-    }
+    let (s, me) = t.call(&w, "GET", "/v1/whoami", None).await;
+    assert_eq!((s, &me["serves"]), (200, &json!(["fanout"])));
+    let (s, snap) = t.call(&w, "GET", "/v1/refresh", None).await;
+    assert_eq!((s, &snap["serves"]), (200, &json!(["fanout"])));
     let (s, _) = t
-        .admin_json("PUT", "/admin/api/fanout", Some(json!({"on": "yes"})))
+        .admin_json("PUT", "/admin/api/fanout", Some(json!({"on": false})))
         .await;
-    assert_eq!(s, 422);
-    let (s, v) = t.admin_json("GET", "/admin/api/fanout", None).await;
-    assert_eq!((s, &v["on"]), (200, &json!(false)));
+    assert_eq!(s, 404, "the cut-over switch is gone");
+}
+
+/// The cut-over (ORCH-2836): with every workspace on the one send path, an item to `person` is what tells the
+/// person's phones. A request or a message is pushed with its summary alone (§4.6), once per phone; a state never
+/// is (§6.1); a phone of another workspace hears nothing.
+#[tokio::test]
+async fn an_item_to_the_person_is_pushed_to_their_phones() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("Pushes").await, t.add_ws("Other").await);
+    let mine = device(&t, &[&a], "phone", Some(31)).await;
+    let other = device(&t, &[&b], "phone", Some(32)).await;
+    for (d, tok) in [(&mine, "ab"), (&other, "cd")] {
+        let body = json!({"apns_token": tok.repeat(32), "sandbox": true});
+        let (s, _) = t
+            .phone(&d.auth(), "POST", "/v1/phone/push", Some(body))
+            .await;
+        assert_eq!(s, 204);
+    }
+    let mut req = request(&a);
+    req["details"] = "the secret part".into();
+    assert_eq!(post(&t, &a, &req).await.0, 201);
+    assert_eq!(post(&t, &a, &owner_state(&a, &req, "read", 2)).await.0, 201);
+    let sent = t.push.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        sent[0].1,
+        "ab".repeat(32),
+        "only the phone of the sending workspace"
+    );
+    assert_eq!(sent[0].2["message_id"], req["id"]);
+    let all = sent[0].2.to_string();
+    assert!(
+        all.contains("Plan ready. Start work?") && !all.contains("secret part"),
+        "{all}"
+    );
+}
+
+/// Mobile mode is gone (§12.8, ORCH-2836): an old workspace's heartbeat and an old phone's "turn off" hear
+/// `410 gone`, and nothing reaches the workspace's inbox; the phone's workspace card no longer names it.
+#[tokio::test]
+async fn mobile_mode_routes_are_gone() {
+    let t = start().await;
+    let a = t.add_ws("Old").await;
+    let p = t.pair_phone(&[&a]).await;
+    let hb = json!({"mobile_mode": {"on": true, "since": AT, "ends_at": AT, "machine": "Mac"}});
+    let (s, v) = t.call(&a, "POST", "/v1/heartbeat", Some(hb)).await;
+    assert_eq!((s, v["error"].as_str()), (410, Some("gone")), "{v}");
+    let off = json!({"to": a.id, "control": "mobile_mode_off"});
+    let (s, v) = t.phone(&p, "POST", "/v1/phone/control", Some(off)).await;
+    assert_eq!((s, v["error"].as_str()), (410, Some("gone")), "{v}");
+    assert!(!t.inbox(&a).await.iter().any(|m| m["type"] == "control"));
+    let (s, cards) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
+    assert_eq!(s, 200);
+    assert!(!cards.to_string().contains("mobile_mode"), "{cards}");
 }
