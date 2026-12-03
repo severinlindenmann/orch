@@ -41,10 +41,11 @@ def test_at_a_terminal_it_asks_with_hidden_typing(proj, run, rel, monkeypatch):
     assert asked and "token" in asked[0] and _saved(proj)["token"] == rel.token
 
 
-def test_no_token_says_how_to_pipe_it_in(proj, run, rel, monkeypatch):
+def test_no_token_says_how_to_hand_it_in_without_a_command_line(proj, run, rel, monkeypatch):
     _stdin(monkeypatch, "")
     code, out, err = run("relay", "connect", rel.url, "--workspace", WS)
-    assert code != 0 and "printf" in out + err and "--workspace" in out + err
+    # the hint never suggests a command that would hold the token (shell history, an agent's command log)
+    assert code != 0 and "--paste < relay.txt" in out + err and "printf" not in out + err
     assert not (proj / ".orch/secrets/relay.json").exists()
 
 
@@ -52,8 +53,8 @@ def test_paste_finds_everything_in_the_admins_text(proj, run, rel, monkeypatch):
     text = (
         "Connect this workspace to orch-relay. Run in the project folder:\n  orch addon add relay --yes\n"
         f"  orch relay connect {rel.url} --workspace {WS}\nWhen it asks for the token, paste: {rel.token}\n"
-        f"(Without a terminal, pipe it in: printf '%s\\n' '{rel.token}' | "
-        f"orch relay connect {rel.url} --workspace {WS})\n"
+        "(Without a terminal: save this whole text as relay.txt, run orch relay connect --paste < relay.txt, "
+        "then delete relay.txt)\n"
     )
     _stdin(monkeypatch, text)
     code, out, err = run("relay", "connect", "--paste")
