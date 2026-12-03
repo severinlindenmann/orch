@@ -1,4 +1,4 @@
-"""ORCH-2772: `orch ticket status` and `ticket list --status` take the names the ticket shows (Working, Backlog), any case."""
+"""ORCH-2772: `ticket status` and `ticket list --status` take the shown names (Working, Backlog), any case."""
 
 import argparse
 import json

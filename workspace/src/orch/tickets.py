@@ -62,7 +62,7 @@ STATUS_NAMES = {**{w.lower(): k for k, w in STATUS_WORDS.items()}, "won't do": "
 
 
 def status_name(value: str) -> str:
-    """The internal status for a word a person may type: the shown name (Working, Backlog) or the internal one, any case."""
+    """The internal status for a typed word: the shown name (Working, Backlog) or the internal one."""
     v = str(value).strip().lower()
     return v if v in STATUSES else STATUS_NAMES.get(v, v)
 

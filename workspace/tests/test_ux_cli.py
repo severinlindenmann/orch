@@ -146,7 +146,7 @@ def test_wrong_status_filter_is_a_value_not_a_command(proj, run, capsys, new_tic
     t = new_ticket()
     before = {p.name: p.read_bytes() for p in (proj / ".orch" / "tickets").iterdir()}
     names = ", ".join(tickets.STATUSES)
-    for argv in (["--status", "working"], ["--status", "Working", "--json"]):  # ORCH-2772: the shown name works
+    for argv in (["--status", "working"], ["--status", "Working", "--json"]):  # ORCH-2772: shown name works
         code, _, err = run("ticket", "list", *argv)
         assert code == 0, err
     code, err = _exit(run, capsys, "ticket", "list", "--status", "nonsense")
