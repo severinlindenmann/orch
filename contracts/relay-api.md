@@ -214,6 +214,12 @@ A relay without the field serves none of them. Words so far:
 Until a relay says `fanout`, a workspace keeps sending v1 to `phones` (today's path). The cut-over (§12.9, ORCH-2836)
 removes that fallback and this check: after it every relay serves `fanout`.
 
+**The cut-over switch (ORCH-2835, additive).** A relay says these words only once its admin switched them on:
+`GET /admin/api/fanout` → `{on, serves}`, `PUT /admin/api/fanout {"on": true|false}` (`422` for anything but a
+boolean). Off by default, so deploying a relay with §12 never moves workspaces away from the routes today's phone app
+reads; `serves` is then `[]`. Workspaces see a change with their next refresh. The e2e flows MSG-I..K switch it on
+for themselves only. S10 turns it on for good and removes the switch.
+
 ### Message standard v2 (ORCH-2536)
 
 The relay part of `message-standard.md` (§11). `orch.msg/1` keeps working unchanged; a message with

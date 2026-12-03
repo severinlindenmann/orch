@@ -155,14 +155,14 @@ class Subscriber:
 class Dashboard:
     """The owning workspace's dashboard (`orch dashboard serve`), signed in like a browser with its link."""
 
-    def __init__(self, e, ws: str):
+    def __init__(self, e, ws: str, done: list):
         from scenarios_addons import _dashboard
 
         rc, out, err = e.addon_add(ws, "dashboard")
         check(rc == 0, f"{ws}: addon add dashboard: {(err or out)[-200:]}")
         self._cm = _dashboard(e, e.ws(ws))
         self.base, self._get = self._cm.__enter__()
-        e.cleanup.append(lambda: self._cm.__exit__(None, None, None))
+        done.append(lambda: self._cm.__exit__(None, None, None))
 
     def ticket(self, tid: str) -> dict:
         st, v = self._get(f"/api/ticket/{tid}")
@@ -182,7 +182,7 @@ class Browser:
     """One Playwright browser on the relay app (relay_app_fanout.cjs). It prints one JSON line per step; the
     scenario waits for a step and drops a file into its control folder to let it go on. Skip without a browser."""
 
-    def __init__(self, e, mode: str, link: str, *args: str):
+    def __init__(self, e, done: list, mode: str, link: str, *args: str):
         from scenarios_look import _real_home, find_node, find_pw_dir
 
         pw, node = find_pw_dir(), find_node(e.path)
@@ -197,7 +197,7 @@ class Browser:
         self.p = subprocess.Popen([node, str(HERE / "relay_app_fanout.cjs"), mode, link, str(self.ctl), shots, *args],
                                   env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         e.pids.append(self.p.pid)
-        e.cleanup.append(self.stop)
+        done.append(self.stop)
         self.lines: list[dict] = []
         self.err: list[str] = []
         self._lock = threading.Lock()
@@ -242,6 +242,32 @@ class Browser:
             lib.kill_group(self.p)
 
 
+def net_read(p: Path) -> dict:
+    try:
+        d = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def fan_scenario(sid: str):
+    """A scenario of this file: the fan-out switched on for it alone, everything it started ended after it."""
+    import functools
+
+    def deco(fn):
+        @functools.wraps(fn)
+        def run(e):
+            f = Fan(e, sid)
+            try:
+                return fn(e, f)
+            finally:
+                f.close()
+
+        return scenario(sid, local_only=True)(run)
+
+    return deco
+
+
 # ---- the net ---------------------------------------------------------------------------------------------------
 
 
@@ -249,17 +275,36 @@ class Fan:
     """P of the W2W net with the relay's §12 views around it (one per scenario)."""
 
     def __init__(self, e, tag: str):
-        from scenarios_w2w import M, P, net
+        from scenarios_w2w import F, M, P, net
 
         self.e, self.n = e, net(e)
-        self.P, self.M = P, M
+        self.P, self.M, self.F = P, M, F
         self.ids = self.n.ids
         self.tag = tag
-        e.orch(P, "relay", "refresh")
-        serves = json.loads((e.ws(P) / ".orch/run/relay/serves.json").read_text()) if (e.ws(P) / ".orch/run/relay/serves.json").exists() else {}
+        self.done: list = []  # this scenario's own processes, ended when it ends (close)
+        # the cut-over switch (relay-api.md "What the relay serves"): on only for these scenarios, so the other
+        # flows of the same run (MSG-A..H) stay on today's path to the phones
+        r = e.rel.admin.call("PUT", "/admin/api/fanout", {"on": True})
+        if r.status != 200:
+            raise Skip(f"pending: this relay has no fan-out switch yet (PUT /admin/api/fanout: {r.status})")
+        self._refresh()
+        serves = net_read(e.ws(P) / ".orch/run/relay/serves.json")
         if "fanout" not in (serves.get("serves") or []):
-            raise Skip("pending: this relay does not serve §12 fan-out yet (`serves` has no `fanout`; #3808 and the "
-                       "relay's serves word, ORCH-2829/2833)")
+            self.close()
+            raise Skip("pending: the workspace does not read `serves` yet (ORCH-2833)")
+
+    def _refresh(self) -> None:
+        for ws in (self.P, self.M, self.F):
+            self.e.orch(ws, "relay", "refresh")
+
+    def close(self) -> None:
+        for fn in reversed(self.done):
+            with contextlib.suppress(Exception):
+                fn()
+        self.done.clear()
+        self.e.rel.admin.call("PUT", "/admin/api/fanout", {"on": False})
+        with contextlib.suppress(Exception):
+            self._refresh()
 
     def phone(self, name: str) -> Device:
         d = Device(self.e, [self.ids[self.P]], f"{self.tag} {name}")
@@ -349,18 +394,17 @@ class Fan:
 # ---- MSG-I -----------------------------------------------------------------------------------------------------
 
 
-@scenario("MSG-I", local_only=True)
-def msg_i(e):
+@fan_scenario("MSG-I")
+def msg_i(e, f: Fan):
     """I. One item from a workspace to person: the helper asks on a ticket; the workspace sends it once, to `person`.
     The phone's feed, the browser app (signed in by its invitation, the ticket opened by a click), the subscriber
     and the dashboard show the same item; it went out once (one id, no copy per device)."""
-    f = Fan(e, "MSG-I")
     ph = f.phone("phone")
     sub = f.subscriber()
-    dash = Dashboard(e, f.P)
+    dash = Dashboard(e, f.P, f.done)
     _, link = f.invite_browser("browser")
     title = "I1 order seed trays"
-    b = Browser(e, "see", link, title, "which tray size", "Large trays")
+    b = Browser(e, f.done, "see", link, title, "which tray size", "Large trays")
     b.step("signed_in", 120)  # a device sees what was stored since it paired (§12.2)
     tid = f.ticket(title)
     text = "I1: which tray size should I order?"
@@ -402,8 +446,8 @@ def _command(dev: Device, to: str, chat: str, title: str, task: str) -> dict:
             "kind": "command", "subtype": "start_ticket", "summary": f"Start: {title}"[:200], "command": cmd}
 
 
-@scenario("MSG-J", local_only=True)
-def msg_j(e):
+@fan_scenario("MSG-J")
+def msg_j(e, f: Fan):
     """J. In Personal's group chat with Management, the person's phone asks Personal to start a ticket (a signed
     command). The browser app shows the card; the person clicks Allow once there (signed by the browser's own
     WebCrypto key). The relay settles it at once: Allowed on the phone's feed, in Management's inbox (the other
@@ -415,10 +459,9 @@ def msg_j(e):
     one send path does not PUT /v1/chats yet, #3813 "Not in this PR".)"""
     from scenarios_w2w import M, P
 
-    f = Fan(e, "MSG-J")
     ph = f.phone("phone")
     sub = f.subscriber()
-    dash = Dashboard(e, P)
+    dash = Dashboard(e, P, f.done)
     bid, link = f.invite_browser("browser")
     host = f.ticket("J0 plant care with Management")
     chat = "c_" + hashlib.sha256(f"{f.ids[P]}/{host}".encode()).hexdigest()[:16]
@@ -426,7 +469,7 @@ def msg_j(e):
     check(r.status == 200, f"Personal registers its group chat with Management: {r}")
     title = "J1 repot the fern"
     cmd = _command(ph, f.ids[P], chat, title, "Repot the big fern into the blue pot.")
-    b = Browser(e, "allow", link, title, cmd["id"])
+    b = Browser(e, f.done, "allow", link, title, cmd["id"])
     b.step("signed_in", 120)
     f.accept_device(bid)  # P's person accepts the browser once, as a phone
     r = ph.write(cmd)
@@ -479,8 +522,8 @@ def msg_j(e):
 # ---- MSG-K -----------------------------------------------------------------------------------------------------
 
 
-@scenario("MSG-K", local_only=True)
-def msg_k(e):
+@fan_scenario("MSG-K")
+def msg_k(e, f: Fan):
     """K. Personal is offline (runs no pass) when its person answers on the phone. The relay settles at once and
     every device and the subscriber see it; the dashboard still shows the question open. On reconnect Personal
     checks the phone's signature, applies the answer and confirms with a higher rev. Override: for a second
@@ -488,11 +531,10 @@ def msg_k(e):
     workspace's value stands and it overrides the relay's with a higher rev, which every view shows."""
     from scenarios_w2w import P
 
-    f = Fan(e, "MSG-K")
     ph = f.phone("phone")
     other = Device(e, [f.ids[P]], "MSG-K tablet")  # a second device: sees the settled state at once too
     sub = f.subscriber()
-    dash = Dashboard(e, P)
+    dash = Dashboard(e, P, f.done)
     tid = f.ticket("K1 water schedule")
     q1 = f.ask(tid, "K1: water twice a week?", "Twice a week", "Once a week")
     q2 = f.ask(tid, "K2: move the cactus to the window?", "Yes, move it", "Leave it")
@@ -558,15 +600,14 @@ OLD_ROUTES = [("GET", "/v1/phone/questions"), ("GET", "/v1/phone/items"), ("GET"
               ("POST", "/v1/phone/messages"), ("POST", "/v1/phone/send")]
 
 
-@scenario("MSG-L", local_only=True)
-def msg_l(e):
+@fan_scenario("MSG-L")
+def msg_l(e, f: Fan):
     """L. No legacy after the cut-over (§12.9, S10 ORCH-2836): a v1 envelope gets 422 old_format, the old phone
     routes 410 gone, `phones`/`ph_…` targets 422, and nothing says needs_update anywhere (relay answers, device feed,
     subscriber events, workspace status). Runs only once the relay says it takes only the new format
     (`serves` has `v2_only`, the cut-over flag); until then it is pending."""
     from scenarios_w2w import P
 
-    f = Fan(e, "MSG-L")
     who = e.rapi(P, "GET", "/v1/whoami").json()
     if "v2_only" not in (who.get("serves") or []):
         raise Skip("pending until the cut-over S10 (ORCH-2836): the relay does not say `v2_only` yet")
