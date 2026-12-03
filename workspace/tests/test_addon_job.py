@@ -102,7 +102,7 @@ def _base(proj, **kw):
 
 def test_several_names_are_one_reinstall_and_one_restart(proj, run, repo, monkeypatch):
     restarts = []
-    monkeypatch.setattr(addons, "_restart_updated", lambda root=None: restarts.append(root) or [])
+    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, **_: restarts.append(root) or [])
     code, _, err = run("addon", "add", "alpha", "gamma", "--yes")
     assert code == 0, err
     assert len(repo["uv"]) == 1 and len(restarts) == 1
@@ -151,7 +151,7 @@ def test_a_folder_is_added_on_its_own(proj, run, repo, tmp_path):
 
 
 def test_job_file_steps_on_success(proj, run, repo, monkeypatch):
-    monkeypatch.setattr(addons, "_restart_updated", lambda root=None: ["Restarted: dashboard"])
+    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, **_: ["Restarted: dashboard"])
     code, _, err = run("addon", "add", "beta", "alpha", "--yes", "--job")
     assert code == 0, err
     job = _job()
@@ -184,7 +184,7 @@ def test_job_file_steps_on_failure_with_rollback(proj, run, repo, monkeypatch):
 
 def test_a_failed_restart_fails_the_job_with_a_plain_reason(proj, run, repo, monkeypatch):
     monkeypatch.setattr(
-        addons, "_restart_updated", lambda root=None: ["Restart dashboard (w) to use the new version (x)"]
+        addons, "_restart_updated", lambda root=None, **_: ["Restart dashboard (w) to use the new version (x)"]
     )
     assert run("addon", "add", "alpha", "--yes", "--job")[0] == 0
     job = _job()
@@ -195,12 +195,12 @@ def test_a_failed_restart_fails_the_job_with_a_plain_reason(proj, run, repo, mon
 def test_called_by_a_service_the_restart_helper_finishes_the_job(proj, run, repo, monkeypatch):
     handed = []
     monkeypatch.setattr(addons, "_called_by_a_service", lambda: True)
-    monkeypatch.setattr(addons, "_restart_later", lambda root, start=(), job=None: handed.append(job))
+    monkeypatch.setattr(addons, "_restart_later", lambda root, start=(), job=None, **_: handed.append(job))
     assert run("addon", "add", "alpha", "gamma", "--yes", "--job")[0] == 0
     job = _job()
     assert handed == [job["id"]] and job["state"] == "restarting" and _states(job)["restart"] == "running"
     assert addonjob.live()  # the command has ended; the restart is still to come
-    monkeypatch.setattr(addons, "_restart_updated", lambda root=None: ["Restarted: dashboard"])
+    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, **_: ["Restarted: dashboard"])
     monkeypatch.setattr(addons, "_start_added", lambda root, names: [])
     monkeypatch.setattr(restartlater.time, "sleep", lambda s: None)
     assert restartlater.main([str(proj), str(_dead_pid()), "alpha", f"--job={job['id']}"]) == 0
@@ -271,7 +271,7 @@ def test_under_systemd_the_restart_stops_no_unit_and_signals_no_group(
     assert kw["start_new_session"] is True and kw["stdin"] is subprocess.DEVNULL
 
     real, said = addons._restart_updated, []
-    monkeypatch.setattr(addons, "_restart_updated", lambda root=None: said.extend(real(root)) or said)
+    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, **_: said.extend(real(root)) or said)
     monkeypatch.setattr(restartlater.time, "sleep", lambda s: None)
     assert restartlater.main([str(proj), str(_dead_pid()), "hello", f"--job={job['id']}"]) == 0
     got = _job()

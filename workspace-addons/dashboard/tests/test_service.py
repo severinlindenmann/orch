@@ -394,7 +394,8 @@ def test_a_kept_port_that_is_taken_is_an_error_not_another_port(ws, monkeypatch,
         assert main(["--dir", str(ws), "start", "--port", str(taken)]) == 2
         err = capsys.readouterr().err
         assert f"Port {taken} is taken by another program" in err and "--port <number>" in err
-    assert service.running(ws) is None and service.kept_port(ws) == taken  # kept: the next start tries it again
+    # kept: the next start tries it again
+    assert service.running(ws) is None and service.kept_port(ws) == taken
 
 
 @pytest.mark.parametrize("bad", ["80", "70000", "x"])

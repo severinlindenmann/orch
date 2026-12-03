@@ -134,7 +134,8 @@ def main(argv: list[str] | None = None) -> int:
     explicit = getattr(args, "port", None) is not None
     port = args.port if explicit else DEFAULT_PORT
     if not explicit and not getattr(args, "auto_port", False) and not getattr(args, "ready_file", None):
-        port = _kept(root) or DEFAULT_PORT  # orch dashboard start --port <n> keeps it for the foreground run too
+        # orch dashboard start --port <n> keeps it for the foreground run too
+        port = _kept(root) or DEFAULT_PORT
     if not explicit and not getattr(args, "auto_port", False) and not getattr(args, "ready_file", None):
         cur = _running_elsewhere(root)
         if cur:  # a person typed `orch dashboard` while the background one runs: its link, no traceback

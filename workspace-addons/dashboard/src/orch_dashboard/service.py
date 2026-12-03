@@ -128,7 +128,8 @@ def write_ready(f: Path, port: int) -> None:
     runfiles.write_json(f, {"pid": os.getpid(), "port": port})
 
 
-SYSTEM_PORTS = 32768  # from here up the system hands out short-lived ports (Linux 32768+, macOS/Windows 49152+)
+# from here up the system hands out short-lived ports (Linux 32768+, macOS and Windows 49152+)
+SYSTEM_PORTS = 32768
 
 
 def _preferred_port() -> int | None:
@@ -172,7 +173,9 @@ def keep_port(root: Path, port: object) -> int | None:
     except remote.Invalid:
         s = None
     if s and s["port"] == n:
-        raise remote.Invalid(f"Port {n} is the one other computers use; choose another port for this computer.")
+        raise remote.Invalid(
+            f"Port {n} is the one other computers use; choose another port for this computer."
+        )
     config.set_key(root, remote.TABLE, PORT_KEY, n)
     return n
 
@@ -195,7 +198,11 @@ def start(root: Path, port: int | None = None) -> dict:
     cur = running(root)
     prefer = None
     moved = bool(cur and port and cur["port"] != port)
-    if cur and not moved and not pagesession.restart_watch_only(runfiles.read_json(_dir(root) / "server.json")):
+    if (
+        cur
+        and not moved
+        and not pagesession.restart_watch_only(runfiles.read_json(_dir(root) / "server.json"))
+    ):
         return cur
     if cur:  # a helper started it (watch-only) and this start is the person's, or its port changed: again
         stop(root)
