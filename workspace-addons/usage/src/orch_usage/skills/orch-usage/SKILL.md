@@ -50,6 +50,16 @@ skill already uses to find it):
     orch usage restore "OpenAI credit"             # bring it back with its rule and amount left
                                                    # (a subscription is turned off instead)
 
+**A model gateway** (Databricks AI Gateway: helpers run through the person's Databricks workspace, billed there).
+Only a person sets it up: the token goes into the workspace's key store, never on a command line, into a ticket or a
+chat. Ask them to run it (they paste the token when asked), or to use the Usage page:
+
+    orch usage gateway "Databricks EU" --url https://adb-123.azuredatabricks.net   # asks for the token, hidden
+    orch usage check                               # does each gateway answer (one tiny message)
+
+It is then an account like the others (order, kinds of work, limits, on/off); a start Usage picks it for runs one
+step at a time through the gateway and its spend counts here.
+
 **What is left on an API credit** (in dollars; the person reads it at the provider and tells you; never a key).
 Write amounts without $ or in single quotes: in a shell an unquoted $74 turns into 4.
 

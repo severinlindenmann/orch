@@ -1913,12 +1913,16 @@ def _ask_addons(
     given: bool,
     notes: list[str],
     over_limit: bool = False,
+    picked: dict | None = None,
 ) -> tuple[str, str | None]:
     """Ask the add-ons with `before_start` (contracts/before-start.schema.json). Returns the tool and the
     model hint for this start. A wait answer holds an automatic start (the ticket shows why) and is only a
     note for a person's own start and for an over_limit start (a red develop never waits, ORCH-699).
-    No such add-on: (name, None), nothing called."""
+    No such add-on: (name, None), nothing called. `picked` gets the credit an answer named (its account label
+    and key-store name), for a start on that credit."""
     from orch import startask
+
+    picked = picked if picked is not None else {}
 
     try:
         out, said = startask.ask(root, tid, by, mode, name, given)
@@ -1932,6 +1936,8 @@ def _ask_addons(
     if out.get("agent"):
         adapters.load(out["agent"], root)
         name = out["agent"]
+    if out.get("key") and out.get("account"):  # Usage picked a credit for this start (e.g. a model gateway)
+        picked.update(account=out["account"], key=out["key"], why=out.get("why") or "")
     return name, out.get("model")
 
 
@@ -2052,18 +2058,29 @@ def start(
     # only a real new start is asked about: a helper already at work gets the message, nothing is re-routed;
     # an API key start (keystart) or a prepare run is not re-routed either
     asks = not _prepare and not _helper_at_work(root, tid, take_over)
+    picked: dict = {}
     if credit is None and asks:
-        name, model_hint = _ask_addons(root, tid, by, mode, name, agent is not None, notes, over_limit)
+        name, model_hint = _ask_addons(
+            root, tid, by, mode, name, agent is not None, notes, over_limit, picked
+        )
     a = adapters.load(name, root)
     adapters.check_start_folder(name, root)  # live or oneshot, any agent: before anything is claimed
-    if credit is not None:
+    if picked and not _prepare:
         from orch import keystart
 
-        credit = keystart.check(root, name, credit)  # three plain strings; refused before anything is claimed
+        try:  # the credit Usage picked (ORCH-2795: a model gateway); one it cannot use here starts as usual
+            credit = keystart.check(root, name, picked, picked=True)
+        except Refused as e:
+            notes.append(f"Not started on {picked['account']}: {e} The helper starts as usual.")
+    elif credit is not None:
+        from orch import keystart
+
+        credit = keystart.check(root, name, credit)  # plain strings; refused before anything is claimed
         # refusal only (no switch, no hold): asked on every key start, also when a helper looked busy, so a
         # helper that ends between that look and the claim never lets a start through on a spent credit
         if not _prepare:
             _credit_allowed(root, tid, by, name, credit)
+    if credit is not None:
         if mode == "live":
             notes.append("A start on an API key works one step at a time; it does not open a live session.")
     said = len(notes)  # what is said from here on is about how the run works (kept on its record, ORCH-2391)
@@ -2491,7 +2508,7 @@ def _run_turn(
         f.seek(start)
         text = f.read().decode("utf-8", "replace")
     if key is not None and key.get("row"):
-        spent = keystart.turn_spend(key["name"], text, key["root"])
+        spent = keystart.turn_spend(key["name"], text, key["root"], key["credit"])
         with contextlib.suppress(OSError):
             keystart.write_spend(
                 key["root"], key["row"], key["tid"], key["credit"], spent["usd"], spent["tokens"]
