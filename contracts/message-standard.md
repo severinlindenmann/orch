@@ -218,7 +218,9 @@ own sender wider rights and never answers a command card. The first decision win
 - v1 permanent allows (`allows.json` `given` with `ora_` tokens) become grants with scope `workspace` for that
   sender and action (`start` keeps its key in the task title); the token stays only for v1 senders (§7.3).
 - A grant matches only fields the command's hash covers: `chat`, and for a ticket scope `command.ticket` whose
-  `owner` is the receiver (never the envelope's `ticket`). Senders other than workspaces, phones and webhooks
+  `owner` is the receiver (never the envelope's `ticket`). A command with `command.ticket` must have that ticket's
+  own chat as `chat` (§6.3 ticket chat id); one that names another chat is no longer needed and never runs, so a
+  grant for one chat never covers another ticket (ORCH-2843). Senders other than workspaces, phones and webhooks
   (admin, subscribers, `phones`) never send chat items through this path and are refused.
 
 ### 5.6 Money

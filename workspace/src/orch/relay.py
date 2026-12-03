@@ -560,6 +560,56 @@ def name_of(root: Path, ws_id: str) -> str:
     return {"phones": "the phones", "admin": "the admin"}.get(ws_id, ws_id)
 
 
+def idle_notices(root: Path) -> list[dict]:
+    """ORCH-2798: the phones and workspaces in the last list that the relay warned for silence: a phone or
+    browser is removed (and must be paired again), a workspace unlinked (and must be linked again) at
+    `idle_until` unless it makes contact. [{id, kind, name, until, text}]; the names come from the relay, so
+    they are data (R3.2)."""
+    d = _read_dir(root)
+    out = []
+    for kind, items in (("phone", d.get("phones")), ("workspace", d.get("workspaces"))):
+        for w in items if isinstance(items, list) else []:
+            if not isinstance(w, dict) or w.get("idle_warning") is not True:
+                continue
+            wid, until = str(w.get("id") or ""), w.get("idle_until")
+            if not re.fullmatch(r"(ph|ws)_[a-z0-9]{10}", wid) or not isinstance(until, str):
+                continue
+            name = " ".join(clean_untrusted(str(w.get("name") or ""), 60).split()) or wid
+            word = "browser" if w.get("kind") == "browser" else "phone"
+            text = (
+                f'The {word} "{name}" ({wid}) has had no contact for a while: the relay removes it '
+                f"{net.when(until)} unless it opens orch. After that it must be paired again."
+                if kind == "phone"
+                else f'The workspace "{name}" has had no contact for a while: the relay unlinks it '
+                f"{net.when(until)} unless it connects. After that the admin must link it again."
+            )
+            out.append({"id": wid, "kind": kind, "name": name, "until": until, "text": text})
+    return out
+
+
+def phone_label(root: Path, ph: str) -> str:
+    """ORCH-2797: a phone named for a person: its name from the last list and its id
+    ('"Ann's iPhone" (ph_…)'), or the id alone when the list does not know it (any more)."""
+    name = name_of(root, ph)
+    return ph if name == ph else f'"{" ".join(clean_untrusted(name, 60).split())}" ({ph})'
+
+
+def message_summary(m: dict, limit: int = 60) -> str:
+    """A saved message in a few words for a notice: its text (or file name, or kind), cut to `limit`."""
+    b = m.get("body") if isinstance(m.get("body"), dict) else {}
+    env = m.get("envelope")
+    if not b and isinstance(env, dict):  # a signed v2 message: what it says is inside the signed bytes
+        from orch import msgsig
+
+        with contextlib.suppress(Exception):
+            inner = json.loads(msgsig.read_envelope(env).signed)
+            b = inner.get("body") if isinstance(inner.get("body"), dict) else {}
+            b = b or {"text": inner.get("summary") or inner.get("subtype") or ""}
+    t = b.get("text") or b.get("title") or b.get("name") or b.get("question") or m.get("type") or ""
+    t = " ".join(clean_untrusted(str(t), 400).split())
+    return t if len(t) <= limit else t[: limit - 1].rstrip() + "…"
+
+
 # ORCH-2550 (owner 29 Nov, break 7): a workspace with no paired phone was told "Message sent to the phones."
 # The one plain line instead, with the person's next step ({} = message or question).
 NO_PHONE = (
@@ -1000,7 +1050,9 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                     res["problem"] = str(e)  # not the network: needs fixing before anything goes out
                     _set_problem(root, res["problem"])
                 break
-            res["dropped"].append({"id": m["id"], "reason": str(e)})
+            res["dropped"].append(
+                {"id": m["id"], "reason": str(e), "to": m.get("to"), "summary": message_summary(msg or {})}
+            )
             errors[m["id"]] = e
             _record_not_sent(root, m["id"], str(e))
         else:
@@ -5513,11 +5565,13 @@ def refresh(root: Path) -> str:
         shutil.rmtree(stage)
     skipped: list[str] = []
     removed = skills.removed_shared(root)
+    before = {p.get("id"): p.get("name") for p in _read_dir(root).get("phones") or [] if isinstance(p, dict)}
     try:
         names = _stage(stage, snap, skipped, removed)
         _commit(root, stage, snap, names, skipped)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+    gone_line = _drop_for_gone_phones(root, snap, before)
     _keep_policy(root, snap.get("policy"))
     from orch import onesend
 
@@ -5539,7 +5593,51 @@ def refresh(root: Path) -> str:
         msg += f", shared skills: {', '.join(names)}"
     if skipped:
         msg += "\nSkipped: " + "; ".join(skipped)
+    if gone_line:
+        msg += "\n" + gone_line
     return msg
+
+
+def _drop_for_gone_phones(root: Path, snap: dict, before: dict) -> str:
+    """ORCH-2797/2798: saved messages for a phone the relay no longer lists (removed after a silent week,
+    removed by the admin, signed out, or unticked for this workspace) would only be refused one by one with
+    a notice that named no phone. They are taken out now, once, with one line that names the phone. A phone
+    still listed keeps its messages. Never raises (the refresh itself already worked)."""
+    try:
+        listed = (snap.get("workspaces") or {}).get("phones")
+        if not isinstance(listed, list):  # an older relay sends no phone list: nothing is known to be gone
+            return ""
+        now_ids = {p.get("id") for p in listed if isinstance(p, dict)}
+
+        def gone(m: dict) -> bool:
+            to = str(m.get("to") or "")
+            return bool(re.fullmatch(r"ph_[a-z0-9]{10}", to)) and to not in now_ids
+
+        per: dict[str, list[str]] = {}
+        for item in outbox_list(root):
+            if gone(item):
+                per.setdefault(item["to"], []).append(item["id"])
+        if not per:
+            return ""
+        ids = set(drop_from_outbox(root, gone))
+        lines = []
+        for ph, mids in per.items():
+            mids = [x for x in mids if x in ids]
+            if not mids:
+                continue
+            name = before.get(ph)
+            who = f'"{" ".join(clean_untrusted(str(name), 60).split())}" ({ph})' if name else ph
+            why = f"The phone {who} is no longer paired with this workspace: its saved messages were removed."
+            for mid in mids:
+                _record_not_sent(root, mid, why)
+            n = len(mids)
+            lines.append(
+                f"{n} saved message{'s' if n != 1 else ''} for the phone {who} removed: it is no longer "
+                "paired with this workspace. Pair it again to reach it."
+            )
+        return "\n".join(lines)
+    except Exception:  # noqa: BLE001 - a damaged outbox entry never breaks a refresh
+        return ""
 
 
 def _keep_policy(root: Path, policy) -> None:

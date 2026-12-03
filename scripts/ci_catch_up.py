@@ -11,6 +11,8 @@ the newest run of each workflow below and starts it by hand (`workflow_dispatch`
   like a nightly (devexpert.CATCH_UP).
 - perf: the same for the perf nightly (ORCH-2699: GitHub dropped the 1 Dec one and nothing made it up), named
   "perf (catch-up)".
+- w2w-phone: the same for the phone walk nightly (ORCH-2869: GitHub dropped the 2 Dec one), named
+  "w2w-phone (catch-up)".
 
 The schedules stay as they are (the cron is the first try). Cancelled and skipped runs do not count. GitHub not
 answering is never an error: it prints why and exits 0, so a develop push never goes red because of this.
@@ -34,6 +36,7 @@ WATCH = (
     ("live-check.yml", ("schedule", "workflow_dispatch"), LIVE_DUE_H, {}),
     ("e2e.yml", ("schedule", "workflow_dispatch"), NIGHTLY_DUE_H, {"catch_up": "true"}),
     ("perf.yml", ("schedule", "workflow_dispatch"), NIGHTLY_DUE_H, {"catch_up": "true"}),
+    ("w2w-phone.yml", ("schedule", "workflow_dispatch"), NIGHTLY_DUE_H, {"catch_up": "true"}),
 )
 
 
