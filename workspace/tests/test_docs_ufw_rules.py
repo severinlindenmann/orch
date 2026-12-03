@@ -1,6 +1,6 @@
-"""Every ufw rule in the docs has the order ufw accepts: an interface clause (`in on` / `out on`) comes right after
-allow/deny, before from/to/port/proto. ufw refuses the other order with "Invalid interface clause" (ORCH-2911:
-a pasted block of publish host rules stopped halfway on Ubuntu 24.04)."""
+"""Every ufw rule in the docs has the order ufw accepts: an interface clause (`in on` / `out on`) comes right
+after allow/deny, before from/to/port/proto. ufw refuses the other order with "Invalid interface clause"
+(ORCH-2911: a pasted block of publish host rules stopped halfway on Ubuntu 24.04)."""
 
 import re
 from pathlib import Path
