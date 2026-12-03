@@ -5,6 +5,7 @@ phones hear its state; a workspace that sent a command hears its state too."""
 
 import json
 
+import pytest
 from fakes import WS
 from test_chat_groups import entry
 from test_phone_proposal import PHONE
@@ -124,3 +125,144 @@ def test_a_workspace_that_sent_a_command_hears_its_state(proj, run, rel):
     assert [m["state"]["value"] for m in back] == ["open", "allowed"]
     assert len({m["id"] for m in back}) == 2  # its own message id, never the phones' copy
     assert json.dumps(back).count("ora_") == 0
+
+
+# ---- ORCH-2843: a chat names the ticket it acts on; a grant for chat A never reaches ticket B --------------
+
+
+def _given(proj, sender, scope):
+    with msgtrust.as_person(True):
+        return grants.give(proj, sender, "open_chat", scope, "human:Severin")
+
+
+def _to_sender_about(rel, ws, tid):
+    """Anything sent to `ws` that shares ticket `tid` or its chat (the joining card)."""
+    out = []
+    for m in rel.sent:
+        b = m.get("body") if isinstance(m.get("body"), dict) else {}
+        if m.get("to") == ws and ("shared_ticket" in b or "shared_chat" in b) and tid in json.dumps(m):
+            out.append(m)
+    return out
+
+
+def _two_tickets(proj, run, rel, new_ticket):
+    _connect(proj, run, rel, entry(HOME, "Home", "home", "teal"))
+    a, b = new_ticket("Winter routes"), new_ticket("Board salaries")
+    tickets.apply_op(
+        proj, b, lambda t: tickets.add_history(t, "human:tester", "private line", "chat"), by="human:tester"
+    )
+    return a, b
+
+
+@pytest.mark.parametrize("scope", ["chat", "ticket", "workspace"])
+def test_a_chat_grant_never_adds_members_to_another_ticket(proj, run, rel, new_ticket, scope):
+    """The attack: a connected workspace with an open_chat Always for chat A sends a correctly hashed command
+    with chat = A but command.ticket = B. It never runs, whatever grant exists; B gets no member, nothing of B
+    is sent, and pulling again never runs it later."""
+    a, b = _two_tickets(proj, run, rel, new_ticket)
+    chat_a = chatstate.chat_id(WS, a)
+    _given(proj, HOME, {"chat": f"chat:{chat_a}", "ticket": f"ticket:{b}", "workspace": "workspace"}[scope])
+    cmd = command(
+        "m_cmdopen284300001",
+        frm=HOME,
+        sub="open_chat",
+        chat=chat_a,
+        ticket={"id": b, "owner": WS},
+        members=[HOME],
+    )
+    _pull(proj, rel, cmd)
+    rec = _rec(proj, cmd)
+    assert rec["state"] == "expired" and rec["reason"] == commands.NOT_ITS_CHAT
+    assert relay.allowed(proj, relay.load_message(proj, cmd["id"])) is None
+    assert not chat_groups._is_member(proj, b, HOME) and not chat_groups._is_member(proj, a, HOME)
+    assert _to_sender_about(rel, HOME, b) == []
+    assert not any("asked to add" in h["text"] for h in tickets.load(proj, b)["history"])
+    # the same command again, and every later pull: it never runs
+    _pull(proj, rel, cmd)
+    _pull(proj, rel)
+    assert commands.run_allowed(proj) == []
+    assert _rec(proj, cmd)["state"] == "expired"
+    assert not chat_groups._is_member(proj, b, HOME)
+    assert _to_sender_about(rel, HOME, b) == []
+
+
+@pytest.mark.parametrize("scope", ["chat", "ticket", "workspace"])
+def test_add_to_this_chat_with_the_tickets_own_chat_runs(proj, run, rel, new_ticket, scope):
+    a, b = _two_tickets(proj, run, rel, new_ticket)
+    chat_b = chatstate.chat_id(WS, b)
+    _given(proj, HOME, {"chat": f"chat:{chat_b}", "ticket": f"ticket:{b}", "workspace": "workspace"}[scope])
+    cmd = command(
+        "m_cmdopen284300002",
+        frm=HOME,
+        sub="open_chat",
+        chat=chat_b,
+        ticket={"id": b, "owner": WS},
+        members=[HOME],
+    )
+    _pull(proj, rel, cmd)
+    assert _rec(proj, cmd)["state"] == "finished"
+    assert chat_groups._is_member(proj, b, HOME) and not chat_groups._is_member(proj, a, HOME)
+
+
+def test_a_chat_grant_for_a_never_covers_ticket_b_even_with_bs_chat(proj, run, rel, new_ticket):
+    """The consistent command for B under a grant for A's chat only: it waits for the person, never runs."""
+    a, b = _two_tickets(proj, run, rel, new_ticket)
+    _given(proj, HOME, f"chat:{chatstate.chat_id(WS, a)}")
+    cmd = command(
+        "m_cmdopen284300003",
+        frm=HOME,
+        sub="open_chat",
+        chat=chatstate.chat_id(WS, b),
+        ticket={"id": b, "owner": WS},
+        members=[HOME],
+    )
+    _pull(proj, rel, cmd)
+    assert _rec(proj, cmd)["state"] == "waiting"
+    assert not chat_groups._is_member(proj, b, HOME)
+
+
+def test_a_start_on_another_ticket_with_a_chat_grant_never_runs(proj, run, rel, new_ticket):
+    """start_ticket has the same pair of fields: chat A naming ticket B is refused the same way."""
+    a, b = _two_tickets(proj, run, rel, new_ticket)
+    chat_a = chatstate.chat_id(WS, a)
+    with msgtrust.as_person(True):
+        grants.give(proj, HOME, "start_ticket", f"chat:{chat_a}", "human:Severin")
+    cmd = command("m_cmdstrt284300005", frm=HOME, chat=chat_a, ticket={"id": b, "owner": WS})
+    _pull(proj, rel, cmd)
+    assert _rec(proj, cmd)["state"] == "expired"
+    assert relay.done(proj, cmd["id"])["ticket"] is None
+    assert not any("asked to start this" in h["text"] for h in tickets.load(proj, b)["history"])
+
+
+def test_a_record_from_before_the_fix_never_runs_on_another_ticket(proj, run, rel, new_ticket, monkeypatch):
+    """A mismatched record already allowed (or started) before ORCH-2843: the checks at start and at the Add
+    stop it."""
+    a, b = _two_tickets(proj, run, rel, new_ticket)
+    chat_a = chatstate.chat_id(WS, a)
+    _given(proj, HOME, f"chat:{chat_a}")
+    cmd = command(
+        "m_cmdopen284300004",
+        frm=HOME,
+        sub="open_chat",
+        chat=chat_a,
+        ticket={"id": b, "owner": WS},
+        members=[HOME],
+    )
+    with monkeypatch.context() as mp:  # the old code: no chat check, and nothing ran it yet
+        mp.setattr(commands, "_chat_fits", lambda root, rec: True)
+        mp.setattr(commands, "run_allowed", lambda root: [])
+        _pull(proj, rel, cmd)
+        assert _rec(proj, cmd)["state"] == "allowed"
+    assert commands.run_allowed(proj) == []
+    assert relay.done(proj, cmd["id"])["ticket"] is None
+    assert _rec(proj, cmd)["state"] == "expired"
+    # started before the fix (a crash between start and the Add): the Add itself refuses it
+    with commands.lock(proj):
+        d = commands._load(proj)
+        rec = d["runs"][commands._key(cmd)]
+        rec["state"] = "started"
+        commands._save(proj, d)
+    commands.open_chat_done(proj, relay.load_message(proj, cmd["id"]), b)
+    assert _rec(proj, cmd)["state"] == "failed"
+    assert not chat_groups._is_member(proj, b, HOME)
+    assert _to_sender_about(rel, HOME, b) == []
