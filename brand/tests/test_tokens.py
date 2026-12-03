@@ -27,3 +27,14 @@ def test_dark_only_and_values():
     assert "--brand: #61d5b8;" in css and "--fs-5: 28px;" in css and "--h: 36px;" in css
     assert "--fs-body: 14px;" in css and "--row-height: 40px;" in css and "--s9: 64px;" in css
     assert "--addon: var(--brand);" in css and "#f07a2e" not in css
+
+
+def test_mobile_mode_styles_and_tokens_are_gone():
+    """Mobile mode was removed (ORCH-2833); its master styles and tokens went with it (ORCH-2855)."""
+    t = json.loads((BRAND / "tokens.json").read_text())
+    assert "phone-mode" not in t
+    static = BRAND.parent / "workspace" / "src" / "orch_ui" / "static"
+    for css in [BRAND / "tokens.css", *sorted(static.glob("*.css"))]:
+        text = css.read_text()
+        for word in ("--mm-", "mobile-mode", "phone-toggle", "mm-toggle"):
+            assert word not in text, f"{css.name} still has {word}"
