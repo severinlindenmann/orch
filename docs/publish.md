@@ -109,6 +109,11 @@ publish/
 - CI: `publish/**`, `contracts/**`; `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `node --test`.
 
 ## Deploy
+Before you start: publish needs a host name of its own (for example `publish.example.com`), with a DNS record
+pointing at the server. It cannot share one with the relay: both answer the same paths (`/v1/...`, `/health`).
+A cloud machine with one name only (for example Azure's `<name>.<region>.cloudapp.azure.com`) needs a second
+name first, from your own domain. See also the relay's Deploy section (`docs/relay.md`).
+
 Built by the `publish` CI job (artifact `orch-publish-linux-x86_64`), copied to the server and `systemctl restart orch-publish`, check `/health`. First install: `publish/deploy/install.sh` (user, folders, admin token, settings, service); the Caddy site is `publish/deploy/publish.caddy`. Moving to a new server: `relay/deploy/MOVE.md`.
 
 ## Command line
@@ -235,8 +240,13 @@ strangers a separate apps domain on the Public Suffix List is the later fix.
 Run these on the server that runs orch-publish. Apps get the internet; they cannot reach the server itself, the
 private network (VPN), the local network or the cloud metadata address.
 
-1. Install Kiri: download the `kiri` .deb and its `SHA256SUMS` from the Kiri release page, check
-   `sha256sum -c SHA256SUMS --ignore-missing`, then `sudo apt install ./kiri_*.deb`.
+1. Install Kiri, the container engine apps run on (<https://github.com/libracoder/kiri>): download the `kiri`
+   .deb for your machine and its `SHA256SUMS` from <https://github.com/libracoder/kiri/releases>, check
+   `sha256sum -c SHA256SUMS --ignore-missing`, then `sudo apt install ./kiri_*.deb`. Publish is tested with
+   Kiri 0.2.x (0.2.0 on the edge machine, 0.2.2 on the shared server); take the newest 0.2 release. A newer
+   line (0.3 and later) is not tested yet: run "Check once after setup" below before you use it. Publish
+   does not start without Kiri: `install.sh` stops with "Install Kiri first", also when you only want to
+   share files.
 2. Give the publish user access to the engine: `sudo kiri host-access <publish user>`. Caution: this is
    root-equivalent for that user (whoever controls the engine socket controls the machine). Only the publish user
    gets it; see the security note of the deploy.

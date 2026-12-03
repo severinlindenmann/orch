@@ -213,8 +213,9 @@ ssh <server> ip -4 -brief addr show wt0          # the server's private address,
 ssh -N -L 8412:<private address>:8412 <server>   # leave it open
 ```
 
-Then open `http://127.0.0.1:8412/admin` on the same computer and sign in with the admin token as usual. The forward
-ends when the ssh command stops. Admin commands also work straight on the server
+Then open `http://127.0.0.1:8412/admin` on the same computer and sign in with the admin token as usual. The first
+page through the forward can take about 15 seconds (the server's first connection to its private address); wait
+for it, the next ones are quick. The forward ends when the ssh command stops. Admin commands also work straight on the server
 (`sudo -u orch-relay orch-relay admin …`, see Command line).
 
 - Only the admin, with their own ssh login to the server. Nothing changes on the server; the admin token is still needed.
@@ -225,6 +226,14 @@ ends when the ssh command stops. Admin commands also work straight on the server
 Publish is the same with port 8411 (`docs/publish.md`).
 
 ## Deploy
+Before you start: the relay and publish each need a host name of their own (for example `relay.example.com` and
+`publish.example.com`), each with a DNS record pointing at the server. They cannot share one: both answer the
+same paths (`/v1/...`, `/health`), so one Caddy site cannot tell them apart. A cloud machine with one name only
+(for example Azure's `<name>.<region>.cloudapp.azure.com`) needs a second name first, from your own domain.
+Put each name in its Caddy site (`deploy/relay.caddy`, `publish/deploy/publish.caddy`) and in
+`ORCH_RELAY_PUBLIC_ORIGIN` / `ORCH_PUBLISH_PUBLIC_ORIGIN`. Both run as system services and start again after a
+restart of the server.
+
 Built by the `relay` CI job (artifact `orch-relay-linux-x86_64`), copied to the server and `systemctl restart orch-relay`, check `/health`.
 First install: `deploy/install.sh` (user, folders, master key, admin token, service; Caddy site in `deploy/relay.caddy`). Same server as publish.
 New master keys are 64 hex characters, ready to copy as text; the installer names both secret files without printing their contents.

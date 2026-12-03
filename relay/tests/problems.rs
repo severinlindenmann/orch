@@ -190,6 +190,14 @@ async fn share_checks_blob_size_hash_and_limit() {
     }
     let (s, v) = share(&t, &a, "r-1116-1099-x").await;
     assert_eq!((s, v["error"].as_str().unwrap()), (429, "rate_limited"));
+    // the refusal names the limit, so the person knows how many went (ORCH-2915)
+    assert!(
+        v["message"]
+            .as_str()
+            .unwrap()
+            .contains("20 problems in the last 24 hours"),
+        "{v}"
+    );
     // another workspace is not limited, and a retry of a stored ref still answers 200
     assert_eq!(share(&t, &b, "r-1116-1000-x").await.0, 201);
     assert_eq!(share(&t, &a, "r-1116-1000-x").await.0, 200);
