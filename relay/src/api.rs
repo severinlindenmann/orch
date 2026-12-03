@@ -111,6 +111,7 @@ fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
     o.insert("pending".into(), store::pending(c, id));
     o.insert("phones".into(), n.into());
     o.insert("msg".into(), crate::msgv2::caps_or_v1(c, id));
+    o.insert("serves".into(), crate::feed::serves(c)?);
     o.insert("signing_key".into(), crate::signkeys::info(c, id));
     o.insert(
         "signing_key_state".into(),

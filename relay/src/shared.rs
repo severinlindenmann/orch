@@ -73,7 +73,7 @@ pub fn snapshot(c: &Connection, key: &Key, me: &str) -> rusqlite::Result<Value> 
     }
     Ok(
         json!({"version": store::version(c), "skills": skills, "mcp": mcp, "credentials": creds,
-        "workspaces": store::directory(c, me)?}),
+        "workspaces": store::directory(c, me)?, "serves": crate::feed::serves(c)?}),
     )
 }
 
