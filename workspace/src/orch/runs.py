@@ -2576,7 +2576,15 @@ def term_release(root: Path, tid: str, run: str, current: dict) -> None:
 
 def failure_text(rc: int, out: str) -> str | None:
     """Why a one-step run failed, in the tool's own words (its error result, else its last line); None when it
-    did not fail. A stream line with `"is_error": true` counts even with exit code 0."""
+    did not fail. A stream line with `"is_error": true` counts even with exit code 0. A failed run whose
+    stream ends in error events and has no result line (`{"type": "error", "message": ...}`,
+    `{"type": "turn.failed", "error": {"message": ...}}`) is read by that event's words, never by a plain line
+    printed before the stream (ORCH-2946: a usage limit was read as "Reading additional input from stdin...",
+    so it went unnoticed)."""
+    if rc != 0:
+        event = _stream_error(out)
+        if event:
+            return event[:200]
     for line in reversed(out.strip().splitlines()):
         line = line.strip()
         if not line:
@@ -2591,6 +2599,28 @@ def failure_text(rc: int, out: str) -> str | None:
         if rc == 0 or not isinstance(d, dict) or d.get("type") == "result":
             return None if rc == 0 else f"exit code {rc}"
     return f"exit code {rc}" if rc != 0 else None
+
+
+def _stream_error(out: str) -> str | None:
+    """The words of the last error event in a stream that has no result line, else None."""
+    found = None
+    for line in out.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(d, dict):
+            continue
+        if d.get("type") == "result":
+            return None  # the tool's own result line says it (read by failure_text)
+        err = d.get("error") if d.get("type") == "turn.failed" else d if d.get("type") == "error" else None
+        msg = err.get("message") if isinstance(err, dict) else None
+        if isinstance(msg, str) and msg.strip():
+            found = " ".join(msg.split())
+    return found
 
 
 def _ask_left_in_reply(root: Path, tid: str, out: str) -> None:
