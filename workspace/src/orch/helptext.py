@@ -227,7 +227,10 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "relay invite": (
         "orch relay invite web --folder ~/work/web --admin-url https://relay-admin.example.com",
     ),
-    "relay connect": ("orch relay connect https://relay.example.com --workspace web --token <token>",),
+    "relay connect": (
+        "orch relay connect https://relay.example.com --workspace web",
+        "orch relay connect --paste",
+    ),
     "relay whoami": ("orch relay whoami",),
     "relay status": ("orch relay status",),
     "relay key": ("orch relay key",),

@@ -724,8 +724,11 @@ and `"key"`. The phone only displays the key; `ticket` stays the reference.
 Pushes go to the phones the message is for: `phones` = every paired phone with the sender on its list, `ph_…` = that phone.
 **Muted:** no push to a phone while ANY of these is active (`"forever"` or a time in the future; a past time is off): its **mute all** (`mute_all_until`, every push of any kind, Mobile-mode pushes included), its mute of the **sending workspace** (`muted_until`), or its mute of the **group** named in the message's `body.group` or `body.group_ref` (`PATCH /v1/phone/groups/…`, matched on host AND id). The message is stored and listed as usual; only the push is skipped. The phone computes durations in local time and sends UTC ("1 hour", "Until tomorrow 8:00", "Until I turn it back on" = `"forever"`). A group mute also silences that group's approval questions (`group_ref`; the owner's mute choice, no exemption). Mute all covers every APNs push the relay sends (texts, questions, Mobile-mode pushes); refresh hints are not APNs pushes and are unaffected. When a workspace leaves a phone's list (phone `DELETE`, admin untick or delete) that phone's group mutes of that host are deleted (they free the cap and do not come back on a re-invitation); `muted_until: null` for such a host still answers `200`. Signout and phone removal delete mute all and all group mutes. vectors/mute-v1.json.
 
-Admin prompt for a workspace (shown once): `orch addon add relay --yes` then `orch relay connect https://relay.severin.io --workspace ws_… --token orn_…`
-(+ the `onboarding.sh/.ps1` line for machines without orch). `connect` runs `orch init` if needed, checks `/v1/whoami`,
+Admin prompt for a workspace (shown once): `orch addon add relay --yes` then `orch relay connect https://relay.severin.io --workspace ws_…`,
+which asks for the token `orn_…` (hidden typing) or reads it from standard input; the text gives the token on its own
+line and never on a command line (ORCH-2748: shell history, the process list). `orch relay connect --paste` reads the
+whole text from standard input and finds address, workspace and token itself (the dashboard's paste box uses it)
+(+ the `onboarding.sh/.ps1` line for machines without orch; it asks for the same token, or reads `ORCH_RELAY_TOKEN`). `connect` runs `orch init` if needed, checks `/v1/whoami`,
 writes the relay record (url, workspace, token) into the guarded orch home with a `relay.connect` proof (human-proof.md;
 the token is stored nowhere else) and `.orch/secrets/relay.json` with url and workspace only, copies the `orch-relay` skill (shipped inside the CLI), adds the AGENTS.md block, then runs `orch relay refresh`.
 
