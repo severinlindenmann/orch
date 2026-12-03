@@ -35,6 +35,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-uv
+      - name: Use Xcode 27 or later
+        # ORCH-2960: macos-latest defaults to an older Xcode (26.5 built 2.0.0, Apple warned ITMS-90725); from April 2027
+        # App Store Connect takes only builds made with the iOS 27 SDK. Pick the newest installed Xcode 27+.
+        run: |
+          set -eu
+          x=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sed -n 's|^/Applications/Xcode_\([0-9][0-9]*\)\(\.[0-9.]*\)\{0,1\}\.app$|\1 &|p' \
+            | awk '$1 >= 27 {print $2}' | sort -V | tail -1)
+          if [ -z "$x" ]; then
+            echo "::error::No Xcode 27 or later on this runner image ($(ls -d /Applications/Xcode*.app | tr '\n' ' ')). App Store Connect needs the iOS 27 SDK."
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
+          echo "Using $x"
       - name: Install XcodeGen
         run: command -v xcodegen >/dev/null || brew install xcodegen
       - name: Put the App Store Connect key in place
