@@ -457,14 +457,24 @@ def _words(s: str) -> set[str]:
     }
 
 
+def _ids(s: str) -> set[str]:
+    # the numbers and ids a title names ("#3861", "r-1202-0933-t_l1na1h-2"); generated titles share the rest
+    return {w for w in re.findall(r"[a-z0-9_]+", s.lower()) if re.search(r"\d", w)}
+
+
 def duplicates(rows: list[dict]) -> list[dict]:
     open_ = [x for x in rows if (x.get("status") or "") not in DONE and x.get("title")]
     out = []
     for i, a in enumerate(open_):
         wa = _words(str(a["title"]))
+        ia = _ids(str(a["title"]))
         for b in open_[i + 1 :]:
             wb = _words(str(b["title"]))
             if len(wa) < 4 or len(wb) < 4:
+                continue
+            # "Security review: pull request #3861" and "... #3860": two pull requests, two jobs
+            ib = _ids(str(b["title"]))
+            if ia and ib and not (ia & ib):
                 continue
             sim = len(wa & wb) / len(wa | wb)
             if sim >= DUP_SIM:
