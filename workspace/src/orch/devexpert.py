@@ -65,6 +65,10 @@ NIGHTLY_STUCK_H = 6  # a nightly still not finished this long after it was made
 # two scheduled runs of one workflow closer than this: it runs more than once a day (live-check is hourly),
 # so it is no nightly and has no usual time of day (ORCH-2468)
 NIGHTLY_MIN_GAP_H = 12
+# workflows scheduled more than once a day even when GitHub drops so many slots that no two scheduled runs we
+# read are under NIGHTLY_MIN_GAP_H apart (ORCH-2962: live-check runs at 02:22, 21:20, 17:30, 19:35 read as
+# a nightly 17 h late); their hourly hand starts (scripts/ci_catch_up.py) keep them current
+MANY_A_DAY = frozenset({"live-check"})
 QUIET_NOTE_H = 23  # a quiet pass writes its note this often
 FLAKY_H = 24
 DUP_SIM = 0.6
@@ -314,7 +318,8 @@ def missed_nightlies(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
     NIGHTLY_STUCK_H hours after it was made, or made NIGHTLY_LATE_MIN or more after its usual time of day (the
     earliest time of day among its runs: GitHub delays a schedule, it never runs one early). A workflow
     scheduled more than once a day (two scheduled runs under NIGHTLY_MIN_GAP_H apart) is no nightly and is
-    skipped: its earliest time of day is no slot (ORCH-2468, hourly live-check read as 11 h late)."""
+    skipped: its earliest time of day is no slot (ORCH-2468, hourly live-check read as 11 h late), and so is
+    one in MANY_A_DAY (ORCH-2962: GitHub delivered only one hourly live-check slot a day)."""
     sched = [r for r in runs_ if r.get("headBranch") == branch and r.get("event") == "schedule"]
     out: list[dict] = []
     for wf in sorted({str(r.get("workflowName") or "?") for r in sched}):
@@ -323,6 +328,8 @@ def missed_nightlies(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
             continue
         mine.sort(key=lambda r: r.get("createdAt") or "", reverse=True)
         made = [ts(r.get("createdAt")) for r in mine]
+        if wf in MANY_A_DAY:
+            continue
         if any(hours(a - b) < NIGHTLY_MIN_GAP_H for a, b in zip(made, made[1:], strict=False)):  # type: ignore[operator]
             continue
         newest, when = mine[0], ts(mine[0].get("createdAt"))

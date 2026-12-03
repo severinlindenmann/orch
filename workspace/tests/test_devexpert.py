@@ -439,6 +439,21 @@ def test_a_workflow_scheduled_more_than_once_a_day_is_no_late_nightly():
     assert [m["key"] for m in de.missed_nightlies([*hourly, *late], B, now)] == ["missed-ci"]
 
 
+def test_hourly_live_check_with_one_slot_a_day_is_no_late_nightly():
+    # ORCH-2962: GitHub delivered one hourly live-check slot a day, so no two scheduled runs were under 12 h
+    # apart and 19:35 read as "17 h 13 min after its usual time (02:22 UTC)"
+    now = datetime(2026, 12, 3, 20, 1, tzinfo=UTC)
+    sparse = [
+        _night(at, i, wf="live-check")
+        for i, at in enumerate(
+            ["2026-12-01T02:22:51Z", "2026-12-01T21:20:19Z", "2026-12-02T17:30:45Z", "2026-12-03T19:35:22Z"]
+        )
+    ]  # fmt: skip
+    assert de.missed_nightlies(sparse, B, now) == []
+    old = [_night("2026-12-01T02:22:51Z", 0, wf="live-check")]  # no run for 26 h is not looked at either
+    assert de.missed_nightlies(old, B, now) == []
+
+
 def test_a_missed_nightly_opens_one_top_ticket_and_each_new_night_is_a_line(proj, role, starts):
     gh = FakeGH()
     gh.runs_ = [_night("2026-11-16T01:05:00Z", 1), _night("2026-11-15T01:05:00Z", 0)]
