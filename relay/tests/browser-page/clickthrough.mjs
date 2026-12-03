@@ -3,6 +3,7 @@ import { createRequire } from 'module';
 const require = createRequire(process.env.PW_DIR + '/');
 const { chromium } = require('playwright');
 import headless from '../../../e2e/headless.cjs'; // the keychain options (ORCH-615)
+import crypto from 'crypto';
 const PUB = process.env.PUB, ADM = process.env.ADM, TOK = process.env.ADMIN_TOKEN, OUT = process.env.OUT;
 const log = (...a) => console.log(...a);
 const must = (c, m) => { if (!c) { console.error('FAIL: ' + m); process.exit(1); } else log('ok  ' + m); };
@@ -21,6 +22,39 @@ async function wsCall(ws, method, path) {
   const r = await fetch(PUB + path, { method, headers: { 'X-Orch-Workspace': ws.id, Authorization: 'Bearer ' + ws.token } });
   return r.json();
 }
+// ---- the one feed (ORCH-2832, message-standard.md §12): a workspace sends orch.msg/2, a scripted phone signs ----
+const nowZ = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const chatOf = (ws, t) => 'c_' + sha(ws + '/' + t).slice(0, 16);
+function canon(v) {
+  if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}';
+  return JSON.stringify(v);
+}
+async function wsV2(ws, m) {
+  const full = { schema: 'orch.msg/2', id: rid('m_'), from: ws.id, created_at: nowZ(), ...m };
+  const r = await fetch(PUB + '/v1/messages', { method: 'POST', headers: { 'X-Orch-Workspace': ws.id, Authorization: 'Bearer ' + ws.token, 'Content-Type': 'application/json' }, body: JSON.stringify(full) });
+  if (r.status >= 300) throw new Error('v2 send ' + r.status + ' ' + (await r.text()));
+  return full;
+}
+async function pairPhone(wsIds, name) {
+  const d = await admin('POST', '/admin/api/phones', { name, kind: 'phone', workspaces: wsIds });
+  const code = /code=([^&]+)/.exec(d.j.link)[1];
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url');
+  const r = await fetch(PUB + '/v1/phone/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name, public_key: raw.toString('base64url') }) });
+  const j = await r.json();
+  return { id: j.phone_id, token: j.token, sk: privateKey, kid: sha(Buffer.concat([Buffer.from('ed25519'), raw])).slice(0, 16) };
+}
+const devHeaders = (dev) => ({ 'X-Orch-Phone': dev.id, Authorization: 'Bearer ' + dev.token, 'Content-Type': 'application/json' });
+async function devSend(dev, m) {
+  const bytes = Buffer.from(JSON.stringify(m));
+  const sig = crypto.sign(null, Buffer.concat([Buffer.from('orch-sig-v1'), Buffer.from([0]), Buffer.from('msg'), Buffer.from([0]), bytes]), dev.sk);
+  const r = await fetch(PUB + '/v1/feed/messages', { method: 'POST', headers: devHeaders(dev), body: JSON.stringify({ ...m, envelope: { sig_v: 1, key_id: dev.kid, signed: bytes.toString('base64url'), sig: sig.toString('base64url') } }) });
+  return { s: r.status, j: await r.json() };
+}
+async function devFeed(dev) { return (await (await fetch(PUB + '/v1/feed?limit=200', { headers: devHeaders(dev) })).json()).items.map((i) => i.message); }
+async function inboxOf(ws) { const x = await wsCall(ws, 'GET', '/v1/inbox'); return (x.items || x).map((i) => i.message || i); }
 const view = (title, status, done, total) => ({ title, status, running: status === 'active', checklist: Array.from({ length: total }, (_, i) => ({ text: 'Step ' + (i + 1), done: i < done })), done, total, history_tail: [], attachments: [] });
 
 (async () => {
@@ -170,6 +204,149 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   await p5.getByRole('button', { name: 'Sign in' }).click();
   await p5.getByText('You can now reach Marketing.').waitFor();
   must(true, 'the newer link added Marketing');
+  // ---- the one feed (ORCH-2832): its own browser, its own key, a workspace that speaks orch.msg/2 ----
+  const c3 = await admin('POST', '/admin/api/workspaces', { name: 'Orch Dev', description: 'd', tags: ['x'] });
+  const ws3 = { id: c3.j.id || c3.j.workspace?.id, token: c3.j.token };
+  const c4 = await admin('POST', '/admin/api/workspaces', { name: 'Management', description: 'd', tags: ['x'] });
+  const mgmt = { id: c4.j.id || c4.j.workspace?.id, token: c4.j.token };
+  for (const w of [ws3, mgmt]) await wsCall(w, 'GET', '/v1/whoami');
+  await fetch(PUB + '/v1/me', { method: 'PATCH', headers: { 'X-Orch-Workspace': ws3.id, Authorization: 'Bearer ' + ws3.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ msg: { versions: [1, 2], actions: ['make_ticket', 'start_ticket'] } }) });
+  must((await admin('PUT', '/admin/api/rules', { rules: [{ from: mgmt.id, to: ws3.id, text: true, files: false, delegate: true, start: true }, { from: ws3.id, to: mgmt.id, text: true, files: false, delegate: false, start: false }] })).s === 200, 'Management may start tickets in Orch Dev');
+  const dv = await admin('POST', '/admin/api/phones', { name: 'Kim laptop', kind: 'browser', workspaces: [ws3.id] });
+  const tB = { id: 't_bbbbbb', key: 'ORCH-77', owner: ws3.id }, chatB = chatOf(ws3.id, tB.id);
+  let seqB = 0;
+  // The first live stream hands one item and ends, the second is refused: the page says Offline and offers Try now;
+  // the stream it opens next resumes after the item it already has (Last-Event-ID).
+  const lives = [];
+  let firstNote = null;
+  const pctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const pv = await pctx.newPage();
+  globalThis.PG = pv;
+  pv.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  pv.on('pageerror', (e) => errors.push(String(e)));
+  await pv.route('**/v1/feed/live', async (r) => {
+    const h = r.request().headers();
+    lives.push(h['last-event-id'] || '');
+    if (lives.length === 1) {
+      firstNote = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'message', subtype: 'note', summary: 'I set up the second server.' });
+      const f = await (await fetch(PUB + '/v1/feed', { headers: { 'X-Orch-Phone': h['x-orch-phone'], Authorization: h.authorization } })).json();
+      const body = f.items.map((i) => `id: ${i.cursor}\nevent: msg\ndata: ${JSON.stringify(i)}\n\n`).join('');
+      return r.fulfill({ status: 200, contentType: 'text/event-stream', body });
+    }
+    if (lives.length === 2) return r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"busy","message":"The relay is busy."}' });
+    return r.continue();
+  });
+  await pv.goto(dv.j.link);
+  await pv.getByRole('button', { name: 'Sign in' }).click();
+  await pv.locator('#b-conn[data-conn=retry]').waitFor();
+  must(await pv.locator('#b-conn').getByText('Offline').isVisible() && await pv.getByRole('button', { name: 'Try now' }).isVisible(), 'a dropped live connection shows Offline with Try now');
+  await pv.getByText('ORCH-77').first().click();
+  await pv.locator('.msg p', { hasText: 'I set up the second server.' }).waitFor();
+  must(true, 'an orch.msg/2 note that came over the stream shows in its ticket');
+  await pv.getByRole('button', { name: 'Try now' }).click();
+  await pv.locator('#b-conn[data-conn=live]').waitFor();
+  must(lives.length >= 3 && lives[0] === '' && lives[2] !== '', 'the stream came back with Last-Event-ID ' + lives[2]);
+  // live: the ticket's title (a state ticket) and a request card arrive without a reload
+  await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, kind: 'state', subtype: 'ticket', state: { ticket_view: view('Second server test', 'active', 1, 3), rev: 1, at: nowZ() } });
+  const rq1 = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'question', summary: 'Plan ready. Start work?', details: 'Switch over on Friday, 07:00.\nRoll back if a check fails.', request: { options: [{ id: 'start', label: 'Start work', recommended: true }, { id: 'change', label: 'Change the plan' }], respondents: ['human:owner'], question_id: 'q1' } });
+  const card1 = pv.locator(`.qcard[data-item="${rq1.id}"]`);
+  await card1.waitFor({ timeout: 8000 });
+  await pv.locator('.b-thread-h h1', { hasText: 'Second server test' }).waitFor();
+  must(true, 'request card and ticket title arrived over the live stream');
+  await card1.getByText('Details').click();
+  must(await card1.getByText('Roll back if a check fails.').isVisible(), 'Details fold opens');
+  await pv.screenshot({ path: OUT + '/feed-request-1280.png' });
+  await card1.getByRole('button', { name: /Start work/ }).click();
+  await card1.locator('[data-settled=answered]').waitFor();
+  must((await card1.locator('[data-settled]').innerText()) === 'Answered from this browser · from the relay', 'settled by the relay at once: "from the relay"');
+  must((await card1.getByRole('button', { name: /Start work/ }).count()) === 0 && (await card1.locator('[data-chosen]').innerText()).trim() === 'Start work', 'the buttons go after the answer; the answer picked shows');
+  const in3 = await inboxOf(ws3);
+  const sAns = in3.find((m) => m.schema === 'orch.msg/2' && m.subtype === 'answer' && m.reply_to === rq1.id);
+  must(sAns && sAns.from === dv.j.phone_id && sAns.envelope && sAns.envelope.sig && sAns.via.by === 'browser' && sAns.answer.option === 'start', 'the workspace got the answer signed by the browser key: ' + JSON.stringify(sAns && sAns.envelope).slice(0, 80));
+  must(in3.some((m) => m.kind === 'state' && m.relay && m.state.of === rq1.id && m.state.where === 'browser'), 'the workspace got the relay state (where: browser)');
+  // the owner confirms with a higher rev: "from the relay" goes
+  await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, reply_to: rq1.id, kind: 'state', subtype: 'item', state: { of: rq1.id, value: 'answered', where: 'browser', by: 'human:' + dv.j.phone_id, rev: 2, at: nowZ() } });
+  await card1.locator('[data-settled]', { hasText: /^Answered from this browser$/ }).waitFor();
+  must(true, 'the owner confirmed: label without "from the relay"');
+  // a scripted phone with its own key answers the next request: the browser shows where
+  const ph = await pairPhone([ws3.id], 'Kim phone');
+  const rq2 = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'question', summary: 'Send the report to the team?', request: { options: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'Not yet' }], respondents: ['human:owner'], question_id: 'q2' } });
+  const card2 = pv.locator(`.qcard[data-item="${rq2.id}"]`);
+  await card2.getByRole('button', { name: 'Yes' }).waitFor();
+  const pa = await devSend(ph, { schema: 'orch.msg/2', id: rid('m_'), from: ph.id, to: ws3.id, chat: chatB, created_at: nowZ(), kind: 'message', subtype: 'answer', reply_to: rq2.id, summary: 'Yes', answer: { option: 'yes', label: 'Yes', client_id: crypto.randomUUID() } });
+  must(pa.s === 201, 'the phone answered ' + JSON.stringify(pa.j));
+  await card2.locator('[data-settled]', { hasText: 'Answered on the phone · from the relay' }).waitFor();
+  await card2.locator('[data-chosen]', { hasText: 'Yes' }).waitFor();
+  must((await card2.getByRole('button', { name: 'Yes' }).count()) === 0, 'answered on the phone: shown in the browser with the phone\'s answer, buttons gone');
+  // read marks: the browser sent its own (seen in the phone's feed); the dashboard's mark shows here
+  let bm = [];
+  for (let i = 0; i < 25 && !bm.some((m) => m.state.read_up_to === seqB); i++) {
+    await pv.waitForTimeout(200);
+    bm = (await devFeed(ph)).filter((m) => m.kind === 'state' && m.subtype === 'read' && m.chat === chatB && m.state.reader === 'human:' + dv.j.phone_id);
+  }
+  must(bm.some((m) => m.state.read_up_to === seqB && m.via.by === 'browser'), 'the browser sent its own read mark up to the last line: ' + JSON.stringify(bm.map((m) => m.state.read_up_to)));
+  await wsV2(ws3, { to: 'person', chat: chatB, kind: 'state', subtype: 'read', state: { reader: 'human:workspace', read_up_to: 2, at: nowZ() } });
+  await pv.locator('[data-read-mark]', { hasText: 'Read in the workspace' }).waitFor();
+  must(true, 'the dashboard read mark shows as "Read in the workspace"');
+  // a command from another workspace: Allow once / No / More… with the scope spelled out
+  const cmd = (title, task) => { const m = { to: ws3.id, chat: chatOf(mgmt.id, 't_cmdcmd'), kind: 'command', subtype: 'start_ticket', summary: 'Management asks to start: ' + title, command: { target: ws3.id, title, task, limits: { money: false } } }; m.command.params_sha256 = sha(canon({ subtype: m.subtype, target: ws3.id, chat: m.chat, title, task, limits: m.command.limits })); return m; };
+  const k1 = await wsV2(mgmt, cmd('Test the second server', 'Run the switch-over test on Friday.'));
+  await pv.locator('.b-row', { hasText: 'New message' }).click();
+  const kc = pv.locator(`.qcard[data-item="${k1.id}"]`);
+  await kc.getByRole('button', { name: 'Allow once' }).waitFor();
+  must(await kc.getByText('Run the switch-over test on Friday.').isVisible() && await kc.getByText('Spending money always asks you.').isVisible(), 'command card shows the full task and the money line');
+  await kc.locator('.x-more > summary').click();
+  const scopes = await kc.locator('.x-more-pop .btn').allInnerTexts();
+  must(scopes.length === 2 && /in this chat$/.test(scopes[0]) && /anywhere in Orch Dev$/.test(scopes[1]), 'More… names each Always scope: ' + scopes.join(' | '));
+  await pv.screenshot({ path: OUT + '/feed-command-1280.png' });
+  await pv.setViewportSize({ width: 1920, height: 1080 });
+  await pv.screenshot({ path: OUT + '/feed-command-1920.png' });
+  await pv.setViewportSize({ width: 390, height: 844 });
+  await pv.screenshot({ path: OUT + '/feed-command-390.png' });
+  await pv.setViewportSize({ width: 1280, height: 800 });
+  await kc.locator('.x-more-pop .btn').first().click();
+  await kc.locator('[data-settled=allowed]').waitFor();
+  must((await kc.locator('[data-settled]').innerText()) === 'Allowed from this browser · from the relay', 'Always in this chat: allowed by the relay at once');
+  await kc.locator('[data-chosen]', { hasText: 'Always, in this chat' }).waitFor();
+  const dec = (await inboxOf(ws3)).find((m) => m.subtype === 'decision' && m.reply_to === k1.id);
+  must(dec && dec.decision.choice === 'always' && dec.decision.grant.scope.of === 'chat' && dec.decision.grant.scope.chat === k1.chat && dec.envelope && dec.envelope.sig, 'the workspace got the signed Always with the chat scope');
+  must((await inboxOf(mgmt)).some((m) => m.kind === 'state' && m.relay && m.state.of === k1.id && m.state.value === 'allowed'), 'the sender of the command got the relay state');
+  const k2 = await wsV2(mgmt, cmd('Delete the old server', 'Remove the old machine.'));
+  const kc2 = pv.locator(`.qcard[data-item="${k2.id}"]`);
+  await kc2.getByRole('button', { name: 'No' }).click();
+  await kc2.locator('[data-settled]', { hasText: 'Not allowed from this browser · from the relay' }).waitFor();
+  must(true, 'No: not allowed, from the relay');
+  // nothing only in this tab: a reload shows the same labels from the relay
+  await pv.reload();
+  await pv.locator('.b-row', { hasText: 'New message' }).click();
+  await pv.locator(`.qcard[data-item="${k2.id}"] [data-settled=refused]`).waitFor();
+  await pv.getByText('Second server test').first().click();
+  await pv.locator(`.qcard[data-item="${rq2.id}"] [data-settled]`, { hasText: 'Answered on the phone' }).waitFor();
+  must(true, 'after a reload every label comes back from the relay');
+  await pv.setViewportSize({ width: 390, height: 844 });
+  await pv.screenshot({ path: OUT + '/feed-thread-390.png' });
+  await pv.locator('[data-back]').click();
+  await pv.screenshot({ path: OUT + '/feed-list-390.png' });
+  must(await pv.locator('#b-conn').getByText('Live').isVisible(), 'the connection state is in words at phone width too');
+  must(await pv.locator('.b-row', { hasText: 'Second server test' }).getByText('Answered on the phone').isVisible(), 'the list says the last question was answered, not the question again');
+  await pv.setViewportSize({ width: 1280, height: 800 });
+  // the same sign-in without its key (another profile copy): reads, and says how to answer
+  const pr = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, storageState: await pctx.storageState() })).newPage();
+  const rq3 = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'question', summary: 'Keep the logs?', request: { options: [{ id: 'keep', label: 'Keep' }, { id: 'drop', label: 'Delete' }], respondents: ['human:owner'] } });
+  await pr.goto(PUB + '/app');
+  await pr.getByText('Second server test').first().click();
+  const c3r = pr.locator(`.qcard[data-item="${rq3.id}"]`);
+  await c3r.getByText('To answer here, sign out and open a new invitation link in this browser.').waitFor();
+  must(await c3r.getByRole('button', { name: 'Keep' }).isDisabled(), 'a browser without its key reads but cannot answer, and says what to do');
+  await pr.context().close();
+  // sign out: the stream closes, the key is gone
+  await pv.locator('.b-me > summary').click();
+  await pv.locator('[data-signout]').click();
+  await pv.locator('[data-signout-yes]').click();
+  await pv.getByRole('heading', { name: 'You are signed out' }).waitFor();
+  must((await pv.evaluate(() => new Promise((ok) => { const r = indexedDB.open('orch.relay.keys', 1); r.onsuccess = () => { const q = r.result.transaction('k').objectStore('k').count(); q.onsuccess = () => ok(q.result); }; r.onerror = () => ok(-1); }))) === 0, 'sign-out removed the key');
+  await pctx.close();
+  globalThis.PG = page;
   // phone width
   const p2 = await (await browser.newContext({ viewport: { width: 390, height: 844 }, storageState: await ctx.storageState() })).newPage();
   await p2.goto(PUB + '/app');

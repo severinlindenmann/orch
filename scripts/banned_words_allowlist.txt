@@ -91,3 +91,8 @@ relay/tests/webhook_proof.rs
 relay/src/fanout.rs
 relay/src/feed.rs
 relay/tests/feed.rs
+# The relay browser app on the one feed (owner decision D4, 2 Dec 2026, message-standard.md §12.5, ORCH-2832): the
+# browser makes its own non-extractable key at pairing and signs its answers, decisions and read marks like a phone.
+relay/web/app.js
+relay/tests/browser-page/clickthrough.mjs
+relay/tests/browser.rs               # its D4 test builds the msgsig envelope (wire field `signed`)
