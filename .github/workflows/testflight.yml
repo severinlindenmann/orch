@@ -1,0 +1,88 @@
+name: testflight
+# ORCH-2951: the iPhone app to TestFlight, built on GitHub's Mac (owner rule: phone builds only on CI, never Xcode on
+# the helpers' Mac). It runs the same script as a hand upload, mobile/scripts/testflight.sh (archive, upload with the
+# App Store Connect API key, wait until the build is ready, add it to the beta group "Owner", set "What to test"),
+# see mobile/scripts/README-testflight.md.
+# Start it by hand: gh workflow run testflight.yml --ref develop -f what_to_test="New: ..."
+# or push a tag mobile-v<version> (e.g. mobile-v0.3.0): the tag's commit is built and uploaded.
+# Repository secrets it needs (Settings > Secrets and variables > Actions), values from the Proton Pass item
+# "orch ASC API key AuthKey_<key id>.p8": ASC_KEY_P8 (the whole .p8 file), ASC_KEY_ID, ASC_ISSUER_ID, ASC_TEAM_ID.
+# The key is written to the job's temp folder only for this run and removed at the end; it is never printed.
+on:
+  workflow_dispatch:
+    inputs:
+      what_to_test:
+        description: "the 'What to test' text testers see (empty: the branch and commit)"
+        type: string
+        default: ""
+  push:
+    tags:
+      - "mobile-v*"
+permissions:
+  contents: read
+concurrency:
+  group: testflight  # one upload at a time: the build number comes from App Store Connect's latest
+  cancel-in-progress: false
+jobs:
+  upload:
+    if: github.repository == 'severinlindenmann/orch'
+    # always GitHub's Mac, never a self-hosted runner: the job holds the App Store Connect key
+    runs-on: macos-latest
+    # archive and upload ~15-25 min, then testflight_asc.py waits up to ~40 min for Apple's processing
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+      - name: Install XcodeGen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+      - name: Put the App Store Connect key in place
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_TEAM_ID: ${{ secrets.ASC_TEAM_ID }}
+        run: |
+          set -eu
+          missing=""
+          for n in ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID ASC_TEAM_ID; do
+            eval "v=\${$n:-}"
+            [ -n "$v" ] || missing="$missing $n"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Add the repository secrets$missing (Settings > Secrets and variables > Actions), then run this again."
+            exit 1
+          fi
+          case "$ASC_KEY_ID" in *[!A-Z0-9]*) echo "::error::ASC_KEY_ID must be the 10-character key id, e.g. from the .p8 file name."; exit 1 ;; esac
+          dir="$RUNNER_TEMP/asc"
+          (umask 077 && mkdir -p "$dir" && printf '%s\n' "$ASC_KEY_P8" > "$dir/AuthKey_$ASC_KEY_ID.p8")
+          echo "ASC_KEY_PATH=$dir/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
+      - name: Archive, upload and hand the build to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_TEAM_ID: ${{ secrets.ASC_TEAM_ID }}
+          WHAT_TO_TEST: ${{ inputs.what_to_test }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -eu
+          notes="$RUNNER_TEMP/what-to-test.txt"
+          if [ -n "${WHAT_TO_TEST:-}" ]; then
+            printf '%s\n' "$WHAT_TO_TEST" > "$notes"
+          else
+            printf 'orch %s (%s)\n' "$REF_NAME" "$(git rev-parse --short=8 HEAD)" > "$notes"
+          fi
+          export ORCH_REPO="$GITHUB_WORKSPACE" TF_WORKTREE="$RUNNER_TEMP/tf-worktree" TMPDIR="$RUNNER_TEMP"
+          sh mobile/scripts/testflight.sh "$GITHUB_SHA" "$notes"
+      - name: Keep the archive and export logs of a red run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testflight-logs
+          path: ${{ runner.temp }}/tf-*/*.log
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"
