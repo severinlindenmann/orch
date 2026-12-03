@@ -92,6 +92,21 @@ def from_ws(e, ph, wid):
     return [it["message"] for it in listing(e, ph, limit=100)["items"] if it["message"]["from"] == wid]
 
 
+def feed_from(e, ph, wid):
+    """The orch.msg/2 items workspace `wid` sent into this phone's feed (`GET /v1/feed`, relay-api.md "Relay fan-out"),
+    oldest first. Since the cut-over (ORCH-2836) a workspace's text to a phone goes once to `person` and lives here,
+    not in the old `/v1/phone/messages` view."""
+    out, after = [], ""
+    while True:
+        r = ph_call(e, ph, "GET", "/v1/feed?limit=200" + (f"&after={after}" if after else ""))
+        check(r.status == 200, f"feed: {r}")
+        j = r.json()
+        out += [it["message"] for it in j["items"] if it["message"].get("from") == wid]
+        if not j.get("more") or not j.get("next"):
+            return out
+        after = j["next"]
+
+
 @scenario("V3-P1", local_only=True)
 def p1(e):
     """General: a phone text marked General (sent twice with the same client id) is one message, no ticket is made for
@@ -283,7 +298,10 @@ def p6(e):
     # a workspace text with a speak hint
     t = e.orchj("Pilatus", "ticket", "new", "V3-P6 speech")["id"]
     e.orch("Pilatus", "relay", "send", ph[0], "Read this out loud, please.", "--ticket", t, "--speak")
-    mid = from_ws(e, ph, ws)[0]["id"]
+    # since the cut-over the text is one item to `person` in the phone's feed; read-aloud finds it there (ORCH-2836)
+    said = [m for m in feed_from(e, ph, ws) if m.get("kind") == "message" and (m.get("body") or {}).get("speak")]
+    check(said and said[-1]["summary"].startswith("Read this out loud"), f"the speak text is not in the feed: {said}")
+    mid = said[-1]["id"]
     g = ph_call(e, ph, "GET", f"/v1/phone/speech/{mid}")
     check(g.status == 503 and g.json()["error"] == "tts_off", f"no key: {g.status} {g.text}")
     check(ph_call(e, ph, "GET", f"/v1/phone/speech/{mid}?lang=fr").status == 422, "lang fr accepted")
@@ -330,7 +348,8 @@ def p7(e):
     ph_call(e, ph, "PATCH", f"/v1/phone/workspaces/{home}", {"muted_until": "forever"})
     e.orch("Home", "relay", "refresh")
     e.orch("Home", "relay", "send", ph[0], "text while muted")
-    check(any(x["body"].get("text") == "text while muted" for x in from_ws(e, ph, home)), "muted text not stored")
+    # mute skips only the push (relay-api.md "Muted"): the text is still stored, in the feed since the cut-over
+    check(any(x.get("summary") == "text while muted" for x in feed_from(e, ph, home)), "muted text not stored")
     check(ph_call(e, ph, "PATCH", f"/v1/phone/workspaces/{home}", {"muted_until": None}).json()["muted_until"] is None, "unmute")
     check(ph_call(e, ph, "PATCH", "/v1/phone/workspaces/ws_unknown0000", {"muted_until": None}).status == 404, "mute unknown")
     # remove
