@@ -24,7 +24,7 @@ from . import people, runfiles
 from .data import forget_static, publish_connected, run_orch
 from .look import LOOK_OPS
 from .look import forget as look_forget
-from .mobile import MOBILE_OPS, MOBILE_REQUIRED_ADDONS
+from .mobile import MOBILE_OPS, MOBILE_REQUIRED_ADDONS, MOBILE_STDIN_OPS
 
 _run = subprocess.run  # tests patch this name, never the global subprocess.run (other threads use that)
 try:
@@ -2079,8 +2079,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         return app_env_set(root, orch_bin, args, session)
     if op == "link.connect":  # the admin's whole text, pasted on the Publish page: on stdin only (RP2)
         return publish_connect(root, orch_bin, args, session)
-    if op == "relay.connect":  # Settings > Relay paste (ORCH-1693): on stdin only, like publish (ORCH-2748)
-        return paste_connect(root, orch_bin, args, session, "relay", "line")
+    if op in MOBILE_STDIN_OPS:  # a pasted text that carries a token: on stdin only, like publish (ORCH-2748)
+        return MOBILE_STDIN_OPS[op](root, orch_bin, args, session)
     if op in ("person.set", "person.add"):  # "You: <name>": a name only, kept here, nothing runs
         if not isinstance(args, dict):
             raise BadRequest("The arguments must be an object.")
@@ -2534,8 +2534,8 @@ def app_env_set(root: Path, orch_bin: str | None, args, session: bool) -> tuple[
 PUBLISH_PASTE_MAX = 8192
 
 
-# The relay paste box in Settings (ORCH-1693) takes the same road since ORCH-2748: before, its token went into the
-# argv of `orch relay connect` and so into the process list.
+# The other paste box in Settings (mobile.py) takes the same road since ORCH-2748: before, its token went into an
+# argv and so into the process list.
 def publish_connect(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:
     return paste_connect(root, orch_bin, args, session, "publish", "text")
 

@@ -176,6 +176,15 @@ def _contact_withdraw(a):
     return ["relay", "contacts", "withdraw"], [], [_contact_peer(a.get("peer"))]
 
 
+# Settings > Relay paste box (ORCH-1693): the admin's whole text goes on stdin to `orch relay connect --paste`,
+# the same path as the terminal (ORCH-2748: the token is never in an argv, so never in the process list).
+def _relay_connect(root, orch_bin, args, session):
+    return _actions().paste_connect(root, orch_bin, args, session, "relay", "line")
+
+
+MOBILE_STDIN_OPS = {"relay.connect": _relay_connect}
+
+
 MOBILE_OPS = {
     "group.say": _group_say,
     "group.share": _group_share,
