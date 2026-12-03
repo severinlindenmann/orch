@@ -329,6 +329,28 @@ def test_failure_text_reads_the_tool_error_or_the_last_line():
     assert runs.failure_text(3, "") == "exit code 3"
 
 
+def test_failure_text_reads_an_error_event_of_a_json_stream():
+    """ORCH-2946: a tool whose stream ends in an error event (no `is_error` result) is read by that event,
+    not by a plain line printed before the stream started."""
+    msg = (
+        "You’ve hit your usage limit. Visit https://example.invalid/usage or try again at "
+        "Dec 10th, 2026 8:58 AM."
+    )
+    out = "\n".join(
+        [
+            "Reading additional input from stdin...",
+            '{"type":"thread.started","thread_id":"01a2"}',
+            '{"type":"turn.started"}',
+            json.dumps({"type": "error", "message": msg}),
+            json.dumps({"type": "turn.failed", "error": {"message": msg}}),
+        ]
+    )
+    assert runs.failure_text(1, out) == msg[:200]
+    only_event = '{"type":"turn.started"}\n' + json.dumps({"type": "error", "message": "Not logged in"})
+    assert runs.failure_text(1, only_event) == "Not logged in"
+    assert runs.failure_text(0, '{"type":"turn.completed"}') is None  # a normal end stays no failure
+
+
 def test_a_continued_conversation_counts_as_used_now(proj, run, tmp_path, monkeypatch):
     _fake_claude(tmp_path, monkeypatch, resume_works=True)
     config.set_key(proj, "workspace", "agent", "claude")
