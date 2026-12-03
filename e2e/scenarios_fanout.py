@@ -323,7 +323,7 @@ class Fan:
         out = {"inbox before the pass": getattr(self, "pre_inbox", None)}
         out |= {p.name: p.read_text()[-600:] for p in sorted(run.glob("*.json")) if p.name in ("item-state.json", "serves.json")}
         for args in (("relay", "inbox"), ("relay", "status"), ("relay", "contacts", "refused")):
-            rc, o, err = e.orch(P, *args, ok=False)
+            _, o, err = e.orch(P, *args, ok=False)
             out[" ".join(args)] = (o + err)[-900:]
         notes = []
         for p in sorted((e.ws(P) / ".orch/diag").glob("*.jsonl")):
@@ -358,7 +358,7 @@ def msg_i(e):
     ph = f.phone("phone")
     sub = f.subscriber()
     dash = Dashboard(e, f.P)
-    bid, link = f.invite_browser("browser")
+    _, link = f.invite_browser("browser")
     title = "I1 order seed trays"
     b = Browser(e, "see", link, title, "which tray size", "Large trays")
     b.step("signed_in", 120)  # a device sees what was stored since it paired (§12.2)

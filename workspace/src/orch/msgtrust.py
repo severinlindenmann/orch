@@ -676,10 +676,10 @@ def _fanout_v2(root: Path, m: dict, env) -> str | None:
     cannot read. Only when the relay serves §12 (else None: the v1 gate decides, as before):
 
     - a device's signed write: its `envelope` is the device's own signature (purpose `msg`) over the message
-      itself (relay-api.md "Device signature"), not a workspace's v1 envelope. An answer or decision goes on
-      with its envelope intact to the owner's re-check (§12.3: checked against the device key a person accepted
-      here before anything is used; a failed check is told to every device). Any other write is checked here
-      the same way and refused when it fails.
+      itself (relay-api.md "Device signature"), not a workspace's v1 envelope. An answer or decision goes
+      on with its envelope intact to the owner's re-check (§12.3: checked against the device key a person
+      accepted here before anything is used; a failed check is told to every device). Any other write is
+      checked here the same way and refused when it fails.
     - a `state` `item` the relay wrote itself (`relay: {settled}`, D1) about an item this workspace owns: the
       relay is its author, like RELAY_MADE_TYPES; no sender may write `relay` (the relay refuses it). It only
       shows "· from the relay" until this workspace's own state replaces it.

@@ -3987,11 +3987,15 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         pending,
         # earlier pulls first, then this pull in the relay's order (created_at has 1 s resolution: ties
         # must not be broken by the random id)
-        # a state the relay wrote itself (§12.3) before the device write it settled, though the relay stored the
-        # write first: the owner's own state then goes above the relay's rev
+        # a state the relay wrote itself (§12.3) before the device write it settled, though the relay
+        # stored the write first: the owner's own state then goes above the relay's rev
         key=lambda m: (
             m["id"] in arrival,
-            not (m.get("schema") == "orch.msg/2" and m.get("kind") == "state" and isinstance(m.get("relay"), dict)),
+            not (
+                m.get("schema") == "orch.msg/2"
+                and m.get("kind") == "state"
+                and isinstance(m.get("relay"), dict)
+            ),
             arrival.get(m["id"], 0),
             str(m.get("created_at")),
             m["id"],
