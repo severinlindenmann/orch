@@ -198,13 +198,19 @@ struct ConversationInfoView: View {
         }.padding(.horizontal, 14).padding(.vertical, 10).accessibilityElement(children: .combine)
     }
 
-    /// "Who may do what here": until the relay lists Always-allows (ORCH-2536), every workspace asks before it starts,
-    /// and spending money always asks (message standard §5.5, §5.6).
+    /// "Who may do what here" (message standard §5.5, §9; ORCH-2600): every Always this workspace told its phones that
+    /// counts in this chat, each with Take back; the other members ask first; spending money always asks (§5.6).
     @ViewBuilder private var whoMaySection: some View {
+        let grants = model.v2.grants(for: conversation.workspace, ticket: conversation.ticket)
+        let withGrant = Set(grants.map(\.sender))
         VStack(alignment: .leading, spacing: 8) {
             Text("Who may do what here").themeFont(15).foregroundStyle(Theme.muted).padding(.leading, 12).accessibilityAddTraits(.isHeader)
             VStack(spacing: 0) {
-                ForEach(members) { m in
+                ForEach(grants) { g in
+                    grantRow(g)
+                    Rectangle().fill(Theme.border).frame(height: 0.5).padding(.leading, 54)
+                }
+                ForEach(members.filter { !withGrant.contains($0.id) }) { m in
                     HStack(spacing: 12) {
                         WorkspaceBadge(name: m.name, icon: model.workspace(m.id)?.icon, color: model.workspace(m.id)?.color, size: 28)
                         (Text(m.name).fontWeight(.semibold) + Text(" asks you before it starts something here, unless you answered Always").foregroundColor(Theme.muted))
@@ -220,6 +226,30 @@ struct ConversationInfoView: View {
                 }.padding(.horizontal, 14).padding(.vertical, 12).accessibilityElement(children: .combine)
             }.background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
         }.accessibilityElement(children: .contain).accessibilityIdentifier("info-who-may")
+    }
+
+    /// One Always: "Reports may make tickets anywhere in this workspace without asking" · Take back.
+    private func grantRow(_ g: GrantItem) -> some View {
+        let name = model.senderName(g.sender)
+        let taking = model.v2Pending[g.id] != nil
+        return HStack(spacing: 12) {
+            if g.sender.hasPrefix("ph_") {
+                Image(systemName: "iphone").themeFont(13).frame(width: 28, height: 28).background(Theme.surface3, in: Circle()).accessibilityHidden(true)
+            } else {
+                WorkspaceBadge(name: name, icon: model.workspace(g.sender)?.icon, color: model.workspace(g.sender)?.color, size: 28)
+            }
+            Text(V2Words.grantLine(g, senderName: name)).themeFont(15).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("grant-line-\(g.id)")
+            Spacer(minLength: 4)
+            if taking {
+                Text("Taking back…").themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("grant-taking-\(g.id)")
+            } else {
+                Button("Take back") { Task { await model.takeBack(g) } }
+                    .themeFont(15, .semibold).foregroundStyle(Theme.brand).frame(minHeight: 44)
+                    .buttonStyle(.plain).accessibilityIdentifier("grant-take-back-\(g.id)")
+                    .accessibilityLabel("Take back: \(V2Words.grantLine(g, senderName: name))")
+            }
+        }.padding(.horizontal, 14).padding(.vertical, 8).accessibilityElement(children: .contain)
     }
 
     @ViewBuilder private var resultsSection: some View {
