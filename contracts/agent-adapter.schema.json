@@ -63,6 +63,18 @@
             "spend": { "enum": ["result-cost", "turn-tokens"], "description": "Where the tool's own output says what a step cost: result-cost = total_cost_usd of the last result line; turn-tokens = tokens of turn.completed lines (no dollars)." }
           }
         },
+        "gateway": {
+          "type": "object", "additionalProperties": false, "required": ["url_env", "token_env"],
+          "description": "How a start through a model gateway (an Anthropic-compatible address and its token, kept as one json key in the key store: workspace/src/orch/gateway.py) is handed to this tool's process only. Never a value: the names of the tool's own settings.",
+          "properties": {
+            "url_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "description": "The tool's setting for the gateway's base address." },
+            "token_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "description": "The tool's setting for the gateway's token (sent as a bearer token)." },
+            "models_env": { "type": "object", "propertyNames": { "enum": ["opus", "sonnet", "haiku"] }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "description": "The tool's setting for the gateway's name of each of orch's models." },
+            "headers_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "description": "The tool's setting for extra headers (one `Name: value` per line)." },
+            "set": { "type": "object", "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "additionalProperties": { "type": "string" }, "description": "Plain settings for the tool's process on a gateway start." },
+            "drop": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "description": "Sign-in and gateway variables removed from the tool's process, so the picked gateway is the only one." }
+          }
+        },
         "store_args": {
           "type": "object", "additionalProperties": false, "required": ["after", "args"],
           "description": "Optional, built-in adapters only (orch ignores it elsewhere). For a tool sandboxed to its working folder: when the agent works in a separate copy of the project, `--add-dir <workspace>/.orch` is inserted into the oneshot argv after the template word `after`, so the workspace's own store stays writable. Nothing else is allowed here: exactly `--add-dir` and `{store}` once.",

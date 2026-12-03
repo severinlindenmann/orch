@@ -69,6 +69,8 @@ struct AddToChatSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var busy: String?
     @State private var asked: String?
+    @State private var added: String?
+    @State private var refused: String?
     @State private var failed = false
 
     var body: some View {
@@ -91,7 +93,12 @@ struct AddToChatSheet: View {
                 Text(TeamChatRules.shareNotice + " " + TeamChatRules.removeNotice)
                     .themeFont(13).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("team-add-notice")
-                if let asked {
+                if let added {
+                    // ORCH-2814: the outcome, not only "asked"
+                    Text("\(added) is in this chat now.")
+                        .themeFont(15).foregroundStyle(Theme.text).accessibilityIdentifier("team-add-asked")
+                    Button("Done") { dismiss() }.buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("team-add-done")
+                } else if let asked {
                     Text("Asked \(workspaceName) to add \(asked). It shows here once it joined.")
                         .themeFont(15).foregroundStyle(Theme.text).accessibilityIdentifier("team-add-asked")
                     Button("Done") { dismiss() }.buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("team-add-done")
@@ -103,7 +110,11 @@ struct AddToChatSheet: View {
                         ForEach(candidates) { ws in row(ws, waiting: waiting.contains(ws.id)) }
                     }.background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                 }
-                if failed, let line = model.message {
+                if let refused {
+                    // the ticket's workspace said why it could not add it, with what to do; the row can be picked again
+                    Text(refused).themeFont(13).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("team-add-refused")
+                } else if failed, let line = model.message {
                     Text(line).themeFont(13).foregroundStyle(Theme.warn).accessibilityIdentifier("team-add-error")
                 }
             }.padding(18)
@@ -119,15 +130,23 @@ struct AddToChatSheet: View {
             WorkspaceBadge(name: name, icon: ws.icon, color: ws.color, size: 34).accessibilityHidden(true)
             Text(name).themeFont(15).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 8)
-            if waiting {
-                Text("Adding…").themeFont(13).foregroundStyle(Theme.muted)
+            if waiting || busy == ws.id {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Adding…").themeFont(13).foregroundStyle(Theme.muted)
+                }.accessibilityElement(children: .combine).accessibilityIdentifier("team-add-adding-\(ws.id)")
             } else {
                 Button {
-                    busy = ws.id
+                    busy = ws.id; refused = nil; failed = false
                     Task {
-                        let ok = await model.addToTicketChat(workspace: workspace, ticket: ticket, add: ws)
+                        let outcome = await model.addToTicketChat(workspace: workspace, ticket: ticket, add: ws)
                         busy = nil
-                        if ok { asked = name } else { failed = true }
+                        switch outcome {
+                        case .added: added = name
+                        case .refused(let why): refused = why
+                        case .asked: asked = name
+                        case nil: failed = true
+                        }
                     }
                 } label: {
                     Text("Add").themeFont(15, .semibold).foregroundStyle(Theme.onBrand)

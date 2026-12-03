@@ -5,9 +5,11 @@
    Moving: drag, ⋯ menu Move to / up / down, Waiting asks "Wait until when?", Undo toast. */
 (() => {
   const D = window.D576, OPEN = '../ticket/ticket-working.html';
-  const ORDER = ['needs', 'check', 'working', 'waiting', 'todo', 'backlog', 'done', 'wontdo'];
+  // ORCH-2581: ?shelf=ongoing shows the two Ongoing rows instead of the work rows
+  const SHELF = new URLSearchParams(location.search).get('shelf') === 'ongoing';
+  const ORDER = SHELF ? ['repeating', 'kept'] : ['needs', 'check', 'working', 'waiting', 'todo', 'backlog', 'done', 'wontdo'];
   // The product's row ids (data-status) for the mockup's lanes.
-  const STATUS = { needs: 'waiting', check: 'review', working: 'active', waiting: 'blocked', todo: 'ready', backlog: 'open', done: 'done', wontdo: 'dropped' };
+  const STATUS = { needs: 'waiting', check: 'review', working: 'active', waiting: 'blocked', todo: 'ready', backlog: 'open', done: 'done', wontdo: 'dropped', repeating: 'repeating', kept: 'kept' };
   // O-14 D (28 Nov): Top tickets only (off at first, top=1 in the address): tickets that are part of no other ticket
   const st = { q: '', open: {}, unfold: {}, more: {}, hl: null, only: null, top: new URLSearchParams(location.search).get('top') === '1' };
   const root = document.getElementById('rows');
@@ -53,6 +55,7 @@
   function signal(t) {
     // O-15 C / O-16 C (28 Nov): no button on a card; the state is one word here and the icon top right
     if (t.q) return '<span class="tile-sig warn">Question</span>';
+    if (t.line) return `<span class="tile-sig">${esc(t.line)}</span>`;  // ORCH-2581: how often, Paused or Kept open
     if (t.act) return '<span class="tile-sig">Result</span>';
     if (t.due) return `<span class="tile-sig warn">${esc(t.due)}</span>`;
     if (t.helper) return `<span class="tile-sig${t.helper.kind === 'stuck' ? ' bad' : ''}">${esc(t.helper.text)}</span>`;
@@ -66,16 +69,21 @@
     return '';
   }
   // O-16 C: the card's state as an icon in its top right corner, with its word for a screen reader and on hover
-  const STATE = { needs: ['needs', 'Question'], check: ['check', 'Result'], working: ['working', 'Working'], waiting: ['todo', 'Waiting'], todo: ['todo', 'To do'], backlog: ['todo', 'Backlog'], done: ['done', 'Done'], wontdo: ['todo', "Won't do"] };
+  const STATE = { needs: ['needs', 'Question'], check: ['check', 'Result'], working: ['working', 'Working'], waiting: ['todo', 'Waiting'], todo: ['todo', 'To do'], backlog: ['todo', 'Backlog'], done: ['done', 'Done'], wontdo: ['todo', "Won't do"], repeating: ['todo', 'Repeating'], kept: ['todo', 'Kept open'] };
   function stateIcon(t) {
     const [look, word] = t.helper?.kind === 'stuck' ? ['needs', 'Blocked'] : t.q ? STATE.needs : STATE[t.lane] || STATE.todo;
     const svg = window.UI?.statusIcon ? window.UI.statusIcon(look).outerHTML : '';
     return `<span class="nowrap" role="img" title="${word}" aria-label="${word}" data-state="${look}">${svg}</span>`;
   }
+  // ORCH-2581: Keep open puts a work ticket in Ongoing; a kept one offers Stop keeping open; a repeat has neither
+  const keepItem = t => t.lane === 'kept' ? `<button class="menu-item" type="button" role="menuitem" onclick="UI.toast('Moved to Work in this preview.')">Stop keeping open</button>`
+    : ['repeating', 'done', 'wontdo'].includes(t.lane) ? '' : `<button class="menu-item" type="button" role="menuitem" onclick="UI.toast('Moved to Ongoing in this preview.')">Keep open</button>`;
   function menuItems(t) {
+    if (SHELF) return `<a class="menu-item" role="menuitem" href="${OPEN}">Open ticket</a>` + keepItem(t);
     const same = D.t.filter(x => x.lane === t.lane), i = same.indexOf(t);
     return (['todo','backlog'].includes(t.lane) ? `<div role="group" aria-label="Start helper"><p class="meta">Helper time and cost not known.</p><button class="btn outline sm" type="button" onclick="UI.toast('Helper started in this preview.')">Start helper</button></div>` : '') + `<a class="menu-item" role="menuitem" href="${OPEN}">Open ticket</a><div class="sep"></div><p class="eyebrow">Move to</p>` +
       ORDER.filter(id => id !== 'needs').map(id => `<button class="menu-item" type="button" role="menuitemradio" aria-checked="${t.lane === id}" data-to="${id}" ${t.lane === id ? 'disabled' : ''}>${esc(lane(id).name)}${t.lane === id ? ' ✓' : ''}</button>`).join('') +
+      keepItem(t) +
       `<div class="sep"></div>` + (i > 0 ? `<button class="menu-item" type="button" role="menuitem" data-step="-1">Move up</button>` : '') + (i < same.length - 1 ? `<button class="menu-item" type="button" role="menuitem" data-step="1">Move down</button>` : '');
   }
   function tile(t, l) {
@@ -86,7 +94,7 @@
     const subs = open ? `<div class="tile-parts">${parts.map(s => `<a class="tile-part" href="${OPEN}" title="${esc(s.k + ' ' + s.title)}">${dot(lane(s.lane))}<span class="key">${s.k}</span><span class="grow tile-part-title">${esc(s.title)}${s.deep ? ` <span class="meta">+${s.deep}</span>` : ''}</span><span class="meta">${esc(lane(s.lane).name)}</span></a>`).join('')}<button class="tile-link" type="button" data-fam="${t.k}">Show them on the board</button></div>` : '';
     const tasks = t.kind && parts.length ? partsBar(t, parts, open) : t.tasks[1] ? `<span class="tile-num">${t.tasks[0]}/${t.tasks[1]} tasks</span>` : '';
     const fam = p && !(st.hl && st.hl.root === p.k) ? `<button class="tile-part-of tile-link" type="button" data-scope="${p.k}" data-focus="${t.k}" title="Part of ${esc(p.k + ' ' + p.title)}. Show all its parts">Part of: ${esc(p.title)}</button>` : '';
-    return `<article class="ticket-tile${st.hl && st.hl.focus === t.k ? ' tile-mark' : ''}" data-ticket="${t.k}" style="--c:${t.q ? 'var(--needs-you)' : tone(l)}" ${phone() ? '' : 'draggable="true"'}>
+    return `<article class="ticket-tile${st.hl && st.hl.focus === t.k ? ' tile-mark' : ''}" data-ticket="${t.k}" style="--c:${t.q ? 'var(--needs-you)' : tone(l)}" ${phone() || SHELF ? '' : 'draggable="true"'}>
       <div class="row"><h3 class="tile-title grow"><span class="truncate">${t.kind ? `<span class="kind-tag" data-kind="${t.kind}">${KIND[t.kind]}</span>` : ''}<a href="${OPEN}" title="${esc(t.k + ' · ' + t.title + ' · changed ' + t.age)}"><span class="key">${t.k}</span>${esc(t.title)}</a></span></h3>${addon}${stateIcon(t)}</div>
       <div class="tile-foot">${tasks}${late(t)}${signal(t)}${fam}<span class="grow"></span><details class="menu" data-menu="${t.k}"><summary class="tile-icon move-button" aria-label="Move ${esc(t.k)} to another row">${ic('more')}</summary><div class="menu-pop" role="menu">${menuItems(t)}</div></details></div>${subs}
     </article>`;
@@ -132,6 +140,7 @@
     return `<div class="scope-bar" role="status"><div class="grow">${st.hl.up || ''}<p class="scope-title">${st.hl.html}</p><p class="meta">${st.hl.count ? st.hl.count(n.length) + ' · ' : ''}${where}</p></div>` +
       `<button class="btn outline sm" type="button" data-clear>Back to all tickets</button></div>`;
   }
+  document.querySelectorAll('[data-shelf]').forEach(a => { if ((a.dataset.shelf === 'ongoing') === SHELF) a.setAttribute('aria-current', 'page'); });
   const draw = () => { root.innerHTML = banner() + `<div class="status-rows-track" title="Drag a tile to another row, or use its ⋯ menu">${ORDER.map(row).join('')}</div>`; };
   const short = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
   const tag = x => `<span class="key">${x.k}</span>`;

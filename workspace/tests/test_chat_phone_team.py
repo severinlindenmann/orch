@@ -77,3 +77,44 @@ def test_add_works_on_a_reply_to_a_group_copy_too(proj, run, rel, host):
     m["reply_to"] = copy
     inbox(run, rel, m)
     assert cg._is_member(proj, host, BANK)
+
+
+def _notes_to_phone(rel, mid_):
+    return [
+        m
+        for m in rel.sent
+        if m.get("to") == PHONE
+        and m.get("reply_to") == mid_
+        and (m["body"].get("update") or {}).get("kind") == "note"
+    ]
+
+
+def test_an_add_that_worked_needs_no_note(proj, run, rel, host):
+    """ORCH-2814: the phones hear it through the group's member_added (one line in the chat, not two)."""
+    m = team_text(host, HOME, i=11)
+    inbox(run, rel, m)
+    assert not _notes_to_phone(rel, m["id"])
+    added = [x for x in rel.sent if (x["body"].get("group_event") or {}).get("kind") == "member_added"]
+    assert "phones" in {x["to"] for x in added}
+
+
+def test_the_phone_hears_why_a_workspace_could_not_be_added(proj, run, rel, host):
+    """ORCH-2814: before, a refusal stayed in this workspace's history and the phone showed "Adding…"."""
+    m = team_text(host, "ws_stranger01", i=12)
+    inbox(run, rel, m)
+    notes = _notes_to_phone(rel, m["id"])
+    assert len(notes) == 1 and notes[0]["ticket"] == host
+    text = notes[0]["body"]["text"]
+    assert text.startswith("Could not add ") and "Ask the admin" in text
+    all_contract_clean(rel)
+    rel.sent.clear()
+    inbox(run, rel, team_text(host, "ws_stranger01", i=12))  # the same text again: told once
+    assert not _notes_to_phone(rel, m["id"])
+
+
+def test_the_phone_hears_when_the_workspace_is_already_in(proj, run, rel, host):
+    inbox(run, rel, team_text(host, HOME, i=13))
+    m = team_text(host, HOME, i=14)
+    inbox(run, rel, m)
+    notes = _notes_to_phone(rel, m["id"])
+    assert len(notes) == 1 and "already in this chat" in notes[0]["body"]["text"]

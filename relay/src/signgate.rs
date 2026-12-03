@@ -282,6 +282,88 @@ pub fn check(c: &Connection, me: &str, msg: &mut Value) -> Res<Gate> {
     })
 }
 
+/// What the gate decided for one `orch.msg/2` message from a workspace (ORCH-2743).
+pub struct V2Check {
+    /// The same signed bytes again: answer 200 duplicate, store nothing.
+    pub duplicate: bool,
+    envelope: Option<Value>,
+    digest: Option<String>,
+}
+
+impl V2Check {
+    /// Hand the envelope on with the message stored as v2 (unchanged, like v1). A v1 translation is not what
+    /// was signed and goes on without it.
+    pub fn attach(&self, m: &mut Value) {
+        if let Some(env) = &self.envelope {
+            m["envelope"] = env.clone();
+        }
+    }
+
+    /// Insert the row and, when it came signed, the digest of its signed bytes (the replay check), both or
+    /// neither.
+    pub fn store(
+        &self,
+        c: &Connection,
+        key: &crate::crypto::Key,
+        row: &Value,
+        digest: &str,
+    ) -> Res<()> {
+        let Some(sd) = &self.digest else {
+            crate::store::insert_message(c, key, row, digest)?;
+            return Ok(());
+        };
+        let id = row["id"].as_str().unwrap_or("");
+        c.execute_batch("SAVEPOINT signed_insert")?;
+        let r = crate::store::insert_message(c, key, row, digest).and_then(|_| mark(c, id, sd));
+        match r {
+            Ok(()) => c.execute_batch("RELEASE signed_insert")?,
+            Err(e) => {
+                let _ = c.execute_batch("ROLLBACK TO signed_insert; RELEASE signed_insert");
+                return Err(e.into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The gate for an `orch.msg/2` message from the workspace `me` (ORCH-2743): take its `envelope` out and check
+/// it. Without one: refused while signed messages only is on (`missing_signature`), else the old path. With
+/// one: the signed bytes must verify with `me`'s registered key and say exactly the rest of `msg`, field for
+/// field and type for type (`signed_mismatch` otherwise); the caller then runs the v2 rules on `msg`.
+pub fn check_v2(c: &Connection, me: &str, msg: &mut Value) -> Res<V2Check> {
+    let plain = V2Check {
+        duplicate: false,
+        envelope: None,
+        digest: None,
+    };
+    let env = msg.as_object_mut().and_then(|o| o.remove("envelope"));
+    let Some(env) = env else {
+        if require_signed(c)? {
+            return Err(refused(SigError::MissingSignature));
+        }
+        return Ok(plain);
+    };
+    let key = usable_key(c, me)?;
+    let read_err = std::cell::RefCell::new(None);
+    let lookup = |id: &str| -> Option<String> { crate::msgsig::stored_digest(c, id, &read_err) };
+    let (outcome, v) = msgsig::relay_check_v2(&env, me, &[key], lookup).map_err(refused)?;
+    if let Some(e) = read_err.into_inner() {
+        return Err(e.into());
+    }
+    if *msg != Value::Object(v.msg) {
+        return Err(sig_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "signed_mismatch",
+            "The message says something other than its signed bytes.",
+        ));
+    }
+    Ok(V2Check {
+        duplicate: outcome == RelayOutcome::Duplicate,
+        envelope: Some(env),
+        digest: Some(hex::encode(Sha256::digest(&v.signed))),
+    })
+}
+
 /// Every signed file must be the blob the relay holds: same size and hash.
 fn check_files(c: &Connection, m: &Map<String, Value>) -> Res<()> {
     for f in m

@@ -428,14 +428,13 @@ async fn post_message_v2(
         if msg["from"].as_str() != Some(&me) {
             return Err(forbidden("`from` must be the authenticated workspace."));
         }
-        if msg.get("envelope").is_some() {
-            return Err(invalid(
-                "An orch.msg/2 message with an envelope is not taken yet. Send it without, or as orch.msg/1.",
-            ));
-        }
-        // with "envelopes only" on (relay-api.md), a message without one is refused as for v1
-        crate::signgate::check(&c, &me, &mut msg)?;
+        // with an envelope: checked like v1 and handed on (ORCH-2743, msgsig.md); with "envelopes only" on,
+        // a message without one is refused as for v1
+        let chk = crate::signgate::check_v2(&c, &me, &mut msg)?;
         let id = msg["id"].as_str().unwrap_or("").to_string();
+        if chk.duplicate {
+            return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
+        }
         let digest = sha256_hex(&serde_json::to_vec(&msg).unwrap());
         let old: Option<(String, String)> = c
             .query_row(
@@ -455,7 +454,7 @@ async fn post_message_v2(
         // message-standard.md §12: to `person` or a group chat, stored once and fanned out (feed.rs)
         let to = msg["to"].as_str().unwrap_or("");
         if to == "person" || crate::fanout::is_chat(to) {
-            let m = crate::feed::accept_ws(&c, &app.key, &me, msg, &digest)?;
+            let m = crate::feed::accept_ws(&c, &app.key, &me, msg, &digest, &chk)?;
             drop(c);
             app.notify.notify_waiters();
             if m.get("kept") == Some(&Value::Bool(true)) {
@@ -464,8 +463,9 @@ async fn post_message_v2(
             return Ok((StatusCode::CREATED, Json(json!({"id": m["id"]}))));
         }
         match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
-            crate::msgv2::Out::V2(m) => {
-                store::insert_message(&c, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
+            crate::msgv2::Out::V2(mut m) => {
+                chk.attach(&mut m);
+                chk.store(&c, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
                 crate::feed::after_old_store(&c, &app.key, &m)?;
                 // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
                 match crate::msgv2::push_form(&m) {
@@ -477,7 +477,7 @@ async fn post_message_v2(
                 rules::validate_schema(&v1).map_err(invalid)?;
                 rules::check_update_title(&v1).map_err(invalid)?;
                 let stored = rules::authorize(&c, &app.key, &me, v1)?;
-                store::insert_message(&c, &app.key, &stored, &digest)?;
+                chk.store(&c, &app.key, &stored, &digest)?; // a translation goes on without the envelope
                 let push = pushed(&stored);
                 (stored, push)
             }

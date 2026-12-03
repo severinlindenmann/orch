@@ -71,6 +71,21 @@ def _api(root: Path, method: str, path: str, body=None, timeout: float = 60, nam
             scan_outgoing(root, body, "request")
         else:
             raise Refused("orch can only send text or a file here, so nothing was sent.")
+    return _call(root, method, path, body, timeout)
+
+
+def post_v2(root: Path, msg: dict):
+    """Post one `orch.msg/2` message (a read mark, a command's state to the phones) signed like every other
+    message (ORCH-2743): a relay with signed messages only refuses one without its envelope. The message is
+    scanned as written; the envelope then only repeats it in base64 (its random signature bytes are no
+    secret to scan)."""
+    from orch import msgtrust
+
+    scan_outgoing(root, msg, "request")
+    return _call(root, "POST", "/v1/messages", msgtrust.seal_v2(root, msg), 60)
+
+
+def _call(root: Path, method: str, path: str, body, timeout: float):
     cfg = _cfg(root)
     try:
         return net.call_json(method, cfg["url"] + path, net.auth_headers(cfg), body, timeout)
@@ -2834,7 +2849,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         # the decisive check, here and not on the relay: only a verified (or, before the cut-over, unsigned)
         # message is ever saved where the rest of orch reads it (ORCH-1202)
         try:
-            v = msgtrust.check_incoming(root, m)
+            v = msgtrust.check_incoming(root, m, hold_unlisted=True)
         except Refused as e:  # the trust list cannot be read: leave it on the relay for the next pull
             log_send_failure(root, "check of a received message", e)
             continue
@@ -2846,9 +2861,13 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
                 log_send_failure(root, "keeping a held message", e)
                 continue
             acked.append(m["id"])
-            settle = settle or due
+            # a key our list does not know yet: the sender may have joined after our last refresh (ORCH-2749)
+            settle = settle or due or v.code == msgtrust.NOT_LISTED
             continue
         acked.append(m["id"])
+        if v.kind == "refused":  # never silent: the debug log and reports show what was refused (ORCH-2749)
+            who = str(m.get("from"))
+            diag.log("relay.message_refused", "warn", root=root, id=str(m["id"]), sender=who, code=v.code)
         # refused, or the same exact message again (a lost ack or a replay): never saved or handled twice.
         # The replay list marks a message before it is saved: when that save failed, the relay's next
         # delivery of the same bytes is the only copy left, so it is saved now (R3.1, nothing is lost).
@@ -2868,12 +2887,28 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         _journal(root, ok + rejournal)  # an id already journaled is skipped
     if acked:
         _api(root, "POST", "/v1/inbox/ack", {"ids": acked})
+    if not settle:  # an earlier pull could not refresh: those still wait (ORCH-2749)
+        with contextlib.suppress(Refused, OSError, ValueError, TypeError):
+            settle = bool(msgtrust.not_listed(root))
     if settle:
         # the list in the workspace folder and the kept keys disagree, or nothing was kept yet (an install
-        # from before ORCH-2349): ask the relay now. The refresh hands the held ones on when the key is
-        # right; not reachable: they stay held, the next refresh settles them.
+        # from before ORCH-2349), or a sender's key is not listed yet: ask the relay now. The refresh hands
+        # the held ones on when the key is right and refuses a not_listed one the new list still does not
+        # vouch for; not reachable: they stay held, the next pull or refresh settles them.
+        waited = set()
+        with contextlib.suppress(Refused, OSError, ValueError, TypeError):
+            waited = {x["id"] for x in msgtrust.held(root)}
         with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
             refresh(root)
+        # let in by the refresh: journaled now, so watchers hear of them in this pull like any other
+        released = []
+        for mid in sorted(waited):
+            r = net.read_json(d / f"{mid}.json", None)
+            if isinstance(r, dict) and r.get("id") == mid and mid not in arrival:
+                released.append(r)
+        if released:
+            _journal(root, released)
+            ok += released
     from orch import chat
 
     chat.dm_import_on_pull(root, ok)  # a saved workspace text reaches its Chat thread within this pull cycle
@@ -2886,6 +2921,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
 # so the options are made per question (allow_options); old answers (Allow once, Always, Ignore, No) count.
 ALLOW_OPTIONS = ("Allow this task", "Always allow tasks from {peer}", "Decline")
 _ALWAYS_PREFIX = "always allow tasks from "
+_ALWAYS_CHATS = "always allow chats from "  # New chat and Add to this chat (open_chat, ORCH-2678)
 
 
 def allow_options(peer: str) -> list[str]:
@@ -2898,10 +2934,11 @@ def allow_choice(answer) -> str | None:
     from orch import chat_groups
 
     text = " ".join(str(answer or "").split()).casefold()
-    if text == "allow this task":
+    if text in ("allow this task", "allow this chat"):  # chat: an open_chat's card (commands.options)
         return "once"
-    if text.startswith(_ALWAYS_PREFIX) and len(text) > len(_ALWAYS_PREFIX):
-        return "always"
+    for pre in (_ALWAYS_PREFIX, _ALWAYS_CHATS):
+        if text.startswith(pre) and len(text) > len(pre):
+            return "always"
     if text == "decline":
         return "no"
     return chat_groups.parse_allow_answer(answer)
@@ -4011,6 +4048,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
             and f"{m.get('from')}/{f.stem}" not in seen(root)
         ):
             pending.append(m)
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+        from orch import commands
+
+        commands.run_allowed(root)  # an open_chat allowed since the last pull (on the dashboard or phone)
     out = []
     for m in sorted(
         pending,
@@ -4197,6 +4238,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                 "allowed": _allowed_or_made(root, m),
             }
         )
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+        from orch import commands
+
+        commands.run_allowed(root)  # an open_chat an Always let in with this pull: orch does it now
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         ask_no_answer(root)  # last: an answer that came with this pull is counted first
     return out
@@ -5212,6 +5257,8 @@ def done(root: Path, mid: str) -> dict:
             elif tid is None and v2:
                 # put aside while it waited: its card closes on the phones too
                 commands.note(root, msg, "refused", where="workspace", reason="Put aside in the workspace")
+            if v2 and commands.is_open_chat(root, msg):
+                commands.open_chat_done(root, msg, tid)  # orch adds the members itself (ORCH-2678)
             res["ticket"] = tid
         _mark_seen(root, mid)
         return res
@@ -5234,10 +5281,14 @@ def _ticket_for(root: Path, msg: dict) -> str:
             if (atid := _allow_ticket(root, msg["id"])) is not None and atid != on:
                 _merge_allow(root, atid, on, by)
             said = " ".join(clean_untrusted(str(b.get("title") or ""), 200).split()) or "a task"
+            line = f"{peer} asked to start this: {said}"
+            if commands.is_open_chat(root, msg):  # Add to this chat (ORCH-2814)
+                who = commands._names(root, (commands.record(root, msg) or {}).get("members") or [])
+                line = f"{peer} asked to add {who or 'a workspace'} to this chat"
             tickets.apply_op(
                 root,
                 on,
-                lambda tk: tickets.add_history(tk, by, f"{peer} asked to start this: {said}"[:300], "relay"),
+                lambda tk: tickets.add_history(tk, by, line[:300], "relay"),
                 by=by,
             )
             more = [*t.get("ext", {}).get("relay", {}).get("messages", []), msg["id"]]

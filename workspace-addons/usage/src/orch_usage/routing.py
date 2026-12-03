@@ -19,7 +19,9 @@
    One history line and one row for `orch usage needs` per kind, not per ticket; both go when the kind has room.
 5. Whatever the kind: a start whose helper tool runs on a subscription (the request's `providers` names the tool's
    provider) waits while every subscription of that provider that is on is at its limit (same words, same warning).
-6. The account's rule may narrow the model (`model`: small = the small model only; first = small first, the big one
+6. A model gateway account (gateway.py: an API credit with `gateway` and `tool`) can run a helper while its key is in
+   this workspace's key store; the answer then names that key (`keyname`) and the core runs the tool through it.
+7. The account's rule may narrow the model (`model`: small = the small model only; first = small first, the big one
    once orch or the helper moved the ticket up). Never wider than orch's pick; a model a person set always wins.
 
 Only labels, numbers and times: never a key or login.
@@ -31,7 +33,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import computer, left, store, switching, when
+from . import computer, gateway, left, store, switching, when
 from .readers import cswap
 
 REVIEW_ROLES = ("reviewer", "checker", "challenger", "critic", "review", "challenge")
@@ -291,6 +293,8 @@ def decide(root: Path, req: dict, at: datetime | None = None, switch=switching._
             continue  # its helper tool is not set up here
         if given and tool and tool != req.get("agent"):
             continue  # the tool for this start was chosen: an account of another tool cannot serve it
+        if a.get("gateway") and not gateway.has_key(root, a):
+            continue  # a model gateway set up in another workspace: its key is not in this one's key store
         usable.append(a)
     subs = _Subs(root, at)
     reasons: list[str] = []
@@ -347,6 +351,11 @@ def _go(
     model = _model(a, req)
     if model:
         out["model"] = model
+    if a.get("gateway"):  # ORCH-2795: the start runs through the gateway kept under this key-store name
+        out["keyname"] = a["gateway"]["keyname"]
+        if not model and req.get("model") == "fable" and not (req.get("chosen") or {}).get("model"):
+            out["model"] = "opus"  # the gateway names opus, sonnet and haiku
+        out["say"] = f"Runs on {a['label']} for {store.KIND_WORDS[kind]}."
     if sub is not None and not sub.use.active:
         word = store.KIND_WORDS[kind]
         before = next((x.label for x in found or [] if x.active), None)

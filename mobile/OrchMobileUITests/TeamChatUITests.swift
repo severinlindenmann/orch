@@ -102,4 +102,21 @@ final class TeamChatUITests: XCTestCase {
         XCTAssertTrue(error.waitForExistence(timeout: 10))
         XCTAssertEqual(error.label, "Adding from the phone is not ready yet. Add it on the computer.")
     }
+
+    /// ORCH-2814: an Add the ticket's workspace cannot do says why in the sheet (it did nothing before), and the
+    /// workspace can be picked again.
+    func testAnAddTheWorkspaceCannotDoSaysWhy() throws {
+        let app = launch(["-mockTeamRefuse", "YES"])
+        openTicketChat(app)
+        el(app, "team-chat-add").tap()
+        let add = el(app, "team-add-ws_reports001")
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        let why = el(app, "team-add-refused")
+        XCTAssertTrue(why.waitForExistence(timeout: 15))
+        XCTAssertTrue(why.label.hasPrefix("Could not add Reports"), why.label)
+        XCTAssertTrue(why.label.contains("Ask the admin"), why.label)
+        XCTAssertTrue(el(app, "team-add-ws_reports001").waitForExistence(timeout: 5), "Reports can be picked again")
+        try shot(app, "team-chat-add-refused")
+    }
 }

@@ -87,6 +87,13 @@ enum MessageSigner {
         return SHA256.hash(data: Data(e.signed)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// The envelope of a text without files (an Add in a ticket chat, ORCH-2814) with this phone's own key, as the
+    /// outbox makes it for every other send; nil without a pairing or a key (it then goes without one).
+    static func envelope(forText r: SendRequest, phoneId: String?) -> SignedEnvelope? {
+        guard let phoneId, let key = PhoneKey.current() else { return nil }
+        return sign(r, phoneId: phoneId, key: key) { _ in nil }
+    }
+
     /// Body keys the relay copies from a send request into the message it stores (relay `phone.rs` send).
     static let sendBodyKeys = ["client_id", "general", "text", "attachments", "voice", "location", "feedback", "team"]
 

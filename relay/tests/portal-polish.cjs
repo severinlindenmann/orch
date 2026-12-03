@@ -15,7 +15,7 @@ w.HTMLElement.prototype.getClientRects=function(){return this.isConnected&&!this
 w.sessionStorage.setItem('orch_admin','demo');
 w.eval(read('workspace-addons/dashboard/mockup/relay/portal-demo.js'));
 w.eval(read('relay/web/kit.js'));
-w.eval(source+`\nwindow.testPortal={route,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,phoneEditor,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
+w.eval(source+`\nwindow.testPortal={route,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,versionLine,phoneEditor,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
 const api=w.testPortal;
 const settle=async()=>{for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));if(!api.loading&&!api.refreshing)return}throw Error('Page did not settle')};
 const go=async key=>{w.history.replaceState(null,'','#'+key);await api.route();await settle()};
@@ -63,11 +63,16 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  check('P-020 name search filters rows and persists in address',()=>{assert.equal(d.querySelectorAll('button[aria-label^="Open "]').length,1);assert.match(w.location.hash,/q=marketing/)});
  api.workspaceSheet(w.portalDemo.workspaces[0]);
  check('P-021 waiting noun and phones reaching this workspace',()=>{const t=d.querySelector('dialog[open]').textContent;assert.match(t,/No messages waiting/);assert.match(t,/Demo phone → Marketing/)});
+ check('ORCH-2820 workspace sheet shows the orch version it last sent',()=>assert.match(d.querySelector('dialog[open]').textContent,/Version: 33/));
  await go('phones');
  check('P-022 no-change form still precedes phone list; P-014 textual status unchanged',()=>{
   const headings=[...d.querySelectorAll('#app h2')].map(n=>n.textContent);assert.deepEqual(headings,['New code or link','Your phones and browsers']);
   assert.equal(api.networkStatus({online:true}),'Online');assert.equal(api.networkStatus({online:false}),'Not connected yet');
   assert.equal(api.phoneState({paired:false}),'Waiting for its first scan');assert.equal(api.phoneState({paired:true,online:false}),'Set up · Not online');
+ });
+ check('ORCH-2820 phone list shows the app version; unknown says so; a browser shows none',()=>{
+  assert.match(text(),/Version: iOS 1\.4 \(212\)/);
+  assert.equal(api.versionLine({}).textContent,'Version: not known yet');assert.equal(api.versionLine({kind:'browser',orch_version:'x'}),null);
  });
  await go('messages');
  const demoFetch=w.fetch;let requests=0;w.fetch=async(...args)=>{requests++;return demoFetch(...args)};
