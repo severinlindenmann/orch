@@ -81,7 +81,7 @@
         "location": { "$ref": "message.schema.json#/$defs/text/properties/location" },
         "feedback": { "$ref": "message.schema.json#/$defs/feedback" },
         "envelope": { "type": "object", "description": "The phone's signature over the message it wrote (msgsig.md, ORCH-1204). The relay checks it and stores the signed id and body; the outer fields must say the same" },
-        "team": { "$ref": "message.schema.json#/$defs/team", "description": "Optional (team chat step 2, ORCH-1175): the person's Add / @ choice in a ticket chat. Needs text and a ticket. Copied into the body unchanged; the ticket's workspace decides (it adds only workspaces it may add, names only current members). An older relay drops it: the reply then has no team field." }
+        "team": { "$ref": "message.schema.json#/$defs/team", "description": "Optional (team chat step 2, ORCH-1175): the person's Add / @ choice in a ticket chat. Needs text and a ticket. Copied into the body unchanged; the ticket's workspace decides (it adds only workspaces it may add, names only current members). An Add that works reaches the phones as the group's member_added; one it cannot do (or a workspace already in the chat) gets one text update of kind note to the phone, reply_to = this text: 'Could not add <name>: <why and what to do>' or '<name> is already in this chat.' (ORCH-2814). An older relay drops it: the reply then has no team field." }
       },
       "allOf": [
         { "if": { "required": ["general"], "properties": { "general": { "const": true } } }, "then": { "not": { "required": ["ticket"], "properties": { "ticket": { "type": "string" } } } } },

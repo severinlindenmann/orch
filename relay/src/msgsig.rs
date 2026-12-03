@@ -790,3 +790,58 @@ pub fn relay_check(
         Some(_) => Err(SigError::Replayed),
     }
 }
+
+/// The relay's gate for a signed `orch.msg/2` message (msgsig.md, Signed v2 messages, ORCH-2743): the signed
+/// bytes are the message itself, exactly as sent without `envelope`, signed with purpose `msg`. They must read
+/// strictly, carry `schema: orch.msg/2`, a message `id` and `from` == the caller whose registered key verified.
+/// A v1 signed object never passes here (no `schema`) and a v2 one never passes `verify` (unknown field
+/// `schema`), so one signature can never be read as the other. Replay: as `relay_check`.
+pub fn relay_check_v2(
+    env: &Value,
+    caller: &str,
+    registered: &[[u8; 32]],
+    seen: impl FnOnce(&str) -> Option<String>,
+) -> Result<(RelayOutcome, Verified), SigError> {
+    let e = read_envelope(env)?;
+    let cands: Vec<_> = registered
+        .iter()
+        .filter(|k| key_id(&k[..]) == e.key_id)
+        .collect();
+    if cands.is_empty() {
+        return Err(SigError::UnknownKey);
+    }
+    let data = signature_input("msg", &e.signed);
+    if !cands.iter().any(|k| verify_raw(&k[..], &data, &e.sig)) {
+        return Err(SigError::BadSignature);
+    }
+    let m = read_strict_json(&e.signed).map_err(SigError::BadJson)?;
+    if m.get("schema").and_then(Value::as_str) != Some("orch.msg/2") {
+        return Err(SigError::BadField("schema"));
+    }
+    let Some(id) = m.get("id").and_then(Value::as_str).filter(|i| {
+        i.len() == 18
+            && i.starts_with("m_")
+            && i[2..]
+                .bytes()
+                .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
+    }) else {
+        return Err(SigError::BadField("id"));
+    };
+    if m.get("from").and_then(Value::as_str) != Some(caller) {
+        return Err(SigError::WrongSender);
+    }
+    let h = hex::encode(Sha256::digest(&e.signed));
+    let outcome = match seen(id) {
+        None => RelayOutcome::New,
+        Some(old) if old == h => RelayOutcome::Duplicate,
+        Some(_) => return Err(SigError::Replayed),
+    };
+    Ok((
+        outcome,
+        Verified {
+            owner: caller.to_string(),
+            msg: m,
+            signed: e.signed,
+        },
+    ))
+}

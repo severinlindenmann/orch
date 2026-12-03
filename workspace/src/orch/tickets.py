@@ -1650,6 +1650,13 @@ def _check_can_finish(ticket: dict, root: Path | None = None) -> None:
             f"Not done: {', '.join(bad)} is checked without evidence. "
             f"Add evidence that fits each step{source}:\n" + "\n".join(hints)
         )
+    no_summary = not str(ticket.get("summary") or "").strip()
+    if no_summary and ticket.get("status") not in ("review", "done"):
+        # a ticket already in Review is accepted as it is: the summary was due when it got there
+        raise Refused(
+            "Not done: the ticket has no summary yet. Write it first (at most 200 characters): "
+            'orch ticket summary <ticket> "<what was done and what is left>"'
+        )
 
 
 def _open_questions(ticket: dict) -> list[str]:
@@ -2519,7 +2526,10 @@ def clean_field(key: str, value):
             "Shorten them to one plain line and keep the details in the note."
         )
     if key == "summary" and len(v) > 200:
-        raise Refused("A summary is at most 200 characters.")
+        raise Refused(
+            f"A summary is at most 200 characters; this one has {len(v)}. Nothing was changed. "
+            "Shorten it to one or two plain sentences."
+        )
     if key == "due":
         v = clean_due(v)
     return v
@@ -2659,6 +2669,34 @@ def set_priority(root: Path, tid: str, value: str, by: str, if_revision: int | N
         else:
             ticket["priority"] = value
         add_history(ticket, by, f"Priority: {value}")
+
+    return apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
+
+
+KEPT_OPEN_ON = "Kept open"
+KEPT_OPEN_OFF = "No longer kept open"
+
+
+def kept_open(ticket: dict) -> bool:
+    """ORCH-2581: a ticket that stays open for good (a role kept by hand). The Tickets page shows it under
+    Ongoing, beside the repeating tickets, not among the work. No field means off."""
+    return ticket.get("kept_open") is True
+
+
+def set_kept_open(root: Path, tid: str, on: bool, by: str, if_revision: int | None = None) -> dict:
+    """ORCH-2581: mark a ticket as kept open, or take the mark off. Off is stored as no field."""
+    me = load(root, tid)
+    if kept_open(me) == on and (if_revision is None or me.get("revision") == if_revision):
+        return me  # nothing changes: no write, no history line (a stale revision is still refused below)
+
+    def op(ticket):
+        if kept_open(ticket) == on:
+            return
+        if on:
+            ticket["kept_open"] = True
+        else:
+            ticket.pop("kept_open", None)
+        add_history(ticket, by, KEPT_OPEN_ON if on else KEPT_OPEN_OFF)
 
     return apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
 
@@ -3242,7 +3280,7 @@ def tidy(
     the history: "Title tidied from: ...") and owner / due / done_when,
     filled only where still empty, and the agent's description (what and why, its own field, never the
     person's note) when there is none yet, and the helper's time and cost estimate (ORCH-189: made in the same
-    first run, shown on the ticket) when there is none yet. Once.
+    first run, shown on the ticket) when there is none yet. Once; later only extra may still be added.
     extra (Prepare, ORCH-740), each filled only while empty: asked_by (who asked for the work, e.g. the sender
     of the email), maybe_same (a ticket that looks like the same work: shown, never merged) and needs_ok (what
     the plan will need the person's OK for)."""
@@ -3262,7 +3300,19 @@ def tidy(
 
     def op(ticket):
         if tidied(root, ticket):
-            raise Refused("This ticket was already tidied.")
+            # Once tidied, only the Prepare fields (a related ticket found later) may still be added.
+            if not more or fields or description or est or kind_name:
+                raise Refused(
+                    "This ticket was already tidied. Only --maybe-same, --asked-by and --needs-ok "
+                    "can still be added; leave everything else out."
+                )
+            added = [k for k in PREPARE_FIELDS if k in more and not ticket.get(k)]
+            for k in added:
+                ticket[k] = more[k]
+                add_history(ticket, by, PREPARE_FIELDS[k] + ": " + _field_words(root, k, more[k]))
+            if not added:
+                add_history(ticket, by, "Ticket tidied: nothing to change")
+            return
         old = str(ticket.get("title") or "")
         was_auto = bool(ticket.get("title_auto"))
         edited = any(  # someone renamed it after it was created: that title is theirs, tidy leaves it

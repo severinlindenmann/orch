@@ -9,7 +9,10 @@ window.D576 = {
     {id:'todo',    name:'To do',     total:9,   tone:'text-muted',empty:'Nothing picked to do next'},
     {id:'backlog', name:'Backlog',   total:33,  tone:'text-faint',empty:'New tickets land here'},
     {id:'done',    name:'Done',      total:468, tone:'done',      empty:'Nothing finished yet', today:14, folded:true},
-    {id:'wontdo',  name:"Won't do",  total:29,  tone:'text-faint',empty:'', folded:true}
+    {id:'wontdo',  name:"Won't do",  total:29,  tone:'text-faint',empty:'', folded:true},
+    // ORCH-2581 (owner picked draft B, 30 Nov): the two rows of Ongoing (board.html?shelf=ongoing)
+    {id:'repeating', name:'Repeating', total:2, tone:'brand',     empty:'Nothing repeats by itself. A repeat is set on the Automation page'},
+    {id:'kept',      name:'Kept open', total:4, tone:'text-muted',empty:'Nothing kept open. Keep open in a ticket’s ⋯ menu puts it here'}
   ],
   boardOrder: ['backlog','todo','working','needs','waiting','check','done','wontdo'],
   t: [
@@ -113,6 +116,14 @@ window.D576 = {
   by('ORCH-472').dep = 'ORCH-470';
   by('ORCH-205').replacedBy = 'ORCH-208'; by('ORCH-204').replacedBy = 'ORCH-208';
   D.t.forEach(t => delete t.parent);
+  // ORCH-2581: Ongoing tickets (they never finish): two repeat by themselves, four a person keeps open
+  D.t.push(
+    {k:'ORCH-733', lane:'repeating', title:'Role: script roles (one repeat)', line:'Next today 07:25 · every 5 minutes', tasks:[1,1]},
+    {k:'ORCH-279', lane:'repeating', title:'Role: Quality pass (end-to-end tests, click-through, UX/UI)', line:'Paused', tasks:[51,51]},
+    {k:'ORCH-114', lane:'kept', title:'Role: Development expert', line:'Kept open', tasks:[0,1]},
+    {k:'ORCH-121', lane:'kept', title:'Role: Dashboard tester', line:'Kept open', tasks:[0,1]},
+    {k:'ORCH-122', lane:'kept', title:'Role: Reviewer', line:'Kept open', tasks:[0,0]},
+    {k:'ORCH-123', lane:'kept', title:'Role: Reviewer morning list', line:'Kept open', tasks:[0,0]});
   // Changed-at line for the hover title.
   D.t.forEach(t => { if (!t.ws && t.wait) t.ws = t.wait; });
 })();

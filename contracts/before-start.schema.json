@@ -49,6 +49,7 @@
             "agent": { "$ref": "#/$defs/name", "description": "Use this helper tool (only when one of `agents` and not chosen)." },
             "model": { "enum": ["haiku", "sonnet", "opus", "fable"], "description": "Use this model (only when a person did not set one)." },
             "account": { "type": "string", "maxLength": 64, "description": "The account LABEL the start uses. Never a key or login." },
+            "keyname": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "description": "With account: the NAME (never the value) of a key in this workspace's key store the start runs on, like a start on an API key (keystart.py). A json key shaped like a model gateway (gateway.py) runs the tool through that gateway. The core checks it; one it cannot use leaves the start as usual, with a note. Ignored on a request with `credit`." },
             "say": { "type": "string", "maxLength": 200, "description": "One plain line shown with the start." }
           }
         },
