@@ -89,11 +89,14 @@ async fn admin_add_workspace_prompt_token_stored_hashed() {
     // ORCH-2748: the token is in the text, but never as an argument of a command line
     assert!(p.contains(&format!("When it asks for the token, paste: {token}\n")));
     assert!(!p.contains("--token") && !p.contains("-Token"));
-    let piped = format!("'{token}' | orch relay connect");
-    for line in p.lines().filter(|l| l.contains(token)) {
-        let as_arg = line.contains("orch relay connect") && !line.contains(&piped);
-        assert!(!as_arg, "token on a command line: {line}");
-    }
+    // no suggested command holds the token, not even piped in (shell history, an agent's command log)
+    let with_token: Vec<&str> = p.lines().filter(|l| l.contains(token)).collect();
+    assert_eq!(
+        with_token,
+        [format!("When it asks for the token, paste: {token}")]
+    );
+    assert!(!p.contains("printf"));
+    assert!(p.contains("orch relay connect --paste < relay.txt"));
     assert!(p.contains("onboarding.sh") && p.contains("onboarding.ps1"));
     let hash: String = t
         .app
