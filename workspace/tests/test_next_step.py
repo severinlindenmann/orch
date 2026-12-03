@@ -93,6 +93,7 @@ def test_review_ticket_next_step_names_a_list_that_holds_it(proj, run):
     key = json.loads(run("ticket", "new", "A", "--json")[1])["key"]
     run("check", "add", key, "x")
     run("check", "done", key, "c1", "--note", "ok")
+    run("ticket", "summary", key, "Done.")
     _, out, _ = run("ticket", "status", key, "done", "--by", "agent:copilot")
     assert _last(out).endswith("orch review list"), out
     _, out, _ = run("counts")
