@@ -215,6 +215,13 @@ async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value
             card["open_questions"] = open.iter().filter(|m| &m.from == w).count().into();
             card["muted_until"] = store::muted_until(&c, &pid, w);
             card["can"] = store::phone_can(&c, &pid, w);
+            // ORCH-2846: who on this phone's list may be added to a chat this workspace hosts (no invite)
+            card["talks_with"] = ws
+                .iter()
+                .filter(|o| store::talk_both_ways(&c, w, o))
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
             crate::phonekeys::add_workspace_key(&c, &mut card);
             items.push(card);
         }

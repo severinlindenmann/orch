@@ -57,6 +57,7 @@ def test_contacts_only_workspaces_and_malformed(dm, monkeypatch):
             "ws": WS,
             "name": "Home",
             "can": {"chat": True, "tasks": False, "files": True},
+            "both_ways": False,
             "always": [],
             "count": 0,
             "last_at": "",
@@ -1055,3 +1056,20 @@ def test_an_inbound_text_keeps_who_wrote_it(dm):
         f.unlink()
     kept = chat.dm_conversation(root, WS)["messages"]
     assert [m.get("wrote") for m in kept] == ["person", "helper", None, None]
+
+
+def test_contact_both_ways_only_when_the_admin_lets_texts_go_both_ways(dm, monkeypatch):
+    """ORCH-2846: the ticket chat's Add offers only contacts that may text this workspace both ways."""
+    root, _ = dm
+    for cs, af, want in (
+        ({"text": True}, {"text": True}, True),
+        ({"text": True}, {"text": False}, False),
+        ({"text": True}, None, False),
+        ({"text": False}, {"text": True}, False),
+        ({"text": "yes"}, {"text": True}, False),
+    ):
+        row = {"id": WS, "name": "Home", "can_send": cs}
+        if af is not None:
+            row["accepts_from"] = af
+        monkeypatch.setattr(relay, "_read_dir", lambda root, d={"workspaces": [row]}: d)
+        assert chat.contacts(root)[0]["both_ways"] is want, (cs, af)

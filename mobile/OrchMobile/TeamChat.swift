@@ -35,10 +35,17 @@ enum TeamChatRules {
         return [host] + group.members.filter { $0.ws != workspace }
     }
 
-    /// The person's own workspaces (on this phone) that are not in the chat yet.
-    static func candidates(_ workspaces: [Workspace], members: [GroupMember]) -> [Workspace] {
+    /// The person's own workspaces (on this phone) that are not in the chat yet and that the relay admin already lets
+    /// talk with the ticket's workspace (`host`'s `talks_with`, ORCH-2846). The others are not offered: there is no invite.
+    static func candidates(_ workspaces: [Workspace], members: [GroupMember], host: String) -> [Workspace] {
         let inside = Set(members.map(\.ws))
-        return workspaces.filter { !inside.contains($0.id) }
+        let allowed = Set(workspaces.first { $0.id == host }?.talksWith ?? [])
+        return workspaces.filter { allowed.contains($0.id) && !inside.contains($0.id) && $0.id != host }
+    }
+
+    /// The Add sheet with nobody to offer.
+    static func noneToAdd(_ hostName: String) -> String {
+        "No other workspace can be added. Only workspaces the admin lets talk with \(hostName) show here."
     }
 
     /// "Added by you · 21 Nov" or "Added by Pilatus · 21 Nov"; the ticket's workspace: "This ticket's workspace".

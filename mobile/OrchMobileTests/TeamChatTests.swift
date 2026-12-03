@@ -77,10 +77,24 @@ final class TeamChatTests: XCTestCase {
         XCTAssertEqual(members.map(\.ws), [finance])
     }
 
-    func testCandidatesAreThePhonesOtherWorkspaces() throws {
+    func testWorkspaceDecodesTalksWith() throws {
+        let json = #"{"id":"ws_fin0000001","name":"Finance","description":"","tags":[],"online":true,"last_seen":null,"open_questions":0,"muted_until":null,"icon":null,"color":null,"talks_with":["ws_rep0000001"]}"#
+        XCTAssertEqual(try JSONCoding.decoder.decode(Workspace.self, from: Data(json.utf8)).talksWith, ["ws_rep0000001"])
+        let old = #"{"id":"ws_fin0000001","name":"Finance","description":"","tags":[],"online":true,"last_seen":null,"open_questions":0}"#
+        XCTAssertNil(try JSONCoding.decoder.decode(Workspace.self, from: Data(old.utf8)).talksWith, "an older relay")
+    }
+
+    func testCandidatesAreThePhonesOtherWorkspacesTheAdminLetsTalk() throws {
         let members = TeamChatRules.members(try group([copy("m_t1", seq: 1, text: "x")]), workspace: finance, workspaceName: "Finance")
-        let mine = [workspace(finance, "Finance"), workspace(home, "Home"), workspace("ws_rep0000001", "Reports")]
-        XCTAssertEqual(TeamChatRules.candidates(mine, members: members).map(\.id), ["ws_rep0000001"])
+        var host = workspace(finance, "Finance")
+        host.talksWith = [home, "ws_rep0000001"]
+        var mine = [host, workspace(home, "Home"), workspace("ws_rep0000001", "Reports"), workspace("ws_off0000001", "Elsewhere")]
+        XCTAssertEqual(TeamChatRules.candidates(mine, members: members, host: finance).map(\.id), ["ws_rep0000001"],
+                       "Home is in the chat, Elsewhere is not allowed to talk with Finance (ORCH-2846: no invite)")
+        mine[0].talksWith = nil
+        XCTAssertEqual(TeamChatRules.candidates(mine, members: members, host: finance), [], "an older relay: nobody is offered")
+        XCTAssertEqual(TeamChatRules.candidates(mine, members: members, host: "ws_gone000001"), [], "host not on this phone")
+        mine[0].talksWith = [home, "ws_rep0000001"]
         XCTAssertTrue(TeamChatStrip.shows(members: [members[0]], candidates: [mine[2]]))
         XCTAssertFalse(TeamChatStrip.shows(members: [members[0]], candidates: []), "nothing to add and nobody else: no strip")
         let now = Date()

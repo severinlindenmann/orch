@@ -148,6 +148,7 @@
           }
         },
         "open_questions": { "type": "integer", "minimum": 0 },
+        "talks_with": { "type": "array", "items": { "$ref": "#/$defs/ws_id" }, "description": "ORCH-2846: the other workspaces on this phone's list that the admin lets text this one both ways (pair rules or a talk group; neither unlinked). Only these can be added to a chat this workspace hosts. Absent from an older relay = none." },
         "muted_until": { "$ref": "#/$defs/muted_until" },
         "icon": { "type": ["string", "null"], "description": "look.md: an id; unknown ids fall back to the letter (read shape, not the allowlist)" },
         "color": { "type": ["string", "null"], "description": "look.md: a token; unknown tokens fall back to Automatic (read shape, not the allowlist)" },
