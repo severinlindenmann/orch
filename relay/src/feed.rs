@@ -572,7 +572,8 @@ fn ws_read(
 /// The device's signature over the exact message it sends (§12.5): the msgsig.md envelope, purpose `msg`, made
 /// with the key it registered at pairing. The signed bytes are the `orch.msg/2` message itself (without the
 /// envelope), read strictly, and must say exactly what the request says.
-fn check_device_sig(c: &Connection, pid: &str, m: &Value, env: Option<&Value>) -> Res<()> {
+/// Returns the SHA-256 of the signed bytes (kept with the stored write: the replay check of msgsig.md).
+fn check_device_sig(c: &Connection, pid: &str, m: &Value, env: Option<&Value>) -> Res<String> {
     let Some(raw) = crate::phonekeys::raw_key(c, pid) else {
         return Err(err(
             StatusCode::FORBIDDEN,
@@ -607,7 +608,7 @@ fn check_device_sig(c: &Connection, pid: &str, m: &Value, env: Option<&Value>) -
             "The request does not say what the signed message says.",
         ));
     }
-    Ok(())
+    Ok(sha256_hex(&v.signed))
 }
 
 fn device_kind(c: &Connection, pid: &str) -> rusqlite::Result<String> {
@@ -647,7 +648,8 @@ async fn device_send(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> 
         if !list.contains(&to) {
             return Err(not_allowed("That workspace is not on this device's list."));
         }
-        check_device_sig(&c, &pid, &msg, env.as_ref())?;
+        let signed_digest = check_device_sig(&c, &pid, &msg, env.as_ref())?;
+        let mid = s(&msg, "id").to_string();
         msgv2::check_shape(&msg)?;
         // files a write names are ones this device uploaded, with the same size and hash (§4.5)
         msgv2::check_attachments(&c, &pid, &msg)?;
@@ -655,7 +657,7 @@ async fn device_send(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> 
         let digest = sha256_hex(&serde_json::to_vec(&msg).unwrap());
         let (k, sub) = (s(&msg, "kind").to_string(), s(&msg, "subtype").to_string());
         let env = env.unwrap_or(Value::Null);
-        if k == "message" && (sub == "answer" || sub == "decision") {
+        let resp = if k == "message" && (sub == "answer" || sub == "decision") {
             settle(&c, &app.key, &pid, &kind, &list, msg, env, &digest)?
         } else {
             // the same id again: identical = duplicate, else conflict
@@ -693,7 +695,13 @@ async fn device_send(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> 
                     }
                 }
             }
+        };
+        // a stored write keeps the digest of its signed bytes: the same bytes again are a retry, other bytes
+        // under its id a replay (msgsig.md)
+        if resp.status() == StatusCode::CREATED {
+            crate::signgate::mark(&c, &mid, &signed_digest)?;
         }
+        resp
     };
     app.notify.notify_waiters();
     Ok(out)
