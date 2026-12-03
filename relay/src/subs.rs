@@ -7,7 +7,7 @@ use crate::state::AppState;
 use crate::store::{self, msg_from_row, Msg, MSG_COLS};
 use crate::subs_push::{self, Deliver};
 use crate::util::*;
-use crate::{auth, crypto, groups};
+use crate::{auth, crypto, fanout, groups, msgv2};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -47,7 +47,21 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS sub_log(n INTEGER PRIMARY KEY AUTOINCREMENT, sub TEXT NOT NULL, at INTEGER NOT NULL,
             what TEXT NOT NULL, event TEXT, result TEXT NOT NULL, ok INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS sub_log_sub ON sub_log(sub, n);",
-    )
+    )?;
+    // ORCH-2831 (§12.7): the event format of a subscriber, 1 (the old event types) or 2 (reduced `orch.msg/2`
+    // items). Forward-only and idempotent; the cut-over (ORCH-2836) makes 2 the only one.
+    let has: bool = c.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('subscribers') WHERE name='format'",
+        [],
+        |r| r.get::<_, i64>(0).map(|n| n > 0),
+    )?;
+    if !has {
+        c.execute(
+            "ALTER TABLE subscribers ADD COLUMN format INTEGER NOT NULL DEFAULT 1",
+            [],
+        )?;
+    }
+    Ok(())
 }
 
 /// Drop log entries older than 30 days.
@@ -173,10 +187,12 @@ pub struct Sub {
     pub can_download: bool,
     pub created_at: i64,
     pub token_hash: String,
+    /// 1 = the old event types, 2 = reduced `orch.msg/2` items (§12.7).
+    pub format: i64,
 }
 
 const SUB_COLS: &str =
-    "id,name,workspaces,groups,kinds,can_answer,can_download,created_at,token_hash";
+    "id,name,workspaces,groups,kinds,can_answer,can_download,created_at,token_hash,format";
 
 fn sub_from_row(r: &rusqlite::Row) -> rusqlite::Result<Sub> {
     Ok(Sub {
@@ -189,6 +205,7 @@ fn sub_from_row(r: &rusqlite::Row) -> rusqlite::Result<Sub> {
         can_download: r.get(6)?,
         created_at: r.get(7)?,
         token_hash: r.get(8)?,
+        format: r.get(9)?,
     })
 }
 
@@ -277,6 +294,15 @@ const EVENTS_SQL: &str = "SELECT seq,id,from_addr,to_addr,type,created_at,ticket
                        AND q.from_addr=j.value AND q.stored_at>=?3)
      ) ORDER BY seq LIMIT ?4";
 
+/// Format 2 (§12.7): the rows the fan-out index (`fan_rows`, feed.rs) marks for the subscribers of a workspace in
+/// scope, ?1..?4 as above. Only `orch.msg/2` items a workspace sent to its person or to a chat get there; never
+/// workspace-to-workspace items.
+const EVENTS_V2_SQL: &str =
+    "SELECT seq,id,from_addr,to_addr,type,created_at,ticket,reply_to,payload,acked_at
+     FROM messages WHERE seq IN (SELECT f.seq FROM json_each(?1) j JOIN fan_rows f ON f.ws=j.value
+                                 WHERE f.sub=1 AND f.seq>?2)
+       AND stored_at>=?3 ORDER BY seq LIMIT ?4";
+
 pub struct Page {
     /// (seq, event)
     pub items: Vec<(i64, Value)>,
@@ -307,7 +333,11 @@ pub fn read_events(
         return Ok(page);
     }
     let list = serde_json::to_string(&sc).unwrap_or("[]".into());
-    let mut st = c.prepare(EVENTS_SQL)?;
+    let mut st = c.prepare(if s.format == 2 {
+        EVENTS_V2_SQL
+    } else {
+        EVENTS_SQL
+    })?;
     let mut scanned = 0usize;
     loop {
         let rows: Vec<Msg> = st
@@ -323,7 +353,12 @@ pub fn read_events(
             scanned += 1;
             page.last_seq = m.seq;
             page.last_id = Some(m.id.clone());
-            if let Some(e) = event_of(c, key, &m, s)? {
+            let e = if s.format == 2 {
+                event_v2(c, key, &m, s)?
+            } else {
+                event_of(c, key, &m, s)?
+            };
+            if let Some(e) = e {
                 page.items.push((m.seq, e));
                 if page.items.len() >= limit {
                     page.more = true;
@@ -489,8 +524,74 @@ fn event_of(
     })
 }
 
-/// A short label for the log: "DM1-12 result", "Month-end close question".
+/// The format 2 event of a stored row for this subscriber (§12.7, `fanout::ms_sub_event`), or `None`.
+fn event_v2(
+    c: &Connection,
+    key: &crypto::Key,
+    m: &Msg,
+    s: &Sub,
+) -> rusqlite::Result<Option<Value>> {
+    let mut msg = store::msg_json(key, m);
+    if msg["schema"] != msgv2::SCHEMA_V2 {
+        return Ok(None);
+    }
+    // until the cut-over a v2 item to `phones` is the person's (feed.rs indexes it so)
+    if msg["to"] == "phones" {
+        msg["to"] = "person".into();
+    }
+    let k = s.kinds;
+    let receives: Vec<&str> = [
+        ("updates", k.updates),
+        ("questions", k.questions),
+        ("results", k.results),
+    ]
+    .iter()
+    .filter(|(_, on)| *on)
+    .map(|(n, _)| *n)
+    .collect();
+    let mut cc = json!({"message": msg, "receives": receives,
+        "workspace_name": store::ws_name(c, &m.from).unwrap_or_default()});
+    if msg["kind"] == "state" && msg["subtype"] == "item" {
+        // the state of an item this subscriber could have seen only: still stored, and stored after it was made
+        // (as for v1 answers); an unknown item gives no event, so no switch is skipped
+        let of = msg["state"]["of"].as_str().unwrap_or("");
+        let seen: Option<i64> = c
+            .query_row("SELECT stored_at FROM messages WHERE id=?1", [of], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        match (seen, msgv2::stored(c, key, of)?) {
+            (Some(at), Some(it)) if at >= s.created_at => cc["of_kind"] = it["kind"].clone(),
+            _ => return Ok(None),
+        }
+    }
+    let e = fanout::ms_sub_event(&cc);
+    Ok((!e.is_null()).then_some(e))
+}
+
+/// The SSE event name: `msg` for format 2, else the old event type.
+fn sse_name(e: &Value) -> &str {
+    if e["message"].is_object() {
+        "msg"
+    } else {
+        e["type"].as_str().unwrap_or("text")
+    }
+}
+
+/// A short label for the log: "DM1-12 result", "Month-end close question", "ORCH-2535 request".
 pub fn event_label(e: &Value) -> String {
+    if e["message"].is_object() {
+        let m = &e["message"];
+        let who = m["ticket"]["key"]
+            .as_str()
+            .or(e["workspace"]["name"].as_str())
+            .unwrap_or("");
+        let what = match m["kind"].as_str().unwrap_or("") {
+            "state" => m["subtype"].as_str().unwrap_or(""),
+            k => k,
+        };
+        return format!("{who} {what}").trim().to_string();
+    }
     let who = e["key"]
         .as_str()
         .map(String::from)
@@ -606,7 +707,7 @@ async fn stream(
         Ok::<_, Infallible>(
             Event::default()
                 .id(e["id"].as_str().unwrap_or(""))
-                .event(e["type"].as_str().unwrap_or("text"))
+                .event(sse_name(&e))
                 .data(e.to_string()),
         )
     });
@@ -688,7 +789,8 @@ async fn file(
     {
         let c = app.db.lock().unwrap();
         let s = authed(&app, &c, &h, &tok)?;
-        if !valid_id(&id, "b_", 16) || !s.kinds.files || !s.can_download {
+        // format 2 events never carry attachments (§12.7), so no file is reachable through them
+        if !valid_id(&id, "b_", 16) || !s.kinds.files || !s.can_download || s.format == 2 {
             return Err(none());
         }
         let sc = serde_json::to_string(&scope(&c, &s)).unwrap_or("[]".into());
@@ -822,7 +924,7 @@ fn card(app: &AppState, c: &Connection, id: &str) -> Res<Value> {
     let row = c
         .query_row(
             "SELECT id,name,workspaces,groups,kinds,can_answer,can_download,created_at,last_seen,push_url,push_state,
-                push_fails,push_next_at,push_last_ok FROM subscribers WHERE id=?1",
+                push_fails,push_next_at,push_last_ok,format FROM subscribers WHERE id=?1",
             [id],
             |r| {
                 let push_url: Option<String> = r.get(9)?;
@@ -838,7 +940,7 @@ fn card(app: &AppState, c: &Connection, id: &str) -> Res<Value> {
                     "kinds": Kinds::parse(&r.get::<_, String>(4)?).json(),
                     "can_answer": r.get::<_, bool>(5)?, "can_download": r.get::<_, bool>(6)?,
                     "created_at": fmt_time(r.get(7)?), "last_seen": r.get::<_, Option<i64>>(8)?.map(fmt_time),
-                    "push": push}))
+                    "push": push, "format": r.get::<_, i64>(14)?}))
             },
         )
         .optional()?;
@@ -942,6 +1044,15 @@ fn check_flag(v: &Value, k: &str, d: bool) -> Res<bool> {
     }
 }
 
+/// `format`: 1 (the old event types, the default until the cut-over) or 2 (§12.7).
+fn check_format(v: &Value, d: i64) -> Res<i64> {
+    match v.get("format") {
+        None | Some(Value::Null) => Ok(d),
+        Some(f) if f == 1 || f == 2 => Ok(f.as_i64().unwrap_or(d)),
+        _ => Err(invalid("`format` must be 1 or 2.")),
+    }
+}
+
 fn need_questions(k: Kinds, can_answer: bool) -> Res<()> {
     if can_answer && !k.questions {
         return Err(invalid("Can answer questions needs Questions turned on."));
@@ -1001,6 +1112,7 @@ async fn create(
     )?;
     let can_answer = check_flag(&v, "can_answer", false)?;
     let can_download = check_flag(&v, "can_download", false)?;
+    let format = check_format(&v, 1)?;
     need_questions(kinds, can_answer)?;
     let id = rand_id("sub_", 10);
     let token = rand_token("sub_", 32);
@@ -1013,7 +1125,7 @@ async fn create(
     };
     c.execute(
         "INSERT INTO subscribers(id,name,workspaces,groups,kinds,can_answer,can_download,token_hash,created_at,
-            push_url,push_secret,push_state,push_cursor) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+            push_url,push_secret,push_state,push_cursor,format) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
         params![
             id,
             name,
@@ -1027,7 +1139,8 @@ async fn create(
             push_url,
             sealed,
             push_url.as_ref().map(|_| "ok"),
-            push_url.as_ref().map(|_| max_seq(&c)).transpose()?
+            push_url.as_ref().map(|_| max_seq(&c)).transpose()?,
+            format
         ],
     )?;
     log(&c, &id, "created", None, "by Admin", true);
@@ -1066,6 +1179,7 @@ async fn edit(
     let kinds = check_kinds(v.get("kinds").unwrap_or(&Value::Null), cur.kinds)?;
     let can_answer = check_flag(&v, "can_answer", cur.can_answer)?;
     let can_download = check_flag(&v, "can_download", cur.can_download)?;
+    let format = check_format(&v, cur.format)?;
     need_questions(kinds, can_answer)?;
     let old_url: Option<String> =
         c.query_row("SELECT push_url FROM subscribers WHERE id=?1", [&id], |r| {
@@ -1073,7 +1187,8 @@ async fn edit(
         })?;
     let tx = c.transaction()?;
     tx.execute(
-        "UPDATE subscribers SET name=?2, workspaces=?3, groups=?4, kinds=?5, can_answer=?6, can_download=?7 WHERE id=?1",
+        "UPDATE subscribers SET name=?2, workspaces=?3, groups=?4, kinds=?5, can_answer=?6, can_download=?7,
+            format=?8 WHERE id=?1",
         params![
             id,
             name,
@@ -1081,7 +1196,8 @@ async fn edit(
             serde_json::to_string(&gs).unwrap(),
             kinds.json().to_string(),
             can_answer,
-            can_download
+            can_download,
+            format
         ],
     )?;
     let mut secret = None;
