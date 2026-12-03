@@ -421,3 +421,9 @@ def test_a_port_the_system_picked_is_not_kept(monkeypatch):
     assert service._preferred_port() is None
     monkeypatch.setenv("ORCH_PREFERRED_PORT", "24185")
     assert service._preferred_port() == 24185
+
+
+def test_a_broken_settings_file_is_a_plain_refusal(ws, capsys):
+    (ws / ".orch" / "config.toml").write_text("[dashboard]\nport = \n")
+    assert main(["--dir", str(ws), "start"]) == 2
+    assert "not valid TOML" in capsys.readouterr().err and service.running(ws) is None

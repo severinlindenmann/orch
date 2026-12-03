@@ -151,7 +151,10 @@ def kept_port(root: Path) -> int | None:
     config = remote._config()
     if config is None:
         return None
-    table = config.read(root).get(remote.TABLE)
+    try:
+        table = config.read(root).get(remote.TABLE)
+    except Exception as e:  # noqa: BLE001 - a broken settings file: its own plain reason (orch.errors.Refused)
+        raise remote.Invalid(str(e)) from None
     v = table.get(PORT_KEY) if isinstance(table, dict) else None
     return None if v in (None, "") else remote._port(v)
 
