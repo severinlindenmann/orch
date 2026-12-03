@@ -430,11 +430,110 @@ def test_repeated_inbox_cursors_do_not_loop(proj, monkeypatch, cursors):
         pulls.append(path)
         # Fail promptly if a repeated cursor is followed, rather than hanging the test.
         assert len(pulls) <= len(cursors)
-        return 200, {"items": [], "next": cursors[len(pulls) - 1]}
+        return 200, {"items": [{"id": "junk"}], "next": cursors[len(pulls) - 1]}
 
     monkeypatch.setattr(relay, "_api", paged)
     assert relay._pull(proj, wait=0) == ([], {})
     assert pulls == ["/v1/inbox?wait=0"] + [f"/v1/inbox?wait=0&after={cursor}" for cursor in cursors[:-1]]
+
+
+def test_endless_distinct_inbox_cursors_stop_at_the_budget(proj, monkeypatch):
+    """ORCH-2885: a relay handing a new cursor on every page, empty or full, ends within the page and item
+    budget; nothing it did not save is acked."""
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 5)
+    monkeypatch.setattr(relay, "INBOX_MAX_ITEMS", 1000)
+    pulls, acks = [], []
+
+    def empty(root, method, path, body=None, **kwargs):
+        assert method == "GET"
+        pulls.append(path)
+        assert len(pulls) <= 3
+        return 200, {"items": [], "next": f"c{len(pulls)}"}
+
+    monkeypatch.setattr(relay, "_api", empty)
+    assert relay._pull(proj, wait=0) == ([], {})
+    assert len(pulls) == 2  # an empty page moves nothing forward
+
+    def full(root, method, path, body=None, **kwargs):
+        if method == "POST":
+            acks.append(body["ids"])
+            return 200, {}
+        pulls.append(path)
+        assert len(pulls) <= relay.INBOX_MAX_PAGES + 1
+        junk = [{"id": "not-a-message", "n": i} for i in range(100)]
+        return 200, {"items": junk, "next": f"cursor{len(pulls)}"}
+
+    pulls.clear()
+    monkeypatch.setattr(relay, "_api", full)
+    assert relay._pull(proj, wait=0) == ([], {})
+    assert len(pulls) == relay.INBOX_MAX_PAGES and acks == []
+
+    pulls.clear()
+    monkeypatch.setattr(relay, "INBOX_MAX_ITEMS", 250)
+    messages, cut = relay._inbox_pages(proj, 0)
+    assert cut and len(messages) == 250 and len(pulls) == 3
+
+
+def test_a_cut_pull_leaves_a_device_answer_for_the_pull_with_its_state(
+    proj,
+    run,
+    conn,  # noqa: F811
+    new_ticket,
+    monkeypatch,
+):
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 1)
+    _serve(proj, conn, run, "fanout")
+    phone_signer = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    answer = _device_answer(phone_signer, req)
+    state = _relay_state(req["id"], "answered", 7)
+    unacked = [answer, state]  # the relay's inbox: the answer fills page one, its state is on page two
+    api = relay._api
+
+    def paged(root, method, path, body=None, **kwargs):
+        if method == "GET" and path.startswith("/v1/inbox?"):
+            if "after=" in path:
+                return 200, {"items": unacked[1:2], "next": None}
+            return 200, {"items": unacked[:1], "next": "p2" if len(unacked) > 1 else None}
+        if method == "POST" and path == "/v1/inbox/ack":
+            for i in body["ids"]:
+                assert (proj / ".orch" / "inbox" / f"{i}.json").exists()
+            unacked[:] = [m for m in unacked if m["id"] not in body["ids"]]
+        return api(root, method, path, body, **kwargs)
+
+    monkeypatch.setattr(relay, "_api", paged)
+    relay.inbox(proj)  # cut after page one: the answer stays on the relay, unsaved
+    assert unacked == [answer, state]
+    assert not (proj / ".orch" / "inbox" / f"{answer['id']}.json").exists()
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 20)
+    relay.inbox(proj)
+    assert unacked == []
+    assert msgtrust.refused(proj) == []
+    assert _qstate(proj, tid)["answer"] == "Yes"
+    mine = [
+        m for m in conn.sent if m.get("kind") == "state" and (m.get("state") or {}).get("of") == req["id"]
+    ]
+    assert mine[-1]["state"]["rev"] > state["state"]["rev"]
+
+
+def test_acks_go_in_bounded_batches(proj, monkeypatch):
+    monkeypatch.setattr(relay, "ACK_BATCH", 2)
+    ids = [f"m_{i:016d}" for i in range(5)]
+    sent = []
+
+    def fake(root, method, path, body=None, **kwargs):
+        if method == "POST":
+            sent.append(body["ids"])
+        return 200, {"items": [], "next": None}
+
+    monkeypatch.setattr(relay, "_api", fake)
+    monkeypatch.setattr(relay, "_inbox_pages", lambda root, wait: ([{"id": i} for i in ids], False))
+    monkeypatch.setattr(
+        msgtrust, "check_incoming", lambda root, m, **kw: msgtrust.Verdict("refused", "unsigned", m)
+    )
+    relay._pull(proj, 0)
+    assert sent == [ids[:2], ids[2:4], ids[4:]]
 
 
 def test_without_fan_out_the_inbox_gate_decides_as_before(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
