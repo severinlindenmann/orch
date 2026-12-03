@@ -756,46 +756,10 @@
    ]
   },
   {
-   "id": "A22",
-   "name": "Settings General: Mobile mode switches off after 4, 8, 12, 24 hours",
-   "page": "mobile-mode-settings",
-   "expect": "each choice is selectable",
-   "actions": [
-    {
-     "do": "goto",
-     "path": "/#settings"
-    },
-    {
-     "do": "click",
-     "sel": "#settings-tab-general"
-    },
-    {
-     "do": "wait",
-     "ms": 500
-    },
-    {
-     "do": "click",
-     "sel": "[data-testid='mobile-mode-hours-4']"
-    },
-    {
-     "do": "click",
-     "sel": "[data-testid='mobile-mode-hours-12']"
-    },
-    {
-     "do": "click",
-     "sel": "[data-testid='mobile-mode-hours-24']"
-    },
-    {
-     "do": "click",
-     "sel": "[data-testid='mobile-mode-hours-8']"
-    }
-   ]
-  },
-  {
    "id": "A25",
-   "name": "Settings General: Name/Folder, Team and Mobile mode on one panel; Team switch on and off",
+   "name": "Settings General: Name/Folder and Team on one panel; Team switch on and off",
    "page": "settings-general",
-   "expect": "the General panel shows Name, Folder, Team (Share with team) and Mobile mode together",
+   "expect": "the General panel shows Name, Folder and Team (Share with team) together",
    "actions": [
     {
      "do": "goto",
@@ -816,10 +780,6 @@
     {
      "do": "expect_text",
      "text": "Share with team"
-    },
-    {
-     "do": "expect_text",
-     "text": "Mobile mode"
     },
     {
      "do": "click",

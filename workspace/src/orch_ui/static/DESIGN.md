@@ -40,7 +40,7 @@ This folder (`workspace/src/orch_ui/static/`) is the single component library an
 | `gallery.html`, `gallery.js`, `gallery.css`, `state-controls.js`, `samples/` | The living style guide, its fixtures, and the Loaded / Loading / Empty / Error switcher the mockup pages use. |
 | `mockup.css` | Mockup-only layout, linked only by the dashboard mockup pages (merged from the former per-draft sheets, #795 D1). Every rule is scoped with `body.mk-<draft>`; not for product pages, no new rules (R6.2). |
 | `widgets.css` (#863, #1025, #1901) | List row with visible actions (`.row-acts` at the end of a `.list-row` or a block list `li.acc-li`; gallery `#list-row-actions`); file card `.file-grid` / `.file-tile` with list view and loading cards, moved here from the ticket page (gallery `#file-card`); a `.switch` keeps its 36 × 24 track in a tall row (gallery `#switch-row`). |
-| `tokens.css` (#908) | Link-tile brand colours `--link-*` and the phone-mode page colours `--mm-dark-*` / `--mm-light-*` come from `brand/tokens.json`; `widgets.css` uses only these variables, `brand/tests/test_contrast.py` checks the phone-mode text. |
+| `tokens.css` (#908) | Link-tile brand colours `--link-*` come from `brand/tokens.json`; `widgets.css` uses only these variables. |
 | `COMPONENT-QA.md` | The 13 Nov component audit (QA-01..30). |
 | `demo.html` | Older question-card and proof demo. |
 
