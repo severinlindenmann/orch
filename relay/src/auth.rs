@@ -16,6 +16,15 @@ fn header<'a>(h: &'a HeaderMap, k: &str) -> Option<&'a str> {
     h.get(k)?.to_str().ok()
 }
 
+/// The orch version a workspace or the phone app says it runs (`X-Orch-Version`, e.g. "33" or
+/// "develop b2f532fb"), shown on the admin page. Only plain printable text up to 60 characters; anything
+/// else counts as not sent, so a call never fails over it.
+pub fn client_version(h: &HeaderMap) -> Option<String> {
+    let v = header(h, "x-orch-version")?.trim();
+    let ok = !v.is_empty() && v.len() <= 60 && v.bytes().all(|b| (0x20..0x7f).contains(&b));
+    ok.then(|| v.to_string())
+}
+
 /// Workspace id of an authenticated workspace call (also marks it online).
 pub fn workspace(c: &Connection, h: &HeaderMap) -> Res<String> {
     let (id, tok) = (header(h, "x-orch-workspace"), bearer(h));
@@ -30,8 +39,8 @@ pub fn workspace(c: &Connection, h: &HeaderMap) -> Res<String> {
     match hash {
         Some(hh) if ct_eq(&hh, &token_hash(tok)) => {
             c.execute(
-                "UPDATE workspaces SET last_seen=?2, idle_warned_at=NULL WHERE id=?1",
-                rusqlite::params![id, now()],
+                "UPDATE workspaces SET last_seen=?2, idle_warned_at=NULL, orch_version=COALESCE(?3, orch_version) WHERE id=?1",
+                rusqlite::params![id, now(), client_version(h)],
             )?;
             Ok(id.to_string())
         }
@@ -54,8 +63,8 @@ pub fn phone(c: &Connection, h: &HeaderMap) -> Res<(String, String, Vec<String>)
     match row {
         Some((Some(hh), name, ws)) if ct_eq(&hh, &token_hash(tok)) => {
             c.execute(
-                "UPDATE phones SET last_seen=?2, idle_warned_at=NULL WHERE id=?1",
-                rusqlite::params![id, now()],
+                "UPDATE phones SET last_seen=?2, idle_warned_at=NULL, orch_version=COALESCE(?3, orch_version) WHERE id=?1",
+                rusqlite::params![id, now(), client_version(h)],
             )?;
             Ok((id.to_string(), name, store::parse_ws_list(&ws)))
         }

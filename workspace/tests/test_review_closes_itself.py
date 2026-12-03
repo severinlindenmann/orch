@@ -42,6 +42,7 @@ def _ticket(proj, run, new_ticket, title="Add the export page", status="merged",
     _set_refs(proj, tid, status)
     assert run("check", "add", tid, "Build it")[0] == 0
     assert run("check", "done", tid, "c1", "--note", "built", "--by", "human:tester")[0] == 0
+    tickets.set_summary(proj, tid, "Finished.", "human:tester")
     return tid
 
 

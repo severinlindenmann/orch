@@ -191,6 +191,18 @@ def test_relay_api_is_the_choke_point_for_dicts_and_bytes(proj, on, planted):
     _nothing_left(proj, on)
 
 
+def test_a_v2_message_to_the_phones_is_scanned_before_it_is_sealed(proj, on, planted):
+    # ORCH-2743: a read mark or a command's state goes out through relay.post_v2, scanned as written
+    from orch import relay
+
+    kind, value = planted
+    m = {"schema": "orch.msg/2", "id": "m_" + "a" * 16, "from": "ws_pilatus001", "to": "phones"}
+    with pytest.raises(Refused) as e:
+        relay.post_v2(proj, {**m, "kind": "state", "subtype": "item", "state": {"of": value}})
+    _clean(kind, value, e.value)
+    _nothing_left(proj, on)
+
+
 def test_relay_profile_description_is_scanned(proj, run, on, planted):
     kind, value = planted
     n = len(on.calls)
@@ -418,6 +430,7 @@ OUTBOUND = {
     ("relay.py", "_api"): {"scan_blob", "scan_outgoing"},  # every relay HTTP body, bytes and JSON
     ("relay.py", "scan_blob"): {"refuse_if_secret"},
     ("relay.py", "_flush_outbox"): {"scan_outgoing"},  # an old outbox entry is scanned again before it posts
+    ("relay.py", "post_v2"): {"scan_outgoing"},  # a v2 read mark or command state, before it is sealed
     ("relay.py", "transcribe"): {"scan_blob"},  # the recording is scanned before it goes to the relay
     ("publish.py", "scan_files"): {"find"},  # every publish upload runs this on the plain bytes
     ("publish.py", "scan_names"): {"find"},  # the shared name and every path inside (ORCH-2076)
@@ -434,6 +447,7 @@ OUTBOUND = {
 # bytes are what they send). A new HTTP call site must be added here on purpose, with its scanner named.
 WIRE_CALLERS = {
     ("relay.py", "_api"): "scans itself",
+    ("relay.py", "_call"): "sends what _api (scan_blob, scan_outgoing) or post_v2 (scan_outgoing) scanned",
     ("publish.py", "_api"): "its bodies are scanned by share_file (scan_files) and deploy (pack)",
     ("publish.py", "profile"): "net.profile scans the body (refuse_if_secret_in) before the PATCH",
     ("relay.py", "_post_message"): "posts the outbox bytes after _message / _flush_outbox scanned them",

@@ -12,7 +12,7 @@ from referencing import Registry, Resource
 from test_phone_proposal import PHONE, conn  # noqa: F401  (the fixture)
 from test_relay_client import PEER
 
-from orch import chatstate, commands, grants, msgtrust, relay, tickets
+from orch import chatstate, commands, grants, msgsig, msgtrust, relay, tickets
 
 CHAT = "c_00000000000000aa"
 OTHER_CHAT = "c_00000000000000bb"
@@ -106,11 +106,32 @@ def _allow_ticket(proj, cmd):
 
 
 def _states(rel, sub="item"):
-    out = [m for m in rel.sent if m.get("schema") == "orch.msg/2" and m.get("subtype") == sub]
+    out = [
+        m
+        for m in rel.sent
+        if m.get("schema") == "orch.msg/2" and m.get("subtype") == sub and m.get("to") == "phones"
+    ]
     for m in out:
         _valid(m)
         assert m["to"] == "phones" and m["from"] == WS and m["kind"] == "state"
+        # signed like every other message (ORCH-2743): the signed bytes are the message itself
+        signed = msgsig.read_strict_json(msgsig.b64url_decode_strict(m["envelope"]["signed"]))
+        assert signed == {k: v for k, v in m.items() if k != "envelope"}
     return out
+
+
+def test_a_commands_state_to_the_phones_is_signed_with_this_workspaces_key(proj, run, conn):  # noqa: F811
+    from test_chat_state_phone import _signed_as_sent
+
+    cmd = command("m_cmdsigned000001a")
+    _pull(proj, conn, cmd)
+    commands.sync(proj)
+    _pull(proj, conn, decision("m_decidesigned001a", cmd, "always"))
+    commands.sync(proj)
+    sent = _states(conn) + _states(conn, "grant")
+    assert {m["subtype"] for m in sent} == {"item", "grant"}
+    for m in sent:
+        _signed_as_sent(proj, m)
 
 
 def _values(rel, cmd):
@@ -118,7 +139,7 @@ def _values(rel, cmd):
 
 
 def test_the_workspace_tells_the_relay_it_takes_these_commands():
-    assert chatstate.READS == {"versions": [1, 2], "actions": ["make_ticket", "start_ticket"]}
+    assert chatstate.READS == {"versions": [1, 2], "actions": ["open_chat", "make_ticket", "start_ticket"]}
     assert tuple(chatstate.READS["actions"]) == commands.TAKES
 
 
@@ -261,7 +282,7 @@ def test_commands_that_are_not_used(proj, run, conn):  # noqa: F811
     bad_hash = command("m_cmdbad000000001b")
     bad_hash["command"]["task"] = "Something the person never saw"
     unknown = command("m_cmdbad000000001c", frm="ph_stranger01")
-    not_taken = command("m_cmdbad000000001d", sub="open_chat")
+    not_taken = command("m_cmdbad000000001d", sub="close_chat")  # open_chat is taken since ORCH-2678
     late = command("m_cmdbad000000001e", expires_at="2026-11-01T00:00:00Z")
     gone = command("m_cmdbad000000001f", ticket={"id": "t_nothere01", "owner": WS})
     before = len(tickets.list_all(proj))

@@ -30,6 +30,7 @@ def _in_review(proj, run, new_ticket, title="Fix the export", pr=PR, status="rea
         for r in t["refs"]:
             r.update(kind="github-pr", status=status)
         tickets.save(proj, t)
+    tickets.set_summary(proj, tid, "Finished.", "human:tester")
     assert run("ticket", "status", tid, "done", "--by", "agent:claude")[0] == 0
     assert tickets.load(proj, tid)["status"] == "review"
     return tid

@@ -656,7 +656,15 @@ actor MockRelay: RelayAPI {
         }
         // The relay keeps the team choice and says so (`-mockOldRelay YES`: an older relay drops it).
         if r.team != nil, !UserDefaults.standard.bool(forKey: "mockOldRelay") {
-            if let add = r.team?.add { teamAdd(add) }
+            if let add = r.team?.add {
+                // `-mockTeamRefuse YES`: the ticket's workspace cannot add it and says why on the Add text (ORCH-2814)
+                if UserDefaults.standard.bool(forKey: "mockTeamRefuse") {
+                    let name = names[add] ?? "That workspace"
+                    deliverUpdate(workspace: to, ticket: r.ticket ?? newTicket, kind: "note", title: nil,
+                                  text: "\(TeamChatRules.refusedPrefix)\(name): \(name) is not connected both ways for text, so it can't join the group. Ask the admin to let both workspaces send texts to each other.",
+                                  replyTo: id)
+                } else { teamAdd(add) }
+            }
             return SendReceipt(id: id, clientId: r.clientId, team: true)
         }
         return SendReceipt(id: id, clientId: r.clientId)

@@ -1107,6 +1107,16 @@ def _run_relay(args, root: Path, out) -> None:
                     continue
                 seen_hint = True
             shown.append(_inbox_line(i, root))
+        from orch import msgtrust
+
+        waiting = []
+        with contextlib.suppress(Refused, OSError, ValueError, TypeError):
+            waiting = msgtrust.not_listed(root)
+        if waiting:  # kept, not lost (ORCH-2749): the relay's list could not be read to check them
+            shown.append(
+                f"{len(waiting)} message(s) wait for the sender's key; the next pull checks them again. "
+                "Next: orch relay refresh"
+            )
         out(args, data, "\n".join(shown) or "No new messages.")
     elif sub == "done":
         r = relay.done(root, args.id)

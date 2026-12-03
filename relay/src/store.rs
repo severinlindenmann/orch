@@ -81,6 +81,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         "idle_warned_at INTEGER",
         "unlinked_at INTEGER",
         "linked_at INTEGER",
+        "orch_version TEXT",
     ] {
         let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
     }
@@ -88,6 +89,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     let _ = c.execute("ALTER TABLE phones ADD COLUMN paired_at INTEGER", []);
     // ORCH-2798: when the relay warned a silent phone (crate::idle); any contact clears it.
     let _ = c.execute("ALTER TABLE phones ADD COLUMN idle_warned_at INTEGER", []);
+    // The orch version the device last said it runs (auth::client_version), for the admin page.
+    let _ = c.execute("ALTER TABLE phones ADD COLUMN orch_version TEXT", []);
     // Browser sign-in (ORCH-1197): a device is a phone (the app) or a browser (the relay's own page).
     // Fails loudly on anything but "already there": every device query reads `kind`.
     let has_kind: bool = c.query_row(
