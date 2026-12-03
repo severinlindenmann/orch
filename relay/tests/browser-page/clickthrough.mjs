@@ -298,6 +298,8 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   await kc.locator('.x-more > summary').click();
   const scopes = await kc.locator('.x-more-pop .btn').allInnerTexts();
   must(scopes.length === 2 && /in this chat$/.test(scopes[0]) && /anywhere in Orch Dev$/.test(scopes[1]), 'More… names each Always scope: ' + scopes.join(' | '));
+  // Management is not on this browser's list: the relay's from_name still names who asks (ORCH-2854)
+  must((await kc.locator('.qmeta').innerText()).includes('Management wants to start a ticket here') && scopes[0] === 'Always let Management start tickets in this chat', 'the command card names the sender workspace');
   await pv.screenshot({ path: OUT + '/feed-command-1280.png' });
   await pv.setViewportSize({ width: 1920, height: 1080 });
   await pv.screenshot({ path: OUT + '/feed-command-1920.png' });

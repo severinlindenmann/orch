@@ -119,7 +119,10 @@ struct PhoneItem: Decodable, Sendable, Equatable {
     var workspaceName: String? = nil
     /// The relay's store position of this row (feed only): where `/v1/feed?after=` and the live stream go on from.
     var cursor: String? = nil
-    enum CodingKeys: String, CodingKey { case message, workspaceName = "workspace_name", cursor }
+    /// The sending workspace's name (feed only, ORCH-2854): a card says who asks even when that workspace is not on
+    /// this phone's list. An older relay leaves it out.
+    var fromName: String? = nil
+    enum CodingKeys: String, CodingKey { case message, workspaceName = "workspace_name", cursor, fromName = "from_name" }
 }
 
 /// `POST /v1/feed/messages`: `201 {id, settled}` for an answer or decision the relay settled at once (§12.3),
@@ -214,10 +217,13 @@ enum V2 {
 struct V2Message: Equatable, Sendable, Identifiable {
     let raw: JSONValue
     var workspaceName: String?
+    /// The sender's name as the relay knows it (`from_name`), nil from an older relay or for a device's own write.
+    var fromName: String?
 
     init?(_ item: PhoneItem) {
         guard item.message["schema"]?.string == V2.schema, let id = item.message["id"]?.string, !id.isEmpty else { return nil }
         raw = item.message; workspaceName = item.workspaceName
+        fromName = item.fromName.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     var id: String { raw["id"]?.string ?? "" }
