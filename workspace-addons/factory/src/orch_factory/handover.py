@@ -410,14 +410,13 @@ def settle(root, store, d):
             changed = True
         if state == "done" and crew.get("status") != "done":
             who = clean(shown.get("name") or h["workspace"], 60)
-            orchcli.call(
-                root,
-                "log",
-                crew["id"],
-                f"{who} reports it done: {clean(crew['title'], 120)}. Check the result before you rely on it.",
-                write=True,
+            reported = (
+                f"{who} reports it done: {clean(crew['title'], 120)}. Check the result before you rely on it."
             )
+            orchcli.call(root, "log", crew["id"], reported, write=True)
             try:
+                if not str(crew.get("summary") or "").strip():  # core refuses done without a summary
+                    orchcli.call(root, "ticket", "summary", crew["id"], clean(reported, 200), write=True)
                 orchcli.call(root, "ticket", "status", crew["id"], "done", write=True)
             except Refused:
                 orchcli.call(root, "log", crew["id"], "Factory could not mark this task done.", write=True)

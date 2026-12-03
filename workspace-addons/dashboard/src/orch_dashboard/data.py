@@ -2175,6 +2175,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     if not with_addons:
         for t in tickets:
             t.pop("ext", None)
+            t.pop("repeat", None)  # read from an add-on's ext block (_mark_repeat): add-on content
         _drop_addon_names(tickets)
     else:
         add_spend(root, tickets, background=with_settings)
