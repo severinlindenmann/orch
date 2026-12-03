@@ -71,6 +71,16 @@ exec /usr/bin/install "$@"
             self.assertEqual(files['env'], old)
             self.assertIn('https://existing.example.com {', files[f'{service}.caddy'])
 
+    def test_quoted_existing_origin(self):
+        for service in ('relay', 'publish'):
+            for quote in ('"', "'"):
+                with self.subTest(service=service, quote=quote):
+                    old = f'ORCH_{service.upper()}_PUBLIC_ORIGIN={quote}https://existing.example.com{quote}\n'
+                    result, files = self.run_install(service, existing=old)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(files['env'], old)
+                    self.assertIn('https://existing.example.com {', files[f'{service}.caddy'])
+
     def test_environment_origin(self):
         for service in ('relay', 'publish'):
             result, files = self.run_install(service, env_origin='https://env.example.com')
@@ -81,7 +91,8 @@ exec /usr/bin/install "$@"
         for service in ('relay', 'publish'):
             for origin in (None, 'http://example.com', 'https://example.com/path',
                            'https://user@example.com', 'https://example.com?x=1',
-                           'https://example.com\nmalicious', 'https://example.com {'):
+                           'https://example.com\nmalicious', 'https://example.com {', 'https://example.com:0',
+                           'https://example.com:65536', 'https://example.com:99999'):
                 with self.subTest(service=service, origin=origin):
                     result, files = self.run_install(service, origin)
                     self.assertNotEqual(result.returncode, 0)

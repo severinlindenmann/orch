@@ -12,6 +12,11 @@ if [ -f /etc/orch-publish/env ]; then
     ORIGIN=$(sed -n 's/^ORCH_PUBLISH_PUBLIC_ORIGIN=//p' /etc/orch-publish/env)
     echo "Keeping existing settings in /etc/orch-publish/env (including the public origin)."
 fi
+# EnvironmentFile permits a value enclosed in matching quotes.
+case "$ORIGIN" in
+    \"*\") ORIGIN=${ORIGIN#\"}; ORIGIN=${ORIGIN%\"} ;;
+    \'*\') ORIGIN=${ORIGIN#\'}; ORIGIN=${ORIGIN%\'} ;;
+esac
 ORIGIN=${ORIGIN%/}
 # A single HTTPS DNS/IPv4 authority, optionally with a port; no paths or Caddy syntax.
 case "$ORIGIN" in
@@ -21,6 +26,16 @@ if ! printf '%s\n' "$ORIGIN" | LC_ALL=C grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-
     echo "Set a public origin such as https://publish.example.com as argument 3 or ORCH_PUBLISH_PUBLIC_ORIGIN; for an existing install, edit /etc/orch-publish/env." >&2
     exit 1
 fi
+AUTHORITY=${ORIGIN#https://}
+case "$AUTHORITY" in
+    *:*)
+        PORT=${AUTHORITY##*:}
+        if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+            echo 'Invalid public origin port; use a number from 1 to 65535.' >&2
+            exit 1
+        fi
+        ;;
+esac
 [ -f "$BIN" ] || { echo "Binary not found; pass the downloaded orch-publish binary as argument 1." >&2; exit 1; }
 SOCK="${ORCH_PUBLISH_ENGINE_SOCKET:-/run/kiri/docker.sock}"
 

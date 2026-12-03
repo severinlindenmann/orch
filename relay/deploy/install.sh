@@ -10,6 +10,11 @@ if [ -f /etc/orch-relay/env ]; then
     ORIGIN=$(sed -n 's/^ORCH_RELAY_PUBLIC_ORIGIN=//p' /etc/orch-relay/env)
     echo "Keeping existing settings in /etc/orch-relay/env (including the public origin)."
 fi
+# EnvironmentFile permits a value enclosed in matching quotes.
+case "$ORIGIN" in
+    \"*\") ORIGIN=${ORIGIN#\"}; ORIGIN=${ORIGIN%\"} ;;
+    \'*\') ORIGIN=${ORIGIN#\'}; ORIGIN=${ORIGIN%\'} ;;
+esac
 ORIGIN=${ORIGIN%/}
 # A single HTTPS DNS/IPv4 authority, optionally with a port; no paths or Caddy syntax.
 case "$ORIGIN" in
@@ -19,6 +24,16 @@ if ! printf '%s\n' "$ORIGIN" | LC_ALL=C grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-
     echo "Set a public origin such as https://relay.example.com as argument 3 or ORCH_RELAY_PUBLIC_ORIGIN; for an existing install, edit /etc/orch-relay/env." >&2
     exit 1
 fi
+AUTHORITY=${ORIGIN#https://}
+case "$AUTHORITY" in
+    *:*)
+        PORT=${AUTHORITY##*:}
+        if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+            echo 'Invalid public origin port; use a number from 1 to 65535.' >&2
+            exit 1
+        fi
+        ;;
+esac
 [ -f "$BIN" ] || { echo "Binary not found; pass the downloaded orch-relay binary as argument 1." >&2; exit 1; }
 
 id orch-relay >/dev/null 2>&1 || useradd --system --home /var/lib/orch-relay --shell /usr/sbin/nologin orch-relay
