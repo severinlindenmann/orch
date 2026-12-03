@@ -2839,6 +2839,17 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     """Download, save every message first, journal the new ids, then ack. Marks nothing seen."""
     wait = max(0, min(30, wait))
     _, resp = _api(root, "GET", f"/v1/inbox?wait={wait}", timeout=wait + 30)
+    messages = list(net.items(resp))
+    cursors = set()
+    # Collect every page before processing: the state settling an answer can be on the next page.
+    while isinstance(resp, dict):
+        cursor = resp.get("next")
+        if not isinstance(cursor, str) or not cursor or cursor in cursors:
+            break
+        cursors.add(cursor)
+        after = urllib.parse.quote(cursor, safe="")
+        _, resp = _api(root, "GET", f"/v1/inbox?wait=0&after={after}", timeout=30)
+        messages.extend(net.items(resp))
     from orch import msgtrust
 
     d = root / ".orch" / "inbox"
@@ -2847,7 +2858,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     arrival = {}
     rejournal = []  # saved by an earlier pull that failed before its journal: watchers still hear of it
     settle = False  # a first contact waits for the keys a refresh keeps (ORCH-2349)
-    for n, m in enumerate(net.items(resp)):
+    for n, m in enumerate(messages):
         if not isinstance(m, dict) or not re.fullmatch(r"m_[a-z0-9]{16}", str(m.get("id", ""))):
             continue
         # the decisive check, here and not on the relay: only a verified (or, before the cut-over, unsigned)
@@ -4059,7 +4070,19 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         pending,
         # earlier pulls first, then this pull in the relay's order (created_at has 1 s resolution: ties
         # must not be broken by the random id)
-        key=lambda m: (m["id"] in arrival, arrival.get(m["id"], 0), str(m.get("created_at")), m["id"]),
+        # a state the relay wrote itself (§12.3) before the device write it settled, though the relay
+        # stored the write first: the owner's own state then goes above the relay's rev
+        key=lambda m: (
+            m["id"] in arrival,
+            not (
+                m.get("schema") == "orch.msg/2"
+                and m.get("kind") == "state"
+                and isinstance(m.get("relay"), dict)
+            ),
+            arrival.get(m["id"], 0),
+            str(m.get("created_at")),
+            m["id"],
+        ),
     ):
         note, auto, applied = "", False, None
         try:

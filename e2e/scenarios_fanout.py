@@ -1,0 +1,643 @@
+"""Relay fan-out end to end (ORCH-2835, relay standardization S9; message-standard.md §12, owner decisions D1-D5).
+
+The workspace sends each item once (`to: person`); the relay stores it once and every view reads the same item and
+every later state of it:
+
+  phone       a stand-in over the device API (`/v1/feed`, `/v1/feed/messages`) with its own Ed25519 key
+  browser     the relay browser app `/app` in Playwright (real clicks, its own WebCrypto key; relay_app_fanout.cjs)
+  subscriber  a webhook subscriber in the new format (`format: 2`, pulled from `/v1/sub/<token>/events`)
+  dashboard   the owning workspace's dashboard (`orch dashboard serve`, its JSON API as the page reads it)
+  workspaces  the other workspaces of the chat (their relay inbox)
+
+Personal (P) of the W2W net (scenarios_w2w.Net) owns the items; Management (M) is the other workspace. Nobody
+passes a message on by hand: a workspace step is `orch automation run --once` (n.tick), "offline" is a workspace
+that does not run that pass.
+
+MSG-I  one item from a workspace to person shows on the phone, in the browser, at the subscriber and on the dashboard
+MSG-J  accept a command in the browser -> accepted everywhere; the owner confirms ("· from the relay" goes)
+MSG-K  the owner is offline when the phone answers: settled and fanned out at once, re-checked on reconnect; and an
+       override (the person said No in the workspace meanwhile -> the owner refuses with a higher rev)
+MSG-L  no legacy after the cut-over (S10, ORCH-2836): runs only once the relay says `v2_only`"""
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import json
+import os
+import secrets
+import subprocess
+import threading
+import time
+import uuid
+from pathlib import Path
+
+import lib
+from lib import Skip, check, http, scenario, wait_for
+
+HERE = Path(__file__).parent
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _mid() -> str:
+    return "m_" + secrets.token_hex(8)
+
+
+def _b64(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+# ---- the phone stand-in ----------------------------------------------------------------------------------------
+
+
+class Device:
+    """A device paired over the admin invitation, with its own key (§12.5), as the phone app does it."""
+
+    def __init__(self, e, ws_ids: list[str], name: str, kind: str = "phone"):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+        self.e = e
+        r = e.rel.admin.call("POST", "/admin/api/phones", {"name": name, "kind": kind, "workspaces": ws_ids})
+        check(r.status == 201, f"add device {name}: {r}")
+        code = r.json()["link"].split("code=")[1]
+        self.sk = Ed25519PrivateKey.generate()
+        raw = self.sk.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        self.key_id = hashlib.sha256(b"ed25519" + raw).hexdigest()[:16]
+        p = http("POST", e.rel.url + "/v1/phone/pair", None, {"code": code, "name": name, "public_key": _b64(raw)})
+        check(p.status == 201, f"pair {name}: {p}")
+        j = p.json()
+        self.id, self.token, self.name = j["phone_id"], j["token"], name
+        e.cleanup.append(lambda i=self.id: e.rel.admin.call("DELETE", f"/admin/api/phones/{i}"))
+        self.after: str | None = None
+        self.items: list[dict] = []
+
+    def call(self, method: str, path: str, body=None):
+        h = {"X-Orch-Phone": self.id, "Authorization": f"Bearer {self.token}"}
+        return http(method, self.e.rel.url + path, h, body)
+
+    def feed(self) -> list[dict]:
+        """Everything in this device's feed so far, oldest first (keeps its place between calls)."""
+        while True:
+            r = self.call("GET", "/v1/feed?limit=200" + (f"&after={self.after}" if self.after else ""))
+            check(r.status == 200, f"{self.name}'s feed: {r}")
+            j = r.json()
+            self.items += [x["message"] for x in j["items"]]
+            if j.get("next"):
+                self.after = str(j["next"])
+            if not j.get("more"):
+                return self.items
+
+    def write(self, m: dict):
+        """A signed device write (msgsig envelope, purpose `msg`: the signed bytes are the message itself)."""
+        data = json.dumps(m, separators=(",", ":"), ensure_ascii=False).encode()
+        sig = self.sk.sign(b"orch-sig-v1\x00msg\x00" + data)
+        env = {"sig_v": 1, "key_id": self.key_id, "signed": _b64(data), "sig": _b64(sig)}
+        return self.call("POST", "/v1/feed/messages", {**m, "envelope": env})
+
+    def answer(self, item: dict, option: str, label: str, to: str):
+        m = {"schema": "orch.msg/2", "id": _mid(), "from": self.id, "to": to, "chat": item.get("chat"),
+             "created_at": _now(), "kind": "message", "subtype": "answer", "reply_to": item["id"], "summary": label,
+             "answer": {"option": option, "label": label, "client_id": str(uuid.uuid4())}}
+        return self.write({k: v for k, v in m.items() if v is not None})
+
+
+def states(items: list[dict], of: str) -> list[dict]:
+    """The `state` `item` events of one item, in store order."""
+    return [m for m in items if m.get("kind") == "state" and m.get("subtype") == "item" and (m.get("state") or {}).get("of") == of]
+
+
+def fold(items: list[dict], of: str) -> dict:
+    """What a view shows for an item (§12.4): highest rev; at the same rev the owner's after the relay's."""
+    got = sorted(states(items, of), key=lambda m: (m["state"].get("rev", 0), 0 if m.get("relay") else 1))
+    if not got:
+        return {}
+    last = got[-1]
+    return {"value": last["state"].get("value"), "where": last["state"].get("where"), "rev": last["state"].get("rev"),
+            "relay": bool(last.get("relay"))}
+
+
+# ---- the subscriber -------------------------------------------------------------------------------------------
+
+
+class Subscriber:
+    """A webhook subscriber in the new format (§12.7), pulled like a bot does."""
+
+    def __init__(self, e, ws_ids: list[str], name: str):
+        self.e = e
+        r = e.rel.admin.call("POST", "/admin/api/subscribers", {"name": name, "workspaces": ws_ids, "format": 2})
+        check(r.status == 201, f"create subscriber {name}: {r}")
+        j = r.json()
+        self.sid, self.url = j["subscriber"]["id"], e.rel.url + f"/v1/sub/{j['token']}"
+        e.cleanup.append(lambda: e.rel.admin.call("DELETE", f"/admin/api/subscribers/{self.sid}"))
+
+    def events(self) -> list[dict]:
+        out, after = [], None
+        while True:
+            r = http("GET", self.url + "/events" + (f"?after={after}" if after else ""))
+            check(r.status == 200, f"subscriber events: {r}")
+            j = r.json()
+            out += j["items"]
+            if not j["items"] or not j.get("next") or j["next"] == after:
+                return out
+            after = j["next"]
+
+    def messages(self) -> list[dict]:
+        return [ev["message"] for ev in self.events() if isinstance(ev.get("message"), dict)]
+
+
+# ---- the dashboard ---------------------------------------------------------------------------------------------
+
+
+class Dashboard:
+    """The owning workspace's dashboard (`orch dashboard serve`), signed in like a browser with its link."""
+
+    def __init__(self, e, ws: str, done: list):
+        from scenarios_addons import _dashboard
+
+        rc, out, err = e.addon_add(ws, "dashboard")
+        check(rc == 0, f"{ws}: addon add dashboard: {(err or out)[-200:]}")
+        self._cm = _dashboard(e, e.ws(ws))
+        self.base, self._get = self._cm.__enter__()
+        done.append(lambda: self._cm.__exit__(None, None, None))
+
+    def ticket(self, tid: str) -> dict:
+        st, v = self._get(f"/api/ticket/{tid}")
+        check(st == 200, f"dashboard /api/ticket/{tid}: {st} {str(v)[:200]}")
+        return v
+
+    def question(self, tid: str, qid: str) -> dict:
+        v = self.ticket(tid)
+        t = v.get("ticket", v)
+        return next((q for q in t.get("questions") or [] if q.get("id") == qid), {})
+
+
+# ---- the browser app -------------------------------------------------------------------------------------------
+
+
+class Browser:
+    """One Playwright browser on the relay app (relay_app_fanout.cjs). It prints one JSON line per step; the
+    scenario waits for a step and drops a file into its control folder to let it go on. Skip without a browser."""
+
+    def __init__(self, e, done: list, mode: str, link: str, *args: str):
+        from scenarios_look import _real_home, find_node, find_pw_dir
+
+        pw, node = find_pw_dir(), find_node(e.path)
+        if not pw or not node:
+            raise Skip("node + playwright not available (set PW_DIR to a node_modules folder)")
+        real = _real_home()
+        cache = next((str(c) for c in (real / "Library/Caches/ms-playwright", real / ".cache/ms-playwright") if c.is_dir()), "")
+        self.ctl = e.tmp / f"browser-{secrets.token_hex(4)}"
+        self.ctl.mkdir()
+        shots = os.environ.get("E2E_SHOTS", "")
+        env = {**e.env, "PW_DIR": pw, **({"PLAYWRIGHT_BROWSERS_PATH": cache} if cache else {})}
+        self.p = subprocess.Popen([node, str(HERE / "relay_app_fanout.cjs"), mode, link, str(self.ctl), shots, *args],
+                                  env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        e.pids.append(self.p.pid)
+        done.append(self.stop)
+        self.lines: list[dict] = []
+        self.err: list[str] = []
+        self._lock = threading.Lock()
+        threading.Thread(target=self._read, daemon=True).start()
+        threading.Thread(target=lambda: self.err.extend(self.p.stderr), daemon=True).start()
+
+    def _read(self):
+        for ln in self.p.stdout:
+            try:
+                j = json.loads(ln)
+            except ValueError:
+                continue
+            with self._lock:
+                self.lines.append(j)
+
+    def step(self, name: str, timeout: float = 90) -> dict:
+        """Wait for the browser to report `name` (or to fail)."""
+        end = time.time() + timeout
+        while time.time() < end:
+            with self._lock:
+                got = next((x for x in self.lines if x.get("step") == name), None)
+                bad = next((x for x in self.lines if x.get("fail")), None)
+            if got:
+                return got
+            if bad:
+                raise lib.Fail(f"browser: {bad['fail']}")
+            if self.p.poll() is not None and not got:
+                time.sleep(0.3)
+                with self._lock:
+                    got = next((x for x in self.lines if x.get("step") == name), None)
+                if got:
+                    return got
+                raise lib.Fail(f"browser ended (exit {self.p.returncode}) before {name}: {''.join(self.err)[-500:]}")
+            time.sleep(0.2)
+        raise lib.Fail(f"browser: no {name!r} within {timeout} s; last steps {[x.get('step') for x in self.lines][-4:]}")
+
+    def go(self, name: str) -> None:
+        (self.ctl / name).write_text("go")
+
+    def stop(self) -> None:
+        if self.p.poll() is None:
+            lib.kill_group(self.p)
+
+
+def net_read(p: Path) -> dict:
+    try:
+        d = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def fan_scenario(sid: str):
+    """A scenario of this file: the fan-out switched on for it alone, everything it started ended after it."""
+    import functools
+
+    def deco(fn):
+        @functools.wraps(fn)
+        def run(e):
+            f = Fan(e, sid)
+            try:
+                return fn(e, f)
+            finally:
+                f.close()
+
+        return scenario(sid, local_only=True)(run)
+
+    return deco
+
+
+# ---- the net ---------------------------------------------------------------------------------------------------
+
+
+class Fan:
+    """P of the W2W net with the relay's §12 views around it (one per scenario)."""
+
+    def __init__(self, e, tag: str):
+        from scenarios_w2w import F, M, P, net
+
+        self.e, self.n = e, net(e)
+        self.P, self.M, self.F = P, M, F
+        self.ids = self.n.ids
+        self.tag = tag
+        self.done: list = []  # this scenario's own processes, ended when it ends (close)
+        # the cut-over switch (relay-api.md "What the relay serves"): on only for these scenarios, so the other
+        # flows of the same run (MSG-A..H) stay on today's path to the phones
+        r = e.rel.admin.call("PUT", "/admin/api/fanout", {"on": True})
+        check(r.status == 200, f"enabling relay fan-out failed: {r.status}")
+        self._refresh()
+        serves = net_read(e.ws(P) / ".orch/run/relay/serves.json")
+        if "fanout" not in (serves.get("serves") or []):
+            self.close()
+            check(False, "the workspace did not read the relay's fan-out capability")
+
+    def _refresh(self) -> None:
+        for ws in (self.P, self.M, self.F):
+            self.e.orch(ws, "relay", "refresh")
+
+    def close(self) -> None:
+        for fn in reversed(self.done):
+            with contextlib.suppress(Exception):
+                fn()
+        self.done.clear()
+        self.e.rel.admin.call("PUT", "/admin/api/fanout", {"on": False})
+        with contextlib.suppress(Exception):
+            self._refresh()
+
+    def phone(self, name: str) -> Device:
+        d = Device(self.e, [self.ids[self.P]], f"{self.tag} {name}")
+        self.accept_device(d.id)
+        return d
+
+    def accept_device(self, dev_id: str) -> None:
+        """The person of P accepts the device once by its fingerprint (§12.5), as for phones today."""
+        e, P = self.e, self.P
+        e.orch(P, "relay", "refresh")
+        items = e.orchj(P, "relay", "contacts", "list").get("items", [])
+        c = next((x for x in items if x.get("id") == dev_id), None)
+        check(c is not None and c.get("fingerprint"), f"P does not list the device {dev_id} with a fingerprint: {items}")
+        if c.get("state") != "accepted":
+            e.person_at_terminal(P, "relay", "contacts", "accept", dev_id, "--fingerprint", c["fingerprint"])
+
+    def subscriber(self) -> Subscriber:
+        return Subscriber(self.e, [self.ids[self.P]], f"{self.tag} bot")
+
+    def invite_browser(self, name: str) -> tuple[str, str]:
+        r = self.e.rel.admin.call("POST", "/admin/api/phones", {"name": f"{self.tag} {name}", "kind": "browser",
+                                                                 "workspaces": [self.ids[self.P]]})
+        check(r.status == 201 and "/app#code=" in r.json()["link"], f"browser invitation: {r}")
+        j = r.json()
+        self.e.cleanup.append(lambda i=j["phone_id"]: self.e.rel.admin.call("DELETE", f"/admin/api/phones/{i}"))
+        return j["phone_id"], j["link"]
+
+    def ticket(self, title: str) -> str:
+        return self.e.orchj(self.P, "ticket", "new", title, by="agent:e2e")["id"]
+
+    def ask(self, tid: str, text: str, *options: str) -> dict:
+        """The helper asks on the ticket; the workspace sends the question once, to `person` (§12.8)."""
+        args = [x for o in options for x in ("--option", o)]
+        q = self.e.orchj(self.P, "ask", tid, text, *args, "--recommend", options[0], by="agent:e2e")
+        return q
+
+    def asked(self, dev: Device, tid: str, qid: str) -> dict:
+        """The request item of (ticket, question) in a device's feed."""
+        got = []
+
+        def find():
+            nonlocal got
+            got = [m for m in dev.feed() if m.get("kind") == "request" and ((m.get("ticket") or {}).get("id") == tid
+                   or m.get("ticket") == tid) and (m.get("request") or {}).get("question_id") == qid]
+            return bool(got)
+
+        check(wait_for(find, 20, 0.5), f"the question {tid}/{qid} is not in {dev.name}'s feed: "
+                                       f"{[(m.get('kind'), m.get('subtype'), m.get('to'), m.get('summary')) for m in dev.items][-6:]}")
+        return got[-1]
+
+    def inbox(self, ws: str) -> list[dict]:
+        r = self.e.rapi(ws, "GET", "/v1/inbox")
+        check(r.status == 200, f"{ws}'s inbox: {r}")
+        j = r.json()
+        return [x.get("message", x) for x in (j.get("items", j) if isinstance(j, dict) else j)]
+
+    def diag(self) -> str:
+        """What a failed owner step needs to be understood: P's relay item state, its last inbox notes, the log."""
+        e, P = self.e, self.P
+        run = e.ws(P) / ".orch/run/relay"
+        out = {"inbox before the pass": getattr(self, "pre_inbox", None)}
+        out |= {p.name: p.read_text()[-600:] for p in sorted(run.glob("*.json")) if p.name in ("item-state.json", "serves.json")}
+        for args in (("relay", "inbox"), ("relay", "status"), ("relay", "contacts", "refused")):
+            _, o, err = e.orch(P, *args, ok=False)
+            out[" ".join(args)] = (o + err)[-900:]
+        notes = []
+        for p in sorted((e.ws(P) / ".orch/diag").glob("*.jsonl")):
+            for ln in p.read_text(errors="replace").splitlines():
+                if '"relay.' in ln and ('state_applied' in ln or 'send_failed' in ln or 'not_used' in ln or 'failure' in ln):
+                    with contextlib.suppress(ValueError):
+                        j = json.loads(ln)
+                        notes.append([j.get("ev"), j.get("kv")])
+        out["relay notes"] = notes[-20:]
+        logs = sorted((e.ws(P) / ".orch").rglob("*.log")) + sorted((e.ws(P) / ".orch").rglob("*.jsonl"))
+        for p in logs[-4:]:
+            out[str(p.relative_to(e.ws(P)))] = p.read_text(errors="replace")[-700:]
+        text = json.dumps(out, indent=1)
+        if os.environ.get("E2E_SHOTS"):
+            (Path(os.environ["E2E_SHOTS"]) / f"diag-{self.tag}.json").write_text(text)
+        return text[:5000]
+
+    def question(self, tid: str, qid: str) -> dict:
+        t = self.n.ticket(self.P, tid)
+        return next(q for q in t["questions"] if q["id"] == qid)
+
+
+# ---- MSG-I -----------------------------------------------------------------------------------------------------
+
+
+@fan_scenario("MSG-I")
+def msg_i(e, f: Fan):
+    """I. One item from a workspace to person: the helper asks on a ticket; the workspace sends it once, to `person`.
+    The phone's feed, the browser app (signed in by its invitation, the ticket opened by a click), the subscriber
+    and the dashboard show the same item; it went out once (one id, no copy per device)."""
+    ph = f.phone("phone")
+    sub = f.subscriber()
+    dash = Dashboard(e, f.P, f.done)
+    _, link = f.invite_browser("browser")
+    title = "I1 order seed trays"
+    b = Browser(e, f.done, "see", link, title, "which tray size", "Large trays")
+    b.step("signed_in", 120)  # a device sees what was stored since it paired (§12.2)
+    tid = f.ticket(title)
+    text = "I1: which tray size should I order?"
+    q = f.ask(tid, text, "Large trays", "Small trays")
+    item = f.asked(ph, tid, q["id"])
+    check(item["to"] == "person" and item["from"] == f.ids[f.P] and not item.get("relay"),
+          f"the item did not go once to person from P: {({k: item.get(k) for k in ('to', 'from', 'relay')})}")
+    check([o.get("label") for o in item["request"]["options"]][:2] == ["Large trays", "Small trays"], f"options: {item['request']}")
+    # the same item (one id) reaches every view: the phone above, the subscriber, the dashboard, the browser
+    check(wait_for(lambda: any(m.get("id") == item["id"] for m in sub.messages()), 15, 0.5),
+          f"the subscriber did not get the item: {[m.get('id') for m in sub.messages()][-5:]}")
+    ev = next(m for m in sub.messages() if m["id"] == item["id"])
+    check(ev["kind"] == "request" and ev["to"] == "person" and "request" not in ev and "details" not in ev,
+          f"the subscriber's event is not the reduced item (§12.7): {ev}")
+    dq = dash.question(tid, q["id"])
+    check(dq.get("text", "").startswith("I1: which tray size") and dq.get("answer") is None, f"dashboard question: {dq}")
+    b.go("look")
+    seen = b.step("seen", 120)
+    check(seen.get("item") == item["id"], f"the browser shows another item than the phone: {seen} vs {item['id']}")
+    b.step("done", 60)
+    b.stop()
+    # once: one stored item for this question, no copy per device
+    same = [m for m in ph.feed() if m.get("kind") == "request" and (m.get("request") or {}).get("question_id") == q["id"]
+            and ((m.get("ticket") or {}).get("id") == tid or m.get("ticket") == tid)]
+    check(len(same) == 1, f"the question reached the phone {len(same)} times: {[m['id'] for m in same]}")
+    return f"one item to person ({item['id']}): phone feed, browser app (clicked open), subscriber (reduced), dashboard"
+
+
+# ---- MSG-J -----------------------------------------------------------------------------------------------------
+
+
+def _command(dev: Device, to: str, chat: str, title: str, task: str) -> dict:
+    """A v2 command as the phone sends it (message-standard.md §5.3: the hash binds the Allow)."""
+    cmd = {"target": to, "title": title, "task": task, "limits": {"money": False}}
+    canon = json.dumps({"subtype": "start_ticket", "target": to, "chat": chat, **{k: cmd[k] for k in ("title", "task", "limits")}},
+                       sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    cmd["params_sha256"] = hashlib.sha256(canon.encode()).hexdigest()
+    return {"schema": "orch.msg/2", "id": _mid(), "from": dev.id, "to": to, "chat": chat, "created_at": _now(),
+            "kind": "command", "subtype": "start_ticket", "summary": f"Start: {title}"[:200], "command": cmd}
+
+
+@fan_scenario("MSG-J")
+def msg_j(e, f: Fan):
+    """J. In Personal's group chat with Management, the person's phone asks Personal to start a ticket (a signed
+    command). The browser app shows the card; the person clicks Allow once there (signed by the browser's own
+    WebCrypto key). The relay settles it at once: Allowed on the phone's feed, in Management's inbox (the other
+    workspace of the chat) and in the browser "· from the relay". Personal's next pass checks the browser's
+    signature, confirms with a higher rev and runs the command: the label goes in every view, the subscriber gets
+    the owner's state and the dashboard shows the ticket.
+    (The command comes from a device: a workspace cannot yet receive another workspace's signed orch.msg/2, it
+    sends delegate and start as v1 until the cut-over. Personal registers the group chat with a raw call, as the
+    one send path does not PUT /v1/chats yet, #3813 "Not in this PR".)"""
+    from scenarios_w2w import M, P
+
+    ph = f.phone("phone")
+    sub = f.subscriber()
+    dash = Dashboard(e, P, f.done)
+    bid, link = f.invite_browser("browser")
+    host = f.ticket("J0 plant care with Management")
+    chat = "c_" + hashlib.sha256(f"{f.ids[P]}/{host}".encode()).hexdigest()[:16]
+    r = e.rapi(P, "PUT", f"/v1/chats/{chat}", {"ticket": host, "members": [f.ids[P], f.ids[M]]})
+    check(r.status == 200, f"Personal registers its group chat with Management: {r}")
+    title = "J1 repot the fern"
+    cmd = _command(ph, f.ids[P], chat, title, "Repot the big fern into the blue pot.")
+    b = Browser(e, f.done, "allow", link, title, cmd["id"])
+    b.step("signed_in", 120)
+    f.accept_device(bid)  # P's person accepts the browser once, as a phone
+    r = ph.write(cmd)
+    check(r.status == 201, f"the phone's command: {r}")
+    b.go("click")
+    clicked = b.step("clicked", 90)
+    check(clicked.get("label") == "Allowed from this browser · from the relay", f"browser after the click: {clicked}")
+
+    # settled at once, before Personal ran a pass: phone, Management (the other workspace of the chat)
+    def relay_allowed(items):
+        st = fold(items, cmd["id"])
+        return st.get("value") == "allowed" and st.get("where") == "browser" and st.get("relay")
+
+    check(wait_for(lambda: relay_allowed(ph.feed()), 15, 0.5), f"phone: {states(ph.items, cmd['id'])}")
+    check(wait_for(lambda: relay_allowed(f.inbox(M)), 15, 0.5), f"Management's inbox: {states(f.inbox(M), cmd['id'])}")
+    dec = next((m for m in f.inbox(P) if m.get("subtype") == "decision" and m.get("reply_to") == cmd["id"]), None)
+    check(dec and dec["from"] == bid and (dec.get("envelope") or {}).get("sig") and dec["decision"]["choice"] == "allow_once",
+          f"Personal did not get the browser's signed decision: {dec}")
+    early = relay_allowed(sub.messages())  # §12.7: a device's command is not an item a workspace sent to person
+
+    # Personal's pass: the owner checks the browser's signature and confirms with a higher rev; the command runs
+    f.pre_inbox = [{k: m.get(k) for k in ("id", "schema", "kind", "subtype", "type", "from", "to", "reply_to", "relay")}
+                   for m in f.inbox(P)]
+    f.n.tick(P)
+    f.n.tick(P)
+
+    def confirmed(items):
+        st = fold(items, cmd["id"])
+        return st.get("value") in ("allowed", "started", "finished") and not st.get("relay") and st.get("rev", 0) >= 2
+
+    check(wait_for(lambda: confirmed(ph.feed()), 30, 1),
+          f"phone after the owner's check: P {f.diag()[:150]}; {[(m['state'].get('value'), m['state'].get('rev'), bool(m.get('relay'))) for m in states(ph.items, cmd['id'])]}")
+    check(wait_for(lambda: confirmed(f.inbox(M)), 15, 0.5), f"Management after the owner's check: {states(f.inbox(M), cmd['id'])}")
+    check(wait_for(lambda: confirmed(sub.messages()), 15, 0.5),
+          f"subscriber after the owner's check: {[m for m in sub.messages() if (m.get('state') or {}).get('of') == cmd['id']]}")
+    b.go("confirm")
+    done = b.step("confirmed", 90)
+    check("from the relay" not in done.get("label", "") and done.get("label", "").startswith(("Allowed", "Started", "Finished")),
+          f"browser after the owner's check: {done}")
+    b.step("done", 60)
+    b.stop()
+    made = [t for t in f.n.tickets(P) if ((t.get("ext") or {}).get("relay") or {}).get("message") == cmd["id"]]
+    check(len(made) == 1, f"the allowed command did not become one ticket at Personal: {[t['title'] for t in f.n.tickets(P)][-4:]}")
+    dv = dash.ticket(made[0]["id"])
+    check(title in json.dumps(dv), f"the dashboard does not show the started ticket: {str(dv)[:300]}")
+    return (f"Allow once in the browser: relay-settled on phone, Management, browser; owner confirmed (rev "
+            f"{fold(ph.items, cmd['id'])['rev']}), label gone; subscriber {'at once and ' if early else ''}after the owner; ticket on the dashboard")
+
+
+# ---- MSG-K -----------------------------------------------------------------------------------------------------
+
+
+@fan_scenario("MSG-K")
+def msg_k(e, f: Fan):
+    """K. Personal is offline (runs no pass) when its person answers on the phone. The relay settles at once and
+    every device and the subscriber see it; the dashboard still shows the question open. On reconnect Personal
+    checks the phone's signature, applies the answer and confirms with a higher rev. Override: for a second
+    question the person answers in the workspace while it is still offline from the relay; on reconnect the
+    workspace's value stands and it overrides the relay's with a higher rev, which every view shows."""
+    from scenarios_w2w import P
+
+    ph = f.phone("phone")
+    other = Device(e, [f.ids[P]], "MSG-K tablet")  # a second device: sees the settled state at once too
+    sub = f.subscriber()
+    dash = Dashboard(e, P, f.done)
+    tid = f.ticket("K1 water schedule")
+    q1 = f.ask(tid, "K1: water twice a week?", "Twice a week", "Once a week")
+    q2 = f.ask(tid, "K2: move the cactus to the window?", "Yes, move it", "Leave it")
+    i1, i2 = f.asked(ph, tid, q1["id"]), f.asked(ph, tid, q2["id"])
+
+    # offline: Personal runs no pass from here until "reconnect"
+    r = ph.answer(i1, i1["request"]["options"][0]["id"], i1["request"]["options"][0]["label"], f.ids[P])
+    check(r.status == 201, f"the phone's answer: {r}")
+    j = r.json()
+    check(not j.get("duplicate"), f"first answer: {j}")
+    again = ph.answer(i1, i1["request"]["options"][1]["id"], i1["request"]["options"][1]["label"], f.ids[P])
+    check(again.status == 409 and "already_answered" in again.text, f"a second answer must get 409 already_answered: {again}")
+
+    def settled(items, of, value="answered", where="phone", relay=True):
+        st = fold(items, of)
+        return st.get("value") == value and st.get("where") == where and st.get("relay") == relay
+
+    check(wait_for(lambda: settled(ph.feed(), i1["id"]), 10, 0.3), f"phone: {states(ph.items, i1['id'])}")
+    check(wait_for(lambda: settled(other.feed(), i1["id"]), 10, 0.3), f"second device: {states(other.items, i1['id'])}")
+    check(wait_for(lambda: settled(sub.messages(), i1["id"]), 10, 0.3), "subscriber did not get the relay's state at once")
+    check(f.question(tid, q1["id"]).get("answer") is None and dash.question(tid, q1["id"]).get("answer") is None,
+          "the offline workspace already used the answer")
+
+    # override: the person answers K2 in the workspace (it is offline from the relay); the phone answers K2 too
+    e.person(P, "answer", tid, q2["id"], "Leave it")
+    r = ph.answer(i2, i2["request"]["options"][0]["id"], i2["request"]["options"][0]["label"], f.ids[P])
+    check(r.status == 201, f"the phone's answer to K2: {r}")
+    check(wait_for(lambda: settled(ph.feed(), i2["id"]), 10, 0.3), f"phone K2: {states(ph.items, i2['id'])}")
+
+    # reconnect: Personal's pass reads its inbox, checks, acts or overrides
+    f.pre_inbox = [{k: m.get(k) for k in ("id", "schema", "kind", "subtype", "type", "from", "to", "reply_to", "relay")}
+                   for m in f.inbox(P)]
+    f.n.tick(P)
+    phone_items = ph.feed()
+    relay_revs = {
+        item["id"]: max(m["state"]["rev"] for m in states(phone_items, item["id"]) if m.get("relay"))
+        for item in (i1, i2)
+    }
+
+    def owner(items, of, value, where):
+        st = fold(items, of)
+        return st.get("value") == value and st.get("where") == where and not st.get("relay") and st.get("rev", 0) > relay_revs[of]
+
+    def every(of, value, where):
+        return all(owner(src(), of, value, where) for src in (ph.feed, other.feed, sub.messages))
+
+    check(wait_for(lambda: every(i1["id"], "answered", "phone"), 30, 1),
+          f"K1 after reconnect: P {f.diag()[:200]}; phone {[(m['state'].get('value'), m['state'].get('rev'), bool(m.get('relay'))) for m in states(ph.items, i1['id'])]}")
+    check(f.question(tid, q1["id"]).get("answer") == "Twice a week", f"K1 not applied: {f.question(tid, q1['id'])}")
+    dq1 = dash.question(tid, q1["id"])
+    check(dq1.get("answer") == "Twice a week" and "from the relay" not in str(dq1.get("settled_label", "")),
+          f"dashboard K1: {dq1}")
+    check(wait_for(lambda: every(i2["id"], "answered", "workspace"), 30, 1),
+          f"K2 override: phone {states(ph.items, i2['id'])}")
+    revs = [m["state"]["rev"] for m in states(ph.items, i2["id"])]
+    check(revs == sorted(revs) and len(set(revs)) == len(revs), f"K2 revs not rising: {revs}")
+    check(f.question(tid, q2["id"]).get("answer") == "Leave it", f"K2: the workspace's answer must stand: {f.question(tid, q2['id'])}")
+    dq2 = dash.question(tid, q2["id"])
+    check(dq2.get("answer") == "Leave it" and "from the relay" not in str(dq2.get("settled_label", "")), f"dashboard K2: {dq2}")
+    return f"offline owner: relay settled K1 at once on 2 devices + subscriber, owner confirmed on reconnect; K2 answered here meanwhile -> owner override rev {revs[-1]} everywhere"
+
+
+# ---- MSG-L -----------------------------------------------------------------------------------------------------
+
+
+OLD_ROUTES = [("GET", "/v1/phone/questions"), ("GET", "/v1/phone/items"), ("GET", "/v1/phone/updates"),
+              ("POST", "/v1/phone/messages"), ("POST", "/v1/phone/send")]
+
+
+@fan_scenario("MSG-L")
+def msg_l(e, f: Fan):
+    """L. No legacy after the cut-over (§12.9, S10 ORCH-2836): a v1 envelope gets 422 old_format, the old phone
+    routes 410 gone, `phones`/`ph_…` targets 422, and nothing says needs_update anywhere (relay answers, device feed,
+    subscriber events, workspace status). Runs only once the relay says it takes only the new format
+    (`serves` has `v2_only`, the cut-over flag); until then it is pending."""
+    from scenarios_w2w import P
+
+    who = e.rapi(P, "GET", "/v1/whoami").json()
+    if "v2_only" not in (who.get("serves") or []):
+        raise Skip("pending until the cut-over S10 (ORCH-2836): the relay does not say `v2_only` yet")
+    ph = f.phone("phone")
+    sub = f.subscriber()
+    bodies = []
+    v1 = e.msg(f.ids[P], "person", "text", {"text": "L1 an old message"})
+    r = e.rapi(P, "POST", "/v1/messages", v1)
+    bodies.append(r.text)
+    check(r.status == 422 and r.json().get("error") == "old_format", f"a v1 envelope must get 422 old_format: {r}")
+    for to in ("phones", ph.id):
+        m = {"schema": "orch.msg/2", "id": _mid(), "from": f.ids[P], "to": to, "chat": "c_" + secrets.token_hex(8),
+             "created_at": _now(), "kind": "message", "subtype": "note", "summary": "L2 to an old target"}
+        r = e.rapi(P, "POST", "/v1/messages", m)
+        bodies.append(r.text)
+        check(r.status == 422, f"to {to} must get 422: {r}")
+    for method, path in OLD_ROUTES:
+        r = ph.call(method, path, {} if method == "POST" else None)
+        bodies.append(r.text)
+        check(r.status == 410, f"{method} {path} must be 410 gone: {r}")
+    # nothing anywhere says needs_update
+    tid = f.ticket("L3 last check")
+    q = f.ask(tid, "L3: all new?", "Yes", "No")
+    f.asked(ph, tid, q["id"])
+    seen = json.dumps({"answers": bodies, "feed": ph.feed(), "sub": sub.events(), "whoami": who,
+                       "refresh": e.rapi(P, "GET", "/v1/refresh").json(),
+                       "status": e.orch(P, "relay", "status", "--json")[1]})
+    check("needs_update" not in seen, "needs_update is still said somewhere: "
+          + seen[max(0, seen.find("needs_update") - 200):seen.find("needs_update") + 60])
+    return "v1 -> 422 old_format, phones/ph_ -> 422, old routes 410, no needs_update in answers, feed, events, status"

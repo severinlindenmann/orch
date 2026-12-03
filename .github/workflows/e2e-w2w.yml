@@ -7,6 +7,8 @@ name: e2e-w2w
 # The cache is written only by a run on develop (a pull request's own cache is of no use to the next one), so
 # ci.yml also runs this job on the push to develop that changes the relay path.
 # The phone walk in the iOS Simulator stays nightly and by hand (w2w-phone.yml, e2e.yml scenario MSG-PHONE).
+# ORCH-2835: the relay fan-out flows MSG-K (owner offline, re-check, override) and MSG-L (no legacy, pending until the
+# cut-over) run here too; MSG-I and MSG-J need a browser and run in e2e.yml (nightly, or dispatched on a branch).
 on:
   workflow_call:
 permissions:
@@ -29,6 +31,6 @@ jobs:
             relay
           shared-key: e2e-w2w
           save-if: ${{ github.ref == 'refs/heads/develop' }}
-      - name: Flows MSG-A to MSG-G
+      - name: Flows MSG-A to MSG-L
         timeout-minutes: 25
-        run: e2e/run.sh MSG-A,MSG-B,MSG-C,MSG-D,MSG-E,MSG-F,MSG-G,MSG-H --mode local
+        run: e2e/run.sh MSG-A,MSG-B,MSG-C,MSG-D,MSG-E,MSG-F,MSG-G,MSG-H,MSG-K,MSG-L --mode local
