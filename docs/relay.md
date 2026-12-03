@@ -236,13 +236,18 @@ restart of the server.
 
 Built by the `relay` CI job (artifact `orch-relay-linux-x86_64`), copied to the server and `systemctl restart orch-relay`, check `/health`.
 First install: `deploy/install.sh` (user, folders, master key, admin token, service; Caddy site in `deploy/relay.caddy`). Same server as publish.
+
+Public Linux binaries, SHA-256 checksums and the deploy folder are published in
+[relay releases](https://github.com/severinlindenmann/orch/releases) under `relay-v*` tags.
+Follow [Install on a fresh server](../relay/deploy/INSTALL.md) to download without a GitHub
+login, verify the files, configure your public origin and Caddy, and check health.
+`orch-relay --version` reports the package version and source commit (or `dev` for local builds).
+Moving existing data to a new server: [MOVE.md](../relay/deploy/MOVE.md).
 New master keys are 64 hex characters, ready to copy as text; the installer names both secret files without printing their contents.
 Save `/etc/orch-relay/master.key` and `/etc/orch-relay/admin-token` in your password manager. Restore each saved text
 value to its original file with mode 0600 and owner `orch-relay`. Existing 32-byte raw master keys remain valid and
 are never replaced: copy those as hex with `od -An -tx1 /etc/orch-relay/master.key | tr -d ' \n'`; the relay also reads
 that hex text directly when restored. Without the same master key, all stored messages are lost.
-
-Moving to a new server: `deploy/MOVE.md`.
 
 ## Groups
 Each workspace is in one group (Private, Work, ...). A group's defaults say which kinds of shared tools its members get
