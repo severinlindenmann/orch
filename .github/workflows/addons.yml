@@ -356,15 +356,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      # the browser download (16-27 s) is kept between runs; the system packages it needs are still installed (ORCH-1118)
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-1.64.1-${{ runner.os }}
-      - run: npm install -g playwright@1.64.1
-      - name: Install Chromium and its system packages
-        run: playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
-        timeout-minutes: 6  # usually under 1 min; a stuck mirror fails here by name, not as a cancelled smoke
+      # Playwright, its Chromium and the Ubuntu packages Chromium needs, all kept between runs (ORCH-1118, ORCH-2963)
+      - uses: ./.github/actions/playwright-chromium
       # axe-core on every Focus step and width: a serious or critical finding fails the part (#2420, adds ~25 s)
       - run: npm install --no-save --prefix "$RUNNER_TEMP/axe" axe-core@4.10.2
       - run: node e2e/focus_insights_smoke.cjs --part ${{ matrix.part }}
@@ -394,11 +387,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      # the browser download (16-27 s) is kept between runs; the system packages it needs are still installed (ORCH-1118)
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-1.64.1-${{ runner.os }}
-      - run: npm install -g playwright@1.64.1
-      - run: playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+      # Playwright, its Chromium and the Ubuntu packages Chromium needs, all kept between runs (ORCH-1118, ORCH-2963)
+      - uses: ./.github/actions/playwright-chromium
       - run: PW_DIR="$(npm root -g)" node workspace-addons/dashboard/clickthrough/run.cjs --part ${{ matrix.part }}

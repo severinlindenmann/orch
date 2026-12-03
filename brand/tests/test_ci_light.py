@@ -312,8 +312,12 @@ def test_a_ready_pull_request_runs_the_quick_set_and_keeps_the_r34_checks():
 
 
 def test_the_browser_version_is_the_page_jobs_one():
+    # the page jobs install Playwright through the shared action, at its default version (ORCH-2963)
     addons = (ROOT / ".github" / "workflows" / "addons.yml").read_text(encoding="utf-8")
-    assert f"playwright@{light.PLAYWRIGHT}" in addons
+    assert addons.count("uses: ./.github/actions/playwright-chromium") == 2
+    assert "playwright@" not in addons  # no job pins its own version beside the action's
+    action = (ROOT / ".github" / "actions" / "playwright-chromium" / "action.yml").read_text(encoding="utf-8")
+    assert f'default: "{light.PLAYWRIGHT}"' in action
 
 
 def test_rules_mode_runs_only_the_whole_tree_checks_whatever_changed():
