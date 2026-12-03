@@ -351,7 +351,7 @@ pub async fn apps_restart(
 ) -> ApiResult<Json<Value>> {
     let w = auth(&st, &h)?;
     own_app(&st, &w, &name)?;
-    apps::restart(&st, &name).await.map(Json)
+    apps::restart(&st, &name, Some(&w.id)).await.map(Json)
 }
 
 pub async fn apps_stop(
@@ -361,7 +361,7 @@ pub async fn apps_stop(
 ) -> ApiResult<Json<Value>> {
     let w = auth(&st, &h)?;
     own_app(&st, &w, &name)?;
-    apps::stop(&st, &name).await.map(Json)
+    apps::stop(&st, &name, Some(&w.id)).await.map(Json)
 }
 
 pub async fn apps_delete(
@@ -372,6 +372,8 @@ pub async fn apps_delete(
     let w = auth(&st, &h)?;
     own_app(&st, &w, &name)?;
     let _g = st.app_lock.lock().await;
+    // again under the lock: the app may have moved to another workspace meanwhile (admin move)
+    own_app(&st, &w, &name)?;
     apps::remove(&st, &name).await;
     Ok(StatusCode::NO_CONTENT)
 }

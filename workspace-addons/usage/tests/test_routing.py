@@ -14,7 +14,10 @@ from orch_usage import acts, asking, page, routing, store, switching
 # answer's shape is checked by hand against contracts/before-start.schema.json.
 def _answer_ok(ans) -> bool:
     if ans.get("go") is True:
-        return set(ans) <= {"go", "agent", "model", "account", "say"} and len(ans.get("say", "")) <= 200
+        return (
+            set(ans) <= {"go", "agent", "model", "account", "keyname", "say"}
+            and len(ans.get("say", "")) <= 200
+        )
     return set(ans) <= {"go", "why", "until"} and 0 < len(ans["why"]) <= 200
 
 

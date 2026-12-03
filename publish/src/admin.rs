@@ -48,6 +48,10 @@ pub fn router(st: State) -> Router {
         .route("/admin/api/apps/:name/restart", post(app_restart))
         .route("/admin/api/apps/:name/stop", post(app_stop))
         .route("/admin/api/apps/:name", delete(app_delete))
+        .route(
+            "/admin/api/apps/:name/move",
+            get(app_move_preview).post(app_move),
+        )
         .with_state(st)
 }
 
@@ -358,21 +362,19 @@ async fn ws_delete(
 ) -> ApiResult<StatusCode> {
     check(&st, &h)?;
     get_ws(&st, &id)?;
-    let (fids, names) = {
-        let c = st.db.lock().unwrap();
-        let f = db::file_ids_of(&c, &id)?;
-        let n: Vec<String> = db::all_apps(&c)?
-            .into_iter()
-            .filter(|a| a.workspace == id)
-            .map(|a| a.name)
-            .collect();
-        (f, n)
-    };
+    let fids = db::file_ids_of(&st.db.lock().unwrap(), &id)?;
     for f in fids {
         files::remove(&st, &f);
     }
+    // one hold of the app lock from listing the apps to deleting the workspace: an app move (which takes the
+    // same lock) lands either before (and its app is listed here) or after (and finds no workspace)
+    let _g = st.app_lock.lock().await;
+    let names: Vec<String> = db::all_apps(&st.db.lock().unwrap())?
+        .into_iter()
+        .filter(|a| a.workspace == id)
+        .map(|a| a.name)
+        .collect();
     for n in names {
-        let _g = st.app_lock.lock().await;
         apps::remove(&st, &n).await;
     }
     db::delete_workspace(&st.db.lock().unwrap(), &id)?;
@@ -430,7 +432,7 @@ async fn app_restart(
 ) -> ApiResult<Json<Value>> {
     check(&st, &h)?;
     app_exists(&st, &n)?;
-    apps::restart(&st, &n).await.map(Json)
+    apps::restart(&st, &n, None).await.map(Json)
 }
 
 async fn app_stop(
@@ -440,7 +442,7 @@ async fn app_stop(
 ) -> ApiResult<Json<Value>> {
     check(&st, &h)?;
     app_exists(&st, &n)?;
-    apps::stop(&st, &n).await.map(Json)
+    apps::stop(&st, &n, None).await.map(Json)
 }
 
 async fn app_delete(
@@ -453,4 +455,32 @@ async fn app_delete(
     let _g = st.app_lock.lock().await;
     apps::remove(&st, &n).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct MoveTo {
+    to: String,
+}
+
+/// What moving an app to another workspace would do. A separate GET route, so an older server answers 404
+/// instead of moving.
+async fn app_move_preview(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+    Query(q): Query<MoveTo>,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    apps::move_to(&st, &n, &q.to, false).await.map(Json)
+}
+
+/// Move an app to another workspace: name, code, data and variables kept (ORCH-2844).
+async fn app_move(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+    Json(b): Json<MoveTo>,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    apps::move_to(&st, &n, &b.to, true).await.map(Json)
 }

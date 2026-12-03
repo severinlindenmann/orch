@@ -192,6 +192,13 @@ async fn list_ws(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> 
         w["pending"] = store::pending(&c, w["id"].as_str().unwrap());
         crate::look::add_to(&c, w, true);
         w["group"] = groups::group_of(&c, w["id"].as_str().unwrap()).into();
+        w["orch_version"] = c
+            .query_row(
+                "SELECT orch_version FROM workspaces WHERE id=?1",
+                [w["id"].as_str().unwrap()],
+                |r| r.get::<_, Option<String>>(0),
+            )?
+            .into();
     }
     Ok(Json(json!({"items": items, "next": null})))
 }
@@ -1192,12 +1199,13 @@ async fn list_phones(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Valu
     guard(&app, &h)?;
     let c = app.db.lock().unwrap();
     let items: Vec<Value> = c
-        .prepare("SELECT id,name,workspaces,token_hash IS NOT NULL,last_seen,kind FROM phones ORDER BY created_at, id")?
+        .prepare("SELECT id,name,workspaces,token_hash IS NOT NULL,last_seen,kind,orch_version FROM phones ORDER BY created_at, id")?
         .query_map([], |r| {
             let last: Option<i64> = r.get(4)?;
             Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "kind": r.get::<_, String>(5)?,
                 "workspaces": store::parse_ws_list(&r.get::<_, String>(2)?), "paired": r.get::<_, bool>(3)?,
-                "online": store::online(last), "last_seen": last.map(fmt_time)}))
+                "online": store::online(last), "last_seen": last.map(fmt_time),
+                "orch_version": r.get::<_, Option<String>>(6)?}))
         })?
         .collect::<Result<_, _>>()?;
     Ok(Json(json!({"items": items, "next": null})))

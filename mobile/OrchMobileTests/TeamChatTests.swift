@@ -157,4 +157,32 @@ final class TeamChatTests: XCTestCase {
         let receipt = try await relay.send(r)
         XCTAssertEqual(receipt.team, true)
     }
+
+    // ORCH-2814: the Add shows what came of it, not only "asked".
+    func testAddOutcomeIsTheMemberListOrTheWorkspacesNote() {
+        let members = [GroupMember(ws: finance, name: "Finance"), GroupMember(ws: home, name: "Home")]
+        XCTAssertEqual(TeamChatRules.outcome(add: home, members: members, note: nil), .added)
+        XCTAssertEqual(TeamChatRules.outcome(add: bank, members: members, note: nil), .asked)
+        XCTAssertEqual(TeamChatRules.outcome(add: bank, members: members, note: "  "), .asked)
+        let why = "Could not add Bank: Bank is not connected both ways for text, so it can't join the group. Ask the admin to let both workspaces send texts to each other."
+        XCTAssertEqual(TeamChatRules.outcome(add: bank, members: members, note: why), .refused(why))
+        XCTAssertEqual(TeamChatRules.outcome(add: bank, members: members, note: "Bank is already in this chat."), .added)
+        // the member list wins over an older note
+        XCTAssertEqual(TeamChatRules.outcome(add: home, members: members, note: why), .added)
+    }
+
+    @MainActor
+    func testAMockRefusalReachesTheSheetAsTheWorkspacesWords() async throws {
+        UserDefaults.standard.set(true, forKey: "mockTeamRefuse")
+        defer { UserDefaults.standard.removeObject(forKey: "mockTeamRefuse") }
+        let relay = MockRelay(latency: .zero)
+        let r = SendRequest(to: MockRelay.pilatus, clientId: UUID().uuidString.lowercased(), text: "Add Reports to this chat",
+                            ticket: "t_7k3f9q", team: TeamChoice(add: MockRelay.reports))
+        let receipt = try await relay.send(r)
+        XCTAssertEqual(receipt.team, true)
+        let page = try await relay.messages(after: nil, limit: 100)
+        let note = page.items.first { $0.message.replyTo == receipt.id && $0.message.from == MockRelay.pilatus && $0.message.body.update?.kind == "note" }
+        XCTAssertNotNil(note)
+        XCTAssertTrue(note?.message.body.text.hasPrefix(TeamChatRules.refusedPrefix) == true)
+    }
 }
