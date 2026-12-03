@@ -151,7 +151,8 @@ SETTINGS = {
     "github.security_reviews_per_day": "security review helpers the keeper starts for one release "
     f"(default {secreview.PER_DAY}; counts again after each release)",
     "github.security_review_call": "commands that give each security review a first look as one call, tried "
-    "in order, comma separated, each a full path and its words; {prompt} is the prompt file (also on stdin). "
+    "in order, comma separated, each a full path and its words; {prompt} is the prompt file (without it the "
+    "prompt comes on stdin). "
     "A helper runs only when the call finds High or Medium or fails (default: none, a helper every time)",
     "github.release_walks": "walks every release needs before its Merge card, each a name or name=skill, "
     "e.g. install=release-walk,services,clickthrough",
@@ -870,7 +871,7 @@ class World:
         if self.dry:
             return "would start the helper"
         try:
-            runs.start(self.root, tid, secreview.BY, priority="high")
+            secreview.start_helper(self.root, tid)
         except Exception as ex:  # noqa: BLE001 - busy, paused or no agent: the ticket waits in line
             return f"helper not started yet ({' '.join(str(ex).split())[:100]})"
         return "helper started"
