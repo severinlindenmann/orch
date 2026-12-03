@@ -94,6 +94,11 @@ final class AppModel {
     var v2Cursor: String?
     /// The relay has no item list (an older relay): asked again after a new start.
     var v2Missing = false
+    /// The relay has the one device feed `/v1/feed` (§12, ORCH-2834): nil = not asked yet this start, false = an older
+    /// relay (404; the phone keeps `/v1/phone/items` until the cut-over).
+    var feedState: Bool?
+    /// Where the next `GET /v1/feed` (and the live stream) goes on from: the relay's cursor, never a time.
+    var feedCursor: String?
     /// This start told the relay what the phone reads.
     var v2CapsTold = false
     /// command id -> the choice being sent; grant id -> "take_back" while the Take back is on its way.
@@ -987,7 +992,8 @@ final class AppModel {
         cached(\.inputs) {
             ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers,
                                outbox: outbox.items, speak: settings.speak, erased: archive.erased,
-                               commands: Array(v2.commands.values))
+                               commands: Array(v2.commands.values), requests: Array(v2.requests.values),
+                               notes: Array(v2.notes.values))
         }
     }
     /// The workspace list: presence, General and topics with status, unread, "Starting topic…".
@@ -1231,7 +1237,7 @@ final class AppModel {
         for t in undoTimers.values { t.cancel() }
         undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; sendingAnswers = []
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
-        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; v2CapsTold = false; v2Pending = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
+        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
         UserDefaults.standard.removeObject(forKey: "chatOutbox"); UserDefaults.standard.removeObject(forKey: "chatRead")

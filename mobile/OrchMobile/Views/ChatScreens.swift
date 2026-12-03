@@ -654,6 +654,8 @@ struct ConversationView: View {
         let wait = item.clientId.flatMap { waiting[$0] }.flatMap { $0 == QueuedNote.waiting ? nil : $0 }
         if let card = item.command {
             CommandCardView(card: card, here: card.target == resolved.workspace).disabled(historyDay != nil)
+        } else if let card = item.request {
+            RequestCardView(card: card).disabled(historyDay != nil)
         } else if let question = item.question, question.isMakeTicket {
             MakeTicketCard(question: question, answer: item.answer).disabled(historyDay != nil)
         } else if item.kind == .question && historyDay == nil {

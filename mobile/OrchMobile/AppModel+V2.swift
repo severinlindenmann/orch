@@ -1,9 +1,14 @@
 import Foundation
 
-// The new message format in the app (ORCH-2600; contracts/message-standard.md §5.4, §5.5, §5.7, §5.9, §6).
-// The phone tells the relay it reads v2, reads its items (command cards, their state, the Always list, read marks),
-// and writes decisions, read marks, Take backs and the commands of an @ tag with a task. All of it is best effort:
-// an older relay (404 on the item list, no `msg` in settings) leaves the phone as it was.
+// The new message format in the app (ORCH-2600; contracts/message-standard.md §5.4, §5.5, §5.7, §5.9, §6, §12).
+// The phone tells the relay it reads v2, reads its items (command cards, requests, notes, their state, the Always
+// list, read marks), and writes decisions, answers, read marks, Take backs and the commands of an @ tag with a task.
+//
+// §12 (ORCH-2834): a relay with the one device feed is read with `GET /v1/feed` (pull on every refresh and push, and the
+// live stream `/v1/feed/live` while the app is open), and every write goes signed with the phone's own key to
+// `POST /v1/feed/messages`. The capability check is the feed itself: a relay that answers 404 there keeps the older
+// `/v1/phone/items` and `/v1/phone/messages` (until the cut-over S10, ORCH-2836, removes them). All of it is best
+// effort: an older relay (404, no `msg` in settings) leaves the phone as it was.
 extension AppModel {
     var phoneId: String? { credentials?.phoneId ?? (useMock ? "ph_iphone0001" : nil) }
     /// The relay stores v2 for this phone (it said so and the relay took it).
@@ -13,10 +18,15 @@ extension AppModel {
     /// new items and apply the workspaces' read marks.
     func syncV2() async {
         await declareCaps()
-        if readsV2 { await flushKept() }
+        if readsV2 || feedOn == true { await flushKept() }
         await loadItems()
         applyReadMarks()
     }
+
+    /// The relay has the one device feed (§12): nil = not asked yet this start.
+    var feedOn: Bool? { feedState }
+    /// Writes go to the feed route signed with the phone's key; without a key (paired before keys) the older route.
+    private var signsWrites: Bool { feedOn == true && PhoneKey.current() != nil }
 
     private func declareCaps() async {
         guard !v2CapsTold, let have = settings.msg else { return }   // no `msg`: an older relay, v1 only
@@ -28,6 +38,9 @@ extension AppModel {
     }
 
     private func loadItems() async {
+        if feedState != false {
+            if await loadFeed() { return }
+        }
         guard !v2Missing else { return }
         var fold = v2, cursor = v2Cursor, pages = 0
         while pages < 10 {
@@ -41,12 +54,75 @@ extension AppModel {
             if page.more != true { break }
         }
         v2Cursor = cursor
-        // a pending choice is done once the workspace said something other than "open"
+        settle(fold)
+    }
+
+    /// One pull of `/v1/feed` from the cursor (§12.2). false = this relay has no feed (404): use the older list.
+    private func loadFeed() async -> Bool {
+        var fold = v2, cursor = feedCursor, pages = 0
+        while pages < 10 {
+            let page: PhoneItemsPage
+            do { page = try await relayClient.feed(after: cursor, limit: 200) }
+            catch RelayError.api(404, _, _) where feedState == nil { feedState = false; return false }
+            catch RelayError.api(422, _, _) where cursor != nil { cursor = nil; fold = V2Fold(); continue }   // a cursor of another relay: read it again
+            catch { if feedState == nil { return false } else { break } }   // not known yet: ask again with the next refresh
+            feedState = true
+            for item in page.items { if let m = V2Message(item) { fold.apply(m) } }
+            if let n = page.next { cursor = n }
+            pages += 1
+            if page.more != true { break }
+        }
+        feedCursor = cursor
+        settle(fold)
+        return true
+    }
+
+    /// Show a new fold; a choice on its way is done once its owner (or the relay) said something other than "open".
+    private func settle(_ fold: V2Fold) {
         for (id, _) in v2Pending {
             if let c = fold.commands[id], c.value != nil, c.value != "open" { setV2Pending(id, nil) }
+            if let r = fold.requests[id], let v = r.state?.value, v != "open", v != "read" { setV2Pending(id, nil) }
             if let g = fold.grants[id], g.takenBackAt != nil { setV2Pending(id, nil) }
         }
         setV2(fold)
+    }
+
+    /// The live stream while the app is open (relay-api.md: the phone may use push plus `/v1/feed`; the stream makes
+    /// a decision in the browser show here at once). One stream at a time (the shell runs it once per active scene),
+    /// at most 5 reconnects with a growing pause, then the 10 s pull alone until the app opens again.
+    func followFeedLive() async {
+        guard !useMock || watchInMock else { return }
+        var failures = 0
+        while !Task.isCancelled, failures < 5 {
+            guard feedState == true else {
+                try? await Task.sleep(for: .seconds(10)); failures += 1; continue   // the first pull decides
+            }
+            do {
+                let stream = try await relayClient.feedLive(after: feedCursor)
+                for try await item in stream {
+                    failures = 0
+                    var fold = v2
+                    if let m = V2Message(item) { fold.apply(m) }
+                    if let c = item.cursor { feedCursor = c }
+                    settle(fold)
+                    if Task.isCancelled { return }
+                }
+                failures += 1
+            } catch RelayError.unauthorized { return }
+            catch RelayError.api(let status, _, _) where status == 404 || status == 429 { return }
+            catch { failures += 1 }
+            try? await Task.sleep(for: .seconds(2 << min(failures, 4)))
+        }
+    }
+
+    /// One write of this phone: signed to the feed route on a relay with the feed, else the older route.
+    @discardableResult
+    func sendDevice(_ msg: JSONValue) async throws -> FeedReceipt {
+        if signsWrites, let key = PhoneKey.current() {
+            return try await relayClient.sendFeed(try FeedSign.body(msg, key: key))
+        }
+        let r = try await relayClient.sendV2(msg)
+        return FeedReceipt(id: r.id, duplicate: r.duplicate)
     }
 
     /// Read on the computer = read here (§6.3): a workspace's mark of `n` chat lines marks this phone's copy of that chat
@@ -75,7 +151,7 @@ extension AppModel {
     /// Read here = read on the computer: the number of chat lines of the ticket this phone has seen. Sent once per new
     /// mark, only when the relay stores v2 for this phone; the workspace never moves its mark back or past its last line.
     func sendReadMark(workspace: String, ticket: String) {
-        guard readsV2, let phone = phoneId, let t = self.ticket(workspace, ticket) else { return }
+        guard readsV2 || feedOn == true, let phone = phoneId, let t = self.ticket(workspace, ticket) else { return }
         let lines = (t.view?.historyTail ?? []).filter(\.chat).count
         let key = ReadState.ticketKey(workspace, ticket)
         guard lines > 0, lines > (v2ReadSent[key] ?? 0) else { return }
@@ -83,8 +159,12 @@ extension AppModel {
         UserDefaults.standard.set(v2ReadSent, forKey: "v2ReadSent")
         let msg = V2Build.read(workspace: workspace, ticket: ticket, key: t.key, upTo: lines, phone: phone)
         Task { [weak self] in
-            do { _ = try await self?.relayClient.sendV2(msg) }
-            catch { self?.forgetReadMark(key, lines) }   // tried again when the chat is read next
+            do { try await self?.sendDevice(msg) }
+            catch {
+                // tried again when the chat is read next; a mark the relay refuses (beyond the chat's last line, a chat it
+                // does not know yet) is not sent again for the same lines
+                if Self.isRetryable(error) || self?.feedOn != true { self?.forgetReadMark(key, lines) }
+            }
         }
     }
     private func forgetReadMark(_ key: String, _ lines: Int) {
@@ -109,12 +189,34 @@ extension AppModel {
         UserDefaults.standard.set(v2ClientIds, forKey: "v2ClientIds")   // the same choice keeps its id after a restart (§3.1)
         let msg = V2Build.decision(card, choice: choice, scope: scope, phone: phone, clientId: cid)
         do {
-            _ = try await relayClient.sendV2(msg)
+            try await sendDevice(msg)
             announceV2(choice == "no" ? "Not allowed. \(senderName(card.target)) is told." : "Allowed. \(senderName(card.target)) is told.")
             await loadItems()
         } catch {
             setV2Pending(card.id, nil)
             showProblem(Self.v2Problem(error, workspace: senderName(card.target)))
+            if case RelayError.api(409, _, _) = error { await loadItems() }   // shows where it was settled
+        }
+    }
+
+    /// Answer a request from the feed (§12.3): signed with this phone's key, settled by the relay at once ("Answered on
+    /// the phone · from the relay" until the workspace checks it), first answer wins.
+    func answerRequest(_ card: RequestCard, option: RequestCard.Option) async {
+        guard v2Pending[card.id] == nil, card.isOpen, let phone = phoneId else { return }
+        guard signsWrites else { showProblem("Pair this phone again to answer here."); return }
+        setV2Pending(card.id, option.id)
+        let key = "answer|" + card.id + "|" + option.id
+        let cid = v2ClientIds[key] ?? UUID().uuidString.lowercased()
+        v2ClientIds[key] = cid
+        UserDefaults.standard.set(v2ClientIds, forKey: "v2ClientIds")
+        do {
+            try await sendDevice(V2Build.answer(card, option: option, phone: phone, clientId: cid))
+            announceV2("Answered. \(senderName(card.owner)) is told.")
+            await loadItems()
+        } catch {
+            setV2Pending(card.id, nil)
+            showProblem(Self.v2Problem(error, workspace: senderName(card.owner)))
+            if case RelayError.api(409, _, _) = error { await loadItems() }
         }
     }
 
@@ -123,7 +225,7 @@ extension AppModel {
         guard v2Pending[grant.id] == nil, grant.isLive, let phone = phoneId else { return }
         setV2Pending(grant.id, "take_back")
         do {
-            _ = try await relayClient.sendV2(V2Build.takeBack(grant, phone: phone))
+            try await sendDevice(V2Build.takeBack(grant, phone: phone))
             announceV2("Taking it back. \(senderName(grant.receiver)) asks again next time.")
             await loadItems()
         } catch {
@@ -135,7 +237,7 @@ extension AppModel {
     /// An @ tag with a task in a ticket chat (§5.9): besides the message, a start_ticket command from this phone to each
     /// tagged workspace on its list. The tagged workspace runs it under an Always for this phone, else asks its person.
     func sendTaskCommands(text: String, mentions: [String], host: String, ticket: String, seed: String) async {
-        guard readsV2, let phone = phoneId else { return }
+        guard readsV2 || feedOn == true, let phone = phoneId else { return }
         let names = mentions.compactMap { workspace($0).map(WorkspaceAlias.name(for:)) }
         let title = V2Build.taskTitle(text, names: names + mentions.compactMap { workspace($0)?.displayName })
         let key = self.ticket(host, ticket)?.key
@@ -149,7 +251,7 @@ extension AppModel {
     /// Send a command; when it did not reach the relay, keep the exact message (same id, same bytes) and send it again
     /// with the next refresh, so a retry is the same command (§6.4) and the tagged workspace still gets it.
     private func sendKept(_ msg: JSONValue, workspace ws: String) async {
-        do { _ = try await relayClient.sendV2(msg); dropKept(msg) }
+        do { try await sendDevice(msg); dropKept(msg) }
         catch {
             if Self.isRetryable(error) { keep(msg) } else { dropKept(msg) }
             showProblem(Self.v2Problem(error, workspace: senderName(ws)))
@@ -171,7 +273,7 @@ extension AppModel {
     /// The kept commands, once per refresh; a refusal (not a lost connection) drops it.
     func flushKept() async {
         for m in kept {
-            do { _ = try await relayClient.sendV2(m); dropKept(m) }
+            do { try await sendDevice(m); dropKept(m) }
             catch { if !Self.isRetryable(error) { dropKept(m) } else { break } }
         }
     }
@@ -182,7 +284,9 @@ extension AppModel {
     static func v2Problem(_ error: Error, workspace: String) -> String {
         switch error {
         case RelayError.api(422, "needs_update", _): return "\(workspace) needs an update for this."
+        case RelayError.api(409, "already_answered", _): return "This was already answered somewhere else."
         case RelayError.api(409, _, _): return "This was already decided somewhere else."
+        case RelayError.api(403, "no_key", _), RelayError.api(422, "bad_signature", _): return "Pair this phone again to answer here."
         case RelayError.api(403, _, _): return "\(workspace) does not take this from your phone."
         case RelayError.api(404, _, _): return "Your server needs an update for this."
         case RelayError.network, is URLError: return "No connection. Try again in a moment."

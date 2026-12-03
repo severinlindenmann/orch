@@ -38,6 +38,13 @@ mobile/OrchMobileTests/PhoneSigningTests.swift
 mobile/OrchMobile/IncomingCheck.swift
 mobile/OrchMobileTests/IncomingCheckTests.swift
 mobile/OrchMobile/Views/AcceptWorkspaceCard.swift
+# The phone on the one device feed (owner decision D4, 2 Dec 2026, message-standard.md §12.5; ORCH-2834): the phone
+# signs its answers, decisions and read marks with its own key for `POST /v1/feed/messages`.
+mobile/OrchMobile/MessageV2.swift
+mobile/OrchMobile/AppModel+V2.swift
+mobile/OrchMobile/MockRelay.swift
+mobile/OrchMobile/RelayClient.swift
+mobile/OrchMobileTests/FeedTests.swift
 relay/src/phonekeys.rs
 relay/src/phonegate.rs
 relay/tests/phone_signed_send.rs

@@ -69,7 +69,7 @@ enum Receipt: Equatable, Sendable {
 
 struct ConvItem: Identifiable, Equatable, Sendable {
     enum Side: Sendable { case me, them }
-    enum Kind: Sendable { case message, question, command }
+    enum Kind: Sendable { case message, question, command, request }
     let id: String
     /// ISO time; sorts the conversation. Queued items use their creation time.
     let at: String
@@ -107,6 +107,8 @@ struct ConvItem: Identifiable, Equatable, Sendable {
     var question: Question? = nil
     /// A command card (orch.msg/2, ORCH-2600): "Management wants to start a ticket here".
     var command: CommandCard? = nil
+    /// A request to the person from the feed (§12): "Plan ready. Start work?" with its options.
+    var request: RequestCard? = nil
     /// The answer this phone (or someone else) gave to `question`; nil = open.
     var answer: String? = nil
     /// Files still on the phone (queued uploads): show them from disk.
@@ -180,6 +182,9 @@ struct ConversationInputs: Sendable {
     var erased: [String: String] = [:]
     /// Command cards from the v2 items (V2Fold), each shown in the chat V2Place names.
     var commands: [CommandCard] = []
+    /// Requests and notes a workspace sent to its person through the feed (§12.1).
+    var requests: [RequestCard] = []
+    var notes: [V2Message] = []
 }
 
 extension ReadState {
@@ -367,6 +372,15 @@ enum ConversationBuilder {
             var item = ConvItem(id: c.id, at: c.message.createdAt, side: .them, kind: .command, text: c.title)
             item.command = c
             out.append(item)
+        }
+        for r in d.requests where V2Place.conversation(r.message, workspaces: known) == id {
+            var item = ConvItem(id: r.id, at: r.message.createdAt, side: .them, kind: .request, text: r.title)
+            item.request = r
+            out.append(item)
+        }
+        for n in d.notes where V2Place.conversation(n, workspaces: known) == id {
+            let details = n.details.map { "\n\n" + $0 } ?? ""
+            out.append(ConvItem(id: n.id, at: n.createdAt, side: .them, text: n.summary + details))
         }
         out.sort { ($0.at, $0.id) < ($1.at, $1.id) }
         if let cut = d.erased[ReadState.key(id)] { out.removeAll { $0.at <= cut } }

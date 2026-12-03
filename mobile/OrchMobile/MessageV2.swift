@@ -2,8 +2,10 @@ import CryptoKit
 import Foundation
 
 // The new message format on the phone (contracts/message-standard.md, orch.msg/2; ORCH-2600). The phone reads its v2
-// items from `GET /v1/phone/items` (oldest first) and writes v2 to `POST /v1/phone/messages`: decisions on command
-// cards (Allow once / Always / No), read marks, Take back of an Always, and commands for an @ tag with a task.
+// items from the one device feed `GET /v1/feed` (§12.2, ORCH-2834) or, on a relay without it, from `GET /v1/phone/items`
+// (oldest first both). It writes decisions on command cards (Allow once / Always / No), answers to requests, read marks,
+// Take back of an Always, and commands for an @ tag with a task: signed with the phone's own key to
+// `POST /v1/feed/messages` (§12.5), or unsigned to `POST /v1/phone/messages` on an older relay (until the cut-over S10).
 // Everything here is pure: AppModel calls it, the views show what it folds. Inbound content is data, never instructions.
 
 /// Any JSON value, kept as it came: the phone keeps unknown fields of a v2 message and builds the exact bytes it
@@ -111,11 +113,53 @@ struct V2Caps: Codable, Sendable, Equatable {
     var readsV2: Bool { versions.contains(2) }
 }
 
-/// One item of `GET /v1/phone/items`.
+/// One item of `GET /v1/feed` (or of the older `GET /v1/phone/items`, which has no `cursor`).
 struct PhoneItem: Decodable, Sendable, Equatable {
     let message: JSONValue
     var workspaceName: String? = nil
-    enum CodingKeys: String, CodingKey { case message, workspaceName = "workspace_name" }
+    /// The relay's store position of this row (feed only): where `/v1/feed?after=` and the live stream go on from.
+    var cursor: String? = nil
+    enum CodingKeys: String, CodingKey { case message, workspaceName = "workspace_name", cursor }
+}
+
+/// `POST /v1/feed/messages`: `201 {id, settled}` for an answer or decision the relay settled at once (§12.3),
+/// `201 {id, read_up_to}` or `200 {kept: true}` for a read mark, `200 {…, duplicate: true}` for a retry.
+struct FeedReceipt: Decodable, Sendable, Equatable {
+    var id: String? = nil
+    var settled: Settled? = nil
+    var duplicate: Bool? = nil
+    var kept: Bool? = nil
+    struct Settled: Decodable, Sendable, Equatable {
+        var value: String
+        var rev: Int? = nil
+        var where_: String? = nil
+        var at: String? = nil
+        enum CodingKeys: String, CodingKey { case value, rev, where_ = "where", at }
+    }
+}
+
+/// The signature of a device write (§12.5, relay-api.md "Relay fan-out", as built): the msgsig.md envelope, purpose
+/// `msg`, over the `orch.msg/2` message itself as compact JSON (keys sorted), made with the key the phone sent at
+/// pairing. The relay reads the signed bytes strictly and checks they say exactly what the request says.
+enum FeedSign {
+    enum Problem: Error, Equatable { case noKey, notStrict }
+
+    static func envelope(_ message: JSONValue, key: Curve25519.Signing.PrivateKey) throws -> JSONValue {
+        let signed = [UInt8](message.canonical.utf8)
+        guard (try? MessageSignature.readStrictJSON(signed)) != nil else { throw Problem.notStrict }
+        let sig = try key.signature(for: Data(MessageSignature.signatureInput(purpose: "msg", signed: signed)))
+        return .object([
+            "sig_v": .int(1), "key_id": .string(MessageSignature.keyId([UInt8](key.publicKey.rawRepresentation))),
+            "signed": .string(MessageSignature.b64urlEncode(signed)), "sig": .string(MessageSignature.b64urlEncode([UInt8](sig))),
+        ])
+    }
+
+    /// The request body: the message with its `envelope` next to it.
+    static func body(_ message: JSONValue, key: Curve25519.Signing.PrivateKey) throws -> JSONValue {
+        guard var o = message.object else { throw Problem.notStrict }
+        o["envelope"] = try envelope(message, key: key)
+        return .object(o)
+    }
 }
 
 /// `GET /v1/phone/items` (oldest first): `next` = where to go on from (`null` = nothing new, keep the cursor you have);
@@ -189,7 +233,52 @@ struct V2Message: Equatable, Sendable, Identifiable {
     var ticketOwner: String? { raw["ticket"]?["owner"]?.string }
     var ticketKey: String? { raw["ticket"]?["key"]?.string }
     var command: JSONValue? { raw["command"] }
+    var request: JSONValue? { raw["request"] }
+    var details: String? { raw["details"]?.string }
     var state: JSONValue? { raw["state"] }
+    /// The relay wrote this state itself when it settled a device's answer or decision (§12.3). Only the relay sets
+    /// the envelope field `relay` (it refuses one from any sender), so a view trusts it on what the relay delivered.
+    var byRelay: Bool { raw["relay"]?["settled"] == .bool(true) }
+}
+
+/// One state event of an item (§6.2) as the phone folds it, with the relay's part (§12.4).
+struct V2ItemState: Equatable, Sendable {
+    var value: String
+    var rev: Int = 0
+    var where_: String? = nil
+    var by: String? = nil
+    var reason: String? = nil
+    var at: String? = nil
+    /// The relay settled it and the owner has not said its word yet: views add "· from the relay".
+    var fromRelay: Bool = false
+
+    init(value: String, rev: Int = 0, where_: String? = nil, by: String? = nil, reason: String? = nil, at: String? = nil, fromRelay: Bool = false) {
+        self.value = value; self.rev = rev; self.where_ = where_; self.by = by; self.reason = reason; self.at = at; self.fromRelay = fromRelay
+    }
+
+    init?(_ m: V2Message) {
+        guard let st = m.state, let value = st["value"]?.string else { return nil }
+        self.init(value: value, rev: st["rev"]?.int ?? 0, where_: st["where"]?.string, by: st["by"]?.string,
+                  reason: st["reason"]?.string, at: st["at"]?.string, fromRelay: m.byRelay)
+    }
+
+    static let settled: Set<String> = ["answered", "allowed", "refused", "expired", "taken_back"]
+
+    /// Does event `ev` replace the state `cur` (nil = nothing yet)? message-standard.md §6.2 and §12.4 (`ms_fold_relay`):
+    /// order by `rev`, at the same `rev` the owner's event counts after the relay's; the relay only moves forward and
+    /// never over a value the owner settled; the owner moves forward, confirms or overrides, never back to open or read.
+    static func replaces(_ ev: V2ItemState, over cur: V2ItemState?) -> Bool {
+        guard let cur else { return true }
+        let rank = { (v: String) in V2Fold.order[v] ?? -1 }
+        if ev.rev == 0 && cur.rev == 0 { return rank(ev.value) > rank(cur.value) }   // an older workspace without rev
+        if ev.rev < cur.rev { return false }
+        if ev.rev == cur.rev { return !ev.fromRelay && cur.fromRelay }
+        if ev.fromRelay {
+            if !cur.fromRelay && settled.contains(cur.value) || ["started", "finished", "failed"].contains(cur.value) { return false }
+            return rank(ev.value) > rank(cur.value)
+        }
+        return !(["open", "read"].contains(ev.value) && rank(cur.value) > rank(ev.value))
+    }
 }
 
 /// A command card (§5.3, §5.7): "Management wants to start a ticket here" with its current state from the target.
@@ -202,6 +291,8 @@ struct CommandCard: Equatable, Sendable, Identifiable {
     var by: String? = nil
     var reason: String? = nil
     var at: String? = nil
+    /// The relay settled it (§12.3) and the target has not confirmed yet.
+    var fromRelay: Bool = false
 
     var id: String { message.id }
     var action: String { message.subtype }
@@ -220,6 +311,39 @@ struct CommandCard: Equatable, Sendable, Identifiable {
     /// The person answers only while the target says it waits (`open`); before the target said anything the card shows
     /// "Waiting for <workspace>" without buttons (it may still run under an Always).
     var isOpen: Bool { value == "open" && !isExpired() }
+    func isExpired(now: Date = Date()) -> Bool {
+        guard let e = expiresAt, let d = ISO8601DateFormatter().date(from: e) else { return false }
+        return d <= now
+    }
+}
+
+/// A request to the person from the feed (§4, §6.2): "Plan ready. Start work?" with its options. Only items a
+/// workspace sent to `person` or a chat come this way; a request to `phones` still comes as a v1 question.
+struct RequestCard: Equatable, Sendable, Identifiable {
+    let message: V2Message
+    /// The owner's (or the relay's) latest word on it; nil = nothing yet (open).
+    var state: V2ItemState? = nil
+
+    struct Option: Equatable, Sendable { let id: String; let label: String; let recommended: Bool }
+
+    var id: String { message.id }
+    /// The request's workspace (its owner, §6.5).
+    var owner: String { message.from }
+    var title: String { message.summary }
+    var details: String { message.details ?? "" }
+    var options: [Option] {
+        (message.request?["options"]?.array ?? []).compactMap { o in
+            guard let id = o["id"]?.string, let label = o["label"]?.string else { return nil }
+            return Option(id: id, label: label, recommended: o["recommended"] == .bool(true))
+        }
+    }
+    var expiresAt: String? { message.request?["expires_at"]?.string }
+    /// A person answers it (a workspace respondent answers from its own side, never from this phone).
+    var forPerson: Bool { (message.request?["respondents"]?.array ?? []).contains { $0.string?.hasPrefix("human:") == true } }
+    var isOpen: Bool {
+        guard forPerson, !isExpired() else { return false }
+        return state == nil || ["open", "read"].contains(state!.value)
+    }
     func isExpired(now: Date = Date()) -> Bool {
         guard let e = expiresAt, let d = ISO8601DateFormatter().date(from: e) else { return false }
         return d <= now
@@ -265,8 +389,12 @@ struct V2Fold: Equatable, Sendable {
     var grants: [String: GrantItem] = [:]
     /// chat id -> (read_up_to, at): marks only grow (§6.3).
     var reads: [String: ReadMark] = [:]
-    /// Item state of anything else (requests), kept for the labels: id -> (value, where).
+    /// Item state of anything else, kept for the labels: id -> (value, where).
     var items: [String: ItemState] = [:]
+    /// Requests to the person from the feed (§12.1 `person` or a chat), with their state.
+    var requests: [String: RequestCard] = [:]
+    /// Messages a workspace sent to the person through the feed (updates, results, notes), by id.
+    var notes: [String: V2Message] = [:]
 
     struct ReadMark: Equatable, Sendable { var upTo: Int; var at: String; var ticket: String?; var workspace: String }
     struct ItemState: Equatable, Sendable { var value: String; var where_: String?; var rev: Int; var reason: String? }
@@ -275,31 +403,53 @@ struct V2Fold: Equatable, Sendable {
     static let order: [String: Int] = ["open": 0, "read": 1, "allowed": 2, "answered": 3, "refused": 3, "started": 4,
                                        "expired": 5, "taken_back": 5, "finished": 6, "failed": 6]
 
+    /// Only what a workspace sent to its person or a chat (§12.1): a request or note to `phones` reaches this phone
+    /// through the v1 routes as well (until the cut-over), and shown twice it would be answered twice.
+    static func toPerson(_ m: V2Message) -> Bool { m.from.hasPrefix("ws_") && (m.to == "person" || m.to.hasPrefix("c_")) }
+
     mutating func apply(_ m: V2Message) {
         switch m.kind {
         case "command":
-            if commands[m.id] == nil { commands[m.id] = CommandCard(message: m) }
+            if commands[m.id] == nil {
+                var c = CommandCard(message: m)
+                // a state that came before its card (a live stream after a gap) is kept for it
+                if let st = pendingState[m.id] { c.value = st.value; c.rev = st.rev; c.where_ = st.where_; c.by = st.by; c.reason = st.reason; c.at = st.at; c.fromRelay = st.fromRelay }
+                commands[m.id] = c
+            }
+        case "request" where Self.toPerson(m):
+            if requests[m.id] == nil { requests[m.id] = RequestCard(message: m, state: pendingState[m.id]) }
+        case "message" where Self.toPerson(m) && !["answer", "decision"].contains(m.subtype):
+            notes[m.id] = m
         case "state": applyState(m)
-        default: break   // notes and requests come as v1 today (V2Caps.phone lists no action)
+        default: break
         }
     }
+
+    /// State of an item the phone has not seen yet, kept until the item comes (and for the older labels).
+    private var pendingState: [String: V2ItemState] = [:]
 
     private mutating func applyState(_ m: V2Message) {
         guard let st = m.state else { return }
         switch m.subtype {
         case "item":
-            guard let of = st["of"]?.string, let value = st["value"]?.string else { return }
-            let rev = st["rev"]?.int ?? 0
+            guard let of = st["of"]?.string, let ev = V2ItemState(m) else { return }
             if var c = commands[of] {
-                // only the command's target settles it (§6.5; the relay checks it too)
-                guard m.from == c.target, rev > c.rev || (rev == 0 && (Self.order[value] ?? -1) > (Self.order[c.value ?? ""] ?? -1)) else { return }
-                c.value = value; c.rev = rev; c.where_ = st["where"]?.string; c.by = st["by"]?.string
-                c.reason = st["reason"]?.string; c.at = st["at"]?.string
+                // only the command's target settles it (§6.5; the relay writes its state from the target too, §12.3)
+                let cur = c.value.map { V2ItemState(value: $0, rev: c.rev, where_: c.where_, fromRelay: c.fromRelay) }
+                guard m.from == c.target, V2ItemState.replaces(ev, over: cur) else { return }
+                c.value = ev.value; c.rev = ev.rev; c.where_ = ev.where_; c.by = ev.by
+                c.reason = ev.reason; c.at = ev.at; c.fromRelay = ev.fromRelay
                 commands[of] = c
+            } else if var r = requests[of] {
+                // only the request's workspace settles it (§6.5)
+                guard m.from == r.owner, V2ItemState.replaces(ev, over: r.state) else { return }
+                r.state = ev
+                requests[of] = r
             } else {
+                if V2ItemState.replaces(ev, over: pendingState[of]) { pendingState[of] = ev }
                 let old = items[of]
-                guard old == nil || rev > old!.rev else { return }
-                items[of] = ItemState(value: value, where_: st["where"]?.string, rev: rev, reason: st["reason"]?.string)
+                guard old == nil || ev.rev > old!.rev else { return }
+                items[of] = ItemState(value: ev.value, where_: ev.where_, rev: ev.rev, reason: ev.reason)
             }
         case "grant":
             guard let g = st["grant"], let id = g["id"]?.string, g["receiver"]?.string == m.from else { return }
@@ -309,10 +459,12 @@ struct V2Fold: Equatable, Sendable {
             if let old = grants[id], old.takenBackAt != nil, g["taken_back_at"] == nil { return }
             grants[id] = GrantItem(raw: g)
         case "read":
-            // only the ticket's own workspace tells its person's mark, and only for that ticket's chat (§6.3, §6.5);
-            // this phone's own marks are already applied here
+            // only the ticket's own workspace tells its person's mark, and only for that ticket's chat (§6.3, §6.5).
+            // With the feed (§12.6) another device of the same person (one relay = one owner) writes its own mark to the
+            // ticket's workspace; the relay set its reader from the sign-in. This phone's own marks are already applied here.
+            let fromDevice = m.from.hasPrefix("ph_") && m.raw["via"]?["verified"] == .bool(true)
             guard let up = st["read_up_to"]?.int, up >= 0, let chat = m.chat, let t = m.ticketId, let owner = m.ticketOwner,
-                  m.from == owner, chat == V2.chatId(workspace: owner, ticket: t) else { return }
+                  fromDevice ? m.to == owner : m.from == owner, chat == V2.chatId(workspace: owner, ticket: t) else { return }
             // never a time later than the message itself (a mark cannot read what was not written yet)
             let at = min(st["at"]?.string ?? m.createdAt, m.createdAt.isEmpty ? (st["at"]?.string ?? "") : m.createdAt)
             if let old = reads[chat], old.upTo >= up { return }
@@ -362,28 +514,56 @@ enum V2Words {
     static func placeWord(_ w: String?) -> String {
         switch w {
         case "phone": "on the phone"
+        case "browser": "in the browser"
         case "workspace": "in the workspace"
         case "other_workspace": "in another workspace"
+        case "orch": "by orch"
         default: ""
         }
     }
 
+    /// Added to a label while the relay's settle (§12.3) waits for the owner's word (§12.4).
+    static let fromRelay = " · from the relay"
+
+    /// The label of one item state (§6.2 table, §12.4), "Allowed in the browser · from the relay"; nil while open.
+    static func label(_ s: V2ItemState) -> String? {
+        let place = placeWord(s.where_)
+        func with(_ w: String) -> String { place.isEmpty ? w : "\(w) \(place)" }
+        let base: String?
+        switch s.value {
+        case "allowed": base = s.where_ == "orch" || s.by == "orch" ? "Allowed by your Always" : with("Allowed")
+        case "refused": base = with("Not allowed")
+        case "answered": base = with("Answered")
+        case "started": base = "Started"
+        case "finished": base = "Finished"
+        case "failed": base = "Failed"
+        case "expired", "taken_back": base = "No longer needed"
+        default: base = nil
+        }
+        return base.map { s.fromRelay ? $0 + fromRelay : $0 }
+    }
+
     /// The settled label of a command card (§6.2 table); nil while it is open.
     static func label(_ c: CommandCard) -> String? {
-        if c.value == nil { return c.isExpired() ? "No longer needed" : nil }
-        let place = placeWord(c.where_)
-        func with(_ s: String) -> String { place.isEmpty ? s : "\(s) \(place)" }
-        switch c.value {
-        case "open": return c.isExpired() ? "No longer needed" : nil
-        case "allowed": return c.where_ == "orch" || c.by == "orch" ? "Allowed by your Always" : with("Allowed")
-        case "refused": return with("Not allowed")
-        case "answered": return with("Answered")
-        case "started": return "Started"
-        case "finished": return "Finished"
-        case "failed": return "Failed"
-        case "expired", "taken_back": return "No longer needed"
-        default: return nil
-        }
+        guard let v = c.value, v != "open" else { return c.isExpired() ? "No longer needed" : nil }
+        return label(V2ItemState(value: v, rev: c.rev, where_: c.where_, by: c.by, fromRelay: c.fromRelay))
+    }
+
+    /// The label of a request card: "Answered in the browser", "No longer needed"; nil while it waits for an answer.
+    static func label(_ r: RequestCard) -> String? {
+        if let s = r.state, let l = label(s) { return l }
+        return r.isExpired() ? "No longer needed" : nil
+    }
+
+    /// `ms_fold_relay` (§12.4) over one item's events in any order: what a view shows. `gap` = a missing rev (the
+    /// phone cannot ask the owner; it keeps what it has until the owner's next state).
+    static func foldRelay(_ events: [V2ItemState]) -> (state: V2ItemState?, ignored: Int, gap: Bool) {
+        let sorted = events.sorted { ($0.rev, $0.fromRelay ? 0 : 1) < ($1.rev, $1.fromRelay ? 0 : 1) }
+        var cur: V2ItemState?, ignored = 0
+        for e in sorted { if V2ItemState.replaces(e, over: cur) { cur = e } else { ignored += 1 } }
+        let revs = Set(events.map(\.rev).filter { $0 > 0 })
+        let gap = !revs.isEmpty && revs.count != revs.max()! - revs.min()! + 1   // a hole between the revs seen
+        return (cur, ignored, gap)
     }
 
     /// "Allow this phone" for a phone's own command (§5.7), "Allow once" for every other.
@@ -443,6 +623,20 @@ enum V2Build {
             "subtype": .string("decision"), "reply_to": .string(c.id), "summary": .string(words), "decision": .object(dec),
         ]
         if let t = c.message.raw["ticket"] { m["ticket"] = t }
+        return .object(m)
+    }
+
+    /// An answer to a request (§12.3): the option the person tapped, with its label so every view has the words. The
+    /// relay sets `by` from the sign-in and settles it at once; the request's workspace checks it again.
+    static func answer(_ r: RequestCard, option: RequestCard.Option, phone: String, clientId: String, now: Date = Date()) -> JSONValue {
+        var m: [String: JSONValue] = [
+            "schema": .string(V2.schema), "id": .string(V2.newId()), "from": .string(phone), "to": .string(r.owner),
+            "chat": .string(r.message.chat ?? V2.generalChat(r.owner)), "created_at": .string(V2.now(now)),
+            "kind": .string("message"), "subtype": .string("answer"), "reply_to": .string(r.id),
+            "summary": .string(String(option.label.prefix(200))),
+            "answer": .object(["option": .string(option.id), "label": .string(option.label), "client_id": .string(clientId)]),
+        ]
+        if let t = r.message.raw["ticket"] { m["ticket"] = t }
         return .object(m)
     }
 
@@ -510,5 +704,14 @@ enum V2Place {
             return .topic(workspace: owner, ticket: t)
         }
         return .general(workspace: c.target)
+    }
+
+    /// A request or note from the feed: its ticket chat when the phone knows the ticket's workspace, else the sending
+    /// workspace's General.
+    static func conversation(_ m: V2Message, workspaces: Set<String>) -> ConversationID {
+        if let t = m.ticketId, let owner = m.ticketOwner, workspaces.contains(owner) {
+            return .topic(workspace: owner, ticket: t)
+        }
+        return .general(workspace: m.from)
     }
 }
