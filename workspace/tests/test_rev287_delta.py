@@ -7,12 +7,12 @@ import time
 import pytest
 from test_ticket_view import conn  # noqa: F401  (fixture)
 
-from orch import mobile_mode, phone_view, tickets
+from orch import phone_view, tickets
 
 
 @pytest.fixture
-def mm(monkeypatch):
-    monkeypatch.setattr(mobile_mode, "routes_to_phone", lambda root: True)
+def mm():
+    """Every finished ticket pushes its result (ORCH-2833: no Mobile mode); kept as a named fixture."""
 
 
 def _par(n, fn):

@@ -910,14 +910,13 @@ def test_blob_download_is_bounded_and_state_defaults_are_repaired(proj, run, con
 
 
 def test_phone_text_marks_the_ticket_as_phone_for_questions(proj, run, new_ticket, conn):
-    from orch import mobile_mode, tickets
+    from orch import tickets
 
     tid = new_ticket("Weekly report")
-    assert not mobile_mode.from_phone(proj, tid)
+    assert "relay" not in (tickets.load(proj, tid).get("ext") or {})
     conn.inbox.append(msg(M1, {"text": "More please"}, ticket=tid))
     run("relay", "inbox")
     assert tickets.load(proj, tid)["ext"]["relay"]["phone"] is True
-    assert mobile_mode.from_phone(proj, tid)
 
 
 def test_a_phone_text_into_a_ticket_is_a_persons_input_with_its_phone_id(proj, run, new_ticket, conn):

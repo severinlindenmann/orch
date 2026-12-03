@@ -824,7 +824,8 @@ function everydayCard(settings, phoneAddon) {
   if (sync && !syncUi.card && !syncUi.loading && !syncUi.timer && !snapshot) queueMicrotask(syncLoad);
   return h('div', {className:'stack', 'data-key':'settings-everyday'}, h('h2', {className:'set-sub'}, 'Everyday settings'), h('div', {className:'card'},
     row('Helper', chosen ? chosen.label : 'No helper chosen yet', go('agent', 'Manage', 'settings-everyday-helper'), 'settings-everyday-helper-row'),
-    phoneAddon ? row('Phone questions', state.mobile_mode ? (window.DashHelpers.mobileOn(state.mobile_mode) ? 'On' + (window.mobileEndWords && state.mobile_mode.ends_at ? ' · until ' + window.mobileEndWords(state.mobile_mode.ends_at) : '') : 'Off · switches off by itself after ' + state.mobile_mode.default_hours + ' h') : 'Ask your admin for a phone code.', go('phone', 'Change', 'settings-everyday-phone'), 'settings-everyday-phone-row') : null,
+    // ORCH-2833 (D3): no Mobile mode; every question and result goes to all paired devices, muted on the phone
+    phoneAddon ? row('Phone questions', array(settings.people_list?.phones).length ? 'Every question goes to your phone. Mute it on the phone.' : 'Ask your admin for a phone code.', go('phone', 'Change', 'settings-everyday-phone'), 'settings-everyday-phone-row') : null,
     sync ? row(rowLabel(sync), syncPlaceWords(syncUi.card), to(SYNC, 'Change', 'settings-everyday-sync'), 'settings-everyday-sync-row') : null,
     links ? row('Shared pages', 'How a page you share looks to the people who open it.', to(links.name, 'Change', 'settings-everyday-shared'), 'settings-everyday-shared-row') : null));
 }
@@ -836,7 +837,6 @@ function relayInfo(phoneAddon) {
 }
 function phonePanel(phoneAddon, settings) {
   const {connected, address, workspaces} = relayInfo(phoneAddon);
-  const mm = snapshot ? null : window.OrchMobileMode?.settingsSection(h);
   const rowOf = (label, value, action, key) => h('div', {className:'card-row name-row', 'data-key':key}, h('span', {className:'set-label'}, label), h('div', {className:'grow set-ctl'}, ...asList(value)), action);
   const btn = (label, cls, name, extra = {}) => snapshot ? null : h('button', {type:'button', className:'btn sm ' + cls, 'data-action':name, 'data-key':'phone-' + name, ...extra}, label);
   const note = snapshot ? null : h('button', {type:'button', className:'btn ghost sm', 'data-action':'relay-note', 'data-key':'phone-relay-note'}, 'Copy a note for my admin');
@@ -858,7 +858,7 @@ function phonePanel(phoneAddon, settings) {
     step(2, false, 'Install the orch app on your iPhone and scan the code'),
     step(3, phones.length > 0, 'Done. Your phone shows up in the list below'),
     adminHref && !snapshot ? h('div', {className:'card-row'}, h('a', {className:'btn sm outline', href:adminHref, target:'_blank', rel:'noopener', 'data-key':'phone-relay-admin'}, 'Open the relay admin page')) : null),
-    phoneRows, mm);
+    phoneRows);
   const allowed = h('div', {className:'stack', 'data-key':'phone-allowed'}, h('div', {className:'row between'}, h('h2', {className:'set-sub'}, 'Workspaces'),
     settingsText('span', {className:'meta'}, (connected ? workspaces.length : 0) + ' allowed')),
     connected && workspaces.length ? h('div', {className:'card'}, workspaces.map(w => h('div', {className:'card-row', 'data-key':'phone-ws-' + w.name}, h('span', {className:w.online ? 'on-dot' : 'off-dot', title:w.online ? 'online' : 'offline'}, settingsText('span', {}, w.name)))))

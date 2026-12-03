@@ -132,7 +132,11 @@ def connect(root: Path, url: str, workspace: str, token: str) -> tuple[dict, str
 
 
 def whoami(root: Path) -> dict:
-    return _api(root, "GET", "/v1/whoami")[1]
+    who = _api(root, "GET", "/v1/whoami")[1]
+    from orch import onesend
+
+    onesend.note_serves(root, who)  # what the relay serves (§12: send once to person, a chat or a workspace)
+    return who
 
 
 def whoami_quick(root: Path) -> dict:
@@ -203,25 +207,6 @@ def transcribe(root: Path, audio: bytes, mime: str, timeout: float = 60) -> dict
     }
 
 
-def heartbeat(root: Path, mobile_mode: dict) -> None:
-    """Tell the relay we are here and whether Mobile mode is on (shape: contracts/relay-api.md)."""
-    _api(root, "POST", "/v1/heartbeat", {"mobile_mode": mobile_mode}, timeout=15)
-
-
-def _is_mobile_off(m: dict) -> bool:
-    b = m.get("body")
-    return (
-        m.get("type") == "control"
-        and str(m.get("from", "")).startswith("ph_")
-        and isinstance(b, dict)
-        and b.get("control") == "mobile_mode_off"
-    )
-
-
-MOBILE_OFF_MAX_AGE = 600  # seconds: an older 'off' is ignored
-MOBILE_OFF_SKEW = 120  # seconds a request may be dated ahead (clock differences)
-
-
 def _age_seconds(stamp) -> float | None:
     from datetime import UTC, datetime
 
@@ -232,57 +217,16 @@ def _age_seconds(stamp) -> float | None:
     return (datetime.now(UTC) - then).total_seconds()
 
 
-def _mobile_off_ok(root: Path, m: dict) -> bool:
-    """A phone may end Mobile mode only if it is still paired (last refresh), the request is at most 10
-    minutes old (or 2 minutes ahead) and was made after this Mobile mode began (never ends a newer one)."""
-    from orch import mobile_mode
-
-    paired = {p.get("id") for p in _read_dir(root).get("phones", []) if isinstance(p, dict)}
-    age = _age_seconds(m.get("created_at"))
-    since = mobile_mode.settle(root).get("since")  # None when off
+def _is_mobile_off(m: dict) -> bool:
+    """A phone's old "turn off Mobile mode" control (relay-api.md, until the cut-over). Mobile mode is gone
+    (ORCH-2833, D3): such a control is only marked seen."""
+    b = m.get("body")
     return (
-        m["from"] in paired
-        and age is not None
-        and -MOBILE_OFF_SKEW <= age <= MOBILE_OFF_MAX_AGE
-        and since is not None
-        and str(m["created_at"]) >= since
+        m.get("type") == "control"
+        and str(m.get("from", "")).startswith("ph_")
+        and isinstance(b, dict)
+        and b.get("control") == "mobile_mode_off"
     )
-
-
-def _handle_mobile_off(root: Path, m: dict) -> str:
-    """Handle one phone 'turn off Mobile mode' request exactly once (inbox and mobile_controls may race)."""
-    from orch import mobile_mode
-
-    with locked(root):
-        if m["id"] in seen(root):
-            return "already handled"
-        ok = _mobile_off_ok(root, m)
-        if ok:
-            try:
-                _people_check(root, m, "mobile_off")
-            except people.PhoneRefused:
-                ok = False
-        since = mobile_mode.settle(root).get("since")
-        _mark_seen(root, m["id"])
-    if ok:
-        mobile_mode.turn_off(root, "phone", if_since=since, by=m["from"])
-    return (
-        "Mobile mode was turned off from the phone"
-        if ok
-        else "ignored an old, future, unpaired or outdated Mobile mode request"
-    )
-
-
-def mobile_controls(root: Path) -> list[str]:
-    """Pull and act on phone controls. Other messages stay saved and unseen for `orch relay inbox`."""
-    _pull(root, 0)
-    done_ids = []
-    for f in sorted((root / ".orch" / "inbox").glob("m_*.json")):
-        m = net.read_json(f, None)
-        if isinstance(m, dict) and m.get("id") == f.stem and f.stem not in seen(root) and _is_mobile_off(m):
-            _handle_mobile_off(root, m)
-            done_ids.append(f.stem)
-    return done_ids
 
 
 def profile(root: Path, description: str | None, tags: list[str] | None) -> dict:
@@ -828,11 +772,16 @@ def _message(
     scan_outgoing(root, {k: v for k, v in msg.items() if k != "body"})  # envelope fields too (#915)
     if _DRY_RUN.get():
         return {**msg, "dry_run": True}
-    from orch import msgtrust
+    from orch import msgtrust, onesend
 
-    sealed = msgtrust.seal_outgoing(root, msg)  # every message carries its envelope (ORCH-1202)
-    if type_ == "question" and isinstance(sealed.get("envelope"), dict):
-        _note_signed_question(root, msg["id"], sealed["envelope"])
+    out = onesend.wire(root, msg)  # §12.8: for the person's devices, once as orch.msg/2 to `person`
+    if out is not msg:
+        scan_outgoing(root, out)
+        sealed = onesend.signed(root, out)
+    else:
+        sealed = msgtrust.seal_outgoing(root, msg)  # every message carries its envelope (ORCH-1202)
+        if type_ == "question" and isinstance(sealed.get("envelope"), dict):
+            _note_signed_question(root, msg["id"], sealed["envelope"])
     raw = json.dumps(sealed).encode("utf-8")
     path = _write_outbox(root, msg["id"], raw)
     from orch import relay_view
@@ -1228,7 +1177,7 @@ def send_text(
     unless sender is "you" (the person, from the dashboard), via = helper for an agent, else dashboard.
     A plain text to another workspace carries body.via the same way (who wrote it, ORCH-2458).
     refs: cards for the History (local only, never on the wire)."""
-    from orch import chat, phone_view
+    from orch import chat, onesend, phone_view
 
     body: dict = {"text": text}
     scan_outgoing(root, {"text": text})  # also for the paths that only record locally first (proposal)
@@ -1280,7 +1229,10 @@ def send_text(
         note = "orch could not read the ticket or check the stored keys"
     # ORCH-2540: the keys of this workspace's shared links go only to ONE paired phone (`ph_…`): the relay
     # shows a send to all `phones` to the admin's subscribers too (relay-api.md), never a send to one phone
-    if tv and to.startswith("ph_"):
+    # §12 (D3): with the relay fanning out, the one item to `person` goes to the person's own devices only;
+    # subscriber events never carry a body (message-standard.md §12.7), so the keys ride in it, no copies
+    fanout = to_phone and onesend.serves(root)
+    if tv and (to.startswith("ph_") or fanout):
         tv = phone_view.with_link_keys(root, tv)
     if update and ticket and tv:
         mid = mid or new_id()  # the fallback reuses it: the relay drops a message it already stored
@@ -1349,7 +1301,7 @@ def send_text(
         phone_view.remember(root, ticket, to)
     sent_view = msg.get("body", {}).get("ticket_view")
     # a light view has no links; the update is sent already: a copy never fails it
-    if to == "phones" and update and ticket and sent_view and not isinstance(view, dict):
+    if to == "phones" and update and ticket and sent_view and not isinstance(view, dict) and not fanout:
         with contextlib.suppress(Refused, OSError, ValueError):
             _key_copies(root, ticket, body, sent_view)
     if general and not update and not sender == "you":
@@ -3428,9 +3380,7 @@ def _continue(
         if mid in r.get("messages", []):
             return
         r["messages"] = [*r.get("messages", []), mid][-50:]
-        r["phone"] = (
-            True  # the owner wrote to it from a phone: its questions go there too (mobile_mode.from_phone)
-        )
+        r["phone"] = True  # the owner wrote to it from a phone
         # a phone text is a message in the ticket's chat (General or a ticket chat); its id is the relay id
         tickets.add_history(t, by, plain, "phone", chat=True, mid=_line_mid({"id": mid}))
         t["waiting_on"] = None
@@ -4192,7 +4142,13 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                 elif after == "allow":
                     _group_allow(root, m)
             elif _is_mobile_off(m):
-                note, auto = _handle_mobile_off(root, m), True
+                with locked(root):
+                    if m["id"] not in seen(root):
+                        _mark_seen(root, m["id"])
+                note, auto = (
+                    "a Mobile mode control: Mobile mode is gone, every item goes to all devices",
+                    True,
+                )
             elif typ == "text" and str(m.get("from", "")).startswith("ph_"):
                 with locked(root):
                     if m["id"] not in seen(root):
@@ -5605,6 +5561,9 @@ def refresh(root: Path) -> str:
         shutil.rmtree(stage, ignore_errors=True)
     gone_line = _drop_for_gone_phones(root, snap, before)
     _keep_policy(root, snap.get("policy"))
+    from orch import onesend
+
+    onesend.note_serves(root, snap)
     skillrender.refresh_skills(root)
     sync_phone_views(root)
     with locked(root):  # the refresh-hints waiting in the inbox are handled now

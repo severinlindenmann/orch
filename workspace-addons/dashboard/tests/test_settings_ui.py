@@ -13,7 +13,6 @@ def test_settings_navigation_and_cards():
         "'data-key':'settings-switch-'",
         "a.dashboard?.panel === 'phone'",
         "panel('phone', phonePanel(phoneAddon, settings))",
-        "OrchMobileMode?.settingsSection(h)",
         "'Connection'",
         "function addonDetailPage(addon)",
         "'Remove ' + label",  # D6: one list ends with Remove and what stays (no 'About this add-on')
@@ -29,6 +28,7 @@ def test_settings_navigation_and_cards():
     ):
         assert text in src
     assert "className:'settings-details'" not in src
+    assert "OrchMobileMode" not in src  # Mobile mode is gone (ORCH-2833)
     # the phone tab is a real tab that stays in Settings (no link away to the add-on page)
     assert "href:'#addon/' + phoneAddon.name" not in src
     # the add-on detail page has no Details toggle; phones are paired on the relay admin page, not here

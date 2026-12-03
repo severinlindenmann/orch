@@ -56,9 +56,12 @@ def _taken(rel):
     [c for c in VECTORS["cases"] if not c.get("relay_unreachable") and c["relay_on"]],
     ids=lambda c: c["name"],
 )
-def test_vector_cases(proj, run, conn, case):  # noqa: F811
+def test_vector_cases(proj, run, conn, case, monkeypatch):  # noqa: F811
     tid = _new_ticket(run)
-    _ask(run, tid, *(["--phone"] if case["asked_on_phones"] else []))
+    with monkeypatch.context() as mp:
+        if not case["asked_on_phones"]:  # every question goes to the phones now (D3): this one could not
+            mp.setattr("orch.onesend.relay_ready", lambda root: False)
+        _ask(run, tid, *(["--phone"] if case["asked_on_phones"] else []))
     asked_mid = next((m["id"] for m in conn.sent if m["type"] == "question"), None)
     if case["changed"]:
         code, out, err = _take(run, tid, case["reason_in"])

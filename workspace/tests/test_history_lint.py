@@ -65,6 +65,10 @@ ALLOW = {
 # (file, function) -> why it may read a step/ref/plan `by` or another person field (answered_by, wont_by,
 # person, description_by) raw. History reads stay under ALLOW.
 PERSON_OK = {
+    (
+        "workspace/src/orch/onesend.py",
+        "up",
+    ): "wire conversion v1 -> orch.msg/2 of an answer item (message-standard §12.8), not a ticket",
     ("workspace/src/orch/people.py", "remove_from"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/people.py", "who_sent"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/people.py", "phones_view"): "a device record of the people list, not a ticket",
