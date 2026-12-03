@@ -42,7 +42,7 @@ def test_user_install_is_found_from_home(home, monkeypatch, install_dir):
     monkeypatch.setattr(cli_leave, "_uv_fails", lambda found: checked.append(found))
     row = next(r for r in cli_leave.install_checks(home) if r.get("name") == "uv")
     assert row["ok"]
-    assert checked == [str(binary)]
+    assert [Path(found) for found in checked] == [binary]
 
 
 def test_project_binary_does_not_hide_later_install(home, monkeypatch):
