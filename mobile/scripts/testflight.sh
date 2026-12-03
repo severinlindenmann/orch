@@ -4,12 +4,19 @@
 # beta group (default "Owner") and sets "What to test". The key stays outside the repo (never copied or printed).
 # Env (all optional): ORCH_REPO (git clone that holds <git-sha>, default ~/orch-dev/orch), TF_WORKTREE (default $ORCH_REPO/../.worktrees/tf),
 # TF_HEAVY (wrapper for heavy commands, default: run directly), ASC_KEY_PATH, ASC_KEY_ID, ASC_ISSUER_ID, ASC_APP_ID,
-# ASC_BETA_GROUP, ASC_TEAM_ID.
+# ASC_BETA_GROUP, ASC_TEAM_ID, TF_MIN_SDK (lowest iOS SDK major App Store Connect takes, default 27).
 set -eu
 [ $# -eq 2 ] || { echo "usage: $0 <git-sha> <whats-new-file>" >&2; exit 2; }
 SHA=$1; WTT=$2
 [ -f "$WTT" ] || { echo "notes file not found: $WTT" >&2; exit 2; }
 WTT=$(cd "$(dirname "$WTT")" && pwd)/$(basename "$WTT")
+# App Store Connect refuses builds made with an older iOS SDK (ITMS-90725: iOS 27 SDK needed from April 2027, ORCH-2960).
+# Stop before a build number is taken; pick a newer Xcode with xcode-select or DEVELOPER_DIR.
+SDK=$(xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)
+MIN_SDK=${TF_MIN_SDK:-27}
+[ -n "$SDK" ] && [ "${SDK%%.*}" -ge "$MIN_SDK" ] 2>/dev/null || {
+  echo "iOS SDK ${SDK:-not found} is older than $MIN_SDK: App Store Connect needs Xcode $MIN_SDK or later ($(xcode-select -p 2>/dev/null))" >&2; exit 1; }
+echo "iOS SDK $SDK ($(xcode-select -p 2>/dev/null))"
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=${ORCH_REPO:-$HOME/orch-dev/orch}
 WT=${TF_WORKTREE:-$REPO/../.worktrees/tf}

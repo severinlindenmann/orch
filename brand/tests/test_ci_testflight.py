@@ -72,3 +72,15 @@ def test_it_runs_the_one_upload_script_and_removes_the_key():
     assert "sh mobile/scripts/testflight.sh" in WF  # R4.3: the same path as a hand upload
     assert re.search(r"- name: Remove the key\n\s+if: always\(\)\n\s+run: rm -rf \"\$RUNNER_TEMP/asc\"", WF)
     assert "umask 077" in WF
+
+
+def test_it_builds_with_xcode_27_or_later():
+    """ORCH-2960: macos-latest's default Xcode 26.5 built 2.0.0 (Apple ITMS-90725); App Store Connect needs the iOS 27 SDK."""
+    pick = WF.index("name: Use Xcode 27 or later")
+    assert pick < WF.index("sh mobile/scripts/testflight.sh \"$GITHUB_SHA\"")
+    step = WF[pick : WF.index("- name:", pick + 1)]
+    assert "DEVELOPER_DIR=" in step and "$1 >= 27" in step and "exit 1" in step
+    script = (ROOT / "mobile" / "scripts" / "testflight.sh").read_text(encoding="utf-8")
+    guard = script.index("--show-sdk-version")
+    assert guard < script.index("tf-next-build.py")  # stops before a build number is taken
+    assert "TF_MIN_SDK:-27" in script
