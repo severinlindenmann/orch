@@ -26,6 +26,18 @@ module.exports = {
     await until(s => [epic, ...kids, asked, result].every(id => (s.tickets || []).some(t => t.id === id)), 'the seeded tickets');
     await reload();
     const rows = () => page.locator('table tr[data-key^="tree-"]').count();
+    const row = id => page.locator(`table tr[data-key="tree-${id}"]`);
+    // A group draws its first 20 rows and the next ones once its "Loading more…" mark scrolls into view. On a busy
+    // shared server earlier click-throughs leave many newer tickets, so a seeded row can sit below the cut (ORCH-2883):
+    // scroll the marks into view until the row is there.
+    const shown = async (id, ms = 15000) => {
+      for (const end = Date.now() + ms; ;) {
+        if (await row(id).count()) return row(id).first().waitFor({ timeout: Math.max(1000, end - Date.now()) });
+        must(Date.now() < end, `the row of ${id} is not in the list after ${ms / 1000} s`);
+        for (const m of await page.locator('[data-more]').all()) await m.scrollIntoViewIfNeeded().catch(() => {});
+        await page.waitForTimeout(250);
+      }
+    };
     const toggles = page.locator('table button.group-toggle');
     await toggles.first().waitFor({ timeout: 15000 });
 
@@ -55,8 +67,9 @@ module.exports = {
     await toggles.first().waitFor();
     await foldAll('after a reload');
     // right after the list refreshed itself: a change arrives while the page is open
-    orch('ticket', 'new', 'Walk list: one more ticket');
-    await until(s => (s.tickets || []).some(t => t.title === 'Walk list: one more ticket'), 'the list refreshed itself');
+    const more = idOf(orch('ticket', 'new', 'Walk list: one more ticket'));
+    await until(s => (s.tickets || []).some(t => t.id === more), 'the list refreshed itself');
+    await shown(more);  // the server has it; wait until the page drew it too, or a group counts it while folded (ORCH-2883)
     await foldAll('after the list refreshed itself');
     const search = page.getByRole('searchbox', { name: 'Search tickets' });
     await search.fill('Walk list');
@@ -90,31 +103,33 @@ module.exports = {
     const top = page.locator('[data-key="ticket-top"]');
     await top.waitFor();
     must(!/top=1/.test(page.url()) && await top.getAttribute('aria-checked') !== 'true', 'Top tickets only is on before anybody chose it');
-    const row = id => page.locator(`table tr[data-key="tree-${id}"]`);
+    await shown(kids[0]);
     must(await row(kids[0]).count() === 1, 'a sub-ticket is missing from the normal list');
     must(/summer party/.test(await row(kids[0]).innerText()), 'a sub-ticket in another status group does not name what it is part of: ' + await row(kids[0]).innerText());
     await top.click();
     await page.waitForFunction(() => /top=1/.test(location.hash), null, { timeout: 10000 });
     await row(kids[0]).waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
     must(await row(kids[0]).count() === 0 && await row(kids[1]).count() === 0, 'Top tickets only still lists sub-tickets');
+    await shown(epic, 10000).catch(() => {});
+    await shown(asked, 10000).catch(() => {});
     must(await row(epic).count() === 1 && await row(asked).count() === 1, 'Top tickets only hides an epic or a ticket that stands alone');
     must(/2 sub-tickets|2 tickets|2 parts/.test(await row(epic).innerText()), 'the epic does not say what is inside it: ' + await row(epic).innerText());
     await shot('top-only');
     await reload();
-    await row(epic).waitFor({ timeout: 15000 });
+    await shown(epic);
     must(await row(kids[0]).count() === 0, 'Top tickets only is gone after a reload');
     await row(epic).locator('a').first().click();
     await page.waitForFunction(() => /^#ticket\//.test(location.hash), null, { timeout: 10000 });
     await page.getByText('Walk list: book the garden').first().waitFor({ timeout: 15000 });  // the epic's own page lists its sub-tickets
     // improved 28 Nov: a switch at the end of the view row with the number it hides, kept for the person; Space turns it off
     await open('#tickets?layout=list');
-    await row(epic).waitFor({ timeout: 15000 });
+    await shown(epic);
     must(await row(kids[0]).count() === 0, 'Top tickets only was not kept for the person (an address without top=)');
     must(await page.locator('[data-key="view-chips"] [data-key="ticket-top-field"]').count() === 1, 'Top tickets only is not in the view row');
     must(/^\d+ hidden$/.test((await page.locator('[data-key="ticket-top-count"]').innerText()).trim()), 'the switch does not say how many it hides');
     await page.locator('[data-key="ticket-top"]').focus();
     await page.keyboard.press('Space');
-    await row(kids[0]).waitFor({ timeout: 10000 });
+    await shown(kids[0], 10000);
     must(await page.locator('[data-key="ticket-top"]').getAttribute('aria-checked') === 'false', 'Space did not turn Top tickets only off');
     must(/^hides \d+$/.test((await page.locator('[data-key="ticket-top-count"]').innerText()).trim()), 'off, the switch does not say what it would hide');
 
