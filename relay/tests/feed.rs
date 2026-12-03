@@ -1054,6 +1054,79 @@ async fn an_item_to_the_person_is_pushed_to_their_phones() {
     );
 }
 
+/// Read-aloud and mute after the cut-over (ORCH-2836): a workspace text with a speak hint now lives only in the
+/// feed (to `person`), and `GET /v1/phone/speech/<id>` still finds it there (summary plus details, the hint's
+/// language) for a device of that workspace, never for another one. A muted workspace sends that phone no push,
+/// and the text is still stored in its feed (relay-api.md "Muted").
+#[tokio::test]
+async fn a_person_text_is_read_aloud_and_a_muted_one_is_still_in_the_feed() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("Speaks").await, t.add_ws("Other").await);
+    let mine = device(&t, &[&a], "phone", Some(41)).await;
+    let other = device(&t, &[&b], "phone", Some(42)).await;
+    let sp = std::sync::Arc::new(orch_relay::speech::FakeSpeaker::default());
+    *t.app.speaker.lock().unwrap() = sp.clone();
+    {
+        let c = t.app.db.lock().unwrap();
+        orch_relay::transcribe::set_key(&c, &t.app.key, "dg_secret_key_ABCD1234").unwrap();
+    }
+    let mut m = note(&a, 1);
+    m["summary"] = "Bericht fertig.".into();
+    m["details"] = "Alles gut.".into();
+    m["body"] = json!({"speak": {"lang": "de"}});
+    assert_eq!(post(&t, &a, &m).await.0, 201);
+    let path = format!("/v1/phone/speech/{}", m["id"].as_str().unwrap());
+    let r = t
+        .http
+        .get(format!("{}{path}", t.base))
+        .header("X-Orch-Phone", &mine.id)
+        .header("Authorization", format!("Bearer {}", mine.token))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    assert_eq!(r.bytes().await.unwrap().as_ref(), b"ID3fake-mp3");
+    {
+        let calls = sp.calls.lock().unwrap();
+        assert_eq!(
+            calls[0].1, "Bericht fertig. Alles gut.",
+            "summary plus details"
+        );
+        assert_eq!(calls[0].2, "aura-2-julius-de");
+    }
+    assert_eq!(t.phone(&other.auth(), "GET", &path, None).await.0, 404);
+    // a note without a speak hint is read only with the setting `always`
+    let plain = note(&a, 2);
+    assert_eq!(post(&t, &a, &plain).await.0, 201);
+    let pp = format!("/v1/phone/speech/{}", plain["id"].as_str().unwrap());
+    assert_eq!(t.phone(&mine.auth(), "GET", &pp, None).await.0, 404);
+
+    // mute: no push from the muted workspace, the text is still in the feed
+    let body = json!({"apns_token": "ef".repeat(32), "sandbox": true});
+    let (s, _) = t
+        .phone(&mine.auth(), "POST", "/v1/phone/push", Some(body))
+        .await;
+    assert_eq!(s, 204);
+    let ws_path = format!("/v1/phone/workspaces/{}", a.id);
+    let forever = Some(json!({"muted_until": "forever"}));
+    assert_eq!(
+        t.phone(&mine.auth(), "PATCH", &ws_path, forever).await.0,
+        200
+    );
+    let muted = note(&a, 3);
+    assert_eq!(post(&t, &a, &muted).await.0, 201);
+    assert!(t.push.sent.lock().unwrap().is_empty(), "pushed while muted");
+    let listed = ids(&feed(&t, &mine, "").await);
+    assert!(
+        listed.contains(&muted["id"].as_str().unwrap().to_string()),
+        "{listed:?}"
+    );
+    let off = Some(json!({"muted_until": null}));
+    assert_eq!(t.phone(&mine.auth(), "PATCH", &ws_path, off).await.0, 200);
+    assert_eq!(post(&t, &a, &note(&a, 4)).await.0, 201);
+    assert_eq!(t.push.sent.lock().unwrap().len(), 1, "pushed once unmuted");
+}
+
 /// Mobile mode is gone (§12.8, ORCH-2836): an old workspace's heartbeat and an old phone's "turn off" hear
 /// `410 gone`, and nothing reaches the workspace's inbox; the phone's workspace card no longer names it.
 #[tokio::test]
