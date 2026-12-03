@@ -184,7 +184,9 @@ def test_job_file_steps_on_failure_with_rollback(proj, run, repo, monkeypatch):
 
 def test_a_failed_restart_fails_the_job_with_a_plain_reason(proj, run, repo, monkeypatch):
     monkeypatch.setattr(
-        addons, "_restart_updated", lambda root=None, **_: ["Restart dashboard (w) to use the new version (x)"]
+        addons,
+        "_restart_updated",
+        lambda root=None, **_: ["Restart dashboard (w) to use the new version (x)"],
     )
     assert run("addon", "add", "alpha", "--yes", "--job")[0] == 0
     job = _job()
