@@ -529,7 +529,9 @@ def test_doctor_names_the_limits_and_the_count(ws, run, monkeypatch):
 
 def test_one_needs_asks_all_its_addons_side_by_side_even_with_the_task_budget_used_up(ws, monkeypatch):
     """Seven add-ons answer needs. One `orch needs` asks them all at once and none waits behind orch's
-    background tasks, even when those hold their whole budget."""
+    background tasks, even when those hold their whole budget (a computer with enough cores: a small one
+    asks as many at once as it has cores, test_the_asked_add_ons_never_outnumber_the_cores)."""
+    monkeypatch.setattr(procs, "_cores", lambda: 8)
     f = _Fakes(monkeypatch, pull_seconds=0.2, job_seconds=3600)
     assert all(procs.background_start(ws, ["x"]) for _ in range(4)) and procs.bg_count(ws) == 4
     names = [f"a{i}" for i in range(7)]
