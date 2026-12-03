@@ -9,8 +9,14 @@ Your admin clicks **Add workspace** on the relay page and gets a short text for 
 
 ```sh
 $ orch addon add relay --yes
-$ orch relay connect <relay address> --workspace <workspace id> --token <token>  # skip
+$ orch relay connect <relay address> --workspace <workspace id>  # skip
 ```
+
+`orch relay connect` asks for the token from the text (typing stays hidden). The token is never needed on the
+command line, so it stays out of your shell history and the process list. An agent or a script without a terminal
+pipes it in: `printf '%s\n' '<token>' | orch relay connect …`, or gives orch the admin's whole text:
+`orch relay connect --paste`, which finds the address, workspace and token itself. You can also paste the whole
+text on the dashboard's Relay page.
 
 After that:
 
