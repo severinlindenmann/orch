@@ -401,8 +401,10 @@ def test_a_model_given_for_the_start_wins_over_an_addons_answer_not_over_a_perso
 
     seen = []
     monkeypatch.setattr(runs, "_ask_addons", lambda *a, **k: ("claude", "sonnet"))
+    # a live start needs tmux; a runner without it (Windows CI) would fall back to a real one-step run
+    monkeypatch.setattr(runs_live, "available", lambda adapter: True)
     monkeypatch.setattr(runs_live, "start_live", lambda *a, **kw: seen.append(kw["model_hint"]) or {})
-    # one ticket per start: a second start on the same ticket can find it busy (Windows, a slow runner)
+    # one ticket per start, so no start can find its ticket busy
     a, b, c = (tickets.create(proj, f"Fix a typo on the Home page {n}", "human:t") for n in (1, 2, 3))
     runs.start(proj, a["id"], "human:t", mode="live", agent="claude", model="opus")
     runs.start(proj, b["id"], "human:t", mode="live", agent="claude")
