@@ -34,5 +34,5 @@ Phone builds run on GitHub's Mac, not on the helpers' Mac: `.github/workflows/te
 - Repository secrets (Settings > Secrets and variables > Actions), values from the Proton Pass item
   "orch ASC API key AuthKey_<key id>.p8": `ASC_KEY_P8` (the whole `.p8` file), `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_TEAM_ID`.
   A missing secret stops the run with its name.
-- Xcode signs with the API key (`-allowProvisioningUpdates`), so the key needs the Admin role in App Store Connect.
+- Xcode gets its Apple build identity through the API key (`-allowProvisioningUpdates`) on the fresh Mac, so the key needs the Admin role in App Store Connect.
 - A red run keeps `archive.log` and `export.log` as the artifact `testflight-logs`.
