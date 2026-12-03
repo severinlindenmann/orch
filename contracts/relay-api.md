@@ -764,6 +764,23 @@ or `<name> (system)`). `closed` → `question_id` (the question's id), `reason` 
 agent, summary, done, total, refs: [{kind, title, url}], files}`, no checklist and no history; `files` (`[{name, size,
 blob_id}]`, the image and file attachments) only when **Files** is on, else `[]`.
 
+**Event (format 2, new in §12, ORCH-2831; as built).** A subscriber with `format: 2` (admin field, default `1` until
+the cut-over, which makes 2 the only one) gets, on `/events`, `/stream` and push alike, the reduced stored `orch.msg/2`
+item of message-standard.md §12.7 (`ms_sub_event`, vectors `message-standard-fanout-v1.json` `subscriber`):
+`{id, workspace: {id, name}, message}`. `id` = the stored message id (the cursor, as in v1); `workspace` = the sender.
+`message` keeps `schema, id, from, to, chat, ticket, reply_to, created_at, seq, kind, subtype, summary, via, relay`;
+of a `state` only `state.{of, value, where, rev, at}` (item), `state.{reader, read_up_to, at}` (read) or
+`state.{ticket_view: {title, status}, rev, at}` (ticket). Never details, attachments, options, task, `body`, `by`,
+an answer's words or a grant. SSE: `event: msg`. Rows: every item a workspace in scope sent to `person` or to a chat
+it is a member of (the fan-out index, feed.rs), and the state of those items (the relay's own state carries `relay`);
+until the cut-over a v2 item to `phones` counts as one to `person`. Never workspace-to-workspace items and no v1
+rows. Switches: **Questions** = requests and the `state` `item` of a request; **Updates** = `update`, `receipt` and
+the ticket state; **Results** = `result`, `digest`; everything else (notes, commands, read marks) always. **Files**
+gives nothing in format 2 (events carry no attachments; `/files/…` → `404`). Scope, auth, rate limit, the creation
+cutoff, cursors (`after`, `Last-Event-ID`, ids of a deleted workspace's events), the push HMAC and retries are the
+same as for v1. The summary is the only free text and was secret-scanned by the sending workspace (R5.2); the relay
+adds none. `POST …/answer` still answers v1 questions only.
+
 **Push (optional).** With a `push_url` the relay also POSTs every event, oldest first, one at a time, as the JSON body with
 `Content-Type: application/json` and:
 - `X-Orch-Event-Id: <event id>`, `X-Orch-Timestamp: <unix seconds>`,
@@ -864,7 +881,7 @@ Auth: `X-Orch-Admin: <admin token>` (file `/etc/orch-relay/admin-token`); the po
 | GET / POST | `/admin/api/phones` | POST: `{name, workspaces: [ws…], kind?: "phone"\|"browser"}` (default `phone`, anything else `422`) | list (each item has `kind`, `paired`, `online` and `last_seen`: the time of its last call, `null` before pairing; additive, PCX-02 28 Nov) / `201 {phone_id, kind, link, qr_svg}`. A phone's `link` is `orch://pair?relay=…&code=pc_…`; a browser's is `<public origin>/app#code=pc_…` (the code after `#` is never sent to a server). See **Browser sign-in** |
 | PATCH | `/admin/api/phones/<id>` | `{workspaces: [ws…]}` | `200`. Workspaces added or removed get a refresh-hint |
 | DELETE | `/admin/api/phones/<id>` | – | `204` (same effect as sign-out). Its workspaces get a refresh-hint |
-| GET / POST | `/admin/api/subscribers` | POST: `{name, workspaces?: [ws…], groups?: [grp…], kinds?: {updates?, questions?, results?, files?}, can_answer?, can_download?, push_url?}` | `{items: [subscriber], next: null}` by name / `201 {subscriber, token, link, push_secret}`. subscriber = `{id: "sub_…", name, workspaces, groups, kinds: {updates, questions, results, files}, can_answer, can_download, push: null \| {url, state: ok\|retrying\|failing, fails, next_try_at, last_ok_at}, created_at, last_seen, streams}` (`streams` = open streams now). `name`: one line of plain text (description rule), 1–40 characters. At least one workspace or group, all existing (else `422`). `kinds` default: questions and results on, updates and files off; `can_answer` and `can_download` default `false` (read-only). `can_answer: true` needs `kinds.questions` on (else `422`, also on PATCH). `link` = `<public origin>/v1/sub/<token>` and `token` are shown once; `push_secret` (`whsec_…`) only when `push_url` is set, else `null`. A `push_url` that is not `https://`, has a user name or password, or names a non-public IP → `422 invalid` (host names are checked on every delivery, see Subscribers) |
+| GET / POST | `/admin/api/subscribers` | POST: `{name, workspaces?: [ws…], groups?: [grp…], kinds?: {updates?, questions?, results?, files?}, can_answer?, can_download?, push_url?, format?: 1\|2}` (`format` new in §12: the event format, default 1; anything else → `422`; the subscriber shows it) | `{items: [subscriber], next: null}` by name / `201 {subscriber, token, link, push_secret}`. subscriber = `{id: "sub_…", name, workspaces, groups, kinds: {updates, questions, results, files}, can_answer, can_download, push: null \| {url, state: ok\|retrying\|failing, fails, next_try_at, last_ok_at}, created_at, last_seen, streams}` (`streams` = open streams now). `name`: one line of plain text (description rule), 1–40 characters. At least one workspace or group, all existing (else `422`). `kinds` default: questions and results on, updates and files off; `can_answer` and `can_download` default `false` (read-only). `can_answer: true` needs `kinds.questions` on (else `422`, also on PATCH). `link` = `<public origin>/v1/sub/<token>` and `token` are shown once; `push_secret` (`whsec_…`) only when `push_url` is set, else `null`. A `push_url` that is not `https://`, has a user name or password, or names a non-public IP → `422 invalid` (host names are checked on every delivery, see Subscribers) |
 | PATCH | `/admin/api/subscribers/<id>` | any of the POST fields; `push_url: null` turns push off | `200 {subscriber, push_secret}`. `push_secret` is new and shown once only when push goes from off to on (it starts with the next new event), else `null`; a changed URL keeps the secret and resets the state to `ok`. Scope changes apply on the next call and to open streams at once. `404` unknown |
 | DELETE | `/admin/api/subscribers/<id>` | – | `204`. The token stops at once, open streams close, the log is deleted |
 | POST | `/admin/api/subscribers/<id>/token` | – | `200 {token, link}`: a new link; the old one stops at once (open streams close) |

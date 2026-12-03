@@ -46,10 +46,9 @@ fn every_list_is_replayed() {
         "settle",
         "fold",
         "read",
-        // the owning workspace's re-check (ORCH-2833 S7, workspace) and subscriber events (ORCH-2831 S5) are not the
-        // relay's part of S3/S4; their tickets replay them
-        "recheck",
         "subscriber",
+        // the owning workspace's re-check (ORCH-2833 S7, workspace) is not the relay's part; its ticket replays it
+        "recheck",
     ];
     for k in vectors().as_object().unwrap().keys() {
         assert!(
@@ -187,5 +186,13 @@ fn read_marks() {
         cc["chats"] = w["chats"].clone();
         cc["conversations"] = w["conversations"].clone();
         assert_eq!(ms_read_marks(&cc), c["result"], "read {}", label(&c));
+    }
+}
+
+#[test]
+fn subscriber_events() {
+    // §12.7 (ORCH-2831 S5): the reduced event, or none
+    for c in cases("subscriber") {
+        assert_eq!(ms_sub_event(&c), c["event"], "{}", label(&c));
     }
 }

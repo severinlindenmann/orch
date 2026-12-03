@@ -597,3 +597,93 @@ pub fn ms_read_marks(c: &Value) -> Value {
     }
     json!({"results": out, "marks": marks})
 }
+
+/// §12.7 (D5): the envelope fields a subscriber event keeps.
+const SUB_KEEP: [&str; 14] = [
+    "schema",
+    "id",
+    "from",
+    "to",
+    "chat",
+    "ticket",
+    "reply_to",
+    "created_at",
+    "seq",
+    "kind",
+    "subtype",
+    "summary",
+    "via",
+    "relay",
+];
+
+/// The subscriber switch a message subtype needs (`None` = always shown).
+fn sub_switch(subtype: &str) -> Option<&'static str> {
+    match subtype {
+        "update" | "receipt" => Some("updates"),
+        "result" | "digest" => Some("results"),
+        _ => None,
+    }
+}
+
+/// §12.7 (D5): a subscriber event is the stored `orch.msg/2` item, reduced: ids, links, kind, subtype, summary,
+/// `via` and `relay`; of state only the value line, the read mark, or the ticket's title and status. Never details,
+/// attachments, options, a task, an answer's words, `by`, a grant or `body`. `c` holds `message`, `receives` (the
+/// subscriber's switches that are on), `workspace_name` and, for a `state` `item`, `of_kind` (the item's kind).
+/// `Value::Null` = no event for this subscriber.
+pub fn ms_sub_event(c: &Value) -> Value {
+    let m = &c["message"];
+    let on = |k: &str| {
+        c["receives"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|x| x == k))
+    };
+    // only what a workspace sent to its person or to a chat
+    if ms_cutover(m) != "ok" || !is_ws(s(m, "from")) || is_ws(s(m, "to")) {
+        return Value::Null;
+    }
+    let mut out = Map::new();
+    for k in SUB_KEEP {
+        if let Some(v) = m.get(k) {
+            out.insert(k.into(), v.clone());
+        }
+    }
+    let (kind, sub) = (s(m, "kind"), s(m, "subtype"));
+    let st = &m["state"];
+    let pick = |keys: &[&str], from: &Value| -> Value {
+        let mut o = Map::new();
+        for k in keys {
+            if let Some(v) = from.get(*k) {
+                o.insert((*k).into(), v.clone());
+            }
+        }
+        Value::Object(o)
+    };
+    match (kind, sub) {
+        ("state", "ticket") => {
+            if !on("updates") {
+                return Value::Null;
+            }
+            let mut o = pick(&["rev", "at"], st);
+            o["ticket_view"] = pick(&["title", "status"], &st["ticket_view"]);
+            out.insert("state".into(), o);
+        }
+        ("state", "item") => {
+            if s(c, "of_kind") == "request" && !on("questions") {
+                return Value::Null;
+            }
+            out.insert(
+                "state".into(),
+                pick(&["of", "value", "where", "rev", "at"], st),
+            );
+        }
+        ("state", "read") => {
+            out.insert("state".into(), pick(&["reader", "read_up_to", "at"], st));
+        }
+        ("state", _) => return Value::Null, // an Always (grant) is never told to another system
+        ("request", _) if !on("questions") => return Value::Null,
+        ("message", _) if sub_switch(sub).is_some_and(|k| !on(k)) => return Value::Null,
+        _ => {}
+    }
+    json!({"id": m["id"], "workspace": {"id": m["from"], "name": c["workspace_name"]},
+        "message": Value::Object(out)})
+}
