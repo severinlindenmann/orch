@@ -2849,7 +2849,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         # the decisive check, here and not on the relay: only a verified (or, before the cut-over, unsigned)
         # message is ever saved where the rest of orch reads it (ORCH-1202)
         try:
-            v = msgtrust.check_incoming(root, m)
+            v = msgtrust.check_incoming(root, m, hold_unlisted=True)
         except Refused as e:  # the trust list cannot be read: leave it on the relay for the next pull
             log_send_failure(root, "check of a received message", e)
             continue
@@ -2861,9 +2861,13 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
                 log_send_failure(root, "keeping a held message", e)
                 continue
             acked.append(m["id"])
-            settle = settle or due
+            # a key our list does not know yet: the sender may have joined after our last refresh (ORCH-2749)
+            settle = settle or due or v.code == msgtrust.NOT_LISTED
             continue
         acked.append(m["id"])
+        if v.kind == "refused":  # never silent: the debug log and reports show what was refused (ORCH-2749)
+            who = str(m.get("from"))
+            diag.log("relay.message_refused", "warn", root=root, id=str(m["id"]), sender=who, code=v.code)
         # refused, or the same exact message again (a lost ack or a replay): never saved or handled twice.
         # The replay list marks a message before it is saved: when that save failed, the relay's next
         # delivery of the same bytes is the only copy left, so it is saved now (R3.1, nothing is lost).
@@ -2883,12 +2887,28 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         _journal(root, ok + rejournal)  # an id already journaled is skipped
     if acked:
         _api(root, "POST", "/v1/inbox/ack", {"ids": acked})
+    if not settle:  # an earlier pull could not refresh: those still wait (ORCH-2749)
+        with contextlib.suppress(Refused, OSError, ValueError, TypeError):
+            settle = bool(msgtrust.not_listed(root))
     if settle:
         # the list in the workspace folder and the kept keys disagree, or nothing was kept yet (an install
-        # from before ORCH-2349): ask the relay now. The refresh hands the held ones on when the key is
-        # right; not reachable: they stay held, the next refresh settles them.
+        # from before ORCH-2349), or a sender's key is not listed yet: ask the relay now. The refresh hands
+        # the held ones on when the key is right and refuses a not_listed one the new list still does not
+        # vouch for; not reachable: they stay held, the next pull or refresh settles them.
+        waited = set()
+        with contextlib.suppress(Refused, OSError, ValueError, TypeError):
+            waited = {x["id"] for x in msgtrust.held(root)}
         with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
             refresh(root)
+        # let in by the refresh: journaled now, so watchers hear of them in this pull like any other
+        released = []
+        for mid in sorted(waited):
+            r = net.read_json(d / f"{mid}.json", None)
+            if isinstance(r, dict) and r.get("id") == mid and mid not in arrival:
+                released.append(r)
+        if released:
+            _journal(root, released)
+            ok += released
     from orch import chat
 
     chat.dm_import_on_pull(root, ok)  # a saved workspace text reaches its Chat thread within this pull cycle
