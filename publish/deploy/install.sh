@@ -1,10 +1,29 @@
 #!/bin/sh
 # First install on the server (run as root): user, folders, admin token, settings, service.
-# Usage: ./install.sh <path-to-orch-publish-binary> <private-ip>
+# Usage: ./install.sh <binary> <private-ip or interface> <https://public-host>
 # Apps run as containers on the Kiri engine: install Kiri and its firewall rules first
 # (docs/publish.md, "Container mode: host setup"); this script gives the publish user the engine.
 set -eu
-BIN="$1"; IP="$2"; SOCK="${ORCH_PUBLISH_ENGINE_SOCKET:-/run/kiri/docker.sock}"
+[ "$#" -ge 1 ] && [ "$#" -le 3 ] || { echo "Usage: $0 <binary> <private-ip> <https://public-host>" >&2; exit 1; }
+BIN="$1"; IP="${2:-127.0.0.1}"
+ORIGIN="${3:-${ORCH_PUBLISH_PUBLIC_ORIGIN:-}}"
+# Never source the settings file: it contains values, not shell commands.
+if [ -f /etc/orch-publish/env ]; then
+    ORIGIN=$(sed -n 's/^ORCH_PUBLISH_PUBLIC_ORIGIN=//p' /etc/orch-publish/env)
+    echo "Keeping existing settings in /etc/orch-publish/env (including the public origin)."
+fi
+ORIGIN=${ORIGIN%/}
+# A single HTTPS DNS/IPv4 authority, optionally with a port; no paths or Caddy syntax.
+case "$ORIGIN" in
+    *[!a-zA-Z0-9.:/-]*) echo 'Invalid public origin; use a single HTTPS host without paths or spaces.' >&2; exit 1 ;;
+esac
+if ! printf '%s\n' "$ORIGIN" | LC_ALL=C grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'; then
+    echo "Set a public origin such as https://publish.example.com as argument 3 or ORCH_PUBLISH_PUBLIC_ORIGIN; for an existing install, edit /etc/orch-publish/env." >&2
+    exit 1
+fi
+[ -f "$BIN" ] || { echo "Binary not found; pass the downloaded orch-publish binary as argument 1." >&2; exit 1; }
+SOCK="${ORCH_PUBLISH_ENGINE_SOCKET:-/run/kiri/docker.sock}"
+
 id orch-publish >/dev/null 2>&1 || useradd --system --home /var/lib/orch-publish --shell /usr/sbin/nologin orch-publish
 install -d -o orch-publish -g orch-publish -m 0750 /var/lib/orch-publish /etc/orch-publish /srv/orch-publish /srv/orch-publish/apps
 command -v kiri >/dev/null || { echo "Install Kiri first (docs/publish.md, Container mode: host setup)." >&2; exit 1; }
@@ -23,7 +42,7 @@ ORCH_PUBLISH_DATA_DIR=/var/lib/orch-publish
 ORCH_PUBLISH_APPS_DIR=/srv/orch-publish/apps
 ORCH_PUBLISH_ADMIN_TOKEN_FILE=/etc/orch-publish/admin-token
 ORCH_PUBLISH_ENV_KEY_FILE=/etc/orch-publish/app-env.key
-ORCH_PUBLISH_PUBLIC_ORIGIN=https://publish.severin.io
+ORCH_PUBLISH_PUBLIC_ORIGIN=$ORIGIN
 ORCH_PUBLISH_SANDBOX=container
 EOF
 chown orch-publish:orch-publish /etc/orch-publish/admin-token
@@ -34,4 +53,8 @@ chown orch-publish:orch-publish /etc/orch-publish/app-env.key
 chmod 0600 /etc/orch-publish/app-env.key
 install -m 0644 "$(dirname "$0")/orch-publish.service" /etc/systemd/system/orch-publish.service
 systemctl daemon-reload && systemctl enable --now orch-publish
-echo "Add the Caddy site (deploy/publish.caddy into /etc/caddy/sites/), then: curl -s localhost:8102/health"
+sed "s|__PUBLIC_ORIGIN__|$ORIGIN|g" "$(dirname "$0")/publish.caddy" > /etc/orch-publish/publish.caddy
+chmod 0644 /etc/orch-publish/publish.caddy
+echo "Copy the site block from /etc/orch-publish/publish.caddy into /etc/caddy/Caddyfile, keeping any existing sites."
+echo "Then run: caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy"
+echo "Check: curl --fail $ORIGIN/health"

@@ -75,10 +75,10 @@ ssh key (root, KVM 4 Frankfurt)").
    `ORCH_PUBLISH_ENGINE_SOCKET` if it is not `/run/kiri/docker.sock`. `install.sh` stops if `kiri host-access` does not
    exist in kiri-lite or the publish user cannot reach the engine: then give the user the socket's group by hand.
 3. `apt install sqlite3`.
-4. Copy the release binaries (same release as production) and run `relay/deploy/install.sh <bin> 100.71.225.229` and
-   `publish/deploy/install.sh <bin> 100.71.225.229` (with `ORCH_PUBLISH_ENGINE_SOCKET` set to the socket path). Both make fresh keys and tokens,
+4. Copy the release binaries (same release as production) and run `relay/deploy/install.sh <bin> 100.71.225.229 https://relay.severin.io` and
+   `publish/deploy/install.sh <bin> 100.71.225.229 https://publish.severin.io` (with `ORCH_PUBLISH_ENGINE_SOCKET` set to the socket path). Both make fresh keys and tokens,
    which the old ones replace on move day. Then stop both again (`systemctl stop orch-relay orch-publish`).
-5. Copy `relay/deploy/relay.caddy` and `publish/deploy/publish.caddy` into `/etc/caddy/sites/`, `caddy validate`,
+5. Copy the rendered `/etc/orch-relay/relay.caddy` and `/etc/orch-publish/publish.caddy` into `/etc/caddy/sites/` (this server already imports that directory; stock Caddy needs the blocks in `/etc/caddy/Caddyfile`), `caddy validate --config /etc/caddy/Caddyfile`,
    `systemctl reload caddy`. Caddy can only set up HTTPS once DNS points here, so Caddy retries until move day;
    that is expected.
 6. The relay master key. Check that Proton holds the relay master key and that it matches the server
