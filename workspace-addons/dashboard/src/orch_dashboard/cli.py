@@ -80,12 +80,17 @@ def main(argv: list[str] | None = None) -> int:
     sv.add_argument(
         "--ready-file", help=argparse.SUPPRESS
     )  # background run: bound port written here after bind
+    svc = {}
     for name, text in (
         ("start", "serve in the background"),
         ("stop", "stop the background dashboard"),
         ("status", "is it running, and where?"),
     ):
-        sub.add_parser(name, help=text).add_argument("--json", action="store_true")
+        svc[name] = sub.add_parser(name, help=text)
+        svc[name].add_argument("--json", action="store_true")
+    svc["start"].add_argument(
+        "--port", help="always use this port for this workspace (kept across restarts); auto: forget it"
+    )
     op = sub.add_parser("open", help="open the dashboard in your browser, signed in")
     op.add_argument("--print", action="store_true", help="print a one-time sign-in link instead")
     op.add_argument("--json", action="store_true")
@@ -128,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     explicit = getattr(args, "port", None) is not None
     port = args.port if explicit else DEFAULT_PORT
+    if not explicit and not getattr(args, "auto_port", False) and not getattr(args, "ready_file", None):
+        port = _kept(root) or DEFAULT_PORT  # orch dashboard start --port <n> keeps it for the foreground run too
     if not explicit and not getattr(args, "auto_port", False) and not getattr(args, "ready_file", None):
         cur = _running_elsewhere(root)
         if cur:  # a person typed `orch dashboard` while the background one runs: its link, no traceback
@@ -413,17 +420,26 @@ def _service(args, root: Path) -> int:
         print(f"Warning: {warn}", file=sys.stderr)
     if args.cmd == "start":
         try:
+            if args.port is not None:
+                service.keep_port(root, args.port)
             cur = service.start(root)
-        except RuntimeError as e:
+        except (RuntimeError, remote.Invalid) as e:
             print(
                 json.dumps({"error": str(e)}) if args.json else f"Refused: {e}",
                 file=None if args.json else sys.stderr,
             )
             return 2
         u = service.url(cur["port"])
+        kept = _kept(root)
         out(
-            {"running": True, "pid": cur["pid"], "url": u, **({"warning": warn} if warn else {})},
-            f"Dashboard for {root.name}: {u}  (stop: orch dashboard stop)",
+            {
+                "running": True,
+                "pid": cur["pid"],
+                "url": u,
+                **({"kept_port": kept} if kept else {}),
+                **({"warning": warn} if warn else {}),
+            },
+            f"Dashboard for {root.name}: {u}{_kept_note(kept)}  (stop: orch dashboard stop)",
         )
     elif args.cmd == "stop":
         try:
@@ -447,9 +463,28 @@ def _service(args, root: Path) -> int:
         except RuntimeError:
             cur = None
         data = {"running": bool(cur), **({"pid": cur["pid"], "url": service.url(cur["port"])} if cur else {})}
-        out(data, f"Dashboard running: {data['url']}" if cur else "The dashboard is not running.")
+        kept = _kept(root)
+        if kept:
+            data["kept_port"] = kept
+        out(
+            data,
+            f"Dashboard running: {data['url']}{_kept_note(kept)}"
+            if cur
+            else "The dashboard is not running." + (f" It starts on port {kept}: orch start" if kept else ""),
+        )
         return 0 if cur else 1
     return 0
+
+
+def _kept(root: Path) -> int | None:
+    try:
+        return service.kept_port(root)
+    except Exception:  # noqa: BLE001 - status never fails on a broken setting; start says why
+        return None
+
+
+def _kept_note(kept: int | None) -> str:
+    return " (its port is kept for this workspace)" if kept else ""
 
 
 if __name__ == "__main__":

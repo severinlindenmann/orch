@@ -287,8 +287,22 @@ def test_start_waits_for_old_listener_before_spawn(ws, monkeypatch):
         service.start(ws, port=8430)
 
 
+def _free_low_port() -> int:
+    """A free port below the system's own range (a port the system picked is not kept, see SYSTEM_PORTS)."""
+    import random
+
+    for p in random.sample(range(20000, 30000), 200):
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", p))
+            except OSError:
+                continue
+            return p
+    raise AssertionError("no free port in 20000-29999")
+
+
 def test_start_prefers_the_last_port_then_falls_back(ws, monkeypatch):
-    pref = _free_port()
+    pref = _free_low_port()
     monkeypatch.setenv("ORCH_PREFERRED_PORT", str(pref))
     cur = service.start(ws)
     try:
@@ -334,3 +348,75 @@ def test_a_persons_start_restarts_a_dashboard_a_helper_started_on_its_port(ws, m
         assert service.start(ws) == new  # a person's dashboard is never restarted by a start
     finally:
         assert service.stop(ws) in ("stopped", "not running")
+
+
+def _gone(pid):
+    for _ in range(50):
+        if not service.alive(pid):
+            return
+        time.sleep(0.1)
+
+
+def test_start_port_is_kept_across_restarts_and_moves_a_running_one(ws, capsys):
+    """ORCH-2744: `orch dashboard start --port <n>` saves [dashboard] port; every later start uses it, a
+    running dashboard on another port is started again on it, and `--port auto` forgets it."""
+    first = service.start(ws, port=_free_port())
+    kept = _free_port()
+    try:
+        assert main(["--dir", str(ws), "start", "--port", str(kept), "--json"]) == 0
+        out = json.loads(capsys.readouterr().out)
+        assert out["kept_port"] == kept and out["url"] == service.url(kept) and out["pid"] != first["pid"]
+        assert "port = " + str(kept) in (ws / ".orch" / "config.toml").read_text()
+        assert service.kept_port(ws) == kept
+        assert service.stop(ws) == "stopped"
+        _gone(out["pid"])
+        again = service.start(ws)  # a plain start (orch start) uses the kept port
+        assert again["port"] == kept
+        assert main(["--dir", str(ws), "status"]) == 0
+        assert "kept for this workspace" in capsys.readouterr().out
+    finally:
+        service.stop(ws)
+    assert main(["--dir", str(ws), "start", "--port", "auto", "--json"]) == 0
+    try:
+        assert "kept_port" not in json.loads(capsys.readouterr().out) and service.kept_port(ws) is None
+    finally:
+        service.stop(ws)
+
+
+def test_a_kept_port_that_is_taken_is_an_error_not_another_port(ws, monkeypatch, capsys):
+    from orch import procs
+
+    monkeypatch.setattr(procs, "wait_port_free", lambda port, timeout=5.0: False)
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        taken = busy.getsockname()[1]
+        assert main(["--dir", str(ws), "start", "--port", str(taken)]) == 2
+        err = capsys.readouterr().err
+        assert f"Port {taken} is taken by another program" in err and "--port <number>" in err
+    assert service.running(ws) is None and service.kept_port(ws) == taken  # kept: the next start tries it again
+
+
+@pytest.mark.parametrize("bad", ["80", "70000", "x"])
+def test_a_bad_port_is_refused_and_not_saved(ws, capsys, bad):
+    assert main(["--dir", str(ws), "start", "--port", bad]) == 2
+    assert "is not a port between 1024 and 65535" in capsys.readouterr().err
+    assert service.kept_port(ws) is None
+
+
+def test_the_kept_port_cannot_be_the_one_other_computers_use(ws, capsys, monkeypatch):
+    from orch import config
+
+    config.set_key(ws, "dashboard", "listen", "0.0.0.0")
+    config.set_key(ws, "dashboard", "listen_port", 8791)
+    assert main(["--dir", str(ws), "start", "--port", "8791"]) == 2
+    assert "other computers use" in capsys.readouterr().err and service.kept_port(ws) is None
+
+
+def test_a_port_the_system_picked_is_not_kept(monkeypatch):
+    """A last port from before the folder's own fallback ports (e.g. 64381, picked by the system) would stay
+    for good; the next start goes back to 8420 and the folder's own ports instead (ORCH-2744)."""
+    monkeypatch.setenv("ORCH_PREFERRED_PORT", "64381")
+    assert service._preferred_port() is None
+    monkeypatch.setenv("ORCH_PREFERRED_PORT", "24185")
+    assert service._preferred_port() == 24185
