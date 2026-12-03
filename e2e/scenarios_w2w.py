@@ -652,7 +652,7 @@ def _request_on(dev, tid: str, starts: str) -> dict:
 
 
 def _answer_on(dev, req: dict, label: str, ws_id: str):
-    """The device answers with the option labelled `label`, signed with its own key (§12.3)."""
+    """The device answers with the option labelled `label`, with its own device key (§12.3)."""
     opt = next(o for o in req["request"]["options"] if o.get("label") == label)
     return dev.answer(req, opt["id"], label, ws_id)
 
@@ -685,7 +685,7 @@ def flow_h(e):
 
     n = net(e)
     i = n.ids
-    dev = device(e, P, i[P], "Personal iPhone")  # the one feed and signed writes (§12, cut-over ORCH-2836)
+    dev = device(e, P, i[P], "Personal iPhone")  # the one feed and device-key writes (§12, cut-over ORCH-2836)
     ph = (dev.id, dev.token)
     chat = "c_" + uuid.uuid4().hex[:16]
     feed = dev.feed
