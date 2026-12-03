@@ -402,9 +402,10 @@ def test_a_model_given_for_the_start_wins_over_an_addons_answer_not_over_a_perso
     seen = []
     monkeypatch.setattr(runs, "_ask_addons", lambda *a, **k: ("claude", "sonnet"))
     monkeypatch.setattr(runs_live, "start_live", lambda *a, **kw: seen.append(kw["model_hint"]) or {})
-    t = tickets.create(proj, "Fix a typo on the Home page", "human:t")
-    runs.start(proj, t["id"], "human:t", mode="live", agent="claude", model="opus")
-    runs.start(proj, t["id"], "human:t", mode="live", agent="claude")
-    tickets.set_model(proj, t["id"], "sonnet", "human:severin")
-    runs.start(proj, t["id"], "human:t", mode="live", agent="claude", model="opus")
+    # one ticket per start: a second start on the same ticket can find it busy (Windows, a slow runner)
+    a, b, c = (tickets.create(proj, f"Fix a typo on the Home page {n}", "human:t") for n in (1, 2, 3))
+    runs.start(proj, a["id"], "human:t", mode="live", agent="claude", model="opus")
+    runs.start(proj, b["id"], "human:t", mode="live", agent="claude")
+    tickets.set_model(proj, c["id"], "sonnet", "human:severin")
+    runs.start(proj, c["id"], "human:t", mode="live", agent="claude", model="opus")
     assert seen == ["opus", "sonnet", "sonnet"]
