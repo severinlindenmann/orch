@@ -1,0 +1,1004 @@
+//! Relay fan-out over HTTP (message-standard.md §12; ORCH-2829 S3, ORCH-2830 S4): one stored row per message, one
+//! feed per device (phones and browsers), relay-settled answers and decisions (first wins, owner overrides, nothing
+//! moves back), read marks per reader, the live stream with resume, and the auth around all of it.
+mod common;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use common::*;
+use ed25519_dalek::{Signer, SigningKey};
+use futures_util::StreamExt;
+use orch_relay::msgsig;
+use orch_relay::msgv2::ms_params_sha;
+use serde_json::{json, Value};
+
+const AT: &str = "2026-12-02T09:00:00Z";
+const CONV: &str = "c_secondserver0001";
+
+struct Dev {
+    id: String,
+    token: String,
+    sk: Option<SigningKey>,
+}
+
+impl Dev {
+    fn auth(&self) -> (String, String) {
+        (self.id.clone(), self.token.clone())
+    }
+}
+
+/// The admin adds a device (`phone` or `browser`), it pairs, with its own key when `seed` is given.
+async fn device(t: &T, ws: &[&Ws], kind: &str, seed: Option<u8>) -> Dev {
+    let ids: Vec<&str> = ws.iter().map(|w| w.id.as_str()).collect();
+    let (s, v) = t
+        .admin_json(
+            "POST",
+            "/admin/api/phones",
+            Some(json!({"name": format!("My {kind}"), "kind": kind, "workspaces": ids})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let code = v["link"]
+        .as_str()
+        .unwrap()
+        .split("code=")
+        .nth(1)
+        .unwrap()
+        .to_string();
+    let sk = seed.map(|n| SigningKey::from_bytes(&[n; 32]));
+    let mut body = json!({"code": code, "name": "dev"});
+    if let Some(sk) = &sk {
+        body["public_key"] = URL_SAFE_NO_PAD.encode(sk.verifying_key().to_bytes()).into();
+    }
+    let r = t
+        .http
+        .post(format!("{}/v1/phone/pair", t.base))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let v: Value = r.json().await.unwrap();
+    Dev {
+        id: v["phone_id"].as_str().unwrap().into(),
+        token: v["token"].as_str().unwrap().into(),
+        sk,
+    }
+}
+
+fn envelope(sk: &SigningKey, m: &Value) -> Value {
+    let signed = serde_json::to_vec(m).unwrap();
+    let sig = sk.sign(&msgsig::signature_input("msg", &signed));
+    json!({"sig_v": 1, "key_id": msgsig::key_id(&sk.verifying_key().to_bytes()),
+        "signed": URL_SAFE_NO_PAD.encode(&signed), "sig": URL_SAFE_NO_PAD.encode(sig.to_bytes())})
+}
+
+/// A device write, signed with its own key.
+async fn dsend(t: &T, d: &Dev, m: &Value) -> (u16, Value) {
+    let mut body = m.clone();
+    if let Some(sk) = &d.sk {
+        body["envelope"] = envelope(sk, m);
+    }
+    t.phone(&d.auth(), "POST", "/v1/feed/messages", Some(body))
+        .await
+}
+
+async fn feed(t: &T, d: &Dev, q: &str) -> Value {
+    let (s, v) = t
+        .phone(&d.auth(), "GET", &format!("/v1/feed{q}"), None)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    v
+}
+
+fn ids(v: &Value) -> Vec<String> {
+    v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["message"]["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn v2(from: &str, to: &str, kind: &str, subtype: &str, extra: Value) -> Value {
+    let mut m = json!({"schema": "orch.msg/2", "id": mid(), "from": from, "to": to, "chat": CONV,
+        "created_at": AT, "kind": kind, "subtype": subtype});
+    for (k, v) in extra.as_object().unwrap() {
+        m[k] = v.clone();
+    }
+    m
+}
+
+fn note(from: &Ws, seq: i64) -> Value {
+    v2(
+        &from.id,
+        "person",
+        "message",
+        "note",
+        json!({"summary": format!("Line {seq}"), "seq": seq}),
+    )
+}
+
+fn request(from: &Ws) -> Value {
+    v2(
+        &from.id,
+        "person",
+        "request",
+        "question",
+        json!({"summary": "Plan ready. Start work?", "seq": 1,
+        "request": {"options": [{"id": "start", "label": "Start work"}, {"id": "change", "label": "Change"}],
+            "respondents": ["human:owner"], "question_id": "q1"}}),
+    )
+}
+
+fn answer(d: &Dev, ws: &Ws, item: &Value, opt: &str, cid: &str) -> Value {
+    v2(
+        &d.id,
+        &ws.id,
+        "message",
+        "answer",
+        json!({"reply_to": item["id"], "summary": "Start work",
+        "answer": {"option": opt, "label": "Start work", "client_id": cid}}),
+    )
+}
+
+fn read(d: &str, ws: &str, chat: &str, upto: i64, reader: &str) -> Value {
+    let mut m = v2(
+        d,
+        ws,
+        "state",
+        "read",
+        json!({"state": {"reader": reader, "read_up_to": upto, "at": AT}}),
+    );
+    m["chat"] = chat.into();
+    m
+}
+
+async fn post(t: &T, w: &Ws, m: &Value) -> (u16, Value) {
+    t.call(w, "POST", "/v1/messages", Some(m.clone())).await
+}
+
+fn owner_state(w: &Ws, of: &Value, value: &str, rev: i64) -> Value {
+    v2(
+        &w.id,
+        "person",
+        "state",
+        "item",
+        json!({"reply_to": of["id"],
+        "state": {"of": of["id"], "value": value, "where": "workspace", "by": "human:workspace", "rev": rev, "at": AT}}),
+    )
+}
+
+#[tokio::test]
+async fn one_row_reaches_every_device_of_the_person_in_store_order() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let fern = t.add_ws("Fernscout").await;
+    let phone = device(&t, &[&a], "phone", None).await;
+    let browser = device(&t, &[&a], "browser", Some(2)).await;
+    let other = device(&t, &[&fern], "phone", None).await;
+    let mut sent = vec![];
+    for n in 1..=3 {
+        let m = note(&a, n);
+        let (s, v) = post(&t, &a, &m).await;
+        assert_eq!(s, 201, "{v}");
+        sent.push(m["id"].as_str().unwrap().to_string());
+    }
+    // stored once each
+    let rows: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE to_addr='person'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 3);
+    for d in [&phone, &browser] {
+        let p1 = feed(&t, d, "?limit=2").await;
+        assert_eq!(ids(&p1), sent[..2].to_vec());
+        assert_eq!(p1["more"], true);
+        assert_eq!(p1["items"][0]["workspace_name"], "Orch Dev");
+        assert_eq!(p1["items"][0]["message"]["via"]["by"], "workspace");
+        let p2 = feed(&t, d, &format!("?after={}", p1["next"].as_str().unwrap())).await;
+        assert_eq!(ids(&p2), sent[2..].to_vec());
+        assert_eq!(p2["more"], false);
+        let end = feed(&t, d, &format!("?after={}", p2["next"].as_str().unwrap())).await;
+        assert_eq!(end["items"], json!([]));
+        assert_eq!(end["next"], Value::Null);
+    }
+    // another person's device sees nothing of it, and the sender's own inbox stays empty (its dashboard has it)
+    assert_eq!(ids(&feed(&t, &other, "").await), Vec::<String>::new());
+    assert!(v2_inbox(&t, &a).await.is_empty());
+    // a bad cursor
+    let (s, _) = t
+        .phone(&phone.auth(), "GET", "/v1/feed?after=@@", None)
+        .await;
+    assert_eq!(s, 422);
+    // a device paired later sees only rows stored since
+    let late = device(&t, &[&a], "phone", None).await;
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE phones SET paired_at=paired_at+10 WHERE id=?1",
+            [&late.id],
+        )
+        .unwrap();
+    assert!(ids(&feed(&t, &late, "").await).is_empty());
+}
+
+#[tokio::test]
+async fn a_device_reads_only_its_own_feed() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let fern = t.add_ws("Fernscout").await;
+    let mine = device(&t, &[&a], "phone", None).await;
+    let theirs = device(&t, &[&fern], "phone", None).await;
+    post(&t, &a, &note(&a, 1)).await;
+    // another device's id with its own token, no token, a workspace token: refused
+    let (s, _) = t
+        .phone(
+            &(mine.id.clone(), theirs.token.clone()),
+            "GET",
+            "/v1/feed",
+            None,
+        )
+        .await;
+    assert_eq!(s, 401);
+    let r = t
+        .http
+        .get(format!("{}/v1/feed", t.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let (s, _) = t.call(&a, "GET", "/v1/feed", None).await;
+    assert_eq!(s, 401);
+    // a page on another site cannot use a device token (origin rule)
+    let r = t
+        .http
+        .get(format!("{}/v1/feed", t.base))
+        .header("Origin", "https://evil.example")
+        .header("X-Orch-Phone", &mine.id)
+        .header("Authorization", format!("Bearer {}", mine.token))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    let r = t
+        .http
+        .get(format!("{}/v1/feed", t.base))
+        .header("Origin", "https://relay.test")
+        .header("X-Orch-Phone", &mine.id)
+        .header("Authorization", format!("Bearer {}", mine.token))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    // the list is read at read time: dropping the workspace hides its rows at once
+    assert_eq!(ids(&feed(&t, &mine, "").await).len(), 1);
+    let (s, _) = t
+        .admin_json(
+            "PATCH",
+            &format!("/admin/api/phones/{}", mine.id),
+            Some(json!({"workspaces": [fern.id]})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    assert!(ids(&feed(&t, &mine, "").await).is_empty());
+}
+
+#[tokio::test]
+async fn the_relay_settles_at_once_and_fans_out_first_wins() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let phone = device(&t, &[&a], "phone", Some(1)).await;
+    let browser = device(&t, &[&a], "browser", Some(2)).await;
+    let q = request(&a);
+    assert_eq!(post(&t, &a, &q).await.0, 201);
+    let first = answer(
+        &browser,
+        &a,
+        &q,
+        "start",
+        "11111111-1111-4111-8111-111111111111",
+    );
+    let (s, v) = dsend(&t, &browser, &first).await;
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(v["settled"]["value"], "answered");
+    assert_eq!(v["settled"]["rev"], 1);
+    assert_eq!(v["settled"]["where"], "browser");
+    // the phone comes second
+    let (s, v) = dsend(
+        &t,
+        &phone,
+        &answer(
+            &phone,
+            &a,
+            &q,
+            "change",
+            "22222222-2222-4222-8222-222222222222",
+        ),
+    )
+    .await;
+    assert_eq!(s, 409, "{v}");
+    assert_eq!(v["error"], "already_answered");
+    assert_eq!(v["settled"]["where"], "browser");
+    // a retry of the winner: the first result again; other content under its client id: conflict
+    let (s, v) = dsend(&t, &browser, &first).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["duplicate"], true);
+    let mut other = first.clone();
+    other["id"] = mid().into();
+    other["answer"]["option"] = "change".into();
+    assert_eq!(dsend(&t, &browser, &other).await.0, 409);
+    // the owner's inbox: the signed answer (for its re-check) and the relay's state, labelled by `relay`
+    let inbox = t.inbox(&a).await;
+    let ans = inbox
+        .iter()
+        .find(|m| m["subtype"] == "answer")
+        .expect("answer in the owner's inbox");
+    assert!(ans["envelope"]["sig"].is_string());
+    assert_eq!(ans["answer"]["by"], format!("human:{}", browser.id));
+    assert_eq!(ans["via"]["verified"], true);
+    let st = inbox
+        .iter()
+        .find(|m| m["kind"] == "state")
+        .expect("relay state in the owner's inbox");
+    assert_eq!(st["from"], a.id);
+    assert_eq!(st["relay"]["settled"], true);
+    assert_eq!(st["state"]["value"], "answered");
+    assert_eq!(st["state"]["by"], format!("human:{}", browser.id));
+    // every device of the person sees the answer and the settled state
+    for d in [&phone, &browser] {
+        let f = feed(&t, d, "").await;
+        let kinds: Vec<String> = f["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                format!(
+                    "{}:{}",
+                    i["message"]["kind"].as_str().unwrap(),
+                    i["message"]["subtype"].as_str().unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(kinds, ["request:question", "message:answer", "state:item"]);
+    }
+}
+
+#[tokio::test]
+async fn a_race_of_devices_settles_exactly_once() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let mut devs = vec![];
+    for n in 0..6u8 {
+        devs.push(
+            device(
+                &t,
+                &[&a],
+                if n % 2 == 0 { "phone" } else { "browser" },
+                Some(10 + n),
+            )
+            .await,
+        );
+    }
+    let q = request(&a);
+    assert_eq!(post(&t, &a, &q).await.0, 201);
+    let auths: Vec<(String, String)> = devs.iter().map(Dev::auth).collect();
+    let writes: Vec<_> = devs
+        .iter()
+        .zip(&auths)
+        .enumerate()
+        .map(|(i, (d, au))| {
+            let m = answer(
+                d,
+                &a,
+                &q,
+                "start",
+                &format!("33333333-3333-4333-8333-33333333333{i}"),
+            );
+            let mut body = m.clone();
+            body["envelope"] = envelope(d.sk.as_ref().unwrap(), &m);
+            t.phone(au, "POST", "/v1/feed/messages", Some(body))
+        })
+        .collect();
+    let got = futures_util::future::join_all(writes).await;
+    let won = got.iter().filter(|(s, _)| *s == 201).count();
+    let lost = got
+        .iter()
+        .filter(|(s, v)| *s == 409 && v["error"] == "already_answered")
+        .count();
+    assert_eq!((won, lost), (1, 5), "{got:?}");
+    let states: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE type='m2:state:item'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(states, 1);
+}
+
+#[tokio::test]
+async fn the_owner_overrides_with_a_higher_rev_and_nothing_moves_back() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let phone = device(&t, &[&a], "phone", Some(1)).await;
+    let q = request(&a);
+    post(&t, &a, &q).await;
+    assert_eq!(
+        dsend(
+            &t,
+            &phone,
+            &answer(
+                &phone,
+                &a,
+                &q,
+                "start",
+                "44444444-4444-4444-8444-444444444444"
+            )
+        )
+        .await
+        .0,
+        201
+    );
+    // the same rev as the relay's: refused, the owner must go above it
+    let (s, v) = post(&t, &a, &owner_state(&a, &q, "expired", 1)).await;
+    assert_eq!(s, 409, "{v}");
+    // the owner's check disagreed: its own value with a higher rev wins and is fanned out
+    let over = owner_state(&a, &q, "expired", 2);
+    let (s, v) = post(&t, &a, &over).await;
+    assert_eq!(s, 201, "{v}");
+    let f = feed(&t, &phone, "").await;
+    let last = f["items"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["message"]["id"], over["id"]);
+    assert!(last["message"].get("relay").is_none());
+    // never back to open, never over the owner's settled value
+    assert_eq!(post(&t, &a, &owner_state(&a, &q, "open", 3)).await.0, 409);
+    let (s, v) = dsend(
+        &t,
+        &phone,
+        &answer(
+            &phone,
+            &a,
+            &q,
+            "change",
+            "55555555-5555-4555-8555-555555555555",
+        ),
+    )
+    .await;
+    assert_eq!(s, 409, "{v}");
+    assert_eq!(v["settled"]["value"], "expired");
+    // only the item's owner writes its state
+    let b = t.add_ws("Other").await;
+    let mut st = owner_state(&b, &q, "answered", 9);
+    st["chat"] = "c_otherchat0000001".into();
+    let (s, v) = post(&t, &b, &st).await;
+    assert_eq!(s, 403, "{v}");
+}
+
+#[tokio::test]
+async fn a_command_decided_in_the_browser_reaches_both_workspaces() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let mgmt = t.add_ws("Management").await;
+    t.rules(json!([
+        rule(&mgmt, &a, [true, false, true, true]),
+        rule(&a, &mgmt, [true, false, false, false])
+    ]))
+    .await;
+    let (s, v) = t
+        .call(
+            &a,
+            "PATCH",
+            "/v1/me",
+            Some(json!({"msg": {"versions": [1, 2], "actions": ["make_ticket", "start_ticket"]}})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let browser = device(&t, &[&a], "browser", Some(2)).await;
+    let mut cmd = v2(
+        &mgmt.id,
+        &a.id,
+        "command",
+        "start_ticket",
+        json!({"summary": "Management asks to start: Test",
+        "command": {"target": a.id, "title": "Test", "task": "Run the test", "limits": {"money": false}}}),
+    );
+    let sha = ms_params_sha(&cmd);
+    cmd["command"]["params_sha256"] = sha.clone().into();
+    let (s, v) = post(&t, &mgmt, &cmd).await;
+    assert_eq!(s, 201, "{v}");
+    // the card shows on the target's devices
+    assert_eq!(
+        ids(&feed(&t, &browser, "").await),
+        vec![cmd["id"].as_str().unwrap().to_string()]
+    );
+    let dec = |choice: &str, cid: &str| {
+        v2(
+            &browser.id,
+            &a.id,
+            "message",
+            "decision",
+            json!({"reply_to": cmd["id"],
+        "summary": "Allowed once", "decision": {"choice": choice, "params_sha256": sha, "client_id": cid}}),
+        )
+    };
+    let (s, v) = dsend(
+        &t,
+        &browser,
+        &dec("allow_once", "66666666-6666-4666-8666-666666666666"),
+    )
+    .await;
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(v["settled"]["value"], "allowed");
+    let (s, v) = dsend(
+        &t,
+        &browser,
+        &dec("no", "77777777-7777-4777-8777-777777777777"),
+    )
+    .await;
+    assert_eq!((s, v["error"].as_str()), (409, Some("already_decided")));
+    // the relay's state goes to the owner (target) and the command's sender
+    for w in [&a, &mgmt] {
+        let inbox = t.inbox(w).await;
+        assert!(
+            inbox.iter().any(|m| m["kind"] == "state"
+                && m["relay"]["settled"] == true
+                && m["state"]["value"] == "allowed"),
+            "{}: {inbox:?}",
+            w.id
+        );
+    }
+}
+
+#[tokio::test]
+async fn device_writes_are_signed_by_the_devices_own_key() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let fern = t.add_ws("Fernscout").await;
+    let nokey = device(&t, &[&a], "browser", None).await;
+    let keyed = device(&t, &[&a], "browser", Some(3)).await;
+    let q = request(&a);
+    post(&t, &a, &q).await;
+    // read-only device
+    let (s, v) = dsend(
+        &t,
+        &nokey,
+        &answer(
+            &nokey,
+            &a,
+            &q,
+            "start",
+            "88888888-8888-4888-8888-888888888888",
+        ),
+    )
+    .await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("no_key")), "{v}");
+    let m = answer(
+        &keyed,
+        &a,
+        &q,
+        "start",
+        "99999999-9999-4999-8999-999999999999",
+    );
+    // no envelope, another key, other words than signed
+    let (s, v) = t
+        .phone(&keyed.auth(), "POST", "/v1/feed/messages", Some(m.clone()))
+        .await;
+    assert_eq!((s, v["error"].as_str()), (422, Some("bad_signature")));
+    let mut body = m.clone();
+    body["envelope"] = envelope(&SigningKey::from_bytes(&[99; 32]), &m);
+    let (s, v) = t
+        .phone(&keyed.auth(), "POST", "/v1/feed/messages", Some(body))
+        .await;
+    assert_eq!((s, v["error"].as_str()), (422, Some("bad_signature")));
+    let mut body = m.clone();
+    body["envelope"] = envelope(keyed.sk.as_ref().unwrap(), &m);
+    body["answer"]["option"] = "change".into();
+    let (s, v) = t
+        .phone(&keyed.auth(), "POST", "/v1/feed/messages", Some(body))
+        .await;
+    assert_eq!((s, v["error"].as_str()), (422, Some("signed_mismatch")));
+    // provenance is the relay's alone, from every sender
+    for bad in [json!({"settled": true, "at": AT})] {
+        let mut m2 = m.clone();
+        m2["relay"] = bad.clone();
+        assert_eq!(dsend(&t, &keyed, &m2).await.0, 422);
+        let mut n = note(&a, 1);
+        n["relay"] = bad.clone();
+        assert_eq!(post(&t, &a, &n).await.0, 422);
+        let mut old = n.clone();
+        old["to"] = fern.id.clone().into();
+        assert_eq!(post(&t, &a, &old).await.0, 422);
+    }
+    // a workspace not on the list; to person from a device
+    let mut far = m.clone();
+    far["to"] = fern.id.clone().into();
+    assert_eq!(dsend(&t, &keyed, &far).await.0, 403);
+    let mut person = m.clone();
+    person["to"] = "person".into();
+    assert_eq!(dsend(&t, &keyed, &person).await.0, 422);
+    // a request one workspace sent to another is not the device's to answer
+    t.rules(json!([
+        rule(&a, &fern, [true, false, false, false]),
+        rule(&fern, &a, [true, false, false, false])
+    ]))
+    .await;
+    let (s, v) = t
+        .call(
+            &fern,
+            "PATCH",
+            "/v1/me",
+            Some(json!({"msg": {"versions": [1, 2]}})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let mut between = request(&a);
+    between["to"] = fern.id.clone().into();
+    assert_eq!(post(&t, &a, &between).await.0, 201);
+    let (s, v) = dsend(
+        &t,
+        &keyed,
+        &answer(
+            &keyed,
+            &a,
+            &between,
+            "start",
+            "abababab-abab-4bab-8bab-abababababab",
+        ),
+    )
+    .await;
+    assert_eq!(s, 403, "{v}");
+    // the honest write still works
+    assert_eq!(dsend(&t, &keyed, &m).await.0, 201);
+}
+
+#[tokio::test]
+async fn read_marks_belong_to_the_signed_in_reader() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let fern = t.add_ws("Fernscout").await;
+    let phone = device(&t, &[&a], "phone", Some(1)).await;
+    let browser = device(&t, &[&a], "browser", Some(2)).await;
+    let outsider = device(&t, &[&fern], "phone", Some(4)).await;
+    for n in 1..=3 {
+        post(&t, &a, &note(&a, n)).await;
+    }
+    let (s, v) = dsend(
+        &t,
+        &phone,
+        &read(&phone.id, &a.id, CONV, 2, "human:someone_else"),
+    )
+    .await;
+    assert_eq!((s, v["read_up_to"].as_i64()), (201, Some(2)), "{v}");
+    // lower: kept; beyond the last line: refused
+    let (s, v) = dsend(
+        &t,
+        &phone,
+        &read(&phone.id, &a.id, CONV, 1, "human:whoever"),
+    )
+    .await;
+    assert_eq!((s, v["kept"].as_bool()), (200, Some(true)), "{v}");
+    assert_eq!(
+        dsend(
+            &t,
+            &phone,
+            &read(&phone.id, &a.id, CONV, 9, "human:whoever")
+        )
+        .await
+        .0,
+        422
+    );
+    // the browser is its own reader: a lower mark still moves
+    assert_eq!(
+        dsend(
+            &t,
+            &browser,
+            &read(&browser.id, &a.id, CONV, 1, "human:whoever")
+        )
+        .await
+        .0,
+        201
+    );
+    // the workspace moves only its dashboard's mark
+    assert_eq!(
+        post(&t, &a, &read(&a.id, "person", CONV, 3, "human:workspace"))
+            .await
+            .0,
+        201
+    );
+    assert_eq!(
+        post(
+            &t,
+            &a,
+            &read(&a.id, "person", CONV, 3, &format!("human:{}", phone.id))
+        )
+        .await
+        .0,
+        403
+    );
+    let marks: Vec<(String, i64)> = {
+        let c = t.app.db.lock().unwrap();
+        let mut st = c
+            .prepare("SELECT reader, read_up_to FROM read_marks ORDER BY reader")
+            .unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let mut want = vec![
+        (format!("human:{}", browser.id), 1),
+        (format!("human:{}", phone.id), 2),
+        (format!("{}/human:workspace", a.id), 3),
+    ];
+    want.sort();
+    assert_eq!(marks, want);
+    // the stored mark names the device's person, whatever it wrote, and reaches the other devices
+    let f = feed(&t, &browser, "").await;
+    let reads: Vec<&Value> = f["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["message"]["subtype"] == "read")
+        .map(|i| &i["message"])
+        .collect();
+    assert_eq!(reads.len(), 3);
+    assert_eq!(reads[0]["state"]["reader"], format!("human:{}", phone.id));
+    // an unknown chat, and a chat of a workspace not on the device's list
+    assert_eq!(
+        dsend(
+            &t,
+            &phone,
+            &read(&phone.id, &a.id, "c_unknownchat00001", 1, "human:whoever")
+        )
+        .await
+        .0,
+        404
+    );
+    let mut far = read(&outsider.id, &fern.id, CONV, 1, "human:whoever");
+    far["to"] = fern.id.clone().into();
+    assert_eq!(dsend(&t, &outsider, &far).await.0, 403);
+}
+
+#[tokio::test]
+async fn a_group_chat_is_registered_by_its_host_and_fans_out() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let b = t.add_ws("Management").await;
+    let c3 = t.add_ws("Lonely").await;
+    t.rules(json!([
+        rule(&a, &b, [true, false, false, false]),
+        rule(&b, &a, [true, false, false, false])
+    ]))
+    .await;
+    let chat = orch_relay::fanout::ms_chat_id(&a.id, "t_nm391q");
+    assert_eq!(put_chat(&t, &b, &chat, json!([a.id, b.id])).await.0, 403);
+    assert_eq!(put_chat(&t, &a, &chat, json!([a.id])).await.0, 422);
+    assert_eq!(
+        put_chat(&t, &a, &chat, json!([a.id, b.id, b.id])).await.0,
+        422
+    );
+    assert_eq!(put_chat(&t, &a, &chat, json!([a.id, c3.id])).await.0, 403);
+    let (s, v) = put_chat(&t, &a, &chat, json!([a.id, b.id])).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["host"], a.id);
+    let bphone = device(&t, &[&b], "phone", None).await;
+    let mut m = note(&a, 1);
+    m["to"] = chat.clone().into();
+    m["chat"] = chat.clone().into();
+    assert_eq!(post(&t, &a, &m).await.0, 201);
+    // the member's inbox and the member's devices
+    let inbox = v2_inbox(&t, &b).await;
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0]["id"], m["id"]);
+    assert_eq!(
+        ids(&feed(&t, &bphone, "").await),
+        vec![m["id"].as_str().unwrap().to_string()]
+    );
+    let (s, _) = t
+        .call(&b, "POST", "/v1/inbox/ack", Some(json!({"ids": [m["id"]]})))
+        .await;
+    assert_eq!(s, 204);
+    assert!(v2_inbox(&t, &b).await.is_empty());
+    // a member's own line goes to the host only; a stranger is refused
+    let mut back = note(&b, 2);
+    back["to"] = chat.clone().into();
+    back["chat"] = chat.clone().into();
+    back.as_object_mut().unwrap().remove("seq");
+    assert_eq!(post(&t, &b, &back).await.0, 201);
+    assert_eq!(
+        t.inbox(&a)
+            .await
+            .iter()
+            .filter(|x| x["id"] == back["id"])
+            .count(),
+        1
+    );
+    assert_eq!(ids(&feed(&t, &bphone, "").await).len(), 1);
+    let mut stranger = back.clone();
+    stranger["id"] = mid().into();
+    stranger["from"] = c3.id.clone().into();
+    assert_eq!(post(&t, &c3, &stranger).await.0, 403);
+    // to a chat other than its own
+    let mut wrong = note(&a, 3);
+    wrong["to"] = chat.clone().into();
+    assert_eq!(post(&t, &a, &wrong).await.0, 422);
+}
+
+/// The inbox without the relay's refresh-hints (pairing a device sends one).
+async fn v2_inbox(t: &T, w: &Ws) -> Vec<Value> {
+    t.inbox(w)
+        .await
+        .into_iter()
+        .filter(|m| m["schema"] == "orch.msg/2")
+        .collect()
+}
+
+async fn put_chat(t: &T, w: &Ws, chat: &str, members: Value) -> (u16, Value) {
+    t.call(
+        w,
+        "PUT",
+        &format!("/v1/chats/{chat}"),
+        Some(json!({"ticket": "t_nm391q", "members": members})),
+    )
+    .await
+}
+
+async fn next_event(
+    s: &mut (impl futures_util::Stream<Item = reqwest::Result<axum::body::Bytes>> + Unpin),
+    buf: &mut String,
+) -> Value {
+    loop {
+        if let Some(end) = buf.find("\n\n") {
+            let block: String = buf.drain(..end + 2).collect();
+            if let Some(d) = block.lines().find_map(|l| l.strip_prefix("data:")) {
+                return serde_json::from_str(d.trim()).unwrap();
+            }
+            continue;
+        }
+        let chunk = tokio::time::timeout(std::time::Duration::from_secs(5), s.next())
+            .await
+            .expect("an event within 5 s")
+            .unwrap()
+            .unwrap();
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+    }
+}
+
+#[tokio::test]
+async fn the_live_stream_resumes_after_last_event_id() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let browser = device(&t, &[&a], "browser", Some(2)).await;
+    let (one, two) = (note(&a, 1), note(&a, 2));
+    post(&t, &a, &one).await;
+    post(&t, &a, &two).await;
+    let first = feed(&t, &browser, "?limit=1").await;
+    let open = |last: Option<String>| {
+        let mut r = t
+            .http
+            .get(format!("{}/v1/feed/live", t.base))
+            .header("X-Orch-Phone", &browser.id)
+            .header("Authorization", format!("Bearer {}", browser.token))
+            .header("Origin", "https://relay.test");
+        if let Some(l) = last {
+            r = r.header("Last-Event-ID", l);
+        }
+        r.send()
+    };
+    let r = open(first["next"].as_str().map(str::to_string))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let mut s = r.bytes_stream();
+    let mut buf = String::new();
+    // resume: only what came after the cursor, then live
+    assert_eq!(
+        next_event(&mut s, &mut buf).await["message"]["id"],
+        two["id"]
+    );
+    let three = note(&a, 3);
+    post(&t, &a, &three).await;
+    let ev = next_event(&mut s, &mut buf).await;
+    assert_eq!(ev["message"]["id"], three["id"]);
+    assert_eq!(ev["workspace_name"], "Orch Dev");
+    // two streams per device at most
+    let second = open(None).await.unwrap();
+    assert_eq!(second.status(), 200);
+    let third = open(None).await.unwrap();
+    assert_eq!(third.status(), 429);
+    // signing out closes the stream
+    let (st, _) = t
+        .phone(&browser.auth(), "POST", "/v1/phone/signout", None)
+        .await;
+    assert_eq!(st, 204);
+    post(&t, &a, &note(&a, 4)).await;
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while let Some(Ok(_)) = s.next().await {}
+    })
+    .await;
+    assert!(ended.is_ok(), "the stream ends when the device is cut");
+}
+
+#[test]
+fn the_schema_change_runs_twice_without_harm() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = rusqlite::Connection::open(dir.path().join("relay.db")).unwrap();
+    orch_relay::store::init(&c).unwrap();
+    c.execute(
+        "INSERT INTO read_marks(reader,chat,read_up_to,at) VALUES('r','c',3,1)",
+        [],
+    )
+    .unwrap();
+    orch_relay::store::init(&c).unwrap();
+    let n: i64 = c
+        .query_row("SELECT read_up_to FROM read_marks", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 3);
+    let cols: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name IN ('chat','chat_seq')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(cols, 2);
+}
+
+#[tokio::test]
+async fn a_chat_reaches_only_its_current_members() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let b = t.add_ws("Management").await;
+    let c3 = t.add_ws("Outsider").await;
+    t.rules(json!([
+        rule(&a, &b, [true, false, false, false]),
+        rule(&b, &a, [true, false, false, false])
+    ]))
+    .await;
+    let chat = orch_relay::fanout::ms_chat_id(&a.id, "t_nm391q");
+    assert_eq!(put_chat(&t, &a, &chat, json!([a.id, b.id])).await.0, 200);
+    // an outsider naming the chat on its own items reaches no member through it
+    let mut q = request(&c3);
+    q["chat"] = chat.clone().into();
+    assert_eq!(post(&t, &c3, &q).await.0, 201);
+    let mut st = owner_state(&c3, &q, "expired", 1);
+    st["chat"] = chat.clone().into();
+    assert_eq!(post(&t, &c3, &st).await.0, 201);
+    assert!(v2_inbox(&t, &b).await.is_empty());
+    assert!(v2_inbox(&t, &a).await.is_empty());
+    assert_eq!(
+        post(
+            &t,
+            &c3,
+            &read(&c3.id, "person", &chat, 1, "human:workspace")
+        )
+        .await
+        .0,
+        403
+    );
+    // a member whose talk rule is taken away is out at once
+    t.rules(json!([rule(&a, &b, [true, false, false, false])]))
+        .await;
+    let mut m = note(&a, 1);
+    m["to"] = chat.clone().into();
+    m["chat"] = chat.clone().into();
+    assert_eq!(post(&t, &a, &m).await.0, 201);
+    assert!(v2_inbox(&t, &b).await.is_empty());
+    let mut back = note(&b, 2);
+    back["to"] = chat.clone().into();
+    back["chat"] = chat.clone().into();
+    assert_eq!(post(&t, &b, &back).await.0, 403);
+}

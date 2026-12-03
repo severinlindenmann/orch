@@ -114,12 +114,9 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
             params![pid, n],
         )?;
     }
-    // A browser keeps no phone key: a `public_key` sent at its pairing is ignored.
-    let is_phone: bool =
-        tx.query_row("SELECT kind='phone' FROM phones WHERE id=?1", [&pid], |r| {
-            r.get(0)
-        })?;
-    crate::phonekeys::set_on_pair(&tx, &pid, phone_key.as_deref().filter(|_| is_phone))?;
+    // Phones and browsers alike (message-standard.md §12.5, D4): the key comes only with a pairing; the browser
+    // makes it with WebCrypto and signs its answers, decisions and read marks like a phone.
+    crate::phonekeys::set_on_pair(&tx, &pid, phone_key.as_deref())?;
     // a new sign-in that says nothing reads v1 only, whatever an earlier sign-in of this entry said
     match &caps {
         Some(caps) => crate::msgv2::set_caps(&tx, &pid, caps)?,
