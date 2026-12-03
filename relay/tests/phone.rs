@@ -1480,3 +1480,48 @@ async fn question_senders(t: &T, p: &(String, String)) -> Vec<String> {
         .map(|i| i["message"]["from"].as_str().unwrap().to_string())
         .collect()
 }
+
+/// ORCH-2846: each workspace card says which of the phone's other workspaces may be added to a chat it hosts:
+/// only those the admin lets text it both ways (pair rules), never a one-way rule, an unlinked one or one not on
+/// the phone's list.
+#[tokio::test]
+async fn workspaces_say_who_each_one_talks_with() {
+    let t = start().await;
+    let (a, b, c, d) = (
+        t.add_ws("Pilatus").await,
+        t.add_ws("Sales").await,
+        t.add_ws("Bank").await,
+        t.add_ws("Home").await,
+    );
+    let off = t.add_ws("Elsewhere").await;
+    t.rules(json!([
+        rule(&a, &b, [true, false, false, false]),
+        rule(&b, &a, [true, false, false, false]),
+        rule(&a, &c, [true, true, true, true]), // one way only
+        rule(&a, &d, [true, false, false, false]),
+        rule(&d, &a, [true, false, false, false]),
+        rule(&a, &off, [true, false, false, false]),
+        rule(&off, &a, [true, false, false, false]),
+    ]))
+    .await;
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE workspaces SET unlinked_at=1 WHERE id=?1", [&d.id])
+        .unwrap();
+    let p = t.pair_phone(&[&a, &b, &c, &d]).await;
+    let (s, v) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
+    assert_eq!(s, 200, "{v}");
+    let talks = |id: &str| {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["id"] == id)
+            .map(|w| w["talks_with"].clone())
+    };
+    assert_eq!(talks(&a.id), Some(json!([b.id])), "{v}");
+    assert_eq!(talks(&b.id), Some(json!([a.id])), "{v}");
+    assert_eq!(talks(&c.id), Some(json!([])), "one way is not enough: {v}");
+}

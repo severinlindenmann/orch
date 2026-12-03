@@ -48,7 +48,7 @@ function chips(c){const box=$('#member-chips');box.replaceChildren();box.hidden=
  for(const n of ['Demo · you and helper',...c.members.map(m=>m.ws+' helper')]){const b=el('button','chip outline',n);b.type='button';b.onclick=()=>$('#chat-info')?.scrollIntoView({block:'nearest'});box.append(b)}}
 function addOpen(){const c=current,list=$('#add-list'),go=$('#add-confirm'),picks=new Set();list.replaceChildren();go.disabled=true;go.textContent='Add';
  for(const ws of c.addable||[]){const l=el('label','check-label'),cb=el('input');cb.type='checkbox';cb.onchange=()=>{cb.checked?picks.add(ws):picks.delete(ws);go.disabled=!picks.size;go.textContent=picks.size>1?'Add '+picks.size:'Add'};l.append(cb,el('span','grow',ws+' · its helper joins'));list.append(l)}
- if(!list.children.length)list.append(el('p','meta','No other workspace is connected to this one yet.'));
+ if(!list.children.length)list.append(el('p','meta','No other workspace can be added. Only workspaces the admin lets talk with this one show here.'));
  go.onclick=()=>{c.members=c.members||[];c.addable=c.addable||[];for(const ws of picks){c.members.push({ws,by:'added by you · today'});c.addable=c.addable.filter(x=>x!==ws);c.messages.push(['System','You added '+ws+'. They see this ticket and the whole chat.'])}$('#add-dialog').close();open();$('#relay-feedback').textContent='Added in this preview only.'};
  $('#add-dialog').showModal()}
 function removeAsk(c,m){$('#remove-title').textContent='Remove '+m.ws+' from this chat?';$('#remove-text').textContent=m.ws+' stops getting new messages from this chat. What it already got stays with it.';
