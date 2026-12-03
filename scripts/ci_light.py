@@ -104,7 +104,7 @@ CLICK = re.compile(r"^workspace-addons/dashboard/clickthrough/features/([^/]+)\.
 DOCS_FILE = re.compile(r"^workspace-addons/[^/]+/src/[^/]+/docs\.json$")
 ADDON_TOML = re.compile(r"^workspace-addons/[^/]+/src/[^/]+/orch-addon\.toml$")
 DOCS_LINE = re.compile(r"^[+-]\s*docs\s*=")
-PLAYWRIGHT = "1.64.1"  # the version of the page-smoke and dashboard-clickthroughs jobs (addons.yml)
+PLAYWRIGHT = "1.64.1"  # the version of the page-smoke and dashboard-clickthroughs jobs (.github/actions/playwright-chromium)
 # The group set's two smokes (ORCH-1124, manager 22 Nov): of the four red queue groups of 21 Nov, three were red on
 # GitHub only in e2e-smoke or page-smoke, and a red develop puts the queue back to one at a time. They wait on
 # servers and the browser more than they compute, so they run next to the other steps (background).
