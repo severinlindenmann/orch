@@ -95,6 +95,12 @@ def test_a_placeholder_followed_by_a_literal_in_one_value_is_still_refused(line,
     assert "hunter2" not in phone_view._scrub_text(line)
 
 
+@pytest.mark.parametrize("shape", [False, True])
+def test_a_quote_after_a_placeholder_that_closes_nothing_is_refused(shape):
+    for line in (f'deploy {PW_OPT} <token>" hunter2"', f'deploy {PW_OPT} "<token>"" hunter2"'):
+        assert secretscan.find(line, shape=shape) == [{"kind": "secret-value", "line": 1}]  # detection only
+
+
 @pytest.mark.parametrize(
     "line",
     [
