@@ -81,3 +81,4 @@ relay/tests/webhook_proof.rs
 relay/src/fanout.rs
 relay/src/feed.rs
 relay/tests/feed.rs
+relay/tests/subs.rs                  # subscriber events (ORCH-2831): a device's signed answer as in D4, and the push's existing X-Orch-Signature header
