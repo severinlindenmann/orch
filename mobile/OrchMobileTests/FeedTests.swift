@@ -23,6 +23,7 @@ final class FeedTests: XCTestCase {
         let mock = try XCTUnwrap(m.mock)
         await mock.seedV2(MockV2.seed() + [MockV2.request()])
         await mock.setFeedOn(feed)
+        m.feedState = nil; m.feedCursor = nil; m.v2Missing = false   // pairing's first refresh asked before the switch: ask again
         return (m, mock)
     }
     private func state(_ value: String, rev: Int, where_: String?, relay: Bool = false) -> V2ItemState {

@@ -943,7 +943,8 @@ actor MockRelay: RelayAPI {
 }
 
 
-/// The v2 sample data of the mock (ORCH-2600): one command card waiting in Pilatus, one Always of Reports.
+/// The v2 sample data of the mock (ORCH-2600): one command card waiting in Pilatus, one Always of Reports. Cards are dated
+/// now: a chat shows today's lines and keeps earlier days behind "Earlier" (ChatDay).
 enum MockV2 {
     static let management = "ws_mgmt000001"
     static let commandId = "m_mockcommand0001"
@@ -972,7 +973,7 @@ enum MockV2 {
         let from = MockRelay.pilatus
         let m: JSONValue = .object([
             "schema": .string(V2.schema), "id": .string(requestId), "from": .string(from), "to": .string("person"),
-            "chat": .string(V2.generalChat(from)), "created_at": .string("2026-12-03T09:00:00Z"), "kind": .string("request"),
+            "chat": .string(V2.generalChat(from)), "created_at": .string(V2.now()), "kind": .string("request"),
             "subtype": .string("question"), "summary": .string("Plan ready. Start work?"),
             "details": .string("The plan has three steps. The first one changes the backup job."),
             "request": .object(["options": .array([
@@ -995,7 +996,7 @@ enum MockV2 {
         cmd["params_sha256"] = .string(V2.paramsSha(subtype: "start_ticket", chat: chat, command: cmd))
         let m: JSONValue = .object([
             "schema": .string(V2.schema), "id": .string(commandId), "from": .string(management), "to": .string(target),
-            "chat": .string(chat), "created_at": .string("2026-11-30T09:10:00Z"), "kind": .string("command"),
+            "chat": .string(chat), "created_at": .string(V2.now()), "kind": .string("command"),
             "subtype": .string("start_ticket"), "summary": .string("Test the second server"), "command": .object(cmd),
             "via": .object(["by": .string("workspace")])])
         return PhoneItem(message: m, workspaceName: "Pilatus Workspace")
