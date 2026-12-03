@@ -636,3 +636,106 @@ def test_a_take_back_keeps_its_signature_when_the_relay_names_who_took_it_back(p
     other = by(f"human:{PHONE}")
     other["state"]["grant"]["scope"] = {"of": "workspace"}  # anything else must be as signed
     assert onesend.device_signature(proj, other) == "signed_mismatch"
+
+
+# ---- a newly paired device's first answer (ORCH-2949) ------------------------------------------------------
+
+
+def _new_device_key(conn, refresh_run=None):  # noqa: F811
+    """A device the admin just paired: the relay lists its key, nobody here accepted it."""
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    conn.snapshot["workspaces"]["phones"][0]["signing_key"] = {
+        "alg": "ed25519",
+        "public_key": base64.urlsafe_b64encode(pub).rstrip(b"=").decode(),
+    }
+    if refresh_run is not None:
+        assert refresh_run("relay", "refresh")[0] == 0
+    return key
+
+
+def _owner_states(rel, of):
+    return [m for m in rel.sent if m.get("kind") == "state" and (m.get("state") or {}).get("of") == of]
+
+
+def test_a_new_devices_first_answer_counts_with_the_key_from_pairing(
+    proj,
+    run,
+    conn,  # noqa: F811
+    new_ticket,
+    monkeypatch,
+):
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    _serve(proj, conn, run, "fanout")
+    tid, req = _asked(proj, run, conn, new_ticket)
+    key = _new_device_key(conn, run)  # paired, listed at the last refresh, never accepted by hand
+    assert msgtrust._accepted(msgtrust._load(proj), PHONE) == []
+    conn.inbox += [_device_answer(key, req), _relay_state(req["id"], "answered", 3)]
+    relay.inbox(proj)
+    assert msgtrust.refused(proj) == []
+    assert _qstate(proj, tid)["answer"] == "Yes"
+    st = _owner_states(conn, req["id"])[-1]["state"]
+    assert st["value"] == "answered" and st.get("reason") is None
+    # trusted from its first message, as the contact line says
+    c = next(x for x in msgtrust.contacts(proj) if x["id"] == PHONE)
+    assert c["state"] == "accepted" and c["accepted_by"] == "relay-pairing"
+
+
+def test_a_device_paired_after_the_last_refresh_is_learned_before_its_answer_is_checked(
+    proj,
+    run,
+    conn,  # noqa: F811
+    new_ticket,
+    monkeypatch,
+):
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    _serve(proj, conn, run, "fanout")
+    tid, req = _asked(proj, run, conn, new_ticket)
+    key = _new_device_key(conn)  # the relay lists it now; this workspace has not refreshed since
+    a = _device_answer(key, req)
+    conn.inbox += [a, _relay_state(req["id"], "answered", 3)]
+    relay.inbox(proj)  # the pull refreshes at once (ORCH-2749) and checks the answer again
+    assert a["id"] in conn.acked
+    assert msgtrust.not_listed(proj) == [] and msgtrust.refused(proj) == []
+    assert _qstate(proj, tid)["answer"] == "Yes"
+    assert _owner_states(conn, req["id"])[-1]["state"]["value"] == "answered"
+
+
+def test_a_new_device_answer_signed_with_another_key_is_never_used(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    _serve(proj, conn, run, "fanout")
+    tid, req = _asked(proj, run, conn, new_ticket)
+    _new_device_key(conn, run)
+    forged = _device_answer(Ed25519PrivateKey.generate(), req)  # not the key the admin's pairing tied
+    conn.inbox += [forged]
+    relay.inbox(proj)
+    assert _qstate(proj, tid).get("answer") is None
+    st = _owner_states(conn, req["id"])[-1]["state"]
+    assert st["value"] == "expired" and st["reason"] == onesend.CHECK_FAILED
+    assert msgtrust._accepted(msgtrust._load(proj), PHONE) == []
+    assert msgtrust.not_listed(proj) == []
+
+
+def test_a_new_device_with_a_bad_signature_pins_nothing(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    _serve(proj, conn, run, "fanout")
+    tid, req = _asked(proj, run, conn, new_ticket)
+    key = _new_device_key(conn, run)
+    a = _device_answer(key, req)
+    a["envelope"] = {**a["envelope"], "sig": msgsig.b64url(b"\0" * 64)}
+    conn.inbox += [a]
+    relay.inbox(proj)
+    assert _qstate(proj, tid).get("answer") is None
+    assert msgtrust._accepted(msgtrust._load(proj), PHONE) == []
+
+
+def test_a_changed_device_key_is_still_not_taken_by_itself(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    _serve(proj, conn, run, "fanout")
+    _phone_key(proj, conn, run)  # accepted by a person
+    tid, req = _asked(proj, run, conn, new_ticket)
+    key = _new_device_key(conn, run)  # paired again: a new key the relay lists
+    conn.inbox += [_device_answer(key, req)]
+    relay.inbox(proj)
+    assert _qstate(proj, tid).get("answer") is None
+    assert _owner_states(conn, req["id"])[-1]["state"]["reason"] == onesend.CHECK_FAILED

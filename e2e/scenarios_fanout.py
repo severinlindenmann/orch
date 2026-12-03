@@ -469,7 +469,8 @@ def msg_j(e, f: Fan):
     """J. In Personal's group chat with Management, the person's phone asks Personal to start a ticket (a signed
     command). The browser app shows the card; the person clicks Allow once there (signed by the browser's own
     WebCrypto key). The relay settles it at once: Allowed on the phone's feed, in Management's inbox (the other
-    workspace of the chat) and in the browser "· from the relay". Personal's next pass checks the browser's
+    workspace of the chat) and in the browser "· from the relay". The browser is new: nobody accepted its key
+    at Personal (ORCH-2949). Personal's next pass learns its key from the pairing and checks the browser's
     signature, confirms with a higher rev and runs the command: the label goes in every view, the subscriber gets
     the owner's state and the dashboard shows the ticket.
     (The command comes from a device: a workspace cannot yet receive another workspace's signed orch.msg/2, it
@@ -489,7 +490,11 @@ def msg_j(e, f: Fan):
     cmd = _command(ph, f.ids[P], chat, title, "Repot the big fern into the blue pot.")
     b = Browser(e, f.done, "allow", link, title, cmd["id"])
     b.step("signed_in", 120)
-    f.accept_device(bid)  # P's person accepts the browser once, as a phone
+    # a NEW browser: nobody accepts it by hand and Personal has not refreshed since it paired. Its signed Allow
+    # must count with the key from the admin's pairing (ORCH-2949: it was thrown away as unknown_key)
+    check(not any(x.get("id") == bid and x.get("state") == "accepted"
+                  for x in e.orchj(P, "relay", "contacts", "list").get("items", [])),
+          f"the browser {bid} must be new to Personal")
     r = ph.write(cmd)
     check(r.status == 201, f"the phone's command: {r}")
     b.go("click")
@@ -535,7 +540,10 @@ def msg_j(e, f: Fan):
     check(len(made) == 1, f"the allowed command did not become one ticket at Personal: {[t['title'] for t in f.n.tickets(P)][-4:]}")
     dv = dash.ticket(made[0]["id"])
     check(title in json.dumps(dv), f"the dashboard does not show the started ticket: {str(dv)[:300]}")
-    return (f"Allow once in the browser: relay-settled on phone, Management, browser; owner confirmed (rev "
+    bc = next((x for x in e.orchj(P, "relay", "contacts", "list").get("items", []) if x.get("id") == bid), {})
+    check(bc.get("state") == "accepted" and bc.get("accepted_by") == "relay-pairing",
+          f"the new browser is not trusted from its first message at Personal: {bc}")
+    return (f"Allow once in a new browser: relay-settled on phone, Management, browser; owner confirmed (rev "
             f"{fold(ph.items, cmd['id'])['rev']}), label gone; subscriber {'at once and ' if early else ''}after the owner; ticket on the dashboard")
 
 
