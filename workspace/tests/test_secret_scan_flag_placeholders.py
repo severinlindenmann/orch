@@ -66,3 +66,53 @@ def test_saved_text_with_the_docs_command_is_saved_and_a_real_value_is_not(tmp_p
 def test_a_placeholder_must_end_the_value():
     for line in (f"deploy {TOKEN_OPT} $ORCH.y7Kp2", f"deploy {TOKEN_OPT} <token>.hunter2"):
         assert secretscan.find(line, shape=True) == [{"kind": "secret-value", "line": 1}]
+
+
+# ORCH-2762 security review: a quoted value that STARTS with a placeholder and goes on is a value.
+SUFFIXED = [
+    f'deploy {PW_OPT} "<token> hunter2"',
+    f'deploy {PW_OPT}="<token> hunter2"',
+    f'["deploy", "{PW_OPT}", "<token>,hunter2"]',
+    f'deploy {PW_OPT} "${{TOKEN}} hunter2"',
+    f"deploy {PW_OPT} '<token> hunter2'",
+    f"deploy {PW_OPT}='<token> hunter2'",
+    f"deploy {PW_OPT} '$TOKEN hunter2'",
+    f'deploy {PW_OPT} "$TOKEN,hunter2"',
+    f"['deploy', '{PW_OPT}', '<token>,hunter2']",
+    f'deploy {PW_OPT} "<token> hunter2',  # malformed: the quote never closes
+    f'deploy {PW_OPT} "<token>',
+    f"deploy {PW_OPT} '<token> hunter2",
+    f'deploy {PW_OPT} "<token>\' hunter2"',  # mismatched quotes
+    f"deploy {PW_OPT} <token>,hunter2",
+    f'deploy {TOKEN_OPT}="%TOKEN% hunter2"',
+]
+
+
+@pytest.mark.parametrize("line", SUFFIXED)
+@pytest.mark.parametrize("shape", [False, True])
+def test_a_placeholder_followed_by_a_literal_in_one_value_is_still_refused(line, shape):
+    assert secretscan.find(line, shape=shape) == [{"kind": "secret-value", "line": 1}]
+    assert "hunter2" not in phone_view._scrub_text(line)
+
+
+@pytest.mark.parametrize("shape", [False, True])
+def test_a_quote_after_a_placeholder_that_closes_nothing_is_refused(shape):
+    for line in (f'deploy {PW_OPT} <token>" hunter2"', f'deploy {PW_OPT} "<token>"" hunter2"'):
+        assert secretscan.find(line, shape=shape) == [{"kind": "secret-value", "line": 1}]  # detection only
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f'deploy {PW_OPT} "<token>" now',
+        f"deploy {PW_OPT}='<token>' now",
+        f"deploy {PW_OPT} '${{TOKEN}}' now",
+        f"deploy {PW_OPT} <token>, then more",
+        f"deploy {PW_OPT} <token>.",
+        f'["deploy", "{PW_OPT}", "<token>", "x"]',
+    ],
+)
+@pytest.mark.parametrize("shape", [False, True])
+def test_a_whole_quoted_placeholder_still_passes(line, shape):
+    assert secretscan.find(line, shape=shape) == []
+    assert phone_view._scrub_text(line) == line

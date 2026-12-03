@@ -366,17 +366,30 @@ _NEXT_FLAG = ("--", '"--', "'--", "`--")
 # `--token "<your token>"`, the docs' own commands) or a plain variable reference (`$ORCH_TOKEN`,
 # `${ORCH_TOKEN}`, `%ORCH_TOKEN%`; `$name` in lower case may be a value). A word with a digit in brackets
 # (`<s3cr3t99>`) stays a value, as in the name: value rule (secretscan._names_a_value); a `${X:-default}` is
-# not taken here (its default may be one). The placeholder must end the value (`<token>.x` is a value).
-_FLAG_END = r"[\"'`]?(?=[.:!?]*+(?:[\s,;)\]]|\Z))"
-_FLAG_ANGLE = re.compile(r"[\"'`]?(<[A-Za-z][\w .:()/,+-]{0,80}+>)" + _FLAG_END)
-_FLAG_REF = re.compile(r"[\"'`]?(\$\{[A-Za-z_]\w*+\}|\$[A-Z_][A-Z0-9_]*+|%[A-Za-z_]\w*+%)" + _FLAG_END)
+# not taken here (its default may be one). The placeholder must be the WHOLE value: with an opening quote it
+# is closed by the same quote right after it (`"<token> x"` and `"<token>,x"` are values, so is an unclosed
+# `"<token>`); only prose punctuation or closing brackets may follow, and then the argument must end. A quote
+# after it counts only when it closes one that is open before the flag (run("x --token <t>"), not <t>" y").
+_FLAG_TAIL = r"(?P<tail>[.:!?,;)\]\"'`]*+)(?=\s|\Z)"
+_FLAG_ANGLE = re.compile(r"(?P<q>[\"'`]?)(<[A-Za-z][\w .:()/,+-]{0,80}+>)(?P=q)" + _FLAG_TAIL)
+_FLAG_REF = re.compile(
+    r"(?P<q>[\"'`]?)(\$\{[A-Za-z_]\w*+\}|\$[A-Z_][A-Z0-9_]*+|%[A-Za-z_]\w*+%)(?P=q)" + _FLAG_TAIL
+)
+
+
+def _closes_open_quote(text: str, pos: int, tail: str) -> bool:
+    """Does every quote in `tail` close a quote of the same kind that is still open before pos on its line?"""
+    start = text.rfind("\n", 0, pos) + 1
+    return all(text.count(c, start, pos) % 2 == 1 for c in set(tail) & set("\"'`"))
 
 
 def _flag_placeholder(text: str, pos: int, end: int) -> int | None:
     """The end of a placeholder or reference that is a long flag's whole value at pos, else None."""
-    if (m := _FLAG_REF.match(text, pos, end)) is not None:
-        return m.end()
-    if (m := _FLAG_ANGLE.match(text, pos, end)) is not None and secretscan._names_a_value(m.group(1)):
+    if (m := _FLAG_REF.match(text, pos, end)) is None:
+        m = _FLAG_ANGLE.match(text, pos, end)
+        if m is not None and not secretscan._names_a_value(m.group(2)):
+            m = None
+    if m is not None and _closes_open_quote(text, pos, m.group("tail")):
         return m.end()
     return None
 
