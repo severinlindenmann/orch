@@ -43,9 +43,9 @@ from orch import (
     helptext,
     history,
     is_record_hook,
-    mobile_mode,
     net,
     nextstep,
+    onesend,
     ownerpick,
     people,
     refs,
@@ -2056,10 +2056,15 @@ def run(args: argparse.Namespace) -> None:
         elif args.phone:
             lone = relay.no_phone(root, check=True)  # ORCH-2550: before the send, so its log says the same
             cli_clients.send_phone_question(root, t["id"], q, args.preview, args.scope)
-        elif mobile_mode.question_to_phone(root, t["id"], os.environ.get("ORCH_TICKET")):
-            # Mobile mode, or a ticket from the phone (or one its agent made): also to the phone
-            with contextlib.suppress(Refused):  # the question is saved either way
-                cli_clients.send_phone_question(root, t["id"], q)
+        elif onesend.relay_ready(root):
+            # D3 (ORCH-2833): every question goes to all the person's devices; no Mobile mode, no choice. A
+            # relay that does not answer costs `orch ask` a few seconds at most: the outbox sends it later
+            tok = relay._post_timeout.set(onesend.ASK_POST_TIMEOUT)
+            try:
+                with contextlib.suppress(Refused):  # the question is saved either way
+                    cli_clients.send_phone_question(root, t["id"], q)
+            finally:
+                relay._post_timeout.reset(tok)
         _out(
             args,
             q,

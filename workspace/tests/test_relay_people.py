@@ -127,18 +127,6 @@ def test_allow_and_merge_answers_also_need_start_work(proj, team, monkeypatch):
     assert people.who_sent(proj, MAX, "allow") == (team["max"], MAX)
 
 
-def test_mobile_off_needs_decide(proj, team, monkeypatch):
-    calls = []
-    monkeypatch.setattr(relay, "_mobile_off_ok", lambda root, m: True)
-    from orch import mobile_mode
-
-    monkeypatch.setattr(mobile_mode, "turn_off", lambda *a, **k: calls.append(k))
-    note = relay._handle_mobile_off(proj, {"id": "m_mob0000000000001", "from": LEA})
-    assert not calls and "ignored" in note
-    relay._handle_mobile_off(proj, {"id": "m_mob0000000000002", "from": MAX})
-    assert len(calls) == 1
-
-
 def test_queued_phone_text_starts_a_helper_only_with_start_work(proj, team, new_ticket, monkeypatch):
     tid = new_ticket()
     monkeypatch.setattr(tickets, "now", lambda: "2099-01-01T00:00:00Z")  # queued after the phone was tied

@@ -121,8 +121,10 @@ function tcLine(item, previous, g = null) {
 function tcQuestion(t, item, previous, g = null) {
   const q = item.q;
   if (q.answer != null || snapshot) return tcLineShell(item, previous, g, chatText('div', 'thread-line-text', q.text));
-  // the kit's question card, mounted by the page after drawing (app.js mounts every [data-question] host)
-  return tcLineShell(item, previous, g, h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}));
+  // the kit's question card, mounted by the page after drawing (app.js mounts every [data-question] host); a
+  // device's answer the relay settled before this workspace checked it says so (message-standard.md §12.4)
+  return tcLineShell(item, previous, g, h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
+    q.settled_label ? chatText('p', 'meta', String(q.settled_label)) : null);
 }
 // Where a question was answered (message-standard.md §6.2): the same words on the phone and here.
 function tcAnsweredWhere(q) {

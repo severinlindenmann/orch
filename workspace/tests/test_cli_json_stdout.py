@@ -16,7 +16,7 @@ from orch import cli, skillrender
 SKIP = {
     "init", "update", "uninstall", "leave", "start", "stop", "pause", "resume", "wait", "review wait",
     "ticket wait", "run", "job run", "record hook", "work-check", "doctor", "logins", "secret exec",
-    "secret env", "secret file", "secret scan", "relay mobile keeper", "relay start", "relay send",
+    "secret env", "secret file", "secret scan", "relay start", "relay send",
     "relay download",
 }  # fmt: skip
 

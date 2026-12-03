@@ -339,10 +339,6 @@ THROUGH_THE_BUDGET = {
 OWN_RULE = {
     ("runs.py", "start"): "a helper's run on a ticket: the run lock, the brake's cap per ticket, live_max",
     ("runs_live.py", "resume_soon"): "one start after a person's answer; it starts a run (above)",
-    (
-        "mobile_mode.py",
-        "_spawn_keeper",
-    ): "one keeper per workspace, started by a person turning phone mode on",
     ("addons.py", "_restart_later"): "one restart of the services after a person's add-on command",
     ("pagesession.py", "start_detached"): "a page session a person opened",
     ("readworker.py", "__init__"): "a worker this process owns, reads and stops (not detached)",

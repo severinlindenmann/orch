@@ -1180,10 +1180,6 @@ window.DOCS_SAMPLE = {
       "who this workspace is, paired phones"
      ],
      [
-      "orch relay mobile status",
-      "questions to the phone: on or off"
-     ],
-     [
       "orch relay send phones \"<text>\" --ticket <id>",
       "a result to your phone"
      ]
