@@ -588,7 +588,7 @@ function ticketPreviewTile(t, file, kind = 'artifacts') {
   return tile;
 }
 // A real artifact: its name, what kind it is, a preview and Open. A proof without a file shows no "Completed" filler.
-const KIND_WORD = [[/\.(png|jpe?g|gif|webp|svg)$/i, 'Picture'], [/\.pdf$/i, 'PDF'], [/\.xlsx$/i, 'Spreadsheet'], [/\.pptx$/i, 'Presentation'], [/\.docx$/i, 'Document'], [/\.zip$/i, 'Archive'], [/\.(m4a|aac|mp3|wav|caf|ogg)$/i, 'Sound'], [/\.(mp4|webm|mov|m4v|ogv)$/i, 'Video'], [/\.(csv|tsv)$/i, 'Table'], [/\.md$/i, 'Note'], [/\.html?$/i, 'Page'], [/\.(js|py|css|json|xml|ya?ml|toml|ini)$/i, 'Code'], [/\.(txt|log)$/i, 'Text file']];
+const KIND_WORD = [[/\.(png|jpe?g|gif|webp|svg)$/i, 'Picture'], [/\.pdf$/i, 'PDF'], [/\.(xlsx|ods)$/i, 'Spreadsheet'], [/\.(pptx|odp)$/i, 'Presentation'], [/\.(docx|odt|rtf)$/i, 'Document'], [/\.zip$/i, 'Archive'], [/\.(m4a|aac|mp3|wav|caf|ogg)$/i, 'Sound'], [/\.(mp4|webm|mov|m4v|ogv)$/i, 'Video'], [/\.(csv|tsv)$/i, 'Table'], [/\.md$/i, 'Note'], [/\.html?$/i, 'Page'], [/\.(js|py|css|json|xml|ya?ml|toml|ini)$/i, 'Code'], [/\.(txt|log)$/i, 'Text file']];
 const kindWord = fileName => KIND_WORD.find(([re]) => re.test(fileName))?.[1] || 'File';
 const evidenceFile = (t, ev) => {
   const prefix = '.orch/tickets/' + t.id + '/evidence/', ref = String(ev.ref || '');
@@ -1788,13 +1788,14 @@ function ticketPhone(q) {
 // the write box left the ticket's Overview).
 const TALK_SEND_MAX = 2000;  // run.send's limit (actions.MAX_TEXT)
 const TALK_TYPED_MAX = 1500;  // what the box takes; the rest is the line that names the files
-const TALK_TYPES = ['txt', 'md', 'csv', 'tsv', 'json', 'log', 'yml', 'yaml', 'toml', 'ini', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'webm', 'ogg', 'm4a', 'mp3', 'wav'];  // orch ticket attach
+const TALK_TYPES = ['txt', 'md', 'csv', 'tsv', 'json', 'log', 'yml', 'yaml', 'toml', 'ini', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'webm', 'ogg', 'm4a', 'mp3', 'wav',
+  'pdf', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'rtf'];  // orch ticket attach (ORCH-2742: PDF and Office documents too)
 const TALK_AUDIO = /\.(webm|ogg|m4a|mp3|wav)$/i;
 const TALK_FILE_MAX = 25 * 1024 * 1024, TALK_FILES = 10;
 // The one feedback box (ORCH-422): words, a pasted screenshot, a dropped or picked file and a voice note, on Send back,
 // Add note and Add to this ticket alike. Same limits as every ticket file (orch ticket attach decides).
 const FEEDBACK_BOX = {accept:TALK_TYPES, maxFiles:TALK_FILES, maxBytes:TALK_FILE_MAX, voice:true,
-  acceptError:'Only text files, pictures and voice recordings can be added.', attachLabel:'Add file'};
+  acceptError:'Only text files, pictures, voice recordings, PDF and Office documents can be added.', attachLabel:'Add file'};
 // What the helper is told: the person's words, then one line naming the files (they are on the ticket already).
 // where: a session without a ticket is told the folder its files are in instead (ORCH-1755).
 function ticketTalkText(typed, names, where = 'this ticket') {

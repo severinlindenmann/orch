@@ -1,11 +1,13 @@
 'use strict';
 const EMPTY_TICKET = 'Describe what needs doing before you continue.';
-const ticketFileTypes = {text:/\.(txt|md|csv|tsv|json|log|yml|yaml|toml|ini)$/i, image:/\.(png|jpg|jpeg|gif|webp)$/i};
+// ORCH-2742: a PDF or an Office document is kept as it is (orch's ATTACH_ORIGINALS); the helper reads it.
+const ticketFileTypes = {text:/\.(txt|md|csv|tsv|json|log|yml|yaml|toml|ini)$/i, image:/\.(png|jpg|jpeg|gif|webp)$/i,
+  document:/\.(pdf|docx|xlsx|pptx|odt|ods|odp|rtf)$/i};
 function ticketFileType(name) {
-  return ticketFileTypes.text.test(name) ? 'text' : ticketFileTypes.image.test(name) ? 'image' : '';
+  return Object.keys(ticketFileTypes).find(type => ticketFileTypes[type].test(name)) || '';
 }
 function ticketFileError(file, files) {
-  if (!ticketFileType(file.name)) return file.name + ': only text files and pictures';
+  if (!ticketFileType(file.name)) return file.name + ': only text files, pictures, PDF and Office documents';
   if (file.size > 25 * 1024 * 1024) return file.name + ' is over 25 MB';
   if (files.reduce((sum, item) => sum + item.size, file.size) > 100 * 1024 * 1024) return 'Files are over 100 MB';
   return '';
@@ -53,6 +55,8 @@ function ticketPreview(file) {
   const stage = el('div', 'new-ticket-preview');
   if (file.type === 'image') {
     const img = el('img'); img.alt = file.name; img.src = file.url; stage.append(img);
+  } else if (file.text === undefined) {  // a PDF or an Office document: kept as it is, not shown here
+    stage.append(el('p', 'meta', 'This file is kept as it is with the ticket. The helper reads it.'));
   } else {
     const pre = el('pre'); pre.textContent = file.text.slice(0, 200000); stage.append(pre);
   }
@@ -190,7 +194,7 @@ function ticketForm(t, {host = null} = {}) {
     // ORCH-2162 (owner chose option A): the files sit in a row right under the request, with Add files and Split
     // into parts as two plain buttons beside them; drops anywhere on the form land here.
     const picker = el('input'); picker.type = 'file'; picker.multiple = true; picker.hidden = true;
-    picker.accept = '.txt,.md,.csv,.tsv,.json,.log,.yml,.yaml,.toml,.ini,.png,.jpg,.jpeg,.gif,.webp';
+    picker.accept = '.txt,.md,.csv,.tsv,.json,.log,.yml,.yaml,.toml,.ini,.png,.jpg,.jpeg,.gif,.webp,.pdf,.docx,.xlsx,.pptx,.odt,.ods,.odp,.rtf';
     const attach = button('＋ Add files', 'btn outline sm new-ticket-attach', () => picker.click());
     const fileError = el('p', 'bad new-ticket-file-error'); fileError.setAttribute('role', 'alert');
     const chips = el('ul', 'new-ticket-files'); chips.setAttribute('aria-label', 'Added files');

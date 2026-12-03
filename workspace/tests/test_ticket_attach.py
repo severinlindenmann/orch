@@ -405,6 +405,10 @@ def test_cli_attach_keeps_a_presentation_byte_for_byte(proj, run, monkeypatch):
         ("a.docx", b"PK\x03\x04rest"),
         ("a.xlsx", b"PK\x03\x04rest"),
         ("a.pdf", b"%PDF-1.7\n"),
+        ("a.odt", b"PK\x03\x04rest"),
+        ("a.ods", b"PK\x03\x04rest"),
+        ("a.odp", b"PK\x03\x04rest"),
+        ("a.rtf", b"{\\rtf1\\ansi hello}"),
     ],
 )
 def test_attach_keeps_an_original_only_when_asked_and_only_what_it_says(proj, run, hint, data):
@@ -418,24 +422,43 @@ def test_attach_keeps_an_original_only_when_asked_and_only_what_it_says(proj, ru
     assert r["name"] == hint and (proj / r["path"]).read_bytes() == data
 
 
-@pytest.mark.parametrize("hint", ["run.sh", "page.html", "x.svg", "x.exe", "a.zip", "a.pptm"])
+@pytest.mark.parametrize(
+    "hint", ["run.sh", "page.html", "x.svg", "x.exe", "a.zip", "a.pptm", "a.docm", "a.doc", "a.xls", "a.ppt"]
+)
 def test_attach_originals_still_refuses_what_can_run(proj, run, hint):
     tid = _new(run)
-    with pytest.raises(Refused, match="pptx, docx, xlsx"):
+    with pytest.raises(Refused, match="PDF and Office documents"):
         tickets.attach(proj, tid, hint, b"PK\x03\x04", "agent:x", originals=True)
     assert tickets.artifacts_list(proj, tid) == []
 
 
-def test_cli_attach_feedback_and_request_stay_text_pictures_and_voice(proj, run, monkeypatch):
+def test_cli_attach_feedback_and_request_keep_a_pdf_and_office_documents(proj, run, monkeypatch):
+    """ORCH-2742: New ticket and a ticket's Add file (the dashboard runs this command with --request or
+    --feedback) take a PDF or an Office document too, kept byte for byte; a file of a kind that can run is
+    still refused, and a file that is not what its name says too."""
     import io
 
     tid = _new(run)
-    for flag in ("--feedback", "--request"):
+    pdf = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+    for flag, hint, data in (
+        ("--request", "orch-sandbox-ueberblick.pdf", pdf),
+        ("--feedback", "deck.pptx", _pptx()),
+    ):
 
         class In:
-            buffer = io.BytesIO(_pptx())
+            buffer = io.BytesIO(data)
 
         monkeypatch.setattr(sys, "stdin", In())
-        code, out, err = run("ticket", "attach", tid, "--name", "deck.pptx", flag, "--by", "human:t")
-        assert code != 0 and "cannot be attached" in out + err
-    assert tickets.artifacts_list(proj, tid) == []
+        code, out, err = run("ticket", "attach", tid, "--name", hint, flag, "--by", "human:t", "--json")
+        assert code == 0, out + err
+        got = json.loads(out)
+        assert (proj / got["path"]).read_bytes() == data
+    assert tickets.load(proj, tid)["request"]["files"] == ["orch-sandbox-ueberblick.pdf"]
+    for hint, data in (("setup.exe", b"MZ"), ("fake.pdf", b"<html>")):
+
+        class In2:
+            buffer = io.BytesIO(data)
+
+        monkeypatch.setattr(sys, "stdin", In2())
+        code, out, err = run("ticket", "attach", tid, "--name", hint, "--request", "--by", "human:t")
+        assert code != 0
