@@ -452,3 +452,17 @@ def test_invalid_output_session_does_not_end_run(proj, run, monkeypatch, sid, pa
     assert not ticket.get("sessions")
     if parsed:
         assert "Skipped recording an invalid agent session id." in json.dumps(ticket)
+
+
+def test_failure_text_skips_the_codex_stdin_notice_and_reads_its_error():
+    # ORCH-2950: codex exec --json says it reads stdin first; the reason is its error event, not that notice
+    out = (
+        "Reading additional input from stdin...\n"
+        '{"type":"thread.started","thread_id":"x"}\n{"type":"turn.started"}\n'
+        '{"type":"error","message":"You have hit your usage limit."}\n'
+        '{"type":"turn.failed","error":{"message":"You have hit your usage limit. Try again at 8:58 AM."}}\n'
+    )
+    assert runs.failure_text(1, out) == "You have hit your usage limit. Try again at 8:58 AM."
+    assert runs.failure_text(1, "Reading additional input from stdin...\n") == "exit code 1"
+    assert runs.failure_text(0, '{"type":"error","message":"stream broke"}') == "stream broke"
+    assert runs.failure_text(0, '{"type":"turn.completed"}') is None

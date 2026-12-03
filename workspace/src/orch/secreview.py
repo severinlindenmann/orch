@@ -455,6 +455,16 @@ def _closed_line(key: str) -> str:
     return f"the role ticket {key} is closed, so the keeper cannot put its card there: set it back to Working"
 
 
+def start_helper(root: Path, tid: str) -> dict:
+    """Start the review helper on #tid on the tool and model adapters names for security reviews (ORCH-2950),
+    else the workspace's usual tool.
+    Raises what runs.start raises (busy, paused, no agent: the ticket waits in line)."""
+    from orch import adapters
+
+    agent = adapters.security_review_agent(root)
+    return runs.start(root, tid, BY, priority="high", agent=agent, model=adapters.SECURITY_REVIEW_MODEL)
+
+
 def _start(w, sec: dict, role: str, pr: dict, hits: list[str], window: str, since: str | None = None) -> str:
     n = int(pr["number"])
     sha = str(pr.get("headRefOid") or "")
@@ -492,7 +502,7 @@ def _start(w, sec: dict, role: str, pr: dict, hits: list[str], window: str, sinc
                     tickets.log(w.root, t["id"], f"The first-look call did not start: {ex}"[:300], BY)
         how = "helper started"
         try:
-            runs.start(w.root, t["id"], BY, priority="high")
+            start_helper(w.root, t["id"])
         except Exception as ex:  # noqa: BLE001 - busy, paused or no agent: the ticket waits in line
             how = f"helper not started yet ({' '.join(str(ex).split())[:100]})"
         return {"tid": t["id"], "key": str(t.get("key") or t["id"]), "how": how}
