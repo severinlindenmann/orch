@@ -4,6 +4,8 @@ pub mod auth;
 pub mod cli;
 pub mod crypto;
 pub mod error;
+pub mod fanout;
+pub mod feed;
 pub mod groups;
 pub mod idle;
 pub mod listen;
@@ -47,6 +49,7 @@ pub fn spawn_purge(app: state::AppState) {
                     _ => {}
                 }
                 let _ = subs::purge(&c, util::now());
+                let _ = feed::purge(&c);
             }
             speech::purge(&app.cfg.data_dir, util::now(), store::RETENTION_SECS);
             tokio::time::sleep(Duration::from_secs(3600)).await;
