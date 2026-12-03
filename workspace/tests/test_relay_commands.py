@@ -485,3 +485,75 @@ def test_a_step_the_relay_settled_is_not_told_again(proj, run, conn):  # noqa: F
     assert _rec(proj, cmd)["state"] == "started"
     commands.sync(proj)
     assert _values(conn, cmd) == ["open", "started"]
+
+
+def _conflict(status=409):
+    e = tickets.Refused("The relay has a newer state of this item (rev 1). Send yours with a higher rev.")
+    e.status = status
+    return e
+
+
+def test_a_state_behind_the_relay_goes_again_above_it_and_nothing_goes_quiet(proj, run, conn, monkeypatch):  # noqa: F811
+    """ORCH-2836 (MSG-J red after MSG-H in one run): a device settled a command on the relay before this pass
+    read it, so the relay refused the workspace's state with 409. That used to stop every state for an hour,
+    the owner's confirmation of the next command too. Now the same state goes once more, above the relay's
+    rev, and nothing waits."""
+    from orch import onesend
+
+    cmd = command("m_cmdstart000000ca")
+    _pull(proj, conn, cmd)
+    real, calls = onesend.send, []
+
+    def once_behind(root, m):
+        calls.append(m["id"])
+        if len(calls) == 1:
+            raise _conflict()
+        return real(root, m)
+
+    monkeypatch.setattr(onesend, "send", once_behind)
+    commands.sync(proj)
+    assert len(calls) == 2 and calls[0] != calls[1]  # a new message: it takes a rev above the one refused
+    assert _values(conn, cmd) == ["open"]
+    d = json.loads(commands._path(proj).read_text())
+    assert not d.get("quiet_until") and _rec(proj, cmd)["told"] == _rec(proj, cmd)["rev"]
+    # the next command's state is told at once (no back-off)
+    monkeypatch.setattr(onesend, "send", real)
+    nxt = command("m_cmdstart000000cb")
+    _pull(proj, conn, nxt)
+    commands.sync(proj)
+    assert _values(conn, nxt) == ["open"]
+
+
+def test_a_state_always_behind_stops_after_a_few_passes_and_holds_up_no_other(proj, run, conn, monkeypatch):  # noqa: F811
+    from orch import onesend
+
+    stuck, other = command("m_cmdstart000000da"), command("m_cmdstart000000db")
+    _pull(proj, conn, stuck, other)
+    real, tries = onesend.send, []
+
+    def behind(root, m):
+        if m["state"]["of"] == stuck["id"]:
+            tries.append(m["id"])
+            raise _conflict()
+        return real(root, m)
+
+    monkeypatch.setattr(onesend, "send", behind)
+    for _ in range(commands.BEHIND_MAX + 2):
+        commands.sync(proj)
+    assert _values(conn, other) == ["open"] and _values(conn, stuck) == []
+    assert len(tries) == 2 * commands.BEHIND_MAX  # the state + one lifted try per pass
+    assert not json.loads(commands._path(proj).read_text()).get("quiet_until")
+
+
+def test_a_refusal_that_is_not_409_still_backs_off(proj, run, conn, monkeypatch):  # noqa: F811
+    from orch import onesend
+
+    cmd = command("m_cmdstart000000ea")
+    _pull(proj, conn, cmd)
+
+    def old_relay(root, m):
+        raise _conflict(422)
+
+    monkeypatch.setattr(onesend, "send", old_relay)
+    commands.sync(proj)
+    assert json.loads(commands._path(proj).read_text()).get("quiet_until")

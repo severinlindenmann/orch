@@ -64,6 +64,7 @@ WORDS = {
 KEEP = 500  # execution records kept; the oldest settled ones go first
 SEND_MAX = 20  # state messages per pull
 BACK_OFF = 3600  # seconds without a send after the relay said the phones do not read v2 yet
+BEHIND_MAX = 3  # passes a command state may meet a newer one on the relay (409) before the relay's stands
 TAKEN_BACK = "Always was taken back"
 NOT_ITS_CHAT = "That chat is not the chat of this ticket: send it from the ticket's own chat"
 _SENDER = re.compile(r"(ws_[a-z0-9]{10}|ph_[a-z0-9]{10})")
@@ -739,20 +740,30 @@ def sync(root: Path, now: float | None = None) -> list[str]:
         )
         marks[gid] = want
     sent: list[str] = []
+    ok: set[int] = set()  # positions in todo that reached the relay
+    behind: set[str] = set()  # items the relay still holds a newer state of after one lifted try (409)
     stop = quiet or relay.no_phone(root)
     back_off = False
     if not stop:
-        for what, ident, msg in todo[:SEND_MAX]:
+        for i, (what, ident, msg) in enumerate(todo[:SEND_MAX]):
             try:
-                onesend.send(root, msg)  # §12.8: once to `person` when the relay fans out
+                _send_state(root, msg)
             except Refused as e:
                 status = getattr(e, "status", None)
+                if status == 409:
+                    # only this item is behind the relay; every other item is still told (no back-off)
+                    if what == "item":
+                        behind.add(ident)
+                    else:
+                        ok.add(i)  # the relay holds a newer grant state: nothing left to tell
+                    continue
                 if not (
                     status is None or status in (408, 429) or (isinstance(status, int) and status >= 500)
                 ):
                     back_off = True  # 422: the phones (or the relay) read only v1; wait, then tell the newest
                     relay.log_send_failure(root, "a command's state to the phones", e)
                 break
+            ok.add(i)
             sent.append(f"{what}:{ident}")
     told_back = _tell_senders(root, back[:SEND_MAX])
     sent += [f"sender:{k}" for k, _ in told_back]
@@ -766,8 +777,8 @@ def sync(root: Path, now: float | None = None) -> list[str]:
                 r["told_sender"] = max(int(r.get("told_sender") or 0), rev)
         if back_off:
             d["quiet_until"] = at + BACK_OFF
-        for what, ident, msg in todo:
-            done = f"{what}:{ident}" in sent
+        for i, (what, ident, msg) in enumerate(todo):
+            done = i in ok
             if what == "item" and done and ident in d["runs"]:
                 r = d["runs"][ident]
                 if int(msg["state"]["rev"]) >= int(r.get("told") or 0):
@@ -775,9 +786,31 @@ def sync(root: Path, now: float | None = None) -> list[str]:
                 r["told"] = max(int(r.get("told") or 0), int(msg["state"]["rev"]))
             elif what == "grant" and not done:
                 marks.pop(ident, None)  # not sent: told with a later pull
+        for ident in behind & d["runs"].keys():
+            r = d["runs"][ident]
+            r["behind"] = int(r.get("behind") or 0) + 1
+            if r["behind"] >= BEHIND_MAX:  # the relay's state stands: this rev is never told
+                r["told"], r["behind"] = int(r.get("rev") or 0), 0
+        for ident in {ident for i, (what, ident, _) in enumerate(todo) if i in ok} - behind:
+            if ident in d["runs"]:
+                d["runs"][ident].pop("behind", None)
         d["grants_told"].update(marks)
         _save(root, d)
     return sent
+
+
+def _send_state(root: Path, msg: dict) -> None:
+    """Send one state (§12.8: once to `person` when the relay fans out). A `409` means the relay holds a newer
+    rev of the item: a device settled it there before this pass read that (§12.3). The same state goes once
+    more as a new message, which takes a rev above every rev claimed so far (onesend._claim_rev)."""
+    from orch import onesend, relay
+
+    try:
+        onesend.send(root, msg)
+    except Refused as e:
+        if getattr(e, "status", None) != 409 or msg.get("subtype") != "item":
+            raise
+        onesend.send(root, {**msg, "id": relay.new_id()})
 
 
 def _untold(rec: dict, field: str) -> bool:
