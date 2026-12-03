@@ -186,6 +186,26 @@ def test_the_person_runs_it_and_the_card_answers_itself(tk, run, person_grant):
     assert json.loads(log[-1])["ok"] is True and json.loads(log[-1])["by"] == ME
 
 
+def test_the_owner_turns_the_dispatcher_on_from_a_card(tk, run, person_grant):
+    """ORCH-2964: the owner answered "Turn it on" for the dispatcher on the dashboard, the helper was refused
+    (only the owner turns it on) and Ready tickets got no helper. A run card is the one click that does it."""
+    from orch import config
+
+    root, tid = tk
+    code, _, err = run("config", "set", "workflow.dispatcher", "on", "--by", "agent:x")
+    card_cmd = 'orch ask <ticket> "Turn on the dispatcher?" --run "orch config set workflow.dispatcher on"'
+    assert code == 2 and card_cmd in err
+    q = _card(run, tid, "orch config set workflow.dispatcher on", "--option", "Leave it off for now")
+    spec = q["card"]["run"]
+    assert spec["op"] == {"verb": "config.set", "key": "workflow.dispatcher", "value": "on"}
+    assert spec["changes"].startswith("orch starts Ready tickets by itself")
+    assert spec["undo"] == "orch config set workflow.dispatcher off"
+    person_grant(root)
+    code, out, err = _run_card(run, root, tid, q["id"])
+    assert code == 0, out + err
+    assert json.loads(out)["answered"] and config.dispatcher_on(Path(root))
+
+
 @POSIX
 def test_a_failure_leaves_the_card_open_with_the_error(tk, run, person_grant):
     root, tid = tk
