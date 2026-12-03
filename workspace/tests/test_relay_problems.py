@@ -607,40 +607,48 @@ def test_dashboard_report_ticked_is_still_stopped_by_a_secret(proj, srv):
     assert not srv.problems and not srv.blobs
 
 
+def _same_logs(*made, new=b""):
+    """The same hours of log lines in each report (as reports made in a row have), plus `new` in the last."""
+    for i, m in enumerate(made):
+        f = Path(m["path"])
+        (f / "logs").mkdir(exist_ok=True)
+        (f / "record").mkdir(exist_ok=True)
+        extra = new if i == len(made) - 1 else b""
+        (f / "logs" / "cli.jsonl").write_bytes(b'{"ev":"a"}\n{"ev":"b"}\n' + extra)
+        (f / "record" / "r1.jsonl").write_bytes(b'{"kind":"x"}\n')
+
+
 def test_log_lines_shared_with_an_earlier_report_are_not_sent_again(proj, run, srv):
     """ORCH-2915: reports made in a row carry the same hours of logs; each line travels once a day."""
-    first = make(proj)
+    first, second = make(proj), make(proj)
+    _same_logs(first, second, new=b'{"ev":"c"}\n')
     assert run("relay", "problem", "share", first["ref"])[0] == 0
-    one = names(srv.blobs[srv.problems[0]["blob_id"]])
-    logs = [n.split("/", 1)[1] for n in one if n.split("/", 1)[1].startswith(("logs/", "record/"))]
-    assert logs and all(n.endswith(".jsonl") for n in logs if not n.endswith("finish.log"))
-    second = make(proj)
     code, out, _ = run("relay", "problem", "share", second["ref"], "--dry-run")
     assert code == 0 and "without the log lines shared with an earlier report" in out
     assert run("relay", "problem", "share", second["ref"])[0] == 0
     p = srv.problems[1]
     with tarfile.open(fileobj=io.BytesIO(srv.blobs[p["blob_id"]]), mode="r:") as t:
         got = {m.name.split("/", 1)[1]: t.extractfile(m).read() for m in t}
-    folder = Path(second["path"])
-    for rel in logs:
-        old = set((Path(first["path"]) / rel).read_bytes().splitlines())
-        mine = (folder / rel).read_bytes().splitlines() if (folder / rel).is_file() else []
-        sent = got.get(rel, b"").splitlines()
-        assert not old & set(sent), rel  # nothing the first report carried travels again
-        assert sent == [x for x in mine if x not in old], rel  # every new line does, in order
+    assert got["logs/cli.jsonl"] == b'{"ev":"c"}\n'  # only the new line travels
+    assert "record/r1.jsonl" not in got  # nothing new in it: not sent at all
     pid = srv.problems[0]["id"]
-    assert f"already shared from this workspace with {first['ref']} (problem {pid})" in p["summary"]
+    assert (
+        f"3 log lines in 2 files were already shared from this workspace with {first['ref']} (problem {pid})"
+        in (p["summary"])
+    )
     assert b"(Sent before:" in got["SUMMARY.md"] and p["files"] == len(got)
-    assert (folder / "SUMMARY.md").read_bytes() != got["SUMMARY.md"]  # the report here stays whole
-    # the same report again sends the same archive: a retry, not a new problem
+    folder = Path(second["path"])  # the report here stays whole
+    assert (folder / "logs" / "cli.jsonl").read_bytes().count(b"\n") == 3
+    assert b"Sent before" not in (folder / "SUMMARY.md").read_bytes()
+    # the same report again: a retry, not a new problem
     assert run("relay", "problem", "share", second["ref"])[0] == 0 and len(srv.problems) == 2
 
 
 def test_a_report_shared_more_than_a_day_ago_does_not_hold_lines_back(proj, run, srv):
-    first = make(proj)
+    first, second = make(proj), make(proj)
+    _same_logs(first, second)
     assert run("relay", "problem", "share", first["ref"])[0] == 0
     old = time.time() - relay_problems.SENT_WITHIN - 60
     os.utime(Path(first["path"]) / relay_problems.SHARED, (old, old))
-    second = make(proj)
     assert run("relay", "problem", "share", second["ref"])[0] == 0
     assert "Sent before" not in srv.problems[1]["summary"]
