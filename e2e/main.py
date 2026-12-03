@@ -37,6 +37,9 @@ class E:
         self.places: dict[str, Path] = {}  # workspace name -> its folder, when it is not under ws_dir
         self._addons = False
         self._rules_done = False
+        # workspace folders whose person let unsigned messages in (relay_all); kept by folder, not as one flag:
+        # A23 runs relay_all on workspaces of its own and then puts the run's state back (nightly 47000600810)
+        self._unsigned_let_in: set[str] = set()
         self.path = os.pathsep.join(
             [str(self.bin)] + [p for p in os.environ.get("E2E_PATH_EXTRA", "").split(os.pathsep) if p]
             + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
@@ -249,13 +252,14 @@ class E:
             self.cleanup.append(lambda: self.rel.admin.call("PUT", "/admin/api/rules", {"rules": old}))
             self._rules_done = True
             self.accept_relay_peers()
-        if not getattr(self, "_unsigned_let_in", False):
-            # These scenarios hand-post raw messages without an envelope (e.rapi), as an old peer would; the
-            # default refuses those (ORCH-2764), so each receiver's person lets them in here. The default itself
-            # runs in the w2w flows (MSG-*, real sends) and R19 (scenarios_msgsig.py).
-            for n in ("Pilatus", "Home", "Reports"):
+        # These scenarios hand-post raw messages without an envelope (e.rapi), as an old peer would; the
+        # default refuses those (ORCH-2764), so each receiver's person lets them in here. The default itself
+        # runs in the w2w flows (MSG-*, real sends) and R19 (scenarios_msgsig.py).
+        for n in ("Pilatus", "Home", "Reports"):
+            where = str(self.ws(n))
+            if where not in self._unsigned_let_in:
                 self.person_at_terminal(n, "relay", "contacts", "unsigned", "allow")
-            self._unsigned_let_in = True
+                self._unsigned_let_in.add(where)
         return ids
 
     # -- relay as a workspace (raw api) --
