@@ -132,11 +132,7 @@ def connect(root: Path, url: str, workspace: str, token: str) -> tuple[dict, str
 
 
 def whoami(root: Path) -> dict:
-    who = _api(root, "GET", "/v1/whoami")[1]
-    from orch import onesend
-
-    onesend.note_serves(root, who)  # what the relay serves (§12: send once to person, a chat or a workspace)
-    return who
+    return _api(root, "GET", "/v1/whoami")[1]
 
 
 def whoami_quick(root: Path) -> dict:
@@ -1177,7 +1173,7 @@ def send_text(
     unless sender is "you" (the person, from the dashboard), via = helper for an agent, else dashboard.
     A plain text to another workspace carries body.via the same way (who wrote it, ORCH-2458).
     refs: cards for the History (local only, never on the wire)."""
-    from orch import chat, onesend, phone_view
+    from orch import chat, phone_view
 
     body: dict = {"text": text}
     scan_outgoing(root, {"text": text})  # also for the paths that only record locally first (proposal)
@@ -1229,10 +1225,9 @@ def send_text(
         note = "orch could not read the ticket or check the stored keys"
     # ORCH-2540: the keys of this workspace's shared links go only to ONE paired phone (`ph_…`): the relay
     # shows a send to all `phones` to the admin's subscribers too (relay-api.md), never a send to one phone
-    # §12 (D3): with the relay fanning out, the one item to `person` goes to the person's own devices only;
-    # subscriber events never carry a body (message-standard.md §12.7), so the keys ride in it, no copies
-    fanout = to_phone and onesend.serves(root)
-    if tv and (to.startswith("ph_") or fanout):
+    # §12 (D3): the one item to `person` goes to the person's own devices only; subscriber events never carry
+    # a body (message-standard.md §12.7), so the keys ride in it, no copies
+    if tv and to_phone:
         tv = phone_view.with_link_keys(root, tv)
     if update and ticket and tv:
         mid = mid or new_id()  # the fallback reuses it: the relay drops a message it already stored
@@ -1299,11 +1294,6 @@ def send_text(
         _record_phone_update(root, ticket, text, msg)
     if update and ticket and to_phone and not isinstance(view, dict):  # a light update follows nothing new
         phone_view.remember(root, ticket, to)
-    sent_view = msg.get("body", {}).get("ticket_view")
-    # a light view has no links; the update is sent already: a copy never fails it
-    if to == "phones" and update and ticket and sent_view and not isinstance(view, dict) and not fanout:
-        with contextlib.suppress(Refused, OSError, ValueError):
-            _key_copies(root, ticket, body, sent_view)
     if general and not update and not sender == "you":
         # a real text to the General conversation: kept in its history: the dashboard shows both ways
         try:
@@ -1311,24 +1301,6 @@ def send_text(
         except (Refused, OSError):
             pass  # the text is sent; a missing history line never fails the send
     return msg
-
-
-def _key_copies(root: Path, ticket: str, body: dict, tv: dict) -> None:
-    """ORCH-2540 (owner q2, 30 Nov): an update to all `phones` carries no link keys (the admin's subscribers
-    read it too). When its view names a file this workspace shared, each paired phone gets a quiet copy of its
-    own: the same text as kind note (never pushed, no chat line on the phone) with the keys in the view. A
-    copy that fails is left out: the phone keeps the update and opens the link once a later copy comes."""
-    from orch import phone_view
-
-    phones = phone_view._paired(root)
-    keyed = phone_view.with_link_keys(root, tv) if phones else tv
-    if keyed == tv:
-        return
-    copy = {k: v for k, v in body.items() if k != "speak"}
-    copy["update"] = {**body.get("update", {}), "kind": "note"}
-    for ph in phones:
-        with contextlib.suppress(Refused, OSError, ValueError):
-            _message(root, ph, "text", {**copy, "ticket_view": keyed}, ticket, None, new_id())
 
 
 def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict | None:
@@ -1343,7 +1315,7 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
     fresh = phone_view.view_for(root, ticket)
     if not fresh:
         return None
-    if to.startswith("ph_"):  # as send_text: the keys of shared links only to one phone
+    if to == "phones" or to.startswith("ph_"):  # as send_text: the keys go to the person's own devices
         fresh = phone_view.with_link_keys(root, fresh)
     try:
         return _message(root, to, "text", {**body, "ticket_view": fresh}, ticket, reply_to, mid)
@@ -5584,9 +5556,6 @@ def refresh(root: Path) -> str:
         shutil.rmtree(stage, ignore_errors=True)
     gone_line = _drop_for_gone_phones(root, snap, before)
     _keep_policy(root, snap.get("policy"))
-    from orch import onesend
-
-    onesend.note_serves(root, snap)
     skillrender.refresh_skills(root)
     sync_phone_views(root)
     with locked(root):  # the refresh-hints waiting in the inbox are handled now

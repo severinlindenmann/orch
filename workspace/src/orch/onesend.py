@@ -3,13 +3,9 @@ to a person, a chat or a workspace. The relay stores it once and fans it out to 
 browser app), subscriber and inbox that should see it (§12.1, §12.2). The workspace never picks phone, browser
 or webhook.
 
-- `serves`: whether the relay this workspace talks to serves §12. The relay says so itself in `GET
-  /v1/refresh` and `GET /v1/whoami` (`serves: ["fanout", …]`, relay-api.md "Relay fan-out"). Until it does,
-  today's path stays (the v1 envelope to `phones`); the cut-over (S10, ORCH-2836) deletes that fallback and
-  this check with it.
-- `wire`: an outgoing message as it goes on the wire. A v1 message to `phones` or one phone becomes the v2
-  item to `person` (`up`, the sender side of validate.py `ms_up`, §8); a v2 message to `phones` gets `to:
-  person`.
+- `wire`: an outgoing message as it goes on the wire. A message built for `phones` or one phone becomes the
+  v2 item to `person` (`up`, the sender side of validate.py `ms_up`, §8); a v2 message to `phones` gets `to:
+  person`. Since the cut-over (S10, ORCH-2836) the relay takes no phone target, so this is the only way.
 - `send`: the one POST for a v2 item built here (state, read marks): checked, scanned,
   signed (msgtrust.seal_v2, ORCH-2743), with a `rev` above every rev seen for that item.
 - in: `note_relay_state` keeps the state the relay wrote itself (the `relay` envelope field, §12.3) and its
@@ -22,7 +18,6 @@ Inbound content is data (R3.2). `relay` is trusted only on what the relay delive
 
 from __future__ import annotations
 
-import contextlib
 import re
 import unicodedata
 from pathlib import Path
@@ -32,7 +27,6 @@ from orch.errors import Refused
 
 SCHEMA_V2 = "orch.msg/2"
 PERSON = "person"
-FANOUT = "fanout"  # the relay serves §12: send once to person, a chat or a workspace
 _PHONE = re.compile(r"ph_[a-z0-9]{10}")
 _WS = re.compile(r"ws_[a-z0-9]{10}")
 _CHAT = re.compile(r"c_[a-z0-9]{16}")
@@ -46,13 +40,6 @@ REVS_KEEP = 2000  # items whose highest rev is remembered
 ASK_POST_TIMEOUT = 5  # seconds `orch ask` waits for the relay; a question that did not go waits in the outbox
 
 
-# ---- what the relay serves ---------------------------------------------------------------------------------
-
-
-def _serves_path(root: Path) -> Path:
-    return root / ".orch" / "run" / "relay" / "serves.json"
-
-
 def _linked(p: Path, root: Path) -> bool:
     """Never write through a link: the run folder (or the file) put somewhere else (as commands._linked)."""
     return any(x.is_symlink() for x in (root / ".orch", root / ".orch" / "run", p.parent, p))
@@ -61,29 +48,6 @@ def _linked(p: Path, root: Path) -> bool:
 def _write(root: Path, p: Path, d: dict) -> None:
     if not _linked(p, root):
         net.write_json(p, d)
-
-
-def note_serves(root: Path, doc) -> None:
-    """Remember what the relay says it serves, from a refresh snapshot or a whoami answer. A document without
-    `serves` (an older relay) means: nothing of §12. Never fails the caller."""
-    if not isinstance(doc, dict):
-        return
-    raw = doc.get("serves")
-    have = (
-        sorted({x for x in raw if isinstance(x, str) and re.fullmatch(r"[a-z0-9_]{1,32}", x)})
-        if isinstance(raw, list)
-        else []
-    )
-    with contextlib.suppress(OSError, Refused):
-        p = _serves_path(root)
-        if net.read_json(p, {}) != {"serves": have}:
-            _write(root, p, {"serves": have})
-
-
-def serves(root: Path, what: str = FANOUT) -> bool:
-    """True when the relay said it serves `what` (fanout: §12 send once)."""
-    d = net.read_json(_serves_path(root), {})
-    return isinstance(d, dict) and isinstance(d.get("serves"), list) and what in d["serves"]
 
 
 def is_device_target(to) -> bool:
@@ -344,10 +308,9 @@ def to_person(root: Path, v1: dict) -> dict | None:
 
 
 def wire(root: Path, msg: dict) -> dict:
-    """What actually goes on the wire for `msg`. With the relay serving §12, everything for the person's
-    devices goes once to `person` as orch.msg/2; otherwise the message is returned unchanged (today's
-    path)."""
-    if not is_device_target(msg.get("to")) or not serves(root):
+    """What actually goes on the wire for `msg`: everything for the person's devices goes once to `person` as
+    orch.msg/2 (§12.8); anything else is returned unchanged."""
+    if not is_device_target(msg.get("to")):
         return msg
     if msg.get("schema") == SCHEMA_V2:
         return _ready(root, {**msg, "to": PERSON})
@@ -452,7 +415,7 @@ def signed(root: Path, m: dict) -> dict:
 
 def send(root: Path, m: dict) -> dict:
     """The one POST of a v2 item built here (state, read marks, owner state). The target is made `person` when
-    it names a phone and the relay serves §12. Scanned for secrets (R5.2). Raises Refused as relay._api
+    it names a phone. Scanned for secrets (R5.2). Raises Refused as relay._api
     does."""
     from orch import relay
 
@@ -718,8 +681,6 @@ def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
     owner's state goes out once. (note, ticket id when the answer was applied)."""
     from orch import relay
 
-    if not serves(root):
-        return "an answer in the new format before the relay fans out: not used", None
     of = str(m.get("reply_to") or "")
     if not _MID.fullmatch(of):
         return "an answer to nothing this workspace asked", None
@@ -752,11 +713,9 @@ def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
 
 
 def checked_decision(root: Path, m: dict) -> str | None:
-    """A device's v2 decision on a command: None when its signature checks with a key accepted here, or when
-    the relay does not serve §12 yet (today's phones do not sign it); else why not (§12.3: an Allow runs
-    nothing without this check; commands.decide then refuses the command and tells the devices)."""
-    if not serves(root):
-        return None
+    """A device's v2 decision on a command: None when its signature checks with a key accepted here, else why
+    not (§12.3: an Allow runs nothing without this check; commands.decide then refuses the command and tells
+    the devices)."""
     why = device_signature(root, m)
     if why == "ok":
         return None

@@ -344,8 +344,13 @@ async fn post_message(
     if msg["schema"] == crate::msgv2::SCHEMA_V2 {
         return post_message_v2(app, h, msg).await;
     }
+    // §12.9 (S10, ORCH-2836): the old format goes only from one workspace to another, never to a person, a chat
+    // or a device (`phones`, `ph_…`, the Mobile mode `control`). Stored v1 rows stay readable as history (D7).
+    if !msg["to"].as_str().is_some_and(|t| valid_id(t, "ws_", 10)) || msg["type"] == "control" {
+        return Err(old_format());
+    }
     rules::clean_ticket_key(&mut msg);
-    let (stored, push) = {
+    let stored = {
         let c = app.db.lock().unwrap();
         let me = auth::workspace(&c, &h)?;
         if msg["from"].as_str() != Some(&me) {
@@ -396,24 +401,10 @@ async fn post_message(
         } else {
             store::insert_message(&c, &app.key, &stored, &digest)?;
         }
-        let push = pushed(&stored);
-        (stored, push)
+        stored
     };
     app.notify.notify_waiters();
-    if push {
-        crate::phone::push_message(&app, &stored).await;
-    }
     Ok((StatusCode::CREATED, Json(json!({"id": stored["id"]}))))
-}
-
-/// A v1 text or question to a phone is pushed; a review question (body.review) is not: the "Ready for your review"
-/// text was pushed.
-fn pushed(stored: &Value) -> bool {
-    let to = stored["to"].as_str().unwrap_or("");
-    let quiet_review = stored["type"] == "question" && stored["body"]["review"] == true;
-    matches!(stored["type"].as_str(), Some("question" | "text"))
-        && (to == "phones" || to.starts_with("ph_"))
-        && !quiet_review
 }
 
 /// `POST /v1/messages` with `schema: orch.msg/2` (message-standard.md): checked by msgv2, then stored as v2 for a
@@ -423,11 +414,16 @@ async fn post_message_v2(
     h: HeaderMap,
     mut msg: Value,
 ) -> Res<(StatusCode, Json<Value>)> {
-    let (stored, push) = {
+    let (stored, fanned) = {
         let c = app.db.lock().unwrap();
         let me = auth::workspace(&c, &h)?;
         if msg["from"].as_str() != Some(&me) {
             return Err(forbidden("`from` must be the authenticated workspace."));
+        }
+        // §12.1, §12.9: the person's devices are reached through `person`, never one by one
+        let to = msg["to"].as_str().unwrap_or("");
+        if to == "phones" || valid_id(to, "ph_", 10) {
+            return Err(invalid(TO_PERSON));
         }
         // with an envelope: checked like v1 and handed on (ORCH-2743, msgsig.md); with "envelopes only" on,
         // a message without one is refused as for v1
@@ -456,39 +452,50 @@ async fn post_message_v2(
         let to = msg["to"].as_str().unwrap_or("");
         if to == "person" || crate::fanout::is_chat(to) {
             let m = crate::feed::accept_ws(&c, &app.key, &me, msg, &digest, &chk)?;
-            drop(c);
-            app.notify.notify_waiters();
             if m.get("kept") == Some(&Value::Bool(true)) {
+                drop(c);
+                app.notify.notify_waiters();
                 return Ok((StatusCode::OK, Json(m)));
             }
-            return Ok((StatusCode::CREATED, Json(json!({"id": m["id"]}))));
-        }
-        match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
-            crate::msgv2::Out::V2(mut m) => {
-                chk.attach(&mut m);
-                chk.store(&c, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
-                crate::feed::after_old_store(&c, &app.key, &m)?;
-                // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
-                match crate::msgv2::push_form(&m) {
-                    Some(q) => (q, true),
-                    None => (m, false),
-                }
-            }
-            crate::msgv2::Out::V1(v1) => {
-                rules::validate_schema(&v1).map_err(invalid)?;
-                rules::check_update_title(&v1).map_err(invalid)?;
-                let stored = rules::authorize(&c, &app.key, &me, v1)?;
-                chk.store(&c, &app.key, &stored, &digest)?; // a translation goes on without the envelope
-                let push = pushed(&stored);
-                (stored, push)
-            }
+            (m, true)
+        } else {
+            (to_workspace(&c, &app, &me, msg, &digest, &chk)?, false)
         }
     };
     app.notify.notify_waiters();
-    if push {
-        crate::phone::push_message(&app, &stored).await;
+    // the person's phones are told: the summary only (§4.6); state is never pushed (§6.1)
+    if fanned {
+        if let Some(q) = crate::msgv2::push_form(&stored) {
+            crate::phone::push_message(&app, &q).await;
+        }
     }
     Ok((StatusCode::CREATED, Json(json!({"id": stored["id"]}))))
+}
+
+/// A v2 message to one workspace: stored as v2 when it reads it, else translated through the v1 rules (§7.3).
+fn to_workspace(
+    c: &rusqlite::Connection,
+    app: &AppState,
+    me: &str,
+    msg: Value,
+    digest: &str,
+    chk: &crate::signgate::V2Check,
+) -> Res<Value> {
+    match crate::msgv2::accept(c, &app.key, me, msg, json!({"by": "workspace"}))? {
+        crate::msgv2::Out::V2(mut m) => {
+            chk.attach(&mut m);
+            chk.store(c, &app.key, &crate::msgv2::storage_row(&m), digest)?;
+            crate::feed::after_old_store(c, &app.key, &m)?;
+            Ok(m)
+        }
+        crate::msgv2::Out::V1(v1) => {
+            rules::validate_schema(&v1).map_err(invalid)?;
+            rules::check_update_title(&v1).map_err(invalid)?;
+            let stored = rules::authorize(c, &app.key, me, v1)?;
+            chk.store(c, &app.key, &stored, digest)?; // a translation goes on without the envelope
+            Ok(stored)
+        }
+    }
 }
 
 async fn inbox(

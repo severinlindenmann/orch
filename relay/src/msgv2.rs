@@ -1288,7 +1288,7 @@ pub fn clear_caps(c: &Connection, addr: &str) -> rusqlite::Result<()> {
 
 /// The grants a workspace told its phones about (`state` `grant`, §6.5): the relay's record of "a grant on
 /// record". A phone may ask to take back only one of these (ORCH-2622).
-fn note_grant(c: &Connection, m: &Value) -> rusqlite::Result<()> {
+pub fn note_grant(c: &Connection, m: &Value) -> rusqlite::Result<()> {
     let g = &m["state"]["grant"];
     c.execute(
         "INSERT INTO msg_grants(id,receiver,sender,taken_back,at) VALUES(?1,?2,?3,?4,?5)
@@ -1315,36 +1315,6 @@ fn grant_on_record(c: &Connection, receiver: &str, id: &str, sender: &str) -> bo
     .ok()
     .flatten()
     .is_some_and(|x| x == sender)
-}
-
-/// How a message to `phones` or to one phone is stored (ORCH-2622, §7.2): `Some(true)` as v2, `Some(false)` as its
-/// v1 translation, `None` = no phone there can read it.
-/// - one phone: v2 when that phone said it reads v2.
-/// - `phones`: v2 when every paired phone of the sender reads v2, or when v1 cannot carry it and at least one
-///   phone reads v2 (older phones keep today's behaviour, §7.3); else the v1 translation, which every phone
-///   reads.
-fn phones_take_v2(c: &Connection, sender: &str, to: &str, has_down: bool) -> Option<bool> {
-    if to != "phones" {
-        return if reads_v2(c, to) {
-            Some(true)
-        } else if has_down {
-            Some(false)
-        } else {
-            None
-        };
-    }
-    let phones = store::phones_of(c, sender).unwrap_or_default();
-    let v2 = phones
-        .iter()
-        .filter(|p| list_has_num(&p["msg"]["versions"], 2))
-        .count();
-    if v2 > 0 && (v2 == phones.len() || !has_down) {
-        Some(true)
-    } else if has_down {
-        Some(false)
-    } else {
-        None
-    }
 }
 
 pub fn reads_v2(c: &Connection, addr: &str) -> bool {
@@ -1385,8 +1355,10 @@ pub fn storage_row(m: &Value) -> Value {
 /// at): the summary alone (§4.6), never details or links. `None` = no push: state (§6.1), answers, decisions and
 /// receipts, and anything not sent to a phone.
 pub fn push_form(m: &Value) -> Option<Value> {
+    // §12.1: an item to `person` or a chat reaches the person's devices; the push goes to every phone that
+    // reaches the sending workspace (`phones` in push_message)
     let to = s(m, "to");
-    if to != "phones" && !valid_id(to, "ph_", 10) {
+    if to != "person" && !crate::fanout::is_chat(to) {
         return None;
     }
     let typ = match (s(m, "kind"), s(m, "subtype")) {
@@ -1401,7 +1373,8 @@ pub fn push_form(m: &Value) -> Option<Value> {
             body[k] = v.clone();
         }
     }
-    let mut q = json!({"id": m["id"], "from": m["from"], "to": m["to"], "type": typ, "body": body});
+    let mut q =
+        json!({"id": m["id"], "from": m["from"], "to": "phones", "type": typ, "body": body});
     if let Some(t) = m["ticket"]["id"].as_str() {
         q["ticket"] = t.into();
         q["key"] = m["ticket"]["key"].clone();
@@ -1748,26 +1721,7 @@ pub fn accept(c: &Connection, key: &Key, sender: &str, mut m: Value, via: Value)
     if let Some(o) = down.as_object_mut() {
         o.remove("via");
     }
-    let down = ms_down(&down);
-    if to == "phones" || valid_id(&to, "ph_", 10) {
-        // phones that said they read v2 get the message as it is (ORCH-2622); older ones its translation
-        match phones_take_v2(c, sender, &to, down.is_some()) {
-            Some(true) => {
-                if is_state && s(&m, "subtype") == "grant" {
-                    note_grant(c, &m)?;
-                }
-                return Ok(Out::V2(m));
-            }
-            Some(false) => {}
-            None if is_state => {
-                return Err(needs_update(
-                    "The phones read only older messages; this update is not sent to them.",
-                ))
-            }
-            None => return Err(needs_update("The phone needs an update for this.")),
-        }
-    }
-    match down {
+    match ms_down(&down) {
         Some(v1) => Ok(Out::V1(v1)),
         None if s(&m, "kind") == "state" => Err(needs_update(format!(
             "{} reads only older messages; this update is not sent to it.",

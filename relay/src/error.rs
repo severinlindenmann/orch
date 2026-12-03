@@ -118,6 +118,16 @@ impl IntoResponse for ApiError {
 }
 
 /// 422: the receiver reads only an older message version that cannot carry this message (message-standard.md §7.2).
+/// message-standard.md §12.9: the relay takes only `orch.msg/2` for people, chats and devices (S10, ORCH-2836).
+pub fn old_format() -> ApiError {
+    e(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "old_format",
+        "Update orch: this relay takes only the new message format.",
+    )
+}
+/// §12.1, §12.9: `phones` and `ph_…` are no targets since the cut-over.
+pub const TO_PERSON: &str = "Send to person instead.";
 pub fn needs_update(m: impl Into<String>) -> ApiError {
     e(StatusCode::UNPROCESSABLE_ENTITY, "needs_update", m)
 }

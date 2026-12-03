@@ -1003,33 +1003,18 @@ async fn a_chat_reaches_only_its_current_members() {
     assert_eq!(post(&t, &b, &back).await.0, 403);
 }
 
-/// A workspace learns from the relay itself that it serves §12 (relay-api.md "What the relay serves"): only then
-/// does it switch to the one send path (ORCH-2833). Off until the admin turns it on (the cut-over switch, so a
-/// deploy never moves workspaces away from what today's phone app reads); both reads carry the same words.
+/// A workspace learns from the relay itself that it serves §12 (relay-api.md "What the relay serves"). Since the
+/// cut-over (ORCH-2836) it always does: there is no admin switch any more, and both reads carry the same words.
 #[tokio::test]
-async fn whoami_and_refresh_say_what_the_relay_serves_once_switched_on() {
+async fn whoami_and_refresh_always_say_the_relay_serves_fanout() {
     let t = start().await;
     let w = t.add_ws("Serves").await;
-    for (on, want) in [
-        (None, json!([])),
-        (Some(true), json!(["fanout"])),
-        (Some(false), json!([])),
-    ] {
-        if let Some(on) = on {
-            let (s, v) = t
-                .admin_json("PUT", "/admin/api/fanout", Some(json!({"on": on})))
-                .await;
-            assert_eq!((s, &v["on"], &v["serves"]), (200, &json!(on), &want));
-        }
-        let (s, me) = t.call(&w, "GET", "/v1/whoami", None).await;
-        assert_eq!((s, &me["serves"]), (200, &want));
-        let (s, snap) = t.call(&w, "GET", "/v1/refresh", None).await;
-        assert_eq!((s, &snap["serves"]), (200, &want));
-    }
+    let (s, me) = t.call(&w, "GET", "/v1/whoami", None).await;
+    assert_eq!((s, &me["serves"]), (200, &json!(["fanout"])));
+    let (s, snap) = t.call(&w, "GET", "/v1/refresh", None).await;
+    assert_eq!((s, &snap["serves"]), (200, &json!(["fanout"])));
     let (s, _) = t
-        .admin_json("PUT", "/admin/api/fanout", Some(json!({"on": "yes"})))
+        .admin_json("PUT", "/admin/api/fanout", Some(json!({"on": false})))
         .await;
-    assert_eq!(s, 422);
-    let (s, v) = t.admin_json("GET", "/admin/api/fanout", None).await;
-    assert_eq!((s, &v["on"]), (200, &json!(false)));
+    assert_eq!(s, 404, "the cut-over switch is gone");
 }

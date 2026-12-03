@@ -1,5 +1,5 @@
-"""One send path (message-standard.md §12.8, ORCH-2833): with a relay that serves §12 every item for the
-person's devices goes once, as orch.msg/2, to `person`; before that, today's v1 path to `phones` stays. A
+"""One send path (message-standard.md §12.8, ORCH-2833, cut-over ORCH-2836): every item for the person's
+devices goes once, as orch.msg/2, to `person`; there is no v1 path to `phones` any more. A
 device's signed answer or decision is checked again here before it is used (§12.3), and the owner's state goes
 above every rev seen. Mobile mode is gone (D3)."""
 
@@ -25,35 +25,23 @@ def test_up_replays_the_contract_vectors(case):
     assert onesend.up(case["v1"]) == case["v2"]
 
 
-def _serve(proj, rel, run, *words):
-    rel.snapshot["serves"] = list(words)
-    assert run("relay", "refresh")[0] == 0
-
-
 def _v2(rel):
     return [m for m in rel.sent if m.get("schema") == "orch.msg/2"]
 
 
-def test_a_relay_says_what_it_serves_and_an_older_one_says_nothing(proj, run, conn):  # noqa: F811
-    assert not onesend.serves(proj)  # the fake relay's snapshot has no `serves`: today's path
-    _serve(proj, conn, run, "fanout")
-    assert onesend.serves(proj) and not onesend.serves(proj, "signed_v2")
-    conn.snapshot.pop("serves")
+def test_a_result_goes_once_to_the_person_even_when_the_relay_names_nothing(proj, run, conn, new_ticket):  # noqa: F811
+    """Since the cut-over there is no `serves` check: a relay snapshot without it changes nothing."""
+    conn.snapshot.pop("serves", None)
     assert run("relay", "refresh")[0] == 0
-    assert not onesend.serves(proj)
-    onesend.note_serves(proj, {"serves": ["fanout", "x" * 40, 7, "signed_v2"]})  # junk words are dropped
-    assert onesend.serves(proj, "fanout") and onesend.serves(proj, "signed_v2")
-
-
-def test_before_fan_out_a_result_goes_to_phones_as_today(proj, run, conn, new_ticket):  # noqa: F811
     tid = new_ticket("Report")
+    n = len(conn.sent)
     run("relay", "send", "phones", "Done: the report is ready", "--ticket", tid, "--update", "result")
-    m = conn.sent[-1]
-    assert m["schema"] == "orch.msg/1" and m["to"] == "phones" and m["type"] == "text"
+    sent = conn.sent[n:]
+    assert [(m["schema"], m["to"]) for m in sent] == [("orch.msg/2", "person")]
+    assert not (proj / ".orch" / "run" / "relay" / "serves.json").exists()
 
 
 def test_with_fan_out_a_result_goes_once_to_the_person_as_v2(proj, run, conn, new_ticket):  # noqa: F811
-    _serve(proj, conn, run, "fanout")
     tid = new_ticket("Report")
     n = len(conn.sent)
     rc, out, _ = run("relay", "send", "phones", "Done: the report is ready\n\nAll 4 parts.", "--ticket", tid,
@@ -74,7 +62,6 @@ def test_with_fan_out_a_result_goes_once_to_the_person_as_v2(proj, run, conn, ne
 
 
 def test_with_fan_out_a_question_goes_to_the_person_as_a_request(proj, run, conn, new_ticket):  # noqa: F811
-    _serve(proj, conn, run, "fanout")
     tid = new_ticket("Plan")
     n = len(conn.sent)
     run("ask", tid, "Ship it today?", "--option", "Yes", "--option", "No", "--recommend", "Yes", "--phone")
@@ -89,7 +76,8 @@ def test_every_question_goes_to_the_devices_without_mobile_mode(proj, run, conn,
     tid = new_ticket("Plan")
     n = len(conn.sent)
     run("ask", tid, "Ship it today?", "--option", "Yes", "--option", "No", "--recommend", "Yes")
-    assert [m for m in conn.sent[n:] if m.get("type") == "question" and m["to"] == "phones"]
+    assert [m for m in conn.sent[n:] if m.get("kind") == "request" and m["to"] == "person"]
+    assert not [m for m in conn.sent[n:] if m.get("schema") != "orch.msg/2"]  # nothing goes the old way
 
 
 def test_with_fan_out_a_read_mark_goes_to_the_person(proj, run, conn):  # noqa: F811
@@ -97,7 +85,6 @@ def test_with_fan_out_a_read_mark_goes_to_the_person(proj, run, conn):  # noqa: 
 
     from orch import ticketchats
 
-    _serve(proj, conn, run, "fanout")
     tid = _chat(proj, run)
     ticketchats.mark_read(proj, tid, chatstate.READER)
     n = len(conn.sent)
@@ -122,7 +109,6 @@ def _relay_state(of, value, rev, where="phone"):
 
 
 def test_relay_state_is_kept_labelled_and_the_owner_goes_above_its_rev(proj, run, conn):  # noqa: F811
-    _serve(proj, conn, run, "fanout")
     of = "m_aaaaaaaaaaaaaaaa"
     note = chatstate.apply(proj, _relay_state(of, "answered", 4))
     assert "settled by the relay" in note
@@ -135,7 +121,6 @@ def test_relay_state_is_kept_labelled_and_the_owner_goes_above_its_rev(proj, run
 
 
 def test_relay_state_from_another_or_without_the_field_is_not_the_relays(proj, run, conn):  # noqa: F811
-    _serve(proj, conn, run, "fanout")
     m = _relay_state("m_bbbbbbbbbbbbbbbb", "answered", 2)
     m["from"] = "ws_other00001"
     assert "did not use" in onesend.note_relay_state(proj, m)
@@ -146,7 +131,6 @@ def test_relay_state_from_another_or_without_the_field_is_not_the_relays(proj, r
 
 
 def test_no_sender_set_relay_or_via_and_state_goes_above_the_seen_rev(proj, run, conn):  # noqa: F811
-    _serve(proj, conn, run, "fanout")
     onesend.note_rev(proj, "item:m_cccccccccccccccc", 7)
     msg = commands._state_msg(WS, None, "item", {"of": "m_cccccccccccccccc", "value": "started", "rev": 3,
                                                  "at": "2026-12-02T10:00:00Z"})  # fmt: skip
@@ -160,8 +144,7 @@ def test_no_sender_set_relay_or_via_and_state_goes_above_the_seen_rev(proj, run,
         onesend.send(proj, {**msg, "id": relay.new_id(), "to": "c_0000000000000000"})
 
 
-def test_every_v2_item_is_signed_with_this_workspaces_key(proj, run, conn):  # noqa: F811
-    _serve(proj, conn, run, "fanout")  # signed whatever the relay serves (ORCH-2743: one signing path)
+def test_every_v2_item_is_signed_with_this_workspaces_key(proj, run, conn):  # noqa: F811  # signed whatever the relay serves (ORCH-2743: one signing path)
     m = commands._state_msg(WS, None, "item", {"of": "m_dddddddddddddddd", "value": "started", "rev": 1,
                                                "at": "2026-12-02T10:00:00Z"})  # fmt: skip
     env = onesend.signed(proj, m)["envelope"]
@@ -227,7 +210,6 @@ def _qstate(proj, tid):
 
 
 def test_a_signed_device_answer_is_checked_applied_and_confirmed(proj, run, conn, new_ticket):  # noqa: F811
-    _serve(proj, conn, run, "fanout")
     key = _phone_key(proj, conn, run)
     tid, req = _asked(proj, run, conn, new_ticket)
     chatstate.apply(proj, _relay_state(req["id"], "answered", 3))
@@ -241,7 +223,6 @@ def test_a_signed_device_answer_is_checked_applied_and_confirmed(proj, run, conn
 
 
 def test_an_answer_whose_signature_fails_is_not_used(proj, run, conn, new_ticket):  # noqa: F811
-    _serve(proj, conn, run, "fanout")
     key = _phone_key(proj, conn, run)
     tid, req = _asked(proj, run, conn, new_ticket)
     signed = _sign(key, _answer(req))
@@ -259,7 +240,6 @@ def test_an_answer_whose_signature_fails_is_not_used(proj, run, conn, new_ticket
 
 
 def test_an_answer_after_the_workspace_answered_keeps_its_value(proj, run, conn, new_ticket):  # noqa: F811
-    _serve(proj, conn, run, "fanout")
     key = _phone_key(proj, conn, run)
     tid, req = _asked(proj, run, conn, new_ticket)
     q = _qstate(proj, tid)
@@ -275,7 +255,6 @@ def test_an_answer_after_the_workspace_answered_keeps_its_value(proj, run, conn,
 def test_an_unsigned_device_decision_runs_nothing_once_the_relay_fans_out(proj, run, conn):  # noqa: F811
     from test_relay_commands import _pull, command, decision
 
-    _serve(proj, conn, run, "fanout")
     cmd = command("m_cmdcmdcmdcmdcm01")
     _pull(proj, conn, cmd)
     onesend.note_rev(proj, f"item:{cmd['id']}", 6)  # the relay settled it already (rev 6)
@@ -316,7 +295,6 @@ def test_an_old_mobile_mode_control_from_a_phone_is_only_marked_seen(proj, run, 
 
 def test_a_question_the_relay_settled_shows_from_the_relay_until_checked(proj, run, conn, new_ticket):  # noqa: F811
     """§12.4: views say "· from the relay" for a question a device answered before this workspace checked."""
-    _serve(proj, conn, run, "fanout")
     key = _phone_key(proj, conn, run)
     tid, req = _asked(proj, run, conn, new_ticket)
     qid = _qstate(proj, tid)["id"]
@@ -340,7 +318,6 @@ def _device_answer(key, req, option="yes"):
 
 
 def test_the_relay_may_add_only_the_by_of_the_sign_in(proj, run, conn, new_ticket):  # noqa: F811
-    _serve(proj, conn, run, "fanout")
     key = _phone_key(proj, conn, run)
     _, req = _asked(proj, run, conn, new_ticket)
     w = _device_answer(key, req)
@@ -353,7 +330,6 @@ def test_the_relay_may_add_only_the_by_of_the_sign_in(proj, run, conn, new_ticke
 
 def test_a_device_answer_in_the_inbox_is_rechecked_above_the_relay(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
     monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)  # the shipped default: unsigned ones refused
-    _serve(proj, conn, run, "fanout")
     key = _phone_key(proj, conn, run)
     tid, req = _asked(proj, run, conn, new_ticket)
     # the relay stores the device's write first, then its own state of the item (feed.rs settle)
@@ -376,7 +352,6 @@ def test_a_device_answer_across_inbox_pages_is_rechecked_above_the_relay(
     monkeypatch,
 ):
     monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
-    _serve(proj, conn, run, "fanout")
     phone_signer = _phone_key(proj, conn, run)
     tid, req = _asked(proj, run, conn, new_ticket)
     answer = _device_answer(phone_signer, req)
@@ -437,18 +412,7 @@ def test_repeated_inbox_cursors_do_not_loop(proj, monkeypatch, cursors):
     assert pulls == ["/v1/inbox?wait=0"] + [f"/v1/inbox?wait=0&after={cursor}" for cursor in cursors[:-1]]
 
 
-def test_without_fan_out_the_inbox_gate_decides_as_before(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
-    _serve(proj, conn, run, "fanout")
-    key = _phone_key(proj, conn, run)
-    _, req = _asked(proj, run, conn, new_ticket)
-    _serve(proj, conn, run)  # a relay that does not serve §12
-    assert msgtrust.check_incoming(proj, _relay_state(req["id"], "answered", 1)).kind == "refused"
-    assert msgtrust.check_incoming(proj, _device_answer(key, req)).code != "device_v2"
-
-
 def test_other_device_writes_are_checked_at_the_gate(proj, run, conn, new_ticket):  # noqa: F811
-    _serve(proj, conn, run, "fanout")
     key = _phone_key(proj, conn, run)
     chat = commands.general_chat(WS)
     mark = {"schema": "orch.msg/2", "id": relay.new_id(), "from": PHONE, "to": WS, "chat": chat,

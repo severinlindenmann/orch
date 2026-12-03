@@ -692,7 +692,7 @@ _RECHECKED = (("message", "answer"), ("message", "decision"))
 
 def _fanout_v2(root: Path, m: dict, env) -> str | None:
     """Two `orch.msg/2` messages of the relay fan-out (message-standard.md §12, ORCH-2833) the v1 checks below
-    cannot read. Only when the relay serves §12 (else None: the v1 gate decides, as before):
+    cannot read:
 
     - a device's signed write: its `envelope` is the device's own signature (purpose `msg`) over the message
       itself (relay-api.md "Device signature"), not a workspace's v1 envelope. An answer or decision goes
@@ -707,8 +707,6 @@ def _fanout_v2(root: Path, m: dict, env) -> str | None:
         return None
     from orch import onesend
 
-    if not onesend.serves(root):
-        return None
     frm = str(m.get("from", ""))
     if isinstance(env, dict) and _DEVICE.fullmatch(frm):
         if (m.get("kind"), m.get("subtype")) in _RECHECKED:
