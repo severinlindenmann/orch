@@ -221,6 +221,12 @@ Publish is the same with port 8411 (`docs/publish.md`).
 ## Deploy
 Built by the `relay` CI job (artifact `orch-relay-linux-x86_64`), copied to the server and `systemctl restart orch-relay`, check `/health`.
 First install: `deploy/install.sh` (user, folders, master key, admin token, service; Caddy site in `deploy/relay.caddy`). Same server as publish.
+New master keys are 64 hex characters, ready to copy as text; the installer names both secret files without printing their contents.
+Save `/etc/orch-relay/master.key` and `/etc/orch-relay/admin-token` in your password manager. Restore each saved text
+value to its original file with mode 0600 and owner `orch-relay`. Existing 32-byte raw master keys remain valid and
+are never replaced: copy those as hex with `od -An -tx1 /etc/orch-relay/master.key | tr -d ' \n'`; the relay also reads
+that hex text directly when restored. Without the same master key, all stored messages are lost.
+
 Moving to a new server: `deploy/MOVE.md`.
 
 ## Groups
