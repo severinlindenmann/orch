@@ -330,6 +330,9 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 
 ## Mobile mode
 
+> **Removed at the cut-over** (message-standard.md §12.8, D3): every item goes to all devices; the person mutes on
+> the phone. The heartbeat's `mobile_mode`, the `control` message and the phone's Mobile mode routes go with it.
+
 Shapes: `phone-api.schema.json` (`heartbeat_request`, `mobile_mode`, `control_request`), `message.schema.json` (`control`). Test vector:
 `vectors/mobile-mode-v1.json`. Mobile mode = the person left the desk: the workspace keeps its computer awake and sends every question to the
 phone. The relay only stores the flag, shows it to phones, pushes three kinds of news and carries one phone request back.
@@ -370,6 +373,9 @@ most 10 minutes old (an old request is acked and ignored, so a stale "off" canno
 message, and sends a heartbeat with `on: false, ended: "off"`. The relay does not know whether the workspace obeyed.
 
 ## Phone app v3 (messenger)
+
+> **Replaced by `/v1/feed` at the cut-over** (section "Relay fan-out" below, message-standard.md §12.9): the v1 phone
+> routes (`/v1/phone/messages`, `/questions`, `/updates`, `/items`, `/send`) answer `410 gone` after it.
 
 Shapes: `phone-api.schema.json` (requests and responses), `message.schema.json` (the stored text). Test vector:
 `vectors/phone-v3-v1.json`. Every phone write from app v3 carries a `client_id` (a UUID the phone keeps for that message on every
@@ -679,6 +685,10 @@ Phone onboarding link (from the admin portal, also as QR code, valid 24 h, one u
 
 ## Subscribers (other systems that listen)
 
+> **Event shape replaced at the cut-over** (message-standard.md §12.7, D5): events become reduced `orch.msg/2` items
+> (section "Relay fan-out" below); the `type: text|question|…` events and `subscriber-event.schema.json` go. Scope,
+> auth, limits and routes stay.
+
 A **subscriber** is another system or agent (a team chat bot, a script, a monitoring tool, another AI agent) that the admin
 adds in the portal. It sees what a paired phone with the same workspace list would see from workspaces to people, nothing
 else: never workspace-to-workspace traffic, shared tools, secrets, webhook payloads, or texts a workspace sent to one
@@ -862,3 +872,44 @@ A browser is a device like a phone: the admin makes it on the relay admin page (
   origin is refused with `403 forbidden` before any handler runs (the phone app sends no `Origin`). The relay never
   sends CORS headers, so no other site can read a device answer.
 - A browser's name is the admin's label; the browser cannot rename itself at sign-in.
+- **New in §12** (message-standard.md §12.5, D4): a browser makes its own Ed25519 key with WebCrypto
+  (`extractable: false`, kept in IndexedDB) and sends `public_key` with `POST /v1/phone/pair` like a phone. The
+  relay stores it with the same checks and refusals as a phone key (a bad key → `422 invalid`, code unused). The
+  browser then signs its answers, decisions and read marks and may decide everything (Allow once, Always, No).
+  This replaces "a browser keeps no phone key" above at the same time.
+
+## Relay fan-out (new in §12, ORCH-2828)
+
+Contract: message-standard.md §12 (owner 2 Dec 2026). Model and cases: `validate.py` `ms_*` of §12.10,
+`vectors/message-standard-fanout-v1.json`. Built additively first; the old routes go at the cut-over (§12.9).
+
+**Sending (workspaces).** `POST /v1/messages` takes `to` = `ws_…`, `person` or the chat id (equal to `chat`). The
+relay stores the row once and fans it out as a read view (§12.1, §12.2). A message from any sender that carries
+`relay` or `via` → `422 invalid` before any other check.
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| PUT | `/v1/chats/<chat>` (workspace auth) **new in §12** | `{ticket: "t_…", members: [ws…]}` | `200 {chat, host, members}`. Only the host: `<chat>` must be `c_` + the first 16 hex characters of SHA-256(`"<caller>/<ticket>"`), else `403 not_host`; the caller is a member, 2 to 8 members, no repeats (`422`); every member connected with the host by `talk` both ways, else `403 not_allowed`. The same call again replaces the list (members that left stop getting the chat's items at once) |
+| GET | `/v1/feed?after=&limit=` (device auth: `X-Orch-Phone` + `Authorization: Bearer`, origin rule) **new in §12** | – | `{items: [{cursor, workspace_name, message}], next, more}`: the device's rows oldest first in store order (§12.2): items to `person` of a workspace on its list, items of its workspaces' group chats, command cards and device writes to its workspaces, and the state of all of them. `message` is the stored `orch.msg/2` with the relay's `via` and, on state it settled, `relay`. Filtered by the device's list at read time; only rows since the device was paired. `limit` 1 to 200 (default 100); `next` = the cursor to send as `after` (`null` = nothing new); `more` = call again now. A bad `after` → `422` |
+| GET | `/v1/feed/live` (device auth) **new in §12** | `Last-Event-ID` = a cursor (or `?after=`) | `200 text/event-stream`: `id: <cursor>`, `event: msg`, `data: <the feed item on one line>`; first everything after the cursor, then live. `: ping` every 25 s. Closed when the device is cut. At most 2 open streams per device (`429 too_many_streams`). The browser uses it; the phone may use push plus `/v1/feed` |
+| POST | `/v1/feed/messages` (device auth) **new in §12** | one `orch.msg/2` from the device to one workspace on its list, with the msgsig.md `envelope` (purpose `msg`, the device's key) | an answer or decision: `201 {id, settled: {value, rev, where, at}}` (settled at once, §12.3); `409 already_answered` / `409 already_decided` `{settled: {value, where, at}}`; same `client_id` and content → `200 {…, duplicate: true}`, other content → `409`. A read mark: `201 {id, read_up_to}` or `200 {kept: true}`. A device without a key → `403 no_key`; wrong key or signature → `422 bad_signature`; not on its list → `403 not_allowed`; beyond the chat's last `seq` → `422`; a chat the relay does not know → `404` |
+
+**Relay-written state (§12.3).** After a settle the relay writes `state` `item` from the item's owner with the next
+`rev`, `where: phone|browser`, `by: human:<device id>` and the envelope field `relay: {settled: true, at}`, and
+fans it out to every feed, subscriber and inbox that saw the item, the owner's inbox included. The signed write
+itself goes to the owner's inbox. The owner's later state with a higher `rev` wins; the relay never moves a value
+back and never over a value the owner settled.
+
+**Read marks (§12.6).** One per (reader, chat): a device's mark is its person's (`human:<device id>`, from the
+sign-in, a `reader` in the message is ignored); a workspace's is its own dashboard (`reader: "human:workspace"`).
+A mark never moves another reader's mark. The relay keeps the highest and fans out `state` `read` only when it grew.
+
+**Subscriber events (§12.7, D5).** `/v1/sub/<token>/events` and `/stream` hand out
+`{id, workspace: {id, name}, message}`: the reduced `orch.msg/2` item (ids, links, kind, subtype, summary, `via`,
+`relay`; of state the value line, the read mark or the ticket's title and status; never details, attachments,
+options, task, `by`, a grant or `body`). SSE `event: msg`. Scope: everything a workspace in scope sent to `person` or
+a chat. HMAC and the secret scan as today. `POST /v1/sub/<token>/answer` stays.
+
+**Cut-over (§12.9).** After it: a v1 envelope → `422 old_format`; `to: phones` or `ph_…` → `422 invalid`; the v1
+phone routes and `/v1/phone/items` → `410 gone`; no `needs_update`. Stored v1 rows are kept (read-only history or a
+one-time migration after a backup; the relay job says which).
