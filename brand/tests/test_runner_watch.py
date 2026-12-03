@@ -6,6 +6,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import runner_watch as rw
@@ -81,7 +83,7 @@ def test_ci_wires_the_watch_without_downstream_dependencies():
     ci = _wf("ci.yml")
     watch = _job(ci, "runner-watch")
     assert "runs-on: ubuntu-latest" in watch  # never on the runners it watches
-    # No other job depends on the watch, so its result never turns a run red.
+    # No other job depends on the watch; its own timeout still affects the run conclusion.
     for name in re.findall(r"^  ([a-z][\w-]*):$", ci, re.MULTILINE):
         if name != "runner-watch":
             assert "runner-watch" not in _job(ci, name)
@@ -96,3 +98,65 @@ def test_fallback_reruns_only_runs_the_watch_cancelled():
     assert "conclusion == 'cancelled'" in wf and "run_attempt < 3" in wf
     assert "name=runner-fallback" in wf and "gh run rerun" in wf and "--failed" not in wf
     assert "checkout" not in wf.split("jobs:", 1)[1]
+
+
+@pytest.fixture
+def main_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("REPO", "test/repo")
+    monkeypatch.setenv("RUN_ID", "123")
+    monkeypatch.setenv("STATUS_TOKEN", "test-status")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setattr(rw, "MARK", tmp_path / "fallback" / "why.txt")
+    now = [0.0]
+    monkeypatch.setattr(rw.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(rw.time, "time", lambda: now[0])
+
+    def advance(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr(rw.time, "sleep", advance)
+    return now, tmp_path
+
+
+@pytest.mark.parametrize("api_errors", [False, True])
+def test_main_stops_before_job_timeout_without_cancelling_busy_jobs(main_env, monkeypatch, capsys, api_errors):
+    now, tmp_path = main_env
+
+    def fetch_jobs(*args):
+        if api_errors:
+            raise OSError("unavailable")
+        return [job("contracts / validate", EDGE)]
+
+    monkeypatch.setattr(rw, "fetch_jobs", fetch_jobs)
+    monkeypatch.setattr(rw, "fetch_runners", lambda *args: [runner("edge", EDGE, busy=True)])
+    assert rw.main() == 0
+    assert now[0] == rw.MAX_WATCH
+    assert "observation window ended" in capsys.readouterr().out
+    assert not rw.MARK.exists()
+    assert not (tmp_path / "output").exists()
+
+
+def test_main_exits_when_other_jobs_complete(main_env, monkeypatch, capsys):
+    now, tmp_path = main_env
+    monkeypatch.setattr(rw, "fetch_jobs", lambda *args: [job("test", EDGE, "completed")])
+    assert rw.main() == 0
+    assert now[0] == 0
+    assert "every job of the run finished" in capsys.readouterr().out
+    assert not rw.MARK.exists()
+    assert not (tmp_path / "output").exists()
+
+
+def test_main_still_requests_fallback_after_offline_grace(main_env, monkeypatch):
+    now, tmp_path = main_env
+    monkeypatch.setattr(rw, "fetch_jobs", lambda *args: [job("contracts / validate", EDGE)])
+    monkeypatch.setattr(rw, "fetch_runners", lambda *args: [runner("edge", EDGE, "offline")])
+    assert rw.main() == 0
+    assert now[0] == rw.GRACE
+    assert "contracts / validate" in rw.MARK.read_text()
+    assert (tmp_path / "output").read_text() == "fallback=true\n"
+
+
+def test_observation_window_leaves_time_before_workflow_timeout():
+    watch = _job(_wf("ci.yml"), "runner-watch")
+    timeout = int(re.search(r"timeout-minutes: (\d+)", watch).group(1)) * 60
+    assert rw.MAX_WATCH + 10 * 60 <= timeout

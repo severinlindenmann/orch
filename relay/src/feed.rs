@@ -36,6 +36,12 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::time::Duration;
 
+/// The words a workspace reads in `serves` (relay-api.md "What the relay serves"): always [`fanout::SERVES`]
+/// since the cut-over (S10, ORCH-2836); there is no switch.
+pub fn serves(_c: &Connection) -> rusqlite::Result<Value> {
+    Ok(json!(fanout::SERVES))
+}
+
 /// Open live streams per device (relay-api.md: at most 2, else `429 too_many_streams`).
 pub const MAX_STREAMS: u32 = 2;
 
@@ -452,6 +458,8 @@ pub fn accept_ws(
                     "You may not send this state: only the receiving workspace keeps its grants.",
                 ))
             }
+            // a grant the person's devices were told about: one a device may ask to take back (ORCH-2622)
+            "grant" => msgv2::note_grant(c, &m)?,
             "ticket" if s(&m["ticket"], "owner") != me => {
                 return Err(not_allowed(
                     "You may not send this state: only the ticket's workspace sends its status.",

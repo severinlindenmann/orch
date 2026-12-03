@@ -50,7 +50,7 @@ rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors
 | PATCH | `/v1/me` (look) | `{icon?: <id>\|null, color?: <token>\|null}` (at least one; look.schema.json `me_look_patch`) | `200 {…whoami}`. Applied at once, not pending; sets `look_by = workspace`. Left out = unchanged, `null` = default. One bad value → `422 invalid`, nothing stored. Look fields mixed with `description`/`tags` or any other field → `422` (send them on their own). Not part of `workspaces.json`: no version bump, no refresh-hint (look.md, vectors/look-v1.json `me_patch`) |
 | PATCH | `/v1/me` (message versions) | `{msg: {versions: [1, 2], actions?: [message, files, request, open_chat, make_ticket, start_ticket]}}` (no other field) | `200 {…whoami, msg}`. Applied at once. `versions` holds 1 and/or 2; `actions` left out = message, files, request. Handed out as `msg` on whoami, every directory item and every phone of the refresh snapshot (`{versions: [1], …}` when never told). See **Message standard v2** below |
 | PUT | `/v1/me/signing-key` | `{alg: "ed25519", public_key: <43 characters>}` (no other field) | `201 {alg, public_key, key_id, registered_at, status: "stored"}`; the same key again → `200 {…, status: "unchanged"}`; a different key while one is stored → `409 key_exists` (a key change is a statement signed by the old key, a later step: the token alone never swaps it); a bad key or body → `422 invalid`, nothing stored. See **Signing key** below |
-| POST | `/v1/heartbeat` | `{mobile_mode: {on, since, ends_at, machine, ended?}}` | `200 {mobile_mode}` (the stored value, as phones see it). See **Mobile mode** below |
+| POST | `/v1/heartbeat` | – | `410 gone`: Mobile mode is removed (ORCH-2836). See **Mobile mode** below |
 | POST | `/v1/messages` | one message (`orch.msg/1`, or `orch.msg/2`: see Message standard v2) | `201 {id}` (see rules above) |
 | GET | `/v1/inbox?wait=0..30` | – | `{items: [message…], next: null}` not yet acked, oldest first, max 100. `wait` = long-poll seconds |
 | POST | `/v1/inbox/ack` | `{ids: [m_…]}` | `204`. Acked messages are no longer delivered (the admin can still read them). The relay keeps the ack time; for a phone's text it is that text's `delivered_at` (Phone API) |
@@ -210,8 +210,9 @@ A relay without the field serves none of them. Words so far:
 |---|---|---|
 | `fanout` | message-standard.md §12: `POST /v1/messages` takes `to` = `person` or the chat, stores once and fans out | sends every item for the person's devices once, as `orch.msg/2` to `person` (§12.8), never to `phones` or `ph_…`; re-checks device answers and decisions (§12.3) |
 
-Until a relay says `fanout`, a workspace keeps sending v1 to `phones` (today's path). The cut-over (§12.9, ORCH-2836)
-removes that fallback and this check: after it every relay serves `fanout`.
+Since the cut-over (§12.9, ORCH-2836 part 1) every relay serves `fanout`: `serves` is always `["fanout"]`. The
+admin cut-over switch (`GET|PUT /admin/api/fanout`, ORCH-2835) is removed (`404`). A workspace of an older version
+that checks the word finds it and takes the one send path.
 
 ### Message standard v2 (ORCH-2536)
 
@@ -320,7 +321,7 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 |---|---|---|---|
 | POST | `/v1/phone/pair` | `{code, name, public_key?}` (no auth; one-time code from the link; `public_key`: the phone's own signing key, see **Signing key of a phone**; a bad key → `422 invalid` and the code stays unused) | `201 {phone_id, token, name, workspaces: [{id, name}]}` (`name` = the device name now stored). A browser keeps the admin's name (`name` is ignored for it) and registers its `public_key` like a phone (message-standard.md §12.5, D4) |
 | POST | `/v1/phone/push` | `{apns_token, sandbox: bool}` | `204` |
-| GET | `/v1/phone/workspaces` | – | list of `{id, name, description, tags, icon, color, online, last_seen, open_questions, muted_until}` (only workspaces this phone may reach; `icon`/`color` = the workspace look or `null`, look.md: unknown values and missing fields fall back to letter + Automatic colour). `online` = called the relay in the last 2 minutes (unchanged); the phone itself shows a workspace as online while `last_seen` is at most 5 minutes old. `muted_until`: `null`, a time, or `"forever"`; plus `mobile_mode` = `{on, since, ends_at, machine}` (always present; `on: false` and the other three `null` when off; see **Mobile mode**); `can` = `{chat, files, tasks}` booleans (optional; absent = the phone shows no permission chips), derived only from this phone’s pairing list and workspace existence, as for `/v1/phone/send`: `chat` and `files` true for an existing workspace on its list, `files` is a UI hint, not authorization (uploads are checked on send); `tasks` follows `chat` (a phone gives work as a chat text; the relay has no separate task rule). Order of keys is not significant; all three true = no chips on the phone, all false = no access |
+| GET | `/v1/phone/workspaces` | – | list of `{id, name, description, tags, icon, color, online, last_seen, open_questions, muted_until}` (only workspaces this phone may reach; `icon`/`color` = the workspace look or `null`, look.md: unknown values and missing fields fall back to letter + Automatic colour). `online` = called the relay in the last 2 minutes (unchanged); the phone itself shows a workspace as online while `last_seen` is at most 5 minutes old. `muted_until`: `null`, a time, or `"forever"`; (`mobile_mode` is no longer sent since ORCH-2836; a phone treats it as off when missing); `can` = `{chat, files, tasks}` booleans (optional; absent = the phone shows no permission chips), derived only from this phone’s pairing list and workspace existence, as for `/v1/phone/send`: `chat` and `files` true for an existing workspace on its list, `files` is a UI hint, not authorization (uploads are checked on send); `tasks` follows `chat` (a phone gives work as a chat text; the relay has no separate task rule). Order of keys is not significant; all three true = no chips on the phone, all false = no access |
 | PATCH | `/v1/phone/workspaces/<ws>` | `{muted_until: <time> \| null \| "forever"}` | `200` the workspace item as listed. While muted (`"forever"`, or a time in the future) the relay sends this phone no push for anything from that workspace (texts and questions); messages are still stored and listed. `null` or a past time = not muted. A workspace not on the phone's list → `404` |
 | PATCH | `/v1/phone/groups/<host ws>/<grp id>` | `{muted_until: <time> \| null \| "forever"}` | `200 {host, id, muted_until}`. Mutes ONE group chat (key = host + id) for this phone: no push for a message whose `body.group` or `body.group_ref` names that group (the host's other messages are unaffected). `null` or a past time = not muted. A host not on the phone's list → `404`. At most 100 group mutes per phone (`422 invalid` beyond). See **Muted** |
 | DELETE | `/v1/phone/workspaces/<ws>` | – | `204`. Drops the workspace from this phone's list (same as the admin unticking it: the workspace gets a refresh-hint and can no longer reach the phone). Only an invitation adds it again. Not on the list → `404` |
@@ -332,7 +333,7 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 | GET | `/v1/phone/blobs/<blob_id>` | – | raw bytes (`application/octet-stream`) of a proof file a workspace on the phone's list named in a `body.ticket_view` attachment of a text it sent to this phone or to `phones` (the same filter as `/v1/phone/messages`), of a card file such a workspace named in `body.card_files[].blob_id` of a **question** it sent to this phone or to `phones` (same filter: uploaded by that workspace, the workspace on the list at read time, a question to `phones` only when stored after this phone was paired; answered or not, while the question is stored), or of a blob this phone uploaded; anything else, an unknown id included, answers `404` |
 | POST | `/v1/phone/answer` | `{question_message_id, answer, client_id, verdict?}` | `201 {id, client_id}`. The relay builds the `answer` message (`from: ph_…`, `answered_by: human:<phone name>`, `body.client_id`, `body.verdict` copied as is when sent (rules in "Review cards on the phone"), routed as above). Same `client_id` from this phone again → `200 {id, client_id, duplicate: true}` with the first answer's id (checked before the 409, so a retry of the winning answer is not a conflict). First answer wins; later answers from any phone → `409 already_answered`. A question the workspace took back ("Question taken back") is closed: `409 taken_back` with the message `This question was taken back: <reason>`, nothing stored With an `envelope` (ORCH-1204): the phone's signature over this answer, only for a question that came signed. It names the question by `question_id` and `question_sha256` (SHA-256 of the question's signed bytes, compared with the hash the relay kept when the question passed its gate); the signed body is exactly the body above with `answered_by: human:<phone id>`, the signed `files` list every blob the verdict names. The relay stores the signed id and body and hands the envelope on unchanged; a difference is `422 signed_mismatch`, a bad signature the codes of Signed messages (v1). The workspace checks it again and acts only when `question_id` and `question_sha256` match the question it sent |
 | POST | `/v1/phone/send` | `{to: ws_…, client_id, text?, ticket?, general?, reply_to?, attachments?, voice?, location?, feedback?, human_review?, team?}` (phone-api.schema.json `send_request`) | `201 {id, client_id, team?}`. `team` (ORCH-1175, team chat step 2) = `{add?: ws_…, mentions?: [ws_…]}`, the person's Add / @ choice in a ticket chat: needs `text` and a `ticket`, copied into the body unchanged, and the reply then carries `team: true` (an older relay drops the field and answers without it). The ticket's workspace decides: it adds only a workspace it may add and keeps only current members in `mentions`. A workspace's own message with `body.team` → `422 invalid`. A `text` message from the phone, built by the relay (see Phone app v3). `human_review` (true or false, ORCH-424) is copied into the body only on a new topic (no ticket, no general): the person's Human review needed choice for the ticket it starts; no field = the workspace default. `to` must be on the phone's list (`403 not_allowed`). Same `client_id` from this phone again → `200 {id, client_id, duplicate: true}`, no second message (the relay does not compare the content) |
-| POST | `/v1/phone/control` | `{to: ws_…, control: "mobile_mode_off", client_id?}` (phone-api.schema.json `control_request`) | `201 {id, client_id}`. The relay stores a `control` message `from: ph_…`, `to` the workspace, `body: {control, client_id?}`. `to` must be on the phone's list (`403 not_allowed`), an unknown `control` value → `422 invalid`. Same `client_id` again → `200 {id, client_id, duplicate: true}`. Not listed in any phone view (`/v1/phone/messages` shows `text` only). See **Mobile mode** |
+| POST | `/v1/phone/control` | – | `410 gone`: Mobile mode is removed (ORCH-2836); nothing is stored. See **Mobile mode** |
 | POST | `/v1/phone/transcribe` | Body = the audio bytes, `Content-Type: audio/m4a` (also `audio/wav`, `audio/webm`), max 10 MB / 2 min, optional `?language=de` (`de`, `en`, `de-CH`, …; else the language is detected, or `de-CH` when the phone's `swiss_german` setting is on: Deepgram nova-3 with `language=de-CH`) | `200 {text, language, duration}` (`duration` in seconds). `503 transcription_off` when the admin set neither our transcription service nor a Deepgram key (the app then uses on-device speech), `502 transcription_failed` when the service in use (ours when set up, else Deepgram) fails or is unreachable; with ours set up there is no fallback to Deepgram, `429 rate_limited` after 30 calls a minute per phone, `413 too_large`, `422 invalid` (type, empty, language) |
 | POST | `/v1/phone/signout` | – | `204`. Deletes the token and the push registration; the old token gets `401` from now on |
 | GET | `/v1/phone/speech/<message_id>` | optional `?lang=de\|en` | `200` `audio/mpeg`: the text read aloud (see Speech). `404` unless the message is a text to this phone or to `phones` from a workspace on its list (the `/v1/phone/messages` filter) **and** (it has `body.speak` and the phone's `speak` setting is not `never`, or the setting is `always`). Empty spoken text → `404`. `?lang` other than `de`/`en` → `422 invalid`. `402 tts_cap_reached`, `503 tts_off`, `502 tts_failed` |
@@ -373,47 +374,9 @@ rule at runtime (no one deletes anything by hand):
 
 ## Mobile mode
 
-> **Removed at the cut-over** (message-standard.md §12.8, D3): every item goes to all devices; the person mutes on
-> the phone. The heartbeat's `mobile_mode`, the `control` message and the phone's Mobile mode routes go with it.
-
-Shapes: `phone-api.schema.json` (`heartbeat_request`, `mobile_mode`, `control_request`), `message.schema.json` (`control`). Test vector:
-`vectors/mobile-mode-v1.json`. Mobile mode = the person left the desk: the workspace keeps its computer awake and sends every question to the
-phone. The relay only stores the flag, shows it to phones, pushes three kinds of news and carries one phone request back.
-
-**Heartbeat (`POST /v1/heartbeat`, workspace auth).** The workspace sends `{mobile_mode: {on, since, ends_at, machine, ended?}}`
-at least every 60 s while Mobile mode is on, and once when it changes (also when it turns off). `on` is required (bool). While `on` is
-true: `since` and `ends_at` are UTC times (`ends_at` = when the lease runs out), `machine` is a display name of the computer, one line of
-plain text, 1 to 60 characters, NFC, same character rule as `update.title` / the `PATCH /v1/me` description (letters, marks, numbers, punctuation, symbols, spaces; no control, bidi, zero-width or other format characters; schema `machine_name`; 422 otherwise), `ended` is not allowed. While `on` is false: `since`, `ends_at` and
-`machine` must be `null` or left out; `ended` (optional) says why: `off` (someone turned it off), `lease` (the time ran out) or `restart`
-(the computer restarted). A bad body → `422 invalid`. The relay keeps one value per workspace (the last one) and replaces it as a
-whole. A workspace that never sent a heartbeat is `{on: false}`. Any authenticated call of the workspace counts as "heard from it"
-(`last_seen`), the heartbeat is the only call that changes the flag.
-
-Expired leases are immediately shown as off; the next sweep clears the stored flag and sends `mobile_mode_ended` with `ended: lease`, instead of an unreachable push.
-Heartbeats per workspace per rolling minute: at most 6 that repeat the current on/off state, at most 20 that change it, and at most 30 in all (counted right after auth, before the body is read); beyond that `429 rate_limited`; `mobile_mode_ended` pushes have a ten-minute per-workspace cooldown (off transitions are still stored).
-
-**Phones see it:** `GET /v1/phone/workspaces` items carry `mobile_mode: {on, since, ends_at, machine}` (all `null` but `on: false` when off).
-The phone's own mute still wins: a muted phone gets no push below and shows "muted, but <machine> is in Mobile mode".
-
-**Pushes** (APNs, to every paired phone that has the workspace on its list and has **not** muted it; a muted phone gets none, a phone
-that is not paired with the workspace never gets one). Payload: `{"aps": {"alert": {"title": "<workspace name>", "body": "<text>"}, "sound": "default"},
-"workspace": "ws_…", "type": "mobile_mode", "kind": "<kind>"}` with no `message_id` / `text_id`; tapping opens the workspace.
-
-| `kind` | When | Body text |
-|---|---|---|
-| `mobile_mode_unreachable` | Mobile mode is on and the relay has not heard from the workspace for 5 minutes. Once per outage | "Can't reach <machine>. Your answers wait until it is back." |
-| `mobile_mode_back` | the workspace is heard from again (a heartbeat with `on: true`) after `mobile_mode_unreachable` | "<machine> is back." |
-| `mobile_mode_ended` | a heartbeat with `on: false` after one with `on: true` (also right after `mobile_mode_unreachable`) | `ended: lease` "Mobile mode ended: the time ran out.", `restart` "Mobile mode ended: the computer restarted.", otherwise "Mobile mode was turned off." |
-
-`<machine>` = the last `machine`, else the workspace name. The relay checks for silent workspaces every 60 s. A heartbeat with
-`on: false` for a workspace that was already off pushes nothing. Turning on pushes nothing (the person just did it).
-
-**Turn off from the phone (`POST /v1/phone/control`).** `control: "mobile_mode_off"` is the only value. The relay builds the message
-(`type: "control"`, `from` = the authenticated phone, `to` = the workspace) only for a workspace on that phone's list; the workspace
-cannot post this type and the phone cannot set `from`. It reaches the workspace through its normal inbox. **The workspace must act on it
-only when** `from` is a phone id in the `phones` list of its last `GET /v1/refresh` (the phone is still paired), **and** `created_at` is at
-most 10 minutes old (an old request is acked and ignored, so a stale "off" cannot end a later Mobile mode). It then turns Mobile mode off, acks the
-message, and sends a heartbeat with `on: false, ended: "off"`. The relay does not know whether the workspace obeyed.
+> **Removed** (ORCH-2836, message-standard.md §12.8, D3): every item goes to all devices; the person mutes on the
+> phone. `POST /v1/heartbeat` and `POST /v1/phone/control` answer `410 gone`, the sweep and its pushes are gone, and
+> phone workspace cards no longer carry `mobile_mode`. The stored columns stay (forward-only).
 
 ## Phone app v3 (messenger)
 
@@ -718,8 +681,11 @@ and `"key"`. The phone only displays the key; `ticket` stays the reference.
 Pushes go to the phones the message is for: `phones` = every paired phone with the sender on its list, `ph_…` = that phone.
 **Muted:** no push to a phone while ANY of these is active (`"forever"` or a time in the future; a past time is off): its **mute all** (`mute_all_until`, every push of any kind, Mobile-mode pushes included), its mute of the **sending workspace** (`muted_until`), or its mute of the **group** named in the message's `body.group` or `body.group_ref` (`PATCH /v1/phone/groups/…`, matched on host AND id). The message is stored and listed as usual; only the push is skipped. The phone computes durations in local time and sends UTC ("1 hour", "Until tomorrow 8:00", "Until I turn it back on" = `"forever"`). A group mute also silences that group's approval questions (`group_ref`; the owner's mute choice, no exemption). Mute all covers every APNs push the relay sends (texts, questions, Mobile-mode pushes); refresh hints are not APNs pushes and are unaffected. When a workspace leaves a phone's list (phone `DELETE`, admin untick or delete) that phone's group mutes of that host are deleted (they free the cap and do not come back on a re-invitation); `muted_until: null` for such a host still answers `200`. Signout and phone removal delete mute all and all group mutes. vectors/mute-v1.json.
 
-Admin prompt for a workspace (shown once): `orch addon add relay --yes` then `orch relay connect https://relay.severin.io --workspace ws_… --token orn_…`
-(+ the `onboarding.sh/.ps1` line for machines without orch). `connect` runs `orch init` if needed, checks `/v1/whoami`,
+Admin prompt for a workspace (shown once): `orch addon add relay --yes` then `orch relay connect https://relay.severin.io --workspace ws_…`,
+which asks for the token `orn_…` (hidden typing) or reads it from standard input; the text gives the token on its own
+line and never on a command line (ORCH-2748: shell history, the process list). `orch relay connect --paste` reads the
+whole text from standard input and finds address, workspace and token itself (the dashboard's paste box uses it)
+(+ the `onboarding.sh/.ps1` line for machines without orch; it asks for the same token, or reads `ORCH_RELAY_TOKEN`). `connect` runs `orch init` if needed, checks `/v1/whoami`,
 writes the relay record (url, workspace, token) into the guarded orch home with a `relay.connect` proof (human-proof.md;
 the token is stored nowhere else) and `.orch/secrets/relay.json` with url and workspace only, copies the `orch-relay` skill (shipped inside the CLI), adds the AGENTS.md block, then runs `orch relay refresh`.
 
@@ -947,6 +913,10 @@ Contract: message-standard.md §12 (owner 2 Dec 2026). Model and cases: `validat
 **Sending (workspaces).** `POST /v1/messages` takes `to` = `ws_…`, `person` or the chat id (equal to `chat`). The
 relay stores the row once and fans it out as a read view (§12.1, §12.2). A message from any sender that carries
 `relay` or `via` → `422 invalid` before any other check.
+
+**Push (ORCH-2836).** A message or request to `person` or a chat is pushed to every phone that reaches the sending
+workspace, with the summary alone (§4.6) and the same rules as before (mutes, the text budget, quiet update kinds);
+a `state` is never pushed (§6.1). A `state` `grant` to `person` is recorded, so a device may take that Always back.
 
 | Method | Path | Request | Response |
 |---|---|---|---|

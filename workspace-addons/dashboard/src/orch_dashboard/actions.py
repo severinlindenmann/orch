@@ -24,7 +24,7 @@ from . import people, runfiles
 from .data import forget_static, publish_connected, run_orch
 from .look import LOOK_OPS
 from .look import forget as look_forget
-from .mobile import MOBILE_OPS, MOBILE_REQUIRED_ADDONS
+from .mobile import MOBILE_OPS, MOBILE_REQUIRED_ADDONS, MOBILE_STDIN_OPS
 
 _run = subprocess.run  # tests patch this name, never the global subprocess.run (other threads use that)
 try:
@@ -2079,6 +2079,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         return app_env_set(root, orch_bin, args, session)
     if op == "link.connect":  # the admin's whole text, pasted on the Publish page: on stdin only (RP2)
         return publish_connect(root, orch_bin, args, session)
+    if op in MOBILE_STDIN_OPS:  # a pasted text that carries a token: on stdin only, like publish (ORCH-2748)
+        return MOBILE_STDIN_OPS[op](root, orch_bin, args, session)
     if op in ("person.set", "person.add"):  # "You: <name>": a name only, kept here, nothing runs
         if not isinstance(args, dict):
             raise BadRequest("The arguments must be an object.")
@@ -2532,24 +2534,32 @@ def app_env_set(root: Path, orch_bin: str | None, args, session: bool) -> tuple[
 PUBLISH_PASTE_MAX = 8192
 
 
+# The other paste box in Settings (mobile.py) takes the same road since ORCH-2748: before, its token went into an
+# argv and so into the process list.
 def publish_connect(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:
+    return paste_connect(root, orch_bin, args, session, "publish", "text")
+
+
+def paste_connect(
+    root: Path, orch_bin: str | None, args, session: bool, service: str, field: str
+) -> tuple[int, str, dict | None]:
     if not isinstance(args, dict):
         raise BadRequest("The arguments must be an object.")
-    _only(args, ("text",))
+    _only(args, (field,))
     if not session:
         raise NeedsPerson(SIGNIN)
-    text = args.get("text")
+    text = args.get(field)
     if not isinstance(text, str) or not text.strip():
         raise BadRequest("Paste the text from your admin first.")
     if len(text) > PUBLISH_PASTE_MAX or "\x00" in text:
         raise BadRequest("That text is too long. Paste only the text your admin sent you.")
     if not orch_bin:
         raise Unavailable("The orch command is not available here.")
-    if not _addon_is_on(root, orch_bin, "publish"):
+    if service == "publish" and not _addon_is_on(root, orch_bin, "publish"):
         raise BadRequest("That add-on is not on in this workspace.")
     try:
         r = _run(
-            [*argv0(orch_bin), "publish", "connect", "--paste", "--by", actor(root), "--json"],
+            [*argv0(orch_bin), service, "connect", "--paste", "--by", actor(root), "--json"],
             check=False,
             cwd=root,
             capture_output=True,

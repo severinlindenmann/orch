@@ -201,9 +201,16 @@ def add_parsers(sub, common) -> None:
         dest="sub", required=True
     )
     x = rel.add_parser("connect", parents=[common], help="connect this folder to a relay")
-    x.add_argument("url")
-    x.add_argument("--workspace", required=True)
-    x.add_argument("--token", required=True)
+    x.add_argument("url", nargs="?")
+    x.add_argument("--workspace")
+    # ORCH-2748: the token is asked for (hidden) or read from standard input, never needed on the command line
+    # (shell history, the process list). --token still works for old scripts but is not shown.
+    x.add_argument("--token", help=argparse.SUPPRESS)
+    x.add_argument(
+        "--paste",
+        action="store_true",
+        help="read the whole text from your admin on standard input; orch finds the connect line itself",
+    )
     _add_invite(rel, common, "relay").add_argument("--group", help="the group it joins (id or name)")
     rel.add_parser("whoami", parents=[common], help="show who you are and which phones are paired")
     rel.add_parser("status", parents=[common], help="is this folder connected to a relay, and does it answer")
@@ -216,7 +223,6 @@ def add_parsers(sub, common) -> None:
     rel.add_parser(
         "needs", parents=[common], help="Home lines: a new contact your admin connected (no network)"
     )
-    _add_mobile(rel, common)
     _add_profile(rel)
     _add_contacts(rel, common)
     x = rel.add_parser("inbox", parents=[common], help="pull new messages")
@@ -569,6 +575,35 @@ def run_publish(args, root: Path, out) -> None:
         return _run_publish(args, root, out)
 
 
+def _paste_hint() -> None:
+    if term.is_terminal(sys.stdin):
+        print(
+            "Paste the text from your admin, then press Ctrl+D (Ctrl+Z, then Enter, on Windows).",
+            file=sys.stderr,
+        )
+
+
+def _read_token() -> str:
+    """The relay token without the command line (ORCH-2748): asked for with hidden typing at a terminal,
+    else the first line on standard input (a script: `orch relay connect … < token.txt`). The hint never
+    suggests a command line that holds the token (shell history, an agent's command log)."""
+    if term.is_terminal(sys.stdin):
+        try:
+            token = getpass.getpass("Workspace token from your admin (typing stays hidden): ")
+        except (EOFError, KeyboardInterrupt):
+            token = ""
+    else:
+        text = sys.stdin.read() if sys.stdin else ""
+        token = next((ln for ln in text.splitlines() if ln.strip()), "")
+    token = token.strip().strip("`'\"")
+    if not token:
+        raise Refused(
+            "No token given. Run it again and paste the token when asked, or save the admin's whole text "
+            "as relay.txt and run: orch relay connect --paste < relay.txt"
+        )
+    return token
+
+
 def _run_publish(args, root: Path, out) -> None:
     sub = args.sub
     args._root = root
@@ -580,11 +615,7 @@ def _run_publish(args, root: Path, out) -> None:
         out(args, r, _invite_text(r, "publish server"))
     elif sub == "connect":
         if args.paste:
-            if term.is_terminal(sys.stdin):
-                print(
-                    "Paste the text from your admin, then press Ctrl+D (Ctrl+Z, then Enter, on Windows).",
-                    file=sys.stderr,
-                )
+            _paste_hint()
             args.url, args.workspace, args.token = publish.parse_connect_text(sys.stdin.read())
         elif not (args.url and args.workspace and args.token):
             raise Refused(
@@ -840,25 +871,6 @@ def run_unsigned_switch(args, root: Path, out) -> None:
     )
 
 
-MOBILE_GONE = (
-    "Mobile mode is gone: every question and result goes to all your devices (phones and the browser app). "
-    "To get fewer, mute this workspace on the phone."
-)
-
-
-def _add_mobile(rel, common) -> None:
-    """`orch relay mobile …` from before ORCH-2833: kept hidden, so an old script or skill hears what
-    changed."""
-    x = rel.add_parser("mobile", parents=[common], help=argparse.SUPPRESS)
-    x.add_argument("rest", nargs=argparse.REMAINDER)
-
-
-def run_mobile(args, root: Path, out) -> None:
-    if "--json" in (getattr(args, "rest", None) or []):
-        args.json = True
-    out(args, {"mobile_mode": "removed"}, MOBILE_GONE)
-
-
 def _problem(args, root: Path, out) -> None:
     from orch import relay_problems as rp
 
@@ -919,8 +931,6 @@ def _run_relay(args, root: Path, out) -> None:
     args._root = root
     if sub == "profile":
         return _run_profile(args, relay, out)
-    if sub == "mobile":
-        return run_mobile(args, root, out)
     t = getattr(args, "ticket", None)
     dry = bool(getattr(args, "dry_run", False))
     if (
@@ -937,6 +947,16 @@ def _run_relay(args, root: Path, out) -> None:
         r = relay.invite(root, args.name, args.folder, args.group, args.admin_url, _admin_token("relay"))
         out(args, r, _invite_text(r, "relay"))
     elif sub == "connect":
+        if args.paste:
+            _paste_hint()
+            args.url, args.workspace, args.token = publish.parse_connect_text(sys.stdin.read(), "relay")
+        elif not (args.url and args.workspace):
+            raise Refused(
+                "To connect, give the address and --workspace from your admin "
+                "(orch asks for the token), or paste the admin's whole text with: orch relay connect --paste"
+            )
+        elif not args.token:
+            args.token = _read_token()
         cardtext.server_address(args.url)  # refuses a URL with a name or password in it
         who, line = relay.connect(root, args.url, args.workspace, args.token)
         out(

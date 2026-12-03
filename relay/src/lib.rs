@@ -10,7 +10,6 @@ pub mod groups;
 pub mod idle;
 pub mod listen;
 pub mod look;
-pub mod mobile;
 pub mod msgsig;
 pub mod msgv2;
 pub mod msgv2_api;

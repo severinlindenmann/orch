@@ -130,6 +130,8 @@ cmd_setup() {
         *) shift ;;
       esac
     done
+    # the admin's text gives the token on its own line, not on the connect line (ORCH-2748)
+    [ -n "$TOKEN" ] || TOKEN="$(grep -o 'orn_[A-Za-z0-9_-]*' "$PROMPT_FILE" | head -n 1 || true)"
   elif [ "$TOKEN_FILE" = "-" ]; then
     IFS= read -r TOKEN || true
     TOKEN="$(printf '%s' "$TOKEN" | tr -d '\r\n ')"
@@ -180,7 +182,7 @@ cmd_setup() {
     echo "Already connected to the relay."
   else
     echo "Connecting to the relay ..."
-    orch_demo relay connect "$RELAY" --workspace "$WS" --token "$TOKEN" >/dev/null \
+    printf '%s\n' "$TOKEN" | orch_demo relay connect "$RELAY" --workspace "$WS" >/dev/null \
       || die "Could not connect to the relay."
   fi
   TOKEN=""

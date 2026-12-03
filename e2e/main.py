@@ -291,6 +291,13 @@ KNOWN = [
 ]
 
 
+# ORCH-2836 (cut-over part 1): these read the old phone views (/v1/phone/questions|items|updates|messages). Since the
+# relay always fans out, a workspace sends once to `person` and a phone reads /v1/feed, so the old views get nothing
+# new; the views and these scenarios go with part 2 of the cut-over (ported to the feed). MSG-D, MSG-E, MSG-H and
+# MSG-I to MSG-K cover the same flows on the feed now. Delete a line when its scenario is ported.
+OLD_PHONE_VIEW = {"R15", "F1", "M2", "M3", "V2-M1", "V3-P1", "V3-P2", "V3-P3", "V3-P8", "V3-P9", "V3-P10", "AG-F1", "AG-W5"}
+
+
 def run_scenarios(e: E, ids: list[str], out_md: Path) -> dict:
     results = {}
     lines = []
@@ -300,6 +307,8 @@ def run_scenarios(e: E, ids: list[str], out_md: Path) -> dict:
         try:
             if sc["local_only"] and e.mode != "local":
                 raise Skip("local mode only")
+            if sid in OLD_PHONE_VIEW:
+                raise Skip("reads the old phone views: to be ported to /v1/feed (ORCH-2836 part 2)")
             note = sc["fn"](e)
             status, reason = "PASS", note or ""
         except Skip as s:
@@ -344,7 +353,7 @@ def main() -> int:
     ap.add_argument("--repo", required=True)
     ap.add_argument("--bins", default="")
     a = ap.parse_args()
-    import scenarios_ws, scenarios_addons, scenarios_pub, scenarios_rel, scenarios_misc, scenarios_v2, scenarios_phone_v3, scenarios_sim, scenarios_look, scenarios_sync, scenarios_factory, scenarios_lessons, scenarios_services, scenarios_usage, scenarios_queue, scenarios_people, scenarios_msgsig, scenarios_w2w  # noqa: F401,E401
+    import scenarios_ws, scenarios_addons, scenarios_pub, scenarios_rel, scenarios_misc, scenarios_v2, scenarios_phone_v3, scenarios_sim, scenarios_look, scenarios_sync, scenarios_factory, scenarios_lessons, scenarios_services, scenarios_usage, scenarios_queue, scenarios_people, scenarios_msgsig, scenarios_w2w, scenarios_fanout  # noqa: F401,E401
 
     ids = parts.select(a.what, REGISTRY, SMOKE, SMOKE_OFFLINE)
     for s in ids:

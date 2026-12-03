@@ -84,9 +84,19 @@ async fn admin_add_workspace_prompt_token_stored_hashed() {
     assert!(token.starts_with("orn_") && token.len() == 47);
     let p = v["prompt"].as_str().unwrap();
     assert!(p.contains("orch addon add relay --yes\n  orch relay connect"));
-    assert!(p.contains(&format!(
-        "orch relay connect https://relay.test --workspace {id} --token {token}"
-    )));
+    let connect = format!("orch relay connect https://relay.test --workspace {id}\n");
+    assert!(p.contains(&connect));
+    // ORCH-2748: the token is in the text, but never as an argument of a command line
+    assert!(p.contains(&format!("When it asks for the token, paste: {token}\n")));
+    assert!(!p.contains("--token") && !p.contains("-Token"));
+    // no suggested command holds the token, not even piped in (shell history, an agent's command log)
+    let with_token: Vec<&str> = p.lines().filter(|l| l.contains(token)).collect();
+    assert_eq!(
+        with_token,
+        [format!("When it asks for the token, paste: {token}")]
+    );
+    assert!(!p.contains("printf"));
+    assert!(p.contains("orch relay connect --paste < relay.txt"));
     assert!(p.contains("onboarding.sh") && p.contains("onboarding.ps1"));
     let hash: String = t
         .app
@@ -261,6 +271,11 @@ async fn admin_onboarding_scripts_are_served() {
         .await
         .unwrap();
     assert!(ps.contains("orch relay connect") && !ps.contains("__RELAY_URL__"));
+    // ORCH-2748: both scripts hand the token to orch on standard input, never as an argument
+    assert!(sh.contains("printf '%s\\n' \"$TOKEN\" | orch relay connect"));
+    assert!(!sh.contains("--token \"$TOKEN\""));
+    assert!(ps.contains("$Token | orch relay connect"));
+    assert!(!ps.contains("--token $Token"));
     assert!(ps.contains("orch addon add relay --yes"));
 }
 

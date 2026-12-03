@@ -13,6 +13,10 @@ pub type Set = BTreeSet<String>;
 
 const RUN: [&str; 3] = ["started", "finished", "failed"];
 
+/// What this relay serves beyond the base API (relay-api.md "What the relay serves"): §12 fan-out, sent in
+/// `GET /v1/whoami` and `GET /v1/refresh`. Always on since the cut-over (ORCH-2836): there is no switch.
+pub const SERVES: [&str; 1] = ["fanout"];
+
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }

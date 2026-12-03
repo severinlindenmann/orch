@@ -176,27 +176,15 @@ def _contact_withdraw(a):
     return ["relay", "contacts", "withdraw"], [], [_contact_peer(a.get("peer"))]
 
 
-# The line the relay's admin page gives ("orch relay connect <url> --workspace ws_… --token orn_…"), pasted into
-# Settings instead of a terminal (ORCH-1693). The admin's whole text may be pasted (RP1): the first line of that
-# exact shape is found in it and used, nothing else in the text is read or sent anywhere.
-RELAY_LINE = re.compile(
-    r"(?<![^\s`'\"])(?:orch\s+relay\s+connect\s+)?(https?://[^\s\"'<>`]+)\s+--workspace\s+(ws_[A-Za-z0-9]{4,40})\s+--token\s+(orn_[A-Za-z0-9_-]{16,200})(?![^\s`'\"])"
-)
-OTHER_CONNECT = re.compile(r"orch\s+(?!relay\b)[a-z-]+\s+connect\s+$")
+# Settings > Relay paste box (ORCH-1693): the admin's whole text goes on stdin to `orch relay connect --paste`,
+# the same path as the terminal (ORCH-2748: the token is never in an argv, so never in the process list).
+def _relay_connect(root, orch_bin, args, session):
+    return _actions().paste_connect(root, orch_bin, args, session, "relay", "line")
 
 
-def _relay_connect(a):
-    _actions()._only(a, ("line",))
-    line = a.get("line")
-    m = RELAY_LINE.search(line) if isinstance(line, str) and len(line) <= 4000 else None
-    if m is not None and OTHER_CONNECT.search(line[: m.start(1)]):
-        m = None  # the line of another add-on (orch publish connect ...) never connects the relay
-    if m is None:
-        raise _bad(
-            "I can't find the connect line in that text. Copy the whole text from your admin again and paste it here."
-        )
-    url, ws, token = m.groups()
-    return ["relay", "connect", url], ["--workspace", ws, "--token", token], []
+MOBILE_STDIN_OPS = {
+    "relay.connect": _relay_connect,
+}
 
 
 MOBILE_OPS = {
@@ -210,7 +198,6 @@ MOBILE_OPS = {
     "contact.accept": _contact_accept,  # the Contacts block (ORCH-1203)
     "contact.withdraw": _contact_withdraw,
     "contact.take_back": _contact_take_back,  # chat info: Take back an Always (ORCH-2538)
-    "relay.connect": _relay_connect,  # Settings > Relay paste (ORCH-1693)
 }
 
 

@@ -194,7 +194,8 @@ def test_allow_once_on_the_phone_starts_it_and_the_state_goes_back(proj, run, co
     assert made["title"] == "From your phone iPhone: Check the winter routes"
     assert _rec(proj, cmd)["state"] == "started"
     commands.sync(proj)
-    assert _values(conn, cmd) == ["open", "started"]
+    # the step it passed between two passes is told first: the relay folds one step at a time (§12.4)
+    assert _values(conn, cmd) == ["open", "allowed", "started"]
     # once: a second command asks again
     again = command("m_cmdstart0000003b")
     _pull(proj, conn, again)
@@ -446,3 +447,113 @@ def test_more_on_the_phone_can_give_the_whole_workspace(proj, run, conn):  # noq
     make = command("m_cmdmake00000013c", sub="make_ticket")
     _pull(proj, conn, make)
     assert _rec(proj, make)["state"] == "waiting"
+
+
+def test_a_run_under_an_always_tells_every_step_in_order(proj, run, conn):  # noqa: F811
+    """ORCH-2836 (found by MSG-H on the one feed): an Always lets a command go received -> allowed -> started
+    before the next pass. The devices never heard `allowed`, and the relay refuses a jump from open to started
+    (409, and the phones then hear nothing for an hour): so the steps go in order, each with a higher rev."""
+    cmd = command("m_cmdstart0000009a")
+    _pull(proj, conn, cmd)
+    _pull(proj, conn, decision("m_decide000000009a", cmd, "always"))
+    tid = json.loads(run("relay", "done", cmd["id"], "--json")[1])["ticket"]
+    commands.sync(proj)
+    nxt = command("m_cmdstart0000009b")
+    _pull(proj, conn, nxt)
+    assert _rec(proj, nxt)["state"] == "allowed"
+    tid2 = json.loads(run("relay", "done", nxt["id"], "--json")[1])["ticket"]
+    tickets.apply_op(proj, tid2, lambda tk: tk.__setitem__("status", "done"), by=tickets.SYSTEM)
+    commands.sync(proj)
+    assert tid and _values(conn, nxt) == ["allowed", "started", "finished"]
+    revs = [m["state"]["rev"] for m in _states(conn) if m["state"]["of"] == nxt["id"]]
+    assert revs == sorted(revs) and len(set(revs)) == 3
+    commands.sync(proj)
+    assert _values(conn, nxt) == ["allowed", "started", "finished"]  # told once
+
+
+def test_a_step_the_relay_settled_is_not_told_again(proj, run, conn):  # noqa: F811
+    """A device decided on the relay's feed (§12.3): the relay holds `allowed` already, so the workspace tells
+    only what came after it (re-telling `allowed` could meet the relay's rev and stall every later state)."""
+    from test_onesend import _relay_state
+
+    cmd = command("m_cmdstart000000aa")
+    _pull(proj, conn, cmd)
+    commands.sync(proj)
+    chatstate.apply(proj, _relay_state(cmd["id"], "allowed", 2, where="browser"))
+    _pull(proj, conn, decision("m_decide00000000aa", cmd, "allow_once"))
+    run("relay", "done", cmd["id"], "--json")
+    assert _rec(proj, cmd)["state"] == "started"
+    commands.sync(proj)
+    assert _values(conn, cmd) == ["open", "started"]
+
+
+def _conflict(status=409):
+    e = tickets.Refused("The relay has a newer state of this item (rev 1). Send yours with a higher rev.")
+    e.status = status
+    return e
+
+
+def test_a_state_behind_the_relay_goes_again_above_it_and_nothing_goes_quiet(proj, run, conn, monkeypatch):  # noqa: F811
+    """ORCH-2836 (MSG-J red after MSG-H in one run): a device settled a command on the relay before this pass
+    read it, so the relay refused the workspace's state with 409. That used to stop every state for an hour,
+    the owner's confirmation of the next command too. Now the same state goes once more, above the relay's
+    rev, and nothing waits."""
+    from orch import onesend
+
+    cmd = command("m_cmdstart000000ca")
+    _pull(proj, conn, cmd)
+    real, calls = onesend.send, []
+
+    def once_behind(root, m):
+        calls.append(m["id"])
+        if len(calls) == 1:
+            raise _conflict()
+        return real(root, m)
+
+    monkeypatch.setattr(onesend, "send", once_behind)
+    commands.sync(proj)
+    assert len(calls) == 2 and calls[0] != calls[1]  # a new message: it takes a rev above the one refused
+    assert _values(conn, cmd) == ["open"]
+    d = json.loads(commands._path(proj).read_text())
+    assert not d.get("quiet_until") and _rec(proj, cmd)["told"] == _rec(proj, cmd)["rev"]
+    # the next command's state is told at once (no back-off)
+    monkeypatch.setattr(onesend, "send", real)
+    nxt = command("m_cmdstart000000cb")
+    _pull(proj, conn, nxt)
+    commands.sync(proj)
+    assert _values(conn, nxt) == ["open"]
+
+
+def test_a_state_always_behind_stops_after_a_few_passes_and_holds_up_no_other(proj, run, conn, monkeypatch):  # noqa: F811
+    from orch import onesend
+
+    stuck, other = command("m_cmdstart000000da"), command("m_cmdstart000000db")
+    _pull(proj, conn, stuck, other)
+    real, tries = onesend.send, []
+
+    def behind(root, m):
+        if m["state"]["of"] == stuck["id"]:
+            tries.append(m["id"])
+            raise _conflict()
+        return real(root, m)
+
+    monkeypatch.setattr(onesend, "send", behind)
+    for _ in range(commands.BEHIND_MAX + 2):
+        commands.sync(proj)
+    assert _values(conn, other) == ["open"] and _values(conn, stuck) == []
+    assert len(tries) == 2 * commands.BEHIND_MAX  # the state + one lifted try per pass
+    assert not json.loads(commands._path(proj).read_text()).get("quiet_until")
+
+
+def test_a_refusal_that_is_not_409_still_backs_off(proj, run, conn, monkeypatch):  # noqa: F811
+    from orch import onesend
+
+    cmd = command("m_cmdstart000000ea")
+    _pull(proj, conn, cmd)
+
+    def old_relay(root, m):
+        raise _conflict(422)
+
+    monkeypatch.setattr(onesend, "send", old_relay)
+    commands.sync(proj)
+    assert json.loads(commands._path(proj).read_text()).get("quiet_until")
