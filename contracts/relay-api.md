@@ -376,47 +376,7 @@ rule at runtime (no one deletes anything by hand):
 
 > **Removed** (ORCH-2836, message-standard.md §12.8, D3): every item goes to all devices; the person mutes on the
 > phone. `POST /v1/heartbeat` and `POST /v1/phone/control` answer `410 gone`, the sweep and its pushes are gone, and
-> phone workspace cards no longer carry `mobile_mode`. The stored columns stay (forward-only). What follows is
-> history only.
-
-Shapes: `phone-api.schema.json` (`heartbeat_request`, `mobile_mode`, `control_request`), `message.schema.json` (`control`). Test vector:
-`vectors/mobile-mode-v1.json`. Mobile mode = the person left the desk: the workspace keeps its computer awake and sends every question to the
-phone. The relay only stores the flag, shows it to phones, pushes three kinds of news and carries one phone request back.
-
-**Heartbeat (`POST /v1/heartbeat`, workspace auth).** The workspace sends `{mobile_mode: {on, since, ends_at, machine, ended?}}`
-at least every 60 s while Mobile mode is on, and once when it changes (also when it turns off). `on` is required (bool). While `on` is
-true: `since` and `ends_at` are UTC times (`ends_at` = when the lease runs out), `machine` is a display name of the computer, one line of
-plain text, 1 to 60 characters, NFC, same character rule as `update.title` / the `PATCH /v1/me` description (letters, marks, numbers, punctuation, symbols, spaces; no control, bidi, zero-width or other format characters; schema `machine_name`; 422 otherwise), `ended` is not allowed. While `on` is false: `since`, `ends_at` and
-`machine` must be `null` or left out; `ended` (optional) says why: `off` (someone turned it off), `lease` (the time ran out) or `restart`
-(the computer restarted). A bad body → `422 invalid`. The relay keeps one value per workspace (the last one) and replaces it as a
-whole. A workspace that never sent a heartbeat is `{on: false}`. Any authenticated call of the workspace counts as "heard from it"
-(`last_seen`), the heartbeat is the only call that changes the flag.
-
-Expired leases are immediately shown as off; the next sweep clears the stored flag and sends `mobile_mode_ended` with `ended: lease`, instead of an unreachable push.
-Heartbeats per workspace per rolling minute: at most 6 that repeat the current on/off state, at most 20 that change it, and at most 30 in all (counted right after auth, before the body is read); beyond that `429 rate_limited`; `mobile_mode_ended` pushes have a ten-minute per-workspace cooldown (off transitions are still stored).
-
-**Phones see it:** `GET /v1/phone/workspaces` items carry `mobile_mode: {on, since, ends_at, machine}` (all `null` but `on: false` when off).
-The phone's own mute still wins: a muted phone gets no push below and shows "muted, but <machine> is in Mobile mode".
-
-**Pushes** (APNs, to every paired phone that has the workspace on its list and has **not** muted it; a muted phone gets none, a phone
-that is not paired with the workspace never gets one). Payload: `{"aps": {"alert": {"title": "<workspace name>", "body": "<text>"}, "sound": "default"},
-"workspace": "ws_…", "type": "mobile_mode", "kind": "<kind>"}` with no `message_id` / `text_id`; tapping opens the workspace.
-
-| `kind` | When | Body text |
-|---|---|---|
-| `mobile_mode_unreachable` | Mobile mode is on and the relay has not heard from the workspace for 5 minutes. Once per outage | "Can't reach <machine>. Your answers wait until it is back." |
-| `mobile_mode_back` | the workspace is heard from again (a heartbeat with `on: true`) after `mobile_mode_unreachable` | "<machine> is back." |
-| `mobile_mode_ended` | a heartbeat with `on: false` after one with `on: true` (also right after `mobile_mode_unreachable`) | `ended: lease` "Mobile mode ended: the time ran out.", `restart` "Mobile mode ended: the computer restarted.", otherwise "Mobile mode was turned off." |
-
-`<machine>` = the last `machine`, else the workspace name. The relay checks for silent workspaces every 60 s. A heartbeat with
-`on: false` for a workspace that was already off pushes nothing. Turning on pushes nothing (the person just did it).
-
-**Turn off from the phone (`POST /v1/phone/control`).** `control: "mobile_mode_off"` is the only value. The relay builds the message
-(`type: "control"`, `from` = the authenticated phone, `to` = the workspace) only for a workspace on that phone's list; the workspace
-cannot post this type and the phone cannot set `from`. It reaches the workspace through its normal inbox. **The workspace must act on it
-only when** `from` is a phone id in the `phones` list of its last `GET /v1/refresh` (the phone is still paired), **and** `created_at` is at
-most 10 minutes old (an old request is acked and ignored, so a stale "off" cannot end a later Mobile mode). It then turns Mobile mode off, acks the
-message, and sends a heartbeat with `on: false, ended: "off"`. The relay does not know whether the workspace obeyed.
+> phone workspace cards no longer carry `mobile_mode`. The stored columns stay (forward-only).
 
 ## Phone app v3 (messenger)
 
