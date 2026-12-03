@@ -461,9 +461,8 @@ def start_helper(root: Path, tid: str) -> dict:
     Raises what runs.start raises (busy, paused, no agent: the ticket waits in line)."""
     from orch import adapters
 
-    return runs.start(
-        root, tid, BY, priority="high", agent=adapters.security_review_agent(root), model=adapters.SECURITY_REVIEW_MODEL
-    )
+    agent = adapters.security_review_agent(root)
+    return runs.start(root, tid, BY, priority="high", agent=agent, model=adapters.SECURITY_REVIEW_MODEL)
 
 
 def _start(w, sec: dict, role: str, pr: dict, hits: list[str], window: str, since: str | None = None) -> str:

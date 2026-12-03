@@ -978,8 +978,8 @@ def folder_switches() -> dict[str, dict]:
     return out
 
 
-# ORCH-2950 (owner, 3 Dec): the security review helper runs on this tool with this model, named at the start so
-# the Usage add-on cannot move it to another tool.
+# ORCH-2950 (owner, 3 Dec): the security review helper runs on this tool with this model, named at the
+# start so the Usage add-on cannot move it to another tool.
 SECURITY_REVIEW_AGENT = "claude"
 SECURITY_REVIEW_MODEL = "opus"
 
