@@ -457,8 +457,8 @@ def send(root: Path, m: dict) -> dict:
     from orch import relay
 
     out = wire(root, m) if is_device_target(m.get("to")) else _ready(root, m)
-    relay.scan_outgoing(root, out)
-    relay._api(root, "POST", "/v1/messages", signed(root, out))
+    # scanned as written, then sealed: the envelope's random signature is never read as a secret (ORCH-2973)
+    relay.post_v2(root, out)
     return out
 
 
