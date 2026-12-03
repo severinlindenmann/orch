@@ -531,14 +531,6 @@ iframe.loading{opacity:0}
 .h-slack{background:var(--link-slack)}.h-miro{background:var(--link-miro);color:var(--link-ink-dark)}.h-gsheets{background:var(--link-gsheets)}.h-loom{background:var(--link-loom)}.h-teams{background:var(--link-teams)}
 .h-sharepoint{background:var(--link-sharepoint)}.h-trello{background:var(--link-trello)}.h-dropbox{background:var(--link-dropbox)}
 .h-link{background:var(--surface-3);color:var(--text-muted)}
-/* Phone-mode colours are tokens (--mm-dark-*, --mm-light-*); brand/tests/test_contrast.py checks:
-   Dark banner #e8eaed on #164b43 = 8.21:1.
-   Dark page #e8eaed / muted #9aa3ad on brightest stop #102925 = 12.76:1 / 6.02:1.
-   Light banner #123b35 on #bce9dc = 9.30:1.
-   Light page #123b35 / muted #365e56 on darkest stop #e3f5ef = 10.91:1 / 6.42:1.
-   Opaque banner/button colours preserve these ratios on hover and in the awake warning. */
-body.mobile-mode-on{--mm-page-start:var(--mm-dark-page-start);--mm-page-end:var(--bg);--mm-banner:var(--mm-dark-banner);--mm-ink:var(--mm-dark-ink)}
-:root[data-theme=light] body.mobile-mode-on,body.mobile-mode-on[data-theme=light],body.mobile-mode-on.light{--mm-page-start:var(--mm-light-page-start);--mm-page-end:var(--mm-light-page-end);--mm-banner:var(--mm-light-banner);--mm-ink:var(--mm-light-ink)}
 
 .review-main{min-width:0}
 .review-layout .review-side:has(.review-queue:empty){display:none}
