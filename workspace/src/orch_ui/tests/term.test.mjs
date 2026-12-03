@@ -396,6 +396,24 @@ test('Copy gives the lines without the spaces a program pads them with, wrapped 
   assert.equal(copied.at(-1), 'one\ntwo', 'a selection loses its trailing spaces too');
 });
 
+test('ORCH-2955: a selection copies the same clean text by button, key and the browser copy', async () => {
+  assert.equal(T.cleanSelection('    field names.  \n\n    next line   \n      deeper\n'), 'field names.\n\nnext line\n  deeper');
+  assert.equal(T.cleanSelection('a\n  b'), 'a\n  b', 'no shared indent, nothing cut');
+  const {ui, xt} = live();
+  xt.sel = '   one  \n   two   ';
+  byKey(ui.el, 'term-copy').click();
+  await wait(5);
+  assert.equal(copied.at(-1), 'one\ntwo');
+  assert.equal(xt.keys({type: 'keydown', key: 'c', ctrlKey: true, preventDefault() {}}), false);
+  await wait(5);
+  assert.equal(copied.at(-1), 'one\ntwo', 'Ctrl+C gives the button text');
+  let set = null, stopped = false;
+  const ev = {clipboardData: {setData: (k, v) => { set = [k, v]; }}, preventDefault() { stopped = true; }};
+  (ui.el.listeners.copy || []).forEach(f => f(ev));
+  assert.deepEqual(set, ['text/plain', 'one\ntwo']);
+  assert.ok(stopped);
+});
+
 test('while watching the box follows the newest line and the cursor (ORCH-882)', () => {
   // a 24-row screen at 16 px a row in a box 200 px tall (the pane under a page): the box scrolls so row 23 shows
   assert.equal(T.followTop({cursorRow: 23, lastRow: 20, rowPx: 16, pad: 8, view: 200, height: 400}), 200);
