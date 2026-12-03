@@ -120,9 +120,26 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(f.requests[MockV2.requestId]?.state?.value, "answered")
         // a state before its item is kept for it
         var g = V2Fold()
+        g.apply(V2Message(MockV2.item(of: MockV2.requestId, from: MockRelay.reports, value: "expired", rev: 7, where_: "orch", by: nil))!)
         g.apply(V2Message(MockV2.item(of: MockV2.requestId, from: MockRelay.pilatus, value: "answered", rev: 1, where_: "workspace", by: nil))!)
         g.apply(V2Message(MockV2.request())!)
-        XCTAssertEqual(V2Words.label(g.requests[MockV2.requestId]!), "Answered in the workspace")
+        XCTAssertEqual(V2Words.label(g.requests[MockV2.requestId]!), "Answered in the workspace", "only the owner's early state counts")
+        var h = V2Fold()
+        h.apply(V2Message(MockV2.item(of: MockV2.requestId, from: MockRelay.reports, value: "expired", rev: 7, where_: "orch", by: nil))!)
+        h.apply(V2Message(MockV2.request())!)
+        XCTAssertTrue(h.requests[MockV2.requestId]!.isOpen, "another workspace's early state is dropped")
+    }
+
+    func testANoteNamingAnotherWorkspacesTicketStaysInItsSendersGeneral() {
+        let known: Set<String> = [MockRelay.pilatus, MockRelay.reports]
+        let own: JSONValue = .object(["id": .string("t_7k3f9q"), "owner": .string(MockRelay.pilatus)])
+        let n = msg(["id": .string("m_note000000000002"), "from": .string(MockRelay.reports), "to": .string("person"),
+                     "ticket": own, "kind": .string("message"), "subtype": .string("update"), "summary": .string("Hi")])
+        XCTAssertEqual(V2Place.conversation(n, workspaces: known), .general(workspace: MockRelay.reports))
+        let mine = msg(["id": .string("m_note000000000003"), "from": .string(MockRelay.pilatus), "to": .string("person"),
+                        "chat": .string(V2.chatId(workspace: MockRelay.pilatus, ticket: "t_7k3f9q")),
+                        "ticket": own, "kind": .string("message"), "subtype": .string("update"), "summary": .string("Hi")])
+        XCTAssertEqual(V2Place.conversation(mine, workspaces: known), .topic(workspace: MockRelay.pilatus, ticket: "t_7k3f9q"))
     }
 
     func testReadMarkOfAnotherDeviceOfThePerson() {

@@ -29,6 +29,25 @@ final class DraftAPart2UITests: XCTestCase {
         XCTAssertFalse(app.buttons["command-allow-once"].exists, "the buttons go after the decision")
     }
 
+    /// The one device feed (§12, ORCH-2834, `-mockFeed YES`): Pilatus asks its person; the answer is settled by the relay
+    /// at once and says so until the workspace checks it.
+    func testRequestFromTheFeedAnsweredOnThePhone() {
+        let app = launch(["-mockFeed", "YES", "-open", "general:ws_pilatus001"])
+        let card = app.descendants(matching: .any)["request-m_mockrequest0001"]
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        app.revealWhole(card)
+        XCTAssertEqual(app.staticTexts["request-title"].label, "Plan ready. Start work?")
+        let start = app.buttons["request-option-start"]
+        XCTAssertTrue(start.exists)
+        XCTAssertTrue(app.buttons["request-option-wait"].exists)
+        start.tap()
+        let state = app.staticTexts["request-state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 10))
+        XCTAssertEqual(state.label, "Answered on the phone · from the relay")
+        XCTAssertFalse(app.buttons["request-option-start"].exists, "the buttons go after the answer")
+        let a = XCTAttachment(screenshot: app.screenshot()); a.name = "feed-request-answered"; a.lifetime = .keepAlways; add(a)
+    }
+
     func testMoreSpellsOutTheAlwaysScope() {
         let app = launch(["-open", "general:ws_pilatus001"])
         let more = app.buttons["command-more"]

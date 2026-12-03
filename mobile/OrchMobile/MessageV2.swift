@@ -412,12 +412,14 @@ struct V2Fold: Equatable, Sendable {
         case "command":
             if commands[m.id] == nil {
                 var c = CommandCard(message: m)
-                // a state that came before its card (a live stream after a gap) is kept for it
-                if let st = pendingState[m.id] { c.value = st.value; c.rev = st.rev; c.where_ = st.where_; c.by = st.by; c.reason = st.reason; c.at = st.at; c.fromRelay = st.fromRelay }
+                // a state that came before its card (a live stream after a gap) is kept for it, if the target sent it
+                if let st = pendingState[m.id]?[c.target] { c.value = st.value; c.rev = st.rev; c.where_ = st.where_; c.by = st.by; c.reason = st.reason; c.at = st.at; c.fromRelay = st.fromRelay }
                 commands[m.id] = c
             }
         case "request" where Self.toPerson(m):
-            if requests[m.id] == nil { requests[m.id] = RequestCard(message: m, state: pendingState[m.id]) }
+            if requests[m.id] == nil {
+                requests[m.id] = RequestCard(message: m, state: pendingState[m.id]?[m.from])   // only the request's own workspace
+            }
         case "message" where Self.toPerson(m) && !["answer", "decision"].contains(m.subtype):
             notes[m.id] = m
         case "state": applyState(m)
@@ -426,7 +428,8 @@ struct V2Fold: Equatable, Sendable {
     }
 
     /// State of an item the phone has not seen yet, kept until the item comes (and for the older labels).
-    private var pendingState: [String: V2ItemState] = [:]
+    /// item id -> sender -> its latest state: once the item comes only its owner's counts.
+    private var pendingState: [String: [String: V2ItemState]] = [:]
 
     private mutating func applyState(_ m: V2Message) {
         guard let st = m.state else { return }
@@ -446,7 +449,8 @@ struct V2Fold: Equatable, Sendable {
                 r.state = ev
                 requests[of] = r
             } else {
-                if V2ItemState.replaces(ev, over: pendingState[of]) { pendingState[of] = ev }
+                // kept per sender: only the item's owner's state counts once the item comes
+                if V2ItemState.replaces(ev, over: pendingState[of]?[m.from]) { pendingState[of, default: [:]][m.from] = ev }
                 let old = items[of]
                 guard old == nil || ev.rev > old!.rev else { return }
                 items[of] = ItemState(value: ev.value, where_: ev.where_, rev: ev.rev, reason: ev.reason)
@@ -706,10 +710,12 @@ enum V2Place {
         return .general(workspace: c.target)
     }
 
-    /// A request or note from the feed: its ticket chat when the phone knows the ticket's workspace, else the sending
-    /// workspace's General.
+    /// A request or note from the feed: the ticket chat when the ticket's own workspace sent it for that chat (a group
+    /// chat's host sends every member's item on as itself, §12.1), else the sending workspace's General. A workspace
+    /// naming someone else's ticket never puts anything into that ticket's chat.
     static func conversation(_ m: V2Message, workspaces: Set<String>) -> ConversationID {
-        if let t = m.ticketId, let owner = m.ticketOwner, workspaces.contains(owner) {
+        if let t = m.ticketId, let owner = m.ticketOwner, owner == m.from, workspaces.contains(owner),
+           m.chat == nil || m.chat == V2.chatId(workspace: owner, ticket: t) {
             return .topic(workspace: owner, ticket: t)
         }
         return .general(workspace: m.from)
