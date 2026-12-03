@@ -126,6 +126,20 @@ def test_duplicates_ignore_generated_titles_and_done():
     assert de.duplicates(tk) == [{"tickets": ["A-3", "A-4"], "similarity": 1.0}]
 
 
+def test_duplicates_skip_titles_that_name_different_ids():
+    sec = "Security review: pull request #%s Merge queue: #%s"
+    inv = "Investigate orch report %s (shared)"
+    tk = [
+        {"key": "S-1", "title": sec % (3861, 3846), "status": "ready"},
+        {"key": "S-2", "title": sec % (3860, 3849), "status": "open"},
+        {"key": "S-3", "title": inv % "r-1202-0933-t_l1na1h-2", "status": "waiting"},
+        {"key": "S-4", "title": inv % "r-1203-1231-lessons", "status": "review"},
+        {"key": "S-5", "title": sec % (3861, 3846), "status": "open"},
+    ]
+    # only the two tickets naming the same pull request stay a pair
+    assert de.duplicates(tk) == [{"tickets": ["S-1", "S-5"], "similarity": 1.0}]
+
+
 def test_waiting_cycle_uses_the_wait_ref_by_id_or_key():
     tk = [
         {"id": "t1", "key": "A-1", "status": "waiting", "waiting_on": {"kind": "ticket", "ref": "t2"}},
