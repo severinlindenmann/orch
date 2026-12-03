@@ -652,7 +652,11 @@ struct ConversationView: View {
         let canReply = historyDay == nil && !ChatNames.isLocalId(item.id)
         // The banner says "offline" and the clock marks the message: only a throttle note is worth a caption.
         let wait = item.clientId.flatMap { waiting[$0] }.flatMap { $0 == QueuedNote.waiting ? nil : $0 }
-        if let question = item.question, question.isMakeTicket {
+        if let card = item.command {
+            CommandCardView(card: card, here: card.target == resolved.workspace).disabled(historyDay != nil)
+        } else if let card = item.request {
+            RequestCardView(card: card).disabled(historyDay != nil)
+        } else if let question = item.question, question.isMakeTicket {
             MakeTicketCard(question: question, answer: item.answer).disabled(historyDay != nil)
         } else if item.kind == .question && historyDay == nil {
             let stale = ConversationRules.isStale(index: index, in: items)

@@ -77,12 +77,18 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         "look_by TEXT",
         "sign_key TEXT",
         "sign_key_at INTEGER",
+        // ORCH-2798: silent workspaces are unlinked (crate::idle)
+        "idle_warned_at INTEGER",
+        "unlinked_at INTEGER",
+        "linked_at INTEGER",
         "orch_version TEXT",
     ] {
         let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
     }
     // When the phone paired (L3): broadcasts to `phones` from before are not shown to it.
     let _ = c.execute("ALTER TABLE phones ADD COLUMN paired_at INTEGER", []);
+    // ORCH-2798: when the relay warned a silent phone (crate::idle); any contact clears it.
+    let _ = c.execute("ALTER TABLE phones ADD COLUMN idle_warned_at INTEGER", []);
     // The orch version the device last said it runs (auth::client_version), for the admin page.
     let _ = c.execute("ALTER TABLE phones ADD COLUMN orch_version TEXT", []);
     // Browser sign-in (ORCH-1197): a device is a phone (the app) or a browser (the relay's own page).
@@ -108,6 +114,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::msgv2::init(c)?;
     crate::webhooks::init(c)?;
     crate::feed::init(c)?;
+    crate::idle::init(c)?;
     Ok(())
 }
 
@@ -419,6 +426,14 @@ pub fn ws_name(c: &Connection, id: &str) -> Option<String> {
     .ok()
 }
 
+pub fn phone_exists(c: &Connection, id: &str) -> bool {
+    c.query_row("SELECT 1 FROM phones WHERE id=?1", [id], |_| Ok(()))
+        .optional()
+        .ok()
+        .flatten()
+        .is_some()
+}
+
 pub fn ws_exists(c: &Connection, id: &str) -> bool {
     ws_name(c, id).is_some()
 }
@@ -447,7 +462,7 @@ pub fn phone_list(c: &Connection, phone_id: &str) -> Vec<String> {
 /// The one send rule: `ws` is on the phone's list (`list` = what `auth::phone` returned) and exists.
 /// /v1/phone/send decides with this (a bool, never JSON); the display `can` is built from it.
 pub fn phone_may_send(c: &Connection, list: &[String], ws: &str) -> bool {
-    list.iter().any(|w| w == ws) && ws_exists(c, ws)
+    list.iter().any(|w| w == ws) && ws_exists(c, ws) && !crate::idle::unlinked(c, ws)
 }
 
 /// Display only (a UI hint, never authorization): `files` is NOT a file permission, uploads are checked in send.
@@ -612,7 +627,7 @@ fn can(f: Option<[bool; 4]>) -> Value {
 /// workspaces.schema.json: every workspace with a pair rule to or from `me`.
 pub fn directory(c: &Connection, me: &str) -> rusqlite::Result<Value> {
     let mut st = c.prepare(&format!(
-        "SELECT {} FROM workspaces WHERE id!=?1 AND (
+        "SELECT {} FROM workspaces WHERE id!=?1 AND unlinked_at IS NULL AND (
            id IN (SELECT to_id FROM rules WHERE from_id=?1) OR id IN (SELECT from_id FROM rules WHERE to_id=?1)
            OR id IN ({}))
          ORDER BY name",
@@ -629,6 +644,7 @@ pub fn directory(c: &Connection, me: &str) -> rusqlite::Result<Value> {
             w["signing_key"] = crate::signkeys::info(c, &id);
             w["signing_key_state"] = crate::signgate::state_info(c, &id);
             w["msg"] = crate::msgv2::caps_or_v1(c, &id);
+            crate::idle::add_to(c, &mut w);
             w
         })
         .collect();
@@ -661,6 +677,7 @@ pub fn phones_of(c: &Connection, ws: &str) -> rusqlite::Result<Vec<Value>> {
             let mut p = json!({"id": id, "name": name, "kind": kind, "online": online(last), "last_seen": last.map(fmt_time)});
             p["msg"] = crate::msgv2::caps_or_v1(c, &id);
             crate::phonekeys::add_to_card(c, &mut p);
+            crate::idle::add_to(c, &mut p);
             out.push(p);
         }
     }
