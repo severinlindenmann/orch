@@ -76,6 +76,31 @@ final class MessageV2Tests: XCTestCase {
         XCTAssertEqual(V2Words.label(f.commands[MockV2.commandId]!), "Started")
     }
 
+    /// ORCH-2854: the feed names who sent a command (`from_name`), so a card from a workspace that is not on this
+    /// phone's list says who asks; an older relay without the field still shows "Another workspace".
+    @MainActor func testCommandFromAWorkspaceNotOnTheListNamesItsSender() async throws {
+        let m = await paired()
+        let raw = """
+        {"cursor": "c1", "workspace_name": "Pilatus Workspace", "from_name": "Management",
+         "message": {"schema": "orch.msg/2", "id": "m_cmdfromelsewhere", "from": "ws_notonthislist01", "to": "\(MockRelay.pilatus)",
+                     "kind": "command", "subtype": "start_ticket", "summary": "Management asks to start: Test",
+                     "command": {"target": "\(MockRelay.pilatus)", "title": "Test", "task": "Run it"}}}
+        """
+        let item = try JSONDecoder().decode(PhoneItem.self, from: Data(raw.utf8))
+        XCTAssertEqual(item.fromName, "Management")
+        let card = V2Fold.fold([try XCTUnwrap(V2Message(item))]).commands["m_cmdfromelsewhere"]!
+        XCTAssertEqual(card.message.fromName, "Management")
+        let who = m.senderName(card.sender, named: card.message.fromName)
+        XCTAssertEqual(who, "Management")
+        XCTAssertEqual(V2Words.headline(card, senderName: who, targetName: "Pilatus", here: true), "Management wants to start a ticket here")
+        // an older relay: no name, the generic words
+        var old = item; old.fromName = nil
+        let oldCard = CommandCard(message: try XCTUnwrap(V2Message(old)))
+        XCTAssertEqual(m.senderName(oldCard.sender, named: oldCard.message.fromName), "Another workspace")
+        // a workspace on the list keeps the name the phone shows for it
+        XCTAssertEqual(m.senderName(MockRelay.pilatus, named: "Something else"), m.senderName(MockRelay.pilatus))
+    }
+
     func testLabelsOfEveryState() {
         var c = CommandCard(message: message(MockV2.command().message))
         let cases: [(String, String?, String)] = [
