@@ -409,3 +409,90 @@ async fn two_browsers_racing_on_one_invitation_sign_in_only_one() {
         "the same invitation signed in two browsers: {s:?}"
     );
 }
+
+/// ORCH-2832 (message-standard.md §12, D4): the page reads the one feed and its live stream, makes its own key that
+/// never leaves the browser, and a browser paired with that key answers a request: the relay settles it at once with
+/// `where: browser` and hands the state back on the browser's own feed.
+#[tokio::test]
+async fn the_browser_page_reads_the_feed_and_answers_with_its_own_key() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use ed25519_dalek::{Signer, SigningKey};
+    let t = start().await;
+    let js = t
+        .http
+        .get(format!("{}/app/app.js", t.base))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    for needle in [
+        "'/v1/feed?limit=200'",
+        "fetch('/v1/feed/live'",
+        "h['Last-Event-ID'] = F.cursor",
+        "'/v1/feed/messages'",
+        "generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])",
+        "pair.public_key = key.pub",
+    ] {
+        assert!(js.contains(needle), "app.js lacks {needle}");
+    }
+    assert!(!js.contains("exportKey('pkcs8'") && !js.contains("exportKey('jwk', kp.privateKey"));
+
+    let a = t.add_ws("Orch Dev").await;
+    let (s, v) = add_device(&t, &a, json!({"name": "Max laptop", "kind": "browser"})).await;
+    assert_eq!(s, 201, "{v}");
+    let sk = SigningKey::from_bytes(&[7; 32]);
+    let r = t
+        .http
+        .post(format!("{}/v1/phone/pair", t.base))
+        .json(
+            &json!({"code": code_of(v["link"].as_str().unwrap()), "name": "Browser",
+            "public_key": URL_SAFE_NO_PAD.encode(sk.verifying_key().to_bytes())}),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let pv: Value = r.json().await.unwrap();
+    let dev = (
+        pv["phone_id"].as_str().unwrap().to_string(),
+        pv["token"].as_str().unwrap().to_string(),
+    );
+    let req = json!({"schema": "orch.msg/2", "id": mid(), "from": a.id, "to": "person", "chat": "c_secondserver0001",
+        "created_at": "2026-12-02T09:00:00Z", "seq": 1, "kind": "request", "subtype": "question",
+        "summary": "Plan ready. Start work?", "request": {"options": [{"id": "start", "label": "Start work"},
+        {"id": "change", "label": "Change"}], "respondents": ["human:owner"]}});
+    let (s, v) = t.call(&a, "POST", "/v1/messages", Some(req.clone())).await;
+    assert_eq!(s, 201, "{v}");
+    let ans = json!({"schema": "orch.msg/2", "id": mid(), "from": dev.0, "to": a.id, "chat": "c_secondserver0001",
+        "created_at": "2026-12-02T09:01:00Z", "kind": "message", "subtype": "answer", "reply_to": req["id"],
+        "summary": "Start work", "answer": {"option": "start", "label": "Start work",
+        "client_id": "88888888-8888-4888-8888-888888888888"}});
+    // the bytes the page signs: the message as JSON, purpose msg (msgsig.md)
+    let signed = serde_json::to_vec(&ans).unwrap();
+    let sig = sk.sign(&orch_relay::msgsig::signature_input("msg", &signed));
+    let mut body = ans.clone();
+    body["envelope"] = json!({"sig_v": 1, "key_id": orch_relay::msgsig::key_id(&sk.verifying_key().to_bytes()),
+        "signed": URL_SAFE_NO_PAD.encode(&signed), "sig": URL_SAFE_NO_PAD.encode(sig.to_bytes())});
+    let (s, v) = t.phone(&dev, "POST", "/v1/feed/messages", Some(body)).await;
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(
+        (
+            v["settled"]["value"].as_str(),
+            v["settled"]["where"].as_str()
+        ),
+        (Some("answered"), Some("browser"))
+    );
+    let (s, f) = t.phone(&dev, "GET", "/v1/feed", None).await;
+    assert_eq!(s, 200, "{f}");
+    let st = f["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| &i["message"])
+        .find(|m| m["kind"] == "state" && m["state"]["of"] == req["id"])
+        .expect("the relay's state is on the browser's own feed");
+    assert_eq!(st["relay"]["settled"], true);
+    assert_eq!(st["state"]["by"], format!("human:{}", dev.0));
+}
