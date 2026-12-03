@@ -219,9 +219,13 @@ ends when the ssh command stops. Admin commands also work straight on the server
 Publish is the same with port 8411 (`docs/publish.md`).
 
 ## Deploy
-Built by the `relay` CI job (artifact `orch-relay-linux-x86_64`), copied to the server and `systemctl restart orch-relay`, check `/health`.
-First install: `deploy/install.sh` (user, folders, master key, admin token, service; Caddy site in `deploy/relay.caddy`). Same server as publish.
-Moving to a new server: `deploy/MOVE.md`.
+
+Public Linux binaries, SHA-256 checksums and the deploy folder are published in
+[relay releases](https://github.com/severinlindenmann/orch/releases) under `relay-v*` tags.
+Follow [Install on a fresh server](../relay/deploy/INSTALL.md) to download without a GitHub
+login, verify the files, configure your public origin and Caddy, and check health.
+`orch-relay --version` reports the package version and source commit (or `dev` for local builds).
+Moving existing data to a new server: [MOVE.md](../relay/deploy/MOVE.md).
 
 ## Groups
 Each workspace is in one group (Private, Work, ...). A group's defaults say which kinds of shared tools its members get
