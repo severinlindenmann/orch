@@ -209,7 +209,6 @@ A relay without the field serves none of them. Words so far:
 | Word | Meaning | A workspace then |
 |---|---|---|
 | `fanout` | message-standard.md §12: `POST /v1/messages` takes `to` = `person` or the chat, stores once and fans out | sends every item for the person's devices once, as `orch.msg/2` to `person` (§12.8), never to `phones` or `ph_…`; re-checks device answers and decisions (§12.3) |
-| `signed_v2` | `POST /v1/messages` takes a workspace's msgsig envelope (purpose `msg`) on an `orch.msg/2` message; the signed bytes are the message itself without `envelope`, as for a device write | signs each v2 item it sends |
 
 Until a relay says `fanout`, a workspace keeps sending v1 to `phones` (today's path). The cut-over (§12.9, ORCH-2836)
 removes that fallback and this check: after it every relay serves `fanout`.

@@ -37,7 +37,7 @@ def _v2(rel):
 def test_a_relay_says_what_it_serves_and_an_older_one_says_nothing(proj, run, conn):  # noqa: F811
     assert not onesend.serves(proj)  # the fake relay's snapshot has no `serves`: today's path
     _serve(proj, conn, run, "fanout")
-    assert onesend.serves(proj) and not onesend.serves(proj, onesend.SIGNED_V2)
+    assert onesend.serves(proj) and not onesend.serves(proj, "signed_v2")
     conn.snapshot.pop("serves")
     assert run("relay", "refresh")[0] == 0
     assert not onesend.serves(proj)
@@ -68,7 +68,9 @@ def test_with_fan_out_a_result_goes_once_to_the_person_as_v2(proj, run, conn, ne
     assert m["details"] == "All 4 parts."
     assert m["chat"] == chatstate.chat_id(WS, tid) and m["ticket"]["id"] == tid and m["ticket"]["owner"] == WS
     assert "ticket_view" in m["body"]  # the ticket's page rides in body, the text stays a message
-    assert not ({"via", "relay", "envelope", "seq"} & set(m))  # a sender never sets them (§12.3)
+    assert not ({"via", "relay", "seq"} & set(m))  # a sender never sets them (§12.3)
+    body = {k: v for k, v in m.items() if k != "envelope"}  # signed like every v2 message (ORCH-2743)
+    assert msgsig.read_strict_json(msgsig.read_envelope(m["envelope"]).signed) == body
 
 
 def test_with_fan_out_a_question_goes_to_the_person_as_a_request(proj, run, conn, new_ticket):  # noqa: F811
@@ -158,12 +160,10 @@ def test_no_sender_set_relay_or_via_and_state_goes_above_the_seen_rev(proj, run,
         onesend.send(proj, {**msg, "id": relay.new_id(), "to": "c_0000000000000000"})
 
 
-def test_signed_v2_only_when_the_relay_takes_it(proj, run, conn):  # noqa: F811
-    _serve(proj, conn, run, "fanout")
+def test_every_v2_item_is_signed_with_this_workspaces_key(proj, run, conn):  # noqa: F811
+    _serve(proj, conn, run, "fanout")  # signed whatever the relay serves (ORCH-2743: one signing path)
     m = commands._state_msg(WS, None, "item", {"of": "m_dddddddddddddddd", "value": "started", "rev": 1,
                                                "at": "2026-12-02T10:00:00Z"})  # fmt: skip
-    assert "envelope" not in onesend.signed(proj, m)
-    _serve(proj, conn, run, "fanout", "signed_v2")
     env = onesend.signed(proj, m)["envelope"]
     assert msgsig.read_strict_json(msgsig.read_envelope(env).signed) == m  # the message itself, no envelope
 

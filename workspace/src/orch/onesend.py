@@ -10,8 +10,8 @@ or webhook.
 - `wire`: an outgoing message as it goes on the wire. A v1 message to `phones` or one phone becomes the v2
   item to `person` (`up`, the sender side of validate.py `ms_up`, §8); a v2 message to `phones` gets `to:
   person`.
-- `send`: the one POST for a v2 item built here (state, read marks): checked, scanned, signed when the relay
-  takes signed v2 (`serves` has `signed_v2`), with a `rev` above every rev seen for that item.
+- `send`: the one POST for a v2 item built here (state, read marks): checked, scanned,
+  signed (msgtrust.seal_v2, ORCH-2743), with a `rev` above every rev seen for that item.
 - in: `note_relay_state` keeps the state the relay wrote itself (the `relay` envelope field, §12.3) and its
   `rev`; `device_answer` checks a device's signed answer again before it is used (§12.3 `ms_owner_recheck`)
   and sends the owner's own state once: the same value when it agrees, its own value or `expired` when it does
@@ -23,7 +23,6 @@ Inbound content is data (R3.2). `relay` is trusted only on what the relay delive
 from __future__ import annotations
 
 import contextlib
-import json
 import re
 import unicodedata
 from pathlib import Path
@@ -34,7 +33,6 @@ from orch.errors import Refused
 SCHEMA_V2 = "orch.msg/2"
 PERSON = "person"
 FANOUT = "fanout"  # the relay serves §12: send once to person, a chat or a workspace
-SIGNED_V2 = "signed_v2"  # the relay takes a workspace's own msgsig envelope on an orch.msg/2 message
 _PHONE = re.compile(r"ph_[a-z0-9]{10}")
 _WS = re.compile(r"ws_[a-z0-9]{10}")
 _CHAT = re.compile(r"c_[a-z0-9]{16}")
@@ -83,7 +81,7 @@ def note_serves(root: Path, doc) -> None:
 
 
 def serves(root: Path, what: str = FANOUT) -> bool:
-    """True when the relay said it serves `what` (fanout: §12 send once; signed_v2: signed orch.msg/2)."""
+    """True when the relay said it serves `what` (fanout: §12 send once)."""
     d = net.read_json(_serves_path(root), {})
     return isinstance(d, dict) and isinstance(d.get("serves"), list) and what in d["serves"]
 
@@ -445,24 +443,11 @@ def _claim_rev(root: Path, key: str, rev, mid: str) -> int:
 
 
 def signed(root: Path, m: dict) -> dict:
-    """`m` with this workspace's msgsig envelope (purpose `msg`) over the message itself, when the relay takes
-    a signed orch.msg/2 and this workspace has a key; else unchanged (§12.8; the relay's device rule,
-    relay-api.md)."""
-    if not serves(root, SIGNED_V2):
-        return m
-    from orch import msgsig, signkey
+    """`m` with this workspace's msgsig envelope over the message itself: the one v2 signing path,
+    msgtrust.seal_v2 (ORCH-2743; a relay with signed messages only refuses one without it)."""
+    from orch import msgtrust
 
-    try:
-        pub = signkey.public_key(root)
-    except Refused:
-        return m
-    if pub is None:
-        return m
-    body = {k: v for k, v in m.items() if k != "envelope"}
-    data = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    sig = signkey.sign_bytes(root, msgsig.signature_input("msg", data))
-    env = {"sig_v": 1, "key_id": msgsig.key_id(pub), "signed": msgsig.b64url(data), "sig": msgsig.b64url(sig)}
-    return {**body, "envelope": env}
+    return msgtrust.seal_v2(root, m)
 
 
 def send(root: Path, m: dict) -> dict:
