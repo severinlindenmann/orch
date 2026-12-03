@@ -182,7 +182,9 @@ def _relay_connect(root, orch_bin, args, session):
     return _actions().paste_connect(root, orch_bin, args, session, "relay", "line")
 
 
-MOBILE_STDIN_OPS = {"relay.connect": _relay_connect}
+MOBILE_STDIN_OPS = {
+    "relay.connect": _relay_connect,
+}
 
 
 MOBILE_OPS = {
