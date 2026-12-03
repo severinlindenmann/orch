@@ -88,7 +88,16 @@ module.exports = {
           await page.evaluate(x => { location.hash = x; }, hash);
           await settle();
           await page.waitForTimeout(250);
-          const m = await page.evaluate(MEASURE);
+          // the page as it stays: on a busy runner a page can still be drawing (Review's title once sat 78 px lower for
+          // a moment, ORCH-2853), so measure again until two looks agree (at most about 3 s)
+          let m = await page.evaluate(MEASURE);
+          for (let i = 0; i < 8; i++) {
+            await page.waitForTimeout(400);
+            const again = await page.evaluate(MEASURE);
+            const same = again.title === m.title && again.barH === m.barH && again.problems.join('|') === m.problems.join('|');
+            m = again;
+            if (same) break;
+          }
           const where = `${w} ${nav === 'wide' ? 'menu open' : 'menu closed'} ${name}`;
           for (const p of m.problems) problems.push(`${where}: ${p}`);
           if (m.room < 900 && !m.narrow) problems.push(`${where}: the page area is ${m.room} px but is not marked narrow`);

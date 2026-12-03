@@ -77,11 +77,14 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         "look_by TEXT",
         "sign_key TEXT",
         "sign_key_at INTEGER",
+        "orch_version TEXT",
     ] {
         let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
     }
     // When the phone paired (L3): broadcasts to `phones` from before are not shown to it.
     let _ = c.execute("ALTER TABLE phones ADD COLUMN paired_at INTEGER", []);
+    // The orch version the device last said it runs (auth::client_version), for the admin page.
+    let _ = c.execute("ALTER TABLE phones ADD COLUMN orch_version TEXT", []);
     // Browser sign-in (ORCH-1197): a device is a phone (the app) or a browser (the relay's own page).
     // Fails loudly on anything but "already there": every device query reads `kind`.
     let has_kind: bool = c.query_row(

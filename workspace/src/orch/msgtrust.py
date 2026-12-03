@@ -45,7 +45,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import msgsig
+from orch import diag, msgsig
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -54,6 +54,8 @@ SCHEMA = "orch.trust/1"
 SEEN_KEEP_MS = msgsig.MAX_AGE_MS + 2 * msgsig.FUTURE_SKEW_MS
 HELD_PER_CONTACT = 50
 HELD_TOTAL = 500
+# held until the next refresh: the sender's key is not (yet) in our copy of the relay's list (ORCH-2749)
+NOT_LISTED = "not_listed"
 REFUSED_KEEP = 100
 # Made by the relay itself, never signed: a closed list (relay-api.md). None of them is an allow, a person's
 # answer, a start or a trust change (test_msgtrust.py checks each).
@@ -288,9 +290,24 @@ def keep_listed(root: Path, directory: dict) -> list[dict]:
         rec = {"schema": LISTED_SCHEMA, "at": _iso(_now_ms()), "keys": keys}
         orch_home._write_private(d / LISTED, json.dumps(rec, sort_keys=True) + "\n")
     notes = []
-    for peer in sorted({x["peer"] for x in held(root) if x["why"] == "not_accepted" and x["peer"] in keys}):
+    waiting = held(root)
+    for peer in sorted({x["peer"] for x in waiting if x["why"] == "not_accepted" and x["peer"] in keys}):
         notes += release(root, peer, only="not_accepted")
+    # the list is new now: every message that waited for it gets its answer (let in, held for a person, or
+    # refused as a forgery), never a second wait (ORCH-2749)
+    for peer in sorted({x["peer"] for x in waiting if x["why"] == NOT_LISTED and x["peer"]}):
+        for n in release(root, peer, only=NOT_LISTED):
+            notes.append(n)
+            if n["result"] == "refused":  # never silent (relay._pull logs the ones refused on arrival)
+                diag.log(
+                    "relay.message_refused", "warn", root=root, id=n["id"], sender=peer, code=n.get("why")
+                )
     return notes
+
+
+def not_listed(root: Path) -> list[dict]:
+    """Held messages that wait for a refresh of the relay's list (ORCH-2749)."""
+    return [x for x in held(root) if x["why"] == NOT_LISTED]
 
 
 def _accepted(st: dict, peer: str) -> list[bytes]:
@@ -400,6 +417,36 @@ def seal_outgoing(root: Path, msg: dict, origin: str | None = None) -> dict:
     o = signed_object(root, msg, origin)
     data = _encode(o) if o is not None else None
     if data is None:
+        return msg
+    sig = signkey.sign_bytes(root, msgsig.signature_input("msg", data))
+    env = {"sig_v": 1, "key_id": msgsig.key_id(pub), "signed": msgsig.b64url(data), "sig": msgsig.b64url(sig)}
+    return {**msg, "envelope": env}
+
+
+V2_SCHEMA = "orch.msg/2"
+
+
+def seal_v2(root: Path, msg: dict) -> dict:
+    """An `orch.msg/2` message (a read mark, a command's state to the phones) with its `envelope`: the signed
+    bytes are the message itself, exactly as sent without the envelope (contracts/msgsig.md, Signed v2
+    messages, ORCH-2743). Unchanged when this workspace has no signing key yet or the message cannot be
+    written in the strict signed form (then a relay or phone with signed only refuses it)."""
+    from orch import signkey
+
+    if msg.get("schema") != V2_SCHEMA or "envelope" in msg:
+        return msg
+    try:
+        pub = signkey.public_key(root)
+    except Refused:
+        return msg
+    if pub is None:
+        return msg
+    try:
+        data = json.dumps(msg, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        msgsig.read_strict_json(data)
+    except (ValueError, UnicodeEncodeError, msgsig.SigError):
+        return msg
+    if len(data) > msgsig.MAX_SIGNED_BYTES:
         return msg
     sig = signkey.sign_bytes(root, msgsig.signature_input("msg", data))
     env = {"sig_v": 1, "key_id": msgsig.key_id(pub), "signed": msgsig.b64url(data), "sig": msgsig.b64url(sig)}
@@ -521,7 +568,7 @@ def _refuse(st: dict, m: dict, code: str, peer: str | None = None) -> Verdict:
     return Verdict("refused", code, m, who)
 
 
-def _group_author(root: Path, st: dict, m: dict, now_ms: int) -> Verdict | None:
+def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: bool = False) -> Verdict | None:
     """A group copy the host passed on from a member: the member's own envelope rides in body.author and must
     verify with a key we accepted for that member, name the host as `to`, carry the same group, text and id,
     and
@@ -561,6 +608,8 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int) -> Verdict | None:
                     raise
                 s = msgsig.verify(env, "msg", [(author, hint)])[1]
             except msgsig.SigError:
+                if hold_unlisted:  # a member that joined after our last refresh (ORCH-2749)
+                    return Verdict("held", NOT_LISTED, m, author)
                 return _refuse(st, m, "unknown_key", author)
             if not _author_bound(s, m, host, author, g, o, chat_groups, phone_view):
                 return _refuse(st, m, "author_mismatch", author)
@@ -636,8 +685,12 @@ def _author_bound(s, m, host, author, g, o, chat_groups, phone_view) -> bool:
     )
 
 
-def check_incoming(root: Path, m: dict, now_ms: int | None = None) -> Verdict:
-    """The receiver's whole decision for one message from the relay (see the module text)."""
+def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlisted: bool = False) -> Verdict:
+    """The receiver's whole decision for one message from the relay (see the module text).
+    hold_unlisted (the relay pull only): a message whose key our copy of the relay's list does not vouch for
+    yet is held as `not_listed` instead of refused. The sender may have joined after our last refresh
+    (ORCH-2749): the pull refreshes at once and the refresh checks it again from the start (`keep_listed`),
+    then it is let in or refused. Nothing in a not_listed message is verified, so nothing reads or runs it."""
     now_ms = _now_ms() if now_ms is None else now_ms
     typ, frm = m.get("type"), str(m.get("from", ""))
     env = m.get("envelope")
@@ -661,6 +714,8 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None) -> Verdict:
             if e.code != "unknown_key":
                 return _refuse(st, m, e.code)
             why = _try_hint(root, st, m, env, frm, now_ms, me)
+            if why is None and hold_unlisted:
+                return Verdict("held", NOT_LISTED, m, frm)
             if why is None:
                 return _refuse(st, m, e.code)
             if why != "not_accepted":
@@ -699,7 +754,7 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None) -> Verdict:
                 # the relay sent it again (a lost ack); "dropped": a held person action that is never run
                 return Verdict("duplicate", "dropped" if old[3:] == ["dropped"] else "seen", out, frm)
             return _refuse(st, m, "replayed")
-        ga = _group_author(root, st, m, now_ms)
+        ga = _group_author(root, st, m, now_ms, hold_unlisted)
         if ga is not None:
             return ga
         st["seen"][key] = [s["created_ms"], digest, now_ms]  # marked before anything acts
@@ -953,6 +1008,8 @@ def contacts(root: Path) -> list[dict]:
     counts: dict[str, int] = {}
     for x in held(root):
         counts[x["peer"]] = counts.get(x["peer"], 0) + 1
+    # a sender our list does not have yet still shows with its held message (ORCH-2749: never invisible)
+    ids |= {p for p in counts if isinstance(p, str) and _PEER.fullmatch(p)}
     out = []
     for peer in sorted(i for i in ids if i and i != me):
         hint = _hint_key(root, peer)

@@ -20,13 +20,17 @@ Usage:
 Admin commands:
   workspaces list                      list the workspaces with their file and app counts
   workspaces remove <id> [--dry-run]   delete a workspace with its files and apps
+  apps move <name> <workspace id> [--dry-run]
+                                       give an app to another workspace; its name, code, data and
+                                       variables stay. Says the ORCH_PUBLISH_APP_HOSTS line to change
+                                       when the app has its own host name.
   (publish has no groups; groups live on the relay: orch-relay admin groups ...)
 
 Admin options:
   --env-file <path>                    read ORCH_PUBLISH_* settings from this file
                                        (default: /etc/orch-publish/env when it exists and can be read)
   --admin-url <url>                    admin address (default: http://<ORCH_PUBLISH_ADMIN_LISTEN>, 127.0.0.1:8411)
-  --dry-run                            only say what would be removed
+  --dry-run                            only say what would be removed or moved
 
 The admin token comes from ORCH_PUBLISH_ADMIN_TOKEN, ORCH_PUBLISH_ADMIN_TOKEN_FILE, /etc/orch-publish/admin-token or
 <data folder>/admin-token; the admin commands only read it, never make one.
@@ -57,6 +61,10 @@ pub enum AdminWhat {
     None,
     WorkspacesList,
     WorkspacesRemove(String),
+    AppsMove {
+        name: String,
+        to: String,
+    },
 }
 
 fn unknown(a: &str) -> String {
@@ -108,6 +116,14 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
         ["workspaces", "remove"] => {
             return Err("remove needs a workspace id (see 'workspaces list').".into())
         }
+        ["apps", "move", name, to] => AdminWhat::AppsMove {
+            name: name.to_string(),
+            to: to.to_string(),
+        },
+        ["apps", "move", ..] => return Err(
+            "move needs an app name and the workspace id to move it to (see 'workspaces list')."
+                .into(),
+        ),
         ["groups", ..] => {
             return Err(
                 "publish has no groups; use 'orch-relay admin groups ...' on the relay.".into(),
@@ -122,9 +138,54 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
         }
     };
     if a.dry_run && a.what == AdminWhat::WorkspacesList {
-        return Err("--dry-run only goes with remove.".into());
+        return Err("--dry-run only goes with remove or move.".into());
     }
     Ok(a)
+}
+
+/// The words of a move answer (preview or done): what stays, what the old workspace loses, the host lines.
+pub fn move_text(v: &Value, dry_run: bool) -> String {
+    let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    let who = |id: String, n: String| {
+        if n.is_empty() {
+            id
+        } else {
+            format!("{id} ({n})")
+        }
+    };
+    let (from, to) = (who(s("from"), s("from_name")), who(s("to"), s("to_name")));
+    let mut out = if dry_run {
+        format!(
+            "Dry run: app {} would move from {from} to {to}.\n",
+            s("name")
+        )
+    } else {
+        format!("Moved app {} from {from} to {to}.\n", s("name"))
+    };
+    out.push_str("It keeps its name, code, data and variables; it is not restarted.\n");
+    if v["link_reset"] == Value::Bool(true) {
+        out.push_str(
+            "Its private link stops working: the new workspace makes a new one (orch publish settings <app> --new-token).\n",
+        );
+    }
+    if v["open_address_reset"] == Value::Bool(true) {
+        out.push_str("Its private-network address changes: the new workspace sees the new one in its list.\n");
+    }
+    for h in v["hosts"].as_array().into_iter().flatten() {
+        let host = h["host"].as_str().unwrap_or("");
+        if h["ready"] == Value::Bool(true) {
+            out.push_str(&format!(
+                "Host name {host}: ORCH_PUBLISH_APP_HOSTS already names the new workspace; it answers once the move is done.\n"
+            ));
+            continue;
+        }
+        out.push_str(&format!(
+            "Host name {host} answers nothing until ORCH_PUBLISH_APP_HOSTS has\n  {}\ninstead of\n  {}\nand orch-publish is restarted.\n",
+            h["line_after"].as_str().unwrap_or(""),
+            h["line_now"].as_str().unwrap_or("")
+        ));
+    }
+    out
 }
 
 // ---------- start checks ----------
@@ -283,12 +344,27 @@ struct Client {
 
 impl Client {
     async fn call(&self, method: &str, path: &str) -> Result<Value, String> {
-        let req = axum::http::Request::builder()
+        self.call_with(method, path, None).await
+    }
+
+    async fn call_with(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, String> {
+        let mut b = axum::http::Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.url))
-            .header("x-orch-admin", &self.token)
-            .body(axum::body::Body::empty())
-            .map_err(|e| e.to_string())?;
+            .header("x-orch-admin", &self.token);
+        let body = match body {
+            Some(v) => {
+                b = b.header("content-type", "application/json");
+                axum::body::Body::from(v.to_string())
+            }
+            None => axum::body::Body::empty(),
+        };
+        let req = b.body(body).map_err(|e| e.to_string())?;
         let r = self
             .http
             .request(req)
@@ -400,6 +476,23 @@ pub async fn run_admin_at(a: Admin, url: &str, token: &str) -> Result<String, St
                 out.push_str(&format!("Removed {id} ({name}): {what}.\n"));
             }
         }
+        AdminWhat::AppsMove { name, to } => {
+            let p = format!("/admin/api/apps/{}/move", enc(&name));
+            let v = c.call("GET", &format!("{p}?to={}", enc(&to))).await?;
+            if v["dry_run"] != Value::Bool(true) {
+                return Err(
+                    "the server gave no preview; nothing was moved (is it an older version?)"
+                        .into(),
+                );
+            }
+            let v = if a.dry_run {
+                v
+            } else {
+                c.call_with("POST", &p, Some(serde_json::json!({ "to": to })))
+                    .await?
+            };
+            out.push_str(&move_text(&v, a.dry_run));
+        }
     }
     Ok(out)
 }
@@ -440,6 +533,25 @@ mod tests {
                 assert!(a.dry_run);
             }
             c => panic!("{c:?}"),
+        }
+        match p(&["admin", "apps", "move", "travel", "ws_2", "--dry-run"]).unwrap() {
+            Cmd::Admin(a) => {
+                assert_eq!(
+                    a.what,
+                    AdminWhat::AppsMove {
+                        name: "travel".into(),
+                        to: "ws_2".into()
+                    }
+                );
+                assert!(a.dry_run);
+            }
+            c => panic!("{c:?}"),
+        }
+        for a in [
+            &["admin", "apps", "move", "travel"][..],
+            &["admin", "apps", "move"],
+        ] {
+            assert!(p(a).unwrap_err().contains("workspace id"), "{a:?}");
         }
     }
 

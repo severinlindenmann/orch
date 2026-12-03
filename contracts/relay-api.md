@@ -6,6 +6,7 @@ Messages follow `message.schema.json` (`orch.msg/1`). The proposed v2 for every 
 **Workspace auth:** `X-Orch-Workspace: ws_…` + `Authorization: Bearer orn_<43 chars>`.
 **Phone auth:** `X-Orch-Phone: ph_…` + `Authorization: Bearer orn_<43 chars>`.
 Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1/phone/`.
+**Client version (optional):** `X-Orch-Version: 33` (workspaces send what `orch --version` names, e.g. `develop b2f532fb`; the phone app sends `iOS 1.4 (212)`). The relay keeps the last one per workspace and phone and shows it on the admin page (`orch_version` in `GET /admin/api/workspaces` and `/admin/api/phones`, `null` until one was sent). Printable text up to 60 characters; anything else is ignored and never fails the call.
 **Subscriber auth:** the `sub_…` token in the path or as `Authorization: Bearer` (see Subscribers); it works only on `/v1/sub/`.
 
 ## Rules the relay checks on every message
@@ -251,8 +252,9 @@ relay's copy of the contract rules (`relay/src/msgv2.rs`, replaying `vectors/mes
    phones about this grant before (same id, same sender); it sets `taken_back_by` to the phone's person. A grant
    without `taken_back_at` from a phone (giving an Always), an id the workspace never told, another sender in it,
    another workspace as `to` → `403`.
-8. **Signed messages**: an `orch.msg/2` message with `envelope` is refused for now (`422`); with "Signed messages
-   only" on, an unsigned one is refused `422 missing_signature` as for v1.
+8. **Signed messages** (ORCH-2743): an `orch.msg/2` message from a workspace carries an `envelope` whose signed
+   bytes are the message itself (msgsig.md, Signed v2 messages); it is checked like v1 and stored and handed on
+   with the message. With "Signed messages only" on, an unsigned one is refused `422 missing_signature` as for v1.
 
 **Versions and translation** (§7.2, §7.3): a workspace says what it reads with `PATCH /v1/me {msg: …}`. A v2 message
 to a workspace that lists version 2 and every action the message needs is stored and delivered as is (`/v1/inbox` hands out the v2 envelope). A

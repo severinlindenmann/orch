@@ -308,6 +308,8 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
     extra = [f"Owner: {t['owner']}"] if t.get("owner") else []
     if tickets.priority(t) != "normal":
         extra.append(f"Priority: {tickets.priority(t)}")  # ORCH-813
+    if tickets.kept_open(t):
+        extra.append("Kept open")  # ORCH-2581
     if t.get("due"):
         extra.append(tickets.due_label(t["due"], t["status"]) or f"Due: {t['due']}")
     from orch import modelpick
@@ -666,7 +668,12 @@ def _leading_parsers(sub, common):
     x = sub.add_parser("init", parents=[common], help="set up this folder (safe to repeat)")
     x.add_argument("--yes", action="store_true", help="do not ask; take the first AI tool found")
     x.add_argument("--recommended", action="store_true", help="also turn on the recommended add-ons")
-    x.add_argument("--code", help="code for ticket keys, e.g. MEC gives MEC-1 (default: from the folder)")
+    x.add_argument(
+        "--code",
+        help="code for ticket keys: 2 to 4 letters or digits, e.g. MEC gives MEC-1 "
+        "(default: the first letters of the folder name's words, "
+        "or the first 3 characters of a one-word name; kunde-a gives KA)",
+    )
     x.add_argument(
         "--starter",
         action=argparse.BooleanOptionalAction,
@@ -817,6 +824,11 @@ def _ticket_parsers(sub, common):
         choices=tickets.PRIORITIES,
         help="high tickets start before normal ones, low ones after (when helpers wait for a free slot)",
     )
+    x.add_argument(
+        "--keep-open",
+        choices=("yes", "no"),
+        help="yes: it stays open for good and shows under Ongoing on the Tickets page; no takes the mark off",
+    )
     x.add_argument("--if-revision", type=int, metavar="N", help="refused when the ticket changed meanwhile")
     x = t.add_parser("order", parents=[common], help="the order of the tickets in one board lane")
     x.add_argument("lane", help="the lane, e.g. todo or backlog")
@@ -826,7 +838,9 @@ def _ticket_parsers(sub, common):
     x.add_argument("field", metavar="ADDON.FIELD")
     x.add_argument("value", help="the new value (empty clears it)")
     x.add_argument("--if-revision", type=int, metavar="N", help="refused when the ticket changed meanwhile")
-    x = t.add_parser("summary", parents=[common], help="where things stand, one or two sentences")
+    x = t.add_parser(
+        "summary", parents=[common], help="where things stand, one or two sentences, at most 200 characters"
+    )
     x.add_argument("id")
     x.add_argument("text")
     x = t.add_parser("outcome", parents=[common], help="what changed and why, for the Notes page")
@@ -1642,10 +1656,11 @@ def run(args: argparse.Namespace) -> None:
             and args.release is None
             and args.human_review is None
             and args.priority is None
+            and args.keep_open is None
         ):
             raise Refused(
                 "Say what to change: --title, --owner, --due, --note, --done-when, --parent, --release, "
-                "--human-review or --priority."
+                "--human-review, --priority or --keep-open."
             )
         if args.human_review == "no":
             _person_only_review_off(args)
@@ -1663,6 +1678,10 @@ def run(args: argparse.Namespace) -> None:
                 args.if_revision = t.get("revision")  # our own write: the other changes follow it
         if args.priority is not None:
             t = tickets.set_priority(root, args.id, args.priority, by(), args.if_revision)
+            if args.if_revision is not None and t.get("revision") != args.if_revision:
+                args.if_revision = t.get("revision")  # our own write: the other changes follow it
+        if args.keep_open is not None:  # ORCH-2581
+            t = tickets.set_kept_open(root, args.id, args.keep_open == "yes", by(), args.if_revision)
             if args.if_revision is not None and t.get("revision") != args.if_revision:
                 args.if_revision = t.get("revision")  # our own write: the other changes follow it
         if args.title is not None or fields:

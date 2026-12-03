@@ -32,6 +32,9 @@ final class ClientTests: XCTestCase {
         let req = StubProtocol.seen[0]
         XCTAssertEqual(req.value(forHTTPHeaderField: "X-Orch-Phone"), "ph_iphone0001")
         XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer \(creds.token)")
+        // ORCH-2820: the relay admin page shows which app version each phone runs
+        XCTAssertEqual(req.value(forHTTPHeaderField: "X-Orch-Version"), URLSessionRelayClient.appVersion)
+        XCTAssertTrue(URLSessionRelayClient.appVersion.hasPrefix("iOS "))
     }
 
     func testMessagesDecodeBothDirections() async throws {
