@@ -2839,6 +2839,17 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     """Download, save every message first, journal the new ids, then ack. Marks nothing seen."""
     wait = max(0, min(30, wait))
     _, resp = _api(root, "GET", f"/v1/inbox?wait={wait}", timeout=wait + 30)
+    messages = list(net.items(resp))
+    cursors = set()
+    # Collect every page before processing: the state settling an answer can be on the next page.
+    while isinstance(resp, dict):
+        cursor = resp.get("next")
+        if not isinstance(cursor, str) or not cursor or cursor in cursors:
+            break
+        cursors.add(cursor)
+        after = urllib.parse.quote(cursor, safe="")
+        _, resp = _api(root, "GET", f"/v1/inbox?wait=0&after={after}", timeout=30)
+        messages.extend(net.items(resp))
     from orch import msgtrust
 
     d = root / ".orch" / "inbox"
@@ -2847,7 +2858,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     arrival = {}
     rejournal = []  # saved by an earlier pull that failed before its journal: watchers still hear of it
     settle = False  # a first contact waits for the keys a refresh keeps (ORCH-2349)
-    for n, m in enumerate(net.items(resp)):
+    for n, m in enumerate(messages):
         if not isinstance(m, dict) or not re.fullmatch(r"m_[a-z0-9]{16}", str(m.get("id", ""))):
             continue
         # the decisive check, here and not on the relay: only a verified (or, before the cut-over, unsigned)

@@ -285,13 +285,12 @@ class Fan:
         # the cut-over switch (relay-api.md "What the relay serves"): on only for these scenarios, so the other
         # flows of the same run (MSG-A..H) stay on today's path to the phones
         r = e.rel.admin.call("PUT", "/admin/api/fanout", {"on": True})
-        if r.status != 200:
-            raise Skip(f"pending: this relay has no fan-out switch yet (PUT /admin/api/fanout: {r.status})")
+        check(r.status == 200, f"enabling relay fan-out failed: {r.status}")
         self._refresh()
         serves = net_read(e.ws(P) / ".orch/run/relay/serves.json")
         if "fanout" not in (serves.get("serves") or []):
             self.close()
-            raise Skip("pending: the workspace does not read `serves` yet (ORCH-2833)")
+            check(False, "the workspace did not read the relay's fan-out capability")
 
     def _refresh(self) -> None:
         for ws in (self.P, self.M, self.F):
@@ -568,11 +567,15 @@ def msg_k(e, f: Fan):
     f.pre_inbox = [{k: m.get(k) for k in ("id", "schema", "kind", "subtype", "type", "from", "to", "reply_to", "relay")}
                    for m in f.inbox(P)]
     f.n.tick(P)
-    rel1 = max(m["state"]["rev"] for m in states(ph.feed(), i1["id"]) if m.get("relay"))
+    phone_items = ph.feed()
+    relay_revs = {
+        item["id"]: max(m["state"]["rev"] for m in states(phone_items, item["id"]) if m.get("relay"))
+        for item in (i1, i2)
+    }
 
     def owner(items, of, value, where):
         st = fold(items, of)
-        return st.get("value") == value and st.get("where") == where and not st.get("relay") and st.get("rev", 0) > rel1 - 1
+        return st.get("value") == value and st.get("where") == where and not st.get("relay") and st.get("rev", 0) > relay_revs[of]
 
     def every(of, value, where):
         return all(owner(src(), of, value, where) for src in (ph.feed, other.feed, sub.messages))

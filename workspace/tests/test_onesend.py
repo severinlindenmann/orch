@@ -368,6 +368,75 @@ def test_a_device_answer_in_the_inbox_is_rechecked_above_the_relay(proj, run, co
     assert st["state"]["value"] == "answered" and st["state"]["rev"] == 4 and "relay" not in st
 
 
+def test_a_device_answer_across_inbox_pages_is_rechecked_above_the_relay(
+    proj,
+    run,
+    conn,  # noqa: F811
+    new_ticket,
+    monkeypatch,
+):
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    _serve(proj, conn, run, "fanout")
+    phone_signer = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    answer = _device_answer(phone_signer, req)
+    state = _relay_state(req["id"], "answered", 7)
+    pages = [
+        {"items": [answer], "next": "page /+?&=ä"},
+        {"items": [state], "next": None},
+    ]
+    pulls = []
+    api = relay._api
+
+    def paged(root, method, path, body=None, **kwargs):
+        if method == "GET" and path.startswith("/v1/inbox?"):
+            pulls.append((path, kwargs["timeout"]))
+            assert len(pulls) <= 2
+            assert answer["id"] not in conn.acked and state["id"] not in conn.acked
+            return 200, pages[len(pulls) - 1]
+        if method == "POST" and path == "/v1/inbox/ack":
+            assert len(pulls) == 2
+            assert body["ids"] == [answer["id"], state["id"]]
+            for m in (answer, state):
+                assert (proj / ".orch" / "inbox" / f"{m['id']}.json").exists()
+            journal = (proj / ".orch" / "inbox" / "arrivals.jsonl").read_text(encoding="utf-8")
+            ids = [json.loads(line)["id"] for line in journal.splitlines()]
+            assert ids.index(answer["id"]) < ids.index(state["id"])
+        return api(root, method, path, body, **kwargs)
+
+    monkeypatch.setattr(relay, "_api", paged)
+    relay.inbox(proj, wait=12)
+    assert pulls == [
+        ("/v1/inbox?wait=12", 42),
+        ("/v1/inbox?wait=0&after=page%20%2F%2B%3F%26%3D%C3%A4", 30),
+    ]
+    assert msgtrust.refused(proj) == []
+    assert _qstate(proj, tid)["answer"] == "Yes"
+    mine = [
+        m for m in conn.sent if m.get("kind") == "state" and (m.get("state") or {}).get("of") == req["id"]
+    ]
+    assert mine[-1]["state"]["value"] == "answered"
+    assert mine[-1]["state"]["rev"] > state["state"]["rev"]
+    assert "relay" not in mine[-1]
+    assert all(m["id"] in conn.acked for m in (answer, state))
+
+
+@pytest.mark.parametrize("cursors", [("a", "a"), ("a", "b", "a")])
+def test_repeated_inbox_cursors_do_not_loop(proj, monkeypatch, cursors):
+    pulls = []
+
+    def paged(root, method, path, body=None, **kwargs):
+        assert method == "GET" and path.startswith("/v1/inbox?")
+        pulls.append(path)
+        # Fail promptly if a repeated cursor is followed, rather than hanging the test.
+        assert len(pulls) <= len(cursors)
+        return 200, {"items": [], "next": cursors[len(pulls) - 1]}
+
+    monkeypatch.setattr(relay, "_api", paged)
+    assert relay._pull(proj, wait=0) == ([], {})
+    assert pulls == ["/v1/inbox?wait=0"] + [f"/v1/inbox?wait=0&after={cursor}" for cursor in cursors[:-1]]
+
+
 def test_without_fan_out_the_inbox_gate_decides_as_before(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
     monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
     _serve(proj, conn, run, "fanout")
