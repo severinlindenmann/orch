@@ -1,7 +1,7 @@
 // The list of dashboard features, read from the code (never typed by hand), and which click-through claims each.
 //
 // A feature is:
-//   - an action the page can send: an op name of the server's action table (actions.py OPS, MOBILE_OPS, LOOK_OPS
+//   - an action the page can send: an op name of the server's action table (actions.py OPS, MOBILE_OPS, MOBILE_STDIN_OPS, LOOK_OPS
 //     and the ops actions.py/server.py answer by name) that the page code (web/**/*.js) really names, and
 //   - a page of the dashboard: a kind the router (web/app.js pageRoute) returns, and each Settings tab.
 // A new button that sends a new op, or a new page, lands on this list by itself. features/*.cjs claim features in
@@ -28,7 +28,7 @@ function serverOps() {
   const ops = new Set();
   for (const f of ['actions.py', 'mobile.py', 'look.py']) {
     const s = read(path.join(SRC, f));
-    for (const m of s.matchAll(/^(?:OPS|MOBILE_OPS|LOOK_OPS)\s*=\s*\{([\s\S]*?)^\}/gm)) {
+    for (const m of s.matchAll(/^(?:OPS|MOBILE_OPS|MOBILE_STDIN_OPS|LOOK_OPS)\s*=\s*\{([\s\S]*?)^\}/gm)) {
       for (const k of m[1].matchAll(/^\s*"([a-z][a-z0-9_.-]*)":/gm)) ops.add(k[1]);
     }
   }

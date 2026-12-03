@@ -105,13 +105,21 @@ def _words(line: str) -> list[str]:
         return line.split()
 
 
-def parse_connect_text(text: str) -> tuple[str, str, str]:
+# The relay admin's text keeps the token off the connect line (ORCH-2748: running that line must not put it in
+# shell history or the process list). It is then the one word with the service's token prefix in the text.
+_TOKEN_PREFIX = {"publish": "orp_", "relay": "orn_"}
+
+
+def parse_connect_text(text: str, service: str = "publish") -> tuple[str, str, str]:
     """The (address, workspace, token) in the text a person pastes from the admin: orch finds the
-    `orch publish connect <address> --workspace <id> --token <token>` line itself and ignores the rest
-    (the curl and PowerShell lines, the greeting). Nothing here is ever sent or printed back."""
+    `orch <service> connect <address> --workspace <id> [--token <token>]` line itself and ignores the rest
+    (the curl and PowerShell lines, the greeting). Without --token on that line the token is the word with the
+    service's token prefix elsewhere in the text. Nothing here is ever sent or printed back."""
+    other = "relay" if service == "publish" else "publish"
     found = False
-    for line in str(text).splitlines():
-        m = re.search(r"\borch\s+publish\s+connect\b(.*)", line)
+    text = str(text)
+    for line in text.splitlines():
+        m = re.search(rf"\borch\s+{service}\s+connect\b(.*)", line)
         if not m:
             continue
         found = True
@@ -132,6 +140,9 @@ def parse_connect_text(text: str) -> tuple[str, str, str]:
                     tok = val
             if url is None and re.match(r"https?://", w):
                 url = w
+        if url and ws and not tok:
+            t = re.search(rf"(?<![A-Za-z0-9_-]){_TOKEN_PREFIX[service]}[A-Za-z0-9_-]{{8,300}}", text)
+            tok = t.group(0) if t else None
         if url and ws and tok:
             return url, ws, tok
     if found:
@@ -139,8 +150,12 @@ def parse_connect_text(text: str) -> tuple[str, str, str]:
             "The connect line in that text is cut off (it needs the address, the workspace and the token). "
             "Ask your admin to send the text again and paste all of it."
         )
-    if re.search(r"\borch\s+relay\s+connect\b", str(text)):
-        raise Refused("That text is for the relay, not for publish. Paste it on the Relay page instead.")
+    if re.search(rf"\borch\s+{other}\s+connect\b", text):
+        said = {"relay": ("the relay", "Relay"), "publish": ("publish", "Publish")}
+        raise Refused(
+            f"That text is for {said[other][0]}, not for {said[service][0]}. "
+            f"Paste it on the {said[other][1]} page instead."
+        )
     raise Refused(
         "orch did not find a connect line in that text. Paste everything your admin sent you, "
         "from “Connect this workspace” to the end."
