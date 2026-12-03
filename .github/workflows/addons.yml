@@ -344,7 +344,9 @@ jobs:
       fail-fast: false
       matrix:
         part: [pages, focus-1, focus-2]
-    timeout-minutes: 10
+    # 15, not 10: setup (~1.5 min) plus SMOKE_BUDGET_S (8 min) left ~30 s, and a slow Ubuntu mirror (34 MB of browser
+    # packages at 119 kB/s, 4 min 48 s) cancelled a passing focus-1 on develop cb435253 (ORCH-2824).
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mac-job-home
@@ -360,7 +362,9 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-1.64.1-${{ runner.os }}
       - run: npm install -g playwright@1.64.1
-      - run: playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+      - name: Install Chromium and its system packages
+        run: playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+        timeout-minutes: 6  # usually under 1 min; a stuck mirror fails here by name, not as a cancelled smoke
       # axe-core on every Focus step and width: a serious or critical finding fails the part (#2420, adds ~25 s)
       - run: npm install --no-save --prefix "$RUNNER_TEMP/axe" axe-core@4.10.2
       - run: node e2e/focus_insights_smoke.cjs --part ${{ matrix.part }}

@@ -1249,6 +1249,7 @@ def test_b13d_agent_done_never_reviews(done_copy, monkeypatch):
 
     root, tid, copy = done_copy
     monkeypatch.setattr(config, "agents_may_finish", lambda *a: True)
+    tickets.set_summary(root, tid, "Finished.", "human:test")
     tickets.set_status(root, tid, "done", "agent:test")
     assert tickets.load(root, tid)["status"] == "done"
     assert not worktrees._copy_authority(root, tid).get("reviewed_tip")
@@ -3105,6 +3106,7 @@ def test_b13y_a_reopen_and_done_bounce_during_the_check_revokes_the_approval(don
 
     def bounce(top, touched, commit):
         tickets.set_status(root, tid, "active", "human:test")
+        tickets.set_summary(root, tid, "Finished.", "human:test")
         tickets.set_status(root, tid, "done", "agent:x")
         return real(top, touched, commit)
 
