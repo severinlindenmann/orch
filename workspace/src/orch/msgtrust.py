@@ -726,6 +726,35 @@ def _fanout_v2(root: Path, m: dict, env) -> str | None:
     return None
 
 
+def _device_first_contact(root: Path, m: dict, env, now_ms: int) -> str | None:
+    """A device's signed `orch.msg/2` write when nobody accepted a key for that device yet (ORCH-2949): the
+    same first-contact rule as for a workspace (RP3 A). The admin's pairing tied the key to the device, so the
+    key the relay listed at our last refresh (kept in the guarded home, ORCH-2349) is accepted on the spot,
+    but only when the signature verifies with it. Returns "pinned", NOT_LISTED (our kept list does not vouch
+    for this key yet: the device may have paired after our last refresh), or None (nothing to do: a key is
+    accepted, changed or withdrawn, or the signature is not valid; the usual checks refuse it)."""
+    frm = str(m.get("from", ""))
+    try:
+        e = msgsig.read_envelope(env)
+    except msgsig.SigError:
+        return None
+    with _state(root) as st:
+        c = st["contacts"].get(frm) or {}
+        if c.get("keys") or c.get("withdrawn"):
+            return None
+        listed = _listed_key(root, frm)
+        if listed is None or listed != _hint_key(root, frm) or msgsig.key_id(listed) != e.key_id:
+            return NOT_LISTED
+        if not msgsig.verify_raw(listed, msgsig.signature_input("msg", e.signed), e.sig):
+            return None
+        c = _contact(st, frm)
+        c["keys"] = [
+            {"pub": listed.hex(), "accepted_at": _iso(now_ms), "by": "relay-pairing", "via": "pairing"}
+        ]
+        c["accepted_after_bad"] = int(c.get("not_valid", 0))
+        return "pinned"
+
+
 def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlisted: bool = False) -> Verdict:
     """The receiver's whole decision for one message from the relay (see the module text).
     hold_unlisted (the relay pull only): a message whose key our copy of the relay's list does not vouch for
@@ -736,6 +765,13 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
     typ, frm = m.get("type"), str(m.get("from", ""))
     env = m.get("envelope")
     fan = _fanout_v2(root, m, env)
+    if fan is not None and isinstance(env, dict) and _DEVICE.fullmatch(frm):
+        # a newly paired device: learn its key before anything checks it (ORCH-2949, like ORCH-2749)
+        first = _device_first_contact(root, m, env, now_ms)
+        if first == NOT_LISTED and hold_unlisted:
+            return Verdict("held", NOT_LISTED, m, frm)
+        if first == "pinned":
+            fan = _fanout_v2(root, m, env)
     if fan is not None:
         if fan.startswith("refused:"):
             with _state(root) as st:
@@ -914,7 +950,8 @@ def release(root: Path, peer: str, only: str | None = None) -> list[dict]:
             )
             continue
         v = check_incoming(root, m)
-        if v.kind == "ok":
+        # "plain" here is only a device's v2 write (device_v2): the owner re-checks it when it handles it
+        if v.kind == "ok" or (v.kind == "plain" and v.code == "device_v2"):
             dest = root / ".orch" / "inbox" / f"{x['id']}.json"
             if not inbox_slot_free(dest, m):
                 notes.append({"id": x["id"], "result": "refused", "why": "id_taken"})
