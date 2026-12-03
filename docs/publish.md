@@ -370,3 +370,13 @@ apart: workspace dashboard green `#2fc6a3`, publish blue `#60a5fa`, relay violet
 Make the PNGs with `node e2e/walkthrough/favicon-png.mjs brand/favicon-<surface>.svg brand/apple-touch-icon-<surface>.png`.
 
 A Rust app: `orch publish new docker --lang rust <folder>`. Hosting your own server and the reasoning: `docs/publish-templates.md`.
+
+### Public address at first install
+
+Run `sudo sh publish/deploy/install.sh ./orch-publish <private-ip> https://publish.example.com`.
+Alternatively set `ORCH_PUBLISH_PUBLIC_ORIGIN` in the installer's environment. A re-run keeps the existing
+settings file, including its origin; change that file explicitly if moving the address.
+The installer renders `/etc/orch-publish/publish.caddy`. Copy its site block into `/etc/caddy/Caddyfile`,
+keeping other sites, then run `sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy`.
+Stock Caddy does not automatically import `/etc/caddy/sites/`. Point public DNS at the server and allow
+ports 80/443; keep admin ports on the private network. Check `curl --fail https://publish.example.com/health`.
