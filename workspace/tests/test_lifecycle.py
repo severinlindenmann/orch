@@ -824,9 +824,8 @@ def test_an_undo_never_leaves_a_status_of_none(proj, run, monkeypatch):
 
 def test_an_undo_in_the_status_branch_only_undoes_its_own_claim(proj, run, monkeypatch):
     """Delta-3 (4): a later pass that claimed the same status keeps its claim when an older send fails."""
-    from orch import mobile_mode, relay
+    from orch import relay
 
-    monkeypatch.setattr(mobile_mode, "routes_to_phone", lambda root: True)
     tid = _new(run)
     phone_view.sync(proj)  # first look
     tickets.set_status(proj, tid, "review", "human:t")

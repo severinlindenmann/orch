@@ -11,7 +11,7 @@ import XCTest
 ///  Env vars: ORCH_E2E_CTL (required, else every test skips), ORCH_SHOTS (optional png folder), ORCH_E2E_UDID (optional).
 ///  DEBUG launch arg for drivers: `-open general:<ws> | topic:<ws>:<ticket> | workspace:<ws> | settings:chats | archived`
 ///  navigates straight to that screen after launch (release builds ignore it; `archived` is ignored until the archive list exists).
-///  Tests 12-16 reuse the paired phone and require harness helpers mm_on/mm_off/mm_status/keeper_pid/ask_question/mk_done_topic; test14 needs ORCH_E2E_SLOW=1.
+///  Tests 12-16 reuse the paired phone and require harness helpers ask_question/mk_done_topic (12-15 skip: Mobile mode is gone, ORCH-2833).
 ///  Host steps are python files written into ctl/ (`host(...)`); scope: e, S, ph(), ws_send(), inbox(), relay_stop(e), relay_start(e).
 
 /// W3-E2: the v3 app in the Simulator against a REAL local relay and a REAL workspace (`e2e/run.sh V3-SIM`).
@@ -474,7 +474,8 @@ final class RealRelayE2ETests: XCTestCase {
 
 
     // MARK: 12 mobile mode and question routing
-    func test12MobileModeOnShowsBannerAndRoutesQuestion() {
+    func test12MobileModeOnShowsBannerAndRoutesQuestion() throws {
+        try XCTSkipIf(true, "Mobile mode is gone in the workspace (ORCH-2833, D3); the phone banner goes at the cut-over (ORCH-2836)")
         host("out = mm_on(4)")
         let app = launch()
         chats(app)
@@ -497,6 +498,7 @@ final class RealRelayE2ETests: XCTestCase {
 
     // MARK: 13 turn off from the paired phone
     func test13TurnOffFromThePhone() throws {
+        try XCTSkipIf(true, "Mobile mode is gone in the workspace (ORCH-2833, D3); the phone banner goes at the cut-over (ORCH-2836)")
         let app = launch()
         chats(app)
         let off = el(app, "mobile-mode-off-\(ws)")
@@ -525,6 +527,7 @@ final class RealRelayE2ETests: XCTestCase {
 
     // MARK: 14 silence threshold (opt-in slow test)
     func test14UnreachableBannerAfterFiveMinutes() throws {
+        try XCTSkipIf(true, "Mobile mode is gone in the workspace (ORCH-2833, D3); the phone banner goes at the cut-over (ORCH-2836)")
         try XCTSkipUnless(env["ORCH_E2E_SLOW"] == "1", "needs the 5-minute silence threshold, hard-coded in relay/src/mobile.rs UNREACHABLE_SECS")
         host("out = mm_on(4)")
         defer {
@@ -557,7 +560,8 @@ final class RealRelayE2ETests: XCTestCase {
     }
 
     // MARK: 15 muted workspace in mobile mode
-    func test15MutedWorkspaceInMobileMode() {
+    func test15MutedWorkspaceInMobileMode() throws {
+        try XCTSkipIf(true, "Mobile mode is gone in the workspace (ORCH-2833, D3); the phone banner goes at the cut-over (ORCH-2836)")
         defer { host("out = mm_off()") }
         host("out = mm_on(4)")
         let app = launch()

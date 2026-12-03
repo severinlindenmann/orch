@@ -319,7 +319,9 @@ def test_a_file_over_the_cap_is_never_loaded(proj, run, new_ticket, conn, monkey
     artifact(proj, tid, "big.txt", b"x" * 500)
     assert run("ask", tid, "See artifacts/big.txt")[0] == 0
     assert phone_view.view_for(proj, tid)["attachments"] == []
-    assert asked == [100]  # the reader got the room left; it checks the open file's size before reading
+    # the reader got the room left (for the question that went to the phone, and for this view); it checks the
+    # open file's size before reading
+    assert asked and set(asked) == {100}
 
 
 def test_two_artifacts_with_the_same_content_are_sent_once(proj, run, new_ticket, conn):  # noqa: F811

@@ -533,6 +533,11 @@ def _add_question_digests(t: dict, root: Path | None = None) -> None:
                         q.update(run_last(t, q, card, root))
                     except TypeError:  # an older core: no sign-in in the terminal
                         q.update(run_last(t, q, card))
+    # after the digests: a label is the page's, never part of what an answer is bound to
+    for qid, text in mobile.settled_labels(root, str(t.get("id"))).items():
+        for q in t["questions"]:
+            if isinstance(q, dict) and q.get("id") == qid and q.get("answer") is None:
+                q["settled_label"] = text[:120]
 
 
 # The live page's state (ORCH-522): open tickets and those finished in the last RECENT_DAYS (at most RECENT_MAX);
@@ -2121,13 +2126,11 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
 
 
 def patch_settings(root: Path, orch_bin: str | None, state: dict, op: str) -> dict:
-    """A Settings click's answer (ORCH-227): the last full state with the Settings values read again (and Mobile
-    mode for a phone choice); everything else stays until the background build replaces it. Before, every choice
+    """A Settings click's answer (ORCH-227): the last full state with the Settings values read again; everything
+    else stays until the background build replaces it. Before, every choice
     waited for a full build and the page showed the old choice for 4 to 12 s."""
     out = dict(state)
     out["settings"] = load_settings(root, orch_bin)
-    if op.startswith("mobile."):
-        out["mobile_mode"] = mobile.load_mobile(root, orch_bin)
     out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     out["rev"] = state_rev(out)
     return out
@@ -2164,7 +2167,6 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         f_ticket_chats = pool.submit(load_ticket_chats, root, orch_bin) if with_addons else None
         f_services = pool.submit(load_services, root, orch_bin) if with_addons else None
         f_groups = pool.submit(mobile.load_groups, root, orch_bin) if with_addons else None
-        f_mobile = pool.submit(mobile.load_mobile, root, orch_bin) if with_settings else None
         f_look = pool.submit(look.load_look, root, orch_bin, fresh) if with_settings else None
         f_settings = pool.submit(load_settings, root, orch_bin) if with_settings else None
     got = f_tickets.result()
@@ -2191,7 +2193,6 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     sessions = f_sessions.result() if f_sessions else []
     runs = load_runs(root, orch_bin, tickets, fresh, extra=[x["id"] for x in sessions]) if with_addons else {}
     groups = f_groups.result() if f_groups else None
-    mobile_mode = f_mobile.result() if f_mobile else None
     look_ = _with_own_needs(f_look.result() if f_look else None, needs)
     settings = f_settings.result() if f_settings else None
     state = {
@@ -2229,7 +2230,6 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         # ORCH-818: the permission row of the Start choice and the pane header's mode; live page only
         "session_modes": load_session_modes(root, sessions) if with_settings else None,
         "groups": groups,  # group chats; snapshots carry none
-        "mobile_mode": mobile_mode,  # the live page only, never a snapshot
         "look": look_,  # the live page only, never a snapshot
         "settings": settings,  # only the live local server: it holds the folder path
         # Home: the note after an automatic update (new version and what changed, or why it failed); live page only
