@@ -56,7 +56,10 @@ impl Config {
                 .into(),
             admin_token,
             public_url: get("ORCH_RELAY_PUBLIC_ORIGIN")
-                .unwrap_or("https://relay.severin.io".into())
+                .unwrap_or_else(|| {
+                    tracing::warn!("ORCH_RELAY_PUBLIC_ORIGIN is missing; set it to this server's HTTPS origin (using https://relay.severin.io for compatibility)");
+                    "https://relay.severin.io".into()
+                })
                 .trim_end_matches('/')
                 .to_string(),
             install_ref: get("ORCH_INSTALL_REF").unwrap_or("main".into()),
