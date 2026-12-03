@@ -105,6 +105,7 @@ def test_unattended_done_leaves_human_review_pending(proj, run, new_ticket, monk
     tid = new_ticket()
     run("check", "add", tid, "Write it")
     assert run("check", "done", tid, "c1", "--note", "wrote it")[0] == 0
+    tickets.set_summary(proj, tid, "Finished.", "human:tester")
     code, out, err = run("ticket", "status", tid, "done")
     assert code == 0, out + err
     assert tickets.load(proj, tid)["status"] == "review"

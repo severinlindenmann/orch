@@ -367,7 +367,7 @@ person updates a tool (Settings > About & updates); a check file may add an `upd
 
     orch ticket summary <id> "<what was done and what is left>"      # at most 200 characters
     orch ticket outcome <id> --changed "<what changed>" --why "<why>" [--not-included "<what was left out>"]   # each at most 300 characters; shown on the Notes page
-    orch ticket status <id> done                         # only when every step has evidence
+    orch ticket status <id> done                         # only when every step has evidence and the summary is written (refused without one)
 
 When the ticket reaches Review, orch sends its summary and files to the person by itself: add no task for that and don't write that it was sent. Answering a person's message is still your job.
 
