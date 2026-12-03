@@ -16,6 +16,7 @@ WF = ROOT / ".github" / "workflows"
 CI = (WF / "ci.yml").read_text(encoding="utf-8")
 W2W = (WF / "e2e-w2w.yml").read_text(encoding="utf-8")
 FLOWS = ["MSG-A", "MSG-B", "MSG-C", "MSG-D", "MSG-E", "MSG-F", "MSG-G", "MSG-H"]  # H: the new format to phones
+FANOUT = ["MSG-K", "MSG-L"]  # ORCH-2835: relay fan-out flows with no browser (e2e/scenarios_fanout.py)
 
 
 def _light():
@@ -117,7 +118,7 @@ def test_the_workflow_is_one_read_only_job_with_no_secrets_and_no_phone_walk():
     job = _job(W2W, "flows")
     assert "runs-on: ubuntu-latest" in job and "macos" not in W2W and "mobile.yml" not in W2W
     assert re.search(r"^    timeout-minutes: \d+", job, re.MULTILINE)
-    assert f"run: e2e/run.sh {','.join(FLOWS)} --mode local\n" in job
+    assert f"run: e2e/run.sh {','.join(FLOWS + FANOUT)} --mode local\n" in job
     # the servers' build comes from the cache; only a run on develop writes it
     assert "uses: Swatinem/rust-cache@v2" in job and "shared-key: e2e-w2w" in job
     assert "save-if: ${{ github.ref == 'refs/heads/develop' }}" in job
@@ -127,6 +128,9 @@ def test_the_flows_exist_and_run_sh_builds_the_relay_for_them():
     text = (ROOT / "e2e" / "scenarios_w2w.py").read_text(encoding="utf-8")
     for s in FLOWS:
         assert f'@scenario("{s}", local_only=True)' in text, s
+    fan = (ROOT / "e2e" / "scenarios_fanout.py").read_text(encoding="utf-8")
+    for s in FANOUT:
+        assert f'@fan_scenario("{s}")' in fan, s
     assert "|M*|" in (ROOT / "e2e" / "run.sh").read_text(encoding="utf-8")  # MSG-A,...: publish and relay are built
 
 

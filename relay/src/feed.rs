@@ -36,6 +36,40 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::time::Duration;
 
+/// The cut-over switch (relay-api.md "What the relay serves", ORCH-2835): off by default, so a relay deployed
+/// with §12 keeps every workspace on today's path to `phones`, which the phone app in use reads. The admin turns
+/// it on with `PUT /admin/api/fanout {"on": true}` on cut-over day (S10, ORCH-2836, which then removes it).
+const SERVES_ON: &str = "fanout_serves";
+
+/// The words a workspace reads in `serves`: [`fanout::SERVES`] when the switch is on, else none.
+pub fn serves(c: &Connection) -> rusqlite::Result<Value> {
+    Ok(if serves_on(c)? {
+        json!(fanout::SERVES)
+    } else {
+        json!([])
+    })
+}
+
+pub fn serves_on(c: &Connection) -> rusqlite::Result<bool> {
+    Ok(
+        c.query_row("SELECT 1 FROM settings WHERE k=?1", [SERVES_ON], |_| Ok(()))
+            .optional()?
+            .is_some(),
+    )
+}
+
+pub fn set_serves(c: &Connection, on: bool) -> rusqlite::Result<()> {
+    if on {
+        c.execute(
+            "INSERT OR REPLACE INTO settings(k, v) VALUES(?1, x'31')",
+            [SERVES_ON],
+        )?;
+    } else {
+        c.execute("DELETE FROM settings WHERE k=?1", [SERVES_ON])?;
+    }
+    Ok(())
+}
+
 /// Open live streams per device (relay-api.md: at most 2, else `429 too_many_streams`).
 pub const MAX_STREAMS: u32 = 2;
 
