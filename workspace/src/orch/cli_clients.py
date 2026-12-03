@@ -584,10 +584,10 @@ def _paste_hint() -> None:
         )
 
 
-def _read_token(url: str, workspace: str) -> str:
+def _read_token() -> str:
     """The relay token without the command line (ORCH-2748): asked for with hidden typing at a terminal,
-    else the first line on standard input (an agent or a script: `printf '%s\\n' '<token>' | orch relay
-    connect …`)."""
+    else the first line on standard input (a script: `orch relay connect … < token.txt`). The hint never
+    suggests a command line that holds the token (shell history, an agent's command log)."""
     if term.is_terminal(sys.stdin):
         try:
             token = getpass.getpass("Workspace token from your admin (typing stays hidden): ")
@@ -599,8 +599,8 @@ def _read_token(url: str, workspace: str) -> str:
     token = token.strip().strip("`'\"")
     if not token:
         raise Refused(
-            "No token given. Run it again and paste the token when asked, or pipe it in: "
-            f"printf '%s\\n' '<token>' | orch relay connect {url} --workspace {workspace}"
+            "No token given. Run it again and paste the token when asked, or save the admin's whole text "
+            "as relay.txt and run: orch relay connect --paste < relay.txt"
         )
     return token
 
@@ -978,7 +978,7 @@ def _run_relay(args, root: Path, out) -> None:
                 "(orch asks for the token), or paste the admin's whole text with: orch relay connect --paste"
             )
         elif not args.token:
-            args.token = _read_token(args.url, args.workspace)
+            args.token = _read_token()
         cardtext.server_address(args.url)  # refuses a URL with a name or password in it
         who, line = relay.connect(root, args.url, args.workspace, args.token)
         out(
