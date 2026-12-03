@@ -172,11 +172,12 @@ extension AppModel {
         if v2ReadSent[key] == lines { v2ReadSent[key] = nil; UserDefaults.standard.set(v2ReadSent, forKey: "v2ReadSent") }
     }
 
-    /// The name of a workspace (or this phone) as the cards show it.
-    func senderName(_ id: String) -> String {
+    /// The name of a workspace (or this phone) as the cards show it. A workspace not on this phone's list takes the
+    /// name the relay gave with the item (`named`, ORCH-2854); only without one it is "Another workspace".
+    func senderName(_ id: String, named: String? = nil) -> String {
         if id.hasPrefix("ph_") { return id == phoneId ? "This phone" : "Another phone" }
         if let w = workspace(id) { return WorkspaceAlias.name(for: w) }
-        return "Another workspace"
+        return named ?? "Another workspace"
     }
 
     /// Allow once / Always (with the scope the card showed) / No on a command card (§5.4). The card keeps the choice

@@ -9,7 +9,7 @@ struct CommandCardView: View {
     var here: Bool = true
     @Environment(AppModel.self) private var model
 
-    private var senderName: String { model.senderName(card.sender) }
+    private var senderName: String { model.senderName(card.sender, named: card.message.fromName) }
     private var targetName: String { model.senderName(card.target) }
     private var pending: String? { model.v2Pending[card.id] }
     private var label: String? { V2Words.label(card) }
