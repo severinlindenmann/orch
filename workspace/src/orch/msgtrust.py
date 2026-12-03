@@ -666,11 +666,58 @@ def _author_bound(s, m, host, author, g, o, chat_groups, phone_view) -> bool:
     )
 
 
+_DEVICE = re.compile(r"ph_[a-z0-9]{10}")
+# a device's v2 write the owner checks again itself before it acts (onesend.device_answer, commands.decide)
+_RECHECKED = (("message", "answer"), ("message", "decision"))
+
+
+def _fanout_v2(root: Path, m: dict, env) -> str | None:
+    """Two `orch.msg/2` messages of the relay fan-out (message-standard.md §12, ORCH-2833) the v1 checks below
+    cannot read. Only when the relay serves §12 (else None: the v1 gate decides, as before):
+
+    - a device's signed write: its `envelope` is the device's own signature (purpose `msg`) over the message
+      itself (relay-api.md "Device signature"), not a workspace's v1 envelope. An answer or decision goes on
+      with its envelope intact to the owner's re-check (§12.3: checked against the device key a person accepted
+      here before anything is used; a failed check is told to every device). Any other write is checked here
+      the same way and refused when it fails.
+    - a `state` `item` the relay wrote itself (`relay: {settled}`, D1) about an item this workspace owns: the
+      relay is its author, like RELAY_MADE_TYPES; no sender may write `relay` (the relay refuses it). It only
+      shows "· from the relay" until this workspace's own state replaces it.
+    """
+    if m.get("schema") != "orch.msg/2":
+        return None
+    from orch import onesend
+
+    if not onesend.serves(root):
+        return None
+    frm = str(m.get("from", ""))
+    if isinstance(env, dict) and _DEVICE.fullmatch(frm):
+        if (m.get("kind"), m.get("subtype")) in _RECHECKED:
+            return "device_v2"
+        why = onesend.device_signature(root, m)
+        return "device_v2" if why == "ok" else f"refused:{why}"
+    if (
+        env is None
+        and m.get("kind") == "state"
+        and m.get("subtype") == "item"
+        and isinstance(m.get("relay"), dict)
+        and frm == own_id(root)
+    ):
+        return "relay_state"
+    return None
+
+
 def check_incoming(root: Path, m: dict, now_ms: int | None = None) -> Verdict:
     """The receiver's whole decision for one message from the relay (see the module text)."""
     now_ms = _now_ms() if now_ms is None else now_ms
     typ, frm = m.get("type"), str(m.get("from", ""))
     env = m.get("envelope")
+    fan = _fanout_v2(root, m, env)
+    if fan is not None:
+        if fan.startswith("refused:"):
+            with _state(root) as st:
+                return _refuse(st, m, fan.split(":", 1)[1])
+        return Verdict("plain", fan, {k: v for k, v in m.items() if k != "signed"})
     me = own_id(root) if env is not None else ""
     with _state(root) as st:
         # nothing unverified may look verified downstream: no `signed` and no group author on a plain message

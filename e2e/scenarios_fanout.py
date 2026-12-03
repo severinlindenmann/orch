@@ -21,6 +21,7 @@ MSG-L  no legacy after the cut-over (S10, ORCH-2836): runs only once the relay s
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -315,6 +316,31 @@ class Fan:
         j = r.json()
         return [x.get("message", x) for x in (j.get("items", j) if isinstance(j, dict) else j)]
 
+    def diag(self) -> str:
+        """What a failed owner step needs to be understood: P's relay item state, its last inbox notes, the log."""
+        e, P = self.e, self.P
+        run = e.ws(P) / ".orch/run/relay"
+        out = {"inbox before the pass": getattr(self, "pre_inbox", None)}
+        out |= {p.name: p.read_text()[-600:] for p in sorted(run.glob("*.json")) if p.name in ("item-state.json", "serves.json")}
+        for args in (("relay", "inbox"), ("relay", "status"), ("relay", "contacts", "refused")):
+            rc, o, err = e.orch(P, *args, ok=False)
+            out[" ".join(args)] = (o + err)[-900:]
+        notes = []
+        for p in sorted((e.ws(P) / ".orch/diag").glob("*.jsonl")):
+            for ln in p.read_text(errors="replace").splitlines():
+                if '"relay.' in ln and ('state_applied' in ln or 'send_failed' in ln or 'not_used' in ln or 'failure' in ln):
+                    with contextlib.suppress(ValueError):
+                        j = json.loads(ln)
+                        notes.append([j.get("ev"), j.get("kv")])
+        out["relay notes"] = notes[-20:]
+        logs = sorted((e.ws(P) / ".orch").rglob("*.log")) + sorted((e.ws(P) / ".orch").rglob("*.jsonl"))
+        for p in logs[-4:]:
+            out[str(p.relative_to(e.ws(P)))] = p.read_text(errors="replace")[-700:]
+        text = json.dumps(out, indent=1)
+        if os.environ.get("E2E_SHOTS"):
+            (Path(os.environ["E2E_SHOTS"]) / f"diag-{self.tag}.json").write_text(text)
+        return text[:5000]
+
     def question(self, tid: str, qid: str) -> dict:
         t = self.n.ticket(self.P, tid)
         return next(q for q in t["questions"] if q["id"] == qid)
@@ -501,6 +527,8 @@ def msg_k(e):
     check(wait_for(lambda: settled(ph.feed(), i2["id"]), 10, 0.3), f"phone K2: {states(ph.items, i2['id'])}")
 
     # reconnect: Personal's pass reads its inbox, checks, acts or overrides
+    f.pre_inbox = [{k: m.get(k) for k in ("id", "schema", "kind", "subtype", "type", "from", "to", "reply_to", "relay")}
+                   for m in f.inbox(P)]
     f.n.tick(P)
     rel1 = max(m["state"]["rev"] for m in states(ph.feed(), i1["id"]) if m.get("relay"))
 
@@ -512,7 +540,7 @@ def msg_k(e):
         return all(owner(src(), of, value, where) for src in (ph.feed, other.feed, sub.messages))
 
     check(wait_for(lambda: every(i1["id"], "answered", "phone"), 30, 1),
-          f"K1 after reconnect: phone {states(ph.items, i1['id'])}")
+          f"K1 after reconnect: P {f.diag()[:200]}; phone {[(m['state'].get('value'), m['state'].get('rev'), bool(m.get('relay'))) for m in states(ph.items, i1['id'])]}")
     check(f.question(tid, q1["id"]).get("answer") == "Twice a week", f"K1 not applied: {f.question(tid, q1['id'])}")
     dq1 = dash.question(tid, q1["id"])
     check(dq1.get("answer") == "Twice a week" and "from the relay" not in str(dq1.get("settled_label", "")),

@@ -631,7 +631,16 @@ def device_signature(root: Path, m: dict) -> str:
         said = msgsig.read_strict_json(e.signed)
     except (msgsig.SigError, ValueError):
         return "bad_signature"
-    if said != {k: v for k, v in m.items() if k not in RELAY_ADDED}:
+    got = {k: v for k, v in m.items() if k not in RELAY_ADDED}
+    sub = str(m.get("subtype") or "")
+    part, signed_part = got.get(sub), said.get(sub) if isinstance(said, dict) else None
+    if isinstance(part, dict) and isinstance(signed_part, dict) and "by" not in signed_part and "by" in part:
+        # §12.3: the relay sets the answer's or decision's `by` from the sign-in (the device's person), after
+        # the device signed; it must be exactly that person, everything else as signed
+        if part["by"] != f"human:{frm}":
+            return "signed_mismatch"
+        got = {**got, sub: {k: v for k, v in part.items() if k != "by"}}
+    if said != got:
         return "signed_mismatch"
     return "ok"
 
