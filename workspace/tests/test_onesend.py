@@ -293,25 +293,25 @@ def test_an_unsigned_device_decision_runs_nothing_once_the_relay_fans_out(proj, 
 # ---------------------------------------------------------------------------------
 
 
-def test_relay_mobile_says_it_is_gone_and_an_old_state_file_is_ignored(proj, run, conn):  # noqa: F811
+def test_relay_mobile_is_no_command_and_an_old_state_file_is_ignored(proj, run, conn):  # noqa: F811
+    """ORCH-2836: the hidden `orch relay mobile` notice is gone with the rest of Mobile mode."""
     old = proj / ".orch" / "run" / "mobile-mode.json"
     old.parent.mkdir(parents=True, exist_ok=True)
     old.write_text('{"on": true, "since": "2026-11-30T10:00:00Z", "ends_at": "2099-01-01T00:00:00Z"}')
-    rc, out, _ = run("relay", "mobile", "on", "--hours", "4")
-    assert rc == 0 and "Mobile mode is gone" in out
-    rc, out, _ = run("relay", "mobile", "status", "--json")
-    assert rc == 0 and json.loads(out)["mobile_mode"] == "removed"
+    with pytest.raises(SystemExit):
+        run("relay", "mobile", "on", "--hours", "4")
     assert run("relay", "inbox")[0] == 0  # nothing reads the old file, nothing crashes on it
 
 
-def test_an_old_mobile_mode_control_from_a_phone_is_only_marked_seen(proj, run, conn):  # noqa: F811
+def test_an_old_mobile_mode_control_from_a_phone_never_crashes_the_inbox(proj, run, conn):  # noqa: F811
+    """One stored before the cut-over may still be waiting: read as data, nothing acts on it (R3.2)."""
     conn.inbox.append({
         "schema": "orch.msg/1", "id": "m_mobmobmobmobmob1", "from": PHONE, "to": WS, "type": "control",
         "created_at": "2026-12-02T10:00:00Z", "body": {"control": "mobile_mode_off"},
     })  # fmt: skip
     out = relay.inbox(proj)
-    assert any("Mobile mode is gone" in r["note"] for r in out) or "m_mobmobmobmobmob1" in relay.seen(proj)
-    assert "m_mobmobmobmobmob1" in relay.seen(proj)
+    assert not any(r.get("applied") for r in out)
+    assert run("relay", "inbox")[0] == 0
 
 
 def test_a_question_the_relay_settled_shows_from_the_relay_until_checked(proj, run, conn, new_ticket):  # noqa: F811

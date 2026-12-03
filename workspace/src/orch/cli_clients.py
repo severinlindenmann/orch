@@ -216,7 +216,6 @@ def add_parsers(sub, common) -> None:
     rel.add_parser(
         "needs", parents=[common], help="Home lines: a new contact your admin connected (no network)"
     )
-    _add_mobile(rel, common)
     _add_profile(rel)
     _add_contacts(rel, common)
     x = rel.add_parser("inbox", parents=[common], help="pull new messages")
@@ -840,25 +839,6 @@ def run_unsigned_switch(args, root: Path, out) -> None:
     )
 
 
-MOBILE_GONE = (
-    "Mobile mode is gone: every question and result goes to all your devices (phones and the browser app). "
-    "To get fewer, mute this workspace on the phone."
-)
-
-
-def _add_mobile(rel, common) -> None:
-    """`orch relay mobile …` from before ORCH-2833: kept hidden, so an old script or skill hears what
-    changed."""
-    x = rel.add_parser("mobile", parents=[common], help=argparse.SUPPRESS)
-    x.add_argument("rest", nargs=argparse.REMAINDER)
-
-
-def run_mobile(args, root: Path, out) -> None:
-    if "--json" in (getattr(args, "rest", None) or []):
-        args.json = True
-    out(args, {"mobile_mode": "removed"}, MOBILE_GONE)
-
-
 def _problem(args, root: Path, out) -> None:
     from orch import relay_problems as rp
 
@@ -919,8 +899,6 @@ def _run_relay(args, root: Path, out) -> None:
     args._root = root
     if sub == "profile":
         return _run_profile(args, relay, out)
-    if sub == "mobile":
-        return run_mobile(args, root, out)
     t = getattr(args, "ticket", None)
     dry = bool(getattr(args, "dry_run", False))
     if (

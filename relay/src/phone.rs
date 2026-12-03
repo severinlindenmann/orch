@@ -27,7 +27,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/phone/questions", get(questions))
         .route("/v1/phone/answer", post(answer))
         .route("/v1/phone/send", post(send))
-        .route("/v1/phone/control", post(control))
+        .route("/v1/phone/control", post(crate::api::mobile_gone))
         .route(
             "/v1/phone/messages",
             get(messages).post(crate::msgv2_api::phone_send),
@@ -214,7 +214,6 @@ async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value
             crate::look::add_to(&c, &mut card, false);
             card["open_questions"] = open.iter().filter(|m| &m.from == w).count().into();
             card["muted_until"] = store::muted_until(&c, &pid, w);
-            card["mobile_mode"] = store::mobile_mode(&c, w);
             card["can"] = store::phone_can(&c, &pid, w);
             crate::phonekeys::add_workspace_key(&c, &mut card);
             items.push(card);
@@ -1394,7 +1393,6 @@ async fn patch_workspace(
         .count()
         .into();
     card["muted_until"] = store::muted_until(&c, &pid, &wsid);
-    card["mobile_mode"] = store::mobile_mode(&c, &wsid);
     card["can"] = store::phone_can(&c, &pid, &wsid);
     Ok(Json(card))
 }
@@ -1709,60 +1707,6 @@ pub async fn send_pushes(app: &AppState, targets: Vec<(bool, String)>, payload: 
             }
         }
     }
-}
-
-/// `POST /v1/phone/control`: a phone asks a workspace on its list for one thing (`mobile_mode_off`). The relay builds
-/// the `control` message itself (`from` = the authenticated phone); nobody else can make this type.
-async fn control(
-    State(app): State<AppState>,
-    h: HeaderMap,
-    body: Bytes,
-) -> Res<(StatusCode, Json<Value>)> {
-    let v = parse_body(&body)?;
-    let (id, cid) = {
-        let c = app.db.lock().unwrap();
-        let (pid, _, ws) = auth::phone(&c, &h)?;
-        if let Some(cid) = v["client_id"].as_str() {
-            if let Some(old) = client_dup(&c, &pid, cid)? {
-                return Ok((
-                    StatusCode::OK,
-                    Json(json!({"id": old, "client_id": cid, "duplicate": true})),
-                ));
-            }
-        }
-        check("control_request", &v)?;
-        let to = v["to"].as_str().unwrap_or("");
-        if !ws.iter().any(|w| w == to) || !store::ws_exists(&c, to) {
-            return Err(not_allowed("This phone may not send to that workspace."));
-        }
-        let mut b = serde_json::Map::new();
-        b.insert("control".into(), v["control"].clone());
-        if let Some(cid) = v["client_id"].as_str() {
-            b.insert("client_id".into(), cid.into());
-        }
-        let tx = c.unchecked_transaction()?;
-        let m = store::system_message(
-            &c,
-            &app.key,
-            &pid,
-            to,
-            "control",
-            None,
-            None,
-            Value::Object(b),
-        )?;
-        let id = m["id"].as_str().unwrap().to_string();
-        if let Some(cid) = v["client_id"].as_str() {
-            remember_client_id(&c, &pid, cid, &id)?;
-        }
-        tx.commit()?;
-        (id, v["client_id"].clone())
-    };
-    app.notify.notify_waiters();
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({"id": id, "client_id": cid})),
-    ))
 }
 
 /// `GET /v1/phone/speech/<message_id>`: the text read aloud as mp3 (see `speech::generate`).

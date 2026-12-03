@@ -13,9 +13,8 @@ pub type Set = BTreeSet<String>;
 
 const RUN: [&str; 3] = ["started", "finished", "failed"];
 
-/// What this relay serves beyond the base API (relay-api.md "What the relay serves"): §12 fan-out. Sent in `GET /v1/whoami` and `GET /v1/refresh` once the admin switched it
-/// on (`feed::serves`); a workspace switches to the one send path only when it sees `fanout` (ORCH-2833). The
-/// cut-over (ORCH-2836) removes the switch and the check.
+/// What this relay serves beyond the base API (relay-api.md "What the relay serves"): §12 fan-out, sent in
+/// `GET /v1/whoami` and `GET /v1/refresh`. Always on since the cut-over (ORCH-2836): there is no switch.
 pub const SERVES: [&str; 1] = ["fanout"];
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {

@@ -44,7 +44,8 @@ pub fn router(app: AppState) -> Router {
             "/v1/me/signing-key/withdraw",
             post(crate::signgate::withdraw),
         )
-        .route("/v1/heartbeat", post(crate::mobile::heartbeat))
+        // Mobile mode is gone (message-standard.md §12.8, ORCH-2836): an old workspace's heartbeat hears so
+        .route("/v1/heartbeat", post(mobile_gone))
         .route("/v1/messages", post(post_message))
         .route("/v1/inbox", get(inbox))
         .route("/v1/inbox/ack", post(ack))
@@ -83,6 +84,11 @@ pub fn router(app: AppState) -> Router {
         .fallback(not_found_page)
         .layer(DefaultBodyLimit::max(MAX_JSON))
         .with_state(app)
+}
+
+/// The answer of the Mobile mode routes since the cut-over (relay-api.md: `410 gone`).
+pub async fn mobile_gone() -> ApiError {
+    gone("Mobile mode is gone: every item goes to all of the person's devices. Update orch.")
 }
 
 pub fn parse_body(b: &Bytes) -> Res<Value> {
@@ -456,31 +462,36 @@ async fn post_message_v2(
         let to = msg["to"].as_str().unwrap_or("");
         if to == "person" || crate::fanout::is_chat(to) {
             let m = crate::feed::accept_ws(&c, &app.key, &me, msg, &digest, &chk)?;
-            drop(c);
-            app.notify.notify_waiters();
             if m.get("kept") == Some(&Value::Bool(true)) {
+                drop(c);
+                app.notify.notify_waiters();
                 return Ok((StatusCode::OK, Json(m)));
             }
-            return Ok((StatusCode::CREATED, Json(json!({"id": m["id"]}))));
-        }
-        match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
-            crate::msgv2::Out::V2(mut m) => {
-                chk.attach(&mut m);
-                chk.store(&c, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
-                crate::feed::after_old_store(&c, &app.key, &m)?;
-                // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
-                match crate::msgv2::push_form(&m) {
-                    Some(q) => (q, true),
-                    None => (m, false),
-                }
+            // the person's phones are told (ORCH-2836): the summary only (§4.6); state is never pushed (§6.1)
+            match crate::msgv2::push_form(&m) {
+                Some(q) => (q, true),
+                None => (m, false),
             }
-            crate::msgv2::Out::V1(v1) => {
-                rules::validate_schema(&v1).map_err(invalid)?;
-                rules::check_update_title(&v1).map_err(invalid)?;
-                let stored = rules::authorize(&c, &app.key, &me, v1)?;
-                chk.store(&c, &app.key, &stored, &digest)?; // a translation goes on without the envelope
-                let push = pushed(&stored);
-                (stored, push)
+        } else {
+            match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
+                crate::msgv2::Out::V2(mut m) => {
+                    chk.attach(&mut m);
+                    chk.store(&c, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
+                    crate::feed::after_old_store(&c, &app.key, &m)?;
+                    // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
+                    match crate::msgv2::push_form(&m) {
+                        Some(q) => (q, true),
+                        None => (m, false),
+                    }
+                }
+                crate::msgv2::Out::V1(v1) => {
+                    rules::validate_schema(&v1).map_err(invalid)?;
+                    rules::check_update_title(&v1).map_err(invalid)?;
+                    let stored = rules::authorize(&c, &app.key, &me, v1)?;
+                    chk.store(&c, &app.key, &stored, &digest)?; // a translation goes on without the envelope
+                    let push = pushed(&stored);
+                    (stored, push)
+                }
             }
         }
     };

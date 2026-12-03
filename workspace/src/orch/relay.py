@@ -217,18 +217,6 @@ def _age_seconds(stamp) -> float | None:
     return (datetime.now(UTC) - then).total_seconds()
 
 
-def _is_mobile_off(m: dict) -> bool:
-    """A phone's old "turn off Mobile mode" control (relay-api.md, until the cut-over). Mobile mode is gone
-    (ORCH-2833, D3): such a control is only marked seen."""
-    b = m.get("body")
-    return (
-        m.get("type") == "control"
-        and str(m.get("from", "")).startswith("ph_")
-        and isinstance(b, dict)
-        and b.get("control") == "mobile_mode_off"
-    )
-
-
 def profile(root: Path, description: str | None, tags: list[str] | None) -> dict:
     return net.profile(root, "relay", description, tags)
 
@@ -4164,14 +4152,6 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     _group_after_answer(root, m, applied)
                 elif after == "allow":
                     _group_allow(root, m)
-            elif _is_mobile_off(m):
-                with locked(root):
-                    if m["id"] not in seen(root):
-                        _mark_seen(root, m["id"])
-                note, auto = (
-                    "a Mobile mode control: Mobile mode is gone, every item goes to all devices",
-                    True,
-                )
             elif typ == "text" and str(m.get("from", "")).startswith("ph_"):
                 with locked(root):
                     if m["id"] not in seen(root):
