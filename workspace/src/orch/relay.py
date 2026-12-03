@@ -2855,10 +2855,13 @@ def _inbox_pages(root: Path, wait: int) -> tuple[list, bool]:
     return messages, False
 
 
-def _unsettled_device_writes(messages: list) -> set[str]:
+def _unsettled_device_writes(root: Path, messages: list) -> set[str]:
     """Ids of device answers and decisions whose relay-written state (§12.3, stored right after the write) is
     not among `messages`: in a pull cut short by the budget they stay on the relay, unsaved and not acked,
-    so the next pull reads them together with their state."""
+    so the next pull reads them together with their state. Only a write the device really signed (a key a
+    person accepted here) can wait: anything else is handled now, so a relay cannot park junk in front of
+    the inbox. When that would leave the pull nothing to save or ack, nothing waits (forward progress under
+    a fixed budget): the writes are handled in arrival order, as in an uncut pull."""
     from orch import onesend
 
     settled = {
@@ -2869,7 +2872,7 @@ def _unsettled_device_writes(messages: list) -> set[str]:
         and isinstance(m.get("relay"), dict)
         and isinstance(m.get("state"), dict)
     }
-    return {
+    later = {
         str(m.get("id"))
         for m in messages
         if isinstance(m, dict)
@@ -2877,14 +2880,21 @@ def _unsettled_device_writes(messages: list) -> set[str]:
         and m.get("subtype") in ("answer", "decision")
         and onesend._PHONE.fullmatch(str(m.get("from") or ""))
         and str(m.get("reply_to")) not in settled
+        and onesend.device_signature(root, m) == "ok"
     }
+    ids = {
+        str(m["id"])
+        for m in messages
+        if isinstance(m, dict) and re.fullmatch(r"m_[a-z0-9]{16}", str(m.get("id", "")))
+    }
+    return later if ids - later else set()
 
 
 def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     """Download, save every message first, journal the new ids, then ack. Marks nothing seen."""
     wait = max(0, min(30, wait))
     messages, cut = _inbox_pages(root, wait)
-    later = _unsettled_device_writes(messages) if cut else set()
+    later = _unsettled_device_writes(root, messages) if cut else set()
     from orch import msgtrust
 
     d = root / ".orch" / "inbox"

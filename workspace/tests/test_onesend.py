@@ -482,32 +482,19 @@ def test_a_cut_pull_leaves_a_device_answer_for_the_pull_with_its_state(
     monkeypatch,
 ):
     monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
-    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 1)
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 1)  # fixed: two items a pull, never raised
     _serve(proj, conn, run, "fanout")
     phone_signer = _phone_key(proj, conn, run)
     tid, req = _asked(proj, run, conn, new_ticket)
     answer = _device_answer(phone_signer, req)
     state = _relay_state(req["id"], "answered", 7)
-    unacked = [answer, state]  # the relay's inbox: the answer fills page one, its state is on page two
-    api = relay._api
-
-    def paged(root, method, path, body=None, **kwargs):
-        if method == "GET" and path.startswith("/v1/inbox?"):
-            if "after=" in path:
-                return 200, {"items": unacked[1:2], "next": None}
-            return 200, {"items": unacked[:1], "next": "p2" if len(unacked) > 1 else None}
-        if method == "POST" and path == "/v1/inbox/ack":
-            for i in body["ids"]:
-                assert (proj / ".orch" / "inbox" / f"{i}.json").exists()
-            unacked[:] = [m for m in unacked if m["id"] not in body["ids"]]
-        return api(root, method, path, body, **kwargs)
-
-    monkeypatch.setattr(relay, "_api", paged)
-    relay.inbox(proj)  # cut after page one: the answer stays on the relay, unsaved
+    other = _relay_state("m_" + "b" * 16, "answered", 2)
+    unacked = [other, answer, state]  # the answer ends page one, its state is on the next pull's page
+    _oldest_unacked_relay(proj, unacked, 2, monkeypatch)
+    relay.inbox(proj)  # cut after the answer: it stays on the relay, unsaved; `other` was saved and acked
     assert unacked == [answer, state]
     assert not (proj / ".orch" / "inbox" / f"{answer['id']}.json").exists()
-    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 20)
-    relay.inbox(proj)
+    relay.inbox(proj)  # the same budget: the answer now comes with its state
     assert unacked == []
     assert msgtrust.refused(proj) == []
     assert _qstate(proj, tid)["answer"] == "Yes"
@@ -515,6 +502,73 @@ def test_a_cut_pull_leaves_a_device_answer_for_the_pull_with_its_state(
         m for m in conn.sent if m.get("kind") == "state" and (m.get("state") or {}).get("of") == req["id"]
     ]
     assert mine[-1]["state"]["rev"] > state["state"]["rev"]
+
+
+def _oldest_unacked_relay(proj, unacked, size, monkeypatch):
+    """A relay that pages the oldest unacked items `size` at a time, cursor = offset; acks remove items."""
+    api = relay._api
+
+    def paged(root, method, path, body=None, **kwargs):
+        if method == "GET" and path.startswith("/v1/inbox?"):
+            start = int(path.split("after=c")[1]) if "after=" in path else 0
+            page = unacked[start : start + size]
+            more = start + size < len(unacked)
+            return 200, {"items": page, "next": f"c{start + size}" if more else None}
+        if method == "POST" and path == "/v1/inbox/ack":
+            unacked[:] = [m for m in unacked if m["id"] not in body["ids"]]
+            return 200, {}
+        return api(root, method, path, body, **kwargs)
+
+    monkeypatch.setattr(relay, "_api", paged)
+
+
+def test_unsigned_device_writes_in_front_cannot_starve_the_inbox(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    """ORCH-2885 security review: a prefix filling the whole fixed budget with device-shaped, unsigned
+    answers lacking their state drains (refused and acked), and the valid message behind it arrives."""
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 2)  # a fixed budget of 4 items, never raised
+    _serve(proj, conn, run, "fanout")
+    _, req = _asked(proj, run, conn, new_ticket)
+    junk = [_answer(req) for _ in range(9)]
+    valid = _relay_state("m_" + "a" * 16, "answered", 3)
+    unacked = [*junk, valid]
+    _oldest_unacked_relay(proj, unacked, 2, monkeypatch)
+    for _ in range(5):
+        if not unacked:
+            break
+        relay.inbox(proj)
+    assert unacked == []
+    assert (proj / ".orch" / "inbox" / f"{valid['id']}.json").exists()
+
+
+def test_valid_deferred_answers_settle_under_a_fixed_budget(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    """ORCH-2885 security review: valid answers whose states are beyond the boundary still settle with a
+    fixed budget, nothing is lost, and the owner's rev ends above the relay's."""
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 1)  # a fixed budget of 3 items, never raised
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    pairs = [_asked(proj, run, conn, new_ticket) for _ in range(3)]
+    unacked = []
+    states = []
+    for n, (_, req) in enumerate(pairs):
+        states.append(_relay_state(req["id"], "answered", 7 + n))
+        unacked += [_device_answer(key, req), states[-1]]
+    ids = [m["id"] for m in unacked]
+    _oldest_unacked_relay(proj, unacked, 3, monkeypatch)  # the second answer's state is past page one
+    for _ in range(6):
+        if not unacked:
+            break
+        relay.inbox(proj)
+    assert unacked == []
+    assert all((proj / ".orch" / "inbox" / f"{i}.json").exists() for i in ids)
+    assert msgtrust.refused(proj) == []
+    for (tid, req), state in zip(pairs, states, strict=True):
+        assert _qstate(proj, tid)["answer"] == "Yes"
+        mine = [
+            m for m in conn.sent if m.get("kind") == "state" and (m.get("state") or {}).get("of") == req["id"]
+        ]
+        assert mine[-1]["state"]["rev"] > state["state"]["rev"]
 
 
 def test_acks_go_in_bounded_batches(proj, monkeypatch):

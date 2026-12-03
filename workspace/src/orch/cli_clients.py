@@ -883,6 +883,7 @@ def _problem(args, root: Path, out) -> None:
         parts += ["ticket text and helper conversation"] if v["content"] else []
         parts += ["a picture of the page"] if v["page"] else []
         parts += [f"{len(v['attachments'])} added file(s)"] if v["attachments"] else []
+        parts += ["without the log lines shared with an earlier report"] if v.get("sent_before") else []
         out(args, v, f"Would send report {v['ref']}: " + ", ".join(parts) + ". Nothing was sent.")
     elif args.psub == "share":
         r = rp.share(root, args.ref, args.without_content)
