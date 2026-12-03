@@ -63,6 +63,10 @@ rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors
 | GET | `/v1/refresh` | – | Full snapshot of everything assigned to this workspace now: `{version, skills: [{name, version, files: {"<relative path>": "<base64>"}}], mcp: {"<name>": {…server config…}}, credentials: {"<NAME>": "<value>"}, workspaces: <workspaces.schema.json>}` (its `phones` = the paired phones that may reach this workspace). What is missing was unassigned and gets removed locally (local-files.md) |
 | DELETE | `/v1/phones/<ph_id>` | – | `204`. The calling workspace takes itself off that phone's list (ORCH-1162: the owner cut a lost phone or removed its person): the same as the phone dropping it (`DELETE /v1/phone/workspaces/<ws>`) or the admin unticking it, mutes included, and the workspace gets a refresh-hint. Every phone read is filtered by the list at read time, so the phone sees nothing of this workspace any more, old messages included, and can't send to it. It only takes access away: only the admin ticks the workspace again (while the workspace keeps the phone cut, its next refresh takes itself off again: the workspace's cut wins). An unknown phone, a phone without this workspace on its list and a second call all answer `404` (no phone id is confirmed) |
 
+### What the relay serves (ORCH-2829)
+
+`GET /v1/whoami` and `GET /v1/refresh` carry `serves: ["fanout", "signed_v2"]`. `fanout` = `POST /v1/messages` takes `to` = person/chat, stores once and fans out (message-standard §12); `signed_v2` = the relay checks signed `orch.msg/2` envelopes. A workspace reads it to switch its one-send path on; a relay without the field serves neither. New names are only added.
+
 ### Who wrote a text (ORCH-2458)
 
 No new route. A plain `text` from one workspace to another (no `general`, no `update`, no `group`) may carry

@@ -201,3 +201,18 @@ async fn not_found_is_the_same_for_unknown_and_unconnected() {
     assert_eq!(s3, 403);
     assert!(v3["message"].as_str().unwrap().contains("Gamma"));
 }
+
+#[tokio::test]
+async fn whoami_and_refresh_say_what_the_relay_serves() {
+    let t = start().await;
+    let a = t.add_ws("Pilatus Workspace").await;
+    for path in ["/v1/whoami", "/v1/refresh"] {
+        let (s, v) = t.call(&a, "GET", path, None).await;
+        assert_eq!(s, 200, "{path}: {v}");
+        assert_eq!(
+            v["serves"],
+            serde_json::json!(["fanout", "signed_v2"]),
+            "{path}"
+        );
+    }
+}

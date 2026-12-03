@@ -89,6 +89,18 @@ pub fn parse_body(b: &Bytes) -> Res<Value> {
     serde_json::from_slice(b).map_err(|e| invalid(format!("Body is not valid JSON: {e}")))
 }
 
+/// What this relay serves (contracts/relay-api.md "What the relay serves"): `fanout` = POST /v1/messages takes
+/// `to` = person/chat, stores once and fans out (message-standard §12); `signed_v2` = the relay checks signed
+/// `orch.msg/2` envelopes. A workspace reads it to switch its one-send path on.
+pub const SERVES: &[&str] = &["fanout", "signed_v2"];
+
+fn with_serves(mut v: Value) -> Value {
+    if let Some(o) = v.as_object_mut() {
+        o.insert("serves".into(), json!(SERVES));
+    }
+    v
+}
+
 fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
     let mut card = c.query_row(
         &format!("SELECT {} FROM workspaces WHERE id=?1", store::WS_CARD_COLS),
@@ -123,7 +135,7 @@ fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
 async fn whoami(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     let c = app.db.lock().unwrap();
     let id = auth::workspace(&c, &h)?;
-    Ok(Json(whoami_body(&c, &id)?))
+    Ok(Json(with_serves(whoami_body(&c, &id)?)))
 }
 
 /// `PATCH /v1/me`: a workspace proposes a new description and/or tags. Nothing changes until the owner approves
@@ -656,5 +668,7 @@ async fn get_blob(
 async fn refresh(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     let c = app.db.lock().unwrap();
     let me = auth::workspace(&c, &h)?;
-    Ok(Json(crate::shared::snapshot(&c, &app.key, &me)?))
+    Ok(Json(with_serves(crate::shared::snapshot(
+        &c, &app.key, &me,
+    )?)))
 }
