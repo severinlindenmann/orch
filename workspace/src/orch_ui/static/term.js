@@ -38,7 +38,7 @@
        handle.back()                      put the keyboard back after the page drew the pane again
        handle.dispose()                   free the terminal (its WebGL context or its copied style sheet)
    Pure parts for tests: UI.term.pasteText, UI.term.lineCount, UI.term.bytes, UI.term.clamp, UI.term.WORDS,
-   UI.term.followTop, UI.term.plainText, UI.term.fitFont, UI.term.domSheet.
+   UI.term.followTop, UI.term.plainText, UI.term.cleanSelection, UI.term.fitFont, UI.term.domSheet.
    No screen text ever goes in as markup: xterm draws it on a canvas. A program cannot write the clipboard (no OSC 52
    handler), change the page title (not listened to) or open a link other than http/https (opened with noopener). */
 (() => {
@@ -97,6 +97,15 @@
       if (l.wrapped && out.length) out[out.length - 1] += t; else out.push(t);
     }
     return out.map(t => t.replace(/[ \t\u00a0]+$/, '')).join('\n').replace(/\n+$/, '');
+  }
+  /* A selection as text for every copy path (button, Ctrl/Cmd+C, the browser's own copy): no trailing spaces, the
+     left indent every line shares taken off (a helper indents its text), no empty lines at the ends (ORCH-2955). */
+  function cleanSelection(text) {
+    const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n').map(l => l.replace(/[ \t\u00a0]+$/, ''));
+    let indent = Infinity;
+    for (const l of lines) { if (l) indent = Math.min(indent, l.match(/^[ \t]*/)[0].length); }
+    const cut = Number.isFinite(indent) ? indent : 0;
+    return lines.map(l => l.slice(cut)).join('\n').replace(/^\n+|\n+$/g, '');
   }
   const MAX_INPUT = 60000;  // characters in one typing request (the bridge takes 64 K)
 
@@ -263,7 +272,7 @@
         return false;
       }
       const k = String(e.key || '').toLowerCase();
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && k === 'c' && xt && xt.hasSelection()) { copyText(xt.getSelection()); e.preventDefault(); return false; }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && k === 'c' && xt && xt.hasSelection()) { copyText(cleanSelection(xt.getSelection())); e.preventDefault(); return false; }
       if (e.metaKey) return false;
       return true;
     }
@@ -433,8 +442,13 @@
       for (let i = 0; i < b.length; i++) { const l = b.getLine(i); lines.push({text: l ? l.translateToString(false) : '', wrapped: !!(l && l.isWrapped)}); }  // untrimmed: a space at a wrap stays
       return plainText(lines);
     }
-    const trimSel = t => String(t).split('\n').map(l => l.replace(/[ \t\u00a0]+$/, '')).join('\n');
-    copy.addEventListener('click', () => copyText(xt && xt.hasSelection() ? trimSel(xt.getSelection()) : allText()));
+    copy.addEventListener('click', () => copyText(xt && xt.hasSelection() ? cleanSelection(xt.getSelection()) : allText()));
+    /* the browser's own copy (right-click, Edit menu) gives the same text */
+    root.addEventListener('copy', e => {
+      if (!xt || !xt.hasSelection() || !e.clipboardData) return;
+      e.clipboardData.setData('text/plain', cleanSelection(xt.getSelection()));
+      e.preventDefault();
+    });
     /* while watching, the helper's whole width fits the box: a smaller font (ORCH-1758); typing uses the page's font,
        and its size then follows the box (measure). What still does not fit wraps at the box's width (W-002). */
     function setFont(f) { if (xt.options.fontSize !== f) xt.options.fontSize = f; }
@@ -527,7 +541,7 @@
       }
     };
   }
-  term.followTop = followTop; term.MIN_FONT = MIN_FONT; term.plainText = plainText; term.fitFont = fitFont; term.domSheet = domSheet;
+  term.followTop = followTop; term.MIN_FONT = MIN_FONT; term.plainText = plainText; term.cleanSelection = cleanSelection; term.fitFont = fitFont; term.domSheet = domSheet;
   term.pasteText = pasteText; term.cleanPaste = cleanPaste; term.lineCount = lineCount; term.bytes = bytes; term.clamp = clamp; term.WORDS = WORDS;
   UI.term = term;
   if (typeof module === 'object' && module.exports) module.exports = term;
