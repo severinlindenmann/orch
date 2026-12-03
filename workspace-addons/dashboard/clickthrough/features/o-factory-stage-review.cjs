@@ -53,6 +53,7 @@ module.exports = {
         orch('ref', 'add', tid, url);
         orch('ref', 'set', tid, url, '--status', state);
       }
+      orch('ticket', 'summary', tid, `${slug} built and shown.`);
       orch('ticket', 'status', tid, 'done');   // a helper's done = Review
     }
 

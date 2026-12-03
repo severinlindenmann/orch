@@ -15,6 +15,7 @@ def three(proj, run):
         code, out, _ = run("ticket", "new", title, "--json", "--by", "agent:x")
         assert code == 0
         ids.append(json.loads(out)["id"])
+    run("ticket", "summary", ids[2], "Finished.", "--by", "agent:x")
     assert run("ticket", "status", ids[2], "done", "--by", "agent:x")[0] in (0, 2)
     code, out, err = run(
         "ask", ids[0], "Please look: New block", "--draft", "New block", "--then", "I build it.", "--json",

@@ -87,6 +87,7 @@ def test_two_failed_checks_in_a_row_are_stuck_until_one_passes(proj, new_ticket,
 
 def test_reviewer_left_it_is_stuck_while_in_review(proj, new_ticket, run):
     tid = new_ticket("Write the campaign")
+    tickets.set_summary(proj, tid, "Finished.", "human:tester")
     assert run("ticket", "status", tid, "done", "--by", "agent:claude")[0] == 0
     assert tickets.load(proj, tid)["status"] == "review"
     mine = {}

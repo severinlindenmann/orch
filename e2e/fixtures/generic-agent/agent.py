@@ -86,6 +86,7 @@ def ask_flow(tid: str, text: str) -> None:
         if not item.get("done"):
             orch("check", "start", tid, item["id"])
             orch("check", "done", tid, item["id"], "--note", f"answer was {q['answer']}")
+    orch("ticket", "summary", tid, "Finished by the generic test agent.", "--by", "agent:fake")
     orch("ticket", "status", tid, "done", "--by", "agent:fake")
 
 
