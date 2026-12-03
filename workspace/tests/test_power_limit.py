@@ -220,6 +220,10 @@ def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
     look at pull requests: never more background tasks than the budget, and never more add-ons asked at
     once than their pool, however many callers there are."""
     f = _Fakes(monkeypatch)
+    # each caller may wait the whole pull time for its add-on, not only the 0.6 s of an add-on with a saved
+    # answer: on a busy 4-core Windows runner the 200 callers took every slot only after their 0.6 s, so
+    # none asked "hello" and the bound below saw 0 asks (develop a405101d, ORCH-2963). The limits are the same.
+    monkeypatch.setattr(needs_mod, "FAST_BUDGET", needs_mod.PULL_TIMEOUT)
     manifests = {n: {"name": n, "run": f"orch_{n}", "needs": True} for n in ("hello", "late")}
     monkeypatch.setattr(needs_mod.addons, "active_manifests", lambda root: manifests)
     monkeypatch.setattr(needs_mod.addons, "orch_bin", lambda: "orch")
