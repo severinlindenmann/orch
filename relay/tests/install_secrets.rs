@@ -7,7 +7,7 @@ fn installer_keys_are_copyable_private_and_preserved() {
     let dir = tempfile::tempdir().unwrap();
     let installer = include_str!("../deploy/install.sh");
     let start = installer.find("[ -f /etc/orch-relay/master.key ]").unwrap();
-    let end = installer.find("[ -f /etc/orch-relay/env ]").unwrap();
+    let end = installer.find("[ -f /etc/orch-relay/env ] || cat").unwrap();
     let script = format!(
         "{}{}",
         &installer[installer.find("set -eu").unwrap()..installer.find("BIN=\"$1\"").unwrap()],
