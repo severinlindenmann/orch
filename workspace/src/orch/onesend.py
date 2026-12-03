@@ -458,12 +458,7 @@ def send(root: Path, m: dict) -> dict:
 
     out = wire(root, m) if is_device_target(m.get("to")) else _ready(root, m)
     relay.scan_outgoing(root, out)
-    body = signed(root, out)
-    if "envelope" not in body:  # a relay with signed v2 only (ORCH-2743) refuses it unsigned
-        from orch import msgtrust
-
-        body = msgtrust.seal_v2(root, body)
-    relay._api(root, "POST", "/v1/messages", body)
+    relay._api(root, "POST", "/v1/messages", signed(root, out))
     return out
 
 

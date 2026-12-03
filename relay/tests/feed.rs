@@ -1012,7 +1012,7 @@ async fn whoami_and_refresh_say_what_the_relay_serves_once_switched_on() {
     let w = t.add_ws("Serves").await;
     for (on, want) in [
         (None, json!([])),
-        (Some(true), json!(["fanout", "signed_v2"])),
+        (Some(true), json!(["fanout"])),
         (Some(false), json!([])),
     ] {
         if let Some(on) = on {
