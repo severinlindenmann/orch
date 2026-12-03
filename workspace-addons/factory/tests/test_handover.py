@@ -202,6 +202,7 @@ def test_done_is_evidence_and_ticket_done_then_manager_woken(ws, run, directory)
     assert [w["order"] for w in woke] == [order] and "header-picture is done" in woke[0]["why"]
     t = core(ws, "ticket", "show", tid)
     assert t["status"] == "done" and any("Design reports it done" in h["text"] for h in t["history"])
+    assert "Design reports it done" in t["summary"]  # core refuses done without a summary (e2e A23)
     assert len(runs(ws)) == before + 1
 
 

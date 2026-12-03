@@ -6200,16 +6200,23 @@ ATTACH_AUDIO = {
     "mp3": (b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"),
     "wav": (b"RIFF",),
 }
-# A file a helper made for the person (ORCH-2437): a presentation, a document, a spreadsheet, a PDF.
-# `orch ticket attach` keeps the original as it is, so the ticket shows the file that was asked for and not
-# only pictures of it. Nothing in it runs here: orch never opens it, the dashboard only lists it and hands
-# it out as a download. Only the command line takes these (`originals=True`); what a phone or another
-# workspace sends stays text, pictures and voice.
+# A document (ORCH-2437, ORCH-2742): a PDF, a presentation, a document, a spreadsheet, made by a helper or
+# brought by the person (New ticket, a ticket's Add file). `orch ticket attach` keeps the original as it is;
+# the helper reads it from the ticket's artifacts/ folder. Nothing in it runs here: orch never opens it, the
+# dashboard only lists it and hands it out as a download. Each is checked by its first bytes. Only `orch
+# ticket attach` takes these (`originals=True`); what a phone or another workspace sends stays text, pictures
+# and voice.
+# The old binary Office files (doc, xls, ppt) and macro files (docm, pptm, ...) are not taken: they carry
+# macros; save them as docx, xlsx or pptx.
 ATTACH_ORIGINALS = {
+    "pdf": (b"%PDF-",),
     "pptx": (b"PK\x03\x04",),
     "docx": (b"PK\x03\x04",),
     "xlsx": (b"PK\x03\x04",),
-    "pdf": (b"%PDF-",),
+    "odt": (b"PK\x03\x04",),
+    "ods": (b"PK\x03\x04",),
+    "odp": (b"PK\x03\x04",),
+    "rtf": (b"{\\rtf",),
 }
 ATTACH_MAX = 25 * 1024 * 1024  # one attached file: the one limit (dashboard and Focus use it too)
 LONG_TEXT = 1500  # a text longer than this is kept as a file (note.md); the Note stays short
@@ -6232,8 +6239,8 @@ def attach_name(hint, originals: bool = False) -> str:
     if not dot or not stem.strip("._ -") or not allowed:
         if originals:
             raise Refused(
-                "That kind of file cannot be attached. Text files, pictures, voice recordings, PDF, "
-                "PowerPoint, Word and Excel files (pptx, docx, xlsx) can."
+                "That kind of file cannot be attached. Text files, pictures, voice recordings, PDF and "
+                "Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) can."
             )
         raise Refused("That kind of file cannot be attached. Text files, pictures and voice recordings can.")
     if stem.split(".")[0].lower() in _WIN_RESERVED:

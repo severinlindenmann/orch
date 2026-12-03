@@ -111,6 +111,14 @@ elif args[:2] == ["ticket", "attach"]:
     result = {"name": name, "size": 1, "path": f"fake-attach/{args[2]}/{name}"}
 elif args[:2] == ["ticket", "status"]:
     t = load(args[2])
+    if (
+        args[3] == "done"
+        and t["status"] not in ("review", "done")
+        and not str(t.get("summary") or "").strip()
+    ):
+        # like core (_check_can_finish): no done without a summary
+        print(json.dumps({"error": "Not done: the ticket has no summary yet.", "code": "refused"}))
+        sys.exit(2)
     t["status"] = args[3]
     save(t)
     result = t
