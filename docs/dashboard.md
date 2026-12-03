@@ -13,6 +13,11 @@ $ orch stop
 
 `orch status` prints the address (usually `http://127.0.0.1:8420`).
 
+**Several workspaces on one computer:** the first one gets port 8420, every other one a port of its own that stays the
+same across restarts. To choose it yourself (for an SSH tunnel or a bookmark), run `orch dashboard start --port 8501`
+in that workspace: it is saved as `port` in the `[dashboard]` table of `.orch/config.toml` and used on every start. A
+port that is taken gives an error, never another port. `--port auto` forgets it.
+
 **From another computer** (a team workspace, a headless server, a proxy in front): run `orch start --print-launch-url`
 in your own terminal. It prints a one-time sign-in link (10 minutes). Open it through your proxy's address, keeping the
 part from `/#launch=` on. After that the browser stays signed in (30 days, also across restarts and updates), and every

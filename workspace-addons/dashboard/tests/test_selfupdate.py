@@ -330,3 +330,19 @@ def test_orch_dashboard_while_the_background_one_runs_prints_its_link(tmp_path, 
         cli.service, "running", lambda root: pytest.fail("must not verify (it drops the file)")
     )
     assert cli._running_elsewhere(tmp_path) is None
+
+
+def test_the_same_files_written_again_are_no_update(tmp_path):
+    """ORCH-2744: turning on another add-on reinstalls the shared tool env; the dashboard's files come back with
+    the same content but new inodes and times. That is no update: the running dashboard must not restart."""
+    import os
+
+    f = tmp_path / "server.py"
+    f.write_text("print(1)\n")
+    before = selfupdate._sig(f)
+    f.unlink()
+    f.write_text("print(1)\n")
+    os.utime(f, (1, 1))
+    assert selfupdate._sig(f) == before
+    f.write_text("print(2)\n")
+    assert selfupdate._sig(f) != before

@@ -1,7 +1,8 @@
 """After `orch update` replaced this package, a running server restarts itself on the next page request.
 
-The server compares a cheap stamp of its installed files (version, inode and mtime of server.py and the page)
-with the one taken at start (cached for 2 s). When it changed, the page request is answered with a short
+The server compares a cheap stamp of its installed files (version, size and content hash of server.py and the
+page) with the one taken at start (cached for 2 s). The content, not the inode or time: turning on another
+add-on reinstalls orch's shared tool env and writes the same files again, which is no update (ORCH-2744). When it changed, the page request is answered with a short
 "orch was updated, restarting" page that reloads itself, and the process is replaced by a fresh one (same pid,
 same port, same nonce) once the new code imports. POSIX only (on Windows exec starts a new pid, so `orch update`
 restarts the service instead). Own copy per add-on, same as runfiles.py."""
@@ -9,6 +10,7 @@ restarts the service instead). Own copy per add-on, same as runfiles.py."""
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import subprocess
 import sys
@@ -33,10 +35,10 @@ PAGE = (
 
 def _sig(p: Path):
     try:
-        st = p.stat()
+        data = p.read_bytes()
     except OSError:
         return None
-    return (st.st_ino, st.st_mtime_ns, st.st_size)
+    return (len(data), hashlib.sha256(data).hexdigest())
 
 
 def _version() -> str | None:

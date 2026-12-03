@@ -84,7 +84,7 @@ def test_unchanged_versions_still_restart_what_runs(proj, run, source, monkeypat
     source["next"] = {}
     called = []
     monkeypatch.setattr(
-        addons, "_restart_updated", lambda root=None: called.append(1) or ["Restarted: dashboard (x)"]
+        addons, "_restart_updated", lambda root=None, **_: called.append(1) or ["Restarted: dashboard (x)"]
     )
     code, out, err = run("update")
     out = _strip(out)
@@ -353,7 +353,7 @@ def test_only_full_hex_shas(bad):
 
 def test_sha_only_change_shows_and_restarts(proj, run, source, monkeypatch):  # noqa: F811
     source["next"] = {"sha": B40}  # same versions, sha moved
-    monkeypatch.setattr(addons, "_restart_updated", lambda root=None: [])
+    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, **_: [])
     code, out, err = run("update")
     out = _strip(out)
     assert code == 0, err
@@ -575,7 +575,9 @@ def test_malformed_running_entries_are_reported_not_fatal(proj, tmp_path, monkey
 
 
 def test_json_update_reports_skipped_entries(proj, run, source, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(addons, "_restart_updated", lambda root=None: ["x (w) not restarted; run orch stop"])
+    monkeypatch.setattr(
+        addons, "_restart_updated", lambda root=None, **_: ["x (w) not restarted; run orch stop"]
+    )
     code, out, err = run("update", "--json")
     assert code == 0, err
     assert json.loads(out)["notes"][-1] == "x (w) not restarted; run orch stop"
@@ -789,3 +791,13 @@ def test_no_github_answer_is_not_up_to_date(proj, run, source):  # noqa: F811
     saved = json.loads((addons.home() / "installed.json").read_text())
     assert saved["sha"] is None and "release" not in saved
     assert saved["pending"]["ref"] == "main" and isinstance(saved["pending"]["at"], int)
+
+
+def test_restart_of_only_changed_addons_leaves_the_rest_running(proj, tmp_path, monkeypatch):  # noqa: F811
+    """ORCH-2744: turning on an add-on in one workspace restarts only add-ons whose code changed, in every
+    workspace; the others keep running (no stop, no start, no line)."""
+    f = Fleet(tmp_path, monkeypatch)
+    assert addons._restart_updated(only={"focus"}) == ["Restarted: focus (Pilatus), focus (Rigi)"]
+    assert all(c[2] == {"focus"} for c in f.calls) and len(f.calls) == 4
+    f.calls.clear()
+    assert addons._restart_updated(only=set()) == [] and f.calls == []
