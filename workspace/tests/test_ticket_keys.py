@@ -115,7 +115,16 @@ def test_init_code_option_and_suggestion(proj, run):
     assert code == 0 and config.workspace_code(proj) == "MEC" and "Ticket keys MEC-1" in out
     assert run("init", "--yes")[0] == 0 and config.workspace_code(proj) == "MEC"  # kept on a rerun
     code, _, err = run("init", "--yes", "--code", "TOOLONG")
-    assert code == 2 and "2 to 4 letters or digits" in err
+    assert code == 2 and "2 to 4 letters or digits" in err and "e.g. TOO." in err
+    code, _, err = run("init", "--yes", "--code", "KUNDEA")
+    assert code == 2 and "e.g. KUN." in err  # the refusal shows a code that works
+
+
+def test_init_help_names_code_rule_and_default(proj, run, capsys):
+    with pytest.raises(SystemExit):
+        run("init", "--help")
+    out = capsys.readouterr().out
+    assert "2 to 4 letters or digits" in " ".join(out.split()) and "kunde-a gives KA" in " ".join(out.split())
 
 
 def test_config_code_refuses_bad_value(proj, run):

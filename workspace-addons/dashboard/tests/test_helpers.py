@@ -773,7 +773,6 @@ def test_review_ticket_without_run_offers_no_start():
 def test_ui2_small_bugs_in_markup_and_css():
     app = webjs.all_js()
     css = (WEB / "style.css").read_text()
-    mm = (WEB / "mobile-mode.js").read_text()
     html = (WEB / "index.html").read_text()
     # 3: an open-page row is the link alone, not "Focus page | Focus page"
     assert "rows.map(([, v]) => h('dd', {className:'addon-page'}, v))" in app
@@ -782,12 +781,8 @@ def test_ui2_small_bugs_in_markup_and_css():
         "background:linear-gradient(to right,var(--sidebar)" in css
         and "body:has(dialog[open]:modal){overflow:hidden}" in css
     )
-    # 4: the end time never wraps off alone at 720; two lines only below 480
-    assert (
-        "mm-desc" in mm
-        and ".mm-bar.live{flex-wrap:nowrap}" in css
-        and "@media(max-width:480px){.mm-bar.live{flex-wrap:wrap}" in css
-    )
+    # 4: Mobile mode is gone (ORCH-2833, D3): no phone bar, no switch
+    assert ".mm-bar" not in css and "mm-toggle" not in html
     # 6: a skeleton is in the page before the first data arrives
     assert "loading-home" in html and 'aria-busy="true"' in html
 

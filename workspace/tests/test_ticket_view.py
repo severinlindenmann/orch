@@ -516,10 +516,9 @@ def test_no_second_result_when_the_agent_sent_one(proj, run, new_ticket, conn):
     assert [m["body"]["update"]["kind"] for m in conn.sent[n:]] in ([], ["note"])
 
 
-def test_mobile_mode_finished_ticket_pushes_a_result(proj, run, new_ticket, conn, monkeypatch):
-    from orch import mobile_mode
-
-    monkeypatch.setattr(mobile_mode, "routes_to_phone", lambda root: True)
+def test_every_finished_ticket_pushes_a_result(proj, run, new_ticket, conn):
+    """D3 (ORCH-2833): no Mobile mode, no channel choice: a ticket that moves to Review sends its result to
+    all the person's devices, followed or not."""
     tid = new_ticket("Nobody follows me")
     assert phone_view.sync(proj) == []  # first look: only remembered
     _review(proj, tid)
@@ -530,15 +529,15 @@ def test_mobile_mode_finished_ticket_pushes_a_result(proj, run, new_ticket, conn
     assert phone_view.sync(proj, now=time.time() + 100) == [] and len(conn.sent) == n
 
 
-def test_without_mobile_mode_an_unfollowed_ticket_sends_nothing(proj, run, new_ticket, conn):
+def test_a_ticket_that_only_changes_status_sends_no_result(proj, run, new_ticket, conn):
     tid = new_ticket("Quiet")
     phone_view.sync(proj)
-    _review(proj, tid)
+    tickets.set_status(proj, tid, "active", "human:t")
     n = len(conn.sent)
     assert phone_view.sync(proj) == [] and len(conn.sent) == n
 
 
-def test_a_child_of_a_phone_ticket_pushes_its_result_without_mobile_mode(proj, run, new_ticket, conn):
+def test_a_child_of_a_phone_ticket_pushes_its_result(proj, run, new_ticket, conn):
     parent = new_ticket("From the phone")
     tickets.ext_set(proj, parent, "relay", json.dumps({"origin": "phone", "from": "ph_x"}), "human:t")
     child = json.loads(run("ticket", "new", "Part of it", "--parent", parent, "--json")[1])["id"]
@@ -1120,3 +1119,15 @@ def test_with_link_keys_leaves_the_view_alone_without_publish(proj):
     assert view["attachments"][0]["url"] == f"{PUB}/f/AbCdEf12"  # a copy: the cached view keeps no key
     odd = {"attachments": [{"url": f"{PUB}/f/AbCdEf12?x=1"}, {"url": f"{PUB}/f/Unknown1"}, {"url": "no url"}]}
     assert phone_view.with_link_keys(proj, odd) == odd
+
+
+def test_with_own_link_keys_puts_the_key_back_on_whole_links_only(proj):
+    """ORCH-2765: the dashboard review cards (live page) open a link this workspace shared with its key."""
+    kept = f"{PUB}/f/AbCdEf12#k=…"
+    card = {"open": kept, "paras": [kept, f"see {kept}", f"{PUB}/f/Unknown1#k=…"], "n": 3}
+    assert phone_view.with_own_link_keys(proj, card) == card  # nothing shared: as it is
+    _shared(proj)
+    out = phone_view.with_own_link_keys(proj, card)
+    full = f"{PUB}/f/AbCdEf12#k={FILE_KEY}"
+    assert out == {"open": full, "paras": [full, f"see {kept}", f"{PUB}/f/Unknown1#k=…"], "n": 3}
+    assert card["open"] == kept  # a copy

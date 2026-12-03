@@ -79,6 +79,7 @@ def _finished(proj, run, new_ticket, title="Auto Reviewer page"):
         == 0
     )
     assert run("check", "done", tid, "c1", "--pr", PR, "--by", "human:tester")[0] == 0
+    tickets.set_summary(proj, tid, "Finished.", "human:tester")
     return tid
 
 

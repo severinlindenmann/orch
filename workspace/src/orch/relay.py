@@ -71,6 +71,21 @@ def _api(root: Path, method: str, path: str, body=None, timeout: float = 60, nam
             scan_outgoing(root, body, "request")
         else:
             raise Refused("orch can only send text or a file here, so nothing was sent.")
+    return _call(root, method, path, body, timeout)
+
+
+def post_v2(root: Path, msg: dict):
+    """Post one `orch.msg/2` message (a read mark, a command's state to the phones) signed like every other
+    message (ORCH-2743): a relay with signed messages only refuses one without its envelope. The message is
+    scanned as written; the envelope then only repeats it in base64 (its random signature bytes are no
+    secret to scan)."""
+    from orch import msgtrust
+
+    scan_outgoing(root, msg, "request")
+    return _call(root, "POST", "/v1/messages", msgtrust.seal_v2(root, msg), 60)
+
+
+def _call(root: Path, method: str, path: str, body, timeout: float):
     cfg = _cfg(root)
     try:
         return net.call_json(method, cfg["url"] + path, net.auth_headers(cfg), body, timeout)
@@ -117,7 +132,11 @@ def connect(root: Path, url: str, workspace: str, token: str) -> tuple[dict, str
 
 
 def whoami(root: Path) -> dict:
-    return _api(root, "GET", "/v1/whoami")[1]
+    who = _api(root, "GET", "/v1/whoami")[1]
+    from orch import onesend
+
+    onesend.note_serves(root, who)  # what the relay serves (§12: send once to person, a chat or a workspace)
+    return who
 
 
 def whoami_quick(root: Path) -> dict:
@@ -188,25 +207,6 @@ def transcribe(root: Path, audio: bytes, mime: str, timeout: float = 60) -> dict
     }
 
 
-def heartbeat(root: Path, mobile_mode: dict) -> None:
-    """Tell the relay we are here and whether Mobile mode is on (shape: contracts/relay-api.md)."""
-    _api(root, "POST", "/v1/heartbeat", {"mobile_mode": mobile_mode}, timeout=15)
-
-
-def _is_mobile_off(m: dict) -> bool:
-    b = m.get("body")
-    return (
-        m.get("type") == "control"
-        and str(m.get("from", "")).startswith("ph_")
-        and isinstance(b, dict)
-        and b.get("control") == "mobile_mode_off"
-    )
-
-
-MOBILE_OFF_MAX_AGE = 600  # seconds: an older 'off' is ignored
-MOBILE_OFF_SKEW = 120  # seconds a request may be dated ahead (clock differences)
-
-
 def _age_seconds(stamp) -> float | None:
     from datetime import UTC, datetime
 
@@ -215,59 +215,6 @@ def _age_seconds(stamp) -> float | None:
     except ValueError:
         return None
     return (datetime.now(UTC) - then).total_seconds()
-
-
-def _mobile_off_ok(root: Path, m: dict) -> bool:
-    """A phone may end Mobile mode only if it is still paired (last refresh), the request is at most 10
-    minutes old (or 2 minutes ahead) and was made after this Mobile mode began (never ends a newer one)."""
-    from orch import mobile_mode
-
-    paired = {p.get("id") for p in _read_dir(root).get("phones", []) if isinstance(p, dict)}
-    age = _age_seconds(m.get("created_at"))
-    since = mobile_mode.settle(root).get("since")  # None when off
-    return (
-        m["from"] in paired
-        and age is not None
-        and -MOBILE_OFF_SKEW <= age <= MOBILE_OFF_MAX_AGE
-        and since is not None
-        and str(m["created_at"]) >= since
-    )
-
-
-def _handle_mobile_off(root: Path, m: dict) -> str:
-    """Handle one phone 'turn off Mobile mode' request exactly once (inbox and mobile_controls may race)."""
-    from orch import mobile_mode
-
-    with locked(root):
-        if m["id"] in seen(root):
-            return "already handled"
-        ok = _mobile_off_ok(root, m)
-        if ok:
-            try:
-                _people_check(root, m, "mobile_off")
-            except people.PhoneRefused:
-                ok = False
-        since = mobile_mode.settle(root).get("since")
-        _mark_seen(root, m["id"])
-    if ok:
-        mobile_mode.turn_off(root, "phone", if_since=since, by=m["from"])
-    return (
-        "Mobile mode was turned off from the phone"
-        if ok
-        else "ignored an old, future, unpaired or outdated Mobile mode request"
-    )
-
-
-def mobile_controls(root: Path) -> list[str]:
-    """Pull and act on phone controls. Other messages stay saved and unseen for `orch relay inbox`."""
-    _pull(root, 0)
-    done_ids = []
-    for f in sorted((root / ".orch" / "inbox").glob("m_*.json")):
-        m = net.read_json(f, None)
-        if isinstance(m, dict) and m.get("id") == f.stem and f.stem not in seen(root) and _is_mobile_off(m):
-            _handle_mobile_off(root, m)
-            done_ids.append(f.stem)
-    return done_ids
 
 
 def profile(root: Path, description: str | None, tags: list[str] | None) -> dict:
@@ -601,6 +548,56 @@ def name_of(root: Path, ws_id: str) -> str:
     return {"phones": "the phones", "admin": "the admin"}.get(ws_id, ws_id)
 
 
+def idle_notices(root: Path) -> list[dict]:
+    """ORCH-2798: the phones and workspaces in the last list that the relay warned for silence: a phone or
+    browser is removed (and must be paired again), a workspace unlinked (and must be linked again) at
+    `idle_until` unless it makes contact. [{id, kind, name, until, text}]; the names come from the relay, so
+    they are data (R3.2)."""
+    d = _read_dir(root)
+    out = []
+    for kind, items in (("phone", d.get("phones")), ("workspace", d.get("workspaces"))):
+        for w in items if isinstance(items, list) else []:
+            if not isinstance(w, dict) or w.get("idle_warning") is not True:
+                continue
+            wid, until = str(w.get("id") or ""), w.get("idle_until")
+            if not re.fullmatch(r"(ph|ws)_[a-z0-9]{10}", wid) or not isinstance(until, str):
+                continue
+            name = " ".join(clean_untrusted(str(w.get("name") or ""), 60).split()) or wid
+            word = "browser" if w.get("kind") == "browser" else "phone"
+            text = (
+                f'The {word} "{name}" ({wid}) has had no contact for a while: the relay removes it '
+                f"{net.when(until)} unless it opens orch. After that it must be paired again."
+                if kind == "phone"
+                else f'The workspace "{name}" has had no contact for a while: the relay unlinks it '
+                f"{net.when(until)} unless it connects. After that the admin must link it again."
+            )
+            out.append({"id": wid, "kind": kind, "name": name, "until": until, "text": text})
+    return out
+
+
+def phone_label(root: Path, ph: str) -> str:
+    """ORCH-2797: a phone named for a person: its name from the last list and its id
+    ('"Ann's iPhone" (ph_…)'), or the id alone when the list does not know it (any more)."""
+    name = name_of(root, ph)
+    return ph if name == ph else f'"{" ".join(clean_untrusted(name, 60).split())}" ({ph})'
+
+
+def message_summary(m: dict, limit: int = 60) -> str:
+    """A saved message in a few words for a notice: its text (or file name, or kind), cut to `limit`."""
+    b = m.get("body") if isinstance(m.get("body"), dict) else {}
+    env = m.get("envelope")
+    if not b and isinstance(env, dict):  # a signed v2 message: what it says is inside the signed bytes
+        from orch import msgsig
+
+        with contextlib.suppress(Exception):
+            inner = json.loads(msgsig.read_envelope(env).signed)
+            b = inner.get("body") if isinstance(inner.get("body"), dict) else {}
+            b = b or {"text": inner.get("summary") or inner.get("subtype") or ""}
+    t = b.get("text") or b.get("title") or b.get("name") or b.get("question") or m.get("type") or ""
+    t = " ".join(clean_untrusted(str(t), 400).split())
+    return t if len(t) <= limit else t[: limit - 1].rstrip() + "…"
+
+
 # ORCH-2550 (owner 29 Nov, break 7): a workspace with no paired phone was told "Message sent to the phones."
 # The one plain line instead, with the person's next step ({} = message or question).
 NO_PHONE = (
@@ -763,11 +760,16 @@ def _message(
     scan_outgoing(root, {k: v for k, v in msg.items() if k != "body"})  # envelope fields too (#915)
     if _DRY_RUN.get():
         return {**msg, "dry_run": True}
-    from orch import msgtrust
+    from orch import msgtrust, onesend
 
-    sealed = msgtrust.seal_outgoing(root, msg)  # every message carries its envelope (ORCH-1202)
-    if type_ == "question" and isinstance(sealed.get("envelope"), dict):
-        _note_signed_question(root, msg["id"], sealed["envelope"])
+    out = onesend.wire(root, msg)  # §12.8: for the person's devices, once as orch.msg/2 to `person`
+    if out is not msg:
+        scan_outgoing(root, out)
+        sealed = onesend.signed(root, out)
+    else:
+        sealed = msgtrust.seal_outgoing(root, msg)  # every message carries its envelope (ORCH-1202)
+        if type_ == "question" and isinstance(sealed.get("envelope"), dict):
+            _note_signed_question(root, msg["id"], sealed["envelope"])
     raw = json.dumps(sealed).encode("utf-8")
     path = _write_outbox(root, msg["id"], raw)
     from orch import relay_view
@@ -1036,7 +1038,9 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                     res["problem"] = str(e)  # not the network: needs fixing before anything goes out
                     _set_problem(root, res["problem"])
                 break
-            res["dropped"].append({"id": m["id"], "reason": str(e)})
+            res["dropped"].append(
+                {"id": m["id"], "reason": str(e), "to": m.get("to"), "summary": message_summary(msg or {})}
+            )
             errors[m["id"]] = e
             _record_not_sent(root, m["id"], str(e))
         else:
@@ -1161,7 +1165,7 @@ def send_text(
     unless sender is "you" (the person, from the dashboard), via = helper for an agent, else dashboard.
     A plain text to another workspace carries body.via the same way (who wrote it, ORCH-2458).
     refs: cards for the History (local only, never on the wire)."""
-    from orch import chat, phone_view
+    from orch import chat, onesend, phone_view
 
     body: dict = {"text": text}
     scan_outgoing(root, {"text": text})  # also for the paths that only record locally first (proposal)
@@ -1213,7 +1217,10 @@ def send_text(
         note = "orch could not read the ticket or check the stored keys"
     # ORCH-2540: the keys of this workspace's shared links go only to ONE paired phone (`ph_…`): the relay
     # shows a send to all `phones` to the admin's subscribers too (relay-api.md), never a send to one phone
-    if tv and to.startswith("ph_"):
+    # §12 (D3): with the relay fanning out, the one item to `person` goes to the person's own devices only;
+    # subscriber events never carry a body (message-standard.md §12.7), so the keys ride in it, no copies
+    fanout = to_phone and onesend.serves(root)
+    if tv and (to.startswith("ph_") or fanout):
         tv = phone_view.with_link_keys(root, tv)
     if update and ticket and tv:
         mid = mid or new_id()  # the fallback reuses it: the relay drops a message it already stored
@@ -1282,7 +1289,7 @@ def send_text(
         phone_view.remember(root, ticket, to)
     sent_view = msg.get("body", {}).get("ticket_view")
     # a light view has no links; the update is sent already: a copy never fails it
-    if to == "phones" and update and ticket and sent_view and not isinstance(view, dict):
+    if to == "phones" and update and ticket and sent_view and not isinstance(view, dict) and not fanout:
         with contextlib.suppress(Refused, OSError, ValueError):
             _key_copies(root, ticket, body, sent_view)
     if general and not update and not sender == "you":
@@ -2816,10 +2823,78 @@ def _settle_due(root: Path, peer: str | None) -> bool:
         return True
 
 
+# One pull reads at most this much of the inbox (ORCH-2885): the relay hands 100 per page, so a big backlog
+# takes a few pulls, and a relay that keeps sending new cursors cannot make a pull run or grow without end.
+INBOX_MAX_PAGES = 20
+INBOX_MAX_ITEMS = 2000
+ACK_BATCH = 200
+
+
+def _inbox_pages(root: Path, wait: int) -> tuple[list, bool]:
+    """(messages, cut): every inbox page within the budget, in the relay's order. cut = the relay had more
+    (the rest stays on the relay for the next pull). A repeated cursor or an empty page ends the read."""
+    _, resp = _api(root, "GET", f"/v1/inbox?wait={wait}", timeout=wait + 30)
+    messages = list(net.items(resp))[:INBOX_MAX_ITEMS]
+    cursors = set()
+    pages = 1
+    # Collect every page before processing: the state settling an answer can be on the next page.
+    while isinstance(resp, dict):
+        cursor = resp.get("next")
+        if not isinstance(cursor, str) or not cursor or cursor in cursors:
+            return messages, False
+        if pages >= INBOX_MAX_PAGES or len(messages) >= INBOX_MAX_ITEMS:
+            return messages, True
+        cursors.add(cursor)
+        after = urllib.parse.quote(cursor, safe="")
+        _, resp = _api(root, "GET", f"/v1/inbox?wait=0&after={after}", timeout=30)
+        pages += 1
+        page = list(net.items(resp))
+        if not page:  # a page with nothing on it moves nothing forward
+            return messages, False
+        messages.extend(page[: INBOX_MAX_ITEMS - len(messages)])
+    return messages, False
+
+
+def _unsettled_device_writes(root: Path, messages: list) -> set[str]:
+    """Ids of device answers and decisions whose relay-written state (§12.3, stored right after the write) is
+    not among `messages`: in a pull cut short by the budget they stay on the relay, unsaved and not acked,
+    so the next pull reads them together with their state. Only a write the device really signed (a key a
+    person accepted here) can wait: anything else is handled now, so a relay cannot park junk in front of
+    the inbox. When that would leave the pull nothing to save or ack, nothing waits (forward progress under
+    a fixed budget): the writes are handled in arrival order, as in an uncut pull."""
+    from orch import onesend
+
+    settled = {
+        str(m["state"].get("of"))
+        for m in messages
+        if isinstance(m, dict)
+        and m.get("kind") == "state"
+        and isinstance(m.get("relay"), dict)
+        and isinstance(m.get("state"), dict)
+    }
+    later = {
+        str(m.get("id"))
+        for m in messages
+        if isinstance(m, dict)
+        and m.get("schema") == onesend.SCHEMA_V2
+        and m.get("subtype") in ("answer", "decision")
+        and onesend._PHONE.fullmatch(str(m.get("from") or ""))
+        and str(m.get("reply_to")) not in settled
+        and onesend.device_signature(root, m) == "ok"
+    }
+    ids = {
+        str(m["id"])
+        for m in messages
+        if isinstance(m, dict) and re.fullmatch(r"m_[a-z0-9]{16}", str(m.get("id", "")))
+    }
+    return later if ids - later else set()
+
+
 def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     """Download, save every message first, journal the new ids, then ack. Marks nothing seen."""
     wait = max(0, min(30, wait))
-    _, resp = _api(root, "GET", f"/v1/inbox?wait={wait}", timeout=wait + 30)
+    messages, cut = _inbox_pages(root, wait)
+    later = _unsettled_device_writes(root, messages) if cut else set()
     from orch import msgtrust
 
     d = root / ".orch" / "inbox"
@@ -2828,13 +2903,15 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     arrival = {}
     rejournal = []  # saved by an earlier pull that failed before its journal: watchers still hear of it
     settle = False  # a first contact waits for the keys a refresh keeps (ORCH-2349)
-    for n, m in enumerate(net.items(resp)):
+    for n, m in enumerate(messages):
         if not isinstance(m, dict) or not re.fullmatch(r"m_[a-z0-9]{16}", str(m.get("id", ""))):
+            continue
+        if m["id"] in later:  # its state is beyond this pull's budget: the next pull takes both
             continue
         # the decisive check, here and not on the relay: only a verified (or, before the cut-over, unsigned)
         # message is ever saved where the rest of orch reads it (ORCH-1202)
         try:
-            v = msgtrust.check_incoming(root, m)
+            v = msgtrust.check_incoming(root, m, hold_unlisted=True)
         except Refused as e:  # the trust list cannot be read: leave it on the relay for the next pull
             log_send_failure(root, "check of a received message", e)
             continue
@@ -2846,9 +2923,13 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
                 log_send_failure(root, "keeping a held message", e)
                 continue
             acked.append(m["id"])
-            settle = settle or due
+            # a key our list does not know yet: the sender may have joined after our last refresh (ORCH-2749)
+            settle = settle or due or v.code == msgtrust.NOT_LISTED
             continue
         acked.append(m["id"])
+        if v.kind == "refused":  # never silent: the debug log and reports show what was refused (ORCH-2749)
+            who = str(m.get("from"))
+            diag.log("relay.message_refused", "warn", root=root, id=str(m["id"]), sender=who, code=v.code)
         # refused, or the same exact message again (a lost ack or a replay): never saved or handled twice.
         # The replay list marks a message before it is saved: when that save failed, the relay's next
         # delivery of the same bytes is the only copy left, so it is saved now (R3.1, nothing is lost).
@@ -2866,14 +2947,30 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         ok.append(m)
     if ok or rejournal:
         _journal(root, ok + rejournal)  # an id already journaled is skipped
-    if acked:
-        _api(root, "POST", "/v1/inbox/ack", {"ids": acked})
+    for i in range(0, len(acked), ACK_BATCH):
+        _api(root, "POST", "/v1/inbox/ack", {"ids": acked[i : i + ACK_BATCH]})
+    if not settle:  # an earlier pull could not refresh: those still wait (ORCH-2749)
+        with contextlib.suppress(Refused, OSError, ValueError, TypeError):
+            settle = bool(msgtrust.not_listed(root))
     if settle:
         # the list in the workspace folder and the kept keys disagree, or nothing was kept yet (an install
-        # from before ORCH-2349): ask the relay now. The refresh hands the held ones on when the key is
-        # right; not reachable: they stay held, the next refresh settles them.
+        # from before ORCH-2349), or a sender's key is not listed yet: ask the relay now. The refresh hands
+        # the held ones on when the key is right and refuses a not_listed one the new list still does not
+        # vouch for; not reachable: they stay held, the next pull or refresh settles them.
+        waited = set()
+        with contextlib.suppress(Refused, OSError, ValueError, TypeError):
+            waited = {x["id"] for x in msgtrust.held(root)}
         with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
             refresh(root)
+        # let in by the refresh: journaled now, so watchers hear of them in this pull like any other
+        released = []
+        for mid in sorted(waited):
+            r = net.read_json(d / f"{mid}.json", None)
+            if isinstance(r, dict) and r.get("id") == mid and mid not in arrival:
+                released.append(r)
+        if released:
+            _journal(root, released)
+            ok += released
     from orch import chat
 
     chat.dm_import_on_pull(root, ok)  # a saved workspace text reaches its Chat thread within this pull cycle
@@ -2886,6 +2983,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
 # so the options are made per question (allow_options); old answers (Allow once, Always, Ignore, No) count.
 ALLOW_OPTIONS = ("Allow this task", "Always allow tasks from {peer}", "Decline")
 _ALWAYS_PREFIX = "always allow tasks from "
+_ALWAYS_CHATS = "always allow chats from "  # New chat and Add to this chat (open_chat, ORCH-2678)
 
 
 def allow_options(peer: str) -> list[str]:
@@ -2898,10 +2996,11 @@ def allow_choice(answer) -> str | None:
     from orch import chat_groups
 
     text = " ".join(str(answer or "").split()).casefold()
-    if text == "allow this task":
+    if text in ("allow this task", "allow this chat"):  # chat: an open_chat's card (commands.options)
         return "once"
-    if text.startswith(_ALWAYS_PREFIX) and len(text) > len(_ALWAYS_PREFIX):
-        return "always"
+    for pre in (_ALWAYS_PREFIX, _ALWAYS_CHATS):
+        if text.startswith(pre) and len(text) > len(pre):
+            return "always"
     if text == "decline":
         return "no"
     return chat_groups.parse_allow_answer(answer)
@@ -3339,9 +3438,7 @@ def _continue(
         if mid in r.get("messages", []):
             return
         r["messages"] = [*r.get("messages", []), mid][-50:]
-        r["phone"] = (
-            True  # the owner wrote to it from a phone: its questions go there too (mobile_mode.from_phone)
-        )
+        r["phone"] = True  # the owner wrote to it from a phone
         # a phone text is a message in the ticket's chat (General or a ticket chat); its id is the relay id
         tickets.add_history(t, by, plain, "phone", chat=True, mid=_line_mid({"id": mid}))
         t["waiting_on"] = None
@@ -4011,12 +4108,28 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
             and f"{m.get('from')}/{f.stem}" not in seen(root)
         ):
             pending.append(m)
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+        from orch import commands
+
+        commands.run_allowed(root)  # an open_chat allowed since the last pull (on the dashboard or phone)
     out = []
     for m in sorted(
         pending,
         # earlier pulls first, then this pull in the relay's order (created_at has 1 s resolution: ties
         # must not be broken by the random id)
-        key=lambda m: (m["id"] in arrival, arrival.get(m["id"], 0), str(m.get("created_at")), m["id"]),
+        # a state the relay wrote itself (§12.3) before the device write it settled, though the relay
+        # stored the write first: the owner's own state then goes above the relay's rev
+        key=lambda m: (
+            m["id"] in arrival,
+            not (
+                m.get("schema") == "orch.msg/2"
+                and m.get("kind") == "state"
+                and isinstance(m.get("relay"), dict)
+            ),
+            arrival.get(m["id"], 0),
+            str(m.get("created_at")),
+            m["id"],
+        ),
     ):
         note, auto, applied = "", False, None
         try:
@@ -4098,8 +4211,6 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     _group_after_answer(root, m, applied)
                 elif after == "allow":
                     _group_allow(root, m)
-            elif _is_mobile_off(m):
-                note, auto = _handle_mobile_off(root, m), True
             elif typ == "text" and str(m.get("from", "")).startswith("ph_"):
                 with locked(root):
                     if m["id"] not in seen(root):
@@ -4197,6 +4308,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                 "allowed": _allowed_or_made(root, m),
             }
         )
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+        from orch import commands
+
+        commands.run_allowed(root)  # an open_chat an Always let in with this pull: orch does it now
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         ask_no_answer(root)  # last: an answer that came with this pull is counted first
     return out
@@ -5212,6 +5327,8 @@ def done(root: Path, mid: str) -> dict:
             elif tid is None and v2:
                 # put aside while it waited: its card closes on the phones too
                 commands.note(root, msg, "refused", where="workspace", reason="Put aside in the workspace")
+            if v2 and commands.is_open_chat(root, msg):
+                commands.open_chat_done(root, msg, tid)  # orch adds the members itself (ORCH-2678)
             res["ticket"] = tid
         _mark_seen(root, mid)
         return res
@@ -5234,10 +5351,14 @@ def _ticket_for(root: Path, msg: dict) -> str:
             if (atid := _allow_ticket(root, msg["id"])) is not None and atid != on:
                 _merge_allow(root, atid, on, by)
             said = " ".join(clean_untrusted(str(b.get("title") or ""), 200).split()) or "a task"
+            line = f"{peer} asked to start this: {said}"
+            if commands.is_open_chat(root, msg):  # Add to this chat (ORCH-2814)
+                who = commands._names(root, (commands.record(root, msg) or {}).get("members") or [])
+                line = f"{peer} asked to add {who or 'a workspace'} to this chat"
             tickets.apply_op(
                 root,
                 on,
-                lambda tk: tickets.add_history(tk, by, f"{peer} asked to start this: {said}"[:300], "relay"),
+                lambda tk: tickets.add_history(tk, by, line[:300], "relay"),
                 by=by,
             )
             more = [*t.get("ext", {}).get("relay", {}).get("messages", []), msg["id"]]
@@ -5494,12 +5615,17 @@ def refresh(root: Path) -> str:
         shutil.rmtree(stage)
     skipped: list[str] = []
     removed = skills.removed_shared(root)
+    before = {p.get("id"): p.get("name") for p in _read_dir(root).get("phones") or [] if isinstance(p, dict)}
     try:
         names = _stage(stage, snap, skipped, removed)
         _commit(root, stage, snap, names, skipped)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+    gone_line = _drop_for_gone_phones(root, snap, before)
     _keep_policy(root, snap.get("policy"))
+    from orch import onesend
+
+    onesend.note_serves(root, snap)
     skillrender.refresh_skills(root)
     sync_phone_views(root)
     with locked(root):  # the refresh-hints waiting in the inbox are handled now
@@ -5517,7 +5643,51 @@ def refresh(root: Path) -> str:
         msg += f", shared skills: {', '.join(names)}"
     if skipped:
         msg += "\nSkipped: " + "; ".join(skipped)
+    if gone_line:
+        msg += "\n" + gone_line
     return msg
+
+
+def _drop_for_gone_phones(root: Path, snap: dict, before: dict) -> str:
+    """ORCH-2797/2798: saved messages for a phone the relay no longer lists (removed after a silent week,
+    removed by the admin, signed out, or unticked for this workspace) would only be refused one by one with
+    a notice that named no phone. They are taken out now, once, with one line that names the phone. A phone
+    still listed keeps its messages. Never raises (the refresh itself already worked)."""
+    try:
+        listed = (snap.get("workspaces") or {}).get("phones")
+        if not isinstance(listed, list):  # an older relay sends no phone list: nothing is known to be gone
+            return ""
+        now_ids = {p.get("id") for p in listed if isinstance(p, dict)}
+
+        def gone(m: dict) -> bool:
+            to = str(m.get("to") or "")
+            return bool(re.fullmatch(r"ph_[a-z0-9]{10}", to)) and to not in now_ids
+
+        per: dict[str, list[str]] = {}
+        for item in outbox_list(root):
+            if gone(item):
+                per.setdefault(item["to"], []).append(item["id"])
+        if not per:
+            return ""
+        ids = set(drop_from_outbox(root, gone))
+        lines = []
+        for ph, mids in per.items():
+            mids = [x for x in mids if x in ids]
+            if not mids:
+                continue
+            name = before.get(ph)
+            who = f'"{" ".join(clean_untrusted(str(name), 60).split())}" ({ph})' if name else ph
+            why = f"The phone {who} is no longer paired with this workspace: its saved messages were removed."
+            for mid in mids:
+                _record_not_sent(root, mid, why)
+            n = len(mids)
+            lines.append(
+                f"{n} saved message{'s' if n != 1 else ''} for the phone {who} removed: it is no longer "
+                "paired with this workspace. Pair it again to reach it."
+            )
+        return "\n".join(lines)
+    except Exception:  # noqa: BLE001 - a damaged outbox entry never breaks a refresh
+        return ""
 
 
 def _keep_policy(root: Path, policy) -> None:

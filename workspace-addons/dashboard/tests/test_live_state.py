@@ -152,6 +152,19 @@ def test_snapshot_keeps_every_ticket_whole(tmp_path):
     assert len(by["t_open01"]["history"]) == 12
 
 
+def test_snapshot_leaves_out_the_repeat_an_addon_keeps(tmp_path):
+    """A plain snapshot drops add-on content: the repeat read from a ticket's ext block too (e2e A11)."""
+    _write(tmp_path, "t_repeat", "open", 0)
+    f = tmp_path / ".orch" / "tickets" / "t_repeat.json"
+    t = json.loads(f.read_text())
+    t["ext"] = {"automation": {"recurring": True, "cron": "17 3 * * 2", "paused": False}}
+    f.write_text(json.dumps(t))
+    plain = {x["id"]: x for x in data.load_state(tmp_path, with_addons=False)["tickets"]}["t_repeat"]
+    assert "repeat" not in plain and "ext" not in plain and "17 3 * * 2" not in json.dumps(plain)
+    full = {x["id"]: x for x in data.load_state(tmp_path, with_addons=True)["tickets"]}["t_repeat"]
+    assert full["repeat"]["cron"] == "17 3 * * 2"
+
+
 def test_read_ticket_gives_the_whole_finished_ticket(tmp_path):
     _write(tmp_path, "t_epic01", "active", 1)
     _write(tmp_path, "t_part01", "dropped", 60, parent="t_epic01", history=12)

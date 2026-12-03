@@ -44,7 +44,8 @@ pub fn router(app: AppState) -> Router {
             "/v1/me/signing-key/withdraw",
             post(crate::signgate::withdraw),
         )
-        .route("/v1/heartbeat", post(crate::mobile::heartbeat))
+        // Mobile mode is gone (message-standard.md §12.8, ORCH-2836): an old workspace's heartbeat hears so
+        .route("/v1/heartbeat", post(mobile_gone))
         .route("/v1/messages", post(post_message))
         .route("/v1/inbox", get(inbox))
         .route("/v1/inbox/ack", post(ack))
@@ -69,17 +70,25 @@ pub fn router(app: AppState) -> Router {
                 .layer(DefaultBodyLimit::max(crate::transcribe::MAX_AUDIO + 1024)),
         )
         .merge(crate::problems::router())
+        .merge(crate::feed::router())
         .merge(
-            crate::phone::router().route_layer(axum::middleware::from_fn_with_state(
-                app.clone(),
-                crate::phone::same_origin_only,
-            )),
+            crate::phone::router()
+                .merge(crate::feed::device_router())
+                .route_layer(axum::middleware::from_fn_with_state(
+                    app.clone(),
+                    crate::phone::same_origin_only,
+                )),
         )
         .merge(crate::subs::router())
         .merge(icon_routes())
         .fallback(not_found_page)
         .layer(DefaultBodyLimit::max(MAX_JSON))
         .with_state(app)
+}
+
+/// The answer of the Mobile mode routes since the cut-over (relay-api.md: `410 gone`).
+pub async fn mobile_gone() -> ApiError {
+    gone("Mobile mode is gone: every item goes to all of the person's devices. Update orch.")
 }
 
 pub fn parse_body(b: &Bytes) -> Res<Value> {
@@ -108,6 +117,7 @@ fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
     o.insert("pending".into(), store::pending(c, id));
     o.insert("phones".into(), n.into());
     o.insert("msg".into(), crate::msgv2::caps_or_v1(c, id));
+    o.insert("serves".into(), crate::feed::serves(c)?);
     o.insert("signing_key".into(), crate::signkeys::info(c, id));
     o.insert(
         "signing_key_state".into(),
@@ -425,14 +435,13 @@ async fn post_message_v2(
         if msg["from"].as_str() != Some(&me) {
             return Err(forbidden("`from` must be the authenticated workspace."));
         }
-        if msg.get("envelope").is_some() {
-            return Err(invalid(
-                "An orch.msg/2 message with an envelope is not taken yet. Send it without, or as orch.msg/1.",
-            ));
-        }
-        // with "envelopes only" on (relay-api.md), a message without one is refused as for v1
-        crate::signgate::check(&c, &me, &mut msg)?;
+        // with an envelope: checked like v1 and handed on (ORCH-2743, msgsig.md); with "envelopes only" on,
+        // a message without one is refused as for v1
+        let chk = crate::signgate::check_v2(&c, &me, &mut msg)?;
         let id = msg["id"].as_str().unwrap_or("").to_string();
+        if chk.duplicate {
+            return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
+        }
         let digest = sha256_hex(&serde_json::to_vec(&msg).unwrap());
         let old: Option<(String, String)> = c
             .query_row(
@@ -449,22 +458,40 @@ async fn post_message_v2(
                 "This message id was already used for another message.",
             ));
         }
-        match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
-            crate::msgv2::Out::V2(m) => {
-                store::insert_message(&c, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
-                // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
-                match crate::msgv2::push_form(&m) {
-                    Some(q) => (q, true),
-                    None => (m, false),
-                }
+        // message-standard.md §12: to `person` or a group chat, stored once and fanned out (feed.rs)
+        let to = msg["to"].as_str().unwrap_or("");
+        if to == "person" || crate::fanout::is_chat(to) {
+            let m = crate::feed::accept_ws(&c, &app.key, &me, msg, &digest, &chk)?;
+            if m.get("kept") == Some(&Value::Bool(true)) {
+                drop(c);
+                app.notify.notify_waiters();
+                return Ok((StatusCode::OK, Json(m)));
             }
-            crate::msgv2::Out::V1(v1) => {
-                rules::validate_schema(&v1).map_err(invalid)?;
-                rules::check_update_title(&v1).map_err(invalid)?;
-                let stored = rules::authorize(&c, &app.key, &me, v1)?;
-                store::insert_message(&c, &app.key, &stored, &digest)?;
-                let push = pushed(&stored);
-                (stored, push)
+            // the person's phones are told (ORCH-2836): the summary only (§4.6); state is never pushed (§6.1)
+            match crate::msgv2::push_form(&m) {
+                Some(q) => (q, true),
+                None => (m, false),
+            }
+        } else {
+            match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
+                crate::msgv2::Out::V2(mut m) => {
+                    chk.attach(&mut m);
+                    chk.store(&c, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
+                    crate::feed::after_old_store(&c, &app.key, &m)?;
+                    // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
+                    match crate::msgv2::push_form(&m) {
+                        Some(q) => (q, true),
+                        None => (m, false),
+                    }
+                }
+                crate::msgv2::Out::V1(v1) => {
+                    rules::validate_schema(&v1).map_err(invalid)?;
+                    rules::check_update_title(&v1).map_err(invalid)?;
+                    let stored = rules::authorize(&c, &app.key, &me, v1)?;
+                    chk.store(&c, &app.key, &stored, &digest)?; // a translation goes on without the envelope
+                    let push = pushed(&stored);
+                    (stored, push)
+                }
             }
         }
     };
@@ -499,8 +526,12 @@ async fn inbox(
         let (items, last) = {
             let c = app.db.lock().unwrap();
             let me = auth::workspace(&c, &h)?;
+            // addressed to it, plus what the fan-out index hands its inbox (message-standard.md §12.2)
             let mut st = c.prepare(&format!(
-                "SELECT {MSG_COLS} FROM messages WHERE to_addr=?1 AND acked_at IS NULL AND seq>?2 ORDER BY seq LIMIT ?3"
+                "SELECT {MSG_COLS} FROM messages WHERE seq IN (
+                    SELECT seq FROM messages WHERE to_addr=?1 AND acked_at IS NULL AND seq>?2
+                    UNION SELECT seq FROM fan_rows WHERE ws=?1 AND inbox=1 AND acked_at IS NULL AND seq>?2)
+                 ORDER BY seq LIMIT ?3"
             ))?;
             let rows: Vec<store::Msg> = st
                 .query_map(params![me, after, limit], msg_from_row)?
@@ -538,6 +569,11 @@ async fn ack(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Stat
     for id in ids.iter().filter_map(Value::as_str) {
         c.execute(
             "UPDATE messages SET acked_at=?3 WHERE id=?1 AND to_addr=?2 AND acked_at IS NULL",
+            params![id, me, now()],
+        )?;
+        c.execute(
+            "UPDATE fan_rows SET acked_at=?3 WHERE ws=?2 AND inbox=1 AND acked_at IS NULL
+             AND seq=(SELECT seq FROM messages WHERE id=?1)",
             params![id, me, now()],
         )?;
     }

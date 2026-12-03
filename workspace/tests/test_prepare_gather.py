@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from orch import runs, tickets
+from orch import runs, secretscan, tickets
 from orch.errors import Refused
 
 FOUND = {
@@ -117,6 +117,36 @@ def test_what_i_found_with_a_secret_is_refused(proj):
     assert "found" not in tickets.load(proj, t["id"])
 
 
+def test_a_found_refusal_names_the_source_or_fact_and_never_the_value(proj):
+    """ORCH-2761 (sandbox report 2): the refusal said only "in its lines", never which source or fact."""
+    t = tickets.create(proj, "Sign-in fails", "human:t")
+    value = "hunter2hunter2"
+    bad_source = {
+        "sources": [
+            *FOUND["sources"][:1],
+            {"name": "mail", "lines": f"password={value}"},
+            FOUND["sources"][1],
+        ]
+    }
+    with pytest.raises(Refused) as e:
+        tickets.set_found(proj, t["id"], {**FOUND, **bad_source}, "agent:claude")
+    assert "in source 2 (its lines)," in str(e.value) and value not in str(e.value)
+    facts = ["Asked by Anna", "Needed before the release", f"password={value}"]
+    with pytest.raises(Refused) as e:
+        tickets.set_found(proj, t["id"], {**FOUND, "facts": facts}, "agent:claude")
+    assert "in fact 3," in str(e.value) and value not in str(e.value)
+    assert "found" not in tickets.load(proj, t["id"])
+
+
+def test_a_refusal_outside_a_list_keeps_its_words():
+    with pytest.raises(Refused, match="has a password or secret value in its note, so nothing was saved"):
+        secretscan.refuse_if_secret_in(None, {"note": "password=hunter2hunter2"}, "ticket", verb="saved")
+    with pytest.raises(Refused, match="in item 2 of its checklist \\(its text\\),"):
+        secretscan.refuse_if_secret_in(
+            None, {"checklist": [{"text": "a"}, {"text": "password=hunter2hunter2"}]}, "ticket", verb="saved"
+        )
+
+
 def test_tidy_takes_a_range_estimate_and_the_prepare_fields(proj, validate):
     same = tickets.create(proj, "Safari sign-in broken", "human:t")
     t = tickets.create(proj, "sign-in fails", "human:t")
@@ -151,6 +181,23 @@ def test_maybe_same_needs_another_existing_ticket(proj):
         with pytest.raises(Refused):
             tickets.tidy(proj, t["id"], "Sign-in", "agent:claude", extra={"maybe_same": ref})
     assert not tickets.tidied(proj, tickets.load(proj, t["id"]))  # nothing written
+
+
+def test_a_tidied_ticket_still_takes_a_related_ticket_later(proj):
+    same = tickets.create(proj, "Safari sign-in broken", "human:t")
+    t = tickets.create(proj, "sign-in fails", "human:t")
+    tickets.tidy(proj, t["id"], "Sign-in fails on Safari", "agent:claude")
+    t = tickets.tidy(
+        proj, t["id"], "Sign-in fails on Safari", "agent:claude", extra={"maybe_same": same["id"]}
+    )
+    assert t["maybe_same"] == same["id"]
+    assert any(x.startswith("Maybe the same as: ") for x in _texts(t))
+    # anything else stays once-only
+    with pytest.raises(Refused, match="already tidied"):
+        tickets.tidy(proj, t["id"], "Other title", "agent:claude", description="new text")
+    with pytest.raises(Refused, match="already tidied"):
+        tickets.tidy(proj, t["id"], "Other title", "agent:claude")
+    assert tickets.load(proj, t["id"])["title"] == "Sign-in fails on Safari"
 
 
 def test_prepared_writes_one_line_once_after_the_fields_are_filled(proj):
@@ -296,3 +343,10 @@ def test_a_long_what_i_found_says_it_was_shortened(proj):
     t = tickets.set_found(proj, t["id"], many, "agent:claude")
     text = runs.found_text(t)[0]
     assert "shortened: the whole part is in orch ticket show" in text
+
+
+def test_a_list_of_one_says_no_position():
+    with pytest.raises(Refused, match="in its lines,"):
+        secretscan.refuse_if_secret_in(
+            None, {"sources": [{"lines": "password=hunter2hunter2"}]}, "What I found part", verb="saved"
+        )

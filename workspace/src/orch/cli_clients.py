@@ -201,9 +201,16 @@ def add_parsers(sub, common) -> None:
         dest="sub", required=True
     )
     x = rel.add_parser("connect", parents=[common], help="connect this folder to a relay")
-    x.add_argument("url")
-    x.add_argument("--workspace", required=True)
-    x.add_argument("--token", required=True)
+    x.add_argument("url", nargs="?")
+    x.add_argument("--workspace")
+    # ORCH-2748: the token is asked for (hidden) or read from standard input, never needed on the command line
+    # (shell history, the process list). --token still works for old scripts but is not shown.
+    x.add_argument("--token", help=argparse.SUPPRESS)
+    x.add_argument(
+        "--paste",
+        action="store_true",
+        help="read the whole text from your admin on standard input; orch finds the connect line itself",
+    )
     _add_invite(rel, common, "relay").add_argument("--group", help="the group it joins (id or name)")
     rel.add_parser("whoami", parents=[common], help="show who you are and which phones are paired")
     rel.add_parser("status", parents=[common], help="is this folder connected to a relay, and does it answer")
@@ -216,7 +223,6 @@ def add_parsers(sub, common) -> None:
     rel.add_parser(
         "needs", parents=[common], help="Home lines: a new contact your admin connected (no network)"
     )
-    _add_mobile(rel, common)
     _add_profile(rel)
     _add_contacts(rel, common)
     x = rel.add_parser("inbox", parents=[common], help="pull new messages")
@@ -569,6 +575,35 @@ def run_publish(args, root: Path, out) -> None:
         return _run_publish(args, root, out)
 
 
+def _paste_hint() -> None:
+    if term.is_terminal(sys.stdin):
+        print(
+            "Paste the text from your admin, then press Ctrl+D (Ctrl+Z, then Enter, on Windows).",
+            file=sys.stderr,
+        )
+
+
+def _read_token() -> str:
+    """The relay token without the command line (ORCH-2748): asked for with hidden typing at a terminal,
+    else the first line on standard input (a script: `orch relay connect … < token.txt`). The hint never
+    suggests a command line that holds the token (shell history, an agent's command log)."""
+    if term.is_terminal(sys.stdin):
+        try:
+            token = getpass.getpass("Workspace token from your admin (typing stays hidden): ")
+        except (EOFError, KeyboardInterrupt):
+            token = ""
+    else:
+        text = sys.stdin.read() if sys.stdin else ""
+        token = next((ln for ln in text.splitlines() if ln.strip()), "")
+    token = token.strip().strip("`'\"")
+    if not token:
+        raise Refused(
+            "No token given. Run it again and paste the token when asked, or save the admin's whole text "
+            "as relay.txt and run: orch relay connect --paste < relay.txt"
+        )
+    return token
+
+
 def _run_publish(args, root: Path, out) -> None:
     sub = args.sub
     args._root = root
@@ -580,11 +615,7 @@ def _run_publish(args, root: Path, out) -> None:
         out(args, r, _invite_text(r, "publish server"))
     elif sub == "connect":
         if args.paste:
-            if term.is_terminal(sys.stdin):
-                print(
-                    "Paste the text from your admin, then press Ctrl+D (Ctrl+Z, then Enter, on Windows).",
-                    file=sys.stderr,
-                )
+            _paste_hint()
             args.url, args.workspace, args.token = publish.parse_connect_text(sys.stdin.read())
         elif not (args.url and args.workspace and args.token):
             raise Refused(
@@ -742,7 +773,9 @@ def _add_contacts(rel, common) -> None:
     y = x.add_parser("withdraw", parents=[common], help="take your Accept back (a person only)")
     y.add_argument("peer")
     x.add_parser("refused", parents=[common], help="messages refused as forged or changed")
-    y = x.add_parser("unsigned", parents=[common], help="refuse every unsigned message (this computer only)")
+    y = x.add_parser(
+        "unsigned", parents=[common], help="unsigned messages are refused (on by default; this computer only)"
+    )
     y.add_argument("state", nargs="?", choices=["refuse", "allow", "status"], default="status")
 
 
@@ -755,6 +788,10 @@ _STATE_WORDS = {
     "withdrawn": "Withdrawn",
     "changed": "Changed",
 }
+
+
+# an old peer's unsigned message (ORCH-2764): plain words, and what to do
+_UNSIGNED = "unsigned refused: it needs an orch update"
 
 
 def run_contacts(args, root: Path, out) -> None:
@@ -788,13 +825,18 @@ def run_contacts(args, root: Path, out) -> None:
         out(
             args,
             {"items": items},
-            "\n".join(f"{i['at']}  {i['from']}  {i['code']}" for i in items) or "None.",
+            "\n".join(
+                f"{i['at']}  {i['from']}  {msgtrust.REFUSED_WORDS.get(i['code'], i['code'])}" for i in items
+            )
+            or "None.",
         )
     else:
         items = msgtrust.contacts(root)
         lines = [
             f"{clean_untrusted(c['name'], 60)}  {c['fingerprint'] or 'no key yet'}  "
-            f"{_STATE_WORDS[c['state']]}" + (f"  ({c['held']} held)" if c["held"] else "")
+            f"{_STATE_WORDS[c['state']]}"
+            + (f"  ({c['held']} held)" if c["held"] else "")
+            + (f"  ({c['unsigned']} {_UNSIGNED})" if c.get("unsigned") else "")
             for c in items
         ]
         out(args, {"items": items}, "\n".join(lines) or "No workspaces yet. Run: orch relay refresh")
@@ -804,12 +846,15 @@ def run_unsigned_switch(args, root: Path, out) -> None:
     from orch import msgtrust
 
     if args.state == "status":
-        on = msgtrust.refuse_unsigned(root)
-        out(
-            args,
-            {"refuse_unsigned": on},
-            "Unsigned messages are refused." if on else "Unsigned messages still let in.",
-        )
+        on, chosen = msgtrust.refuse_unsigned(root), msgtrust.unsigned_choice(root)
+        if chosen is None:
+            text = (
+                "Unsigned messages from workspaces are refused (the default). Phones are let in for now. "
+                "To refuse phones too: orch relay contacts unsigned refuse"
+            )
+        else:
+            text = "Unsigned messages are refused." if on else "Unsigned messages are let in (your choice)."
+        out(args, {"refuse_unsigned": on, "default": chosen is None}, text)
         return
     msgtrust.require_person(
         "changing what this computer lets in", root, tickets.current_actor(getattr(args, "by", None))
@@ -824,53 +869,6 @@ def run_unsigned_switch(args, root: Path, out) -> None:
         if r["refuse_unsigned"]
         else "Unsigned messages are let in again.",
     )
-
-
-def _add_mobile(rel, common) -> None:
-    mob = rel.add_parser(
-        "mobile",
-        parents=[common],
-        help="Mobile mode: questions also go to the phone, this computer stays awake",
-    ).add_subparsers(dest="mobile", required=True)
-    x = mob.add_parser("on", parents=[common], help="turn Mobile mode on")
-    x.add_argument(
-        "--hours", type=int, help="switch off by itself after 4, 8, 12 or 24 hours (default: the saved one)"
-    )
-    mob.add_parser("off", parents=[common], help="turn Mobile mode off")
-    mob.add_parser("status", parents=[common], help="is Mobile mode on, until when")
-    x = mob.add_parser("hours", parents=[common], help="save how long Mobile mode stays on by default")
-    x.add_argument("hours", type=int)
-    mob.add_parser("ack", parents=[common], help="dismiss the 'Mobile mode ended' notice")
-    mob.add_parser("keeper", parents=[common], help=argparse.SUPPRESS)
-
-
-def _mobile_line(st: dict) -> str:
-    if not st["on"]:
-        return (st.get("ended") or {}).get("text") or "Mobile mode is off."
-    awake = "" if st["awake"] != "could_not_keep_awake" else " Could not keep this computer awake."
-    return f"Mobile mode is on since {st['since']}, ends {st['ends_at']}.{awake}"
-
-
-def run_mobile(args, root: Path, out) -> None:
-    from orch import mobile_mode as mm
-
-    sub = args.mobile
-    if sub == "keeper":
-        mm.run_keeper(root)
-        return
-    if sub == "on":
-        st = mm.turn_on(root, args.hours)
-    elif sub == "off":
-        st = mm.turn_off(root)
-    elif sub == "hours":
-        mm.set_default_hours(root, args.hours)
-        st = mm.status(root)
-    elif sub == "ack":
-        mm.acknowledge_ended(root)
-        st = mm.status(root)
-    else:
-        st = mm.status(root)
-    out(args, st, _mobile_line(st))
 
 
 def _problem(args, root: Path, out) -> None:
@@ -933,8 +931,6 @@ def _run_relay(args, root: Path, out) -> None:
     args._root = root
     if sub == "profile":
         return _run_profile(args, relay, out)
-    if sub == "mobile":
-        return run_mobile(args, root, out)
     t = getattr(args, "ticket", None)
     dry = bool(getattr(args, "dry_run", False))
     if (
@@ -951,6 +947,16 @@ def _run_relay(args, root: Path, out) -> None:
         r = relay.invite(root, args.name, args.folder, args.group, args.admin_url, _admin_token("relay"))
         out(args, r, _invite_text(r, "relay"))
     elif sub == "connect":
+        if args.paste:
+            _paste_hint()
+            args.url, args.workspace, args.token = publish.parse_connect_text(sys.stdin.read(), "relay")
+        elif not (args.url and args.workspace):
+            raise Refused(
+                "To connect, give the address and --workspace from your admin "
+                "(orch asks for the token), or paste the admin's whole text with: orch relay connect --paste"
+            )
+        elif not args.token:
+            args.token = _read_token()
         cardtext.server_address(args.url)  # refuses a URL with a name or password in it
         who, line = relay.connect(root, args.url, args.workspace, args.token)
         out(
@@ -988,6 +994,9 @@ def _run_relay(args, root: Path, out) -> None:
         if fp:
             st["fingerprint"] = fp
             text += f"\nSigning key fingerprint: {fp}"
+        if st["configured"] and (idle := relay.idle_notices(root)):  # ORCH-2798: removed soon for silence
+            st["idle_notices"] = idle
+            text += "".join(f"\n{x['text']}" for x in idle)
         if st["configured"] and (n := len(relay.outbox_list(root))):  # queued stays visible (R1.1, R3.1)
             st["waiting"], problem = n, relay.outbox_problem(root)
             text += f"\n{n} message{'s' if n != 1 else ''} not sent yet: " + (
@@ -1043,7 +1052,7 @@ def _run_relay(args, root: Path, out) -> None:
         left = relay.outbox_list(root)
         lines = [f"{m['id']}  to {relay.name_of(root, m['to'])}  {m['type']}" for m in left]
         for d in (res or {}).get("dropped", []):
-            lines.append(f"Not sent, the relay refused {d['id']}: {d['reason']}")
+            lines.append(_dropped_line(root, d, refused=True))
         for d in (res or {}).get("failed", []):
             lines.append(f"Not sent {d['id']}: {d['reason']}")
         if res and res["sent"]:
@@ -1090,6 +1099,16 @@ def _run_relay(args, root: Path, out) -> None:
                     continue
                 seen_hint = True
             shown.append(_inbox_line(i, root))
+        from orch import msgtrust
+
+        waiting = []
+        with contextlib.suppress(Refused, OSError, ValueError, TypeError):
+            waiting = msgtrust.not_listed(root)
+        if waiting:  # kept, not lost (ORCH-2749): the relay's list could not be read to check them
+            shown.append(
+                f"{len(waiting)} message(s) wait for the sender's key; the next pull checks them again. "
+                "Next: orch relay refresh"
+            )
         out(args, data, "\n".join(shown) or "No new messages.")
     elif sub == "done":
         r = relay.done(root, args.id)
@@ -1360,11 +1379,21 @@ def _resend_waiting(root: Path) -> None:
     for d in res["failed"]:
         print(f"A saved message was not sent: {d['reason']} [{d['id']}]", file=sys.stderr)
     for d in res["dropped"]:
-        print(
-            f"A saved message could not be sent and was removed: {d['reason']} [{d['id']}]", file=sys.stderr
-        )
+        print(_dropped_line(root, d), file=sys.stderr)
     if res.get("problem"):
         print(f"Saved messages are waiting: {res['problem']}", file=sys.stderr)
+
+
+def _dropped_line(root: Path, d: dict, refused: bool = False) -> str:
+    """ORCH-2797: a saved message the relay refused, named: to whom (a phone by name and id), what, why.
+    refused: the words of `orch relay outbox --resend` ("The relay refused …")."""
+    to = str(d.get("to") or "")
+    who = relay.phone_label(root, to) if to.startswith("ph_") else relay.name_of(root, to) if to else ""
+    what = f' "{d["summary"]}"' if d.get("summary") else ""
+    dest = f" to {'the phone ' if to.startswith('ph_') else ''}{who}" if who else ""
+    if refused:
+        return f"The relay refused a saved message{dest}{what}; it was removed: {d['reason']} [{d['id']}]"
+    return f"A saved message{dest}{what} could not be sent and was removed: {d['reason']} [{d['id']}]"
 
 
 def _inbox_line(i: dict, root: Path) -> str:

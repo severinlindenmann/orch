@@ -756,63 +756,6 @@
    ]
   },
   {
-   "id": "A21",
-   "name": "Mobile mode: ask, cancel, turn on, bar, turn off",
-   "page": "mobile-mode",
-   "expect": "the switch asks once, the bar shows while on, Turn off ends it",
-   "actions": [
-    {
-     "do": "goto",
-     "path": "/#home"
-    },
-    {
-     "do": "click",
-     "sel": "[data-testid='mobile-mode-toggle']"
-    },
-    {
-     "do": "wait_for",
-     "sel": "[data-testid='mobile-mode-ask']"
-    },
-    {
-     "do": "click",
-     "sel": "[data-testid='mobile-mode-cancel']"
-    },
-    {
-     "do": "click",
-     "sel": "[data-testid='mobile-mode-toggle']"
-    },
-    {
-     "do": "click",
-     "sel": "[data-testid='mobile-mode-confirm']"
-    },
-    {
-     "do": "wait_for",
-     "sel": "[data-testid='mobile-mode-bar']",
-     "timeout": 10000
-    },
-    {
-     "do": "expect_text",
-     "text": "Phone until"
-    },
-    {
-     "do": "click",
-     "sel": "[data-testid='mobile-mode-chip']"
-    },
-    {
-     "do": "click",
-     "sel": "[data-testid='mobile-mode-bar-off']"
-    },
-    {
-     "do": "wait",
-     "ms": 1500
-    },
-    {
-     "do": "expect_no_text",
-     "text": "Turn off"
-    }
-   ]
-  },
-  {
    "id": "A22",
    "name": "Settings General: Mobile mode switches off after 4, 8, 12, 24 hours",
    "page": "mobile-mode-settings",

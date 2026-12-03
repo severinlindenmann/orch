@@ -42,6 +42,9 @@ module.exports = {
     const until = async (ok, why) => { for (let i = 0; i < 40; i++) { if (ok(await order())) return; await page.waitForTimeout(250); } throw new Error(why + ': ' + (await order()).join(' | ')); };
     await page.setViewportSize({ width: 1440, height: 900 });
     await tasks();
+    // the list shows as soon as the ticket has one task; on a busy runner the page can still hold an older copy of the
+    // ticket with only some of the four (ORCH-2867: measured 2 rows, then 0 on the retry), so wait for all four first
+    await page.waitForFunction(() => document.querySelectorAll('#ticket-panel-tasks .task-row .task-title').length === 4, null, { timeout: 15000 });
 
     // one line per task, the state at the left
     const shape = await page.evaluate(() => [...document.querySelectorAll('#ticket-panel-tasks .task-row')].map(r => {

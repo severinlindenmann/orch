@@ -9,7 +9,7 @@ const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/page
 function load(hash, stored) {
   const from = src.indexOf('const TICKET_VIEWS'), to = src.indexOf('const changesPending');
   const ctx = {location:{hash}, history:{replaceState:(_s, _t, url) => { ctx.location.hash = url; }}, searchFolds:new Set(),
-    URLSearchParams, localStorage:{getItem:() => stored || null}, ticketSearch:'', ticketPerson:'', ticketGroup:'', ticketTop:false, ticketView:'list', calMode:'month', calDay:'', window:{DashHelpers:require('../src/orch_dashboard/web/helpers.js')}};
+    URLSearchParams, localStorage:{getItem:() => stored || null}, ticketSearch:'', ticketPerson:'', ticketGroup:'', ticketTop:false, ticketShelf:'', ticketView:'list', calMode:'month', calDay:'', window:{DashHelpers:require('../src/orch_dashboard/web/helpers.js')}};
   vm.createContext(ctx);
   vm.runInContext(src.slice(from, to).replace('let ticketAddressKey', 'var ticketAddressKey') + '\nthis.api = {ticketAddress, writeTicketAddress, syncTicketAddress, savedView};', ctx);
   return ctx;
@@ -24,6 +24,18 @@ test('the address holds view, search words and the board', () => {
   assert.equal(ctx.api.ticketAddress({view:''}), '#tickets');
   ctx.ticketPerson = 'anna';
   assert.equal(ctx.api.ticketAddress({view:''}), '#tickets?who=anna', 'ORCH-236: the Person filter is in the address');
+});
+test('ORCH-2883: the list names itself on the address when this browser keeps another layout', () => {
+  const ctx = load('#tickets?layout=list', 'board');
+  ctx.api.syncTicketAddress();
+  assert.equal(ctx.ticketView, 'list');
+  ctx.ticketTop = true;  // a change in the view row rewrites the address
+  ctx.api.writeTicketAddress();
+  assert.equal(ctx.location.hash, '#tickets?top=1&layout=list', 'without layout=list a reload shows the kept Board');
+  const fresh = load(ctx.location.hash, 'board');
+  fresh.api.syncTicketAddress();
+  assert.equal(fresh.ticketView, 'list');
+  assert.equal(load('#tickets', 'list').api.ticketAddress(), '#tickets', 'the list kept here stays off the address');
 });
 test('typing writes the address without a new history entry; a reload adopts it', () => {
   const ctx = load('#tickets');

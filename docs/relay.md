@@ -9,8 +9,14 @@ Your admin clicks **Add workspace** on the relay page and gets a short text for 
 
 ```sh
 $ orch addon add relay --yes
-$ orch relay connect <relay address> --workspace <workspace id> --token <token>  # skip
+$ orch relay connect <relay address> --workspace <workspace id>  # skip
 ```
+
+`orch relay connect` asks for the token from the text (typing stays hidden). The token is never needed on the
+command line, so it stays out of your shell history and the process list. An agent or a script without a terminal
+saves the admin's whole text as a file and runs `orch relay connect --paste < relay.txt` (then deletes the file):
+orch finds the address, workspace and token itself. No suggested command holds the token. You can also paste the whole
+text on the dashboard's Relay page.
 
 After that:
 
@@ -221,6 +227,12 @@ Publish is the same with port 8411 (`docs/publish.md`).
 ## Deploy
 Built by the `relay` CI job (artifact `orch-relay-linux-x86_64`), copied to the server and `systemctl restart orch-relay`, check `/health`.
 First install: `deploy/install.sh` (user, folders, master key, admin token, service; Caddy site in `deploy/relay.caddy`). Same server as publish.
+New master keys are 64 hex characters, ready to copy as text; the installer names both secret files without printing their contents.
+Save `/etc/orch-relay/master.key` and `/etc/orch-relay/admin-token` in your password manager. Restore each saved text
+value to its original file with mode 0600 and owner `orch-relay`. Existing 32-byte raw master keys remain valid and
+are never replaced: copy those as hex with `od -An -tx1 /etc/orch-relay/master.key | tr -d ' \n'`; the relay also reads
+that hex text directly when restored. Without the same master key, all stored messages are lost.
+
 Moving to a new server: `deploy/MOVE.md`.
 
 ## Groups

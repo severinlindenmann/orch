@@ -37,6 +37,9 @@ class E:
         self.places: dict[str, Path] = {}  # workspace name -> its folder, when it is not under ws_dir
         self._addons = False
         self._rules_done = False
+        # workspace folders whose person let unsigned messages in (relay_all); kept by folder, not as one flag:
+        # A23 runs relay_all on workspaces of its own and then puts the run's state back (nightly 47000600810)
+        self._unsigned_let_in: set[str] = set()
         self.path = os.pathsep.join(
             [str(self.bin)] + [p for p in os.environ.get("E2E_PATH_EXTRA", "").split(os.pathsep) if p]
             + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
@@ -249,6 +252,14 @@ class E:
             self.cleanup.append(lambda: self.rel.admin.call("PUT", "/admin/api/rules", {"rules": old}))
             self._rules_done = True
             self.accept_relay_peers()
+        # These scenarios hand-post raw messages without an envelope (e.rapi), as an old peer would; the
+        # default refuses those (ORCH-2764), so each receiver's person lets them in here. The default itself
+        # runs in the w2w flows (MSG-*, real sends) and R19 (scenarios_msgsig.py).
+        for n in ("Pilatus", "Home", "Reports"):
+            where = str(self.ws(n))
+            if where not in self._unsigned_let_in:
+                self.person_at_terminal(n, "relay", "contacts", "unsigned", "allow")
+                self._unsigned_let_in.add(where)
         return ids
 
     # -- relay as a workspace (raw api) --
@@ -280,6 +291,13 @@ KNOWN = [
 ]
 
 
+# ORCH-2836 (cut-over part 1): these read the old phone views (/v1/phone/questions|items|updates|messages). Since the
+# relay always fans out, a workspace sends once to `person` and a phone reads /v1/feed, so the old views get nothing
+# new; the views and these scenarios go with part 2 of the cut-over (ported to the feed). MSG-D, MSG-E, MSG-H and
+# MSG-I to MSG-K cover the same flows on the feed now. Delete a line when its scenario is ported.
+OLD_PHONE_VIEW = {"R15", "F1", "M2", "M3", "V2-M1", "V3-P1", "V3-P2", "V3-P3", "V3-P8", "V3-P9", "V3-P10", "AG-F1", "AG-W5"}
+
+
 def run_scenarios(e: E, ids: list[str], out_md: Path) -> dict:
     results = {}
     lines = []
@@ -289,6 +307,8 @@ def run_scenarios(e: E, ids: list[str], out_md: Path) -> dict:
         try:
             if sc["local_only"] and e.mode != "local":
                 raise Skip("local mode only")
+            if sid in OLD_PHONE_VIEW:
+                raise Skip("reads the old phone views: to be ported to /v1/feed (ORCH-2836 part 2)")
             note = sc["fn"](e)
             status, reason = "PASS", note or ""
         except Skip as s:
@@ -333,7 +353,7 @@ def main() -> int:
     ap.add_argument("--repo", required=True)
     ap.add_argument("--bins", default="")
     a = ap.parse_args()
-    import scenarios_ws, scenarios_addons, scenarios_pub, scenarios_rel, scenarios_misc, scenarios_v2, scenarios_phone_v3, scenarios_sim, scenarios_look, scenarios_sync, scenarios_factory, scenarios_lessons, scenarios_services, scenarios_usage, scenarios_queue, scenarios_people, scenarios_msgsig, scenarios_w2w  # noqa: F401,E401
+    import scenarios_ws, scenarios_addons, scenarios_pub, scenarios_rel, scenarios_misc, scenarios_v2, scenarios_phone_v3, scenarios_sim, scenarios_look, scenarios_sync, scenarios_factory, scenarios_lessons, scenarios_services, scenarios_usage, scenarios_queue, scenarios_people, scenarios_msgsig, scenarios_w2w, scenarios_fanout  # noqa: F401,E401
 
     ids = parts.select(a.what, REGISTRY, SMOKE, SMOKE_OFFLINE)
     for s in ids:

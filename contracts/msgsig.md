@@ -70,10 +70,18 @@ relay; a receiver reads nothing from a mix). Shared examples: `whole_numbers` an
 `strict_phone_*` messages in the vectors, the `*-whole-numbers` and `*-forms` send cases in
 `vectors/phone-v3-v1.json`. No canonical form comes with this: the receiver still checks the exact bytes.
 
-**Signed only on the phone.** Like a workspace (`orch relay contacts unsigned refuse`), a phone has its own
-switch (Settings, "Accepted workspaces only"), kept on the phone and off until a person turns it on. On: a message
-without an envelope is refused (`missing_signature`) from every workspace, accepted or not. No relay flag and no
-message can change it.
+**Signed only by default** (ORCH-2764, the owner, 2 Dec 2026: signing is not an option). A workspace refuses an
+unsigned message from another workspace unless a person on that computer let them in
+(`orch relay contacts unsigned allow`); every workspace makes and registers its key by itself when it connects. An
+old peer's unsigned message is refused and counted on its contact as "needs an orch update", never as Not valid;
+a workspace whose key was accepted and that sends unsigned is Not valid (the signature may have been stripped).
+Phones are let in unsigned by default for now (a phone has a key only after pairing again, and it cannot sign
+`orch.msg/2` yet); `orch relay contacts unsigned refuse` refuses them too.
+
+**Signed only on the phone.** Like a workspace, a phone has its own switch (Settings, "Accepted workspaces only"),
+kept on the phone and on by default (ORCH-2764) until a person turns it off; the demo (mock relay) keeps it off.
+On: a message without an envelope is refused (`missing_signature`) from every workspace, accepted or not. No relay
+flag and no message can change it.
 
 **Fields of a `msg`** (unknown fields are refused, never ignored; else `bad_field`):
 
@@ -112,3 +120,15 @@ missing_signature` for a message without an envelope (the key and switch rules a
 come with the relay ticket). A group message
 is never an allow, an answer to a permission question or a start. A held person action is never run by itself on
 Accept.
+
+**Signed v2 messages** (ORCH-2743). An `orch.msg/2` message from a workspace (`message-standard.md`: a read
+mark, a command's item or grant state to the phones) carries the same `envelope`. Its signed bytes are the message
+itself, exactly as sent without `envelope`, signed with purpose `msg`; there is no separate signed object. The
+strict reading above applies; the signed object must carry `schema: "orch.msg/2"`, a message `id` (`m_` + 16) and
+`from` = the sender whose key verified (else `bad_field` / `wrong_sender`). The relay refuses an outer message
+that differs from the signed one in any field or type (`422 signed_mismatch`), runs the replay check as for v1,
+stores the envelope with the message and hands it on unchanged; a v1 translation for an older receiver goes on
+without it. A v1 signed object never passes as v2 (it has no `schema`) and v2 signed bytes never pass as v1
+(`schema` is an unknown v1 field). A message that cannot be written in the strict form goes unsigned and is
+refused wherever "signed only" is on. Code: `msgtrust.seal_v2`, `relay.post_v2`, `relay/src/msgsig.rs`
+`relay_check_v2`, `signgate::check_v2`; tests: `relay/tests/signed_v2.rs`.

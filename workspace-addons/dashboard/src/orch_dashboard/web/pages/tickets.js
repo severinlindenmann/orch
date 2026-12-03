@@ -8,6 +8,10 @@ let ticketSearch = '', ticketMine = false, ticketPerson = '', ticketGroup = '';
 // Improved 28 Nov (owner: "should be a ticker"): a labelled switch at the end of the view row, with the number it hides;
 // the last choice is kept for the person in this browser (an address without top= uses it, as the layout does).
 let ticketTop = false;
+// ORCH-2581 (owner picked draft B, 30 Nov): two places at the top of the page. Work (default) is every ticket that gets
+// finished; Ongoing holds the tickets that never finish: the ones that repeat by themselves and the ones a person marked
+// Keep open. A ticket of Ongoing that needs the person still shows in Work's Needs you. On the address as shelf=ongoing.
+let ticketShelf = '';
 // ORCH-1081: the Calendar layout shows a month or a week; calDay is a day in it ('' = today).
 let calMode = 'month', calDay = '';
 // Saved views live on the address: #tickets?view=needs-you|this-week|stuck|working|waiting|done-week.
@@ -25,14 +29,17 @@ function savedView() {
 function ticketAddress(over = {}) {
   const view = 'view' in over ? over.view : savedView(), q = 'q' in over ? over.q : String(ticketSearch).trim(), layout = 'layout' in over ? over.layout : ticketView;
   const who = 'who' in over ? over.who : ticketPerson, part = 'part' in over ? over.part : ticketGroup, mode = 'cal' in over ? over.cal : calMode, day = 'day' in over ? over.day : calDay;
-  const top = 'top' in over ? over.top : ticketTop;
+  const top = 'top' in over ? over.top : ticketTop, shelf = 'shelf' in over ? over.shelf : ticketShelf;
   const p = new URLSearchParams();
+  if (shelf === 'ongoing') p.set('shelf', 'ongoing');
   if (view) p.set('view', view);
   if (q) p.set('q', q);
   if (who) p.set('who', who);
   if (part) p.set('part', part);
   if (top) p.set('top', '1');
-  if (layout === 'board' || layout === 'calendar') p.set('layout', layout);
+  // the list is the default and stays off the address, unless this browser keeps another layout: then a reload of
+  // the list would show that one (ORCH-2883)
+  if (layout === 'board' || layout === 'calendar' || (layout === 'list' && listNotStored())) p.set('layout', layout);
   if (layout === 'calendar' && mode === 'week') p.set('cal', 'week');
   if (layout === 'calendar' && day) p.set('day', day);
   const text = p.toString();
@@ -47,7 +54,7 @@ function writeTicketAddress() {
 function ticketAddressPart() {
   const full = typeof location === 'object' ? String(location.hash || '') : '', at = full.indexOf('?'), p = new URLSearchParams(at < 0 ? '' : full.slice(at + 1));
   const layout = ['board', 'calendar', 'list'].includes(p.get('layout')) ? p.get('layout') : '';
-  return (p.get('q') || '') + '|' + (p.get('who') || '') + '|' + (p.get('part') || '') + '|' + (p.get('top') === '1' ? 'top' : '') + '|' + layout + (layout === 'calendar' ? '|' + (p.get('cal') || '') + '|' + (p.get('day') || '') : '');
+  return (p.get('q') || '') + '|' + (p.get('who') || '') + '|' + (p.get('part') || '') + '|' + (p.get('top') === '1' ? 'top' : '') + '|' + (p.get('shelf') === 'ongoing' ? 'ongoing' : '') + '|' + layout + (layout === 'calendar' ? '|' + (p.get('cal') || '') + '|' + (p.get('day') || '') : '');
 }
 function syncTicketAddress() {
   const key = ticketAddressPart();
@@ -58,11 +65,13 @@ function syncTicketAddress() {
   ticketPerson = p.get('who') || '';
   ticketGroup = p.get('part') || '';
   ticketTop = p.has('top') ? p.get('top') === '1' : storedTop();
+  ticketShelf = p.get('shelf') === 'ongoing' ? 'ongoing' : '';
   if (['board', 'calendar', 'list'].includes(p.get('layout'))) ticketView = p.get('layout');
   else if (at < 0 || !p.has('layout')) { try { ticketView = storedTicketView(); } catch (_) { ticketView = 'list'; } }
   calMode = p.get('cal') === 'week' ? 'week' : 'month';
   calDay = window.DashHelpers?.calendar ? window.DashHelpers.calendar.okDay(p.get('day')) : '';  // an impossible day (2026-02-30) means today
 }
+const listNotStored = () => { try { return storedTicketView() !== 'list'; } catch (_) { return false; } };
 // The layout last picked on this computer: list, board or calendar.
 function storedTicketView() { const v = localStorage.getItem('orch.tickets.view'); return v === 'board' || v === 'calendar' ? v : 'list'; }
 // O-14: Top tickets only, kept per person (the picked name) in this browser.
@@ -252,6 +261,7 @@ const parkedAsk = t => { const ids = countedNeeds(), w = t.waiting_on; return !!
 const ticketWaitsOnly = t => window.DashHelpers.columnOf(shown(t).status) === 'waiting' && (!questions(t).length || parkedAsk(t)) && t.waiting_on?.start !== true;
 function ticketGroupOf(t) { return ticketWaitsOnly(t) ? 'blocked' : ticketColumn(t); }
 function ticketGroups(items) {
+  if (ticketShelf === 'ongoing') return ONGOING_GROUPS.map(([status, title]) => ({status, title, tickets:items.filter(t => ongoingOf(t) === status)}));  // ORCH-2581
   const groups = ['waiting', 'active', 'blocked', 'ready', 'open', 'review', 'done'].map(status => ({status, title:status === 'blocked' ? blockedTitle(items) : window.DashHelpers.STATUS_WORD[status], tickets:[]}));
   // ORCH-62: every ticket sits in the group of its OWN status, so a group's count is the rows it shows and equals its
   // filter. A part whose parent is in another group stands alone with a "Sub-ticket of <parent>" line.
@@ -311,9 +321,36 @@ function shownBeforeTop() {
   wantSearch();
   if (searchServed()) {  // the server searched every ticket for these words, person and group; the view is chosen here
     const own = new Map(tickets().map(t => [t.id, t]));
-    return filterTickets(ticketParents(hits.rows.map(t => own.get(t.id) || t)), '', false, me, '', savedView(), '');
+    return shelfTickets(filterTickets(ticketParents(hits.rows.map(t => own.get(t.id) || t)), '', false, me, '', savedView(), ''));
   }
-  return filterTickets(ticketParents(pageRows()), ticketSearch, ticketMine, me, ticketPerson, savedView(), ticketGroup);
+  return shelfTickets(filterTickets(ticketParents(pageRows()), ticketSearch, ticketMine, me, ticketPerson, savedView(), ticketGroup));
+}
+// ORCH-2581: which of the two places a ticket belongs to ('repeating', 'kept' = Ongoing, '' = Work).
+const ongoingOf = t => window.DashHelpers.ongoingKind ? window.DashHelpers.ongoingKind(t) : '';
+// Work leaves out the Ongoing tickets except the ones that need the person (they stay in Needs you); Ongoing shows
+// only them.
+function shelfTickets(items) {
+  return ticketShelf === 'ongoing' ? items.filter(t => ongoingOf(t)) : items.filter(t => !ongoingOf(t) || inView(t, 'needs-you'));
+}
+const ONGOING_GROUPS = [['repeating', 'Repeating'], ['kept', 'Kept open']];
+// The two places as the master's tabs (links: the address holds the choice). Shown once a ticket is Ongoing, or while
+// Ongoing is open (so its empty state can say how a ticket gets there).
+function shelfTabs() {
+  const n = tickets().filter(t => ongoingOf(t)).length;
+  if (!n && ticketShelf !== 'ongoing') return null;
+  const tab = (id, label, count) => h('a', {href:ticketAddress({shelf:id}), 'aria-current':ticketShelf === id ? 'page' : null, 'data-key':'shelf-' + (id || 'work')},
+    label, count != null ? h('sup', {}, String(count)) : null);
+  return h('nav', {className:'tabs ticket-shelf', 'aria-label':'Work or ongoing tickets', 'data-key':'shelf-tabs'}, tab('', 'Work'), tab('ongoing', 'Ongoing', n));
+}
+// What a ticket's menu offers for Ongoing: Keep open on a ticket that gets finished, Stop keeping open on a kept one;
+// a repeating ticket is in Ongoing because it repeats (its repeat is changed on its own page).
+function keepOpenItem(t) {
+  if (snapshot || ['done', 'dropped', 'superseded'].includes(t.status)) return null;
+  // a kept ticket can always lose its mark, also while it repeats (it then stays under Repeating)
+  const on = t.kept_open === true;
+  if (!on && ongoingOf(t) === 'repeating') return null;
+  return h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-action':'keep-open', 'data-ticket':t.id, 'data-on':on ? '0' : '1', 'data-key':'keep-open-' + t.id},
+    on ? 'Stop keeping open' : 'Keep open');
 }
 function filteredTickets() { return topOnly(shownBeforeTop()); }
 // How many shown tickets Top tickets only takes away (the sub-tickets of what the other filters leave).
@@ -439,6 +476,8 @@ function ticketNextText(t) {
   else if (questions(t).length || (status === 'waiting' && !ticketWaitsOnly(t))) {
     text = window.DashHelpers.questionPreview(t) || need?.title || '';
     if (text) text = 'Question: ' + text;
+  } else if (ticketShelf === 'ongoing' && ongoingOf(t)) {
+    text = window.DashHelpers.ongoingLine(t);  // ORCH-2581: how often it repeats and when next, Paused, or Kept open
   } else if (['open', 'ready'].includes(status) && !state.runs?.[t.id]?.running && !starting.has(t.id)) {
     // one word per state, the ticket page's (ORCH-1696): a sent-back ticket reads Changes asked, never Paused
     if (window.DashHelpers.changesAsked(t)) text = 'Changes asked';
@@ -454,7 +493,7 @@ function ticketMenu(t, scope) {
   if (snapshot) return null;
   return h('details', {className:'menu status-menu', 'data-key':'status-menu-' + scope + '-' + t.id},
     h('summary', {className:'btn ghost icon sm move-button', 'aria-label':'Actions for ' + clean(t.title)}, iconEl('more')),
-    h('div', {className:'menu-pop', role:'menu', 'aria-label':'Ticket actions'}, ticketMenuStart(t, scope), h('a', {className:'menu-item', role:'menuitem', href:href(t.id)}, 'Open ticket'), statusItems(t, scope)));
+    h('div', {className:'menu-pop', role:'menu', 'aria-label':'Ticket actions'}, ticketMenuStart(t, scope), h('a', {className:'menu-item', role:'menuitem', href:href(t.id)}, 'Open ticket'), statusItems(t, scope), keepOpenItem(t)));
 }
 // Use the same Start control and cost words as the ticket, inside the menu only.
 function ticketMenuStart(t, scope) {
@@ -464,7 +503,7 @@ function ticketMenuStart(t, scope) {
     startHost(t, 'menu-start-' + scope + '-' + t.id));
 }
 // Status badge of a table row: icon + the shared word (Backlog, To do, Working, Needs you, Waiting, Check, Done, ...).
-const STATUS_BADGE = {open:['○', 'todo'], ready:['○', 'todo'], active:['◉', 'working'], waiting:['!', 'needs'], blocked:['◷', 'todo'], review:['◇', 'review'], done:['✓', 'done'], dropped:['–', 'todo'], superseded:['→', 'todo']};
+const STATUS_BADGE = {open:['○', 'todo'], ready:['○', 'todo'], active:['◉', 'working'], waiting:['!', 'needs'], blocked:['◷', 'todo'], review:['◇', 'review'], done:['✓', 'done'], dropped:['–', 'todo'], superseded:['→', 'todo'], repeating:['↻', 'todo'], kept:['◎', 'todo']};
 function ticketColumn(t) { const status = shown(t).status; return questions(t).length && status !== 'done' ? 'waiting' : window.DashHelpers.columnOf(status); }
 // ORCH-62: the group says the status; a row carries a chip only when its helper is Idle or Stuck.
 function helperChip(t) {
@@ -517,7 +556,8 @@ function treeBranch(rows, index, section) {
     h('td', {className:'ticket-actions'}, h('div', {className:'ticket-actions-row'}, ticketMenu(t, 'tree'))));
   node.dataset.depth = String(Math.min(row.depth, 6));
   node.classList.add('row-click');
-  node.addEventListener('click', e => { if (!e.target.closest('a,button,select,input,label,[role="menu"]')) location.hash = ticketOpenHref(ticketOf(t.id) || t); });
+  // the ⋯ menu (a details with its summary) is not a click on the row: it opens the menu, never the ticket (ORCH-2581)
+  node.addEventListener('click', e => { if (!e.target.closest('a,button,select,input,label,summary,details,[role="menu"]')) location.hash = ticketOpenHref(ticketOf(t.id) || t); });
   return fragment(node, open ? children.map(i => treeBranch(rows, i, section)) : null);
 }
 // ORCH-742 (look B): a saved ticket in Backlog says quietly where Prepare stands; Prepared means described, not checked
@@ -561,10 +601,11 @@ const BOARD_ROWS = ['waiting', 'review', 'active', 'blocked', 'ready', 'open', '
 const BOARD_FOLDED = ['done', 'dropped', 'superseded'];  // long rows at the end start folded: one click shows them
 const boardOpen = new Set(), boardPartsOpen = new Set();
 let boardScope = null;  // {root, mark} = a ticket and all its parts; {pair:[a, b], words} = waits for / replaced by
-const BOARD_TONE = {waiting:'needs-you', review:'review', active:'working', blocked:'paused', ready:'text-muted', open:'text-faint', done:'done', dropped:'border-strong', superseded:'border-strong'};
+const BOARD_TONE = {waiting:'needs-you', review:'review', active:'working', blocked:'paused', ready:'text-muted', open:'text-faint', done:'done', dropped:'border-strong', superseded:'border-strong', repeating:'brand', kept:'text-muted'};
 const boardTone = lane => 'var(--' + (BOARD_TONE[lane] || 'text-faint') + ')';
 const boardDot = lane => { const dot = h('span', {className:'sdot', 'aria-hidden':'true'}); dot.style?.setProperty('--c', boardTone(lane)); return dot; };
-const boardLaneName = lane => (window.DashHelpers.LANES.find(([id]) => id === lane) || [lane, lane])[1];
+const boardLaneName = lane => (ONGOING_GROUPS.find(([id]) => id === lane) || window.DashHelpers.LANES.find(([id]) => id === lane) || [lane, lane])[1];
+const isOngoingLane = lane => ONGOING_GROUPS.some(([id]) => id === lane);
 const boardKind = t => t.release ? 'Release' : t.epic ? 'Epic' : '';
 const boardShort = (text, n) => { const s = clean(text); return s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s; };
 // Two rows of tiles before "Show N more"; a tile is at least 260 px wide (one column on the phone).
@@ -624,6 +665,7 @@ function boardSignal(t, lane, parts) {
   // O-15 C / O-16 C: a card has no button; its state is the word here and the icon in its top right corner
   if (questions(t).length && status !== 'done' && !parkedAsk(t)) return h('span', {className:'tile-sig warn'}, 'Question');
   if (status === 'review') return h('span', {className:'tile-sig'}, 'Result');
+  if (isOngoingLane(lane)) { const line = window.DashHelpers.ongoingLine(t); if (line) return h('span', {className:'tile-sig'}, line); }  // ORCH-2581
   if (t.due && overdue(t)) return h('span', {className:'tile-sig warn'}, dueText(t));
   const helper = helperChip(t);
   if (helper) return h('span', {className:'tile-sig' + (/stuck/i.test(helper.line) || t.stuck ? ' bad' : '')}, helper.line || 'Idle');
@@ -664,7 +706,7 @@ function boardCard(t, lane = '') {
   const late = t.due && overdue(t) && (questions(t).length || shown(t).status === 'review');
   const whole = clean((t.key ? t.key + ' · ' : '') + t.title);
   const partOf = parent && boardScope?.root !== parent.id ? h('button', {type:'button', className:'tile-part-of tile-link', 'data-action':'board-scope', 'data-ticket':parent.id, 'data-mark':t.id, title:'Part of ' + clean(parent.key || '') + ' ' + clean(parent.title) + '. Show all its parts'}, 'Part of: ' + boardShort(parent.title, 28)) : null;
-  const card = h('article', {className:'ticket-tile' + (boardScope?.mark === t.id ? ' tile-mark' : ''), 'data-col':lane || null, draggable:snapshot ? null : 'true', 'data-ticket':t.id, 'data-key':'card-' + t.id},
+  const card = h('article', {className:'ticket-tile' + (boardScope?.mark === t.id ? ' tile-mark' : ''), 'data-col':lane || null, draggable:snapshot || isOngoingLane(lane) ? null : 'true', 'data-ticket':t.id, 'data-key':'card-' + t.id},
     h('div', {className:'row', 'data-key':'tile-top-' + t.id},
       h('h3', {className:'tile-title grow'}, h('span', {className:'truncate'}, kind ? h('span', {className:'kind-tag', 'data-kind':kind.toLowerCase()}, kind) : null,
         h('a', {href:ticketOpenHref(t), title:whole}, window.DashHelpers.keyTag(t, h), clean(t.title)), titleTag(t))),
@@ -673,7 +715,7 @@ function boardCard(t, lane = '') {
       (kind && parts.length) ? boardPartsBar(t, parts, open) : tasks.length ? h('span', {className:'tile-num', title:window.DashHelpers.stepsText(done, tasks.length)}, done + '/' + tasks.length + ' tasks') : null,
       late ? h('span', {className:'tile-late', title:dueText(t), 'aria-label':dueText(t)}, iconEl('clock')) : null,
       boardSignal(t, lane, parts), partOf, h('span', {className:'grow'}),
-      snapshot ? null : h('details', {className:'menu', 'data-key':'card-menu-' + t.id}, h('summary', {className:'tile-icon move-button', 'aria-label':'Move ' + clean(t.title) + ' to another column'}, iconEl('more')), h('div', {className:'menu-pop', role:'menu'}, ticketMenuStart(t, 'card'), statusItems(t, 'card', BOARD_MOVES), laneOrderItems(t, lane)))),
+      snapshot ? null : h('details', {className:'menu', 'data-key':'card-menu-' + t.id}, h('summary', {className:'tile-icon move-button', 'aria-label':'Move ' + clean(t.title) + ' to another column'}, iconEl('more')), h('div', {className:'menu-pop', role:'menu'}, ticketMenuStart(t, 'card'), statusItems(t, 'card', BOARD_MOVES), keepOpenItem(t), isOngoingLane(lane) ? null : laneOrderItems(t, lane)))),
     open ? h('div', {className:'tile-parts', 'data-key':'tile-parts-' + t.id}, parts.map(p => h('a', {className:'tile-part', href:href(p.id)},
       boardDot(boardLane(p)), window.DashHelpers.keyTag(p, h), h('span', {className:'grow tile-part-title'}, clean(p.title)), h('span', {className:'meta'}, boardLaneName(boardLane(p))))),
       h('button', {type:'button', className:'tile-link', 'data-action':'board-scope', 'data-ticket':t.id}, 'Show them on the board')) : null);
@@ -682,7 +724,7 @@ function boardCard(t, lane = '') {
   card.addEventListener?.('click', e => { if (!e.target.closest('a,button,summary,details,[role="menu"],[role="dialog"]')) location.hash = ticketOpenHref(ticketOf(t.id) || t); });
   return card;
 }
-const COLUMN_EMPTY = {open:'New tickets land here', ready:'Nothing picked to do next', active:'No helper is working right now', waiting:'No questions for you. All clear',
+const COLUMN_EMPTY = {repeating:'Nothing repeats by itself', kept:'Nothing kept open. Keep open in a ticket’s ⋯ menu puts it here', open:'New tickets land here', ready:'Nothing picked to do next', active:'No helper is working right now', waiting:'No questions for you. All clear',
   blocked:'Nothing waits for a date', review:'Nothing to review', done:'Finished tickets land here', dropped:'Nothing set aside', superseded:'Nothing replaced by another ticket'};
 // ORCH-152: the lanes a card can move to from its menu (Needs you comes only from a helper's question).
 const BOARD_MOVES = window.DashHelpers.MOVE_CHOICES;
@@ -714,15 +756,16 @@ function board() {
   if (boardScope && !boardScope.pair && !ticketOf(boardScope.root)) boardScope = null;
   const group = boardScope ? '' : ticketGroup;
   const dropped = filterTickets(ticketParents(array(state?.tickets).filter(t => t.status === 'dropped')), ticketSearch, ticketMine, who, ticketPerson, savedView(), group);
-  let visible = sorted([...filterTickets(ticketParents(pageRows()), ticketSearch, ticketMine, who, ticketPerson, savedView(), group), ...dropped]);
+  let visible = shelfTickets(sorted([...filterTickets(ticketParents(pageRows()), ticketSearch, ticketMine, who, ticketPerson, savedView(), group), ...dropped]));
+  const ongoing = ticketShelf === 'ongoing', laneOfCard = t => ongoing ? ongoingOf(t) : boardLane(t);
   if (ticketTop && !boardScope) visible = topTickets(visible);  // O-14 D: a scoped board shows the parts the person asked for
   if (boardScope) {
     const ids = boardScope.pair ? new Set(boardScope.pair) : boardFamily(ticketOf(boardScope.root));
     visible = visible.filter(t => ids.has(t.id) && t.id !== boardScope.root);
   }
   const search = String(ticketSearch).trim(), cols = boardTileColumns();
-  const rows = BOARD_ROWS.map(status => {
-    const label = boardLaneName(status), mine = window.DashHelpers.laneSorted(visible.filter(t => boardLane(t) === status), status);  // ORCH-156: the person's order
+  const rows = (ongoing ? ONGOING_GROUPS.map(([id]) => id) : BOARD_ROWS).map(status => {
+    const label = boardLaneName(status), mine = window.DashHelpers.laneSorted(visible.filter(t => laneOfCard(t) === status), status);  // ORCH-156: the person's order
     // ORCH-523: Done counts every finished ticket (most are not on the page) and loads more as its end scrolls into view
     const fetchMore = status === 'done' && !boardScope && moreFinished(mine.length) ? loadFinished : null, total = boardScope ? mine.length : groupCount(status, mine.length);
     if (!mine.length && (boardScope || ['dropped', 'superseded'].includes(status))) return null;  // ORCH-240: empty set-aside rows take no room
@@ -743,7 +786,7 @@ function board() {
   }).filter(Boolean);
   const members = boardScope ? visible : [];
   return h('div', {className:'board status-rows', 'data-key':'board'}, boardScope ? boardScopeBar(members) : null,
-    h('div', {className:'status-rows-track', title:snapshot ? null : 'Drag a tile to another row, or use its ⋯ menu'}, rows));
+    h('div', {className:'status-rows-track', title:snapshot || ongoing ? null : 'Drag a tile to another row, or use its ⋯ menu'}, rows));
 }
 // Tiles glide to their new place after a move, a filter or "Show more" (render keeps them by key). Nothing moves with
 // reduced motion.
@@ -1003,7 +1046,37 @@ function moveTicket(id, status, undoing = false, extra = {}) {
   run.finally(() => { if (movePending.get(id) === run) movePending.delete(id); });
   return run;
 }
+// ORCH-2581: Keep open (on = true) puts a ticket in Ongoing, Stop keeping open takes it back to Work. The toast says
+// where it went and offers Undo; a refused save puts the mark back.
+function keepOpen(id, on, undoing = false) {
+  const t = ticketOf(id), lock = 'keep-' + id;
+  if (!t || snapshot || locks.has(lock) || changeUnavailable() || (t.kept_open === true) === on) return Promise.resolve();
+  locks.add(lock);
+  const set = value => { state.tickets = state.tickets.map(x => x.id === id ? {...x, kept_open:value || undefined} : x); };
+  set(on); render();
+  const toast = window.orch.toast(undoing ? 'Moved back' : on ? 'Moved to Ongoing' : 'Moved to Work', 'ok');
+  if (!undoing && toast?.querySelector) {
+    const undo = h('button', {type:'button', className:'btn ghost sm', 'data-action':'undo-keep'}, 'Undo');
+    undo.addEventListener('click', async () => { toast.remove(); await keepSaving.get(id); keepOpen(id, !on, true); });
+    toastAction(toast, undo);
+  }
+  const run = (async () => {
+    let result;
+    try { result = await actRetry('ticket.edit', () => ({ticket:id, kept_open:on, if_revision:(ticketOf(id) || t).revision}), () => { const now = ticketOf(id); return !!now; }); }
+    catch (err) { result = {ok:false, status:0, text:String(err?.message || err)}; }
+    locks.delete(lock);
+    if (!result.ok) { set(!on); toast?.remove?.(); window.orch.toast(changeError(result), 'error'); }
+    render();
+  })();
+  keepSaving.set(id, run);
+  run.finally(() => { if (keepSaving.get(id) === run) keepSaving.delete(id); });
+  return run;
+}
+const keepSaving = new Map();
 const GROUP_ORDER = ['waiting', 'review', 'active', 'blocked', 'ready', 'open', 'done'];
+const groupOrder = () => ticketShelf === 'ongoing' ? ONGOING_GROUPS.map(([id]) => id) : GROUP_ORDER;  // ORCH-2581
+// Ongoing has no release groups: a release is work that gets finished.
+const shelfReleases = visible => ticketShelf === 'ongoing' ? {groups:[], inRelease:new Set()} : releaseGroups(visible);
 const foldedGroups = new Set(), searchFolds = new Set();
 let foldSeen = false;
 // O-13 (ORCH-2438): a click on a group line reads what is folded NOW. The page keeps the button of the last draw
@@ -1020,7 +1093,7 @@ const searchHead = n => { const q = String(ticketSearch).trim(); if (q && search
 const groupCount = (status, n) => status === 'done' && !savedView() && !String(ticketSearch).trim() ? Math.max(n, finishedTotal() || 0) : n;
 const searchMore = () => searchServed() && hits.next != null ? () => searchPage(hits.key, hits.next) : null;
 function ticketTable(visible) {
-  const rel = releaseGroups(visible), groups = ticketGroups(visible.filter(t => !rel.inRelease.has(t.id)));
+  const rel = shelfReleases(visible), groups = ticketGroups(visible.filter(t => !rel.inRelease.has(t.id)));
   if (!foldSeen) { foldSeen = true; if (groupCount('done', groups.find(g => g.status === 'done')?.tickets.length || 0) > 5) foldedGroups.add('done'); }
   const body = [], cols = picking() ? 8 : 7;
   releaseFolds(rel.groups);
@@ -1035,7 +1108,7 @@ function ticketTable(visible) {
     for (const {i} of roots.slice(0, cap)) body.push(treeBranch(rows, i, status));
     if (roots.length > cap) body.push(h('tr', {className:'group-row', 'data-key':'more-row-' + status}, h('td', {colSpan:cols}, moreMark('list-' + status, roots.length - cap))));
   }
-  for (const status of GROUP_ORDER) {
+  for (const status of groupOrder()) {
     const group = groups.find(g => g.status === status), rows = window.DashHelpers.treeRows(group.tickets);
     const roots = rows.map((row, i) => ({row, i})).filter(({row}) => row.depth === 0);
     if (!roots.length && !(status === 'done' && moreFinished(0))) continue;  // Done shows with the server's count (ORCH-523)
@@ -1178,10 +1251,11 @@ function bulkAction(control) {
 // One row: number and title, one fact, one thing on the right (Answer where the person is needed, else steps n/m or an
 // Idle/Stuck chip). A group shows its first PHONE_ROWS rows, then "n more".
 const PHONE_ROWS = 8, phoneMore = new Set();
-const SHORT_ICON = {waiting:'needs', review:'check', active:'working', blocked:'todo', ready:'todo', open:'todo', done:'done'};
+const SHORT_ICON = {waiting:'needs', review:'check', active:'working', blocked:'todo', ready:'todo', open:'todo', done:'done', repeating:'todo', kept:'todo'};
 function shortFact(t, row) {
   const ago = iso => iso && window.DashHelpers.ago ? window.DashHelpers.ago(iso, Date.now()) : '';
   if (questions(t).length && shown(t).status !== 'done') { const since = window.DashHelpers.askedAt(t, needsList()); return 'Question' + (ago(since) ? ' · ' + ago(since) : ''); }
+  if (ticketShelf === 'ongoing' && ongoingOf(t)) return window.DashHelpers.ongoingLine(t);  // ORCH-2581
   if (changesPending(t)) return 'Changes to add';
   const waits = waitsLine(t)?.textContent;
   if (waits) return waits;
@@ -1197,9 +1271,9 @@ function shortSide(t) { return ticketMark(t); }
 // W-022 C: `always` = the page area is under 900 px wide (a panel beside it, a small window): these rows are
 // the list then, at any screen width, and the table is not drawn.
 function phoneList(visible, always = false) {
-  const rel = releaseGroups(visible), groups = ticketGroups(visible.filter(t => !rel.inRelease.has(t.id))), out = [];
+  const rel = shelfReleases(visible), groups = ticketGroups(visible.filter(t => !rel.inRelease.has(t.id))), out = [];
   releaseFolds(rel.groups);
-  const order = [...rel.groups, ...GROUP_ORDER.map(status => groups.find(g => g.status === status))];
+  const order = [...rel.groups, ...groupOrder().map(status => groups.find(g => g.status === status))];
   for (const group of order) {
     const status = group.status, rows = window.DashHelpers.treeRows(group.tickets), isRel = !!group.release;
     const roots = rows.filter(row => row.depth === 0);
@@ -1368,7 +1442,10 @@ function list() {
   // ORCH-1699: no ticket at all: no views, filters or search, only the first step
   if (!tickets().length) return fragment(heading('Tickets'), ticketsEmpty());
   // the needs-you number shows only on the Review badge of the menu (ORCH-1616, owner: less noise)
-  const top = [heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), tickets().length ? viewToggle() : null];
+  const top = [heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), tickets().length ? viewToggle() : null];
+  // ORCH-2581: Ongoing with nothing in it says how a ticket gets there
+  if (!visible.length && ticketShelf === 'ongoing' && !(ticketSearch || ticketMine || ticketPerson || ticketGroup || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'Nothing ongoing',
+    text:'Tickets that never finish land here: the ones that repeat by themselves, and the ones you keep open from a ticket’s ⋯ menu.', action:{label:'Show work', onClick:() => { location.hash = ticketAddress({shelf:''}); }}}));
   if (!visible.length && (ticketSearch || ticketMine || ticketPerson || ticketGroup || ticketTop || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'No tickets match', text:ticketSearch ? 'Try another view or clear the search.' : 'Try another view.', action:{label:'Show all', onClick:clearTicketFilters}}));
   // ORCH-240: the Board on the phone too (lanes side by side, swipe to the next one)
   if (ticketView === 'board' && tickets().length) return fragment(top, h('div', {'data-key':'board-wide'}, board()));

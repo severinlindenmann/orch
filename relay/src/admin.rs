@@ -129,6 +129,7 @@ pub fn router(app: AppState) -> Router {
             post(crate::signgate::admin_block),
         )
         .route("/admin/api/phones", get(list_phones).post(add_phone))
+        .route("/admin/api/idle-limits", get(get_idle).put(put_idle))
         .route(
             "/admin/api/phones/:id",
             axum::routing::patch(edit_phone).delete(del_phone),
@@ -158,6 +159,10 @@ fn parse_description(v: &Value) -> Res<String> {
     store::valid_description(v.as_str().unwrap_or("")).map_err(invalid)
 }
 
+/// The text the admin hands to a workspace. The token is never on a command line (ORCH-2748: shell history, the
+/// process list): `orch relay connect` and the onboarding scripts ask for it, or read it from standard input. No
+/// suggested command line holds the token either (no `printf '<token>' |`): it would land in shell history and in
+/// an agent's command log, so the fallback reads the whole text from a file (`--paste < relay.txt`).
 pub fn prompt(public: &str, ws: &str, token: &str, described: bool) -> String {
     // The admin already typed a description: do not ask the agent to describe itself.
     let describe = if described {
@@ -166,7 +171,7 @@ pub fn prompt(public: &str, ws: &str, token: &str, described: bool) -> String {
         "\nThen describe this workspace in one sentence and 2-4 tags: orch relay profile --description \"...\" --tags a,b"
     };
     format!(
-        "Connect this workspace to orch-relay. Run in the project folder:\n  orch addon add relay --yes\n  orch relay connect {public} --workspace {ws} --token {token}\nIf orch is not installed yet:\n  macOS/Linux: curl -fsSL {public}/onboarding.sh | sh -s -- --workspace {ws} --token {token}\n  Windows: & ([scriptblock]::Create((irm {public}/onboarding.ps1))) -Workspace {ws} -Token {token}{describe}"
+        "Connect this workspace to orch-relay. Run in the project folder:\n  orch addon add relay --yes\n  orch relay connect {public} --workspace {ws}\nWhen it asks for the token, paste: {token}\n(Without a terminal: save this whole text as relay.txt, run orch relay connect --paste < relay.txt, then delete relay.txt)\nIf orch is not installed yet (it asks for the same token):\n  macOS/Linux: curl -fsSL {public}/onboarding.sh | sh -s -- --workspace {ws}\n  Windows: & ([scriptblock]::Create((irm {public}/onboarding.ps1))) -Workspace {ws}{describe}"
     )
 }
 
@@ -192,6 +197,14 @@ async fn list_ws(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> 
         w["pending"] = store::pending(&c, w["id"].as_str().unwrap());
         crate::look::add_to(&c, w, true);
         w["group"] = groups::group_of(&c, w["id"].as_str().unwrap()).into();
+        w["orch_version"] = c
+            .query_row(
+                "SELECT orch_version FROM workspaces WHERE id=?1",
+                [w["id"].as_str().unwrap()],
+                |r| r.get::<_, Option<String>>(0),
+            )?
+            .into();
+        crate::idle::add_to(&c, w);
     }
     Ok(Json(json!({"items": items, "next": null})))
 }
@@ -396,8 +409,8 @@ async fn new_token(
     guard(&app, &h)?;
     let token = rand_token("orn_", 32);
     let n = app.db.lock().unwrap().execute(
-        "UPDATE workspaces SET token_hash=?2, pending_description=NULL, pending_tags=NULL, pending_at=NULL, pending_rev=NULL, sign_key=NULL, sign_key_at=NULL WHERE id=?1",
-        params![id, token_hash(&token)],
+        "UPDATE workspaces SET token_hash=?2, unlinked_at=NULL, idle_warned_at=NULL, linked_at=?3, pending_description=NULL, pending_tags=NULL, pending_at=NULL, pending_rev=NULL, sign_key=NULL, sign_key_at=NULL WHERE id=?1",
+        params![id, token_hash(&token), now()],
     )?;
     if n == 0 {
         return Err(not_found("No such workspace."));
@@ -1188,18 +1201,39 @@ fn check_ws_list(c: &Connection, v: &Value) -> Res<Vec<String>> {
     Ok(out)
 }
 
+/// ORCH-2798: how long a phone or browser and a workspace may stay silent before the relay removes (phone) or
+/// unlinks (workspace) it. Defaults 7 and 30 days.
+async fn get_idle(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    Ok(Json(crate::idle::limits(&c).json()))
+}
+
+async fn put_idle(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    let v = parse_body(&body)?;
+    let c = app.db.lock().unwrap();
+    let l = crate::idle::set_limits(&c, &v).map_err(invalid)?;
+    Ok(Json(l.json()))
+}
+
 async fn list_phones(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     guard(&app, &h)?;
     let c = app.db.lock().unwrap();
     let items: Vec<Value> = c
-        .prepare("SELECT id,name,workspaces,token_hash IS NOT NULL,last_seen,kind FROM phones ORDER BY created_at, id")?
+        .prepare("SELECT id,name,workspaces,token_hash IS NOT NULL,last_seen,kind,orch_version FROM phones ORDER BY created_at, id")?
         .query_map([], |r| {
             let last: Option<i64> = r.get(4)?;
             Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "kind": r.get::<_, String>(5)?,
                 "workspaces": store::parse_ws_list(&r.get::<_, String>(2)?), "paired": r.get::<_, bool>(3)?,
-                "online": store::online(last), "last_seen": last.map(fmt_time)}))
+                "online": store::online(last), "last_seen": last.map(fmt_time),
+                "orch_version": r.get::<_, Option<String>>(6)?}))
         })?
         .collect::<Result<_, _>>()?;
+    let mut items = items;
+    for p in items.iter_mut() {
+        crate::idle::add_to(&c, p);
+    }
     Ok(Json(json!({"items": items, "next": null})))
 }
 
@@ -1302,13 +1336,11 @@ async fn del_phone(
 ) -> Res<StatusCode> {
     guard(&app, &h)?;
     let c = app.db.lock().unwrap();
-    let old = store::phone_workspaces(&c, &id);
-    let n = c.execute("DELETE FROM phones WHERE id=?1", [&id])?;
-    store::forget_phone_mutes(&c, &id);
-    c.execute("DELETE FROM pair_codes WHERE phone_id=?1", [&id])?;
-    if n == 0 {
+    if !store::phone_exists(&c, &id) {
         return Err(not_found("No such phone."));
     }
+    crate::idle::remember_removed(&c, &id, "admin", None);
+    let old = crate::idle::remove_phone(&c, &id)?;
     store::bump_and_hint(&c, &app.key, &old)?;
     Ok(StatusCode::NO_CONTENT)
 }

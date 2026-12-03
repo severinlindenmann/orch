@@ -1281,3 +1281,199 @@ def test_resend_reads_the_signature_bytes_decoded(proj, run, rel):
     res = relay.resend_outbox(proj)
     assert res["sent"] == [good] and [f["id"] for f in res["failed"]] == [bad], res
     assert token not in json.dumps(res) and [s["id"] for s in rel.sent] == [good]
+
+
+# ---------------------------------------------------------------- signed only by default (ORCH-2764)
+
+
+def _plain(frm: str = PEER, type_: str = "text", **extra) -> dict:
+    m = signed_msg(SEED_PEER, frm=frm, type_=type_)
+    m.pop("envelope")
+    m.update(extra)
+    return m
+
+
+@pytest.mark.unsigned_refused_default
+def test_unsigned_from_a_workspace_is_refused_by_default_as_needing_an_update(ws, run, rel):
+    assert msgtrust.SIGNED_ONLY_DEFAULT is True  # the shipped default, not a test's setting
+    m = _plain()
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] not in handled_ids(ws) and m["id"] in rel.acked
+    assert msgtrust.refused(ws)[-1]["code"] == "missing_signature"
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    # an old peer forged nothing: never Not valid, counted and said in plain words
+    assert c["state"] != "not_valid" and c["not_valid"] == 0 and c["unsigned"] == 1
+    code, out, _ = run("relay", "contacts")
+    assert code == 0 and "1 unsigned refused: it needs an orch update" in out
+    code, out, _ = run("relay", "contacts", "refused")
+    assert code == 0 and "unsigned: the sender needs an orch update" in out
+    code, out, _ = run("relay", "contacts", "unsigned", "status", "--json")
+    assert code == 0 and json.loads(out) == {"refuse_unsigned": True, "default": True}
+
+
+@pytest.mark.unsigned_refused_default
+def test_an_accepted_workspace_that_suddenly_sends_unsigned_is_not_valid(ws, run, rel, person):
+    accept(ws, PEER)
+    m = _plain()
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] not in handled_ids(ws)
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "not_valid" and c["not_valid"] == 1  # the signature may have been stripped
+
+
+@pytest.mark.unsigned_refused_default
+def test_phones_and_relay_made_messages_still_pass_unsigned_by_default(ws):
+    phone = "ph_iphone0001"
+    assert (
+        msgtrust.check_incoming(ws, _plain(frm=phone)).kind == "plain"
+    )  # a phone signs only after pairing again
+    read = {
+        "schema": "orch.msg/2",
+        "id": _mid(),
+        "from": phone,
+        "to": WS,
+        "kind": "state",
+        "subtype": "read",
+        "created_at": "2026-12-02T10:00:00Z",
+    }
+    assert msgtrust.check_incoming(ws, read).kind == "plain"  # a phone cannot sign v2 yet
+    hint = dict(_plain(frm="admin", type_="refresh-hint"), body={"version": 1})
+    assert msgtrust.check_incoming(ws, hint).kind == "plain"
+
+
+@pytest.mark.unsigned_refused_default
+def test_a_trust_list_from_before_gets_the_default(ws):
+    # a workspace whose list was written before this release keeps `signed_only: false` from the old default:
+    # nobody chose that, so the new default counts
+    msgtrust.check_incoming(ws, _plain(frm="ph_iphone0001"))  # writes the list
+    p = msgtrust._path(ws)
+    from orch import home as orch_home
+
+    st = json.loads(orch_home._read_guarded(p).decode())
+    st["signed_only"] = False
+    st.pop("signed_only_by", None)
+    orch_home._write_private(p, json.dumps(st))
+    assert msgtrust.refuse_unsigned(ws) is True
+    assert msgtrust.check_incoming(ws, _plain()).code == "missing_signature"
+
+
+@pytest.mark.unsigned_refused_default
+def test_a_person_lets_unsigned_in_again_or_refuses_phones_too(ws, run, person):
+    assert run("relay", "contacts", "unsigned", "allow")[0] == 0
+    assert msgtrust.check_incoming(ws, _plain()).kind == "plain"
+    code, out, _ = run("relay", "contacts", "unsigned", "status", "--json")
+    assert json.loads(out) == {"refuse_unsigned": False, "default": False}
+    assert run("relay", "contacts", "unsigned", "refuse")[0] == 0
+    assert msgtrust.check_incoming(ws, _plain(frm="ph_iphone0001")).code == "missing_signature"
+    assert msgtrust.check_incoming(ws, _plain()).code == "missing_signature"
+
+
+@pytest.mark.unsigned_refused_default
+def test_only_a_person_changes_the_default(ws, run):
+    code, _, err = run("relay", "contacts", "unsigned", "allow")
+    assert code != 0  # a helper (no terminal) cannot open the door
+    assert msgtrust.unsigned_choice(ws) is None
+
+
+# ---------------------------------------------------------------- ORCH-2749: a sender newer than our list
+
+NEWBIE = "ws_kundeb0001"  # kunde-b: connected one second after kunde-a's last refresh
+SEED_NEWBIE = bytes.fromhex("44" * 32)
+NEW_PHONE = "ph_newphone01"
+
+
+def _arrived_ids(ws) -> set[str]:
+    from orch import relay
+
+    return {e["id"] for e in relay._read_arrivals(ws)}
+
+
+def test_first_message_from_a_workspace_that_joined_after_our_refresh_is_let_in(ws, run, rel):
+    """The ticket's sequence: kunde-a refreshed (connect), then kunde-b joined the same group, so the relay
+    lists kunde-b but kunde-a's copy does not. kunde-b's first signed message is acked by kunde-a's pull: it
+    must reach kunde-a's inbox in the same pull (refresh at once, check again), never be acked and lost."""
+    assert NEWBIE not in {c["id"] for c in msgtrust.contacts(ws)}  # "no key yet" on kunde-a
+    rel.snapshot["workspaces"]["workspaces"].append(_dir_entry(NEWBIE, SEED_NEWBIE, "kunde-b"))
+    m = signed_msg(SEED_NEWBIE, frm=NEWBIE, body={"text": "test 2"})
+    rel.inbox.append(m)
+    out = inbox(run)
+    assert m["id"] in rel.acked
+    assert m["id"] in handled_ids(ws) and m["id"] in {x["id"] for x in out}
+    assert m["id"] in _arrived_ids(ws)  # watchers (orch relay since / the dashboard) hear of it too
+    assert msgtrust.held(ws) == [] and not [r for r in msgtrust.refused(ws) if r["id"] == m["id"]]
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == NEWBIE)
+    assert c["accepted_by"] == "relay-pairing" and c["state"] == "accepted"
+
+
+def test_first_message_from_an_unlisted_sender_is_held_while_the_relay_is_away(ws, run, rel, monkeypatch):
+    """The refresh fails: the message is acked only because it is kept (held, shown on the contact), and the
+    next pull settles it with the relay's list."""
+    from orch import relay
+    from orch.errors import Refused
+
+    real = relay.refresh
+
+    def away(root):
+        raise Refused("The relay could not be reached.")
+
+    rel.snapshot["workspaces"]["workspaces"].append(_dir_entry(NEWBIE, SEED_NEWBIE, "kunde-b"))
+    m = signed_msg(SEED_NEWBIE, frm=NEWBIE, body={"text": "test 2"})
+    rel.inbox.append(m)
+    monkeypatch.setattr(relay, "refresh", away)
+    inbox(run)
+    assert m["id"] in rel.acked and m["id"] not in handled_ids(ws)
+    assert [(h["id"], h["why"]) for h in msgtrust.held(ws)] == [(m["id"], "not_listed")]
+    assert next(c for c in msgtrust.contacts(ws) if c["id"] == NEWBIE)["held"] == 1
+    assert "1 message(s) wait for the sender's key" in run("relay", "inbox")[1]
+    inbox(run)  # still away: still held, nothing dropped
+    assert [h["why"] for h in msgtrust.held(ws)] == ["not_listed"]
+    monkeypatch.setattr(relay, "refresh", real)
+    out = inbox(run)  # nothing new on the relay: the pull still settles the waiting one
+    assert m["id"] in handled_ids(ws) and m["id"] in {x["id"] for x in out}
+    assert msgtrust.held(ws) == [] and m["id"] in _arrived_ids(ws)
+
+
+def test_an_unlisted_forgery_is_refused_after_the_refresh_and_logged(ws, run, rel):
+    """The relay's fresh list does not vouch for it: refused (as before), and the refusal leaves a trace."""
+    from orch import diag
+
+    m = signed_msg(SEED_EVIL, frm="ws_unknown001")
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] in rel.acked and m["id"] not in handled_ids(ws) and msgtrust.held(ws) == []
+    assert msgtrust.refused(ws)[-1]["id"] == m["id"] and msgtrust.refused(ws)[-1]["code"] == "unknown_key"
+    m2 = signed_msg(SEED_EVIL, frm=PEER)  # a listed sender, a key the list does not have: refused at once
+    rel.inbox.append(m2)
+    inbox(run)
+    ev = [e for e in diag.read_events(ws) if e["ev"] == "relay.message_refused"]
+    assert [e["kv"]["id"] for e in ev][-1] == m2["id"] and ev[-1]["kv"]["code"] == "unknown_key"
+
+
+def test_first_message_from_a_phone_paired_after_our_refresh_is_let_in(ws, run, rel):
+    rel.snapshot["workspaces"]["phones"] = [_dir_entry(NEW_PHONE, SEED_NEWBIE, "Phone")]
+    m = signed_msg(SEED_NEWBIE, frm=NEW_PHONE, body={"text": "from the phone"}, origin="person")
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] in rel.acked and m["id"] in handled_ids(ws) and msgtrust.held(ws) == []
+
+
+def test_group_copy_from_a_member_that_joined_after_our_refresh_is_kept_not_lost(ws, run, rel, person):
+    """A group copy whose author our list does not have yet: held until the refresh, then handled like any
+    author we have not accepted (held for Accept), never refused and lost."""
+    from orch import relay
+
+    accept(ws, PEER)
+    rel.snapshot["workspaces"]["workspaces"] = [_dir_entry(PEER, SEED_PEER, "Reports")]
+    assert relay.refresh(ws)  # our copy no longer lists the author (Contoso)
+    copy = _host_copy(_author_env("Hello group"), "Hello group")
+    assert msgtrust.check_incoming(ws, copy, hold_unlisted=True).code == "not_listed"
+    rel.snapshot["workspaces"]["workspaces"].append(_dir_entry(OTHER, SEED_OTHER, "Contoso"))
+    rel.inbox.append(copy)
+    inbox(run)
+    assert copy["id"] in rel.acked
+    assert [(h["id"], h["peer"], h["why"]) for h in msgtrust.held(ws)] == [
+        (copy["id"], OTHER, "author_not_accepted")
+    ]
+    assert [x["result"] for x in accept(ws, OTHER)["released"]] == ["released"]

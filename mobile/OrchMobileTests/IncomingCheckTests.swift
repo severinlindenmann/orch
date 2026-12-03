@@ -170,7 +170,20 @@ final class AcceptOnPhoneTests: XCTestCase {
         XCTAssertFalse(model.messages.contains { $0.id == fake.id })
     }
 
-    /// ORCH-2517: "Accepted workspaces only" is this phone's own switch: kept on the phone, off until a person turns it on.
+    /// ORCH-2764: on by default on a real phone; the person's own choice is kept; the demo keeps it off.
+    func testSignedOnlyIsOnByDefaultAndAPersonsChoiceIsKept() throws {
+        let suite = "accepted-only-default-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(AppModel.signedOnlyAtStart(defaults, useMock: false), "on until a person turns it off")
+        XCTAssertFalse(AppModel.signedOnlyAtStart(defaults, useMock: true), "the demo's sample messages are unsigned")
+        defaults.set(false, forKey: AppModel.signedOnlyKey)
+        XCTAssertFalse(AppModel.signedOnlyAtStart(defaults, useMock: false), "a person's Off is kept")
+        defaults.set(true, forKey: AppModel.signedOnlyKey)
+        XCTAssertTrue(AppModel.signedOnlyAtStart(defaults, useMock: true))
+    }
+
+    /// ORCH-2517: "Accepted workspaces only" is this phone's own switch: kept on the phone (off in the demo until a person turns it on).
     func testSignedOnlySwitchHidesUnsignedMessagesAndIsKept() async throws {
         let suite = "accepted-only-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -183,7 +196,7 @@ final class AcceptOnPhoneTests: XCTestCase {
                      systemAudioControls: false, defaults: defaults)
         }
         let model = start()
-        XCTAssertFalse(model.signedOnly, "off until a person turns it on")
+        XCTAssertFalse(model.signedOnly, "off in the demo until a person turns it on")
         let ws = "ws_abcdefghij"
         model.testSetWorkspaces([Workspace(id: ws, name: "Dev", description: nil, tags: [], online: true, lastSeen: nil, openQuestions: 0)])
         func unsigned(_ id: String) throws -> PhoneMessage {

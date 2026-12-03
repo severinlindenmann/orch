@@ -35,10 +35,14 @@ from orch.errors import Refused
 
 SCHEMA_V2 = "orch.msg/2"
 TAKES = (
+    "open_chat",
     "make_ticket",
     "start_ticket",
 )  # what this workspace tells the relay it takes as v2 (chatstate.READS)
-V1_TYPE = {"make_ticket": "delegate", "start_ticket": "start"}
+# open_chat (ORCH-2678) goes the make-a-ticket way: its card, its Allow, one ticket (the new chat, or the
+# ticket whose chat it names); orch itself then adds the members, no helper is needed for that
+V1_TYPE = {"open_chat": "delegate", "make_ticket": "delegate", "start_ticket": "start"}
+MAX_MEMBERS = 8  # a chat has at most 8 members (chat_groups.MAX_MEMBERS)
 OPEN = ("received", "waiting")
 NEXT = {
     "received": ("waiting", "allowed", "refused", "expired"),
@@ -60,7 +64,9 @@ WORDS = {
 KEEP = 500  # execution records kept; the oldest settled ones go first
 SEND_MAX = 20  # state messages per pull
 BACK_OFF = 3600  # seconds without a send after the relay said the phones do not read v2 yet
+BEHIND_MAX = 3  # passes a command state may meet a newer one on the relay (409) before the relay's stands
 TAKEN_BACK = "Always was taken back"
+NOT_ITS_CHAT = "That chat is not the chat of this ticket: send it from the ticket's own chat"
 _SENDER = re.compile(r"(ws_[a-z0-9]{10}|ph_[a-z0-9]{10})")
 
 
@@ -170,6 +176,19 @@ def _own_open_ticket(root: Path, own: str, ref) -> str | None:
     return tid
 
 
+def _chat_fits(root: Path, rec: dict) -> bool:
+    """A command on a ticket here must name that ticket's own chat (chatstate.chat_id, message-standard.md
+    §6.3): a chat it names never gives it rights over another ticket (ORCH-2843). A grant for chat A then only
+    covers ticket A's chat. A command without a ticket (New chat, make a ticket) fits: it makes a new one."""
+    from orch import chatstate
+
+    tid = rec.get("ticket")
+    if not tid:
+        return True
+    own = _own(root)
+    return own is not None and rec.get("chat") == chatstate.chat_id(own, str(tid))
+
+
 def _v1(m: dict, own: str) -> dict:
     """The command in the form the allow path reads (§7.3 ms_down), the envelope kept under `v2`."""
     from orch import relay
@@ -235,10 +254,14 @@ def receive(root: Path, m: dict) -> tuple[dict | None, str]:
             }
             if cmd.get("expires_at"):
                 rec["expires_at"] = str(cmd["expires_at"])
+            if sub == "open_chat":
+                rec["members"] = _members(cmd.get("members"), own)
             if _late(rec):
                 _move(rec, "expired", by="orch", where="orch", reason="It came too late")
-            elif on is not None and (tid is None or sub != "start_ticket"):
+            elif on is not None and (tid is None or sub not in ("start_ticket", "open_chat")):
                 _move(rec, "expired", by="orch", where="orch", reason="That ticket is not open here")
+            elif not _chat_fits(root, rec):  # chat A naming ticket B: never recorded as allowable (ORCH-2843)
+                _move(rec, "expired", by="orch", where="orch", reason=NOT_ITS_CHAT)
             d["runs"][_key(m)] = rec
             _save(root, d)
     if rec["state"] in ("expired", "refused"):
@@ -246,6 +269,16 @@ def receive(root: Path, m: dict) -> tuple[dict | None, str]:
     v1 = _v1(m, own)
     net.write_json(root / ".orch" / "inbox" / f"{mid}.json", v1)  # the allow path reads it from here
     return v1, ""
+
+
+def _members(v, own: str) -> list[str]:
+    """The workspaces an open_chat asks to have in the chat: shape-checked ids, this workspace left out,
+    each once, at most MAX_MEMBERS - 1 (this workspace hosts the chat)."""
+    out: list[str] = []
+    for x in v if isinstance(v, list) else []:
+        if isinstance(x, str) and re.fullmatch(r"ws_[a-z0-9]{10}", x) and x != own and x not in out:
+            out.append(x)
+    return out[: MAX_MEMBERS - 1]
 
 
 def record(root: Path, msg: dict) -> dict | None:
@@ -269,6 +302,8 @@ def _allowed(root: Path, msg: dict, rec: dict | None) -> tuple[str | None, str |
     from orch import grants, relay
 
     if rec is None or rec.get("state") in ("refused", "expired", "finished", "failed") or _late(rec):
+        return None, None
+    if not _chat_fits(root, rec):  # a record written before ORCH-2843: no Allow or Always lets it run
         return None, None
     for g in relay.live_given(root):
         if g.get("message_id") == msg["id"] and g.get("peer") == msg.get("from") and not g.get("used"):
@@ -374,6 +409,12 @@ def start(root: Path, msg: dict) -> bool:
         rec = d["runs"].get(_key(msg))
         if not isinstance(rec, dict):
             return False
+        if not _chat_fits(root, rec):  # chat A naming ticket B (a record from before ORCH-2843): never runs
+            if _move(rec, "expired", by="orch", where="orch", reason=NOT_ITS_CHAT) or _move(
+                rec, "failed", by="orch", where="orch", reason=NOT_ITS_CHAT
+            ):
+                _save(root, d)
+            return False
         if rec.get("state") == "started":
             return True  # a second run after a crash finds the same ticket (relay._ticket_for)
         mode, gid = _allowed(root, msg, rec)
@@ -435,13 +476,23 @@ def decide(root: Path, m: dict) -> str:
     """A phone's v2 decision on a waiting command: it answers the command's allow question as that phone's
     person (the same question a dashboard click answers; relay.apply_allow_answers then applies it with its
     own checks). Returns a plain note; bad input never raises."""
-    from orch import people, relay
+    from orch import onesend, people, relay
 
     dec = m.get("decision") if isinstance(m.get("decision"), dict) else {}
     try:
         by, who = _phone(root, m)
     except Refused as e:
         return f"a decision that is not used: {e}"
+    if (why := onesend.checked_decision(root, m)) is not None:
+        # §12.3: an Allow runs nothing unless the device's key checks here. The command is refused here
+        # too (one state everywhere); `sync` tells every device why, above the relay's rev
+        with lock(root):
+            d = _load(root)
+            recs = [r for r in d["runs"].values() if r.get("id") == m.get("reply_to")]
+            if len(recs) == 1 and recs[0].get("state") in OPEN:
+                _move(recs[0], "refused", by="orch", where="orch", reason=onesend.CHECK_FAILED)
+                _save(root, d)
+        return why
     with lock(root):
         d = _load(root)
         recs = [r for r in d["runs"].values() if r.get("id") == m.get("reply_to")]
@@ -539,6 +590,29 @@ def _item_msg(own: str, rec: dict) -> dict:
     return _state_msg(own, rec.get("chat"), "item", st)
 
 
+# the run states a device must have heard before this one: the relay folds an item's states forward one step
+# at a time (§6.2, message-standard.md §12.4) and refuses a jump, e.g. open -> started
+_BEFORE = {"started": ("allowed",), "finished": ("allowed", "started"), "failed": ("allowed", "started")}
+
+
+def _item_chain(own: str, rec: dict, relay_has: str | None = None) -> list[dict]:
+    """The state messages that tell `rec` from what the devices last heard: the states it passed between
+    two passes first (an Always lets a command go received -> allowed -> started at once), then its own. A
+    step the relay settled itself (a device decided, `relay_has`) is not told again. Each gets a rev above
+    the last one told (onesend lifts it above every rev seen, the relay's too)."""
+    heard = rec.get("told_value") or ("open" if not int(rec.get("told") or 0) else None)
+    if heard is not None and RANK.get(str(relay_has), -1) > RANK.get(heard, 9):
+        heard = str(relay_has)
+    steps = [x for x in _BEFORE.get(rec["state"], ()) if heard is not None and RANK.get(heard, 9) < RANK[x]]
+    told, rev = int(rec.get("told") or 0), int(rec["rev"])
+    first = max(told + 1, rev - len(steps))
+    out = [_item_msg(own, {**rec, "state": x, "rev": first + i}) for i, x in enumerate(steps)]
+    return [*out, _item_msg(own, {**rec, "rev": first + len(steps)})]
+
+
+RANK = {"open": 0, "read": 1, "allowed": 2, "started": 3, "finished": 4, "failed": 4}
+
+
 def _actor(v) -> str | None:
     """`orch` or `human:<name>` as the state message carries it, else None."""
     s = str(v or "")
@@ -620,7 +694,7 @@ def _settle(root: Path, d: dict) -> None:
 def sync(root: Path, now: float | None = None) -> list[str]:
     """Tell the phones what changed: the state of each command and every Always given or taken back. Best
     effort, called on every relay pull; returns the ids told. Nothing is sent while the lock is held."""
-    from orch import addons, grants, relay
+    from orch import addons, grants, onesend, relay
 
     if "relay" not in addons.active(root):
         return []
@@ -637,12 +711,20 @@ def sync(root: Path, now: float | None = None) -> list[str]:
         if json.dumps(d, sort_keys=True) != before:
             _save(root, d)
         quiet = float(d.get("quiet_until") or 0) > at
-        items = [dict(r) for r in d["runs"].values() if int(r.get("told") or 0) < int(r.get("rev") or 0)]
+        items = [dict(r) for r in d["runs"].values() if _untold(r, "told") or _to_sender(r)]
         told = dict(d["grants_told"])
     todo: list[tuple[str, str, dict]] = []  # (what, id, message)
+    settled_here = onesend._items(root)  # what the relay settled itself (§12.3): never told again
+    back: list[tuple[str, dict]] = []  # (id, message): the state for the workspace that sent the command
     for rec in items:
-        if rec.get("state") != "received":
-            todo.append(("item", _key({"from": rec["sender"], "id": rec["id"]}), _item_msg(own, rec)))
+        if rec.get("state") == "received":
+            continue
+        key, m = _key({"from": rec["sender"], "id": rec["id"]}), _item_msg(own, rec)
+        if _untold(rec, "told"):
+            relay_has = (settled_here.get(rec["id"]) or {}).get("value")
+            todo += [("item", key, x) for x in _item_chain(own, rec, relay_has)]
+        if _to_sender(rec):
+            back.append((key, {**m, "id": relay.new_id(), "to": rec["sender"]}))
     marks: dict[str, str] = {}
     for g in grants.all_grants(root):
         gid, want = str(g.get("id")), "back" if g.get("taken_back_at") else "live"
@@ -658,37 +740,110 @@ def sync(root: Path, now: float | None = None) -> list[str]:
         )
         marks[gid] = want
     sent: list[str] = []
+    ok: set[int] = set()  # positions in todo that reached the relay
+    behind: set[str] = set()  # items the relay still holds a newer state of after one lifted try (409)
     stop = quiet or relay.no_phone(root)
     back_off = False
     if not stop:
-        for what, ident, msg in todo[:SEND_MAX]:
+        for i, (what, ident, msg) in enumerate(todo[:SEND_MAX]):
             try:
-                relay._api(root, "POST", "/v1/messages", msg)
+                _send_state(root, msg)
             except Refused as e:
                 status = getattr(e, "status", None)
+                if status == 409:
+                    # only this item is behind the relay; every other item is still told (no back-off)
+                    if what == "item":
+                        behind.add(ident)
+                    else:
+                        ok.add(i)  # the relay holds a newer grant state: nothing left to tell
+                    continue
                 if not (
                     status is None or status in (408, 429) or (isinstance(status, int) and status >= 500)
                 ):
                     back_off = True  # 422: the phones (or the relay) read only v1; wait, then tell the newest
                     relay.log_send_failure(root, "a command's state to the phones", e)
                 break
+            ok.add(i)
             sent.append(f"{what}:{ident}")
-    if not (todo or marks or back_off):
+    told_back = _tell_senders(root, back[:SEND_MAX])
+    sent += [f"sender:{k}" for k, _ in told_back]
+    if not (todo or marks or back_off or told_back):
         return sent
     with lock(root):
         d = _load(root)
+        for ident, rev in told_back:
+            if ident in d["runs"]:
+                r = d["runs"][ident]
+                r["told_sender"] = max(int(r.get("told_sender") or 0), rev)
         if back_off:
             d["quiet_until"] = at + BACK_OFF
-        for what, ident, msg in todo:
-            done = f"{what}:{ident}" in sent
+        for i, (what, ident, msg) in enumerate(todo):
+            done = i in ok
             if what == "item" and done and ident in d["runs"]:
                 r = d["runs"][ident]
+                if int(msg["state"]["rev"]) >= int(r.get("told") or 0):
+                    r["told_value"] = msg["state"]["value"]
                 r["told"] = max(int(r.get("told") or 0), int(msg["state"]["rev"]))
             elif what == "grant" and not done:
                 marks.pop(ident, None)  # not sent: told with a later pull
+        for ident in behind & d["runs"].keys():
+            r = d["runs"][ident]
+            r["behind"] = int(r.get("behind") or 0) + 1
+            if r["behind"] >= BEHIND_MAX:  # the relay's state stands: this rev is never told
+                r["told"], r["behind"] = int(r.get("rev") or 0), 0
+        for ident in {ident for i, (what, ident, _) in enumerate(todo) if i in ok} - behind:
+            if ident in d["runs"]:
+                d["runs"][ident].pop("behind", None)
         d["grants_told"].update(marks)
         _save(root, d)
     return sent
+
+
+def _send_state(root: Path, msg: dict) -> None:
+    """Send one state (§12.8: once to `person` when the relay fans out). A `409` means the relay holds a newer
+    rev of the item: a device settled it there before this pass read that (§12.3). The same state goes once
+    more as a new message, which takes a rev above every rev claimed so far (onesend._claim_rev)."""
+    from orch import onesend, relay
+
+    try:
+        onesend.send(root, msg)
+    except Refused as e:
+        if getattr(e, "status", None) != 409 or msg.get("subtype") != "item":
+            raise
+        onesend.send(root, {**msg, "id": relay.new_id()})
+
+
+def _untold(rec: dict, field: str) -> bool:
+    return int(rec.get(field) or 0) < int(rec.get("rev") or 0)
+
+
+def _to_sender(rec: dict) -> bool:
+    """A command from another workspace: that workspace hears its state too (ORCH-2678), not only phones."""
+    return (
+        str(rec.get("sender", "")).startswith("ws_")
+        and rec.get("state") != "received"
+        and _untold(rec, "told_sender")
+    )
+
+
+def _tell_senders(root: Path, back: list[tuple[str, dict]]) -> list[tuple[str, int]]:
+    """Send each command's state to the workspace that sent it (§6.5: the target writes it). Returns
+    (record key, rev) of what is done with: sent, or refused for good (that workspace does not read v2 state
+    yet: its v1 receipts still tell it, and nothing is tried again). A relay that is not reachable now: the
+    next pull tries again."""
+    from orch import relay
+
+    done: list[tuple[str, int]] = []
+    for ident, msg in back:
+        try:
+            relay._api(root, "POST", "/v1/messages", msg)
+        except Refused as e:
+            status = getattr(e, "status", None)
+            if status is None or status in (408, 429) or (isinstance(status, int) and status >= 500):
+                break  # not reachable now
+            relay.log_send_failure(root, "a command's state to the workspace that sent it", e)
+        done.append((ident, int(msg["state"]["rev"])))
+    return done
 
 
 # ---- words for the allow question --------------------------------------------------------------------
@@ -714,6 +869,8 @@ def options(root: Path, msg: dict) -> list[str]:
     who = "this phone" if frm.startswith("ph_") else relay.clean_untrusted(peer_name(root, msg), 40)
     rec = record(root, msg) or {}
     where = " in this chat" if rec.get("chat") else ""
+    if rec.get("action") == "open_chat":
+        return ["Allow this chat", f"Always allow chats from {who or 'this workspace'}{where}", "Decline"]
     return ["Allow this task", f"Always allow tasks from {who or 'this workspace'}{where}", "Decline"]
 
 
@@ -723,8 +880,10 @@ def question_text(root: Path, msg: dict) -> str:
 
     b = msg.get("body", {})
     peer = peer_name(root, msg)
-    does = "start a ticket here" if msg.get("type") == "start" else "make a ticket here"
     rec = record(root, msg) or {}
+    if rec.get("action") == "open_chat":
+        return _open_chat_text(root, msg, rec, peer)
+    does = "start a ticket here" if msg.get("type") == "start" else "make a ticket here"
     if rec.get("ticket"):
         does = "start a ticket that is already here"
     title = relay._task_of(msg)
@@ -754,3 +913,102 @@ def declined(root: Path, mid: str, by: str | None, via: str | None) -> None:
                 by=who[:66] if who.startswith("human:") else None,
                 where="phone" if via == "phone" else "workspace",
             )
+
+
+# ---- open_chat: New chat, and Add to this chat (ORCH-2678, ORCH-2814) -----------------------------------
+
+
+def _names(root: Path, ids: list[str]) -> str:
+    from orch import relay
+
+    names = [
+        " ".join(relay.clean_untrusted(relay._shown_name(root, w, "a workspace"), 40).split()) for w in ids
+    ]
+    return ", ".join(n or "a workspace" for n in names)
+
+
+def _open_chat_text(root: Path, msg: dict, rec: dict, peer: str) -> str:
+    """The card of an open_chat: who asks, the exact change (a new chat here, or who joins which chat), the
+    title and the full text (§5.3)."""
+    from orch import relay
+
+    b = msg.get("body", {})
+    title = relay._task_of(msg)
+    who = _names(root, rec.get("members") or [])
+    if rec.get("ticket"):
+        text = f"{peer[:1].upper()}{peer[1:]} wants to add {who or 'a workspace'} to this chat: {title}"
+        after = f"If you allow it, {who or 'they'} join this ticket's chat and see what is written in it."
+    else:
+        text = f"{peer[:1].upper()}{peer[1:]} wants to open a chat here: {title}"
+        after = "If you allow it, a new chat starts here and a helper here answers in it"
+        after += f", with {who} in it too." if who else "."
+    task = relay.clean_untrusted(str(b.get("text") or ""), 600)
+    if task and task != title:
+        text += f'\n\nText: "{task}"'
+    return text + "\n\n" + after
+
+
+def is_open_chat(root: Path, msg: dict) -> bool:
+    v2 = msg.get("v2")
+    return isinstance(v2, dict) and v2.get("subtype") == "open_chat"
+
+
+def open_chat_done(root: Path, msg: dict, tid: str | None) -> None:
+    """Right after `relay.done` made (or found) the ticket of an allowed open_chat: orch adds the workspaces
+    it names to that ticket's chat (the host adds them, chat_groups.add_member, with the same pair rules as
+    every Add) and the command ends: finished, or failed with the reason when a workspace could not join
+    the chat it was asked into. A new chat that started is finished even when a member could not join; the
+    reason stands in its chat."""
+    from orch import chat_groups, relay
+
+    rec = record(root, msg)
+    if rec is None or rec.get("state") != "started":
+        return
+    if not _chat_fits(root, rec) or (rec.get("ticket") and tid != rec["ticket"]):  # ORCH-2843: only its own
+        note(root, msg, "failed", by="orch", where="orch", reason=NOT_ITS_CHAT)
+        return
+    if not tid:
+        note(root, msg, "failed", by="orch", where="orch", reason="The chat could not be opened")
+        return
+    by = "agent:relay"
+    why = None
+    for ws in rec.get("members") or []:
+        try:
+            chat_groups.add_member(root, tid, ws, by)
+        except Refused as e:
+            said = relay.clean_untrusted(str(e), 200)
+            why = why or said
+            with contextlib.suppress(Refused, OSError):
+                chat_groups._history(root, tid, by, f"Could not add the workspace: {said}", chat=True)
+    if why and rec.get("ticket"):
+        note(root, msg, "failed", by="orch", where="orch", reason=why)
+    else:
+        note(root, msg, "finished", by="orch", where="orch")
+
+
+def run_allowed(root: Path) -> list[str]:
+    """An open_chat that is allowed (the person's Allow, or an Always) is done by orch at once: no helper
+    has to pick it up. Returns the ids done. Called by every relay pull, outside relay.lock."""
+    from orch import relay
+
+    if not _path(root).exists() or _linked(root):
+        return []
+    with lock(root):
+        d = _load(root)
+        ids = [
+            str(r["id"])
+            for r in d["runs"].values()
+            if r.get("action") == "open_chat" and r.get("state") in ("received", "waiting", "allowed")
+        ]
+    out = []
+    for mid in ids:
+        try:
+            msg = relay.load_message(root, mid)
+        except (Refused, OSError, ValueError, KeyError, TypeError):
+            continue
+        if not is_open_chat(root, msg) or relay.allowed(root, msg) is None:
+            continue
+        with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+            relay.done(root, mid)
+            out.append(mid)
+    return out

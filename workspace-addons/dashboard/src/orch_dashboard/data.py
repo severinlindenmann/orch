@@ -533,6 +533,11 @@ def _add_question_digests(t: dict, root: Path | None = None) -> None:
                         q.update(run_last(t, q, card, root))
                     except TypeError:  # an older core: no sign-in in the terminal
                         q.update(run_last(t, q, card))
+    # after the digests: a label is the page's, never part of what an answer is bound to
+    for qid, text in mobile.settled_labels(root, str(t.get("id"))).items():
+        for q in t["questions"]:
+            if isinstance(q, dict) and q.get("id") == qid and q.get("answer") is None:
+                q["settled_label"] = text[:120]
 
 
 # The live page's state (ORCH-522): open tickets and those finished in the last RECENT_DAYS (at most RECENT_MAX);
@@ -855,7 +860,24 @@ def _shape_ticket(
         t["bring_back"] = _bring_back_view(back, _copy_review(orch_bin, root, t["id"]))
     _mark_missing_proofs(root, t, evidence_tail)
     mobile.mark_chat_history(t)
+    _mark_repeat(t)
     return t
+
+
+def _mark_repeat(t: dict) -> None:
+    """ORCH-2581: `repeat` on a ticket that repeats by itself ({cron, tz, next_run, paused}), so the Tickets page puts
+    it under Ongoing. The add-on that runs the repeat keeps it in its own ext block with `recurring: true` (as the
+    role page reads it, rolefiles.py); this names no add-on (R1.2) and only plain strings and a bool go to the page."""
+    t.pop("repeat", None)
+    ext = t.get("ext") if isinstance(t.get("ext"), dict) else {}
+    block = next((b for b in ext.values() if isinstance(b, dict) and b.get("recurring") is True), None)
+    if block is None:
+        return
+    view: dict = {"paused": block.get("paused") is True}
+    for k in ("cron", "tz", "next_run"):
+        if isinstance(block.get(k), str) and len(block[k]) <= 100:
+            view[k] = block[k]
+    t["repeat"] = view
 
 
 def _mark_tickets(root: Path, tickets: list[dict]) -> None:
@@ -1881,6 +1903,20 @@ def load_paused(root: Path) -> dict | None:
     return {"reason": why or ""}
 
 
+def _own_link_keys(root: Path, obj):
+    """ORCH-2765: the cards with the key back on every link this workspace shared (the ticket keeps `#k=…`),
+    so Open and a copy of the Link line keep the whole link. The cards are for the live page only (a snapshot
+    carries none). An older core without the helper: the cards as they are."""
+    try:
+        from orch.phone_view import with_own_link_keys
+    except ImportError:
+        return obj
+    try:
+        return with_own_link_keys(root, obj)
+    except Exception:  # noqa: BLE001 - an unreadable key file: the cards as they are, the page still loads
+        return obj
+
+
 def load_review(root: Path, orch_bin: str | None) -> dict:
     """The Review page's data: what waits (`orch review list --json`) and what was decided
     (`orch review list --answered --json`). Empty lists when orch cannot say."""
@@ -1894,6 +1930,7 @@ def load_review(root: Path, orch_bin: str | None) -> dict:
         cards = cards.get("cards")
     if isinstance(done, dict):
         done = done.get("answered", done.get("entries"))
+    cards, done = _own_link_keys(root, cards), _own_link_keys(root, done)
     return {
         "cards": [c for c in cards if isinstance(c, dict)] if isinstance(cards, list) else [],
         # newest first; the live state carries the newest ANSWERED_MAX only (ORCH-522: thousands at 10,000 tickets)
@@ -2089,13 +2126,11 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
 
 
 def patch_settings(root: Path, orch_bin: str | None, state: dict, op: str) -> dict:
-    """A Settings click's answer (ORCH-227): the last full state with the Settings values read again (and Mobile
-    mode for a phone choice); everything else stays until the background build replaces it. Before, every choice
+    """A Settings click's answer (ORCH-227): the last full state with the Settings values read again; everything
+    else stays until the background build replaces it. Before, every choice
     waited for a full build and the page showed the old choice for 4 to 12 s."""
     out = dict(state)
     out["settings"] = load_settings(root, orch_bin)
-    if op.startswith("mobile."):
-        out["mobile_mode"] = mobile.load_mobile(root, orch_bin)
     out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     out["rev"] = state_rev(out)
     return out
@@ -2132,7 +2167,6 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         f_ticket_chats = pool.submit(load_ticket_chats, root, orch_bin) if with_addons else None
         f_services = pool.submit(load_services, root, orch_bin) if with_addons else None
         f_groups = pool.submit(mobile.load_groups, root, orch_bin) if with_addons else None
-        f_mobile = pool.submit(mobile.load_mobile, root, orch_bin) if with_settings else None
         f_look = pool.submit(look.load_look, root, orch_bin, fresh) if with_settings else None
         f_settings = pool.submit(load_settings, root, orch_bin) if with_settings else None
     got = f_tickets.result()
@@ -2143,6 +2177,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     if not with_addons:
         for t in tickets:
             t.pop("ext", None)
+            t.pop("repeat", None)  # read from an add-on's ext block (_mark_repeat): add-on content
         _drop_addon_names(tickets)
     else:
         add_spend(root, tickets, background=with_settings)
@@ -2159,7 +2194,6 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     sessions = f_sessions.result() if f_sessions else []
     runs = load_runs(root, orch_bin, tickets, fresh, extra=[x["id"] for x in sessions]) if with_addons else {}
     groups = f_groups.result() if f_groups else None
-    mobile_mode = f_mobile.result() if f_mobile else None
     look_ = _with_own_needs(f_look.result() if f_look else None, needs)
     settings = f_settings.result() if f_settings else None
     state = {
@@ -2197,7 +2231,6 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         # ORCH-818: the permission row of the Start choice and the pane header's mode; live page only
         "session_modes": load_session_modes(root, sessions) if with_settings else None,
         "groups": groups,  # group chats; snapshots carry none
-        "mobile_mode": mobile_mode,  # the live page only, never a snapshot
         "look": look_,  # the live page only, never a snapshot
         "settings": settings,  # only the live local server: it holds the folder path
         # Home: the note after an automatic update (new version and what changed, or why it failed); live page only

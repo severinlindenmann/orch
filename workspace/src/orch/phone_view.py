@@ -237,6 +237,11 @@ class _KV:
                     pos = end
                     continue
             else:
+                if head.group(1).startswith("-") and head.group("sep") == "=":
+                    ph = _flag_placeholder(text, pos, _line_end(text, pos))
+                    if ph is not None:  # --token=<token>: the flag rule's placeholder (ORCH-2762)
+                        pos = ph
+                        continue
                 val = _KV_VAL.match(text, pos)
                 end = val.end() if val is not None else pos
                 if (ph := _PLACEHOLDER.match(text, pos, end)) is not None:
@@ -357,6 +362,36 @@ def _flag_value(text: str, flag, end: int):
 
 
 _NEXT_FLAG = ("--", '"--', "'--", "`--")
+# ORCH-2762: a long flag's value that only names one is no value: an angle placeholder (`--token <token>`,
+# `--token "<your token>"`, the docs' own commands) or a plain variable reference (`$ORCH_TOKEN`,
+# `${ORCH_TOKEN}`, `%ORCH_TOKEN%`; `$name` in lower case may be a value). A word with a digit in brackets
+# (`<s3cr3t99>`) stays a value, as in the name: value rule (secretscan._names_a_value); a `${X:-default}` is
+# not taken here (its default may be one). The placeholder must be the WHOLE value: with an opening quote it
+# is closed by the same quote right after it (`"<token> x"` and `"<token>,x"` are values, so is an unclosed
+# `"<token>`); only prose punctuation or closing brackets may follow, and then the argument must end. A quote
+# after it counts only when it closes one that is open before the flag (run("x --token <t>"), not <t>" y").
+_FLAG_TAIL = r"(?P<tail>[.:!?,;)\]\"'`]*+)(?=\s|\Z)"
+_FLAG_ANGLE = re.compile(r"(?P<q>[\"'`]?)(<[A-Za-z][\w .:()/,+-]{0,80}+>)(?P=q)" + _FLAG_TAIL)
+_FLAG_REF = re.compile(
+    r"(?P<q>[\"'`]?)(\$\{[A-Za-z_]\w*+\}|\$[A-Z_][A-Z0-9_]*+|%[A-Za-z_]\w*+%)(?P=q)" + _FLAG_TAIL
+)
+
+
+def _closes_open_quote(text: str, pos: int, tail: str) -> bool:
+    """Does every quote in `tail` close a quote of the same kind that is still open before pos on its line?"""
+    start = text.rfind("\n", 0, pos) + 1
+    return all(text.count(c, start, pos) % 2 == 1 for c in set(tail) & set("\"'`"))
+
+
+def _flag_placeholder(text: str, pos: int, end: int) -> int | None:
+    """The end of a placeholder or reference that is a long flag's whole value at pos, else None."""
+    if (m := _FLAG_REF.match(text, pos, end)) is None:
+        m = _FLAG_ANGLE.match(text, pos, end)
+        if m is not None and not secretscan._names_a_value(m.group(2)):
+            m = None
+    if m is not None and _closes_open_quote(text, pos, m.group("tail")):
+        return m.end()
+    return None
 
 
 def _flag_values(text: str) -> list[tuple[int, int]]:
@@ -369,6 +404,9 @@ def _flag_values(text: str) -> list[tuple[int, int]]:
             eol = _line_end(text, pos)
         if not secret_name(flag.group(1)) or (text.startswith(_NEXT_FLAG, pos) and flag.group(0)[-1] != "="):
             continue  # a plain flag, or a secret one with no value: --password --token x, "--password", "--x"
+        if (ph := _flag_placeholder(text, pos, eol)) is not None:
+            pos = ph  # --token <token>, --token=$ORCH_TOKEN: names the value, nothing to hide
+            continue
         if (val := _flag_value(text, flag, eol)) is not None:
             spans.append(val.span())
             pos = val.end()
@@ -1172,6 +1210,31 @@ def with_link_keys(root: Path, view: dict) -> dict:
     return fit(out) if full else out  # the keys make it longer: still under the snapshot budget
 
 
+def with_own_link_keys(root: Path, obj):
+    """A copy of `obj` in which every string that is a whole link (no space in it) to a file this workspace
+    shared carries its key again (`#k=<key>`, also where the ticket kept `#k=…`). ORCH-2765: a review card's
+    Open and its Link line on this workspace's own signed-in dashboard (the live page, never a snapshot or a
+    send) keep the whole link, so the shared page opens and a copy of it works. The ticket file keeps the link
+    without the key (R5.1). Links of other workspaces and text around a link stay as they are."""
+    origin = _publish_origin(root)
+    if origin is None:
+        return obj
+    files = _saved(net.secrets_dir(root) / "files" / "keys.json")
+    if not files:
+        return obj
+
+    def walk(o):
+        if isinstance(o, str):
+            return _with_key(o, origin, files) if "/f/" in o and not any(c.isspace() for c in o) else o
+        if isinstance(o, dict):
+            return {k: walk(v) for k, v in o.items()}
+        if isinstance(o, list):
+            return [walk(v) for v in o]
+        return o
+
+    return walk(obj)
+
+
 def _not_sent(root: Path, tid: str, state: dict | None, name: str, sha: str, verdict: str) -> None:
     """A file the scan refused: one line in the ticket history per name and content, never a failed send."""
     why = (
@@ -1956,14 +2019,11 @@ def sync(root: Path, now: float | None = None) -> list[str]:
     every DEBOUNCE seconds (a change in between waits for the next pull). Quiet (kind note, never pushed),
     except when the ticket just moved to Review or Done: then a pushed `result` (fb11), unless the agent sent
     one itself (remember() then already saw the new status). A ticket nobody follows yet that moves to Review
-    or Done sends its result to the phones too, in Mobile mode or when it (or a parent) came from the phone.
-    Returns the ticket ids sent."""
-    from orch import mobile_mode, relay
+    or Done sends its result to the person's devices too (D3, ORCH-2833: always all devices, no Mobile mode;
+    the person mutes on the phone). Returns the ticket ids sent."""
+    from orch import relay
 
     now = time.time() if now is None else now
-    on = False
-    with contextlib.suppress(Refused, OSError, ValueError):
-        on = mobile_mode.routes_to_phone(root)
     # every ticket's status from the index rows; read in full only the followed tickets and the ones that go
     # out (ORCH-1622: every ticket was read, minutes at 10,000)
     all_ = ticketindex.rows(root)
@@ -2001,9 +2061,8 @@ def sync(root: Path, now: float | None = None) -> list[str]:
             if tid in state["tickets"] or not _just_finished(prev, t):
                 continue
             with contextlib.suppress(Refused, OSError, ValueError):
-                if (on or mobile_mode.from_phone(root, tid)) and (whole := get(tid)) is not None:
-                    if fin := _claim_result(state, tid, "phones"):
-                        due.append((tid, "phones", whole, fin, prev, None))
+                if (whole := get(tid)) is not None and (fin := _claim_result(state, tid, "phones")):
+                    due.append((tid, "phones", whole, fin, prev, None))
         due.extend(_retry_results(state, current, {d[0] for d in due if d[3]}, get))
 
     update_state(root, claim)

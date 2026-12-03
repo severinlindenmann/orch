@@ -106,6 +106,8 @@ pub struct App {
     pub push_budget: Mutex<HashMap<String, PushBudget>>,
     /// Subscribers: open streams, rate limits, push rounds (subs.rs).
     pub subs: crate::subs::Live,
+    /// device id -> open `/v1/feed/live` streams (feed.rs)
+    pub feed_streams: Mutex<HashMap<String, u32>>,
 }
 
 /// Text pushes per (workspace, phone): at most 1 per 10 s and 30 per hour. Extra texts are stored, not pushed.
@@ -186,6 +188,7 @@ impl App {
             webhook_calls_per_minute: WEBHOOK_CALLS_PER_MINUTE.into(),
             webhook_bytes_per_day: WEBHOOK_BYTES_PER_DAY.into(),
             subs: Default::default(),
+            feed_streams: Mutex::new(HashMap::new()),
         }))
     }
 

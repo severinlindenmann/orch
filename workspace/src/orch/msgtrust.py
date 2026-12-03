@@ -23,9 +23,14 @@ The receiver is the decisive gate. It never trusts the relay's own check:
 - Everything lives in the guarded orch home (keys/<workspace>/trust.json and held/), outside the workspace
   folder, so no helper, sync or relay can change who is accepted. Seen ids are kept 30 days.
 
-`signed_only` is this computer's own switch (off until the cut-over, ORCH-1205). Off: an unsigned message
-still goes through as today; a signed one is checked all the same. On: an unsigned one is refused too. No
-relay flag or message can change it; only a person (`set_refuse_unsigned`).
+Signed only is on by default (ORCH-2764, the owner: signing is not an option). Every workspace, new or
+existing, refuses an unsigned message from another workspace: each one makes and registers its key by itself
+when it connects (ORCH-1200), so only an old peer still sends unsigned, and that is refused and counted on its
+contact as "needs an orch update", never as forged. Phones are let in unsigned by default for now: a phone
+has a key only after it paired again, and it cannot sign an `orch.msg/2` message yet. A person on this
+computer can refuse every unsigned message (`orch relay contacts unsigned refuse`, phones too) or let them
+in again (`allow`); that choice is kept with `signed_only_by`. No relay flag or message can change it; only a
+person (`set_refuse_unsigned`). What the relay itself makes (`RELAY_MADE_TYPES`) always goes through.
 """
 
 from __future__ import annotations
@@ -40,7 +45,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import msgsig
+from orch import diag, msgsig
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -49,6 +54,8 @@ SCHEMA = "orch.trust/1"
 SEEN_KEEP_MS = msgsig.MAX_AGE_MS + 2 * msgsig.FUTURE_SKEW_MS
 HELD_PER_CONTACT = 50
 HELD_TOTAL = 500
+# held until the next refresh: the sender's key is not (yet) in our copy of the relay's list (ORCH-2749)
+NOT_LISTED = "not_listed"
 REFUSED_KEEP = 100
 # Made by the relay itself, never signed: a closed list (relay-api.md). None of them is an allow, a person's
 # answer, a start or a trust change (test_msgtrust.py checks each).
@@ -130,7 +137,7 @@ def _empty(root: Path | None = None) -> dict:
     return {
         "schema": SCHEMA,
         "floor_ms": _now_ms() if used else 0,
-        "signed_only": False,
+        "signed_only": False,  # read only once a person chose (signed_only_by); else the default
         "contacts": {},
         "seen": {},
         "refused": [],
@@ -179,11 +186,38 @@ def _contact(st: dict, peer: str) -> dict:
     return st["contacts"].setdefault(peer, {"keys": [], "not_valid": 0})
 
 
+# a refusal code in plain words, with what to do (orch relay contacts refused)
+REFUSED_WORDS = {"missing_signature": "unsigned: the sender needs an orch update"}
+
+# The shipped default (ORCH-2764). tests/conftest.py turns it off for the older tests that hand over unsigned
+# messages; the tests of the default turn it back on.
+SIGNED_ONLY_DEFAULT = True
+
+
+def _refuses_unsigned(st: dict, m: dict) -> bool:
+    """Whether an unsigned message `m` is refused here: what a person chose on this computer, else the default
+    (refused from a workspace; a phone is let in until phones sign everything)."""
+    if st.get("signed_only_by") is not None:
+        return bool(st.get("signed_only"))
+    return SIGNED_ONLY_DEFAULT and str(m.get("from", "")).startswith("ws_")
+
+
 def refuse_unsigned(root: Path) -> bool:
+    """True when unsigned messages from workspaces are refused (the default, or a person's choice)."""
     try:
-        return bool(_load(root).get("signed_only"))
+        st = _load(root)
     except Refused:
         return True  # a damaged list never opens the door
+    return _refuses_unsigned(st, {"from": "ws_"})
+
+
+def unsigned_choice(root: Path) -> bool | None:
+    """What a person chose on this computer (True refuse, False let in), or None: the default."""
+    try:
+        st = _load(root)
+    except Refused:
+        return True
+    return None if st.get("signed_only_by") is None else bool(st.get("signed_only"))
 
 
 def set_refuse_unsigned(root: Path, on: bool, by: str) -> dict:
@@ -256,9 +290,24 @@ def keep_listed(root: Path, directory: dict) -> list[dict]:
         rec = {"schema": LISTED_SCHEMA, "at": _iso(_now_ms()), "keys": keys}
         orch_home._write_private(d / LISTED, json.dumps(rec, sort_keys=True) + "\n")
     notes = []
-    for peer in sorted({x["peer"] for x in held(root) if x["why"] == "not_accepted" and x["peer"] in keys}):
+    waiting = held(root)
+    for peer in sorted({x["peer"] for x in waiting if x["why"] == "not_accepted" and x["peer"] in keys}):
         notes += release(root, peer, only="not_accepted")
+    # the list is new now: every message that waited for it gets its answer (let in, held for a person, or
+    # refused as a forgery), never a second wait (ORCH-2749)
+    for peer in sorted({x["peer"] for x in waiting if x["why"] == NOT_LISTED and x["peer"]}):
+        for n in release(root, peer, only=NOT_LISTED):
+            notes.append(n)
+            if n["result"] == "refused":  # never silent (relay._pull logs the ones refused on arrival)
+                diag.log(
+                    "relay.message_refused", "warn", root=root, id=n["id"], sender=peer, code=n.get("why")
+                )
     return notes
+
+
+def not_listed(root: Path) -> list[dict]:
+    """Held messages that wait for a refresh of the relay's list (ORCH-2749)."""
+    return [x for x in held(root) if x["why"] == NOT_LISTED]
 
 
 def _accepted(st: dict, peer: str) -> list[bytes]:
@@ -374,6 +423,36 @@ def seal_outgoing(root: Path, msg: dict, origin: str | None = None) -> dict:
     return {**msg, "envelope": env}
 
 
+V2_SCHEMA = "orch.msg/2"
+
+
+def seal_v2(root: Path, msg: dict) -> dict:
+    """An `orch.msg/2` message (a read mark, a command's state to the phones) with its `envelope`: the signed
+    bytes are the message itself, exactly as sent without the envelope (contracts/msgsig.md, Signed v2
+    messages, ORCH-2743). Unchanged when this workspace has no signing key yet or the message cannot be
+    written in the strict signed form (then a relay or phone with signed only refuses it)."""
+    from orch import signkey
+
+    if msg.get("schema") != V2_SCHEMA or "envelope" in msg:
+        return msg
+    try:
+        pub = signkey.public_key(root)
+    except Refused:
+        return msg
+    if pub is None:
+        return msg
+    try:
+        data = json.dumps(msg, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        msgsig.read_strict_json(data)
+    except (ValueError, UnicodeEncodeError, msgsig.SigError):
+        return msg
+    if len(data) > msgsig.MAX_SIGNED_BYTES:
+        return msg
+    sig = signkey.sign_bytes(root, msgsig.signature_input("msg", data))
+    env = {"sig_v": 1, "key_id": msgsig.key_id(pub), "signed": msgsig.b64url(data), "sig": msgsig.b64url(sig)}
+    return {**msg, "envelope": env}
+
+
 # ---------------------------------------------------------------- receiving: the gate
 
 
@@ -475,6 +554,13 @@ def _refuse(st: dict, m: dict, code: str, peer: str | None = None) -> Verdict:
     if peer and peer != frm:
         rec["author"] = peer
     st["refused"] = [*st.get("refused", []), rec][-REFUSED_KEEP:]
+    if code == "missing_signature" and _PEER.fullmatch(who) and not _accepted(st, who):
+        # an old peer that does not sign yet (ORCH-2764): it needs an update, it forged nothing. A peer whose
+        # key was accepted and that suddenly sends unsigned stays Not valid (the signature may be stripped).
+        c = _contact(st, who)
+        c["unsigned"] = int(c.get("unsigned", 0)) + 1
+        c["last_unsigned"] = rec["at"]
+        return Verdict("refused", code, m, who)
     if code in NOT_VALID_CODES and _PEER.fullmatch(who):
         c = _contact(st, who)
         c["not_valid"] = int(c.get("not_valid", 0)) + 1
@@ -482,7 +568,7 @@ def _refuse(st: dict, m: dict, code: str, peer: str | None = None) -> Verdict:
     return Verdict("refused", code, m, who)
 
 
-def _group_author(root: Path, st: dict, m: dict, now_ms: int) -> Verdict | None:
+def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: bool = False) -> Verdict | None:
     """A group copy the host passed on from a member: the member's own envelope rides in body.author and must
     verify with a key we accepted for that member, name the host as `to`, carry the same group, text and id,
     and
@@ -522,6 +608,8 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int) -> Verdict | None:
                     raise
                 s = msgsig.verify(env, "msg", [(author, hint)])[1]
             except msgsig.SigError:
+                if hold_unlisted:  # a member that joined after our last refresh (ORCH-2749)
+                    return Verdict("held", NOT_LISTED, m, author)
                 return _refuse(st, m, "unknown_key", author)
             if not _author_bound(s, m, host, author, g, o, chat_groups, phone_view):
                 return _refuse(st, m, "author_mismatch", author)
@@ -597,11 +685,62 @@ def _author_bound(s, m, host, author, g, o, chat_groups, phone_view) -> bool:
     )
 
 
-def check_incoming(root: Path, m: dict, now_ms: int | None = None) -> Verdict:
-    """The receiver's whole decision for one message from the relay (see the module text)."""
+_DEVICE = re.compile(r"ph_[a-z0-9]{10}")
+# a device's v2 write the owner checks again itself before it acts (onesend.device_answer, commands.decide)
+_RECHECKED = (("message", "answer"), ("message", "decision"))
+
+
+def _fanout_v2(root: Path, m: dict, env) -> str | None:
+    """Two `orch.msg/2` messages of the relay fan-out (message-standard.md §12, ORCH-2833) the v1 checks below
+    cannot read. Only when the relay serves §12 (else None: the v1 gate decides, as before):
+
+    - a device's signed write: its `envelope` is the device's own signature (purpose `msg`) over the message
+      itself (relay-api.md "Device signature"), not a workspace's v1 envelope. An answer or decision goes
+      on with its envelope intact to the owner's re-check (§12.3: checked against the device key a person
+      accepted here before anything is used; a failed check is told to every device). Any other write is
+      checked here the same way and refused when it fails.
+    - a `state` `item` the relay wrote itself (`relay: {settled}`, D1) about an item this workspace owns: the
+      relay is its author, like RELAY_MADE_TYPES; no sender may write `relay` (the relay refuses it). It only
+      shows "· from the relay" until this workspace's own state replaces it.
+    """
+    if m.get("schema") != "orch.msg/2":
+        return None
+    from orch import onesend
+
+    if not onesend.serves(root):
+        return None
+    frm = str(m.get("from", ""))
+    if isinstance(env, dict) and _DEVICE.fullmatch(frm):
+        if (m.get("kind"), m.get("subtype")) in _RECHECKED:
+            return "device_v2"
+        why = onesend.device_signature(root, m)
+        return "device_v2" if why == "ok" else f"refused:{why}"
+    if (
+        env is None
+        and m.get("kind") == "state"
+        and m.get("subtype") == "item"
+        and isinstance(m.get("relay"), dict)
+        and frm == own_id(root)
+    ):
+        return "relay_state"
+    return None
+
+
+def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlisted: bool = False) -> Verdict:
+    """The receiver's whole decision for one message from the relay (see the module text).
+    hold_unlisted (the relay pull only): a message whose key our copy of the relay's list does not vouch for
+    yet is held as `not_listed` instead of refused. The sender may have joined after our last refresh
+    (ORCH-2749): the pull refreshes at once and the refresh checks it again from the start (`keep_listed`),
+    then it is let in or refused. Nothing in a not_listed message is verified, so nothing reads or runs it."""
     now_ms = _now_ms() if now_ms is None else now_ms
     typ, frm = m.get("type"), str(m.get("from", ""))
     env = m.get("envelope")
+    fan = _fanout_v2(root, m, env)
+    if fan is not None:
+        if fan.startswith("refused:"):
+            with _state(root) as st:
+                return _refuse(st, m, fan.split(":", 1)[1])
+        return Verdict("plain", fan, {k: v for k, v in m.items() if k != "signed"})
     me = own_id(root) if env is not None else ""
     with _state(root) as st:
         # nothing unverified may look verified downstream: no `signed` and no group author on a plain message
@@ -611,7 +750,7 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None) -> Verdict:
         if typ in RELAY_MADE_TYPES and env is None:
             return Verdict("plain", "relay_made", plain)
         if env is None:
-            if st.get("signed_only"):
+            if _refuses_unsigned(st, m):
                 return _refuse(st, m, "missing_signature")
             return Verdict("plain", "unsigned", plain)
         if not _PEER.fullmatch(frm):
@@ -622,6 +761,8 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None) -> Verdict:
             if e.code != "unknown_key":
                 return _refuse(st, m, e.code)
             why = _try_hint(root, st, m, env, frm, now_ms, me)
+            if why is None and hold_unlisted:
+                return Verdict("held", NOT_LISTED, m, frm)
             if why is None:
                 return _refuse(st, m, e.code)
             if why != "not_accepted":
@@ -660,7 +801,7 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None) -> Verdict:
                 # the relay sent it again (a lost ack); "dropped": a held person action that is never run
                 return Verdict("duplicate", "dropped" if old[3:] == ["dropped"] else "seen", out, frm)
             return _refuse(st, m, "replayed")
-        ga = _group_author(root, st, m, now_ms)
+        ga = _group_author(root, st, m, now_ms, hold_unlisted)
         if ga is not None:
             return ga
         st["seen"][key] = [s["created_ms"], digest, now_ms]  # marked before anything acts
@@ -914,6 +1055,8 @@ def contacts(root: Path) -> list[dict]:
     counts: dict[str, int] = {}
     for x in held(root):
         counts[x["peer"]] = counts.get(x["peer"], 0) + 1
+    # a sender our list does not have yet still shows with its held message (ORCH-2749: never invisible)
+    ids |= {p for p in counts if isinstance(p, str) and _PEER.fullmatch(p)}
     out = []
     for peer in sorted(i for i in ids if i and i != me):
         hint = _hint_key(root, peer)
@@ -936,6 +1079,7 @@ def contacts(root: Path) -> list[dict]:
                 "state": state_of(st, peer, hint),
                 "held": counts.get(peer, 0),
                 "not_valid": int((st["contacts"].get(peer) or {}).get("not_valid", 0)),
+                "unsigned": int(c.get("unsigned", 0)),  # refused unsigned: it needs an update (ORCH-2764)
             }
         )
     return out

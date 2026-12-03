@@ -87,6 +87,34 @@ final class AppModel {
     private(set) var settings = PhoneSettings() { didSet { revision &+= 1 } }
     /// Cursor for older messages (`GET /v1/phone/messages?after=`); nil = everything loaded.
     private(set) var messagesNext: String?
+    // The new message format (ORCH-2600, MessageV2.swift): items of `GET /v1/phone/items`, folded.
+    /// Command cards, the Always list and read marks the workspaces sent; rebuilt from the items as they come.
+    private(set) var v2 = V2Fold() { didSet { revision &+= 1 } }
+    /// Where the next `GET /v1/phone/items` goes on from (in memory: a new start reads the list again, oldest first).
+    var v2Cursor: String?
+    /// The relay has no item list (an older relay): asked again after a new start.
+    var v2Missing = false
+    /// The relay has the one device feed `/v1/feed` (§12, ORCH-2834): nil = not asked yet this start, false = an older
+    /// relay (404; the phone keeps `/v1/phone/items` until the cut-over).
+    var feedState: Bool?
+    /// Where the next `GET /v1/feed` (and the live stream) goes on from: the relay's cursor, never a time.
+    var feedCursor: String?
+    /// This start told the relay what the phone reads.
+    var v2CapsTold = false
+    /// command id -> the choice being sent; grant id -> "take_back" while the Take back is on its way.
+    private(set) var v2Pending: [String: String] = [:] { didSet { revision &+= 1 } }
+    /// A decision keeps its client_id on every retry of the same choice (§3.1).
+    var v2ClientIds: [String: String] = UserDefaults.standard.dictionary(forKey: "v2ClientIds") as? [String: String] ?? [:]
+    /// The read mark (chat lines) last sent per ticket chat key, so the same mark is not sent twice.
+    var v2ReadSent: [String: Int] = UserDefaults.standard.dictionary(forKey: "v2ReadSent") as? [String: Int] ?? [:]
+    /// Read marks from the workspaces already applied here, per chat id.
+    var v2ReadApplied: [String: Int] = [:]
+    func setV2(_ f: V2Fold) { if v2 != f { v2 = f } }
+    func setV2Pending(_ id: String, _ v: String?) { v2Pending[id] = v }
+    func setReadState(_ r: ReadState) {
+        guard r != readState else { return }
+        readState = r; UserDefaults.standard.set(r.seen, forKey: "chatRead")
+    }
     /// Read-aloud player (Speech.swift).
     let speech: SpeechPlayer
     /// question id -> option waiting out the undo window before it is sent
@@ -156,7 +184,7 @@ final class AppModel {
         self.voiceMode = voiceMode
         self.outboxDirectory = outboxDirectory
         self.defaults = defaults
-        self.signedOnly = defaults.bool(forKey: AppModel.signedOnlyKey)
+        self.signedOnly = AppModel.signedOnlyAtStart(defaults, useMock: useMock)
         self.credentialStore = credentialStore
         self.snapshotURL = LocalSnapshotStore.url(besideOutbox: outboxDirectory)
         var read = credentialStore.read()
@@ -318,6 +346,7 @@ final class AppModel {
         #endif
     }
 
+    var relayClient: any RelayAPI { client }
     private var client: any RelayAPI {
         if let mock { return mock }
         let c = credentials
@@ -555,6 +584,7 @@ final class AppModel {
             if questions != newQuestions { questions = newQuestions }
             if updates != newUpdates { updates = newUpdates }
             if let st = await st, settings != st { settings = st }
+            await syncV2()
             for qid in QuestionClosing.closedByTicket(questions: questions, updates: updates, answers: answers, pending: Set(pendingAnswers.keys)) {
                 answers[qid] = ""; markAnsweredElsewhere(qid)
             }
@@ -655,6 +685,14 @@ final class AppModel {
                 return nil
             }
         }
+    }
+
+    /// "Accepted workspaces only" is on by default (ORCH-2764, not an option): a workspace's unsigned message
+    /// is not shown, unless the person turned the switch off in Settings (that choice is kept). The demo (mock relay)
+    /// keeps it off: its sample messages carry no envelope.
+    static func signedOnlyAtStart(_ defaults: UserDefaults, useMock: Bool) -> Bool {
+        if let chosen = defaults.object(forKey: signedOnlyKey) as? Bool { return chosen }
+        return !useMock
     }
 
     /// Turn "Accepted workspaces only" on or off (a person's tap in Settings). On: what is on screen without an
@@ -902,7 +940,13 @@ final class AppModel {
     func send(_ draft: MessageDraft, to target: SendTarget) async throws -> OutboxItem {
         var draft = draft
         if let replyTo = draft.replyTo, isGroupCopy(replyTo) { draft.replyTo = nil }
-        return try await sendInternal(draft, to: target)
+        let item = try await sendInternal(draft, to: target)
+        // an @ tag with a task is also a command to the tagged workspace (§5.9, ORCH-2600); the id comes from the
+        // message's client_id, so sending the same message again never makes a second command
+        if case .topic(let host, let ticket) = target, let text = draft.text, !text.isEmpty, !draft.mentions.isEmpty {
+            await sendTaskCommands(text: text, mentions: draft.mentions, host: host, ticket: ticket, seed: item.clientId)
+        }
+        return item
     }
 
     func isGroupCopy(_ id: String) -> Bool {
@@ -947,7 +991,9 @@ final class AppModel {
     var conversationInputs: ConversationInputs {
         cached(\.inputs) {
             ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers,
-                               outbox: outbox.items, speak: settings.speak, erased: archive.erased)
+                               outbox: outbox.items, speak: settings.speak, erased: archive.erased,
+                               commands: Array(v2.commands.values), requests: Array(v2.requests.values),
+                               notes: Array(v2.notes.values))
         }
     }
     /// The workspace list: presence, General and topics with status, unread, "Starting topic…".
@@ -989,6 +1035,7 @@ final class AppModel {
         let items = conversationItems(id)
         guard let last = ReadRules.readUpTo(items.map { ($0.id, $0.at, $0.incoming) }, atBottom: atBottom) else { return }
         var r = readState; r.markRead(ReadState.key(id), upTo: last)
+        if atBottom, case .topic(let w, let t) = id { sendReadMark(workspace: w, ticket: t) }
         guard r != readState else { return }
         readState = r
         UserDefaults.standard.set(r.seen, forKey: "chatRead")
@@ -1036,22 +1083,46 @@ final class AppModel {
     static func teamKey(_ workspace: String, _ ticket: String) -> String { workspace + "|" + ticket }
 
     /// The person's Add in a ticket chat: a text with the choice to the ticket's workspace, which adds the workspace
-    /// (only one it may add) and sends the change to the phones. Returns false when it could not be asked; an older relay
-    /// drops the choice (no `team: true` in the reply), then the text stands alone and the app says so.
+    /// (only one it may add) and sends the change to the phones. The text carries the phone's envelope like every other
+    /// send (ORCH-2814: it went without one, so a workspace or relay that takes only texts with an envelope dropped it).
+    /// The phone then waits a few seconds for the outcome: the new member in the chat's list, or the workspace's note
+    /// on this text saying why it could not add it. `nil` = it could not be asked (the error is in `message`); an older relay drops the choice (no
+    /// `team: true` in the reply), then the text stands alone and the app says so.
     @discardableResult
-    func addToTicketChat(workspace: String, ticket: String, add: Workspace) async -> Bool {
-        let request = SendRequest(to: workspace, clientId: UUID().uuidString.lowercased(),
+    func addToTicketChat(workspace: String, ticket: String, add: Workspace, waitTries: Int = 6) async -> TeamAddOutcome? {
+        var request = SendRequest(to: workspace, clientId: UUID().uuidString.lowercased(),
                                   text: TeamChatRules.addText(WorkspaceAlias.name(for: add)), ticket: ticket,
                                   team: TeamChoice(add: add.id))
         do {
             try request.validate()
+            request.envelope = MessageSigner.envelope(forText: request, phoneId: credentials?.phoneId)
             let receipt = try await client.send(request)
             await refresh(quiet: true)
-            guard receipt.team == true else { message = TeamChatRules.notReady; announcement = message; return false }
-            teamAsked[Self.teamKey(workspace, ticket), default: [:]][add.id] = Date()
+            guard receipt.team == true else { message = TeamChatRules.notReady; announcement = message; return nil }
+            let key = Self.teamKey(workspace, ticket)
+            teamAsked[key, default: [:]][add.id] = Date()
             message = nil
-            return true
-        } catch { handle(error); return false }
+            for i in 0..<max(waitTries, 1) {
+                if i > 0 { try? await Task.sleep(for: .milliseconds(700)); await refresh(quiet: true) }
+                let group = TeamChatRules.group(in: groups.groups, workspace: workspace, ticket: ticket)
+                let members = TeamChatRules.members(group, workspace: workspace, workspaceName: self.workspace(workspace)?.displayName ?? "")
+                let note = teamNote(replyingTo: receipt.id, from: workspace)
+                switch TeamChatRules.outcome(add: add.id, members: members, note: note) {
+                case .asked: continue
+                case .refused(let why):
+                    teamAsked[key]?[add.id] = nil   // it can be picked again at once
+                    announcement = why
+                    return .refused(why)
+                case let other: return other
+                }
+            }
+            return .asked
+        } catch { handle(error); return nil }
+    }
+    /// The ticket's workspace's note on the person's Add text (ORCH-2814), newest first.
+    func teamNote(replyingTo id: String, from workspace: String) -> String? {
+        // the note, not the "Got it" ack every phone text gets with the same reply_to
+        messages.first { $0.message.replyTo == id && $0.message.from == workspace && $0.message.body.update?.kind == "note" }?.message.body.text
     }
 
     /// Asks the workspace to leave Mobile mode; the banner goes once its next heartbeat says so.
@@ -1190,6 +1261,9 @@ final class AppModel {
         for t in undoTimers.values { t.cancel() }
         undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; sendingAnswers = []
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
+        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
+        UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
+        UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
         UserDefaults.standard.removeObject(forKey: "chatOutbox"); UserDefaults.standard.removeObject(forKey: "chatRead")
         readState = ReadState(); blobCache = [:]; verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
@@ -1197,6 +1271,11 @@ final class AppModel {
         held = [:]; notValid = [:]; credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
         pairedWorkspaces = []; lastUpdated = nil; message = nil; transportDown = false; tab = .chats; phase = .onboarding
     }
+
+    /// A plain line under the list for a failed v2 send (ORCH-2600), announced like every other error.
+    func showProblem(_ text: String) { message = text; errorTick += 1; announcement = text }
+    func showAnnouncement(_ text: String) { noticeTick += 1; announcement = text }
+    func setSettings(_ st: PhoneSettings) { if settings != st { settings = st } }
 
     private func handle(_ error: Error) {
         if Self.isOffline(error) { transportDown = true }

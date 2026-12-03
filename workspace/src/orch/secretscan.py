@@ -32,6 +32,7 @@ _RX = [
     # Google API key, Hugging Face, npm, PyPI, SendGrid, DigitalOcean
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}|\bhf_[A-Za-z0-9]{30,}|\bnpm_[A-Za-z0-9]{36}"),
     re.compile(r"\bpypi-AgE[A-Za-z0-9_-]{50,}|\bSG\.[\w-]{22}\.[\w-]{43}|\bdop_v1_[a-f0-9]{64}"),
+    re.compile(r"\bdapi[a-f0-9]{32}(?:-\d+)?\b"),  # Databricks personal access token (ORCH-2795)
     # user:password@ in any URL (postgres://u:p@db, https://bob:pw@git...): one start per scheme run, the user
     # part possessive and without `:`, the password part stops at the last `@` before the path (linear)
     re.compile(r"(?i)(?<![\w+.-])[a-z][a-z0-9+.-]*+://[^\s/?#@:]*+:[^\s/?#]*@"),
@@ -43,7 +44,7 @@ _RX = [
 
 KINDS = [
     "private-key", "orch-token", "api-key", "github-token", "gitlab-or-slack-token", "aws-key", "jwt",
-    "bearer-token", "api-token", "api-token", "password-in-url", "webhook-token",
+    "bearer-token", "api-token", "api-token", "api-token", "password-in-url", "webhook-token",
 ]  # fmt: skip
 assert len(KINDS) == len(_RX)
 PATTERNS = list(zip(KINDS, _RX, strict=True))  # (kind, compiled pattern)
@@ -1015,8 +1016,25 @@ def _leaves(doc, path: str = "", top: bool = True):
                 yield f"{path}.field name" if path else "field name", k
             yield from _leaves(v, f"{path}.{k}" if path else str(k), False)
     elif isinstance(doc, (list, tuple)):
-        for v in doc:
-            yield from _leaves(v, path, False)
+        for i, v in enumerate(doc, 1):  # the position from 1, for people: sources[2].lines (ORCH-2761)
+            yield from _leaves(v, f"{path}[{i}]" if len(doc) > 1 else path, False)  # one item: no number
+
+
+_POSITION = re.compile(r"\[(\d+)\]")
+
+
+def _where(field: str) -> str:
+    """Where in the body a hit is, in plain words, never the value: "its lines", or with a list position the
+    item ("source 2 (its lines)", "fact 3", "item 2 of its checklist"), so a long list says which one."""
+    pos = next(iter(reversed(list(_POSITION.finditer(field)))), None)  # the innermost list
+    if pos is None:
+        return f"its {field.split('.')[-1]}"
+    name, n, rest = field[: pos.start()].split(".")[-1], pos.group(1), field[pos.end() :].lstrip(".")
+    if len(name) > 1 and name.endswith("s"):
+        item = f"{name[:-1]} {n}"  # sources -> source 2, facts -> fact 3
+    else:
+        item = f"item {n} of its {name}" if name else f"item {n}"
+    return item + (f" (its {rest.split('.')[-1]})" if rest else "")
 
 
 def _after(verb: str) -> str:
@@ -1068,8 +1086,7 @@ def refuse_if_secret_in(
     more = f" (and {len(found) - 1} more)" if len(found) > 1 else ""
     kind = WORDS.get(first["kind"], "a secret")
     raise Refused(
-        f"The {what} has {kind} in its {field.split('.')[-1]}{line}{more}, so nothing was {verb}. "
-        + _after(verb)
+        f"The {what} has {kind} in {_where(field)}{line}{more}, so nothing was {verb}. " + _after(verb)
     )
 
 

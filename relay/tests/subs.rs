@@ -1232,3 +1232,495 @@ async fn a_closed_event_never_names_a_question_from_before_the_subscriber() {
         "the older question is never named: {v}"
     );
 }
+
+// ---------- format 2: reduced orch.msg/2 items and their state (message-standard.md §12.7, ORCH-2831) ----------
+
+mod v2 {
+    use super::*;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
+    use ed25519_dalek::{Signer, SigningKey};
+    use futures_util::StreamExt;
+    use orch_relay::msgsig;
+
+    const AT: &str = "2026-12-02T09:00:00Z";
+    const CONV: &str = "c_secondserver0001";
+
+    fn msg(from: &str, to: &str, kind: &str, subtype: &str, extra: Value) -> Value {
+        let mut m = json!({"schema": "orch.msg/2", "id": mid(), "from": from, "to": to, "chat": CONV,
+            "created_at": AT, "kind": kind, "subtype": subtype,
+            "ticket": {"id": "t_nm391q", "key": "ORCH-2535", "owner": from}});
+        for (k, v) in extra.as_object().unwrap() {
+            m[k] = v.clone();
+        }
+        m
+    }
+
+    fn note(w: &Ws, subtype: &str) -> Value {
+        let mut m = msg(
+            &w.id,
+            "person",
+            "message",
+            subtype,
+            json!({"summary": format!("A {subtype}"), "details": "- the long part with ORCH-2509"}),
+        );
+        if subtype == "update" {
+            m["body"] = json!({"update": {"kind": "working"}});
+        }
+        m
+    }
+
+    fn request(w: &Ws) -> Value {
+        msg(
+            &w.id,
+            "person",
+            "request",
+            "question",
+            json!({"summary": "Plan ready. Start work?", "seq": 1,
+            "request": {"options": [{"id": "start", "label": "Start work"}, {"id": "change", "label": "Change"}],
+                "respondents": ["human:owner"], "question_id": "q1"}}),
+        )
+    }
+
+    async fn post(t: &T, w: &Ws, m: &Value) {
+        let (s, v) = t.call(w, "POST", "/v1/messages", Some(m.clone())).await;
+        assert_eq!(s, 201, "{v}");
+    }
+
+    async fn sub2(t: &T, ws: &[&Ws], kinds: Value) -> Sub {
+        let ids: Vec<&str> = ws.iter().map(|w| w.id.as_str()).collect();
+        add_sub(
+            t,
+            json!({"name": "Bot", "workspaces": ids, "kinds": kinds, "format": 2}),
+        )
+        .await
+    }
+
+    fn id(m: &Value) -> String {
+        m["id"].as_str().unwrap().to_string()
+    }
+
+    /// A browser with its own key (relay-api.md "Relay fan-out").
+    async fn browser(t: &T, w: &Ws) -> (String, String, SigningKey) {
+        let (s, v) = t
+            .admin_json(
+                "POST",
+                "/admin/api/phones",
+                Some(json!({"name": "My browser", "kind": "browser", "workspaces": [w.id]})),
+            )
+            .await;
+        assert_eq!(s, 201, "{v}");
+        let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
+        let sk = SigningKey::from_bytes(&[7; 32]);
+        let r = t
+            .http
+            .post(format!("{}/v1/phone/pair", t.base))
+            .json(&json!({"code": code, "name": "dev",
+                "public_key": URL_SAFE_NO_PAD.encode(sk.verifying_key().to_bytes())}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 201);
+        let v: Value = r.json().await.unwrap();
+        (
+            v["phone_id"].as_str().unwrap().into(),
+            v["token"].as_str().unwrap().into(),
+            sk,
+        )
+    }
+
+    async fn browser_answers(t: &T, d: &(String, String, SigningKey), w: &Ws, q: &Value) {
+        let m = json!({"schema": "orch.msg/2", "id": mid(), "from": d.0, "to": w.id, "chat": CONV,
+            "created_at": AT, "kind": "message", "subtype": "answer", "reply_to": q["id"], "summary": "Start work",
+            "answer": {"option": "start", "label": "Start work",
+                "client_id": "11111111-1111-4111-8111-111111111111"}});
+        let signed = serde_json::to_vec(&m).unwrap();
+        let sig = d.2.sign(&msgsig::signature_input("msg", &signed));
+        let mut body = m.clone();
+        body["envelope"] = json!({"sig_v": 1, "key_id": msgsig::key_id(&d.2.verifying_key().to_bytes()),
+            "signed": URL_SAFE_NO_PAD.encode(&signed), "sig": URL_SAFE_NO_PAD.encode(sig.to_bytes())});
+        let (s, v) = t
+            .phone(
+                &(d.0.clone(), d.1.clone()),
+                "POST",
+                "/v1/feed/messages",
+                Some(body),
+            )
+            .await;
+        assert_eq!(s, 201, "{v}");
+    }
+
+    #[tokio::test]
+    async fn every_item_to_the_person_reduced_only_in_scope_and_by_switch() {
+        let t = start().await;
+        let (a, b, c) = (
+            t.add_ws("Orch Dev").await,
+            t.add_ws("Fernscout").await,
+            t.add_ws("Other").await,
+        );
+        // default switches: Questions and Results on, Updates off
+        let s = add_sub(
+            &t,
+            json!({"name": "Bot", "workspaces": [a.id], "format": 2}),
+        )
+        .await;
+        let old = add_sub(&t, json!({"name": "Old", "workspaces": [a.id]})).await;
+        let n = note(&a, "note");
+        let q = request(&a);
+        let u = note(&a, "update");
+        let r = note(&a, "result");
+        for m in [&n, &q, &u, &r] {
+            post(&t, &a, m).await;
+        }
+        post(&t, &b, &note(&b, "note")).await; // not in scope
+                                               // workspace to workspace: never an event
+        t.rules(json!([rule(&a, &c, [true, false, false, false])]))
+            .await;
+        let (st, v) = t
+            .call(
+                &c,
+                "PATCH",
+                "/v1/me",
+                Some(json!({"msg": {"versions": [1, 2], "actions": ["message"]}})),
+            )
+            .await;
+        assert_eq!(st, 200, "{v}");
+        let mut ww = note(&a, "note");
+        ww["to"] = c.id.clone().into();
+        post(&t, &a, &ww).await;
+        // an old v1 text to the phones is not a format 2 event
+        update(&t, &a, "result", "v1 done").await;
+        let (st, v) = events(&t, &s, "").await;
+        assert_eq!(st, 200, "{v}");
+        assert_eq!(
+            ids(&v),
+            vec![id(&n), id(&q), id(&r)],
+            "no update with Updates off"
+        );
+        let items = v["items"].as_array().unwrap();
+        let e = &items[0];
+        assert_eq!(e["workspace"], json!({"id": a.id, "name": "Orch Dev"}));
+        assert_eq!(e["message"]["summary"], "A note");
+        assert_eq!(e["message"]["via"]["by"], "workspace");
+        assert_eq!(e["message"]["ticket"]["key"], "ORCH-2535");
+        assert!(e["message"].get("details").is_none(), "never details: {e}");
+        assert!(
+            e.get("type").is_none() && e.get("v").is_none(),
+            "no v1 fields: {e}"
+        );
+        let qe = &items[1]["message"];
+        assert_eq!(qe["kind"], "request");
+        assert!(qe.get("request").is_none(), "never the options: {qe}");
+        // the old format still sees only the v1 event
+        let (_, v) = events(&t, &old, "").await;
+        assert_eq!(v["items"].as_array().unwrap().len(), 1);
+        assert_eq!(v["items"][0]["type"], "update");
+        // Updates on (edit applies at once), Results off
+        let (st, _) = t
+            .admin_json(
+                "PATCH",
+                &format!("/admin/api/subscribers/{}", s.id),
+                Some(json!({"kinds": {"updates": true, "results": false}})),
+            )
+            .await;
+        assert_eq!(st, 200);
+        assert_eq!(
+            ids(&events(&t, &s, "").await.1),
+            vec![id(&n), id(&q), id(&u)]
+        );
+    }
+
+    #[tokio::test]
+    async fn state_events_value_line_relay_field_read_and_ticket_light_never_a_grant() {
+        let t = start().await;
+        let a = t.add_ws("Orch Dev").await;
+        let s = sub2(&t, &[&a], json!({"updates": true})).await;
+        let q = request(&a);
+        post(&t, &a, &q).await;
+        let d = browser(&t, &a).await;
+        browser_answers(&t, &d, &a, &q).await;
+        // the dashboard's read mark and the ticket's light
+        let rd = msg(
+            &a.id,
+            "person",
+            "state",
+            "read",
+            json!({"state": {"reader": "human:workspace", "read_up_to": 1, "at": AT}}),
+        );
+        let mut rd = rd;
+        rd.as_object_mut().unwrap().remove("ticket");
+        post(&t, &a, &rd).await;
+        let tk = msg(
+            &a.id,
+            "person",
+            "state",
+            "ticket",
+            json!({"state": {"ticket_view": {"title": "Test the second server", "status": "active",
+                "summary": "secret plan", "done": 1, "total": 3, "checklist": [{"text": "secret step", "done": true}],
+                "history_tail": [], "attachments": [], "running": true}, "rev": 4, "at": AT}}),
+        );
+        post(&t, &a, &tk).await;
+        // an Always is never told to another system
+        let mut gr = msg(
+            &a.id,
+            "person",
+            "state",
+            "grant",
+            json!({"state": {"grant": {"id": "g_0000000000000001", "sender": a.id, "receiver": a.id,
+                "action": "start_ticket", "scope": {"of": "chat", "chat": CONV}, "created_by": "human:Severin",
+                "created_at": AT}, "at": AT}}),
+        );
+        gr.as_object_mut().unwrap().remove("ticket");
+        post(&t, &a, &gr).await;
+        let (st, v) = events(&t, &s, "").await;
+        assert_eq!(st, 200, "{v}");
+        let items = v["items"].as_array().unwrap();
+        let kinds: Vec<String> = items
+            .iter()
+            .map(|e| {
+                format!(
+                    "{}:{}",
+                    e["message"]["kind"].as_str().unwrap(),
+                    e["message"]["subtype"].as_str().unwrap()
+                )
+            })
+            .collect();
+        // the browser's own answer goes to the workspace, not to the person: only its settled state shows
+        assert_eq!(
+            kinds,
+            [
+                "request:question",
+                "state:item",
+                "state:read",
+                "state:ticket"
+            ]
+        );
+        let se = &items[1]["message"];
+        assert_eq!(se["from"], a.id, "the owner's item");
+        assert_eq!(se["state"]["value"], "answered");
+        assert_eq!(se["state"]["where"], "browser");
+        assert_eq!(se["state"]["of"], q["id"]);
+        assert_eq!(se["relay"]["settled"], true);
+        assert!(se["state"].get("by").is_none(), "never who: {se}");
+        let re = &items[2]["message"]["state"];
+        assert_eq!(re["read_up_to"], 1);
+        let te = &items[3]["message"]["state"];
+        assert_eq!(
+            te["ticket_view"],
+            json!({"title": "Test the second server", "status": "active"})
+        );
+        // Questions off: the request and its state go; the read mark stays
+        t.admin_json(
+            "PATCH",
+            &format!("/admin/api/subscribers/{}", s.id),
+            Some(json!({"kinds": {"questions": false, "updates": false}})),
+        )
+        .await;
+        let (_, v) = events(&t, &s, "").await;
+        let left: Vec<String> = v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["message"]["subtype"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(left, ["read"]);
+    }
+
+    #[tokio::test]
+    async fn a_group_chat_item_reaches_the_subscribers_of_every_member() {
+        let t = start().await;
+        let a = t.add_ws("Orch Dev").await;
+        let b = t.add_ws("Management").await;
+        t.rules(json!([
+            rule(&a, &b, [true, false, false, false]),
+            rule(&b, &a, [true, false, false, false])
+        ]))
+        .await;
+        let chat = orch_relay::fanout::ms_chat_id(&a.id, "t_nm391q");
+        let (st, v) = t
+            .call(
+                &a,
+                "PUT",
+                &format!("/v1/chats/{chat}"),
+                Some(json!({"ticket": "t_nm391q", "members": [a.id, b.id]})),
+            )
+            .await;
+        assert_eq!(st, 200, "{v}");
+        let sb = sub2(&t, &[&b], json!({})).await;
+        let mut m = note(&a, "note");
+        m["to"] = chat.clone().into();
+        m["chat"] = chat.clone().into();
+        m["seq"] = 1.into();
+        post(&t, &a, &m).await;
+        let (_, v) = events(&t, &sb, "").await;
+        assert_eq!(ids(&v), vec![id(&m)]);
+        assert_eq!(
+            v["items"][0]["workspace"]["name"], "Orch Dev",
+            "the sender's name"
+        );
+        assert_eq!(v["items"][0]["message"]["to"], chat);
+    }
+
+    #[tokio::test]
+    async fn stream_names_events_msg_and_resumes_with_last_event_id() {
+        let t = start().await;
+        let a = t.add_ws("Orch Dev").await;
+        let s = sub2(&t, &[&a], json!({})).await;
+        let first = note(&a, "note");
+        post(&t, &a, &first).await;
+        let second = note(&a, "result");
+        post(&t, &a, &second).await;
+        let r = t
+            .http
+            .get(format!("{}/v1/sub/{}/stream", t.base, s.token))
+            .header("last-event-id", id(&first))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        let mut body = r.bytes_stream();
+        let mut buf = String::new();
+        let block = loop {
+            if let Some(end) = buf.find("\n\n") {
+                let b: String = buf.drain(..end + 2).collect();
+                if b.contains("data:") {
+                    break b;
+                }
+                continue;
+            }
+            let chunk = tokio::time::timeout(std::time::Duration::from_secs(5), body.next())
+                .await
+                .expect("an event within 5 s")
+                .unwrap()
+                .unwrap();
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+        };
+        assert!(block.contains("event: msg"), "{block}");
+        assert!(
+            block.contains(&format!("id: {}", id(&second))),
+            "resumed after the first: {block}"
+        );
+    }
+
+    type Sent = (Vec<(String, String)>, Vec<u8>);
+
+    #[derive(Default)]
+    struct Catch(Mutex<Vec<Sent>>);
+
+    #[async_trait::async_trait]
+    impl Deliver for Catch {
+        async fn post(&self, _url: &str, h: Vec<(&'static str, String)>, body: Vec<u8>) -> Outcome {
+            let h = h.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+            self.0.lock().unwrap().push((h, body));
+            Outcome {
+                status: Some(200),
+                detail: String::new(),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn push_sends_the_same_event_signed_with_hmac() {
+        let t = start().await;
+        let a = t.add_ws("Orch Dev").await;
+        let got = Arc::new(Catch::default());
+        t.app.subs.set_deliver(got.clone());
+        let s = add_sub(
+            &t,
+            json!({"name": "Hook", "workspaces": [a.id], "format": 2,
+                "push_url": "https://hooks.example.com/orch"}),
+        )
+        .await;
+        let n = note(&a, "note");
+        post(&t, &a, &n).await;
+        orch_relay::subs_push::round(&t.app, &s.id).await;
+        let sent = got.0.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1);
+        let (h, body) = &sent[0];
+        let e: Value = serde_json::from_slice(body).unwrap();
+        assert_eq!(e["id"], n["id"]);
+        assert_eq!(e["message"]["summary"], "A note");
+        assert!(e["message"].get("details").is_none());
+        let ts: i64 = header(h, "x-orch-timestamp").parse().unwrap();
+        assert_eq!(
+            header(h, "x-orch-signature"),
+            subs_push::sign(s.secret.as_deref().unwrap(), ts, body)
+        );
+        assert_eq!(header(h, "x-orch-event-id"), id(&n));
+    }
+
+    #[tokio::test]
+    async fn format_is_checked_shown_and_switchable_and_files_stay_closed() {
+        let t = start().await;
+        let a = t.add_ws("Orch Dev").await;
+        for bad in [json!(3), json!("2"), json!(true)] {
+            let (st, v) = t
+                .admin_json(
+                    "POST",
+                    "/admin/api/subscribers",
+                    Some(json!({"name": "Bot", "workspaces": [a.id], "format": bad})),
+                )
+                .await;
+            assert_eq!(st, 422, "{v}");
+        }
+        let s = add_sub(&t, json!({"name": "Bot", "workspaces": [a.id]})).await;
+        let (_, list) = t.admin_json("GET", "/admin/api/subscribers", None).await;
+        assert_eq!(
+            list["items"][0]["format"], 1,
+            "old format until the cut-over"
+        );
+        let n = note(&a, "note");
+        post(&t, &a, &n).await;
+        assert!(ids(&events(&t, &s, "").await.1).is_empty());
+        let (st, v) = t
+            .admin_json(
+                "PATCH",
+                &format!("/admin/api/subscribers/{}", s.id),
+                Some(json!({"format": 2, "kinds": {"files": true}, "can_download": true})),
+            )
+            .await;
+        assert_eq!(st, 200, "{v}");
+        assert_eq!(v["subscriber"]["format"], 2);
+        assert_eq!(ids(&events(&t, &s, "").await.1), vec![id(&n)]);
+        let (st, _) = get(&t, &format!("/v1/sub/{}/files/b_0000000000000001", s.token)).await;
+        assert_eq!(st, 404, "format 2 events carry no files");
+    }
+}
+
+#[tokio::test]
+async fn v2_state_of_an_item_from_before_the_subscriber_is_not_an_event() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let q = json!({"schema": "orch.msg/2", "id": mid(), "from": a.id, "to": "person", "chat": "c_secondserver0001",
+        "created_at": "2026-12-02T09:00:00Z", "kind": "request", "subtype": "question", "seq": 1,
+        "ticket": {"id": "t_nm391q", "key": "ORCH-2535", "owner": a.id},
+        "summary": "Plan ready. Start work?", "request": {"options": [{"id": "start", "label": "Start work"}, {"id": "change", "label": "Change"}],
+            "respondents": ["human:owner"], "question_id": "q1"}});
+    assert_eq!(
+        t.call(&a, "POST", "/v1/messages", Some(q.clone())).await.0,
+        201
+    );
+    // the subscriber is made later (its creation time is in whole seconds: move the question back)
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE messages SET stored_at=stored_at-10 WHERE id=?1",
+            [q["id"].as_str().unwrap()],
+        )
+        .unwrap();
+    let s = add_sub(
+        &t,
+        json!({"name": "Bot", "workspaces": [a.id], "format": 2}),
+    )
+    .await;
+    let st = json!({"schema": "orch.msg/2", "id": mid(), "from": a.id, "to": "person", "chat": "c_secondserver0001",
+        "created_at": "2026-12-02T09:00:00Z", "kind": "state", "subtype": "item", "reply_to": q["id"],
+        "state": {"of": q["id"], "value": "expired", "where": "workspace", "by": "human:workspace", "rev": 1,
+            "at": "2026-12-02T09:00:00Z"}});
+    let (code, v) = t.call(&a, "POST", "/v1/messages", Some(st)).await;
+    assert_eq!(code, 201, "{v}");
+    let (_, v) = events(&t, &s, "").await;
+    assert!(ids(&v).is_empty(), "{v}");
+}

@@ -354,17 +354,17 @@ def flow_d(e):
     writes Management from the phone and gets the helper's answer; a topic from the phone becomes a ticket whose
     task Management hands to Fernscout; the person answers a question on the phone; the result of the handed-over
     task comes back and the ticket's result shows on the phone."""
-    from scenarios_people import _pair
-    from scenarios_phone_v3 import listing, ph_call, send
+    from scenarios_fanout import device, feed_texts
+    from scenarios_phone_v3 import send
 
     n = net(e)
     i = n.ids
-    ph = _pair(e, i[M], "Owner iPhone")
-    e.orch(M, "relay", "refresh")
+    dev = device(e, M, i[M], "Owner iPhone")  # since the cut-over (ORCH-2836) the phone reads the one feed
+    ph = (dev.id, dev.token)
 
     def texts(tid=None):
-        return [(x["message"].get("ticket"), x["message"]["body"].get("text"), (x["message"]["body"].get("update") or {}).get("kind"))
-                for x in listing(e, ph, limit=100)["items"] if x["message"]["from"] == i[M] and (tid is None or x["message"].get("ticket") == tid)]
+        return [(x["ticket"], x["text"], x["update"]) for x in feed_texts(dev)
+                if x["from"] == i[M] and (tid is None or x["ticket"] == tid)]
 
     check(send(e, ph, i[M], text="D1 are you there?", general=True).status == 201, "phone text to Management")
     n.tick(M)
@@ -381,10 +381,9 @@ def flow_d(e):
     mid, ft = _hand_over(n, t, "D make the plant list", "List the plants")
     e.orch(M, "ask", t, "D3 send the list to the team too?", "--option", "Yes", "--option", "No", "--recommend", "Yes",
            "--phone", by="agent:e2e")
-    qs = [q for q in ph_call(e, ph, "GET", "/v1/phone/questions").json()["items"] if q["message"].get("ticket") == t]
-    check(len(qs) == 1, f"the question is not on the phone: {qs}")
-    a = ph_call(e, ph, "POST", "/v1/phone/answer", {"question_message_id": qs[0]["message"]["id"], "answer": "Yes"})
-    check(a.status == 201, f"the phone's answer: {a}")
+    req = _request_on(dev, t, "D3")
+    a = _answer_on(dev, req, "Yes", i[M])
+    check(a.status in (200, 201), f"the phone's answer: {a}")
     n.tick(F)  # Fernscout tells its result
     n.tick(M)  # the answer and the result arrive; Management's helper goes on
     mt = n.ticket(M, t)
@@ -404,16 +403,16 @@ def flow_d(e):
 @scenario("MSG-E", local_only=True)
 def flow_e(e):
     """E. People: two people in Fernscout, Lea with a phone and a tablet, Max with a phone. Lea's text is
-    answered on Lea's devices only, with her question (ORCH-2551: the helper's one way to answer in Chat,
+    answered to the person (every device of the workspace, D3), with her question (ORCH-2551: the helper's one way to answer in Chat,
     orch chat reply); a question on a task from Management is refused from Lea (she may only write) and
     counts from Max (he may decide); the task then finishes and its result goes back to Management."""
-    from scenarios_people import _pair
-    from scenarios_phone_v3 import listing, ph_call, send
+    from scenarios_fanout import device, feed_texts
+    from scenarios_phone_v3 import send
 
     n = net(e)
     i = n.ids
-    lea, mx, tab = _pair(e, i[F], "Lea phone"), _pair(e, i[F], "Max phone"), _pair(e, i[F], "Lea tablet")
-    e.orch(F, "relay", "refresh")
+    devs = {k: device(e, F, i[F], k) for k in ("Lea phone", "Max phone", "Lea tablet")}
+    lea, mx, tab = ((devs[k].id, devs[k].token) for k in ("Lea phone", "Max phone", "Lea tablet"))
     e.person(F, "people", "on", "--name", "Sev")
     e.person(F, "people", "add", "Lea")
     e.person(F, "people", "add", "Max", "--rights", "write,decide")
@@ -423,13 +422,13 @@ def flow_e(e):
     people = {p["name"]: p["id"] for p in json.loads((e.ws(F) / ".orch/local/people.json").read_text())["people"]}
 
     def texts(ph):
-        return [str(x["message"]["body"].get("text")) for x in listing(e, ph, limit=100)["items"]]
+        return [x["text"] for x in feed_texts(next(d for d in devs.values() if d.id == ph[0]))]
 
     check(send(e, lea, i[F], text="E1 Lea here: how many plants are checked?", general=True).status == 201, "Lea's text")
     n.tick(F)
     check(any(x.startswith("Answer from Fernscout") and "E1 Lea here" in x for x in texts(lea)),
           f"Lea did not get the answer on her phone: {texts(lea)[:5]}")
-    check(not any("E1 Lea here" in x for x in texts(mx)), f"the answer to Lea reached Max's phone: {texts(mx)[:5]}")
+    # D3 (message-standard.md §12.1): the answer goes once, to the person: every device of the workspace has it
     # ORCH-2551: the helper answered with the one line its prompt names, and orch sent it to Lea alone; her
     # other device gets the answer with the question it answers
     said = [ln for ln in n.log(F, "prompt") if "E1 Lea here" in ln]
@@ -445,18 +444,13 @@ def flow_e(e):
     e.orch(F, "ask", fid, "E2 include the sick plants?", "--option", "Yes", "--option", "No", "--recommend", "Yes",
            "--phone", by="agent:e2e")
 
-    def card(ph):
-        qs = [q for q in ph_call(e, ph, "GET", "/v1/phone/questions").json()["items"] if q["message"].get("ticket") == fid]
-        check(qs, f"the question is not on the phone {ph[0]}")
-        return qs[0]["message"]["id"]
-
-    check(ph_call(e, lea, "POST", "/v1/phone/answer", {"question_message_id": card(lea), "answer": "No"}).status == 201,
-          "the relay takes Lea's answer (the workspace decides)")
+    lea_d, mx_d = devs["Lea phone"], devs["Max phone"]
+    a = _answer_on(lea_d, _request_on(lea_d, fid, "E2"), "No", i[F])
     n.tick(F)
     q = [x for x in n.ticket(F, fid)["questions"] if x["text"].startswith("E2")][0]
-    check(q.get("answer") is None, f"Lea may only write, but her answer was taken: {q}")
-    check(ph_call(e, mx, "POST", "/v1/phone/answer", {"question_message_id": card(mx), "answer": "Yes"}).status == 201,
-          "Max's answer")
+    check(q.get("answer") is None, f"Lea may only write, but her answer was taken ({a}): {q}")
+    a = _answer_on(mx_d, _request_on(mx_d, fid, "E2"), "Yes", i[F])
+    check(a.status in (200, 201), f"Max's answer: {a}")
     n.tick(F)
     q = [x for x in n.ticket(F, fid)["questions"] if x["text"].startswith("E2")][0]
     check((q.get("answer"), q.get("answered_by"), q.get("via")) == ("Yes", "human:" + people["Max"], "phone"),
@@ -466,7 +460,7 @@ def flow_e(e):
     n.tick(M)
     check(any(h.startswith("Message from Fernscout: Finished: E write the plant report") for h in _hist(n.ticket(M, t))),
           f"the result did not go back to Management: {_hist(n.ticket(M, t))[-5:]}")
-    return "Lea's text answered on her devices only, with the question; her answer refused, Max's counts; the result went back to Management"
+    return "Lea's text answered to the person (all devices, D3), with the question; her answer refused, Max's counts; the result went back to Management"
 
 
 @scenario("MSG-F", local_only=True)
@@ -644,6 +638,25 @@ def flow_g(e):
     return "text, answer, file, hand-over, result text and result file on both sides, in order, each with what happened to it" + notes
 
 
+def _request_on(dev, tid: str, starts: str) -> dict:
+    """The request item of a question (its text starts with `starts`) on ticket `tid` in a device's feed."""
+    got: list = []
+
+    def find():
+        got[:] = [m for m in dev.feed() if m.get("kind") == "request" and str(m.get("summary", "")).startswith(starts)
+                  and ((m.get("ticket") or {}).get("id") if isinstance(m.get("ticket"), dict) else m.get("ticket")) == tid]
+        return bool(got)
+
+    check(wait_for(find, 20, 0.5), f"the question {starts!r} is not in {dev.name}'s feed")
+    return got[-1]
+
+
+def _answer_on(dev, req: dict, label: str, ws_id: str):
+    """The device answers with the option labelled `label`, with its own device key (§12.3)."""
+    opt = next(o for o in req["request"]["options"] if o.get("label") == label)
+    return dev.answer(req, opt["id"], label, ws_id)
+
+
 def _phone_command(ph: tuple, to: str, sub: str, title: str, task: str, chat: str) -> dict:
     """One orch.msg/2 command as a phone sends it (message-standard.md 5.3: the hash binds the Allow)."""
     import hashlib
@@ -668,32 +681,23 @@ def flow_h(e):
     (Personal, not Fernscout: flow E turns Fernscout's people list on, which this phone is not part of.)"""
     import uuid
 
-    from scenarios_people import _pair
-    from scenarios_phone_v3 import ph_call
+    from scenarios_fanout import device
 
     n = net(e)
     i = n.ids
-    ph = _pair(e, i[P], "Personal iPhone")
-    r = ph_call(e, ph, "PATCH", "/v1/phone/settings", {"msg": {"versions": [1, 2]}})
-    check(r.status == 200 and r.json()["msg"]["versions"] == [1, 2], f"the phone could not say what it reads: {r}")
-    e.orch(P, "relay", "refresh")
+    dev = device(e, P, i[P], "Personal iPhone")  # the one feed and device-key writes (§12, cut-over ORCH-2836)
+    ph = (dev.id, dev.token)
     chat = "c_" + uuid.uuid4().hex[:16]
-    seen: dict = {"after": None, "items": []}
-
-    def feed() -> list[dict]:
-        """Everything in the phone's list so far, oldest first (it keeps its place between calls)."""
-        while True:
-            path = "/v1/phone/items" + (f"?after={seen['after']}" if seen["after"] else "")
-            got = ph_call(e, ph, "GET", path)
-            check(got.status == 200, f"the phone's list: {got}")
-            j = got.json()
-            seen["items"] += [x["message"] for x in j["items"]]
-            seen["after"] = j["next"] or seen["after"]
-            if not j["more"]:
-                return seen["items"]
+    feed = dev.feed
 
     def states(mid: str) -> list[str]:
-        return [m["state"]["value"] for m in feed() if m["kind"] == "state" and m["subtype"] == "item" and m["state"]["of"] == mid]
+        """The values the phone shows in turn: the relay settles first and the owner confirms the same value
+        (§12.3), which shows once."""
+        out: list[str] = []
+        for m in feed():
+            if m["kind"] == "state" and m["subtype"] == "item" and m["state"]["of"] == mid and out[-1:] != [m["state"]["value"]]:
+                out.append(m["state"]["value"])
+        return out
 
     def grants() -> list[dict]:
         """Every Always the workspace told this phone about (not the phone's own Take back request)."""
@@ -703,7 +707,7 @@ def flow_h(e):
         cmd = _phone_command(ph, i[P], "start_ticket", title, f"Do this for the owner: {title}", chat)
         sent = None
         for _ in range(4):  # Personal tells the relay what it takes with its first pulls after the phone paired
-            sent = ph_call(e, ph, "POST", "/v1/phone/messages", cmd)
+            sent = dev.write(cmd)
             if sent.status != 422:
                 break
             n.tick(P)
@@ -715,8 +719,12 @@ def flow_h(e):
              "created_at": "2026-12-01T09:01:00Z", "kind": "message", "subtype": "decision", "reply_to": cmd["id"],
              "summary": "Decided on the phone",
              "decision": {"choice": choice, "params_sha256": cmd["command"]["params_sha256"], "client_id": str(uuid.uuid4())}}
-        got = ph_call(e, ph, "POST", "/v1/phone/messages", d)
-        check(got.status == 201, f"the phone's decision ({choice}): {got}")
+        if choice == "always":  # the Always names its scope before the tap (§5.5), as the apps build it
+            d["decision"]["grant"] = {"id": "g_" + uuid.uuid4().hex[:14], "sender": ph[0], "receiver": i[P],
+                                      "action": cmd["subtype"], "scope": {"of": "chat", "chat": chat},
+                                      "created_at": "2026-12-01T09:01:00Z", "created_by": "human:" + ph[0]}
+        got = dev.write(d)
+        check(got.status in (200, 201), f"the phone's decision ({choice}): {got}")
 
     def ticket_of(cmd: dict) -> dict | None:
         got = [t for t in n.tickets(P) if ((t.get("ext") or {}).get("relay") or {}).get("message") == cmd["id"]]
@@ -756,7 +764,9 @@ def flow_h(e):
             n.tick(P)  # a pass tells the phones what the pass before did
             return "started" in states(cmd["id"])
 
-        check(wait_for(heard_start, 60, 1), f"the phone did not hear that it started: {states(cmd['id'])}")
+        check(wait_for(heard_start, 60, 1), f"the phone did not hear that {cmd['command']['title']} started: "
+              f"{states(cmd['id'])}; its ticket: {(ticket_of(cmd) or {}).get('status')}; "
+              f"{[(t['title'], t['status']) for t in n.tickets(P)][-4:]}")
         e.orch(P, "ticket", "status", ticket_of(cmd)["id"], "review", by="agent:e2e")
         n.tick(P)
         return states(cmd["id"])[-1:] == ["finished"]
@@ -781,10 +791,10 @@ def flow_h(e):
     tb = {"schema": "orch.msg/2", "id": "m_" + uuid.uuid4().hex[:16], "from": ph[0], "to": i[P], "chat": chat,
           "created_at": "2026-12-01T10:00:00Z", "kind": "state", "subtype": "grant",
           "state": {"grant": back, "at": "2026-12-01T10:00:00Z"}}
-    got = ph_call(e, ph, "POST", "/v1/phone/messages", tb)
+    got = dev.write(tb)
     check(got.status == 201, f"Take back from the phone: {got}")
     forged = dict(tb, id="m_" + uuid.uuid4().hex[:16], state={"grant": dict(back, id="g_" + "0" * 16), "at": "2026-12-01T10:00:00Z"})
-    check(ph_call(e, ph, "POST", "/v1/phone/messages", forged).status == 403, "the relay took a Take back for an Always that is not there")
+    check(dev.write(forged).status == 403, "the relay took a Take back for an Always that is not there")
     n.tick(P)
     n.tick(P)
     ended = [g for g in grants() if g.get("taken_back_at")]

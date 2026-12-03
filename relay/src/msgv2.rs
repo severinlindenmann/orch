@@ -1288,7 +1288,7 @@ pub fn clear_caps(c: &Connection, addr: &str) -> rusqlite::Result<()> {
 
 /// The grants a workspace told its phones about (`state` `grant`, §6.5): the relay's record of "a grant on
 /// record". A phone may ask to take back only one of these (ORCH-2622).
-fn note_grant(c: &Connection, m: &Value) -> rusqlite::Result<()> {
+pub fn note_grant(c: &Connection, m: &Value) -> rusqlite::Result<()> {
     let g = &m["state"]["grant"];
     c.execute(
         "INSERT INTO msg_grants(id,receiver,sender,taken_back,at) VALUES(?1,?2,?3,?4,?5)
@@ -1386,7 +1386,10 @@ pub fn storage_row(m: &Value) -> Value {
 /// receipts, and anything not sent to a phone.
 pub fn push_form(m: &Value) -> Option<Value> {
     let to = s(m, "to");
-    if to != "phones" && !valid_id(to, "ph_", 10) {
+    // §12.1: an item to `person` or a chat reaches the person's devices: pushed to every phone that reaches the
+    // sending workspace (`phones` in phone::push_message)
+    let fanned = to == "person" || crate::fanout::is_chat(to);
+    if !fanned && to != "phones" && !valid_id(to, "ph_", 10) {
         return None;
     }
     let typ = match (s(m, "kind"), s(m, "subtype")) {
@@ -1401,7 +1404,8 @@ pub fn push_form(m: &Value) -> Option<Value> {
             body[k] = v.clone();
         }
     }
-    let mut q = json!({"id": m["id"], "from": m["from"], "to": m["to"], "type": typ, "body": body});
+    let to = if fanned { "phones" } else { to };
+    let mut q = json!({"id": m["id"], "from": m["from"], "to": to, "type": typ, "body": body});
     if let Some(t) = m["ticket"]["id"].as_str() {
         q["ticket"] = t.into();
         q["key"] = m["ticket"]["key"].clone();
@@ -1610,7 +1614,7 @@ fn check_reply(c: &Connection, key: &Key, sender: &str, m: &Value) -> Res<()> {
 }
 
 /// Every relay blob a message carries must be one the sender uploaded, with the same size and hash (§4.5).
-fn check_attachments(c: &Connection, sender: &str, m: &Value) -> Res<()> {
+pub(crate) fn check_attachments(c: &Connection, sender: &str, m: &Value) -> Res<()> {
     for a in m["attachments"].as_array().into_iter().flatten() {
         let id = s(a, "id");
         if !id.starts_with("b_") {
@@ -1644,9 +1648,9 @@ fn check_attachments(c: &Connection, sender: &str, m: &Value) -> Res<()> {
 
 /// Shape, summary rule and byte limits (§3, §3.6, §4.1). The repairable words come first.
 pub fn check_shape(m: &Value) -> Res<()> {
-    if m.get("via").is_some() {
+    if m.get("via").is_some() || m.get("relay").is_some() {
         return Err(invalid(
-            "`via` is set only by the relay. Send the message without it.",
+            "`via` and `relay` are set only by the relay. Send the message without them.",
         ));
     }
     // the summary rule first: its words say how to repair the message (§4.1)
@@ -1679,6 +1683,13 @@ pub fn accept(c: &Connection, key: &Key, sender: &str, mut m: Value, via: Value)
         if !connected || store::ws_name(c, &to).is_none() {
             return Err(not_found(crate::rules::NO_REACHABLE));
         }
+    }
+    // ORCH-2798: nothing is stored for an unlinked workspace; a send to a phone that is gone names it (ORCH-2797)
+    if valid_id(&to, "ws_", 10) && crate::idle::unlinked(c, &to) {
+        return Err(not_allowed(crate::idle::unlinked_refusal(c, &to)));
+    }
+    if kind == "ws" && valid_id(&to, "ph_", 10) && !store::phone_reaches(c, &to, sender) {
+        return Err(not_allowed(crate::idle::phone_refusal(c, &to, sender)));
     }
     if kind == "ph" && !valid_id(&to, "ws_", 10) {
         return Err(not_allowed("A phone sends to a workspace on its list."));

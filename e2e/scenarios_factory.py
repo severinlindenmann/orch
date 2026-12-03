@@ -527,11 +527,16 @@ def _a22_body(e, H, M):
     # test 2: the other workspace's answer, planted on the ship stop's own question, never counts
     ship = fac("stop", order, data=json.dumps({"schema": "orch.factory.proposal/1", "kind": "stop", "stage": "ship",
                                                "items": [{"title": "Booking page, final version", "tag": "cant-undo"}]}))
-    H.o("answer", order, ship["question"], "Ship it", by="agent:Reports")
+    # Since the cut-over (ORCH-2836, D3) every question also goes to the person's devices, and an agent may not
+    # answer a question sent there: refused outright (stronger than an ignored answer). An older path that still
+    # takes the answer must have it ignored by the checks below.
+    rc, out, err = H.o("answer", order, ship["question"], "Ship it", by="agent:Reports", ok=False)
+    check(rc == 0 or (rc == 2 and "Only a human answers it" in (err or out)),
+          f"an agent's answer to the stop was neither taken nor refused as expected: exit {rc} {(err or out)[-200:]}")
     refused = fac("ship", order, ok=False)
     check("person" in refused.lower() or "ship it" in refused.lower(), f"ship was not refused for an agent's answer: {refused[:160]}")
     check(fac("next", order)["step"] != "ship", "an agent's answer to the stop counted as Ship it")
-    return "secret picture sent nothing; the ask sent 1 item + 1 picture + 1 question; the answer stayed on the ask; a planted stop answer was ignored; answering closed the ask"
+    return "secret picture sent nothing; the ask sent 1 item + 1 picture + 1 question; the answer stayed on the ask; a planted stop answer was refused or ignored; answering closed the ask"
 
 
 # ------------------------------------------------------------------------------------------------ A23

@@ -15,6 +15,9 @@ the rules, refusals and history lines are the CLI's own:
                name: what the credit skill calls it (never the key); the day: when its month starts again
     remove     <account>
     restore    <account>                                            a removed API credit or helper tool comes back
+    check      <account>                                            a model gateway: one tiny message through it
+    save       <e_ item> with --value=<revision>, the form on stdin  a model gateway's setup (gateway.save): the
+               dashboard's Save sends the token on stdin only, never in the argv, a log or an answer
     left       <account>:<value>                                   value: $74, 0 or none (what is left now)
     switching  on | off
     switcher   follow | take-over   (another workspace switches the accounts: follow it, or switch from here)
@@ -49,6 +52,7 @@ VERBS = (
     "remove",
     "left",
     "restore",
+    "check",
 )
 _ACC = r"a_[a-z0-9]{6}"
 _PERIOD = r"5h|week|month|until"
@@ -78,6 +82,7 @@ PATTERNS = {
     "remove": re.compile(rf"({_ACC})"),
     "left": re.compile(rf"({_ACC}):({_MONEY})"),
     "restore": re.compile(rf"({_ACC})"),
+    "check": re.compile(rf"({_ACC})"),
     "switcher": re.compile(r"(follow|take-over)"),
     "seen": re.compile(r"(all-at-limit|switch-failed):(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"),
     "share": re.compile(
@@ -129,8 +134,8 @@ def argv_for(root: Path, verb: str, target: str, by: str | None) -> list[str]:
         out += ["--limit", value] if value != "none" else []
         out += ["--resets", resets] if resets != "-" else []
         return [*out, *who]
-    if verb in ("remove", "restore"):
-        return [verb, g[0], *who]
+    if verb in ("remove", "restore", "check"):
+        return [verb, g[0], *who] if verb != "check" else ["check", g[0]]
     if verb == "left":
         return ["left", g[0], g[1], *who]
     if verb == "seen":

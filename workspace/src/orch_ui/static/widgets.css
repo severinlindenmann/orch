@@ -2631,6 +2631,25 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .b-me-name,.device-app .b-reach{display:none}
 }
 .device-app .b-progress{width:100%}
+/* Device page on the one feed (ORCH-2832, message-standard.md §12): the live connection in the top bar (.b-conn,
+   data-conn live|connecting|retry|busy), command cards (.x-decide: Allow once, No, More… with each Always scope
+   spelled out), Details folds, the task in full, "Read on the phone" under the last line another reader saw. */
+.device-app .b-conn{display:inline-flex;align-items:center;gap:var(--s2);font-size:12px;color:var(--text-muted);white-space:nowrap}
+.device-app .b-conn[data-conn=retry],.device-app .b-conn[data-conn=busy]{color:var(--warning)}
+.device-app .x-side{display:grid;justify-items:end;gap:var(--s1)}
+.device-app .x-pre{white-space:pre-wrap}
+.device-app .x-task{padding:var(--s3);background:var(--bg);border-radius:var(--radius)}
+.device-app .x-details>summary{width:fit-content}
+.device-app .x-details>p{margin-top:var(--s2)}
+.device-app .x-decide{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:flex-start}
+.device-app .x-more{flex-basis:100%}
+.device-app .x-more>summary{list-style:none;width:fit-content}
+.device-app .x-more>summary::-webkit-details-marker{display:none}
+.device-app .x-more-pop{display:grid;gap:var(--s2);margin-top:var(--s2)}
+.device-app .x-more-pop .btn{justify-content:flex-start;text-align:left;white-space:normal;height:auto}
+.device-app .x-read{display:flex;align-items:center;justify-content:flex-end;gap:var(--s1)}
+.device-app .x-chosen{display:flex;align-items:center;gap:var(--s2);font-weight:500}
+@media(max-width:720px){.device-app .x-decide>.btn{flex:1}}
 /* Add-on page visuals (ORCH-746, contract addon-view.schema.json "chart", "flow", table "filter"/"fold"/"compact"):
    a bar chart per day, work moving left to right through stages, table tabs by one column, one-line rows. Tokens only. */
 .blk-pair:has(>.blk-chart){grid-template-columns:repeat(2,minmax(0,1fr))}

@@ -43,9 +43,9 @@ from orch import (
     helptext,
     history,
     is_record_hook,
-    mobile_mode,
     net,
     nextstep,
+    onesend,
     ownerpick,
     people,
     refs,
@@ -308,6 +308,8 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
     extra = [f"Owner: {t['owner']}"] if t.get("owner") else []
     if tickets.priority(t) != "normal":
         extra.append(f"Priority: {tickets.priority(t)}")  # ORCH-813
+    if tickets.kept_open(t):
+        extra.append("Kept open")  # ORCH-2581
     if t.get("due"):
         extra.append(tickets.due_label(t["due"], t["status"]) or f"Due: {t['due']}")
     from orch import modelpick
@@ -666,7 +668,12 @@ def _leading_parsers(sub, common):
     x = sub.add_parser("init", parents=[common], help="set up this folder (safe to repeat)")
     x.add_argument("--yes", action="store_true", help="do not ask; take the first AI tool found")
     x.add_argument("--recommended", action="store_true", help="also turn on the recommended add-ons")
-    x.add_argument("--code", help="code for ticket keys, e.g. MEC gives MEC-1 (default: from the folder)")
+    x.add_argument(
+        "--code",
+        help="code for ticket keys: 2 to 4 letters or digits, e.g. MEC gives MEC-1 "
+        "(default: the first letters of the folder name's words, "
+        "or the first 3 characters of a one-word name; kunde-a gives KA)",
+    )
     x.add_argument(
         "--starter",
         action=argparse.BooleanOptionalAction,
@@ -758,7 +765,12 @@ def _ticket_parsers(sub, common):
     x = t.add_parser("tree", parents=[common], help="a ticket and its sub-tickets")
     x.add_argument("id")
     x = t.add_parser("list", parents=[common], help="the tickets that are not done")
-    x.add_argument("--status", choices=tickets.STATUSES, help="only tickets with this status")
+    x.add_argument(
+        "--status",
+        type=tickets.status_name,
+        choices=tickets.STATUSES,
+        help="only tickets with this status (Working = active, Backlog = open)",
+    )
     x.add_argument("--all", action="store_true", help="include done and dropped tickets")
     x.add_argument(
         "--ext",
@@ -783,7 +795,7 @@ def _ticket_parsers(sub, common):
     x.add_argument("id")
     x = t.add_parser("status", parents=[common], help="move a ticket to another status")
     x.add_argument("id")
-    x.add_argument("status", choices=tickets.STATUSES)
+    x.add_argument("status", type=tickets.status_name, choices=tickets.STATUSES, metavar="STATUS")
     x.add_argument(
         "--superseded-by",
         metavar="TICKET",
@@ -817,6 +829,11 @@ def _ticket_parsers(sub, common):
         choices=tickets.PRIORITIES,
         help="high tickets start before normal ones, low ones after (when helpers wait for a free slot)",
     )
+    x.add_argument(
+        "--keep-open",
+        choices=("yes", "no"),
+        help="yes: it stays open for good and shows under Ongoing on the Tickets page; no takes the mark off",
+    )
     x.add_argument("--if-revision", type=int, metavar="N", help="refused when the ticket changed meanwhile")
     x = t.add_parser("order", parents=[common], help="the order of the tickets in one board lane")
     x.add_argument("lane", help="the lane, e.g. todo or backlog")
@@ -826,7 +843,9 @@ def _ticket_parsers(sub, common):
     x.add_argument("field", metavar="ADDON.FIELD")
     x.add_argument("value", help="the new value (empty clears it)")
     x.add_argument("--if-revision", type=int, metavar="N", help="refused when the ticket changed meanwhile")
-    x = t.add_parser("summary", parents=[common], help="where things stand, one or two sentences")
+    x = t.add_parser(
+        "summary", parents=[common], help="where things stand, one or two sentences, at most 200 characters"
+    )
     x.add_argument("id")
     x.add_argument("text")
     x = t.add_parser("outcome", parents=[common], help="what changed and why, for the Notes page")
@@ -911,7 +930,7 @@ def _ticket_parsers(sub, common):
     x = t.add_parser(
         "attach",
         parents=[common],
-        help="keep a file (read from stdin) with the ticket: text, a picture, or a pptx, docx, xlsx or pdf",
+        help="keep a file (read from stdin) with the ticket: text, a picture, a PDF or an Office document",
     )
     x.add_argument("id")
     x.add_argument("--name", required=True, help="a name hint; orch picks the final name")
@@ -1642,10 +1661,11 @@ def run(args: argparse.Namespace) -> None:
             and args.release is None
             and args.human_review is None
             and args.priority is None
+            and args.keep_open is None
         ):
             raise Refused(
                 "Say what to change: --title, --owner, --due, --note, --done-when, --parent, --release, "
-                "--human-review or --priority."
+                "--human-review, --priority or --keep-open."
             )
         if args.human_review == "no":
             _person_only_review_off(args)
@@ -1663,6 +1683,10 @@ def run(args: argparse.Namespace) -> None:
                 args.if_revision = t.get("revision")  # our own write: the other changes follow it
         if args.priority is not None:
             t = tickets.set_priority(root, args.id, args.priority, by(), args.if_revision)
+            if args.if_revision is not None and t.get("revision") != args.if_revision:
+                args.if_revision = t.get("revision")  # our own write: the other changes follow it
+        if args.keep_open is not None:  # ORCH-2581
+            t = tickets.set_kept_open(root, args.id, args.keep_open == "yes", by(), args.if_revision)
             if args.if_revision is not None and t.get("revision") != args.if_revision:
                 args.if_revision = t.get("revision")  # our own write: the other changes follow it
         if args.title is not None or fields:
@@ -1784,7 +1808,8 @@ def run(args: argparse.Namespace) -> None:
         data = sys.stdin.buffer.read(tickets.ATTACH_MAX + 1)
         folder = tickets.FEEDBACK_DIR if args.feedback else None
         # ORCH-2437: the command line keeps the original a helper made (pptx, docx, xlsx, pdf), not only
-        # pictures of it; a person's feedback or request file from the page stays text, pictures and voice
+        # pictures of it; ORCH-2742: a person's request or feedback file from the page may be a PDF or an
+        # Office document too (the dashboard attaches through this command)
         r = tickets.attach(
             root,
             args.id,
@@ -1793,7 +1818,7 @@ def run(args: argparse.Namespace) -> None:
             by(),
             folder=folder,
             request=args.request,
-            originals=not (args.feedback or args.request),
+            originals=True,
         )
         _out(args, r, f"Attached {r['name']} ({tickets._size_text(r['size'])}): {r['path']}")
     elif cmd == "ticket" and sub == "artifacts-dir":
@@ -2031,10 +2056,15 @@ def run(args: argparse.Namespace) -> None:
         elif args.phone:
             lone = relay.no_phone(root, check=True)  # ORCH-2550: before the send, so its log says the same
             cli_clients.send_phone_question(root, t["id"], q, args.preview, args.scope)
-        elif mobile_mode.question_to_phone(root, t["id"], os.environ.get("ORCH_TICKET")):
-            # Mobile mode, or a ticket from the phone (or one its agent made): also to the phone
-            with contextlib.suppress(Refused):  # the question is saved either way
-                cli_clients.send_phone_question(root, t["id"], q)
+        elif onesend.relay_ready(root):
+            # D3 (ORCH-2833): every question goes to all the person's devices; no Mobile mode, no choice. A
+            # relay that does not answer costs `orch ask` a few seconds at most: the outbox sends it later
+            tok = relay._post_timeout.set(onesend.ASK_POST_TIMEOUT)
+            try:
+                with contextlib.suppress(Refused):  # the question is saved either way
+                    cli_clients.send_phone_question(root, t["id"], q)
+            finally:
+                relay._post_timeout.reset(tok)
         _out(
             args,
             q,

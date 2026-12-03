@@ -84,9 +84,19 @@ async fn admin_add_workspace_prompt_token_stored_hashed() {
     assert!(token.starts_with("orn_") && token.len() == 47);
     let p = v["prompt"].as_str().unwrap();
     assert!(p.contains("orch addon add relay --yes\n  orch relay connect"));
-    assert!(p.contains(&format!(
-        "orch relay connect https://relay.test --workspace {id} --token {token}"
-    )));
+    let connect = format!("orch relay connect https://relay.test --workspace {id}\n");
+    assert!(p.contains(&connect));
+    // ORCH-2748: the token is in the text, but never as an argument of a command line
+    assert!(p.contains(&format!("When it asks for the token, paste: {token}\n")));
+    assert!(!p.contains("--token") && !p.contains("-Token"));
+    // no suggested command holds the token, not even piped in (shell history, an agent's command log)
+    let with_token: Vec<&str> = p.lines().filter(|l| l.contains(token)).collect();
+    assert_eq!(
+        with_token,
+        [format!("When it asks for the token, paste: {token}")]
+    );
+    assert!(!p.contains("printf"));
+    assert!(p.contains("orch relay connect --paste < relay.txt"));
     assert!(p.contains("onboarding.sh") && p.contains("onboarding.ps1"));
     let hash: String = t
         .app
@@ -261,6 +271,11 @@ async fn admin_onboarding_scripts_are_served() {
         .await
         .unwrap();
     assert!(ps.contains("orch relay connect") && !ps.contains("__RELAY_URL__"));
+    // ORCH-2748: both scripts hand the token to orch on standard input, never as an argument
+    assert!(sh.contains("printf '%s\\n' \"$TOKEN\" | orch relay connect"));
+    assert!(!sh.contains("--token \"$TOKEN\""));
+    assert!(ps.contains("$Token | orch relay connect"));
+    assert!(!ps.contains("--token $Token"));
     assert!(ps.contains("orch addon add relay --yes"));
 }
 
@@ -925,4 +940,75 @@ async fn admin_phone_list_has_last_seen() {
         (json!(true), json!(true))
     );
     assert!(p["last_seen"].as_str().unwrap().contains('T'));
+}
+
+/// ORCH-2820: the admin lists show the orch version each workspace and phone last sent (`X-Orch-Version`);
+/// null before one was sent, an odd value is ignored and never fails the call, and a call without it keeps it.
+#[tokio::test]
+async fn admin_lists_show_client_orch_version() {
+    let t = start().await;
+    let w = t.add_ws("W").await;
+    let p = t.pair_phone(&[&w]).await;
+    let ws_ver = |l: &Value| {
+        l["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == w.id.as_str())
+            .unwrap()["orch_version"]
+            .clone()
+    };
+    let ph_ver = |l: &Value| {
+        l["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == p.0.as_str())
+            .unwrap()["orch_version"]
+            .clone()
+    };
+    let (_, l) = t.admin_json("GET", "/admin/api/workspaces", None).await;
+    assert_eq!(ws_ver(&l), Value::Null);
+    let (_, l) = t.admin_json("GET", "/admin/api/phones", None).await;
+    assert_eq!(ph_ver(&l), Value::Null);
+
+    let send = |hdr: (&'static str, String), ver: &'static str| {
+        t.http
+            .get(format!("{}/v1/inbox", t.base))
+            .header(hdr.0, hdr.1)
+            .header("X-Orch-Version", ver)
+    };
+    let ws_auth =
+        |r: reqwest::RequestBuilder| r.header("Authorization", format!("Bearer {}", w.token));
+    let r = ws_auth(send(("X-Orch-Workspace", w.id.clone()), "develop b2f532fb"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let r = t
+        .http
+        .get(format!("{}/v1/phone/settings", t.base))
+        .header("X-Orch-Phone", &p.0)
+        .header("Authorization", format!("Bearer {}", p.1))
+        .header("X-Orch-Version", "iOS 1.4 (212)")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let (_, l) = t.admin_json("GET", "/admin/api/workspaces", None).await;
+    assert_eq!(ws_ver(&l), "develop b2f532fb");
+    let (_, l) = t.admin_json("GET", "/admin/api/phones", None).await;
+    assert_eq!(ph_ver(&l), "iOS 1.4 (212)");
+
+    // too long: ignored, the call still works and the last good version stays
+    let long: &'static str = Box::leak("9".repeat(61).into_boxed_str());
+    let r = ws_auth(send(("X-Orch-Workspace", w.id.clone()), long))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    // no header: kept
+    assert_eq!(t.call(&w, "GET", "/v1/inbox", None).await.0, 200);
+    let (_, l) = t.admin_json("GET", "/admin/api/workspaces", None).await;
+    assert_eq!(ws_ver(&l), "develop b2f532fb");
 }

@@ -58,8 +58,11 @@ function setupWith(settings, extra = {}) {
 }
 test('file validation, first nonempty title, and base64 stripping', () => {
   const c = setup().c;
-  for (const ext of ['txt','md','csv','tsv','json','log','yml','yaml','toml','ini','png','jpg','jpeg','gif','webp']) assert.ok(c.ticketFileType('X.' + ext.toUpperCase()));
-  assert.equal(c.ticketFileError({name:'x.html',size:1}, []), 'x.html: only text files and pictures');
+  for (const ext of ['txt','md','csv','tsv','json','log','yml','yaml','toml','ini','png','jpg','jpeg','gif','webp','pdf','docx','xlsx','pptx','odt','ods','odp','rtf']) assert.ok(c.ticketFileType('X.' + ext.toUpperCase()));
+  for (const ext of ['html','svg','exe','zip','doc','docm','pptm']) assert.equal(c.ticketFileType('x.' + ext), '');
+  assert.equal(c.ticketFileError({name:'x.html',size:1}, []), 'x.html: only text files, pictures, PDF and Office documents');
+  assert.equal(c.ticketFileError({name:'x.pdf',size:20*1024*1024}, []), '');  // ORCH-2742
+  assert.equal(c.ticketFileError({name:'x.pdf',size:25*1024*1024+1}, []), 'x.pdf is over 25 MB');
   assert.equal(c.ticketFileError({name:'x.md',size:25*1024*1024+1}, []), 'x.md is over 25 MB');
   assert.equal(c.ticketFileError({name:'x.md',size:20*1024*1024}, []), '');
   assert.equal(c.ticketFileError({name:'x.md',size:1}, Array(12).fill({size:1})), '');  // no file-count limit
@@ -115,11 +118,31 @@ test('file reads finish before submission; previews and URL cleanup work', async
   assert.deepEqual(JSON.parse(JSON.stringify(s.calls[0].args.files)), [{name:'readme.md',text:'<b>raw</b>'},{name:'photo.png',data:'YQ=='}]);
   assert.deepEqual(s.revoked, ['blob:test']);
 });
+test('ORCH-2742: a dropped PDF is kept as a file, its chip says so, and it is sent as data', async () => {
+  const s = setup();
+  assert.match(s.picker.accept, /\.pdf\b/); assert.match(s.picker.accept, /\.docx\b/);
+  await s.drop([{name:'orch-sandbox-ueberblick.pdf', size:3}]);
+  walk(s.d).find(n => n.type === 'submit').disabled = true;
+  await s.form.fire('submit');
+  assert.equal(walk(s.d).find(n => n.className.includes('new-ticket-file-error')).textContent, '');
+  assert.equal(s.chips().length, 1);
+  assert.ok(walk(s.chips()[0]).some(n => n.textContent === 'PDF'));
+  await s.chips()[0].click();
+  const preview = s.body.children[1];
+  assert.match(text(preview), /kept as it is with the ticket/);
+  assert.equal(walk(preview).find(n => n.tag === 'pre'), undefined);
+  await walk(preview).find(n => n.textContent === 'Close').click();
+  s.input.value = 'Look at the overview';
+  walk(s.d).find(n => n.type === 'submit').disabled = false;
+  await s.form.fire('submit');
+  const sent = s.calls.find(x => x.op === 'ticket.new');
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.args.files)), [{name:'orch-sandbox-ueberblick.pdf', data:'YQ=='}]);
+});
 test('short paste and text drops use browser defaults; rejected files stay inline', async () => {
   const s = setup(); assert.equal((await s.paste('short')).prevented, undefined);
   assert.equal((await s.drop([])).prevented, undefined);
   await s.drop([{name:'bad.exe',size:1}]); await s.form.fire('submit');
-  assert.match(walk(s.d).find(n => n.className.includes('new-ticket-file-error')).textContent, /only text files and pictures/);
+  assert.match(walk(s.d).find(n => n.className.includes('new-ticket-file-error')).textContent, /only text files, pictures, PDF and Office documents/);
   assert.equal(s.calls.length, 0);
 });
 test('textarea title takes priority when typed long text follows a pasted note', async () => {

@@ -1,4 +1,4 @@
-"""Mobile mode, the Relay tab's "Send a message" and the Contacts clicks are what the dashboard shows of the relay add-on. Everything that names the add-on lives
+"""The Relay tab's "Send a message", group chats and the Contacts clicks are what the dashboard shows of the relay add-on. Everything that names the add-on lives
 in this file (the other dashboard sources name no add-on; a test keeps it that way)."""
 
 from __future__ import annotations
@@ -6,8 +6,6 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from pathlib import Path
-
-HOURS = (4, 8, 12, 24)
 
 
 def _actions():
@@ -18,39 +16,6 @@ def _actions():
 
 def _bad(msg):
     return _actions().BadRequest(msg)
-
-
-def _hours(v) -> int:
-    if isinstance(v, bool) or v not in HOURS:
-        raise _bad("Pick 4, 8, 12 or 24 hours.")
-    return v
-
-
-def _mobile_set(a):
-    """Mobile mode on or off: `orch relay mobile on [--hours=N]` / `off` (the relay add-on does the work)."""
-    _only = _actions()._only
-    _only(a, ("on", "hours"))
-    if not isinstance(a.get("on"), bool):
-        raise _bad("Say on or off.")
-    if not a["on"]:
-        if "hours" in a:
-            raise _bad("Hours only go with turning it on.")
-        return ["relay", "mobile", "off"], [], []
-    return ["relay", "mobile", "on"], ([f"--hours={_hours(a['hours'])}"] if "hours" in a else []), []
-
-
-def _mobile_hours(a):
-    """Save how long Mobile mode stays on by default: `orch relay mobile hours N`."""
-    _only = _actions()._only
-    _only(a, ("hours",))
-    return ["relay", "mobile", "hours", str(_hours(a.get("hours")))], [], []
-
-
-def _mobile_ack(a):
-    """Dismiss the 'Mobile mode ended' notice: `orch relay mobile ack`."""
-    _only = _actions()._only
-    _only(a, ())
-    return ["relay", "mobile", "ack"], [], []
 
 
 PEER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -211,27 +176,15 @@ def _contact_withdraw(a):
     return ["relay", "contacts", "withdraw"], [], [_contact_peer(a.get("peer"))]
 
 
-# The line the relay's admin page gives ("orch relay connect <url> --workspace ws_… --token orn_…"), pasted into
-# Settings instead of a terminal (ORCH-1693). The admin's whole text may be pasted (RP1): the first line of that
-# exact shape is found in it and used, nothing else in the text is read or sent anywhere.
-RELAY_LINE = re.compile(
-    r"(?<![^\s`'\"])(?:orch\s+relay\s+connect\s+)?(https?://[^\s\"'<>`]+)\s+--workspace\s+(ws_[A-Za-z0-9]{4,40})\s+--token\s+(orn_[A-Za-z0-9_-]{16,200})(?![^\s`'\"])"
-)
-OTHER_CONNECT = re.compile(r"orch\s+(?!relay\b)[a-z-]+\s+connect\s+$")
+# Settings > Relay paste box (ORCH-1693): the admin's whole text goes on stdin to `orch relay connect --paste`,
+# the same path as the terminal (ORCH-2748: the token is never in an argv, so never in the process list).
+def _relay_connect(root, orch_bin, args, session):
+    return _actions().paste_connect(root, orch_bin, args, session, "relay", "line")
 
 
-def _relay_connect(a):
-    _actions()._only(a, ("line",))
-    line = a.get("line")
-    m = RELAY_LINE.search(line) if isinstance(line, str) and len(line) <= 4000 else None
-    if m is not None and OTHER_CONNECT.search(line[: m.start(1)]):
-        m = None  # the line of another add-on (orch publish connect ...) never connects the relay
-    if m is None:
-        raise _bad(
-            "I can't find the connect line in that text. Copy the whole text from your admin again and paste it here."
-        )
-    url, ws, token = m.groups()
-    return ["relay", "connect", url], ["--workspace", ws, "--token", token], []
+MOBILE_STDIN_OPS = {
+    "relay.connect": _relay_connect,
+}
 
 
 MOBILE_OPS = {
@@ -241,52 +194,11 @@ MOBILE_OPS = {
     "group.remove": _group_member("remove"),
     "relay.reply": _relay_reply,
     "relay.topic": _relay_topic,
-    "mobile.set": _mobile_set,
-    "mobile.hours": _mobile_hours,
-    "mobile.ack": _mobile_ack,
     "message.send": _relay_send,
     "contact.accept": _contact_accept,  # the Contacts block (ORCH-1203)
     "contact.withdraw": _contact_withdraw,
     "contact.take_back": _contact_take_back,  # chat info: Take back an Always (ORCH-2538)
-    "relay.connect": _relay_connect,  # Settings > Relay paste (ORCH-1693)
 }
-
-
-def load_mobile(root: Path, orch_bin: str | None) -> dict | None:
-    """Mobile mode from `orch relay mobile status --json` (the relay add-on). None when the add-on is not on here:
-    the page then shows no switch. Only the fields the page uses, strings cut short."""
-    from .data import run_orch  # late: data imports this file
-
-    d = run_orch(orch_bin, ["relay", "mobile", "status", "--json"], root)
-    if not isinstance(d, dict) or not isinstance(d.get("on"), bool):
-        return None
-    s = lambda v, n=80: v[:n] if isinstance(v, str) else None
-    ended = d.get("ended")
-    ended = (
-        {
-            "reason": s(ended.get("reason"), 10),
-            "text": s(ended.get("text"), 200),
-            "at": s(ended.get("at"), 30),
-        }
-        if isinstance(ended, dict) and ended.get("text")
-        else None
-    )
-    choices = [h for h in (d.get("hours_choices") or []) if h in (4, 8, 12, 24)] or [4, 8, 12, 24]
-    dh = d.get("default_hours")
-    phones = d.get("phones")
-    return {
-        "on": d["on"],
-        "phones": phones
-        if isinstance(phones, int) and not isinstance(phones, bool) and phones >= 0
-        else None,
-        "default_hours": dh if dh in choices else 12,
-        "hours_choices": choices,
-        "awake": d.get("awake") if d.get("awake") in ("ok", "could_not_keep_awake") else None,
-        "since": s(d.get("since"), 30),
-        "ends_at": s(d.get("ends_at"), 30),
-        "machine": s(d.get("machine"), 60),
-        "ended": ended,
-    }
 
 
 def _short(v, n=200):
@@ -475,3 +387,19 @@ def mark_chat_history(t: dict) -> None:
     for e in t["history"]:
         if is_chat_entry(e):
             e["in_chat"] = True
+
+
+def settled_labels(root: Path | None, tid: str) -> dict[str, str]:
+    """{question id: label} for a ticket's questions a device answered and the relay settled, before this
+    workspace checked the answer itself (message-standard.md §12.4: "Answered on the phone · from the relay").
+    Empty with an older core or no relay add-on."""
+    if root is None:
+        return {}
+    try:
+        from orch import onesend
+    except ImportError:
+        return {}
+    try:
+        return {qid: text for (t, qid), text in onesend.question_labels(root).items() if t == tid}
+    except Exception:  # noqa: BLE001 - a label is extra: never fails the page
+        return {}

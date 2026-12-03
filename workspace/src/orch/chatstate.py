@@ -36,9 +36,9 @@ PERSON = "human:workspace"  # whose mark a workspace sends: its own person's (a 
 BACK_OFF = 3600  # seconds without a send after the relay said the phones (or itself) do not read v2 yet
 CAPS_EVERY = 6 * 3600  # seconds between two looks at what the relay knows this workspace reads
 SEND_MAX = 20  # read marks per pull: a first run with many read chats sends them over a few pulls
-# what this workspace reads as v2 (§7.2): state, and the commands make a ticket and start a ticket with their
-# decisions (commands.py, ORCH-2622); every other kind comes as v1, as today
-READS = {"versions": [1, 2], "actions": ["make_ticket", "start_ticket"]}
+# what this workspace reads as v2 (§7.2): state, and the commands open a chat (ORCH-2678), make a ticket and
+# start a ticket with their decisions (commands.py, ORCH-2622); every other kind comes as v1, as today
+READS = {"versions": [1, 2], "actions": ["open_chat", "make_ticket", "start_ticket"]}
 
 
 def _path(root: Path) -> Path:
@@ -110,7 +110,7 @@ def _declare(root: Path, st: dict, now: float) -> None:
 
 def sync(root: Path, now: float | None = None) -> list[str]:
     """Send the dashboard's grown read marks to the phones. Best effort; returns the ticket ids sent."""
-    from orch import addons, relay, ticketchats
+    from orch import addons, onesend, relay, ticketchats
 
     if "relay" not in addons.active(root):
         return []
@@ -143,7 +143,7 @@ def sync(root: Path, now: float | None = None) -> list[str]:
                     done[tid] = n
                     continue
                 try:
-                    relay._api(root, "POST", "/v1/messages", _read_msg(own, t, n))
+                    onesend.send(root, _read_msg(own, t, n))  # §12.6: once, to `person` with fan-out
                 except Refused as e:
                     status = getattr(e, "status", None)
                     if status is None or status in (408, 429) or (isinstance(status, int) and status >= 500):
@@ -183,9 +183,19 @@ def apply(root: Path, m: dict) -> str:
         from orch import commands
 
         return commands.decide(root, m)  # a phone decided a waiting command (ORCH-2622)
+    frm = str(m.get("from", ""))
+    if m.get("kind") == "message" and m.get("subtype") == "answer" and frm.startswith("ph_"):
+        from orch import onesend
+
+        # §12.3: a device's answer the relay settled: checked again here (its key) before it is used
+        return onesend.device_answer(root, m)[0]
     if m.get("kind") != "state":
         return "a newer kind of message this workspace does not show yet"
     sub = m.get("subtype")
+    if sub == "item" and "relay" in m:
+        from orch import onesend
+
+        return onesend.note_relay_state(root, m)  # D1: the relay settled a device's answer or decision
     if sub == "grant":
         from orch import commands
 

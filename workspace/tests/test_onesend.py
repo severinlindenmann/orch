@@ -1,0 +1,638 @@
+"""One send path (message-standard.md §12.8, ORCH-2833): with a relay that serves §12 every item for the
+person's devices goes once, as orch.msg/2, to `person`; before that, today's v1 path to `phones` stays. A
+device's signed answer or decision is checked again here before it is used (§12.3), and the owner's state goes
+above every rev seen. Mobile mode is gone (D3)."""
+
+import base64
+import json
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from fakes import WS
+from test_phone_proposal import PHONE, conn  # noqa: F401  (the fixture)
+
+from orch import chatstate, commands, msgsig, msgtrust, onesend, relay, tickets
+
+_C = Path(__file__).resolve().parents[2] / "contracts"
+VEC = json.loads((_C / "vectors" / "message-standard-v1.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", VEC["up"], ids=[c["name"] for c in VEC["up"]])
+def test_up_replays_the_contract_vectors(case):
+    """R9.4: the sender's v1 -> v2 reading is validate.py ms_up, case for case."""
+    assert onesend.up(case["v1"]) == case["v2"]
+
+
+def _serve(proj, rel, run, *words):
+    rel.snapshot["serves"] = list(words)
+    assert run("relay", "refresh")[0] == 0
+
+
+def _v2(rel):
+    return [m for m in rel.sent if m.get("schema") == "orch.msg/2"]
+
+
+def test_a_relay_says_what_it_serves_and_an_older_one_says_nothing(proj, run, conn):  # noqa: F811
+    assert not onesend.serves(proj)  # the fake relay's snapshot has no `serves`: today's path
+    _serve(proj, conn, run, "fanout")
+    assert onesend.serves(proj) and not onesend.serves(proj, "signed_v2")
+    conn.snapshot.pop("serves")
+    assert run("relay", "refresh")[0] == 0
+    assert not onesend.serves(proj)
+    onesend.note_serves(proj, {"serves": ["fanout", "x" * 40, 7, "signed_v2"]})  # junk words are dropped
+    assert onesend.serves(proj, "fanout") and onesend.serves(proj, "signed_v2")
+
+
+def test_before_fan_out_a_result_goes_to_phones_as_today(proj, run, conn, new_ticket):  # noqa: F811
+    tid = new_ticket("Report")
+    run("relay", "send", "phones", "Done: the report is ready", "--ticket", tid, "--update", "result")
+    m = conn.sent[-1]
+    assert m["schema"] == "orch.msg/1" and m["to"] == "phones" and m["type"] == "text"
+
+
+def test_with_fan_out_a_result_goes_once_to_the_person_as_v2(proj, run, conn, new_ticket):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    tid = new_ticket("Report")
+    n = len(conn.sent)
+    rc, out, _ = run("relay", "send", "phones", "Done: the report is ready\n\nAll 4 parts.", "--ticket", tid,
+                     "--update", "result")  # fmt: skip
+    assert rc == 0, out
+    sent = conn.sent[n:]
+    assert len(sent) == 1  # once: no copy per phone (§12.2)
+    m = sent[0]
+    assert m["schema"] == "orch.msg/2" and m["to"] == "person" and m["from"] == WS
+    assert m["kind"] == "message" and m["subtype"] == "update" and m["body"]["update"]["kind"] == "result"
+    assert m["summary"] == "Done: the report is ready" and m["summary_source"] == "sender"
+    assert m["details"] == "All 4 parts."
+    assert m["chat"] == chatstate.chat_id(WS, tid) and m["ticket"]["id"] == tid and m["ticket"]["owner"] == WS
+    assert "ticket_view" in m["body"]  # the ticket's page rides in body, the text stays a message
+    assert not ({"via", "relay", "seq"} & set(m))  # a sender never sets them (§12.3)
+    body = {k: v for k, v in m.items() if k != "envelope"}  # signed like every v2 message (ORCH-2743)
+    assert msgsig.read_strict_json(msgsig.read_envelope(m["envelope"]).signed) == body
+
+
+def test_with_fan_out_a_question_goes_to_the_person_as_a_request(proj, run, conn, new_ticket):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    tid = new_ticket("Plan")
+    n = len(conn.sent)
+    run("ask", tid, "Ship it today?", "--option", "Yes", "--option", "No", "--recommend", "Yes", "--phone")
+    reqs = [m for m in conn.sent[n:] if m.get("kind") == "request"]
+    assert len(reqs) == 1 and reqs[0]["to"] == "person"
+    opts = reqs[0]["request"]["options"]
+    assert [o["id"] for o in opts] == ["yes", "no"] and opts[0].get("recommended") is True
+
+
+def test_every_question_goes_to_the_devices_without_mobile_mode(proj, run, conn, new_ticket):  # noqa: F811
+    """D3: no Mobile mode and no choice: a question is sent to the person's devices without --phone."""
+    tid = new_ticket("Plan")
+    n = len(conn.sent)
+    run("ask", tid, "Ship it today?", "--option", "Yes", "--option", "No", "--recommend", "Yes")
+    assert [m for m in conn.sent[n:] if m.get("type") == "question" and m["to"] == "phones"]
+
+
+def test_with_fan_out_a_read_mark_goes_to_the_person(proj, run, conn):  # noqa: F811
+    from test_chat_state_phone import _chat
+
+    from orch import ticketchats
+
+    _serve(proj, conn, run, "fanout")
+    tid = _chat(proj, run)
+    ticketchats.mark_read(proj, tid, chatstate.READER)
+    n = len(conn.sent)
+    assert chatstate.sync(proj) == [tid]  # the chat was read: the mark goes once, as the workspace's reader
+    marks = [m for m in conn.sent[n:] if m.get("subtype") == "read"]
+    assert len(marks) == 1 and marks[0]["to"] == "person" and marks[0]["state"]["reader"] == "human:workspace"
+
+
+def _relay_state(of, value, rev, where="phone"):
+    return {
+        "schema": "orch.msg/2",
+        "id": relay.new_id(),
+        "from": WS,
+        "to": WS,
+        "chat": commands.general_chat(WS),
+        "created_at": "2026-12-02T10:00:00Z",
+        "kind": "state",
+        "subtype": "item",
+        "state": {"of": of, "value": value, "rev": rev, "where": where, "at": "2026-12-02T10:00:00Z"},
+        "relay": {"settled": True, "at": "2026-12-02T10:00:00Z"},
+    }
+
+
+def test_relay_state_is_kept_labelled_and_the_owner_goes_above_its_rev(proj, run, conn):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    of = "m_aaaaaaaaaaaaaaaa"
+    note = chatstate.apply(proj, _relay_state(of, "answered", 4))
+    assert "settled by the relay" in note
+    assert onesend.label(proj, of) == "Answered on the phone · from the relay"
+    assert onesend.from_relay(proj) == {of: "Answered on the phone · from the relay"}
+    out = onesend.owner_state(proj, of, "answered", "phone")
+    assert out["to"] == "person" and out["state"]["rev"] == 5  # above the relay's 4
+    assert onesend.label(proj, of) == "Answered on the phone" and onesend.from_relay(proj) == {}
+    assert conn.sent[-1]["state"]["rev"] == 5
+
+
+def test_relay_state_from_another_or_without_the_field_is_not_the_relays(proj, run, conn):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    m = _relay_state("m_bbbbbbbbbbbbbbbb", "answered", 2)
+    m["from"] = "ws_other00001"
+    assert "did not use" in onesend.note_relay_state(proj, m)
+    m = _relay_state("m_bbbbbbbbbbbbbbbb", "answered", 2)
+    del m["relay"]
+    assert "does not show" in chatstate.apply(proj, m)  # without `relay` it is not the relay's settle
+    assert onesend.label(proj, "m_bbbbbbbbbbbbbbbb") is None
+
+
+def test_no_sender_set_relay_or_via_and_state_goes_above_the_seen_rev(proj, run, conn):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    onesend.note_rev(proj, "item:m_cccccccccccccccc", 7)
+    msg = commands._state_msg(WS, None, "item", {"of": "m_cccccccccccccccc", "value": "started", "rev": 3,
+                                                 "at": "2026-12-02T10:00:00Z"})  # fmt: skip
+    msg["via"] = {"by": "workspace"}
+    msg["relay"] = {"settled": True}
+    out = onesend.send(proj, msg)
+    assert out["to"] == "person" and out["state"]["rev"] == 8
+    assert "via" not in conn.sent[-1] and "relay" not in conn.sent[-1]
+    with pytest.raises(Exception, match="no place to go"):
+        # a chat that is not its own
+        onesend.send(proj, {**msg, "id": relay.new_id(), "to": "c_0000000000000000"})
+
+
+def test_every_v2_item_is_signed_with_this_workspaces_key(proj, run, conn):  # noqa: F811
+    _serve(proj, conn, run, "fanout")  # signed whatever the relay serves (ORCH-2743: one signing path)
+    m = commands._state_msg(WS, None, "item", {"of": "m_dddddddddddddddd", "value": "started", "rev": 1,
+                                               "at": "2026-12-02T10:00:00Z"})  # fmt: skip
+    env = onesend.signed(proj, m)["envelope"]
+    assert msgsig.read_strict_json(msgsig.read_envelope(env).signed) == m  # the message itself, no envelope
+
+
+# ---- the owner's re-check of a device's signed answer (§12.3)
+# ------------------------------------------------
+
+
+def _phone_key(proj, conn, run):  # noqa: F811
+    """A device key the relay lists for the phone and a person accepted here (by its fingerprint)."""
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    conn.snapshot["workspaces"]["phones"][0]["signing_key"] = {
+        "alg": "ed25519",
+        "public_key": base64.urlsafe_b64encode(pub).rstrip(b"=").decode(),
+    }
+    assert run("relay", "refresh")[0] == 0
+    msgtrust.accept(proj, PHONE, "human:tester", "cli")
+    return key
+
+
+def _sign(key, m):
+    data = json.dumps(m, ensure_ascii=False, separators=(",", ":")).encode()
+    sig = key.sign(msgsig.signature_input("msg", data))
+    pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    env = {"sig_v": 1, "key_id": msgsig.key_id(pub), "signed": msgsig.b64url(data), "sig": msgsig.b64url(sig)}
+    return {**m, "envelope": env, "via": {"by": "phone", "person": f"human:{PHONE}", "verified": True}}
+
+
+def _asked(proj, run, conn, new_ticket):  # noqa: F811
+    tid = new_ticket("Plan")
+    n = len(conn.sent)
+    run("ask", tid, "Ship it today?", "--option", "Yes", "--option", "No", "--recommend", "Yes", "--phone")
+    req = next(m for m in conn.sent[n:] if m.get("kind") == "request")
+    return tid, req
+
+
+def _answer(req, option="yes"):
+    return {
+        "schema": "orch.msg/2",
+        "id": relay.new_id(),
+        "from": PHONE,
+        "to": WS,
+        "chat": req["chat"],
+        "ticket": req["ticket"],
+        "reply_to": req["id"],
+        "created_at": "2026-12-02T10:01:00Z",
+        "kind": "message",
+        "subtype": "answer",
+        "summary": "Answer: Yes",
+        "answer": {
+            "option": option,
+            "by": f"human:{PHONE}",
+            "client_id": "8f14e45f-ceea-4e7a-9c3b-1f6c2b3a4d5e",
+        },
+    }
+
+
+def _qstate(proj, tid):
+    return tickets.load(proj, tid)["questions"][-1]
+
+
+def test_a_signed_device_answer_is_checked_applied_and_confirmed(proj, run, conn, new_ticket):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    chatstate.apply(proj, _relay_state(req["id"], "answered", 3))
+    note = chatstate.apply(proj, _sign(key, _answer(req)))
+    assert "answered" in note, note
+    q = _qstate(proj, tid)
+    assert q["answer"] == "Yes" and q["via"] == "phone"
+    st = conn.sent[-1]
+    assert st["to"] == "person" and st["state"]["of"] == req["id"]
+    assert st["state"]["value"] == "answered" and st["state"]["rev"] == 4 and st["state"]["where"] == "phone"
+
+
+def test_an_answer_whose_signature_fails_is_not_used(proj, run, conn, new_ticket):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    signed = _sign(key, _answer(req))
+    signed["answer"] = {**signed["answer"], "option": "no"}  # the message no longer says what was signed
+    note = chatstate.apply(proj, signed)
+    assert "could not check who answered" in note
+    assert _qstate(proj, tid).get("answer") is None
+    st = conn.sent[-1]["state"]
+    assert st["value"] == "expired" and st["where"] == "orch" and st["reason"] == onesend.CHECK_FAILED
+    unsigned = _answer(req)  # no envelope at all
+    assert "could not check who answered" in chatstate.apply(proj, unsigned)
+    other = Ed25519PrivateKey.generate()  # a key this workspace never accepted
+    assert "unknown_key" in chatstate.apply(proj, _sign(other, _answer(req)))
+    assert _qstate(proj, tid).get("answer") is None
+
+
+def test_an_answer_after_the_workspace_answered_keeps_its_value(proj, run, conn, new_ticket):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    q = _qstate(proj, tid)
+    tickets.answer(proj, tid, q["id"], "No", "human:tester", "cli")
+    chatstate.apply(proj, _relay_state(req["id"], "answered", 2))
+    note = chatstate.apply(proj, _sign(key, _answer(req, "yes")))
+    assert "already answered here" in note
+    assert _qstate(proj, tid)["answer"] == "No"
+    st = conn.sent[-1]["state"]
+    assert st["value"] == "answered" and st["where"] == "workspace" and st["rev"] == 3
+
+
+def test_an_unsigned_device_decision_runs_nothing_once_the_relay_fans_out(proj, run, conn):  # noqa: F811
+    from test_relay_commands import _pull, command, decision
+
+    _serve(proj, conn, run, "fanout")
+    cmd = command("m_cmdcmdcmdcmdcm01")
+    _pull(proj, conn, cmd)
+    onesend.note_rev(proj, f"item:{cmd['id']}", 6)  # the relay settled it already (rev 6)
+    note = commands.decide(proj, decision("m_decdecdecdecde01", cmd, "allow_once"))
+    assert "could not check who answered" in note
+    rec = commands.record(proj, cmd)
+    assert rec["state"] == "refused" and commands.allowed(proj, cmd) is None
+    commands.sync(proj)
+    st = [m for m in conn.sent if m.get("subtype") == "item" and m["state"]["of"] == cmd["id"]][-1]
+    assert st["to"] == "person" and st["state"]["value"] == "refused" and st["state"]["rev"] > 6
+    assert st["state"]["reason"] == onesend.CHECK_FAILED
+
+
+# ---- Mobile mode is gone (D3)
+# ---------------------------------------------------------------------------------
+
+
+def test_relay_mobile_is_no_command_and_an_old_state_file_is_ignored(proj, run, conn):  # noqa: F811
+    """ORCH-2836: the hidden `orch relay mobile` notice is gone with the rest of Mobile mode."""
+    old = proj / ".orch" / "run" / "mobile-mode.json"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    old.write_text('{"on": true, "since": "2026-11-30T10:00:00Z", "ends_at": "2099-01-01T00:00:00Z"}')
+    with pytest.raises(SystemExit):
+        run("relay", "mobile", "on", "--hours", "4")
+    assert run("relay", "inbox")[0] == 0  # nothing reads the old file, nothing crashes on it
+
+
+def test_an_old_mobile_mode_control_from_a_phone_never_crashes_the_inbox(proj, run, conn):  # noqa: F811
+    """One stored before the cut-over may still be waiting: read as data, nothing acts on it (R3.2)."""
+    conn.inbox.append({
+        "schema": "orch.msg/1", "id": "m_mobmobmobmobmob1", "from": PHONE, "to": WS, "type": "control",
+        "created_at": "2026-12-02T10:00:00Z", "body": {"control": "mobile_mode_off"},
+    })  # fmt: skip
+    out = relay.inbox(proj)
+    assert not any(r.get("applied") for r in out)
+    assert run("relay", "inbox")[0] == 0
+
+
+def test_a_question_the_relay_settled_shows_from_the_relay_until_checked(proj, run, conn, new_ticket):  # noqa: F811
+    """§12.4: views say "· from the relay" for a question a device answered before this workspace checked."""
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    qid = _qstate(proj, tid)["id"]
+    chatstate.apply(proj, _relay_state(req["id"], "answered", 1))
+    assert onesend.question_labels(proj) == {(tid, qid): "Answered on the phone · from the relay"}
+    chatstate.apply(proj, _sign(key, _answer(req)))
+    assert onesend.question_labels(proj) == {}
+
+
+# ---- what the relay hands on, through the inbox (ORCH-2835: found by the e2e MSG-J/K) ---------------------
+
+
+def _device_answer(key, req, option="yes"):
+    """A device's answer as the device signs it (no `by`) and as the relay hands it on: `by` set from the
+    sign-in (§12.3), `via` added."""
+    m = _answer(req, option)
+    m["answer"] = {k: v for k, v in m["answer"].items() if k != "by"}
+    out = _sign(key, m)
+    out["answer"] = {**out["answer"], "by": f"human:{PHONE}"}
+    return out
+
+
+def test_the_relay_may_add_only_the_by_of_the_sign_in(proj, run, conn, new_ticket):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    _, req = _asked(proj, run, conn, new_ticket)
+    w = _device_answer(key, req)
+    assert onesend.device_signature(proj, w) == "ok"
+    other = {**w, "answer": {**w["answer"], "by": "human:ph_someoneels"}}
+    assert onesend.device_signature(proj, other) == "signed_mismatch"
+    more = {**w, "answer": {**w["answer"], "text": "added later"}}
+    assert onesend.device_signature(proj, more) == "signed_mismatch"
+
+
+def test_a_device_answer_in_the_inbox_is_rechecked_above_the_relay(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)  # the shipped default: unsigned ones refused
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    # the relay stores the device's write first, then its own state of the item (feed.rs settle)
+    conn.inbox += [_device_answer(key, req), _relay_state(req["id"], "answered", 3)]
+    relay.inbox(proj)
+    assert msgtrust.refused(proj) == []
+    assert _qstate(proj, tid)["answer"] == "Yes"
+    mine = [
+        m for m in conn.sent if m.get("kind") == "state" and (m.get("state") or {}).get("of") == req["id"]
+    ]
+    st = mine[-1]
+    assert st["state"]["value"] == "answered" and st["state"]["rev"] == 4 and "relay" not in st
+
+
+def test_a_device_answer_across_inbox_pages_is_rechecked_above_the_relay(
+    proj,
+    run,
+    conn,  # noqa: F811
+    new_ticket,
+    monkeypatch,
+):
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    _serve(proj, conn, run, "fanout")
+    phone_signer = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    answer = _device_answer(phone_signer, req)
+    state = _relay_state(req["id"], "answered", 7)
+    pages = [
+        {"items": [answer], "next": "page /+?&=ä"},
+        {"items": [state], "next": None},
+    ]
+    pulls = []
+    api = relay._api
+
+    def paged(root, method, path, body=None, **kwargs):
+        if method == "GET" and path.startswith("/v1/inbox?"):
+            pulls.append((path, kwargs["timeout"]))
+            assert len(pulls) <= 2
+            assert answer["id"] not in conn.acked and state["id"] not in conn.acked
+            return 200, pages[len(pulls) - 1]
+        if method == "POST" and path == "/v1/inbox/ack":
+            assert len(pulls) == 2
+            assert body["ids"] == [answer["id"], state["id"]]
+            for m in (answer, state):
+                assert (proj / ".orch" / "inbox" / f"{m['id']}.json").exists()
+            journal = (proj / ".orch" / "inbox" / "arrivals.jsonl").read_text(encoding="utf-8")
+            ids = [json.loads(line)["id"] for line in journal.splitlines()]
+            assert ids.index(answer["id"]) < ids.index(state["id"])
+        return api(root, method, path, body, **kwargs)
+
+    monkeypatch.setattr(relay, "_api", paged)
+    relay.inbox(proj, wait=12)
+    assert pulls == [
+        ("/v1/inbox?wait=12", 42),
+        ("/v1/inbox?wait=0&after=page%20%2F%2B%3F%26%3D%C3%A4", 30),
+    ]
+    assert msgtrust.refused(proj) == []
+    assert _qstate(proj, tid)["answer"] == "Yes"
+    mine = [
+        m for m in conn.sent if m.get("kind") == "state" and (m.get("state") or {}).get("of") == req["id"]
+    ]
+    assert mine[-1]["state"]["value"] == "answered"
+    assert mine[-1]["state"]["rev"] > state["state"]["rev"]
+    assert "relay" not in mine[-1]
+    assert all(m["id"] in conn.acked for m in (answer, state))
+
+
+@pytest.mark.parametrize("cursors", [("a", "a"), ("a", "b", "a")])
+def test_repeated_inbox_cursors_do_not_loop(proj, monkeypatch, cursors):
+    pulls = []
+
+    def paged(root, method, path, body=None, **kwargs):
+        assert method == "GET" and path.startswith("/v1/inbox?")
+        pulls.append(path)
+        # Fail promptly if a repeated cursor is followed, rather than hanging the test.
+        assert len(pulls) <= len(cursors)
+        return 200, {"items": [{"id": "junk"}], "next": cursors[len(pulls) - 1]}
+
+    monkeypatch.setattr(relay, "_api", paged)
+    assert relay._pull(proj, wait=0) == ([], {})
+    assert pulls == ["/v1/inbox?wait=0"] + [f"/v1/inbox?wait=0&after={cursor}" for cursor in cursors[:-1]]
+
+
+def test_endless_distinct_inbox_cursors_stop_at_the_budget(proj, monkeypatch):
+    """ORCH-2885: a relay handing a new cursor on every page, empty or full, ends within the page and item
+    budget; nothing it did not save is acked."""
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 5)
+    monkeypatch.setattr(relay, "INBOX_MAX_ITEMS", 1000)
+    pulls, acks = [], []
+
+    def empty(root, method, path, body=None, **kwargs):
+        assert method == "GET"
+        pulls.append(path)
+        assert len(pulls) <= 3
+        return 200, {"items": [], "next": f"c{len(pulls)}"}
+
+    monkeypatch.setattr(relay, "_api", empty)
+    assert relay._pull(proj, wait=0) == ([], {})
+    assert len(pulls) == 2  # an empty page moves nothing forward
+
+    def full(root, method, path, body=None, **kwargs):
+        if method == "POST":
+            acks.append(body["ids"])
+            return 200, {}
+        pulls.append(path)
+        assert len(pulls) <= relay.INBOX_MAX_PAGES + 1
+        junk = [{"id": "not-a-message", "n": i} for i in range(100)]
+        return 200, {"items": junk, "next": f"cursor{len(pulls)}"}
+
+    pulls.clear()
+    monkeypatch.setattr(relay, "_api", full)
+    assert relay._pull(proj, wait=0) == ([], {})
+    assert len(pulls) == relay.INBOX_MAX_PAGES and acks == []
+
+    pulls.clear()
+    monkeypatch.setattr(relay, "INBOX_MAX_ITEMS", 250)
+    messages, cut = relay._inbox_pages(proj, 0)
+    assert cut and len(messages) == 250 and len(pulls) == 3
+
+
+def test_a_cut_pull_leaves_a_device_answer_for_the_pull_with_its_state(
+    proj,
+    run,
+    conn,  # noqa: F811
+    new_ticket,
+    monkeypatch,
+):
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 1)  # fixed: two items a pull, never raised
+    _serve(proj, conn, run, "fanout")
+    phone_signer = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    answer = _device_answer(phone_signer, req)
+    state = _relay_state(req["id"], "answered", 7)
+    other = _relay_state("m_" + "b" * 16, "answered", 2)
+    unacked = [other, answer, state]  # the answer ends page one, its state is on the next pull's page
+    _oldest_unacked_relay(proj, unacked, 2, monkeypatch)
+    relay.inbox(proj)  # cut after the answer: it stays on the relay, unsaved; `other` was saved and acked
+    assert unacked == [answer, state]
+    assert not (proj / ".orch" / "inbox" / f"{answer['id']}.json").exists()
+    relay.inbox(proj)  # the same budget: the answer now comes with its state
+    assert unacked == []
+    assert msgtrust.refused(proj) == []
+    assert _qstate(proj, tid)["answer"] == "Yes"
+    mine = [
+        m for m in conn.sent if m.get("kind") == "state" and (m.get("state") or {}).get("of") == req["id"]
+    ]
+    assert mine[-1]["state"]["rev"] > state["state"]["rev"]
+
+
+def _oldest_unacked_relay(proj, unacked, size, monkeypatch):
+    """A relay that pages the oldest unacked items `size` at a time, cursor = offset; acks remove items."""
+    api = relay._api
+
+    def paged(root, method, path, body=None, **kwargs):
+        if method == "GET" and path.startswith("/v1/inbox?"):
+            start = int(path.split("after=c")[1]) if "after=" in path else 0
+            page = unacked[start : start + size]
+            more = start + size < len(unacked)
+            return 200, {"items": page, "next": f"c{start + size}" if more else None}
+        if method == "POST" and path == "/v1/inbox/ack":
+            unacked[:] = [m for m in unacked if m["id"] not in body["ids"]]
+            return 200, {}
+        return api(root, method, path, body, **kwargs)
+
+    monkeypatch.setattr(relay, "_api", paged)
+
+
+def test_unsigned_device_writes_in_front_cannot_starve_the_inbox(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    """ORCH-2885 security review: a prefix filling the whole fixed budget with device-shaped, unsigned
+    answers lacking their state drains (refused and acked), and the valid message behind it arrives."""
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 2)  # a fixed budget of 4 items, never raised
+    _serve(proj, conn, run, "fanout")
+    _, req = _asked(proj, run, conn, new_ticket)
+    junk = [_answer(req) for _ in range(9)]
+    valid = _relay_state("m_" + "a" * 16, "answered", 3)
+    unacked = [*junk, valid]
+    _oldest_unacked_relay(proj, unacked, 2, monkeypatch)
+    for _ in range(5):
+        if not unacked:
+            break
+        relay.inbox(proj)
+    assert unacked == []
+    assert (proj / ".orch" / "inbox" / f"{valid['id']}.json").exists()
+
+
+def test_valid_deferred_answers_settle_under_a_fixed_budget(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    """ORCH-2885 security review: valid answers whose states are beyond the boundary still settle with a
+    fixed budget, nothing is lost, and the owner's rev ends above the relay's."""
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    monkeypatch.setattr(relay, "INBOX_MAX_PAGES", 1)  # a fixed budget of 3 items, never raised
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    pairs = [_asked(proj, run, conn, new_ticket) for _ in range(3)]
+    unacked = []
+    states = []
+    for n, (_, req) in enumerate(pairs):
+        states.append(_relay_state(req["id"], "answered", 7 + n))
+        unacked += [_device_answer(key, req), states[-1]]
+    ids = [m["id"] for m in unacked]
+    _oldest_unacked_relay(proj, unacked, 3, monkeypatch)  # the second answer's state is past page one
+    for _ in range(6):
+        if not unacked:
+            break
+        relay.inbox(proj)
+    assert unacked == []
+    assert all((proj / ".orch" / "inbox" / f"{i}.json").exists() for i in ids)
+    assert msgtrust.refused(proj) == []
+    for (tid, req), state in zip(pairs, states, strict=True):
+        assert _qstate(proj, tid)["answer"] == "Yes"
+        mine = [
+            m for m in conn.sent if m.get("kind") == "state" and (m.get("state") or {}).get("of") == req["id"]
+        ]
+        assert mine[-1]["state"]["rev"] > state["state"]["rev"]
+
+
+def test_acks_go_in_bounded_batches(proj, monkeypatch):
+    monkeypatch.setattr(relay, "ACK_BATCH", 2)
+    ids = [f"m_{i:016d}" for i in range(5)]
+    sent = []
+
+    def fake(root, method, path, body=None, **kwargs):
+        if method == "POST":
+            sent.append(body["ids"])
+        return 200, {"items": [], "next": None}
+
+    monkeypatch.setattr(relay, "_api", fake)
+    monkeypatch.setattr(relay, "_inbox_pages", lambda root, wait: ([{"id": i} for i in ids], False))
+    monkeypatch.setattr(
+        msgtrust, "check_incoming", lambda root, m, **kw: msgtrust.Verdict("refused", "unsigned", m)
+    )
+    relay._pull(proj, 0)
+    assert sent == [ids[:2], ids[2:4], ids[4:]]
+
+
+def test_without_fan_out_the_inbox_gate_decides_as_before(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    _, req = _asked(proj, run, conn, new_ticket)
+    _serve(proj, conn, run)  # a relay that does not serve §12
+    assert msgtrust.check_incoming(proj, _relay_state(req["id"], "answered", 1)).kind == "refused"
+    assert msgtrust.check_incoming(proj, _device_answer(key, req)).code != "device_v2"
+
+
+def test_other_device_writes_are_checked_at_the_gate(proj, run, conn, new_ticket):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    chat = commands.general_chat(WS)
+    mark = {"schema": "orch.msg/2", "id": relay.new_id(), "from": PHONE, "to": WS, "chat": chat,
+            "created_at": "2026-12-02T10:01:00Z", "kind": "state", "subtype": "read",
+            "state": {"reader": f"human:{PHONE}", "read_up_to": 1, "at": "2026-12-02T10:01:00Z"}}  # fmt: skip
+    ok = msgtrust.check_incoming(proj, _sign(key, mark))
+    assert ok.kind == "plain" and ok.code == "device_v2" and ok.message["envelope"]["sig"]
+    bad = msgtrust.check_incoming(proj, _sign(Ed25519PrivateKey.generate(), {**mark, "id": relay.new_id()}))
+    assert bad.kind == "refused" and bad.code == "unknown_key"
+    other = {**_relay_state("m_dddddddddddddddd", "answered", 1), "from": "ws_someother1"}  # not ours
+    assert msgtrust.check_incoming(proj, other).code != "relay_state"
+
+
+def test_a_take_back_keeps_its_signature_when_the_relay_names_who_took_it_back(proj, run, conn):  # noqa: F811
+    """ORCH-2836 (found by MSG-H on the one feed): the relay sets `taken_back_by` from the sign-in after the
+    device signed (§6.5). That one field may differ, and only to the device's own person."""
+    key = _phone_key(proj, conn, run)
+    grant = {"id": "g_aaaaaaaaaaaaaa", "sender": PHONE, "receiver": WS, "action": "start_ticket",
+             "scope": {"of": "chat", "chat": "c_00000000000000aa"}, "created_at": "2026-12-01T09:00:00Z",
+             "created_by": f"human:{PHONE}", "taken_back_at": "2026-12-01T10:00:00Z",
+             "taken_back_by": "human:someone else"}  # fmt: skip
+    tb = {"schema": "orch.msg/2", "id": relay.new_id(), "from": PHONE, "to": WS, "chat": "c_00000000000000aa",
+          "created_at": "2026-12-01T10:00:00Z", "kind": "state", "subtype": "grant",
+          "state": {"grant": grant, "at": "2026-12-01T10:00:00Z"}}  # fmt: skip
+    signed = _sign(key, tb)
+
+    def by(who):
+        return {**signed, "state": {**tb["state"], "grant": {**grant, "taken_back_by": who}}}
+
+    assert onesend.device_signature(proj, by(f"human:{PHONE}")) == "ok"
+    assert onesend.device_signature(proj, by("human:ph_zzzzzzzzzz")) == "signed_mismatch"
+    other = by(f"human:{PHONE}")
+    other["state"]["grant"]["scope"] = {"of": "workspace"}  # anything else must be as signed
+    assert onesend.device_signature(proj, other) == "signed_mismatch"

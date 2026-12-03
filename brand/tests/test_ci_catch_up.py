@@ -55,12 +55,13 @@ def test_dispatches_with_the_catch_up_input(monkeypatch):
     cu.main(["--repo", "o/r"], now=NOW)
     assert ("workflow", "run", "e2e.yml", "--repo", "o/r", "--ref", "develop", "-f", "catch_up=true") in calls
     assert ("workflow", "run", "perf.yml", "--repo", "o/r", "--ref", "develop", "-f", "catch_up=true") in calls
+    assert ("workflow", "run", "w2w-phone.yml", "--repo", "o/r", "--ref", "develop", "-f", "catch_up=true") in calls
     assert ("workflow", "run", "live-check.yml", "--repo", "o/r", "--ref", "develop") in calls
 
 
 def test_wired_into_ci_and_e2e():
     ci = (ROOT / ".github/workflows/ci.yml").read_text()
     assert "scripts/ci_catch_up.py" in ci and "actions: write" in ci
-    for wf in ("e2e", "perf"):
+    for wf in ("e2e", "perf", "w2w-phone"):
         text = (ROOT / f".github/workflows/{wf}.yml").read_text(encoding="utf-8")
         assert "catch_up:" in text and f"'{wf} (catch-up)'" in text
