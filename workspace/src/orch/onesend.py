@@ -620,6 +620,17 @@ def device_signature(root: Path, m: dict) -> str:
         if part["by"] != f"human:{frm}":
             return "signed_mismatch"
         got = {**got, sub: {k: v for k, v in part.items() if k != "by"}}
+    st, signed_st = got.get("state"), said.get("state") if isinstance(said, dict) else None
+    if sub == "grant" and isinstance(st, dict) and isinstance(signed_st, dict):
+        g, signed_g = st.get("grant"), signed_st.get("grant")
+        if isinstance(g, dict) and isinstance(signed_g, dict) and "taken_back_by" in g:
+            # §6.5: who took an Always back is the sign-in; the relay sets it after the device signed
+            if g["taken_back_by"] != f"human:{frm}":
+                return "signed_mismatch"
+            g = {k: v for k, v in g.items() if k != "taken_back_by"}
+            if "taken_back_by" in signed_g:
+                g["taken_back_by"] = signed_g["taken_back_by"]
+            got = {**got, "state": {**st, "grant": g}}
     if said != got:
         return "signed_mismatch"
     return "ok"

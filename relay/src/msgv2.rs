@@ -1288,7 +1288,7 @@ pub fn clear_caps(c: &Connection, addr: &str) -> rusqlite::Result<()> {
 
 /// The grants a workspace told its phones about (`state` `grant`, §6.5): the relay's record of "a grant on
 /// record". A phone may ask to take back only one of these (ORCH-2622).
-fn note_grant(c: &Connection, m: &Value) -> rusqlite::Result<()> {
+pub fn note_grant(c: &Connection, m: &Value) -> rusqlite::Result<()> {
     let g = &m["state"]["grant"];
     c.execute(
         "INSERT INTO msg_grants(id,receiver,sender,taken_back,at) VALUES(?1,?2,?3,?4,?5)
@@ -1386,7 +1386,10 @@ pub fn storage_row(m: &Value) -> Value {
 /// receipts, and anything not sent to a phone.
 pub fn push_form(m: &Value) -> Option<Value> {
     let to = s(m, "to");
-    if to != "phones" && !valid_id(to, "ph_", 10) {
+    // §12.1: an item to `person` or a chat reaches the person's devices: pushed to every phone that reaches the
+    // sending workspace (`phones` in phone::push_message)
+    let fanned = to == "person" || crate::fanout::is_chat(to);
+    if !fanned && to != "phones" && !valid_id(to, "ph_", 10) {
         return None;
     }
     let typ = match (s(m, "kind"), s(m, "subtype")) {
@@ -1401,7 +1404,8 @@ pub fn push_form(m: &Value) -> Option<Value> {
             body[k] = v.clone();
         }
     }
-    let mut q = json!({"id": m["id"], "from": m["from"], "to": m["to"], "type": typ, "body": body});
+    let to = if fanned { "phones" } else { to };
+    let mut q = json!({"id": m["id"], "from": m["from"], "to": to, "type": typ, "body": body});
     if let Some(t) = m["ticket"]["id"].as_str() {
         q["ticket"] = t.into();
         q["key"] = m["ticket"]["key"].clone();

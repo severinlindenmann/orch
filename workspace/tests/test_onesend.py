@@ -293,25 +293,25 @@ def test_an_unsigned_device_decision_runs_nothing_once_the_relay_fans_out(proj, 
 # ---------------------------------------------------------------------------------
 
 
-def test_relay_mobile_says_it_is_gone_and_an_old_state_file_is_ignored(proj, run, conn):  # noqa: F811
+def test_relay_mobile_is_no_command_and_an_old_state_file_is_ignored(proj, run, conn):  # noqa: F811
+    """ORCH-2836: the hidden `orch relay mobile` notice is gone with the rest of Mobile mode."""
     old = proj / ".orch" / "run" / "mobile-mode.json"
     old.parent.mkdir(parents=True, exist_ok=True)
     old.write_text('{"on": true, "since": "2026-11-30T10:00:00Z", "ends_at": "2099-01-01T00:00:00Z"}')
-    rc, out, _ = run("relay", "mobile", "on", "--hours", "4")
-    assert rc == 0 and "Mobile mode is gone" in out
-    rc, out, _ = run("relay", "mobile", "status", "--json")
-    assert rc == 0 and json.loads(out)["mobile_mode"] == "removed"
+    with pytest.raises(SystemExit):
+        run("relay", "mobile", "on", "--hours", "4")
     assert run("relay", "inbox")[0] == 0  # nothing reads the old file, nothing crashes on it
 
 
-def test_an_old_mobile_mode_control_from_a_phone_is_only_marked_seen(proj, run, conn):  # noqa: F811
+def test_an_old_mobile_mode_control_from_a_phone_never_crashes_the_inbox(proj, run, conn):  # noqa: F811
+    """One stored before the cut-over may still be waiting: read as data, nothing acts on it (R3.2)."""
     conn.inbox.append({
         "schema": "orch.msg/1", "id": "m_mobmobmobmobmob1", "from": PHONE, "to": WS, "type": "control",
         "created_at": "2026-12-02T10:00:00Z", "body": {"control": "mobile_mode_off"},
     })  # fmt: skip
     out = relay.inbox(proj)
-    assert any("Mobile mode is gone" in r["note"] for r in out) or "m_mobmobmobmobmob1" in relay.seen(proj)
-    assert "m_mobmobmobmobmob1" in relay.seen(proj)
+    assert not any(r.get("applied") for r in out)
+    assert run("relay", "inbox")[0] == 0
 
 
 def test_a_question_the_relay_settled_shows_from_the_relay_until_checked(proj, run, conn, new_ticket):  # noqa: F811
@@ -559,3 +559,26 @@ def test_other_device_writes_are_checked_at_the_gate(proj, run, conn, new_ticket
     assert bad.kind == "refused" and bad.code == "unknown_key"
     other = {**_relay_state("m_dddddddddddddddd", "answered", 1), "from": "ws_someother1"}  # not ours
     assert msgtrust.check_incoming(proj, other).code != "relay_state"
+
+
+def test_a_take_back_keeps_its_signature_when_the_relay_names_who_took_it_back(proj, run, conn):  # noqa: F811
+    """ORCH-2836 (found by MSG-H on the one feed): the relay sets `taken_back_by` from the sign-in after the
+    device signed (§6.5). That one field may differ, and only to the device's own person."""
+    key = _phone_key(proj, conn, run)
+    grant = {"id": "g_aaaaaaaaaaaaaa", "sender": PHONE, "receiver": WS, "action": "start_ticket",
+             "scope": {"of": "chat", "chat": "c_00000000000000aa"}, "created_at": "2026-12-01T09:00:00Z",
+             "created_by": f"human:{PHONE}", "taken_back_at": "2026-12-01T10:00:00Z",
+             "taken_back_by": "human:someone else"}  # fmt: skip
+    tb = {"schema": "orch.msg/2", "id": relay.new_id(), "from": PHONE, "to": WS, "chat": "c_00000000000000aa",
+          "created_at": "2026-12-01T10:00:00Z", "kind": "state", "subtype": "grant",
+          "state": {"grant": grant, "at": "2026-12-01T10:00:00Z"}}  # fmt: skip
+    signed = _sign(key, tb)
+
+    def by(who):
+        return {**signed, "state": {**tb["state"], "grant": {**grant, "taken_back_by": who}}}
+
+    assert onesend.device_signature(proj, by(f"human:{PHONE}")) == "ok"
+    assert onesend.device_signature(proj, by("human:ph_zzzzzzzzzz")) == "signed_mismatch"
+    other = by(f"human:{PHONE}")
+    other["state"]["grant"]["scope"] = {"of": "workspace"}  # anything else must be as signed
+    assert onesend.device_signature(proj, other) == "signed_mismatch"

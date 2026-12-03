@@ -340,7 +340,7 @@ async fn leaving_the_list_frees_group_mutes_and_signout_clears_the_rest() {
 }
 
 #[tokio::test]
-async fn bad_mute_time_saves_nothing_and_mobile_mode_pushes_obey_mute_all() {
+async fn bad_mute_time_saves_nothing() {
     let t = start().await;
     let a = t.add_ws("A").await;
     let p = t.pair_phone(&[&a]).await;
@@ -365,31 +365,4 @@ async fn bad_mute_time_saves_nothing_and_mobile_mode_pushes_obey_mute_all() {
     assert_eq!(r.0, 422);
     let (_, v) = t.phone(&p, "GET", "/v1/phone/settings", None).await;
     assert_eq!(v["speak"], "auto");
-    // M3: mute all silences the Mobile-mode "unreachable" push too
-    t.phone(
-        &p,
-        "PATCH",
-        "/v1/phone/settings",
-        Some(json!({"mute_all_until": "forever"})),
-    )
-    .await;
-    let on = json!({"mobile_mode": {"on": true, "since": util::fmt_time(util::now()),
-        "ends_at": util::fmt_time(util::now() + 43_200), "machine": "Acme PC"}});
-    t.call(&a, "POST", "/v1/heartbeat", Some(on)).await;
-    t.push.sent.lock().unwrap().clear();
-    orch_relay::mobile::sweep(&t.app, util::now() + 400).await;
-    assert!(t.push.sent.lock().unwrap().is_empty());
-    // control: without mute all the same sweep pushes (new lease, fresh heartbeat)
-    t.phone(
-        &p,
-        "PATCH",
-        "/v1/phone/settings",
-        Some(json!({"mute_all_until": null})),
-    )
-    .await;
-    let on = json!({"mobile_mode": {"on": true, "since": util::fmt_time(util::now()),
-        "ends_at": util::fmt_time(util::now() + 43_200), "machine": "Acme PC"}});
-    t.call(&a, "POST", "/v1/heartbeat", Some(on)).await;
-    orch_relay::mobile::sweep(&t.app, util::now() + 400).await;
-    assert!(!t.push.sent.lock().unwrap().is_empty());
 }
