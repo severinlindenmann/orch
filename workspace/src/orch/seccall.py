@@ -214,7 +214,7 @@ def run_commands(cmds: list[list[str]], text: str) -> tuple[str, dict | None, st
         work.mkdir()
         for argv in cmds:
             name = Path(argv[0]).name
-            # ORCH-2950: a command that reads the prompt file gets no stdin (a tool such as codex otherwise
+            # ORCH-2950: a command that reads the prompt file gets no stdin (some tools otherwise
             # waits on it, "Reading additional input from stdin", or reads the prompt twice)
             by_file = any("{prompt}" in a for a in argv)
             argv = [a.replace("{prompt}", str(pfile)) for a in argv]

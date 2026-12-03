@@ -2581,12 +2581,12 @@ def term_release(root: Path, tid: str, run: str, current: dict) -> None:
         release(root, tid, run)
 
 
-STDIN_NOTICE = "Reading additional input from stdin"  # codex exec, when stdin is not a terminal
+STDIN_NOTICE = "Reading additional input from stdin"  # a tool's notice when stdin is not a terminal
 
 
 def failure_text(rc: int, out: str) -> str | None:
     """Why a one-step run failed, in the tool's own words (its error result, else its last line); None when it
-    did not fail. A stream line with `"is_error": true` (or a codex `turn.failed`/`error` event) counts even
+    did not fail. A stream line with `"is_error": true` (or a `turn.failed`/`error` JSON event) counts even
     with exit code 0. A tool's notice that it reads stdin is never the reason (ORCH-2950)."""
     for line in reversed(out.strip().splitlines()):
         line = line.strip()
@@ -2599,7 +2599,7 @@ def failure_text(rc: int, out: str) -> str | None:
         if isinstance(d, dict) and d.get("is_error") is True:
             msg = d.get("result")
             return (msg if isinstance(msg, str) and msg.strip() else "no reason given")[:200]
-        if isinstance(d, dict) and d.get("type") in ("turn.failed", "error"):  # codex exec --json
+        if isinstance(d, dict) and d.get("type") in ("turn.failed", "error"):  # a tool's JSON event stream
             err = d.get("error")
             msg = err.get("message") if isinstance(err, dict) else d.get("message")
             return (msg if isinstance(msg, str) and msg.strip() else "no reason given")[:200]
