@@ -180,6 +180,29 @@ def test_outside_result():
         lc.outside_result("r", NOW, gh(code=403))
 
 
+def test_outside_result_waits_for_the_run_it_started():
+    """2 Dec: this computer was off for 8 hours, so the first hourly run read an 8 h old outside result and
+    alerted, although the outside run it had just started passed a minute later."""
+    stale = gh(created="2026-11-19T14:00:00Z")("r")
+    fresh = gh(created="2026-11-19T21:59:00Z")("r")
+    reads, slept = iter([stale, stale, fresh]), []
+    assert "waited 60 s" in lc.outside_result(
+        "r", NOW, lambda repo: next(reads), wait_s=240, sleep=slept.append
+    )
+    assert slept == [lc.OUTSIDE_POLL_S] * 2
+    # the started run never finishes: fails after the wait, naming it
+    slept.clear()
+    with pytest.raises(AssertionError, match="did not finish within 240 s"):
+        lc.outside_result("r", NOW, lambda repo: stale, wait_s=240, sleep=slept.append)
+    assert sum(slept) == 240
+    # a failed outside run fails at once, no waiting
+    with pytest.raises(AssertionError, match="failure"):
+        lc.outside_result("r", NOW, gh("failure"), wait_s=240, sleep=lambda s: pytest.fail("waited"))
+    # without a started run nothing waits
+    with pytest.raises(AssertionError, match="h old: u"):
+        lc.outside_result("r", NOW, lambda repo: stale, sleep=lambda s: pytest.fail("waited"))
+
+
 @pytest.fixture(autouse=True)
 def by_hand(monkeypatch):
     monkeypatch.delenv("ORCH_ROOT", raising=False)  # a run by hand unless a test says otherwise
@@ -226,7 +249,10 @@ def test_scheduled_run_writes_its_result_and_fails_loudly(site, tmp_path, monkey
     monkeypatch.setattr(lc, "cert_days", lambda host, port=443, now=None: 5)
     monkeypatch.setattr(lc, "hsts", lambda b: "Strict-Transport-Security max-age 365 days")
     monkeypatch.setattr(lc, "admin_open_private", lambda h, p: "200")
-    monkeypatch.setattr(lc, "outside_result", lambda repo: "outside run passed 0.7 h ago")
+    waits = []
+    monkeypatch.setattr(
+        lc, "outside_result", lambda repo, wait_s=0: waits.append(wait_s) or "outside run passed 0.7 h ago"
+    )
     started = []
     monkeypatch.setattr(lc, "start_outside", lambda repo: started.append(repo) or "started")
     out = ws / ".orch" / "tickets" / "t_x" / "artifacts" / "live-check.json"
@@ -248,6 +274,9 @@ def test_scheduled_run_writes_its_result_and_fails_loudly(site, tmp_path, monkey
     assert res["ok"] is False and res["summary"].startswith("3 failed")
     assert "FAIL relay TLS: AssertionError: TLS ends in 5 days" in capsys.readouterr().out
     assert started == ["o/r"]  # the scheduled run starts the outside job itself
+    assert waits == [lc.OUTSIDE_WAIT_S]  # ... and may wait for it when the newest result is too old
+    names = [c["name"] for c in res["checks"]]
+    assert names.index("check from outside the private network") < names.index("start the next outside check")
 
     monkeypatch.setattr(lc, "cert_days", lambda host, port=443, now=None: 80)
     monkeypatch.setattr(lc, "health", lambda b: "/health answered ok")
