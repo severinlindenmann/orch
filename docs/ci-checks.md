@@ -96,8 +96,8 @@ Increasing `max_group` does not help a PR that must run alone.
 | add-on suites | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | page smoke (Focus and Insights pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | (ORCH-1118 q6) | required, always | runs, also when proven (ORCH-1457) | | required |
 | dashboard click-throughs | in light (changed add-ons only) | required, always | runs unless proven | | required |
-| clock (suites at 22:30 and 23:59:40 UTC, 4 parts each: ORCH-1118), quarantined: `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
-| quarantined click-throughs (`QUARANTINED` in `clickthrough/run.cjs`), `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
+| clock (suites at 22:30 and 23:59:40 UTC, 4 parts each: ORCH-1118; quarantined 27 Nov to 4 Dec: ORCH-2363, ORCH-2427) | | required, always | runs unless proven | runs | required |
+| quarantined click-throughs (`QUARANTINED` in `clickthrough/run.cjs`, empty since ORCH-2427), `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
 | contracts | required | required, always |
 | publish, relay (with the relay browser page click-through, #2495), transcription | (ORCH-1118 q6) | required | runs unless proven | | required |
 | mobile | required (smoke set) | not run (owner, 20 Nov: ORCH-1118) | runs, full suite, also when proven | runs, with phone UI tests | required |
@@ -164,6 +164,14 @@ group or pull request sees these checks, and the release keeper leaves the workf
 release pull request. So do the Merge click and `orch review tend-releases` (ORCH-2399): they leave out the checks
 of the runs of `quarantine.yml` on the commit, told by the workflow file, never by the display name. A red nightly run opens one Backlog ticket "Quarantined CI checks are red (later)" (release
 keeper, not started, no rerun, no revert); while it is open, each further red run adds a note to it.
+
+**All back (ORCH-2427, 4 Dec):** the clock suites and the three click-throughs left the quarantine. The click-throughs
+were green in every quarantine run from 29 Nov to 3 Dec (14 runs). The clock suites were green in every run from
+2 Dec 23:12 to 3 Dec 15:39 UTC; their last red ones had two causes, both fixed: the orch Companion test that reads the
+real clock in a clean environment (skipped under libfaketime, as `test_meetings_live.py`) and the workspace part
+running into its 8-minute step limit (it takes 4.5-7.2 minutes, once 8.2; now 11, the job 15). `ci.yml` calls
+`clock.yml` again, `QUARANTINED` is empty and the `quarantine` workflow runs only what a new flake puts on it (with
+nothing on it, it ends green at once).
 
 `p-looks-good-cases` and `s-role-page` were quarantined with the 27 Nov train and are back in the default run
 (ORCH-2372): they timed out late in a run because every Home read left a chain of `orch needs` processes behind
@@ -288,8 +296,8 @@ Actions > Runners.
 
 ## Linux jobs on the orch edge test server (ORCH-1126)
 
-Relay, publish, the short e2e set and the Services add-on with its real Linux run (the clock tests too, until they
-were quarantined: ORCH-2363, they now run on GitHub's machines in the `quarantine` workflow) can run on a GitHub runner on the orch edge test server (Debian, ARM64, 8 cores, 8 GB) instead of GitHub's machines.
+The clock tests (fake wall clock; quarantined from 27 Nov to 4 Dec: ORCH-2363, ORCH-2427), relay, publish, the short
+e2e set and the Services add-on with its real Linux run can run on a GitHub runner on the orch edge test server (Debian, ARM64, 8 cores, 8 GB) instead of GitHub's machines.
 Never on a production server. There the jobs use uv's own Python builds (`UV_PYTHON_PREFERENCE=only-managed`), and
 the clock tests keep real file times as on GitHub (`NO_FAKE_STAT=1`: libfaketime would shift the file times a
 program reads but not the ones it sets).
