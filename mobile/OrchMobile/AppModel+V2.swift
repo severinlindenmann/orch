@@ -94,6 +94,7 @@ extension AppModel {
         guard !useMock || watchInMock else { return }
         var failures = 0
         while !Task.isCancelled, failures < 5 {
+            if feedState == false { return }   // an older relay: push and the pull only
             guard feedState == true else {
                 try? await Task.sleep(for: .seconds(10)); failures += 1; continue   // the first pull decides
             }
