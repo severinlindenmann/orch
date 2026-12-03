@@ -594,11 +594,14 @@ def _item_msg(own: str, rec: dict) -> dict:
 _BEFORE = {"started": ("allowed",), "finished": ("allowed", "started"), "failed": ("allowed", "started")}
 
 
-def _item_chain(own: str, rec: dict) -> list[dict]:
-    """The state messages that tell `rec` from what the devices last heard: the states it passed between two
-    passes first (an Always lets a command go received -> allowed -> started at once), then its own. Each gets
-    a rev above the last one told."""
+def _item_chain(own: str, rec: dict, relay_has: str | None = None) -> list[dict]:
+    """The state messages that tell `rec` from what the devices last heard: the states it passed between
+    two passes first (an Always lets a command go received -> allowed -> started at once), then its own. A
+    step the relay settled itself (a device decided, `relay_has`) is not told again. Each gets a rev above
+    the last one told (onesend lifts it above every rev seen, the relay's too)."""
     heard = rec.get("told_value") or ("open" if not int(rec.get("told") or 0) else None)
+    if heard is not None and RANK.get(str(relay_has), -1) > RANK.get(heard, 9):
+        heard = str(relay_has)
     steps = [x for x in _BEFORE.get(rec["state"], ()) if heard is not None and RANK.get(heard, 9) < RANK[x]]
     told, rev = int(rec.get("told") or 0), int(rec["rev"])
     first = max(told + 1, rev - len(steps))
@@ -710,13 +713,15 @@ def sync(root: Path, now: float | None = None) -> list[str]:
         items = [dict(r) for r in d["runs"].values() if _untold(r, "told") or _to_sender(r)]
         told = dict(d["grants_told"])
     todo: list[tuple[str, str, dict]] = []  # (what, id, message)
+    settled_here = onesend._items(root)  # what the relay settled itself (§12.3): never told again
     back: list[tuple[str, dict]] = []  # (id, message): the state for the workspace that sent the command
     for rec in items:
         if rec.get("state") == "received":
             continue
         key, m = _key({"from": rec["sender"], "id": rec["id"]}), _item_msg(own, rec)
         if _untold(rec, "told"):
-            todo += [("item", key, x) for x in _item_chain(own, rec)]
+            relay_has = (settled_here.get(rec["id"]) or {}).get("value")
+            todo += [("item", key, x) for x in _item_chain(own, rec, relay_has)]
         if _to_sender(rec):
             back.append((key, {**m, "id": relay.new_id(), "to": rec["sender"]}))
     marks: dict[str, str] = {}

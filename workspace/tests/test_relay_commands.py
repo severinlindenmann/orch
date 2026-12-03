@@ -469,3 +469,19 @@ def test_a_run_under_an_always_tells_every_step_in_order(proj, run, conn):  # no
     assert revs == sorted(revs) and len(set(revs)) == 3
     commands.sync(proj)
     assert _values(conn, nxt) == ["allowed", "started", "finished"]  # told once
+
+
+def test_a_step_the_relay_settled_is_not_told_again(proj, run, conn):  # noqa: F811
+    """A device decided on the relay's feed (§12.3): the relay holds `allowed` already, so the workspace tells
+    only what came after it (re-telling `allowed` could meet the relay's rev and stall every later state)."""
+    from test_onesend import _relay_state
+
+    cmd = command("m_cmdstart000000aa")
+    _pull(proj, conn, cmd)
+    commands.sync(proj)
+    chatstate.apply(proj, _relay_state(cmd["id"], "allowed", 2, where="browser"))
+    _pull(proj, conn, decision("m_decide00000000aa", cmd, "allow_once"))
+    run("relay", "done", cmd["id"], "--json")
+    assert _rec(proj, cmd)["state"] == "started"
+    commands.sync(proj)
+    assert _values(conn, cmd) == ["open", "started"]
