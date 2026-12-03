@@ -392,32 +392,27 @@ def msg_i(e):
 # ---- MSG-J -----------------------------------------------------------------------------------------------------
 
 
-def _command(frm: str, to: str, chat: str, title: str, task: str) -> dict:
-    """A v2 command as a workspace that speaks orch.msg/2 sends it (message-standard.md §5.3)."""
+def _command(dev: Device, to: str, chat: str, title: str, task: str) -> dict:
+    """A v2 command as the phone sends it (message-standard.md §5.3: the hash binds the Allow)."""
     cmd = {"target": to, "title": title, "task": task, "limits": {"money": False}}
     canon = json.dumps({"subtype": "start_ticket", "target": to, "chat": chat, **{k: cmd[k] for k in ("title", "task", "limits")}},
                        sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     cmd["params_sha256"] = hashlib.sha256(canon.encode()).hexdigest()
-    return {"schema": "orch.msg/2", "id": _mid(), "from": frm, "to": to, "chat": chat, "created_at": _now(),
+    return {"schema": "orch.msg/2", "id": _mid(), "from": dev.id, "to": to, "chat": chat, "created_at": _now(),
             "kind": "command", "subtype": "start_ticket", "summary": f"Start: {title}"[:200], "command": cmd}
-
-
-def _post_v2(e, ws: str, m: dict) -> None:
-    """Post one orch.msg/2 message from workspace `ws` through orch's own client (sealed with its key, scanned)."""
-    code = ("import json, sys; from pathlib import Path; from orch import relay; "
-            "relay.post_v2(Path(sys.argv[1]), json.loads(sys.argv[2]))")
-    rc, out, err = e.sh([lib.tool_python(e.bin), "-c", code, str(e.ws(ws)), json.dumps(m)])
-    check(rc == 0, f"{ws}: post the command: {(err or out)[-400:]}")
 
 
 @scenario("MSG-J", local_only=True)
 def msg_j(e):
-    """J. Management asks Personal to start a ticket (a command in Management's chat with Personal). The browser
-    app shows the card on Personal's devices; the person clicks Allow once there (signed by the browser's own
-    WebCrypto key). The relay settles it at once: Allowed on the phone's feed, at the subscriber, in Management's
-    inbox (the other workspace of the chat) and in the browser "· from the relay". Personal's next pass checks the
-    browser's signature, confirms with a higher rev and runs the command: the label "· from the relay" goes in every
-    view, the dashboard shows the ticket."""
+    """J. In Personal's group chat with Management, the person's phone asks Personal to start a ticket (a signed
+    command). The browser app shows the card; the person clicks Allow once there (signed by the browser's own
+    WebCrypto key). The relay settles it at once: Allowed on the phone's feed, in Management's inbox (the other
+    workspace of the chat) and in the browser "· from the relay". Personal's next pass checks the browser's
+    signature, confirms with a higher rev and runs the command: the label goes in every view, the subscriber gets
+    the owner's state and the dashboard shows the ticket.
+    (The command comes from a device: a workspace cannot yet receive another workspace's signed orch.msg/2, it
+    sends delegate and start as v1 until the cut-over. Personal registers the group chat with a raw call, as the
+    one send path does not PUT /v1/chats yet, #3813 "Not in this PR".)"""
     from scenarios_w2w import M, P
 
     f = Fan(e, "MSG-J")
@@ -425,37 +420,36 @@ def msg_j(e):
     sub = f.subscriber()
     dash = Dashboard(e, P)
     bid, link = f.invite_browser("browser")
-    chat = "c_" + hashlib.sha256(f"{f.ids[M]}/t_msgj{secrets.token_hex(3)}".encode()).hexdigest()[:16]
+    host = f.ticket("J0 plant care with Management")
+    chat = "c_" + hashlib.sha256(f"{f.ids[P]}/{host}".encode()).hexdigest()[:16]
+    r = e.rapi(P, "PUT", f"/v1/chats/{chat}", {"ticket": host, "members": [f.ids[P], f.ids[M]]})
+    check(r.status == 200, f"Personal registers its group chat with Management: {r}")
     title = "J1 repot the fern"
-    cmd = _command(f.ids[M], f.ids[P], chat, title, "Repot the big fern into the blue pot.")
+    cmd = _command(ph, f.ids[P], chat, title, "Repot the big fern into the blue pot.")
     b = Browser(e, "allow", link, title, cmd["id"])
     b.step("signed_in", 120)
     f.accept_device(bid)  # P's person accepts the browser once, as a phone
-    _post_v2(e, M, cmd)
-    check(wait_for(lambda: any(m.get("id") == cmd["id"] for m in ph.feed()), 15, 0.5),
-          "the command's card is not on Personal's phone (§12.1: a command's card shows on the target's devices)")
+    r = ph.write(cmd)
+    check(r.status == 201, f"the phone's command: {r}")
     b.go("click")
     clicked = b.step("clicked", 90)
     check(clicked.get("label") == "Allowed from this browser · from the relay", f"browser after the click: {clicked}")
 
-    # settled at once, before Personal ran a pass: phone, subscriber, Management (the other workspace of the chat)
+    # settled at once, before Personal ran a pass: phone, Management (the other workspace of the chat)
     def relay_allowed(items):
         st = fold(items, cmd["id"])
         return st.get("value") == "allowed" and st.get("where") == "browser" and st.get("relay")
 
     check(wait_for(lambda: relay_allowed(ph.feed()), 15, 0.5), f"phone: {states(ph.items, cmd['id'])}")
     check(wait_for(lambda: relay_allowed(f.inbox(M)), 15, 0.5), f"Management's inbox: {states(f.inbox(M), cmd['id'])}")
-    pin = f.inbox(P)
-    dec = next((m for m in pin if m.get("subtype") == "decision" and m.get("reply_to") == cmd["id"]), None)
-    check(dec and dec["from"] == bid and (dec.get("envelope") or {}).get("sig") and dec["decision"]["choice"] == "once",
+    dec = next((m for m in f.inbox(P) if m.get("subtype") == "decision" and m.get("reply_to") == cmd["id"]), None)
+    check(dec and dec["from"] == bid and (dec.get("envelope") or {}).get("sig") and dec["decision"]["choice"] == "allow_once",
           f"Personal did not get the browser's signed decision: {dec}")
-    sub_note = ""
-    if not wait_for(lambda: relay_allowed(sub.messages()), 10, 0.5):
-        # §12.7: a subscriber sees what a workspace sent to person; a workspace-to-workspace command is not that.
-        # The owner's own state (to person, after its check) is what it gets.
-        sub_note = "; subscriber: owner's state only"
+    early = relay_allowed(sub.messages())  # §12.7: a device's command is not an item a workspace sent to person
 
     # Personal's pass: the owner checks the browser's signature and confirms with a higher rev; the command runs
+    f.pre_inbox = [{k: m.get(k) for k in ("id", "schema", "kind", "subtype", "type", "from", "to", "reply_to", "relay")}
+                   for m in f.inbox(P)]
     f.n.tick(P)
     f.n.tick(P)
 
@@ -463,13 +457,14 @@ def msg_j(e):
         st = fold(items, cmd["id"])
         return st.get("value") in ("allowed", "started", "finished") and not st.get("relay") and st.get("rev", 0) >= 2
 
-    check(wait_for(lambda: confirmed(ph.feed()), 30, 1), f"phone after the owner's check: {states(ph.items, cmd['id'])}")
+    check(wait_for(lambda: confirmed(ph.feed()), 30, 1),
+          f"phone after the owner's check: P {f.diag()[:150]}; {[(m['state'].get('value'), m['state'].get('rev'), bool(m.get('relay'))) for m in states(ph.items, cmd['id'])]}")
     check(wait_for(lambda: confirmed(f.inbox(M)), 15, 0.5), f"Management after the owner's check: {states(f.inbox(M), cmd['id'])}")
     check(wait_for(lambda: confirmed(sub.messages()), 15, 0.5),
           f"subscriber after the owner's check: {[m for m in sub.messages() if (m.get('state') or {}).get('of') == cmd['id']]}")
     b.go("confirm")
     done = b.step("confirmed", 90)
-    check("from the relay" not in done.get("label", "") and done.get("label", "").startswith("Allowed"),
+    check("from the relay" not in done.get("label", "") and done.get("label", "").startswith(("Allowed", "Started", "Finished")),
           f"browser after the owner's check: {done}")
     b.step("done", 60)
     b.stop()
@@ -477,7 +472,8 @@ def msg_j(e):
     check(len(made) == 1, f"the allowed command did not become one ticket at Personal: {[t['title'] for t in f.n.tickets(P)][-4:]}")
     dv = dash.ticket(made[0]["id"])
     check(title in json.dumps(dv), f"the dashboard does not show the started ticket: {str(dv)[:300]}")
-    return f"Allow once in the browser: relay-settled on phone, Management, browser; owner confirmed (rev {fold(ph.items, cmd['id'])['rev']}), label gone; ticket on the dashboard{sub_note}"
+    return (f"Allow once in the browser: relay-settled on phone, Management, browser; owner confirmed (rev "
+            f"{fold(ph.items, cmd['id'])['rev']}), label gone; subscriber {'at once and ' if early else ''}after the owner; ticket on the dashboard")
 
 
 # ---- MSG-K -----------------------------------------------------------------------------------------------------
