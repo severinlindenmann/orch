@@ -489,12 +489,11 @@ def _items(root: Path) -> dict:
     return d if isinstance(d, dict) else {}
 
 
-WHERE = ("phone", "browser", "workspace", "other_workspace", "orch", "dashboard")
+WHERE = ("phone", "browser", "workspace", "other_workspace", "orch")
 WHERE_WORDS = {
     "phone": "on the phone",
     "browser": "in the browser",
     "workspace": "in the workspace",
-    "dashboard": "in the workspace",
     "other_workspace": "in another workspace",
     "orch": "by orch",
 }
@@ -746,7 +745,7 @@ def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
         q = next(x for x in t["questions"] if x.get("id") == asked.get("question_id"))
     except (Refused, OSError, ValueError, KeyError, StopIteration):
         q = {}
-    if q.get("answer") is not None:  # settled here first (dashboard, CLI): the workspace's value stands
+    if q.get("answer") is not None:  # answered here first: the workspace's value stands
         where = "phone" if q.get("via") == "phone" else "workspace"
         owner_state(root, of, "answered", where, None, chat, tk)
         return "already answered here: the workspace's answer stands", None
