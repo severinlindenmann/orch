@@ -17,7 +17,8 @@ starts the count again, so a short blip never cancels anything.
 
 Usage: python3 scripts/runner_watch.py   env: REPO, RUN_ID, GH_TOKEN (the run's jobs), STATUS_TOKEN (runners),
 SELF (this job's name, left out). Exits 0 when the run's other jobs are all done, or once the run must fall back.
-Never red on its own: an API error is logged and the watch tries again next round.
+Never red on its own: an API error is logged and the watch tries again next round. After 80 minutes the watch
+ends successfully, leaving queued jobs alone, before its workflow job reaches the 90-minute timeout.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from mac_route import fetch_runners  # the same read-only runner list as the rou
 
 GRACE = 10 * 60  # seconds with no runner online before the run falls back (owner brief 27 Nov: "~10 minutes")
 POLL = 30
+MAX_WATCH = 80 * 60  # leave ten minutes for API calls and cleanup before the workflow timeout
 MARK = Path("runner-fallback") / "why.txt"
 
 
@@ -113,7 +115,8 @@ def main() -> int:
         print("runner watch: no MAC_RUNNER_STATUS_TOKEN, nobody can see the runners; not watching")
         return 0
     watch = Watch()
-    while True:
+    deadline = time.monotonic() + MAX_WATCH
+    while time.monotonic() < deadline:
         try:
             jobs = fetch_jobs(repo, run_id, token)
             if jobs and others_done(jobs, self_name):
@@ -134,7 +137,9 @@ def main() -> int:
                 with open(out, "a", encoding="utf-8") as f:
                     f.write("fallback=true\n")
             return 0
-        time.sleep(POLL)
+        time.sleep(min(POLL, max(0, deadline - time.monotonic())))
+    print("runner watch: observation window ended; remaining jobs continue without the watch")
+    return 0
 
 
 if __name__ == "__main__":
