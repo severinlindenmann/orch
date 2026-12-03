@@ -5,8 +5,16 @@ name: w2w-phone
 # nightly, never on a pull request: it builds the relay and the app (about 25 minutes on GitHub's macOS machines).
 # On a branch: gh workflow run e2e.yml --ref <branch> -f scenario=MSG-PHONE. Flows A-G without the app run in the
 # e2e workflow (scenarios MSG-A to MSG-G) and on every pull request that touches the relay path (e2e-w2w.yml).
+# When GitHub drops the nightly, a push to develop starts it as "w2w-phone (catch-up)" (scripts/ci_catch_up.py,
+# ORCH-2869).
+run-name: ${{ inputs.catch_up && 'w2w-phone (catch-up)' || github.workflow }}
 on:
   workflow_dispatch:
+    inputs:
+      catch_up:
+        description: "started by scripts/ci_catch_up.py for a nightly GitHub dropped (read like the nightly)"
+        type: boolean
+        default: false
   schedule:
     - cron: "47 3 * * *"
 permissions:
