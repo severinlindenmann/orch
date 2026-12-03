@@ -589,6 +589,26 @@ def _item_msg(own: str, rec: dict) -> dict:
     return _state_msg(own, rec.get("chat"), "item", st)
 
 
+# the run states a device must have heard before this one: the relay folds an item's states forward one step
+# at a time (§6.2, message-standard.md §12.4) and refuses a jump, e.g. open -> started
+_BEFORE = {"started": ("allowed",), "finished": ("allowed", "started"), "failed": ("allowed", "started")}
+
+
+def _item_chain(own: str, rec: dict) -> list[dict]:
+    """The state messages that tell `rec` from what the devices last heard: the states it passed between two
+    passes first (an Always lets a command go received -> allowed -> started at once), then its own. Each gets
+    a rev above the last one told."""
+    heard = rec.get("told_value") or ("open" if not int(rec.get("told") or 0) else None)
+    steps = [x for x in _BEFORE.get(rec["state"], ()) if heard is not None and RANK.get(heard, 9) < RANK[x]]
+    told, rev = int(rec.get("told") or 0), int(rec["rev"])
+    first = max(told + 1, rev - len(steps))
+    out = [_item_msg(own, {**rec, "state": x, "rev": first + i}) for i, x in enumerate(steps)]
+    return [*out, _item_msg(own, {**rec, "rev": first + len(steps)})]
+
+
+RANK = {"open": 0, "read": 1, "allowed": 2, "started": 3, "finished": 4, "failed": 4}
+
+
 def _actor(v) -> str | None:
     """`orch` or `human:<name>` as the state message carries it, else None."""
     s = str(v or "")
@@ -696,7 +716,7 @@ def sync(root: Path, now: float | None = None) -> list[str]:
             continue
         key, m = _key({"from": rec["sender"], "id": rec["id"]}), _item_msg(own, rec)
         if _untold(rec, "told"):
-            todo.append(("item", key, m))
+            todo += [("item", key, x) for x in _item_chain(own, rec)]
         if _to_sender(rec):
             back.append((key, {**m, "id": relay.new_id(), "to": rec["sender"]}))
     marks: dict[str, str] = {}
@@ -745,6 +765,8 @@ def sync(root: Path, now: float | None = None) -> list[str]:
             done = f"{what}:{ident}" in sent
             if what == "item" and done and ident in d["runs"]:
                 r = d["runs"][ident]
+                if int(msg["state"]["rev"]) >= int(r.get("told") or 0):
+                    r["told_value"] = msg["state"]["value"]
                 r["told"] = max(int(r.get("told") or 0), int(msg["state"]["rev"]))
             elif what == "grant" and not done:
                 marks.pop(ident, None)  # not sent: told with a later pull

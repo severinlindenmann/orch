@@ -460,3 +460,26 @@ def test_other_device_writes_are_checked_at_the_gate(proj, run, conn, new_ticket
     assert bad.kind == "refused" and bad.code == "unknown_key"
     other = {**_relay_state("m_dddddddddddddddd", "answered", 1), "from": "ws_someother1"}  # not ours
     assert msgtrust.check_incoming(proj, other).code != "relay_state"
+
+
+def test_a_take_back_keeps_its_signature_when_the_relay_names_who_took_it_back(proj, run, conn):  # noqa: F811
+    """ORCH-2836 (found by MSG-H on the one feed): the relay sets `taken_back_by` from the sign-in after the
+    device signed (§6.5). That one field may differ, and only to the device's own person."""
+    key = _phone_key(proj, conn, run)
+    grant = {"id": "g_aaaaaaaaaaaaaa", "sender": PHONE, "receiver": WS, "action": "start_ticket",
+             "scope": {"of": "chat", "chat": "c_00000000000000aa"}, "created_at": "2026-12-01T09:00:00Z",
+             "created_by": f"human:{PHONE}", "taken_back_at": "2026-12-01T10:00:00Z",
+             "taken_back_by": "human:someone else"}  # fmt: skip
+    tb = {"schema": "orch.msg/2", "id": relay.new_id(), "from": PHONE, "to": WS, "chat": "c_00000000000000aa",
+          "created_at": "2026-12-01T10:00:00Z", "kind": "state", "subtype": "grant",
+          "state": {"grant": grant, "at": "2026-12-01T10:00:00Z"}}  # fmt: skip
+    signed = _sign(key, tb)
+
+    def by(who):
+        return {**signed, "state": {**tb["state"], "grant": {**grant, "taken_back_by": who}}}
+
+    assert onesend.device_signature(proj, by(f"human:{PHONE}")) == "ok"
+    assert onesend.device_signature(proj, by("human:ph_zzzzzzzzzz")) == "signed_mismatch"
+    other = by(f"human:{PHONE}")
+    other["state"]["grant"]["scope"] = {"of": "workspace"}  # anything else must be as signed
+    assert onesend.device_signature(proj, other) == "signed_mismatch"

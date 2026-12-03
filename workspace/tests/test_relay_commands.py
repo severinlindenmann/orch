@@ -194,7 +194,8 @@ def test_allow_once_on_the_phone_starts_it_and_the_state_goes_back(proj, run, co
     assert made["title"] == "From your phone iPhone: Check the winter routes"
     assert _rec(proj, cmd)["state"] == "started"
     commands.sync(proj)
-    assert _values(conn, cmd) == ["open", "started"]
+    # the step it passed between two passes is told first: the relay folds one step at a time (§12.4)
+    assert _values(conn, cmd) == ["open", "allowed", "started"]
     # once: a second command asks again
     again = command("m_cmdstart0000003b")
     _pull(proj, conn, again)
@@ -446,3 +447,25 @@ def test_more_on_the_phone_can_give_the_whole_workspace(proj, run, conn):  # noq
     make = command("m_cmdmake00000013c", sub="make_ticket")
     _pull(proj, conn, make)
     assert _rec(proj, make)["state"] == "waiting"
+
+
+def test_a_run_under_an_always_tells_every_step_in_order(proj, run, conn):  # noqa: F811
+    """ORCH-2836 (found by MSG-H on the one feed): an Always lets a command go received -> allowed -> started
+    before the next pass. The devices never heard `allowed`, and the relay refuses a jump from open to started
+    (409, and the phones then hear nothing for an hour): so the steps go in order, each with a higher rev."""
+    cmd = command("m_cmdstart0000009a")
+    _pull(proj, conn, cmd)
+    _pull(proj, conn, decision("m_decide000000009a", cmd, "always"))
+    tid = json.loads(run("relay", "done", cmd["id"], "--json")[1])["ticket"]
+    commands.sync(proj)
+    nxt = command("m_cmdstart0000009b")
+    _pull(proj, conn, nxt)
+    assert _rec(proj, nxt)["state"] == "allowed"
+    tid2 = json.loads(run("relay", "done", nxt["id"], "--json")[1])["ticket"]
+    tickets.apply_op(proj, tid2, lambda tk: tk.__setitem__("status", "done"), by=tickets.SYSTEM)
+    commands.sync(proj)
+    assert tid and _values(conn, nxt) == ["allowed", "started", "finished"]
+    revs = [m["state"]["rev"] for m in _states(conn) if m["state"]["of"] == nxt["id"]]
+    assert revs == sorted(revs) and len(set(revs)) == 3
+    commands.sync(proj)
+    assert _values(conn, nxt) == ["allowed", "started", "finished"]  # told once
