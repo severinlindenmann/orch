@@ -26,3 +26,13 @@ Logs of the archive and export are in the work dir printed at the start (`archiv
 
 Re-running only the ASC part (build already uploaded):
 `uv run --with pyjwt --with cryptography python mobile/scripts/testflight_asc.py <build-number> notes.txt`
+
+## On CI (the default; ORCH-2951)
+Phone builds run on GitHub's Mac, not on the helpers' Mac: `.github/workflows/testflight.yml` runs `testflight.sh` there.
+- By hand: `gh workflow run testflight.yml --ref develop -f what_to_test="New: ..."` (empty text: branch and commit).
+- On a release tag: push `mobile-v<version>` (e.g. `mobile-v0.3.0`); the tag's commit is built and uploaded.
+- Repository secrets (Settings > Secrets and variables > Actions), values from the Proton Pass item
+  "orch ASC API key AuthKey_<key id>.p8": `ASC_KEY_P8` (the whole `.p8` file), `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_TEAM_ID`.
+  A missing secret stops the run with its name.
+- Xcode signs with the API key (`-allowProvisioningUpdates`), so the key needs the Admin role in App Store Connect.
+- A red run keeps `archive.log` and `export.log` as the artifact `testflight-logs`.
