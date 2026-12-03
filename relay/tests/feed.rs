@@ -1002,3 +1002,17 @@ async fn a_chat_reaches_only_its_current_members() {
     back["chat"] = chat.clone().into();
     assert_eq!(post(&t, &b, &back).await.0, 403);
 }
+
+/// A workspace learns from the relay itself that it serves §12 (relay-api.md "What the relay serves"): only then
+/// does it switch to the one send path (ORCH-2833). Both reads carry the same words.
+#[tokio::test]
+async fn whoami_and_refresh_say_what_the_relay_serves() {
+    let t = start().await;
+    let w = t.add_ws("Serves").await;
+    let (s, me) = t.call(&w, "GET", "/v1/whoami", None).await;
+    assert_eq!(s, 200);
+    assert_eq!(me["serves"], json!(["fanout", "signed_v2"]));
+    let (s, snap) = t.call(&w, "GET", "/v1/refresh", None).await;
+    assert_eq!(s, 200);
+    assert_eq!(snap["serves"], json!(["fanout", "signed_v2"]));
+}
