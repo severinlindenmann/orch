@@ -1116,7 +1116,8 @@ def test_device_link_requires_session_and_is_single_use(live):
     root, port = live
     assert post(port, "/session/device-link", {})[0] == 403
     cookie = session(root, port)
-    assert post(port, "/session/device-link", {}, {"Cookie": cookie, "X-Orch-Page": None})[0] == 403
+    status, _, body = post(port, "/session/device-link", {}, {"Cookie": cookie, "X-Orch-Page": None})
+    assert status == 403 and body.decode() == "Sign in to the dashboard, then try again."  # the cookie alone
     status, _, body = post(port, "/session/device-link", {}, {"Cookie": cookie})
     assert status == 200
     link = json.loads(body)
@@ -1138,3 +1139,16 @@ def test_device_link_works_from_proxy_and_replaces_previous(live):
     assert old != new
     assert pagelaunch.consume_launch_token(root, "dashboard", new)
     assert not pagelaunch.consume_launch_token(root, "dashboard", old)
+
+
+def test_the_device_link_card_shows_the_refusal_and_hides_for_a_reading_browser():
+    """ORCH-2571: the Settings card is not drawn for a token login or a browser that may only read, and a
+    refusal shows the server's own sentence instead of a fixed one."""
+    from importlib import resources
+
+    web = resources.files("orch_dashboard") / "web"
+    page = (web / "pages" / "settings.js").read_text(encoding="utf-8")
+    card = page[page.index("function deviceLinkCard()") :][:900]
+    assert "window.orchLogin?.token() || window.orchLogin?.viewOnly?.()) return null;" in card
+    assert "res.status === 403 ? (await res.text()" in card
+    assert "viewOnly: () => !!me && !me.login," in (web / "login.js").read_text(encoding="utf-8")

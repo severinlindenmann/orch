@@ -223,6 +223,11 @@ def test_a_token_login_cannot_make_the_sign_in_link_for_another_device(live):
     assert st == 200
     st, _, body = req(port, "POST", "/session/device-link", {}, cookie=cookie, page=page)
     assert st == 403 and b"launch" not in body
+    # ORCH-2571: it is signed in, so the refusal never says "Sign in"; it says what works instead
+    assert body.decode() == "A token login cannot make this link. Log in with your token on the other device."
+    # no login at all keeps the sign-in sentence
+    st, _, body = req(port, "POST", "/session/device-link", {})
+    assert st == 403 and body.decode() == "Sign in to the dashboard, then try again."
     # the sign-in link's session still makes one
     tok = pagelaunch.write_launch_token(root, "dashboard")
     host = f"127.0.0.1:{port}"

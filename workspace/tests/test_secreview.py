@@ -763,3 +763,36 @@ def test_changes_reads_every_change_since_main_from_git(tmp_path):
     assert got[1]["head"] == head and got[1]["url"] == "https://github.com/x/y/pull/5"
     assert sorted(got[1]["files"]) == ["pkg/access.py", "pkg/auth.py"]
     assert got[0]["files"] == ["README"]
+
+
+def test_the_problems_card_asks_one_short_sentence_whatever_the_finding(proj, run):
+    """ORCH-2571: the keeper's cards for #3542, #3543 and #3574 were refused ("a question is one short
+    sentence"): the finding was part of the question. It goes on the card as facts now, and a real
+    `orch ask` takes the card."""
+    from orch import cardkinds, tickets
+
+    line = " ".join(["a password followed by words still leaves through relay and publish"] * 5)[:300]
+    url = "https://github.com/x/y/pull/3574"
+    args = secreview.card_args("t_role", 3574, url, line)
+    assert len(args[1].split()) <= cardkinds.QUESTION_WORDS_MAX and "#3574" in args[1]
+    facts = [args[i + 1] for i, a in enumerate(args) if a == "--fact"]
+    assert len(facts) == 3 and all(len(f) <= tickets.BECAUSE_MAX for f in facts)
+    assert " ".join(facts[:2]) == line  # the whole finding, cut between words
+    assert facts[2] == f"Pull request: {url}"
+    tail = ["--option", secreview.KEEP_WAITING, "--option", secreview.RELEASE_ANYWAY]
+    assert args[-7:] == [*tail, "--recommend", secreview.KEEP_WAITING, "--json"]
+    # the old shape: the same finding inside the question is what orch refused
+    with pytest.raises(Refused):
+        cardkinds.refuse_bad_question(
+            f"The security review found a problem: {line}. Release anyway?", [], False
+        )
+    # a short finding and no address: one fact
+    short = secreview.card_args("t_role", 2, "", "token in the log")
+    assert [short[i + 1] for i, a in enumerate(short) if a == "--fact"] == ["token in the log"]
+    # the real command takes the card
+    assert run("init")[0] == 0
+    role = tickets.create(proj, "Release keeper", rk.BY)["id"]
+    code, out, err = run("ask", *secreview.card_args(role, 3574, url, line), "--by", rk.BY)
+    assert code == 0, err
+    q = tickets.load(proj, role)["questions"][-1]
+    assert q["facts"] == facts and q["options"] == [secreview.KEEP_WAITING, secreview.RELEASE_ANYWAY]
