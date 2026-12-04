@@ -1,6 +1,7 @@
 """Stage 3: a rule said in Chat or on the phone becomes one card, the rule now and after; one click applies it."""
 
 import hashlib
+import json
 
 import pytest
 from conftest import jrun
@@ -291,3 +292,101 @@ def test_over_100_percent_and_the_same_card_twice_are_refused(cli, ws, rules, ti
     )
     code, out = jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", ticket)
     assert code == 2 and "already waiting (q1" in out["error"]
+
+
+# ORCH-3055: the stage 3 test's must-fix points
+
+
+def test_three_accounts_show_now_and_after_for_each(cli, ws, rules, ticket):
+    from orch import tickets
+
+    code, out = jrun(
+        cli,
+        "propose",
+        "--said",
+        "first 50, second 60, teamco 70",
+        "--change",
+        "limit first:week:50%",
+        "--change",
+        "limit second:week:60%",
+        "--change",
+        "limit TEAMCO:week:70%",
+        "--ticket",
+        ticket,
+    )
+    assert code == 0, out
+    facts = tickets.load(ws, ticket)["questions"][0]["facts"]
+    assert facts == [
+        "first: 85% per week → 50% per week.",
+        "second: " + facts[1].split(": ", 1)[1],
+        "TEAMCO: " + facts[2].split(": ", 1)[1],
+    ]
+    assert facts[1].endswith("→ 60% per week.") and facts[2].endswith("→ 70% per week.")
+    assert not any("more lines" in f for f in facts)
+
+
+def test_more_than_four_accounts_share_lines_and_none_is_hidden():
+    now = [f"acct{i}: 90% per week, on, place {i}." for i in range(1, 7)]
+    after = [f"acct{i}: 80% per week, on, place {i}." for i in range(1, 7)]
+    facts = sentence._facts(now, after)
+    assert len(facts) <= 4 and all(len(f) <= 200 for f in facts)
+    joined = " ".join(facts)
+    assert all(f"acct{i}: 90% per week → 80% per week." in joined for i in range(1, 7))
+
+
+def test_one_or_two_accounts_keep_the_now_and_after_lines():
+    assert sentence._facts(["a: 1% per week."], ["a: 2% per week."]) == [
+        "Now: a: 1% per week.",
+        "After: a: 2% per week.",
+    ]
+
+
+def test_an_order_change_names_the_places():
+    assert (
+        sentence._pair("a: 90% per week, on, place 1.", "a: 90% per week, on, place 3.")
+        == "a: place 1 → place 3."
+    )
+
+
+def test_a_long_sentence_is_cut_at_a_word():
+    said = "please keep lindenmann at most at twenty percent until the weekly reset and then let altyca take over"
+    q = sentence._question(said, ["x"])
+    short = q.split('("', 1)[1].split('")', 1)[0]
+    assert short.endswith("…") and len(short) <= 80
+    assert said.startswith(short[:-1]) and said[len(short) - 1] == " "  # the cut ends a whole word
+
+
+def test_a_key_in_the_words_is_refused_plainly_and_kept_nowhere(cli, ws, rules, ticket):
+    from orch import tickets
+
+    key = "sk-ant-api03-" + "Ab3dE6gH9jK2mN5pQ8rS1tV4wX7yZ0" * 3
+    code, out, err = cli(
+        "propose", "--said", f"api key 2 is {key} use it for reviews", "--change", "limit first:week:50%",
+        "--ticket", ticket,
+    )  # fmt: skip
+    assert code == 2 and "Refused: The sentence has an API key" in err and "Traceback" not in err
+    assert key not in out + err
+    assert not tickets.load(ws, ticket).get("questions") and sentence._read(ws) == {}
+    code, out = jrun(
+        cli, "propose", "--said", f"api key is {key}", "--change", "limit first:week:50%", "--ticket", ticket
+    )
+    assert code == 2 and key not in json.dumps(out) and "nothing was saved" in out["error"]
+
+
+def test_a_limit_and_a_place_change_show_only_what_changes():
+    now = "Claude API credit: $120 per month, for every kind of work, on, place 1."
+    after = "Claude API credit: $100 per month, for every kind of work, on, place 2."
+    assert (
+        sentence._pair(now, after) == "Claude API credit: $120 per month, place 1 → $100 per month, place 2."
+    )
+
+
+def test_a_card_too_long_to_show_whole_is_refused_not_cut():
+    labels = [f"Account {i} " + "x" * 54 for i in range(6)]
+    now = [f"{v}: 90% per week, for every kind of work, on, place {i}." for i, v in enumerate(labels)]
+    after = [
+        f"{v}: 20% per 5 hours, 90% per week, for every kind of work, on, place {i}."
+        for i, v in enumerate(labels)
+    ]
+    with pytest.raises(sentence.Refused, match="Make two cards"):
+        sentence._facts(now, after)
