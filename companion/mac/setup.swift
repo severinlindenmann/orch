@@ -25,7 +25,12 @@ let ourIdentifier = "io.severin.orch.companion"
 /// Hosts an update may talk to: the GitHub API, the release page and the hosts GitHub redirects downloads to.
 let updateHosts: Set<String> = ["api.github.com", "github.com", "objects.githubusercontent.com",
                                 "release-assets.githubusercontent.com"]
-let updateEvery = 6.0 * 3600
+/// Once a day (ORCH-3044): a release is rarely more than a day old, and every ask may count against GitHub's limit.
+let updateEvery = 24.0 * 3600
+/// With the file read, the API's release list is asked at most once a week (a file that was not updated never
+/// hides a newer release for longer than that).
+let listEvery = 7.0 * 24 * 3600
+let listLookKey = "updates.lastListLook"
 
 // MARK: - permissions
 
@@ -205,6 +210,11 @@ func pickLatest(_ json: Any) -> (version: String, zip: URL)? {
     return (version: v, zip: z)
 }
 
+/// The API's release list is due when it was never asked, a week has passed, or the clock went back.
+func listDue(last: Double, now: Double) -> Bool {
+    return last <= 0 || now - last >= listEvery || now < last
+}
+
 /// Why a look failed, in the words the menu shows.
 enum LookProblem: Equatable { case offline, busy, broken }
 
@@ -342,10 +352,20 @@ final class Updater {
             guard let self else { return }
             if let rel, newer(rel.version, than: version) { self.install(rel.zip, version: rel.version); return }
             if rel == nil, first == .offline { self.failed(.offline); return }
-            // The file says nothing newer, or is missing or broken: the API's list is asked too, so a file that was
-            // not updated never hides a newer release. With the file read, a failed list still means up to date.
+            // The file says nothing newer: up to date, and the API's list (which counts against GitHub's limit) is
+            // asked only once a week, so a file that was not updated never hides a newer release for long. The file
+            // is missing or broken: the list is asked now. With the file read, a failed list still means up to date.
+            let last = UserDefaults.standard.double(forKey: listLookKey)
+            if rel != nil, !listDue(last: last, now: Date().timeIntervalSince1970) {
+                self.end(); self.say("Up to date (\(version))"); return
+            }
             self.look(releasesURL, pick: pickRelease) { [weak self] api, second in
                 guard let self else { return }
+                // counted only when the list answered and nothing newer is left to install (a failed download
+                // of a newer release is tried again at the next look, not a week later)
+                if let api, !newer(api.version, than: version) {
+                    UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: listLookKey)
+                }
                 if let api, newer(api.version, than: version) { self.install(api.zip, version: api.version) }
                 else if api != nil || rel != nil { self.end(); self.say("Up to date (\(version))") }
                 else { self.failed(second) }
@@ -461,6 +481,11 @@ func updaterSelftest() -> Int {
         if lookProblem(status: st, offline: off) != want { failed += 1; print("FAIL lookProblem(\(String(describing: st)))") }
     }
     if lookWords(.busy).contains("could not look") { failed += 1; print("FAIL busy words") }
+    for (last, now, want) in [(0.0, 1000.0, true), (1000.0, 1000.0 + 3600, false),
+                              (1000.0, 1000.0 + listEvery, true), (5000.0, 1000.0, true)] {
+        if listDue(last: last, now: now) != want { failed += 1; print("FAIL listDue(\(last), \(now))") }
+    }
+    if updateEvery < 24 * 3600 { failed += 1; print("FAIL updateEvery: more than once a day") }
     for (u, want) in [("https://github.com/severinlindenmann/orch/releases/download/companion-v1.0.0/a.zip", true),
                       ("https://objects.githubusercontent.com/x", true),
                       ("https://release-assets.githubusercontent.com/x", true),

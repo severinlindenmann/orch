@@ -28,9 +28,14 @@ REFS = re.compile(
     r"(?:\b(?i:closes|fixes|fixed|resolves|refs?|see)\s+)?(?:\b[A-Z][A-Z0-9]{1,9}-\d+\b|#\d+\b)"
 )
 MAX_LINES = 5
-CACHE_SECONDS = 600
+# How old the update answer may be. It is kept for every workspace and command of this computer in one file
+# (ghlook, ORCH-3044): several dashboards each asking every 10 minutes used up GitHub's 60 calls an hour.
+LOOK_EVERY = 24 * 3600  # a release install asks GitHub about once a day
+BRANCH_LOOK_EVERY = 900  # a development build follows its branch closely (the demo on the newest develop)
+RETRY_FAILED = 3600  # the last look failed (no network, GitHub's limit): look again after an hour
+AGAIN_EVERY = 300  # Check again asks GitHub at most every five minutes for the whole computer
+SHARED = "orch"  # the update answer's name in the shared file
 
-_cache: dict = {"at": -1e9, "value": None}
 _lock = threading.Lock()
 
 
@@ -130,7 +135,8 @@ def _local_messages(kind: str, a: str, b: str | None) -> list[str] | None:
 
 def _github_messages(kind: str, a: str, b: str | None) -> list[str] | None:
     from urllib.parse import quote
-    from urllib.request import Request, urlopen
+
+    from orch import ghlook
 
     api = addons._github_api()
     if not api:
@@ -139,8 +145,7 @@ def _github_messages(kind: str, a: str, b: str | None) -> list[str] | None:
         url = f"{api}/commits?sha={quote(a, safe='')}&per_page=100"
     else:
         url = f"{api}/compare/{a}...{b}"
-    with urlopen(Request(url, headers={"Accept": "application/vnd.github+json"}), timeout=6) as r:  # noqa: S310
-        data = json.load(r)
+    data = ghlook.api_json(url)
     rows = data if kind == "at" else data.get("commits")
     if not isinstance(rows, list):
         return None
@@ -159,23 +164,39 @@ def _fetch_messages(kind: str, a: str, b: str | None = None) -> list[str] | None
     try:
         if addons._is_local(addons.repo()) or addons.file_repo(addons.repo()) is not None:
             return _local_messages(kind, a, b)
-        return _github_messages(kind, a, b)
+        return _github_messages_kept(kind, a, b)
     except Exception:  # noqa: BLE001 - best effort: no network, rate limit, odd answer
         return None
+
+
+def _github_messages_kept(kind: str, a: str, b: str | None) -> list[str] | None:
+    """The history of a commit and the changes between two commits never change: kept by commit in the
+    shared file, so a look that finds the same newest commit asks GitHub only for that commit."""
+    from orch import ghlook
+
+    fixed = addons._sha_or_none(a) and (kind == "at" or addons._sha_or_none(b))
+    key = f"{kind}:{addons.repo()}:{a}:{b or ''}"
+    if fixed:
+        got = ghlook.fixed_get(key)
+        if isinstance(got, list) and all(isinstance(m, str) for m in got):
+            return got
+    msgs = _github_messages(kind, a, b)
+    if fixed and msgs is not None:
+        ghlook.fixed_put(key, msgs)
+    return msgs
 
 
 RELEASE_BRANCH = re.compile(r"^release/part(\d+)(?:\.(\d+))?(?:-|$)")
 
 
 def _github_release_line() -> list[tuple[int | str, str]] | None:
-    from urllib.request import Request, urlopen
+    from orch import ghlook
 
     api = addons._github_api()
     if not api:
         return None
     url = f"{api}/pulls?state=closed&base={addons.RELEASE_REF}&sort=updated&direction=desc&per_page=100"
-    with urlopen(Request(url, headers={"Accept": "application/vnd.github+json"}), timeout=8) as r:  # noqa: S310
-        rows = json.load(r)
+    rows = ghlook.api_json(url, timeout=8)
     if not isinstance(rows, list):
         return None
     out = []
@@ -329,7 +350,8 @@ def _compute_held(held: dict, have: dict) -> dict:
 def _commit_at(ref: str, at: int) -> str | None:
     """The commit `ref` pointed at, at time `at` (Unix seconds), from the GitHub API; None when unknown."""
     from urllib.parse import quote
-    from urllib.request import Request, urlopen
+
+    from orch import ghlook
 
     api = addons._github_api()
     if not api:
@@ -337,8 +359,7 @@ def _commit_at(ref: str, at: int) -> str | None:
     until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
     url = f"{api}/commits?sha={quote(ref, safe='')}&until={until}&per_page=1"
     try:
-        with urlopen(Request(url, headers={"Accept": "application/vnd.github+json"}), timeout=6) as r:  # noqa: S310
-            rows = json.load(r)
+        rows = ghlook.api_json(url)
     except Exception:  # noqa: BLE001 - best effort: still no answer, try again next time
         return None
     if isinstance(rows, list) and rows and isinstance(rows[0], dict):
@@ -395,20 +416,71 @@ def _compute() -> dict:
     return out
 
 
-def info(use_cache: bool = True) -> dict:
-    """The installed and the newest version with what changed. Cached for 10 minutes (the page asks often)."""
-    with _lock:
-        if use_cache and time.monotonic() - _cache["at"] < CACHE_SECONDS and _cache["value"] is not None:
-            return _cache["value"]
-    value = {**_compute(), "checked_at": int(time.time())}
-    with _lock:
-        _cache.update(at=time.monotonic(), value=value)
-    return value
+def look_every() -> int:
+    """How old the shared answer may be: a day for a release install, 15 minutes for a development build."""
+    try:
+        return LOOK_EVERY if addons.pinned() or addons.ref() == addons.RELEASE_REF else BRANCH_LOOK_EVERY
+    except Exception:  # noqa: BLE001
+        return LOOK_EVERY
+
+
+def _key() -> list:
+    """What the answer depends on: another source, branch, installed commit or hold asks again."""
+    have = installed()
+    return [addons.repo(), addons.ref(), have["sha"], have["release"], addons.pinned() or None]
+
+
+def _fresh(got: dict | None, max_age: float) -> bool:
+    from orch import ghlook
+
+    if got is None:
+        return False
+    limit = min(max_age, RETRY_FAILED) if ghlook.failed(got) else max_age
+    return ghlook.age(got) < limit
+
+
+def info(use_cache: bool = True, max_age: float | None = None) -> dict:
+    """The installed and the newest version with what changed, shared by every workspace and command of this
+    computer (ghlook). A release install asks its source about once a day, a development build every 15
+    minutes; use_cache=False asks now (the automatic update's own look). A failed look keeps the last good
+    answer and is tried again after an hour; while GitHub holds us back nothing is asked."""
+    from orch import ghlook
+
+    if max_age is None:
+        max_age = look_every() if use_cache else 0
+    key = _key()
+    got = ghlook.shared_get(SHARED, key)
+    if _fresh(got, max_age):
+        return got["value"]
+    asked = time.time()
+    with _lock, ghlook.looking():
+        got = ghlook.shared_get(SHARED, key)
+        if got is not None and ghlook.age(got) <= time.time() - asked:
+            return got["value"]  # another process looked while this one waited for it
+        value = {**_compute(), "checked_at": int(time.time())}
+        good = value.get("newest") is not None
+        ghlook.shared_put(
+            SHARED, _key(), value, good=good
+        )  # the key again: _compute may resolve a pending install
+        kept = ghlook.shared_get(SHARED, _key())
+        if not good and kept is not None and kept.get("good"):
+            return kept["value"]  # a failed look shows the last good answer (its checked_at says how old)
+        return value
+
+
+def check_again() -> dict:
+    """A person's Check again: asks the source now, at most every five minutes for the whole computer."""
+    return info(max_age=AGAIN_EVERY)
 
 
 def forget() -> None:
-    with _lock:
-        _cache.update(at=-1e9, value=None)
+    """After an update: the next look asks again."""
+    try:
+        from orch import ghlook
+
+        ghlook.forget(SHARED)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _ticket_lines(root, messages: list[str] | None, heading: str) -> list[str]:
