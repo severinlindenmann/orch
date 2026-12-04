@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 from pathlib import Path
 
@@ -314,10 +315,17 @@ def test_a_ready_pull_request_runs_the_quick_set_and_keeps_the_r34_checks():
 def test_the_browser_version_is_the_page_jobs_one():
     # the page jobs install Playwright through the shared action, at its default version (ORCH-2963)
     addons = (ROOT / ".github" / "workflows" / "addons.yml").read_text(encoding="utf-8")
-    assert addons.count("uses: ./.github/actions/playwright-chromium") == 2
+    # services, browse and browse-wall too, so a slow Ubuntu mirror no longer loses them a run (ORCH-2974)
+    assert addons.count("uses: ./.github/actions/playwright-chromium") == 5
     assert "playwright@" not in addons  # no job pins its own version beside the action's
+    assert "install --with-deps" not in addons  # every browser job keeps its Ubuntu packages through the action
     action = (ROOT / ".github" / "actions" / "playwright-chromium" / "action.yml").read_text(encoding="utf-8")
     assert f'default: "{light.PLAYWRIGHT}"' in action
+    # the services click-through and the browse add-on run their own Playwright on the browser the action installed
+    walkthrough = json.loads((ROOT / "e2e" / "walkthrough" / "package.json").read_text(encoding="utf-8"))
+    assert walkthrough["dependencies"]["playwright"] == light.PLAYWRIGHT
+    browse = (ROOT / "workspace-addons" / "browse" / "pyproject.toml").read_text(encoding="utf-8")
+    assert f'"playwright=={light.PLAYWRIGHT}"' in browse
 
 
 def test_rules_mode_runs_only_the_whole_tree_checks_whatever_changed():
@@ -400,7 +408,7 @@ def _job_if(job: str) -> str:
 
 
 def test_the_full_suite_leaves_light_pull_requests_and_runs_on_every_queue_group():
-    for job in ("addons", "brand"):  # clock: quarantined (ORCH-2363, test_ci_quarantine.py)
+    for job in ("addons", "clock", "brand"):  # clock: back from quarantine (ORCH-2427)
         cond = _job_if(job)
         assert "outputs.light != 'true'" in cond, job
         assert "outputs.queue == 'true'" in cond, job
@@ -411,7 +419,7 @@ def test_the_full_suite_leaves_light_pull_requests_and_runs_on_every_queue_group
 
 
 def test_a_proven_develop_push_runs_no_suite():
-    for job in ("brand", "contracts", "publish", "relay"):  # mobile: see the phone build test below
+    for job in ("clock", "brand", "contracts", "publish", "relay"):  # mobile: see the phone build test below
         assert "outputs.proven != 'true'" in _job_if(job), job
     # a proven push still calls these two: addons for page-smoke only (ORCH-1457), workspace for the Windows parts
     # only, which queue groups skip; their other suites stay off (brand/tests/test_ci_queue_skip.py, ORCH-1107)

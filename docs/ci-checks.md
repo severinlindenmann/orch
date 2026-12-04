@@ -16,6 +16,10 @@ steps are marked `continue-on-error`, so its check stays green and only a warnin
   steps, never on the job (`brand/tests/test_ci_known_red.py` keeps it so), queue groups run no macOS part
   (PR 1473), and Windows parts only for file, process or path code while Windows is not known red (ORCH-1118). Night 17/18 Nov, before both, a known-red Windows check stopped the queue for
   75 minutes.
+- Before a red group is dropped, its failed jobs run once more (`orch/prwait.py`, ORCH-1118). The rest of that run
+  ends on its own first and is not run again (ORCH-2670): on 30 Nov, cancelling it and running it again with the
+  failed jobs put a whole group run (about 25 jobs) back in GitHub's line at once, three times in 13 minutes, next
+  to the next group's full run, and 29 jobs waited for a machine (orch's limit is 20, `orch/cibusy.py`).
 - `main` has no required check on GitHub; the owner merges a release after its pull request into `main` is green.
 
 ## Light on a pull request, full once per queue group (ORCH-545)
@@ -96,13 +100,13 @@ Increasing `max_group` does not help a PR that must run alone.
 | add-on suites | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | page smoke (Focus and Insights pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | (ORCH-1118 q6) | required, always | runs, also when proven (ORCH-1457) | | required |
 | dashboard click-throughs | in light (changed add-ons only) | required, always | runs unless proven | | required |
-| clock (suites at 22:30 and 23:59:40 UTC, 4 parts each: ORCH-1118), quarantined: `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
-| quarantined click-throughs (`QUARANTINED` in `clickthrough/run.cjs`), `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
+| clock (suites at 22:30 and 23:59:40 UTC, 4 parts each: ORCH-1118; quarantined 27 Nov to 4 Dec: ORCH-2363, ORCH-2427) | | required, always | runs unless proven | runs | required |
+| quarantined click-throughs (`QUARANTINED` in `clickthrough/run.cjs`, empty since ORCH-2427), `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
 | contracts | required | required, always |
 | publish, relay (with the relay browser page click-through, #2495), transcription | (ORCH-1118 q6) | required | runs unless proven | | required |
 | mobile | required (smoke set) | not run (owner, 20 Nov: ORCH-1118) | runs, full suite, also when proven | runs, with phone UI tests | required |
 | brand (words, tokens, CI time limits, Windows-safe paths: ORCH-872) | in light | required, always | runs unless proven | runs | required |
-| full e2e (`e2e` workflow, 03:17 UTC; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit: `e2e/parts.py`, ORCH-2399) | | | | runs | |
+| full e2e (`e2e` workflow, 03:17 UTC in winter, started by orch: see below; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit: `e2e/parts.py`, ORCH-2399) | | | | runs | |
 | perf at 10,000 seeded tickets (`perf` workflow: commands, pages, idle minute with the dashboard's share of one processor, ORCH-2507; nightly 02:41 UTC against the owner's limits in `e2e/perf/limits.json`, ORCH-525; a queue group that touches `workspace/`, `workspace-addons/` or `e2e/perf/` fails only on more than 30% slower than develop's newest nightly numbers, R8.3, ORCH-1609; develop's times are first rewritten for the speed of the runner at hand, measured by a fixed piece of work on every perf run: `scripts/perf_calibrate.py`, ORCH-2399) | | required, when it touches orch | | runs | |
 
 On a pull request and a release, a check runs only when the change touches files it reads (paths filter in
@@ -145,6 +149,12 @@ following with `gh workflow run` on develop:
 - the full `e2e`, when no nightly or manual run came for 26 hours. A dropped nightly, not a late one: a late one would
   run twice. It is named `e2e (catch-up)`, and the Development expert reads its result like the nightly.
 
+Since 4 Dec the `e2e` nightly has no cron at all (ORCH-2792): GitHub kept starting it 9-18 hours late. orch starts it
+instead: the script `e2e-nightly` (`gh workflow run e2e.yml --repo severinlindenmann/orch --ref develop -f
+nightly=true`) is part of the script roles repeat (ORCH-733) in the orch workspace, daily at 04:17 Zurich time (03:17 UTC in winter). The run is named
+`e2e (nightly)`, and the Development expert reads it exactly like a scheduled nightly (`devexpert.is_nightly`). The
+catch-up above still starts it when that computer was off for 26 hours.
+
 The `ci` nightly gets no catch-up. Every push to develop already runs macOS and Windows unless a green group proved it
 (ORCH-1107), and the release check runs everything again. The Development expert still reports a nightly that came
 late or did not come (ORCH-454).
@@ -164,6 +174,14 @@ group or pull request sees these checks, and the release keeper leaves the workf
 release pull request. So do the Merge click and `orch review tend-releases` (ORCH-2399): they leave out the checks
 of the runs of `quarantine.yml` on the commit, told by the workflow file, never by the display name. A red nightly run opens one Backlog ticket "Quarantined CI checks are red (later)" (release
 keeper, not started, no rerun, no revert); while it is open, each further red run adds a note to it.
+
+**All back (ORCH-2427, 4 Dec):** the clock suites and the three click-throughs left the quarantine. The click-throughs
+were green in every quarantine run from 29 Nov to 3 Dec (14 runs). The clock suites were green in every run from
+2 Dec 23:12 to 3 Dec 15:39 UTC; their last red ones had two causes, both fixed: the orch Companion test that reads the
+real clock in a clean environment (skipped under libfaketime, as `test_meetings_live.py`) and the workspace part
+running into its 8-minute step limit (it takes 4.5-7.2 minutes, once 8.2; now 11, the job 15). `ci.yml` calls
+`clock.yml` again, `QUARANTINED` is empty and the `quarantine` workflow runs only what a new flake puts on it (with
+nothing on it, it ends green at once).
 
 `p-looks-good-cases` and `s-role-page` were quarantined with the 27 Nov train and are back in the default run
 (ORCH-2372): they timed out late in a run because every Home read left a chain of `orch needs` processes behind
@@ -288,8 +306,8 @@ Actions > Runners.
 
 ## Linux jobs on the orch edge test server (ORCH-1126)
 
-Relay, publish, the short e2e set and the Services add-on with its real Linux run (the clock tests too, until they
-were quarantined: ORCH-2363, they now run on GitHub's machines in the `quarantine` workflow) can run on a GitHub runner on the orch edge test server (Debian, ARM64, 8 cores, 8 GB) instead of GitHub's machines.
+The clock tests (fake wall clock; quarantined from 27 Nov to 4 Dec: ORCH-2363, ORCH-2427), relay, publish, the short
+e2e set and the Services add-on with its real Linux run can run on a GitHub runner on the orch edge test server (Debian, ARM64, 8 cores, 8 GB) instead of GitHub's machines.
 Never on a production server. There the jobs use uv's own Python builds (`UV_PYTHON_PREFERENCE=only-managed`), and
 the clock tests keep real file times as on GitHub (`NO_FAKE_STAT=1`: libfaketime would shift the file times a
 program reads but not the ones it sets).

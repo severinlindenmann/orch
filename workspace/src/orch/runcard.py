@@ -735,6 +735,8 @@ def login_check(root: Path, argv: list[str]) -> dict | None:
 
 
 def _tmux_here() -> bool:
+    """A sign-in card can open its window in the Focus terminal. Not on Windows: a card's command is found
+    only in the Mac and Linux system folders (SAFE_DIRS), so Windows keeps Copy (ORCH-2503)."""
     from orch import runs_live
 
     return os.name != "nt" and runs_live.tmux_bin() is not None
@@ -746,7 +748,9 @@ def signin_blocked(root: Path | None, spec: dict) -> str | None:
     if root is None or spec.get("class") != "login":
         return "This is not a sign-in."
     if not _tmux_here():
-        return "This computer has no Focus terminal for a sign-in: " + copy
+        if os.name == "nt":
+            return "On Windows a card cannot start a sign-in in the Focus terminal yet: " + copy
+        return "No Focus terminal for a sign-in, because tmux is not installed: " + copy
     if login_check(root, spec["argv"]) is None:
         return "orch has no login check for this sign-in, so it cannot tell when it worked: " + copy
     return None  # typing in the terminal stays the person's own switch: the card offers it (ORCH-865)

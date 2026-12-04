@@ -231,6 +231,23 @@ def test_relay_send_failures_in_the_log(proj, monkeypatch):
     assert one(proj, "relay_unreachable")["verdict"] == "problem"
 
 
+def test_relay_refusals_are_not_called_unreachable(proj, monkeypatch):
+    # ORCH-3001: the relay answered "No such chat." to read marks; the report said it was not taking messages
+    monkeypatch.setattr(diag_collect, "addon_on", lambda root, name: name == "relay")
+    for _ in range(3):
+        diag.log(
+            "relay.send_failed", "warn", root=proj, what="read mark to the phones", reason="Refused",
+            why="No such chat.", status=404,
+        )  # fmt: skip
+    c = one(proj, "relay_unreachable")
+    assert c["verdict"] == "problem" and c["fact"] == "the relay answers but refused some sends"
+    assert c["evidence"] == ["3 refused", "3x read mark to the phones: No such chat."]
+    for _ in range(3):
+        diag.log("relay.send_failed", "warn", root=proj, what="proposal", reason="Refused", status=503)
+    c = one(proj, "relay_unreachable")
+    assert c["fact"] == "the relay is not taking messages" and c["evidence"] == ["3 send failures in the log"]
+
+
 def test_clock_skew(proj):
     assert one(proj, "clock_skew")["verdict"] == "cannot_check"  # nothing to compare
     stuck(proj, minutes_ago=-60)  # updated an hour in the FUTURE

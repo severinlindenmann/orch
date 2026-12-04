@@ -972,6 +972,51 @@ def f4_type_into_the_terminal(e):
     return "a click into the terminal types; the helper received the line once"
 
 
+@scenario("V2-F5")
+def f5_watch_only_sizes_the_terminal(e):
+    """ORCH-2461: with typing off in Settings (watch only) the Terminal of a live helper still sizes the helper's
+    screen to its pane, so the helper's wide screen (200 columns) is drawn for the pane and does not wrap there; no key
+    goes. At 1440 (the pane beside the page) and at phone width. A real browser, sign-in and terminal bridge."""
+    from scenarios_look import browser_half, find_node, find_pw_dir
+
+    if not shutil.which("tmux", path=e.path):
+        raise Skip("tmux is not installed")
+    if not find_pw_dir() or not find_node(e.path):
+        raise Skip("node + playwright not available (set PW_DIR to a node_modules folder)")
+    w = W(e, "V2-F5", tmux=True).init()
+    w.agent(interactive=True)
+    tid = w.ticket("Live work", "step")
+    _focus_on(w)
+    w.o("config", "set", "focus.session_typing", "off", by=None)
+    r = w.j("run", "start", tid, "--mode", "live")
+    check(r["mode"] == "live", f"live start: {r}")
+    check(wait_for(lambda: (w.claim(tid) or {}).get("live", {}).get("state") == "idle", 40), "the live agent never became idle")
+    sock = (w.claim(tid) or {}).get("tmux", {}).get("socket") or w.tmux_sockets[0]
+
+    def size_now() -> str:
+        got = subprocess.run(["tmux", "-L", sock, "display-message", "-p", "-t", f"={tid}:", "#{window_width}x#{window_height}"],
+                             capture_output=True, text=True, env=w.env, check=False)
+        return got.stdout.strip()
+
+    own = size_now()
+    url = w.j("dashboard", "status", by=None)["url"].rstrip("/")
+    seen, shots = [], os.environ.get("E2E_SHOTS", "")  # pictures of both widths for the PR (ORCH-2461)
+    for width, height in ((1440, 900), (390, 844)):
+        # a sign-in link works once: each browser gets its own
+        launch = next((x["url"] for x in w.j("start", "--print-launch-url", by=None).get("launch") or [] if x.get("addon") == "dashboard"), "")
+        check(url and "#launch=" in launch, "the dashboard did not start with a sign-in link")
+        got = browser_half(e, "dash_term_watch.cjs", url, launch, tid, str(width), str(height), *([shots] if shots else []))
+        check(not got["errors"], f"watching the terminal at {width}: {got}")
+        last = got["sizes"][-1]
+        check(last["cols"] < 200, f"the pane at {width} asked for the helper's own width or more: {got}")
+        # the page closed: the window keeps the size until the bridge gives the helper its own size back
+        now = size_now()
+        check(now in (f"{last['cols']}x{last['rows']}", own), f"the helper's window is {now}, the page sized it {last} ({got})")
+        seen.append(f"{width}: {last['cols']}x{last['rows']}")
+    w.o("run", "stop", tid)
+    return f"watch only sized the helper's screen to the pane (own {own}; {', '.join(seen)}); no key went"
+
+
 # ------------------------------------------------------------------------------------------------ demo bugs (6 Nov)
 
 

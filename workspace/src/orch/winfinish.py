@@ -233,6 +233,9 @@ IN_USE_SUFFIXES = (".exe", ".pyd", ".dll")
 def _held(path):
     """Windows: a running program or a loaded module can not be opened for writing with no sharing."""
     if os.name != "nt":  # tests on POSIX name the held paths in the job
+        by = job.get("test_held_by")  # a pid: held while that program lives
+        if by:
+            return path in (job.get("test_held") or ()) and _pid_alive(by)
         return path in (job.get("test_held") or ())
     import ctypes
     from ctypes import wintypes
@@ -310,14 +313,85 @@ def start_services():
             say("could not start the services in " + ws + ": " + str(e)[:200])
 
 
+def _pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _same(a, b):
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def holders(paths):
+    """[(pid, program name)] of programs that run from one of `paths` (their program file is under a
+    folder, or is the file). Never this finisher. Windows only; POSIX tests name the program in the job."""
+    if os.name != "nt":
+        by = job.get("test_held_by")
+        return [(by, "test")] if by and _pid_alive(by) else []
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process"
+                        " | Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+                       creationflags=NO_WINDOW)
+    try:
+        rows = json.loads(r.stdout or "[]")
+    except ValueError:
+        return []
+    rows = [rows] if isinstance(rows, dict) else rows
+    found = []
+    for row in rows:
+        exe, pid = row.get("ExecutablePath"), row.get("ProcessId")
+        if not exe or not pid or pid == os.getpid():
+            continue
+        for p in paths:
+            under = os.path.isdir(p) and os.path.normcase(os.path.abspath(exe)).startswith(
+                os.path.normcase(os.path.abspath(p)).rstrip("\\/") + os.sep)
+            if under or _same(exe, p):
+                found.append((pid, os.path.basename(exe)))
+                break
+    return found
+
+
+def stop_holders(paths):
+    """Stop the programs that still run from the tool folder (probes and helpers that outlived the caller),
+    with what they started. Returns how many it stopped."""
+    try:
+        found = holders(paths)
+    except Exception as e:
+        say("could not list the programs that hold orch: " + str(e)[:200])
+        return 0
+    for pid, name in found:
+        say("stopping %s (pid %s): it still runs from orch's folder" % (name, pid))
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=30,
+                               creationflags=NO_WINDOW)
+            else:
+                os.kill(pid, 9)
+        except Exception as e:
+            say("could not stop pid %s: %s" % (pid, str(e)[:200]))
+    return len(found)
+
+
 def wait_free():
-    deadline = time.time() + job["wait"]
+    """Wait until nothing runs from the folders. After a short grace, stop what still does (a probe that lived
+    its caller never leaves by itself), then check again; give up only when the wait is over."""
+    start = time.time()
+    deadline = start + job["wait"]
+    grace = job.get("grace", 10)
+    last_stop = None
     while True:
         busy_paths = [p for p in job["free"] if not free(p)]
         if not busy_paths:
             return []
         if time.time() > deadline:
             return busy_paths
+        if time.time() - start >= grace and (last_stop is None or time.time() - last_stop >= 5):
+            last_stop = time.time()
+            stop_holders(busy_paths)
         busy()
         time.sleep(0.5)
 

@@ -60,7 +60,11 @@ module.exports = {
       await page.locator('[data-testid="person-switch"]', { hasText: 'Clara' }).waitFor({ timeout: 20000 });
       await reload();
       must(!(await page.locator('[data-testid="login-door"]').count()), 'after a reload the browser is not logged in any more');
-      must(/Clara/.test(await page.locator('[data-testid="person-switch"]').innerText()), 'after a reload the profile is not Clara');
+      // the page draws from its state first and learns this browser's profile from /session/me a moment later
+      // (login.js setPerson, then app.js asBrowserPerson): read the name once it came, not the first picture
+      // (ORCH-2729: CI read the computer's person in that moment, twice on 1 Dec)
+      const clara = await page.locator('[data-testid="person-switch"]', { hasText: 'Clara' }).waitFor({ timeout: 15000 }).then(() => true, () => false);
+      must(clara, 'after a reload the profile is not Clara');
       const listed = tokens('list');
       must(listed.some(t => t.id === made.id && t.state === 'active'), 'the token list does not show the token');
       // log out from the You menu

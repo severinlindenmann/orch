@@ -188,8 +188,7 @@ def test_the_route_job_also_decides_for_orch_edge_and_never_fails():
     assert "head.repo.full_name == github.repository" in cond and cond.endswith("|| ''")
 
 
-# clock: quarantined (ORCH-2363), called from quarantine.yml on GitHub's machines, no longer from ci.yml
-@pytest.mark.parametrize("job,inp", [("relay", "runs_on"), ("publish", "runs_on"),
+@pytest.mark.parametrize("job,inp", [("clock", "runs_on"), ("relay", "runs_on"), ("publish", "runs_on"),
                                      ("e2e-smoke", "runs_on"), ("addons", "linux_runs_on")])
 def test_ci_passes_the_route_to_every_linux_job_and_runs_all_of_them_on_orch_edge(job, inp):
     body = _job(CI, job)
@@ -523,8 +522,10 @@ def test_the_release_keepers_test_runs_always_run_on_github_machines():
 
 def test_clock_jobs_get_twice_the_time_on_orch_edge():
     wf = (ROOT / ".github" / "workflows" / "clock.yml").read_text()
-    assert "timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 12 || 24 }}" in wf
-    assert wf.count("timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 8 || 16 }}") == 2
+    assert "timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 15 || 24 }}" in wf
+    # the workspace part has 11 minutes on GitHub's machines (ORCH-2427: 4.5-7.2 of 8, one timeout at 8.2)
+    assert wf.count("timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 8 || 16 }}") == 1
+    assert wf.count("timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 11 || 16 }}") == 1
     assert "timeout-minutes: 8\n" not in wf and "timeout-minutes: 12\n" not in wf
 
 
@@ -560,3 +561,11 @@ def test_loop_counts_only_rounds_without_a_job_as_failed():
     """A short job is a good round: only a runner that ended fast without a job backs off (ORCH-1932)."""
     text = (ROOT / "scripts" / "edge-runner" / "runner-loop.sh").read_text()
     assert '[ -z "$job0" ] && [ $(( $(date +%s) - t0 )) -lt 60 ]' in text
+
+
+def test_every_job_sets_up_uv_through_the_action_that_tries_again():
+    # setup-uv asks GitHub for its newest release; on our runners' shared line that call timed out once and failed
+    # contracts/validate on the first try (run 46705428059, ORCH-2729). The repo's own action tries three times.
+    for wf in sorted(WF.glob("*.yml")):
+        assert "uses: astral-sh/setup-uv" not in wf.read_text(), wf.name
+    assert "uses: astral-sh/setup-uv@" in (ROOT / ".github" / "actions" / "setup-uv" / "action.yml").read_text()

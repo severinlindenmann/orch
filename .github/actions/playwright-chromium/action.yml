@@ -8,14 +8,19 @@ inputs:
   version:
     description: Playwright version (npm) to install.
     default: "1.64.1"
+  browser:
+    description: >-
+      The Playwright browser to install: chromium, or chromium-headless-shell for a Python Playwright of the same
+      version (browse add-on). It goes where PLAYWRIGHT_BROWSERS_PATH points when the job sets it.
+    default: chromium
 runs:
   using: composite
   steps:
     # the browser download (16-27 s) is kept between runs (ORCH-1118)
     - uses: actions/cache@v4
       with:
-        path: ~/.cache/ms-playwright
-        key: playwright-${{ inputs.version }}-${{ runner.os }}
+        path: ${{ env.PLAYWRIGHT_BROWSERS_PATH || '~/.cache/ms-playwright' }}
+        key: playwright-${{ inputs.version }}-${{ runner.os }}${{ inputs.browser != 'chromium' && format('-{0}', inputs.browser) || '' }}
     - shell: bash
       run: npm install -g "playwright@${{ inputs.version }}"
     # The Ubuntu packages, per image and week: a new week saves what apt fetched new since, and an older week's or
@@ -25,10 +30,12 @@ runs:
       if: runner.os == 'Linux' && runner.environment != 'self-hosted'
       shell: bash
       run: |
+        # each browser keeps its own packages: a smaller list saved first would hide the rest from the other one
+        base="playwright-debs-${{ inputs.version }}${{ inputs.browser != 'chromium' && format('-{0}', inputs.browser) || '' }}"
         image="${ImageOS:-ubuntu}-${ImageVersion:-unknown}"
-        echo "prefix=playwright-debs-${{ inputs.version }}-${ImageOS:-ubuntu}-" >> "$GITHUB_OUTPUT"
-        echo "image=playwright-debs-${{ inputs.version }}-$image-" >> "$GITHUB_OUTPUT"
-        echo "key=playwright-debs-${{ inputs.version }}-$image-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+        echo "prefix=$base-${ImageOS:-ubuntu}-" >> "$GITHUB_OUTPUT"
+        echo "image=$base-$image-" >> "$GITHUB_OUTPUT"
+        echo "key=$base-$image-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
     - id: debs
       if: steps.key.outcome == 'success'
       uses: actions/cache/restore@v4
@@ -41,13 +48,14 @@ runs:
     - name: Install Chromium and its system packages
       shell: bash
       env:
+        BROWSER: ${{ inputs.browser }}
         DEBS: ${{ runner.temp }}/playwright-debs
         WITH_DEPS: ${{ runner.os == 'Linux' && runner.environment != 'self-hosted' && '1' || '' }}
       run: |
         set -eu
         if [ -z "$WITH_DEPS" ]; then
           # the same 6-minute limit where GNU timeout is missing (this Mac's runner)
-          perl -e 'alarm shift; exec @ARGV or die "$!"' 360 playwright install chromium
+          perl -e 'alarm shift; exec @ARGV or die "$!"' 360 playwright install "$BROWSER"
           exit 0
         fi
         mkdir -p "$DEBS"
@@ -59,7 +67,7 @@ runs:
           echo "kept Ubuntu packages: $(ls "$DEBS" | wc -l)"
         fi
         # usually under 1 min; a stuck mirror fails here by name, not as a cancelled job
-        timeout 360 playwright install --with-deps chromium
+        timeout 360 playwright install --with-deps "$BROWSER"
         cp /var/cache/apt/archives/*.deb "$DEBS"/ 2>/dev/null || true
     - if: steps.debs.outcome == 'success' && steps.debs.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4

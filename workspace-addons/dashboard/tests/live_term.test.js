@@ -208,7 +208,7 @@ test('ORCH-1797: a one-step helper (Windows has no live screen) shows its log un
   assert.equal(win.streams.length, 0, 'no stream that could only end at once');
   assert.equal(two.pre.hidden, false, 'its log shows');
   assert.equal(note2.hidden, false);
-  assert.equal(note2.textContent, 'On Windows helpers run in one step; the live screen is not there yet. This is the helper’s log.');
+  assert.equal(note2.textContent, 'This Windows has no live screen (it needs Windows 10 version 1809 or later). This is the helper’s log.');
   win.ctx.window.LiveSessions = {windows: false};
   win.api.liveTermApply(two.b, {id: 't_b', mode: 'oneshot', lines: []});
   assert.equal(two.pre.hidden, true, 'nothing written yet: no empty box');

@@ -33,6 +33,8 @@ def scheduled(t: dict) -> bool:
 
 LIMIT_GRACE = 120  # core's wait after the reset time (limitstop.GRACE)
 FAST_FAIL_SECONDS = 10
+OFF_READS = 3  # the loop stops by itself only when the add-on reads off this many times in a row (ORCH-2740)
+OFF_RECHECK = 30  # seconds between those reads
 TIME_LIMITS = (30, 45, 60, 75, 90, 120, 180)  # minutes a repeat's run may take (ext.automation.time_limit)
 
 
@@ -1010,10 +1012,24 @@ class Scheduler:
             from .listen import Listener  # LS-09: a long poll wakes the loop when something arrives
 
             threading.Thread(target=Listener(self.root, self.wake).run, args=(stop,), daemon=True).start()
+        off = 0
         try:
             while True:
+                # ORCH-2740: one "off" can be a passing state (orch reinstalling itself during an update, a
+                # settings file being rewritten, a full disk), and a loop that ends stays ended until a person
+                # runs `orch start`: the hourly repeats then stopped for hours. Start nothing while it reads
+                # off, and stop only when it still reads off OFF_READS times in a row.
                 if orchcli.is_active(self.root) is False:
-                    return  # turned off in this workspace: stop by ourselves
+                    off += 1
+                    if off >= OFF_READS or once:
+                        print(
+                            f"orch automation stopped {datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}: turned off here",
+                            flush=True,
+                        )
+                        return
+                    (sleep or time.sleep)(OFF_RECHECK)  # not the wake event: a new arrival must not hurry it
+                    continue
+                off = 0
                 now = datetime.now(UTC)
                 self.tick(now)
                 if once:

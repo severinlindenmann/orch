@@ -373,6 +373,28 @@ def test_typing_needs_the_person_the_setting_and_a_page_that_watches(helper, ser
     assert post(port, "/api/term/input", {"ticket": TID, "data": "x"})[0] == 409  # the page left
 
 
+def test_watch_only_still_sizes_the_helpers_screen_but_never_types(helper, server, tmp_path):
+    """ORCH-2461: with typing off in Settings a watching page sized nothing (403), so a wider helper screen wrapped at
+    its pane. A size is no key: the signed-in page sizes the screen; keys and taking the typing stay refused."""
+    typing_on(tmp_path, False)
+    port = server().server_address[1]
+    s = Stream(port)
+    assert json.loads(s.next("hello")[1])["typing_allowed"] is False
+    s.next("screen")
+    assert post(port, "/api/term/size", {"ticket": TID, "cols": 90, "rows": 20}) == (200, b"{}")
+    assert json.loads(s.next("size")[1]) == {"cols": 90, "rows": 20}
+    assert (
+        tm("display-message", "-p", "-t", f"={TID}:", "#{window_width}x#{window_height}").stdout.strip()
+        == "90x20"
+    )
+    assert post(port, "/api/term/input", {"ticket": TID, "data": "x"})[0] == 403
+    assert post(port, "/api/term/typing", {"ticket": TID, "page": "p" * 16, "on": True})[0] == 403
+    # the sign-in is still the check (R4.1a): a script without it sizes nothing
+    assert post(port, "/api/term/size", {"ticket": TID, "cols": 70, "rows": 20}, secret="wrong")[0] == 403
+    assert post(port, "/api/term/size", {"ticket": TID, "cols": 5, "rows": 20})[0] == 400
+    s.close()
+
+
 def test_the_sign_in_is_the_only_check_also_from_another_computer(helper, server, tmp_path):
     """R4.1a (owner's answer on ORCH-743): no check of this computer; the port for other computers works
     after the sign-in, and is refused without it."""
@@ -732,8 +754,9 @@ def test_a_watching_page_sizes_the_window_and_the_own_size_comes_back_when_the_p
     assert post(port, "/api/term/typing", {"ticket": TID, "page": pa, "on": False}) == (200, b"{}")
     assert size_now() == "50x6"  # A still watches: its size stays, no jump to the own size and back
     typing_on(tmp_path, False)
-    # the typing setting is off: no page sizes it
-    assert post(port, "/api/term/size", {"ticket": TID, "cols": 90, "rows": 20, "page": pb})[0] == 403
+    # the typing setting is off: a watching page still sizes it (a size is no key, ORCH-2461)
+    assert post(port, "/api/term/size", {"ticket": TID, "cols": 90, "rows": 20, "page": pb}) == (200, b"{}")
+    assert size_now() == "90x20"
     typing_on(tmp_path)
     a.close(), b.close()
     assert wait(lambda: size_now() == "80x24", timeout=8)
@@ -815,8 +838,8 @@ def test_the_plain_terminal_has_its_own_typing_switch(tmp_path, monkeypatch):
         assert termbridge.watching(sid).plain is True
         code, body = post(port, "/api/term/input", {"ticket": sid, "data": "x"})
         assert code == 403 and b"Typing into the plain terminal is off" in body
-        # resize and taking the typing are refused too, also with a page id
-        assert post(port, "/api/term/size", {"ticket": sid, "cols": 60, "rows": 10})[0] == 403
+        # taking the typing is refused too, also with a page id; a size is no key and goes (ORCH-2461)
+        assert post(port, "/api/term/size", {"ticket": sid, "cols": 60, "rows": 10})[0] == 200
         assert post(port, "/api/term/typing", {"ticket": sid, "page": "p" * 16, "on": True})[0] == 403
         assert post(port, "/api/term/typing", {"ticket": sid, "page": "p" * 16, "on": False})[0] == 200
         (tmp_path / ".orch" / "config.toml").write_text(

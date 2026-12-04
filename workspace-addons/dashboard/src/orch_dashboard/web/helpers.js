@@ -594,6 +594,8 @@
     if (/Errno 13|Permission denied/i.test(s)) return 'it is not allowed to run';
     // ORCH-1688: the tool's login ended ("Not logged in · Please run /login", "API Error: 401"): the wording.md word
     if (/not logged in|\/login\b|log ?in again|\b401\b|unauthori[sz]ed|authentication/i.test(s)) return 'its login needs renewing';
+    // a slow start (runs_live.check_starting: the tool may still come up): it never said it was up, it did not stop
+    if (/has not started up after/i.test(s)) return 'it is taking too long to start';
     return 'it stopped right away';  // anything else (paths, commands, tokens) is never shown
   }
 
@@ -951,7 +953,9 @@
   // The core says why on the run (no_live); words that fit from any computer, never "this computer" (R4.1a).
   // One line per reason core keeps on the run (runs.NO_LIVE, r-1128-1616-ws): Focus puts it above the helper's log.
   const NO_LIVE_WORDS = {
-    'windows': 'On Windows helpers work one step at a time, so there is no live terminal yet.',
+    // ORCH-2503: since ORCH-2483 Windows has a live terminal; only a Windows before 10 version 1809 (no pseudo
+    // console) and runs started before that still carry this reason.
+    'windows': 'This Windows has no live terminal (it needs Windows 10 version 1809 or later), so the helper works one step at a time.',
     'no-tmux': 'No live terminal because tmux is not installed; install it (on a Mac: brew install tmux) and start the helper again.',
     'agent': 'This tool works one step at a time, so it has no live terminal.',
     'api-key': 'A helper on an API key works one step at a time, so it has no live terminal.',

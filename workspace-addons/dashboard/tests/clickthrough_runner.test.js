@@ -302,6 +302,20 @@ test('a default run leaves the quarantined click-throughs out, --quarantined run
   assert.deepEqual(names(pick(all, { only: new Set(['f-x']) }, parked)), ['f-x.cjs']);
 });
 
+test('with nothing quarantined, --quarantined picks nothing and a default run picks every click-through', () => {
+  const { pick } = require('../clickthrough/run.cjs');
+  const all = ['a.cjs', 'f-x.cjs'].map(file => ({ file }));
+  assert.deepEqual(pick(all, { quarantined: true }, {}), []);
+  assert.deepEqual(pick(all, {}, {}).map(c => c.file), ['a.cjs', 'f-x.cjs']);
+});
+
+test('a --quarantined run with nothing quarantined ends green at once, without a server or a browser', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'clickthrough', 'run.cjs'), 'utf8');
+  const main = src.slice(src.indexOf('async function main()'));
+  const early = main.indexOf("if (o.quarantined && !picked.length) { console.log('No click-through is quarantined.'); return 0; }");
+  assert.ok(early > 0 && early < main.indexOf('serve()') && early < main.indexOf('playwright()'));
+});
+
 test('a default run does not ask for a feature only a quarantined click-through covers', () => {
   const { notQuarantined } = require('../clickthrough/run.cjs');
   const all = [{ file: 'a.cjs', covers: ['op:a', 'op:b'] }, { file: 'f-x.cjs', covers: ['op:b', 'op:x'] }];
@@ -310,7 +324,8 @@ test('a default run does not ask for a feature only a quarantined click-through 
 
 test('the quarantine list names the flaky click-throughs, each an existing file with its ticket', () => {
   const { QUARANTINED } = require('../clickthrough/run.cjs');
-  assert.deepEqual(Object.keys(QUARANTINED).sort(), ['a-board-families.cjs', 'f-sync-page.cjs', 'q-automation-repeats.cjs']);
+  // ORCH-2427: the three of 27 Nov are back in the default run
+  for (const back of ['a-board-families.cjs', 'f-sync-page.cjs', 'q-automation-repeats.cjs']) assert.ok(!QUARANTINED[back], back);
   for (const [file, ticket] of Object.entries(QUARANTINED)) {
     assert.match(ticket, /^ORCH-\d+$/, `${file} names its ticket`);
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'clickthrough', 'features', file)), `${file} exists`);

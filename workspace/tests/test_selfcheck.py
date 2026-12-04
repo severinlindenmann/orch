@@ -206,6 +206,25 @@ def test_the_probe_runs_orch_isolated(monkeypatch, tmp_path):
     assert seen["argv"][1:5] == ["-I", "-P", "-m", "orch"]
 
 
+def test_run_orch_reads_utf8_whatever_the_code_page(tmp_path, monkeypatch):
+    """ORCH-2968: the probe read the add-on's UTF-8 output in the code page (cp1252 on Windows) and failed."""
+    import sys
+
+    from orch import procs
+
+    code = "import sys; sys.stdout.buffer.write('{\"t\": \"\u2190\"}'.encode('utf-8'))"
+    monkeypatch.setattr(procs, "orch_python_argv", lambda *a: [sys.executable, "-c", code])
+    real, seen = selfcheck.subprocess.run, {}
+
+    def spy(argv, **kw):  # the code page of a test Mac is UTF-8: the reader must say so itself
+        seen.update(kw)
+        return real(argv, **kw)
+
+    monkeypatch.setattr(selfcheck.subprocess, "run", spy)
+    assert selfcheck.run_orch(["lessons", "view", "--json"], tmp_path) == (0, '{"t": "\u2190"}')
+    assert seen.get("encoding") == "utf-8"
+
+
 def test_update_runs_the_check_after_the_restart():
     """addons.update (the project step) calls the check with the release before and after."""
     import inspect

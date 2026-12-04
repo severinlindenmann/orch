@@ -72,7 +72,9 @@ The live dashboard listens on `/api/events` for changes, with a 20-second fallba
 
 A session's pane (Focus, Live, the side panel of Review) can show the helper's real screen: choose **Terminal**. A
 click into the screen types there; Esc twice or a click outside stops. Watch only is a setting (Settings → Add-ons,
-on the page of the add-on that shows the screen).
+on the page of the add-on that shows the screen). The helper's screen takes the size of the pane that shows it (the
+pane opened or resized last; while someone types, theirs), also in watch only: a size is no key, so only the sign-in
+is checked, and a wide helper screen does not wrap in a narrow pane (ORCH-2461).
 
 A browser opens at most six connections to the dashboard, for all its tabs together, and every screen that updates
 holds one. So that a click and the keys always get through (ORCH-2508):
@@ -83,7 +85,8 @@ holds one. So that a click and the keys always get through (ORCH-2508):
   other dashboard tabs you do not need, then click the screen and type again."), never silence.
 
 The e2e scenario `V2-F4` does it like a person in a real browser: sign in, open the session, show Terminal, click,
-type a line, and the helper must receive that line once. The bridge itself is tested on macOS and Linux (tmux,
+type a line, and the helper must receive that line once. `V2-F5` turns typing off and checks at 1440 and at phone
+width that the pane still sizes the helper's screen and no key goes. The bridge itself is tested on macOS and Linux (tmux,
 `test_termbridge.py`) and on Windows (orch's own terminal host, `test_termbridge_ownhost.py`).
 
 ## Workspace look and the switcher

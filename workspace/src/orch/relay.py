@@ -844,9 +844,10 @@ def log_send_failure(root: Path, what: str, why: object) -> None:
     not shown to anybody (the proposal question): what, the exception class, its message.
     Never fails the caller, never printed."""
     reason = type(why).__name__ if isinstance(why, BaseException) else ""
+    status = getattr(why, "status", None)
     diag.log(
         "relay.send_failed", "warn", root=root, what=" ".join(str(what).split()), reason=reason,
-        why=" ".join(str(why).split()),
+        why=" ".join(str(why).split()), status=status if isinstance(status, int) else None,
     )  # fmt: skip
     from orch import diag_incident
 
@@ -4094,15 +4095,25 @@ def sync_peer_results(root: Path) -> list[str]:
 
 def inbox(root: Path, wait: int = 0) -> list[dict]:
     """Pull, save, journal, ack, then handle the ones not seen. Returns [{message, note, allowed}]."""
-    with contextlib.suppress(Refused):
+    # one span per phase (ORCH-2928): a report then shows which step of a slow inbox waits
+    with diag.span("relay.inbox.allow_answers", root=root, min_ms=diag.SLOW_MS), contextlib.suppress(Refused):
         apply_allow_answers(root)
-    with contextlib.suppress(Refused, OSError):
+    with (
+        diag.span("relay.inbox.request_answers", root=root, min_ms=diag.SLOW_MS),
+        contextlib.suppress(Refused, OSError),
+    ):
         apply_request_answers(root)
-    sync_phone_views(root)
-    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+    with diag.span("relay.inbox.phone_views", root=root, min_ms=diag.SLOW_MS):
+        sync_phone_views(root)
+    with (
+        diag.span("relay.inbox.peer_results", root=root, min_ms=diag.SLOW_MS),
+        contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError),
+    ):
         sync_peer_results(root)
-    sync_groups(root)
-    _, arrival = _pull(root, wait)
+    with diag.span("relay.inbox.groups", root=root, min_ms=diag.SLOW_MS):
+        sync_groups(root)
+    with diag.span("relay.inbox.pull", root=root, min_ms=diag.SLOW_MS):
+        _, arrival = _pull(root, wait)
     d = root / ".orch" / "inbox"
     pending = []
     for f in d.glob("m_*.json"):  # everything saved and not yet seen, also from earlier pulls

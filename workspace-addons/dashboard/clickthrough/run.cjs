@@ -512,9 +512,8 @@ const UNSTEADY = {
  *  on release branches, where a red run opens or refreshes one "later" ticket (release keeper). Each entry names the
  *  ticket that fixes it; remove the entry when it is fixed and green there again. */
 const QUARANTINED = {
-  'a-board-families.cjs': 'ORCH-2153',
-  'f-sync-page.cjs': 'ORCH-2363',
-  'q-automation-repeats.cjs': 'ORCH-2363',
+  // empty since ORCH-2427: a-board-families, f-sync-page and q-automation-repeats were green in every quarantine run
+  // from 29 Nov to 3 Dec and run in the default set again
 };
 /** No second try starts after this long, and every second try must end by RUN_END_MS (the CI job stops at 15
  *  minutes, its setup takes about one): a second try gets only the time that is left, so a slow first round (run
@@ -610,6 +609,7 @@ async function main() {
   }
   const picked = pick(all, o);
   if (o.only && picked.length !== o.only.size) throw new Error(`no such click-through: ${[...o.only].filter(n => !all.some(c => c.file === n + '.cjs')).join(', ')}`);
+  if (o.quarantined && !picked.length) { console.log('No click-through is quarantined.'); return 0; }
   const todo = o.part ? part(picked, o.part) : picked;
   if (o.part) console.log(`part ${o.part.n} of ${o.part.of}: ${todo.length} of ${picked.length} click-throughs`);
   if (o.out) fs.mkdirSync(o.out, { recursive: true });

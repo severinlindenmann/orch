@@ -613,12 +613,9 @@ def build(
         rows.append((key, row))
     rows.sort(key=lambda kr: kr[0])
     blocks: list[dict] = []
-    # the merge queue first (owner pick B, ORCH-746), then the two charts, then every open pull request; with no open
-    # pull request the queue's recent work and the charts still show when there is any, above the empty state
-    flows = [b for b in queue_blocks(root, data, queue_alive, now, tz) if b["type"] == "flow" or every]
-    charts = chart_blocks(root, data, now, tz)
-    if every or flows or any(v for c in charts for x in c["series"] for v in x["values"]):
-        blocks += flows
+    # what needs you first (ORCH-2632: on a phone the queue boxes pushed it below the first screen), then the merge
+    # queue (owner pick B, ORCH-746), then the two charts, then every open pull request; with no open pull request the
+    # queue's recent work and the charts still show when there is any, above the empty state
     # report r-1130-1253-ws: only a pull request of one of your tickets needs you; one no ticket links (another
     # project's, read because a ticket names its repository) stays in the table with "make a ticket for it"
     needs = [row for key, row in rows if key[0] == NEEDS and row["cells"]["ticket"]]
@@ -639,8 +636,10 @@ def build(
                 ],
             }
         )
+    flows = [b for b in queue_blocks(root, data, queue_alive, now, tz) if b["type"] == "flow" or every]
+    charts = chart_blocks(root, data, now, tz)
     if every or flows or any(v for c in charts for x in c["series"] for v in x["values"]):
-        blocks += charts
+        blocks += flows + charts
     if every:
         nrepos = len({r.get("repo") for r in every})
         block = {

@@ -16,10 +16,9 @@ A check that failed only by timeout (TIMED_OUT) or by a network error in its log
 (`gh run rerun --failed`, one retry per pull request and commit) before the verdict says red; each retry is
 counted (checkretry.py, shown on Insights). A real failure is red after that one retry.
 
-A merge queue group (queue=True, ORCH-1118) does not wait for the rest once a check failed: its unfinished
-workflow runs are cancelled at once, and the failed and cancelled jobs run once more whatever the reason (a
-flaky test must not split a group of ten). Green then: merged. Red again: the rest is cancelled and the queue
-splits the group.
+A merge queue group (queue=True, ORCH-1118): once a check failed, the rest of its run ends (ORCH-2670: it is
+no longer cancelled), then only the failed jobs run once more whatever the reason (a flaky test must not split
+a group of ten). Green then: merged. Red again: the rest is cancelled and the queue splits the group.
 
 Merging (`--merge`) takes only the commit that was checked (`--match-head-commit`) and runs with the helper's
 own GitHub login; GitHub's branch rules decide the rest. When the base branch got commits since the branch
@@ -546,25 +545,31 @@ def _cancel(src) -> bool:
 
 
 def _queue_wait(src, no_checks: float, timeout: float) -> Verdict:
-    """A merge queue group (ORCH-1118): red at the first failed check (the rest is cancelled, no runner waits
-    for an answer that is known), then the failed and cancelled jobs once more whatever the reason; red again:
-    red, the queue splits the group."""
+    """A merge queue group (ORCH-1118): at the first failed check, the rest of the run ends on its own, then
+    the failed jobs run once more whatever the reason; red again: red, the rest is cancelled and the queue
+    splits the group.
+
+    ORCH-2670: the rest used to be cancelled at once and run again with the failed jobs. On 30 Nov that put
+    a whole group run (about 25 jobs) back in GitHub's line in one go, three times in 13 minutes while the
+    next group's full run held the machines: 29 jobs waited (cibusy.LIMIT is 20). Letting the rest end takes
+    about as long (a failed job mostly fails near its own end) and runs only the failed jobs again."""
     v = _wait_once(src, no_checks, timeout, early=True)
     if v.green or v.unknown or not v.checks:
         return v
-    bad = [n for n, s in v.checks if s in HARD]
-    ended = _cancel(src)  # a run still going cannot run its jobs again: then red as it is
-    try:  # what is red or cancelled now (the final check too) runs again: its old result is void
-        now, _ = src.look()
-    except Refused:
-        now = []
-    stale = frozenset(bad) | {c.get("name") for c in now if isinstance(c, dict) and c.get("state") in OLD}
+    rest = _wait_once(src, no_checks, timeout)  # the run ends: nothing of it is still going when it reruns
+    if rest.green or rest.unknown:
+        if rest.unknown:
+            _cancel(src)
+        return rest
+    bad = [n for n, s in rest.checks if s in HARD]  # also what failed after the first red one
+    # what is red or cancelled now (the final check too) runs again: its old result is void
+    stale = frozenset(bad) | {n for n, s in rest.checks if s in OLD}
     try:
-        again = ended and bool(bad) and src.rerun(bad, cancelled=True)
+        again = bool(bad) and src.rerun(bad)
     except Refused:
         again = False
     if not again:
-        return v
+        return rest
     print(
         f"{', '.join(bad)} failed in a merge queue group: running the failed jobs once more.", file=sys.stderr
     )
