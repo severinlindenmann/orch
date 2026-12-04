@@ -841,7 +841,7 @@ def _tell_senders(root: Path, back: list[tuple[str, dict]]) -> list[tuple[str, i
     done: list[tuple[str, int]] = []
     for ident, msg in back:
         try:
-            relay.post_v2(root, msg)  # signed like every v2 message: the sender refuses an unsigned one
+            relay.post_v2(root, msg)  # the one v2 post, as for the phones (ORCH-2872: _api sent it bare)
         except Refused as e:
             status = getattr(e, "status", None)
             if status is None or status in (408, 429) or (isinstance(status, int) and status >= 500):

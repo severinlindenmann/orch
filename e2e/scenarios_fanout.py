@@ -724,3 +724,133 @@ def msg_m(e, f: Fan):
     check(wait_for(lambda: label(ours(P, M, back)) == "Read", 10, 0.5),
           f"Personal's answer does not show Read after Management read it: {ours(P, M, back)}")
     return f"sent {first} -> Read -> Answered (reply {reply} linked both ways); the reply Read on the other side"
+
+
+# ---- MSG-N -----------------------------------------------------------------------------------------------------
+
+# Run in the sending workspace with orch's own Python: one orch.msg/2 message through the workspace's one v2 post
+# (relay.post_v2: scanned, then its envelope from the workspace's own key), as every v2 item of orch goes out.
+_N_POST = r"""
+import json, sys
+from pathlib import Path
+from orch import relay
+relay.post_v2(Path.cwd(), json.loads(sys.stdin.read()))
+"""
+
+
+@fan_scenario("MSG-N")
+def msg_n(e, f: Fan):
+    """N. A workspace takes another workspace's orch.msg/2 messages with their envelope (ORCH-2872; before, its
+    inbound check read them as the old format, threw them away and counted the sender as Not valid).
+    1. Management sends Fernscout a command (make a ticket) in the new format, through its own v2 post.
+       Fernscout takes it and asks its person; the command's state goes back to Management, which takes it too.
+    2. Fan-out copies: in Personal's group chat with Management, Personal's phone sends a command and allows it.
+       Management's inbox gets the relay's own state and Personal's states of that item; it takes every one.
+    Nothing is refused on any side and no contact turns Not valid. Three local workspaces, real relay, no agent."""
+    M, P, F, ids, n = f.M, f.P, f.F, f.ids, f.n
+    py = lib.tool_python(e.bin)
+
+    def refused(ws: str) -> list[dict]:
+        return e.orchj(ws, "relay", "contacts", "refused").get("items", [])
+
+    def contact(ws: str, peer: str) -> dict:
+        return next((x for x in e.orchj(ws, "relay", "contacts", "list").get("items", []) if x.get("id") == ids[peer]), {})
+
+    def clean(ws: str, peer: str, since: int, what: str) -> None:
+        new = refused(ws)[since:]
+        check(not new, f"{ws} refused {what}: {new}")
+        c = contact(ws, peer)
+        check(c.get("state") == "accepted" and not c.get("not_valid"), f"{ws} after {what}: {peer} is {c}")
+
+    def of(ws: str, mid: str, frm: str) -> list[dict]:
+        return [m for m in states(f.inbox(ws), mid) if m.get("from") == ids[frm]]
+
+    def taken(ws: str, msgs: list[dict]) -> bool:
+        """`ws` pulled: the relay no longer holds these for it (acked) and its own log says each was applied."""
+        left = {m["id"] for m in f.inbox(ws)} & {m["id"] for m in msgs}
+        log = "".join(p.read_text(errors="replace") for p in sorted((e.ws(ws) / ".orch/diag").glob("*.jsonl")))
+        return not left and all(m["id"] in log for m in msgs) and "relay.message_refused" not in log
+
+    before = {ws: len(refused(ws)) for ws in (M, P, F)}
+
+    # 1. workspace -> workspace: a command, and its state back
+    title = "N1 order the seed trays"
+    chat = "c_" + secrets.token_hex(8)
+    cmd = {"target": ids[F], "title": title, "task": "Order twelve seed trays for the spring.", "limits": {"money": False}}
+    canon = json.dumps({"subtype": "make_ticket", "target": ids[F], "chat": chat, **{k: cmd[k] for k in ("title", "task", "limits")}},
+                       sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    cmd["params_sha256"] = hashlib.sha256(canon.encode()).hexdigest()
+    m1 = {"schema": "orch.msg/2", "id": _mid(), "from": ids[M], "to": ids[F], "chat": chat, "created_at": _now(),
+          "kind": "command", "subtype": "make_ticket", "summary": f"Make a ticket: {title}", "command": cmd}
+    # a workspace tells the relay it reads the new format once it has a phone (chatstate._declare)
+    device(e, F, ids[F], "MSG-N Fernscout phone")
+
+    def takes_v2() -> bool:
+        """Fernscout told the relay it takes this command in the new format (it does so with its first pulls;
+        until then the relay hands a translation in the old format on, without the envelope)."""
+        msg = e.rapi(F, "GET", "/v1/whoami").json().get("msg") or {}
+        if "make_ticket" not in (msg.get("actions") or []):
+            n.tick(F)
+            return False
+        return True
+
+    check(wait_for(takes_v2, 60, 0.5), f"Fernscout never told the relay what it takes: {e.rapi(F, 'GET', '/v1/whoami').json()}")
+    rc, out, err = e.sh([py, "-c", _N_POST], cwd=e.ws(M), input=json.dumps(m1))
+    check(rc == 0, f"Management's command was not taken by the relay: {(err or out).strip()[-300:]}")
+    got = next((m for m in f.inbox(F) if m.get("id") == m1["id"]), None)
+    check(got is not None and got.get("schema") == "orch.msg/2" and (got.get("envelope") or {}).get("sig"),
+          f"Fernscout's inbox does not hold the command in the new format with its envelope: {got}")
+    n.tick(F)
+    card = [t for t in n.tickets(F) if ((t.get("ext") or {}).get("relay") or {}).get("allow_message") == m1["id"]]
+    check(len(card) == 1 and card[0]["status"] == "waiting",
+          f"Fernscout did not ask its person about Management's command: refused {refused(F)[before[F]:]}; "
+          f"{[t['title'] for t in n.tickets(F)][-4:]}")
+    clean(F, M, before[F], "Management's command")
+    n.tick(F)  # the pass that tells: the command's state goes back to the workspace that sent it
+    check(wait_for(lambda: bool(of(M, m1["id"], F)), 15, 0.5),
+          f"Management's inbox has no state of its command from Fernscout: {[(m.get('kind'), m.get('from')) for m in f.inbox(M)][-6:]}")
+    back = of(M, m1["id"], F)
+    check(all((m.get("envelope") or {}).get("sig") for m in back) and back[-1]["state"]["value"] == "open",
+          f"the state of the command came back without its envelope or not as waiting: {back}")
+    e.orch(M, "relay", "inbox")
+    check(taken(M, back), f"Management did not take Fernscout's state of its command: {refused(M)[before[M]:]}")
+    clean(M, F, before[M], "Fernscout's state of its command")
+
+    # 2. fan-out copies in a group chat: the relay's own state and the owner's states reach the other workspace
+    ph = f.phone("phone")
+    host = f.ticket("N2 balcony plan with Management")
+    gchat = "c_" + hashlib.sha256(f"{ids[P]}/{host}".encode()).hexdigest()[:16]
+    r = e.rapi(P, "PUT", f"/v1/chats/{gchat}", {"ticket": host, "members": [ids[P], ids[M]]})
+    check(r.status == 200, f"Personal registers its group chat with Management: {r}")
+    c2 = _command(ph, ids[P], gchat, "N2 measure the balcony", "Measure the balcony rail for the planters.")
+    r = ph.write(c2)
+    check(r.status == 201, f"the phone's command: {r}")
+    n.tick(P)
+    n.tick(P)  # the pass that tells: the command waits (the owner's own state, to person, fanned out to the chat)
+    check(wait_for(lambda: bool(of(M, c2["id"], P)), 15, 0.5),
+          f"Management's inbox has no state of the group chat's command: {[(m.get('kind'), m.get('from')) for m in f.inbox(M)][-6:]}")
+    d = {"schema": "orch.msg/2", "id": _mid(), "from": ph.id, "to": ids[P], "chat": gchat, "created_at": _now(),
+         "kind": "message", "subtype": "decision", "reply_to": c2["id"], "summary": "Decided on the phone",
+         "decision": {"choice": "allow_once", "params_sha256": c2["command"]["params_sha256"], "client_id": str(uuid.uuid4())}}
+    r = ph.write(d)
+    check(r.status in (200, 201), f"the phone's decision: {r}")
+    check(wait_for(lambda: any(m.get("relay") for m in of(M, c2["id"], P)), 15, 0.5),
+          f"Management's inbox has no state the relay wrote itself: {of(M, c2['id'], P)}")
+    n.tick(P)
+    n.tick(P)  # Personal checks the phone's decision and confirms with its own state
+
+    def confirmed():
+        return any(not m.get("relay") and m["state"].get("value") in ("allowed", "started", "finished") for m in of(M, c2["id"], P))
+
+    check(wait_for(confirmed, 20, 0.5), f"Management's inbox has no confirmed state from Personal: {of(M, c2['id'], P)}")
+    copies = of(M, c2["id"], P)
+    own, relays = [m for m in copies if not m.get("relay")], [m for m in copies if m.get("relay")]
+    check(own and all((m.get("envelope") or {}).get("sig") for m in own) and relays and not any(m.get("envelope") for m in relays),
+          f"Personal's states must carry its envelope, the relay's own must not: {copies}")
+    e.orch(M, "relay", "inbox")
+    check(taken(M, copies), f"Management did not take the fan-out copies: {refused(M)[before[M]:]}")
+    clean(M, P, before[M], "the fan-out copies of Personal's item")
+    clean(P, M, before[P], "anything in this flow")
+    return (f"Management's command in the new format: taken by Fernscout (card), its state back taken by Management; "
+            f"group chat: {len(own)} owner state(s) with an envelope + {len(relays)} from the relay taken by Management; "
+            f"nothing refused, nobody Not valid")
