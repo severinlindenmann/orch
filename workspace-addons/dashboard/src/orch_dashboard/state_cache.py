@@ -18,6 +18,10 @@ from .data import load_state, patch_ticket, start_line
 MAX_AGE = 2.0  # without a revision watcher the copy is this old at most
 # with a watcher: a poll that changed nothing costs no process; time-based values refresh this often
 SAFETY_AGE = 120.0
+# ... and on a big workspace less often: a refresh nobody asked for may take 1/SAFETY_COST of one processor at
+# most. A build of 30 s (10,000 tickets) comes every 10 minutes instead of every 2 (ORCH-2687); a build under
+# 6 s keeps the 120 s. A changed file or a click still builds at once.
+SAFETY_COST = 20
 # rest between two background builds: helpers that change files every second do not keep a build running
 # without a pause (one build is a dozen `orch` processes)
 MIN_GAP = 0.5
@@ -44,6 +48,7 @@ class StateCache:
         self.closed = False
         self.rebuild = threading.Lock()  # single flight for a synchronous rebuild after a change
         self.patching = threading.Lock()  # one click's quick copy at a time (see patch())
+        self.took = 0.0  # seconds the last full build took (see SAFETY_COST)
         self.gen = 0  # bumped by every put(): a rebuild started earlier never overwrites a newer copy
         self.dirty = False  # a change arrived: the background builder builds (once more)
         self.ended = 0.0  # when the last background build ended (MIN_GAP)
@@ -89,7 +94,14 @@ class StateCache:
 
     def _build(self):
         sig = self._signature()  # taken before the read: a change during the build makes the copy stale
-        return load_state(self.root, orch_bin=self.orch_bin, with_settings=True), sig
+        began = time.monotonic()
+        state = load_state(self.root, orch_bin=self.orch_bin, with_settings=True)
+        self.took = time.monotonic() - began
+        return state, sig
+
+    def _safety_age(self):
+        """How old the copy may get with a watcher and no change: SAFETY_AGE, longer after a costly build."""
+        return max(SAFETY_AGE, SAFETY_COST * self.took)
 
     def _store(self, state, sig, gen=None):
         with self.lock:
@@ -139,7 +151,7 @@ class StateCache:
                     self._store(*self._build())
         with self.lock:
             served = self._served()
-            stale = served[1] >= (MAX_AGE if self.revisions is None else SAFETY_AGE)
+            stale = served[1] >= (MAX_AGE if self.revisions is None else self._safety_age())
             busy = self.busy
         if not busy and (stale or (self.revisions is not None and self._current() != self.sig)):
             # Changed or old: build in the background and answer with the copy now. With an open event stream the

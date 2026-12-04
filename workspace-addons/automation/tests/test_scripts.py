@@ -177,6 +177,51 @@ def test_a_due_repeat_runs_its_script_not_an_agent(ws, person):
     assert len(logs) == 1
 
 
+def test_only_the_newest_logs_of_each_script_are_kept(ws, person):
+    """ORCH-2687: a repeat every 5 minutes left 288 logs a day in .orch/run/logs, for ever."""
+    logs = ws / ".orch/run/logs"
+    logs.mkdir(parents=True)
+    old = [f"t_scr00001-script-202611{d:02d}T0800{s:02d}Z.log" for d in (1, 2) for s in range(15)]
+    other = [f"t_scr00001-script-tend-202611{d:02d}T080000Z.log" for d in range(1, 26)]  # a group's script
+    kept = [
+        "t_scr00001-r_abc12345.log",  # a helper's run
+        "t_scr00001-copy-setup.log",
+        "t_oth00001-script-20261101T080000Z.log",  # another ticket's only log
+        "t_scr00001-script-notes.log",  # not a script log's name
+    ]
+    for name in old + other + kept:
+        (logs / name).write_text(name)
+    scripts.add(ws, "watch", py("print('hello')"))
+    repeat_ticket(ws, "t_scr00001", "watch")
+    assert Scheduler(ws).tick(T(8, 0)) == ["t_scr00001"]
+    assert wait_for(lambda: history_rows(ws) and not scripts.busy(ws, "t_scr00001"))
+    assert wait_for(lambda: len(list(logs.glob("t_scr00001-script-2*.log"))) == scripts.LOGS_KEPT)
+    mine = sorted(p.name for p in logs.glob("t_scr00001-script-2*.log"))
+    new = [n for n in mine if n not in old]
+    assert len(new) == 1 and (logs / new[0]).read_text().strip() == "hello"  # this run's own log stays
+    assert mine[:-1] == sorted(old)[-(scripts.LOGS_KEPT - 1) :]  # the oldest went, the newest stayed
+    tend = sorted(p.name for p in logs.glob("t_scr00001-script-tend-*.log"))
+    assert tend == sorted(other)[-scripts.LOGS_KEPT :]  # every script has its own count
+    assert all((logs / name).read_text() == name for name in kept)
+
+
+def test_trim_logs_never_follows_a_link_and_never_raises(ws, tmp_path):
+    logs = ws / ".orch/run/logs"
+    assert scripts.trim_logs(logs) == 0  # no folder yet
+    logs.mkdir(parents=True)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep me")
+    try:
+        (logs / "t_scr00001-script-20261101T080000Z.log").symlink_to(outside)
+    except OSError:  # Windows without the right to make links
+        pytest.skip("no symbolic links here")
+    for s in range(3):
+        (logs / f"t_scr00001-script-20261102T08000{s}Z.log").write_text("x")
+    assert scripts.trim_logs(logs, keep=1) == 2
+    assert outside.read_text() == "keep me"
+    assert (logs / "t_scr00001-script-20261102T080002Z.log").exists()
+
+
 def test_a_failed_script_asks_once(ws, person):
     scripts.add(ws, "boom", py("import sys; print('broken'); sys.exit(3)"))
     repeat_ticket(ws, "t_scr00002", "boom")

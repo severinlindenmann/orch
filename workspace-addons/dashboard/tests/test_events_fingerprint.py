@@ -83,3 +83,36 @@ def test_a_page_request_uses_the_watchers_last_look(tmp_path):
     finally:
         rev.leave()
         rev.close()
+
+
+def test_big_run_folders_that_hold_no_state_are_not_walked(tmp_path, monkeypatch):
+    """ORCH-2687: output logs, waiting messages and the own-lines record were 13,000 of 13,500 run files in one
+    workspace. A change there is no news for the page, and a look does not even list them."""
+    from orch_dashboard import events
+
+    root = _ws(tmp_path)
+    run = root / ".orch" / "run"
+    for d in ("logs", "pending", "own-lines"):
+        (run / d).mkdir()
+    rev = Revisions(root)
+    before = rev.fingerprint()
+    _touch(run / "logs" / "t_aaaaaa-script-20261204T162515Z.log", "out")
+    _touch(run / "logs" / "report.json", "{}")
+    _touch(run / "pending" / "t_aaaaaa.jsonl", "{}\n")
+    _touch(run / "own-lines" / "t_aaaaaa.json", "{}")
+    assert rev.fingerprint() == before
+    walked = []
+    real = os.walk
+
+    def walk(top, *a, **kw):
+        for parent, dirs, files in real(top, *a, **kw):
+            walked.append(os.path.basename(parent))
+            yield parent, dirs, files
+
+    monkeypatch.setattr(events.os, "walk", walk)
+    rev.fingerprint()
+    assert "tickets" in walked and not {"logs", "pending", "own-lines"} & set(walked)
+    # a folder of that name deeper down is state like any other record
+    (run / "relay" / "pending").mkdir(parents=True)
+    _touch(run / "relay" / "pending" / "m1.json", "{}")
+    assert rev.fingerprint() != before

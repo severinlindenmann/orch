@@ -15,6 +15,11 @@ from pathlib import Path
 READER_CACHES = frozenset(
     {"last-seen.json", "ticket-index.json", "pull-checks.json", "usage-cache.json", "needs-cache"}
 )
+# Folders in .orch/run that hold no state of their own: output logs, messages waiting for a helper (.jsonl) and
+# the record of the lines this computer wrote (written only together with its ticket file, which is counted).
+# They are the big ones (13,000 of 13,500 files in one workspace), and a look listed every entry in them
+# (ORCH-2687).
+NOT_STATE = frozenset({"logs", "pending", "own-lines"})
 # The watcher rests at least this many times as long as one look took: a big workspace is looked at less often
 # instead of keeping a processor busy. After QUIET_LOOKS looks that found nothing new it rests QUIET_FACTOR times
 # as long, until the next change (ORCH-2507: with 11,000 files in .orch/run the looks alone were a fifth of a
@@ -72,7 +77,7 @@ class Revisions:
         for parent, dirs, files in os.walk(run, followlinks=False):  # run records can be nested
             dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(parent, d))]
             if parent == str(run):
-                dirs[:] = [d for d in dirs if d not in READER_CACHES]
+                dirs[:] = [d for d in dirs if d not in READER_CACHES and d not in NOT_STATE]
             for name in files:
                 if name.endswith(".json") and not (parent == str(run) and name in READER_CACHES):
                     path = os.path.join(parent, name)
