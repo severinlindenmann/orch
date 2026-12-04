@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orch import config, diag, history, net, ownerpick, people, procs, saferead, syncgate, term
-from orch.errors import Refused
+from orch.errors import Refused, SecretInTicket
 from orch.session_ids import SESSION_ID_RE as SESSION_ID_RE
 from orch.session_ids import valid_session_id
 from orch.text import clean_untrusted
@@ -2510,7 +2510,18 @@ def no_secret(root: Path, body, what: str) -> None:
     refuses with the kind and the field, never the value, and nothing is written."""
     from orch import secretscan
 
-    secretscan.refuse_if_secret_in(root, body, what, verb="saved")
+    try:
+        secretscan.refuse_if_secret_in(root, body, what, verb="saved")
+    except Refused as e:
+        if what != "ticket" or "could not" in str(e):  # a scan that could not run has no key to keep
+            raise
+        raise SecretInTicket(str(e), KEEP_AS_KEY) from None
+
+
+KEEP_AS_KEY = (
+    "To give a helper a password or token, keep it as a key: save the ticket without it, then run "
+    "orch secret add <name> --type token --ticket <ticket> and write [key <name>] in the note."
+)
 
 
 def clean_field(key: str, value):
@@ -3663,6 +3674,40 @@ def pick_model(root: Path, tid: str, by: str) -> str:
         return kept  # nothing to write
     apply_op(root, tid, op, by=by)
     return out["name"]
+
+
+def start_model(root: Path, tid: str, hint: str | None, hint_by: str | None, by: str) -> str:
+    """Before a real start: orch's pick on the ticket as usual (pick_model, so the ticket always shows one),
+    and the model this start runs on when it differs: model.start {name, by}, by = the add-on that set it
+    (Usage's rule for a kind of work) or "this start". A start on the ticket's own model takes the note away.
+    One history line when it changes. Returns the model the start runs on."""
+    from orch import modelpick
+
+    own = pick_model(root, tid, by)
+    name = hint if hint in modelpick.MODELS and hint != own else None
+    who = " ".join(clean_untrusted(str(hint_by or "an add-on"), 40).split()) or "an add-on"
+    want = {"name": name, "by": who} if name else None
+    m = modelpick.chosen(load(root, tid)) or {}
+    if m.get("start") == want or (want is None and "start" not in m):
+        return name or own
+
+    def op(ticket):
+        cur = ticket.get("model")
+        if not isinstance(cur, dict):
+            return
+        if want is None:
+            cur.pop("start", None)
+            return
+        cur["start"] = want
+        add_history(
+            ticket,
+            by,
+            f"This start runs on {modelpick.LABELS[name]}, set by {who} "
+            f"(the ticket's model is {modelpick.LABELS.get(cur.get('name'), cur.get('name'))})",
+        )
+
+    apply_op(root, tid, op, by=by)
+    return name or own
 
 
 def move_up(root: Path, tid: str, why: str, by: str) -> tuple[dict, bool]:
@@ -5331,6 +5376,10 @@ def answer(
                 break
         q["answer"], q["answered_by"], q["via"] = ans, by, via
         q["answered_at"] = now()  # when, whatever `via` says (a page shows "Answered on your phone 12:34")
+        if person_click:  # a person's own click or terminal, not a helper writing human:<name> (usage:rule)
+            q["person"] = True
+        else:
+            q.pop("person", None)
         if decision is not None:
             q["decision"], q["at"] = dict(decision), now()
         _release_wait(root, tid, ticket, qid)
@@ -5359,6 +5408,10 @@ def answer(
             chat_groups.add_done(root, tid, qid)
         raise
     q = res[1] if isinstance(res, tuple) else res
+    if str(by).startswith("human:") and isinstance(q, dict):
+        from orch import ticketchats  # answering is reading (ORCH-3018): read up to the question, everywhere
+
+        ticketchats.mark_acted(root, tid, at=q.get("asked_at") or q.get("at"))
     if isinstance(q, dict) and isinstance(q.get("action"), dict) and "add_workspace" in q["action"]:
         from orch import chat_groups  # the person's Add on an ask-to-add card adds the workspace
 

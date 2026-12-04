@@ -248,6 +248,10 @@ def test_stand_in_answers_while_orch_entry_is_gone(tmp_path, monkeypatch):
     assert r.returncode == 3 and "still updating" in r.stderr and "Traceback" not in r.stderr
     r = subprocess.run([*py, "record", "hook"], capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout == ""
+    r = subprocess.run([*py, "work-check", "--hook", "claude"], capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == ""  # ORCH-3068: a reminder hook never errors
+    r = subprocess.run([*py, "work-check"], capture_output=True, text=True)  # by hand: still says updating
+    assert r.returncode == 3 and "still updating" in r.stderr
     r = subprocess.run([*py, "record", "--by", "x", "hook", "--strict"], capture_output=True, text=True)
     assert r.returncode == 2 and r.stderr == "Refused: nothing was recorded.\n"
     for other in (["record", "auth"], ["record"], ["--json", "record", "hook"]):  # not a hook call: no pass

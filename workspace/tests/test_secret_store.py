@@ -139,6 +139,21 @@ def test_admin_keys_are_read_only_and_a_workspace_key_shadows_the_admin_one(tws)
     assert [i["name"] for i in keystore.list_keys(tws)] == ["theirs"]
 
 
+def test_admin_value_reads_only_the_admin_key(tws):
+    """ORCH-2903: Meetings labels a value as given by the relay admin only when it is the admin's own key."""
+    assert keystore.admin_value(tws, "orch-transcription") is None  # no key folder yet
+    svc = {"url": "http://t.example:8104", "token": "ort_" + "A1b2C3d4E5" * 4 + "xyz"}
+    keystore.set_admin(tws, {"orch-transcription": svc})
+    assert json.loads(keystore.admin_value(tws, "orch-transcription")) == svc
+    keystore.add(
+        tws, "orch-transcription", "token", TOKEN
+    )  # a workspace key of the same name shadows get_value
+    assert keystore.get_value(tws, "orch-transcription") == TOKEN
+    assert json.loads(keystore.admin_value(tws, "orch-transcription")) == svc  # but never admin_value
+    keystore.set_admin(tws, {})  # unpicked: gone on the next refresh
+    assert keystore.admin_value(tws, "orch-transcription") is None
+
+
 def test_a_type_change_leaves_no_stale_key_file(tws):
     keystore.add(tws, "k", "key-file", b"filebytes")
     keystore.add(tws, "k", "token", TOKEN)

@@ -43,6 +43,7 @@ MIN_LEN, MAX_LEN, FILE_MAX = 8, 65536, 1024 * 1024
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 SKILL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+TICKET_RE = re.compile(r"^t_[a-z0-9]{6,16}$")  # a profile's `tickets`: only their helpers use it
 ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 ENV_DENY = frozenset(
     "PATH HOME SHELL ENV BASH_ENV IFS NODE_OPTIONS PYTHONPATH PYTHONHOME PYTHONSTARTUP PERL5OPT RUBYOPT "
@@ -472,6 +473,22 @@ def get_value(root: Path, name: str):
     return v
 
 
+def admin_value(root: Path, name: str) -> str | None:
+    """The value of the relay admin's key `name` (from the last refresh), or None when there is none, it must
+    be entered again, or it is a key file. Never a workspace key of the same name: a caller that labels the
+    value as given by the relay admin reads it here (ORCH-2903). The caller never prints it."""
+    _name(name)
+    d = _existing_dir(root)
+    if d is None:
+        return None
+    theirs = _load(d, admin=True)
+    e = theirs.get(name)
+    if e is None or e.get("type") == "key-file" or name in _reentry(d, True, theirs):
+        return None
+    v = e.get("value")
+    return v if isinstance(v, str) else None
+
+
 def list_keys(root: Path) -> list[dict]:
     """Names, types, sources and state. Never a value. A workspace key and an admin key of the same name are
     both stored: the workspace key is used (`active`) and the admin one shows as `shadowed`; removing the
@@ -582,6 +599,7 @@ def _profile_check(profiles: dict, key_values: set[str]) -> None:
                 "real_home",
                 "kind",
                 "any_command",
+                "tickets",
             }
         ):
             raise Refused(f"The profile {pn} has a setting orch does not know.")
@@ -648,6 +666,14 @@ def _profile_check(profiles: dict, key_values: set[str]) -> None:
             or not all(isinstance(x, str) and SKILL_RE.match(x) for x in sk)
         ):
             raise Refused(f"The profile {pn} has a bad skills list.")
+        tk = p.get("tickets", [])  # absent: every helper of the workspace; [] : no helper at all
+        if (
+            not isinstance(tk, list)
+            or len(tk) > 64
+            or not all(isinstance(x, str) and TICKET_RE.match(x) for x in tk)
+            or len(set(tk)) != len(tk)  # after the type check: a list in the list is not hashable
+        ):
+            raise Refused(f"The profile {pn} has a bad tickets list.")
 
 
 def _q(s: str) -> str:
@@ -670,6 +696,8 @@ def _toml(profiles: dict) -> str:
             out.append(f"kind = {_q(p['kind'])}")
         if p.get("skills"):
             out.append("skills = [" + ", ".join(_q(x) for x in p["skills"]) + "]")
+        if "tickets" in p:  # written even when empty: [] means no helper, absent means every helper
+            out.append("tickets = [" + ", ".join(_q(x) for x in p["tickets"]) + "]")
         for flag in ("allow_get", "agents_may_env", "real_home", "any_command"):
             if p.get(flag):
                 out.append(f"{flag} = true")

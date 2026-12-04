@@ -13,7 +13,7 @@ It talks to orch only through files in its own folder `~/Library/Application Sup
   in). With no file younger than 2 min Companion does nothing ("inactive"); files older than a day are removed.
 
 Since ORCH-1722 (owner's overhaul of 30 Nov 2026, draft C "Card first"): Companion watches for calls by itself
-while "Offer to record calls" is on in its menu (on by default); a workspace no longer has to want calls first.
+while "Ask when a call starts" is on in its menu (on by default); a workspace no longer has to want calls first.
 Call apps: Teams, Zoom, Webex, FaceTime, Slack, Discord, WhatsApp (a helper process counts for its app). Browsers
 (Chrome, Arc, Safari, Edge, Firefox, Brave) count too: when the front tab's title names Google Meet, Teams, Zoom or
 Webex (read through the Mac's Automation permission, only the title, at most every 10 s) the card says "Record
@@ -26,13 +26,25 @@ new ticket after the call"; the choice is kept as `recordings/<id>/ticket.json`.
 time". With no workspace that takes meetings it offers "Record and keep it on this Mac".
 
 After a call: once the transcript is done it is also written as `recordings/<id>/transcript.md` (0600, Markdown,
-`meetings.swift`); the menu lists the last 3 meetings ("Recent meetings", a click opens the transcript in a small
-window with Show in Finder, Save a copy… and Delete recording and transcript; "Show all in Finder"). When a ticket
+`meetings.swift`).
+
+The menu (ORCH-3045, draft A picked by the owner on 4 Dec 2026, "a little menu, a place for everything"): only
+during a call a line about it and its answers (Yes, everyone agreed / Don't record / Someone joined / Stop
+recording), "Record now" when nothing records (an in-person meeting: only this Mac's microphone, no call needed,
+until Stop recording; it goes to the workspace named in Settings like a call, and its transcript speaks of the
+Room), a waiting transcript's reason (a click opens Recordings), "Ask when a call starts", the newest 3
+recordings (a click opens it in Recordings), "All recordings…" (⌘R), "Workspaces" (a submenu, only when orch is
+on this Mac), "Settings…" (⌘,) and Quit. The Recordings window (`recordings.swift`) lists every recording with
+three separate states (saved, transcript, sent), shows the open one's transcript with search, plays both tracks
+mixed (decrypted in memory only, never written out) and offers Copy, Save a copy…, Show in Finder, Try again and
+Delete…. The Settings window (`settings.swift`) holds Ask when a call starts, Start orch Companion with my Mac,
+where transcripts are made, which workspaces get calls (on this Mac and on another computer), Permissions…, Check
+connection and the update line. `--render-recordings out.png` / `--render-settings out.png` draw them. When a ticket
 was chosen on the card (or "Make a new ticket after the call") orch puts the transcript on it through
 `orch workspace companion deliver` / `new-ticket` (secret scan, once per recording; `delivered.json` records it).
 When a transcript becomes ready the "Transcript ready" card (draft C) shows Recorded / Delivered / Ticket and
 offers Open, Put on a ticket… and Make a ticket while it has none (`--render-ready out.png` draws it).
-"Check connection" (menu) shows four lines without recording or starting anything: orch on this Mac, Microphone
+"Check connection" (Settings) shows four lines without recording or starting anything: orch on this Mac, Microphone
 and call sound, the transcription service (one GET of its `/v1/health`, no key), and each workspace that takes
 meetings; `--check-connection [out.png]` prints them (and draws the card).
 A paired workspace on another computer (relay, chosen on the card as "<name> (via <workspace here>)") gets the
@@ -60,7 +72,7 @@ it records. Audio callbacks only copy samples; a slow disk or a write error stop
 Step 5 job: install and stay current. The first start opens a window that explains the two Mac permissions in plain
 words before the Mac asks (Microphone; Screen & System Audio Recording, of which it takes only the call app's
 sound) and turns on "Start orch Companion with my Mac" (SMAppService; the person can turn it off there or later
-under Permissions… in the menu). Updates: every 6 hours it looks for the newest `companion-vX.Y.Z` release of
+under Permissions… in Settings). Updates: every 6 hours it looks for the newest `companion-vX.Y.Z` release of
 this repo with `orch-Companion-X.Y.Z.zip`, and installs it only when all of this holds (ORCH-1497): Developer ID
 signature of team `77D4THRYUN` with our bundle id, notarized; newer than the running app and the same version the
 release names (never older); the release list, the download and every redirect are HTTPS to GitHub. It waits while a
@@ -77,9 +89,10 @@ companion-vX.Y.Z --latest=false`, so orch's own releases stay "Latest"). It also
 the small file an installed Companion reads first: upload it last, to the fixed release `companion-latest`
 (`gh release upload companion-latest companion-latest.json --clobber`), after the new release has its zip. A
 download from github.com is not counted against GitHub's hourly limit for API asks without a sign-in, which a busy
-Mac uses up. The API's release list is asked as well, so a file that was not updated never hides a newer release;
-when GitHub refuses that ask, the file's answer stands ("Up to date"), and only when both fail the menu says why
-(no internet, GitHub is busy, could not look) and tries again in an hour. Either way the signature check decides; the inputs come from Proton Pass and are listed at the top of the script.
+Mac uses up. The app looks once a day (ORCH-3044); with the file read, the API's release list is asked at most once
+a week, so a file that was not updated never hides a newer release for long. The list is asked at once when the
+file is missing or broken; when GitHub refuses that ask, the file's answer stands ("Up to date"), and only when both
+fail the menu says why (no internet, GitHub is busy, could not look) and tries again in an hour. Either way the signature check decides; the inputs come from Proton Pass and are listed at the top of the script.
 Checks: `orch-companion --selftest` (call state machine), `--diagnose [secs]` (every audio process with its bundle
 id and microphone state: use it on a Mac with Teams to see which process holds the microphone in a call),
 `--fake-audio` (two sine tones instead of microphone and tap), `--render-ask out.png` / `--render-setup out.png` (the question / the first-run window as a picture, never shown), `--headless --fake-input FILE` with lines

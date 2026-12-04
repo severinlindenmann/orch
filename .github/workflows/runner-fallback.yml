@@ -3,25 +3,42 @@ name: runner fallback
 # its jobs waited 10 minutes for our own runners while none was online starts again as a whole. Its new attempt reads
 # the runner list again (check-runner.yml, route) and sends the jobs to GitHub's machines. Only runs that carry the
 # watch's artifact `runner-fallback` (a run cancelled for any other reason stays cancelled), at most twice per run.
-# No checkout: nothing of the run's code runs here.
+# Started only by the watch itself (ci.yml, job runner-watch, `gh workflow run` right before its cancel), never per
+# finished ci run: a workflow_run trigger took one of GitHub's machines for every cancelled ci run, about one in six
+# of all ci runs, and added to the queue bursts (ORCH-2730). No checkout: nothing of the run's code runs here.
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The ci run the runner watch cancelled
+        required: true
 permissions:
   actions: write
   contents: read
 jobs:
   rerun:
-    if: github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.run_attempt < 3
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ID: ${{ inputs.run_id }}
         run: |
+          case "$RUN_ID" in ''|*[!0-9]*) echo "run_id must be a run number"; exit 1;; esac
+          # the cancel ends the run a little after it starts this workflow; a run can start again only once it stopped
+          for _ in $(seq 1 50); do
+            s=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '.status' || true)
+            [ "$s" = completed ] && break
+            sleep 15
+          done
+          # shellcheck disable=SC2046 # three words on purpose
+          set -- $(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '[.name, (.conclusion // "none"), .run_attempt] | @tsv')
+          name=${1:-}; conclusion=${2:-}; attempt=${3:-0}
+          if [ "$name" != ci ] || [ "$conclusion" != cancelled ]; then
+            echo "run $RUN_ID is $name/$conclusion, not a cancelled ci run; nothing to do"; exit 0
+          fi
+          if [ "$attempt" -ge 3 ]; then echo "run $RUN_ID started again twice already; it stays cancelled"; exit 0; fi
           n=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts?name=runner-fallback" --jq '.total_count')
           if [ "${n:-0}" = 0 ]; then echo "cancelled for another reason; nothing to do"; exit 0; fi
           echo "the runner watch cancelled run $RUN_ID: our own runners were offline; starting it again"

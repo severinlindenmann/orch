@@ -361,6 +361,28 @@ test('agent bar shows the hold reason as plain text and hides it when absent', (
   assert.doesNotMatch(bare, /Waiting:/);
 });
 
+test('ORCH-2725: a task edit field takes the keyboard as it is drawn; a late timer never selects what was typed', () => {
+  const t = {id:'t_test', checklist:[{id:'c1', text:'Order the tents', done:false}]};
+  const timers = [], did = [];
+  const box = {focus(){ did.push('focus'); }, select(){ did.push('select'); }};
+  const document = {activeElement:null, drawn:true, querySelector(q){ return this.drawn && q === '[data-key="task-edit-t_test-c1"]' ? box : null; }, querySelectorAll:() => [], addEventListener(){}};
+  const c = context({h:() => ({}), clean:String, state:{runs:{}}, locks:new Set(), ticketOf:() => t, render(){}, setTimeout:fn => { timers.push(fn); return 0; }, document});
+  vm.runInContext(source.slice(source.indexOf('// A change request (origin'), source.indexOf('// "+ Add task"')), c);
+  c.taskEditStart('t_test', 'c1', 'text');
+  assert.deepEqual([did, timers.length], [['focus', 'select'], 0], 'selected in the step that draws it: no timer that can land after the first key');
+  // the page that draws the field a moment later: the timer hands it the keyboard, unless the person is in it already
+  did.length = 0; document.drawn = false;
+  c.taskEditStart('t_test', 'c1', 'text');
+  assert.deepEqual([did, timers.length], [[], 1]);
+  document.drawn = true; document.activeElement = box;  // the person clicked into it and typed meanwhile
+  timers.pop()();
+  assert.deepEqual(did, [], 'what the person typed is not selected (their next key would replace it)');
+  document.drawn = false; c.taskEditStart('t_test', 'c1', 'text');
+  document.drawn = true; document.activeElement = null;
+  timers.pop()();
+  assert.deepEqual(did, ['focus', 'select']);
+});
+
 test('O-12 improved: a task is edited in place; what was typed survives render() until Enter, Esc or a click elsewhere', async () => {
   const calls = [], errors = [];
   const h = (tag, attrs = {}, ...kids) => ({tag, attrs, hidden:!!attrs.hidden, children:kids.flat(Infinity).filter(x => x != null && x !== false), listeners:{}, setAttribute(k,v){this.attrs[k]=v;}, addEventListener(type, fn){this.listeners[type] = fn;}, focus(){}, select(){}, contains(){return false;}});
@@ -469,14 +491,8 @@ test("O-12 improved: the quiet … holds Edit, Move up / down, Won't do (its rea
 });
 
 
-test('shared folder line is one quiet text line from the core, absent when none', () => {
-  const c = context({state:{runs:{t1:{running:true, shared_folder:{line:'"Fix login form" is also changing this folder.'}}, t2:{running:true}}}, clean:v => String(v ?? '')});
-  vm.runInContext(source.slice(source.indexOf('function sharedFolderLine(t)'), source.indexOf('const surface =')), c);
-  const on = JSON.stringify(c.sharedFolderLine({id:'t1'}));
-  assert.match(on, /Fix login form\\" is also changing this folder\./);
-  assert.doesNotMatch(on, /banner|danger|warn/);
-  assert.equal(c.sharedFolderLine({id:'t2'}), null);
-  assert.equal(c.sharedFolderLine({id:'nope'}), null);
+test('no "also changing this folder" line on the ticket page (ORCH-3046)', () => {
+  assert.doesNotMatch(source, /sharedFolderLine|shared_folder|also changing this folder/);
 });
 test('a ticket with a copy shows the quiet "Works in a separate copy" line (the ticket has no local path)', () => {
   const h = (tag, attrs = {}, ...kids) => ({tag, attrs, children:kids.flat(Infinity).filter(x => x != null && x !== false)});

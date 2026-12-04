@@ -604,7 +604,6 @@ test('ticket page: brief heading, Repeats in Properties, plain values with a pen
   assert.match(ticket, /'Set a due date'/);
   assert.match(ticket, /iconEl\('pencil'\)/);
   assert.doesNotMatch(ticket, /'Helper: '/);
-  assert.doesNotMatch(ticket, /Works in a separate copy of your project[^\n]*shared-folder/);
   const css = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/style.css'), 'utf8');
   assert.doesNotMatch(css, /\.ticket-details \.ed:after\{content:"Edit"/);
 });
@@ -869,7 +868,28 @@ test('ORCH-184: a line recorded under the computer login names the person, not t
   assert.equal(helpers.personName('agent:lume', st), 'lume', 'an agent is never renamed');
   assert.equal(helpers.personName('human:lume', {login:'lume'}), 'lume', 'nobody picked a name: nothing to show instead');
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/ticket.js'), 'utf8');
-  assert.match(src, /checked by ' \+ ticketActor\(ev\.by\)/);
+  assert.match(src, /checked by ' \+ byActor\(ev\.by\)/);
+});
+test('ORCH-3006: the person\'s own lines read "You" whether done in the terminal or on the page', () => {
+  // nobody picked a name: the page acts as the login, the terminal stamps the login
+  const st = {login:'lume', me:'human:lume', people:{me:null, people:[]}};
+  assert.equal(helpers.isOwnLine('human:lume', st), true);
+  assert.equal(helpers.historyWho('human:lume', st.me, st), 'You');
+  const rows = helpers.historyView([{at:'2026-12-04T08:00:00Z', by:'human:lume', text:'Status ready -> active'}], [], st.me, st);
+  assert.equal(rows[0].sentence, 'You moved it to Working');
+  // a picked name: the page acts as "Severin", the terminal still stamps the login: both are the person
+  const picked = {login:'lume', me:'human:Severin', people:{me:'Severin', people:['Severin']}};
+  assert.equal(helpers.isOwnLine('human:lume', picked), true);
+  assert.equal(helpers.isOwnLine('human:Severin', picked), true);
+  assert.equal(helpers.historyWho('human:lume', picked.me, picked), 'You');
+  // another person, a helper, a browser profile of someone else, a shared copy: never "You"
+  assert.equal(helpers.isOwnLine('human:Maria', picked), false);
+  assert.equal(helpers.isOwnLine('agent:lume', st), false);
+  assert.equal(helpers.isOwnLine('human:lume', {login:'lume', me:'human:pr_k3f9q2m1xa', people:{me:'Severin'}}), false);
+  assert.equal(helpers.isOwnLine('human:lume', {login:'lume', me:null, people:null}), false);
+  const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/ticket.js'), 'utf8');
+  assert.match(src, /isOwnLine\(by, state\)\) return 'You'/, 'Latest and the done line use the same rule as Activity');
+  assert.match(src, /w === 'You' \? 'you'/, '"checked by you", not "checked by You"');
 });
 
 test('ORCH-158: the shared ticket word for a new ticket is Backlog, not To do', () => {

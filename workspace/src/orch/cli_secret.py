@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -34,13 +35,19 @@ def add_parsers(sub, common) -> None:
             if name == "add":
                 p.add_argument("--type", required=True, choices=keystore.TYPES)
                 p.add_argument("--file", type=Path)
+                p.add_argument("--ticket")  # person: keep it as a key for this ticket's helper (ORCH-3003)
         elif name == "profile":
             actions = p.add_subparsers(dest="profile_action", required=True)
-            for action in ("set", "get-enable", "get-disable", "agents-enable", "agents-disable", "remove"):
+            for action in (
+                "set", "get-enable", "get-disable", "agents-enable", "agents-disable",
+                "remove", "ticket-remove",
+            ):  # fmt: skip
                 q = parser(actions, action)
                 q.add_argument("name")
+                if action == "ticket-remove":
+                    q.add_argument("ticket")
                 if action == "set":
-                    for option in ("env", "files", "set", "run", "skill", "extra"):
+                    for option in ("env", "files", "set", "run", "skill", "extra", "ticket"):
                         q.add_argument("--" + option, action="append", default=[])
                     q.add_argument(
                         "--real-home", action="store_true"
@@ -93,6 +100,68 @@ def set_agents(root, name: str, on: bool, who: str) -> bool:
     return True
 
 
+def _ticket_id(root, ref) -> str:
+    """The id of an existing ticket (a key like DM1-12 works too), or Refused."""
+    tid = tickets.resolve(root, ref)
+    if (
+        not isinstance(tid, str)
+        or not keystore.TICKET_RE.match(tid)
+        or not tickets.ticket_path(root, tid).exists()
+    ):
+        raise Refused(f"Ticket {ref} doesn't exist. Run `orch ticket list` to see your tickets.")
+    return tid
+
+
+def env_name(name: str) -> str:
+    """The variable a key kept for a ticket is handed in: teams-webhook -> TEAMS_WEBHOOK."""
+    return re.sub(r"[^A-Za-z0-9_]", "_", name).upper()
+
+
+def _kept_profile(profiles: dict, name: str, var: str, tid: str) -> dict:
+    """The profile `name` widened to `tid`, or Refused when that name is taken by a profile for other uses."""
+    profile = profiles.get(name)
+    if profile is None:
+        return {"env": {var: name}, "allow_get": False, "agents_may_env": True, "tickets": [tid]}
+    if (
+        "tickets" not in profile
+        or profile.get("env") != {var: name}
+        or profile.get("files")
+        or profile.get("run")
+    ):
+        raise Refused(
+            f"Refused: there is already a profile named {name} for other uses. Choose another name."
+        )
+    return {**profile, "tickets": list(dict.fromkeys([*profile["tickets"], tid])), "agents_may_env": True}
+
+
+def _keep_check(root, name: str, ticket: str) -> tuple[str, str]:
+    """Every check of keep_for_ticket, writing nothing: (ticket id, variable) or Refused."""
+    tid = _ticket_id(root, ticket)
+    if not keystore.PROFILE_RE.match(name):
+        raise Refused(
+            "Refused: a key kept for a ticket needs a name of lower-case letters, digits and dashes "
+            "(at most 32), such as teams-webhook."
+        )
+    var = env_name(name)
+    if keystore.env_denied(var, "env"):
+        raise Refused(f"Refused: {var} is a variable orch does not hand keys in. Choose another name.")
+    _kept_profile(keystore.read_profiles(root), name, var, tid)
+    return tid, var
+
+
+def keep_for_ticket(root, name: str, ticket: str, who: str) -> dict:
+    """Make or widen the profile `name` so the helper of `ticket` may use the key `name` in any command
+    (`orch secret env <name> -- <command>`, value in <NAME>): `tickets` holds the ticket, agents_may_env on.
+    A person's action only (the caller checked). Returns {"profile", "variable", "ticket"}."""
+    tid, var = _keep_check(root, name, ticket)
+    with orch_home._key_lock(orch_home.key_dir(root)):
+        profiles = keystore.read_profiles(root)
+        profiles[name] = _kept_profile(profiles, name, var, tid)
+        keystore.write_profiles(root, profiles)
+    secretrun.record_change(root, "profile.ticket_add", name, who)
+    return {"profile": name, "variable": var, "ticket": tid}
+
+
 def _change_profile(root, args, who):
     """Returns the extra fields for the answer (the resolved command, warnings)."""
     name, action = args.name, args.profile_action
@@ -118,6 +187,8 @@ def _change_profile(root, args, who):
                 profile["skills"] = args.skill
             if args.extra:
                 profile["extra"] = list(args.extra)
+            if args.ticket:
+                profile["tickets"] = list(dict.fromkeys(_ticket_id(root, t) for t in args.ticket))
             profiles[name] = profile
         else:
             if action == "remove":
@@ -126,6 +197,12 @@ def _change_profile(root, args, who):
                 del profiles[name]
             elif name not in profiles:
                 raise Refused(f"Refused: there is no profile named {name}.")
+            elif action == "ticket-remove":
+                tid = tickets.resolve(root, args.ticket)
+                kept = profiles[name].get("tickets")
+                if kept is None or tid not in kept:
+                    raise Refused(f"Refused: the profile {name} is not kept for {args.ticket}.")
+                kept.remove(tid)  # an empty list: no helper may use it (never back to every helper)
             else:
                 flag = "allow_get" if action.startswith("get") else "agents_may_env"
                 enabled = action.endswith("enable")
@@ -210,7 +287,9 @@ def dispatch(args, root: Path) -> bool:
         _scan(args, root)
     elif action in ("add", "remove", "profile"):
         who = tickets.acting_by(args)
-        lowering = action == "profile" and args.profile_action in ("get-disable", "agents-disable")
+        lowering = action == "profile" and args.profile_action in (
+            "get-disable", "agents-disable", "ticket-remove"
+        )  # fmt: skip
         if not lowering:  # a helper may switch access off, never overwrite or remove a key or widen a profile
             renew.not_helper(who)
         extra: dict = {}
@@ -224,7 +303,19 @@ def dispatch(args, root: Path) -> bool:
                     value = sys.stdin.buffer.read(keystore.FILE_MAX + 1)
             else:
                 value = sys.stdin.read().removesuffix("\n").removesuffix("\r")
-            keystore.add(root, args.name, args.type, value)
+            if args.ticket is None:
+                keystore.add(root, args.name, args.type, value)
+            else:  # one lock over check, store, profile and rollback: no other writer slips in between
+                with orch_home._key_lock(orch_home.key_dir(root)):
+                    _keep_check(root, args.name, args.ticket)  # every check before the key is stored
+                    names = {k["name"] for k in keystore.list_keys(root) if k["source"] == "workspace"}
+                    keystore.add(root, args.name, args.type, value)
+                    try:
+                        extra = keep_for_ticket(root, args.name, args.ticket, who)
+                    except BaseException:
+                        if args.name not in names:  # only a key this call made; one that was there stays
+                            keystore.remove(root, args.name)
+                        raise
         elif action == "remove":
             keystore.remove(root, args.name)
         else:
@@ -232,7 +323,15 @@ def dispatch(args, root: Path) -> bool:
         if getattr(args, "json", False):
             print(json.dumps({"ok": True, **extra}))
         else:
-            print("Done." + (f" Command: {extra['command']}" if extra.get("command") else ""))
+            if extra.get("variable"):
+                print(
+                    f"Done. Kept as a key for this ticket. Write [key {extra['profile']}] in the note; "
+                    f"its helper uses it with: orch secret env {extra['profile']} -- <command> "
+                    f"(the value is in "
+                    f"${extra['variable']})."
+                )
+            else:
+                print("Done." + (f" Command: {extra['command']}" if extra.get("command") else ""))
             for w in extra.get("warnings", []):
                 print("Note: " + w, file=sys.stderr)
     else:

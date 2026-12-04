@@ -291,6 +291,34 @@ def _credit(row: dict) -> dict | None:
     return out
 
 
+def _forecast(root: Path, data: dict) -> dict | None:
+    from . import forecast
+
+    try:
+        return forecast.for_root(root, use=forecast.use_from_rows(data["accounts"]))
+    except (store.Refused, OSError, ValueError, KeyError, TypeError):
+        return None  # the page shows the rest; the forecast comes with the next look
+
+
+def _runs_out(root: Path, fc: dict | None) -> dict | None:
+    """The loop's "runs out soon" warning while it is live (and not hidden by Got it), worded from the page's own
+    forecast so the box and the Kinds of work card say the same times. Home and the phone get the loop's words."""
+    from . import forecast
+
+    for r in switching.warning_rows(root):
+        if r["kind"] != "usage:runs-out":
+            continue
+        mem = switching._read(switching.memory_path(root)).get("warnings") or {}
+        named = (mem.get("runs-out") or {}).get("kinds") or []
+        rows = {x["kind"]: x for x in (fc or {}).get("kinds") or []}
+        kinds = [k for k in named if (rows.get(k) or {}).get("until") and rows[k]["state"] != "out"]
+        if not kinds:
+            return {"title": r["title"].removeprefix("Usage: "), "text": r["text"], "since": r["since"]}
+        title, text = forecast.warning_text(fc, kinds, when.zone(root))
+        return {"title": title.removeprefix("Usage: "), "text": text, "since": r["since"]}
+    return None
+
+
 def build(data: dict, root: Path) -> dict:
     """The page model from `cli.gather()` (accounts with use) plus switching, the warning and the history."""
     memory = switching._read(switching.memory_path(root))
@@ -356,6 +384,7 @@ def build(data: dict, root: Path) -> dict:
         # ORCH-1837: also the account in use (Today skipped ALTYCA for its limit while Subscriptions said In use now)
         if acc["state"] in ("ready", "in-use") and spread.skipped(acc):
             acc["state"] = "limit"
+    fc = _forecast(root, data)  # ORCH-3065: how long each kind of work lasts at today's pace
     subs = [a for a in accounts if a["type"] == "subscription"]
     on_subs = [a for a in subs if a["on"]]
     all_at_limit = bool(memory.get("all_at_limit")) and len(on_subs) > 0
@@ -398,6 +427,10 @@ def build(data: dict, root: Path) -> dict:
         },
         # ORCH-2746: subscriptions are the computer user's; API credits and helper tools belong to one workspace
         "computer_wide": store.computer_wide(root),
+        # ORCH-3065: how long each kind of work lasts at today's pace (store accounts: their readers count credits)
+        "forecast": fc,
+        # the loop's "runs out soon" warning, as on Home and the phone (also hidden by Got it there)
+        "runs_out": _runs_out(root, fc),
         "history": history_rows(root),
         "share": share.view(root, data["accounts"]),
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)

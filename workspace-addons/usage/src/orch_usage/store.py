@@ -31,6 +31,7 @@ History line: {"at", "who" (human:<name> | agent:<name> | usage), "what", "accou
 
 from __future__ import annotations
 
+import contextvars
 import copy
 import json
 import os
@@ -76,6 +77,22 @@ _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 class Refused(Exception):
     """Plain words for the person; the CLI prints them and exits 2."""
+
+
+# A rule said in a sentence is tried first (sentence.py): inside dry() the same commands read and change a copy of
+# the accounts in memory; the files and the history are never written.
+_DRY: contextvars.ContextVar[dict | None] = contextvars.ContextVar("usage_dry", default=None)
+
+
+@contextmanager
+def dry():
+    """Run Usage commands on a copy: yields {"data": <accounts.json as changed> | None, "rows": [history rows]}."""
+    box: dict = {"data": None, "rows": []}
+    token = _DRY.set(box)
+    try:
+        yield box
+    finally:
+        _DRY.reset(token)
 
 
 def usage_dir(root: Path) -> Path:
@@ -267,13 +284,17 @@ def load(root: Path) -> dict:
     never shown, offered or changed here; written back untouched too."""
     p = ensure(root) / "accounts.json"
     out = {"accounts": [], "together": [], "unreadable": 0, "kept": [], "others": []}
-    if not p.exists():
-        return out
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        out["unreadable"] = 1
-        return out
+    box = _DRY.get()
+    if box is not None and box["data"] is not None:
+        data = copy.deepcopy(box["data"])  # a dry run reads what it changed so far
+    else:
+        if not p.exists():
+            return out
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            out["unreadable"] = 1
+            return out
     if (
         not isinstance(data, dict)
         or data.get("schema") != SCHEMA
@@ -344,6 +365,10 @@ def _write_accounts(
     doc: dict = {"schema": SCHEMA, "accounts": accounts + list(kept or [])}
     if together:
         doc["together"] = together
+    box = _DRY.get()
+    if box is not None:
+        box["data"] = copy.deepcopy(doc)
+        return
     body = json.dumps(doc, indent=1, ensure_ascii=False) + "\n"
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".accounts.", suffix=".tmp")
     try:
@@ -357,6 +382,10 @@ def _write_accounts(
 
 def _append_history(root: Path, rows: list[dict]) -> None:
     if not rows:
+        return
+    box = _DRY.get()
+    if box is not None:
+        box["rows"].extend(copy.deepcopy(rows))
         return
     from . import computer
 

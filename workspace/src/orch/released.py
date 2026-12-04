@@ -11,7 +11,6 @@ The same pull request numbers name the tickets that arrived with an update ('orc
 
 from __future__ import annotations
 
-import json
 import re
 import threading
 import time
@@ -108,13 +107,12 @@ def prs_in(messages: list[str]) -> set[int]:
 
 
 def _github(path: str) -> dict | None:
-    from urllib.request import Request, urlopen
+    from orch import ghlook  # one machine-wide hold when GitHub gives its limit answer (ORCH-3044)
 
     api = addons._github_api()
     if not api:
         return None
-    with urlopen(Request(f"{api}/{path}", headers={"Accept": "application/vnd.github+json"}), timeout=6) as r:  # noqa: S310
-        data = json.load(r)
+    data = ghlook.api_json(f"{api}/{path}")
     return data if isinstance(data, dict) else None
 
 

@@ -45,7 +45,7 @@ delete a meeting. A ticket made from a next step lets its helper read the summar
 recorder way in is never asked directly; Meetings reads it.
 Whether a call runs right now (orch Companion, the app in the Mac menu bar) is the person's to see, not a
 helper's: they set it up on Personal > Meetings (Recording calls: Add and turn on, Connect… for the transcription
-service) and see it with `orch personal meetings now`.
+service, or nothing when the relay admin gives this workspace one) and see it with `orch personal meetings now`.
 
 **Calendar** (every calendar of the Calendar app in one week; you see only what each calendar's rule allows)
 

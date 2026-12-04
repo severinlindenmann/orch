@@ -1,5 +1,6 @@
 import contextlib
 import os
+import re
 import subprocess
 import sys
 import time
@@ -188,6 +189,16 @@ def test_live_marker_never_imports_orch(tmp_path):
     assert r.stderr == "orch is still updating, try again in a moment.\n"
 
 
+def test_live_marker_keeps_the_work_check_hook_silent(tmp_path):
+    """ORCH-3068: the prompt and stop hook (work-check --hook) exit 0 with no words while orch updates."""
+    orch_entry.marker_path(tmp_path).write_text(str(os.getpid()))
+    run = "import sys, orch_entry; sys.argv = ['orch', {}]; sys.exit(orch_entry.main())"
+    r = _entry(tmp_path, run.format("'work-check', '--hook', 'claude'"))
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+    r = _entry(tmp_path, run.format("'work-check'"))
+    assert r.returncode == 3
+
+
 def test_live_marker_says_the_finishers_step_and_time(tmp_path):
     """ORCH-1794: while the finisher works, the answer names its step and how long it runs."""
     import json
@@ -272,4 +283,6 @@ def test_posix_marker_lifecycle(tmp_path, fail):
             if fail:
                 raise ValueError("boom")
     assert not orch_entry.marker_path(tmp_path).exists()
-    assert f"RESULT {'fail' if fail else 'ok'}:" in winfinish.log_path(tmp_path).read_text()
+    line = winfinish.log_path(tmp_path).read_text().splitlines()[-1]
+    assert f"RESULT {'fail' if fail else 'ok'}:" in line
+    assert re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ", line)  # ORCH-3068: dated

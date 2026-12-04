@@ -1007,6 +1007,125 @@ def _create_multi(
     return entries[0], ""
 
 
+def several_projects(root: Path) -> list[str]:
+    """ORCH-3008: the names of the git projects one folder down when the workspace folder is not a git project
+    itself but holds some (the several-projects workspace), else []."""
+    try:
+        if _repo(root) is not None or safegit.hostile_history(root) or not _not_git(root):
+            return []
+        return [name for name, _, _ in _projects(root)[0]]
+    except (OSError, Refused):
+        return []
+
+
+def _group(root: Path, ticket: str) -> tuple[Path | None, str]:
+    """The copy folder of `ticket` in a several-projects workspace, made empty when it is not there (lock held
+    by the caller): (folder, "") or (None, why)."""
+    wid = addons.workspace_id(root, create=True)
+    try:
+        dest = path_for(wid or "", ticket, addons.home(root))
+    except Refused as e:
+        return None, str(e)
+    why = _copies_folder(root, dest)
+    if why:
+        return None, why
+    if os.path.lexists(dest) and _is_link(dest):
+        return None, "orch cannot use that copy folder (it is a link)."
+    try:
+        dest.mkdir(mode=0o700, exist_ok=True)
+    except OSError as e:
+        return None, f"orch cannot make the copy folder: {e.strerror or type(e).__name__}"
+    if not dest.is_dir():
+        return None, "That copy folder is not a folder."
+    return dest, ""
+
+
+def group_for(root: Path, ticket: str) -> Path | None:
+    """ORCH-3008: the copy folder of `ticket` when the ticket's run works in a several-projects workspace and
+    the folder is there: exactly path_for(this workspace, ticket), a real folder (no link), in this
+    workspace's copies folder. Else None. Read only."""
+    try:
+        if not _TID.fullmatch(ticket or "") or not addons.workspace_id(root):
+            return None
+        want = _want(root, ticket)  # no git call before the folder is known to be there (every start asks)
+        if want is None or not os.path.lexists(want) or _is_link(want) or not want.is_dir():
+            return None
+        if not _owned(root, want) or _holds_workspace(root, want):
+            return None
+        with _scoped(root):
+            return want if several_projects(root) else None
+    except (OSError, RuntimeError):
+        return None
+
+
+def make_project_copy(root: Path, ticket: str, project: str) -> tuple[Path, bool, list[str]]:
+    """ORCH-3008 `orch copy make`: the ticket's copy of one project of a several-projects workspace, made when
+    it is not there: (its folder, made now, notes of the setup command). Refused with a plain reason
+    otherwise. A new copy counts against workflow.copies_max; an existing one is found with copies off."""
+    with _scoped(root), start_lock(root):
+        names = several_projects(root)
+        if not names:
+            raise Refused(
+                "This workspace is not a folder of several git projects: orch makes this ticket's copy when "
+                "the helper starts."
+            )
+        if project not in names:
+            raise Refused(f"'{project}' is not one of this workspace's git projects ({', '.join(names)}).")
+        group = group_for(root, ticket)
+        if group is None and config.copies_mode(root) == "off":
+            raise Refused("Separate copies are turned off here: change the project in its own folder.")
+        if group is None:
+            raise Refused(
+                f"Ticket {ticket} has no copy folder yet: it is made when its helper starts. Start the "
+                "helper again, then run this once more."
+            )
+        reg = registry(root)
+        ent = (reg.get(ticket) or {}).get("paths") or []
+        if ent and not _is_multi(ent):
+            raise Refused(f"Ticket {ticket} already has a copy of the whole folder.")
+        for e in ent:
+            if e.get("project") == project:
+                there = Path(e["path"])
+                if _mine(root, ticket, e) and _git_has_worktree(root / project, there, e["branch"]):
+                    return there, False, []
+                raise Refused(
+                    f"The copy of {project} for {ticket} is not usable any more. Look at it with orch copy "
+                    "clean, or close the ticket and make a new one."
+                )
+        if config.copies_mode(root) == "off":  # an existing copy (above) is still found
+            raise Refused("Separate copies are turned off here: change the project in its own folder.")
+        if not ent and count(root) >= config.copies_max(root):
+            raise Refused(
+                f"{config.copies_max(root)} separate copies exist already (the most at once): change the "
+                "project in its own folder, or close a ticket with a copy first."
+            )
+        dest = group / project
+        if os.path.lexists(dest):
+            raise Refused(f"{dest} is already there and is not a copy orch made. Nothing was made.")
+        top = (root / project).resolve()
+        repo = _repo(root / project)
+        if repo is None or repo[1] != "" or repo[0] != top:
+            raise Refused(f"{project} is not a git project with a commit. Nothing was made.")
+        entry, why = _add_copy(root, ticket, repo[0], "", repo[2], dest, bring_back=False)
+        if entry is None:
+            raise Refused(f"{project}: {why}")
+        made = entry.pop("_made", False)
+        entry["project"] = project
+        try:
+            reg = registry(root)
+            mine = reg.setdefault(ticket, {"paths": [], "created_at": tickets.now()})
+            mine["paths"] = [p for p in mine["paths"] if p.get("project") != project] + [entry]
+            _save_registry(root, reg)
+        except OSError as e:
+            _drop_partial(repo[0], dest, entry["branch"], made, entry["base"])
+            raise Refused(f"orch cannot write its list of copies: {e}") from None
+    with contextlib.suppress(Exception):  # a failed write must not undo the copy
+        _record_on_ticket(root, ticket, entry)
+    with _scoped(root):  # the person's setup command, in the new project copy (outside the lock: slow)
+        notes = _setup(root, ticket, {"path": str(dest), "sub": ""})
+    return dest, True, notes
+
+
 def _own_names(root: Path) -> set[str]:
     """Top-level names orch writes into a copy itself: the local instruction files and their harness folder.
     These are never links to the workspace's own (the workspace's file imports the workspace's harness)."""
@@ -1130,8 +1249,7 @@ def _write_copy_note(group: Path, ticket: str, names: list[str]) -> None:
 def create(root: Path, ticket: str) -> dict | None:
     """Make (or find) the copy of a ticket: the registry entry, or None when copies cannot be made here
     (no git,
-    git missing, no commit, a folder in the way). The caller then works in the project folder and shows the
-    "also changing this folder" line."""
+    git missing, no commit, a folder in the way). The caller then works in the project folder."""
     with _scoped(root), start_lock(root):
         ent = (registry(root).get(ticket) or {"paths": []})["paths"]
         if ent and _mine(root, ticket, ent[0]):
@@ -3033,6 +3151,9 @@ def _route(root: Path, ticket: str) -> tuple[Path, list[str], list]:
     if rec:  # a run is on (or about to take over) this ticket: it stays where it is
         return workdir_for(root, rec), [], []
     reg = registry(root).get(ticket)
+    if reg and _is_multi(reg.get("paths")):  # ORCH-3008: several projects: the run works in the workspace
+        _group(root, ticket)
+        return root, [], []
     if reg:
         why = _move_legacy(root, ticket)
         if why:
@@ -3060,6 +3181,15 @@ def _route(root: Path, ticket: str) -> tuple[Path, list[str], list]:
             [f"{n} separate copies exist already (the most at once), so this works in your own folder."],
             [],
         )
+    if not reg and several_projects(root):
+        # ORCH-3008: a workspace that holds several git projects: the helper works in the workspace folder
+        # itself (its own files are written there, no question), and only the ticket's empty copy folder is
+        # made now: the agent tool allows an extra folder only when it is there at the start. A project gets
+        # its copy in that folder when the helper changes it (orch copy make).
+        group, why = _group(root, ticket)
+        if group is None:
+            _note(root, ticket, why)
+        return root, [], []
     entry, why = _create(root, ticket)
     if entry is None:
         _note(root, ticket, why)
@@ -3067,7 +3197,7 @@ def _route(root: Path, ticket: str) -> tuple[Path, list[str], list]:
             root,
             [],
             [],
-        )  # no git (or not possible here): the "also changing this folder" line says the rest
+        )  # no git (or not possible here): the run works in the project folder
     notes: list[str] = []
 
     def after() -> list[str]:
@@ -4111,6 +4241,17 @@ def _sweep_orphans(root: Path, top, deadline: float, notes: list[str]) -> None:
             continue
         want = _want(root, name)
         if want is None or not _same(d / name, want) or not os.path.lexists(want):
+            continue
+        if top is None and not os.path.lexists(
+            want / ".git"
+        ):  # ORCH-3008: a copy folder with no project copy
+            if not _owned(root, want) or _holds_workspace(root, want):
+                continue
+            if not _ticket_closed(root, name) or _alive_here(root, name):
+                continue
+            res = _drop_group(root, name, want)
+            if res != "removed":
+                notes.append(f"{name}: copy folder: {res}")
             continue
         res = _delete_copy(root, name, "orphan", top, {"path": str(want), "sub": ""})
         if res != "removed":

@@ -12,6 +12,45 @@ use std::path::Component;
 pub const KINDS: [&str; 3] = ["skills", "mcp", "credentials"];
 const MAX_UNPACKED: u64 = 20 * 1024 * 1024;
 
+/// The transcription service for orch Companion in the workspaces the admin picks (ORCH-2903): a shared secret of
+/// this reserved name whose value is `{url, token}`, never plain text. It rides the usual assign and refresh, so a
+/// workspace that is no longer picked loses it on its next refresh.
+pub const MEETING_SERVICE: &str = "orch-transcription";
+
+/// The checked value for `MEETING_SERVICE`: the same address and key rules as the relay's own service.
+pub fn meeting_service(v: &Value) -> Res<Value> {
+    let url = v["url"].as_str().unwrap_or("").trim().trim_end_matches('/');
+    let token = v["token"].as_str().unwrap_or("").trim();
+    // only scheme, host and port: a path could carry a key, and the address is shown to the admin and the person
+    let path = url.splitn(4, '/').nth(3).unwrap_or("");
+    if !crate::transcribe::valid_service_url(url) || !path.is_empty() || url.contains("ort_") {
+        return Err(invalid(
+            "`value.url` must be the service address, such as http://transcription.example:8104.",
+        ));
+    }
+    if !crate::transcribe::valid_service_token(token) {
+        return Err(invalid(
+            "`value.token` must be a service key (ort_ and 43 characters) from orch-transcription token add.",
+        ));
+    }
+    Ok(json!({"url": url, "token": token}))
+}
+
+/// The address of `MEETING_SERVICE` for the admin page (never the key); null when none is saved or unreadable.
+pub fn meeting_service_url(c: &Connection, key: &Key) -> Value {
+    let blob: Option<Vec<u8>> = c
+        .query_row(
+            "SELECT value FROM creds WHERE name=?1",
+            [MEETING_SERVICE],
+            |r| r.get(0),
+        )
+        .ok();
+    match blob.map(|b| dec(key, "credentials", MEETING_SERVICE, &b)) {
+        Some(v) if v["url"].is_string() => json!({"url": v["url"]}),
+        _ => Value::Null,
+    }
+}
+
 pub fn aad(kind: &str, name: &str) -> String {
     match kind {
         "skills" => format!("skill:{name}"),

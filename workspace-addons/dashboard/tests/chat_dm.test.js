@@ -29,7 +29,7 @@ test('DM renders safe text, delivery states, read-only permissions and workspace
   // one plain line under your own message when it says something: sending, not sent (Try again), delivered (the last)
   assert.match(view, /Sending…/); assert.match(view, /Delivered/); assert.doesNotMatch(view, /helper answers/); assert.match(view, /Not sent\. Check the connection\./);
   assert.match(view, /<script>hello<\/script>/); assert.match(view, /Try again/);
-  assert.match(JSON.stringify(c.chatList()), /Workspaces/);
+  assert.match(JSON.stringify(c.chatList()), /row-ws_/);
   vm.runInContext('chatDm.contacts[0].can.chat = false', c);
   assert.doesNotMatch(JSON.stringify(c.chatDmThread()), /textarea/);
 });
@@ -130,7 +130,7 @@ test('refused action retains text after clearing draft', async () => {
 test('contacts with stored count appear before opening a thread', () => {
   const c = context();
   vm.runInContext("chatUi.open = 'chat'; chatDm.contacts[0].count = 3", c);
-  assert.match(JSON.stringify(c.chatList()), /Workspaces/);
+  assert.match(JSON.stringify(c.chatList()), /row-ws_/);
 });
 
 test('Chat list route imports unopened conversations and sorts newest first', async () => {
@@ -226,8 +226,9 @@ test('opening a workspace before the contacts load shows its name and a loading 
   assert.doesNotMatch(JSON.stringify(c.chatDmThread()), /not in your contacts|Loading…/);
 });
 
-// Issue 865 (b): Other workspaces keep their place above the groups, also while the contacts load; newest group first.
-test('chat list: Workspaces above Groups (placeholder while loading), newest group first', () => {
+// ORCH-3018: one list newest first, like a messenger: workspace chats and groups mixed by their last message, the
+// loading line while the contacts load; no Workspaces or Groups headings.
+test('chat list: one list newest first, workspace chats and groups mixed by time', () => {
   const c = context();
   vm.runInContext(`chatUi.open = 'chat'; chatDm.contacts = []; chatDm.loaded = false;
     state.groups = {hosted:[{id:'g_old', title:'Old group', members:[{ws:'ws_a', name:'A', joined_at:'2026-11-10T09:00:00Z'}], tasks:[]},
@@ -235,12 +236,13 @@ test('chat list: Workspaces above Groups (placeholder while loading), newest gro
   const text = () => JSON.stringify(c.chatList());
   let view = text();
   assert.match(view, /Loading…/);
-  assert.ok(view.indexOf('"Workspaces"') < view.indexOf('"Groups"'), 'placeholder sits above Groups');
+  assert.doesNotMatch(view, /"Workspaces"|"Groups"/);
   assert.ok(view.indexOf('New group') < view.indexOf('Old group'), 'newest group first');
-  vm.runInContext("chatDm.loaded = true; chatDm.contacts = [{ws:'" + WS + "',name:'Pilatus',count:2}]", c);
+  vm.runInContext("chatDm.loaded = true; chatDm.contacts = [{ws:'" + WS + "',name:'Pilatus',count:2,last_at:'2026-11-12T09:00:00Z'}]", c);
   view = text();
   assert.doesNotMatch(view, /Loading…/);
-  assert.ok(view.indexOf('Pilatus') < view.indexOf('"Groups"'), 'the workspace chat is above the groups');
+  assert.ok(view.indexOf('New group') < view.indexOf('Pilatus') && view.indexOf('Pilatus') < view.indexOf('Old group'),
+    'the workspace chat sits between the groups by its time');
   vm.runInContext("chatDm.loaded = false; chatDm.contacts = []; chatDm.error = true", c);
   assert.match(text(), /Could not load · Try again/);
 });
@@ -378,4 +380,21 @@ test('W-045: in an empty chat "Show earlier messages" sits in the welcome block,
   vm.runInContext("state.chat.messages = [{id:'1', by:'you', at:'2026-11-28T09:00:00Z', text:'hello'}]", c);
   const full = c.chatThread(null).children.find(n => n.attrs && n.attrs.className === 'chat-log');
   assert.match(JSON.stringify(full.children[0]), /Show earlier messages/);
+});
+test('ORCH-3017: our message shows Read, then Answered with a link to the reply; the reply names what it answers', () => {
+  const c = context();
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[
+    {id:'m_local0000000001a', relay_id:'m_ours000000000001', by:'you', text:'Can you check the numbers?', state:'delivered', status:{label:'Answered', tone:'good'}, answer:'m_them000000000001'},
+    {id:'m_ours000000000002', by:'helper', text:'And the invoice?', status:{label:'Read', tone:'good'}},
+    {id:'m_them000000000001', by:'${WS}', text:'All fine', reply_to:'m_ours000000000001'},
+    {id:'m_them000000000002', by:'${WS}', text:'Unrelated', reply_to:'m_nobody000000001'}]});`, c);
+  const view = JSON.stringify(c.chatDmThread());
+  assert.match(view, /"Read"/);
+  assert.match(view, /"Answered"/);
+  assert.match(view, new RegExp(`#chat/${WS}/m_them000000000001`));  // See the answer
+  assert.match(view, /See the answer/);
+  assert.match(view, new RegExp(`#chat/${WS}/m_ours000000000001`));  // the reply links back to our message
+  assert.match(view, /Answers your message: Can you check the numbers\?/);
+  assert.match(view, /message-m_them000000000001-answers/);
+  assert.doesNotMatch(view, /message-m_them000000000002-answers/);  // a reply to something unknown says nothing
 });

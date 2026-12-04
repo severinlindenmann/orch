@@ -145,6 +145,14 @@ SHOWN = {
         "apply_request_answers",
     ): "t = history.shown_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
     (
+        "workspace-addons/usage/src/orch_usage/sentence.py",
+        "act_on_answers",
+    ): "t = history.shown_ticket(root, raw) first; `raw` only for the proof (history.answer_proven)",
+    (
+        "workspace/src/orch/updaterequest.py",
+        "_answer",
+    ): "t = history.shown_ticket(root, raw) first; `raw` only for the proof (history.answer_proven)",
+    (
         "workspace/src/orch/releasekeeper.py",
         "deploy_answer",
     ): "history.shown_ticket(root, ticket) when root is given (tests pass a recorded ticket)",

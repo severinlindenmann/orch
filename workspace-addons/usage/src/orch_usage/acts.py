@@ -21,7 +21,7 @@ the rules, refusals and history lines are the CLI's own:
     left       <account>:<value>                                   value: $74, 0 or none (what is left now)
     switching  on | off
     switcher   follow | take-over   (another workspace switches the accounts: follow it, or switch from here)
-    seen       all-at-limit:<since> | switch-failed:<since>   (Got it on a warning card; since = its start time)
+    seen       all-at-limit|switch-failed|runs-out:<since>   (Got it on a warning card; since = its start time)
     share      preset:<save|even|sub> | week:<10-100>:<weekday> | api:<none|kind,kind> | tool:<0-20>
                | ahead:<api|tool|both|none>:<dollars> | clear      (how helper work is spread, ORCH-657)
 """
@@ -84,7 +84,7 @@ PATTERNS = {
     "restore": re.compile(rf"({_ACC})"),
     "check": re.compile(rf"({_ACC})"),
     "switcher": re.compile(r"(follow|take-over)"),
-    "seen": re.compile(r"(all-at-limit|switch-failed):(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"),
+    "seen": re.compile(r"(all-at-limit|switch-failed|runs-out):(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"),
     "share": re.compile(
         r"(preset):(save|even|sub)|(week):(\d{2,3}):(monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
         rf"|(api):(none|(?:{_KIND})(?:,(?:{_KIND})){{0,5}})|(tool):(\d{{1,2}})"

@@ -732,6 +732,49 @@ def replace(src, dst) -> None:
     _wait_free(lambda: os.replace(src, dst))
 
 
+_swept: set[str] = set()
+STALE_TMP_SECONDS = 3600
+
+
+def sweep_tmp(folder, older_than: float = STALE_TMP_SECONDS) -> int:
+    """Delete `.tmp-*` files in folder not touched for `older_than` seconds (a dead writer's leftovers)."""
+    n, cutoff = 0, time.time() - older_than
+    try:
+        names = [e for e in Path(folder).glob(".tmp-*") if e.is_file()]
+    except OSError:
+        return 0
+    for e in names:
+        try:
+            if e.stat().st_mtime < cutoff:
+                e.unlink()
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
+def write_text_atomic(path, text: str, *, prefix: str = ".tmp-", suffix: str = ".json") -> None:
+    """Write text to path through a temp file in the same folder. The temp never outlives a failed write
+    (Windows: os.replace fails while another program holds the target), and the first write of a process
+    sweeps old `.tmp-*` leftovers of the folder. Raises the OSError; best-effort callers catch it."""
+    import tempfile
+
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    key = os.path.normcase(str(p.parent))
+    if key not in _swept:
+        _swept.add(key)
+        sweep_tmp(p.parent)
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=prefix, suffix=suffix)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        replace(tmp, p)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+
+
 def unlink(path) -> None:
     """Path.unlink(missing_ok=True) that waits out a reader holding the file open (Windows only)."""
     _wait_free(lambda: Path(path).unlink(missing_ok=True))

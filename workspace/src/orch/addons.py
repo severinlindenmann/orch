@@ -2058,11 +2058,7 @@ def active(root: Path) -> dict[str, dict]:
 def _save_active(root: Path, a: dict[str, dict]) -> None:
     p = activation_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".tmp-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"active": a}, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, p)
+    procs.write_text_atomic(p, json.dumps({"active": a}, indent=2) + "\n")
 
 
 def active_manifests(root: Path) -> dict[str, dict]:
@@ -3031,7 +3027,6 @@ def file_repo(r: str) -> Path | None:
 
 def _source_sha() -> str | None:
     from urllib.parse import quote
-    from urllib.request import Request, urlopen
 
     try:
         fr = file_repo(repo())
@@ -3058,27 +3053,29 @@ def _source_sha() -> str | None:
             return _sha_or_none(out)
         api = _github_api()
         if api:
-            request = Request(
+            from orch import ghlook
+
+            body = ghlook.open_api(
                 f"{api}/commits/{quote(ref(), safe='')}",
-                headers={"Accept": "application/vnd.github.sha"},
+                accept="application/vnd.github.sha",
+                timeout=5,
+                limit=200,
             )
-            with urlopen(request, timeout=5) as response:
-                return _sha_or_none(response.read(200).decode("ascii", "replace"))
+            return _sha_or_none(body.decode("ascii", "replace"))
     except Exception:  # best effort: metadata must not prevent an update
         pass
     return None
 
 
 def _release_title() -> str | None:
-    from urllib.request import urlopen
-
     from orch.services import _printable
 
     try:
         api = _github_api()
         if api:
-            with urlopen(f"{api}/releases/latest", timeout=5) as response:
-                release = json.load(response)
+            from orch import ghlook
+
+            release = ghlook.api_json(f"{api}/releases/latest", timeout=5)
             title = release.get("name") or release.get("body")
             if isinstance(title, str) and title.strip():
                 return _printable(title.strip().splitlines()[0])[:100] or None

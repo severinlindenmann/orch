@@ -60,7 +60,7 @@ rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors
 | GET | `/v1/webhooks` | – | list of `{id, mode, ticket, created_at, last_call_at, verify}` (own only; `verify` null = plain; the secret is never listed) |
 | DELETE | `/v1/webhooks/<id>` | – | `204` |
 | POST | `/v1/transcribe` | Same as `/v1/phone/transcribe`, with workspace auth (agents transcribe audio files) | Same as `/v1/phone/transcribe` |
-| GET | `/v1/refresh` | – | Full snapshot of everything assigned to this workspace now: `{version, skills: [{name, version, files: {"<relative path>": "<base64>"}}], mcp: {"<name>": {…server config…}}, credentials: {"<NAME>": "<value>"}, workspaces: <workspaces.schema.json>}` (its `phones` = the paired phones that may reach this workspace). What is missing was unassigned and gets removed locally (local-files.md) |
+| GET | `/v1/refresh` | – | Full snapshot of everything assigned to this workspace now: `{version, skills: [{name, version, files: {"<relative path>": "<base64>"}}], mcp: {"<name>": {…server config…}}, credentials: {"<NAME>": "<value>"} (the reserved `orch-transcription` is `{url, token}`, see below), workspaces: <workspaces.schema.json>}` (its `phones` = the paired phones that may reach this workspace). What is missing was unassigned and gets removed locally (local-files.md) |
 | DELETE | `/v1/phones/<ph_id>` | – | `204`. The calling workspace takes itself off that phone's list (ORCH-1162: the owner cut a lost phone or removed its person): the same as the phone dropping it (`DELETE /v1/phone/workspaces/<ws>`) or the admin unticking it, mutes included, and the workspace gets a refresh-hint. Every phone read is filtered by the list at read time, so the phone sees nothing of this workspace any more, old messages included, and can't send to it. It only takes access away: only the admin ticks the workspace again (while the workspace keeps the phone cut, its next refresh takes itself off again: the workspace's cut wins). An unknown phone, a phone without this workspace on its list and a second call all answer `404` (no phone id is confirmed) |
 
 ### Who wrote a text (ORCH-2458)
@@ -92,6 +92,15 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   is never replaced. A sender that does not know the line yet reads it as Delivered (every line it does not know
   counts as that). Not sent for a task of a group (chat-groups.md has its own note) or one put aside by a helper
   (`orch relay done`).
+- `Read` (ORCH-3017): the one fixed line the receiver's orch sends when its person reads the conversation with the
+  sender (opens it in Chat, or writes in it). Same form as `Declined` (`ack`, `body.general: true`, no `ticket`);
+  `reply_to` = the newest message of the sender's that the person has now read, so it is a read mark, not one line per
+  message: the sender shows "Read" on every text and file it sent to that workspace up to that one (by its own send
+  time; the mark only moves forward). At most one per newest message read; never for a status note. A sender that does
+  not know the line reads it as Delivered (as every line it does not know).
+- **Answered** needs no line: a text or file of the other workspace with `reply_to` = one of our messages answers it.
+  The sender shows "Answered" on that message with a link to the reply, and the reply says which message it answers.
+  A receipt or status note is never an answer.
 - The sender takes a receipt only from the workspace it sent that message to, and only the fixed lines: any other
   words count as `Delivered` (the text is data, R3.2). An older orch that does not know receipts lists the text as
   any other update; a sender that hears nothing shows `Sent` as before.
@@ -473,7 +482,7 @@ also carries `decision_first: true` and, when the helper gave them (`orch ask --
 at most 200 characters) and `facts` (1 to 4 lines of at most 200 characters). The phone then draws the card as the
 dashboard does: "You decide: <the question>" first, then "If you wait: <line>" and one "What matters" box. `if_wait`
 and `facts` without `decision_first` are ignored. The lines are data like the title: hidden and cut by the workspace,
-one line each. The review question of a Test results card never carries them. Switch off: none of the three is sent
+one line each. The review question of a Test results card never carries them. Since ORCH-3055 the v2 request card (`orch.msg/2`) also carries them as `details` lines ("If you wait: <line>", then each fact), after any details of its own, because the phone's request card shows the summary and the details only. Switch off: none of the three is sent
 and the message is byte for byte as before; an older phone ignores all three (vectors/question-decision-first-v1.json).
 
 **A refused phone answer** (the workspace could not take it, e.g. it needs a person's proof the answer did not
@@ -846,10 +855,11 @@ Auth: `X-Orch-Admin: <admin token>` (file `/etc/orch-relay/admin-token`); the po
 | GET / PUT | `/admin/api/rules` | PUT: `{rules: [{from, to, text, files, delegate, start}]}` (full list) | `{rules: […]}` |
 | GET | `/admin/api/messages?workspace=&type=&id=&since=&until=&q=&progress=hide&limit=&after=` | – | `{items: [message + {acked}], next}`, decrypted with the master key, newest first. Additive (O-31, P-015, 28 Nov): `id` one message; `since`/`until` Unix seconds of the time the relay stored it (`since ≤ t < until`, one day of the portal; not a number → `422`); `q` (≤ 200 characters) matches the message text and the sender's or receiver's name, case-insensitive; `progress=hide` leaves out progress pings (text updates `ack`, `working`, `note` and `refresh-hint`). With `q` or `progress=hide` the answer adds `hidden` (pings left out) and `scanned`, and one page reads at most 2000 messages: `next` is then set even when fewer than `limit` matched, so the portal goes on |
 | GET | `/admin/api/allows` | – | list of `{from, to, kind, key, mode, created_at}` (read from `allow` messages) |
-| GET | `/admin/api/shared` | – | `{version, skills, mcp, credentials (names only), assign}` |
+| GET | `/admin/api/shared` | – | `{version, skills, mcp, credentials (names only), assign, meeting_service}` (`meeting_service`: `{url}` of the saved `orch-transcription`, never its key; `null` when none) |
 | PUT | `/admin/api/shared/skills/<name>` | `.tar.gz` of the skill folder | `200 {name, version}` |
 | PUT | `/admin/api/shared/mcp/<name>` | `{config}` | `200` |
-| PUT | `/admin/api/shared/credentials/<NAME>` | `{value}` | `200` |
+| PUT | `/admin/api/shared/credentials/<NAME>` | `{value}` (text) | `200` |
+| PUT | `/admin/api/shared/credentials/orch-transcription` | `{value: {url, token}}` | `200`. The transcription service for orch Companion in the workspaces the admin picks (ORCH-2903): a service address and a service key made for workspaces (`orch-transcription token add workspaces`; not the relay's own, so phones and meetings stay apart). The same checks as `/admin/api/voice/service`, else `422`. Assigned and refreshed like any secret; the workspace uses it for Meetings when the person set no own service. Unassigning stops handing it out on the next refresh; it does not revoke the key: a key that may have leaked is removed on the service (`token remove`, which also ends its open jobs) and a new one saved here |
 | DELETE | `/admin/api/shared/{skills\|mcp\|credentials}/<name>` | – | `204` |
 | PUT | `/admin/api/shared/assign/<ws>` | `{skills: [], mcp: [], credentials: []}` | `200` |
 | GET / PUT / DELETE | `/admin/api/voice` | PUT: `{deepgram_key}` (sets or replaces the one relay-wide Deepgram key) | `{deepgram: {set: bool, last4: string \| null}, service: {set, url}, tts_enabled}` (`service`: see the next row); DELETE `204`. The key is never returned in full, never sent to phones or workspaces, and is not part of `/admin/api/shared`; it does not raise `version` |

@@ -19,6 +19,11 @@ from . import share as share_mod
 from .readers import cswap
 from .store import PERIOD_WORDS, Refused
 
+try:  # the core's refusal (e.g. its secret check on a card's words, ORCH-3055); the service runs without it
+    from orch.errors import Refused as CoreRefused
+except ImportError:  # pragma: no cover
+    CoreRefused = Refused
+
 SAVED = "Saved. It is in the history (orch usage history)."
 NO_SWITCHER = (
     "The account switcher is not installed: Usage shows the accounts it knows and warns, but does not switch."
@@ -537,6 +542,23 @@ def _use_text(row: dict) -> str:
     return "; ".join(bits)
 
 
+def _propose_cmd(args, root: Path) -> int:
+    """A rule said in Chat or on the phone becomes one card (sentence.py); the helper never applies it."""
+    from . import sentence
+
+    if args.dry_run:
+        view = sentence.preview(root, [sentence.parse_change(c) for c in args.change])
+        lines = [f"Now: {x}" for x in view["now"]] + [f"After: {x}" for x in view["after"]]
+        return _emit(args, view, "\n".join(lines))
+    ticket = args.ticket or os.environ.get("ORCH_TICKET") or None  # Chat or none: the Usage rules ticket
+    out = sentence.propose(root, args.said, args.change, _actor(args.by), ticket, args.message)
+    lines = [f"Now: {x}" for x in out["now"]] + [f"After: {x}" for x in out["after"]]
+    text = (
+        "\n".join(lines) + f"\nThe card is on the ticket ({out['question']}): the person applies or drops it."
+    )
+    return _emit(args, out, text)
+
+
 def _emit(args, data: dict, text: str) -> int:
     print(json.dumps(data, ensure_ascii=False) if args.json else text)
     return 0
@@ -681,6 +703,8 @@ def run(args) -> int:
         return _emit(
             args, rows, "\n".join(f"{r['title']}: {r['text']}" for r in rows) or "Nothing needs you here."
         )
+    if cmd == "propose":
+        return _propose_cmd(args, root)
     if cmd == "seen":
         changed = switching.mark_seen(root, _actor(args.by), args.warning, args.since)
         return _emit(
@@ -1056,8 +1080,13 @@ def _loop_cmd(args, root: Path) -> int:
 
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         if args.once:
+            from . import sentence
+
+            cards = sentence.act_on_answers(root)  # answered rule cards, as every pass of the loop
             r = switching.look(root)
-            return _emit(args, r, _look_text(r))
+            if cards:
+                r = {**r, "cards": cards}
+            return _emit(args, r, "\n".join([_look_text(r), *(c["note"] for c in cards)]))
         print(f"orch usage for {root.name} started {store.now()}", flush=True)
         from . import server
 
@@ -1260,8 +1289,23 @@ def main(argv=None) -> int:
     s.add_argument("--name", help="the name the credit skill uses for its credit (never the key)")
     s.add_argument("--known", help="the credits the skill knows, on stdin: --known -")
     s = p("seen", "Mark a warning as seen so it stops showing")
-    s.add_argument("warning", choices=("all-at-limit", "switch-failed"), help="which warning")
+    s.add_argument("warning", choices=switching.WARNINGS, help="which warning")
     s.add_argument("--since", help="the time of the warning that was seen")
+    s.add_argument("--by", help=BY)
+    s = p("propose", "Turn a rule the person said into one card: the rule now and after, Apply or Drop")
+    s.add_argument("--said", required=True, help="the person's own words")
+    s.add_argument(
+        "--change",
+        action="append",
+        default=[],
+        help='one change as the page makes it, e.g. "limit lindenmann:week:20%%" or "end lindenmann:reset"',
+    )
+    s.add_argument(
+        "--ticket",
+        help="the ticket the card goes on (default: this run's; from Chat: the Usage rules ticket)",
+    )
+    s.add_argument("--message", help="the chat message with the person's words, quoted on the card")
+    s.add_argument("--dry-run", action="store_true", help="only show the rule now and after; no card")
     s.add_argument("--by", help=BY)
     s = p("history", "Every rule change and switch, newest first")
     s.add_argument("--account", help="only this account (name or number)")
@@ -1442,5 +1486,5 @@ def main(argv=None) -> int:
             words = acts.argv_for(_root(args.dir), args.verb, args.target, args.by)
             return main(["--dir", args.dir, *words, "--json"])
         return run(args)
-    except Refused as e:
+    except (Refused, CoreRefused) as e:  # core: e.g. the secret check on a card's words (ORCH-3055)
         return _fail(args, str(e))

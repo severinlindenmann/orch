@@ -360,7 +360,7 @@ def tokens() -> None:
     for line in sys.stdin:
         if line.strip() == "token":
             print(f"token {pagelaunch.write_launch_token(WS, 'dashboard')}", flush=True)
-        elif line.strip() == "forget-update-info":  # the page server keeps "the newest orch" for 10 minutes
+        elif line.strip() == "forget-update-info":  # orch keeps "the newest orch" for a day (ORCH-3044)
             from orch import updateinfo
 
             updateinfo.forget()

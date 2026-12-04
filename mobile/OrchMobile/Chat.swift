@@ -72,6 +72,10 @@ enum ReadRules {
         else { return nil }
         return shown.filter(\.incoming).map(\.at).max()
     }
+    /// The chat a question was asked in: its ticket's topic, else the workspace's General.
+    static func conversation(of q: Question) -> ConversationID {
+        q.message.ticket.map { .topic(workspace: q.message.from, ticket: $0) } ?? .general(workspace: q.message.from)
+    }
 }
 
 /// Which message the last visit has seen, per chat. Client only.
@@ -192,7 +196,7 @@ enum ChatBuilder {
             } else { line = lastSeenText(w.lastSeen, online: w.online); at = nil }
             let unread = read.unread(ReadState.workspaceKey(w.id), in: items)
             return RoomRow(workspace: w, lastLine: line, lastAt: at.map { String($0.prefix(while: { $0 != "~" })) }, unread: unread, openQuestions: open.count, tickets: tickets)
-        }.sorted { ($0.openQuestions > 0 ? 1 : 0, $0.lastAt ?? "") > ($1.openQuestions > 0 ? 1 : 0, $1.lastAt ?? "") }
+        }.sorted { ($0.lastAt ?? "") > ($1.lastAt ?? "") }  // newest first (ORCH-3018)
     }
 
     // MARK: Search (client only, over what is loaded)

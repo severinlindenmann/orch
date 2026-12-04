@@ -187,17 +187,32 @@ final class W2WPhoneE2ETests: XCTestCase {
         XCTAssertTrue(handed.hasPrefix("t_"), "Fernscout took the task: \(handed)")
         app.terminate()
         app = launch(extra: ["-open", "topic:\(ws):\(tid)"])   // straight into the ticket's chat
-        let yes = el(app, "answer-Yes")
-        if !yes.waitForExistence(timeout: 40) {   // not there: the way a person takes, the ticket's row in Chats
+        // the question's Yes: since the relay cut-over (ORCH-2836) a question reaches the phone once, from the feed,
+        // as a request card (RequestCardView, `request-option-<id>`); a relay before it gives the older card (`answer-Yes`)
+        let older = el(app, "answer-Yes"), fromFeed = el(app, "request-option-yes")
+        func yesShown(_ secs: TimeInterval) -> Bool {
+            let end = Date().addingTimeInterval(secs)
+            while Date() < end { if older.exists || fromFeed.exists { return true }; usleep(500_000) }
+            return false
+        }
+        if !yesShown(40) {   // not there: the way a person takes, the ticket's row in Chats
+            shot("04a-no-question-in-topic")   // what the ticket's chat showed instead (a red walk's first clue)
             app.terminate()
             app = launch()
+            // chats sit under their workspace, not on Workspaces (M1ShellUITests): open Management's room first
+            let room = app.buttons["room-\(ws)"]
+            must(app, room, "Management in Chats"); room.tap()
             let row = app.buttons["ticket-\(ws)|\(tid)"]
             _ = row.waitForExistence(timeout: 30); scrollTo(app, row)
             must(app, row, "the ticket's row in Chats", timeout: 10); row.tap()
         }
-        must(app, yes, "the question's Yes", timeout: 40); shot("04-question")
-        yes.tap()
-        let answered = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'answered-'")).firstMatch
+        if !yesShown(40) { must(app, fromFeed, "the question's Yes", timeout: 1) }
+        shot("04-question")
+        let feedCard = fromFeed.exists
+        (feedCard ? fromFeed : older).tap()
+        // answered: the older card turns into `answered-…`; the request card shows where it was answered (or Sending…)
+        let answered = app.descendants(matching: .any).matching(NSPredicate(
+            format: feedCard ? "identifier IN {'request-state', 'request-sent'}" : "identifier BEGINSWITH 'answered-'")).firstMatch
         must(app, answered, "answered card", timeout: 30); shot("05-answered")
 
         // 4. Fernscout's result comes back, Management's helper goes on, the result shows on the phone

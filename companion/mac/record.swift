@@ -170,13 +170,14 @@ protocol Capture { func start(_ deliver: @escaping Deliver) throws; func stop() 
 final class FakeCapture: Capture {
     var timer: DispatchSourceTimer?
     let q: DispatchQueue
-    init(work: DispatchQueue) { q = work }
+    let tracks: [Track]
+    init(work: DispatchQueue, tracks: [Track] = [.me, .others]) { q = work; self.tracks = tracks }
     func start(_ deliver: @escaping Deliver) throws {
         var n = 0
         let t = DispatchSource.makeTimerSource(queue: q)
         t.schedule(deadline: .now(), repeating: .milliseconds(100))
         t.setEventHandler {
-            for (track, hz) in [(Track.me, 440.0), (Track.others, 660.0)] {
+            for (track, hz) in [(Track.me, 440.0), (Track.others, 660.0)] where self.tracks.contains(track) {
                 let base = n * 1600
                 let pcm = (0..<1600).map { i in Int16(8000 * sin(2 * .pi * hz * Double(base + i) / sampleRate)) }
                 deliver(track, Double(base) / sampleRate, pcm)
@@ -217,8 +218,51 @@ final class To16k {
 }
 
 /// My microphone: AVAudioEngine input; a configuration change (AirPods, new default microphone) rebuilds it.
-final class MicCapture: Capture {
+/// What MicCapture needs from the audio engine; the selftest gives a fake one.
+protocol MicEngine: AnyObject {
+    /// The engine whose configuration changes are watched (nil for a fake).
+    var avEngine: AVAudioEngine? { get }
+    /// The input's hardware format now (0 Hz or no channel while a device switch is under way).
+    var hardwareFormat: AVAudioFormat { get }
+    /// Stop, take the old tap off, install a tap in `format` and start again. Throws instead of aborting, also
+    /// when AVFAudio raises an Objective-C exception.
+    func tap(_ format: AVAudioFormat, _ block: @escaping AVAudioNodeTapBlock) throws
+    func halt()
+}
+
+enum MicError: Error { case notReady, raised(String) }
+
+/// A microphone format a tap can be installed with (ORCH-3028).
+func micFormatUsable(_ f: AVAudioFormat) -> Bool { f.sampleRate > 0 && f.channelCount > 0 }
+
+final class AVMicEngine: MicEngine {
     let engine = AVAudioEngine()
+    var avEngine: AVAudioEngine? { engine }
+    var hardwareFormat: AVAudioFormat { engine.inputNode.inputFormat(forBus: 0) }
+
+    func tap(_ format: AVAudioFormat, _ block: @escaping AVAudioNodeTapBlock) throws {
+        var failed: Error?
+        let raised = orchTry {
+            self.engine.stop()
+            let input = self.engine.inputNode
+            input.removeTap(onBus: 0)
+            // The tap takes the hardware format: the bus's output format can still be the old device's during a
+            // switch, and a mismatch raises an exception (To16k converts whatever comes).
+            input.installTap(onBus: 0, bufferSize: 4096, format: format, block: block)
+            do { try self.engine.start() } catch { failed = error }
+        }
+        if let e = raised {
+            _ = orchTry { self.engine.inputNode.removeTap(onBus: 0); self.engine.stop() }
+            throw MicError.raised(e.name.rawValue)
+        }
+        if let e = failed { throw e }
+    }
+
+    func halt() { _ = orchTry { self.engine.inputNode.removeTap(onBus: 0); self.engine.stop() } }
+}
+
+final class MicCapture: Capture {
+    let mic: MicEngine
     let started: UInt64
     let work: DispatchQueue
     let conv = To16k()
@@ -226,41 +270,73 @@ final class MicCapture: Capture {
     var deliver: Deliver?
     var onFail: ((String) -> Void)?
     var observer: NSObjectProtocol?
-    init(startedHostTime: UInt64, work: DispatchQueue, backlog: Backlog) {
+    /// After a device change the input can be unusable for a moment: tries this often, this far apart, then the
+    /// recording stops cleanly instead of crashing.
+    var retries = 5
+    var retryDelay = 0.25
+    /// Held around every engine change and the stopped flag, so stop() never overlaps a reinstall and no try
+    /// starts the engine again after stop().
+    let lock = NSLock()
+    var stopped = false
+    var generation = 0  // a newer configuration change ends the older one's tries (on the work queue)
+    init(startedHostTime: UInt64, work: DispatchQueue, backlog: Backlog, mic: MicEngine = AVMicEngine()) {
         started = startedHostTime
         self.work = work
         self.backlog = backlog
+        self.mic = mic
     }
+
+    var isStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
 
     func start(_ deliver: @escaping Deliver) throws {
         self.deliver = deliver
         try install()
-        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
-                                                          queue: nil) { [weak self] _ in
-            self?.work.async {
-                do { try self?.install() } catch { self?.onFail?("the microphone could not be recorded") }
+        if let e = mic.avEngine {
+            observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: e,
+                                                              queue: nil) { [weak self] _ in self?.configurationChanged() }
+        }
+    }
+
+    /// The microphone changed (another input, a headset going into call mode): install the tap again.
+    func configurationChanged() {
+        work.async { [weak self] in
+            guard let self else { return }
+            self.generation += 1
+            self.reinstall(attempt: 1, generation: self.generation)
+        }
+    }
+
+    /// On the work queue.
+    func reinstall(attempt n: Int, generation g: Int) {
+        guard !isStopped, g == generation else { return }
+        do {
+            try install()
+        } catch {
+            if n < retries {
+                work.asyncAfter(deadline: .now() + retryDelay) { [weak self] in self?.reinstall(attempt: n + 1, generation: g) }
+            } else {
+                lock.lock(); mic.halt(); lock.unlock()
+                onFail?("the microphone could not be recorded")
             }
         }
     }
 
     func install() throws {
-        engine.stop()
-        let input = engine.inputNode
-        input.removeTap(onBus: 0)
-        let fmt = input.outputFormat(forBus: 0)
-        input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, when in
+        lock.lock(); defer { lock.unlock() }
+        guard !stopped else { return }
+        let fmt = mic.hardwareFormat
+        guard micFormatUsable(fmt) else { mic.halt(); throw MicError.notReady }
+        try mic.tap(fmt) { [weak self] buf, when in
             guard let self, self.backlog.add() else { return }
             guard let copy = copyBuffer(buf) else { self.backlog.done(); return }
             let t = AVAudioTime.seconds(forHostTime: when.hostTime) - AVAudioTime.seconds(forHostTime: self.started)
             self.work.async { defer { self.backlog.done() }; self.deliver?(.me, t, self.conv.convert(copy)) }
         }
-        try engine.start()
     }
 
     func stop() {
         if let o = observer { NotificationCenter.default.removeObserver(o) }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        lock.lock(); stopped = true; mic.halt(); lock.unlock()
     }
 }
 
@@ -396,9 +472,15 @@ final class Recording {
     var pauses: [(from: Double, to: Double?)] = []
     var isPaused: Bool { gate.lock(); defer { gate.unlock() }; return pauses.last.map { $0.to == nil } ?? false }
 
+    /// An in-person recording ("Record now", ORCH-3045): only this Mac's microphone, no call sound.
+    let inPerson: Bool
+
     /// Starts recording now. Throws (and records nothing) when the key cannot be kept or a capture cannot start.
+    /// `inPerson`: only the microphone is recorded; the others track stays empty (it is still written, so every
+    /// reader sees the same two files).
     init(home: URL, keys: KeyStore, app: String, bundles: Set<String>, consentAt: Date, fake: Bool,
-         forWorkspaces: [String] = [], onStop: @escaping (String) -> Void) throws {
+         forWorkspaces: [String] = [], inPerson: Bool = false, onStop: @escaping (String) -> Void) throws {
+        self.inPerson = inPerson
         let uuid = UUID()
         id = uuid.uuidString.lowercased()
         forWs = forWorkspaces
@@ -430,7 +512,8 @@ final class Recording {
         let sound = CallSoundCapture(bundles: bundles, startedHostTime: host, work: work, backlog: backlog)
         mic.onFail = { [weak self] why in self?.stop(why: why) }
         sound.onFail = { [weak self] why in self?.stop(why: why) }
-        captures = fake ? [FakeCapture(work: work)] : [mic, sound]
+        captures = fake ? [FakeCapture(work: work, tracks: inPerson ? [.me] : [.me, .others])]
+            : inPerson ? [mic] : [mic, sound]
         do {
             for c in captures { try c.start { [weak self] t, s, pcm in self?.take(t, s, pcm) } }
         } catch {
@@ -520,6 +603,71 @@ final class Recording {
     }
 }
 
+// MARK: - recordings a crash left open
+
+let leftOpenWhy = "orch Companion closed unexpectedly"
+
+/// On start: a recording whose info.json still says "recording" was left open when the app ended without stopping
+/// it (a crash). It becomes "stopped" so it is listed, picked and transcribed like any stopped one (ORCH-3028).
+/// The audio up to the crash is kept: the tracks read as "cut off". Seconds come from the me track when its key is
+/// there, else from when the tracks were last written. Returns the ids it closed.
+/// The ids of recordings left open (cheap: reads info.json only). Skips `current` and the one another running
+/// Companion reports in now.json.
+func leftOpenRecordings(home: URL, current: String? = nil) -> [String] {
+    let fm = FileManager.default
+    let rec = home.appendingPathComponent("recordings")
+    var liveElsewhere: String?
+    if let d = try? Data(contentsOf: home.appendingPathComponent("now.json")), d.count < 65536,
+       let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+       let pid = o["pid"] as? Int, pid > 0, Int32(pid) != getpid(), kill(Int32(pid), 0) == 0 {
+        liveElsewhere = o["recording_id"] as? String
+    }
+    return ((try? fm.contentsOfDirectory(atPath: rec.path)) ?? []).sorted().filter { name in
+        guard name != current, name != liveElsewhere, UUID(uuidString: name) != nil,
+              let d = try? Data(contentsOf: rec.appendingPathComponent(name).appendingPathComponent("info.json")),
+              d.count < 65536, let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return false }
+        return (o["id"] as? String) == name && o["state"] as? String == "recording"
+    }
+}
+
+/// Closes the given left-open recordings (reads the me track: run it off the main thread for long ones).
+@discardableResult
+func closeLeftOpen(home: URL, keys: KeyStore, ids: [String]) -> [String] {
+    let fm = FileManager.default
+    let rec = home.appendingPathComponent("recordings")
+    var closed: [String] = []
+    for name in ids {
+        let dir = rec.appendingPathComponent(name)
+        let infoURL = dir.appendingPathComponent("info.json")
+        guard let d = try? Data(contentsOf: infoURL), d.count < 65536,
+              var info = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              (info["id"] as? String) == name, info["state"] as? String == "recording" else { continue }
+        var last: Date?
+        for f in [Track.me.file, Track.others.file] {
+            if let m = (try? fm.attributesOfItem(atPath: dir.appendingPathComponent(f).path))?[.modificationDate] as? Date {
+                last = max(last ?? m, m)
+            }
+        }
+        let started = (info["started"] as? String).flatMap { iso.date(from: $0) }
+        let ended = last ?? started ?? Date()
+        var seconds = started.map { max(0, ended.timeIntervalSince($0)) } ?? 0
+        if let key = keys.get(name) {
+            let r = readTrack(dir.appendingPathComponent(Track.me.file), key: key, expect: .me)
+            if ["complete", "cut off"].contains(r["state"] as? String ?? ""), let s = r["seconds"] as? Double { seconds = s }
+        }
+        info["state"] = "stopped"
+        info["why"] = leftOpenWhy
+        info["ended"] = iso.string(from: ended)
+        info["seconds"] = seconds
+        guard let out = try? JSONSerialization.data(withJSONObject: info, options: [.sortedKeys]) else { continue }
+        let tmp = dir.appendingPathComponent(".info.part")
+        guard fm.createFile(atPath: tmp.path, contents: out, attributes: [.posixPermissions: 0o600]),
+              rename(tmp.path, infoURL.path) == 0 else { continue }
+        closed.append(name)
+    }
+    return closed
+}
+
 // MARK: - reading a recording back (tests now, sending it on in step 6)
 
 /// Reads one track with every check: "complete" (end frame, totals match), "cut off" (whole frames up to a crash,
@@ -602,4 +750,124 @@ func readRecording(_ folder: URL, keys: KeyStore) -> [String: Any] {
         out[t == .me ? "me" : "others"] = r
     }
     return out
+}
+
+// MARK: - selftest (ORCH-3028)
+
+/// A microphone for the selftest: its format can be made unusable, and its tap can raise like AVFAudio does.
+final class FakeMicEngine: MicEngine {
+    var avEngine: AVAudioEngine? { nil }
+    let lock = NSLock()
+    var formats: [AVAudioFormat]  // one per install; the last one stays
+    var raise = false
+    var taps = 0, halts = 0
+    init(_ formats: [AVAudioFormat]) { self.formats = formats }
+    var hardwareFormat: AVAudioFormat {
+        lock.lock(); defer { lock.unlock() }
+        return formats.count > 1 ? formats.removeFirst() : formats[0]
+    }
+    func tap(_ format: AVAudioFormat, _ block: @escaping AVAudioNodeTapBlock) throws {
+        if raise, let e = orchTry({ NSException(name: .invalidArgumentException, reason: "format mismatch").raise() }) {
+            throw MicError.raised(e.name.rawValue)
+        }
+        lock.lock(); taps += 1; lock.unlock()
+    }
+    func halt() { lock.lock(); halts += 1; lock.unlock() }
+}
+
+func recordSelftest() -> Int {
+    var failed = 0
+    func check(_ ok: Bool, _ what: String) { if ok { print("ok   \(what)") } else { failed += 1; print("FAIL \(what)") } }
+    let good = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+    // AVAudioFormat refuses 0 Hz in its initializer; a stream description with 0 Hz is what a switch shows.
+    var zero = AudioStreamBasicDescription()
+    let bad = AVAudioFormat(streamDescription: &zero) ?? AVAudioFormat()
+    check(!micFormatUsable(bad) && micFormatUsable(good), "a 0 Hz or channel-less microphone format is not used")
+
+    func run(_ fake: FakeMicEngine, change: Bool = true) -> (String?, MicCapture) {
+        let q = DispatchQueue(label: "selftest.mic")
+        let m = MicCapture(startedHostTime: mach_absolute_time(), work: q, backlog: Backlog(), mic: fake)
+        m.retryDelay = 0.02
+        let done = DispatchSemaphore(value: 0)
+        var why: String?
+        m.onFail = { w in why = w; done.signal() }
+        do { try m.start { _, _, _ in } } catch { return ("start: \(error)", m) }
+        if change { m.configurationChanged() }
+        _ = done.wait(timeout: .now() + 1)
+        q.sync {}
+        return (why, m)
+    }
+    let zeroAfterSwitch = FakeMicEngine([good, bad])
+    let (why1, _) = run(zeroAfterSwitch)
+    check(why1 == "the microphone could not be recorded" && zeroAfterSwitch.taps == 1,
+          "a microphone switch that stays at 0 Hz stops the recording cleanly, no crash")
+    let recovers = FakeMicEngine([good, bad, bad, good])
+    let (why2, _) = run(recovers)
+    check(why2 == nil && recovers.taps == 2, "a microphone that is back after a moment keeps recording")
+    let raising = FakeMicEngine([good])
+    let q = DispatchQueue(label: "selftest.mic.raise")
+    let m = MicCapture(startedHostTime: mach_absolute_time(), work: q, backlog: Backlog(), mic: raising)
+    m.retryDelay = 0.02
+    let done = DispatchSemaphore(value: 0)
+    var why3: String?
+    m.onFail = { w in why3 = w; done.signal() }
+    try? m.start { _, _, _ in }
+    raising.raise = true
+    m.configurationChanged()
+    _ = done.wait(timeout: .now() + 1)
+    check(why3 == "the microphone could not be recorded", "an exception from the audio engine stops the recording cleanly")
+    let stopping = FakeMicEngine([good, bad])
+    let q4 = DispatchQueue(label: "selftest.mic.stop")
+    let m4 = MicCapture(startedHostTime: mach_absolute_time(), work: q4, backlog: Backlog(), mic: stopping)
+    m4.retryDelay = 0.05
+    var why4: String?
+    m4.onFail = { w in why4 = w }
+    try? m4.start { _, _, _ in }
+    m4.configurationChanged()
+    m4.stop()
+    Thread.sleep(forTimeInterval: 0.4)
+    q4.sync {}
+    check(why4 == nil && stopping.taps == 1, "a stopped recording does not start the microphone again")
+
+    // A recording left open by a crash is closed as stopped on the next start; others stay as they are.
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("orch-companion-selftest-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: home) }
+    let keys = FileKeyStore(dir: home.appendingPathComponent("keys"))
+    func folder(_ state: String) -> (String, URL) {
+        let id = UUID().uuidString.lowercased()
+        let dir = home.appendingPathComponent("recordings").appendingPathComponent(id)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let info: [String: Any] = ["v": 1, "id": id, "app": "Teams", "state": state,
+                                   "started": iso.string(from: Date(timeIntervalSinceNow: -120))]
+        try? JSONSerialization.data(withJSONObject: info).write(to: dir.appendingPathComponent("info.json"))
+        return (id, dir)
+    }
+    func info(_ dir: URL) -> [String: Any] {
+        (try? Data(contentsOf: dir.appendingPathComponent("info.json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+    }
+    let (crashed, crashedDir) = folder("recording")
+    let key = SymmetricKey(size: .bits256)
+    _ = keys.put(crashed, key)
+    let uuid = UUID(uuidString: crashed)!.uuid
+    if let w = TrackWriter(folder: crashedDir, track: .me, idBytes: withUnsafeBytes(of: uuid) { Data($0) }, key: key) {
+        try? w.details(["recording": crashed, "track": "me"])
+        try? w.audio(start: 0, pcm: [Int16](repeating: 1, count: 24000))  // 1.5 s, no end frame: cut off by the crash
+    }
+    let (noKey, noKeyDir) = folder("recording")
+    let (current, currentDir) = folder("recording")
+    let (_, doneDir) = folder("done")
+    let found = leftOpenRecordings(home: home, current: current)
+    let closed = closeLeftOpen(home: home, keys: keys, ids: found)
+    let c = info(crashedDir), n = info(noKeyDir)
+    check(Set(closed) == [crashed, noKey] && c["state"] as? String == "stopped" && c["why"] as? String == leftOpenWhy
+          && c["seconds"] as? Double == 1.5 && c["ended"] is String,
+          "a recording left open by a crash becomes stopped with its length")
+    check(n["state"] as? String == "stopped" && (n["seconds"] as? Double).map { $0 >= 0 } == true,
+          "without its key it is still closed")
+    check(info(currentDir)["state"] as? String == "recording" && info(doneDir)["state"] as? String == "done",
+          "the running and the finished recordings are left alone")
+    check(Set(found) == [crashed, noKey] && closeLeftOpen(home: home, keys: keys, ids: found).isEmpty
+          && leftOpenRecordings(home: home, current: current).isEmpty, "closing twice changes nothing")
+    return failed
 }

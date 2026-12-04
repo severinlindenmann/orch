@@ -1843,14 +1843,6 @@ def load_runs(
                 r["hold"] = " ".join(r["hold"].split())[:200] if isinstance(r["hold"], str) else None
                 if not r["hold"]:
                     r.pop("hold")
-            if (
-                isinstance(r, dict) and "shared_folder" in r
-            ):  # core's quiet line: text only, nothing else passes
-                sf = r.pop("shared_folder")
-                text = sf.get("line") if isinstance(sf, dict) else None
-                text = " ".join(text.split())[:200] if isinstance(text, str) else ""
-                if text:
-                    r["shared_folder"] = {"line": text}
             _RUNS[(str(root), i)] = (now, r if isinstance(r, dict) else None)
     return {i: _RUNS[(str(root), i)][1] for i in ids if _RUNS[(str(root), i)][1]}
 

@@ -648,7 +648,12 @@ def _human(v) -> str:
 
 
 def grant_wire(g: dict, own: str) -> dict | None:
-    """A grant in the shape the phones get (message-v2.schema.json `grant`): no token, no local fields."""
+    """A grant in the shape the phones get (message-v2.schema.json `grant`): no token, no local fields. A
+    local rule (grants.LOCAL_ACTIONS: update requests) is not a command action and is never told."""
+    from orch import grants
+
+    if g.get("action") in grants.LOCAL_ACTIONS:
+        return None
     if not _SENDER.fullmatch(str(g.get("sender"))) or not re.fullmatch(
         r"g_[a-z0-9]{12,16}", str(g.get("id"))
     ):
@@ -836,7 +841,7 @@ def _tell_senders(root: Path, back: list[tuple[str, dict]]) -> list[tuple[str, i
     done: list[tuple[str, int]] = []
     for ident, msg in back:
         try:
-            relay._api(root, "POST", "/v1/messages", msg)
+            relay.post_v2(root, msg)  # the one v2 post, as for the phones (ORCH-2872: _api sent it bare)
         except Refused as e:
             status = getattr(e, "status", None)
             if status is None or status in (408, 429) or (isinstance(status, int) and status >= 500):

@@ -197,19 +197,19 @@ def test_a_repo_without_a_commit_makes_no_copy(proj, new_ticket):
 
 def test_git_is_always_called_with_an_argv_list_and_long_paths(repo, monkeypatch):
     seen = []
-    real = subprocess.run
+    real = safegit._spawn
 
     def spy(argv, *a, **k):
         seen.append((argv, k))
         return real(argv, *a, **k)
 
-    monkeypatch.setattr(safegit.subprocess, "run", spy)
+    monkeypatch.setattr(safegit, "_spawn", spy)
     worktrees.create(repo, repo.tids[0])
     assert seen
     for argv, kw in seen:
         assert isinstance(argv, list) and os.path.isabs(argv[0]) and "core.longpaths=true" in argv
         assert "core.fsmonitor=false" in argv and any(a.startswith("core.hooksPath=") for a in argv)
-        assert not kw.get("shell") and kw.get("timeout")
+        assert not kw.get("shell")
         assert "GIT_DIR" not in (kw.get("env") or {})
 
 

@@ -435,11 +435,6 @@ function agentBar(t) {
         : line.primary && !['answer', 'open'].includes(line.primary.op) ? ticketButton(line.primary.label, line.primary.op === 'run.start' ? 'outline' : 'primary', () => { const current = window.DashHelpers.agentLine(ticketOf(t.id), state.runs?.[t.id], Date.now(), liveLinkFor(ticketOf(t.id)), state.settings); if (current.primary && !['answer', 'open'].includes(current.primary.op)) act(current.primary.op, current.primary.args); }) : null));
 }
 
-// "X is also changing this folder": one quiet line from the core (orch run status), no banner. A hint, not a lock.
-function sharedFolderLine(t) {
-  const text = state.runs?.[t.id]?.shared_folder?.line;
-  return typeof text === 'string' && text ? h('p', {className:'shared-folder muted', 'data-key':'shared-folder'}, clean(text)) : null;
-}
 // A ticket that works in its own copy of the project says so behind one small click, under Properties.
 // The ticket records branch/base/sub/host only, never the local path (it stays in the machine-local registry).
 function copyLine(t) {
@@ -1003,8 +998,12 @@ function ticketHelperName(t) {
   const named = array(t && t.history).slice().reverse().find(e => /^agent:[A-Za-z0-9_.@-]{1,64}$/.test(e?.by || '') && !NO_NAME_HELPER.test(e.by));
   return named ? window.DashHelpers.agentLabel(state.settings, {agent:named.by.slice(6)}) : 'Helper';
 }
+// "by You" mid-sentence reads "by you"
+const byActor = (by, person, t) => (w => w === 'You' ? 'you' : w)(ticketActor(by, person, t));
 function ticketActor(by, person, t) {
   if (NO_NAME_HELPER.test(by || '')) return ticketHelperName(t);
+  // ORCH-3006: the person's own line reads "You" whether it was done in the terminal (the login) or on this page
+  if (!person && window.DashHelpers.isOwnLine && window.DashHelpers.isOwnLine(by, state)) return 'You';
   // a line stamped with a person of the list (a phone's line, ORCH-1164) reads as that person, as on the Activity tab
   const listed = window.DashHelpers.listedName && window.DashHelpers.listedName(person || by);
   if (listed) return listed;
@@ -1054,7 +1053,18 @@ function taskEditStart(tid, cid, mode) {
   if (!task) return;
   Object.assign(taskEdit, {tid, cid, mode, value:mode === 'text' ? String(task.text || '') : '', busy:false});
   render();
-  setTimeout(() => { const box = document.querySelector('[data-key="' + taskEditKey(tid, cid) + '"]'); if (box) { box.focus(); if (mode === 'text') box.select(); } }, 0);
+  // The field takes the keyboard, with its text selected, in the same step that draws it. Selecting it a moment later
+  // (a timer) selected what the person had typed meanwhile on a slow page, and their next key replaced it (ORCH-2725).
+  // Only when the field is not drawn yet does a timer hand it the keyboard, and then it leaves a field alone that
+  // already has it.
+  const take = late => {
+    const box = document.querySelector('[data-key="' + taskEditKey(tid, cid) + '"]');
+    if (!box) return false;
+    if (late && document.activeElement === box) return true;
+    box.focus(); if (mode === 'text') box.select();
+    return true;
+  };
+  if (!take(false)) setTimeout(() => take(true), 0);
 }
 function taskEditEnd(back = true) {
   const cid = taskEdit.cid;
@@ -1461,7 +1471,7 @@ const addonTag = e => {
 // Every line the Activity tab shows for a choice of All / People / Helper, newest first: the history lines the kit
 // has words for and the helper's runs. The tab's count, the Overview's last three and "Show all N" read this one list.
 function activityRows(t, actor = ticketHistoryActor) {
-  const views = new Map(window.DashHelpers.historyView(array(t.history), t.checklist, state?.me).map(v => [v.entry, v]));
+  const views = new Map(window.DashHelpers.historyView(array(t.history), t.checklist, state?.me, state).map(v => [v.entry, v]));
   const rows = ticketHistoryEntries(t, actor).filter(e => views.has(e)).map(e => ({at:Date.parse(e.at) || 0, iso:e.at, entry:e, view:views.get(e)}));
   for (const r of ticketRuns(t, actor)) rows.push({at:runAt(r), iso:new Date(runAt(r)).toISOString(), run:r});
   return rows.sort((a, b) => b.at - a.at);  // stable: the same time keeps the history's order
@@ -1563,7 +1573,7 @@ function conversationEntries(t, files = []) {
   });
   history.forEach(e => { const m = QUESTION_LINE.exec(String(e?.text || '').trim()); if (m && (shownQ.has(m[1]) || openQ.has(m[1]))) drop.add(e); });
   // 3. the other story lines, as the kit words them (same dedupe as Activity)
-  const views = window.DashHelpers.historyView(history, checklist, state?.me);
+  const views = window.DashHelpers.historyView(history, checklist, state?.me, state);
   const events = [];
   for (const view of views) {
     const e = view.entry;
@@ -1768,7 +1778,7 @@ function overviewRequest(t, note, files) {
   return h('section', {className:'card asked', 'data-key':'brief'},
     h('div', {className:'section-head'}, h('h2', {}, 'What was asked'), overviewCreated(t) != null ? h('span', {className:'meta'}, localStamp(new Date(overviewCreated(t)).toISOString())) : null),
     hasValue(t, 'note') || !t.description ? note : null,  // an empty note under a helper's description is only an empty row (report r-1122-0538)
-    t.description ? h('div', {className:'stack', 'data-key':'description'}, h('p', {className:'preserve-lines'}, linkRefs(t, t.description)), t.description_by ? h('p', {className:'meta'}, 'Written by ' + ticketActor(t.description_by)) : null) : null,
+    t.description ? h('div', {className:'stack', 'data-key':'description'}, h('p', {className:'preserve-lines'}, linkRefs(t, t.description)), t.description_by ? h('p', {className:'meta'}, 'Written by ' + byActor(t.description_by)) : null) : null,
     files.map(f => ticketFileRow(t, 'artifacts', f)));
 }
 function ticketWarmth(t, run, session) {
@@ -2140,7 +2150,7 @@ function ticketDoneLine(t) {
   if (t.status !== 'done') return null;
   const event = ticketDoneEvent(t);
   const at = window.DashHelpers.doneAt(t);
-  return h('p', {className:'ticket-done'}, '✓ Finished' + (at ? ' ' + localStamp(at) : '') + (event?.by ? ' by ' + ticketActor(event.by) : ''));
+  return h('p', {className:'ticket-done'}, '✓ Finished' + (at ? ' ' + localStamp(at) : '') + (event?.by ? ' by ' + byActor(event.by) : ''));
 }
 // One local format for every time on the ticket page (master UI.stamp): "today 10:32", "Mon 08:00", "14 Nov 2026, 10:32".
 function localStamp(at, withTime = true) {
@@ -2186,7 +2196,7 @@ function ticketStripModel(t, run, fresh) {
   if (t.status === 'done' && t.accept_saving) return m('Done: closing it is being saved.');
   if (t.status === 'done') {
     const ev = ticketDoneEvent(t), when = window.DashHelpers.doneAt(t);
-    return m('Done' + (when ? ' ' + time(when) : '') + (ev?.by ? ' · checked by ' + ticketActor(ev.by) : '') + '.');
+    return m('Done' + (when ? ' ' + time(when) : '') + (ev?.by ? ' · checked by ' + byActor(ev.by) : '') + '.');
   }
   // ORCH-2140 W3: the question itself shows once, in its card below; the header only says since when it waits
   if (q) return m('Waiting for your answer' + (at ? ' since ' + at : '') + '.');
@@ -2195,7 +2205,7 @@ function ticketStripModel(t, run, fresh) {
   if (t.status === 'review') {
     // a person moved it to Check by hand: say who, never that a helper finished
     const moved = ticketMovedBy(t, 'review');
-    if (moved && !/^agent:/.test(moved.by || '') && moved.by !== 'orch') return m('Moved to Review by ' + ticketActor(moved.by) + (moved.at ? ' ' + time(moved.at) : '') + '.');
+    if (moved && !/^agent:/.test(moved.by || '') && moved.by !== 'orch') return m('Moved to Review by ' + byActor(moved.by) + (moved.at ? ' ' + time(moved.at) : '') + '.');
     // ORCH-1835: the one plain reason Home shows when the Reviewer left it for the person (whose move it is)
     const left = (typeof needsList === 'function' ? needsList() : []).find(r => r && r.ticket === t.id && r.kind === 'reviewer:unsure');
     const why = left && typeof left.short === 'string' ? clean(left.short).trim() : '';
@@ -2233,7 +2243,7 @@ const ticketRunLive = t => !!window.DashHelpers.helperAlive(t, state?.runs?.[t.i
 // The mark itself holds only the login ("human:lume"); the person is the one the same login's newest earlier history
 // line was stamped with (people list on), as the Activity tab names it.
 const taskMarkPerson = (t, task) => array(t?.history).filter(e => e && e.by === task.by && e.person && (!task.at || String(e.at || '') <= task.at)).map(e => e.person).pop();
-const taskMarkedLine = (task, t) => ['Marked by ' + (task.by ? ticketActor(task.by, taskMarkPerson(t, task)) : 'an unknown source'), task.at ? window.DashHelpers.stamp(task.at, Date.now()) : ''].filter(Boolean).join(' · ');
+const taskMarkedLine = (task, t) => ['Marked by ' + (task.by ? byActor(task.by, taskMarkPerson(t, task)) : 'an unknown source'), task.at ? window.DashHelpers.stamp(task.at, Date.now()) : ''].filter(Boolean).join(' · ');
 // What the run record says, from the run or the newest session itself; never the workspace's chosen helper.
 function ticketRunSource(t, line, session) {
   const run = state?.runs?.[t.id], from = run?.claim?.agent ? run.claim : session?.agent ? {agent:session.agent} : null;
@@ -2972,10 +2982,9 @@ function detail(t) {
     ticketReleaseLine(t),
     review ? ticketReviewCard(t) : null,
     ticketRequestCard(t),
-    working && !helperLive && !(openQuestions.length && !window.DashHelpers.helperAlive(t, run)) ? agentBar(t) : null, working && !helperLive ? sharedFolderLine(t) : null, working && !helperLive ? liveSessionStrip(t) : null,
+    working && !helperLive && !(openQuestions.length && !window.DashHelpers.helperAlive(t, run)) ? agentBar(t) : null, working && !helperLive ? liveSessionStrip(t) : null,
     ticketFound(t),
     review ? null : overviewInShort(t),
-    working && helperLive ? sharedFolderLine(t) : null,
     review ? null : overviewResult(t),
     ticketOutcomeCard(t),
     // the helper's browser, small and live (ORCH-1494): right above the tasks line, so it shows without scrolling
@@ -3022,7 +3031,12 @@ const FIELD_HINT = {title:'Untitled', owner:'Not chosen yet', due:'Not set', not
 const MODEL_NAMES = {haiku:'Haiku', sonnet:'Sonnet', opus:'Opus', fable:'Fable'};
 function modelChoice(t) {
   const m = t.model && MODEL_NAMES[t.model.name] ? t.model : null;
-  return m ? {name:m.name, auto:m.by === 'orch', why:m.why ? clean(String(m.why)) : ''} : null;
+  if (!m) return null;
+  // the model the last start ran on when an add-on's rule (Usage) set another one (core tickets.start_model)
+  const st = m.start && MODEL_NAMES[m.start.name] && m.start.name !== m.name ? m.start : null;
+  const by = st ? clean(String(st.by || 'an add-on')) : '';
+  return {name:m.name, auto:m.by === 'orch', why:m.why ? clean(String(m.why)) : '',
+    started:st ? st.name : '', startedBy:by.includes(' ') ? by : by.charAt(0).toUpperCase() + by.slice(1)};
 }
 // ORCH-156: what this ticket is part of (an epic, another ticket); a person puts it under one that exists or takes
 // it out. Never itself or a ticket inside it; epics first. FOLLOW-UP: kit select, a native one like Model until then.
@@ -3087,7 +3101,8 @@ function priorityField(t) {
 }
 function modelField(t) {
   const m = modelChoice(t);
-  const said = m ? MODEL_NAMES[m.name] + (m.auto ? ' (picked by orch' + (m.why ? ': ' + m.why : '') + ')' : '') : 'orch picks it when work starts';
+  const own = m ? MODEL_NAMES[m.name] + (m.auto ? ' (picked by orch' + (m.why ? ': ' + m.why : '') + ')' : '') : 'orch picks it when work starts';
+  const said = m && m.started ? MODEL_NAMES[m.started] + ' for the last start (set by ' + m.startedBy + '); ' + own : own;
   if (snapshot) return el('span', 'ed-ro', said);
   // Plain choices (ORCH-300, owner's word list item 31); which model each one is reads plainly under them (W-031: no "More").
   const select = h('select', {'aria-label':'Helper strength', 'data-key':'model-' + t.id},

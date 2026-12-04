@@ -204,7 +204,7 @@ class Companion:
     """orch Companion headless with a fake call (yes at 3 s, call app off at 9 s) and fake audio; the wanted file
     is renewed every second as the workspace would, with the transcription service."""
 
-    def __init__(self, exe, home, port, others=None, call=YES_CALL):
+    def __init__(self, exe, home, port, others=None, call=YES_CALL, own=False):
         self.home = home
         self.others = others or {}  # more workspaces that want calls: name -> service
         (home / "wanted").mkdir(parents=True)
@@ -212,6 +212,10 @@ class Companion:
         fake = home.parent / (home.name + ".txt")
         fake.write_text(call)
         self.service = {"url": f"http://127.0.0.1:{port}", "token": TOKEN}
+        if own:  # orch Companion's own service (Settings), as its test store keeps it; no workspace at all
+            self.keys.mkdir(parents=True)
+            (self.keys / "transcription").write_text(json.dumps({"url": self.service["url"], "key": TOKEN}))
+            self.service = None
         self.renew()
         env = {
             **os.environ,
@@ -227,6 +231,8 @@ class Companion:
         threading.Thread(target=self._renew_loop, daemon=True).start()
 
     def renew(self):
+        if self.service is None:  # no workspace on this Mac (ORCH-3045): no wanted file at all
+            return
         for name, service in [(WS, self.service), *self.others.items()]:
             p = self.home / "wanted" / f"{name}.json"
             p.write_text(json.dumps({"v": 1, "jobs": ["calls"], "service": service}))
@@ -305,6 +311,73 @@ def test_after_the_call_the_transcript_comes_back_with_times_and_me_and_others(t
     assert m["ref"] == d.name
     page = run({"action": "meeting", "values": {"ref": m["ref"], "rev": m["rev"], "cursor": None}})
     assert {x["who"] for x in page["transcript"]} == {"Me", "Others"}
+
+
+@MAC
+def test_with_no_workspace_the_own_service_makes_the_transcript(tmp_path, companion_exe):
+    """ORCH-3045: orch Companion records and transcribes on its own; no workspace hands anything over."""
+    svc = FakeService()
+    c = Companion(companion_exe, tmp_path / "home", svc.port, own=True)
+    try:
+        _d, t = c.wait(lambda t: t["state"] == "done", 90)
+    finally:
+        c.close()
+        svc.stop()
+    assert not list((tmp_path / "home" / "wanted").iterdir())  # really no workspace
+    assert {x["who"] for x in t["lines"]} == {"me", "others"} and "problem" not in t
+    assert len(svc.seen) >= 2
+
+
+@MAC
+def test_record_now_records_an_in_person_meeting_with_no_call(tmp_path, companion_exe):
+    """ORCH-3045, owner: "i can click just record now and then it records just audio without teams call". No call
+    app runs; Record now at 1 s, Stop at 7 s; only the microphone is kept and the own service transcribes it."""
+    svc = FakeService()
+    c = Companion(companion_exe, tmp_path / "home", svc.port, call="1 record\n7 stop\n", own=True)
+    try:
+        d, t = c.wait(lambda t: t["state"] == "done", 90)
+    finally:
+        c.close()
+        svc.stop()
+    info = json.loads((d / "info.json").read_text())
+    assert info["app"] == "In person" and info["state"] == "done" and info["why"] == "you stopped it"
+    assert {x["who"] for x in t["lines"]} == {"me"}  # no call sound: the room is on the microphone only
+    assert svc.seen
+
+
+@MAC
+def test_a_call_that_starts_during_record_now_is_not_recorded_on_its_own(tmp_path, companion_exe):
+    """Record now runs; a Teams call starts and a Yes comes in: still one recording, the in-person one, with no
+    call sound; after Stop nothing else starts for that call."""
+    svc = FakeService()
+    script = "0 record\n1 com.microsoft.teams2 on\n4 answer yes\n7 stop\n12 com.microsoft.teams2 off\n"
+    c = Companion(companion_exe, tmp_path / "home", svc.port, call=script, own=True)
+    try:
+        _d, t = c.wait(lambda t: t["state"] == "done", 90)
+        time.sleep(3)
+    finally:
+        c.close()
+        svc.stop()
+    assert [
+        json.loads((x / "info.json").read_text())["app"] for x in (tmp_path / "home" / "recordings").iterdir()
+    ] == ["In person"]
+    assert {x["who"] for x in t["lines"]} == {"me"}
+
+
+@MAC
+def test_with_no_workspace_and_no_own_service_it_says_to_set_one_up(tmp_path, companion_exe):
+    svc = FakeService()
+    c = Companion(companion_exe, tmp_path / "home", svc.port)
+    c.service = None
+    for f in (tmp_path / "home" / "wanted").iterdir():
+        f.unlink()
+    try:
+        _d, t = c.wait(lambda t: t["state"] == "waiting" and "Settings" in t.get("problem", ""), 60)
+    finally:
+        c.close()
+        svc.stop()
+    assert not svc.seen  # nothing was sent anywhere
+    assert t["problem"].startswith("Transcript waits: set up the transcription service in Settings.")
 
 
 def way_in(user, req):
@@ -494,7 +567,7 @@ def test_only_the_person_sets_the_service_and_only_https_or_the_private_network(
     monkeypatch.delenv("ORCH_AGENT")
     monkeypatch.delenv("ORCH_TICKET")
     assert jrun(cli, "meetings", "service", "--off")[1]["set"] is False
-    assert not f.exists()
+    assert json.loads(f.read_text()) == {"off": True}  # the key is gone; off stays off (ORCH-2903)
 
 
 @pytest.mark.skipif(
@@ -527,3 +600,159 @@ def test_the_look_hands_the_service_to_companion_and_shows_its_problem(cli, ws, 
     meetings_live.remove_service(ws)
     meetings_live.look(ws)
     assert "service" not in json.loads(wanted.read_text())  # turned off: Companion no longer gets it
+
+
+# --- ORCH-2903: the relay admin gives this workspace the transcription service; nobody types an address or key ---
+RELAY_SVC = {"url": "https://t.example:8104", "token": "ort_" + "R" * 43}
+
+
+def relay_gives(monkeypatch, svc):
+    """The relay admin's key orch-transcription as the last relay refresh stored it (keystore.admin_value is tested
+    in the core: test_secret_store.py)."""
+    from orch import keystore
+
+    monkeypatch.setattr(
+        keystore,
+        "admin_value",
+        lambda root, name: json.dumps(svc) if svc and name == "orch-transcription" else None,
+    )
+
+
+def test_the_relay_admins_service_reaches_companion_and_the_person_keeps_control(
+    cli, ws, companion_home, monkeypatch
+):
+    from orch_personal import meetings_live
+
+    companion_home.mkdir(parents=True)
+    now = {
+        "v": 1,
+        "state": "idle",
+        "updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "instance": "a1",
+    }
+    (companion_home / "now.json").write_text(json.dumps(now))
+    assert jrun(cli, "add", "meetings")[0] == 0
+    assert jrun(cli, "meetings", "companion")[0] == 0
+    assert jrun(cli, "ways", "on", "companion")[0] == 0
+    f = ws / ".orch" / "secrets" / "transcription.json"
+
+    def handed():
+        meetings_live.look(ws)
+        (wanted,) = (companion_home / "wanted").glob("*.json")
+        return json.loads(wanted.read_text()).get("service")
+
+    assert handed() is None  # the relay gives none
+    with pytest.raises(meetings_live.Refused, match="relay admin gives this workspace no"):
+        meetings_live.use_relay(ws)
+    relay_gives(monkeypatch, RELAY_SVC)
+    assert handed() == RELAY_SVC  # picked on the relay: Companion gets it with no address or key typed
+    code, out, _ = cli("meetings", "service")
+    assert code == 0 and "from your relay admin" in out and RELAY_SVC["token"] not in out
+    st = jrun(cli, "meetings", "service")[1]
+    st.pop("next", None)
+    assert st == {"set": True, "url": RELAY_SVC["url"], "from": "relay", "off": False, "relay": True}
+    # only the person turns it off, and off stays off while the relay still gives one
+    as_helper(monkeypatch)
+    assert jrun(cli, "meetings", "service", "--off")[0] != 0
+    assert jrun(cli, "meetings", "service", "--relay")[0] != 0
+    for k in ("ORCH_RUN", "ORCH_AGENT", "ORCH_TICKET"):
+        monkeypatch.delenv(k)
+    st = jrun(cli, "meetings", "service", "--off")[1]
+    assert st["set"] is False and st["off"] is True and st["relay"] is True
+    assert handed() is None and json.loads(f.read_text()) == {"off": True}
+    st = jrun(cli, "meetings", "service", "--relay")[1]
+    assert st["from"] == "relay" and not f.exists() and handed() == RELAY_SVC
+    # the person's own service wins over the relay's
+    meetings_live.set_service(ws, "https://own.example", TOKEN)
+    assert handed() == {"url": "https://own.example", "token": TOKEN}
+    assert meetings_live.service_status(ws)["from"] == "own"
+    # an own setting that cannot be read never sends recordings to the relay's service instead
+    f.write_text("{not json")
+    assert handed() is None and meetings_live.service_status(ws)["set"] is False
+    f.unlink()
+    # unpicked on the relay (gone after its refresh): Companion no longer gets it
+    relay_gives(monkeypatch, None)
+    assert handed() is None and meetings_live.service_status(ws) == {
+        "set": False,
+        "url": None,
+        "from": None,
+        "off": False,
+        "relay": False,
+    }
+    # a relay value in the wrong form or plain http outside the private network is not handed over
+    meetings_live._RELAY_URL_OK.clear()
+    for bad in ({"url": "http://example.com:8104", "token": RELAY_SVC["token"]}, {"url": RELAY_SVC["url"]}):
+        relay_gives(monkeypatch, bad)
+        assert handed() is None
+    # off stays off: also when the relay gives a service only later (its refresh after the person turned it off)
+    relay_gives(monkeypatch, None)
+    meetings_live.set_service(ws, "https://own.example", TOKEN)
+    assert jrun(cli, "meetings", "service", "--off")[1]["set"] is False
+    assert json.loads(f.read_text()) == {"off": True} and TOKEN not in f.read_text()
+    relay_gives(monkeypatch, RELAY_SVC)
+    assert handed() is None and meetings_live.service_status(ws)["off"] is True
+
+
+class WorkspaceCompanion(Companion):
+    """orch Companion whose wanted file comes from the workspace's own look, as on the person's Mac."""
+
+    def __init__(self, exe, home, port, root):
+        self.root = root
+        super().__init__(exe, home, port)
+
+    def renew(self):
+        from orch_personal import meetings_live
+
+        meetings_live.look(self.root)
+
+
+@MAC
+def test_a_workspace_the_relay_admin_picked_gets_the_call_transcript_without_typing(
+    cli, ws, tmp_path, companion_exe, monkeypatch
+):
+    """Done when of ORCH-2903: the relay admin picked this workspace; nobody typed an address or key; the call's
+    transcript arrives in its Meetings."""
+    from orch_personal import meetings_live
+    from orch_personal import ways as ways_mod
+
+    svc = FakeService()
+    user = tmp_path / "user"
+    monkeypatch.setenv("HOME", str(user))
+    home = user / "Library" / "Application Support" / "orch Companion"
+    home.mkdir(parents=True)
+    now = {
+        "v": 1,
+        "state": "idle",
+        "updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "instance": "a1",
+    }
+    (home / "now.json").write_text(json.dumps(now))
+    assert jrun(cli, "add", "meetings")[0] == 0
+    assert jrun(cli, "meetings", "companion")[0] == 0
+    assert jrun(cli, "ways", "on", "companion")[0] == 0
+    relay_gives(monkeypatch, {"url": f"http://127.0.0.1:{svc.port}", "token": TOKEN})
+    assert not (ws / ".orch" / "secrets" / "transcription.json").exists()  # nothing typed
+    shutil.rmtree(home / "wanted", ignore_errors=True)
+    c = WorkspaceCompanion(companion_exe, home, svc.port, ws)
+    try:
+        _, t = c.wait(lambda t: t["state"] == "done", 90)
+    finally:
+        c.close()
+        svc.stop()
+    assert {x["who"] for x in t["lines"]} == {"me", "others"} and svc.posts >= 1
+    way = ways_mod.folder(ws) / meetings_live.COMPANION_WAY
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(user)}
+    run = lambda req: json.loads(
+        subprocess.run(
+            [sys.executable, "-B", "meetings.py"],
+            cwd=way,
+            env=env,
+            input=json.dumps(req),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    )
+    (m,) = run({"action": "meetings", "values": {}})["meetings"]
+    page = run({"action": "meeting", "values": {"ref": m["ref"], "rev": m["rev"], "cursor": None}})
+    assert {x["who"] for x in page["transcript"]} == {"Me", "Others"}
