@@ -2118,10 +2118,15 @@ def start(
     if model in modelpick.MODELS and not modelpick.by_person(tickets.load(root, tid)):
         model_hint, hint_by = model, "this start"
     a = adapters.load(name, root)
-    if asks and a.get("model_args") and not tickets.is_general(root, tid):
-        # the ticket shows the model this start runs on: orch's pick, and the add-on's narrower one beside it
-        # (stage 2 test: when Usage narrowed it, the ticket showed no model or a bigger one)
-        tickets.start_model(root, tid, model_hint, hint_by, "orch")
+
+    def note_model() -> None:
+        """Once the start went (not when it was refused or waits in line): the ticket shows the model it
+        runs on, orch's pick and an add-on's narrower one beside it (stage 2 Usage test: no model or a bigger
+        one)."""
+        if asks and a.get("model_args") and not tickets.is_general(root, tid):
+            with contextlib.suppress(Exception):  # a started helper is never undone by its ticket's note
+                tickets.start_model(root, tid, model_hint, hint_by, "orch")
+
     adapters.check_start_folder(name, root)  # live or oneshot, any agent: before anything is claimed
     if picked and not _prepare:
         from orch import keystart
@@ -2189,6 +2194,8 @@ def start(
             start=runs_live.again("live", agent, fresh, allow),
         )
         r["notes"] = notes + r.get("notes", []) + ([notice] if notice else [])
+        if not r.get("pending"):
+            note_model()
         brake.count_start(root, tid, by)
         return r
     # a one-step helper holds a place too (ORCH-1677): at the limit it waits in line like a live start
@@ -2299,6 +2306,7 @@ def start(
     except BaseException:
         release(root, tid, rec["run"])
         raise
+    note_model()
     brake.count_start(root, tid, by)
     return {
         **{k: p[k] for k in ("agent", "adapter", "mode", "resumed", "session", "tmux")},

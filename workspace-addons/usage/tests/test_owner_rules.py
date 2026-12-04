@@ -354,7 +354,7 @@ def test_a_credit_skill_with_room_does_not_clear_a_waiting_helper_start(cli, fak
     assert asking.ask(ws, "reviews", "openai", known=known)["go"] is True  # the credit skill goes
     assert asking.ask(ws, "reviews")["go"] is True  # a subagent for Reviews goes on the credit too
     (row,) = [r for r in routing.needs_rows(ws) if r["id"] == "usage:no-room-reviews"]
-    assert "1 ticket waits." in row["text"]
+    assert "1 ticket waits." in row["text"] and "every subscription is at its limit" in row["text"]
     assert not any(h["what"] == "room again for Reviews" for h in store.history(ws))
     fake_switcher.answer(switcher_data(first=(50.0, 60.0)))  # the weekly reset
     assert routing.decide(ws, req(CREW("reviewer"), providers=SUB))["go"] is True
@@ -371,8 +371,15 @@ def test_a_helper_start_with_room_does_not_clear_a_waiting_ask(ws, tmp_path, mon
     known = [store.check_known(k) for k in openai_known(log)]
     asking.ask(ws, "reviews", "openai", known=known, at=AT)
     assert asking.ask(ws, "reviews", at=AT)["go"] is False  # the subagent waits: the credit is spent
-    routing._room_again(ws, "reviews", AT)  # a helper start for Reviews went (on another account)
-    assert [r["id"] for r in routing.needs_rows(ws)] == ["usage:no-room-reviews"]
+    routing._hold(
+        ws, "reviews", {"ticket": "t_aaaaaa"}, "No room for Reviews: start.", "2099-01-01T00:00:00Z", AT
+    )
+    routing._room_again(ws, "reviews", AT)  # the helper start for Reviews went (on another account)
+    (row,) = routing.needs_rows(ws)
+    assert (
+        row["id"] == "usage:no-room-reviews" and "start" not in row["text"]
+    )  # the start's reason went with it
+    assert routing.held(ws)["reviews"]["tickets"] == ["t_cccccc"] and "1 ticket waits." in row["text"]
     _log(path, [])
     assert asking.ask(ws, "reviews", at=AT)["go"] is True
     assert routing.needs_rows(ws) == []
