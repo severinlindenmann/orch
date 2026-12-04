@@ -43,9 +43,6 @@ struct RequestCardView: View {
             Button(option.label) { Task { await model.answerRequest(card, option: option) } }
                 .buttonStyle(ChoiceButtonStyle(primary: option.recommended)).accessibilityIdentifier("request-option-\(option.id)")
         }
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { row }
-            VStack(alignment: .leading, spacing: 10) { row }
-        }
+        return ChoiceRow { row }
     }
 }
