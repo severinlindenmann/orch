@@ -560,3 +560,11 @@ def test_loop_counts_only_rounds_without_a_job_as_failed():
     """A short job is a good round: only a runner that ended fast without a job backs off (ORCH-1932)."""
     text = (ROOT / "scripts" / "edge-runner" / "runner-loop.sh").read_text()
     assert '[ -z "$job0" ] && [ $(( $(date +%s) - t0 )) -lt 60 ]' in text
+
+
+def test_every_job_sets_up_uv_through_the_action_that_tries_again():
+    # setup-uv asks GitHub for its newest release; on our runners' shared line that call timed out once and failed
+    # contracts/validate on the first try (run 46705428059, ORCH-2729). The repo's own action tries three times.
+    for wf in sorted(WF.glob("*.yml")):
+        assert "uses: astral-sh/setup-uv" not in wf.read_text(), wf.name
+    assert "uses: astral-sh/setup-uv@" in (ROOT / ".github" / "actions" / "setup-uv" / "action.yml").read_text()
