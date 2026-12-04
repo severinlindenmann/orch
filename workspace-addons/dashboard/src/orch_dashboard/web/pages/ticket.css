@@ -201,6 +201,10 @@
 /* phone: the whole title shows (ORCH-2627), it wraps instead of ending in an ellipsis */
 /* ORCH-2155 (draft A): the bar under the title (master .btn-bar), the state word that opens Move to, the Actions menu */
 .ticket-page .ticket-strip .ticket-bar{margin-top:12px}
+/* ORCH-2501: beside a side panel the page column is narrow (about 540 px at 1440): four buttons in a row broke their words
+   ("Start / helper"); when the strip is narrower than four whole buttons, three fit and the fourth goes under */
+.ticket-page .ticket-strip{container-type:inline-size}
+@container (min-width:400px) and (max-width:640px){.ticket-page .ticket-strip .ticket-bar{grid-template-columns:repeat(auto-fit,minmax(152px,1fr))}}
 .ticket-page .ticket-strip .strip-kicker .ticket-pill-menu>summary.pill{cursor:pointer;min-height:0;gap:4px}
 .ticket-page .ticket-strip .ticket-pill-menu>.menu-pop{left:0;right:auto;min-width:208px}
 .ticket-page .ticket-strip .ticket-actions-pop{min-width:min(380px,calc(100vw - 32px))}
