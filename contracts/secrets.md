@@ -167,6 +167,17 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   (`profile get-disable`, `profile agents-disable`) needs no proof: anyone may lower it, and the record then says `reset`.
   Removing a profile has its own target `<profile>:remove` (a proof for `profile set` does not remove it). An agent that hides its
   identity looks like a script (Level 1: not a sandbox).
+- **A profile kept for tickets (ORCH-3003).** A profile may carry `tickets = ["t_..."]`: then an **agent** caller of
+  `env`, `file`, `exec` or `get` is refused unless its run's ticket (ORCH_TICKET of the live claim that `require_run`
+  checked) is in the list: `Refused: the key profile <p> is kept for other tickets, so this ticket's helper cannot use
+  it. Ask the person to add this ticket to it.` (`data.refused` = `other_ticket`), checked before the agent-command check.
+  No `tickets` key: every helper as before; an empty list: no helper. A person or script caller is not limited.
+  `orch secret add <name> --type token --ticket <id>` (person only, value on stdin) stores the key and makes or widens
+  the profile `<name>` with env `<NAME>` (upper case, dashes as underscores), `tickets` holding the ticket and
+  `agents_may_env` on: "keep it as a key" for one ticket. `orch secret profile ticket-remove <name> <id>` takes a
+  ticket off (a lowering: anyone may). A ticket note names such a key as `[key <name>]` (the secret check lets that
+  form pass; a curly `key:` form looks like a value and is refused). Level 1: this stops the accident of another
+  ticket's helper using the key, not a helper that forges another live run's ids or reads the key folder.
 - **The profile's program is a full path.** `profile set` looks the program of `run` up once (the fixed system
   folders and the caller's safe `PATH` entries, never the workspace or cwd) and stores its absolute path; `exec` and the
   agent rule above never search `PATH` and refuse a stored name that is not a full path.

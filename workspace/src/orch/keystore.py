@@ -43,6 +43,7 @@ MIN_LEN, MAX_LEN, FILE_MAX = 8, 65536, 1024 * 1024
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 SKILL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+TICKET_RE = re.compile(r"^t_[a-z0-9]{6,16}$")  # a profile's `tickets`: only their helpers use it
 ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 ENV_DENY = frozenset(
     "PATH HOME SHELL ENV BASH_ENV IFS NODE_OPTIONS PYTHONPATH PYTHONHOME PYTHONSTARTUP PERL5OPT RUBYOPT "
@@ -582,6 +583,7 @@ def _profile_check(profiles: dict, key_values: set[str]) -> None:
                 "real_home",
                 "kind",
                 "any_command",
+                "tickets",
             }
         ):
             raise Refused(f"The profile {pn} has a setting orch does not know.")
@@ -648,6 +650,14 @@ def _profile_check(profiles: dict, key_values: set[str]) -> None:
             or not all(isinstance(x, str) and SKILL_RE.match(x) for x in sk)
         ):
             raise Refused(f"The profile {pn} has a bad skills list.")
+        tk = p.get("tickets", [])  # absent: every helper of the workspace; [] : no helper at all
+        if (
+            not isinstance(tk, list)
+            or len(tk) > 64
+            or not all(isinstance(x, str) and TICKET_RE.match(x) for x in tk)
+            or len(set(tk)) != len(tk)  # after the type check: a list in the list is not hashable
+        ):
+            raise Refused(f"The profile {pn} has a bad tickets list.")
 
 
 def _q(s: str) -> str:
@@ -670,6 +680,8 @@ def _toml(profiles: dict) -> str:
             out.append(f"kind = {_q(p['kind'])}")
         if p.get("skills"):
             out.append("skills = [" + ", ".join(_q(x) for x in p["skills"]) + "]")
+        if "tickets" in p:  # written even when empty: [] means no helper, absent means every helper
+            out.append("tickets = [" + ", ".join(_q(x) for x in p["tickets"]) + "]")
         for flag in ("allow_get", "agents_may_env", "real_home", "any_command"):
             if p.get(flag):
                 out.append(f"{flag} = true")

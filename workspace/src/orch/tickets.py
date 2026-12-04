@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orch import config, diag, history, net, ownerpick, people, procs, saferead, syncgate, term
-from orch.errors import Refused
+from orch.errors import Refused, SecretInTicket
 from orch.session_ids import SESSION_ID_RE as SESSION_ID_RE
 from orch.session_ids import valid_session_id
 from orch.text import clean_untrusted
@@ -2510,7 +2510,18 @@ def no_secret(root: Path, body, what: str) -> None:
     refuses with the kind and the field, never the value, and nothing is written."""
     from orch import secretscan
 
-    secretscan.refuse_if_secret_in(root, body, what, verb="saved")
+    try:
+        secretscan.refuse_if_secret_in(root, body, what, verb="saved")
+    except Refused as e:
+        if what != "ticket" or "could not" in str(e):  # a scan that could not run has no key to keep
+            raise
+        raise SecretInTicket(str(e), KEEP_AS_KEY) from None
+
+
+KEEP_AS_KEY = (
+    "To give a helper a password or token, keep it as a key: save the ticket without it, then run "
+    "orch secret add <name> --type token --ticket <ticket> and write [key <name>] in the note."
+)
 
 
 def clean_field(key: str, value):
