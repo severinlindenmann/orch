@@ -90,14 +90,24 @@ def test_ci_wires_the_watch_without_downstream_dependencies():
     # the script comes from the base branch, never from the pull request, next to the runner-list secret
     assert "ref: ${{ github.event_name == 'pull_request' && github.base_ref || github.sha }}" in watch
     assert "name: runner-fallback" in watch and "gh run cancel" in watch
+    # the watch starts the fallback itself, before its cancel ends this job (ORCH-2730)
+    start = watch.index("gh workflow run runner-fallback.yml")
+    assert start < watch.index("gh run cancel")
+    assert '-f run_id="${{ github.run_id }}"' in watch
+    assert "default_branch" in watch  # the fallback's code comes from the base branch, never from the run
 
 
-def test_fallback_reruns_only_runs_the_watch_cancelled():
+def test_fallback_starts_only_when_the_watch_asks_and_reruns_only_runs_it_cancelled():
     wf = _wf("runner-fallback.yml")
-    assert "workflows: [ci]" in wf and "types: [completed]" in wf
-    assert "conclusion == 'cancelled'" in wf and "run_attempt < 3" in wf
-    assert "name=runner-fallback" in wf and "gh run rerun" in wf and "--failed" not in wf
-    assert "checkout" not in wf.split("jobs:", 1)[1]
+    on = wf.split("\non:", 1)[1].split("\npermissions:", 1)[0]
+    # never per finished ci run: that took a GitHub machine for every cancelled run (ORCH-2730)
+    assert "workflow_run" not in on and "workflow_dispatch:" in on and "run_id:" in on
+    body = wf.split("jobs:", 1)[1]
+    assert "${{ inputs.run_id }}" not in body.split("run: |", 1)[1]  # the input reaches the shell as env only
+    assert "RUN_ID: ${{ inputs.run_id }}" in body and "*[!0-9]*" in body
+    assert '"$conclusion" != cancelled' in body and '"$attempt" -ge 3' in body and '"$name" != ci' in body
+    assert "name=runner-fallback" in body and "gh run rerun" in body and "--failed" not in body
+    assert "checkout" not in body
 
 
 @pytest.fixture
