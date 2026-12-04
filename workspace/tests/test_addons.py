@@ -40,6 +40,9 @@ if sys.argv[1:2] == ["stop"]:
     sys.exit(0)
 if sys.argv[1:2] == ["fail"]:
     sys.exit(3)
+if sys.argv[1:2] == ["say"]:
+    print(json.dumps({"text": "Use \u2190 to go back"}, ensure_ascii=False))
+    sys.exit(0)
 print(json.dumps({"argv": sys.argv[1:], "addon": os.environ.get("ORCH_ADDON"),
                   "root": os.environ.get("ORCH_ROOT"), "bin": bool(os.environ.get("ORCH_BIN")),
                   "cwd": os.getcwd()}))
@@ -338,6 +341,16 @@ def test_dispatch_runs_subprocess_with_env(proj, run, hello):
     assert got["argv"] == ["greet", "--json", "x"] and got["addon"] == "hello" and got["bin"]
     assert Path(got["root"]).resolve() == proj.resolve() and Path(got["cwd"]).resolve() == proj.resolve()
     assert run("hello", "fail")[0] == 3  # exit codes pass through
+
+
+def test_dispatch_output_is_utf8_whatever_the_code_page(proj, run, hello, monkeypatch):
+    """ORCH-2968: on Windows a piped stdout takes the code page (cp1252); an add-on printing JSON with
+    ensure_ascii=False died on a lesson holding U+2190 (exit 1, Lessons page and update self-check failed)."""
+    install(run, hello)
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    code, out, err = run("hello", "say", "--json")
+    assert code == 0, err
+    assert json.loads(out) == {"text": "Use \u2190 to go back"}
 
 
 def test_dispatch_does_not_import_from_workspace(proj, run, hello):

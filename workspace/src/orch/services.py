@@ -311,6 +311,7 @@ def _call(
     removed or updated); the add-on may keep what a real stop would end (Focus keeps the runs it started)."""
     base = launchenv.apply(dict(os.environ), launch) if launch else dict(os.environ)
     env = {**base, "ORCH_ADDON": name, "ORCH_ROOT": str(root.resolve()), "ORCH_BIN": addons.orch_bin()}
+    env["PYTHONIOENCODING"] = "utf-8"  # read as UTF-8 below, whatever the code page (ORCH-2968)
     env.pop(RESTART_ENV, None)
     if restart and sub == "stop":
         env[RESTART_ENV] = "1"
@@ -326,6 +327,8 @@ def _call(
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=60,
             stdin=subprocess.DEVNULL,
             **({"preexec_fn": _default_signals} if os.name != "nt" else {}),
