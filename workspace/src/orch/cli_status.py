@@ -49,6 +49,9 @@ def add_parsers(sub, common) -> None:
             item.add_argument("--approve-tip", help=argparse.SUPPRESS)
             item.add_argument("--control-paths", type=int, help=argparse.SUPPRESS)
             item.add_argument("--paths-hash", help=argparse.SUPPRESS)
+    mk = c.add_parser("make", parents=[common], help="make this ticket's copy of one project to change it")
+    mk.add_argument("ticket")
+    mk.add_argument("project", help="the project's folder name in this workspace")
     cc = c.add_parser("clean", parents=[common], help="take back the separate copies nobody needs")
     cc.add_argument("--trash", action="store_true", help=argparse.SUPPRESS)  # empty the trash (detached run)
     cc.add_argument("--background", action="store_true", help=argparse.SUPPRESS)  # sweep + trash, silent
@@ -320,6 +323,19 @@ def _not_back_text(root: Path, tid: str, result: dict) -> str:
 def _copy_clean(args, root: Path) -> None:
     from orch import worktrees
 
+    if args.sub == "make":  # ORCH-3008
+        from orch import tickets
+
+        tid = tickets.load(root, args.ticket)["id"]
+        folder, made, notes = worktrees.make_project_copy(root, tid, args.project)
+        _out(
+            args,
+            {"ticket": tid, "project": args.project, "folder": str(folder), "made": made, "notes": notes},
+            (f"Made the copy of {args.project} for {tid}: " if made else f"The copy of {args.project} is: ")
+            + f"{folder}\nChange {args.project} only there (branch orch/{tid}); hand it over with a pull "
+            "request." + "".join(f"\n{n}" for n in notes),
+        )
+        return
     if args.sub in ("update", "ask-update"):
         from orch import tickets
 

@@ -1557,8 +1557,26 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
         )
     if items:
         out.append("New since the work was asked for:\n" + _items_text(items))
-    out[2:2] = _ios_builds_plan(root)  # right behind "read the skill": a rule of this computer
+    out[2:2] = _ios_builds_plan(root) + copies_plan(root, tid)  # right behind "read the skill"
     return "\n\n".join(out)[:12000]
+
+
+def copies_plan(root: Path, tid: str) -> list[str]:
+    """ORCH-3008: a run in a workspace of several git projects works in the workspace folder; it changes a
+    project only in that project's copy for this ticket (orch copy make)."""
+    from orch import worktrees
+
+    group = worktrees.group_for(root, tid)
+    if group is None:
+        return []
+    names = worktrees.several_projects(root)
+    return [
+        f"This workspace holds the git projects {', '.join(names)}. Work on the workspace's own files "
+        "(notes, documents, ticket files) right here. Before you change any file of one of those projects, "
+        f"run orch copy make {tid} <project> and change that project only in the folder it prints (its own "
+        f"branch orch/{tid}, made for this ticket); never change the projects in this folder. Hand the "
+        "work over with a pull request from that copy."
+    ]
 
 
 def _ios_builds_plan(root: Path) -> list[str]:
@@ -1706,7 +1724,7 @@ def resume_prompt(ticket: dict, items: list[dict], since: str | None, agent: str
         parts.append(f"Continue orch ticket {tid}: {_clip(ticket.get('title', ''), 200)}.")
     parts[:0] = _plan_first_plan(ticket) + prepared
     parts.extend(_done_when_plan(ticket) + _launcher_plan() + holders.family_plan(root, ticket))
-    parts.extend(_ios_builds_plan(root))
+    parts.extend(_ios_builds_plan(root) + copies_plan(root, tid))
     return "\n\n".join(parts)[:12000]
 
 
@@ -1826,7 +1844,7 @@ def plan(
         argv = adapters.render(name, "fresh", mode, v, root)
         if argv is None:
             raise Refused(f"'{name}' cannot run in {mode} mode here.")
-    argv = store_access(argv, name, root, workdir_for(root, read(root, tid), tid))
+    argv = store_access(argv, name, root, workdir_for(root, read(root, tid), tid), tid)
     binary = (a.get("detect") or {}).get("binary")
     if (
         argv and binary and argv[0] == binary and not shutil.which(binary)
@@ -1870,19 +1888,37 @@ def _long_and_cold(root: Path, name: str, sid: str, folder: Path) -> bool:
     return time.time() - st.st_mtime > config.live_idle_minutes(root) * 60
 
 
-def store_access(argv: list[str] | None, name: str, root: Path, work: Path) -> list[str] | None:
+def store_access(
+    argv: list[str] | None, name: str, root: Path, work: Path, tid: str | None = None
+) -> list[str] | None:
     """A tool sandboxed to its working folder (a built-in adapter's `store_args`) cannot reach the workspace's
     store from a separate copy, so every `orch` write of the agent would fail: `--add-dir <root>/.orch` goes
     into the argv, nothing else (never the whole workspace, never the orch home). Only when `work` is a copy
     orch made; the store must be a real folder inside the root (a link would hand out its target); the word
-    it follows is looked for only in the leading words (before `--`, where the prompt starts)."""
+    it follows is looked for only in the leading words (before `--`, where the prompt starts).
+    ORCH-3008: a run of ticket `tid` that works in a several-projects workspace gets `--add-dir` of the
+    ticket's own copy folder instead (`dir_args`, else where `store_args` puts it), so the copies it makes
+    there later are written without a question."""
     from orch import worktrees
 
     if not argv:
         return argv
     a = adapters.load(name, root)
+    if a["adapter"] not in adapters.builtin_names():
+        return argv
+    try:
+        if tid and Path(work).resolve() == Path(root).resolve():
+            # ORCH-3008: a run in a several-projects workspace works in the workspace folder; its project
+            # copies are made later in the ticket's copy folder, which the tool may write without asking
+            da = a.get("dir_args") or {}
+            if da.get("args") != ["--add-dir", "{dir}"]:
+                da = {**(a.get("store_args") or {}), "args": ["--add-dir", "{dir}"]}
+            group = worktrees.group_for(Path(root), tid)
+            return _add_dir(argv, da["after"], group) if group is not None and da.get("after") else argv
+    except (OSError, ValueError):
+        return argv
     sa = a.get("store_args")
-    if not sa or a["adapter"] not in adapters.builtin_names() or sa.get("args") != ["--add-dir", "{store}"]:
+    if not sa or sa.get("args") != ["--add-dir", "{store}"]:
         return argv
     try:
         if not worktrees.is_orch_copy(Path(work)):
@@ -1894,11 +1930,15 @@ def store_access(argv: list[str] | None, name: str, root: Path, work: Path) -> l
         real.relative_to(Path(root).resolve())
     except (OSError, ValueError):
         return argv
+    return _add_dir(argv, sa["after"], real)
+
+
+def _add_dir(argv: list[str], after: str, folder: Path) -> list[str]:
     head = argv[: argv.index("--")] if "--" in argv else argv
-    if sa["after"] not in head[:4]:
+    if after not in head[:4]:
         return argv
-    i = head.index(sa["after"]) + 1
-    return [*argv[:i], "--add-dir", str(real), *argv[i:]]
+    i = head.index(after) + 1
+    return [*argv[:i], "--add-dir", str(folder), *argv[i:]]
 
 
 # ---------------------------------------------------------------- start
