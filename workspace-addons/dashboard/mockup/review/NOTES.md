@@ -252,3 +252,7 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   while the list fades back. A card the person opens (the next one, a row of the list), a panel tab, Waiting / Answered
   and a group come in with the kit's page motion (150 ms, 4 px). Never on load, refresh or a poll; nothing with reduced
   motion. In this mockup: open a card's ticket link and Close it.
+- 4 Dec (ORCH-3005, docs/wording.md): one way to put a card off. A ticket's question card has no "Not now" in its foot any
+  more; its one Later opens times only: Later today (back of the list, as the up key does), Tomorrow, Next Monday, In a
+  week (the ticket is parked until then and the card leaves Review). Other cards keep the plain Later. Plain choices list
+  the suggested one first, as Home and the ticket page do.

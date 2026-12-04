@@ -586,6 +586,17 @@ test('one tap: mapCard passes one_tap only for a choice; the tap is saved once a
   await new Promise(r => setTimeout(r, 40));
   assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{id: 'core:q:t_1:q1', digest: 'd-core:q:t_1:q1', verdict: 'ok', picked: 'Thursday', note: null}]);
 });
+// ORCH-3005: Review lists plain choices with the suggested one first, as Home and the ticket page (QuestionCard) do;
+// options with pictures keep their asked order (A, B, C)
+test('plain choices: the suggested one first; picture options keep their order', () => {
+  const {UI} = load();
+  const ids = c => UI.review.mapCard(c, fakeApi([[]]), NOW).preview.options.map(o => o.id);
+  assert.deepEqual(ids(plainQ({recommended: 'Thursday'})), ['Thursday', 'Tuesday'], 'suggested first');
+  assert.deepEqual(ids(plainQ()), ['Tuesday', 'Thursday'], 'already first: unchanged');
+  assert.deepEqual(ids(plainQ({recommended: ''})), ['Tuesday', 'Thursday'], 'no suggestion: asked order');
+  const pics = card('core:q:t_1:q2', {recommended: 'B', card: {kind: 'choice', title: 'Which layout?', preview: {type: 'options', options: [{id: 'A', title: 'As today', preview: {type: 'doc'}}, {id: 'B', title: 'New', preview: {type: 'doc'}}]}}});
+  assert.deepEqual(ids(pics), ['A', 'B'], 'lettered options with pictures keep A, B');
+});
 test('one tap on a question answered elsewhere (Home, the phone): says so and reloads; a stale one shows the new version', async () => {
   const api = fakeApi([[plainQ()], []], async () => ({ok: false, error: {code: 'decided', message: 'Answered already on Home by severin.'}}));
   const {decks, toasts} = await mount(api);

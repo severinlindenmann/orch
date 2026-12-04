@@ -791,12 +791,16 @@ function reviewTicketHref(id, tab = '', term = '') {
   }
   return '#review' + (rest.length ? '?' + rest.join('&') : '');
 }
-// ORCH-2431: "Not now" on a question card parks its ticket (pick a day, or until the person brings it back); the card
-// leaves Review with it. Only a ticket's own question: a result to check or a stuck ticket is not put off this way.
-function reviewNotNow(it) {
+// ORCH-3005 (docs/wording.md: one Later on a Review card, the choices under it are times only): a ticket's own question
+// card gets times under Later (Tomorrow, Next Monday, In a week, When I bring it back, Pick a day); each parks its
+// ticket (ORCH-2431, the old "Not now"), so the card leaves Review with it. Pick a day asks for the day first (keep: the
+// card stays until then). A result to check or a stuck ticket keeps the plain Later (back of the list).
+function reviewLaterDays(it) {
   const id = String(it?.id || ''), t = it?.ticketId ? ticketOf(it.ticketId) : null;
-  if (!t || !id.startsWith('core:q:') || typeof askNotNow !== 'function') return null;
-  return () => askNotNow(ticketOf(t.id));
+  if (!t || !id.startsWith('core:q:') || typeof parkUntil !== 'function' || typeof waitChoices !== 'function') return null;
+  const park = at => () => parkUntil(ticketOf(t.id), at);
+  return [...waitChoices().map(([label, at]) => ({label, onPick:park(at)})), {label:'When I bring it back', onPick:park(null)},
+    ...(typeof askNotNow === 'function' ? [{label:'Pick a day', keep:true, onPick:() => askNotNow(ticketOf(t.id))}] : [])];
 }
 // ---- ORCH-2185 (Focused review D, behind workflow.decision_first): the panel beside the card has three tabs ----
 // Ticket (the ticket page, as before), Chat (the ticket's chat with its message box; "Ask about this" in the card's
@@ -986,7 +990,7 @@ function mountReview(main) {
     // ORCH-1643: never "No cards to check" beside things that wait: the list above says it all
     const empty = () => reviewExtraRows().length ? {title:'No other cards', text:'What waits for you is listed ' + (reviewExtraFirst() ? 'above.' : 'below.')} : null;
     // nav: the switch stands above the Reviewer's blocks of Answered; compare:false: no Compare in the kit's own lists (O-06)
-    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, compare:false, empty, extra:() => reviewExtraRows().length, startId:want ? decodeURIComponent(want[1]) : null, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), notNow:snapshot ? undefined : reviewNotNow, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
+    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, compare:false, empty, extra:() => reviewExtraRows().length, startId:want ? decodeURIComponent(want[1]) : null, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
     mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListOpen.clear(); reviewPanelWas = null; reviewMotionWas = null; reviewPanelGoing = null; reviewMainFrom = null; reviewGroup = ''; page.destroy(); }, page});
   });
   mountReviewPanel(main);

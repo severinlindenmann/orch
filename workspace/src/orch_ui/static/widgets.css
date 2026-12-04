@@ -3327,3 +3327,7 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 
 /* The device link is the first General settings step, before profile and folder. */
 .settings [data-key=device-link]{order:-3}
+/* ORCH-3005: Later with its times (Later today, then days) opens upward from the answer bar, as More does */
+.swipe-later-pick:not([hidden]){display:flex;align-items:center}
+.swipe-later-pick>summary{min-height:var(--touch)}
+.swipe-later-pick>.menu{top:auto;right:auto;left:0;bottom:calc(100% + 4px);min-width:200px}
