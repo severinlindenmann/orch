@@ -226,7 +226,7 @@ _PRINTF_REST = re.compile(
 )
 _PRINTF_END = re.compile(
     rf"(?:[&;,][A-Za-z_][\w.-]{{0,40}}+={_PRINTF_BARE}|\\++[nrtv0\"'`]|[)\]}}\"'`,;.:!?]){{0,8}}+"
-    r"(?=[\s\x00-\x1f\x7f]|\Z)"
+    r"(?=\s|\Z)"
 )
 _PRINTF_ONLY = re.compile(rf"(?:[ \t(\[,;]*+{_PRINTF_BARE}[)\],.;:!?]*+)*+\s*+")
 _TICKET_ID = r"[A-Z][A-Z0-9]{1,3}+-[1-9][0-9]{0,5}+(?![\w-])"

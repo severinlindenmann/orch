@@ -103,6 +103,7 @@ STILL_REFUSED = [
     f"api_key=%s&page={HEX20}",
     f"token=%s/{PW}",
     f"password='%s'{PW}",
+    f"password=%s\x01{PW}",  # a control character is no blank: the value goes on
     "password=%s-" + PW * 40,  # longer than the window the shape rule reads
     # one letter: not after a password word, and only in a line of arithmetic
     "pw: x",
