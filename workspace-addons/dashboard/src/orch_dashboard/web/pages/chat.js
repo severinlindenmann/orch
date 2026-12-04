@@ -1050,13 +1050,27 @@ function chatDmWho(m, title) {
 }
 // One line of the conversation: words (a long helper text as a short entry, O-19), a file, or a handed-over task, and
 // under it what orch knows: not sent, sending, where it went, or that it waits.
-function chatDmLine(m, prev, c, title, last) {
+// ORCH-3017: Answered links to their reply; their reply says which of your messages it answers.
+const chatDmMid = id => /^m_[a-z0-9]{16}$/.test(String(id || '')) ? id : '';
+function chatDmAnswerLink(ws, m) {
+  const id = chatDmMid(m.answer);
+  return id ? h('a', {className:'chat-answer-link', href:'#chat/' + ws + '/' + id, 'data-key':'message-' + m.id + '-answer'}, 'See the answer') : null;
+}
+function chatDmAnswers(ws, m, byId) {
+  const id = chatDmMid(m.reply_to), ours = id ? byId?.get(id) : null;
+  if (!ours || !['you', 'person', 'helper', 'workspace'].includes(ours.by)) return null;
+  const words = chatPreview(ours.text || ours.file?.name || ours.task?.title || '');
+  return h('p', {className:'msg-state chat-answers', 'data-key':'message-' + m.id + '-answers'},
+    h('a', {href:'#chat/' + ws + '/' + (ours.relay_id || ours.id)}, 'Answers your message' + (words ? ': ' + clean(words.length > 60 ? words.slice(0, 59) + '…' : words) : '')));
+}
+function chatDmLine(m, prev, c, title, last, byId) {
   const who = chatDmWho(m, title), before = prev ? chatDmWho(prev, title) : null, at = m.shown_at || m.at, key = 'message-' + m.id;
   const grouped = before && before.name === who.name && Math.abs((Date.parse(at) || 0) - (Date.parse(prev.shown_at || prev.at) || 0)) < CHAT_GROUP_MS;
   const typed = m.by === 'you', status = m.status && typeof m.status.label === 'string' ? m.status : null, warn = status?.tone === 'warn';
   const state = typed && m.state === 'failed' ? h('p', {className:'msg-state failed chat-delivery'}, 'Not sent. Check the connection.', chatButton('Try again', 'retry-send', {className:'btn outline sm', 'data-id':m.id}))
     : typed && m.state !== 'delivered' ? h('p', {className:'msg-state chat-delivery'}, 'Sending…')
-    : who.mine && status && !m.task && (warn || last || !['Sent', 'Delivered'].includes(status.label)) ? h('p', {className:'msg-state chat-delivery' + (warn ? ' saved' : '')}, clean(status.label))
+    : who.mine && status && !m.task && (warn || last || !['Sent', 'Delivered'].includes(status.label)) ? h('p', {className:'msg-state chat-delivery' + (warn ? ' saved' : '')}, clean(status.label),
+      status.label === 'Answered' ? fragment(' · ', chatDmAnswerLink(chatUi.open, m)) : null)
     : typed && last ? h('p', {className:'msg-state chat-delivery'}, 'Delivered') : null;
   const note = !who.mine && m.note && (last || !/^Picked up/.test(m.note)) ? chatText('p', 'msg-state', m.note) : null;
   const task = m.task ? h('div', {className:'banner', 'data-key':key + '-task'}, h('div', {className:'grow'}, h('div', {className:'stack-sm'},
@@ -1068,7 +1082,16 @@ function chatDmLine(m, prev, c, title, last) {
     h('div', {className:'thread-line-body'}, grouped ? null : h('div', {className:'thread-line-head'}, who.name, chatText('span', 'meta', at ? time(at) : '')),
       typeof m.text === 'string' && m.text ? chatBody(m.text, {helper:who.helper, who:who.name, when:at ? time(at) : '', key, cut:m.cut, status:who.mine ? status : null, note:m.note, detail:m.detail}) : null,
       m.file ? chatText('span', 'chat-file-chip', clean(m.file.name) + (m.file.size ? ' · ' + clean(m.file.size) : '')) : null,
-      task, state, note));
+      task, state, note, who.mine ? null : chatDmAnswers(chatUi.open, m, byId)));
+}
+// One id map per render (a line looks up the message a reply answers); both our own id and the relay's id find it.
+let chatDmIndex = {list:null, map:null};
+function chatDmById(list) {
+  if (chatDmIndex.list === list) return chatDmIndex.map;
+  const map = new Map();
+  for (const x of list) { if (x?.id) map.set(x.id, x); if (x?.relay_id) map.set(x.relay_id, x); }
+  chatDmIndex = {list, map};
+  return map;
 }
 function chatDmThread() {
   const ws = chatUi.open, c = chatDmContact(ws), title = c?.name || chatDmNames.get(ws) || 'Workspace', messages = chatDmMessages(ws);
@@ -1082,7 +1105,7 @@ function chatDmThread() {
     h('div', {className:'chat-log', 'data-key':'log-' + ws, role:'log', 'aria-live':'polite'}, !c && !messages.length && !chatDm.error ?
       (chatDm.loaded ? chatEmpty('This workspace is not in your contacts', 'Go back to your chats and pick one from the list.') : chatSkeleton()) : null,
       c && !messages.length && !chatDm.error && chatDm.threads.has(ws) ? chatText('p', 'chat-empty', c.can?.chat ? 'No messages yet. Write the first one below.' : 'No messages yet.') : null,
-      messages.map((m, i) => chatDmLine(m, messages[i - 1], c, title, i === messages.length - 1))),
+      messages.map((m, i, all) => chatDmLine(m, messages[i - 1], c, title, i === messages.length - 1, chatDmById(all)))),
     !snapshot && c?.can?.chat ? h('div', {className:'chat-composer-area', 'data-key':'composer-' + ws}, chatBox(ws, {label:'Message ' + title, attach:false, max:2000})) : null);
 }
 const chatPageWithoutDm = chatPage;

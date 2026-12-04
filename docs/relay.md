@@ -117,6 +117,10 @@ of their tickets" (the line on the wire stays as it is). A text or file about an
 person on that ticket (Ask again / Keep waiting / Go on without an answer), so no helper has to look again and again;
 when the answer still comes, the helper that gets it is told the line that takes the question back (a received
 message never settles a question by itself).
+Read and Answered (ORCH-3017): when the person there opens the conversation in Chat (or writes in it), their orch
+sends one more fixed line, "Read", about the newest message of ours they have now read; our messages up to that one
+show "Read". A reply that names one of our messages (`reply_to`) makes it "Answered", with "See the answer" linking
+the reply, and the reply says which message it answers. Where it went ("On their ticket ORCH-12") stays under Details.
 First contact (RP3 A) pins the key `orch relay refresh` took from the relay's own answer and kept in the guarded orch
 home (`listed.json`), never the copy in the workspace folder (ORCH-2349): when `workspaces.json` says another key, the
 message is held and orch asks the relay again: once for a sender, not once for each of its messages; while its

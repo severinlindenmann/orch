@@ -381,3 +381,20 @@ test('W-045: in an empty chat "Show earlier messages" sits in the welcome block,
   const full = c.chatThread(null).children.find(n => n.attrs && n.attrs.className === 'chat-log');
   assert.match(JSON.stringify(full.children[0]), /Show earlier messages/);
 });
+test('ORCH-3017: our message shows Read, then Answered with a link to the reply; the reply names what it answers', () => {
+  const c = context();
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[
+    {id:'m_local0000000001a', relay_id:'m_ours000000000001', by:'you', text:'Can you check the numbers?', state:'delivered', status:{label:'Answered', tone:'good'}, answer:'m_them000000000001'},
+    {id:'m_ours000000000002', by:'helper', text:'And the invoice?', status:{label:'Read', tone:'good'}},
+    {id:'m_them000000000001', by:'${WS}', text:'All fine', reply_to:'m_ours000000000001'},
+    {id:'m_them000000000002', by:'${WS}', text:'Unrelated', reply_to:'m_nobody000000001'}]});`, c);
+  const view = JSON.stringify(c.chatDmThread());
+  assert.match(view, /"Read"/);
+  assert.match(view, /"Answered"/);
+  assert.match(view, new RegExp(`#chat/${WS}/m_them000000000001`));  // See the answer
+  assert.match(view, /See the answer/);
+  assert.match(view, new RegExp(`#chat/${WS}/m_ours000000000001`));  // the reply links back to our message
+  assert.match(view, /Answers your message: Can you check the numbers\?/);
+  assert.match(view, /message-m_them000000000001-answers/);
+  assert.doesNotMatch(view, /message-m_them000000000002-answers/);  // a reply to something unknown says nothing
+});

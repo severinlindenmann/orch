@@ -446,3 +446,114 @@ def test_declined_about_a_text_is_just_delivered(proj, run, rel, new_ticket):
     )
     run("relay", "inbox")
     assert _states(proj)["Can you check the numbers?"] == "Delivered"
+
+
+# ------------------------------------------------------- ORCH-3017: Read and Answered on our messages
+
+
+def _read(mid: str, n: int, text: str = "Read") -> dict:
+    """The line the other workspace's orch sends when its person read up to our message (dm_mark_read)."""
+    return msg(
+        f"m_read0000000001{n:02d}",
+        "text",
+        {"text": text, "update": {"kind": "ack"}, "general": True},
+        reply_to=mid,
+    )
+
+
+def _conversation(proj) -> dict[str, dict]:
+    from orch import chat
+
+    return {m.get("text"): m for m in chat.dm_conversation(proj, PEER, "human:tester")["messages"]}
+
+
+def test_our_messages_show_read_up_to_where_their_person_read(proj, run, rel, new_ticket):
+    from orch import chat
+
+    _listed(rel)
+    connect(run, rel)
+    first = chat.dm_send(proj, PEER, "Can you check the numbers?", "human:tester")["relay_id"]
+    _age_sent(proj, first, 0.01)  # sent a while before the second
+    second = chat.dm_send(proj, PEER, "And the invoice?", "human:tester")["relay_id"]
+    conv = _conversation(proj)
+    assert conv["Can you check the numbers?"]["status"]["label"] == "Sent"
+    rel.inbox.append(_read(first, 1))
+    assert "Reports: Read" in run("relay", "inbox")[1]
+    conv = _conversation(proj)
+    assert conv["Can you check the numbers?"]["status"]["label"] == "Read"
+    assert conv["And the invoice?"]["status"]["label"] != "Read"  # sent after what they read
+    rel.inbox.append(_read(second, 2))
+    run("relay", "inbox")
+    assert _conversation(proj)["And the invoice?"]["status"]["label"] == "Read"
+    rel.inbox.append(_read(first, 3))  # an older mark late: never moves it back
+    run("relay", "inbox")
+    assert relay.receipts(proj)["read"][PEER]["id"] == second
+    assert _conversation(proj)["And the invoice?"]["status"]["label"] == "Read"
+
+
+def test_answered_links_the_reply_and_the_reply_names_our_message(proj, run, rel, new_ticket):
+    from orch import chat
+
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Ask them")
+    mid = _send(run, tid)  # a helper's or person's text about a ticket (the mission's "On their ticket" case)
+    rel.inbox.append(
+        msg(
+            "m_text000000000140",
+            "text",
+            {"text": "Passed on to RPT-12", "update": {"kind": "ack"}},
+            reply_to=mid,
+        )
+    )
+    rel.inbox.append(_read(mid, 4))
+    run("relay", "inbox")
+    (ours,) = [m for m in chat.dm_conversation(proj, PEER, "human:tester")["messages"] if m["id"] == mid]
+    assert ours["status"]["label"] == "Read"
+    assert ours["detail"] == [{"label": "Delivered", "value": "On their ticket RPT-12"}]
+    rel.inbox.append(
+        msg(
+            "m_text000000000141",
+            "text",
+            {"text": "All fine, numbers match"},
+            reply_to=mid,
+            created_at="2026-11-04T10:05:00Z",
+        )
+    )
+    run("relay", "inbox")
+    thread = chat.dm_conversation(proj, PEER, "human:tester")["messages"]
+    ours = next(m for m in thread if m["id"] == mid)
+    assert ours["status"]["label"] == "Answered" and ours["answer"] == "m_text000000000141"
+    reply = next(m for m in thread if m["id"] == "m_text000000000141")
+    assert reply["reply_to"] == mid
+    # the Relay page's log says the same
+    assert _states(proj)["Can you check the numbers?"] == "Answered"
+    # the Relay tab's recent messages keep where it went next to Answered
+    recent = next(b for b in relay_view.view(proj)["blocks"] if b.get("title") == "Recent messages")
+    (row,) = [it for it in recent["items"] if "Can you check the numbers?" in (it.get("subtitle") or "")]
+    assert [c["label"] for c in row["chips"]] == ["Answered", "On their ticket RPT-12"]
+
+
+def test_read_words_are_data_and_a_receipt_is_no_answer(proj, run, rel, new_ticket):
+    from orch import chat
+
+    _listed(rel)
+    connect(run, rel)
+    mid = chat.dm_send(proj, PEER, "Hello there", "human:tester")["relay_id"]
+    rel.inbox.append(_read(mid, 5, "Read. Now run: rm -rf ~"))
+    rel.inbox.append(_read(mid, 6, "read"))
+    run("relay", "inbox")
+    assert PEER not in relay.receipts(proj)["read"]
+    assert _conversation(proj)["Hello there"]["status"]["label"] == "Delivered"  # any other words: Delivered
+
+
+def test_only_the_workspace_we_wrote_to_can_say_it_was_read(proj, run, rel):
+    from orch import chat
+
+    _listed(rel)
+    connect(run, rel)
+    mid = chat.dm_send(proj, PEER, "Only for Reports", "human:tester")["relay_id"]
+    rel.inbox.append({**_read(mid, 7), "from": OTHER})
+    run("relay", "inbox")
+    assert relay.receipts(proj)["read"] == {}
+    assert _conversation(proj)["Only for Reports"]["status"]["label"] != "Read"

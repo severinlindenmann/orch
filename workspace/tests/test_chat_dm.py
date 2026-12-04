@@ -1073,3 +1073,92 @@ def test_contact_both_ways_only_when_the_admin_lets_texts_go_both_ways(dm, monke
             row["accepts_from"] = af
         monkeypatch.setattr(relay, "_read_dir", lambda root, d={"workspaces": [row]}: d)
         assert chat.contacts(root)[0]["both_ways"] is want, (cs, af)
+
+
+# ---------------------------------------------------------------- ORCH-3017: the other side hears "Read"
+
+
+def _told(monkeypatch) -> list[dict]:
+    """What tell_read put on the wire: one ordinary text per Read (relay-api.md "Receipts")."""
+    sent: list[dict] = []
+    monkeypatch.setattr(
+        relay,
+        "_message",
+        lambda root, to, type_, body, ticket=None, reply_to=None, *a, **k: (
+            sent.append({"to": to, "type": type_, "body": body, "ticket": ticket, "reply_to": reply_to})
+            or {"id": "m_read000000000001", "sent": True}
+        ),
+    )
+    return sent
+
+
+def test_reading_the_conversation_tells_the_other_workspace_once(dm, monkeypatch):
+    root, _ = dm
+    sent = _told(monkeypatch)
+    _inbound(root, 1)
+    _inbound(root, 2)
+    chat.dm_sync(root, WS)
+    chat.dm_mark_read(root, WS)
+    (r,) = sent
+    assert r["to"] == WS and r["type"] == "text" and r["ticket"] is None
+    assert r["reply_to"] == "m_in00000000000002"  # the newest of theirs: a mark, not one per message
+    assert {k: v for k, v in r["body"].items() if k != "day"} == {
+        "text": "Read",
+        "update": {"kind": "ack"},
+        "general": True,
+    }  # no content goes back
+    chat.dm_mark_read(root, WS)  # opened again, nothing new: nothing more goes out
+    assert len(sent) == 1
+    assert chat._dm_read(root, WS)["told"] == "m_in00000000000002"
+
+
+def test_a_status_note_is_never_marked_read_and_writing_counts_as_reading(dm, monkeypatch):
+    root, _ = dm
+    sent = _told(monkeypatch)
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: {"id": "m_relay00000000000", "sent": True})
+    _inbound(root, 1)
+    note = {"text": "Run 2 still refuses src/auth.rs.", "update": {"kind": "note", "title": "Publish check"}}
+    net.write_json(
+        root / ".orch/inbox/m_note.json",
+        {"id": MID, "type": "text", "from": WS, "body": note, "created_at": "2026-11-09T10:00:01Z"},
+        True,
+    )
+    chat.dm_sync(root, WS)
+    assert [m.get("update") for m in chat._dm_read(root, WS)["messages"]] == [None, True]
+    chat.dm_mark_read(root, WS)
+    assert [r["reply_to"] for r in sent] == ["m_in00000000000001"]  # their message, never the note
+    _inbound(root, 3)
+    chat.dm_sync(root, WS)
+    chat.dm_send(root, WS, "Thanks")  # whoever writes has read what came before
+    assert [r["reply_to"] for r in sent] == ["m_in00000000000001", "m_in00000000000003"]
+
+
+def test_a_read_that_cannot_go_out_never_stops_reading(dm, monkeypatch):
+    root, _ = dm
+
+    def refuse(*a, **k):
+        raise Refused("Reports does not take messages from you.")
+
+    monkeypatch.setattr(relay, "_message", refuse)
+    _inbound(root, 1)
+    chat.dm_sync(root, WS)
+    assert chat.dm_mark_read(root, WS)["read"] == "m_in00000000000001"
+    assert chat.contacts(root)[0]["unread"] == 0
+
+
+def test_an_imported_reply_keeps_what_it_answers(dm):
+    root, _ = dm
+    net.write_json(
+        root / ".orch/inbox/m_in9.json",
+        {
+            "id": "m_in00000000000009",
+            "type": "text",
+            "from": WS,
+            "body": {"text": "Yes"},
+            "reply_to": "m_ours000000000001",
+            "created_at": "2026-11-09T10:00:00Z",
+        },
+        True,
+    )
+    (m,) = chat.dm_sync(root, WS)["messages"]
+    assert m["reply_to"] == "m_ours000000000001"

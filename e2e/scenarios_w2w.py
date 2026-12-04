@@ -135,6 +135,14 @@ def _state(item: dict) -> str:
     return (item.get("status") or {}).get("label") or item.get("note") or ""
 
 
+def _went(item: dict) -> str:
+    """Where a sent message went: its state, or under Read / Answered (ORCH-3017) the Delivered line."""
+    st = _state(item)
+    if st in ("Read", "Answered"):
+        return next((d.get("value") or st for d in item.get("detail") or [] if d.get("label") == "Delivered"), st)
+    return st
+
+
 def _hand_over(n: Net, ticket: str, title: str, *checks: str, word: str = "Allow this task") -> tuple[str, dict]:
     """Management's helper hands a task to Fernscout from `ticket`; Fernscout's person allows it when asked;
     Fernscout's helper works it. Returns (hand-over message id, Fernscout's ticket)."""
@@ -186,7 +194,7 @@ def flow_a(e):
     th = n.thread(M, F)
     mine = [m for m in th if m["id"] == mid]
     back = [m for m in th if str(m.get("text", "")).startswith("Answer from Fernscout") and "A1 Hello" in m["text"]]
-    check(mine and _state(mine[0]).startswith(PASSED_ON), f"Management does not see what happened to {mid}: {mine}")
+    check(mine and _went(mine[0]).startswith(PASSED_ON), f"Management does not see what happened to {mid}: {mine}")
     check(len(back) == 1 and th.index(back[0]) > th.index(mine[0]),
           f"the answer is not in the same conversation, below the message: {[m.get('text') for m in th]}")
     check(any("Answer from Fernscout" in h for h in _hist(n.ticket(M, t))),
@@ -205,7 +213,7 @@ def flow_a(e):
     run = [ln for ln in n.log(F, "prompt") if f2 in ln and "Answer from Management" in ln]
     check(run, f"the helper of {f2} did not get Management's answer in its session")
     row = [m for m in n.thread(F, M) if m["id"] == q]
-    check(row and _state(row[0]).startswith(PASSED_ON), f"Fernscout does not see where {q} went: {row}")
+    check(row and _went(row[0]).startswith(PASSED_ON), f"Fernscout does not see where {q} went: {row}")
 
     # a file
     f = e.ws(M) / "a-plan.md"
@@ -486,7 +494,7 @@ def flow_f(e):
     got = [m.get("text") for m in n.thread(F, M) if str(m.get("text", "")).startswith("F1 offline message")]
     check(got == [f"F1 offline message {k}" for k in (1, 2, 3)], f"after Fernscout came back: {got}")
     n.tick(M)
-    rows = {m["id"]: _state(m) for m in n.thread(M, F)}
+    rows = {m["id"]: _went(m) for m in n.thread(M, F)}
     check(all(str(rows.get(x)).startswith(PASSED_ON) for x in ids), f"Management does not see where they went: {[rows.get(x) for x in ids]}")
 
     # 2. the relay is down
@@ -611,8 +619,11 @@ def flow_g(e):
                for k in range(1, len(th)) if stamps[k] < stamps[k - 1]]
         check(not bad, f"{name}'s conversation is not in time order: {bad}")
     by = {m["id"]: m for m in mth}
-    check(_state(by[m1]).startswith(PASSED_ON), f"G1 at Management: {by[m1]}")
-    check(_state(by[m2]).startswith(PASSED_ON), f"G2 (file) at Management: {by[m2]}")
+    check(_went(by[m1]).startswith(PASSED_ON), f"G1 at Management: {by[m1]}")
+    check(_went(by[m2]).startswith(PASSED_ON), f"G2 (file) at Management: {by[m2]}")
+    g1 = [m["id"] for m in mth if str(m.get("text", "")).startswith("Answer from Fernscout") and "G1 the first" in m["text"]]
+    check(_state(by[m1]) != "Answered" or by[m1].get("answer") in g1,
+          f"G1 at Management says Answered but does not link the answer {g1}: {by[m1]}")
     check(_state(by[m3]) == "Finished", f"G3 (hand-over) at Management: {by[m3]}")
     back = [m for m in mth if (m.get("file") or {}).get("name") == "result.md" and m.get("at") >= by[m3]["at"]]
     check(back and _state(back[-1]).startswith("Picked up"), f"the result file is not in Management's conversation with where it went: {back}")

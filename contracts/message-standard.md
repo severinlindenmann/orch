@@ -465,6 +465,7 @@ phone + v1 workspace, group with both).
 | `start` | command start_ticket |
 | `allow` | v2 sides send a message decision (+ state grant for Always); an arriving v1 `allow` reads as state item allowed |
 | hand-over receipts and results (Delivered, Declined, Finished, Not started) | Delivered: no state change; Declined: state item refused; Finished / Not started: state item finished / failed (after allowed and started) |
+| workspace dm receipt `Read` (ORCH-3017, relay-api.md "Receipts between workspaces") and a reply's `reply_to` | `Read` → state read of the dm chat (reader `human:workspace`); a reply → state item answered on the message it names |
 | `control` (mobile mode off) | unchanged relay control, not a chat item |
 | `refresh-hint` | unchanged, relay only |
 | `webhook` | message note with `via.by: webhook` (payload in `body`) |
