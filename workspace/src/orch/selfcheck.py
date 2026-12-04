@@ -37,6 +37,8 @@ def run_orch(argv: list[str], root: Path) -> tuple[int, str]:
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # orch and its add-ons print UTF-8, whatever the code page (ORCH-2968)
+            errors="replace",
             timeout=TIMEOUT,
             env={**os.environ, "NO_COLOR": "1"},
         )

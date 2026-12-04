@@ -2135,7 +2135,7 @@ def run_setup(root: Path, names) -> list[str]:
             continue
         again = " ".join(["orch", name, *args])
         print(f"Getting {name} ready ({again}) ...", file=sys.stderr, flush=True)
-        env = {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()}
+        env = _child_env(root, name)
         try:
             r = subprocess.run(  # noqa: S603 - our own interpreter and the add-on's module
                 [sys.executable, "-P", "-m", m["run"], *args],
@@ -2304,6 +2304,20 @@ def orch_bin() -> str:
     return shutil.which("orch") or "orch"
 
 
+def _child_env(root: Path, name: str) -> dict[str, str]:
+    """The environment of an add-on's process. PYTHONIOENCODING=utf-8: on Windows a piped stdout otherwise
+    takes the code page (cp1252), and an add-on printing JSON with ensure_ascii=False then dies on the first
+    character outside it (a lesson with an arrow: exit 1, page and self-check fail; ORCH-2968). orch's own
+    output is UTF-8 too (cli.main), so readers decode one encoding."""
+    return {
+        **os.environ,
+        "ORCH_ADDON": name,
+        "ORCH_ROOT": str(root),
+        "ORCH_BIN": orch_bin(),
+        "PYTHONIOENCODING": "utf-8",
+    }
+
+
 def dispatch(root: Path, name: str, argv: list[str]) -> int:
     """`orch <name> <args>`: refused unless active here, then `python -m <run> <args>` in a subprocess."""
     from orch import service_guard
@@ -2314,7 +2328,7 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     m = discover().get(name)
     if m is None:
         raise Refused(f"The {name} add-on is turned on here but is not installed. Run: orch addon add {name}")
-    env = {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()}
+    env = _child_env(root, name)
     # -P: the folder we run in is never put on the import path (a planted module there cannot take over)
     cmd = [sys.executable, "-P", "-m", m["run"], *argv]
     verb = argv[1] if argv[:1] == ["act"] and len(argv) > 1 else None
