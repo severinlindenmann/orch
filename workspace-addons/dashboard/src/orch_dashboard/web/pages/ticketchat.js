@@ -39,27 +39,9 @@ function tcRow(r) {
       last ? chatText('small', 'chat-row-preview', last) : null),
     h('span', {className:'chat-row-time'}, tcWhen(r.last_at), unread ? h('span', {className:'count', 'aria-label':unread + ' unread'}, unread) : null));
 }
-// The list: your helper on top, then "Tickets", then the workspace chats chat.js draws.
-const tcListWithoutTickets = chatList;
-chatList = function () {
-  const aside = tcListWithoutTickets(), rows = tcRows();
-  if (!rows.length) return aside;
-  const query = chatUi.search.toLowerCase(), drawn = rows.map(tcRow);
-  drawn.forEach(row => { row.hidden = !row.textContent.toLowerCase().includes(query); });
-  const after = aside.querySelector('.chat-list-rule');
-  const heading = drawn.some(row => !row.hidden) ? h('h2', {'data-key':'ticket-chats-heading'}, 'Tickets') : null;
-  if (tcId(chatUi.open)) aside.querySelectorAll('.chat-list-row[aria-current]').forEach(row => row.removeAttribute('aria-current'));
-  tcInsertAfter(aside, after, fragment(heading, ...drawn));
-  // chat.js said "No chats match." looking only at its own rows
-  if (drawn.some(row => !row.hidden)) aside.querySelector(':scope > p.chat-muted:last-child')?.remove();
-  return aside;
-};
-// After the rule under your helper (a real page: insertBefore; the tests' small tree: its children list).
-function tcInsertAfter(aside, after, node) {
-  if (aside.insertBefore && after) return aside.insertBefore(node, after.nextSibling);
-  const list = aside.children, i = after ? list.indexOf(after) : -1;
-  list.splice(i + 1, 0, node);
-}
+// The list (ORCH-3018): the ticket chats join chat.js's one list, mixed with the other chats by their last message.
+const tcMoreWithoutTickets = chatMoreRows;
+chatMoreRows = () => [...tcMoreWithoutTickets(), ...tcRows().map(r => ({at:Date.parse(r.last_at) || 0, row:tcRow(r)}))];
 const tcRichWithoutTickets = chatRich;
 chatRich = () => tcRichWithoutTickets() || tcRows().length > 0 || tcId(chatUi.open);
 const tcBadgeWithoutTickets = chatBadge;

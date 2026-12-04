@@ -178,10 +178,10 @@ function chatDmRow(c) {
     h('span', {className:'chat-row-time'}, chatWhen(last?.shown_at || last?.at || c.last_at), unread ? h('span', {className:'count', 'aria-label':unread + ' unread'}, unread) : null));
 }
 const chatGroupTime = g => Date.parse(g.last_at || g.finished || g.started) || 0;
-// Other workspaces keep their place above the groups while the contacts load (or fail), instead of appearing later.
+// While the workspace chats load (or fail): a loading line under the list; they join it by time once loaded.
 function chatDmPending() {
   if (snapshot || chatDm.loaded) return null;
-  return h('div', {className:'chat-dm-pending', 'data-key':'dm-pending'}, h('h2', {}, 'Workspaces'),
+  return h('div', {className:'chat-dm-pending', 'data-key':'dm-pending'},
     chatDm.error ? chatButton('Could not load · Try again', 'retry-dm') : chatSkeleton());
 }
 // The master loading shape (rows) where the dashboard's skeleton exists; the plain line when this file runs alone.
@@ -189,25 +189,30 @@ const chatSkeleton = () => typeof skeletonFor === 'function' ? skeletonFor('sect
 // The master empty state (UI.state) with its one next step; a plain line when the kit is not loaded.
 const chatEmpty = (title, text) => typeof stateNote === 'function' ? stateNote(title, text) : chatText('p', 'chat-muted', title);
 // The list (option A of lane chat-messenger): "Chats" with New chat, search, your helper pinned on top with its status
-// dot, then Tickets (pages/ticketchat.js), Workspaces, Groups and Finished groups; each row with two preview lines.
+// dot, then every other chat in one list newest first (ORCH-3018), then Finished groups; each row with two preview lines.
 function chatList() {
   // Newest group first, so an old group never sits above a fresh one.
   const byTime = (a, b) => chatGroupTime(b) - chatGroupTime(a), query = chatUi.search.toLowerCase();
   const groups = chatGroups().filter(g => !chatFinished(g)).sort(byTime), finished = chatGroups().filter(chatFinished).sort(byTime);
   const dms = chatDm.contacts.filter(c => c.count > 0 || chatCount(c.unread) || chatDmMessages(c.ws).length || chatUi.open === c.ws)
     .sort((a, b) => (Date.parse(b.last_at) || 0) - (Date.parse(a.last_at) || 0));
-  const helperRow = chatListRow(null), dmRows = dms.map(chatDmRow), groupRows = groups.map(chatListRow), doneRows = finished.map(chatListRow);
-  const rows = [helperRow, ...dmRows, ...groupRows, ...doneRows];
+  // One list, newest first, like a messenger (ORCH-3018): workspace chats, groups and (pages/ticketchat.js) ticket
+  // chats mixed by their last message; your helper stays pinned on top, finished groups stay apart at the end.
+  const live = [...dms.map(c => ({at:Date.parse(c.last_at) || 0, row:chatDmRow(c)})), ...groups.map(g => ({at:chatGroupTime(g), row:chatListRow(g)})),
+    ...chatMoreRows()].map((x, n) => [x, n]).sort((a, b) => (b[0].at - a[0].at) || (a[1] - b[1])).map(([x]) => x.row);
+  const helperRow = chatListRow(null), doneRows = finished.map(chatListRow);
+  const rows = [helperRow, ...live, ...doneRows];
   rows.forEach(row => { row.hidden = !row.textContent.toLowerCase().includes(query); });
   const heading = (text, list) => list.length && list.some(row => !row.hidden) ? h('h2', {}, text) : null;
   return h('aside', {className:'chat-list', 'aria-label':'Chat', 'data-key':'chat-list'},
     h('div', {className:'chat-list-head'}, h('h1', {className:'chat-list-title', 'data-key':'chat-list-title'}, 'Chat'),
       snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-chat-action':'contacts', 'data-key':'new-chat'}, iconEl('plus'), 'New chat')),
     chatSearch(), helperRow, h('hr', {className:'chat-list-rule'}),
-    heading('Workspaces', dmRows), dmRows, dmRows.length ? null : chatDmPending(), heading('Groups', groupRows), groupRows,
-    heading('Finished groups', doneRows), doneRows,
+    live, dms.length ? null : chatDmPending(), heading('Finished groups', doneRows), doneRows,
     rows.every(row => row.hidden) ? chatText('p', 'chat-muted', 'No chats match.') : null);
 }
+// More rows for the one list, each {at: time in ms, row}: pages/ticketchat.js adds the ticket chats.
+let chatMoreRows = () => [];
 // The grouped list shows only when there is something besides the helper chat (a live group or a workspace chat); an open
 // group or workspace chat (a deep link) always keeps it, so nothing becomes unreachable.
 // let: pages/ticketchat.js adds the ticket chats

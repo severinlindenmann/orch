@@ -235,3 +235,27 @@ def mark_read(
         d[r] = mine
         net.write_json(_reads_path(root), d)
     return {"ticket": t["id"], "key": t.get("key") or t["id"], "reader": r, "read_at": mine[t["id"]]["at"]}
+
+
+def mark_acted(root: Path, ref: str, *, at: str | None = None, line_id: str | None = None) -> int:
+    """The person acted in the ticket's chat (answered its question, wrote a line; ORCH-3018): their chat counts
+    as read up to that point, here and on every phone (chatstate sends the grown mark). Lines written after it
+    stay unread. `line_id`: up to and with that chat line; else up to `at` (a question's asked_at). Returns the
+    lines read by it (0: nothing moved). Never raises: an answer or a line never fails over a read mark."""
+    try:
+        from orch import chatstate
+
+        t = tickets.load(root, tickets.resolve(root, ref))
+        if tickets.is_hidden(t):
+            return 0
+        lines = _chat_lines(root, t)
+        if line_id is not None:
+            up = next((i + 1 for i, e in enumerate(lines) if e.get("id") == line_id), 0)
+        else:
+            when = _when(at) if at else None
+            up = sum(1 for e in lines if when is not None and _when(e["at"]) <= when)
+        if up:
+            mark_read(root, t["id"], chatstate.READER, up_to=up)
+        return up
+    except Exception:  # noqa: BLE001 - a read mark is a convenience, never a reason to fail the action
+        return 0
