@@ -223,7 +223,10 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   and a path of letter pieces stay no value. A bracket or quote inside the first word does not make it code: a piece
   between them with letters and digits mixed (a generated password with a brace inside) is a value; only a closed
   call or index with a plain name in front (`gid('ORCH-300')`, `Vec<u8>`) stays code, and after a password word
-  nothing else with such a mark does. Comments are read by the
+  nothing else with such a mark does. ORCH-2571: a first word that reads like a generated password (10 or more
+  characters, three or more kinds of symbol, letters and digits that change case or kind at random, no plain word
+  or number inside) is a value after every label, so `token: <16 generated characters> from the vault` is refused;
+  a value written right after an empty pair of quotes is judged as the value it is. Comments are read by the
   same rule, so one that names keys passes. ORCH-2518: `$(command)`, `$name`, `{token}`, an angle placeholder with
   more in it (`<base64(user:password)>`; not a random-looking word in brackets) and a cut example (`eyJ...`) are
   references or placeholders too; a `${X:-default}` whose default is letters only with a test word in it (`gps-test`,
@@ -232,8 +235,10 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   decides also when more words follow (ORCH-2531: `curl -H "Authorization: Reader <token>" x` is refused).
   ORCH-2559: words after `pass:` are a test result only after `PASS` in capitals or after other words on the line
   (`One pass: clean up by path`); a `pass:` or `Pass:` that starts its line is read as `password:` is, so
-  `pass: <word> for root` is refused. A doc comment line of a code
-  file (`///`, `//!`, `/** ... */`) is documentation: only the token patterns and the stored-key check read it.
+  `pass: <word> for root` is refused; after `PASS` in capitals a closed call, index or generic stays a test
+  result (`PASS: foo() works`). A doc comment line of a code
+  file (`///`, `//!`, a closed `/** ... */`) is documentation: only the token patterns and the stored-key check
+  read it; a `/**` that is never closed is no comment.
   In program code only a literal counts. A text that quotes program code
   is read as the code file would be, in four narrow places: the parameters of a named function on its line
   (`fn mac(secret: &[u8])`), a value that is a type (`&[u8]`, `Option<String>`, `[u8; 32]`, `auth::Token`), a call
