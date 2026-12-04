@@ -2,6 +2,7 @@
 ticket with a copy of each project inside, handed over by pull request (orch never merges it back), removed
 only when nothing in it would be lost."""
 
+import json
 import os
 import subprocess
 import time
@@ -60,13 +61,31 @@ def ws(proj, new_ticket):
 
 
 def _route(root, ticket):
+    """The copy folder as orch made it at a start before ORCH-3008 (a copy of every project, the workspace's
+    other entries linked in): tickets that have one keep it, and the cleanup rules below still hold for it.
+    A start now works in the workspace folder (see the ORCH-3008 tests at the end)."""
+    with worktrees._scoped(root), worktrees.start_lock(root):
+        ent = (worktrees.registry(root).get(ticket) or {}).get("paths")
+        if ent:
+            entry = ent[0]
+        else:
+            entry, why = worktrees._create(root, ticket)
+            if entry is None:
+                return root, [why]
+    notes = worktrees._prepare_files(root, entry)
+    for e in worktrees.registry(root)[ticket]["paths"]:
+        worktrees._record_on_ticket(root, ticket, e)
+    return worktrees.work_dir(entry), notes
+
+
+def _start(root, ticket):
     folder, notes, after = worktrees.route(root, ticket)
     for step in after:
         notes = notes + step()
     return folder, notes
 
 
-def test_each_project_gets_its_copy_in_one_folder_and_the_agent_starts_there(ws):
+def test_each_project_gets_its_copy_in_one_folder(ws):
     t = ws.tids[0]
     folder, notes = _route(ws, t)
     want = worktrees.path_for(addons.workspace_id(ws), t)
@@ -369,3 +388,145 @@ def test_a_workspace_that_is_a_git_project_never_gets_project_copies(proj, new_t
     _project(proj / "inner", "i\n")
     assert worktrees.create(proj, t) is None
     assert worktrees.count(proj) == 0
+
+
+# ---------------------------------------------------------------- ORCH-3008: start in the workspace folder
+
+
+def test_a_start_works_in_the_workspace_and_makes_only_the_empty_copy_folder(ws):
+    """Pilatus, 4 Dec: the helper worked in ~/.orch-work/... and wrote work/ files through a link into the
+    workspace, so Claude Code asked before every file. Now it works in the workspace folder itself."""
+    t = ws.tids[0]
+    folder, notes = _start(ws, t)
+    group = worktrees.path_for(addons.workspace_id(ws), t)
+    assert folder == ws and notes == []
+    assert group.is_dir() and list(group.iterdir()) == []  # no project copy, no links
+    assert worktrees.registry(ws).get(t) is None and worktrees.count(ws) == 0
+    assert worktrees.group_for(ws, t) == group
+    assert git(ws / "app", "worktree", "list").count("\n") == 0  # no worktree of any project
+    assert _start(ws, t)[0] == ws  # a second start: the same
+
+
+def test_the_tool_may_write_the_copy_folder_without_asking(ws):
+    t = ws.tids[0]
+    _start(ws, t)
+    group = worktrees.path_for(addons.workspace_id(ws), t)
+    argv = ["claude", "--permission-mode", "acceptEdits", "--", "go"]
+    out = runs.store_access(argv, "claude", ws, ws, t)
+    assert out[out.index("--add-dir") + 1] == str(group) and out[-2:] == ["--", "go"]
+    other = ws.tids[1]  # a ticket with no copy folder gets nothing extra
+    assert runs.store_access(list(argv), "claude", ws, ws, other) == argv
+
+
+def test_the_start_text_names_the_projects_and_the_copy_command(ws):
+    t = ws.tids[0]
+    assert runs.copies_plan(ws, t) == []
+    _start(ws, t)
+    text = runs.fresh_prompt(tickets.load(ws, t), [], ws)
+    assert "app, kit" in text and f"orch copy make {t} <project>" in text
+
+
+def test_copy_make_makes_one_project_copy_on_its_own_branch(ws):
+    t = ws.tids[0]
+    _start(ws, t)
+    group = worktrees.path_for(addons.workspace_id(ws), t)
+    folder, made, notes = worktrees.make_project_copy(ws, t, "app")
+    assert made and folder == group / "app" and notes == []
+    assert git(folder, "rev-parse", "--abbrev-ref", "HEAD") == f"orch/{t}"
+    assert (folder / "code.txt").read_text() == "app\n"
+    assert not os.path.lexists(group / "kit")  # only the project it changes
+    assert [e["project"] for e in worktrees.registry(ws)[t]["paths"]] == ["app"]
+    assert worktrees.is_orch_copy(folder)
+    assert worktrees.make_project_copy(ws, t, "app") == (folder, False, [])  # found, not made twice
+    assert [r["project"] for r in tickets.load(ws, t)["work"]["folders"]] == ["app"]
+    assert _start(ws, t)[0] == ws  # the next start still works in the workspace
+    with pytest.raises(worktrees.Refused, match="not one of"):
+        worktrees.make_project_copy(ws, t, "notes")
+    with pytest.raises(worktrees.Refused, match="no copy folder yet"):
+        worktrees.make_project_copy(ws, ws.tids[1], "app")
+    # closed with nothing to lose: the project copy and the copy folder go
+    tickets.set_status(ws, t, "dropped", "human:test")
+    worktrees.sweep(ws)
+    assert not os.path.lexists(group)
+
+
+def test_an_unused_copy_folder_goes_when_the_ticket_closes(ws):
+    t = ws.tids[0]
+    _start(ws, t)
+    group = worktrees.path_for(addons.workspace_id(ws), t)
+    worktrees.sweep(ws)
+    assert group.is_dir()  # an open ticket keeps it
+    tickets.set_status(ws, t, "dropped", "human:test")
+    worktrees.sweep(ws)
+    assert not os.path.lexists(group)
+
+
+def test_a_copy_folder_with_other_files_is_kept(ws):
+    t = ws.tids[0]
+    _start(ws, t)
+    group = worktrees.path_for(addons.workspace_id(ws), t)
+    (group / "mine.txt").write_text("x\n")
+    tickets.set_status(ws, t, "dropped", "human:test")
+    notes = worktrees.sweep(ws)
+    assert (group / "mine.txt").is_file() and any("other files" in n for n in notes)
+
+
+def test_copies_off_or_together_alone_make_nothing(ws):
+    t = ws.tids[0]
+    config.set_copies_mode(ws, "off")
+    assert _start(ws, t)[0] == ws and worktrees.group_for(ws, t) is None
+    assert runs.copies_plan(ws, t) == []
+    with pytest.raises(worktrees.Refused, match="turned off"):
+        worktrees.make_project_copy(ws, t, "app")
+    config.set_copies_mode(ws, "together")
+    assert _start(ws, t)[0] == ws and worktrees.group_for(ws, t) is None
+
+
+def test_a_linked_copy_folder_is_never_handed_to_the_tool(ws, tmp_path):
+    t = ws.tids[0]
+    _start(ws, t)
+    group = worktrees.path_for(addons.workspace_id(ws), t)
+    group.rmdir()
+    elsewhere = tmp_path.parent / f"{tmp_path.name}_elsewhere"
+    elsewhere.mkdir()
+    os.symlink(elsewhere, group)
+    assert worktrees.group_for(ws, t) is None
+    assert "--add-dir" not in runs.store_access(["claude", "--", "go"], "claude", ws, ws, t)
+    group.unlink()
+
+
+def test_a_ticket_with_an_old_copy_folder_now_starts_in_the_workspace(ws):
+    t = ws.tids[0]
+    old, _ = _route(ws, t)  # made before ORCH-3008: every project copied, the workspace linked in
+    assert _start(ws, t)[0] == ws
+    assert worktrees.group_for(ws, t) == old
+    assert worktrees.make_project_copy(ws, t, "kit") == (old / "kit", False, [])
+
+
+def test_orch_copy_make_prints_the_folder(ws, run):
+    t = ws.tids[0]
+    _start(ws, t)
+    rc, out, _ = run("copy", "make", t, "kit", "--json")
+    assert rc == 0, out
+    got = json.loads(out)
+    assert got["made"] is True and got["folder"] == str(
+        worktrees.path_for(addons.workspace_id(ws), t) / "kit"
+    )
+    rc, out, err = run("copy", "make", t, "nope")
+    assert rc == 2 and "not one of" in (out + err)
+
+
+def test_copy_make_keeps_the_limit_finds_a_copy_with_copies_off_and_runs_the_setup(ws, monkeypatch):
+    a, b = ws.tids
+    _start(ws, a)
+    _start(ws, b)
+    monkeypatch.setattr(config, "copies_max", lambda root: 1)
+    ran = []
+    monkeypatch.setattr(worktrees, "_setup", lambda root, t, e: ran.append(e["path"]) or ["set up"])
+    folder, made, notes = worktrees.make_project_copy(ws, a, "app")
+    assert made and notes == ["set up"] and ran == [str(folder)]  # the setup runs in the new project copy
+    with pytest.raises(worktrees.Refused, match="the most at once"):
+        worktrees.make_project_copy(ws, b, "app")
+    assert worktrees.make_project_copy(ws, a, "kit")[1]  # the same ticket's next project: same copy folder
+    config.set_copies_mode(ws, "off")
+    assert worktrees.make_project_copy(ws, a, "app") == (folder, False, [])  # its unfinished work is found
