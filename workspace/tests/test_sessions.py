@@ -209,9 +209,12 @@ def test_the_plain_terminal_runs_a_real_shell_in_the_workspace(proj):
 def test_the_plain_terminal_on_windows_is_powershell(monkeypatch, tmp_path):
     """ORCH-2503: on Windows the plain terminal runs PowerShell 7 when installed, else the Windows PowerShell
     every Windows has, else the command prompt; a Mac and Linux keep the person's login shell."""
-    found = {"pwsh": r"C:\Program Files\PowerShell\7\pwsh.exe"}
+    found = {"pwsh": str(tmp_path / "Program Files" / "PowerShell" / "7" / "pwsh.exe")}
     monkeypatch.setattr(shutil, "which", lambda name, *a, **k: found.get(name))
     assert sessions._windows_shell() == [found["pwsh"], "-NoLogo"]
+    monkeypatch.chdir(tmp_path)
+    found["pwsh"] = str(tmp_path / "pwsh.exe")  # one lying in the current folder is never run
+    assert sessions._windows_shell()[0] != found["pwsh"]
     found.clear()
     system = tmp_path / "Windows"
     ps = system / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"

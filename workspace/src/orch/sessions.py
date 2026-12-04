@@ -81,7 +81,8 @@ def _windows_shell() -> list[str]:
     import shutil
 
     found = shutil.which("pwsh")
-    if found:
+    # Windows may look in the current folder first: only an installed one, never a pwsh.exe lying there
+    if found and os.path.isabs(found) and Path(found).parent.resolve() != Path.cwd().resolve():
         return [found, "-NoLogo"]
     system = os.environ.get("SystemRoot") or r"C:\Windows"
     ps = os.path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
