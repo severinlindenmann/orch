@@ -132,3 +132,22 @@ without it. A v1 signed object never passes as v2 (it has no `schema`) and v2 si
 (`schema` is an unknown v1 field). A message that cannot be written in the strict form goes unsigned and is
 refused wherever "signed only" is on. Code: `msgtrust.seal_v2`, `relay.post_v2`, `relay/src/msgsig.rs`
 `relay_check_v2`, `signgate::check_v2`; tests: `relay/tests/signed_v2.rs`.
+
+**A workspace that receives one** (ORCH-2872) runs the receiver's column of the table above on it, in the same
+order and with the same codes and the same key rules (accepted, first contact, changed, withdrawn): envelope, key,
+signature, strict reading, `schema` and `id` (`bad_field`), signed `from` = the contact whose key verified, never
+itself, then `to`, freshness and replay. Three things differ from a v1 `msg`:
+
+- `to` is the receiving workspace. A `state` may also be a copy the relay fanned out (message-standard.md §12.1:
+  `to` is `person` or the chat id `c_…`); a state only changes what is shown. Every other kind with another `to`
+  is `wrong_to`.
+- Freshness is read from `created_at` (`YYYY-MM-DDThh:mm:ssZ`, else `bad_field`): more than 5 minutes ahead →
+  `future`, older than 30 days → `too_old`. A command's own `expires_at` is the receiving code's job.
+- The delivered message must equal the signed one in every field and type (`signed_mismatch`); only what the relay
+  adds on delivery may come on top (`envelope`, `via`, `seq`, `relay`). What goes on is the signed message plus
+  `via` and `seq`; `relay` is never taken from a signed message.
+
+A state the relay wrote itself (`relay`, no envelope) about another workspace's item is the relay's, not that
+workspace's unsigned message: it is never counted against that workspace. A held v2 command is dropped on Accept
+like a held `delegate` or `start`. Code: `msgtrust._check_v2`; tests: `workspace/tests/test_msgtrust.py`, e2e
+MSG-N.
