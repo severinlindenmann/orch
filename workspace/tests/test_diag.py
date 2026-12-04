@@ -364,3 +364,23 @@ def test_secret_straddling_the_cut_is_hidden(proj):
         diag.log("test.straddle2", root=proj, ticket="x" * (diag.STR_MAX - 5) + SECRET)
     raw = "".join(p.read_text() for p in (proj / ".orch" / "diag").iterdir())
     assert SECRET not in raw and SECRET[:10] not in raw
+
+
+def test_needs_records_a_timed_core_rows_span_when_slow(proj, monkeypatch):
+    """ORCH-2928: a slow `orch needs` in a report shows where it waits (span needs.core_rows with dur_ms)."""
+    from orch import needs
+
+    needs.needs(proj)
+    assert events(proj, "needs.core_rows") == []  # fast: no line, the per-process budget stays for the rest
+    monkeypatch.setattr(diag, "SLOW_MS", 0)
+    needs.needs(proj)
+    (e,) = events(proj, "needs.core_rows")
+    assert isinstance(e["dur_ms"], int)
+
+
+def test_span_under_min_ms_writes_nothing_but_an_error_always(proj):
+    with diag.span("test.fast", root=proj, min_ms=60_000):
+        pass
+    with pytest.raises(KeyError), diag.span("test.fastboom", root=proj, min_ms=60_000):
+        raise KeyError("x")
+    assert events(proj, "test.fast") == [] and events(proj, "test.fastboom")[0]["lvl"] == "error"

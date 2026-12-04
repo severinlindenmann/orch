@@ -697,7 +697,9 @@ def test_a_sign_in_card_offers_the_terminal_only_when_orch_can_check_it(tk, run,
     assert runcard.signin_blocked(Path(root), spec) is None  # codex has its own login check
     assert runcard.terminal_ok(Path(root), _q(root, tid, q["id"]))
     monkeypatch.setattr(runcard, "_tmux_here", lambda: False)
-    assert "no Focus terminal" in runcard.signin_blocked(Path(root), spec)
+    why = runcard.signin_blocked(Path(root), spec)
+    assert ("On Windows a card cannot start" if os.name == "nt" else "No Focus terminal") in why
+    assert "this computer" not in why.lower()  # R4.1a
     monkeypatch.setattr(runcard, "_tmux_here", lambda: True)
     npm = _card(run, tid, "npm login")  # no login check for npm: orch cannot tell when it worked
     assert "no login check" in runcard.signin_blocked(Path(root), _q(root, tid, npm["id"])["card"]["run"])

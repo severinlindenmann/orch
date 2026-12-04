@@ -951,7 +951,9 @@
   // The core says why on the run (no_live); words that fit from any computer, never "this computer" (R4.1a).
   // One line per reason core keeps on the run (runs.NO_LIVE, r-1128-1616-ws): Focus puts it above the helper's log.
   const NO_LIVE_WORDS = {
-    'windows': 'On Windows helpers work one step at a time, so there is no live terminal yet.',
+    // ORCH-2503: since ORCH-2483 Windows has a live terminal; only a Windows before 10 version 1809 (no pseudo
+    // console) and runs started before that still carry this reason.
+    'windows': 'This Windows has no live terminal (it needs Windows 10 version 1809 or later), so the helper works one step at a time.',
     'no-tmux': 'No live terminal because tmux is not installed; install it (on a Mac: brew install tmux) and start the helper again.',
     'agent': 'This tool works one step at a time, so it has no live terminal.',
     'api-key': 'A helper on an API key works one step at a time, so it has no live terminal.',
