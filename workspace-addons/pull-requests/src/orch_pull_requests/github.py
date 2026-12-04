@@ -17,6 +17,13 @@ MARK = "orch/merge-queue"
 # GitHub also answers 404 when the token cannot see the ref: only this 422 line means the branch is really gone
 GONE = ("reference does not exist",)
 RUNS_MOST = 1000  # GitHub's limit for a search of workflow runs by time
+# ORCH-2707: what gh's bucket would be for a check run's conclusion (gh reads only the status while a check
+# run is not "completed", so a result GitHub already gave is lost there)
+ENDED = {
+    "success": "pass", "skipped": "skipping", "neutral": "skipping", "cancelled": "cancel",
+    "failure": "fail", "timed_out": "fail", "action_required": "fail", "startup_failure": "fail",
+}  # fmt: skip
+LAG_MOST = 10  # at most this many extra reads per look at one pull request
 
 
 def _first_line(text: str) -> str:
@@ -70,16 +77,20 @@ class GitHub:
         """The pull request's own checks as the queue picks it (ORCH-1377): {"failed": [{name, link, state}],
         "pending": [name], "cancelled": [{name, link}]}; None when GitHub did not answer. gh exits 8 while some still run: still read.
         Only the checks that count (prstate.current, the page's rule too): a check of an older run of a workflow
-        whose newer run still goes is pending, never failed (#2411)."""
+        whose newer run still goes is pending, never failed (#2411). A check GitHub gave a result but still
+        shows as in progress counts by its result (_ended, ORCH-2707)."""
         from . import prstate
 
-        got = self._run("pr", "checks", url, "--json", "name,bucket,link,workflow,startedAt,state")
+        got = self._run(
+            "pr", "checks", url, "--json", "name,bucket,link,workflow,startedAt,completedAt,state"
+        )
         try:
             rows = json.loads(got.stdout or "")
         except ValueError:
             return None
         if not isinstance(rows, list):
             return None
+        rows = self._ended(rows)
         rows = prstate.current(
             [
                 {"workflow": r.get("workflow"), "name": r.get("name"), "run": prstate.run_of(r.get("link")),
@@ -106,6 +117,30 @@ class GitHub:
                 if b == "cancel"
             ],
         }
+
+    def _ended(self, rows: list) -> list:
+        """rows of `gh pr checks` with every job that has ended but still reads as running put right
+        (ORCH-2707). GitHub now and then leaves a check run at status in_progress after it set its conclusion
+        and end time (job 142502403849: "success", ended 1 Dec 08:27, in_progress days later). gh then says
+        "pending" and the pull request waited for hours as "its own checks are still running". Such a row is
+        known by its end time; its result is read from the check run itself (one read per row, LAG_MOST at
+        most). No result there, or no answer: the row stays pending."""
+        from .checks import JOB_URL
+
+        out, reads = [], 0
+        for r in rows:
+            m = JOB_URL.fullmatch(str(r.get("link") or "")) if isinstance(r, dict) else None
+            ended = (
+                isinstance(r, dict) and str(r.get("completedAt") or "")[:4] > "1999"
+            )  # gh: year 1 = not ended
+            if m and ended and r.get("bucket") == "pending" and reads < LAG_MOST:
+                reads += 1
+                got = self._json("api", f"repos/{m[1]}/check-runs/{m[3]}")
+                word = str(got.get("conclusion") or "").lower() if isinstance(got, dict) else ""
+                if word in ENDED and got.get("completed_at"):
+                    r = dict(r, bucket=ENDED[word], state=word.upper())
+            out.append(r)
+        return out
 
     def first_failure(self, link: str) -> str:
         """The first failing test a failed job's log names ('' when none or unreadable). Reads only."""

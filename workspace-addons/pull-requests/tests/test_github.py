@@ -72,6 +72,63 @@ def test_own_checks_read_while_some_still_run(monkeypatch):
     assert g.own_checks_failed(URL) is True
 
 
+def test_a_check_with_a_result_counts_as_ended_while_github_still_shows_it_running(monkeypatch):
+    """ORCH-2707: GitHub left ci/changes of #3693 at in_progress after it had set "success" and an end time;
+    gh called it pending and the pull request waited for hours. The result on the check run decides."""
+    job = "https://github.com/acme/app/actions/runs/1/job/{}"
+    row = {"bucket": "pending", "state": "IN_PROGRESS", "workflow": "ci", "startedAt": "2026-12-01T08:27:13Z"}
+    rows = [
+        dict(row, name="changes", link=job.format(11), completedAt="2026-12-01T08:27:22Z"),  # passed, shown running
+        dict(row, name="lint", link=job.format(12), completedAt="2026-12-01T08:28:00Z"),  # failed, shown running
+        dict(row, name="stopped", link=job.format(13), completedAt="2026-12-01T08:28:00Z"),
+        dict(row, name="tests", link=job.format(14), completedAt="0001-01-01T00:00:00Z"),  # really running
+        dict(row, name="no answer", link=job.format(15), completedAt="2026-12-01T08:28:00Z"),
+        dict(row, name="no result", link=job.format(16), completedAt="2026-12-01T08:28:00Z"),
+        dict(row, name="other app", link="https://ci.example.com/7", completedAt="2026-12-01T08:28:00Z"),
+        dict(row, name="docs", bucket="pass", state="SUCCESS", link=job.format(17),
+             completedAt="2026-12-01T08:28:00Z"),
+    ]  # fmt: skip
+    runs = {
+        "11": {"status": "in_progress", "conclusion": "success", "completed_at": "2026-12-01T08:27:22Z"},
+        "12": {"status": "in_progress", "conclusion": "failure", "completed_at": "2026-12-01T08:28:00Z"},
+        "13": {"status": "in_progress", "conclusion": "cancelled", "completed_at": "2026-12-01T08:28:00Z"},
+        "16": {"status": "in_progress", "conclusion": None, "completed_at": None},
+    }
+
+    def answer(a):
+        if a[0] == "pr":
+            return 8, json.dumps(rows)
+        got = runs.get(a[1].rsplit("/", 1)[-1])
+        return (0, json.dumps(got)) if got else (1, "")
+
+    g = gh(monkeypatch, answer)
+    got = g.own_checks(URL)
+    assert got == {
+        "failed": [{"name": "lint", "link": job.format(12), "state": "FAILURE"}],
+        "pending": ["tests", "no answer", "no result", "other app"],
+        "cancelled": [{"name": "stopped", "link": job.format(13)}],
+    }
+    # one read per row that has an end time and still reads as running; none for the others
+    assert [a[1] for a in g.calls if a[0] == "api"] == [
+        f"repos/acme/app/check-runs/{n}" for n in (11, 12, 13, 15, 16)
+    ]
+    rows[1:] = []  # only the passed one is left: nothing is pending, the queue takes the pull request
+    assert g.own_checks(URL) == {"failed": [], "pending": [], "cancelled": []}
+
+
+def test_a_look_at_one_pull_request_reads_few_lagging_checks(monkeypatch):
+    job = "https://github.com/acme/app/actions/runs/1/job/{}"
+    rows = [
+        {"name": f"c{i}", "bucket": "pending", "state": "IN_PROGRESS", "workflow": "ci", "link": job.format(i),
+         "startedAt": "2026-12-01T08:27:13Z", "completedAt": "2026-12-01T08:27:22Z"}
+        for i in range(1, 15)
+    ]  # fmt: skip
+    done = json.dumps({"conclusion": "success", "completed_at": "2026-12-01T08:27:22Z"})
+    g = gh(monkeypatch, lambda a: (8, json.dumps(rows)) if a[0] == "pr" else (0, done))
+    assert g.own_checks(URL)["pending"] == [f"c{i}" for i in range(11, 15)]  # the rest: the next look
+    assert sum(a[0] == "api" for a in g.calls) == github.LAG_MOST
+
+
 def test_first_failure_reads_the_failed_log_and_falls_back_to_the_whole_log(monkeypatch):
     def answer(a):
         if "--log-failed" in a:

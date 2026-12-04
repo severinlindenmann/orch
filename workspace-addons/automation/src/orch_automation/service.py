@@ -73,6 +73,27 @@ def only_one(root: Path, wanted: bool = True):
         yield got
 
 
+PASS_WAIT = 30.0  # a pass is short; one that could not have the lock in this time starts nothing
+BUSY = (
+    "Another automation pass is at work in this workspace, so this one started nothing. "
+    "Run it again in a moment: orch automation run --once"
+)
+
+
+@contextlib.contextmanager
+def one_pass(root: Path):
+    """ORCH-2722: one automation pass at a time per workspace. A single pass (`run --once`) holds no loop
+    lock, so it could run in the same moment as the background loop's pass: both saw the same released request
+    as not started yet and each started a helper for it (nightly 30 Nov: 3 helper runs of 2). Every pass, the
+    loop's and a single one, holds .orch/run/automation/pass.lock while it works, so the second pass reads
+    what the first one started. Yields False when the lock could not be had within PASS_WAIT seconds (the
+    caller starts nothing). The lock ends with its process."""
+    from orch.procs import file_lock
+
+    with file_lock(_dir(root) / "pass.lock", wait=PASS_WAIT) as got:
+        yield got
+
+
 def announce(root: Path) -> str | None:
     """In the background process: record who we are (only when started by `start`, which passed a nonce)."""
     nonce = os.environ.get(NONCE_ENV, "")

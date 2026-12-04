@@ -15,7 +15,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import orchcli, roles, scripts
+from . import orchcli, roles, scripts, service
 from .cron import fmt, is_due, last_due, next_after, parse, valid
 from .orchcli import tickets as read_tickets
 from .plain import daily_or_slower, workspace_tz, zone
@@ -1030,8 +1030,13 @@ class Scheduler:
                     (sleep or time.sleep)(OFF_RECHECK)  # not the wake event: a new arrival must not hurry it
                     continue
                 off = 0
-                now = datetime.now(UTC)
-                self.tick(now)
+                # ORCH-2722: one pass at a time per workspace, so a single pass next to the running loop
+                # never starts a second helper for what the other pass is starting right now
+                with service.one_pass(self.root) as free:
+                    if free:
+                        self.tick(datetime.now(UTC))
+                    elif once:  # the loop just takes its next turn
+                        print(service.BUSY, flush=True)
                 if once:
                     return
                 secs = min(self.cfg["interval"], 5) if self.watch else self.cfg["interval"]
