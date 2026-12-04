@@ -220,6 +220,10 @@ def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
     look at pull requests: never more background tasks than the budget, and never more add-ons asked at
     once than their pool, however many callers there are."""
     f = _Fakes(monkeypatch)
+    # each caller may wait the whole pull time for its add-on, not only the 0.6 s of an add-on with a saved
+    # answer: on a busy 4-core Windows runner the 200 callers took every slot only after their 0.6 s, so
+    # none asked "hello" and the bound below saw 0 asks (develop a405101d, ORCH-2963). Same limits as before.
+    monkeypatch.setattr(needs_mod, "FAST_BUDGET", needs_mod.PULL_TIMEOUT)
     manifests = {n: {"name": n, "run": f"orch_{n}", "needs": True} for n in ("hello", "late")}
     monkeypatch.setattr(needs_mod.addons, "active_manifests", lambda root: manifests)
     monkeypatch.setattr(needs_mod.addons, "orch_bin", lambda: "orch")
@@ -250,12 +254,36 @@ def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
     assert 1 <= tasks <= cap, f"{tasks} background tasks at once, the budget is {cap}:\n" + "\n".join(
         f.peak[True]
     )
-    assert 1 <= asks <= cap * procs.BG_ASK_TIMES, (
-        f"{asks} add-ons asked at once, {cap * procs.BG_ASK_TIMES} may be"
+    assert 1 <= asks <= procs.ask_pool(ws) <= cap * procs.BG_ASK_TIMES, (
+        f"{asks} add-ons asked at once, {procs.ask_pool(ws)} may be"
     )
     assert tasks + asks <= 36  # 200 callers, two add-ons each: never the 400 processes of release 52
     assert len(f.started) < 400
     assert any("--look-at-pulls" in a for a in f.started) and any("needs" in a for a in f.started)
+
+
+def test_the_asked_add_ons_never_outnumber_the_cores(ws, monkeypatch):
+    """ORCH-2929, a 2-core company laptop: `orch needs` started 7-9 Python children at once and each took
+    3-4 s instead of one. The pool of asked add-ons is as large as the cores (at least 2), never larger than
+    background_max times BG_ASK_TIMES; needs still answers for every add-on."""
+    cores = {"n": 2}
+    monkeypatch.setattr(procs, "_cores", lambda: cores["n"])
+    assert procs.ask_pool(ws) == 2
+    cores["n"] = 1
+    assert procs.ask_pool(ws) == 2  # never fewer than two
+    cores["n"] = 64
+    assert procs.ask_pool(ws) == procs.BG_MAX_DEFAULT * procs.BG_ASK_TIMES  # the power cap still bounds it
+    cores["n"] = 2
+    f = _Fakes(monkeypatch, pull_seconds=0.1)
+    names = [f"a{i}" for i in range(7)]
+    manifests = {n: {"name": n, "run": f"orch_{n}", "needs": True} for n in names}
+    monkeypatch.setattr(needs_mod.addons, "active_manifests", lambda root: manifests)
+    monkeypatch.setattr(needs_mod.addons, "orch_bin", lambda: "orch")
+    monkeypatch.setattr(needs_mod, "core_rows", lambda root: [])
+    needs_mod.needs(ws)  # first call: no saved answers, each add-on is waited for (in turns of two)
+    assert f.most[False] <= 2, "\n".join(f.peak[False])
+    assert sorted(a[-3] for a in f.started) == sorted(f"orch_{n}" for n in names)  # every add-on was asked
+    assert all(needs_mod._read_cache(ws, n) == [] for n in names)  # and answered in time
 
 
 # ---- 2. back off on a busy computer -------------------------------------------------------------------
@@ -291,7 +319,7 @@ def test_the_refresh_of_needs_is_light_and_not_held_back_by_the_load(ws, monkeyp
     assert needs_mod._spawn_refresh(ws, "hello") is True
     assert f.started[-1][-2:] == ["--refresh-addon", "hello"] and f.envs[-1][procs.BG_DEPTH] == "1"
     assert procs.bg_count(ws) == 4 and procs.bg_count(ws, "ask") == 1  # in the pool of the asked add-ons
-    pool = procs.bg_limits(ws)[0] * procs.BG_ASK_TIMES
+    pool = procs.ask_pool(ws)
     assert (
         sum(needs_mod._spawn_refresh(ws, f"a{i}") for i in range(pool + 5)) == pool - 1
     )  # bounded all the same
@@ -505,7 +533,9 @@ def test_doctor_names_the_limits_and_the_count(ws, run, monkeypatch):
 
 def test_one_needs_asks_all_its_addons_side_by_side_even_with_the_task_budget_used_up(ws, monkeypatch):
     """Seven add-ons answer needs. One `orch needs` asks them all at once and none waits behind orch's
-    background tasks, even when those hold their whole budget."""
+    background tasks, even when those hold their whole budget (a computer with enough cores: a small one
+    asks as many at once as it has cores, test_the_asked_add_ons_never_outnumber_the_cores)."""
+    monkeypatch.setattr(procs, "_cores", lambda: 8)
     f = _Fakes(monkeypatch, pull_seconds=0.2, job_seconds=3600)
     assert all(procs.background_start(ws, ["x"]) for _ in range(4)) and procs.bg_count(ws) == 4
     names = [f"a{i}" for i in range(7)]

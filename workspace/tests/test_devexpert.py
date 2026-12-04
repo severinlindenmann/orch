@@ -126,6 +126,20 @@ def test_duplicates_ignore_generated_titles_and_done():
     assert de.duplicates(tk) == [{"tickets": ["A-3", "A-4"], "similarity": 1.0}]
 
 
+def test_duplicates_skip_titles_that_name_different_ids():
+    sec = "Security review: pull request #%s Merge queue: #%s"
+    inv = "Investigate orch report %s (shared)"
+    tk = [
+        {"key": "S-1", "title": sec % (3861, 3846), "status": "ready"},
+        {"key": "S-2", "title": sec % (3860, 3849), "status": "open"},
+        {"key": "S-3", "title": inv % "r-1202-0933-t_l1na1h-2", "status": "waiting"},
+        {"key": "S-4", "title": inv % "r-1203-1231-lessons", "status": "review"},
+        {"key": "S-5", "title": sec % (3861, 3846), "status": "open"},
+    ]
+    # only the two tickets naming the same pull request stay a pair
+    assert de.duplicates(tk) == [{"tickets": ["S-1", "S-5"], "similarity": 1.0}]
+
+
 def test_waiting_cycle_uses_the_wait_ref_by_id_or_key():
     tk = [
         {"id": "t1", "key": "A-1", "status": "waiting", "waiting_on": {"kind": "ticket", "ref": "t2"}},
@@ -437,6 +451,21 @@ def test_a_workflow_scheduled_more_than_once_a_day_is_no_late_nightly():
     past = [_night("2026-11-27T01:04:00Z", 1), _night("2026-11-26T01:06:00Z", 2)]
     late = [_night("2026-11-28T08:10:00Z", 9), *past]  # a real nightly is still checked beside it
     assert [m["key"] for m in de.missed_nightlies([*hourly, *late], B, now)] == ["missed-ci"]
+
+
+def test_hourly_live_check_with_one_slot_a_day_is_no_late_nightly():
+    # ORCH-2962: GitHub delivered one hourly live-check slot a day, so no two scheduled runs were under 12 h
+    # apart and 19:35 read as "17 h 13 min after its usual time (02:22 UTC)"
+    now = datetime(2026, 12, 3, 20, 1, tzinfo=UTC)
+    sparse = [
+        _night(at, i, wf="live-check")
+        for i, at in enumerate(
+            ["2026-12-01T02:22:51Z", "2026-12-01T21:20:19Z", "2026-12-02T17:30:45Z", "2026-12-03T19:35:22Z"]
+        )
+    ]  # fmt: skip
+    assert de.missed_nightlies(sparse, B, now) == []
+    old = [_night("2026-12-01T02:22:51Z", 0, wf="live-check")]  # no run for 26 h is not looked at either
+    assert de.missed_nightlies(old, B, now) == []
 
 
 def test_a_missed_nightly_opens_one_top_ticket_and_each_new_night_is_a_line(proj, role, starts):

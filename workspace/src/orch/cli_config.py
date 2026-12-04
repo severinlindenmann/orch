@@ -532,7 +532,11 @@ def _config(args, root: Path) -> None:
             raise Refused("Choose on or off.")
         who = _actor(args)
         if args.value == "on" and not who.startswith("human:"):  # it starts paid helpers by itself
-            raise Refused("Only the owner turns this on: orch config set in their own terminal.")
+            # ORCH-2964: a plain question's "Turn it on" cannot be applied by the helper; a run card can
+            raise Refused(
+                "Only the owner turns this on. Ask them with a card they run in one click: "
+                'orch ask <ticket> "Turn on the dispatcher?" --run "orch config set workflow.dispatcher on"'
+            )
         value = config.set_dispatcher(root, args.value == "on", who)
         _out(
             args,

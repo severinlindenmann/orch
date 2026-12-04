@@ -53,7 +53,14 @@ fn help_and_version_print_and_never_start_a_server() {
     }
     let o = run(d.path(), &["--version"], &[]);
     assert_eq!(o.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&o.stdout).starts_with("orch-relay "));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout).trim(),
+        format!(
+            "orch-relay {} ({})",
+            env!("CARGO_PKG_VERSION"),
+            option_env!("ORCH_RELEASE").unwrap_or("dev")
+        )
+    );
     // Nothing was written: no data folder, no lock, no database.
     assert!(!d.path().join("data").exists());
 }

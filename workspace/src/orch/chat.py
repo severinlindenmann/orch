@@ -1165,6 +1165,11 @@ def can_of(flags) -> dict:
     }
 
 
+def _text_both_ways(row: dict) -> bool:
+    cs, af = row.get("can_send"), row.get("accepts_from")
+    return isinstance(cs, dict) and isinstance(af, dict) and cs.get("text") is True and af.get("text") is True
+
+
 def contacts(root: Path, by: str | None = None) -> list[dict]:
     _dm_person(by)
     return _contacts_list(root)
@@ -1194,6 +1199,8 @@ def _contacts_list(root: Path) -> list[dict]:
             "ws": ws,
             "name": relay.clean_untrusted(name if isinstance(name, str) else ws, 100),
             "can": can_of(row.get("can_send")),
+            # ORCH-2846: the admin lets texts go both ways, so it can be added to a ticket chat (no invite)
+            "both_ways": _text_both_ways(row),
         }
         if lk := _valid_look(row.get("look")):
             item["look"] = lk

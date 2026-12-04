@@ -201,6 +201,7 @@ async fn one_row_reaches_every_device_of_the_person_in_store_order() {
         assert_eq!(ids(&p1), sent[..2].to_vec());
         assert_eq!(p1["more"], true);
         assert_eq!(p1["items"][0]["workspace_name"], "Orch Dev");
+        assert_eq!(p1["items"][0]["from_name"], "Orch Dev");
         assert_eq!(p1["items"][0]["message"]["via"]["by"], "workspace");
         let p2 = feed(&t, d, &format!("?after={}", p1["next"].as_str().unwrap())).await;
         assert_eq!(ids(&p2), sent[2..].to_vec());
@@ -519,11 +520,12 @@ async fn a_command_decided_in_the_browser_reaches_both_workspaces() {
     cmd["command"]["params_sha256"] = sha.clone().into();
     let (s, v) = post(&t, &mgmt, &cmd).await;
     assert_eq!(s, 201, "{v}");
-    // the card shows on the target's devices
-    assert_eq!(
-        ids(&feed(&t, &browser, "").await),
-        vec![cmd["id"].as_str().unwrap().to_string()]
-    );
+    // the card shows on the target's devices, naming who asks (ORCH-2854) even when the sender is not on the
+    // device's list
+    let card = feed(&t, &browser, "").await;
+    assert_eq!(ids(&card), vec![cmd["id"].as_str().unwrap().to_string()]);
+    assert_eq!(card["items"][0]["workspace_name"], "Orch Dev");
+    assert_eq!(card["items"][0]["from_name"], "Management");
     let dec = |choice: &str, cid: &str| {
         v2(
             &browser.id,
@@ -549,6 +551,16 @@ async fn a_command_decided_in_the_browser_reaches_both_workspaces() {
     )
     .await;
     assert_eq!((s, v["error"].as_str()), (409, Some("already_decided")));
+    // a device's own write names no sender workspace
+    let all = feed(&t, &browser, "").await;
+    let mine: Vec<&Value> = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["message"]["from"] == browser.id.as_str())
+        .collect();
+    assert!(!mine.is_empty(), "{all}");
+    assert!(mine.iter().all(|i| i.get("from_name").is_none()), "{all}");
     // the relay's state goes to the owner (target) and the command's sender
     for w in [&a, &mgmt] {
         let inbox = t.inbox(w).await;

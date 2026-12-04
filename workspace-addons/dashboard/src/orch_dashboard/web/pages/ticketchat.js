@@ -406,13 +406,15 @@ chatGroups = () => {
 };
 
 // Who may still be added: the group's own list once it exists, else the connected workspaces chat.js read
-// (orch chat contacts); the relay is off or nothing is connected: no + Add at all.
+// (orch chat contacts); the relay is off or nothing is connected: no + Add at all. Both lists hold only the
+// workspaces the admin lets text this one both ways (ORCH-2846: the others are not offered, there is no invite).
+const tcTalks = c => c?.can?.chat && c?.both_ways === true;
 function tcAddable(t) {
   const g = tcGroupOf(t), held = new Set(tcActive(g).map(m => m.ws));
-  const list = g ? chatObjects(g.connectable) : chatDm.contacts.filter(c => c?.can?.chat).map(c => ({ws:c.ws, name:c.name, look:c.look}));
+  const list = g ? chatObjects(g.connectable) : chatDm.contacts.filter(tcTalks).map(c => ({ws:c.ws, name:c.name, look:c.look}));
   return list.filter(c => chatDmId(c.ws) && !held.has(c.ws));
 }
-const tcCanAdd = t => !snapshot && !!t && !['done', 'dropped'].includes(t.status) && !tcGroupOf(t)?.closed && (!!tcGroupOf(t) || chatDm.contacts.some(c => c?.can?.chat));
+const tcCanAdd = t => !snapshot && !!t && !['done', 'dropped'].includes(t.status) && !tcGroupOf(t)?.closed && (!!tcGroupOf(t) || chatDm.contacts.some(tcTalks));
 function tcContacts() { if (!snapshot && !chatDm.loaded && !chatDm.loading) chatDmLoad(true); }
 
 // Who changed the members (contract v2 added_by / removed_by): "you", or this workspace (its helper).
@@ -516,7 +518,7 @@ function tcAddDialog(t) {
     h('p', {'data-key':'ticket-chat-share-notice'}, 'They see this ticket and the earlier messages in this chat, including places, voice notes and file names.'),
     h('p', {className:'eyebrow'}, 'Workspaces'),
     rows.length ? h('div', {className:'stack', role:'group', 'aria-label':'Workspaces'}, rows)
-      : h('p', {className:'meta', 'data-key':'ticket-chat-add-none'}, 'No other workspace is connected to this one yet.'),
+      : h('p', {className:'meta', 'data-key':'ticket-chat-add-none'}, 'No other workspace can be added. Only workspaces the admin lets talk with this one show here.'),
     h('p', {className:'meta'}, 'You can remove a workspace later; what it already got stays with it.')), actions);
   d.showModal();
   d.querySelector('input[type=checkbox]')?.focus();

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -121,6 +122,23 @@ def _launch_urls(root: Path, rows: list[dict]) -> list[tuple[str, str]]:
     return out
 
 
+SERVER_DOC = "https://github.com/severinlindenmann/orch#keep-it-running-on-a-linux-server"
+
+
+def restart_hint(env=None, platform: str | None = None) -> str | None:
+    """ORCH-2919: on a Linux server what orch start runs is a plain background process, so nothing comes back
+    after a restart until someone signs in and runs orch start. Said once per start on Linux without a desktop
+    (no DISPLAY / WAYLAND_DISPLAY) or over ssh; never when systemd started it (INVOCATION_ID: set up
+    already)."""
+    env = os.environ if env is None else env
+    platform = sys.platform if platform is None else platform
+    if not platform.startswith("linux") or env.get("INVOCATION_ID"):
+        return None
+    if (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")) and not env.get("SSH_CONNECTION"):
+        return None  # a laptop or desktop: it starts again when the person signs in and runs orch
+    return f"After a restart of this server this does not start again by itself. To change that: {SERVER_DOC}"
+
+
 def _services_cmd(args, root: Path) -> None:
     if args.cmd == "restart":  # this workspace only: stop, then the same start as orch start (no page opened)
         if not (root / ".orch").is_dir():
@@ -159,6 +177,8 @@ def _services_cmd(args, root: Path) -> None:
             w = addons.name_width(r["addon"] for r in rows)
             print("\n".join(_service_line(r, w) for r in rows))
             print("Stop: orch stop")
+            if hint := restart_hint():
+                print(hint)
         if launch and not args.json:
             print("\n".join(f"launch {a}: {u}" for a, u in launch))
         row = next((r for r in rows if services.local_url(r.get("url"))), None)

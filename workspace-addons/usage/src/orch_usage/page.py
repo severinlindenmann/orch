@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import computer, gateway, routing, share, spread, store, switching, when
+from . import apikey, computer, gateway, routing, share, spread, store, switching, when
 from .store import PERIOD_WORDS
 
 HISTORY_DAYS = 30
@@ -344,6 +344,13 @@ def build(data: dict, root: Path) -> dict:
                 "check": checks.get(row["id"]),
                 "item": gateway.item(row["id"]),
             }
+        elif row["type"] == "api-key":  # ORCH-2747: an API credit's own key in this workspace (never the key)
+            accounts[-1]["key"] = {
+                "set": bool(row.get("keyname")),
+                "here": apikey.has_key(root, row),
+                "item": apikey.item(row["id"]),
+                "can": bool(row.get("keyname")) or bool(apikey.tool_for(root, row.get("provider") or "")),
+            }
         acc = accounts[-1]
         # ORCH-1468: one state per account across the page: a ready account Today skips for its limit says so here too
         # ORCH-1837: also the account in use (Today skipped ALTYCA for its limit while Subscriptions said In use now)
@@ -383,6 +390,14 @@ def build(data: dict, root: Path) -> dict:
         "providers": [{"id": p, "label": store.provider_words(p)} for p in store.PROVIDERS],
         # adding a model gateway (ORCH-2795): the dashboard's Save item and the revision it must match
         "gateway_new": {"item": gateway.item(None), "revision": gateway.revision(root)},
+        # adding an API credit with its own key (ORCH-2747): the providers a helper tool here can start on
+        "key_new": {
+            "item": apikey.item(None),
+            "revision": apikey.revision(root),
+            "providers": [{"id": p, "label": store.provider_words(p)} for p in apikey.providers(root)],
+        },
+        # ORCH-2746: subscriptions are the computer user's; API credits and helper tools belong to one workspace
+        "computer_wide": store.computer_wide(root),
         "history": history_rows(root),
         "share": share.view(root, data["accounts"]),
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)

@@ -21,7 +21,9 @@
    provider) waits while every subscription of that provider that is on is at its limit (same words, same warning).
 6. A model gateway account (gateway.py: an API credit with `gateway` and `tool`) can run a helper while its key is in
    this workspace's key store; the answer then names that key (`keyname`) and the core runs the tool through it.
-7. The account's rule may narrow the model (`model`: small = the small model only; first = small first, the big one
+7. An API credit with its own key (apikey.py, ORCH-2747: `keyname` and `tool`) works the same way: it can run a
+   helper while its key is in this workspace's key store, and the answer names that key.
+8. The account's rule may narrow the model (`model`: small = the small model only; first = small first, the big one
    once orch or the helper moved the ticket up). Never wider than orch's pick; a model a person set always wins.
 
 Only labels, numbers and times: never a key or login.
@@ -33,7 +35,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import computer, gateway, left, store, switching, when
+from . import apikey, computer, gateway, left, store, switching, when
 from .readers import cswap
 
 REVIEW_ROLES = ("reviewer", "checker", "challenger", "critic", "review", "challenge")
@@ -295,6 +297,8 @@ def decide(root: Path, req: dict, at: datetime | None = None, switch=switching._
             continue  # the tool for this start was chosen: an account of another tool cannot serve it
         if a.get("gateway") and not gateway.has_key(root, a):
             continue  # a model gateway set up in another workspace: its key is not in this one's key store
+        if a.get("keyname") and not apikey.has_key(root, a):
+            continue  # an API credit whose key is not in this workspace's key store
         usable.append(a)
     subs = _Subs(root, at)
     reasons: list[str] = []
@@ -355,6 +359,9 @@ def _go(
         out["keyname"] = a["gateway"]["keyname"]
         if not model and req.get("model") == "fable" and not (req.get("chosen") or {}).get("model"):
             out["model"] = "opus"  # the gateway names opus, sonnet and haiku
+        out["say"] = f"Runs on {a['label']} for {store.KIND_WORDS[kind]}."
+    elif a.get("keyname"):  # ORCH-2747: the start runs on this credit's own API key
+        out["keyname"] = a["keyname"]
         out["say"] = f"Runs on {a['label']} for {store.KIND_WORDS[kind]}."
     if sub is not None and not sub.use.active:
         word = store.KIND_WORDS[kind]

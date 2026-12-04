@@ -1,0 +1,69 @@
+name: playwright-chromium
+description: >-
+  Install the global Playwright CLI and its Chromium, with the browser download and, on GitHub's Ubuntu machines, the
+  Ubuntu packages Chromium needs both kept between runs. A slow Ubuntu mirror (35 MB at 61 kB/s, 9 min 32 s on
+  develop a405101d) used up the whole time of a passing click-through part and of a page-smoke part (ORCH-2963,
+  before that ORCH-2824): with the packages kept, apt only checks its lists and installs from the kept copies.
+inputs:
+  version:
+    description: Playwright version (npm) to install.
+    default: "1.64.1"
+runs:
+  using: composite
+  steps:
+    # the browser download (16-27 s) is kept between runs (ORCH-1118)
+    - uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ inputs.version }}-${{ runner.os }}
+    - shell: bash
+      run: npm install -g "playwright@${{ inputs.version }}"
+    # The Ubuntu packages, per image and week: a new week saves what apt fetched new since, and an older week's or
+    # image's copies are a fine start (apt fetches only what changed). ImageOS and ImageVersion are the runner's own
+    # variables, not in the env context of an expression: read them in the shell.
+    - id: key
+      if: runner.os == 'Linux' && runner.environment != 'self-hosted'
+      shell: bash
+      run: |
+        image="${ImageOS:-ubuntu}-${ImageVersion:-unknown}"
+        echo "prefix=playwright-debs-${{ inputs.version }}-${ImageOS:-ubuntu}-" >> "$GITHUB_OUTPUT"
+        echo "image=playwright-debs-${{ inputs.version }}-$image-" >> "$GITHUB_OUTPUT"
+        echo "key=playwright-debs-${{ inputs.version }}-$image-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+    - id: debs
+      if: steps.key.outcome == 'success'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/playwright-debs
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: |
+          ${{ steps.key.outputs.image }}
+          ${{ steps.key.outputs.prefix }}
+    - name: Install Chromium and its system packages
+      shell: bash
+      env:
+        DEBS: ${{ runner.temp }}/playwright-debs
+        WITH_DEPS: ${{ runner.os == 'Linux' && runner.environment != 'self-hosted' && '1' || '' }}
+      run: |
+        set -eu
+        if [ -z "$WITH_DEPS" ]; then
+          # the same 6-minute limit where GNU timeout is missing (this Mac's runner)
+          perl -e 'alarm shift; exec @ARGV or die "$!"' 360 playwright install chromium
+          exit 0
+        fi
+        mkdir -p "$DEBS"
+        # keep what apt downloads, so it can be saved for the next run
+        echo 'Binary::apt::APT::Keep-Downloaded-Packages "true"; APT::Keep-Downloaded-Packages "true";' \
+          | sudo tee /etc/apt/apt.conf.d/99orch-keep-debs >/dev/null
+        if compgen -G "$DEBS/*.deb" >/dev/null; then
+          sudo cp "$DEBS"/*.deb /var/cache/apt/archives/
+          echo "kept Ubuntu packages: $(ls "$DEBS" | wc -l)"
+        fi
+        # usually under 1 min; a stuck mirror fails here by name, not as a cancelled job
+        timeout 360 playwright install --with-deps chromium
+        cp /var/cache/apt/archives/*.deb "$DEBS"/ 2>/dev/null || true
+    - if: steps.debs.outcome == 'success' && steps.debs.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      continue-on-error: true  # two parts at once save the same key: the second one only warns
+      with:
+        path: ${{ runner.temp }}/playwright-debs
+        key: ${{ steps.key.outputs.key }}

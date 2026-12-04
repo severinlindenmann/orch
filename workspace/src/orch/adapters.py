@@ -976,3 +976,15 @@ def folder_switches() -> dict[str, dict]:
             ),
         }
     return out
+
+
+# ORCH-2950 (owner, 3 Dec): the security review helper runs on this tool with this model, named at the
+# start so the Usage add-on cannot move it to another tool.
+SECURITY_REVIEW_AGENT = "claude"
+SECURITY_REVIEW_MODEL = "opus"
+
+
+def security_review_agent(root: Path | None = None) -> str | None:
+    """The tool for a security review helper: SECURITY_REVIEW_AGENT when it is set up here, else None (the
+    workspace's usual tool)."""
+    return SECURITY_REVIEW_AGENT if SECURITY_REVIEW_AGENT in found_names(root) else None

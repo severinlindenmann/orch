@@ -128,6 +128,49 @@ def test_two_processes_where_one_is_wanted(ws):
     assert res["problems"] == ["proc-guard"] and "runs 2 times" in res["opened"][0]["title"]
 
 
+def test_a_process_can_be_an_add_ons_background_part(ws, monkeypatch):
+    """ORCH-2454: the subscription guard moved from a hand-made script (stopped 18 Nov) into an add-on's
+    background part, but the check still counted the script's command line and said "not running" for two
+    weeks. A process can now name the add-on: it counts as running while orch's own list of running add-ons
+    has it for this workspace (on Windows too, where no command line is read)."""
+    from orch import services
+
+    doctorpass.save_setup(
+        ws, {**SETUP, "processes": [{"name": "guard", "label": "Subscription guard", "addon": "demo-guard"}]}
+    )
+    assert doctorpass.setup(ws)["processes"] == [
+        {"name": "guard", "label": "Subscription guard", "addon": "demo-guard"}
+    ]
+    assert _pass(ws, procs=[], addons={"demo-guard": True})["problems"] == []
+    res = _pass(ws, procs=["/bin/sh /x/guard.sh"], addons={})
+    assert res["problems"] == ["proc-guard"]
+    assert _titles(ws) == ["Subscription guard is not running"]
+    note = tickets.load(ws, res["opened"][0]["ticket"])["note"]
+    assert "demo-guard" in note and "orch start" in note
+    # the real probe reads orch's list of running add-ons: only this workspace's entry counts
+    other = ws.parent / "other-ws"
+    rows = [{"workspace": str(other), "addon": "demo-guard", "pid": os.getpid()}]
+    monkeypatch.setattr(services, "running", lambda: rows)
+    probe = doctorpass.Probes(ws)
+    assert probe.addon_runs("demo-guard") is False
+    rows.append({"workspace": str(ws), "addon": "demo-guard", "pid": os.getpid()})
+    assert probe.addon_runs("demo-guard") is True and probe.addon_runs("other") is False
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"name": "g", "label": "G", "addon": "Bad Name"},
+        {"name": "g", "label": "G", "addon": "x", "match": "guard.sh"},
+        {"name": "g", "label": "G", "addon": "x", "count": 2},
+        {"name": "g", "label": "", "addon": "x"},
+    ],
+)
+def test_a_bad_add_on_process_is_refused(ws, bad):
+    with pytest.raises(doctorpass.Refused):
+        doctorpass.clean_setup({**SETUP, "processes": [bad]})
+
+
 def test_a_scripts_own_forked_shell_is_not_a_second_copy():
     rows = [
         "  100     1 /bin/zsh /x/guard.sh",
@@ -628,6 +671,22 @@ def test_the_pass_reads_repeats_from_the_real_tickets(ws):
     assert res["problems"] == [f"repeat-{t['id']}"]
     later = datetime(2026, 11, 17, 10, 10, tzinfo=UTC)  # before the planned time passed long: nothing
     assert doctorpass.checks(doctorpass.setup(ws), doctorpass.Probes(ws, FINE, later), {}) == []
+
+
+def test_no_repeat_counts_as_stopped_while_automation_is_paused(ws):
+    """ORCH-2404: while `orch pause` was on (28 Nov - 2 Dec, several hours each time) no repeat ran, as the
+    pause says, and every pass called each repeat stopped and opened "Repeat stopped" tickets. The pause is
+    the cause and the person set it: no repeat counts as stopped while it is on, and the check comes back
+    after `orch resume`."""
+    from orch import brake
+
+    rows = [_rep("t_b", "2026-11-17T11:00:00Z", "2026-11-17T10:45:00Z")]
+    brake.pause(ws, "human:owner")
+    res = doctorpass.run_pass(ws, sim={**FINE, "repeats": rows}, cleanup=False, now=NOW)
+    assert res["problems"] == [] and _titles(ws) == []
+    brake.resume(ws, "human:owner")
+    res = doctorpass.run_pass(ws, sim={**FINE, "repeats": rows}, cleanup=False, now=NOW)
+    assert res["problems"] == ["repeat-t_b"]
 
 
 def test_late_min_comes_from_the_setup(ws):

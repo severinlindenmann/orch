@@ -181,3 +181,13 @@ def test_helper_picture_is_not_a_spinner_look_and_phone_header_stacks():
     assert "iconEl('spark')" not in JS
     assert "chat-helper-pic', 'aria-hidden':'true'}, iconEl('comment')" in JS
     assert ".chat-page .chat-head-meta{flex-direction:column;align-items:flex-start}" in CSS
+
+
+def test_ticket_chat_add_offers_only_workspaces_that_talk_both_ways():
+    """ORCH-2846: before the group exists, + Add lists only contacts the admin lets text this workspace both ways
+    (`both_ways` from orch chat contacts), the same rule the group's own `connectable` list follows; no invite."""
+    tc = (webjs.WEB / "pages" / "ticketchat.js").read_text(encoding="utf-8")
+    assert "const tcTalks = c => c?.can?.chat && c?.both_ways === true;" in tc
+    assert "chatDm.contacts.filter(tcTalks)" in tc and "chatDm.contacts.some(tcTalks)" in tc
+    assert "c?.can?.chat)" not in tc
+    assert "Only workspaces the admin lets talk with this one show here." in tc

@@ -587,3 +587,24 @@ def test_a_service_started_with_a_short_path_still_finds_an_installed_tmux(tmp_p
     services._call(tmp_path, "dashboard", {"run": "x_addon"}, "start")
     services._call(tmp_path, "dashboard", {"run": "x_addon"}, "stop")
     assert seen == {"start": os.pathsep.join([short, brew]), "stop": short}
+
+
+def test_restart_hint_only_on_a_linux_server():
+    """ORCH-2919: a Linux server is told that nothing comes back after a restart, and where the fix is."""
+    from orch import cli_status
+
+    hint = cli_status.restart_hint
+    assert cli_status.SERVER_DOC in hint({}, "linux")  # no desktop: a server
+    assert hint({"DISPLAY": ":0", "SSH_CONNECTION": "1 2 3 4"}, "linux")  # signed in over ssh
+    assert hint({"WAYLAND_DISPLAY": "wayland-0"}, "linux") is None  # a Linux laptop or desktop
+    assert hint({"INVOCATION_ID": "abc"}, "linux") is None  # systemd started it: set up already
+    assert hint({}, "darwin") is None and hint({}, "win32") is None
+
+
+def test_start_prints_the_restart_hint(svc, proj, run, monkeypatch):
+    from orch import cli_status
+
+    monkeypatch.setattr(cli_status, "restart_hint", lambda: "After a restart of this server ...")
+    code, out, err = run("start")
+    assert code == 0, err
+    assert out.index("Stop: orch stop") < out.index("After a restart of this server")

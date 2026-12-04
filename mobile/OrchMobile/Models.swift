@@ -53,6 +53,9 @@ struct Workspace: Codable, Sendable, Equatable, Identifiable {
     /// The workspace's registered key, a hint only (ORCH-1204): trusted after the person accepted its fingerprint.
     var signingKey: WorkspaceKey? = nil
     var can: WorkspaceCan? = nil
+    /// ORCH-2846: the other workspaces on this phone the admin lets text this one both ways (relay `talks_with`);
+    /// only these can be added to a chat this workspace hosts. nil from an older relay = none.
+    var talksWith: [String]? = nil
     var displayName: String { OrchMobile.displayName(name) }
     func isMuted(now: Date = Date()) -> Bool {
         MuteRules.isMuted(mutedUntil, now: now)
@@ -78,6 +81,7 @@ extension Workspace {
         color = try c.decodeIfPresent(String.self, forKey: .color)
         can = try? c.decodeIfPresent(WorkspaceCan.self, forKey: .can)
         signingKey = try? c.decodeIfPresent(WorkspaceKey.self, forKey: .signingKey)
+        talksWith = try? c.decodeIfPresent([String].self, forKey: .talksWith)
     }
 }
 

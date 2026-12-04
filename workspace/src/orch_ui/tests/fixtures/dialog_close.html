@@ -16,6 +16,11 @@
     <div class="row" id="row"><p class="grow">survey-results.html</p><button type="button" class="btn outline sm" id="open-gone">Stop sharing</button></div>
     <div class="row"><p class="grow">notes.txt</p><button type="button" class="btn outline sm" id="after-gone">Open file</button></div>
   </section>
+  <!-- ORCH-2979: a menu left open behind a dialog (the gallery shows open menus as specimens) -->
+  <section class="card pad stack" aria-labelledby="menu-h">
+    <h2 id="menu-h">Actions</h2>
+    <details class="menu" id="bg-menu"><summary class="btn outline sm">More actions</summary><div class="menu"><button type="button" class="menu-item">Rename</button></div></details>
+  </section>
 </main>
 <!-- Settings call site pattern (dashboard app.js dialog() + pages/settings.js): Cancel and the action both await orch.close(d). -->
 <dialog class="dialog ui-bottom-close" id="a" aria-labelledby="a-h"><h2 id="a-h">Workspace icon &amp; colour</h2><p class="muted">See your changes in the sidebar as you choose.</p>

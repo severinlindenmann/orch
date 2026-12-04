@@ -5,8 +5,9 @@ starts this module in its own process (spawn) instead of a helper. It:
   1. builds the diff from fixed commits in the keeper's clone: the change since the head with an OK (the
      keeper's "since", secdelta.py) or the whole pull request from where it starts (secdelta.pr_base);
   2. sends nothing out when the diff is over DIFF_MAX or the secret scan finds something in it (helper);
-  3. runs the commands in order (each in an empty folder, GitHub tokens dropped, the prompt on stdin and as
-     the file {prompt}) until one answers with the JSON verdict line;
+  3. runs the commands in order (each in an empty folder, GitHub tokens dropped, the prompt as the file
+     {prompt} when the command names it, else on stdin; stdin is closed either way, ORCH-2950) until one
+     answers with the JSON verdict line;
   4. "ok" with no High or Medium finding: the report goes into the ticket's files, the verdict is recorded for
      exactly that head (secreview.store_call_verdict), the task is done and the ticket finished;
      anything else (problems, a High or Medium finding, no readable answer from any command): the helper is
@@ -213,12 +214,16 @@ def run_commands(cmds: list[list[str]], text: str) -> tuple[str, dict | None, st
         work.mkdir()
         for argv in cmds:
             name = Path(argv[0]).name
+            # ORCH-2950: a command that reads the prompt file gets no stdin (some tools otherwise
+            # waits on it, "Reading additional input from stdin", or reads the prompt twice)
+            by_file = any("{prompt}" in a for a in argv)
             argv = [a.replace("{prompt}", str(pfile)) for a in argv]
             try:
                 r = subprocess.run(  # noqa: S603 - the owner's configured command
                     argv,
                     cwd=work,
-                    input=text,
+                    input=None if by_file else text,
+                    stdin=subprocess.DEVNULL if by_file else None,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
@@ -296,7 +301,7 @@ def main(root: Path, tid: str, n: int, sha: str, since: str | None) -> int:
             with contextlib.suppress(Refused, OSError, ValueError):
                 tickets.log(root, tid, line[:400], secreview.BY)
             try:
-                runs.start(root, tid, secreview.BY, priority="high")
+                secreview.start_helper(root, tid)
             except Exception as ex:  # noqa: BLE001 - busy, paused or no agent: the ticket waits in line
                 with contextlib.suppress(Refused, OSError, ValueError):
                     tickets.log(root, tid, f"Helper not started yet: {ex}"[:300], secreview.BY)

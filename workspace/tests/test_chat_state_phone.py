@@ -135,6 +135,21 @@ def test_a_relay_that_refuses_unsigned_takes_the_read_mark(proj, run, conn, shar
     assert refused == [] and len(_reads(conn)) == 1
 
 
+def test_a_signature_that_looks_like_a_secret_still_goes_out(proj, run, conn, shared, monkeypatch):  # noqa: F811
+    # ORCH-2973: the read mark is scanned as written, never its sealed form. The envelope's random signature
+    # once read like a key (release-test/61 ci run 47218244964): the scan refused, sync sent nothing.
+    from orch import msgsig, signkey
+
+    looks_like_a_key = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8" + "-" + "A" * 45
+    sig = msgsig.b64url_decode_strict(looks_like_a_key)
+    monkeypatch.setattr(signkey, "sign_bytes", lambda root, data: sig)
+    tid = _chat(proj, run)
+    ticketchats.mark_read(proj, tid, chatstate.READER)
+    assert chatstate.sync(proj) == [tid]
+    [m] = _reads(conn)
+    assert m["envelope"]["sig"] == looks_like_a_key
+
+
 def test_the_relay_inbox_pull_sends_it(proj, run, conn, shared):  # noqa: F811
     tid = _chat(proj, run)
     ticketchats.mark_read(proj, tid, chatstate.READER)

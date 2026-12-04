@@ -14,7 +14,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import gateway, left, near, page, picker, routing, store, switching, when
+from . import apikey, gateway, left, near, page, picker, routing, store, switching, when
 from . import share as share_mod
 from .readers import cswap
 from .store import PERIOD_WORDS, Refused
@@ -620,8 +620,16 @@ def run(args) -> int:
                 lines.append(f"   {use}")
             if credit:
                 lines.append(f"   {credit}")
+            key = apikey.status(root, r)
+            if key:
+                lines.append(f"   {key}")
         if not lines:
             lines = ["No accounts yet."]
+        elif store.computer_wide(root):  # ORCH-2746: say which accounts are whose
+            lines.append(
+                "Subscriptions are shared by every workspace on this computer; API credits and helper tools "
+                "added here belong to this workspace."
+            )
         if gone:
             lines.append(f"Removed: {', '.join(gone)} (bring one back: orch usage restore <name>)")
         for t in data["together"]:
@@ -746,6 +754,8 @@ def run(args) -> int:
         return _whole_file_cmd(args, root, who)
     if cmd == "gateway":
         return _gateway_cmd(args, root, who)
+    if cmd == "key":
+        return _key_cmd(args, root, who)
     tz, at = when.zone(root), _now()
     end_words = getattr(args, "end", None) or getattr(args, "when", None)
     reset, wants_reset = None, when.is_reset(end_words)
@@ -844,6 +854,11 @@ def run(args) -> int:
 def _whole_file_cmd(args, root: Path, who: str) -> int:
     """`add` (an API credit or helper tool, by a person) and `together` (one money limit over all accounts of a
     provider)."""
+    if args.cmd == "add" and (args.key is not None or not args.name):
+        value, unit = parse_value(args.limit) if args.limit else (None, None)
+        if unit == "%":
+            raise Refused("The limit of an API credit is in dollars, like $100.")
+        return _add_keyed(args, root, who, value)
     with store.change_all(root) as (doc, rows):
         store.expire(doc["accounts"], rows)
         if args.cmd == "add":
@@ -864,6 +879,7 @@ def _whole_file_cmd(args, root: Path, who: str) -> int:
                 since=parse_resets_day(args.resets) if args.resets else None,
                 tool=args.tool,
                 first=args.first,
+                workspace=None if args.shared else store.workspace_id(root),
             )
             if args.left is not None:
                 store.set_left(a, rows, who, parse_money(args.left))
@@ -894,6 +910,69 @@ def _whole_file_cmd(args, root: Path, who: str) -> int:
         changed = bool(rows)
     nxt = SAVED if changed else "Already like that. Nothing changed."
     return _emit(args, {**data, "changed": changed, "next": nxt}, f"{text}\n{nxt}")
+
+
+def _read_key(args, word: str = "API key") -> str | None:
+    """An API key: from stdin with `--key -`, or typed (hidden) in a terminal. Never a word on the command line."""
+    if args.key not in (None, "", "-"):
+        raise Refused(
+            "Never put the key on the command line. Pipe it in with --key - or leave the value out to type it."
+        )
+    if args.key == "-":
+        return sys.stdin.read(8192).strip() or None
+    if sys.stdin.isatty():
+        import getpass
+
+        return getpass.getpass(f"{word} (not shown): ").strip() or None
+    return None
+
+
+def _person_only(who: str) -> None:
+    if who.startswith("agent:") or _helper_run():
+        raise Refused(apikey.WHO)
+
+
+def _add_keyed(args, root: Path, who: str, value: float | None) -> int:
+    """`orch usage add <label> --provider anthropic --key [-]`: an API credit of this workspace with its key."""
+    if args.key is None:
+        raise Refused(
+            "Give the credit's API key with --key (typed, or piped in with --key -), or the name its credit skill "
+            "uses with --name."
+        )
+    if args.type != "api-key" or args.shared:
+        raise Refused("An API key belongs to one workspace: add it as an API credit, without --shared.")
+    _person_only(who)
+    a = apikey.add(
+        root,
+        who,
+        label=args.label,
+        provider=args.provider,
+        key=_read_key(args),
+        kinds=store.parse_kinds(args.kinds) if args.kinds else [],
+        limit=value,
+        period=parse_period(args.period) or "month",
+        since=parse_resets_day(args.resets) if args.resets else None,
+        tool=args.tool,
+    )
+    if args.left is not None:
+        with store.change(root) as (accounts, rows):
+            store.set_left(store.find(accounts, a["id"]), rows, who, parse_money(args.left))
+    return _key_done(args, root, a, True, "added")
+
+
+def _key_done(args, root: Path, a: dict, first: bool, word: str) -> int:
+    a = store.find(store.load(root)["accounts"], a["id"])
+    result = {k: v for k, v in a.items() if k != "source"}
+    text = f"{a['label']} {word}: {_rule_text(a['rule'])}, place {a['order']}.\n{apikey.status(root, a)}"
+    nxt = SAVED + " Spend of the helpers that run on it counts here; see it with: orch usage list"
+    return _emit(args, {"account": result, "first": first, "next": nxt}, f"{text}\n{nxt}")
+
+
+def _key_cmd(args, root: Path, who: str) -> int:
+    """`orch usage key <account> [--key -]`: give an API credit listed here its key, or a new one (ORCH-2747)."""
+    _person_only(who)
+    a, first = apikey.set_key(root, who, args.account, _read_key(args))
+    return _key_done(args, root, a, first, "API key saved" if first else "API key replaced")
 
 
 def _token(args) -> str | None:
@@ -1230,8 +1309,18 @@ def main(argv=None) -> int:
     s.add_argument("label", help="what to call it on the page")
     s.add_argument("--provider", required=True, help="anthropic or openai")
     s.add_argument("--type", choices=store.MONEY_TYPES, default="api-key", help="api-key or helper-tool")
+    s.add_argument("--name", help="the name the credit skill uses to find its key (never the key)")
     s.add_argument(
-        "--name", required=True, help="the name the credit skill uses to find its key (never the key)"
+        "--key",
+        nargs="?",
+        const="",
+        help="the credit's own API key for this workspace's helpers: - reads it from stdin, alone it is typed "
+        "(never the key here)",
+    )
+    s.add_argument(
+        "--shared",
+        action="store_true",
+        help="keep it for every workspace on this computer (default: this one)",
     )
     s.add_argument(
         "--for", dest="kinds", nargs="+", help="the kinds of work it is used for (default: every kind)"
@@ -1257,6 +1346,15 @@ def main(argv=None) -> int:
     )
     s.add_argument("--limit", help="a monthly limit in dollars, e.g. $100")
     s.add_argument("--first", action="store_true", help="use it first")
+    s.add_argument("--by", help=BY)
+    s = p("key", "Give an API credit its own API key in this workspace; helpers here then start on it")
+    s.add_argument("account", help=ACC)
+    s.add_argument(
+        "--key",
+        nargs="?",
+        const="",
+        help="- reads the key from stdin (leave it out to type it; never the key here)",
+    )
     s.add_argument("--by", help=BY)
     s = p("check", "Does each model gateway answer (one tiny message each)")
     s.add_argument("account", nargs="?", help="only this gateway")
@@ -1330,8 +1428,12 @@ def main(argv=None) -> int:
         if args.cmd == "act" and args.verb == "save":  # a gateway form from the page: the form on stdin only
             root, who = _root(args.dir), _actor(args.by)
             if who.startswith("agent:") or _helper_run():
-                raise Refused("A person sets up a gateway (its token goes into the key store).")
-            out = gateway.save(root, who, args.target, args.value or "", sys.stdin.read(64 * 1024))
+                raise Refused("A person sets up a gateway or an API key (it goes into the key store).")
+            form = sys.stdin.read(64 * 1024)
+            if apikey.is_item(root, args.target):  # an API key form (ORCH-2747)
+                out = apikey.save(root, who, args.target, args.value or "", form)
+            else:
+                out = gateway.save(root, who, args.target, args.value or "", form)
             print(json.dumps(out, ensure_ascii=False))
             return 0
         if args.cmd == "act":

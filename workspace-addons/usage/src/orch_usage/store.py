@@ -9,6 +9,11 @@ address. Schema `orch.usage/1`:
         "source": {"reader": "cswap", "key": "c_..."},          # how a reader finds it; never a secret
         "tool": "<helper tool>", "gateway": {"keyname": "..."},  # optional: a model gateway (gateway.py): the
                                                                  # key-store NAME of its address and token
+        "keyname": "usage-key-...",                              # optional: an API key in the workspace's key
+                                                                 # store its helper tool starts on (apikey.py)
+        "workspace": "<workspace path>",                         # optional (ORCH-2746): an API credit or helper
+                                                                 # tool added in one workspace belongs to it;
+                                                                 # without it every workspace sees the account
         "on": true, "order": 1,
         "rule": {"limits": [{"value": 95, "unit": "%", "period": "5h"}], "for": [], "ends": null,
                  "model": "small" | "first",                     # optional: which model its kinds may use
@@ -16,6 +21,9 @@ address. Schema `orch.usage/1`:
         "prev": null}],                                          # the rule a temporary rule falls back to
      "together": [{"provider": "openai", "limit": {"value": 100, "unit": "$", "period": "month"}}]}
                                                                  # one money limit over all accounts of a provider
+
+An account with `workspace` set is seen only in that workspace (load() keeps the others aside and writes them back
+untouched): subscriptions belong to the computer user (ORCH-943), an API credit to the workspace it was added in.
 
 History line: {"at", "who" (human:<name> | agent:<name> | usage), "what", "account", "before", "after",
 "workspace" (the name of the workspace the change came from)}.
@@ -194,6 +202,10 @@ def _check_account(a) -> bool:
         return False
     if a.get("gateway") is not None and not _check_gateway(a):
         return False
+    if a.get("keyname") is not None and not _check_keyed(a):
+        return False
+    if a.get("workspace") is not None and (not isinstance(a["workspace"], str) or not a["workspace"].strip()):
+        return False
     return _check_rule(a.get("rule")) and (a.get("prev") is None or _check_rule(a["prev"]))
 
 
@@ -212,12 +224,49 @@ def _check_gateway(a: dict) -> bool:
     )
 
 
+def _check_keyed(a: dict) -> bool:
+    """An API credit whose helper tool starts on the API key kept under `keyname` in the workspace's key store
+    (ORCH-2747, apikey.py). Only that name here: never the key."""
+    return (
+        a.get("type") == "api-key"
+        and not a.get("gateway")
+        and bool(_KEYNAME.fullmatch(str(a.get("keyname", ""))))
+        and isinstance(a.get("tool"), str)
+    )
+
+
+def workspace_id(root: Path) -> str:
+    """How an account names the workspace it belongs to: the workspace folder's full path."""
+    try:
+        return str(Path(root).resolve())
+    except OSError:
+        return str(Path(root).absolute())
+
+
+def _same_folder(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+def computer_wide(root: Path) -> bool:
+    """Are the accounts kept for the whole computer user (ORCH-943), not in this workspace's own folder?"""
+    from . import computer
+
+    return computer.shared_dir(root) is not None
+
+
+def mine(a: dict, root: Path, here: str | None = None) -> bool:
+    """Does this workspace see the account: one kept for every workspace, or one added here (ORCH-2746)."""
+    w = a.get("workspace")
+    return w is None or _same_folder(w, here or workspace_id(root))
+
+
 def load(root: Path) -> dict:
-    """{"accounts": [...] (in order), "together": [...], "unreadable": n, "kept": [...]}. A bad file or row is
-    counted, never rewritten: "kept" holds the rows that could not be read, as they were, so a change writes them
-    back untouched."""
+    """{"accounts": [...] (in order), "together": [...], "unreadable": n, "kept": [...], "others": [...]}. A bad
+    file or row is counted, never rewritten: "kept" holds the rows that could not be read, as they were, so a
+    change writes them back untouched. "others": the accounts of other workspaces on this computer (ORCH-2746),
+    never shown, offered or changed here; written back untouched too."""
     p = ensure(root) / "accounts.json"
-    out = {"accounts": [], "together": [], "unreadable": 0, "kept": []}
+    out = {"accounts": [], "together": [], "unreadable": 0, "kept": [], "others": []}
     if not p.exists():
         return out
     try:
@@ -232,13 +281,14 @@ def load(root: Path) -> dict:
     ):
         out["unreadable"] = 1
         return out
+    here = workspace_id(root)
     for a in data["accounts"]:
         if _check_account(a):
             a.setdefault("source", {})
             a.setdefault("provider", "")
             a.setdefault("prev", None)
             a["rule"].setdefault("for", [])
-            out["accounts"].append(a)
+            out["accounts" if mine(a, root, here) else "others"].append(a)
         else:
             out["unreadable"] += 1
             out["kept"].append(a)
@@ -350,7 +400,7 @@ def change_all(root: Path):
         yield doc, rows
         _renumber(doc["accounts"])
         if json.dumps(doc, sort_keys=True) != before or rows:
-            _write_accounts(root, doc["accounts"], doc["together"], d["kept"])
+            _write_accounts(root, doc["accounts"], doc["together"], d["others"] + d["kept"])
             _append_history(root, rows)
 
 
@@ -1006,9 +1056,11 @@ def add_account(
     since: str | None = None,
     tool: str | None = None,
     first: bool = False,
+    workspace: str | None = None,
 ) -> dict:
     """An API credit or helper tool, added by a person: its label, provider, kinds of work, limit and the NAME the
-    credit skill already uses to find its key (never the key: a name or label that looks like one is refused)."""
+    credit skill already uses to find its key (never the key: a name or label that looks like one is refused).
+    workspace: the workspace it belongs to (workspace_id); None keeps it for every workspace on the computer."""
     label = (label or "").strip()
     provider = (provider or "").strip().lower()
     if type_ not in MONEY_TYPES:
@@ -1053,6 +1105,8 @@ def add_account(
     }
     if tool:
         a["tool"] = tool
+    if workspace:
+        a["workspace"] = workspace
     accounts.append(a)
     _renumber(accounts)
     rows.append(_line(who, "account added", a, None, {"label": label, "order": a["order"]}))
@@ -1072,6 +1126,7 @@ def add_gateway(
     kinds: list[str] | None = None,
     limit: float | None = None,
     first: bool = False,
+    workspace: str | None = None,
 ) -> dict:
     """A model gateway account (an API credit its helper tool runs through, gateway.py). Its address and token are
     in the key store under `keyname`; Usage keeps only that name, the label and where orch logs the spend of the
@@ -1102,6 +1157,8 @@ def add_gateway(
         "tool": tool,
         "gateway": {"keyname": keyname},
     }
+    if workspace:
+        a["workspace"] = workspace
     accounts.append(a)
     _renumber(accounts)
     rows.append(_line(who, "gateway added", a, None, {"label": label, "order": a["order"]}))

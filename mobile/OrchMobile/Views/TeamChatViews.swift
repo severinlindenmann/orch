@@ -15,12 +15,12 @@ struct TeamChatStrip: View {
                               workspace: workspace, workspaceName: workspaceName)
     }
 
-    /// Shown once another workspace is in the chat or one of the person's other workspaces can be added.
+    /// Shown once another workspace is in the chat or one of the person's other workspaces can be added (allowed by the admin).
     nonisolated static func shows(members: [GroupMember], candidates: [Workspace]) -> Bool { members.count > 1 || !candidates.isEmpty }
 
     var body: some View {
         let members = self.members
-        if Self.shows(members: members, candidates: TeamChatRules.candidates(model.workspaces, members: members)) {
+        if Self.shows(members: members, candidates: TeamChatRules.candidates(model.workspaces, members: members, host: workspace)) {
             HStack(spacing: 10) {
                 Button { infoShown = true } label: {
                     HStack(spacing: 0) {
@@ -60,7 +60,8 @@ struct TeamChatStrip: View {
     }
 }
 
-/// "Add to this chat" with the Workspaces list (the person's own workspaces on this phone that are not in it yet).
+/// "Add to this chat" with the Workspaces list (the person's own workspaces on this phone that are not in it yet and
+/// that the admin lets talk with the ticket's workspace, ORCH-2846).
 struct AddToChatSheet: View {
     let workspace: String
     let ticket: String
@@ -77,7 +78,7 @@ struct AddToChatSheet: View {
         let group = TeamChatRules.group(in: model.groups.groups, workspace: workspace, ticket: ticket)
         let members = TeamChatRules.members(group, workspace: workspace, workspaceName: workspaceName)
         let waiting = model.teamPending(workspace, ticket, members: members)
-        let candidates = TeamChatRules.candidates(model.workspaces, members: members)
+        let candidates = TeamChatRules.candidates(model.workspaces, members: members, host: workspace)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
@@ -103,7 +104,7 @@ struct AddToChatSheet: View {
                         .themeFont(15).foregroundStyle(Theme.text).accessibilityIdentifier("team-add-asked")
                     Button("Done") { dismiss() }.buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("team-add-done")
                 } else if candidates.isEmpty {
-                    Text("All your workspaces on this phone are in this chat.")
+                    Text(TeamChatRules.noneToAdd(workspaceName))
                         .themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("team-add-empty")
                 } else {
                     VStack(spacing: 0) {

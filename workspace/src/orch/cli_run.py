@@ -761,17 +761,3 @@ def _credit(args) -> dict | None:
             "Pick one: --session continues a conversation as it was, --credit-keyname starts on a key."
         )
     return {"key": name, "account": account or "", "why": why or ""}
-
-
-def after_command(args, root: Path, stdout_is_json: bool) -> None:
-    """Runs after every command inside an agent run: the footer, on stderr only (stdout stays as it was)."""
-    if getattr(args, "cmd", None) == "run" or (
-        getattr(args, "cmd", None) == "record" and getattr(args, "sub", None) == "hook"
-    ):
-        return  # the hook entry runs before every tool call and stays silent
-    try:
-        line = runs.footer(root, getattr(args, "by", None), getattr(args, "id", None))
-    except Exception:  # a footer must never break the command it follows
-        return
-    if line:
-        print(line, file=sys.stderr)

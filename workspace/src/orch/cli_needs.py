@@ -33,7 +33,29 @@ def _helpers_now(n: int) -> str:
     return f"{n} {'helper' if n == 1 else 'helpers'} running right now"
 
 
-def _counts_text(c: dict) -> str:
+def _not_started_why(root: Path, c: dict) -> str:
+    """ORCH-2967: while the dispatcher is off, Ready tickets never start by themselves; say so next to the
+    number, or "no helper running" beside 30 Ready tickets reads as broken."""
+    from orch import config, ticketindex
+
+    try:
+        if config.dispatcher_on(root):
+            return ""
+        waiting = set(c.get("not_started") or [])
+        ready = sum(
+            1 for r in ticketindex.rows(root) if r.get("id") in waiting and r.get("status") == "ready"
+        )
+    except Exception:  # noqa: BLE001 - the numbers never stall on a bad file
+        return ""
+    if not ready:
+        return ""
+    return (
+        f" ({ready} in Ready; the dispatcher is off: tickets start only when someone starts them, "
+        "or turn it on: orch config set workflow.dispatcher on)"
+    )
+
+
+def _counts_text(c: dict, why_not_started: str = "") -> str:
     n, p = c["needs_you"], lambda k, one, many: f"{k} {one if k == 1 else many}"
     return "\n".join(
         [
@@ -47,7 +69,7 @@ def _counts_text(c: dict) -> str:
             + (f", {n['stopped']} stopped short" if n.get("stopped") else "")
             + ")",
             f"In progress: {len(c.get('in_progress') or [])} ({_helpers_now(c.get('running', 0))})",
-            f"Not started: {len(c.get('not_started') or [])}",
+            f"Not started: {len(c.get('not_started') or [])}{why_not_started}",
             f"Blocked: {c['stuck']}",  # owner, ORCH-2626: one word, Blocked
         ]
     )
@@ -149,7 +171,11 @@ def dispatch(args, root: Path) -> bool:
 
         c = counts.now(root)
         nextstep.remember(args, c)
-        print(json.dumps(c, indent=2, ensure_ascii=False) if args.json else _counts_text(c))
+        print(
+            json.dumps(c, indent=2, ensure_ascii=False)
+            if args.json
+            else _counts_text(c, _not_started_why(root, c))
+        )
         return True
     if args.cmd != "needs":
         return False

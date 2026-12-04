@@ -128,23 +128,86 @@ def write_ready(f: Path, port: int) -> None:
     runfiles.write_json(f, {"pid": os.getpid(), "port": port})
 
 
+# from here up the system hands out short-lived ports (Linux 32768+, macOS and Windows 49152+)
+SYSTEM_PORTS = 32768
+
+
 def _preferred_port() -> int | None:
-    """ORCH_PREFERRED_PORT (set by `orch start`: the port this service had last time), only when valid."""
+    """ORCH_PREFERRED_PORT (set by `orch start`: the port this service had last time), only when valid. A port
+    the system picked (one from before the folder's own fallback ports, ORCH-2744) is not kept: the next start
+    tries 8420 and then the folder's own ports, which stay the same."""
     v = os.environ.get("ORCH_PREFERRED_PORT", "")
-    return int(v) if v.isdigit() and 1024 <= int(v) < 65536 else None
+    return int(v) if v.isdigit() and 1024 <= int(v) < SYSTEM_PORTS else None
+
+
+PORT_KEY = "port"  # [dashboard] port of .orch/config.toml: this workspace's dashboard always uses it
+
+
+def kept_port(root: Path) -> int | None:
+    """The port set with `orch dashboard start --port <n>` (kept across restarts), or None. A broken value
+    raises remote.Invalid with the reason."""
+    from . import remote
+
+    config = remote._config()
+    if config is None:
+        return None
+    try:
+        table = config.read(root).get(remote.TABLE)
+    except Exception as e:  # noqa: BLE001 - a broken settings file: its own plain reason (orch.errors.Refused)
+        raise remote.Invalid(str(e)) from None
+    v = table.get(PORT_KEY) if isinstance(table, dict) else None
+    return None if v in (None, "") else remote._port(v)
+
+
+def keep_port(root: Path, port: object) -> int | None:
+    """Save the port this workspace's dashboard always uses; "auto" (or None) forgets it. Returns the saved
+    port. Refuses a port that is not 1024-65535 or that other computers already use (remote listening)."""
+    from . import remote
+
+    config = remote._config()
+    if config is None:
+        raise remote.Invalid("This dashboard runs without orch; it cannot keep a port.")
+    if port is None or str(port).strip().lower() == "auto":
+        config.set_key(root, remote.TABLE, PORT_KEY, None)
+        return None
+    n = remote._port(port)
+    try:
+        s = remote.settings(root)
+    except remote.Invalid:
+        s = None
+    if s and s["port"] == n:
+        raise remote.Invalid(
+            f"Port {n} is the one other computers use; choose another port for this computer."
+        )
+    config.set_key(root, remote.TABLE, PORT_KEY, n)
+    return n
 
 
 def start(root: Path, port: int | None = None) -> dict:
     """The child binds the port itself (8420, else any free one) and writes the bound port to a ready file;
-    the start counts only when that port answers with this start's nonce and the child's pid."""
+    the start counts only when that port answers with this start's nonce and the child's pid. A kept port
+    ([dashboard] port) counts like `port`: that port or a clear error, never another one; a dashboard that
+    runs on another port is started again on it."""
     root = root.resolve()  # --dir, cwd and ORCH_ROOT name one folder
     from orch import pagesession
 
+    from . import remote
+
+    if port is None:
+        try:
+            port = kept_port(root)
+        except remote.Invalid as e:
+            raise RuntimeError(f"{e} Fix it: orch dashboard start --port <number>, or --port auto.") from None
     cur = running(root)
     prefer = None
-    if cur and not pagesession.restart_watch_only(runfiles.read_json(_dir(root) / "server.json")):
+    moved = bool(cur and port and cur["port"] != port)
+    if (
+        cur
+        and not moved
+        and not pagesession.restart_watch_only(runfiles.read_json(_dir(root) / "server.json"))
+    ):
         return cur
-    if cur:  # a helper started it (watch-only) and this start is the person's: start it again
+    if cur:  # a helper started it (watch-only) and this start is the person's, or its port changed: again
         stop(root)
         prefer = cur["port"]  # its old port first, any free one if that is not free yet
     d = _dir(root)
@@ -155,7 +218,10 @@ def start(root: Path, port: int | None = None) -> dict:
     # sticky: `orch start` passes this service's last port; a watch-only restart tries the old one first
     first = port or prefer or _preferred_port() or DEFAULT_PORT
     if not wait_port_free(first) and port:
-        raise RuntimeError(f"Something else answers on port {port}; try again in a moment.")
+        raise RuntimeError(
+            f"Port {port} is taken by another program. Stop that program, or choose another port: "
+            "orch dashboard start --port <number>."
+        )
 
     # -P: the workspace folder is never on the import path (a planted orch_dashboard.py there is not run)
     root = root.resolve()

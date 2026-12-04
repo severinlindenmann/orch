@@ -109,6 +109,11 @@ publish/
 - CI: `publish/**`, `contracts/**`; `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `node --test`.
 
 ## Deploy
+Before you start: publish needs a host name of its own (for example `publish.example.com`), with a DNS record
+pointing at the server. It cannot share one with the relay: both answer the same paths (`/v1/...`, `/health`).
+A cloud machine with one name only (for example Azure's `<name>.<region>.cloudapp.azure.com`) needs a second
+name first, from your own domain. See also the relay's Deploy section (`docs/relay.md`).
+
 Built by the `publish` CI job (artifact `orch-publish-linux-x86_64`), copied to the server and `systemctl restart orch-publish`, check `/health`. First install: `publish/deploy/install.sh` (user, folders, admin token, settings, service); the Caddy site is `publish/deploy/publish.caddy`. Moving to a new server: `relay/deploy/MOVE.md`.
 
 ## Command line
@@ -235,15 +240,23 @@ strangers a separate apps domain on the Public Suffix List is the later fix.
 Run these on the server that runs orch-publish. Apps get the internet; they cannot reach the server itself, the
 private network (VPN), the local network or the cloud metadata address.
 
-1. Install Kiri: download the `kiri` .deb and its `SHA256SUMS` from the Kiri release page, check
-   `sha256sum -c SHA256SUMS --ignore-missing`, then `sudo apt install ./kiri_*.deb`.
+1. Install Kiri, the container engine apps run on (<https://github.com/libracoder/kiri>): download the `kiri`
+   .deb for your machine and its `SHA256SUMS` from <https://github.com/libracoder/kiri/releases>, check
+   `sha256sum -c SHA256SUMS --ignore-missing`, then `sudo apt install ./kiri_*.deb`. Publish is tested with
+   Kiri 0.2.x (0.2.0 on the edge machine, 0.2.2 on the shared server); take the newest 0.2 release. A newer
+   line (0.3 and later) is not tested yet: run "Check once after setup" below before you use it. Publish
+   does not start without Kiri: `install.sh` stops with "Install Kiri first", also when you only want to
+   share files.
 2. Give the publish user access to the engine: `sudo kiri host-access <publish user>`. Caution: this is
    root-equivalent for that user (whoever controls the engine socket controls the machine). Only the publish user
    gets it; see the security note of the deploy.
 3. Find the public network interface: `ip route show default` (the name after `dev`, used as `<public interface>`).
 4. If the host uses ufw, add these rules in this order (apps live in 10.213.0.0/16, one /28 per app; change the pool
    with `ORCH_PUBLISH_APP_SUBNETS`). `<kiri0 gateway>` is the address of `kiri0` (`ip -4 addr show kiri0`). Kiri's
-   image mirror port changes between runs, so the rule allows that one address, not a port:
+   image mirror port changes between runs, so the rule allows that one address, not a port. If ufw is not on yet
+   and you reach the server over the private network, first allow SSH there, or `ufw enable` cuts you off:
+   `sudo ufw allow in on wt0 to any port 22 proto tcp` (keep your public SSH rule too if you use one). Run the
+   rules one by one: if one fails, stop and fix it before the next, so ufw is never left half set up.
 
 ```
 sudo ufw allow in on kiri0 to <kiri0 gateway> proto tcp   # Kiri's builder reaches Kiri's image mirror only
@@ -258,9 +271,10 @@ sudo ufw route deny from 10.213.0.0/16 to 10.0.0.0/8
 sudo ufw route deny from 10.213.0.0/16 to 172.16.0.0/12
 sudo ufw route deny from 10.213.0.0/16 to 192.168.0.0/16
 sudo ufw route deny from 10.213.0.0/16 to 100.64.0.0/10   # the private network (VPN)
-sudo ufw route allow from 10.213.0.0/16 out on <public interface>
+sudo ufw route allow out on <public interface> from 10.213.0.0/16
 sudo ufw allow from 10.213.0.0/16 to 10.213.0.0/16 port 53 proto udp   # app DNS on its gateway only
 sudo ufw allow from 10.213.0.0/16 to 10.213.0.0/16 port 53 proto tcp
+sudo ufw enable                                          # or: sudo ufw reload, when ufw was already on
 ```
 
 The deny rules come first so the final allow only opens the public internet. The `kiri0` denies matter for image
@@ -356,3 +370,13 @@ apart: workspace dashboard green `#2fc6a3`, publish blue `#60a5fa`, relay violet
 Make the PNGs with `node e2e/walkthrough/favicon-png.mjs brand/favicon-<surface>.svg brand/apple-touch-icon-<surface>.png`.
 
 A Rust app: `orch publish new docker --lang rust <folder>`. Hosting your own server and the reasoning: `docs/publish-templates.md`.
+
+### Public address at first install
+
+Run `sudo sh publish/deploy/install.sh ./orch-publish <private-ip> https://publish.example.com`.
+Alternatively set `ORCH_PUBLISH_PUBLIC_ORIGIN` in the installer's environment. A re-run keeps the existing
+settings file, including its origin; change that file explicitly if moving the address.
+The installer renders `/etc/orch-publish/publish.caddy`. Copy its site block into `/etc/caddy/Caddyfile`,
+keeping other sites, then run `sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy`.
+Stock Caddy does not automatically import `/etc/caddy/sites/`. Point public DNS at the server and allow
+ports 80/443; keep admin ports on the private network. Check `curl --fail https://publish.example.com/health`.

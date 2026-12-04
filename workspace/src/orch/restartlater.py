@@ -1,10 +1,10 @@
 """Restart the running services a moment after an add-on add/remove ended (addons._restart_later).
 
-`python -I -P -m orch.restartlater <workspace> <pid> [add-on ...] [--job=<id>]`: waits until <pid> (the orch
-command that changed the add-ons, started by the dashboard) has exited, then one more second so the dashboard
-has sent its answer, then restarts what runs, like `orch update` does, and starts the add-ons just added.
-With --job the add-on job (addonjob) is marked finished afterwards, or failed when a service did not come
-back."""
+`python -I -P -m orch.restartlater <workspace> <pid> [add-on ...] [--job=<id>] [--only=a,b]`: waits until
+<pid> (the orch command that changed the add-ons, started by the dashboard) has exited, then one more
+second so the dashboard has sent its answer, then restarts what runs (with --only: just those add-ons, the
+ones whose code changed), like `orch update` does, and starts the add-ons just added. With --job the add-on
+job (addonjob) is marked finished afterwards, or failed when a service did not come back."""
 
 from __future__ import annotations
 
@@ -13,6 +13,14 @@ import time
 from pathlib import Path
 
 WAIT = 120  # seconds: the command ends right after it started this helper
+
+
+def _only(args: list[str]) -> set[str] | None:
+    """--only=a,b: restart just these add-ons (the ones whose code changed); absent: everything that runs."""
+    from orch import addons
+
+    v = next((a.split("=", 1)[1] for a in args if a.startswith("--only=")), None)
+    return None if v is None else {n for n in v.split(",") if addons.NAME_RE.fullmatch(n)}
 
 
 def main(argv: list[str]) -> int:
@@ -29,7 +37,7 @@ def main(argv: list[str]) -> int:
     if job:
         addonjob.helper(job)  # touch it: the restart grace counts from now
     try:
-        lines = addons._restart_updated(root)
+        lines = addons._restart_updated(root, only=_only(argv[2:]))
         lines += addons._start_added(root, [n for n in argv[2:] if addons.NAME_RE.fullmatch(n)])
     except Exception:
         if job:
