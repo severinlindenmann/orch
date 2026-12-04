@@ -1000,11 +1000,12 @@ def f5_watch_only_sizes_the_terminal(e):
 
     own = size_now()
     url = w.j("dashboard", "status", by=None)["url"].rstrip("/")
-    launch = next((x["url"] for x in w.j("start", "--print-launch-url", by=None).get("launch") or [] if x.get("addon") == "dashboard"), "")
-    check(url and "#launch=" in launch, "the dashboard did not start with a sign-in link")
-    seen = []
+    seen, shots = [], os.environ.get("E2E_SHOTS", "")  # pictures of both widths for the PR (ORCH-2461)
     for width, height in ((1440, 900), (390, 844)):
-        got = browser_half(e, "dash_term_watch.cjs", url, launch, tid, str(width), str(height))
+        # a sign-in link works once: each browser gets its own
+        launch = next((x["url"] for x in w.j("start", "--print-launch-url", by=None).get("launch") or [] if x.get("addon") == "dashboard"), "")
+        check(url and "#launch=" in launch, "the dashboard did not start with a sign-in link")
+        got = browser_half(e, "dash_term_watch.cjs", url, launch, tid, str(width), str(height), *([shots] if shots else []))
         check(not got["errors"], f"watching the terminal at {width}: {got}")
         last = got["sizes"][-1]
         check(last["cols"] < 200, f"the pane at {width} asked for the helper's own width or more: {got}")
