@@ -59,7 +59,44 @@ def _write(root: Path, props: dict) -> None:
     done = [kv for kv in props.items() if kv[1].get("state") not in OPEN]
     done = sorted(done, key=lambda kv: str(kv[1].get("at") or ""))[-KEEP:]
     keep = {**dict(done), **{k: v for k, v in props.items() if v.get("state") in OPEN}}
-    switching._write(_path(root), {"schema": SCHEMA, "proposals": keep})
+    doc = {"schema": SCHEMA, "proposals": keep}
+    tid = switching._read(_path(root)).get("ticket")
+    if isinstance(tid, str):
+        doc["ticket"] = tid
+    switching._write(_path(root), doc)
+
+
+TITLE = "Usage rules"
+NOTE = (
+    "Usage puts a card here for every rule you say in Chat or on the phone: the rule now and after, "
+    "Apply or Drop. Nothing changes until you pick Apply."
+)
+
+
+def card_ticket(root: Path, asked: str | None) -> str:
+    """The ticket the card goes on (owner 4 Dec, q1 on ORCH-3037: A). A ticket the person sees when one is
+    given; for Chat (its own questions never reach Home or the phone), the phone or none: the one Usage rules
+    ticket of this workspace, made the first time and again when it was closed."""
+    from orch import tickets
+
+    if asked:
+        t = tickets.load(root, asked)
+        if not tickets.is_hidden(t):
+            return t["id"]
+    with _locked(root):
+        doc = switching._read(_path(root))
+        tid = doc.get("ticket")
+        if isinstance(tid, str):
+            try:
+                if tickets.load(root, tid).get("status") not in ("done", "dropped"):
+                    return tid
+            except (Refused, OSError):
+                pass
+        t = tickets.create(root, TITLE, "agent:usage", fields={"note": NOTE})
+        doc = {**doc, "schema": SCHEMA, "ticket": t["id"]}
+        doc.setdefault("proposals", {})
+        switching._write(_path(root), doc)
+        return t["id"]
 
 
 @contextlib.contextmanager
@@ -211,7 +248,7 @@ def propose(
     said: str,
     changes: list[str],
     by: str,
-    ticket: str,
+    ticket: str | None,
     message: str | None = None,
     at: datetime | None = None,
 ) -> dict:
@@ -231,9 +268,7 @@ def propose(
         if v.get("state") == "asked" and v.get("changes") == same:
             raise Refused(f"The same card is already waiting ({v.get('question')} on {v.get('ticket')}).")
     view = preview(root, pairs)
-    t = tickets.load(root, ticket)
-    if tickets.is_hidden(t):
-        raise Refused("The card needs a ticket the person sees (Chat's own questions do not show on Home).")
+    t = tickets.load(root, card_ticket(root, ticket))
     at = at or datetime.now(UTC)
     pid = "p_" + secrets.token_hex(4)
     facts = [f"Now: {x}" for x in view["now"]] + [f"After: {x}" for x in view["after"]]

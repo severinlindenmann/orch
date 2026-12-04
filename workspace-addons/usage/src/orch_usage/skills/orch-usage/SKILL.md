@@ -165,14 +165,15 @@ it for them.
 one card; the person applies it or drops it with one click.
 
     orch usage propose --said "<their words>" --dry-run --change "limit lindenmann:week:20%" --change "end lindenmann:reset"
-    orch usage propose --said "<their words>" --ticket <id> --change "limit lindenmann:week:20%" --change "end lindenmann:reset"
+    orch usage propose --said "<their words>" --change "limit lindenmann:week:20%" --change "end lindenmann:reset"
 
 Each `--change` is `<what> <account>:<the rest>`, up to 6 on one card: `limit <account>:<5h|week|month>:<20%|$100|none>`,
 `period <account>:<old>:<new>`, `order <account>:<place|up|down>`, `on <account>`, `off <account>`,
 `end <account>:<YYYY-MM-DD[THH:MM]|reset|none>` (reset = its next weekly reset), `for <account>:<kind,kind|any>`,
 `model <account>:<small|first|any>`, `together <provider>:<$100|none>`. Look with `--dry-run` first: it prints the rule
-now and after and changes nothing. The card goes on a ticket the person sees (not the Chat itself); `--message <id>`
-quotes their chat message on it. Say in one line that the card waits for them. Usage applies it only when a person
+now and after and changes nothing. From Chat or the phone the card goes on the workspace's one "Usage rules" ticket
+(Usage makes it the first time), so it shows on Home and the phone; `--ticket <id>` puts it on another ticket the person
+sees instead. `--message <id>` quotes their chat message on it. Say in one line that the card waits for them. Usage applies it only when a person
 picks Apply, and not when the rule changed since; adding or removing accounts and switching on or off stay clicks.
 
 Accounts, limits, order, ends, the share and switching on/off are kept once per computer, in the orch tool folder,

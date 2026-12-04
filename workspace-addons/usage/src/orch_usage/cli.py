@@ -545,9 +545,7 @@ def _propose_cmd(args, root: Path) -> int:
         view = sentence.preview(root, [sentence.parse_change(c) for c in args.change])
         lines = [f"Now: {x}" for x in view["now"]] + [f"After: {x}" for x in view["after"]]
         return _emit(args, view, "\n".join(lines))
-    ticket = args.ticket or os.environ.get("ORCH_TICKET") or ""
-    if not ticket:
-        raise Refused("Say which ticket the card goes on: --ticket <id>.")
+    ticket = args.ticket or os.environ.get("ORCH_TICKET") or None  # Chat or none: the Usage rules ticket
     out = sentence.propose(root, args.said, args.change, _actor(args.by), ticket, args.message)
     lines = [f"Now: {x}" for x in out["now"]] + [f"After: {x}" for x in out["after"]]
     text = (
@@ -1297,7 +1295,10 @@ def main(argv=None) -> int:
         default=[],
         help='one change as the page makes it, e.g. "limit lindenmann:week:20%%" or "end lindenmann:reset"',
     )
-    s.add_argument("--ticket", help="the ticket the card goes on (default: the ticket of this run)")
+    s.add_argument(
+        "--ticket",
+        help="the ticket the card goes on (default: this run's; from Chat: the Usage rules ticket)",
+    )
     s.add_argument("--message", help="the chat message with the person's words, quoted on the card")
     s.add_argument("--dry-run", action="store_true", help="only show the rule now and after; no card")
     s.add_argument("--by", help=BY)

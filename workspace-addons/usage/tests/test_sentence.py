@@ -166,12 +166,26 @@ def test_refusals_in_plain_words(cli, ws, rules, ticket, change, words):
     assert tickets.load(ws, ticket).get("questions") in (None, [])
 
 
-def test_the_card_never_goes_on_chat(cli, ws, rules):
+def test_from_chat_the_card_goes_on_the_one_usage_rules_ticket(cli, ws, rules, monkeypatch):
+    # owner 4 Dec (q1 on ORCH-3037): A, Home and the phone, on one Usage rules ticket
     from orch import tickets
 
+    monkeypatch.setattr("orch.tickets.agent_tool", lambda: None)
     chat = tickets.ensure_general(ws, "human:owner")
     code, out = jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", chat)
-    assert code == 2 and "Chat's own questions" in out["error"]
+    assert code == 0 and out["ticket"] != chat
+    t = tickets.load(ws, out["ticket"])
+    assert t["title"] == "Usage rules" and not tickets.is_hidden(t) and "Nothing changes until" in t["note"]
+    assert tickets.load(ws, chat).get("questions") in (None, [])
+    # the next card from the phone (no ticket) goes on the same one; a closed one is made again
+    monkeypatch.delenv("ORCH_TICKET", raising=False)
+    _, again = jrun(cli, "propose", "--said", "first off", "--change", "off first")
+    assert again["ticket"] == out["ticket"] and again["question"] == "q2"
+    tickets.set_status(ws, out["ticket"], "dropped", "human:owner")
+    _, fresh = jrun(cli, "propose", "--said", "first on 30", "--change", "limit first:week:30%")
+    assert fresh["ticket"] not in (out["ticket"], chat)
+    _answer(ws, out["ticket"], "q1", "Apply")
+    assert sentence.act_on_answers(ws)[0]["state"] == "applied"  # its open card still acts
 
 
 def test_until_the_weekly_reset_writes_nothing_until_applied(cli, ws, ticket, fake_switcher, monkeypatch):
