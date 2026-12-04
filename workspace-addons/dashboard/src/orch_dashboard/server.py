@@ -263,6 +263,7 @@ STARTING_RETRY = (
 )
 # The page a frame gets while its add-on's service is (re)starting (ORCH-1055). Its one script tells the dashboard
 # page, which opens the frame again: a reload from inside the sandboxed frame would be cross-site and refused.
+DEVICE_LINK_SIGN_IN = "Sign in to the dashboard, then try again."
 STARTING_SCRIPT = b"parent.postMessage({orch:'frame-starting'},'*')"
 STARTING_PAGE = (
     b'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Starting</title></head>'
@@ -1944,7 +1945,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         picked profile, ended when its token is taken back) must never get one."""
         why = self._fence()
         if why or getattr(self, "_frame", None) or not self._launch_session():
-            return self._send(403, b"Sign in to the dashboard, then try again.", "text/plain")
+            # a token login IS signed in: "Sign in" would send it in a circle (ORCH-2571)
+            said = (
+                tokenlogin.NO_DEVICE_LINK
+                if tokenlogin.current(self, need_page=False)
+                else DEVICE_LINK_SIGN_IN
+            )
+            return self._send(403, said.encode(), "text/plain; charset=utf-8")
         from orch import pagelaunch
 
         token = pagelaunch.write_launch_token(self.root, "dashboard", life=pagelaunch.PRINTED_LIFE)

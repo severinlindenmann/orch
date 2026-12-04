@@ -2431,13 +2431,18 @@ function bindAddonControls(host) {
 // Kept only in the open dialog: sign-in links never enter page state, storage or diagnostics.
 function deviceLinkCard() {
   // a token login has its own way onto another device (its token): the link is only for the sign-in link's session
-  if (snapshot || window.orchLogin?.token()) return null;
+  // (ORCH-2571) and a browser that may only read cannot make one either
+  if (snapshot || window.orchLogin?.token() || window.orchLogin?.viewOnly?.()) return null;
   const button = h('button', {type:'button', className:'btn outline sm'}, 'Create sign-in link');
   button.onclick = async () => {
     button.disabled = true; button.textContent = 'Creating link…';
     try {
       const res = await fetch('/session/device-link', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
-      if (!res.ok) throw new Error('The sign-in link could not be made. Try again.');
+      if (!res.ok) {
+        // a refusal carries the server's own sentence (who may make the link); anything else the plain one
+        const said = res.status === 403 ? (await res.text().catch(() => '')).slice(0, 200) : '';
+        throw new Error(said || 'The sign-in link could not be made. Try again.');
+      }
       const data = await res.json();
       const url = new URL(data.base || location.origin); url.pathname = '/'; url.hash = data.fragment;
       const link = h('a', {className:'text-link', href:url.href, target:'_blank', rel:'noopener noreferrer'}, 'Open dashboard');
