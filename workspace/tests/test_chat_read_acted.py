@@ -1,6 +1,6 @@
 """Acting is reading (ORCH-3018): the person's answer or chat line marks the ticket chat read up to that
-point, here and (through chatstate's mark) on every phone. Lines written after it stay unread; a helper's answer
-reads nothing."""
+point, here and (through chatstate's mark) on every phone. Lines written after it stay unread; a helper's
+answer reads nothing."""
 
 from test_chat_state_phone import _chat, _reads, _say, _unread, shared  # noqa: F401  (the fixture)
 from test_phone_close import _ask
