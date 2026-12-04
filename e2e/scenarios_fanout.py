@@ -19,7 +19,9 @@ MSG-K  the owner is offline when the phone answers: settled and fanned out at on
        override (the person said No in the workspace meanwhile -> the owner refuses with a higher rev)
 MSG-L  no legacy after the cut-over (S10, ORCH-2836): runs only once the relay says `v2_only`
 MSG-M  a message to another workspace shows Delivered, Read and Answered (linking the reply) on the sender's side,
-       and the same for the reply on the other side (ORCH-3017)"""
+       and the same for the reply on the other side (ORCH-3017)
+MSG-N  a workspace takes another workspace's orch.msg/2 with its envelope: a command and its state back, and the
+       fan-out copies of a group chat's item (the owner's states and the relay's own) (ORCH-2872)"""
 from __future__ import annotations
 
 import base64
@@ -475,8 +477,8 @@ def msg_j(e, f: Fan):
     at Personal (ORCH-2949). Personal's next pass learns its key from the pairing and checks the browser's
     signature, confirms with a higher rev and runs the command: the label goes in every view, the subscriber gets
     the owner's state and the dashboard shows the ticket.
-    (The command comes from a device: a workspace cannot yet receive another workspace's signed orch.msg/2, it
-    sends delegate and start as v1 until the cut-over. Personal registers the group chat with a raw call, as the
+    (The command comes from a device: a workspace sends delegate and start as v1; a workspace's own orch.msg/2
+    to another workspace is MSG-N, ORCH-2872. Personal registers the group chat with a raw call, as the
     one send path does not PUT /v1/chats yet, #3813 "Not in this PR".)"""
     from scenarios_w2w import M, P
 
@@ -801,17 +803,18 @@ def msg_n(e, f: Fan):
     check(got is not None and got.get("schema") == "orch.msg/2" and (got.get("envelope") or {}).get("sig"),
           f"Fernscout's inbox does not hold the command in the new format with its envelope: {got}")
     n.tick(F)
-    card = [t for t in n.tickets(F) if ((t.get("ext") or {}).get("relay") or {}).get("allow_message") == m1["id"]]
-    check(len(card) == 1 and card[0]["status"] == "waiting",
-          f"Fernscout did not ask its person about Management's command: refused {refused(F)[before[F]:]}; "
-          f"{[t['title'] for t in n.tickets(F)][-4:]}")
+    # its card (Allow / Always / No), or its ticket at once when an earlier flow of this run left Management an Always
+    mine = [t for t in n.tickets(F) if m1["id"] in (((t.get("ext") or {}).get("relay") or {}).get(k) for k in ("allow_message", "message"))]
+    check(len(mine) == 1, f"Fernscout did not take Management's command: refused {refused(F)[before[F]:]}; "
+                          f"{[t['title'] for t in n.tickets(F)][-4:]}")
     clean(F, M, before[F], "Management's command")
     n.tick(F)  # the pass that tells: the command's state goes back to the workspace that sent it
     check(wait_for(lambda: bool(of(M, m1["id"], F)), 15, 0.5),
           f"Management's inbox has no state of its command from Fernscout: {[(m.get('kind'), m.get('from')) for m in f.inbox(M)][-6:]}")
     back = of(M, m1["id"], F)
-    check(all((m.get("envelope") or {}).get("sig") for m in back) and back[-1]["state"]["value"] == "open",
-          f"the state of the command came back without its envelope or not as waiting: {back}")
+    check(all((m.get("envelope") or {}).get("sig") for m in back)
+          and back[-1]["state"]["value"] in ("open", "allowed", "started", "finished"),
+          f"the state of the command came back without its envelope: {back}")
     e.orch(M, "relay", "inbox")
     check(taken(M, back), f"Management did not take Fernscout's state of its command: {refused(M)[before[M]:]}")
     clean(M, F, before[M], "Fernscout's state of its command")
@@ -851,6 +854,6 @@ def msg_n(e, f: Fan):
     check(taken(M, copies), f"Management did not take the fan-out copies: {refused(M)[before[M]:]}")
     clean(M, P, before[M], "the fan-out copies of Personal's item")
     clean(P, M, before[P], "anything in this flow")
-    return (f"Management's command in the new format: taken by Fernscout (card), its state back taken by Management; "
+    return (f"Management's command in the new format: taken by Fernscout, its state ({back[-1]['state']['value']}) taken by Management; "
             f"group chat: {len(own)} owner state(s) with an envelope + {len(relays)} from the relay taken by Management; "
             f"nothing refused, nobody Not valid")

@@ -9,6 +9,7 @@ name: e2e-w2w
 # The phone walk in the iOS Simulator stays nightly and by hand (w2w-phone.yml, e2e.yml scenario MSG-PHONE).
 # ORCH-2835: the relay fan-out flows MSG-K (owner offline, re-check, override) and MSG-L (no legacy, pending until the
 # cut-over) run here too; MSG-I and MSG-J need a browser and run in e2e.yml (nightly, or dispatched on a branch).
+# ORCH-2872: MSG-N (a workspace takes another workspace's orch.msg/2 with its envelope, and the fan-out copies).
 on:
   workflow_call:
 permissions:
@@ -31,6 +32,6 @@ jobs:
             relay
           shared-key: e2e-w2w
           save-if: ${{ github.ref == 'refs/heads/develop' }}
-      - name: Flows MSG-A to MSG-L
+      - name: Flows MSG-A to MSG-N
         timeout-minutes: 25
-        run: e2e/run.sh MSG-A,MSG-B,MSG-C,MSG-D,MSG-E,MSG-F,MSG-G,MSG-H,MSG-K,MSG-L --mode local
+        run: e2e/run.sh MSG-A,MSG-B,MSG-C,MSG-D,MSG-E,MSG-F,MSG-G,MSG-H,MSG-K,MSG-L,MSG-N --mode local
