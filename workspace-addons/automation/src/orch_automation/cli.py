@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -382,7 +383,15 @@ def _run(args, root: Path) -> int:
         print(json.dumps(data) if args.json else text)
 
     if args.cmd == "run":
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
+        def _stopped(*_):  # ORCH-2740: every end of the loop leaves one line in automation.log
+            with contextlib.suppress(OSError, ValueError):
+                print(
+                    f"orch automation stopped {datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}: stop signal", flush=True
+                )
+            sys.exit(0)
+
+        signal.signal(signal.SIGTERM, _stopped)
         # ORCH-2556: one automation process per workspace. The loop holds this lock as long as it lives (the
         # system frees it when the process ends, however it ends); a second one stops here, before it
         # records itself or starts anything. A single pass (--once) is no second loop and takes no lock.
