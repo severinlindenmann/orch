@@ -45,3 +45,15 @@ test('O-28: the switch knob has the same gap at both ends, in the master and in 
   assert.ok(off > 0, 'the knob sits inside the track');
   assert.equal(off, on, 'Settings: Off gap = On gap');
 });
+
+// ORCH-2501 (look of 4 Dec at 1440 with the side panel open): the page column is about 540 px wide there.
+test('ORCH-2501: a narrow ticket strip puts three whole buttons in a row instead of breaking their words; a phone keeps two', () => {
+  const ticket = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/ticket.css'), 'utf8');
+  assert.match(ticket, /\.ticket-page \.ticket-strip\{container-type:inline-size\}/);
+  assert.match(ticket, /@container \(min-width:400px\) and \(max-width:640px\)\{\.ticket-page \.ticket-strip \.ticket-bar\{grid-template-columns:repeat\(auto-fit,minmax\(152px,1fr\)\)\}\}/);
+  assert.match(kit, /@media\(max-width:720px\)\{\.btn-bar\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}\}/);  // under 400 px: the master's two columns
+});
+test('ORCH-2501: the dot between helpers and blocked on Home sits on the line of the words (44 px rows on a phone)', () => {
+  const home = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/home.css'), 'utf8');
+  assert.match(home, /\.home-numbers \.row\{align-items:baseline\}/);
+});
