@@ -19,6 +19,11 @@ from . import share as share_mod
 from .readers import cswap
 from .store import PERIOD_WORDS, Refused
 
+try:  # the core's refusal (e.g. its secret check on a card's words, ORCH-3055); the service runs without it
+    from orch.errors import Refused as CoreRefused
+except ImportError:  # pragma: no cover
+    CoreRefused = Refused
+
 SAVED = "Saved. It is in the history (orch usage history)."
 NO_SWITCHER = (
     "The account switcher is not installed: Usage shows the accounts it knows and warns, but does not switch."
@@ -1481,5 +1486,5 @@ def main(argv=None) -> int:
             words = acts.argv_for(_root(args.dir), args.verb, args.target, args.by)
             return main(["--dir", args.dir, *words, "--json"])
         return run(args)
-    except Refused as e:
+    except (Refused, CoreRefused) as e:  # core: e.g. the secret check on a card's words (ORCH-3055)
         return _fail(args, str(e))

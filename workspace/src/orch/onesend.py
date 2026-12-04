@@ -284,6 +284,19 @@ _TEXT_KEEP = (
 _QUESTION_KEEP = ("card", "review", "round", "digest", "kind", "allow_question", "preview", "scope", "action")
 
 
+def _decision_lines(b: dict) -> list[str]:
+    """The "If you wait" and "What matters" lines of a decision-first question (relay.py _question_decision,
+    already hidden and cut there) as plain detail lines: without them the phone applies a card blind."""
+    if b.get("decision_first") is not True:
+        return []
+    out = []
+    if isinstance(b.get("if_wait"), str) and b["if_wait"].strip():
+        out.append("If you wait: " + b["if_wait"].strip())
+    facts = b.get("facts") if isinstance(b.get("facts"), list) else []
+    out += [f.strip() for f in facts[:4] if isinstance(f, str) and f.strip()]
+    return out
+
+
 def _general_chat(own: str) -> str:
     from orch import commands
 
@@ -337,6 +350,8 @@ def to_person(root: Path, v1: dict) -> dict | None:
         keep = {k: b[k] for k in _QUESTION_KEEP if k in b}
         if keep:
             m["body"] = {**m["body"], **keep}
+        if lines := _decision_lines(b):  # the phone's request card shows summary and details only (ORCH-3055)
+            m["details"] = "\n".join([*filter(None, [m.get("details")]), *lines])[:65536]
     elif v1.get("type") == "text" and "taken_back" in b:
         m["state"]["rev"] = seen_rev(root, f"item:{m['state']['of']}") + 1
         m["state"]["where"] = "workspace"
