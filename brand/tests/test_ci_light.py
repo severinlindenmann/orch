@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 from pathlib import Path
 
@@ -314,10 +315,17 @@ def test_a_ready_pull_request_runs_the_quick_set_and_keeps_the_r34_checks():
 def test_the_browser_version_is_the_page_jobs_one():
     # the page jobs install Playwright through the shared action, at its default version (ORCH-2963)
     addons = (ROOT / ".github" / "workflows" / "addons.yml").read_text(encoding="utf-8")
-    assert addons.count("uses: ./.github/actions/playwright-chromium") == 2
+    # services, browse and browse-wall too, so a slow Ubuntu mirror no longer loses them a run (ORCH-2974)
+    assert addons.count("uses: ./.github/actions/playwright-chromium") == 5
     assert "playwright@" not in addons  # no job pins its own version beside the action's
+    assert "install --with-deps" not in addons  # every browser job keeps its Ubuntu packages through the action
     action = (ROOT / ".github" / "actions" / "playwright-chromium" / "action.yml").read_text(encoding="utf-8")
     assert f'default: "{light.PLAYWRIGHT}"' in action
+    # the services click-through and the browse add-on run their own Playwright on the browser the action installed
+    walkthrough = json.loads((ROOT / "e2e" / "walkthrough" / "package.json").read_text(encoding="utf-8"))
+    assert walkthrough["dependencies"]["playwright"] == light.PLAYWRIGHT
+    browse = (ROOT / "workspace-addons" / "browse" / "pyproject.toml").read_text(encoding="utf-8")
+    assert f'"playwright=={light.PLAYWRIGHT}"' in browse
 
 
 def test_rules_mode_runs_only_the_whole_tree_checks_whatever_changed():
