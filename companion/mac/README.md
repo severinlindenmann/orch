@@ -77,9 +77,10 @@ companion-vX.Y.Z --latest=false`, so orch's own releases stay "Latest"). It also
 the small file an installed Companion reads first: upload it last, to the fixed release `companion-latest`
 (`gh release upload companion-latest companion-latest.json --clobber`), after the new release has its zip. A
 download from github.com is not counted against GitHub's hourly limit for API asks without a sign-in, which a busy
-Mac uses up. The API's release list is asked as well, so a file that was not updated never hides a newer release;
-when GitHub refuses that ask, the file's answer stands ("Up to date"), and only when both fail the menu says why
-(no internet, GitHub is busy, could not look) and tries again in an hour. Either way the signature check decides; the inputs come from Proton Pass and are listed at the top of the script.
+Mac uses up. The app looks once a day (ORCH-3044); with the file read, the API's release list is asked at most once
+a week, so a file that was not updated never hides a newer release for long. The list is asked at once when the
+file is missing or broken; when GitHub refuses that ask, the file's answer stands ("Up to date"), and only when both
+fail the menu says why (no internet, GitHub is busy, could not look) and tries again in an hour. Either way the signature check decides; the inputs come from Proton Pass and are listed at the top of the script.
 Checks: `orch-companion --selftest` (call state machine), `--diagnose [secs]` (every audio process with its bundle
 id and microphone state: use it on a Mac with Teams to see which process holds the microphone in a call),
 `--fake-audio` (two sine tones instead of microphone and tap), `--render-ask out.png` / `--render-setup out.png` (the question / the first-run window as a picture, never shown), `--headless --fake-input FILE` with lines

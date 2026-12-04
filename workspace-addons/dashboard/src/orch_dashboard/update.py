@@ -281,6 +281,9 @@ COMPANION_LATEST = (
 COMPANION_PAGE = "https://github.com/severinlindenmann/orch/releases?q=companion"
 COMPANION_EVERY = 24 * 3600
 COMPANION_RETRY = 3600
+COMPANION_LIST_EVERY = (
+    7 * 24 * 3600
+)  # with the file read, the API's list too at most once a week (as the app)
 _COMPANION_TAG = re.compile(r"companion-v(\d{1,4})\.(\d{1,4})\.(\d{1,4})")
 _COMPANION_ZIP = re.compile(
     r"https://github\.com/severinlindenmann/orch/releases/download/companion-v[0-9.]+/orch-Companion-[0-9.]+\.zip"
@@ -341,22 +344,41 @@ def pick_companion(rows) -> dict | None:
     return best[1] if best else None
 
 
-def _companion_look() -> dict | None:
-    """The newest Companion release: the small file first, the API's release list when it is missing."""
+def _companion_look(now: float) -> dict | None:
+    """The newest Companion release: the small file first; the API's release list when the file is missing,
+    and once a week anyway, so a file that was not updated never hides a newer release for long."""
     import json
     from urllib.request import Request, urlopen
 
     from orch import ghlook
 
+    got = None
     try:
         req = Request(COMPANION_LATEST, headers={"Accept": "application/json"})
         with urlopen(req, timeout=6) as r:  # a fixed https address on github.com
             got = pick_latest(json.loads(r.read(64 * 1024)))
-        if got:
-            return got
     except Exception:  # noqa: BLE001, S110 - no file yet, offline: the release list next
         pass
-    return pick_companion(ghlook.api_json(COMPANION_RELEASES))
+    listed = ghlook.shared_get("companion-list", 1)
+    if (
+        got
+        and listed is not None
+        and not ghlook.failed(listed)
+        and ghlook.age(listed, now) < COMPANION_LIST_EVERY
+    ):
+        return got
+    try:
+        found = pick_companion(ghlook.api_json(COMPANION_RELEASES))
+    except Exception:  # noqa: BLE001 - the file's answer stands
+        return got
+    ghlook.shared_put("companion-list", 1, {}, at=now)
+    if got is None or (found and _vkey(found["version"]) > _vkey(got["version"])):
+        return found or got
+    return got
+
+
+def _vkey(v: str) -> tuple[int, ...]:
+    return tuple(int(p) for p in v.split("."))
 
 
 def companion_download(fetch=None, now=None) -> dict:
@@ -365,14 +387,21 @@ def companion_download(fetch=None, now=None) -> dict:
     from orch import ghlook
 
     now = time.time() if now is None else now
-    with _companion_lock:
+
+    def kept():
         got = ghlook.shared_get("companion", 1)
+        keep = COMPANION_RETRY if got is not None and ghlook.failed(got) else COMPANION_EVERY
+        return got if got is not None and ghlook.age(got, now) < keep else None
+
+    got = kept()
+    if got is not None:
+        return dict(got.get("value") or {"page": COMPANION_PAGE})
+    with _companion_lock, ghlook.looking():  # one look for every dashboard of this computer
+        got = kept()  # another one may have looked while this one waited
         if got is not None:
-            keep = COMPANION_RETRY if ghlook.failed(got) else COMPANION_EVERY
-            if ghlook.age(got, now) < keep:
-                return dict(got.get("value") or {"page": COMPANION_PAGE})
+            return dict(got.get("value") or {"page": COMPANION_PAGE})
         try:
-            found = pick_companion(fetch()) if fetch else _companion_look()
+            found = pick_companion(fetch()) if fetch else _companion_look(now)
         except Exception:  # noqa: BLE001 - offline or GitHub refused: the card links the release list
             found = None
         value = found or {"page": COMPANION_PAGE}

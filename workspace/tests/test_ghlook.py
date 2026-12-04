@@ -169,3 +169,22 @@ def test_fixed_answers_are_capped(proj):
 def test_only_github_api_addresses(proj):
     with pytest.raises(ValueError):
         ghlook.open_api("https://example.com/x")
+
+
+def test_a_look_in_the_future_counts_as_old(proj):
+    assert ghlook.age({"at": 5000}, now=1000) == float("inf")
+    assert ghlook.age({"at": 900, "tried_at": 950}, now=1000) == 50
+
+
+def test_no_write_without_the_lock(proj, monkeypatch):
+    import contextlib
+
+    from orch import procs
+
+    @contextlib.contextmanager
+    def busy(path, wait=0):
+        yield False
+
+    monkeypatch.setattr(procs, "file_lock", busy)
+    ghlook.shared_put("orch", 1, {"a": 1})
+    assert ghlook.shared_get("orch", 1) is None

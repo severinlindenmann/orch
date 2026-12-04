@@ -359,9 +359,13 @@ final class Updater {
             if rel != nil, !listDue(last: last, now: Date().timeIntervalSince1970) {
                 self.end(); self.say("Up to date (\(version))"); return
             }
-            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: listLookKey)
             self.look(releasesURL, pick: pickRelease) { [weak self] api, second in
                 guard let self else { return }
+                // counted only when the list answered and nothing newer is left to install (a failed download
+                // of a newer release is tried again at the next look, not a week later)
+                if let api, !newer(api.version, than: version) {
+                    UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: listLookKey)
+                }
                 if let api, newer(api.version, than: version) { self.install(api.zip, version: api.version) }
                 else if api != nil || rel != nil { self.end(); self.say("Up to date (\(version))") }
                 else { self.failed(second) }

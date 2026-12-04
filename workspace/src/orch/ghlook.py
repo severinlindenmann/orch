@@ -82,7 +82,9 @@ def _change(fn) -> None:
     """Read, change and write the file under its own short lock (an answer must not undo another's)."""
     from orch import procs
 
-    with procs.file_lock(_home() / LOCK, wait=5.0):
+    with procs.file_lock(_home() / LOCK, wait=5.0) as got:
+        if not got:  # another process holds it too long: skip, never overwrite its answer
+            return
         d = _read()
         fn(d)
         _write(d)
@@ -205,9 +207,11 @@ def shared_put(name: str, key, value, at: float | None = None, good: bool = True
 
 
 def age(got: dict, now: float | None = None) -> float:
-    """Seconds since the last look of a shared answer, good or failed."""
+    """Seconds since the last look of a shared answer, good or failed. A look in the future (the clock went
+    back) counts as old, so it never holds back a look until the clock catches up."""
     now = time.time() if now is None else now
-    return now - max(float(got.get("at") or 0), float(got.get("tried_at") or 0))
+    last = max(float(got.get("at") or 0), float(got.get("tried_at") or 0))
+    return float("inf") if last > now + 60 else now - last
 
 
 def failed(got: dict) -> bool:

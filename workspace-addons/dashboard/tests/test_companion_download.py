@@ -81,19 +81,30 @@ def test_latest_file_shape():
         assert update.pick_latest(bad) is None
 
 
-def test_the_small_file_first_and_no_api_ask(monkeypatch):
+def test_the_small_file_first_and_the_api_list_once_a_week(monkeypatch):
     import io
     import json
 
     asked = []
     zip_ = f"{BASE}/download/companion-v0.2.0/orch-Companion-0.2.0.zip"
+    listed = {"rows": [rel("0.1.9")]}
 
     def urlopen(req, timeout=None):
         asked.append(req.full_url)
         if req.full_url == update.COMPANION_LATEST:
             return io.BytesIO(json.dumps({"v": 1, "version": "0.2.0", "zip": zip_}).encode())
+        if req.full_url == update.COMPANION_RELEASES:
+            return io.BytesIO(json.dumps(listed["rows"]).encode())
         raise AssertionError(req.full_url)
 
     monkeypatch.setattr("urllib.request.urlopen", urlopen)
-    assert update.companion_download()["version"] == "0.2.0"
-    assert asked == [update.COMPANION_LATEST]
+    t = 1_000_000.0
+    assert update.companion_download(now=t)["version"] == "0.2.0"  # the file wins over an older list
+    assert asked == [update.COMPANION_LATEST, update.COMPANION_RELEASES]  # the first look checks the list too
+    asked.clear()
+    assert update.companion_download(now=t + update.COMPANION_EVERY + 1)["version"] == "0.2.0"
+    assert asked == [update.COMPANION_LATEST]  # a day later: only the file (no API ask)
+    asked.clear()
+    listed["rows"] = [rel("0.3.0")]  # the file was not updated, the list has a newer release
+    assert update.companion_download(now=t + update.COMPANION_LIST_EVERY + 1)["version"] == "0.3.0"
+    assert asked == [update.COMPANION_LATEST, update.COMPANION_RELEASES]
