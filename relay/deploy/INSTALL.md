@@ -98,6 +98,6 @@ Maintainers: after full CI and the release smoke checks required by AGENTS.md pa
 workflow builds Linux x86_64 and ARM64 binaries and publishes checksums plus this deploy folder as a release that
 never changes afterwards. It then writes `relay-latest.json` (version, commit, one SHA-256 per CPU; made by
 `deploy/versions-file.sh`) to the fixed `relay-latest` release: that file is what servers read, as a plain download.
-An older tag never replaces a newer entry. A manual workflow run tests the build and packaging without publishing
+An older tag never replaces a newer entry, and a tag on a commit that is not on develop or main is refused before anything is published (`deploy/release-source.sh`). A manual workflow run tests the build and packaging without publishing
 from a branch. Relay releases do not replace the repository's latest app release. Publish works the same way with
 `publish-vVERSION` tags (`publish-release` workflow, `publish-latest.json`).

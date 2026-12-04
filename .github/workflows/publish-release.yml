@@ -71,6 +71,11 @@ jobs:
         with:
           pattern: publish-release-*
           path: dist
+      # servers offer the newest release as an update: only a commit already on develop or main may become one
+      - name: Check the tagged commit is reviewed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh relay/deploy/release-source.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"
       - name: Publish downloadable assets
         env:
           GH_TOKEN: ${{ github.token }}
