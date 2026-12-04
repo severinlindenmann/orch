@@ -12,6 +12,9 @@ back grants are kept with `taken_back_at` / `taken_back_by` for the history, nev
 one with `orch relay always add`, or with Always on a command's card (dashboard or phone, commands.give);
 takes one back with `orch relay always take-back`, the dashboard, or from a paired phone (ORCH-2622).
 
+"May have orch updated" (`update_orch`, ORCH-3016) lets that workspace's update requests run without asking:
+orch then updates itself at a quiet moment (orch.updaterequest).
+
 "May open new requests here" (the ORCH-2575 router) is a grant for `make_ticket`: `may_open_requests()` is
 the router's lookup (a read, no AI call).
 """
@@ -26,12 +29,16 @@ from pathlib import Path
 from orch import relay, tickets
 from orch.errors import Refused
 
-ACTIONS = ("open_chat", "make_ticket", "start_ticket")
+ACTIONS = ("open_chat", "make_ticket", "start_ticket", "update_orch")
 ACTION_WORDS = {
     "open_chat": "open a chat",
     "make_ticket": "open new requests",
     "start_ticket": "start tickets",
+    "update_orch": "have orch updated",
 }
+# update_orch (ORCH-3016, orch.updaterequest): an update request of that workspace runs without asking; this
+# workspace's own rule, never told to the phones (message-v2.schema.json knows the command actions only)
+LOCAL_ACTIONS = ("update_orch",)
 V1_ACTION = {"delegate": "make_ticket", "start": "start_ticket"}
 SENDER = re.compile(r"(ws_[a-z0-9]{10}|ph_[a-z0-9]{10}|webhook:wh_[a-z0-9]{10})")
 CHAT = re.compile(r"c_[a-z0-9]{16}")
