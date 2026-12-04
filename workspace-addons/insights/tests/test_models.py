@@ -148,6 +148,15 @@ def test_page_has_the_team_section():
     html, js = web.joinpath("index.html").read_text(), web.joinpath("insights.js").read_text()
     for part in ('id="team"', 'id="team-stats"', ">By person<", 'id="people-rows"', 'id="lost-note"'):
         assert part in html
+    # ORCH-3010: By person is the kit's table block, each number cell named, so a narrow page area (a phone, beside
+    # the panel) shows every column as a line under the name instead of cutting the last ones
+    assert '<table class="blk-table data-table"><caption class="sr-only">Tickets, helper time and cost by person' in html
+    for label in ("Finished", "Open", "Helper time", "Cost"):
+        assert f"cell('{label}', " in js
+    assert "td.dataset.label = label" in js
+    kit = web.parents[4] / "workspace" / "src" / "orch_ui" / "static" / "widgets.css"
+    if kit.exists():  # the checkout; an installed add-on has no kit beside it
+        assert ".blk-table.data-table td.numeric{text-align:left}" in kit.read_text(encoding="utf-8")
     checkup = web.joinpath("checkup.js").read_text()
     assert "hour12: false" in checkup, "check-up time is 24 hours like the rest of orch"
     for word in ("Helper time", "at list price", "Tickets finished", "Blocked now"):

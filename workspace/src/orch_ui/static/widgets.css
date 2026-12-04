@@ -991,6 +991,8 @@ a.short-title{color:var(--text);text-decoration:none}a.short-title:hover{text-de
 .blk-table.data-table td{padding:2px 0;border:0;white-space:normal;overflow-wrap:anywhere;width:auto;height:auto;min-height:0;line-height:20px}
 .blk-table.data-table td:first-child{font-weight:500;padding-bottom:4px}
 .blk-table.data-table td[data-label]:not(:first-child):before{content:attr(data-label) ": ";color:var(--text-muted)}
+/* a number column (.numeric, right-aligned in the table) reads from the left under the name, like every other line (ORCH-3010) */
+.blk-table.data-table td.numeric{text-align:left}
 .blk-table.data-table td.cell-actions,.blk-table.data-table td.cell-toggle{display:inline-flex;align-items:center;margin:8px 8px 0 0;padding:0;vertical-align:middle}
 .blk-table.data-table td.cell-actions .row{flex-wrap:wrap}
 /* the switch says what it turns on: the column's words (e.g. Repeats) sit before it, without the colon */
@@ -1892,6 +1894,9 @@ button.gtree-row:hover{background:var(--surface-2)}
 .list-tools .input{width:260px;max-width:100%}
 .switch-table th:first-child{width:1%}
 .switch-table td:first-child{white-space:nowrap}
+/* ORCH-3011: a row with nothing in its first cell (no switch, no chip) keeps no empty room on its left: the cell goes
+   and the name cell takes its room (give it colspan="2"); the same for the head when no row has a switch */
+.switch-table td:first-child:empty,.switch-table th:first-child:empty{display:none}
 .switch-table tbody tr{cursor:pointer}
 .switch-table tbody tr:hover td,.switch-table tbody tr:focus-visible td{background:var(--surface-2)}
 .switch-table td .truncate{max-width:52ch}
@@ -1906,6 +1911,8 @@ button.gtree-row:hover{background:var(--surface-2)}
  .switch-table tr{display:grid;grid-template-columns:var(--s9) minmax(0,1fr);align-items:center;border-top:1px solid var(--border)}
  .switch-table td{border:0;min-width:0;overflow:hidden;height:auto}
  .switch-table td:nth-child(4){grid-column:2;padding-top:0}
+ .switch-table tr:has(>td:first-child:empty){grid-template-columns:minmax(0,1fr)}
+ .switch-table tr:has(>td:first-child:empty) td:nth-child(4){grid-column:1}
  .switch-table td .truncate{max-width:none}
 }
 
