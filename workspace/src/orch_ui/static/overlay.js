@@ -34,7 +34,11 @@ function closeDialog(d,value){if(pending.has(d))return pending.get(d).promise;if
 function end(d,job){if(pending.get(d)!==job)return;if(d.open)nativeClose.call(d,job.value);finish(d);pending.delete(d);job.resolve()}
 HTMLDialogElement.prototype.close=function(value){return closeDialog(this,value)};
 function stopClose(d){const job=pending.get(d);clearTimeout(job.timer);pending.delete(d);d.classList.remove('ui-closing');job.resolve()}
-function finish(d){if(d._uiFinished!==false)return;d._uiFinished=true;const i=stack.indexOf(d);if(i!==-1)stack.splice(i,1);d.classList.remove('ui-closing');delete d.dataset.state;release();UI.placePreview?.();d._uiRestore?.();giveBack(d);const tab=queuedTab;queuedTab=0;if(tab)step(tab)}
+/* A toast said into a dialog outlives it (ORCH-2679): the message for a change made in a window ("lunch-poll restarted.")
+   was put into that window and went away with it a moment later, so the person saw it for a blink or not at all. When
+   the dialog is closed for real its toast moves to the dialog under it, or to the page, and keeps its own time. */
+function keepToast(d){const host=d.querySelector('#ui-toasts');if(!host)return;(UI.overlay.top()||document.body).append(host);UI.toastPlace?.()}
+function finish(d){if(d._uiFinished!==false)return;d._uiFinished=true;const i=stack.indexOf(d);if(i!==-1)stack.splice(i,1);d.classList.remove('ui-closing');delete d.dataset.state;keepToast(d);release();UI.placePreview?.();d._uiRestore?.();giveBack(d);const tab=queuedTab;queuedTab=0;if(tab)step(tab)}
 /* Where focus goes back: the opener; else the control with its data-key or id (a re-render replaced it); else the
    control that came after it (or before it) when the dialog opened; else the nearest part of the page still there. */
 const tabbable=n=>n?.isConnected&&!n.disabled&&!n.closest('[inert]')&&n.getClientRects().length>0&&!n.closest('dialog:not([open])');
