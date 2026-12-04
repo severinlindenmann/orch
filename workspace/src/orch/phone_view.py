@@ -206,7 +206,10 @@ def _names_key_file(name: str, text: str, pos: int, end: int) -> bool:
 #   place a program writes a value to, as its log strings sit in a compiled program (whisper.cpp). After any
 #   label; `%s3cret`, `%2F%2Fx` and `%61` are no conversion. After `:` (the value is the rest of the line)
 #   only more conversions, plain words and small numbers may follow (`token: %d hunter2xyz9` stays a value),
-#   after a password word only more conversions.
+#   after a password word only more conversions. After `=` (the value ends at the next blank) the conversion
+#   is the whole value: only what closes a format string may stand between it and the blank (_PRINTF_END:
+#   `n_ctx=%d\n");`, `key=%s, `, `api_key=%s&page=%d`). A password that starts like a conversion and goes on
+#   after punctuation (`password=%s-<more>`, `token=%s;<more>`) stays a value (ORCH-3084).
 # - ticket ids (`sessions: ORCH-2700, ORCH-2701`, `session=DM1-12`): capitals, a dash, a number, as orch
 #   writes them. After `:` the list is all the line holds. Not after a password or one-time-code word
 #   (`password: ADMIN-2024`, `otp: AB-123456`).
@@ -220,6 +223,10 @@ _PRINTF = re.compile(
 _PRINTF_BARE = _PRINTF.pattern.replace("(?P<q>", "(?:").replace("(?P=q)", "[\"'`]?+")
 _PRINTF_REST = re.compile(
     rf"(?:[ \t(\[,;]*+(?:{_PRINTF_BARE}|(?:[A-Za-z]{{1,20}}+|[0-9]{{1,5}}+)(?!\w))[)\],.;:!?]*+)*+\s*+"
+)
+_PRINTF_END = re.compile(
+    rf"(?:[&;,][A-Za-z_][\w.-]{{0,40}}+={_PRINTF_BARE}|\\++[nrtv0\"'`]|[)\]}}\"'`,;.:!?]){{0,8}}+"
+    r"(?=[\s\x00-\x1f\x7f]|\Z)"
 )
 _PRINTF_ONLY = re.compile(rf"(?:[ \t(\[,;]*+{_PRINTF_BARE}[)\],.;:!?]*+)*+\s*+")
 _TICKET_ID = r"[A-Z][A-Z0-9]{1,3}+-[1-9][0-9]{0,5}+(?![\w-])"
@@ -245,7 +252,10 @@ def _no_secret_shape(text: str, head) -> int | None:
     password = _PASSWORD_WORD.search(last) is not None
     if (m := _PRINTF.match(text, pos, end)) is not None:
         rest = _PRINTF_ONLY if password else _PRINTF_REST
-        if not colon or (whole and rest.fullmatch(text, m.end(), end) is not None):
+        if colon:
+            if whole and rest.fullmatch(text, m.end(), end) is not None:
+                return m.end()
+        elif _PRINTF_END.match(text, m.end()) is not None:  # no end limit: the window's edge is no blank
             return m.end()
     if password:
         return None
