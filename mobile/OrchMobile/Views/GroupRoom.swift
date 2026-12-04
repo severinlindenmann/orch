@@ -285,6 +285,7 @@ struct GroupRoomView: View {
         guard positioned else { return }
         let lastVisible = group.messages.last { visible.contains($0.id) }?.id
         model.markRead(GroupRoomRules.readKey(group), items: GroupRoomRules.readItems(group), atBottom: atBottom, lastVisibleId: lastVisible)
+        if atBottom { model.sendGroupReadMark(group) }
     }
     private func privacy(_ group: PhoneGroup) -> String { GroupRoomRules.membersNote(group) }
 }

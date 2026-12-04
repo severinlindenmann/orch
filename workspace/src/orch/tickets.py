@@ -5359,6 +5359,10 @@ def answer(
             chat_groups.add_done(root, tid, qid)
         raise
     q = res[1] if isinstance(res, tuple) else res
+    if str(by).startswith("human:") and isinstance(q, dict):
+        from orch import ticketchats  # answering is reading (ORCH-3018): read up to the question, everywhere
+
+        ticketchats.mark_acted(root, tid, at=q.get("asked_at") or q.get("at"))
     if isinstance(q, dict) and isinstance(q.get("action"), dict) and "add_workspace" in q["action"]:
         from orch import chat_groups  # the person's Add on an ask-to-add card adds the workspace
 

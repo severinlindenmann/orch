@@ -818,6 +818,7 @@ final class AppModel {
         }
         let me = credentials?.phoneId
         outbox.enqueueAnswer(question: q, answer: option)
+        markAnswered(q)
         let events = await outbox.flush(using: client)
         guard credentials?.phoneId == me, me != nil || useMock else { return }   // signed out meanwhile: drop the late result
         if events.contains(.offline) { transportDown = true; announcement = "No connection. Your answer waits on this phone." }
@@ -836,6 +837,7 @@ final class AppModel {
         let summary = ReviewStackRules.summary(item, verdict: verdict, files: files.count)
         if verdictItem(for: item.id) != nil { try outbox.changeVerdict(question: item.question, answer: summary, verdict: verdict, files: files) }
         else { try outbox.enqueueAnswer(question: item.question, answer: summary, verdict: verdict, files: files) }
+        markAnswered(item.question)
         await flushAnswers()
     }
 
@@ -1031,6 +1033,13 @@ final class AppModel {
 
     /// Opening a conversation (or a new message arriving in the open one) marks it read, but only what was seen:
     /// while scrolled up, new messages stay unread. Phone-local.
+    /// Answering is reading (ORCH-3018): the question's chat counts as read up to the question on this phone at once;
+    /// the workspace marks it read on every other device when the answer arrives. What came after it stays unread.
+    func markAnswered(_ q: Question) {
+        var r = readState; r.markRead(ReadState.key(ReadRules.conversation(of: q)), upTo: q.message.createdAt)
+        setReadState(r)
+    }
+
     func markRead(_ id: ConversationID, atBottom: Bool = true) {
         let items = conversationItems(id)
         guard let last = ReadRules.readUpTo(items.map { ($0.id, $0.at, $0.incoming) }, atBottom: atBottom) else { return }

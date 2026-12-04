@@ -93,3 +93,9 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
   bubbles (yours right, others left with their name, time in the corner), a one-line header with the status on the
   right and icon buttons, a one-row message box, and the chat info of the draft (the chat centred on top, then rounded
   lists). Done when, tasks and Decided left the chat info; they stay on the ticket page, answers stay in the chat.
+
+## One list, newest first (ORCH-3018, 4 Dec)
+
+- The Chat list has no Tickets, Workspaces or Groups headings any more: ticket chats, workspace chats and groups are one
+  list ordered by their last message, like a messenger. Your helper stays pinned on top, Finished groups stay apart at
+  the end. The headings are taken out of every chat mockup; the rows keep their sample order.
