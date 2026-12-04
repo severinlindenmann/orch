@@ -366,3 +366,101 @@ async fn needed_skills_stop_at_a_loop_and_after_four_levels() {
     assert_eq!(added, vec!["loop-b", "s1", "s2", "s3", "s4"]);
     assert_eq!(v["missing"], json!([]));
 }
+
+/// ORCH-2903: the transcription service for orch Companion is a shared secret of a reserved name whose value is a
+/// service address and key; only the workspaces the admin picks get it, and an unpicked one loses it.
+#[tokio::test]
+async fn meeting_service_goes_only_to_picked_workspaces() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("Pilatus").await, t.add_ws("Home").await);
+    let key = format!("ort_{}", "A1b2C3d4E5".repeat(4) + "xyz");
+    let path = "/admin/api/shared/credentials/orch-transcription";
+    // plain text, a bad address or a bad key is refused, and nothing is stored
+    for bad in [
+        json!({"value": "http://t.example:8104"}),
+        json!({"value": {"url": "ftp://t.example", "token": key}}),
+        json!({"value": {"url": "http://t.example:8104?x=1", "token": key}}),
+        json!({"value": {"url": "http://t.example:8104", "token": "ort_short"}}),
+        json!({"value": {"url": "http://t.example:8104"}}),
+    ] {
+        let (s, body) = t.admin_json("PUT", path, Some(bad)).await;
+        assert_eq!(s, 422, "{body}");
+        assert!(!body.to_string().contains(&key));
+    }
+    let (_, ov) = t.admin_json("GET", "/admin/api/shared", None).await;
+    assert_eq!(ov["credentials"], json!([]));
+    assert_eq!(ov["meeting_service"], json!(null));
+
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            path,
+            Some(json!({"value": {"url": " http://t.example:8104/ ", "token": key}})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    // the admin sees the address, never the key
+    let (_, ov) = t.admin_json("GET", "/admin/api/shared", None).await;
+    assert_eq!(
+        ov["meeting_service"],
+        json!({"url": "http://t.example:8104"})
+    );
+    assert!(!ov.to_string().contains(&key));
+    // nobody picked yet: no workspace gets it
+    for w in [&a, &b] {
+        let (_, snap) = t.call(w, "GET", "/v1/refresh", None).await;
+        assert_eq!(snap["credentials"], json!({}));
+    }
+    // pick Home
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/shared/assign/{}", b.id),
+            Some(json!({"credentials": ["orch-transcription"]})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let hint = t.inbox(&b).await;
+    assert_eq!(hint.last().unwrap()["type"], "refresh-hint");
+    let (_, snap) = t.call(&b, "GET", "/v1/refresh", None).await;
+    assert_eq!(
+        snap["credentials"]["orch-transcription"],
+        json!({"url": "http://t.example:8104", "token": key})
+    );
+    let (_, snap) = t.call(&a, "GET", "/v1/refresh", None).await;
+    assert_eq!(snap["credentials"], json!({}));
+    // a new key reaches the picked workspace by itself (a hint, then the new value)
+    let key2 = format!("ort_{}", "Z9y8X7w6V5".repeat(4) + "abc");
+    let before = hint.last().unwrap()["body"]["version"].as_i64().unwrap();
+    t.admin_json(
+        "PUT",
+        path,
+        Some(json!({"value": {"url": "https://t.example", "token": key2}})),
+    )
+    .await;
+    let hint = t.inbox(&b).await;
+    assert!(hint.last().unwrap()["body"]["version"].as_i64().unwrap() > before);
+    let (_, snap) = t.call(&b, "GET", "/v1/refresh", None).await;
+    assert_eq!(
+        snap["credentials"]["orch-transcription"]["token"],
+        key2.as_str()
+    );
+    // unpick: gone on the next refresh
+    t.admin_json(
+        "PUT",
+        &format!("/admin/api/shared/assign/{}", b.id),
+        Some(json!({"credentials": []})),
+    )
+    .await;
+    let (_, snap) = t.call(&b, "GET", "/v1/refresh", None).await;
+    assert_eq!(snap["credentials"], json!({}));
+    // another secret name still takes plain text only
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            "/admin/api/shared/credentials/OTHER",
+            Some(json!({"value": {"url": "x"}})),
+        )
+        .await;
+    assert_eq!(s, 422);
+}

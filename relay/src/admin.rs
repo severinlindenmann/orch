@@ -898,7 +898,7 @@ async fn get_shared(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value
     Ok(Json(
         json!({"version": store::version(&c), "skills": skills,
         "mcp": names("SELECT name FROM mcp ORDER BY name")?, "credentials": names("SELECT name FROM creds ORDER BY name")?,
-        "assign": assign}),
+        "assign": assign, "meeting_service": shared::meeting_service_url(&c, &app.key)}),
     ))
 }
 
@@ -921,6 +921,10 @@ async fn put_shared(
             }
             (v["config"].clone(), false)
         }
+        _ if name == shared::MEETING_SERVICE => (
+            shared::meeting_service(&parse_body(&body)?["value"])?,
+            false,
+        ),
         _ => {
             let v = parse_body(&body)?;
             let val = v["value"]
@@ -940,7 +944,8 @@ async fn put_shared(
     )?;
     let ver = shared::put_item(&c, &app.key, &kind, &name, &value)?;
     // A new tool goes to the members of every group whose defaults include its kind (an update changes no one's access).
-    if is_new {
+    // The meeting transcription service goes only to the workspaces the admin picks one by one.
+    if is_new && !(kind == "credentials" && name == shared::MEETING_SERVICE) {
         groups::grant_new_item(&c, &kind, &name)?;
     }
     let affected = shared::assigned_ws(&c, &kind, &name);
