@@ -80,7 +80,7 @@
               "profile": { "$ref": "#/$defs/name" },
               "command": { "oneOf": [{ "type": "null" }, { "type": "string", "pattern": "^[A-Za-z0-9_.+-]{1,64}$" }], "description": "Base name of the program the key was handed to; never its arguments." },
               "skill": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/name" }] },
-              "refused": { "enum": ["not_in_profile", "get_off", "get_to_terminal", "missing", "too_short", "switched_off", "agent_command"] }
+              "refused": { "enum": ["not_in_profile", "get_off", "get_to_terminal", "missing", "too_short", "switched_off", "agent_command", "other_ticket"] }
             } }, {"type": "object", "required": ["cut"], "additionalProperties": false, "properties": {"cut": {"const": true}}}] }
           }
         } },
