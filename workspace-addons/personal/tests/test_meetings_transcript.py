@@ -329,6 +329,42 @@ def test_with_no_workspace_the_own_service_makes_the_transcript(tmp_path, compan
 
 
 @MAC
+def test_record_now_records_an_in_person_meeting_with_no_call(tmp_path, companion_exe):
+    """ORCH-3045, owner: "i can click just record now and then it records just audio without teams call". No call
+    app runs; Record now at 1 s, Stop at 7 s; only the microphone is kept and the own service transcribes it."""
+    svc = FakeService()
+    c = Companion(companion_exe, tmp_path / "home", svc.port, call="1 record\n7 stop\n", own=True)
+    try:
+        d, t = c.wait(lambda t: t["state"] == "done", 90)
+    finally:
+        c.close()
+        svc.stop()
+    info = json.loads((d / "info.json").read_text())
+    assert info["app"] == "In person" and info["state"] == "done" and info["why"] == "you stopped it"
+    assert {x["who"] for x in t["lines"]} == {"me"}  # no call sound: the room is on the microphone only
+    assert svc.seen
+
+
+@MAC
+def test_a_call_that_starts_during_record_now_is_not_recorded_on_its_own(tmp_path, companion_exe):
+    """Record now runs; a Teams call starts and a Yes comes in: still one recording, the in-person one, with no
+    call sound; after Stop nothing else starts for that call."""
+    svc = FakeService()
+    script = "0 record\n1 com.microsoft.teams2 on\n4 answer yes\n7 stop\n12 com.microsoft.teams2 off\n"
+    c = Companion(companion_exe, tmp_path / "home", svc.port, call=script, own=True)
+    try:
+        d, t = c.wait(lambda t: t["state"] == "done", 90)
+        time.sleep(3)
+    finally:
+        c.close()
+        svc.stop()
+    assert [
+        json.loads((x / "info.json").read_text())["app"] for x in (tmp_path / "home" / "recordings").iterdir()
+    ] == ["In person"]
+    assert {x["who"] for x in t["lines"]} == {"me"}
+
+
+@MAC
 def test_with_no_workspace_and_no_own_service_it_says_to_set_one_up(tmp_path, companion_exe):
     svc = FakeService()
     c = Companion(companion_exe, tmp_path / "home", svc.port)

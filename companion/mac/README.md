@@ -30,7 +30,9 @@ After a call: once the transcript is done it is also written as `recordings/<id>
 
 The menu (ORCH-3045, draft A picked by the owner on 4 Dec 2026, "a little menu, a place for everything"): only
 during a call a line about it and its answers (Yes, everyone agreed / Don't record / Someone joined / Stop
-recording), a waiting transcript's reason (a click opens Recordings), "Ask when a call starts", the newest 3
+recording), "Record now" when nothing records (an in-person meeting: only this Mac's microphone, no call needed,
+until Stop recording; it goes to the workspace named in Settings like a call, and its transcript speaks of the
+Room), a waiting transcript's reason (a click opens Recordings), "Ask when a call starts", the newest 3
 recordings (a click opens it in Recordings), "All recordings…" (⌘R), "Workspaces" (a submenu, only when orch is
 on this Mac), "Settings…" (⌘,) and Quit. The Recordings window (`recordings.swift`) lists every recording with
 three separate states (saved, transcript, sent), shows the open one's transcript with search, plays both tracks

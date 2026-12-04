@@ -52,11 +52,13 @@ func transcriptMarkdown(_ o: [String: Any], workspace: String? = nil, ticket: St
     var facts = [started.map { f.string(from: $0) } ?? "", "\(o["minutes"] as? Int ?? 0) min", app]
     if let w = workspace { facts.append("for \(w)") }
     if let t = ticket { facts.append("ticket \(t)") }
-    var out = "# \(app) call\n\n\(facts.filter { !$0.isEmpty }.joined(separator: " · "))\n\n"
-    out += "Recorded by orch Companion after you said everyone agreed. You = your microphone, Others = the call.\n\n"
+    let room = app == inPersonApp
+    var out = "# \(recordingTitle(app))\n\n\(facts.filter { !$0.isEmpty }.joined(separator: " · "))\n\n"
+    out += room ? "Recorded in person by orch Companion with this Mac's microphone, after you chose Record now.\n\n"
+        : "Recorded by orch Companion after you said everyone agreed. You = your microphone, Others = the call.\n\n"
     for l in lines {
         guard let t = l["text"] as? String else { continue }
-        let who = (l["who"] as? String) == "me" ? "You" : "Others"
+        let who = room ? "Room" : (l["who"] as? String) == "me" ? "You" : "Others"
         let text = t.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
         if text.isEmpty { continue }
         out += "**\(clockOf(l["start"] as? Double ?? 0)) \(who):** \(text)\n\n"
@@ -177,7 +179,7 @@ final class Meetings {
                 if ticket == nil {
                     let f = DateFormatter()
                     f.dateFormat = "d MMM yyyy HH:mm"
-                    let title = "\(m.app) call \(f.string(from: m.started))"
+                    let title = "\(recordingTitle(m.app)) \(f.string(from: m.started))"
                     let a = runOrch(orch, ["new-ticket", ws, "--title", title, "--recording", m.id], timeout: 20)
                     ticket = a.json?["ok"] as? Bool == true ? a.json?["key"] as? String : nil
                     if ticket == nil { problem = (a.json?["message"] as? String) ?? "orch did not answer" }
@@ -223,7 +225,7 @@ final class TranscriptWindow: NSObject {
         window?.close()
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 560),
                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        w.title = "\(m.app) call · \(meetingWhen(m.started))"
+        w.title = "\(recordingTitle(m.app)) · \(meetingWhen(m.started))"
         w.isReleasedWhenClosed = false
         w.sharingType = .none
         let text = NSTextView()
@@ -259,9 +261,9 @@ final class TranscriptWindow: NSObject {
 
     func waitingWords(_ m: Meeting) -> String {
         switch m.transcript {
-        case "failed": return "# \(m.app) call\n\nThe transcript could not be made. The recording is kept on this Mac."
-        case "none": return "# \(m.app) call\n\nNo transcript yet: no workspace with a transcription service got this call."
-        default: return "# \(m.app) call\n\nThe transcript is being made. It shows here when it is ready."
+        case "failed": return "# \(recordingTitle(m.app))\n\nThe transcript could not be made. The recording is kept on this Mac."
+        case "none": return "# \(recordingTitle(m.app))\n\nNo transcript yet: no workspace with a transcription service got this call."
+        default: return "# \(recordingTitle(m.app))\n\nThe transcript is being made. It shows here when it is ready."
         }
     }
 
@@ -275,7 +277,7 @@ final class TranscriptWindow: NSObject {
     @objc func saveCopy() {
         guard let m = meeting, let w = window else { return }
         let p = NSSavePanel()
-        p.nameFieldStringValue = "\(m.app) call \(meetingWhen(m.started)).md".replacingOccurrences(of: ":", with: ".")
+        p.nameFieldStringValue = "\(recordingTitle(m.app)) \(meetingWhen(m.started)).md".replacingOccurrences(of: ":", with: ".")
         p.message = "A folder that syncs (iCloud Drive, Dropbox) sends the copy off this Mac."
         p.beginSheetModal(for: w) { r in
             guard r == .OK, let u = p.url else { return }

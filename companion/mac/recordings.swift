@@ -165,7 +165,7 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let m = meetings[row]
         let lines = recordingStateLines(m, names: names(), problem: problems[m.id])
-        let labels = (["\(m.app) call", "\(meetingWhen(m.started)) · \(m.minutes) min"] + lines).enumerated().map { i, s -> NSTextField in
+        let labels = (["\(recordingTitle(m.app))", "\(meetingWhen(m.started)) · \(m.minutes) min"] + lines).enumerated().map { i, s -> NSTextField in
             let label = NSTextField(labelWithString: s)
             label.font = i == 0 ? .boldSystemFont(ofSize: 13) : .systemFont(ofSize: 12)
             label.textColor = i == 0 ? .labelColor : .secondaryLabelColor
@@ -189,7 +189,7 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
     }
     private func displaySelection(reset: Bool) {
         guard let m = meeting else { stop(); return }
-        title.stringValue = "\(m.app) call"
+        title.stringValue = "\(recordingTitle(m.app))"
         facts.stringValue = "\(m.app) · \(meetingWhen(m.started)) · \(m.minutes) min"
         let previous = markdown
         markdown = try? String(contentsOf: m.dir.appendingPathComponent("transcript.md"), encoding: .utf8)
@@ -274,7 +274,7 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
     }
     @objc private func saveCopy() {
         guard let m = meeting, let markdown, let window else { return }
-        let panel = NSSavePanel(); panel.nameFieldStringValue = "\(m.app) call.md"
+        let panel = NSSavePanel(); panel.nameFieldStringValue = "\(recordingTitle(m.app)).md"
         panel.beginSheetModal(for: window) { [weak self] result in
             guard result == .OK, let url = panel.url else { return }
             do { try markdown.write(to: url, atomically: true, encoding: .utf8); self?.status.stringValue = "Transcript saved." }

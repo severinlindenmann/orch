@@ -80,6 +80,13 @@ var endAfter = 30.0
 let heartbeat = 15.0
 
 /// The menu's "Offer to record calls" (on by default). Off: Companion watches for nothing and asks nothing.
+/// The app name of an in-person recording ("Record now", ORCH-3045, owner 4 Dec 2026: "i can click just record now
+/// and then it records just audio without teams call or anything, e.g. if i have an in person meeting").
+let inPersonApp = "In person"
+
+/// How a recording is named everywhere (menu, Recordings, transcript): "Teams call", or "In-person meeting".
+func recordingTitle(_ app: String) -> String { app == inPersonApp ? "In-person meeting" : "\(app) call" }
+
 func offerCalls() -> Bool { UserDefaults.standard.object(forKey: "offerCalls") as? Bool ?? true }
 let wantedFresh = 120.0
 let wantedForget = 86400.0
@@ -154,6 +161,13 @@ func selftest() -> Int32 {
         failed += 1; print("FAIL someone joined must close the gate until the answer")
     }
     print(failed == 0 ? "ok   nothing is recorded without everyone's agreement" : "FAIL consent gate")
+    // Record now (ORCH-3045): an in-person recording is named as one and its transcript speaks of the room
+    let roomMd = transcriptMarkdown(["state": "done", "app": inPersonApp, "minutes": 1,
+                                     "lines": [["start": 1.0, "end": 2.0, "who": "me", "text": "Hello all."]]]) ?? ""
+    if recordingTitle(inPersonApp) != "In-person meeting" || recordingTitle("Teams") != "Teams call"
+        || !roomMd.hasPrefix("# In-person meeting") || !roomMd.contains("**00:01 Room:** Hello all.") {
+        failed += 1; print("FAIL in-person recording words")
+    }
     _ = NSApplication.shared
     func buttons(_ v: NSView) -> [NSButton] { (v as? NSButton).map { [$0] } ?? v.subviews.flatMap(buttons) }
     for joined in [false, true] {
@@ -352,6 +366,7 @@ final class FakeSource: Source {
     let lines: [(Double, String, Bool)]
     var answers: [(Double, Bool)]
     var joins: [Double]
+    var clicks: [(Double, Bool)] = []  // "Record now" (true) and "Stop recording" (false) in the menu
     let start = Date()
     init(path: String) {
         let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
@@ -359,10 +374,12 @@ final class FakeSource: Source {
             let f = l.split(separator: " ")
             guard let t = f.first.flatMap({ Double($0) }) else { return nil }
             if f.count == 2, f[1] == "join" { return (t, "join", "") }
+            if f.count == 2, f[1] == "record" || f[1] == "stop" { return (t, String(f[1]), "") }  // Record now, Stop
             guard f.count == 3 else { return nil }
             return (t, String(f[1]), String(f[2]))
         }
-        lines = rows.filter { $0.1 != "answer" && $0.1 != "join" }.map { ($0.0, $0.1, $0.2 == "on") }
+        lines = rows.filter { !["answer", "join", "record", "stop"].contains($0.1) }.map { ($0.0, $0.1, $0.2 == "on") }
+        clicks = rows.filter { $0.1 == "record" || $0.1 == "stop" }.map { ($0.0, $0.1 == "record") }
         answers = rows.filter { $0.1 == "answer" }.map { ($0.0, $0.2 == "yes") }
         joins = rows.filter { $0.1 == "join" }.map { $0.0 }
     }
@@ -371,6 +388,12 @@ final class FakeSource: Source {
         guard let i = joins.firstIndex(where: { $0 <= now }) else { return false }
         joins.remove(at: i)
         return true
+    }
+    /// The next "Record now" / "Stop recording" click that is due, once.
+    func dueClick() -> Bool? {
+        let now = Date().timeIntervalSince(start)
+        guard let i = clicks.firstIndex(where: { $0.0 <= now }) else { return nil }
+        return clicks.remove(at: i).1
     }
     /// The next click that is due, once.
     func dueAnswer() -> Bool? {
@@ -593,8 +616,46 @@ final class Watcher {
     /// A recording runs but takes no audio: someone joined and the person has not answered yet.
     var isPaused: Bool { recording?.isPaused ?? false }
 
+    /// An in-person recording runs ("Record now"): it is not tied to a call and only the person stops it.
+    var isInPerson: Bool { recording?.inPerson ?? false }
+
+    /// "Record now" (ORCH-3045): record this Mac's microphone now, with no call, e.g. for a meeting in a room.
+    /// The click is the person's word that everyone there agreed. Not while another recording runs.
+    func recordNow() {
+        guard recording == nil else { return }
+        let (forWs, remote) = forInPerson()
+        do {
+            recording = try Recording(home: home.url, keys: keys, app: inPersonApp, bundles: [], consentAt: Date(),
+                                      fake: fakeAudio, forWorkspaces: forWs, inPerson: true) { [weak self] why in
+                DispatchQueue.main.async { self?.recordingStopped(why) }
+            }
+            recordProblem = nil
+            // a workspace on another computer named in Settings gets it through the one on this Mac, as from the card
+            if let r = recording, let rm = remote { writeTicketChoice(r.folder, CardChoice(workspace: forWs.first, remote: rm, ticket: nil)) }
+        } catch CaptureError.key {
+            recordProblem = "Not recording: the key could not be kept in the Keychain"
+        } catch {
+            recordProblem = "Not recording: allow Microphone for orch Companion"
+        }
+        lastWrite = .distantPast
+        onChange?(menuWords)
+    }
+
+    /// Who gets an in-person recording: the workspace named in Settings (one on another computer through the
+    /// workspace on this Mac it is paired with), else the only one, else (several) the person picks after it, as
+    /// after a call; with none it stays on this Mac.
+    func forInPerson() -> ([String], remote: String?) {
+        let wanted = home.wantedIds()
+        let saved = UserDefaults.standard.string(forKey: defaultWorkspaceKey) ?? ""
+        let w = MeetingWorkspace(id: saved, name: "")
+        if let via = w.via, let rm = w.remote, wanted.contains(via) { return ([via], rm) }
+        let d = cardDefault(saved: saved, offered: wanted)
+        return (d.isEmpty ? wanted : [d], nil)
+    }
+
     /// Step 4: record while the gate is open; never without it. Called on the main queue after every change.
     func keepRecordingInStep() {
+        if isInPerson { return }  // "Record now" runs until the person stops it, call or no call
         let open = mayRecord(call: inCall, consent: consent)
         if open, recording == nil, !stoppedThisCall, case .call(let app, _) = detector.state, let at = consentAt {
             let bundles: Set<String> = hit.map { [$0.bundle] } ?? Set(callApps.filter { $0.value == app }.map { $0.key })
@@ -654,6 +715,7 @@ final class Watcher {
 
     /// The person chose Stop recording: it stays off for the rest of this call.
     func stopRecording() {
+        if isInPerson { recording?.stop(why: "you stopped it"); if inCall { stoppedThisCall = true }; return }
         stoppedThisCall = true
         recording?.stop(why: "you stopped it")
     }
@@ -702,6 +764,10 @@ final class Watcher {
     }
 
     var menuWords: String {
+        if let r = recording, r.inPerson {
+            let f = DateFormatter(); f.dateFormat = "HH:mm"
+            return "In-person meeting since \(f.string(from: r.startedAt)): recording"
+        }
         switch detector.state {
         case .call(let app, let since) where wanted:
             let f = DateFormatter(); f.dateFormat = "HH:mm"
@@ -710,6 +776,7 @@ final class Watcher {
                 : consent == .declined ? "not recorded" : "waiting for your answer")
             return "Call in \(app) since \(f.string(from: Date(timeIntervalSince1970: since))): \(what)"
         default:
+            if let p = recordProblem { return p }  // Record now could not start
             return wanted ? "Watching for calls: Teams, Zoom, Meet in your browser" : "Not asking about calls (turned off)"
         }
     }
@@ -730,9 +797,15 @@ final class Watcher {
         if inCall != before {
             if inCall, case .call(let app, _) = detector.state {
                 hit = lastHit?.key == app ? lastHit : nil
-                consent = .asked
                 consentAt = nil
-                onAsk?(app, false)
+                if isInPerson {
+                    // Record now runs: this call is not asked about and not recorded on its own (Stop ends both)
+                    consent = nil
+                    stoppedThisCall = true
+                } else {
+                    consent = .asked
+                    onAsk?(app, false)
+                }
             } else {
                 hit = nil
                 choice = nil
@@ -745,6 +818,7 @@ final class Watcher {
         }
         if inCall, source.someoneJoined(), consent == .agreed { someoneJoined(); changed = true }
         if let fake = source as? FakeSource, let yes = fake.dueAnswer() { answer(yes); changed = true }
+        if let fake = source as? FakeSource, let on = fake.dueClick() { if on { recordNow() } else { stopRecording() }; changed = true }
         let wasRecording = isRecording
         keepRecordingInStep()
         if isRecording != wasRecording { changed = true }
@@ -888,6 +962,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     var item: NSStatusItem!
     let status = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let stopItem = NSMenuItem(title: "Stop recording", action: #selector(menuStop), keyEquivalent: "")
+    let recordNowItem = NSMenuItem(title: "Record now", action: #selector(menuRecordNow), keyEquivalent: "")
     let yesItem = NSMenuItem(title: askYes, action: #selector(menuYes), keyEquivalent: "")
     let noItem = NSMenuItem(title: askNo, action: #selector(menuNo), keyEquivalent: "")
     let joinedItem = NSMenuItem(title: "Someone joined: ask again", action: #selector(menuJoined), keyEquivalent: "")
@@ -986,12 +1061,12 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         meetingItems = []
         var rows: [NSMenuItem] = []
         for (i, m) in meetings.list.prefix(3).enumerated() {
-            let t = NSMutableAttributedString(string: "\(m.app) call · \(m.minutes) min\n",
+            let t = NSMutableAttributedString(string: "\(recordingTitle(m.app)) · \(m.minutes) min\n",
                                               attributes: [.font: NSFont.menuFont(ofSize: 13)])
             t.append(NSAttributedString(string: "\(meetingWhen(m.started)) · \(menuStateWords(m))",
                                         attributes: [.font: NSFont.menuFont(ofSize: 11),
                                                      .foregroundColor: NSColor.secondaryLabelColor]))
-            let it = NSMenuItem(title: "\(m.app) call", action: #selector(menuOpenMeeting(_:)), keyEquivalent: "")
+            let it = NSMenuItem(title: recordingTitle(m.app), action: #selector(menuOpenMeeting(_:)), keyEquivalent: "")
             it.attributedTitle = t
             it.tag = i
             it.target = self
@@ -1074,6 +1149,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     @objc func menuYes() { ask.close(); watcher.answer(true) }
     @objc func menuNo() { ask.close(); watcher.answer(false) }
     @objc func menuStop() { watcher.stopRecording() }
+    @objc func menuRecordNow() { watcher.recordNow() }
     @objc func menuOffer() {
         UserDefaults.standard.set(!offerCalls(), forKey: "offerCalls")
         offerItem.state = offerCalls() ? .on : .off
@@ -1111,7 +1187,8 @@ final class MenuApp: NSObject, NSApplicationDelegate {
 
     func refresh(_ words: String) {
         status.title = words
-        status.isHidden = !watcher.inCall
+        status.isHidden = !watcher.inCall && !watcher.isInPerson && watcher.recordProblem == nil
+        recordNowItem.isHidden = watcher.isRecording
         let open = watcher.inCall && watcher.consent == .asked
         yesItem.isHidden = !open
         noItem.isHidden = !open
@@ -1121,7 +1198,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         transcriptItem.title = tp ?? ""
         transcriptItem.isHidden = tp == nil
         let waiting = watcher.home.unpicked().first
-        pickItem.title = waiting.map { "Which workspace gets the \($0.app) call of \(PickPanel.when($0.started))?" } ?? ""
+        pickItem.title = waiting.map { "Which workspace gets the \(recordingTitle($0.app)) of \(PickPanel.when($0.started))?" } ?? ""
         pickItem.isHidden = waiting == nil
         let live = watcher.isRecording && !watcher.isPaused
         let symbol = live ? "record.circle.fill" : watcher.isPaused ? "pause.circle" : "waveform"
@@ -1146,7 +1223,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         status.isEnabled = false
         menu.addItem(status)
-        for m in [yesItem, noItem, joinedItem, stopItem, pickItem] { m.target = self; menu.addItem(m) }
+        for m in [yesItem, noItem, joinedItem, stopItem, recordNowItem, pickItem] { m.target = self; menu.addItem(m) }
         transcriptItem.target = self
         transcriptItem.action = #selector(menuAllMeetings)  // a waiting transcript: its row in Recordings says why
         menu.addItem(transcriptItem)
@@ -1184,7 +1261,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.refreshRemotes() }
         Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.refreshRemotes() }
         updater.onStatus = { [weak self] _ in self?.settings.refresh() }
-        updater.busy = { [weak self] in self?.watcher.inCall ?? false }
+        updater.busy = { [weak self] in guard let w = self?.watcher else { return false }; return w.inCall || w.isRecording }
         updater.start()
         if !UserDefaults.standard.bool(forKey: "setupSeen") {
             setStartWithMac(true)  // first start: start with the Mac, the window lets the person turn it off
