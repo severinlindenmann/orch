@@ -34,7 +34,7 @@ function liveNow(s) {
   }
   if (typeof s.step === 'string' && s.step) return 'Working on: ' + s.step;
   // ORCH-1663: never the status word again ("Working / Working", "Open / Open"): one plain sentence of what is true
-  if (s.kind === 'terminal') return 'A shell on this computer.';
+  if (s.kind === 'terminal') return 'A shell in the workspace folder.';  // never "this computer" (R4.1a, ORCH-2503)
   if (s.status === 'idle') return 'Waits for your next message.';
   // a word of its own ("On hold", "Blocked") is on the status already: no second line for it
   return s.status === 'working' && ['', 'Working'].includes(String(s.word || '')) ? 'No step started yet.' : '';
