@@ -319,8 +319,15 @@ def test_the_browser_version_is_the_page_jobs_one():
     assert addons.count("uses: ./.github/actions/playwright-chromium") == 5
     assert "playwright@" not in addons  # no job pins its own version beside the action's
     assert "install --with-deps" not in addons  # every browser job keeps its Ubuntu packages through the action
+    # the relay's browser-page click-through as well (ORCH-2992), on the walkthrough's Playwright
+    relay = (ROOT / ".github" / "workflows" / "relay.yml").read_text(encoding="utf-8")
+    assert relay.count("uses: ./.github/actions/playwright-chromium") == 1
+    assert "install --with-deps" not in relay and "ms-playwright" not in relay
+    assert relay.index("uses: actions/setup-node@v4") < relay.index("uses: ./.github/actions/playwright-chromium")
     action = (ROOT / ".github" / "actions" / "playwright-chromium" / "action.yml").read_text(encoding="utf-8")
     assert f'default: "{light.PLAYWRIGHT}"' in action
+    # GitHub's x64 Linux and the ARM64 orch edge server never share one kept browser
+    assert "runner.os == 'Linux' && runner.arch != 'X64' && format('-{0}', runner.arch)" in action
     # the services click-through and the browse add-on run their own Playwright on the browser the action installed
     walkthrough = json.loads((ROOT / "e2e" / "walkthrough" / "package.json").read_text(encoding="utf-8"))
     assert walkthrough["dependencies"]["playwright"] == light.PLAYWRIGHT
