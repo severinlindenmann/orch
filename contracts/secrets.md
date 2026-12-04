@@ -236,7 +236,7 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   ORCH-2559: words after `pass:` are a test result only after `PASS` in capitals or after other words on the line
   (`One pass: clean up by path`); a `pass:` or `Pass:` that starts its line is read as `password:` is, so
   `pass: <word> for root` is refused; after `PASS` in capitals a closed call, index or generic stays a test
-  result (`PASS: foo() works`). A doc comment line of a code
+  result (`PASS: foo() works`) unless a piece inside it mixes letters and digits (`PASS: f(<password>)`). A doc comment line of a code
   file (`///`, `//!`, a closed `/** ... */`) is documentation: only the token patterns and the stored-key check
   read it; a `/**` that is never closed is no comment.
   In program code only a literal counts. A text that quotes program code

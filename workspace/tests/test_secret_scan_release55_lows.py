@@ -142,6 +142,12 @@ RUNNER_LEAKS = [
     f"PASS: {VALUE}(x) for root",  # the name of the call is a value itself
     f"PASS: load({VALUE}) for root",  # so is a piece inside it
     f"PASS: {VALUE[:3]}%{VALUE[3:6]}&~x for root",
+    # a weak password dressed as a call or index: letters and digits mixed inside the brackets
+    "PASS: f(Summer2024)",
+    "PASS: f(Summer2024!)",
+    "PASS: db[Summer2024]",
+    "PASS: f(Summer2024) for root",
+    "user: root PASS: login(Summer2024)",
     "pass: foo() for root",  # the short form of password that starts its line keeps the password rule
     "pass: Summer(2024) for the admin account",
     "password: Summer(2024) for the admin account",
