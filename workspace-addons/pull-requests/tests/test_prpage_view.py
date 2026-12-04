@@ -400,7 +400,7 @@ def test_failed_checks_read_as_one_sentence():
     assert w({"failed_names": ["a", "b", "c"], "failed": 3}) == "3 checks failed: a, b and 1 more."
 
 
-def test_polish_single_check_and_conditional_needs_you_keep_queue_first(prws):
+def test_polish_single_check_and_conditional_needs_you_above_the_queue(prws):
     from orch_pull_requests import store
 
     add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}, {"url": PR.format(2)}])
@@ -414,9 +414,10 @@ def test_polish_single_check_and_conditional_needs_you_keep_queue_first(prws):
         prws, fetch=FakeGitHub({"acme/app": [gql_pr(1), gql_pr(2, merge="BLOCKED", checks=fail_run("lint"))]})
     )
     v = valid(view.build(prws, running=True, queue_alive=True))
-    assert v["blocks"][0]["type"] == "flow"
-    needs = v["blocks"][1]
+    # ORCH-2632: what needs you comes first, the queue right after (on a phone it no longer hides below the queue)
+    needs = v["blocks"][0]
     assert needs["title"] == "Needs you" and needs["count"] == 1
+    assert v["blocks"][1]["type"] == "flow"
     assert needs["items"][0]["title"] == "Change 2"
     assert needs["items"][0]["link"] == "t_aaaaa1"
     assert "lint failed" in needs["items"][0]["subtitle"]
