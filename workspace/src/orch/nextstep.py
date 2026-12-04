@@ -586,6 +586,11 @@ HINTS = {
         else "nothing new; carry on with your ticket."
     ),
     "relay done": "orch relay inbox",
+    "relay update-request": lambda d, a: (
+        "the person answers the card on the ticket; carry on, orch replies to the sender by itself"
+        if (d or {}).get("state") == "asking"
+        else "carry on; orch updates at the next quiet moment and replies to the sender by itself"
+    ),
     "relay pickups": "orch relay inbox",
     "relay outbox": lambda d, a: (
         "orch relay outbox --resend  (try the waiting messages now)"
