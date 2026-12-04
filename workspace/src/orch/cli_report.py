@@ -3,7 +3,8 @@ feature wish, the same report the dashboard's dialog makes (`orch diag report`'s
 
 The report is written into `.orch/diag/reports/` here. When this workspace is connected to a relay (and the
 relay is turned on) it is also sent to that relay's admin, like the dialog's "Send this report" box, unless
-`--no-send`. A send that fails keeps the report here and says why.
+`--no-send`. A send that fails keeps the report here and says why. An added picture (any file orch cannot
+read) is kept here and not sent: nobody looked at what it shows (ORCH-3013).
 """
 
 from __future__ import annotations
@@ -97,6 +98,8 @@ def report(
         try:
             got = relay_problems.share(root, made["ref"])
             out["shared"] = {"to": got["to"], "id": got["id"]}
+            if got["stayed"]:  # pictures: nobody looked at them, so they stay here (ORCH-3013)
+                out["stayed"] = got["stayed"]
         except Refused as e:
             out["share_error"] = str(e)
     return out
@@ -106,7 +109,11 @@ def _text(res: dict) -> str:
     what = "Feature wish" if res["about"] == "feature" else "Problem report"
     lines = [f"{what} {res['ref']} is kept here until it becomes a ticket or you delete it.", res["path"]]
     if res.get("shared"):
-        lines.append(f"Sent to the admin of {res['shared']['to']}.")
+        from orch import relay_problems
+
+        lines.append(
+            f"Sent to the admin of {res['shared']['to']}." + relay_problems.stayed_words(res.get("stayed") or [])
+        )
     elif res.get("share_error"):
         lines.append(
             f"Not sent: {res['share_error']} It is saved here; send it later: "

@@ -8,6 +8,9 @@
 // Sharing starts on for a connected relay; the person can untick "Send this report":
 // then the same report goes to that relay's admin. The hand-off to a helper puts one line into the helper chat's
 // message box; it never sends it by itself.
+// Pictures (ORCH-3013): orch's secret check reads text, never what a picture shows, and a screenshot once carried a
+// live key to the relay. So the dialog always says so under the picker, and an added picture is sent only when the
+// person ticks that no password or key is visible in it; unticked, the report goes without it and says so.
 const reportUi = {busy:false, draft:null};  // draft: what was typed when the dialog closed without a report (Escape), kept for the next open (ORCH-242)
 // The one text box and the report's own fields (unchanged, so `orch report` and the dashboard write the same report): up
 // to 600 characters are the note; a longer text keeps its start as the note and goes whole into "more details".
@@ -30,14 +33,14 @@ const reportBase64 = file => new Promise((resolve, reject) => {
 });
 const reportSize = n => n >= 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 // The added pictures and files: a button, the list with Remove, paste and drop anywhere in the dialog.
-function reportFiles(d) {
+function reportFiles(d, changed = () => {}) {
   const files = [];
   const list = h('ul', {className:'report-checks stack-sm', 'aria-label':'Added files', 'data-key':'report-files'});
   const error = h('p', {className:'bad', role:'alert', 'data-key':'report-files-error'}); error.hidden = true;
   const picker = h('input', {type:'file', multiple:true, 'data-key':'report-picker'}); picker.hidden = true;
   const draw = () => list.replaceChildren(...files.map(f => h('li', {className:'report-check'},
     h('span', {className:'grow'}, clean(f.name), ' ', h('span', {className:'meta'}, reportSize(f.size))),
-    button('Remove', 'ghost xs', () => { files.splice(files.indexOf(f), 1); draw(); }))));
+    button('Remove', 'ghost xs', () => { files.splice(files.indexOf(f), 1); draw(); changed(); }))));
   const add = incoming => {
     const refused = [];
     for (const file of incoming) {
@@ -48,7 +51,7 @@ function reportFiles(d) {
       else files.push(file);
     }
     error.textContent = refused.join('\n'); error.hidden = !refused.length;
-    draw();
+    draw(); changed();
   };
   picker.addEventListener('change', () => { add(Array.from(picker.files)); picker.value = ''; });
   d.addEventListener('paste', event => {
@@ -59,8 +62,11 @@ function reportFiles(d) {
   d.addEventListener('drop', event => { if (event.dataTransfer?.files.length) { event.preventDefault(); add(Array.from(event.dataTransfer.files)); } });
   const pick = h('button', {type:'button', className:'btn outline sm', 'data-key':'report-add-files'}, 'Add pictures or files');
   pick.addEventListener('click', () => picker.click());
-  const nodes = [h('div', {className:'row'}, pick, h('span', {className:'meta'}, 'Pick, drop or paste them. Up to 10.')), picker, list, error];
-  return {nodes, read:async () => Promise.all(files.map(async f => ({name:f.name, data:await reportBase64(f)}))), count:() => files.length};
+  const warning = h('p', {className:'meta', 'data-key':'report-files-warning'}, h('span', {className:'dot-warn'}), ' orch cannot read what a picture shows. Make sure no password or key is visible in a picture you add.');
+  const nodes = [h('div', {className:'row'}, pick, h('span', {className:'meta'}, 'Pick, drop or paste them. Up to 10.')), warning, picker, list, error];
+  // pictures: the added files that are not plain text (the server decides for good: every file it cannot read as text)
+  return {nodes, read:async () => Promise.all(files.map(async f => ({name:f.name, data:await reportBase64(f)}))), count:() => files.length,
+    pictures:() => files.filter(f => !/^text\//.test(f.type || '')).length};
 }
 function reportScope() {
   const r = route();
@@ -136,9 +142,21 @@ function reportOpen() {
   const happened = h('textarea', {className:'input', rows:4, maxLength:REPORT_TEXT, 'data-key':'report-happened'});
   const picture = h('input', {type:'checkbox', 'data-key':'report-picture'}); picture.checked = true;
   const content = h('input', {type:'checkbox', 'data-key':'report-content'}); content.checked = true;
-  const added = reportFiles(d);
   const relay = reportRelay();
   const share = h('input', {type:'checkbox', 'data-key':'report-share'}); share.checked = !!relay;
+  // Starts unticked every time: only the person can say what their pictures show.
+  const looked = h('input', {type:'checkbox', 'data-key':'report-looked'});
+  const lookedRow = h('label', {className:'check-label', 'data-key':'report-looked-row'}, looked, h('span', {}, ' Send the added pictures too: I checked that no password or key is visible in them'));
+  lookedRow.hidden = true;
+  const picturesLeft = h('p', {className:'meta', 'data-key':'report-pictures-stay'}, 'Without that tick the report is sent without the added pictures. They stay on this computer.');
+  picturesLeft.hidden = true;
+  const pictures = () => {  // the tick only matters when a picture would leave this computer
+    lookedRow.hidden = !(relay && share.checked && added.pictures());
+    if (lookedRow.hidden) looked.checked = false;
+    picturesLeft.hidden = lookedRow.hidden || looked.checked;
+  };
+  const added = reportFiles(d, () => pictures());
+  share.addEventListener('change', pictures); looked.addEventListener('change', pictures);
   // Every limited field shows its limit and how much is used (ORCH-242: the box used to cut text without a word).
   const counter = input => {
     const note = h('span', {className:'meta', 'data-key':'report-count'});
@@ -156,7 +174,7 @@ function reportOpen() {
   const hint = h('p', {className:'meta', 'data-key':'report-hint'});
   // The tick boxes as one short block (W-060 C): what goes into the report, and whether it leaves this computer.
   const include = h('fieldset', {className:'check-block', 'data-key':'report-include'}, h('legend', {className:'sr-only'}, 'What goes into the report'),
-    ...[pictureRow, contentRow, shareRow, hint].filter(Boolean));
+    ...[pictureRow, contentRow, shareRow, relay ? lookedRow : null, relay ? picturesLeft : null, hint].filter(Boolean));
   let about = 'problem';
   const words = () => {  // the same dialog for both kinds; only the words and the defaults change
     const wish = about === 'feature';
@@ -198,6 +216,7 @@ function reportOpen() {
     let result = null, failure = 'The report could not be made. Please try again.';
     try {
       const payload = {ticket:scope.ticket, addon:scope.addon, ...reportWords(happened.value), files:added.count() ? await added.read() : undefined, share:sharing || undefined,
+        looked:(sharing && looked.checked) || undefined,
         content:content.checked, page:picture.checked && content.checked ? seen : undefined, about};
       const res = await fetch('/api/diag/report', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
       if (res.ok) result = await res.json(); else failure = window.DashHelpers.scrubText(window.DashHelpers.answerText(res.status, await res.text(), failure)) || failure;
@@ -206,7 +225,7 @@ function reportOpen() {
     if (result) reportUi.draft = null;  // made: the next dialog starts empty
     if (!d.isConnected) return;
     if (!result) { window.orch.toast(failure, 'error'); await window.orch.close(d); return; }
-    reportReady(d, actions, body, result);
+    reportReady(d, actions, body, {...result, looked:sharing && looked.checked});
   });
   actions.append(create);
   d.append(body, actions);
@@ -249,14 +268,18 @@ function reportReady(d, actions, body, result) {
 }
 // What happened to "Send this report": sent, or why not with one button to try again (the report itself is kept).
 function reportShared(result) {
-  if (result.shared) return h('p', {role:'status', 'data-key':'report-shared'}, h('span', {className:'dot-ok'}), ' Sent to the admin of ', h('strong', {}, clean(result.shared.to)), '.');
+  if (result.shared) {
+    const stayed = array(result.stayed).length;  // added pictures nobody ticked as looked at: kept here, not sent
+    return h('p', {role:'status', 'data-key':'report-shared'}, h('span', {className:'dot-ok'}), ' Sent to the admin of ', h('strong', {}, clean(result.shared.to)), '.',
+      stayed ? ' Without ' + (stayed === 1 ? 'the added picture: it' : 'the ' + stayed + ' added pictures: they') + ' stayed on this computer.' : '');
+  }
   if (!result.share_error) return null;
   const box = h('div', {className:'stack-sm', 'data-key':'report-share-failed'});
   const again = button('Try again', 'outline sm', async () => {
     again.disabled = true;
     let out = null, why = 'The report could not be sent. Please try again.';
     try {
-      const res = await fetch('/api/diag/share', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ref:result.ref})});
+      const res = await fetch('/api/diag/share', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ref:result.ref, looked:result.looked || undefined})});
       if (res.ok) out = await res.json(); else why = window.DashHelpers.scrubText(window.DashHelpers.answerText(res.status, await res.text(), why)) || why;
     } catch (_) { /* the plain failure text stands */ }
     if (out?.shared) box.replaceWith(reportShared(out));

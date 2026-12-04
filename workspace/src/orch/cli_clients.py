@@ -323,6 +323,11 @@ def add_parsers(sub, common) -> None:
         action="store_true",
         help="leave the ticket text and the helper conversation on this computer",
     )
+    x.add_argument(
+        "--with-pictures",
+        action="store_true",
+        help="a person looked at the added pictures: no password or key is visible, send them too",
+    )
     x = pr.add_parser("list", parents=[common], help="shared problems you may pick up")
     x.add_argument("--status", default="new", choices=["new", "taken", "done", "all"])
     x = pr.add_parser(
@@ -884,18 +889,26 @@ def _problem(args, root: Path, out) -> None:
         return clean_untrusted(str(v or ""))[:n]
 
     if args.psub == "share" and args.dry_run:
-        v = rp.preview(root, args.ref, args.without_content)
+        v = rp.preview(root, args.ref, args.without_content, args.with_pictures)
         parts = [f"{v['files']} files, {_size(v['size'])}"]
         parts += ["ticket text and helper conversation"] if v["content"] else []
         parts += ["a picture of the page"] if v["page"] else []
         parts += [f"{len(v['attachments'])} added file(s)"] if v["attachments"] else []
         parts += ["without the log lines shared with an earlier report"] if v.get("sent_before") else []
-        out(args, v, f"Would send report {v['ref']}: " + ", ".join(parts) + ". Nothing was sent.")
+        said = f"Would send report {v['ref']}: " + ", ".join(parts) + ". Nothing was sent."
+        out(args, v, said + rp.stayed_words(v["stayed"], v["ref"]))
     elif args.psub == "share":
-        r = rp.share(root, args.ref, args.without_content)
+        if args.with_pictures:  # only a person can say what a picture shows
+            from orch import tickets
+
+            tickets.require_human(
+                "You looked at the added pictures and files: no password or key is visible in them?",
+                "sending pictures nobody looked at",
+            )
+        r = rp.share(root, args.ref, args.without_content, args.with_pictures)
         left = " The ticket text and the helper conversation stayed here." if args.without_content else ""
         said = f"Shared report {r['ref']} with {r['to']} ({r['files']} files, {_size(r['size'])})."
-        out(args, r, said + left)
+        out(args, r, said + left + rp.stayed_words(r["stayed"]))
     elif args.psub == "list":
         items = rp.listing(root, args.status)
         lines = [

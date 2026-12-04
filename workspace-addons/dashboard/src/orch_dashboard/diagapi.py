@@ -118,6 +118,7 @@ def make_report(root: Path, body) -> tuple[int, dict | str]:
         "more",
         "files",
         "share",
+        "looked",
         "about",
     }:
         return 400, "That request could not be read."
@@ -146,7 +147,7 @@ def make_report(root: Path, body) -> tuple[int, dict | str]:
             files.append((f["name"], base64.b64decode(f["data"], validate=True)))
         except ValueError:
             return 400, "An added file could not be read."
-    if body.get("share") not in (None, True, False):
+    if body.get("share") not in (None, True, False) or body.get("looked") not in (None, True, False):
         return 400, "That request could not be read."
     about = body.get("about") or "problem"  # a problem, or a feature wish
     if about not in ("problem", "feature"):
@@ -198,21 +199,23 @@ def make_report(root: Path, body) -> tuple[int, dict | str]:
         "checks": rows,
     }
     if body.get("share") is True:  # the person ticked it in the same dialog; the report stays here either way
-        code, res = share_report(root, {"ref": made["ref"]})
+        code, res = share_report(root, {"ref": made["ref"], "looked": body.get("looked") is True})
         out.update(res if code == 200 else {"share_error": res})
     return 200, out
 
 
 def share_report(root: Path, body) -> tuple[int, dict | str]:
     """Send one report of this workspace to the connected relay (`orch relay problem share`'s own code)."""
-    ref = body.get("ref") if isinstance(body, dict) and set(body) == {"ref"} else None
+    ok = isinstance(body, dict) and set(body) <= {"ref", "looked"} and body.get("looked") in (None, True, False)
+    ref = body.get("ref") if ok else None
     if not isinstance(ref, str) or not REF.fullmatch(ref):
         return 400, "That is not a report."
     from orch import relay_problems
     from orch.errors import Refused
 
     try:
-        sent = relay_problems.share(root, ref)
+        # looked: the person ticked that no password or key is visible in the added pictures (ORCH-3013)
+        sent = relay_problems.share(root, ref, looked=body.get("looked") is True)
     except Refused as e:
         return 422, str(e)[:300]
     except Exception as e:  # noqa: BLE001 - a plain answer; the cause goes to the debug log
@@ -221,7 +224,10 @@ def share_report(root: Path, body) -> tuple[int, dict | str]:
         return 500, "The report could not be sent. Please try again."
     if diag:
         diag.log("diag.report_shared", "info", root=root, ref=ref)
-    return 200, {"shared": {"to": str(sent["to"])[:120]}}
+    out = {"shared": {"to": str(sent["to"])[:120]}}
+    if sent.get("stayed"):  # added pictures nobody looked at: kept here, not sent
+        out["stayed"] = [str(n)[:80] for n in sent["stayed"]][:10]
+    return 200, out
 
 
 def open_folder(root: Path, body) -> tuple[int, dict | str]:
