@@ -837,14 +837,14 @@ def test_sweep_starts_no_removal_after_a_bring_back_used_up_the_time_box(repo, m
     over = []
     removed = []
     real = worktrees._remove_locked
-    monkeypatch.setattr(worktrees, "_out_of_time", lambda deadline: bool(over))
-    monkeypatch.setattr(worktrees, "_bring_back_locked", lambda root, tid: over.append(tid))
-    monkeypatch.setattr(worktrees, "_remove_locked", lambda *a, **k: removed.append(a) or real(*a, **k))
-    notes = worktrees.sweep(repo)
+    with monkeypatch.context() as m:  # (never monkeypatch.undo(): it would also drop the test home)
+        m.setattr(worktrees, "_out_of_time", lambda deadline: bool(over))
+        m.setattr(worktrees, "_bring_back_locked", lambda root, tid: over.append(tid))
+        m.setattr(worktrees, "_remove_locked", lambda *a, **k: removed.append(a) or real(*a, **k))
+        notes = worktrees.sweep(repo)
     assert over == [repo.tids[0]] and removed == []
     assert "time box reached" in notes
     assert worktrees.count(repo) == 1
-    monkeypatch.undo()
     worktrees.sweep(repo)  # the next sweep, with time: the copy goes
     assert worktrees.count(repo) == 0
 
