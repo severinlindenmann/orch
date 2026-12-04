@@ -32,6 +32,7 @@ STATES = ("new", "taken", "done")
 LEFT_HERE = (  # ends the sent summary of a report shared with --without-content
     "\n(Sent without content/: the ticket text and the helper conversation stayed on this computer.)\n"
 )
+ADDED = "attachments/"  # the pictures and files the person added
 _PLACE = "code-place"  # stands in for a code place while checking: what it was a value of is still checked
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # module:function:line as the debug log writes it: two Python names and a line number, standing alone
@@ -79,6 +80,58 @@ def _members(folder: Path, without_content: bool = False) -> list[Path]:
     return out
 
 
+def cannot_read(data: bytes) -> bool:
+    """An added file orch cannot read as plain text: a picture, a PDF, an archive, an office file. The
+    secret check reads bytes, never what a picture shows, so a password in a screenshot passes it
+    (ORCH-3013: a report carried a live key through the relay that way). Such a file leaves this computer
+    only after a person looked at it."""
+    if b"\x00" in data or data.lstrip()[:5] == b"%PDF-":
+        return True
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return True
+    return False
+
+
+def _stayed(names: list[str]) -> str:
+    """Ends the sent summary when added files stayed here: the reader knows they exist and why."""
+    n = len(names)
+    return (
+        f"\n(Stayed on the sender's computer: {n} added picture{'' if n == 1 else 's'} or file"
+        f"{'' if n == 1 else 's'} orch cannot read ({', '.join(names)}). No person confirmed that no "
+        "password or key is visible in them.)\n"
+    )
+
+
+def stayed_words(names: list[str], ref: str | None = None) -> str:
+    """What the sender is told about added files that stay here ("" when none); with `ref` (nothing sent
+    yet) also how a person sends them."""
+    if not names:
+        return ""
+    n = len(names)
+    what = f"{n} added picture{'' if n == 1 else 's'} or file{'' if n == 1 else 's'}"
+    said = (
+        f" {what} ({', '.join(names)}) {'stays' if n == 1 else 'stay'} on this computer: orch cannot "
+        "read what a picture shows, so a person checks first that no password or key is visible."
+    )
+    if ref:
+        said += f" A person sends them too with: orch relay problem share {ref} --with-pictures"
+    return said
+
+
+def looked_only(files: list, looked: bool) -> tuple[list, list[str]]:
+    """(the files that leave, the names of the added files that stay). An added file orch cannot read
+    stays here unless a person looked at it (`looked`); the summary that leaves says which stayed."""
+    stay = [] if looked else [r for r, d, _ in files if r.startswith(ADDED) and cannot_read(d)]
+    if not stay:
+        return files, []
+    names = [r[len(ADDED) :] for r in stay]
+    note = _stayed(names).encode()
+    out = [(r, d + note if r == "SUMMARY.md" else d, m) for r, d, m in files if r not in stay]
+    return out, names
+
+
 def scan(root: Path, folder: Path, without_content: bool = False, files: list | None = None) -> None:
     """R5.2 for a report: every file is checked before anything leaves. The report's own JSON files are
     read as JSON and every text in them is checked (as for a message: a field that is merely NAMED key,
@@ -95,7 +148,7 @@ def scan(root: Path, folder: Path, without_content: bool = False, files: list | 
     What is checked is what would leave: the files as `payload` gives them (lines sent before left out)."""
     for rel, data, _ in files if files is not None else payload(folder, without_content)[0]:
         p = Path(rel)
-        own = not rel.startswith("attachments/")
+        own = not rel.startswith(ADDED)
         wrote = own and not rel.startswith("screen/")  # orch's own writer made it
         try:
             if own and p.suffix in (".json", ".jsonl"):
@@ -293,10 +346,11 @@ def shared(root: Path, ref: str) -> dict | None:
     return got if isinstance(got, dict) and PID.fullmatch(str(got.get("id"))) else None
 
 
-def preview(root: Path, ref: str, without_content: bool = False) -> dict:
+def preview(root: Path, ref: str, without_content: bool = False, looked: bool = False) -> dict:
     """What would leave this computer: nothing is sent."""
     folder = _folder(root, ref)
     files, note = payload(folder, without_content)
+    files, stay = looked_only(files, looked)
     man = net.read_json(folder / "manifest.json", {}) or {}
     return {
         "ref": ref,
@@ -304,23 +358,27 @@ def preview(root: Path, ref: str, without_content: bool = False) -> dict:
         "size": sum(len(d) for _, d, _ in files),
         "sent_before": bool(note),
         "content": bool(man.get("content")) and not without_content,
-        "attachments": [a.get("name") for a in man.get("attachments") or [] if isinstance(a, dict)],
+        "attachments": [r[len(ADDED) :] for r, _, _ in files if r.startswith(ADDED)],
+        "stayed": stay,
         "page": (folder / "screen" / "page.html").is_file(),
     }
 
 
-def share(root: Path, ref: str, without_content: bool = False) -> dict:
+def share(root: Path, ref: str, without_content: bool = False, looked: bool = False) -> dict:
     """Send one report to the relay. The same report again changes nothing there. without_content leaves
-    content/ (ticket text, helper conversation) on this computer and says so in the summary."""
+    content/ (ticket text, helper conversation) on this computer and says so in the summary. An added
+    picture or file orch cannot read leaves only when a person looked at it (`looked`); otherwise it
+    stays here, the rest is sent and the summary says so (R5.2, ORCH-3013)."""
     folder = _folder(root, ref)
     man = net.read_json(folder / "manifest.json", None)
     if not isinstance(man, dict) or man.get("kind") != "report":
         raise Refused("Only a report a person or helper made can be shared. Make one: orch diag report")
     net.load_service(root, "relay")  # a clear "not connected" before any work
     files, note = payload(folder, without_content)  # read once: what is checked is exactly what is sent
+    files, stay = looked_only(files, looked)
     scan(root, folder, without_content, files)
     data, n = pack(folder, without_content, files)
-    tail = note + (LEFT_HERE if without_content else "")
+    tail = note + (_stayed(stay) if stay else "") + (LEFT_HERE if without_content else "")
     cfg = net.load_service(root, "relay")
     # not through relay._api: its whole-file check reads the archive as one text and takes every JSON
     # field named
@@ -346,7 +404,7 @@ def share(root: Path, ref: str, without_content: bool = False) -> dict:
         "size": len(data),
         "sha256": sha,
         "files": n,
-        "attachments": len(man.get("attachments") or []),
+        "attachments": sum(1 for r, _, _ in files if r.startswith(ADDED)),
         "orch_version": str(man.get("orch_version") or "")[:40] or None,
         "os": str(man.get("os") or "")[:80] or None,
     }
@@ -359,7 +417,7 @@ def share(root: Path, ref: str, without_content: bool = False) -> dict:
         raise Refused("The relay did not confirm the report. Try again.")
     host = net.load_service(root, "relay")["url"].split("://", 1)[-1].split("/", 1)[0]
     net.write_json(folder / SHARED, {"id": pid, "to": host, "files": n, "size": len(data)}, private=True)
-    return {"id": pid, "ref": ref, "files": n, "size": len(data), "to": host}
+    return {"id": pid, "ref": ref, "files": n, "size": len(data), "to": host, "stayed": stay}
 
 
 def shared_here(root: Path) -> dict[str, str]:
