@@ -121,7 +121,12 @@ def _out(args, data, text: str) -> None:
     if args.json:
         data = history.shown_json(history.args_root(args), data)
     nextstep.remember(args, data)
-    print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else text)
+    try:
+        print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else text)
+        sys.stdout.flush()
+    except (BrokenPipeError, OSError):  # the reader is gone: nobody wants the output; end quietly (ORCH-2927)
+        with contextlib.suppress(OSError, ValueError):
+            sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
 
 
 def _tid(t: dict) -> str:
@@ -2520,6 +2525,9 @@ def main(argv: list[str] | None = None, watchdog=None) -> int:
         from orch import cli_record
 
         return cli_record.hook_main(argv, watchdog)
+    from orch import procs
+
+    procs.arm_deadline()  # a probe orch started ends itself after its deadline (ORCH-2927)
     for s_ in (sys.stdout, sys.stderr):
         if hasattr(s_, "reconfigure"):
             s_.reconfigure(encoding="utf-8")
