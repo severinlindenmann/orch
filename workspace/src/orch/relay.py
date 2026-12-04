@@ -844,9 +844,10 @@ def log_send_failure(root: Path, what: str, why: object) -> None:
     not shown to anybody (the proposal question): what, the exception class, its message.
     Never fails the caller, never printed."""
     reason = type(why).__name__ if isinstance(why, BaseException) else ""
+    status = getattr(why, "status", None)
     diag.log(
         "relay.send_failed", "warn", root=root, what=" ".join(str(what).split()), reason=reason,
-        why=" ".join(str(why).split()),
+        why=" ".join(str(why).split()), status=status if isinstance(status, int) else None,
     )  # fmt: skip
     from orch import diag_incident
 
