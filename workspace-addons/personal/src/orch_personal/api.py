@@ -1290,8 +1290,14 @@ def meetings_setup_companion(root: Path, who: Who) -> dict:
     return {"way": meetings_live.COMPANION_WAY, "on": True}
 
 
-def meetings_service(root: Path, who: Who, url: str | None, token: str | None, off: bool) -> dict:
-    """Where orch Companion sends recordings: our transcription service (address and key). Only the person sets it."""
+def meetings_service(
+    root: Path, who: Who, url: str | None, token: str | None, off: bool, relay: bool = False
+) -> dict:
+    """Where orch Companion sends recordings: our transcription service (address and key), or the one the relay
+    admin gives this workspace (relay). Only the person sets it."""
+    if relay:
+        need_person(who, "use the transcription service from the relay")
+        return meetings_live.use_relay(root)
     if off:
         need_person(who, "turn the transcription service off")
         return meetings_live.remove_service(root)

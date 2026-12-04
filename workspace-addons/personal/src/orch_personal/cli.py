@@ -452,15 +452,23 @@ def _meetings(root: Path, who: api.Who, args) -> int:
             token = (
                 sys.stdin.readline().strip() if not sys.stdin.isatty() else getpass.getpass("Key (ort_...): ")
             )
-        r = api.meetings_service(root, who, args.url, token, args.off)
+        r = api.meetings_service(root, who, args.url, token, args.off, relay=args.relay)
         if args.off:
             text = (
                 "Turned off: orch Companion keeps new recordings until a transcription service is set again."
             )
+        elif args.relay:
+            text = f"Set: orch Companion sends finished recordings to {r['url']} (from your relay admin)."
         elif args.url:
             text = f"Set: orch Companion sends finished recordings to {r['url']}."
+        elif r["set"]:
+            text = f"Recordings go to {r['url']}" + (
+                " (from your relay admin)." if r.get("from") == "relay" else "."
+            )
+        elif r.get("off") and r.get("relay"):
+            text = "Turned off. Your relay admin gives one: orch personal meetings service --relay"
         else:
-            text = f"Recordings go to {r['url']}." if r["set"] else "No transcription service is set."
+            text = "No transcription service is set."
         return _emit(args, r, text, "orch personal meetings now")
     if sub == "pickup":
         r = api.meetings_pickup(root, who)
@@ -758,6 +766,7 @@ def main(argv=None) -> int:
     )
     s.add_argument("url", nargs="?")
     s.add_argument("--off", action="store_true")
+    s.add_argument("--relay", action="store_true", help="use the one your relay admin gives this workspace")
     s = p(m, "agree", help="did everyone on the call agree before the recording started? (person)")
     s.add_argument("key")
     s.add_argument("answer", choices=("yes", "no"))

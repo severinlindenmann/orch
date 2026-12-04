@@ -475,3 +475,28 @@ async fn a_new_version_of_a_revoked_tool_is_not_given_back() {
     put_cred(&t, "ROUTER").await;
     assert_eq!(creds(&snap(&t, &a).await), ["ROUTER"]);
 }
+
+/// ORCH-2903: the meeting transcription service is never given to a group by its defaults; the admin picks each
+/// workspace (a plain secret saved at the same time still is).
+#[tokio::test]
+async fn meeting_service_is_not_a_group_default() {
+    let t = start().await;
+    let g = group(&t, json!({"name": "Team"})).await;
+    let (w, _) = add_in(&t, "Pilatus", json!({"group": g["id"]})).await;
+    let key = format!("ort_{}", "A1b2C3d4E5".repeat(4) + "xyz");
+    let (s, v) = t
+        .admin_json(
+            "PUT",
+            "/admin/api/shared/credentials/orch-transcription",
+            Some(json!({"value": {"url": "http://t.example:8104", "token": key}})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    put_cred(&t, "PLAIN").await;
+    assert_eq!(creds(&snap(&t, &w).await), vec!["PLAIN".to_string()]);
+    // nor when a workspace joins a group that gives all secrets, and the group does not count it
+    let (w2, _) = add_in(&t, "Home", json!({"group": g["id"]})).await;
+    assert_eq!(creds(&snap(&t, &w2).await), vec!["PLAIN".to_string()]);
+    let (_, list) = t.admin_json("GET", "/admin/api/groups", None).await;
+    assert_eq!(list["items"][0]["gives"]["credentials"], 1);
+}
