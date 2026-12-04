@@ -16,6 +16,10 @@ steps are marked `continue-on-error`, so its check stays green and only a warnin
   steps, never on the job (`brand/tests/test_ci_known_red.py` keeps it so), queue groups run no macOS part
   (PR 1473), and Windows parts only for file, process or path code while Windows is not known red (ORCH-1118). Night 17/18 Nov, before both, a known-red Windows check stopped the queue for
   75 minutes.
+- Before a red group is dropped, its failed jobs run once more (`orch/prwait.py`, ORCH-1118). The rest of that run
+  ends on its own first and is not run again (ORCH-2670): on 30 Nov, cancelling it and running it again with the
+  failed jobs put a whole group run (about 25 jobs) back in GitHub's line at once, three times in 13 minutes, next
+  to the next group's full run, and 29 jobs waited for a machine (orch's limit is 20, `orch/cibusy.py`).
 - `main` has no required check on GitHub; the owner merges a release after its pull request into `main` is green.
 
 ## Light on a pull request, full once per queue group (ORCH-545)
