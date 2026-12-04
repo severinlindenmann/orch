@@ -127,7 +127,8 @@ class GitHub:
         few runs), so every lagging job is put right in the same look. A job the run's first page does
         not list is read from its check run alone. No result there, or no answer: the row stays pending.
         Only jobs of the pull request's own repository are read, and at most LAG_READS reads per look: a check
-        another app posts may carry any link, so its rows must not set the number of reads."""
+        another app posts may carry any link, so its rows must not set the number of reads. A row is put right
+        only by the job of its own repository, run and id (the job's run and link must say the same)."""
         from .checks import JOB_URL
 
         lag: dict[tuple[str, str], list[str]] = {}
@@ -138,7 +139,7 @@ class GitHub:
             )  # gh: year 1 = not ended
             if m and m[1].lower() == repo.lower() and ended and r.get("bucket") == "pending":
                 lag.setdefault((m[1], m[2]), []).append(m[3])
-        jobs: dict[str, dict] = {}
+        jobs: dict[tuple[str, str, str], dict] = {}
         reads = 0
         for (where, run), wanted in lag.items():
             if reads >= LAG_READS:
@@ -149,18 +150,21 @@ class GitHub:
                 [j for j in (got.get("jobs") or []) if isinstance(j, dict)] if isinstance(got, dict) else []
             )
             for j in listed:
-                if j.get("id") is not None:
-                    jobs[str(j["id"])] = j
+                if j.get("id") is not None and str(j.get("run_id")) == run:
+                    jobs[(where.lower(), run, str(j["id"]))] = j
             more = isinstance(got, dict) and int(got.get("total_count") or 0) > len(listed)
             for job in wanted:
-                if job not in jobs and more and reads < LAG_READS:  # past the first page of a very large run
+                key = (where.lower(), run, job)
+                if key not in jobs and more and reads < LAG_READS:  # past the first page of a very large run
                     reads += 1
                     one = self._json("api", f"repos/{where}/check-runs/{job}")
-                    jobs[job] = one if isinstance(one, dict) else {}
+                    m = JOB_URL.fullmatch(str(one.get("html_url") or "")) if isinstance(one, dict) else None
+                    if m and (m[1].lower(), m[2], m[3]) == key:
+                        jobs[key] = one
         out = []
         for r in rows:
             m = JOB_URL.fullmatch(str(r.get("link") or "")) if isinstance(r, dict) else None
-            got = jobs.get(m[3]) if m and r.get("bucket") == "pending" else None
+            got = jobs.get((m[1].lower(), m[2], m[3])) if m and r.get("bucket") == "pending" else None
             word = str(got.get("conclusion") or "").lower() if got else ""
             if word in ENDED and got.get("completed_at"):
                 r = dict(r, bucket=ENDED[word], state=word.upper())

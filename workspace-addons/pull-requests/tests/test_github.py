@@ -99,6 +99,8 @@ def test_a_check_with_a_result_counts_as_ended_while_github_still_shows_it_runni
         },
         {"id": 16, "status": "in_progress", "conclusion": None, "completed_at": None},
     ]  # 15 is not listed: it is read from its check run alone, and that gives no answer
+    for j in jobs:
+        j["run_id"] = 1
 
     def answer(a):
         if a[0] == "pr":
@@ -141,7 +143,7 @@ def test_every_lagging_check_is_put_right_in_one_look_with_one_read_per_run(monk
             return 8, json.dumps(rows)
         run = a[1].split("/runs/", 1)[1].split("/", 1)[0]
         ids = [100 + i for i in range(14) if str(1 + i % 2) == run]
-        return 0, json.dumps({"jobs": [dict(done, id=n) for n in ids]})
+        return 0, json.dumps({"jobs": [dict(done, id=n, run_id=int(run)) for n in ids]})
 
     g = gh(monkeypatch, answer)
     assert g.own_checks(URL) == {"failed": [], "pending": [], "cancelled": []}
@@ -166,6 +168,36 @@ def test_lagging_rows_of_another_repository_or_past_the_read_limit_are_not_read(
     assert len(reads) == github.LAG_READS
     assert all(r.startswith("repos/acme/app/actions/runs/") for r in reads)  # no read per job, none elsewhere
     assert "elsewhere" in got["pending"]
+
+
+def test_a_row_is_put_right_only_by_the_job_of_its_own_run(monkeypatch):
+    """Security review of PR 4026: a row that names a real passed job under another run, or whose check run
+    says another run, stays pending; only the job of the row's own repository, run and id counts."""
+    row = {"bucket": "pending", "state": "IN_PROGRESS", "workflow": "x", "startedAt": "2026-12-01T08:27:13Z",
+           "completedAt": "2026-12-01T08:27:22Z"}  # fmt: skip
+    run = "https://github.com/acme/app/actions/runs/{}/job/{}"
+    rows = [
+        dict(row, name="real", workflow="real", link=run.format(1, 11)),
+        dict(
+            row, name="borrowed", workflow="borrowed", link=run.format(2, 11)
+        ),  # job 11 is of run 1, not of run 2
+        dict(
+            row, name="far", workflow="far", link=run.format(2, 12)
+        ),  # not on run 2's first page; its check run says run 3
+    ]
+    done = {"conclusion": "success", "completed_at": "2026-12-01T08:27:22Z"}
+
+    def answer(a):
+        if a[0] == "pr":
+            return 8, json.dumps(rows)
+        if a[1].startswith("repos/acme/app/actions/runs/1/"):
+            return 0, json.dumps({"total_count": 1, "jobs": [dict(done, id=11, run_id=1)]})
+        if a[1].startswith("repos/acme/app/actions/runs/2/"):
+            return 0, json.dumps({"total_count": 150, "jobs": [dict(done, id=11, run_id=1)]})
+        return 0, json.dumps(dict(done, html_url=run.format(3, 12)))
+
+    g = gh(monkeypatch, answer)
+    assert g.own_checks(URL)["pending"] == ["borrowed", "far"]
 
 
 def test_first_failure_reads_the_failed_log_and_falls_back_to_the_whole_log(monkeypatch):
