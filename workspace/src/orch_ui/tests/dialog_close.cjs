@@ -129,6 +129,25 @@ for (const motion of ['no-preference', 'reduce']) {
     assert.deepEqual([outer.open, outer.top, outer.active, outer.lock], [false, null, 'open-a', '']);
   });
 
+  // ORCH-2679: what a window says about its change ("lunch-poll restarted.") stays readable after the window closed.
+  test(`${label}: a toast said in a dialog stays on screen when that dialog closes`, {timeout: 30000}, async t => {
+    const page = await fresh(t);
+    const toast = () => page.evaluate(() => {
+      const host = document.getElementById('ui-toasts'), r = host?.getBoundingClientRect();
+      return { text: host?.textContent.replace('Dismiss', '') || '', in: host?.parentElement.id || host?.parentElement.tagName.toLowerCase(),
+        seen: !!r && r.width > 0 && r.height > 0 };
+    });
+    await openA(page);
+    await page.focus('#open-b'); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.getElementById('b').open);
+    await page.evaluate(() => { window.UI.toast('lunch-poll restarted.'); });
+    assert.deepEqual(await toast(), { text: 'lunch-poll restarted.', in: 'b', seen: true }, 'said in the dialog the person is in');
+    await settled(page, 'b');
+    assert.deepEqual(await toast(), { text: 'lunch-poll restarted.', in: 'a', seen: true }, 'the inner one closed: it shows in the one under it');
+    await settled(page, 'a');
+    assert.deepEqual(await toast(), { text: 'lunch-poll restarted.', in: 'body', seen: true }, 'the last one closed: it shows on the page');
+  });
+
   test(`${label}: a trigger taken out of the page hands focus to the control after it`, {timeout: 30000}, async t => {
     const page = await fresh(t);
     await page.focus('#open-gone'); await page.keyboard.press('Enter');
