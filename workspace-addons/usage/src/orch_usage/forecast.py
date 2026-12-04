@@ -488,7 +488,7 @@ def _many(w: str) -> str:
 
 def _instead(w: str) -> str:
     """'lasts until Tue 21:00' -> 'Tue 21:00'; other words as they are."""
-    return w[len("lasts until ") :] if w.startswith("lasts until ") else w
+    return w.removeprefix("lasts until ")
 
 
 def summary_line(fc: dict) -> str:
