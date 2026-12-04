@@ -552,24 +552,40 @@ fn purge_removes_only_old_cached_audio() {
 async fn a_phone_may_run_three_generations_at_once_and_slots_come_back() {
     let r = Arc::new(rig().await);
     r.key();
-    *r.sp.delay_ms.lock().unwrap() = 400;
+    // Three generations are held at work inside the speaker, by a hold and not by a clock: with a 400 ms
+    // delay and 30 ms between the starts, a busy CI machine started the fourth after the first had finished,
+    // and it got a slot (ORCH-2685).
+    let hold = Arc::new(tokio::sync::Semaphore::new(0));
+    *r.sp.hold.lock().unwrap() = Some(hold.clone());
     let ids: Vec<String> = (0..4)
         .map(|i| r.speak_text(json!({"text": format!("Text {i}."), "speak": {"lang": "en"}})))
         .collect();
     let mut hs = vec![];
-    for id in &ids {
+    for id in &ids[..3] {
         let (r, id) = (r.clone(), id.clone());
         hs.push(tokio::spawn(
             async move { r.get(&id, None, 10.0, "auto").await },
         ));
-        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
     }
-    let mut res = vec![];
+    let mut at_work = 0;
+    for _ in 0..600 {
+        at_work = r.sp.calls.lock().unwrap().len();
+        if at_work == 3 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(at_work, 3, "three generations run at once");
+    // all three slots are taken: the fourth is turned away, and makes no call
+    assert_eq!(
+        r.get(&ids[3], None, 10.0, "auto").await.unwrap_err(),
+        (429, "rate_limited".into())
+    );
+    assert_eq!(r.sp.calls.lock().unwrap().len(), 3);
+    hold.add_permits(4); // the three finish; one more for the fourth below
     for h in hs {
-        res.push(h.await.unwrap());
+        assert!(h.await.unwrap().is_ok());
     }
-    assert_eq!(res[3].clone().unwrap_err(), (429, "rate_limited".into()));
-    assert!(res[..3].iter().all(|x| x.is_ok()));
     // slots are free again
     assert!(r.get(&ids[3], None, 10.0, "auto").await.is_ok());
 }
