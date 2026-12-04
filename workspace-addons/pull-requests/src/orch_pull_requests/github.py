@@ -23,6 +23,7 @@ ENDED = {
     "success": "pass", "skipped": "skipping", "neutral": "skipping", "cancelled": "cancel",
     "failure": "fail", "timed_out": "fail", "action_required": "fail", "startup_failure": "fail",
 }  # fmt: skip
+LAG_READS = 30  # reads per look at most; a pull request has a few runs, so this is never reached by its own
 
 
 def _first_line(text: str) -> str:
@@ -89,7 +90,7 @@ class GitHub:
             return None
         if not isinstance(rows, list):
             return None
-        rows = self._ended(rows)
+        rows = self._ended(rows, url.split("github.com/", 1)[-1].split("/pull/", 1)[0])
         rows = prstate.current(
             [
                 {"workflow": r.get("workflow"), "name": r.get("name"), "run": prstate.run_of(r.get("link")),
@@ -117,14 +118,16 @@ class GitHub:
             ],
         }
 
-    def _ended(self, rows: list) -> list:
+    def _ended(self, rows: list, repo: str) -> list:
         """rows of `gh pr checks` with every job that has ended but still reads as running put right
         (ORCH-2707). GitHub now and then leaves a check run at status in_progress after it set its conclusion
         and end time (job 142502403849: "success", ended 1 Dec 08:27, in_progress days later). gh then says
         "pending" and the pull request waited for hours as "its own checks are still running". Such a row is
         known by its end time; its result is read from the jobs of its run, one read per run (a pull request has a
         few runs), so every lagging job is put right in the same look. A job the run's first page does
-        not list is read from its check run alone. No result there, or no answer: the row stays pending."""
+        not list is read from its check run alone. No result there, or no answer: the row stays pending.
+        Only jobs of the pull request's own repository are read, and at most LAG_READS reads per look: a check
+        another app posts may carry any link, so its rows must not set the number of reads."""
         from .checks import JOB_URL
 
         lag: dict[tuple[str, str], list[str]] = {}
@@ -133,17 +136,26 @@ class GitHub:
             ended = (
                 isinstance(r, dict) and str(r.get("completedAt") or "")[:4] > "1999"
             )  # gh: year 1 = not ended
-            if m and ended and r.get("bucket") == "pending":
+            if m and m[1].lower() == repo.lower() and ended and r.get("bucket") == "pending":
                 lag.setdefault((m[1], m[2]), []).append(m[3])
         jobs: dict[str, dict] = {}
-        for (repo, run), wanted in lag.items():
-            got = self._json("api", f"repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100")
-            for j in got.get("jobs") or [] if isinstance(got, dict) else []:
-                if isinstance(j, dict) and j.get("id") is not None:
+        reads = 0
+        for (where, run), wanted in lag.items():
+            if reads >= LAG_READS:
+                break
+            reads += 1
+            got = self._json("api", f"repos/{where}/actions/runs/{run}/jobs?filter=all&per_page=100")
+            listed = (
+                [j for j in (got.get("jobs") or []) if isinstance(j, dict)] if isinstance(got, dict) else []
+            )
+            for j in listed:
+                if j.get("id") is not None:
                     jobs[str(j["id"])] = j
+            more = isinstance(got, dict) and int(got.get("total_count") or 0) > len(listed)
             for job in wanted:
-                if job not in jobs:  # past the first page of a very large run
-                    one = self._json("api", f"repos/{repo}/check-runs/{job}")
+                if job not in jobs and more and reads < LAG_READS:  # past the first page of a very large run
+                    reads += 1
+                    one = self._json("api", f"repos/{where}/check-runs/{job}")
                     jobs[job] = one if isinstance(one, dict) else {}
         out = []
         for r in rows:

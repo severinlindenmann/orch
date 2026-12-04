@@ -104,7 +104,7 @@ def test_a_check_with_a_result_counts_as_ended_while_github_still_shows_it_runni
         if a[0] == "pr":
             return 8, json.dumps(rows)
         if "/jobs?" in a[1]:
-            return 0, json.dumps({"total_count": len(jobs), "jobs": jobs})
+            return 0, json.dumps({"total_count": 150, "jobs": jobs})  # a large run: 15 is on a later page
         return 1, ""
 
     g = gh(monkeypatch, answer)
@@ -148,6 +148,24 @@ def test_every_lagging_check_is_put_right_in_one_look_with_one_read_per_run(monk
     assert sorted(a[1] for a in g.calls if a[0] == "api") == [
         f"repos/acme/app/actions/runs/{n}/jobs?filter=all&per_page=100" for n in (1, 2)
     ]
+
+
+def test_lagging_rows_of_another_repository_or_past_the_read_limit_are_not_read(monkeypatch):
+    """Security review of PR 4026: another app's check may carry any link. Rows of another repository are
+    not read, a run list that has every job needs no read per job, and one look reads LAG_READS at most."""
+    row = {"bucket": "pending", "state": "IN_PROGRESS", "workflow": "ci", "startedAt": "2026-12-01T08:27:13Z",
+           "completedAt": "2026-12-01T08:27:22Z"}  # fmt: skip
+    rows = [dict(row, name="elsewhere", link="https://github.com/evil/repo/actions/runs/5/job/9")]
+    rows += [
+        dict(row, name=f"r{i}", link=f"https://github.com/acme/app/actions/runs/{i}/job/{1000 + i}")
+        for i in range(github.LAG_READS + 5)
+    ]
+    g = gh(monkeypatch, lambda a: (8, json.dumps(rows)) if a[0] == "pr" else (0, json.dumps({"jobs": []})))
+    got = g.own_checks(URL)
+    reads = [a[1] for a in g.calls if a[0] == "api"]
+    assert len(reads) == github.LAG_READS
+    assert all(r.startswith("repos/acme/app/actions/runs/") for r in reads)  # no read per job, none elsewhere
+    assert "elsewhere" in got["pending"]
 
 
 def test_first_failure_reads_the_failed_log_and_falls_back_to_the_whole_log(monkeypatch):
