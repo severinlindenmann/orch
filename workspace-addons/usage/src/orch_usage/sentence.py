@@ -25,6 +25,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import secrets
 from datetime import UTC, datetime
 from pathlib import Path
@@ -221,6 +222,14 @@ def propose(
     if not said:
         raise Refused('Give the words the person said: --said "<their words>".')
     pairs = [_by_id(root, *parse_change(c)) for c in changes]
+    for verb, target in pairs:
+        pct = re.fullmatch(r"[^:]+:[^:]+:(\d+(?:\.\d+)?)%(?::.*)?", target) if verb == "limit" else None
+        if pct and float(pct.group(1)) > 100:
+            raise Refused("A limit in % is at most 100 %. Say it again with a number up to 100.")
+    same = [list(x) for x in pairs]
+    for v in _read(root).values():
+        if v.get("state") == "asked" and v.get("changes") == same:
+            raise Refused(f"The same card is already waiting ({v.get('question')} on {v.get('ticket')}).")
     view = preview(root, pairs)
     t = tickets.load(root, ticket)
     if tickets.is_hidden(t):

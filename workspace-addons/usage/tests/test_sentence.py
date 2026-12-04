@@ -265,3 +265,15 @@ def test_an_apply_cut_off_is_said_once_and_never_redone(cli, ws, rules, ticket):
     (done,) = sentence.act_on_answers(ws, later)
     assert done["state"] == "stopped" and sentence.act_on_answers(ws, later) == []
     assert store.find(store.load(ws)["accounts"], "first")["rule"]["limits"][0]["value"] == 85
+
+
+def test_over_100_percent_and_the_same_card_twice_are_refused(cli, ws, rules, ticket):
+    code, out = jrun(
+        cli, "propose", "--said", "first 120%", "--change", "limit first:week:120%", "--ticket", ticket
+    )
+    assert code == 2 and "at most 100 %" in out["error"]
+    assert (
+        jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", ticket)[0] == 0
+    )
+    code, out = jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", ticket)
+    assert code == 2 and "already waiting (q1" in out["error"]
