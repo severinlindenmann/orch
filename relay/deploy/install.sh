@@ -61,6 +61,10 @@ chown orch-relay:orch-relay /etc/orch-relay/master.key /etc/orch-relay/admin-tok
 chmod 0600 /etc/orch-relay/master.key /etc/orch-relay/admin-token
 install -m 0644 "$(dirname "$0")/orch-relay.service" /etc/systemd/system/orch-relay.service
 systemctl daemon-reload && systemctl enable --now orch-relay
+# the update command (run by the admin as root) and its once-a-day look for a newer version
+install -m 0755 "$(dirname "$0")/orch-server-update" /opt/orch/bin/orch-server-update
+install -m 0644 "$(dirname "$0")/orch-relay-update-check.service" "$(dirname "$0")/orch-relay-update-check.timer" /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now orch-relay-update-check.timer
 sed "s|__PUBLIC_ORIGIN__|$ORIGIN|g" "$(dirname "$0")/relay.caddy" > /etc/orch-relay/relay.caddy
 chmod 0644 /etc/orch-relay/relay.caddy
 echo "Copy the site block from /etc/orch-relay/relay.caddy into /etc/caddy/Caddyfile, keeping any existing sites."

@@ -1012,3 +1012,54 @@ async fn admin_lists_show_client_orch_version() {
     let (_, l) = t.admin_json("GET", "/admin/api/workspaces", None).await;
     assert_eq!(ws_ver(&l), "develop b2f532fb");
 }
+
+#[tokio::test]
+async fn version_is_for_the_admin_only_and_names_a_newer_version_from_the_note() {
+    // ORCH-3049: the page shows the running version; a newer one comes only from the note the server's
+    // root-run look leaves. No request here can start a download or a restart.
+    let t = start().await;
+    let open = t
+        .http
+        .get(format!("{}/admin/api/version", t.admin))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(open.status(), 401);
+    let (s, v) = t.admin_json("GET", "/admin/api/version", None).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(v["commit"], option_env!("ORCH_RELEASE").unwrap_or("dev"));
+    assert_eq!((&v["latest"], &v["newer"]), (&Value::Null, &json!(false)));
+    std::fs::write(
+        &t.app.cfg.update_note,
+        r#"{"service": "relay", "checked_at": 1796400000, "latest": "99.0.0"}"#,
+    )
+    .unwrap();
+    let (_, v) = t.admin_json("GET", "/admin/api/version", None).await;
+    assert_eq!(
+        (&v["latest"], &v["newer"]),
+        (&json!("99.0.0"), &json!(true))
+    );
+    assert_eq!(v["command"], "sudo /opt/orch/bin/orch-server-update relay");
+    // the public side has no such route, and the admin side takes no change on it
+    let public = t
+        .http
+        .get(format!("{}/admin/api/version", t.base))
+        .header("X-Orch-Admin", ADMIN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(public.status(), 404);
+    for m in ["POST", "PUT", "DELETE"] {
+        let (s, _) = t.admin_json(m, "/admin/api/version", None).await;
+        assert_eq!(s, 405, "{m}");
+    }
+    // /health keeps its form: the update command waits for exactly "ok <commit>"
+    let h = t
+        .http
+        .get(format!("{}/health", t.base))
+        .send()
+        .await
+        .unwrap();
+    assert!(h.text().await.unwrap().starts_with("ok"));
+}

@@ -50,7 +50,15 @@ fn help_and_version_print_and_never_touch_the_data_folder() {
     }
     let o = run(d.path(), &["--version"], &[]);
     assert_eq!(o.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&o.stdout).starts_with("orch-publish "));
+    // version and commit, the line the update command compares (ORCH-3049)
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout).trim(),
+        format!(
+            "orch-publish {} ({})",
+            env!("CARGO_PKG_VERSION"),
+            option_env!("ORCH_RELEASE").unwrap_or("dev")
+        )
+    );
     // No admin-token file, no apps folder, nothing (the 19 Nov incident).
     assert!(!d.path().join("data").exists());
 }
