@@ -34,7 +34,6 @@ relay = lazy("orch.relay")
 review = lazy("orch.review")
 runs_live = lazy("orch.runs_live")
 services = lazy("orch.services")
-sharedfolder = lazy("orch.sharedfolder")
 term = lazy("orch.term")
 tickets = lazy("orch.tickets")
 workcheck = lazy("orch.workcheck")
@@ -334,8 +333,6 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         cc = ticketindex.children_counts(ticketindex.rows(root)).get(t["id"]) or ticketindex.no_children()
         if cc["total"]:
             out.append(f"Sub-tickets: {cc['closed']} of {cc['total']} closed")
-    if root is not None and (shared := sharedfolder.line(sharedfolder.others_in_folder(root, t["id"]))):
-        out.append(shared)
     if t.get("waiting_on"):
         w = t["waiting_on"]
         if w["kind"] == "time":

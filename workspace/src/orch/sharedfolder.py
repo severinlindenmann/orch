@@ -1,6 +1,7 @@
-"""Who else is changing this folder: other alive runs that started in this one's folder.
+"""Who else works in a folder: the alive runs that started in it (the start of a run reads it to pick a copy).
 
-A HINT, not a lock. It is computed from the run records in .orch/run/tickets when somebody looks, so a
+Not a lock, and not shown to the person (ORCH-3046: where helpers always share the folder, a line about
+it said nothing). It is computed from the run records in .orch/run/tickets when somebody looks, so a
 run that starts a second later is not in it, and nothing is blocked or waited for. Liveness is
 runs.state(), the one place that decides alive / dead / maybe-stale (a maybe-stale run has no pid to
 look at and does not count). The start folder is the run record's `folder` (the workspace root today;
@@ -60,23 +61,3 @@ def alive_in(root: Path, folder: Path | str | None, exclude_ticket: str | None =
             title = clean_title(tickets.load(root, f.stem).get("title")) or title
         out.append({"ticket": f.stem, "title": title, "agent": str(rec.get("agent") or "an agent")[:32]})
     return out
-
-
-def others_in_folder(root: Path, ticket_id: str) -> list[dict]:
-    """Other alive runs (any ticket) in this ticket's run folder. Empty when this ticket has no alive run."""
-    try:
-        me = runs.read(root, ticket_id)
-    except Exception:  # noqa: BLE001
-        return []
-    if not me or runs.state(me) != "alive":
-        return []
-    return alive_in(root, _folder(root, me), exclude_ticket=ticket_id)
-
-
-def line(others: list[dict]) -> str | None:
-    """The one quiet line (draft 1a): the ticket's name when one, a count when several. None = say nothing."""
-    if not others:
-        return None
-    if len(others) == 1:
-        return f'"{others[0]["title"]}" is also changing this folder.'
-    return f"{len(others)} other helpers are also changing this folder."

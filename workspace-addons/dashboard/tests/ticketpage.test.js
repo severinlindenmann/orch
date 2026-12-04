@@ -469,14 +469,8 @@ test("O-12 improved: the quiet … holds Edit, Move up / down, Won't do (its rea
 });
 
 
-test('shared folder line is one quiet text line from the core, absent when none', () => {
-  const c = context({state:{runs:{t1:{running:true, shared_folder:{line:'"Fix login form" is also changing this folder.'}}, t2:{running:true}}}, clean:v => String(v ?? '')});
-  vm.runInContext(source.slice(source.indexOf('function sharedFolderLine(t)'), source.indexOf('const surface =')), c);
-  const on = JSON.stringify(c.sharedFolderLine({id:'t1'}));
-  assert.match(on, /Fix login form\\" is also changing this folder\./);
-  assert.doesNotMatch(on, /banner|danger|warn/);
-  assert.equal(c.sharedFolderLine({id:'t2'}), null);
-  assert.equal(c.sharedFolderLine({id:'nope'}), null);
+test('no "also changing this folder" line on the ticket page (ORCH-3046)', () => {
+  assert.doesNotMatch(source, /sharedFolderLine|shared_folder|also changing this folder/);
 });
 test('a ticket with a copy shows the quiet "Works in a separate copy" line (the ticket has no local path)', () => {
   const h = (tag, attrs = {}, ...kids) => ({tag, attrs, children:kids.flat(Infinity).filter(x => x != null && x !== false)});

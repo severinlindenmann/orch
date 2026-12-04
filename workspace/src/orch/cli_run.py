@@ -22,7 +22,6 @@ from orch import (
     runwatch,
     services,
     session_history,
-    sharedfolder,
     tend,
     term,
     tickets,
@@ -397,8 +396,6 @@ def status_of(root: Path, tid: str) -> tuple[dict, str]:
     data["sent_input"] = _sent_input(root, tid)
     if st == "alive" and rec.get("mode") == "live" and runs_live.hold_text(rec):
         data["hold"] = runs_live.hold_text(rec)  # why orch waits; gone when the hold clears
-    if st == "alive" and (others := sharedfolder.others_in_folder(root, tid)):
-        data["shared_folder"] = {"others": others, "line": sharedfolder.line(others)}  # a hint, not a lock
     if st == "dead":
         text = (
             f"The earlier run on {_name(root, tid)} ended without finishing. "
@@ -418,8 +415,6 @@ def status_of(root: Path, tid: str) -> tuple[dict, str]:
             text += " " + runs_live.line(rec, root)
         if extra := runwatch.line(watch):
             text += "\n" + extra
-    if shared := (data.get("shared_folder") or {}).get("line"):
-        text += "\n" + shared  # one quiet line, as `orch ticket show` has it
     return data, text
 
 

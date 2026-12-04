@@ -604,7 +604,6 @@ test('ticket page: brief heading, Repeats in Properties, plain values with a pen
   assert.match(ticket, /'Set a due date'/);
   assert.match(ticket, /iconEl\('pencil'\)/);
   assert.doesNotMatch(ticket, /'Helper: '/);
-  assert.doesNotMatch(ticket, /Works in a separate copy of your project[^\n]*shared-folder/);
   const css = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/style.css'), 'utf8');
   assert.doesNotMatch(css, /\.ticket-details \.ed:after\{content:"Edit"/);
 });

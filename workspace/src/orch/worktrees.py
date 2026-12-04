@@ -1249,8 +1249,7 @@ def _write_copy_note(group: Path, ticket: str, names: list[str]) -> None:
 def create(root: Path, ticket: str) -> dict | None:
     """Make (or find) the copy of a ticket: the registry entry, or None when copies cannot be made here
     (no git,
-    git missing, no commit, a folder in the way). The caller then works in the project folder and shows the
-    "also changing this folder" line."""
+    git missing, no commit, a folder in the way). The caller then works in the project folder."""
     with _scoped(root), start_lock(root):
         ent = (registry(root).get(ticket) or {"paths": []})["paths"]
         if ent and _mine(root, ticket, ent[0]):
@@ -3198,7 +3197,7 @@ def _route(root: Path, ticket: str) -> tuple[Path, list[str], list]:
             root,
             [],
             [],
-        )  # no git (or not possible here): the "also changing this folder" line says the rest
+        )  # no git (or not possible here): the run works in the project folder
     notes: list[str] = []
 
     def after() -> list[str]:
