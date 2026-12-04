@@ -54,7 +54,8 @@ FIGHT_TRIES = 1  # after an outside switch Usage switches away this many times m
 
 CLEAR_MINUTES = 10  # a warning counts as cleared only after it was gone this long (no new card per flicker)
 FRESH_MINUTES = 15  # a warning from an older look is not shown: the loop stopped, so it may be out of date
-WARNINGS = ("all-at-limit", "switch-failed")
+WARNINGS = ("all-at-limit", "switch-failed", "runs-out")
+FORECAST_SECONDS = 300  # the forecast (forecast.py) is played forward at most this often by the loop
 
 
 # ---------------------------------------------------------------- files
@@ -179,6 +180,7 @@ def held(root: Path) -> dict | None:
 WARNING_WORDS = {
     "all-at-limit": "every account is at or near its limit",
     "switch-failed": "could not switch to an account",
+    "runs-out": "a kind of work runs out soon",
 }
 
 
@@ -578,6 +580,9 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
     memory = _read(memory_path(root))
     active_use = next((f for f in found if f.active), None)
     pace = update_pace(memory, active_use, at)
+    from . import forecast
+
+    forecast.track(memory, found, at)  # today's pace: what every subscription used, per hour
     on = switching_on(root)
     failed = _recent_failures(memory, at)  # account id -> when a switch to it failed, within RETRY_MINUTES
     ch = choose(accounts, found, pace, ahead, frozenset(failed))
@@ -757,6 +762,18 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         first = min(failed, key=lambda k: failed[k])  # the account that failed first names the warning
         label = next((a["label"] for a in accounts if a["id"] == first), first)
         warn_now["switch-failed"] = {"to": first, "label": label}
+    # ORCH-3065: a kind of work that runs out within a few hours at today's pace (not while every account is
+    # already at its limit: that warning says it). Named until it lasts clearly longer again (no flicker).
+    fc = _forecast(root, memory, accounts, found, at)
+    old = (memory.get("warnings") or {}).get("runs-out") if isinstance(memory.get("warnings"), dict) else None
+    before = old.get("kinds") if isinstance(old, dict) and not old.get("cleared") else None
+    named = (
+        forecast.running_out(fc, before if isinstance(before, list) else [], forecast.warn_hours(root))
+        if fc
+        else []
+    )
+    if named and "all-at-limit" not in warn_now:
+        warn_now["runs-out"] = {"kinds": named}
     memory["warnings"] = _episodes(memory.get("warnings"), warn_now, at)
 
     memory["alerts"] = alerts(accounts, limits, failed)
@@ -783,6 +800,25 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         "all_at_limit": ch.all_at_limit,
         "pace": pace,
     }
+
+
+def _forecast(root: Path, memory: dict, accounts: list[dict], found: list, at: datetime) -> dict | None:
+    """The loop's forecast, played forward again every FORECAST_SECONDS (kept in its memory for the warning)."""
+    from . import forecast
+
+    fc = memory.get("forecast") if isinstance(memory.get("forecast"), dict) else None
+    try:
+        fresh = fc is not None and (at - store.to_time(fc["at"])).total_seconds() < FORECAST_SECONDS
+    except (KeyError, TypeError, ValueError):
+        fresh = False
+    if fresh:
+        return fc
+    try:
+        fc = forecast.compute(root, accounts, forecast.use_from_found(accounts, found), memory, at)
+    except (store.Refused, OSError, ValueError, KeyError, TypeError):
+        return None  # a forecast that cannot be made never stops a look
+    memory["forecast"] = fc
+    return fc
 
 
 def needs_rows(root: Path, at: datetime | None = None) -> list[dict]:
@@ -859,6 +895,17 @@ def warning_rows(root: Path, at: datetime | None = None) -> list[dict]:
                 "Usage has no account to switch to, so helpers may stop "
                 "until a limit resets. Raise a limit or turn on another account in Usage."
             )
+        elif k == "runs-out":
+            from . import forecast
+
+            fc = memory.get("forecast")
+            kinds = [x for x in w.get("kinds") or [] if x in store.KINDS]
+            rows_fc = {r["kind"]: r for r in fc.get("kinds") or []} if isinstance(fc, dict) else {}
+            kinds = [x for x in kinds if (rows_fc.get(x) or {}).get("until")]
+            if not kinds:
+                continue
+            title, text = forecast.warning_text(fc, kinds, when.zone(root))
+            tone = "warn"
         else:
             label = w.get("label") or "the next account"
             title, tone = f"Usage: could not switch to {label}", "warn"
@@ -878,6 +925,8 @@ def warning_rows(root: Path, at: datetime | None = None) -> list[dict]:
                 "tone": tone,
                 "since": w["since"],
                 "cli": f"orch usage list; hide it with: orch usage seen {k}",
+                # ORCH-3065: the phone hears about it too, once per warning (orch's phone_needs.py)
+                **({"phone": True} if k in ("all-at-limit", "runs-out") else {}),
                 "actions": [
                     {
                         "label": "Got it",

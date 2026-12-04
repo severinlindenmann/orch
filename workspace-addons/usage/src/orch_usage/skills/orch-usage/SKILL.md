@@ -149,6 +149,13 @@ The warnings "every account is at or near its limit" and "could not switch to an
 as a row in `orch usage needs` (Home shows it). The same warning shows again only after it was gone for 10 minutes
 and came back. `orch usage seen <warning>` (Got it) hides it until then; that is the person's click, not yours.
 
+How long each kind of work lasts at today's pace shows on the Usage page (Kinds of work): the subscriptions in their
+order at the pace of the last day's use (both the 5-hour and the weekly window), each API credit at its own spend.
+When a kind of work would run out within 6 hours (`[usage] warn_hours` in .orch/config.toml, 1 to 72) the warning
+"runs-out" names it with how long it lasts; it reaches Home and the paired phone once and clears only when the work
+lasts clearly longer again. A rule card (`orch usage propose`) says on its last line what the change means for how
+long the work lasts; the page says the same while a limit is typed, before it is saved.
+
 When another program changes the account in use, Usage writes that in the history and switches away once more. When
 it is switched back again, Usage stops and asks the person once which rule should win (`orch usage needs`, also on
 Home). Their answer is `switching on` (Usage's limits win) or `switching off` (the other program wins); never answer
