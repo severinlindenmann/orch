@@ -625,7 +625,7 @@ decision from its inbox and checks the signature against the device key **it** a
 | Agrees | the same value as owner state, `rev` above every rev it saw, and acts (answer read, command run) |
 | Settled here first (dashboard answer, Take back, the helper moved on) | its own value, higher `rev`; it does not act |
 | Key not accepted here, or the signature fails | `refused` (command) / `expired` (request), `where: orch`, reason "Could not check who answered" |
-| The person may not decide or answer here | the same, reason "The workspace did not accept it" |
+| The person may not decide or answer here | the same, reason "The workspace did not accept it"; for an answer the people list refused, followed by why and who can change it (": this browser is not tied to a person yet; the owner ties it in Settings, People."), 200 characters at most |
 
 The relay fans the owner's state out like any state. A workspace that is offline when the device answers finds the
 answer in its inbox on reconnect, checks and acts or overrides then. The relay has settled and fanned out meanwhile.
