@@ -16,7 +16,8 @@ WF = ROOT / ".github" / "workflows"
 CI = (WF / "ci.yml").read_text(encoding="utf-8")
 W2W = (WF / "e2e-w2w.yml").read_text(encoding="utf-8")
 FLOWS = ["MSG-A", "MSG-B", "MSG-C", "MSG-D", "MSG-E", "MSG-F", "MSG-G", "MSG-H"]  # H: the new format to phones
-FANOUT = ["MSG-K", "MSG-L"]  # ORCH-2835: relay fan-out flows with no browser (e2e/scenarios_fanout.py)
+# ORCH-2835: relay fan-out flows with no browser (e2e/scenarios_fanout.py); MSG-N: ORCH-2872
+FANOUT = ["MSG-K", "MSG-L", "MSG-N"]
 
 
 def _light():

@@ -512,8 +512,75 @@ def _from_signed(m: dict, s: dict, me: str) -> dict:
     return out
 
 
+_CHAT = re.compile(r"c_[a-z0-9]{16}")
+_MID = re.compile(r"m_[a-z0-9]{16}")
+# what the relay adds to an `orch.msg/2` message on delivery, outside the sender's signed bytes
+# (message-standard.md §3.2, §12.3; the same list as onesend.RELAY_ADDED)
+_RELAY_ADDED_V2 = ("envelope", "via", "relay", "seq")
+
+
+def _is_ws_v2(m: dict) -> bool:
+    """An `orch.msg/2` message another workspace wrote (a command, or the state of an item or a command)."""
+    return m.get("schema") == V2_SCHEMA and bool(_WS.fullmatch(str(m.get("from", ""))))
+
+
+def _created_ms_v2(s: dict) -> int:
+    at = s.get("created_at")
+    if not isinstance(at, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z", at):
+        raise msgsig.SigError("bad_field", "created_at")
+    try:
+        return int(datetime.fromisoformat(at[:-1] + "+00:00").timestamp() * 1000)
+    except ValueError:
+        raise msgsig.SigError("bad_field", "created_at") from None
+
+
+def _check_v2(m: dict, env, keys: dict[str, list[bytes]], now_ms: int, me: str) -> dict:
+    """The receiver's checks for a workspace's signed `orch.msg/2` message (contracts/msgsig.md, Signed v2
+    messages; ORCH-2872): the signed bytes are the message itself, exactly as sent without `envelope`. In the
+    order of the v1 table: envelope, a key a person accepted, the signature, the strict reading, `schema` and
+    `id`, signed `from` = the contact whose key verified, never from ourselves, a `to` that is ours, and
+    freshness. Then the outer message must say exactly what was signed; only what the relay adds on delivery
+    may come on top. A `state` may also be a copy the relay fanned out (§12.1: `to` is `person` or the chat);
+    it only updates what is shown and never asks for anything. Returns the signed message and `created_ms`."""
+    e = msgsig.read_envelope(env)
+    cands = [(o, k) for o, ks in keys.items() for k in ks if msgsig.key_id(k) == e.key_id]
+    if not cands:
+        raise msgsig.SigError("unknown_key")
+    data = msgsig.signature_input("msg", e.signed)
+    owners = {o for o, k in cands if msgsig.verify_raw(k, data, e.sig)}
+    if not owners:
+        raise msgsig.SigError("bad_signature")
+    try:
+        s = msgsig.read_strict_json(e.signed)
+    except ValueError as err:
+        raise msgsig.SigError("bad_json", str(err)) from None
+    if s.get("schema") != V2_SCHEMA:
+        raise msgsig.SigError("bad_field", "schema")  # a v1 signed object never passes as v2
+    if not isinstance(s.get("id"), str) or not _MID.fullmatch(s["id"]):
+        raise msgsig.SigError("bad_field", "id")
+    if s.get("from") not in owners:
+        raise msgsig.SigError("wrong_sender")
+    if s["from"] == me:
+        raise msgsig.SigError("from_self")
+    to = s.get("to")
+    fanned = s.get("kind") == "state" and (to == "person" or (isinstance(to, str) and _CHAT.fullmatch(to)))
+    if to != me and not fanned:
+        raise msgsig.SigError("wrong_to")
+    created_ms = _created_ms_v2(s)
+    if created_ms > now_ms + msgsig.FUTURE_SKEW_MS:
+        raise msgsig.SigError("future")
+    if created_ms < now_ms - msgsig.MAX_AGE_MS:
+        raise msgsig.SigError("too_old")
+    if not _same_json({k: v for k, v in m.items() if k not in _RELAY_ADDED_V2}, s):
+        raise msgsig.SigError("signed_mismatch")
+    return {**s, "created_ms": created_ms}
+
+
 def _check(root: Path, st: dict, m: dict, env, keys: dict[str, list[bytes]], now_ms: int, me: str) -> dict:
-    """msgsig.receiver_check with our own replay rule (done by the caller) + the outer-field rule."""
+    """msgsig.receiver_check with our own replay rule (done by the caller) + the outer-field rule. A
+    workspace's `orch.msg/2` message has its own checks (`_check_v2`): its signed bytes are not a v1 `msg`."""
+    if _is_ws_v2(m):
+        return _check_v2(m, env, keys, now_ms, me)
     s = msgsig.receiver_check(env, me=me, accepted=keys, now_ms=now_ms)
     if not _outer_matches(m, s):
         raise msgsig.SigError("signed_mismatch")
@@ -699,9 +766,12 @@ def _fanout_v2(root: Path, m: dict, env) -> str | None:
       on with its envelope intact to the owner's re-check (§12.3: checked against the device key a person
       accepted here before anything is used; a failed check is told to every device). Any other write is
       checked here the same way and refused when it fails.
-    - a `state` `item` the relay wrote itself (`relay: {settled}`, D1) about an item this workspace owns: the
-      relay is its author, like RELAY_MADE_TYPES; no sender may write `relay` (the relay refuses it). It only
-      shows "· from the relay" until this workspace's own state replaces it.
+    - a `state` `item` the relay wrote itself (`relay: {settled}`, D1): the relay is its author, like
+      RELAY_MADE_TYPES; no sender may write `relay` (the relay refuses it). About an item this workspace owns
+      it only shows "· from the relay" until this workspace's own state replaces it. About another
+      workspace's item (a copy the relay fans out to the chat's other workspaces, §12.1) nothing here uses
+      it (onesend.note_relay_state); it is not that workspace's message, so it never counts against its
+      contact as unsigned or Not valid (ORCH-2872).
     """
     if m.get("schema") != "orch.msg/2":
         return None
@@ -720,7 +790,7 @@ def _fanout_v2(root: Path, m: dict, env) -> str | None:
         and m.get("kind") == "state"
         and m.get("subtype") == "item"
         and isinstance(m.get("relay"), dict)
-        and frm == own_id(root)
+        and _WS.fullmatch(frm)
     ):
         return "relay_state"
     return None
@@ -822,14 +892,24 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
                 return _refuse(st, m, e2.code)
         signed = msgsig.read_envelope(env).signed
         digest = hashlib.sha256(signed).hexdigest()
-        out = _from_signed(m, s, me)
-        out["created_at"] = _iso(s["created_ms"])
-        out["signed"] = {"origin": s["origin"], "created_ms": s["created_ms"], "key_id": env.get("key_id")}
-        if "expires_ms" in s:
-            out["signed"]["expires_ms"] = s["expires_ms"]
-        if s["type"] == "answer":  # the question it answers, by id and signed bytes (relay._answer_asked)
-            out["signed"]["question_id"] = s.get("question_id")
-            out["signed"]["question_sha256"] = s.get("question_sha256")
+        if _is_ws_v2(m):
+            # what goes on is what was signed, plus the relay's own delivery notes. Never `relay`: only the
+            # relay's own unsigned state carries it (`_fanout_v2`), a workspace's signed message never does
+            out = {k: v for k, v in s.items() if k != "created_ms"}
+            out.update({k: m[k] for k in ("via", "seq") if k in m})
+        else:
+            out = _from_signed(m, s, me)
+            out["created_at"] = _iso(s["created_ms"])
+            out["signed"] = {
+                "origin": s["origin"],
+                "created_ms": s["created_ms"],
+                "key_id": env.get("key_id"),
+            }
+            if "expires_ms" in s:
+                out["signed"]["expires_ms"] = s["expires_ms"]
+            if s["type"] == "answer":  # the question it answers, by id and signed bytes (relay._answer_asked)
+                out["signed"]["question_id"] = s.get("question_id")
+                out["signed"]["question_sha256"] = s.get("question_sha256")
         key = f"{frm}/{s['id']}"
         old = st["seen"].get(key)
         if old is not None:
@@ -942,7 +1022,9 @@ def release(root: Path, peer: str, only: str | None = None) -> list[dict]:
         if only is not None and rec.get("why") != only:
             continue
         # settled by a refresh a moment after it came (only): the same as pinned on arrival, nothing is stale
-        if only is None and m.get("type") in PERSON_ACTIONS:
+        # a held v2 command starts work like a delegate or start: the same rule
+        command = m.get("schema") == V2_SCHEMA and m.get("kind") == "command"
+        if only is None and (m.get("type") in PERSON_ACTIONS or command):
             _tombstone(root, m)  # the same signed bytes sent again later are a duplicate, never run
             f.unlink(missing_ok=True)
             notes.append(
