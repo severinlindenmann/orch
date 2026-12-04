@@ -211,10 +211,12 @@ def test_a_trust_question_is_shown_instead_of_working(proj, run, monkeypatch):
 
 
 def test_a_live_tool_not_up_after_a_minute_asks_for_a_look(proj, run, monkeypatch):
-    tid = _starting(proj, run, monkeypatch, "some screen orch does not know", age=61)
+    age = runs_live.STARTUP_SECONDS + 1
+    tid = _starting(proj, run, monkeypatch, "some screen orch does not know", age=age)
     runs_live.cleanup(proj)
     live = runs.read(proj, tid)["live"]
-    assert live["state"] == "attention" and "has not started up after a minute" in live["why"]
+    assert live["state"] == "attention"
+    assert f"has not started up after {runs_live.STARTUP_WORDS}" in live["why"]
 
 
 def test_a_quiet_start_is_left_alone_for_a_minute(proj, run, monkeypatch):
@@ -291,7 +293,7 @@ def test_the_trust_screen_without_orch_init_is_not_answered(proj, run, monkeypat
 
 @pytest.mark.parametrize("screen", [LOGIN_SCREEN, THEME_SCREEN + "\n" + LOGIN_SCREEN, PERMISSION_SCREEN])
 def test_a_login_or_permission_screen_is_never_answered(proj, run, monkeypatch, screen):
-    tid, sent = _screens(proj, run, monkeypatch, [screen], age=61)
+    tid, sent = _screens(proj, run, monkeypatch, [screen], age=runs_live.STARTUP_SECONDS + 1)
     note = runs_live.check_starting(proj, runs.read(proj, tid), answered=[])
     assert sent == [] and note
     if "login" in screen:
@@ -567,3 +569,19 @@ def test_a_private_run_file_is_refused_when_a_team_gitignore_shows_it(tmp_path):
     status = ["git", "status", "--porcelain", "-uall"]
     out = subprocess.run(status, cwd=proj, env=env, capture_output=True, text=True).stdout
     assert "env-r1.json" not in out
+
+
+def test_a_live_start_is_not_judged_failed_before_the_windows_floor(monkeypatch):
+    """runs._stuck: a live start with no agent yet gets at least LIVE_START_FLOOR_SECONDS (Windows: 240)."""
+    from orch import runs
+
+    monkeypatch.setattr(runs, "LIVE_START_FLOOR_SECONDS", 240)
+    monkeypatch.setattr(runs, "agent_up", lambda rec: False)
+    monkeypatch.setenv("ORCH_RUN_START_TIMEOUT_SECONDS", "60")
+    from orch import tickets
+
+    rec = {"mode": "live", "started_at": tickets.now()}
+    t0 = runs._parse(rec["started_at"])
+    assert not runs._stuck(rec, t0 + 200) and runs._stuck(rec, t0 + 241)
+    monkeypatch.setattr(runs, "LIVE_START_FLOOR_SECONDS", 0)
+    assert runs._stuck(rec, t0 + 181)

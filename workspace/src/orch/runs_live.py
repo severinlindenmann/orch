@@ -59,7 +59,10 @@ HARD_EXTRA = 4  # most sessions over a set limit that finished tickets or check 
 WHERE_TO_CHANGE = "Settings > Helper > Helpers at once"
 FINISHED = ("review", "done", "dropped")
 PASTE_DELAY = 0.3
-STARTUP_SECONDS = 60
+# Windows: a tool loading MCP servers, plugins and a long resumed session, with every process start scanned,
+# often takes 2-3 minutes before its SessionStart hook runs; a minute there marked healthy starts as failed.
+STARTUP_SECONDS = 240 if os.name == "nt" else 60
+STARTUP_WORDS = "4 minutes" if os.name == "nt" else "a minute"
 # Input pasted into a live session must be submitted. A tool that is still drawing (a resumed session right
 # after its SessionStart hook) can drop the Enter and leave the text in its prompt box. The wrapper checks:
 SUBMIT_CHECK_SECONDS = 2.0  # no sign the input went in: Enter once more
@@ -2635,7 +2638,7 @@ def check_starting(
     if note is None and age >= STARTUP_SECONDS and (rec.get("live") or {}).get("state") == "starting":
         label = adapters.load(rec["agent"], root)["label"]
         note = (
-            f"{label} has not started up after a minute. "
+            f"{label} has not started up after {STARTUP_WORDS}. "
             f"Open the live session to see why: orch run attach {ref(root, tid)}"
         )
     if note is None:
