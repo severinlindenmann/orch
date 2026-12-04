@@ -113,6 +113,9 @@ func retryDelay(_ n: Int, asked: Double? = nil, testSeconds: Double? = nil) -> D
 
 // MARK: - the service
 
+/// The key under which orch Companion's own service (ownservice.swift) joins the workspaces' services.
+let ownServiceId = ""
+
 struct Service: Equatable {
     let url: String
     let token: String
@@ -235,6 +238,8 @@ final class Transcriber {
     var nowProblem: String?
     var tryNowAsked = false
     var pieceSeconds = pieceSecondsDefault
+    /// Workspaces whose wanted file holds a service but is not fresh (not running now), ORCH-3045.
+    var asleep: () -> Set<String> = { [] }
     var testRetry: Double?
     var poll: (first: Double, later: Double) = (5, 15)
     var onChange: (() -> Void)?
@@ -401,18 +406,24 @@ final class Transcriber {
         // The workspace this recording was made for (authenticated in the recording), else none.
         let forWs = (readTrack(dir.appendingPathComponent(Track.me.file), key: key, expect: .me)["details"]
             as? [String: Any])?["for"] as? [String] ?? []
-        // Only the workspaces the person picked after the call (a call made for one workspace goes to it).
-        guard let picked = readPick(dir) ?? (forWs.count == 1 ? forWs : nil) else {
+        // Only the workspaces the person picked after the call (a call made for one workspace goes to it); a call
+        // for no workspace, or for workspaces that hand over no service, uses orch Companion's own (ORCH-3045).
+        var fromWs = services
+        let own = fromWs.removeValue(forKey: ownServiceId)
+        let svc: Service
+        switch chooseService(forWs: forWs, picked: readPick(dir), services: fromWs, own: own, asleep: asleep()) {
+        case .waitWorkspace:
+            return blocked(dir, id, &j, info, "Transcript waits until the workspace this call went to is running again.")
+        case .waitPick:
             return blocked(dir, id, &j, info, "Transcript waits until you pick in orch Companion which workspace gets this call.")
-        }
-        let candidates = forWs.filter { picked.contains($0) }.compactMap { services[$0] }
-        guard let svc = candidates.first else {
-            return blocked(dir, id, &j, info, "Transcript waits: no transcription service is set up in orch.")
-        }
-        // Several workspaces wanted this call and they send to different services: never pick one by order.
-        if candidates.contains(where: { $0 != svc }) {
+        case .none:
+            return blocked(dir, id, &j, info, "Transcript waits: set up the transcription service in Settings.")
+        case .differ:
+            // Several workspaces wanted this call and they send to different services: never pick one by order.
             return blocked(dir, id, &j, info, "Transcript waits: the workspaces that wanted this call use different "
                 + "transcription services. Turn it off in all but one.")
+        case .use(let s):
+            svc = s
         }
         if j.refused == svc.tag && !force { return j.problem }
         j.refused = nil

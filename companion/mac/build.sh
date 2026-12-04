@@ -12,7 +12,7 @@ trap 'rm -f "$obj/objc_try.o"; rmdir "$obj"' EXIT
 clang -O2 -fobjc-arc -target arm64-apple-macos14.2 -c "$here/objc_try.m" -o "$obj/objc_try.o"
 swiftc -O -swift-version 5 -target arm64-apple-macos14.2 -framework AppKit -framework CoreAudio -framework AVFoundation \
   -framework ServiceManagement -import-objc-header "$here/objc_try.h" -o "$app/Contents/MacOS/orch-companion" \
-  "$obj/objc_try.o" "$here/main.swift" "$here/record.swift" "$here/setup.swift" "$here/transcribe.swift" "$here/workspaces.swift" "$here/card.swift" "$here/meetings.swift"
+  "$obj/objc_try.o" "$here/main.swift" "$here/record.swift" "$here/setup.swift" "$here/transcribe.swift" "$here/workspaces.swift" "$here/card.swift" "$here/meetings.swift" "$here/recordings.swift" "$here/settings.swift" "$here/ownservice.swift"
 cp "$here/Info.plist" "$app/Contents/Info.plist"
 codesign -s - --force "$app" >/dev/null 2>&1
 echo "$app"
