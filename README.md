@@ -86,6 +86,18 @@ says in one line how to get it (on Linux, installing tmux may ask for your passw
 line to your shell file, do that and open a new terminal. On Windows, if typing `orch` would start another copy or none, it
 prints the first steps with the full path of the orch it installed instead. No admin rights and no git are needed (Windows too).
 
+These lines install the released version, from the `main` branch: use them for a new setup. GitHub opens this
+repository on `develop`, where the next version is built and not yet released. To try that one instead, set
+`ORCH_REF` (a branch, tag or commit):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/severinlindenmann/orch/develop/install.sh | ORCH_REF=develop sh
+```
+
+```powershell
+$env:ORCH_REF = "develop"; irm https://raw.githubusercontent.com/severinlindenmann/orch/develop/install.ps1 | iex
+```
+
 orch is a plain Python tool (installed with uv). This is the complete, default install, and it works on machines
 without admin rights or a network allow for new programs. It never installs or needs an `.exe` or a Mac app.
 The **orch Companion** Mac menu bar app (it records calls for Meetings) is an optional extra that you download
