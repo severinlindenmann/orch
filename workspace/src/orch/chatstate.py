@@ -50,8 +50,15 @@ def _load(root: Path) -> dict:
     return d if isinstance(d, dict) else {}
 
 
+def _linked(root: Path) -> bool:
+    """Never write through a link (the run folder or the file put somewhere else), as commands.py."""
+    p = _path(root)
+    return any(x.is_symlink() for x in (root / ".orch", p.parent.parent, p.parent, p))
+
+
 def _save(root: Path, d: dict) -> None:
-    net.write_json(_path(root), d)
+    if not _linked(root):
+        net.write_json(_path(root), d)
 
 
 def chat_id(workspace: str, tid: str) -> str:
@@ -116,16 +123,18 @@ def sync(root: Path, now: float | None = None) -> list[str]:
         return []
     at = time.time() if now is None else now
     own = _own(root)
-    if own is None or relay.no_phone(root):
+    if own is None or _linked(root):  # linked: nothing could be remembered, so nothing is said or sent
         return []
     sent: list[str] = []
     tried = 0  # sends tried this pull, refused ones too: SEND_MAX bounds the calls, not only the successes
     with tickets._locked(root, "chat-state"):
         st = _load(root)
         try:
+            # before the phone check (ORCH-3076): another workspace's orch.msg/2 command needs this too, and a
+            # workspace with no phone was handed it in the old format without its envelope, so it refused it
             with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
                 _declare(root, st, at)
-            if float(st.get("quiet_until") or 0) > at:
+            if relay.no_phone(root) or float(st.get("quiet_until") or 0) > at:
                 return []
             done = st.get("sent") if isinstance(st.get("sent"), dict) else {}
             marks = ticketchats.reads(root, READER)
