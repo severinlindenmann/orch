@@ -88,18 +88,24 @@ def test_a_check_with_a_result_counts_as_ended_while_github_still_shows_it_runni
         dict(row, name="docs", bucket="pass", state="SUCCESS", link=job.format(17),
              completedAt="2026-12-01T08:28:00Z"),
     ]  # fmt: skip
-    runs = {
-        "11": {"status": "in_progress", "conclusion": "success", "completed_at": "2026-12-01T08:27:22Z"},
-        "12": {"status": "in_progress", "conclusion": "failure", "completed_at": "2026-12-01T08:28:00Z"},
-        "13": {"status": "in_progress", "conclusion": "cancelled", "completed_at": "2026-12-01T08:28:00Z"},
-        "16": {"status": "in_progress", "conclusion": None, "completed_at": None},
-    }
+    jobs = [
+        {"id": 11, "status": "in_progress", "conclusion": "success", "completed_at": "2026-12-01T08:27:22Z"},
+        {"id": 12, "status": "in_progress", "conclusion": "failure", "completed_at": "2026-12-01T08:28:00Z"},
+        {
+            "id": 13,
+            "status": "in_progress",
+            "conclusion": "cancelled",
+            "completed_at": "2026-12-01T08:28:00Z",
+        },
+        {"id": 16, "status": "in_progress", "conclusion": None, "completed_at": None},
+    ]  # 15 is not listed: it is read from its check run alone, and that gives no answer
 
     def answer(a):
         if a[0] == "pr":
             return 8, json.dumps(rows)
-        got = runs.get(a[1].rsplit("/", 1)[-1])
-        return (0, json.dumps(got)) if got else (1, "")
+        if "/jobs?" in a[1]:
+            return 0, json.dumps({"total_count": len(jobs), "jobs": jobs})
+        return 1, ""
 
     g = gh(monkeypatch, answer)
     got = g.own_checks(URL)
@@ -108,25 +114,40 @@ def test_a_check_with_a_result_counts_as_ended_while_github_still_shows_it_runni
         "pending": ["tests", "no answer", "no result", "other app"],
         "cancelled": [{"name": "stopped", "link": job.format(13)}],
     }
-    # one read per row that has an end time and still reads as running; none for the others
+    # one read for the run of the rows that have an end time and still read as running, one for the job it
+    # did not list; none for the others
     assert [a[1] for a in g.calls if a[0] == "api"] == [
-        f"repos/acme/app/check-runs/{n}" for n in (11, 12, 13, 15, 16)
+        "repos/acme/app/actions/runs/1/jobs?filter=all&per_page=100",
+        "repos/acme/app/check-runs/15",
     ]
     rows[1:] = []  # only the passed one is left: nothing is pending, the queue takes the pull request
     assert g.own_checks(URL) == {"failed": [], "pending": [], "cancelled": []}
 
 
-def test_a_look_at_one_pull_request_reads_few_lagging_checks(monkeypatch):
-    job = "https://github.com/acme/app/actions/runs/1/job/{}"
+def test_every_lagging_check_is_put_right_in_one_look_with_one_read_per_run(monkeypatch):
+    """Codex review of PR 4026: a cap per row left the checks past it pending at every look. One read per
+    run covers all lagging jobs of that run, so none waits for a next look."""
+    link = "https://github.com/acme/app/actions/runs/{}/job/{}"
     rows = [
-        {"name": f"c{i}", "bucket": "pending", "state": "IN_PROGRESS", "workflow": "ci", "link": job.format(i),
-         "startedAt": "2026-12-01T08:27:13Z", "completedAt": "2026-12-01T08:27:22Z"}
-        for i in range(1, 15)
+        {"name": f"c{i}", "bucket": "pending", "state": "IN_PROGRESS", "workflow": "ci",
+         "link": link.format(1 + i % 2, 100 + i), "startedAt": "2026-12-01T08:27:13Z",
+         "completedAt": "2026-12-01T08:27:22Z"}
+        for i in range(14)
     ]  # fmt: skip
-    done = json.dumps({"conclusion": "success", "completed_at": "2026-12-01T08:27:22Z"})
-    g = gh(monkeypatch, lambda a: (8, json.dumps(rows)) if a[0] == "pr" else (0, done))
-    assert g.own_checks(URL)["pending"] == [f"c{i}" for i in range(11, 15)]  # the rest: the next look
-    assert sum(a[0] == "api" for a in g.calls) == github.LAG_MOST
+    done = {"conclusion": "success", "completed_at": "2026-12-01T08:27:22Z"}
+
+    def answer(a):
+        if a[0] == "pr":
+            return 8, json.dumps(rows)
+        run = a[1].split("/runs/", 1)[1].split("/", 1)[0]
+        ids = [100 + i for i in range(14) if str(1 + i % 2) == run]
+        return 0, json.dumps({"jobs": [dict(done, id=n) for n in ids]})
+
+    g = gh(monkeypatch, answer)
+    assert g.own_checks(URL) == {"failed": [], "pending": [], "cancelled": []}
+    assert sorted(a[1] for a in g.calls if a[0] == "api") == [
+        f"repos/acme/app/actions/runs/{n}/jobs?filter=all&per_page=100" for n in (1, 2)
+    ]
 
 
 def test_first_failure_reads_the_failed_log_and_falls_back_to_the_whole_log(monkeypatch):

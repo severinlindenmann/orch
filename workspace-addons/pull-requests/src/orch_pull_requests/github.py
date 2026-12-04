@@ -23,7 +23,6 @@ ENDED = {
     "success": "pass", "skipped": "skipping", "neutral": "skipping", "cancelled": "cancel",
     "failure": "fail", "timed_out": "fail", "action_required": "fail", "startup_failure": "fail",
 }  # fmt: skip
-LAG_MOST = 10  # at most this many extra reads per look at one pull request
 
 
 def _first_line(text: str) -> str:
@@ -123,22 +122,36 @@ class GitHub:
         (ORCH-2707). GitHub now and then leaves a check run at status in_progress after it set its conclusion
         and end time (job 142502403849: "success", ended 1 Dec 08:27, in_progress days later). gh then says
         "pending" and the pull request waited for hours as "its own checks are still running". Such a row is
-        known by its end time; its result is read from the check run itself (one read per row, LAG_MOST at
-        most). No result there, or no answer: the row stays pending."""
+        known by its end time; its result is read from the jobs of its run, one read per run (a pull request has a
+        few runs), so every lagging job is put right in the same look. A job the run's first page does
+        not list is read from its check run alone. No result there, or no answer: the row stays pending."""
         from .checks import JOB_URL
 
-        out, reads = [], 0
+        lag: dict[tuple[str, str], list[str]] = {}
         for r in rows:
             m = JOB_URL.fullmatch(str(r.get("link") or "")) if isinstance(r, dict) else None
             ended = (
                 isinstance(r, dict) and str(r.get("completedAt") or "")[:4] > "1999"
             )  # gh: year 1 = not ended
-            if m and ended and r.get("bucket") == "pending" and reads < LAG_MOST:
-                reads += 1
-                got = self._json("api", f"repos/{m[1]}/check-runs/{m[3]}")
-                word = str(got.get("conclusion") or "").lower() if isinstance(got, dict) else ""
-                if word in ENDED and got.get("completed_at"):
-                    r = dict(r, bucket=ENDED[word], state=word.upper())
+            if m and ended and r.get("bucket") == "pending":
+                lag.setdefault((m[1], m[2]), []).append(m[3])
+        jobs: dict[str, dict] = {}
+        for (repo, run), wanted in lag.items():
+            got = self._json("api", f"repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100")
+            for j in got.get("jobs") or [] if isinstance(got, dict) else []:
+                if isinstance(j, dict) and j.get("id") is not None:
+                    jobs[str(j["id"])] = j
+            for job in wanted:
+                if job not in jobs:  # past the first page of a very large run
+                    one = self._json("api", f"repos/{repo}/check-runs/{job}")
+                    jobs[job] = one if isinstance(one, dict) else {}
+        out = []
+        for r in rows:
+            m = JOB_URL.fullmatch(str(r.get("link") or "")) if isinstance(r, dict) else None
+            got = jobs.get(m[3]) if m and r.get("bucket") == "pending" else None
+            word = str(got.get("conclusion") or "").lower() if got else ""
+            if word in ENDED and got.get("completed_at"):
+                r = dict(r, bucket=ENDED[word], state=word.upper())
             out.append(r)
         return out
 
