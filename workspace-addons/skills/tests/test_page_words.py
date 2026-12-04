@@ -128,7 +128,7 @@ def test_a_second_copy_is_named_on_the_row():
 WIDE_DOM = DOM.replace(
     "rows: rows.map(",
     "heads: nodes.filter(n => n.tag === 'th').map(n => n.textContent),\n"
-    "    cells: rows.map(r => r.kids.filter(k => k && k.tag === 'td').map(td => ({cls: td.className, lines: td.kids.filter(k => k && k.tag)"
+    "    cells: rows.map(r => r.kids.filter(k => k && k.tag === 'td').map(td => ({cls: td.className, span: td.attrs.colspan || '', lines: td.kids.filter(k => k && k.tag)"
     ".map(k => ({cls: k.className, text: k.textContent, from: 'data-from' in k.attrs}))}))),\n"
     "    rows: rows.map(",
 )
@@ -192,6 +192,32 @@ def test_the_state_column_shows_only_when_a_row_needs_a_look(width):
     got = _list_at(width, {"skills": [good, problem]})
     assert got["heads"][-1] == "State"
     assert all(len(cells) == len(got["heads"]) for cells in got["cells"])
+
+
+@pytest.mark.parametrize("width", [1280, 785, 617, 390])
+def test_a_row_with_no_switch_keeps_no_empty_room_on_its_left(width):
+    """ORCH-3011: a row that needs a look has no switch; its first cell is empty (the kit hides an empty first cell)
+    and its name cell takes that room too, at every width. A row with a switch stays as it was."""
+    good = _skill("daily-report", "Summarises the day.")
+    problem = _skill("missing-tool", "Needs a program.", ["A required program is missing."])
+    got = _list_at(width, {"skills": [good, problem]})
+    by = dict(zip([r["name"] for r in got["rows"]], got["cells"], strict=True))
+    assert got["heads"][:2] == ["On", "Name"]
+    assert by["Missing tool"][0]["lines"] == [] and by["Missing tool"][1]["span"] == "2"
+    assert len(by["Daily report"][0]["lines"]) == 1 and by["Daily report"][1]["span"] == ""
+    # no switch in the whole list: the column's head goes too, "Name" stands over the names
+    alone = _list_at(width, {"skills": [problem]})
+    assert alone["heads"][:2] == ["", "Name"] and alone["cells"][0][1]["span"] == "2"
+
+
+def test_the_kit_hides_an_empty_first_cell_of_a_switch_list():
+    """ORCH-3011: the master rule the page relies on, in the table form and in the card form (up to 720 px)."""
+    from pathlib import Path
+
+    kit = Path(__file__).resolve().parents[3] / "workspace" / "src" / "orch_ui" / "static"
+    css = (kit / "widgets.css").read_text(encoding="utf-8")
+    assert ".switch-table td:first-child:empty,.switch-table th:first-child:empty{display:none}" in css
+    assert ".switch-table tr:has(>td:first-child:empty){grid-template-columns:minmax(0,1fr)}" in css
 
 
 def test_only_needs_a_look_has_a_pill():
