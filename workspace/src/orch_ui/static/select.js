@@ -1,7 +1,7 @@
 /* Native select remains the form value and validation source. */
 (()=>{'use strict';const UI=window.UI=window.UI||{};let active=null,uid=0;const controls=new Map();
 function close(restore=true){if(!active)return false;const {button,pop}=active;pop.hidePopover();button.setAttribute('aria-expanded','false');active=null;if(restore)button.focus();return true}
-UI.closeSelect=close;
+UI.closeSelect=scope=>!active||scope&&!scope.contains(active.button)?false:close();
 const printable=e=>[...e.key].length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.isComposing;
 /* Type to jump, as in a native select: keys typed within `wait` ms form one prefix ("SALES-097"), searched from the
    focused item on; one key pressed again and again cycles through the items starting with it; a pause starts over. */

@@ -13,13 +13,18 @@ without a setup nothing runs on a schedule.
      "disk": {"warn_gb": 20, "hold_gb": 10, "resume_gb": 12},
      "load_max": 30,
      "urls":      [{"name": "dash", "label": "Dashboard front", "url": "http://127.0.0.1:8791/"}],
-     "processes": [{"name": "guard", "label": "Account guard", "match": "guard.sh", "count": 1}],
+     "processes": [{"name": "guard", "label": "Account guard", "match": "guard.sh", "count": 1},
+                   {"name": "usage", "label": "Account switching", "addon": "<add-on name>"}],
      "services":  [{"name": "fwd", "label": "Port forwarder", "launch_agent": "<launchd label>"}],
      "clean": {"repos": ["~/code/app"], "worktree_roots": ["~/copies"], "base": "origin/develop",
                "worktree_idle_h": 3, "build_idle_h": 24, "test_roots": ["~/.app-test"], "test_idle_h": 24},
      "repeats": {"late_min": 30},
      "accounts": {"command": ["cswap", "list", "--json"], "cap_pct": 95},
      "parent": "ORCH-75"}
+
+A process is a command line to count (`match`, `count` times, macOS and Linux) or an add-on's background
+part (`addon`): it runs for this workspace, checked through orch's own list of running add-ons on every
+system. A job that moved from a hand-made script into an add-on (R4.6) keeps its check this way (ORCH-2454).
 
 Repeats are always checked: a repeat (any add-on's ticket data that carries a planned next run,
 ext.<add-on>.next_run) whose next_run is more than max(late_min, one interval, at most a day) in the past
@@ -122,6 +127,15 @@ def clean_setup(doc) -> dict:
         for it in items:
             if not isinstance(it, dict) or not _NAME.match(str(it.get("name", ""))):
                 raise Refused(f"Each of {key} needs a short name (a-z, 0-9, -).")
+            if key == "processes" and "addon" in it:
+                if "match" in it or "count" in it or not _NAME.match(str(it["addon"])):
+                    raise Refused(
+                        f"processes {it['name']}: an add-on name (a-z, 0-9, -), without match or count."
+                    )
+                if not _LABEL.match(str(it.get("label", ""))):
+                    raise Refused(f"processes {it['name']} needs a label.")
+                rows.append({"name": it["name"], "label": it["label"], "addon": it["addon"]})
+                continue
             if (
                 not _LABEL.match(str(it.get("label", "")))
                 or not isinstance(it.get(field), str)
@@ -240,8 +254,8 @@ def drop_forks(rows: list[str]) -> list[str]:
 
 class Probes:
     """What the checks read from the machine. Tests pass `sim` ({"disk_free_gb", "load", "http": {url: code},
-    "procs": [command lines], "launch_agents": {label: bool}, "logins": [rows], "repeats": [tickets],
-    "paused": bool, "accounts": <the command's JSON>}) instead."""
+    "procs": [command lines], "addons": {add-on: runs}, "launch_agents": {label: bool}, "logins": [rows],
+    "repeats": [tickets], "paused": bool, "accounts": <the command's JSON>}) instead."""
 
     def __init__(self, root: Path, sim: dict | None = None, now: datetime | None = None):
         self.root = Path(root)
@@ -282,6 +296,21 @@ class Probes:
             return []
         r = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=30)
         return drop_forks(r.stdout.splitlines())
+
+    def addon_runs(self, name: str) -> bool:
+        """The add-on's background part runs for this workspace (orch's list of running add-ons)."""
+        if self._has("addons"):
+            return bool((self.sim["addons"] or {}).get(name, False))
+        from orch import services
+
+        here = self.root.resolve()
+        for e in services.running():
+            try:
+                if e["addon"] == name and Path(e["workspace"]).resolve() == here:
+                    return True
+            except (OSError, KeyError, TypeError):
+                continue
+        return False
 
     def launch_agent(self, label: str) -> bool | None:
         """True when the launch agent runs, False when it does not, None when it cannot be known here."""
@@ -525,8 +554,17 @@ def checks(cfg: dict, p: Probes, mem: dict) -> list[dict]:
             add(f"url-{u['name']}", f"{u['label']} does not answer", f"{where} gave {code or 'no answer'}.")
 
     if cfg.get("processes"):
-        lines = p.procs()
+        lines = p.procs() if any("match" in pr for pr in cfg["processes"]) else []
         for pr in cfg["processes"]:
+            if "addon" in pr:
+                if not p.addon_runs(pr["addon"]):
+                    add(
+                        f"proc-{pr['name']}",
+                        f"{pr['label']} is not running",
+                        f"The add-on {pr['addon']} has no background part running in this workspace. "
+                        "Start it with: orch start",
+                    )
+                continue
             n = sum(1 for line in lines if pr["match"] in line)
             if n != pr["count"]:
                 state = "is not running" if n == 0 else f"runs {n} times"
