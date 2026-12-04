@@ -268,6 +268,25 @@
   "helper_live": {
    "blocks": [
     {
+     "count": 2,
+     "items": [
+      {
+       "link": "t_inv012",
+       "subtitle": "billing · lint failed. A helper is running on BIL-1, maybe not on this check.",
+       "title": "Add CSV export for invoices",
+       "tone": "needs-you"
+      },
+      {
+       "link": "t_ren009",
+       "subtitle": "billing · Open the ticket to sort out the conflict.",
+       "title": "Rename customer to client",
+       "tone": "needs-you"
+      }
+     ],
+     "title": "Needs you",
+     "type": "list"
+    },
+    {
      "link": "https://github.com/acme/billing/pulls",
      "meta": "into develop · groups of up to 5",
      "stages": [
@@ -429,25 +448,6 @@
      ],
      "title": "Merge queue: acme/website",
      "type": "flow"
-    },
-    {
-     "count": 2,
-     "items": [
-      {
-       "link": "t_inv012",
-       "subtitle": "billing · lint failed. A helper is running on BIL-1, maybe not on this check.",
-       "title": "Add CSV export for invoices",
-       "tone": "needs-you"
-      },
-      {
-       "link": "t_ren009",
-       "subtitle": "billing · Open the ticket to sort out the conflict.",
-       "title": "Rename customer to client",
-       "tone": "needs-you"
-      }
-     ],
-     "title": "Needs you",
-     "type": "list"
     },
     {
      "empty": {
@@ -733,6 +733,25 @@
   "helper_unknown": {
    "blocks": [
     {
+     "count": 2,
+     "items": [
+      {
+       "link": "t_inv012",
+       "subtitle": "billing · lint failed. Helper status on BIL-1 could not be checked; tries again by itself.",
+       "title": "Add CSV export for invoices",
+       "tone": "needs-you"
+      },
+      {
+       "link": "t_ren009",
+       "subtitle": "billing · Open the ticket to sort out the conflict.",
+       "title": "Rename customer to client",
+       "tone": "needs-you"
+      }
+     ],
+     "title": "Needs you",
+     "type": "list"
+    },
+    {
      "link": "https://github.com/acme/billing/pulls",
      "meta": "into develop · groups of up to 5",
      "stages": [
@@ -894,25 +913,6 @@
      ],
      "title": "Merge queue: acme/website",
      "type": "flow"
-    },
-    {
-     "count": 2,
-     "items": [
-      {
-       "link": "t_inv012",
-       "subtitle": "billing · lint failed. Helper status on BIL-1 could not be checked; tries again by itself.",
-       "title": "Add CSV export for invoices",
-       "tone": "needs-you"
-      },
-      {
-       "link": "t_ren009",
-       "subtitle": "billing · Open the ticket to sort out the conflict.",
-       "title": "Rename customer to client",
-       "tone": "needs-you"
-      }
-     ],
-     "title": "Needs you",
-     "type": "list"
     },
     {
      "empty": {
@@ -1198,6 +1198,25 @@
   "loaded": {
    "blocks": [
     {
+     "count": 2,
+     "items": [
+      {
+       "link": "t_inv012",
+       "subtitle": "billing · lint failed. No helper running on BIL-1. Open the ticket to fix it.",
+       "title": "Add CSV export for invoices",
+       "tone": "needs-you"
+      },
+      {
+       "link": "t_ren009",
+       "subtitle": "billing · Open the ticket to sort out the conflict.",
+       "title": "Rename customer to client",
+       "tone": "needs-you"
+      }
+     ],
+     "title": "Needs you",
+     "type": "list"
+    },
+    {
      "link": "https://github.com/acme/billing/pulls",
      "meta": "into develop · groups of up to 5",
      "stages": [
@@ -1359,25 +1378,6 @@
      ],
      "title": "Merge queue: acme/website",
      "type": "flow"
-    },
-    {
-     "count": 2,
-     "items": [
-      {
-       "link": "t_inv012",
-       "subtitle": "billing · lint failed. No helper running on BIL-1. Open the ticket to fix it.",
-       "title": "Add CSV export for invoices",
-       "tone": "needs-you"
-      },
-      {
-       "link": "t_ren009",
-       "subtitle": "billing · Open the ticket to sort out the conflict.",
-       "title": "Rename customer to client",
-       "tone": "needs-you"
-      }
-     ],
-     "title": "Needs you",
-     "type": "list"
     },
     {
      "empty": {
@@ -1663,20 +1663,6 @@
   "stopped": {
    "blocks": [
     {
-     "empty": {
-      "button": {
-       "label": "Open tickets",
-       "to": "app:tickets"
-      },
-      "text": "A pull request put in the merge queue shows here with the group it is checked in.",
-      "title": "Nothing in the merge queue"
-     },
-     "items": [],
-     "meta": "groups of up to 5",
-     "title": "Merge queue",
-     "type": "list"
-    },
-    {
      "count": 2,
      "items": [
       {
@@ -1693,6 +1679,20 @@
       }
      ],
      "title": "Needs you",
+     "type": "list"
+    },
+    {
+     "empty": {
+      "button": {
+       "label": "Open tickets",
+       "to": "app:tickets"
+      },
+      "text": "A pull request put in the merge queue shows here with the group it is checked in.",
+      "title": "Nothing in the merge queue"
+     },
+     "items": [],
+     "meta": "groups of up to 5",
+     "title": "Merge queue",
      "type": "list"
     },
     {
