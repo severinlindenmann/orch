@@ -134,7 +134,21 @@ def label(ticket: dict) -> str | None:
     if not m:
         return None
     who = "picked by orch" if m.get("by") == BY_ORCH else f"chosen by {_who(m.get('by'))}"
-    return f"{LABELS[m['name']]} ({who})"
+    own = f"{LABELS[m['name']]} ({who})"
+    run = started_on(ticket)
+    if run and run != m["name"]:
+        by = str((m.get("start") or {}).get("by") or "an add-on")
+        by = by if " " in by else by[:1].upper() + by[1:]  # an add-on's name: usage -> Usage
+        return f"{LABELS[run]} for the last start (set by {by}); {own}"
+    return own
+
+
+def started_on(ticket: dict) -> str | None:
+    """The model the last start ran on when an add-on (Usage) or the start itself set another than the
+    ticket's own (model.start, tickets.start_model); None when it ran on the ticket's own model."""
+    m = chosen(ticket)
+    s = m.get("start") if m else None
+    return s["name"] if isinstance(s, dict) and s.get("name") in MODELS else None
 
 
 def _who(by: str | None) -> str:

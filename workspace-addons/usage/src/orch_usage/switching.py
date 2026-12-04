@@ -920,6 +920,15 @@ def run_forever(root: Path, once: bool = False, clock=None, sleep=None, log=prin
                 log("Usage is turned off in this workspace; stopping.")
                 return
             try:
+                from . import sentence
+
+                for d in sentence.act_on_answers(
+                    root
+                ):  # every workspace acts on its own cards, follower or not
+                    log(f"rule card {d['proposal']}: {d['state']}")
+            except Exception as e:  # noqa: BLE001 - a card must never stop the switching loop
+                log(f"rule cards skipped: {type(e).__name__}: {e}")
+            try:
                 if lease is not None:
                     mine = lease.hold()
                     if mine != was:

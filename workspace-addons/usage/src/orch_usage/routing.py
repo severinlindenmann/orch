@@ -407,21 +407,51 @@ def _switch_for(
     return f"Switched to {a['label']} for {word}."
 
 
-def _hold(root: Path, kind: str, req: dict, why: str, until: str | None, at: datetime) -> None:
+ROUTES = ("start", "ask")  # who waits: a helper start (decide) or a skill's or subagent's ask (asking.ask)
+
+
+def _routes(entry: dict) -> dict:
+    """{route: {"why", "until", "tickets"}} of the routes that wait for this kind of work; {} for an entry from
+    before routes were kept, which room on any route clears, as it did then."""
+    r = entry.get("routes")
+    if not isinstance(r, dict):
+        return {}
+    return {k: v for k, v in r.items() if k in ROUTES and isinstance(v, dict)}
+
+
+def _shown(routes: dict, since: str) -> dict:
+    """What Home and the page show for the kind: the reason and end of the route that waits longest, and the
+    tickets of every route that still waits."""
+    first = max(routes.values(), key=lambda v: str(v.get("until") or "9999"))
+    tickets: list[str] = []
+    for k in ROUTES:
+        for t in (routes.get(k) or {}).get("tickets") or []:
+            if t not in tickets:
+                tickets.append(t)
+    return {
+        "since": since,
+        "why": first["why"],
+        "until": first.get("until"),
+        "tickets": tickets[-50:],
+        "routes": {k: routes[k] for k in ROUTES if k in routes},
+    }
+
+
+def _hold(
+    root: Path, kind: str, req: dict, why: str, until: str | None, at: datetime, route: str = "start"
+) -> None:
     with store._lock(root):
         data = held(root)
         cur = data.get(kind)
         first = cur is None
-        tickets = list(cur.get("tickets", [])) if cur else []
+        routes = _routes(cur) if cur else {}
+        mine = routes.get(route) or {}
+        tickets = list(mine.get("tickets", []))
         tid = req.get("ticket")
         if isinstance(tid, str) and tid not in tickets:
             tickets.append(tid)
-        data[kind] = {
-            "since": cur.get("since") if cur else switching._iso(at),
-            "why": why[:200],
-            "until": until,
-            "tickets": tickets[-50:],
-        }
+        routes[route] = {"why": why[:200], "until": until, "tickets": tickets[-50:]}
+        data[kind] = _shown(routes, cur.get("since") if cur else switching._iso(at))
         switching._write(_held_path(root), data)
         if first:  # one warning per kind of work, not one per ticket or per try
             row = {
@@ -437,13 +467,26 @@ def _hold(root: Path, kind: str, req: dict, why: str, until: str | None, at: dat
             store._append_history(root, [row])
 
 
-def _room_again(root: Path, kind: str, at: datetime) -> None:
+def _room_again(root: Path, kind: str, at: datetime, route: str = "start") -> None:
+    """Room for this kind of work on one route. The warning goes only when nothing waits any more: a credit
+    skill or subagent that gets room does not clear a helper start that still waits for a full subscription
+    (stage 2 test), and the other way round. What still shows is the route that still waits."""
     if kind not in held(root):
         return
     with store._lock(root):
         data = held(root)
-        if data.pop(kind, None) is None:
+        cur = data.get(kind)
+        if cur is None:
             return
+        routes = _routes(cur)
+        if routes and route not in routes:
+            return  # this route was not waiting: the warning stays as it is
+        routes.pop(route, None)
+        if routes:
+            data[kind] = _shown(routes, cur.get("since") or switching._iso(at))
+            switching._write(_held_path(root), data)
+            return
+        data.pop(kind)
         switching._write(_held_path(root), data)
         row = {
             "at": switching._iso(at),

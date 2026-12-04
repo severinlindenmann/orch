@@ -156,6 +156,7 @@ def ask(
             and "model" not in out
         ):
             out["model"] = mo
+            out["model_by"] = name  # the ticket says which add-on set the model for this start
         acc = _clean(ans.get("account"), 64)
         if acc and "account" not in out:
             out["account"] = acc

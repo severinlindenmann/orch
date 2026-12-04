@@ -50,7 +50,15 @@
       "properties": {
         "name": { "enum": ["sonnet", "opus"] },
         "by": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "why": { "type": "string", "maxLength": 200 }
+        "why": { "type": "string", "maxLength": 200 },
+        "start": {
+          "type": "object", "required": ["name", "by"],
+          "description": "Optional. The model the last start ran on when an add-on's rule (Usage: a model per kind of work) or the start itself set another than this ticket's own; by = the add-on's name or 'this start'. Shown beside the ticket's model; removed when a start runs on the ticket's own model. Never changes the ticket's own choice.",
+          "properties": {
+            "name": { "enum": ["haiku", "sonnet", "opus", "fable"] },
+            "by": { "type": "string", "minLength": 1, "maxLength": 40 }
+          }
+        }
       }
     },
     "owner": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Optional. The person who owns the ticket, free text (a name), e.g. 'Severin'. Not a login." },
@@ -483,6 +491,7 @@
         "asked_by": { "$ref": "#/$defs/who", "description": "Optional. Who asked the question (the --by of orch ask, e.g. agent:copilot; set by the core; absent on questions from older versions). Screens name the asker from it; without it, the agent of the run on the ticket, else Helper." },
         "from_ticket": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$", "description": "Optional (ORCH-2509). The ticket of the helper run that asked, when that is another ticket (a sub-ticket's helper asking on its parent). The answer goes to that helper's session; set by the core in orch ask, absent otherwise. Older orch versions ignore it." },
         "answered_at": { "$ref": "#/$defs/time", "description": "Optional. When the question was answered (set by the core with the answer, whatever `via` says)." },
+        "person": { "const": true, "description": "Optional. Set by the core with the answer when a person gave it: human:<name> from a page or a paired phone, or from a terminal that is no helper's. Missing for an answer a helper wrote, whatever answered_by says. An add-on that acts on its card only for a person checks it (usage:rule)." },
         "via": { "oneOf": [{ "$ref": "#/$defs/token" }, { "type": "null" }], "description": "Where the answer came from (free word, e.g. cli, web, phone). null while unanswered." },
         "kind": {
           "type": "string",

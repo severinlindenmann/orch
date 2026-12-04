@@ -109,7 +109,7 @@ def ask(
         allowed = [a for a in allowed if name in store.credit_names(a)]
     if not allowed:
         if not spends:
-            routing._room_again(root, kind, at)
+            routing._room_again(root, kind, at, "ask")
         return {"go": True}  # nothing set for this kind of work: do as today
 
     reasons: list[str] = []
@@ -153,7 +153,7 @@ def ask(
         # a helper tool runs helpers, not skills or subagents: it is not an answer here
     if not reasons:
         if not spends:
-            routing._room_again(root, kind, at)
+            routing._room_again(root, kind, at, "ask")
         return {"go": True}
     until = min(wakes) if wakes else None
     why = reasons[0] if stop_first else f"No room for {word}: {reasons[0]}."
@@ -161,7 +161,9 @@ def ask(
         why += f" Waits until {routing._words_time(until, when.zone(root))}."
     if not spends:  # the whole kind of work has no room: show it like a held helper start
         ticket = os.environ.get("ORCH_TICKET") or ""
-        routing._hold(root, kind, {"ticket": ticket if ticket.startswith("t_") else None}, why, until, at)
+        routing._hold(
+            root, kind, {"ticket": ticket if ticket.startswith("t_") else None}, why, until, at, "ask"
+        )
     return {"go": False, "why": why[:200], **({"until": until} if until else {})}
 
 
@@ -177,7 +179,7 @@ def _go(
     asked: str | None = None,
 ) -> dict:
     if provider is None and not spends:
-        routing._room_again(root, kind, at)
+        routing._room_again(root, kind, at, "ask")
     out: dict = {"go": True, "account": a["label"][:64]}
     if a["type"] == "api-key":
         out["provider"] = a.get("provider") or ""

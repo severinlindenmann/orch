@@ -1961,12 +1961,12 @@ def _ask_addons(
     notes: list[str],
     over_limit: bool = False,
     picked: dict | None = None,
-) -> tuple[str, str | None]:
-    """Ask the add-ons with `before_start` (contracts/before-start.schema.json). Returns the tool and the
-    model hint for this start. A wait answer holds an automatic start (the ticket shows why) and is only a
-    note for a person's own start and for an over_limit start (a red develop never waits, ORCH-699).
-    No such add-on: (name, None), nothing called. `picked` gets the credit an answer named (its account label
-    and key-store name), for a start on that credit."""
+) -> tuple[str, str | None, str | None]:
+    """Ask the add-ons with `before_start` (contracts/before-start.schema.json). Returns the tool, the
+    model hint for this start and the add-on that gave it. A wait answer holds an automatic start (the ticket
+    shows why) and is only a note for a person's own start and for an over_limit start (a red develop never
+    waits, ORCH-699). No such add-on: (name, None, None), nothing called. `picked` gets the credit an answer
+    named (its account label and key-store name), for a start on that credit."""
     from orch import startask
 
     picked = picked if picked is not None else {}
@@ -1976,7 +1976,7 @@ def _ask_addons(
     except startask.Wait as w:
         if brake.is_person(by) or over_limit:
             notes.append(f"Started anyway: {w.why}")
-            return name, None
+            return name, None, None
         startask.hold(root, tid, w)
         raise Refused(f"Not started: {w.why}") from None
     notes += said
@@ -1985,7 +1985,7 @@ def _ask_addons(
         name = out["agent"]
     if out.get("key") and out.get("account"):  # Usage picked a credit for this start (e.g. a model gateway)
         picked.update(account=out["account"], key=out["key"], why=out.get("why") or "")
-    return name, out.get("model")
+    return name, out.get("model"), out.get("model_by")
 
 
 def refuse_if_held(root: Path, tid: str, take_over: bool = False) -> None:
@@ -2104,20 +2104,29 @@ def start(
     name = agent or adapters.chosen(root)
     adapters.load(name, root)  # refuses a name nobody knows
     notes = []
-    model_hint = None
+    model_hint = hint_by = None
     # only a real new start is asked about: a helper already at work gets the message, nothing is re-routed;
     # an API key start (keystart) or a prepare run is not re-routed either
     asks = not _prepare and not _helper_at_work(root, tid, take_over)
     picked: dict = {}
     if credit is None and asks:
-        name, model_hint = _ask_addons(
+        name, model_hint, hint_by = _ask_addons(
             root, tid, by, mode, name, agent is not None, notes, over_limit, picked
         )
     from orch import modelpick
 
     if model in modelpick.MODELS and not modelpick.by_person(tickets.load(root, tid)):
-        model_hint = model
+        model_hint, hint_by = model, "this start"
     a = adapters.load(name, root)
+
+    def note_model() -> None:
+        """Once the start went (not when it was refused or waits in line): the ticket shows the model it
+        runs on, orch's pick and an add-on's narrower one beside it (stage 2 Usage test: no model or a bigger
+        one)."""
+        if asks and a.get("model_args") and not tickets.is_general(root, tid):
+            with contextlib.suppress(Exception):  # a started helper is never undone by its ticket's note
+                tickets.start_model(root, tid, model_hint, hint_by, "orch")
+
     adapters.check_start_folder(name, root)  # live or oneshot, any agent: before anything is claimed
     if picked and not _prepare:
         from orch import keystart
@@ -2185,6 +2194,8 @@ def start(
             start=runs_live.again("live", agent, fresh, allow),
         )
         r["notes"] = notes + r.get("notes", []) + ([notice] if notice else [])
+        if not r.get("pending"):
+            note_model()
         brake.count_start(root, tid, by)
         return r
     # a one-step helper holds a place too (ORCH-1677): at the limit it waits in line like a live start
@@ -2295,6 +2306,7 @@ def start(
     except BaseException:
         release(root, tid, rec["run"])
         raise
+    note_model()
     brake.count_start(root, tid, by)
     return {
         **{k: p[k] for k in ("agent", "adapter", "mode", "resumed", "session", "tmux")},

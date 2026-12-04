@@ -14,7 +14,7 @@ import pytest
 from conftest import jrun, switcher_data
 from test_routing import CREW, _answer_ok, _owner_rules, req
 
-from orch_usage import acts, asking, routing, store
+from orch_usage import acts, asking, routing, store, switching
 from orch_usage.cli import gather
 
 
@@ -340,6 +340,59 @@ def test_full_subscription_holds_once_and_goes_when_there_is_room(cli, fake_swit
     fake_switcher.answer(switcher_data(first=(50.0, 60.0)))
     assert routing.decide(ws, req(CREW("reviewer"), providers=SUB)) == {"go": True}
     assert store.history(ws)[0]["what"] == "room again for Reviews"
+
+
+def test_a_credit_skill_with_room_does_not_clear_a_waiting_helper_start(cli, fake_switcher, ws, tmp_path):
+    """Stage 2 test: a Reviews ask that goes on the OpenAI credit cleared the Reviews warning on Home while the
+    Reviews helper on the full subscription still waited. Each route clears only what it held itself."""
+    from test_asking import _log, openai_known
+
+    _full(fake_switcher, cli)
+    assert routing.decide(ws, req(CREW("reviewer"), providers=SUB, ticket="t_aaaaaa"))["go"] is False
+    log = _log(tmp_path / "openai.jsonl", [])
+    known = [store.check_known(k) for k in openai_known(log)]
+    assert asking.ask(ws, "reviews", "openai", known=known)["go"] is True  # the credit skill goes
+    assert asking.ask(ws, "reviews")["go"] is True  # a subagent for Reviews goes on the credit too
+    (row,) = [r for r in routing.needs_rows(ws) if r["id"] == "usage:no-room-reviews"]
+    assert "1 ticket waits." in row["text"] and "every subscription is at its limit" in row["text"]
+    assert not any(h["what"] == "room again for Reviews" for h in store.history(ws))
+    fake_switcher.answer(switcher_data(first=(50.0, 60.0)))  # the weekly reset
+    assert routing.decide(ws, req(CREW("reviewer"), providers=SUB))["go"] is True
+    assert [r for r in routing.needs_rows(ws) if r["id"] == "usage:no-room-reviews"] == []
+    assert store.history(ws)[0]["what"] == "room again for Reviews"
+
+
+def test_a_helper_start_with_room_does_not_clear_a_waiting_ask(ws, tmp_path, monkeypatch, no_switcher):
+    from test_asking import AT, _log, openai_known
+
+    monkeypatch.setenv("ORCH_TICKET", "t_cccccc")
+    path = tmp_path / "openai.jsonl"
+    log = _log(path, [{"t": "2026-11-18T10:00:00Z", "usd": 100}])
+    known = [store.check_known(k) for k in openai_known(log)]
+    asking.ask(ws, "reviews", "openai", known=known, at=AT)
+    assert asking.ask(ws, "reviews", at=AT)["go"] is False  # the subagent waits: the credit is spent
+    routing._hold(
+        ws, "reviews", {"ticket": "t_aaaaaa"}, "No room for Reviews: start.", "2099-01-01T00:00:00Z", AT
+    )
+    routing._room_again(ws, "reviews", AT)  # the helper start for Reviews went (on another account)
+    (row,) = routing.needs_rows(ws)
+    assert (
+        row["id"] == "usage:no-room-reviews" and "start" not in row["text"]
+    )  # the start's reason went with it
+    assert routing.held(ws)["reviews"]["tickets"] == ["t_cccccc"] and "1 ticket waits." in row["text"]
+    _log(path, [])
+    assert asking.ask(ws, "reviews", at=AT)["go"] is True
+    assert routing.needs_rows(ws) == []
+
+
+def test_a_wait_kept_before_routes_were_kept_clears_on_any_route(ws):
+    at = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+    routing._hold(ws, "reviews", {"ticket": "t_aaaaaa"}, "No room for Reviews.", None, at)
+    data = routing.held(ws)
+    data["reviews"].pop("routes")
+    switching._write(routing._held_path(ws), data)
+    routing._room_again(ws, "reviews", at, "ask")
+    assert routing.held(ws) == {}
 
 
 def test_a_start_not_on_the_subscription_still_goes(cli, fake_switcher, ws, tmp_path):

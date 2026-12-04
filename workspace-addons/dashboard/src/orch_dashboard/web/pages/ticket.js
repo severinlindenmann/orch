@@ -3026,7 +3026,12 @@ const FIELD_HINT = {title:'Untitled', owner:'Not chosen yet', due:'Not set', not
 const MODEL_NAMES = {haiku:'Haiku', sonnet:'Sonnet', opus:'Opus', fable:'Fable'};
 function modelChoice(t) {
   const m = t.model && MODEL_NAMES[t.model.name] ? t.model : null;
-  return m ? {name:m.name, auto:m.by === 'orch', why:m.why ? clean(String(m.why)) : ''} : null;
+  if (!m) return null;
+  // the model the last start ran on when an add-on's rule (Usage) set another one (core tickets.start_model)
+  const st = m.start && MODEL_NAMES[m.start.name] && m.start.name !== m.name ? m.start : null;
+  const by = st ? clean(String(st.by || 'an add-on')) : '';
+  return {name:m.name, auto:m.by === 'orch', why:m.why ? clean(String(m.why)) : '',
+    started:st ? st.name : '', startedBy:by.includes(' ') ? by : by.charAt(0).toUpperCase() + by.slice(1)};
 }
 // ORCH-156: what this ticket is part of (an epic, another ticket); a person puts it under one that exists or takes
 // it out. Never itself or a ticket inside it; epics first. FOLLOW-UP: kit select, a native one like Model until then.
@@ -3091,7 +3096,8 @@ function priorityField(t) {
 }
 function modelField(t) {
   const m = modelChoice(t);
-  const said = m ? MODEL_NAMES[m.name] + (m.auto ? ' (picked by orch' + (m.why ? ': ' + m.why : '') + ')' : '') : 'orch picks it when work starts';
+  const own = m ? MODEL_NAMES[m.name] + (m.auto ? ' (picked by orch' + (m.why ? ': ' + m.why : '') + ')' : '') : 'orch picks it when work starts';
+  const said = m && m.started ? MODEL_NAMES[m.started] + ' for the last start (set by ' + m.startedBy + '); ' + own : own;
   if (snapshot) return el('span', 'ed-ro', said);
   // Plain choices (ORCH-300, owner's word list item 31); which model each one is reads plainly under them (W-031: no "More").
   const select = h('select', {'aria-label':'Helper strength', 'data-key':'model-' + t.id},
