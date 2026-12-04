@@ -219,6 +219,12 @@ def _record_hook(argv: list[str]) -> int:
         dog.cancel()
 
 
+def is_work_check_hook(argv: list[str]) -> bool:
+    """`orch work-check --hook <tool>`: the tool's prompt and stop hook. It only adds a reminder line, so
+    while orch updates it prints nothing and exits 0 (ORCH-3068): exit 3 showed a hook error each turn."""
+    return argv[:1] == ["work-check"] and "--hook" in argv
+
+
 STAND_IN_MAIN = """
 
 def main():
@@ -228,6 +234,8 @@ def main():
             sys.stderr.write("Refused: nothing was recorded.\\n")
             return 2
         sys.stderr.write("orch: nothing was recorded.\\n")
+        return 0
+    if argv[:1] == ["work-check"] and "--hook" in argv:  # a tool's reminder hook: silent, never an error
         return 0
     sys.stderr.write("orch is still updating, try again in a moment.\\n")
     return 3
@@ -243,7 +251,7 @@ def stand_in_source() -> str:
     return head + inspect.getsource(is_record_hook) + STAND_IN_MAIN
 
 
-STAND_IN_TAG = "orch_entry stand-in v2; no package owns it"
+STAND_IN_TAG = "orch_entry stand-in v3; no package owns it"
 STAND_IN_PTH = "zz-orch-stand-in.pth"
 
 
@@ -279,6 +287,8 @@ def main():
         return _record_hook(argv)
     homes = home_candidates()
     if any(updating(home) for home in homes):
+        if is_work_check_hook(argv):
+            return 0
         print(still_updating(homes), file=sys.stderr)
         return 3
     from orch.cli import main as cli_main
