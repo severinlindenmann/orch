@@ -21,7 +21,7 @@ jobs:
         with:
           fetch-depth: 2 # the pull request's merge commit and its first parent (develop)
       - uses: ./.github/actions/mac-job-home
-      - uses: astral-sh/setup-uv@v5
+      - uses: ./.github/actions/setup-uv
         with:
           enable-cache: true
       - uses: actions/setup-node@v4

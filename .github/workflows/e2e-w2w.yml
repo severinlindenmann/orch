@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 30  # about 6 min with the build from the cache; room for a cold cargo build of both servers
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: ./.github/actions/setup-uv
         with:
           enable-cache: true
       - uses: dtolnay/rust-toolchain@stable

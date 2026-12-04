@@ -41,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/edge-job-home
-      - uses: astral-sh/setup-uv@v5
+      - uses: ./.github/actions/setup-uv
         with:
           enable-cache: true
       # the orch edge runner has it already (scripts/edge-runner/setup.sh) and no sudo
