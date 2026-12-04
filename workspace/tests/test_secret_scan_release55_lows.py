@@ -17,6 +17,7 @@ from orch.errors import Refused
 
 VALUE = "Kx9" + "mQ2vLp8"  # a made-up password
 LITERAL = VALUE + "zR"
+PAIR = '"' * 2  # an empty pair of quotes
 
 
 def shape(text: str, **kw) -> list[dict]:
@@ -100,7 +101,7 @@ DOUBLED_LEAKS = [
     f"password: ''{VALUE}''",
     f'password: ""{VALUE}"" for root',
     f'DB_PASSWORD=""{VALUE}""',
-    f'api_key = ""{VALUE}{VALUE}""',
+    f"api_key = {PAIR}{VALUE}{VALUE}{PAIR}",
 ]
 EMPTY_VALUES = [
     'password: ""',
