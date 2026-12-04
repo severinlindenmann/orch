@@ -171,6 +171,20 @@ for (const motion of ['no-preference', 'reduce']) {
     assert.equal(await page.evaluate(() => document.querySelector('dialog.fv')?.open), true, 'the viewer stays open too');
   });
 
+  // ORCH-2979: a menu open behind the modal (the gallery's open menu specimens, registered on a busy machine) must not
+  // take the Escape: it closes the dialog the person is in.
+  test(`${label}: Escape closes the dialog even with a menu open behind it`, {timeout: 30000}, async t => {
+    const page = await fresh(t);
+    await page.evaluate(() => { document.getElementById('bg-menu').open = true; });
+    await page.waitForFunction(() => document.querySelector('#bg-menu summary').getAttribute('aria-expanded') === 'true');
+    await openA(page);
+    await page.keyboard.press('Escape');
+    // read the state without closing it (settled() closes the dialog itself)
+    const closed = await page.waitForFunction(() => !document.getElementById('a').open && document.activeElement?.id === 'open-a',
+      null, { timeout: 3000 }).then(() => true, () => false);
+    assert.equal(closed, true, 'Escape closed the dialog and gave focus back to its opener');
+  });
+
   test(`${label}: the file viewer closes through the same lifecycle and is gone when it settles`, {timeout: 30000}, async t => {
     const page = await fresh(t);
     await page.focus('#after-gone'); await page.keyboard.press('Enter');
