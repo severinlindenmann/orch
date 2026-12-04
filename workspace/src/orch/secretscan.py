@@ -365,11 +365,15 @@ def _inner_word(word: str) -> str:
     return word.rstrip(".,;:!?").lstrip("([{<'\"`").rstrip(")]}>'\"`").rstrip(".,;:!?")
 
 
-def _closed_call(word: str) -> bool:
-    """A closed call, index or generic with a plain name in front: foo(), Vec<u8>, snapshot[home-1280]."""
+def _result_call(word: str) -> bool:
+    """A closed call, index or generic with a plain name in front and nothing inside that mixes letters and
+    digits in one run of 6 or more: foo(), Vec<u8>, snapshot[home-1280]; not f(Summer2024)."""
     raw = word.rstrip(".,;:!?")
     call = _CALL_WORD.fullmatch(raw)
-    return call is not None and raw.endswith(_CLOSER[call.group(1)])
+    if call is None or not raw.endswith(_CLOSER[call.group(1)]):
+        return False
+    inside = raw[call.start(1) :]
+    return not any(_piece_value(x) for p in _CODE_SPLIT.split(inside) if (x := p.strip(".:!?")))
 
 
 def _pass_value(word: str, runner: bool = False) -> bool:
@@ -377,10 +381,11 @@ def _pass_value(word: str, runner: bool = False) -> bool:
     result line has plain words (`PASS: link opens the page`); a word with a bracket or quote inside is judged
     as after a password word (security review of #3585). runner: the label is PASS in capitals, the mark a
     test runner prints: there a closed call, index or generic stays code by the plain rule (`PASS: foo()
-    works`, `PASS: Vec<u8> round trip`, `PASS: snapshot[home-1280] matches`, ORCH-2571)."""
+    works`, `PASS: Vec<u8> round trip`, `PASS: snapshot[home-1280] matches`, ORCH-2571), unless a piece
+    inside it mixes letters and digits (`PASS: f(Summer2024)` is refused as before)."""
     if _value_word(word):
         return True
-    if _CODE_MARKS.isdisjoint(_inner_word(word)) or (runner and _closed_call(word)):
+    if _CODE_MARKS.isdisjoint(_inner_word(word)) or (runner and _result_call(word)):
         return False
     return _value_word(word, True)
 
@@ -625,7 +630,7 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         if _PASS_RESULT.match(t, start) or (w is not None and not _pass_value(w.group(1), runner)):
             return False
         first = t[start:].split(None, 1)[:1]
-        if runner and first and _closed_call(first[0]) and not _pass_value(first[0], True):
+        if runner and first and _result_call(first[0]) and not _pass_value(first[0], True):
             return False  # `PASS: foo()`, `PASS: foo() works`: a result line of one or two words (ORCH-2571)
     if sep == ":" and _PSEUDO.match(t, start) is not None:
         return False  # `.pin::after{`, `.pin.merged::after`: a selector's pseudo element or a path, no value

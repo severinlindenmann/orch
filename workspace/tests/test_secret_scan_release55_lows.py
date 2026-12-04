@@ -17,6 +17,7 @@ from orch.errors import Refused
 
 VALUE = "Kx9" + "mQ2vLp8"  # a made-up password
 LITERAL = VALUE + "zR"
+PAIR = '"' * 2  # an empty pair of quotes
 
 
 def shape(text: str, **kw) -> list[dict]:
@@ -100,7 +101,7 @@ DOUBLED_LEAKS = [
     f"password: ''{VALUE}''",
     f'password: ""{VALUE}"" for root',
     f'DB_PASSWORD=""{VALUE}""',
-    f'api_key = ""{VALUE}{VALUE}""',
+    f"api_key = {PAIR}{VALUE}{VALUE}{PAIR}",
 ]
 EMPTY_VALUES = [
     'password: ""',
@@ -142,6 +143,12 @@ RUNNER_LEAKS = [
     f"PASS: {VALUE}(x) for root",  # the name of the call is a value itself
     f"PASS: load({VALUE}) for root",  # so is a piece inside it
     f"PASS: {VALUE[:3]}%{VALUE[3:6]}&~x for root",
+    # a weak password dressed as a call or index: letters and digits mixed inside the brackets
+    "PASS: f(Summer2024)",
+    "PASS: f(Summer2024!)",
+    "PASS: db[Summer2024]",
+    "PASS: f(Summer2024) for root",
+    "user: root PASS: login(Summer2024)",
     "pass: foo() for root",  # the short form of password that starts its line keeps the password rule
     "pass: Summer(2024) for the admin account",
     "password: Summer(2024) for the admin account",
