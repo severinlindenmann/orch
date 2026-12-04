@@ -29,6 +29,8 @@ module.exports = {
       'root = Path(sys.argv[1])\n' +
       'relay.edit_allows(root, lambda a: a["given"].append({"token": "ora_clickthrough0000000000", "peer": "ws_kitchen001", "kind": "delegate", ' +
       '"key": None, "mode": "permanent", "message_id": "m_clickthrough0001", "used": True, "created_at": "2026-11-30T08:00:00Z", "by": "human:You"}))', workspace);
+    // and said Kitchen's update requests may run without asking (ORCH-3016): the same list shows it (ORCH-3020)
+    orchAsPerson('relay', 'always', 'add', 'ws_kitchen001', 'update_orch');
     await until(s => (s.groups?.hosted || []).some(g => g.ticket === tid && (g.members || []).some(m => m.ws === 'ws_kitchen001' && !m.left_at)), 'Kitchen in the ticket chat');
 
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -52,7 +54,10 @@ module.exports = {
     await rights.locator('[data-key="right-ws_kitchen001"]').waitFor({ timeout: 20000 });
     const info = await panel.innerText();
     must(/Chat info/.test(info) && /Media, links and files/.test(info), 'chat info has no Media, links and files');
-    must(/Kitchen may open new requests here without asking you/.test(await rights.innerText()), 'chat info does not say Kitchen may open new requests without asking:\n' + info);
+    const may = (await rights.locator('[data-key="right-ws_kitchen001"]').innerText()).replace(/\s+/g, ' ');
+    must(/Kitchen may [a-z ]*open new requests[a-z ]* here without asking you/.test(may), 'chat info does not say Kitchen may open new requests without asking:\n' + info);
+    must(/Kitchen may [a-z ]*have orch updated[a-z ]* here without asking you/.test(may), 'chat info does not show the Always for update requests:\n' + may);
+    must(/given by/.test(may), 'chat info does not say who gave the Always:\n' + may);
     must(/Spending money always asks you/.test(await rights.innerText()), 'chat info has no money row');
     must(/Only people in this chat can open what is shared here\./.test(info), 'chat info has no private-link sentence');
     await shot('chat-info', panel);
@@ -86,6 +91,9 @@ module.exports = {
     const left = python('import json, sys; from pathlib import Path; from orch import relay\n' +
       'print(json.dumps([g.get("taken_back_at") is not None for g in relay.allows(Path(sys.argv[1]))["given"] if g.get("peer") == "ws_kitchen001"]))', workspace);
     must(JSON.parse(left).every(Boolean), 'the Always is not marked taken back in the file');
+    const live = python('import json, sys; from pathlib import Path; from orch import grants\n' +
+      'print(json.dumps([g.get("action") for g in grants.listing(Path(sys.argv[1]), "ws_kitchen001")]))', workspace);
+    must(!JSON.parse(live).length, 'an Always of Kitchen is still live after Take back: ' + live);
 
     // phone width: Details opens in place, the page does not scroll sideways
     await page.setViewportSize({ width: 390, height: 844 });
