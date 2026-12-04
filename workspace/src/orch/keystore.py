@@ -654,8 +654,8 @@ def _profile_check(profiles: dict, key_values: set[str]) -> None:
         if (
             not isinstance(tk, list)
             or len(tk) > 64
-            or len(set(tk)) != len(tk)
             or not all(isinstance(x, str) and TICKET_RE.match(x) for x in tk)
+            or len(set(tk)) != len(tk)  # after the type check: a list in the list is not hashable
         ):
             raise Refused(f"The profile {pn} has a bad tickets list.")
 

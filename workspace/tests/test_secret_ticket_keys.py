@@ -14,6 +14,7 @@ from orch.errors import Refused
 
 TOKEN = "tok-Q7xP2mK9vL4zR8"  # made-up value, long enough to be stored
 PY = sys.executable
+POSIX = pytest.mark.skipif(os.name != "posix", reason="orch secret env/file/exec refuse on Windows")
 RUN, TICKET, OTHER = "r_8k2m01", "t_inv7c2", "t_oth3r9"
 
 
@@ -78,6 +79,7 @@ def test_a_person_keeps_a_key_for_one_ticket(ws, run, events):
     }
 
 
+@POSIX
 def test_the_tickets_helper_uses_it_and_never_sees_it(ws, run, events, monkeypatch):
     assert _keep(run)[0] == 0
     _as_helper_of(ws, monkeypatch, TICKET)
@@ -93,6 +95,7 @@ def test_the_tickets_helper_uses_it_and_never_sees_it(ws, run, events, monkeypat
     assert any(e.get("outcome", {}).get("ok") for e in events)
 
 
+@POSIX
 def test_another_tickets_helper_is_refused_before_the_key_is_read(ws, run, events, monkeypatch):
     assert _keep(run)[0] == 0
     _as_helper_of(ws, monkeypatch, OTHER)
@@ -106,6 +109,7 @@ def test_another_tickets_helper_is_refused_before_the_key_is_read(ws, run, event
     assert events and {e["refused"] for e in events} == {"other_ticket"}
 
 
+@POSIX
 def test_a_helper_without_a_run_is_refused(ws, run, monkeypatch):
     assert _keep(run)[0] == 0
     monkeypatch.setenv("CLAUDECODE", "1")
@@ -115,6 +119,7 @@ def test_a_helper_without_a_run_is_refused(ws, run, monkeypatch):
     assert code != 0 and "inside an active orch run" in out + err
 
 
+@POSIX
 def test_get_stays_refused_for_the_tickets_helper(ws, run, monkeypatch):
     assert _keep(run)[0] == 0
     _as_helper_of(ws, monkeypatch, TICKET)
@@ -140,6 +145,7 @@ def test_a_helper_cannot_keep_a_key(ws, run, monkeypatch):
     assert "teams-webhook" not in keystore.read_profiles(ws)
 
 
+@POSIX
 def test_a_second_ticket_widens_and_ticket_remove_narrows(ws, run, monkeypatch):
     assert _keep(run)[0] == 0
     assert _keep(run, ticket=OTHER)[0] == 0
@@ -183,7 +189,7 @@ def test_profiles_without_tickets_still_serve_every_helper(ws):
     assert not secretrun.for_this_ticket({"env": {"X": "x"}, "tickets": []})
 
 
-@pytest.mark.parametrize("bad", [["T_UPPER1"], ["t_ok1234", "t_ok1234"], "t_ok1234", [1]])
+@pytest.mark.parametrize("bad", [["T_UPPER1"], ["t_ok1234", "t_ok1234"], "t_ok1234", [1], [[]], [{}]])
 def test_a_bad_tickets_list_is_refused(ws, bad):
     with pytest.raises(Refused):
         keystore.write_profiles(ws, {"k": {"env": {"K": "k"}, "tickets": bad}})
@@ -220,3 +226,18 @@ def test_other_refusals_get_no_hint(ws):
     with pytest.raises(Refused) as e:
         tickets.no_secret(ws, {"text": f"use {FAKE_GH}"}, "chat message")
     assert not isinstance(e.value, SecretInTicket) and "orch secret add" not in str(e.value)
+
+
+def test_a_failing_profile_write_removes_only_the_new_key(ws, run, monkeypatch):
+    from orch import cli_secret
+
+    keystore.add(ws, "teams-webhook", "token", "tok-OLDvalue12345")
+
+    def boom(*a, **k):
+        raise Refused("Refused: test failure.")
+
+    monkeypatch.setattr(cli_secret, "keep_for_ticket", boom)
+    assert _keep(run)[0] != 0
+    assert keystore.get_value(ws, "teams-webhook") == TOKEN  # was there before: stays (with the new value)
+    assert _keep(run, "new-hook")[0] != 0
+    assert "new-hook" not in {k["name"] for k in keystore.list_keys(ws)}  # made by this call: removed

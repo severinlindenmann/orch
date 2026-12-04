@@ -303,20 +303,19 @@ def dispatch(args, root: Path) -> bool:
                     value = sys.stdin.buffer.read(keystore.FILE_MAX + 1)
             else:
                 value = sys.stdin.read().removesuffix("\n").removesuffix("\r")
-            new = True
-            if args.ticket is not None:  # every check before the key is stored (no key left behind)
-                _keep_check(root, args.name, args.ticket)
-                new = args.name not in {
-                    k["name"] for k in keystore.list_keys(root) if k["source"] == "workspace"
-                }
-            keystore.add(root, args.name, args.type, value)
-            if args.ticket is not None:
-                try:
-                    extra = keep_for_ticket(root, args.name, args.ticket, who)
-                except BaseException:
-                    if new:  # only a key this call made; a key that was there stays (with its new value)
-                        keystore.remove(root, args.name)
-                    raise
+            if args.ticket is None:
+                keystore.add(root, args.name, args.type, value)
+            else:  # one lock over check, store, profile and rollback: no other writer slips in between
+                with orch_home._key_lock(orch_home.key_dir(root)):
+                    _keep_check(root, args.name, args.ticket)  # every check before the key is stored
+                    names = {k["name"] for k in keystore.list_keys(root) if k["source"] == "workspace"}
+                    keystore.add(root, args.name, args.type, value)
+                    try:
+                        extra = keep_for_ticket(root, args.name, args.ticket, who)
+                    except BaseException:
+                        if args.name not in names:  # only a key this call made; one that was there stays
+                            keystore.remove(root, args.name)
+                        raise
         elif action == "remove":
             keystore.remove(root, args.name)
         else:
