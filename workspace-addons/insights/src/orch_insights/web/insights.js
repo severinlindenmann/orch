@@ -283,8 +283,11 @@ function renderTeam(team) {
   const rows = byId('people-rows');
   rows.replaceChildren(...team.people.map(p => {
     const tr = node('tr');
-    tr.append(node('td', p.name), node('td', String(p.finished), 'numeric'), node('td', String(p.open), 'numeric'),
-      node('td', p.time, 'numeric'), node('td', p.cost, 'numeric'));
+    // ORCH-3010: the kit's table block (.blk-table): in a page area up to 720 px (a phone, beside the panel) a row is
+    // the name with "Finished: 10" lines under it, so no column is ever cut or off screen
+    const cell = (label, text) => { const td = node('td', text, 'numeric'); td.dataset.label = label; return td; };
+    tr.append(node('td', p.name), cell('Finished', String(p.finished)), cell('Open', String(p.open)),
+      cell('Helper time', p.time), cell('Cost', p.cost));
     return tr;
   }));
   byId('people').hidden = !team.people.length;

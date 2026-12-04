@@ -243,18 +243,24 @@
     // State shows only "Needs a look" (W-058a): with no such row the column would be empty in every row, so it goes
     // (report r-1130-1253-ws-6).
     const state = list.some(needs);
+    // ORCH-3011: a row with no switch or chip (it needs a look, or it cannot be turned off) leaves no empty room on its
+    // left: its name takes the switch's room too. With no switch in the whole list (Instructions, Logins) the
+    // column's head goes as well, so "Name" stands over the names.
+    const controls = new Map(list.map(it => [it, control(it)])), anyControl = list.some(it => controls.get(it));
+    const wide = it => (controls.get(it) ? null : '2');
     drawnForm = formNow();
     return h('div', {id: 'list', className: 'table-wrap'}, h('table', {className: 'data-table switch-table'},
       h('caption', {className: 'sr-only', text: TABS.find(t => t[0] === tab)[1]}),
-      h('thead', {}, h('tr', {}, h('th', {scope: 'col'}, h('span', {className: 'sr-only', text: 'On'})), h('th', {scope: 'col', text: 'Name'}),
+      h('thead', {}, h('tr', {}, h('th', anyControl ? {scope: 'col'} : {}, anyControl ? h('span', {className: 'sr-only', text: 'On'}) : null),
+        h('th', {scope: 'col', colspan: anyControl ? null : '2', text: 'Name'}),
         cols ? h('th', {scope: 'col', text: 'From'}) : null, state ? h('th', {scope: 'col', text: 'State'}) : null)),
       h('tbody', {}, list.map(it => h('tr', {tabindex: '0', 'aria-label': plain(it.name), onclick: () => open(it), onkeydown: e => { if (e.key === 'Enter') open(it); }},
-        h('td', {}, control(it)),
-        narrow ? h('td', {}, h('strong', {text: plain(it.name)}),
+        h('td', {}, controls.get(it)),
+        narrow ? h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}),
           from(it) ? h('div', {className: 'meta', 'data-from': '', text: from(it)}) : null,
           h('div', {className: 'meta', title: line(it), text: twoLines(line(it))}),
           it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null)
-          : h('td', {}, h('strong', {text: plain(it.name)}), h('div', {className: 'meta truncate', text: line(it)}),
+          : h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}), h('div', {className: 'meta truncate', text: line(it)}),
             it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null),  // wraps: its hint is never cut  // in the name cell: From is hidden on a phone
         cols ? h('td', {className: 'nowrap', 'aria-hidden': narrow ? 'true' : null, text: from(it)}) : null,
         state ? h('td', {className: narrow ? 'nowrap' : null}, badge(it)) : null)))));
