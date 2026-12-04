@@ -676,6 +676,10 @@ def _log_rows(root: Path, by_peer: dict) -> list[tuple[str, dict, tuple]]:
                     chips.append({"label": KINDS["delegate"]})
             if "state" in it:
                 chips.append(it["state"])
+                if it["state"].get("label") in (relay.READ, ANSWERED):  # ORCH-3017: where it went stays shown
+                    went = next((d["value"] for d in it.get("detail") or [] if d.get("label") == "Delivered"), "")
+                    if went:
+                        chips.append({"label": plain(went, 40), "tone": "good"})
             if "note" in it:
                 tone = "good" if it["note"].startswith("Picked up") else "warn"
                 chips.append({"label": plain(it["note"], 40), "tone": tone})

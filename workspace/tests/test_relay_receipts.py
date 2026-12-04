@@ -528,6 +528,10 @@ def test_answered_links_the_reply_and_the_reply_names_our_message(proj, run, rel
     assert reply["reply_to"] == mid
     # the Relay page's log says the same
     assert _states(proj)["Can you check the numbers?"] == "Answered"
+    # the Relay tab's recent messages keep where it went next to Answered
+    recent = next(b for b in relay_view.view(proj)["blocks"] if b.get("title") == "Recent messages")
+    (row,) = [it for it in recent["items"] if "Can you check the numbers?" in (it.get("subtitle") or "")]
+    assert [c["label"] for c in row["chips"]] == ["Answered", "On their ticket RPT-12"]
 
 
 def test_read_words_are_data_and_a_receipt_is_no_answer(proj, run, rel, new_ticket):
