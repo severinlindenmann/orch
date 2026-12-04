@@ -88,61 +88,64 @@ def question(proj, tid, qid):
     return next(x for x in tickets.load(proj, tid)["questions"] if x["id"] == qid)
 
 
-def test_workspace_vector_cases(proj, run, new_ticket, conn):
+# one test per case: all cases in one test went over the 180 s budget on a slow Windows runner (ORCH-3082)
+@pytest.mark.parametrize(
+    ("i", "case"), list(enumerate(VEC["workspace"])), ids=[c["name"] for c in VEC["workspace"]]
+)
+def test_workspace_vector_cases(proj, run, new_ticket, conn, i, case):
     for bid, b in VEC["relay"]["blobs"].items():  # the phones' uploads the relay serves to this workspace
         if b["uploader"].startswith("ph_"):
             conn.blobs[bid] = b"\0" * b["size"]
-    for i, case in enumerate(VEC["workspace"]):
-        tid = new_ticket(case["name"])
-        install(proj, tid)
-        qmsg = send_card(proj, conn, tid, case["question"])
-        st = case.get("state", {})
-        if st.get("stored_question_changed"):
+    tid = new_ticket(case["name"])
+    install(proj, tid)
+    qmsg = send_card(proj, conn, tid, case["question"])
+    st = case.get("state", {})
+    if st.get("stored_question_changed"):
 
-            def edit(t, qid=case["question"]):
-                next(q for q in t["questions"] if q["id"] == qid)["card"]["title"] = "Other"
+        def edit(t, qid=case["question"]):
+            next(q for q in t["questions"] if q["id"] == qid)["card"]["title"] = "Other"
 
-            tickets.apply_op(proj, tid, edit, by="agent:claude")
-        if st.get("answered"):
-            review.decide(
-                proj, tid, case["question"], "ok", "B", None, by=st["answered"]["by"], via="page", person=True
-            )
-            assert question(proj, tid, case["question"])["decision"]["summary"] == st["answered"]["summary"]
-        before = len(results(conn))
-        put_answer(conn, qmsg, case, i)
-        run("relay", "inbox")
-        # a saved file's path names this ticket; the vector writes <ticket>
-        q = json.loads(json.dumps(question(proj, tid, case["question"])).replace(tid, "<ticket>"))
-        want = case["expect"]
-        label = case["name"]
-        if want["do"] == "decide":
-            assert q["answered_by"] == want["by"] and q["via"] == want["via"], label
-            d = q["decision"]
-            for k, v in want["decision"].items():
-                assert d[k] == v, (label, k)
-            if "answer" in want:
-                assert q["answer"] == want["answer"], label
-            if "words" in want:
-                assert d["words"] == want["words"], label
-        elif st.get("answered"):
-            assert q["answered_by"] == st["answered"]["by"] and q["via"] == "page", label
-            assert q["decision"]["action"] == "use" and q["decision"]["picked"] == "B", label
-        else:
-            assert q["answer"] is None, label
-        got = results(conn)[before:]
-        wr = want["review_result"]
-        if wr is None:
-            assert got == [], label
-        else:
-            (r,) = got
-            rr = json.loads(json.dumps(r["body"]["review_result"]).replace(tid, "<ticket>"))
-            assert rr == wr, label
-            assert r["to"] == PHONE and r["reply_to"] == qmsg["id"] and r["ticket"] == tid, label
-            assert r["body"]["text"] == relay._review_result_text(r["body"]["review_result"]), label
-            assert sorted(r["body"]) == ["review_result", "text"], label
-            MSG_V.validate({**r, "schema": "orch.msg/1"})
-        if "history" in want:
-            assert any(want["history"] in h["text"] for h in tickets.load(proj, tid)["history"]), label
+        tickets.apply_op(proj, tid, edit, by="agent:claude")
+    if st.get("answered"):
+        review.decide(
+            proj, tid, case["question"], "ok", "B", None, by=st["answered"]["by"], via="page", person=True
+        )
+        assert question(proj, tid, case["question"])["decision"]["summary"] == st["answered"]["summary"]
+    before = len(results(conn))
+    put_answer(conn, qmsg, case, i)
+    run("relay", "inbox")
+    # a saved file's path names this ticket; the vector writes <ticket>
+    q = json.loads(json.dumps(question(proj, tid, case["question"])).replace(tid, "<ticket>"))
+    want = case["expect"]
+    label = case["name"]
+    if want["do"] == "decide":
+        assert q["answered_by"] == want["by"] and q["via"] == want["via"], label
+        d = q["decision"]
+        for k, v in want["decision"].items():
+            assert d[k] == v, (label, k)
+        if "answer" in want:
+            assert q["answer"] == want["answer"], label
+        if "words" in want:
+            assert d["words"] == want["words"], label
+    elif st.get("answered"):
+        assert q["answered_by"] == st["answered"]["by"] and q["via"] == "page", label
+        assert q["decision"]["action"] == "use" and q["decision"]["picked"] == "B", label
+    else:
+        assert q["answer"] is None, label
+    got = results(conn)[before:]
+    wr = want["review_result"]
+    if wr is None:
+        assert got == [], label
+    else:
+        (r,) = got
+        rr = json.loads(json.dumps(r["body"]["review_result"]).replace(tid, "<ticket>"))
+        assert rr == wr, label
+        assert r["to"] == PHONE and r["reply_to"] == qmsg["id"] and r["ticket"] == tid, label
+        assert r["body"]["text"] == relay._review_result_text(r["body"]["review_result"]), label
+        assert sorted(r["body"]) == ["review_result", "text"], label
+        MSG_V.validate({**r, "schema": "orch.msg/1"})
+    if "history" in want:
+        assert any(want["history"] in h["text"] for h in tickets.load(proj, tid)["history"]), label
 
 
 def test_no_change_from_the_phone_after_a_computer_answer(proj, run, new_ticket, conn, monkeypatch):

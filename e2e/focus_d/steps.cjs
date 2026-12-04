@@ -407,26 +407,49 @@ async function noTabUnderLayer(page, stops = 40) {
     if (hit) throw new Error(`Tab stop ${i + 1} is under the Focus layer: ${hit}`);
   }
 }
+// ORCH-2680: a redraw of the pane (a state poll, a status change, the resize before) puts a new chat box there, and a
+// new box starts at its newest message. Scrolled to the top just before such a redraw, the chat was back at its end
+// when the check read it, and End could not move it (about every second run). So the check scrolls up until the chat
+// on the page stays at its top, marks that box, and tries again when a redraw replaced the marked box during the keys.
+// A chat that keeps jumping back to its end, or that the keys do not move while it stays the same box, still fails.
 async function chatScrollsByKeyboard(page, chat) {
-  const scroller = await page.evaluate(c => {
-    const log = document.querySelector(c);
-    if (!log || log.tabIndex < 0) return 'unfocusable';
-    for (let el = log; el && !el.matches('.live-pane'); el = el.parentElement) if (el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(el).overflowY)) { el.scrollTop = 0; return 'yes'; }
-    return 'short';
-  }, chat);
-  if (scroller === 'unfocusable') throw new Error('the chat log cannot be reached by keyboard');
-  if (scroller === 'short') return;  // nothing to scroll in this pane size
-  await page.focus(chat);
-  const before = await page.evaluate(c => { let n = 0; for (let el = document.querySelector(c); el && !el.matches('.live-pane'); el = el.parentElement) n += el.scrollTop; return n; }, chat);
-  await page.keyboard.press('End');
-  await page.keyboard.press('PageDown');
-  await page.waitForTimeout(500);  // keyboard scrolling is animated
-  const after = await page.evaluate(c => { let n = 0; for (let el = document.querySelector(c); el && !el.matches('.live-pane'); el = el.parentElement) n += el.scrollTop; return n; }, chat);
-  if (!(after > before)) {
+  for (let round = 1; ; round++) {
+    const scroller = await page.evaluate(async c => {
+      const find = () => {
+        const log = document.querySelector(c);
+        if (!log || log.tabIndex < 0) return [null, 'unfocusable'];
+        for (let el = log; el && !el.matches('.live-pane'); el = el.parentElement) if (el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return [el, 'yes'];
+        return [null, 'short'];
+      };
+      const settle = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 250))));
+      for (const end = Date.now() + 5000; Date.now() < end;) {
+        const [el, how] = find();
+        if (how !== 'yes') return how;
+        el.scrollTop = 0;
+        await settle();
+        if (find()[0] === el && el.scrollTop === 0) { el.dataset.kbCheck = '1'; return 'yes'; }
+      }
+      return 'pinned';
+    }, chat);
+    if (scroller === 'unfocusable') throw new Error('the chat log cannot be reached by keyboard');
+    if (scroller === 'short') return;  // nothing to scroll in this pane size
+    if (scroller === 'pinned') throw new Error('the chat keeps going back to its end after it was scrolled to its top');
+    await page.focus(chat);
+    const before = await page.evaluate(c => { let n = 0; for (let el = document.querySelector(c); el && !el.matches('.live-pane'); el = el.parentElement) n += el.scrollTop; return n; }, chat);
+    await page.keyboard.press('End');
+    await page.keyboard.press('PageDown');
+    await page.waitForTimeout(500);  // keyboard scrolling is animated
+    const [after, same] = await page.evaluate(c => {
+      let n = 0, same = false;
+      for (let el = document.querySelector(c); el && !el.matches('.live-pane'); el = el.parentElement) { n += el.scrollTop; same = same || el.dataset.kbCheck === '1'; }
+      return [n, same];
+    }, chat);
+    if (after > before) return;
+    if (!same && round < 3) continue;  // a redraw put a new chat box there during the keys: once more on the new one
     const why = await page.evaluate(c => { const a = document.activeElement; const out = ['focus ' + (a?.className || a?.tagName)];
       for (let el = document.querySelector(c); el && !el.matches('.live-pane'); el = el.parentElement) out.push(`${el.className} ${el.scrollTop}/${el.scrollHeight}/${el.clientHeight} ${getComputedStyle(el).overflowY}`);
       return out.join(' | '); }, chat);
-    throw new Error(`the chat does not scroll with End / Page Down (${before} -> ${after}; ${why})`);
+    throw new Error(`the chat does not scroll with End / Page Down (${before} -> ${after}${same ? '' : ', the chat box was drawn anew ' + round + ' times'}; ${why})`);
   }
 }
 // ORCH-2496: "Open terminal" sits in the label that stays at the top of the chat. A result card scrolled under it
