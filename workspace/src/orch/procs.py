@@ -109,6 +109,78 @@ BG_OLD = 600  # a slot older than this is checked for a pid that now belongs to 
 _BG_LOCK_WAIT = 1.0  # the longest a start waits for the slot lock; then it is skipped
 
 
+DEADLINE = "ORCH_DEADLINE_S"  # set on a probe orch starts: the process ends itself after this many seconds
+_job_handle = None  # Windows: the job object that ends its programs with this process (kept open on purpose)
+
+
+def arm_deadline() -> bool:
+    """A probe whose caller died first was never stopped (ORCH-2927: hours-old `needs --json` probes held the
+    tool folder and every Windows update failed). When ORCH_DEADLINE_S is set, end this process after it."""
+    try:
+        secs = float(os.environ.get(DEADLINE) or 0)
+    except ValueError:
+        return False
+    if secs <= 0:
+        return False
+    t = threading.Timer(secs, os._exit, args=(1,))
+    t.daemon = True
+    t.start()
+    return True
+
+
+def die_with_me(proc: subprocess.Popen) -> bool:
+    """Windows: the child ends when this process ends, even if this one is killed (a job object with
+    kill-on-close; one for the whole process). Best effort: False where it is not possible."""
+    global _job_handle
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        class Basic(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [
+                ("Basic", Basic),
+                ("IoInfo", ctypes.c_uint64 * 6),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        k.CreateJobObjectW.restype = wintypes.HANDLE
+        k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        if _job_handle is None:
+            h = k.CreateJobObjectW(None, None)
+            if not h:
+                return False
+            info = Extended()
+            info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            args = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+            k.SetInformationJobObject.argtypes = args
+            if not k.SetInformationJobObject(h, 9, ctypes.byref(info), ctypes.sizeof(info)):
+                return False
+            _job_handle = h
+        return bool(k.AssignProcessToJobObject(_job_handle, int(proc._handle)))  # type: ignore[attr-defined]
+    except Exception:
+        return False
+
+
 def bg_depth() -> int:
     """0 in a command a person or a helper typed; 1 in a background process orch started; 2 in its child."""
     try:

@@ -359,6 +359,7 @@ class _Pull(threading.Thread):
             "ORCH_ROOT": str(self.root),
             "ORCH_BIN": addons.orch_bin(),
             "PYTHONIOENCODING": "utf-8",  # read as UTF-8 below, whatever the system's code page
+            procs.DEADLINE: str(PULL_TIMEOUT + 8),  # ends itself if this caller dies first (ORCH-2927)
         }
         own_group = (
             {"creationflags": 0x00000200}  # CREATE_NEW_PROCESS_GROUP: stopped as a tree (taskkill /T)
@@ -381,6 +382,7 @@ class _Pull(threading.Thread):
                     errors="replace",
                     **own_group,
                 )
+                procs.die_with_me(self.proc)  # Windows: ends with this process, whatever kills it
                 if slot is not _OWN_SLOT:
                     procs.bg_bind(slot, self.proc.pid)
             out, _ = self.proc.communicate(timeout=PULL_TIMEOUT)

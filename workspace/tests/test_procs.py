@@ -102,3 +102,41 @@ def test_port_wait_is_bounded(monkeypatch):
     monkeypatch.setattr(procs.socket, "create_connection", MagicMock())
     assert not procs.wait_port_free(8430)
     assert now[0] == pytest.approx(5)
+
+
+def test_a_probe_with_a_deadline_ends_itself(tmp_path):
+    """ORCH-2927: a probe whose caller died is not left running for hours."""
+    import subprocess
+    import sys
+    import time
+
+    code = (
+        "from orch import procs; procs.arm_deadline(); print('armed', flush=True)\n"
+        "import time\ntime.sleep(60)"
+    )
+    t0 = time.time()
+    p = subprocess.run(
+        [sys.executable, "-I", "-c", code],
+        env={"ORCH_DEADLINE_S": "1", "PATH": ""},
+        timeout=30,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert "armed" in p.stdout, p.stderr
+    assert p.returncode == 1
+    assert time.time() - t0 < 20
+
+
+def test_no_deadline_set_arms_nothing(monkeypatch):
+    monkeypatch.delenv("ORCH_DEADLINE_S", raising=False)
+    assert procs.arm_deadline() is False
+    monkeypatch.setenv("ORCH_DEADLINE_S", "x")
+    assert procs.arm_deadline() is False
+
+
+def test_die_with_me_is_a_no_op_off_windows():
+    import os
+
+    if os.name != "nt":
+        assert procs.die_with_me(None) is False

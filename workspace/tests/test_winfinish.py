@@ -1,6 +1,8 @@
 """Windows reinstall after orch exits (winfinish.py). The finisher is plain Python and runs anywhere."""
 
+import contextlib
 import json
+import os
 import subprocess
 import sys
 
@@ -751,3 +753,45 @@ def test_reinstall_hands_the_dashboard_addresses_to_the_finisher(proj, monkeypat
         done="x",
     )
     assert extras[0]["page"] == [["127.0.0.1", 8791], ["0.0.0.0", 8800]]
+
+
+_SPAWN_STRAY = (
+    "import subprocess,sys;"
+    "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(300)'],"
+    "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);print(p.pid)"
+)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX simulates the held folder with a pid")
+def test_finisher_stops_a_program_that_outlived_its_caller_and_goes_on(tmp_path):
+    """ORCH-2927: an orphaned probe holds the tool folder; the finisher stops it instead of giving up."""
+    out = subprocess.run(
+        [sys.executable, "-c", _SPAWN_STRAY],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    pid = int(out.stdout.strip())  # not a child of this test: it is reaped by init when stopped
+    job = _job(tmp_path)
+    job["wait"] = 20
+    job["grace"] = 0
+    job["test_held"] = job["free"]
+    job["test_held_by"] = pid
+    try:
+        assert _run_finisher(tmp_path, job).returncode == 0
+    finally:
+        with contextlib.suppress(OSError):
+            os.kill(pid, 9)
+    log = (tmp_path / "finish.log").read_text()
+    assert "still runs from orch's folder" in log
+    assert "RESULT ok" in log
+
+
+def test_holder_that_cannot_be_stopped_still_fails_after_the_wait(tmp_path):
+    job = _job(tmp_path)
+    job["wait"] = 1
+    job["grace"] = 0
+    job["test_held"] = job["free"]
+    if sys.platform != "win32":
+        assert _run_finisher(tmp_path, job).returncode == 1
+        assert "still in use after 1s" in (tmp_path / "finish.log").read_text()
