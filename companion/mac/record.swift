@@ -170,13 +170,14 @@ protocol Capture { func start(_ deliver: @escaping Deliver) throws; func stop() 
 final class FakeCapture: Capture {
     var timer: DispatchSourceTimer?
     let q: DispatchQueue
-    init(work: DispatchQueue) { q = work }
+    let tracks: [Track]
+    init(work: DispatchQueue, tracks: [Track] = [.me, .others]) { q = work; self.tracks = tracks }
     func start(_ deliver: @escaping Deliver) throws {
         var n = 0
         let t = DispatchSource.makeTimerSource(queue: q)
         t.schedule(deadline: .now(), repeating: .milliseconds(100))
         t.setEventHandler {
-            for (track, hz) in [(Track.me, 440.0), (Track.others, 660.0)] {
+            for (track, hz) in [(Track.me, 440.0), (Track.others, 660.0)] where self.tracks.contains(track) {
                 let base = n * 1600
                 let pcm = (0..<1600).map { i in Int16(8000 * sin(2 * .pi * hz * Double(base + i) / sampleRate)) }
                 deliver(track, Double(base) / sampleRate, pcm)
@@ -471,9 +472,15 @@ final class Recording {
     var pauses: [(from: Double, to: Double?)] = []
     var isPaused: Bool { gate.lock(); defer { gate.unlock() }; return pauses.last.map { $0.to == nil } ?? false }
 
+    /// An in-person recording ("Record now", ORCH-3045): only this Mac's microphone, no call sound.
+    let inPerson: Bool
+
     /// Starts recording now. Throws (and records nothing) when the key cannot be kept or a capture cannot start.
+    /// `inPerson`: only the microphone is recorded; the others track stays empty (it is still written, so every
+    /// reader sees the same two files).
     init(home: URL, keys: KeyStore, app: String, bundles: Set<String>, consentAt: Date, fake: Bool,
-         forWorkspaces: [String] = [], onStop: @escaping (String) -> Void) throws {
+         forWorkspaces: [String] = [], inPerson: Bool = false, onStop: @escaping (String) -> Void) throws {
+        self.inPerson = inPerson
         let uuid = UUID()
         id = uuid.uuidString.lowercased()
         forWs = forWorkspaces
@@ -505,7 +512,8 @@ final class Recording {
         let sound = CallSoundCapture(bundles: bundles, startedHostTime: host, work: work, backlog: backlog)
         mic.onFail = { [weak self] why in self?.stop(why: why) }
         sound.onFail = { [weak self] why in self?.stop(why: why) }
-        captures = fake ? [FakeCapture(work: work)] : [mic, sound]
+        captures = fake ? [FakeCapture(work: work, tracks: inPerson ? [.me] : [.me, .others])]
+            : inPerson ? [mic] : [mic, sound]
         do {
             for c in captures { try c.start { [weak self] t, s, pcm in self?.take(t, s, pcm) } }
         } catch {
