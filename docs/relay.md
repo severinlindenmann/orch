@@ -246,6 +246,13 @@ Public Linux binaries, SHA-256 checksums and the deploy folder are published in
 Follow [Install on a fresh server](../relay/deploy/INSTALL.md) to download without a GitHub
 login, verify the files, configure your public origin and Caddy, and check health.
 `orch-relay --version` reports the package version and source commit (or `dev` for local builds).
+
+Updates: the admin page shows the running version and a note when a newer one is published (the server looks once a
+day, without the GitHub API). The admin updates with one line on the server, `sudo /opt/orch/bin/orch-server-update relay`
+(`--check` only looks): download over HTTPS, SHA-256 compared, old program kept, restart, wait for the new version on
+`/health`, and the old program back if it does not answer. The page has no button that installs: the relay runs
+without rights to its own program. Details and the first-time step for older servers:
+[INSTALL.md, Updates](../relay/deploy/INSTALL.md#updates). The same command updates publish (`orch-server-update publish`).
 Moving existing data to a new server: [MOVE.md](../relay/deploy/MOVE.md).
 New master keys are 64 hex characters, ready to copy as text; the installer names both secret files without printing their contents.
 Save `/etc/orch-relay/master.key` and `/etc/orch-relay/admin-token` in your password manager. Restore each saved text

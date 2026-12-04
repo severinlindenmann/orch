@@ -46,6 +46,7 @@ pub async fn start() -> T {
         public_url: "https://relay.test".into(),
         install_ref: "develop".into(),
         apns: None,
+        update_note: dir.path().join("update-note.json"),
     };
     let push = Arc::new(FakePusher::default());
     let dg = Arc::new(orch_relay::transcribe::FakeTranscriber::default());

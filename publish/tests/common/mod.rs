@@ -26,6 +26,7 @@ pub fn setup_with(f: impl FnOnce(&mut Config)) -> T {
     cfg.port_hi = cfg.port_lo + 4;
     cfg.health_secs = 8;
     cfg.public_url = "https://publish.test".into();
+    cfg.update_note = dir.path().join("update-note.json");
     f(&mut cfg);
     let st = new_state(cfg).unwrap();
     T {

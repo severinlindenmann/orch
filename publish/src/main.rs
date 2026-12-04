@@ -21,7 +21,7 @@ fn main() {
     };
     match cmd {
         Cmd::Help => print!("{}", cli::HELP),
-        Cmd::Version => println!("orch-publish {}", cli::VERSION),
+        Cmd::Version => println!("{}", cli::version_text()),
         Cmd::Admin(a) => match rt().block_on(cli::run_admin(a)) {
             Ok(out) => print!("{out}"),
             Err(e) => {

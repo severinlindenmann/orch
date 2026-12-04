@@ -35,6 +35,8 @@ pub struct Config {
     pub app_hosts: Vec<AppHost>,
     /// A refused ORCH_PUBLISH_APP_HOSTS: `validate` stops the start with it (fail closed).
     pub app_hosts_error: Option<String>,
+    /// The note the server's once-a-day look for a newer version leaves (`update`); read only.
+    pub update_note: PathBuf,
 }
 
 /// One app served on its own host name: its own origin, so it runs without the shared-origin sandbox.
@@ -140,6 +142,7 @@ impl Config {
             operator_url: None,
             app_hosts: Vec::new(),
             app_hosts_error: None,
+            update_note: crate::update::NOTE_FILE.into(),
         }
     }
 
