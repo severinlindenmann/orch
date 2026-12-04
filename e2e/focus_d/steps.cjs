@@ -1152,7 +1152,7 @@ async function fakeTermStream(page, allowed = true, cols = 80) {
   }, screen);
   // one page types at a time (ORCH-883): a click into the screen claims it; the stand-in always says yes
   await page.route('**/api/term/typing', route => route.fulfill({ json: {} }));
-  // a watching page sizes the helper's screen to its box while typing is allowed (ORCH-1758): the stand-in takes it
+  // a watching page sizes the helper's screen to its box (ORCH-1758; also in watch only, ORCH-2461): the stand-in takes it
   // (step 22 routes it again to count the sizes; the later route wins)
   await page.route('**/api/term/size', route => route.fulfill({ json: {} }));
 }
@@ -3158,7 +3158,7 @@ const STEPS = [
       'Paste two lines.', 'Select text and copy it.'],
     see: ['The helper\'s real screen with its colours; it starts watching only.', 'Keys go to the helper only after a click into the screen (a small keyboard icon shows while typing).',
       'A paste goes in at once as one block, without its last line end and without a question.', 'Selecting and copying works like on any page; Copy copies the selection or the screen.',
-      'While typing the screen follows the size of its pane.', 'It can only be reached from this computer (the bridge, ORCH-743).',
+      'The screen follows the size of its pane, also in watch only (ORCH-2461).', 'Only a signed-in person reaches it, from any computer (R4.1a).',
       'The terminal fits its pane: no sideways scroll at any width, with the menu open or closed, also while the helper\'s screen is wider (it wraps at the pane, W-002).'],
     async run({ page, dash, width }) {
       await terminalView(page, dash, width);
