@@ -30,9 +30,6 @@ def _run(*args, **kwargs):
     return subprocess.run(*args, check=False, **kwargs)
 
 
-# longer than core's copies-lock wait (worktrees.LOCK_WAIT, 150 s) plus a margin: the person reads orch's own
-# "busy" text, never a bare TimeoutExpired while orch is still going on
-ORCH_TIMEOUT = 200
 READS = {"here": 0}  # reads answered without a new process (tests count them)
 _REFUSED = threading.local()  # core's own words for the last refused write of this thread (#1771)
 
@@ -58,7 +55,7 @@ def call(root: Path, *args: str, by: bool | str = True):
         head, tail = head[:cut], head[cut:]
     cmd = [*_orch_cmd(), *head, "--json"] + (["--by", actor] if by else []) + tail
     try:
-        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=ORCH_TIMEOUT)
+        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if p.returncode != 0:
@@ -235,7 +232,7 @@ def run_start(
     if text:
         cmd += ["--text", text]
     try:
-        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=ORCH_TIMEOUT)
+        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"result": "failed", "reason": f"orch could not be run ({e.__class__.__name__})"}
     try:
