@@ -171,7 +171,8 @@ function liveTermClose(t, wait) {
   t.retry = Date.now() + (wait || 0);
 }
 // The line above a one-step helper's log in the Terminal view (ORCH-1797): no live screen exists for it.
-const LIVE_LOG_WINDOWS = 'On Windows helpers run in one step; the live screen is not there yet. This is the helper’s log.';
+// ORCH-2503: Windows has a live screen since ORCH-2483; the flag is on only for a Windows before 10 version 1809.
+const LIVE_LOG_WINDOWS = 'This Windows has no live screen (it needs Windows 10 version 1809 or later). This is the helper’s log.';
 const LIVE_LOG_ONESTEP = 'This helper runs in one step, so it has no live screen. This is the helper’s log.';
 const LIVE_LOG_EMPTY = ' Nothing is in it yet.';
 // The run's own reason when core gave one (no_live, r-1128-1616-ws), else the general line.
