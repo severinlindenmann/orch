@@ -611,7 +611,8 @@ struct CheckLine: Equatable {
 
 /// Health address of a transcription service (no key is sent: contracts/transcription-api.md `/v1/health`).
 func healthURL(_ service: String) -> URL? {
-    guard var c = URLComponents(string: service), c.scheme == "https", c.host != nil, c.user == nil else { return nil }
+    guard var c = URLComponents(string: service), let h = c.host, c.user == nil,
+          c.scheme == "https" || (c.scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(h)) else { return nil }
     c.path = (c.path.hasSuffix("/") ? String(c.path.dropLast()) : c.path) + "/v1/health"
     c.query = nil
     c.fragment = nil
@@ -621,10 +622,10 @@ func healthURL(_ service: String) -> URL? {
 /// Runs the four looks: orch on this Mac, the two Mac permissions, the transcription service, each workspace that
 /// takes meetings. Nothing is recorded or started; the service gets one GET of its health address, no key, no audio.
 func runChecks(home: Home, done: @escaping ([CheckLine]) -> Void) {
-    let services = home.services()
     let names = home.names()
     let taking = home.wantedIds().compactMap { names[$0] }
     DispatchQueue.global().async {
+        let services = home.services()  // reads the Keychain: off the main thread
         var out: [CheckLine] = []
         var listed: [WorkspaceRow] = []
         if let orch = findOrch() {
@@ -637,14 +638,15 @@ func runChecks(home: Home, done: @escaping ([CheckLine]) -> Void) {
                                      detail: a.unknownCommand ? "too old for orch Companion: update orch" : "did not answer"))
             }
         } else {
-            out.append(CheckLine(ok: false, title: "orch on this Mac", detail: "not installed"))
+            // orch Companion works on its own (ORCH-3045): no orch is not a fault
+            out.append(CheckLine(ok: true, title: "orch on this Mac", detail: "not installed (not needed)"))
         }
         let mic = microphoneAllowed()
         let sound = UserDefaults.standard.bool(forKey: "askedCallSound")
         out.append(CheckLine(ok: mic && sound, title: "Microphone and call sound",
                              detail: mic && sound ? "allowed" : !mic ? "the microphone is not allowed" : "call sound not asked yet",
                              fix: mic && sound ? nil : "Permissions…", fixId: "permissions"))
-        if let s = services.values.first, let u = healthURL(s.url) {
+        if let s = services[ownServiceId] ?? services.values.first, let u = healthURL(s.url) {
             var req = URLRequest(url: u, timeoutInterval: 6)
             req.setValue("orch-companion/\(version)", forHTTPHeaderField: "User-Agent")
             let sem = DispatchSemaphore(value: 0)
@@ -656,8 +658,8 @@ func runChecks(home: Home, done: @escaping ([CheckLine]) -> Void) {
             _ = sem.wait(timeout: .now() + 8)
             out.append(CheckLine(ok: ok, title: "Transcription service", detail: ok ? "reachable" : "not reachable now"))
         } else {
-            out.append(CheckLine(ok: false, title: "Transcription service",
-                                 detail: "no workspace hands one over yet: turn on Meetings in a workspace"))
+            out.append(CheckLine(ok: false, title: "Transcription service", detail: "not set up yet",
+                                 fix: "Settings…", fixId: "settings"))
         }
         // paired workspaces on other computers: orch answers from its saved list (no relay ask here)
         var remoteWords: [String] = []
@@ -669,7 +671,7 @@ func runChecks(home: Home, done: @escaping ([CheckLine]) -> Void) {
             }
         }
         if taking.isEmpty {
-            out.append(CheckLine(ok: false, title: "Workspaces", detail: "none takes meetings yet"))
+            out.append(CheckLine(ok: true, title: "Workspaces", detail: "none: recordings stay on this Mac"))
         } else {
             let words = taking.map { n -> String in
                 let r = listed.filter { $0.name == n }

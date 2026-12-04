@@ -15,7 +15,18 @@ import AppKit
 import CoreAudio
 import Foundation
 
-let fixedLine = "records your calls for Meetings"
+
+/// The short state under a recording in the menu (draft A): the one thing a person wants to know about it.
+func menuStateWords(_ m: Meeting) -> String {
+    if let r = m.sentTo { return "Sent to \(r)" }
+    if let t = m.delivered { return "On \(t)" }
+    switch m.transcript {
+    case "done": return m.remote.map { "Transcript ready · goes to \($0)" } ?? "Transcript ready"
+    case "waiting": return "Transcript in progress"
+    case "failed": return "No transcript could be made"
+    default: return "Saved · no transcript yet"
+    }
+}
 /// Call apps by bundle id. A helper process counts for its app ("us.zoom.xos.helper" is Zoom): appFor() matches the
 /// bundle id itself or anything below it. List as in FrigadeHQ/yogurt (MIT), read 30 Nov 2026 (ORCH-1722).
 let callApps: [String: String] = [
@@ -212,6 +223,9 @@ func selftest() -> Int32 {
     run("idle stays idle", [(0, nil), (100, nil)], [false, false], .idle)
     failed += updaterSelftest()
     failed += meetingsSelftest()
+    failed += recordingsSelftest()
+    failed += settingsSelftest()
+    failed += ownServiceSelftest()
     for (u, want) in [("https://t.example/", "https://t.example/v1/health"), ("https://t.example/api", "https://t.example/api/v1/health"),
                       ("http://t.example", nil), ("https://user@t.example", nil), ("nonsense", nil)] as [(String, String?)] {
         if healthURL(u)?.absoluteString != want { failed += 1; print("FAIL healthURL(\(u))") }
@@ -380,6 +394,12 @@ let iso: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOption
 final class Home {
     let url: URL
     let wanted: URL
+    /// orch Companion's own transcription service (ORCH-3045); tests keep its key as a file.
+    lazy var own: OwnService = {
+        let env = ProcessInfo.processInfo.environment["ORCH_COMPANION_TEST_KEYS"] ?? ""
+        let test = CommandLine.arguments.contains("--headless") && !env.isEmpty
+        return OwnService(home: url, testKeys: test ? URL(fileURLWithPath: env) : nil)
+    }()
     init() {
         if let h = ProcessInfo.processInfo.environment["ORCH_COMPANION_HOME"], !h.isEmpty {
             url = URL(fileURLWithPath: h)
@@ -452,10 +472,31 @@ final class Home {
         return out.sorted { $0.started < $1.started }
     }
 
-    /// The transcription service each wanting workspace handed over (only fresh wanted files count).
+    /// Workspaces whose wanted file (any age, at most a day) holds a service but is not fresh: not running now.
+    func asleep() -> Set<String> {
+        let fresh = Set(wantedIds())
+        var out: Set<String> = []
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: wanted.path)) ?? []
+        where name.hasSuffix(".json") && !name.hasPrefix(".") {
+            let id = String(name.dropLast(5))
+            if !fresh.contains(id), serviceIn(wanted.appendingPathComponent(name)) != nil { out.insert(id) }
+        }
+        return out
+    }
+
+    /// The services of the workspaces only (no Keychain read: safe on the main thread).
+    func workspaceServices() -> [String: Service] {
+        var out: [String: Service] = [:]
+        for id in wantedIds() { out[id] = serviceIn(wanted.appendingPathComponent(id + ".json")) }
+        return out
+    }
+
+    /// The transcription service each wanting workspace handed over (only fresh wanted files count), and orch
+    /// Companion's own one under `ownServiceId` (ORCH-3045).
     func services() -> [String: Service] {
         var out: [String: Service] = [:]
         for id in wantedIds() { out[id] = serviceIn(wanted.appendingPathComponent(id + ".json")) }
+        if let s = own.load() { out[ownServiceId] = s }
         return out
     }
 
@@ -539,6 +580,7 @@ final class Watcher {
     lazy var transcriber: Transcriber = {
         let t = Transcriber(home: home.url, keys: keys)
         t.currentId = { [weak self] in self?.currentRecordingId }
+        t.asleep = { [home] in home.asleep() }
         t.onChange = { [weak self] in guard let self else { return }; self.lastWrite = .distantPast; self.onChange?(self.menuWords) }
         return t
     }()
@@ -855,7 +897,6 @@ final class MenuApp: NSObject, NSApplicationDelegate {
             var c = c0
             c.remote = c.workspace.flatMap { MeetingWorkspace(id: $0, name: "").remote }
             self?.watcher.choice = c
-            UserDefaults.standard.set(c0.workspace ?? "", forKey: "lastWorkspace")  // "" = Only this Mac
         }
         a.onNotToday = { [weak self] in self?.watcher.notToday() }
         a.onTurnOn = { [weak self] in self?.workspaces.openAny() }
@@ -917,7 +958,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         }
         readySeen = seen.union(done)
     }
-    let offerItem = NSMenuItem(title: "Offer to record calls", action: #selector(menuOffer), keyEquivalent: "")
+    let offerItem = NSMenuItem(title: "Ask when a call starts", action: #selector(menuOffer), keyEquivalent: "")
     lazy var meetings: Meetings = {
         let m = Meetings(home: watcher.home.url)
         m.names = { [weak self] in self?.watcher.home.names() ?? [:] }
@@ -929,75 +970,91 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     lazy var check: CheckCard = {
         let c = CheckCard()
         c.run = { [weak self] done in guard let self else { return }; runChecks(home: self.watcher.home, done: done) }
-        c.onFix = { [weak self] id in if id == "permissions" { self?.setup.show() } }
+        c.onFix = { [weak self] id in
+            if id == "permissions" { self?.setup.show() } else if id == "settings" { self?.settings.show() }
+        }
         return c
     }()
     let meetingsAnchor = NSMenuItem.separator()
     var meetingItems: [NSMenuItem] = []
 
-    /// Recent meetings (the last 3) right above the workspaces, as in draft C: two lines each, a click opens it.
+    /// The newest recordings (3) right below the call items, as in draft A (ORCH-3045): one line each with its
+    /// state underneath; a click opens it in the Recordings window. "All recordings…" opens the window.
     func refreshMeetings() {
         guard let menu = item.menu else { return }
         meetingItems.forEach { menu.removeItem($0) }
         meetingItems = []
-        let names = watcher.home.names()
         var rows: [NSMenuItem] = []
-        if !meetings.list.isEmpty {
-            let h = NSMenuItem(title: "Recent meetings", action: nil, keyEquivalent: "")
-            h.isEnabled = false
-            rows.append(h)
-        }
         for (i, m) in meetings.list.prefix(3).enumerated() {
-            let ws = m.workspaces.first.flatMap { names[$0] }
-            let second: String
-            if let r = m.sentTo { second = "\(meetingWhen(m.started)) · \(m.app) · sent to \(r)" }
-            else if let r = m.remote, m.transcript == "done" { second = "\(meetingWhen(m.started)) · Waiting to send to \(r)" }
-            else if let t = m.delivered { second = "\(meetingWhen(m.started)) · \(m.app) · on \(t)" }
-            else if m.transcript == "done", m.ticket != nil || m.newTicket { second = "\(meetingWhen(m.started)) · Not delivered to \(ws ?? "the workspace") yet" }
-            else if m.transcript == "waiting" { second = "\(meetingWhen(m.started)) · Transcribing…" }
-            else if m.transcript == "none" { second = "\(meetingWhen(m.started)) · Kept on this Mac" }
-            else { second = "\(meetingWhen(m.started)) · \(m.app)\(ws.map { " · for \($0)" } ?? "")" }
             let t = NSMutableAttributedString(string: "\(m.app) call · \(m.minutes) min\n",
                                               attributes: [.font: NSFont.menuFont(ofSize: 13)])
-            t.append(NSAttributedString(string: second, attributes: [.font: NSFont.menuFont(ofSize: 11),
-                                                                     .foregroundColor: NSColor.secondaryLabelColor]))
+            t.append(NSAttributedString(string: "\(meetingWhen(m.started)) · \(menuStateWords(m))",
+                                        attributes: [.font: NSFont.menuFont(ofSize: 11),
+                                                     .foregroundColor: NSColor.secondaryLabelColor]))
             let it = NSMenuItem(title: "\(m.app) call", action: #selector(menuOpenMeeting(_:)), keyEquivalent: "")
             it.attributedTitle = t
             it.tag = i
             it.target = self
             rows.append(it)
         }
-        if !meetings.list.isEmpty {
-            let all = NSMenuItem(title: "Show all in Finder", action: #selector(menuAllMeetings), keyEquivalent: "")
-            all.target = self
-            rows.append(all)
-        }
-        if !remotes.isEmpty {
-            rows.append(NSMenuItem.separator())
-            let h = NSMenuItem(title: "On another computer", action: nil, keyEquivalent: "")
-            h.isEnabled = false
-            rows.append(h)
-            for r in remotes {
-                let it = NSMenuItem(title: r.name, action: nil, keyEquivalent: "")
-                it.isEnabled = false
-                rows.append(it)
-            }
-        }
+        let all = NSMenuItem(title: "All recordings…", action: #selector(menuAllMeetings), keyEquivalent: "r")
+        all.target = self
+        rows.append(all)
         let at = menu.index(of: meetingsAnchor)
         for (k, r) in rows.enumerated() { menu.insertItem(r, at: at + 1 + k) }
         meetingItems = rows
+        recordings.reload()
     }
 
     @objc func menuOpenMeeting(_ m: NSMenuItem) {
         guard m.tag < meetings.list.count else { return }
-        transcriptWindow.show(meetings.list[m.tag])
+        recordings.show(select: meetings.list[m.tag].id)
     }
-    @objc func menuAllMeetings() { NSWorkspace.shared.activateFileViewerSelecting([meetings.recordings]) }
+    @objc func menuAllMeetings() { recordings.show() }
+    @objc func menuSettings() { settings.show() }
+    lazy var recordings: RecordingsWindow = {
+        let r = RecordingsWindow()
+        r.list = { [weak self] in self?.meetings.list ?? [] }
+        r.names = { [weak self] in self?.watcher.home.names() ?? [:] }
+        r.keys = watcher.keys
+        r.onDelete = { [weak self] m in guard let self else { return }; self.meetings.delete(m, keys: self.watcher.keys) }
+        r.onTryAgain = { [weak self] in self?.menuTryAgain() }
+        return r
+    }()
+    lazy var settings: SettingsWindow = {
+        let s = SettingsWindow()
+        s.serviceFrom = { [weak self] in
+            guard let self else { return nil }
+            let names = self.watcher.home.names()
+            return self.watcher.home.workspaceServices().keys.sorted().compactMap { names[$0] }.first
+        }
+        s.transcriptProblem = { [weak self] in self?.watcher.transcriber.problem }
+        s.own = watcher.home.own
+        s.onServiceChanged = { [weak self] in self?.menuTryAgain() }
+        s.workspacesHere = { [weak self] in
+            guard let self else { return [] }
+            let names = self.watcher.home.names()
+            return self.watcher.home.wantedIds().compactMap { names[$0] }
+        }
+        s.workspacesRemote = { [weak self] in self?.remotes.map(\.name) ?? [] }
+        s.targets = { [weak self] in
+            guard let self else { return [] }
+            let names = self.watcher.home.names()
+            return self.watcher.home.wantedIds().map { ($0, names[$0] ?? "Workspace") } + self.remotes.map { ($0.id, $0.name) }
+        }
+        s.updateStatus = { [weak self] in self?.updater.status ?? "" }
+        s.onAsk = { [weak self] on in
+            UserDefaults.standard.set(on, forKey: "offerCalls")
+            self?.offerItem.state = on ? .on : .off
+            self?.watcher.tick()
+        }
+        s.onPermissions = { [weak self] in self?.setup.show() }
+        s.onCheck = { [weak self] in self?.check.show() }
+        return s
+    }()
     let setup = SetupWindow()
     let updater = Updater()
-    let updateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let transcriptItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    let tryAgainItem = NSMenuItem(title: "Try again now", action: #selector(menuTryAgain), keyEquivalent: "")
     let pickItem = NSMenuItem(title: "", action: #selector(menuPick), keyEquivalent: "")
     lazy var pick = PickPanel { [weak self] u, ids in self?.watcher.picked(u, ids) }
     let workspaces = Workspaces()  // ORCH-1722: the workspaces on this Mac (workspaces.swift)
@@ -1005,9 +1062,13 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     let wsAnchor = NSMenuItem.separator()
     init(watcher: Watcher) { self.watcher = watcher }
 
+    /// The workspaces on this Mac (ORCH-1722) sit in one "Workspaces" submenu, shown only when orch is on this Mac:
+    /// orch Companion works on its own without them (ORCH-3045).
+    let wsItem = NSMenuItem(title: "Workspaces", action: nil, keyEquivalent: "")
+    let wsMenu = NSMenu(title: "Workspaces")
     func refreshWorkspaces() {
-        guard let menu = item.menu else { return }
-        wsBuilder.install(into: menu, before: wsAnchor, loginItemOn: companionStartsWithMac())
+        wsBuilder.install(into: wsMenu, before: wsAnchor, loginItemOn: companionStartsWithMac())
+        wsItem.isHidden = findOrch() == nil
     }
 
     @objc func menuYes() { ask.close(); watcher.answer(true) }
@@ -1024,7 +1085,8 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         ask.hit = watcher.hit
         let names = watcher.home.names()
         ask.workspaces = watcher.home.wantedIds().map { MeetingWorkspace(id: $0, name: names[$0] ?? "Workspace") } + remotes
-        ask.lastWorkspace = UserDefaults.standard.string(forKey: "lastWorkspace")
+        ask.lastWorkspace = cardDefault(saved: UserDefaults.standard.string(forKey: defaultWorkspaceKey),
+                                        offered: ask.workspaces.map(\.id))
         ask.show(app: app, joined: joined, title: joined ? nil : watcher.askTitleNow)
     }
     @objc func menuJoined() { watcher.someoneJoined() }
@@ -1049,6 +1111,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
 
     func refresh(_ words: String) {
         status.title = words
+        status.isHidden = !watcher.inCall
         let open = watcher.inCall && watcher.consent == .asked
         yesItem.isHidden = !open
         noItem.isHidden = !open
@@ -1057,7 +1120,6 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         let tp = watcher.transcriber.problem
         transcriptItem.title = tp ?? ""
         transcriptItem.isHidden = tp == nil
-        tryAgainItem.isHidden = tp == nil
         let waiting = watcher.home.unpicked().first
         pickItem.title = waiting.map { "Which workspace gets the \($0.app) call of \(PickPanel.when($0.started))?" } ?? ""
         pickItem.isHidden = waiting == nil
@@ -1080,33 +1142,33 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         } else {
             item.button?.title = "orch"
         }
+        // Draft A (ORCH-3045): what a person does during a call, the newest recordings, Settings, Quit.
         let menu = NSMenu()
-        let name = NSMenuItem(title: "orch Companion", action: nil, keyEquivalent: "")
-        let line = NSMenuItem(title: fixedLine, action: nil, keyEquivalent: "")
-        for m in [name, line, status] { m.isEnabled = false; menu.addItem(m) }
+        status.isEnabled = false
+        menu.addItem(status)
         for m in [yesItem, noItem, joinedItem, stopItem, pickItem] { m.target = self; menu.addItem(m) }
+        transcriptItem.target = self
+        transcriptItem.action = #selector(menuAllMeetings)  // a waiting transcript: its row in Recordings says why
+        menu.addItem(transcriptItem)
         offerItem.target = self
         offerItem.state = offerCalls() ? .on : .off
         menu.addItem(offerItem)
-        transcriptItem.isEnabled = false
-        menu.addItem(transcriptItem)
-        tryAgainItem.target = self
-        menu.addItem(tryAgainItem)
-        menu.addItem(meetingsAnchor)  // recent meetings go right below it
-        menu.addItem(wsAnchor)  // the workspace rows go right above it
-        let checkItem = NSMenuItem(title: "Check connection", action: #selector(menuCheck), keyEquivalent: "")
-        checkItem.target = self
-        menu.addItem(checkItem)
-        let perm = NSMenuItem(title: "Permissions…", action: #selector(menuSetup), keyEquivalent: "")
-        perm.target = self
-        menu.addItem(perm)
-        updateItem.isEnabled = false
-        menu.addItem(updateItem)
+        menu.addItem(meetingsAnchor)  // the newest recordings and "All recordings…" go right below it
+        menu.addItem(.separator())
+        wsMenu.autoenablesItems = false
+        wsMenu.addItem(wsAnchor)
+        wsMenu.delegate = workspaces
+        wsItem.submenu = wsMenu
+        menu.addItem(wsItem)
+        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(menuSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+        menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit orch Companion", action: #selector(NSApplication.terminate(_:)),
                                 keyEquivalent: "q"))
         item.menu = menu
         menu.autoenablesItems = false  // the workspace rows keep their own enabled state
-        menu.delegate = workspaces
+        menu.delegate = workspaces  // opening the menu looks at the workspaces again
         workspaces.onChange = { [weak self] in self?.refreshWorkspaces() }
         refreshWorkspaces()
         workspaces.start()
@@ -1121,10 +1183,9 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.meetings.refresh() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.refreshRemotes() }
         Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.refreshRemotes() }
-        updater.onStatus = { [weak self] s in self?.updateItem.title = s }
+        updater.onStatus = { [weak self] _ in self?.settings.refresh() }
         updater.busy = { [weak self] in self?.watcher.inCall ?? false }
         updater.start()
-        updateItem.title = updater.status
         if !UserDefaults.standard.bool(forKey: "setupSeen") {
             setStartWithMac(true)  // first start: start with the Mac, the window lets the person turn it off
             setup.show()
@@ -1202,6 +1263,18 @@ let watcher = Watcher(source: source)
 watcher.fakeAudio = args.contains("--fake-audio")
 if args.contains("--headless"), let dir = ProcessInfo.processInfo.environment["ORCH_COMPANION_TEST_KEYS"], !dir.isEmpty {
     watcher.keys = FileKeyStore(dir: URL(fileURLWithPath: dir))
+}
+if let i = args.firstIndex(of: "--render-settings"), i + 1 < args.count {
+    _ = NSApplication.shared
+    let w = SettingsWindow()
+    w.serviceFrom = { nil }
+    w.workspacesHere = { ["Pilatus"] }
+    w.workspacesRemote = { ["Kistler"] }
+    w.updateStatus = { "Up to date" }
+    exit(w.render(args[i + 1]) ? 0 : 1)
+}
+if let i = args.firstIndex(of: "--render-recordings"), i + 1 < args.count {
+    exit(renderRecordings(args[i + 1]) ? 0 : 1)
 }
 if let i = args.firstIndex(of: "--render-ready"), i + 1 < args.count {
     _ = NSApplication.shared

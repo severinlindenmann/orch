@@ -204,7 +204,7 @@ class Companion:
     """orch Companion headless with a fake call (yes at 3 s, call app off at 9 s) and fake audio; the wanted file
     is renewed every second as the workspace would, with the transcription service."""
 
-    def __init__(self, exe, home, port, others=None, call=YES_CALL):
+    def __init__(self, exe, home, port, others=None, call=YES_CALL, own=False):
         self.home = home
         self.others = others or {}  # more workspaces that want calls: name -> service
         (home / "wanted").mkdir(parents=True)
@@ -212,6 +212,10 @@ class Companion:
         fake = home.parent / (home.name + ".txt")
         fake.write_text(call)
         self.service = {"url": f"http://127.0.0.1:{port}", "token": TOKEN}
+        if own:  # orch Companion's own service (Settings), as its test store keeps it; no workspace at all
+            self.keys.mkdir(parents=True)
+            (self.keys / "transcription").write_text(json.dumps({"url": self.service["url"], "key": TOKEN}))
+            self.service = None
         self.renew()
         env = {
             **os.environ,
@@ -227,6 +231,8 @@ class Companion:
         threading.Thread(target=self._renew_loop, daemon=True).start()
 
     def renew(self):
+        if self.service is None:  # no workspace on this Mac (ORCH-3045): no wanted file at all
+            return
         for name, service in [(WS, self.service), *self.others.items()]:
             p = self.home / "wanted" / f"{name}.json"
             p.write_text(json.dumps({"v": 1, "jobs": ["calls"], "service": service}))
@@ -305,6 +311,37 @@ def test_after_the_call_the_transcript_comes_back_with_times_and_me_and_others(t
     assert m["ref"] == d.name
     page = run({"action": "meeting", "values": {"ref": m["ref"], "rev": m["rev"], "cursor": None}})
     assert {x["who"] for x in page["transcript"]} == {"Me", "Others"}
+
+
+@MAC
+def test_with_no_workspace_the_own_service_makes_the_transcript(tmp_path, companion_exe):
+    """ORCH-3045: orch Companion records and transcribes on its own; no workspace hands anything over."""
+    svc = FakeService()
+    c = Companion(companion_exe, tmp_path / "home", svc.port, own=True)
+    try:
+        d, t = c.wait(lambda t: t["state"] == "done", 90)
+    finally:
+        c.close()
+        svc.stop()
+    assert not list((tmp_path / "home" / "wanted").iterdir())  # really no workspace
+    assert {x["who"] for x in t["lines"]} == {"me", "others"} and "problem" not in t
+    assert len(svc.seen) >= 2
+
+
+@MAC
+def test_with_no_workspace_and_no_own_service_it_says_to_set_one_up(tmp_path, companion_exe):
+    svc = FakeService()
+    c = Companion(companion_exe, tmp_path / "home", svc.port)
+    c.service = None
+    for f in (tmp_path / "home" / "wanted").iterdir():
+        f.unlink()
+    try:
+        d, t = c.wait(lambda t: t["state"] == "waiting" and "Settings" in t.get("problem", ""), 60)
+    finally:
+        c.close()
+        svc.stop()
+    assert not svc.seen  # nothing was sent anywhere
+    assert t["problem"].startswith("Transcript waits: set up the transcription service in Settings.")
 
 
 def way_in(user, req):

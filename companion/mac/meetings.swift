@@ -230,7 +230,7 @@ final class TranscriptWindow: NSObject {
         text.isEditable = false
         text.textContainerInset = NSSize(width: 14, height: 14)
         let md = (try? String(contentsOf: m.dir.appendingPathComponent("transcript.md"), encoding: .utf8))
-        text.textStorage?.setAttributedString(render(md ?? waitingWords(m)))
+        text.textStorage?.setAttributedString(renderTranscript(md ?? waitingWords(m)))
         let scroll = NSScrollView()
         scroll.documentView = text
         scroll.hasVerticalScroller = true
@@ -263,29 +263,6 @@ final class TranscriptWindow: NSObject {
         case "none": return "# \(m.app) call\n\nNo transcript yet: no workspace with a transcription service got this call."
         default: return "# \(m.app) call\n\nThe transcript is being made. It shows here when it is ready."
         }
-    }
-
-    /// The small Markdown Companion writes (# title, **bold** prefix) as styled text.
-    func render(_ md: String) -> NSAttributedString {
-        let out = NSMutableAttributedString()
-        let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
-        for line in md.components(separatedBy: "\n") {
-            if line.hasPrefix("# ") {
-                out.append(NSAttributedString(string: String(line.dropFirst(2)) + "\n",
-                                              attributes: [.font: NSFont.boldSystemFont(ofSize: 18),
-                                                           .foregroundColor: NSColor.labelColor]))
-            } else if line.hasPrefix("**"), let end = line.range(of: ":**") {
-                let head = String(line[line.index(line.startIndex, offsetBy: 2)..<end.lowerBound])
-                out.append(NSAttributedString(string: head + "  ", attributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
-                    .foregroundColor: head.hasSuffix("You") ? NSColor.labelColor : NSColor.systemOrange]))
-                out.append(NSAttributedString(string: String(line[end.upperBound...]).trimmingCharacters(in: .whitespaces) + "\n",
-                                              attributes: body))
-            } else {
-                out.append(NSAttributedString(string: line + "\n", attributes: body))
-            }
-        }
-        return out
     }
 
     @objc func showInFinder() {
