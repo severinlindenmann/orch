@@ -177,6 +177,9 @@ pub struct FakeSpeaker {
     pub delay_ms: Mutex<u64>,
     /// Panic inside the call (to test cleanup).
     pub panic: Mutex<bool>,
+    /// When set, each call waits here for one permit before it answers: a test holds generations at work
+    /// for as long as it needs, with no clock involved (ORCH-2685), and lets them go with `add_permits`.
+    pub hold: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
 }
 
 impl Default for FakeSpeaker {
@@ -186,6 +189,7 @@ impl Default for FakeSpeaker {
             result: Mutex::new(Ok(b"ID3fake-mp3".to_vec())),
             delay_ms: Mutex::new(0),
             panic: Mutex::new(false),
+            hold: Mutex::new(None),
         }
     }
 }
@@ -199,6 +203,13 @@ impl Speaker for FakeSpeaker {
             .push((api_key.into(), text.into(), voice.into()));
         if *self.panic.lock().unwrap() {
             panic!("fake speaker panic");
+        }
+        let hold = self.hold.lock().unwrap().clone();
+        if let Some(hold) = hold {
+            hold.acquire()
+                .await
+                .expect("the hold is never closed")
+                .forget();
         }
         let d = *self.delay_ms.lock().unwrap();
         if d > 0 {

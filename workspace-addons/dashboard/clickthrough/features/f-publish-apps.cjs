@@ -58,9 +58,9 @@ module.exports = {
     await page.getByText('lunch-poll restarted.').first().waitFor({ timeout: 10000 });
     await openSettings();
     await act('app.stop', () => win.getByRole('button', { name: 'Stop', exact: true }).click());
-    // one message at a time: on a busy runner the toast can be gone or replaced before it is seen (ORCH-2853); the
-    // page saying Stopped after the reload below is the proof that counts
-    await page.getByText('lunch-poll stopped.').first().waitFor({ timeout: 10000 }).catch(() => {});
+    // the message is said in the Settings window and stays when that window closes (ORCH-2679: it used to leave with
+    // the window, so on a quick page it was gone before it was seen)
+    await page.getByText('lunch-poll stopped.').first().waitFor({ timeout: 10000 });
     await reload();
     await settings().waitFor({ timeout: 30000 });
     must((await text()).includes('Stopped'), 'the app is not shown as stopped after a reload');

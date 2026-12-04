@@ -593,7 +593,8 @@ async function runOne(ctx, srv, c, o) {
   const r = { c, problems, secs: ((Date.now() - t0) / 1000).toFixed(1) };
   console.log(`${problems.length ? 'FAILED' : 'passed'}  ${c.name} (${c.file}, ${r.secs}s)`);
   for (const p of problems) console.log(`        ${p}`);
-  if (problems.length && rec.ops.length) console.log(`        actions sent: ${rec.ops.map(x => `${x.op} ${x.status}`).join(', ')}`);
+  // a refused action says why (ORCH-2888: "run.start 422" alone left the reason of a red run unknown)
+  if (problems.length && rec.ops.length) console.log(`        actions sent: ${rec.ops.map(x => `${x.op} ${x.status}${x.text ? ` (${x.text.replace(/\s+/g, ' ').slice(0, 160)})` : ''}`).join(', ')}`);
   return r;
 }
 
