@@ -161,6 +161,8 @@ def use_from_rows(rows: list[dict]) -> dict[str, dict]:
 class _Sub:
     id: str
     windows: dict  # name -> [pct, reset datetime | None, early, full]
+    # a temporary rule (rule.ends): at that time the rule before it comes back: (time, {window: (early, full)})
+    swap: tuple | None = None
 
 
 @dataclass
@@ -170,6 +172,7 @@ class _Credit:
     left: float | None  # of the amount the person set; None: not set
     limits: list  # [value, spent in period, period end | None]
     ends: datetime | None = None  # the credit's own end (credit_ends): no room from then on
+    swap: tuple | None = None  # a temporary rule's end: (time, [[value, spent in period, period end]])
 
 
 def _subs(accounts: list[dict], use: dict[str, dict]) -> list[_Sub]:
@@ -189,26 +192,50 @@ def _subs(accounts: list[dict], use: dict[str, dict]) -> list[_Sub]:
             early, full = limits.get(name, (100.0, 100.0))
             ws[name] = [float(w["pct"]), reset, early, full]
         if ws:
-            out.append(_Sub(a["id"], ws))
+            out.append(
+                _Sub(
+                    a["id"], ws, _rule_end(a, lambda prev: {w: (e, f) for w, e, f in switching._limits(prev)})
+                )
+            )
     return out
+
+
+def _rule_end(a: dict, marks):
+    """(when the temporary rule ends, marks(the account with the rule before it)) or None. No rule before it: the
+    empty rule, as store.expire does."""
+    ends = a["rule"].get("ends")
+    if not ends:
+        return None
+    try:
+        at = store.to_time(str(ends))
+    except ValueError:
+        return None
+    prev = {**a, "rule": a.get("prev") or store.empty_rule()}
+    return at, marks(prev)
 
 
 def _credit(root: Path | None, a: dict, at: datetime) -> _Credit:
     from .cli import _period_start
 
     lv = left.view(root, a, at) if isinstance(a.get("left"), dict) else {}
-    lims = []
-    for lim in a["rule"]["limits"]:
-        if lim.get("unit") != "$":
-            continue
-        spent = left.credit_use(root, a, _period_start(lim["period"], lim, at)).spent or 0.0
-        end = store.month_window(lim, at)[1].astimezone(UTC) if lim["period"] == "month" else None
-        lims.append([float(lim["value"]), float(spent), end])
+
+    def dollar_limits(acc: dict) -> list:
+        out = []
+        for lim in acc["rule"]["limits"]:
+            if lim.get("unit") != "$":
+                continue
+            spent = left.credit_use(root, a, _period_start(lim["period"], lim, at)).spent or 0.0
+            end = store.month_window(lim, at)[1].astimezone(UTC) if lim["period"] == "month" else None
+            out.append([float(lim["value"]), float(spent), end])
+        return out
+
+    lims = dollar_limits(a)
+    swap = _rule_end(a, dollar_limits)
     try:
         ends = store.to_time(str(a["credit_ends"])) if a.get("credit_ends") else None
     except ValueError:
         ends = None
-    return _Credit(a["id"], credit_pace(root, a, at), lv.get("left"), lims, ends)
+    return _Credit(a["id"], credit_pace(root, a, at), lv.get("left"), lims, ends, swap)
 
 
 _EPS = 1e-6
@@ -247,13 +274,22 @@ def timeline(
     t = at
     end = at + timedelta(days=HORIZON_DAYS)
     for _ in range(20_000):  # a guard: a week has far fewer events
+        for s in subs:  # a temporary rule ends: the rule before it comes back
+            if s.swap and s.swap[0] <= t:
+                for name, w in s.windows.items():
+                    w[2], w[3] = s.swap[1].get(name, (100.0, 100.0))
+                s.swap = None
+        for c in credits:
+            if c.swap and c.swap[0] <= t:
+                c.limits = c.swap[1]  # counted along the way, so the spend in its period still counts
+                c.swap = None
         for s in subs:  # a window starts again at its reset
             for name, w in s.windows.items():
                 while w[1] is not None and w[1] <= t:
                     w[0] = 0.0
                     w[1] = w[1] + timedelta(hours=PERIOD_HOURS[name])
-        for c in credits:  # a monthly limit starts again on its day
-            for lim in c.limits:
+        for c in credits:  # a monthly limit starts again on its day (the rule's before too)
+            for lim in [*c.limits, *(c.swap[1] if c.swap else [])]:
                 if lim[2] is not None and lim[2] <= t:
                     lim[1], lim[2] = 0.0, None  # one month ahead is past the horizon
         room = {s.id for s in subs if not _full(s)} | {
@@ -273,8 +309,14 @@ def timeline(
         active = pick.id if pick else None
         nxt = [end]
         nxt += [w[1] for s in subs for w in s.windows.values() if w[1] is not None and w[1] > t]
-        nxt += [lim[2] for c in credits for lim in c.limits if lim[2] is not None and lim[2] > t]
+        nxt += [
+            lim[2]
+            for c in credits
+            for lim in [*c.limits, *(c.swap[1] if c.swap else [])]
+            if lim[2] is not None and lim[2] > t
+        ]
         nxt += [c.ends for c in credits if c.ends is not None and c.ends > t]
+        nxt += [x.swap[0] for x in [*subs, *credits] if x.swap and x.swap[0] > t]
         if pick is not None:
             for name, w in pick.windows.items():
                 rate = pace.per_hour.get(name, 0.0)
@@ -295,7 +337,7 @@ def timeline(
                 spend = c.rate * hours
                 if c.left is not None:
                     c.left -= spend
-                for lim in c.limits:
+                for lim in [*c.limits, *(c.swap[1] if c.swap else [])]:
                     lim[1] += spend
         t = t2
     return out
@@ -330,7 +372,17 @@ def compute(
     cr = [credits[a["id"]] if credits and a["id"] in credits else _credit(root, a, at) for a in money]
     rates = {c.id: c.rate for c in cr}
     # the credits the caller counted are kept as they were (the what-if plays the same numbers twice)
-    cr = [_Credit(c.id, c.rate, c.left, [list(x) for x in c.limits], c.ends) for c in cr]
+    cr = [
+        _Credit(
+            c.id,
+            c.rate,
+            c.left,
+            [list(x) for x in c.limits],
+            c.ends,
+            (c.swap[0], [list(x) for x in c.swap[1]]) if c.swap else None,
+        )
+        for c in cr
+    ]
     line = timeline(subs, cr, pace, at)
     known = {s.id for s in subs} | {c.id for c in cr}
     sub_ids = {s.id for s in subs}

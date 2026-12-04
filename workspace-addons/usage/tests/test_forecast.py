@@ -353,3 +353,57 @@ def test_a_credit_that_ends_soon_ends_in_the_forecast_too():
     ends = forecast._Credit("c", 1.0, 100.0, [], T0 + timedelta(hours=1))
     fc = forecast.compute(None, [a], {}, measured(), T0, credits={"c": ends})
     assert kind(fc, "lead")["hours"] == pytest.approx(1.0, abs=0.02)
+
+
+# ---------------------------------------------------------------- review of PR 4005 (ORCH-3066)
+
+
+def test_a_temporary_rule_ends_in_the_forecast_and_the_rule_before_comes_back():
+    """F3: 18 % used, 20 % until 13:00 (in 1 hour), 100 % before: the work does not run out at 20 %."""
+    a = sub("a", "Personal", 1, limits=[{"period": "week", "value": 20.0, "unit": "%"}])
+    a["rule"]["ends"] = iso(T0 + timedelta(hours=1))
+    a["prev"] = {"limits": [{"period": "week", "value": 100.0, "unit": "%"}], "for": [], "ends": None}
+    fc = forecast.compute(None, [a], {"a": use(week=18.0)}, measured(perw=1.0), T0)
+    lead = kind(fc, "lead")
+    # without the end: 2 % at 1 % an hour = 2 hours; with it, the 100 % rule from 1 hour on: 82 % at 1 % an hour
+    assert lead["hours"] == pytest.approx(72.0, abs=0.02) or lead["until"] is None
+    assert lead["state"] != "soon"
+    # a short temporary limit that is reached before its end still runs out, and is back at its end
+    tight = sub("a", "Personal", 1, limits=[{"period": "week", "value": 19.0, "unit": "%"}])
+    tight["rule"]["ends"] = iso(T0 + timedelta(hours=3))
+    tight["prev"] = a["prev"]
+    lead = kind(forecast.compute(None, [tight], {"a": use(week=18.0)}, measured(perw=1.0), T0), "lead")
+    assert lead["hours"] == pytest.approx(1.0, abs=0.02) and lead["back"] == iso(T0 + timedelta(hours=3))
+
+
+def test_a_credit_rule_before_counts_only_the_spend_after_its_month_starts_again():
+    """F3 for a credit: $40 of $50 spent, the month starts again in 1 hour, a higher limit until 3 hours.
+    At $5 an hour the $50 rule comes back with only the $10 since the new month: 8 more hours, not out at once."""
+    a = credit("c", "Claude API", 1)
+    month = T0 + timedelta(hours=1)
+    c = forecast._Credit(
+        "c", 5.0, None, [[1000.0, 40.0, month]], None, (T0 + timedelta(hours=3), [[50.0, 40.0, month]])
+    )
+    lead = kind(forecast.compute(None, [a], {}, measured(), T0, credits={"c": c}), "lead")
+    assert lead["hours"] == pytest.approx(11.0, abs=0.02)
+    assert c.swap[1] == [[50.0, 40.0, month]]  # the forecast plays on a copy
+
+
+def test_got_it_works_on_the_runs_out_warning_through_the_page_and_the_command(
+    cli, switcher, ws, monkeypatch
+):
+    """F2: the runs-out row's Got it is accepted by `act seen` and by `orch usage seen runs-out`."""
+    from orch_usage import acts
+
+    assert acts.argv_for(ws, "seen", "runs-out:2026-11-16T18:00:00Z", None)[:2] == ["seen", "runs-out"]
+    assert jrun(cli, "list")[0] == 0
+    monkeypatch.setattr(switching, "FORECAST_SECONDS", 0)
+    for i in range(13):
+        switcher.use(first=(10.0, 90.0 + 0.5 * i), second=(10.0, 97.0), third=(10.0, 98.0))
+        switching.look(ws, T0 + timedelta(minutes=10 * i))
+    t = T0 + timedelta(minutes=120)
+    (row,) = _warn(ws, t)
+    code, out = jrun(cli, "act", "seen", row["actions"][0]["target"], "--by", "human:owner")
+    assert code == 0 and out["changed"] is True, out
+    assert _warn(ws, t) == []
+    assert jrun(cli, "seen", "runs-out", "--by", "human:owner")[0] == 0  # the command knows it too

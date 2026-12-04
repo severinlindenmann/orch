@@ -83,7 +83,9 @@ def sync(root: Path, now: datetime | None = None) -> list[str]:
     for r in [r for r in found if r["id"] not in sent][:PER_PASS]:
         body = {"text": text(r)}
         try:
-            relay.scan_outgoing(root, body)  # never a secret leaves (R5.2); refused before anything is kept
+            # the whole row first: a key the cut would split in half must not slip past the scan (R5.2)
+            relay.scan_outgoing(root, {"text": f"{r.get('title') or ''}\n{r.get('text') or ''}"})
+            relay.scan_outgoing(root, body)  # and what is sent; refused before anything is kept
         except Exception as exc:  # noqa: BLE001
             relay.log_send_failure(root, f"warning {r['id']} not sent", exc)
             continue

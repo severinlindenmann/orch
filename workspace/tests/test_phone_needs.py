@@ -117,3 +117,19 @@ def test_the_inbox_pull_runs_it(tmp_path, monkeypatch):
     monkeypatch.setattr(phone_needs, "sync", lambda root: calls.append(root) or [])
     relay.sync_phone_views(tmp_path)
     assert calls == [tmp_path]
+
+
+def test_a_key_split_by_the_cut_is_refused_before_anything_is_sent(tmp_path, wired, monkeypatch):
+    """Review F1: the whole row is scanned before it is cut, so half a key never reaches the phone."""
+    from orch import secretscan
+
+    key = "sk-ant-api03-" + "Q7f2" * 12
+    title = "Usage: Lead, Code, Reviews, Builds, Scripts and Helpers run out soon"
+    long_text = "x " * 210 + key  # whole in the row (under 500), cut to a stub by the long title before it
+    cut = phone_needs.text(row(title=title, text=long_text))
+    assert len(long_text) <= 500 and key[:9] in cut and key[:12] not in cut
+    secretscan.refuse_if_secret_in(tmp_path, {"text": cut})  # the stub alone passes the scan
+    monkeypatch.setattr(relay, "scan_outgoing", lambda root, body: secretscan.refuse_if_secret_in(root, body))
+    wired["save"]([row(title=title, text=long_text)])
+    assert phone_needs.sync(tmp_path, NOW) == []
+    assert wired["sent"] == [] and wired["logged"]
