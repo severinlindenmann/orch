@@ -233,11 +233,45 @@ def test_cli_run_once(ws):
     assert runs_started(ws) == ["t_wake008"]
 
 
-def test_loop_exits_when_not_active(ws):
+def test_loop_exits_when_not_active(ws, capsys):
+    """Off on OFF_READS reads in a row: the loop ends by itself, starts nothing meanwhile and says why."""
+    from orch_automation.loop import OFF_READS, OFF_RECHECK
+
     (ws / "inactive").write_text("1")
     add_ticket(ws, "t_wake011", waiting_on={"kind": "time", "until": "2020-01-01T00:00:00Z"})
-    Scheduler(ws).run_forever(sleep=lambda _: (_ for _ in ()).throw(AssertionError("kept running")))
+    waits = []
+
+    def sleep(secs):
+        assert len(waits) < OFF_READS, "kept running"
+        waits.append(secs)
+
+    Scheduler(ws).run_forever(sleep=sleep)
+    assert waits == [OFF_RECHECK] * (OFF_READS - 1)
     assert runs_started(ws) == []
+    assert "stopped" in (out := capsys.readouterr().out) and "turned off here" in out
+
+
+def test_loop_keeps_running_through_a_passing_off(ws, capsys):
+    """ORCH-2740: the add-on read off once (orch reinstalling itself during an update): the loop held its
+    starts for that moment and then went on, instead of ending for hours until someone ran orch start."""
+    (ws / "inactive").write_text("1")
+    add_ticket(ws, "t_wake012", waiting_on={"kind": "time", "until": "2020-01-01T00:00:00Z"})
+    waits = []
+
+    def sleep(secs):
+        waits.append(secs)
+        if len(waits) == 1:
+            assert runs_started(ws) == []  # nothing starts while it reads off
+            (ws / "inactive").unlink()  # the update finished: on again
+        elif len(waits) == 2:
+            raise KeyboardInterrupt  # end the test after one normal pass
+
+    try:
+        Scheduler(ws).run_forever(sleep=sleep)
+    except KeyboardInterrupt:
+        pass
+    assert runs_started(ws) == ["t_wake012"]
+    assert "stopped" not in capsys.readouterr().out
 
 
 def test_own_history_entries_do_not_hide_a_fast_fail(ws):
