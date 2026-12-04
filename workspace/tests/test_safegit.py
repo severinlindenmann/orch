@@ -1275,6 +1275,20 @@ def test_windows_finds_the_direct_git_not_the_launcher(tmp_path, monkeypatch):
     assert safegit._direct_git(str(other / "git.exe"), frozenset()) == str(other / "git.exe")
 
 
+def test_windows_finds_the_direct_git_of_an_arm64_install(tmp_path, monkeypatch):
+    """ORCH-3072: Git for Windows on ARM64 keeps the real git in clangarm64\\bin (seen on the ARM64 test VM:
+    orch still ran the cmd launcher there)."""
+    cmd = tmp_path / "Git" / "cmd"
+    real = tmp_path / "Git" / "clangarm64" / "bin"
+    cmd.mkdir(parents=True)
+    real.mkdir(parents=True)
+    (cmd / "git.exe").write_text("x")
+    (real / "git.exe").write_text("x")
+    monkeypatch.setattr(safegit.os, "name", "nt")
+    assert safegit._direct_git(str(cmd / "git.exe"), frozenset()) == str(real / "git.exe")
+    assert safegit._direct_git(str(cmd / "git.exe"), frozenset({str(real)})) == str(cmd / "git.exe")
+
+
 @posix_only
 def test_a_child_left_behind_by_a_finished_git_is_killed_and_the_call_fails_closed(
     proj, tmp_path, monkeypatch

@@ -212,9 +212,10 @@ def _direct_git(p: str, avoid) -> str:
     d = os.path.dirname(p)
     if os.path.basename(d).lower() != "cmd":
         return p
-    real = os.path.join(os.path.dirname(d), "mingw64", "bin", "git.exe")
-    if os.path.isfile(real) and not any(_inside(real, a) for a in avoid):
-        return real
+    for sub in ("mingw64", "clangarm64", "mingw32"):  # x64, ARM64 (ORCH-3072) and 32-bit Git for Windows
+        real = os.path.join(os.path.dirname(d), sub, "bin", "git.exe")
+        if os.path.isfile(real) and not any(_inside(real, a) for a in avoid):
+            return real
     return p
 
 
