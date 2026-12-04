@@ -191,3 +191,32 @@ def test_a_bad_tickets_list_is_refused(ws, bad):
 
 def test_the_note_placeholder_passes_the_secret_check():
     assert not secretscan.find("Send a test message to [key teams-webhook] and check it arrives.")
+
+
+FAKE_GH = "ghp_" + "Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zZa7B"  # made-up, GitHub token shape
+
+
+def test_a_ticket_refused_for_a_secret_names_keep_it_as_a_key(ws, run):
+    code, out, err = run("ticket", "new", "Send a test message", "--note", f"use {FAKE_GH} for it")
+    assert code == 2
+    assert "nothing was saved" in out + err
+    assert "orch secret add <name> --type token --ticket" in out + err and "[key <name>]" in out + err
+    assert FAKE_GH not in out + err
+
+
+def test_the_plain_refusal_is_kept_for_pages(ws):
+    from orch import tickets
+    from orch.errors import SecretInTicket
+
+    with pytest.raises(SecretInTicket) as e:
+        tickets.no_secret(ws, {"note": f"use {FAKE_GH}"}, "ticket")
+    assert "nothing was saved" in e.value.plain and "orch secret" not in e.value.plain
+
+
+def test_other_refusals_get_no_hint(ws):
+    from orch import tickets
+    from orch.errors import SecretInTicket
+
+    with pytest.raises(Refused) as e:
+        tickets.no_secret(ws, {"text": f"use {FAKE_GH}"}, "chat message")
+    assert not isinstance(e.value, SecretInTicket) and "orch secret add" not in str(e.value)
