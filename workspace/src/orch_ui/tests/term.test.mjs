@@ -564,6 +564,37 @@ test('watching sizes the helper\'s screen to the box when typing is allowed and 
   } finally { delete globalThis.fitSize; }
 });
 
+test('ORCH-2461: watch only (typing off in Settings) still sizes the helper\'s screen to the box, so lines do not wrap', async () => {
+  // a 40 % pane: 576 px wide; a 200-column screen does not fit even at 11 px and wrapped at the pane before
+  globalThis.fitSize = t => ({cols: Math.floor(576 / Math.ceil(t.options.fontSize * 0.6)), rows: Math.floor(468 / (t.options.fontSize * 1.2))});
+  try {
+    const sizes = [], answers = [];
+    const ui = T({label: 'ORCH-1', onInput: async () => ({ok: true}), onSize: z => { sizes.push(z); return answers.shift() || {ok: true}; }});
+    ui.hello({typing_allowed: false});
+    ui.screen({cols: 200, rows: 50, data: b64('wide')});
+    const xt = terms[terms.length - 1];
+    await wait(5);
+    assert.equal(ui.typing(), false, 'watching only');
+    assert.equal(sizes.length, 1, 'the box size goes to the helper also with typing off');
+    assert.deepEqual(sizes[0], {cols: 72, rows: 30});
+    ui.size(sizes[0]);  // the bridge answers with the new size
+    assert.equal(xt.cols, 72, 'the helper\'s whole screen fits the pane: nothing wraps');
+    assert.equal(xt.options.fontSize, 13, 'at the page font');
+    ui.typingBy('other');  // another page types: its size wins, this one sends nothing
+    ui.size({cols: 90, rows: 30});
+    await wait(5);
+    assert.equal(sizes.length, 1);
+    answers.push({ok: false, status: 403, text: 'Sign in to type here.'});
+    ui.typingBy('none');
+    await wait(5);
+    assert.equal(sizes.length, 2);
+    ui.size({cols: 100, rows: 30});
+    ui.typingBy('none');
+    await wait(5);
+    assert.equal(sizes.length, 2, 'a refused size (no sign-in) is not sent again until the next hello');
+  } finally { delete globalThis.fitSize; }
+});
+
 test('another page takes the typing: this one goes back to watching and says so; Let me type takes it back (ORCH-883)', () => {
   const turned = [];
   const ui = T({label: 'ORCH-1', onInput: async () => ({ok: true}), onTyping: (on, byOther) => turned.push([on, byOther])});

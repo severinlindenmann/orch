@@ -1827,8 +1827,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
     def _term_post(self, path: str):
         """POST /api/term/input {ticket, data, page?}, /api/term/size {ticket, cols, rows, page?} and /api/term/typing
         {ticket, page, on} (one page types at a time, ORCH-883; page: the id its stream's hello gave): the person's own dashboard
-        session (as /api/term/keys; the sign-in is the only check, R4.1a) and the typing setting on; only into a session a page
-        of this server watches now (termbridge)."""
+        session (as /api/term/keys; the sign-in is the only check, R4.1a) and, for keys and taking the typing, the typing
+        setting on (a size needs only the sign-in, ORCH-2461); only into a session a page of this server watches now
+        (termbridge)."""
         why = self._fence()
         if why:
             return self._send(403, why.encode(), "text/plain; charset=utf-8")
@@ -1862,7 +1863,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, RecursionError, OSError):
             return self._send(400, b"That request could not be read.", "text/plain; charset=utf-8")
-        off = path.endswith("/typing") and body.get("on") is False  # giving the typing back: always
+        # giving the typing back: always; the box size too (ORCH-2461): a size is no key, so a watching page of the
+        # signed-in person sizes the helper's screen also with typing off, and its lines no longer wrap at the pane
+        off = (path.endswith("/typing") and body.get("on") is False) or path.endswith("/size")
         root = self.root
 
         def may(plain: bool) -> str:
