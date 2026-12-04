@@ -53,4 +53,13 @@ def command(root: Path, cmd: str, sub: str | None = None, by: str | None = None)
         # an add-on's own stop (orch dashboard stop), unless the add-on checks it itself
         or (sub == "stop" and cmd in addons.active(root) and not _checks_own_stop(cmd))
     ):
-        require_change(root, by)
+        try:
+            require_change(root, by)
+        except Refused as e:
+            if cmd == "update" and "relay" in addons.active(root):
+                # ORCH-3016: another workspace's update request goes to orch, which updates by itself
+                raise Refused(
+                    f"{e} When another workspace asked for this update: "
+                    "orch relay update-request <message id> (orch updates by itself once it is allowed)."
+                ) from None
+            raise
