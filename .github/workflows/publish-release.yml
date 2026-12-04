@@ -1,0 +1,102 @@
+name: publish-release
+on:
+  push:
+    tags: ['publish-v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: publish
+      - name: Identify build and check tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("publish/Cargo.toml", "rb"))["package"]["version"])')
+          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "publish-v$version" ]; then
+            echo 'Publish tag must match publish/Cargo.toml; update the package version before tagging.' >&2
+            exit 1
+          fi
+          echo "ORCH_RELEASE=$(git rev-parse --short=8 HEAD)" >> "$GITHUB_ENV"
+          echo "PUBLISH_TAG=publish-v$version" >> "$GITHUB_ENV"
+      - name: Check version and build
+        working-directory: publish
+        run: |
+          cargo test --locked --test cli help_and_version_print_and_never_touch_the_data_folder
+          cargo build --locked --release
+          test "$(target/release/orch-publish --version)" = "orch-publish ${PUBLISH_TAG#publish-v} ($ORCH_RELEASE)"
+      - name: Package binary and deploy folder
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: sh relay/deploy/package-release.sh publish/target/release/orch-publish "$ARCH" "$PUBLISH_TAG" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: publish-release-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+  release:
+    # Manual branch runs validate packaging without publishing an unmerged release.
+    if: startsWith(github.ref, 'refs/tags/publish-v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: publish-release-*
+          path: dist
+      - name: Publish downloadable assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir assets
+          cp dist/publish-release-x86_64/* assets/
+          cp dist/publish-release-aarch64/orch-publish-linux-aarch64* assets/
+          gh release create "$TAG" assets/* --verify-tag --latest=false \
+            --title "orch publish ${TAG#publish-v}" \
+            --notes "Linux publish binaries and SHA-256 checksums. Download publish-deploy-$TAG.tar.gz for the deploy folder (install steps: docs/publish.md, Deploy). Each binary reports its source commit with --version."
+      # The tagged release above never changes. This one file on the fixed publish-latest release names the newest
+      # version and its checksums; servers read it as a plain download (no GitHub API call) in orch-server-update.
+      - name: Point the versions file at this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#publish-v}
+          sh relay/deploy/versions-file.sh publish "$version" "$(git rev-parse --short=8 HEAD)" assets > publish-latest.json
+          if gh release view publish-latest >/dev/null 2>&1; then
+            old=$(gh release download publish-latest --pattern publish-latest.json --output - 2>/dev/null | sed -n 's/^ *"version": *"\([0-9.]*\)",\{0,1\} *$/\1/p' | head -n 1)
+            if [ -n "$old" ] && [ "$(printf '%s\n%s\n' "$old" "$version" | sort -V | tail -n 1)" != "$version" ]; then
+              echo "publish-latest already names $old, newer than $version; left as it is."
+              exit 0
+            fi
+          else
+            gh release create publish-latest --target "$GITHUB_SHA" --latest=false --title "orch publish: newest version" \
+              --notes "publish-latest.json names the newest publish version and the SHA-256 of its Linux programs. The update command on a publish server (orch-server-update publish) reads it. The programs themselves are in the publish-vVERSION releases."
+          fi
+          gh release upload publish-latest publish-latest.json --clobber
