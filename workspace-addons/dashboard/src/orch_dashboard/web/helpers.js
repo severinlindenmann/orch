@@ -213,6 +213,18 @@
     return /^human:/.test(String(by || '')) && me && s.login && b === s.login ? me : b;
   }
 
+  /* ORCH-3006: a line the person viewing did themselves: stamped as the one acting from this page (state.me), or
+     under the computer's login (the terminal) while this page acts as the local person (no other browser profile).
+     Only on the live page: a shared copy has no state.me.
+     Both read "You", so a step done in the terminal and a move done here name the person the same way. */
+  function isOwnLine(by, st) {
+    const b = String(by || ''), s = st || {}, me = String(s.me || ''), login = String(s.login || '');
+    if (!/^human:/.test(b) || !me) return false;  // a shared copy (no "me") never says "You"
+    if (b === me) return true;
+    const local = 'human:' + ((s.people && s.people.me) || login);
+    return !!login && b === 'human:' + login && me === local;
+  }
+
   /* ORCH-1836: the owner field holds what was typed or the computer's login ("lume"); a page shows the person's name
      (state.who, the "You: ..." pick) for the login and for the placeholder "owner", any other owner as written. */
   function ownerName(owner, st) {
@@ -229,16 +241,16 @@
     return m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : (d => d + (d === 1 ? ' day' : ' days'))(Math.round(m / 1440));
   }
 
-  function historyWho(by, me) {
+  function historyWho(by, me, st) {
     const b = String(by || '');
-    if (me && b === me) return 'You';
+    if ((me && b === me) || isOwnLine(b, st)) return 'You';
     if (listedName(b)) return listedName(b);
     if (/^human:pr_[a-z0-9]{10}$/.test(b)) return 'Someone';  // a person id without the list (a shared copy)
     return titleCase(b.replace(/^(?:agent|human):/, '')) || 'Someone';
   }
   /* The history of a ticket as plain rows {entry, who, line, sentence}. Person actions on the status or fields become one
      sentence ("You asked for changes: <note>"); the "Change: <note>" task that went with it is folded into that sentence. */
-  function historyView(entries, checklist, me) {
+  function historyView(entries, checklist, me, st) {
     const list = dedupeHistory(entries, checklist), out = [];
     const noteFor = (entry) => {
       const at = Date.parse(entry && entry.at) || 0;
@@ -253,7 +265,7 @@
     for (const e of list) {
       const text = String((e && e.text) || '').trim(), by = String((e && e.by) || '');
       // a line stamped with a person (people list on) reads as that person's name; "You" stays "You"
-      const who = (me && by === me) ? 'You' : (listedName(e && e.person) || historyWho(by, me));
+      const who = (me && by === me) ? 'You' : (listedName(e && e.person) || historyWho(by, me, st));
       let sentence = null, m;
       if (by.startsWith('human:')) {
         if ((m = /^Asked for changes(?:: ([\s\S]*))?$/.exec(text))) {
@@ -1164,5 +1176,5 @@
     next.tickets = order.map(id => byId.get(id));
     return next;
   }
-  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needStoppedWord, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS};
+  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needStoppedWord, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS};
 });
