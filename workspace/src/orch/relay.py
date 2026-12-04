@@ -4351,11 +4351,13 @@ _PASSED_ON = re.compile(r"Passed on to (Chat|a ticket|[A-Z0-9]{2,4}-[1-9][0-9]{0
 
 def receipts(root: Path) -> dict:
     """{given: {<their message>: at}, got: {<our message>: {state, where, at}},
-    asked: {<ticket>/<workspace>: {message, question, at}}, declined: {<their task>: at}}."""
+    asked: {<ticket>/<workspace>: {message, question, at}}, declined: {<their task>: at},
+    read: {<workspace>: {id, at, read_at}}} (ORCH-3017: read up to our message `id`, sent `at`)."""
     data = net.read_json(root.joinpath(".orch", *RECEIPTS), {})
     data = data if isinstance(data, dict) else {}
     return {
-        k: data[k] if isinstance(data.get(k), dict) else {} for k in ("given", "got", "asked", "declined")
+        k: data[k] if isinstance(data.get(k), dict) else {}
+        for k in ("given", "got", "asked", "declined", "read")
     }
 
 
@@ -4531,6 +4533,8 @@ def _apply_receipt(root: Path, m: dict, e: dict) -> str:
     ticket the message was about. Its words are data (R3.2): only the fixed forms are taken, else Delivered.
     Passed on and Declined are never turned back into Delivered."""
     text = " ".join(clean_untrusted(str(m["body"].get("text") or ""), 80).split())
+    if text == READ:
+        return _apply_read(root, m, e)
     hit = _PASSED_ON.fullmatch(text)
     # Declined counts only for a task we handed over (ORCH-2189); for anything else it is just Delivered
     declined = text == DECLINED and e.get("type") in ("delegate", "start")
@@ -4567,6 +4571,45 @@ def _apply_receipt(root: Path, m: dict, e: dict) -> str:
                 by=tickets.SYSTEM,
             )
     return f"{who}: {label}"
+
+
+READ = "Read"  # ORCH-3017: their person read the conversation up to this message (relay-api.md "Receipts")
+
+
+def _apply_read(root: Path, m: dict, e: dict) -> str:
+    """Under relay.lock: the other workspace's person read our messages to it up to `e` (a read mark: it only
+    moves forward, by the time we sent the message). Shown on the messages, never a line on the ticket."""
+    at = str(e.get("at") or "")
+
+    def keep(data):
+        old = data["read"].get(m["from"])
+        if isinstance(old, dict) and len(str(old.get("at") or "")) == 20 and not _later(at, old["at"]):
+            return  # the mark only grows
+        data["read"][m["from"]] = {"id": e["id"], "at": at, "read_at": tickets.now()}
+
+    _receipts_edit(root, keep)
+    return f"{_shown_name(root, m['from'], 'the other workspace')}: {READ}"
+
+
+def read_by(root: Path, ws: str) -> str:
+    """When we sent the newest of our messages the other workspace's person has read ("" = none known)."""
+    rec = receipts(root)["read"].get(ws)
+    return str(rec.get("at") or "") if isinstance(rec, dict) else ""
+
+
+def tell_read(root: Path, ws: str, mid: str) -> None:
+    """ORCH-3017: our person read the conversation with workspace `ws` up to its message `mid`: its sender
+    hears it once, in one fixed line (`ack`, reply_to = that message, no content). A newer orch shows "Read"
+    on its messages; an older one reads the unknown line as Delivered. Never fails the read itself."""
+    try:
+        from orch import chat
+
+        body = {"text": READ, "update": {"kind": "ack"}, "general": True, "day": chat.day_key(root)}
+        _message(root, ws, "text", body, None, mid)
+    except Refused:
+        pass  # not connected, or a one-way pair: nothing to tell, nothing wrong
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        log_send_failure(root, "the note that a message was read", e)
 
 
 def _later(a, b) -> bool:

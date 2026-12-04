@@ -1300,6 +1300,12 @@ def _dm_read(root: Path, ws: str) -> dict:
     return {
         # the id of the last message the person has read ("" = none yet); absent in a file from before the mark
         **({"read": read[:40]} if isinstance(read, str) else {}),
+        # ORCH-3017: their newest message whose sender was told it was read
+        **(
+            {"told": told[:40]}
+            if isinstance(told := data.get("told") if isinstance(data, dict) else None, str)
+            else {}
+        ),
         "schema": "orch.chat-dm/1",
         "ws": ws,
         "messages": [m for m in rows if isinstance(m, dict)] if isinstance(rows, list) else [],
@@ -1388,6 +1394,7 @@ def dm_send(
             data["messages"].remove(old)
         data["messages"].append(entry)
         data["read"] = entry["id"]  # whoever writes has read what came before
+        tell = _dm_tell_read(data)
         _dm_write(root, ws, data)
     try:
         sent = relay.send_text(root, ws, text)
@@ -1396,6 +1403,7 @@ def dm_send(
             entry["state"] = "delivered"
     except Exception as exc:  # Once saved, return the message even if sending fails.
         entry.update(state="failed", error=relay.clean_untrusted(str(exc), 200))
+    _dm_read_told(root, ws, tell)
     with contextlib.suppress(Exception):
         with tickets._locked(root, "chat"):
             data = _dm_read(root, ws)
@@ -1444,7 +1452,7 @@ def dm_conversation(root: Path, ws: str, by: str | None = None) -> dict:
             ):
                 known["text"] = e["text"]  # imported before the whole text was kept
             # detail: which ticket and helper run took it (ORCH-2552); wrote: person or helper (ORCH-2458)
-            for k in ("status", "note", "wrote", "detail"):
+            for k in ("status", "note", "wrote", "detail", "answer", "reply_to"):
                 if k in e and not (k == "status" and known.get("state") == "failed"):
                     known[k] = e[k]
             continue
@@ -1460,16 +1468,51 @@ def dm_conversation(root: Path, ws: str, by: str | None = None) -> dict:
     return {**data, "messages": rows[-500:]}
 
 
+def _dm_tell_read(data: dict) -> str | None:
+    """ORCH-3017: the newest message of the other workspace's at or before the person's read mark, when its
+    sender has not heard yet that it was read (the caller saves `told` and sends one Read line). A shown
+    status note is no message of theirs to mark."""
+    rows = data["messages"]
+    mark = data.get("read") or ""
+    at = next((i for i, m in enumerate(rows) if m.get("id") == mark), -1) if mark else -1
+    newest = next(
+        (
+            m["id"]
+            for m in reversed(rows[: at + 1])
+            if m.get("by") == data["ws"]
+            and not m.get("update")
+            and isinstance(m.get("id"), str)
+            and re.fullmatch(r"m_[a-z0-9]{16}", m["id"])
+        ),
+        None,
+    )
+    if newest is None or newest == data.get("told"):
+        return None
+    data["told"] = newest
+    return newest
+
+
+def _dm_read_told(root: Path, ws: str, mid: str | None) -> None:
+    if mid:
+        relay.tell_read(root, ws, mid)
+
+
 def dm_mark_read(root: Path, ws: str, by: str | None = None) -> dict:
-    """The person opened the conversation with this workspace: its unread count starts again from here."""
+    """The person opened the conversation with this workspace: its unread count starts again from here, and
+    the other workspace hears once that its messages up to here were read (ORCH-3017)."""
     _dm_person(by)
     _dm_contact(root, ws, by)
+    tell = None
     with tickets._locked(root, "chat"):
         data = _dm_read(root, ws)
         last = next((m["id"] for m in reversed(data["messages"]) if isinstance(m.get("id"), str)), "")
-        if data.get("read") != last and (last or _dm_path(root, ws).exists()):
+        moved = data.get("read") != last and bool(last or _dm_path(root, ws).exists())
+        if moved:
             data["read"] = last
+        tell = _dm_tell_read(data)
+        if moved or tell:
             _dm_write(root, ws, data)
+    _dm_read_told(root, ws, tell)
     return {"workspace": ws, "read": last}
 
 
@@ -1588,6 +1631,15 @@ def _dm_sync_contacts(root: Path, peers: list[dict], wait: float = 5.0) -> None:
                     "state": "delivered",
                     # ORCH-2458: who wrote it, when the text says so (a person's long text stays as written)
                     **({"wrote": who} if not note and (who := relay_view.wrote(body)) else {}),
+                    # ORCH-3017: a status note is never marked read; a reply names what it answers
+                    **({"update": True} if note else {}),
+                    **(
+                        {"reply_to": rto}
+                        if not note
+                        and isinstance(rto := msg.get("reply_to"), str)
+                        and re.fullmatch(r"m_[a-z0-9]{16}", rto)
+                        else {}
+                    ),
                 }
             )
             ids[ws].add(mid)
