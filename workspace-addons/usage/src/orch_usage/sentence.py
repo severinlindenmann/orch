@@ -38,6 +38,7 @@ APPLY, DROP = "Apply", "Drop"
 # the rule changes a sentence may make; adding or removing accounts, keys and switching stay clicks on the page
 VERBS = ("limit", "period", "order", "on", "off", "end", "for", "model", "together")
 MAX_CHANGES = 6
+_FACTS, _FACT_LEN = 4, 200  # orch ask --fact: at most 4 lines of 200 characters
 KEEP = 50
 OPEN = ("asked", "applying")
 STUCK_MINUTES = 10  # an Apply that was cut off (the computer stopped) is said on the ticket, never redone
@@ -235,10 +236,51 @@ def preview(root: Path, changes: list[tuple[str, str]]) -> dict:
     return {"ids": ids + named, "now": now, "after": then}
 
 
+def _cut(text: str, n: int) -> str:
+    """At most n characters, cut at a word (ORCH-3055: never mid-word), with … when cut."""
+    text = " ".join(text.split())
+    if len(text) <= n:
+        return text
+    head = text[: n - 1]
+    if " " in head and not text[n - 1].isspace():
+        head = head.rsplit(" ", 1)[0]
+    return head.rstrip(" ,;:.-") + "…"
+
+
+def _pair(now: str, after: str) -> str:
+    """One account, now and after on one line: "lindenmann: 98% per week → 85% per week." Parts both lines
+    share (on, place 2) are left out, so the line says only what Apply changes."""
+    label, sep, rest = now.partition(": ")
+    a_label, a_sep, a_rest = after.partition(": ")
+    if not sep or not a_sep or label != a_label:
+        return f"{now.rstrip('.')} → {after}"
+    old, new = rest.rstrip(".").split(", "), a_rest.rstrip(".").split(", ")
+    if len(old) == len(new) and old != new:  # the same parts: only the ones that change
+        old, new = zip(*[(o, n) for o, n in zip(old, new, strict=True) if o != n], strict=True)
+        return f"{label}: {', '.join(old)} → {', '.join(new)}."
+    while len(old) > 1 and len(new) > 1 and old[0] == new[0]:
+        old, new = old[1:], new[1:]
+    while len(old) > 1 and len(new) > 1 and old[-1] == new[-1]:
+        old, new = old[:-1], new[:-1]
+    return f"{label}: {', '.join(old)} → {', '.join(new)}."
+
+
+def _facts(now: list[str], after: list[str]) -> list[str]:
+    """The card's "What matters" lines (at most four of 200 characters). One or two accounts: a Now and an
+    After line each. More: one line per account with now and after; past four accounts, two or more share
+    a line, so every account's change stays on the card (ORCH-3055: three accounts hid every After line)."""
+    if len(now) * 2 <= _FACTS:
+        return [_cut(f"Now: {x}", _FACT_LEN) for x in now] + [_cut(f"After: {x}", _FACT_LEN) for x in after]
+    pairs = [_pair(a, b) for a, b in zip(now, after, strict=False)]
+    per = -(-len(pairs) // _FACTS)  # accounts per line, rounded up
+    lines = [" ".join(pairs[i : i + per]) for i in range(0, len(pairs), per)]
+    if any(len(x) > _FACT_LEN for x in lines):  # a cut line would hide what Apply does
+        raise Refused("This changes too many accounts to show on one card. Make two cards.")
+    return lines
+
+
 def _question(said: str, after: list[str]) -> str:
-    short = " ".join(said.split())
-    if len(short) > 80:
-        short = short[:79].rstrip() + "…"
+    short = _cut(said, 80)
     n = len(after)
     return f'Change the Usage rule{"s" if n > 1 else ""} as you said ("{short}")?'
 
@@ -258,6 +300,7 @@ def propose(
     said = " ".join(str(said or "").split())
     if not said:
         raise Refused('Give the words the person said: --said "<their words>".')
+    tickets.no_secret(root, said, "sentence")  # before anything: the words are kept with the card (ORCH-3055)
     pairs = [_by_id(root, *parse_change(c)) for c in changes]
     for verb, target in pairs:
         pct = re.fullmatch(r"[^:]+:[^:]+:(\d+(?:\.\d+)?)%(?::.*)?", target) if verb == "limit" else None
@@ -271,11 +314,7 @@ def propose(
     t = tickets.load(root, card_ticket(root, ticket))
     at = at or datetime.now(UTC)
     pid = "p_" + secrets.token_hex(4)
-    facts = [f"Now: {x}" for x in view["now"]] + [f"After: {x}" for x in view["after"]]
-    if (
-        len(facts) > 4
-    ):  # the card holds four lines: one line now and one after per account, the rest summed up
-        facts = facts[:3] + [f"And {len(facts) - 3} more lines: see the ticket's history after you answer."]
+    facts = _facts(view["now"], view["after"])
     _t, q = tickets.ask(
         root,
         t["id"],
@@ -285,7 +324,7 @@ def propose(
         by,
         kind=KIND,
         action=json.dumps({"proposal": pid, "hash": _hash(root, view["ids"])[:16]}),
-        facts=[f[:200] for f in facts],
+        facts=facts,
         said=message,
     )
     with _locked(root):

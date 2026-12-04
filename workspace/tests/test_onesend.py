@@ -739,3 +739,51 @@ def test_a_changed_device_key_is_still_not_taken_by_itself(proj, run, conn, new_
     relay.inbox(proj)
     assert _qstate(proj, tid).get("answer") is None
     assert _owner_states(conn, req["id"])[-1]["state"]["reason"] == onesend.CHECK_FAILED
+
+
+def test_a_decision_first_card_carries_its_lines_to_the_phone_as_details(proj, run, conn, new_ticket):  # noqa: F811
+    """ORCH-3055: the phone's request card shows summary and details only; a Usage rule card's Now / After
+    lines (the "What matters" lines) must reach it, or the person applies a rule blind."""
+    _serve(proj, conn, run, "fanout")
+    assert run("config", "set", "workflow.decision_first", "on", "--by", "agent:x")[0] == 0
+    tid = new_ticket("Usage rules")
+    n = len(conn.sent)
+    facts = ["--fact", "first: 85% per week → 50% per week.", "--fact", "second: place 2 → place 3."]
+    q = [
+        "Change the Usage rules as you said?",
+        "--option",
+        "Apply",
+        "--option",
+        "Drop",
+        "--recommend",
+        "Apply",
+    ]
+    rc, out, _ = run("ask", tid, *q, "--if-wait", "Nothing changes.", *facts)
+    assert rc == 0, out
+    (req,) = [m for m in conn.sent[n:] if m.get("kind") == "request"]
+    assert req["details"].splitlines() == [
+        "If you wait: Nothing changes.",
+        "first: 85% per week → 50% per week.",
+        "second: place 2 → place 3.",
+    ]
+
+
+def test_a_question_without_decision_first_has_no_extra_details(proj, run, conn, new_ticket):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    tid = new_ticket("Plan")
+    n = len(conn.sent)
+    run(
+        "ask",
+        tid,
+        "Ship it today?",
+        "--option",
+        "Yes",
+        "--option",
+        "No",
+        "--recommend",
+        "Yes",
+        "--fact",
+        "Tests pass.",
+    )
+    (req,) = [m for m in conn.sent[n:] if m.get("kind") == "request"]
+    assert "details" not in req
