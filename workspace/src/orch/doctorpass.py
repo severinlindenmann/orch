@@ -28,8 +28,8 @@ system. A job that moved from a hand-made script into an add-on (R4.6) keeps its
 
 Repeats are always checked: a repeat (any add-on's ticket data that carries a planned next run,
 ext.<add-on>.next_run) whose next_run is more than max(late_min, one interval, at most a day) in the past
-has stopped. Accounts are checked only with a command: it prints JSON, never text for people, either
-orch's own shape
+has stopped; while `orch pause` is on none counts as stopped (ORCH-2404). Accounts are checked only
+with a command: it prints JSON, never text for people, either orch's own shape
 {"accounts": [{"week_pct": 97, "week_resets_at": "<ISO time>"}]} or the switcher shape (usage.sevenDay.pct);
 one ticket when every account that has a reading is at cap_pct or more of its week.
 
@@ -255,7 +255,7 @@ def drop_forks(rows: list[str]) -> list[str]:
 class Probes:
     """What the checks read from the machine. Tests pass `sim` ({"disk_free_gb", "load", "http": {url: code},
     "procs": [command lines], "addons": {add-on: runs}, "launch_agents": {label: bool}, "logins": [rows],
-    "repeats": [tickets], "accounts": <the command's JSON>}) instead."""
+    "repeats": [tickets], "paused": bool, "accounts": <the command's JSON>}) instead."""
 
     def __init__(self, root: Path, sim: dict | None = None, now: datetime | None = None):
         self.root = Path(root)
@@ -345,6 +345,14 @@ class Probes:
             return [t for t in tickets.list_all(self.root) if _sched(t)]
         except (Refused, OSError):
             return []
+
+    def paused(self) -> bool:
+        """`orch pause` is on in this workspace: automation starts nothing, repeats included."""
+        if self._has("paused"):
+            return bool(self.sim["paused"])
+        from orch import brake
+
+        return brake.paused(self.root) is not None
 
     def accounts(self, command: list[str]):
         """The account command's JSON, or None when it cannot be read now (then nothing is known)."""
@@ -577,7 +585,8 @@ def checks(cfg: dict, p: Probes, mem: dict) -> list[dict]:
             )
 
     late_min = (cfg.get("repeats") or {}).get("late_min", LATE_MIN)
-    for r in overdue_repeats(p.repeats(), p.now, late_min, p.root):
+    # ORCH-2404: while `orch pause` is on no repeat runs, on purpose: none of them has stopped
+    for r in [] if p.paused() else overdue_repeats(p.repeats(), p.now, late_min, p.root):
         last_s = f"It last ran {_utc(r['last'])}." if r["last"] else "It has not run yet."
         add(
             f"repeat-{r['ticket']}",

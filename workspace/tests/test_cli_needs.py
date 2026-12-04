@@ -66,3 +66,21 @@ def test_needs_reads_each_listed_ticket_file_once(proj, run, new_ticket, monkeyp
     assert sorted(read) == sorted(asked) and quiet not in read
     keys = {tid: tickets.load(proj, tid)["key"] for tid in asked}
     assert all(f"  {key} " in out for key in keys.values())  # still named by the key a person reads
+
+
+def test_counts_says_ready_tickets_wait_while_the_dispatcher_is_off(proj, run):
+    """ORCH-2967: `orch counts` said "no helper running right now" next to ~30 Ready tickets and never said
+    why none started: the dispatcher, the only automatic starter for Ready tickets, was off."""
+    from orch import config
+
+    run("init")
+    tid = _ticket(run)
+    _ticket(run, "Kept for later")  # Backlog: never started by itself, so not named
+    assert run("ticket", "status", tid, "ready")[0] == 0
+    out = run("counts")[1]
+    assert (
+        "Not started: 2 (1 in Ready; the dispatcher is off: tickets start only when someone starts them, "
+        "or turn it on: orch config set workflow.dispatcher on)" in out
+    )
+    config.set_dispatcher(proj, True, "human:test")
+    assert "Not started: 2\n" in run("counts")[1]

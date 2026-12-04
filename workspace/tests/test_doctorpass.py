@@ -673,6 +673,22 @@ def test_the_pass_reads_repeats_from_the_real_tickets(ws):
     assert doctorpass.checks(doctorpass.setup(ws), doctorpass.Probes(ws, FINE, later), {}) == []
 
 
+def test_no_repeat_counts_as_stopped_while_automation_is_paused(ws):
+    """ORCH-2404: while `orch pause` was on (28 Nov - 2 Dec, several hours each time) no repeat ran, as the
+    pause says, and every pass called each repeat stopped and opened "Repeat stopped" tickets. The pause is
+    the cause and the person set it: no repeat counts as stopped while it is on, and the check comes back
+    after `orch resume`."""
+    from orch import brake
+
+    rows = [_rep("t_b", "2026-11-17T11:00:00Z", "2026-11-17T10:45:00Z")]
+    brake.pause(ws, "human:owner")
+    res = doctorpass.run_pass(ws, sim={**FINE, "repeats": rows}, cleanup=False, now=NOW)
+    assert res["problems"] == [] and _titles(ws) == []
+    brake.resume(ws, "human:owner")
+    res = doctorpass.run_pass(ws, sim={**FINE, "repeats": rows}, cleanup=False, now=NOW)
+    assert res["problems"] == ["repeat-t_b"]
+
+
 def test_late_min_comes_from_the_setup(ws):
     doctorpass.save_setup(ws, {**SETUP, "repeats": {"late_min": 120}})
     rows = [_rep("t_b", "2026-11-17T11:00:00Z", "2026-11-17T10:45:00Z")]  # 1 h late < 2 h
