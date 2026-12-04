@@ -155,17 +155,30 @@ test('ORCH-1108: a stuck card has only its own buttons (Remind, Start fresh) and
   assert.equal(decided.length, 1, 'no Looks good by key either');
 });
 
-test('ORCH-2431: with notNow a card of a ticket has "Not now" in its foot; the page gets the card', () => {
-  const asked = [];
+test('ORCH-3005: one Later; with laterDays its times sit under it (Later today first) and no Not now on the card', async () => {
+  const picked = [];
   const cards = [check('a', {ticket:'ORCH-8', ticketId:'t_abc124'}), check('b', {ticket:'ORCH-9', ticketId:'t_abc125'})];
-  const {host} = deck(cards, {notNow:it => it.id === 'a' ? item => asked.push(item.id) : null});
-  const now = host.querySelectorAll('.swipe-not-now').filter(b => !b.closest('.swipe-card').className.includes('under'));
-  assert.equal(now.length, 1, 'one on the card on screen');
-  assert.equal(now[0].textContent, 'Not now');
-  (now[0].listeners.click || []).forEach(f => f({preventDefault() {}, stopPropagation() {}}));
-  assert.deepEqual(asked, ['a']);
-  assert.equal(deck(cards).host.querySelectorAll('.swipe-not-now').length, 0, 'no notNow: no button');
-  assert.equal(deck(cards, {notNow:() => null}).host.querySelectorAll('.swipe-not-now').length, 0, 'the page says no: no button');
+  const days = it => it.id === 'a' ? [{label:'Tomorrow', onPick:x => picked.push(['Tomorrow', x.id])}, {label:'In a week', onPick:x => picked.push(['In a week', x.id])}] : null;
+  const {host, d} = deck(cards, {laterDays:days});
+  assert.equal(host.querySelectorAll('.swipe-not-now').length, 0, 'no Not now button');
+  const pick = host.querySelector('.swipe-later-pick'), plain = host.querySelector('button.swipe-later');
+  assert.equal(pick.hidden, false, 'the card with days shows Later with its times');
+  assert.equal(plain.hidden, true, 'and not the plain Later: one Later at a time');
+  assert.deepEqual(pick.querySelectorAll('.menu-item').map(b => b.textContent), ['Later today', 'Tomorrow', 'In a week']);
+  pick.querySelectorAll('.menu-item')[1].click();
+  await wait(160);
+  assert.deepEqual(picked, [['Tomorrow', 'a']], 'the page gets the card and the day');
+  assert.equal(d.items[d.index].id, 'b', 'the card goes to the back of the list');
+  assert.equal(pick.hidden, true, 'a card without days has the plain Later');
+  assert.equal(plain.hidden, false);
+  assert.equal(deck(cards).host.querySelector('.swipe-later-pick').hidden, true, 'no laterDays: the plain Later only');
+  let stopped = 0;
+  (pick.listeners.keydown || []).forEach(f => f({key:' ', stopPropagation() { stopped++; }}));
+  assert.equal(stopped, 1, 'Space on Later opens it and never reaches the deck');
+  const kept = deck(cards, {laterDays:it => [{label:'Pick a day', keep:true, onPick:x => picked.push(['Pick', x.id])}]});
+  kept.host.querySelector('.swipe-later-pick').querySelectorAll('.menu-item')[1].click();
+  await wait(160);
+  assert.equal(kept.d.items[kept.d.index].id, 'a', 'keep: the card stays while the page asks for the day');
 });
 
 // FX-05 (owner, 28 Nov): Home and Tickets show the red "!" pill "Stuck"; the Review card and list showed a pause mark

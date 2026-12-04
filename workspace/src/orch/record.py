@@ -3009,6 +3009,7 @@ _SCHEMA = {
                                                     "too_short",
                                                     "switched_off",
                                                     "agent_command",
+                                                    "other_ticket",
                                                 ]
                                             },
                                         },
@@ -3046,6 +3047,8 @@ _SCHEMA = {
                                                     "profile.get_disable",
                                                     "profile.agents_enable",
                                                     "profile.agents_disable",
+                                                    "profile.ticket_add",
+                                                    "profile.ticket_remove",
                                                 ]
                                             },
                                             "profile": {"$ref": "#/$defs/name"},

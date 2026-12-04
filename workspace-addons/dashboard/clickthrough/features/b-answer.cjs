@@ -19,7 +19,9 @@ module.exports = {
     await act('ticket.patch', () => page.getByRole('menuitemradio', { name: 'Review', exact: true }).click());
 
     await open('#review');
-    await page.getByRole('button', { name: 'Later' }).click();  // the question card comes first; this is the Check card
+    // the question card comes first; Later on it opens its times (ORCH-3005): Later today puts it at the back, then the Check card
+    await page.locator('.swipe-later-pick:not([hidden]) > summary').click();
+    await page.getByRole('menuitem', { name: 'Later today' }).click();
     await page.getByText(/Everything you asked for is done and tested\.|The helper says this is ready for your check\./).first().waitFor();  // R6 A (ORCH-2316)
     await act('review.answer', () => page.getByRole('button', { name: 'Close it' }).click());
     await open(hash);

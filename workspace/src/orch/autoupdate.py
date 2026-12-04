@@ -24,6 +24,10 @@ ever stopped for it:
     on, and it tries the same again an hour later;
   - Home says so when orch is many changes behind or has waited long (note(): state "behind").
 
+Another workspace may ask for an update over the relay (ORCH-3016, orch.updaterequest): a request the
+person allowed (their Always for that workspace, or Update now on the card) is carried out here the same way,
+also when the setting is off, and the sender gets the old and new version back. A helper never runs it.
+
 Machine-wide, in the orch home: one install serves every workspace. Files: auto-update.json (the setting),
 auto-update-state.json (next check, the update under way), auto-update-note.json (the note for Home)."""
 
@@ -288,7 +292,9 @@ def start_hold(now: float | None = None) -> str | None:
     HOLD_MAX; a hold nobody renewed ends by itself). For runs_live.auto_hold; a person's start never waits."""
     until = _read("auto-update-state.json").get("hold_until")
     now = time.time() if now is None else now
-    if not isinstance(until, (int, float)) or not now < until <= now + HOLD_STALE or not enabled():
+    if not isinstance(until, (int, float)) or not now < until <= now + HOLD_STALE:
+        return None
+    if not enabled() and not _asked():
         return None
     return "orch updates itself as soon as the helpers at work have finished"
 
@@ -355,8 +361,8 @@ def _settle(root: Path, st: dict, now: float) -> str:
         return "updating"  # Windows: the finisher renames the tool environment after the runner exited
     have = updateinfo.installed()
     ok = bool(have["sha"]) and have["sha"] != a.get("from_sha")
+    to = updateinfo.label(have["release"], have["sha"], a.get("ref") or "main") if ok else None
     if ok:
-        to = updateinfo.label(have["release"], have["sha"], a.get("ref") or "main")
         _write(
             "auto-update-note.json",
             {
@@ -386,6 +392,12 @@ def _settle(root: Path, st: dict, now: float) -> str:
             st.update(next=now + BRANCH_CHECK_EVERY, failed_sha=a.get("to_sha"))
         else:
             st.update(next=now + RETRY_FAILED)
+    if a.get("requests"):  # asked by another workspace (ORCH-3016): it gets the outcome
+        from orch import updaterequest
+
+        reason = None if ok else _read("auto-update-note.json").get("reason")
+        text = updaterequest.result_text(ok, a.get("from"), to, reason, since=at)
+        updaterequest.finish(a["requests"], text, "updated" if ok else "failed")
     st.pop("attempt", None)
     st.pop("behind", None)  # the next look says again what waits
     updateinfo.forget()
@@ -412,13 +424,20 @@ def tick(
         if out != "updating":
             _write("auto-update-state.json", st)
         return out
-    if not enabled():
+    reqs = [r["id"] for r in _requests(now)]  # allowed update requests of other workspaces (ORCH-3016)
+    if not enabled() and not reqs:
         return "off"
-    nxt = st.get("next")
+    nxt = st.get("req_next") if reqs else st.get("next")
     if isinstance(nxt, (int, float)) and now < nxt:
         return "later"
     info = updateinfo.info(use_cache=False)
     if info.get("update_available") is not True or not info.get("newest"):
+        if reqs and info.get("newest"):  # nothing to install: the senders hear so
+            from orch import updaterequest
+
+            label = (info.get("installed") or {}).get("label") or info["newest"].get("label")
+            updaterequest.finish(reqs, f"Already up to date: {label}. Nothing to update.", "current")
+        st["req_next"] = now + RETRY_BUSY
         st["next"] = now + _every()
         st.pop("hold_until", None)
         if info.get("newest"):  # current. A look that got no answer (offline) keeps the wait it counted
@@ -426,7 +445,7 @@ def tick(
             st.pop("behind", None)
         _write("auto-update-state.json", st)
         return "current" if info.get("newest") else "unknown"
-    if st.get("failed_sha") and info["newest"].get("sha") == st["failed_sha"]:
+    if not reqs and st.get("failed_sha") and info["newest"].get("sha") == st["failed_sha"]:
         st["next"] = now + _every()  # this commit failed before: wait for a newer one
         st.pop("hold_until", None)
         _write("auto-update-state.json", st)
@@ -449,7 +468,7 @@ def tick(
     else:
         st.pop("hold_until", None)
     if why:
-        st["next"] = now + (HOLD_LOOK if held else RETRY_BUSY)
+        st["next"] = st["req_next"] = now + (HOLD_LOOK if held else RETRY_BUSY)
         _keep_behind(st, info, now, why)
         _write("auto-update-state.json", st)
         return f"waiting: {why}"
@@ -459,7 +478,7 @@ def tick(
             st = _read("auto-update-state.json")
             if st.get("attempt"):
                 return "updating"
-            for k in ("busy_since", "hold_until", "behind"):
+            for k in ("busy_since", "hold_until", "behind", "req_next"):
                 st.pop(k, None)
             have, newest = info["installed"], info["newest"]
             st["attempt"] = {
@@ -472,6 +491,8 @@ def tick(
                 "ref": _ref(),
                 "changes": list(info.get("changes") or [])[:6],
             }
+            if reqs:
+                st["attempt"]["requests"] = reqs
             _write("auto-update-state.json", st)
             try:
                 st["attempt"]["pid"] = int(start())
@@ -490,6 +511,13 @@ def tick(
                         "reason": "the update could not be started",
                     },
                 )
+                if reqs:
+                    from orch import updaterequest
+
+                    text = updaterequest.result_text(
+                        False, have.get("label"), None, "the update could not be started"
+                    )
+                    updaterequest.finish(reqs, text, "failed")
                 return "failed"
             _write("auto-update-state.json", st)
     except Exception:  # noqa: BLE001 - the lock timed out: not quiet
@@ -498,6 +526,25 @@ def tick(
         _write("auto-update-state.json", st)
         return "waiting: orch is restarting its services"
     return "started"
+
+
+def _asked() -> bool:
+    try:
+        from orch import updaterequest
+
+        return updaterequest.waiting()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _requests(now: float) -> list[dict]:
+    """Update requests of other workspaces that may run now (orch.updaterequest); never breaks the look."""
+    try:
+        from orch import updaterequest
+
+        return updaterequest.wanted(now)
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _ref() -> str:

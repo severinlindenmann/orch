@@ -217,6 +217,7 @@ func selftest() -> Int32 {
         if healthURL(u)?.absoluteString != want { failed += 1; print("FAIL healthURL(\(u))") }
     }
     failed += transcribeSelftest()
+    failed += recordSelftest()
     print(failed == 0 ? "selftest passed" : "selftest FAILED: \(failed)")
     return failed == 0 ? 0 : 1
 }
@@ -735,6 +736,12 @@ final class Watcher {
     }
 
     func start() {
+        // A crash left a recording open: list it as stopped (ORCH-3028). Found now, before a new recording can
+        // start; closed off the main thread, as reading a long track takes a moment.
+        let open = leftOpenRecordings(home: home.url)
+        if !open.isEmpty {
+            DispatchQueue.global(qos: .utility).async { [home, keys] in closeLeftOpen(home: home.url, keys: keys, ids: open) }
+        }
         tick()
         Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.tick() }
     }

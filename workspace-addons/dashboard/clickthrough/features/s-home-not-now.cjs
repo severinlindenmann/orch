@@ -1,8 +1,8 @@
-// "Not now" on a question parks its ticket (ORCH-2431). Since O-01 D (28 Nov) the question card and its Not now are on
-// Review only; the question leaves Review and the Needs you number; Home lists the ticket under Parked with the
+// Parking a question (ORCH-2431). Since O-01 D (28 Nov) the question card is on Review only, and since ORCH-3005 its
+// one Later holds the times that park it ("When I bring it back" here); the question leaves Review and the Needs you number; Home lists the ticket under Parked with the
 // reason; Bring back returns the question. All of it survives a reload.
 module.exports = {
-  name: 'Not now on Review parks a question, Home lists it, Bring back returns it',
+  name: 'Later on Review parks a question, Home lists it, Bring back returns it',
   covers: ['page:home', 'page:review', 'ticket.patch'],
   async run({ page, open, reload, act, must, orch, orchAsPerson, until }) {
     // every other open question is answered or taken back first, so ours is Home's first card with its buttons
@@ -24,10 +24,11 @@ module.exports = {
     await open('#review?card=' + encodeURIComponent('core:q:' + tid + ':q1'));
     const card = page.locator('[data-key="review-host"] article.swipe-card:not(.under):not(.under2)').first();
     await card.getByText('Did the notebook kit work on your notebook?').waitFor({ timeout: 15000 });
-    await page.locator('[data-key="review-host"]').getByRole('button', { name: 'Not now' }).first().click();
-    const dlg = page.locator('dialog[open]');
-    await dlg.getByText('Bring it back when?').waitFor();
-    await act('ticket.patch', () => dlg.getByRole('button', { name: 'When I bring it back' }).click());
+    // ORCH-3005: one Later on the card; its times park the ticket (no second "Not now" button on Review)
+    const host = page.locator('[data-key="review-host"]');
+    must(!(await host.getByRole('button', { name: 'Not now', exact: true }).count()), 'Review still shows a Not now button beside Later');
+    await host.locator('.swipe-later-pick:not([hidden]) > summary').click();
+    await act('ticket.patch', () => host.locator('.swipe-later-pick').getByRole('menuitem', { name: 'When I bring it back' }).click());
     await until(s => !asks(s) && parked(s), 'the question off the needs list and the ticket in the parked list');
     await open('#home');
     await reload();

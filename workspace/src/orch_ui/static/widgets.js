@@ -293,7 +293,9 @@ UI.table=(cols,rows,o)=>{o=o||{};const wrap=el('div','table-wrap'),table=el('tab
 /* Swipe review deck (draft 15 Nov, revised after the Codex challenge): UI.swipeDeck(host, items, o)
    o: {mode:'phone'|'desk', start, picked:{itemId:'C'}, voice (false: text only, no mic or clips), answered:{itemId:{verdict,note}}, later:[ids], pins:{itemId:[pin]}, quiet, transcript, onDecide(item, verdict, note), attach (UI.composer options: accept, maxFiles, maxBytes, voice; the comment sheet takes screenshots, files and a voice note, note.changes.files), onNote(item, text, files)->Promise<{ok,error?}> (adds "Add note" to the Comment sheet: words saved, card stays, no verdict), onUndo(item), onChange(),
        canUndo(item) (false once the answer is saved for good: Undo is then not offered, ORCH-183),
-       listTitle (the list's heading and the phone's list button, default "All cards"; Review says "Needs you", ORCH-2316)}
+       listTitle (the list's heading and the phone's list button, default "All cards"; Review says "Needs you", ORCH-2316),
+       laterDays (item -> [{label, onPick(item), keep}] or null; ORCH-3005: Later opens Later today and these days, the page puts
+       the ticket off until the day picked; no other put-off button on the card)}
    item.files: [{label, type:'img'|'page'|'file', src}] the result's own files (a Check card), as tiles that open them
    item.oneTap (ORCH-1847, a plain reversible question orch marks one_tap): tapping (or Enter on) a named answer answers
        it at once, as on Home; no Use button; Comment, None of these, Later and Undo stay. A deck of one card drops its
@@ -390,10 +392,21 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const mk=(cls,icon,label,key,fn)=>{const r=el('span','ring');if(icon)r.append(ic(icon,18));const l=el('span','act-label'),w=el('span','act-word',label);l.append(w);if(key)l.append(el('kbd','',key));const b=btn('swipe-act '+cls,icon?[r,l]:[l]);b.onclick=fn;return b};
  const noBtn=mk('no','x',"Don't do",'←',()=>fly('no')),talkBtn=mk('talk',o.voice?'mic':'comment','Comment','↓',()=>fly('talk')),okBtn=mk('ok','check','Looks good','→',()=>fly('ok'));
  const laterBtn=btn('btn ghost sm swipe-later',['Later']);laterBtn.append(el('kbd','','↑'));laterBtn.onclick=()=>fly('later');
+ /* ORCH-3005 (docs/wording.md: one Later, the choices under it are times only): when o.laterDays(item) gives days for a
+    card (a ticket's own question, ORCH-2431), Later opens its times: Later today (the card goes to the back, as ↑ does),
+    then each time the page gives ({label, onPick(item), keep}: the page puts the ticket off until then; keep: the page
+    asks first, the card stays). No other put-off button. */
+ const laterPick=el('details','dropdown swipe-later swipe-later-pick'),laterSum=el('summary','btn ghost sm','Later'),laterMenu=el('div','menu');laterPick.hidden=true;
+ laterSum.append(el('kbd','','↑'));laterSum.setAttribute('aria-haspopup','menu');laterSum.dataset.key='later';laterMenu.setAttribute('role','menu');laterPick.append(laterSum,laterMenu);
+ laterPick.addEventListener('pointerdown',e=>e.stopPropagation());laterPick.addEventListener('keydown',e=>{if(e.key==='Escape'&&laterPick.open){e.stopPropagation();laterPick.open=false;laterSum.focus()}else if(e.key===' '||e.key==='Enter')e.stopPropagation()});/* Space and Enter open it and pick in it, never the deck's keys */
+ const laterDaysOf=it=>{const d=it&&typeof o.laterDays==='function'?o.laterDays(it):null;return Array.isArray(d)?d.filter(x=>x&&x.label&&typeof x.onPick==='function'):[]};
+ const laterItem=(label,key,fn)=>{const b=el('button','menu-item',label);b.type='button';b.setAttribute('role','menuitem');b.dataset.key=key;b.onclick=e=>{e.stopPropagation();laterPick.open=false;fn()};return b};
+ const syncLater=it=>{const days=laterDaysOf(it);laterPick.hidden=!days.length;laterBtn.hidden=!!days.length;if(!days.length){laterPick.open=false;return}
+  laterMenu.replaceChildren(laterItem('Later today','later-today',()=>fly('later')),...days.map((d,i)=>laterItem(d.label,'later-day-'+i,()=>{const x=items[idx];if(x!==it)return;d.onPick(it);if(!d.keep)fly('later')})))};
  const ownRow=el('div','swipe-own');ownRow.hidden=true;
  /* the line that says what an answer does is part of the pinned bar, so the bar never hides it (ORCH-477) */
  const thenEl=el('p','swipe-then swipe-bar-then');thenEl.hidden=true;
- const laterRow=el('div','swipe-later-row swipe-acts-row'),answersEl=el('div','swipe-answers');answersEl.append(talkBtn,noBtn,okBtn,ownRow);laterRow.append(laterBtn,answersEl);acts.append(thenEl,laterRow);
+ const laterRow=el('div','swipe-later-row swipe-acts-row'),answersEl=el('div','swipe-answers');answersEl.append(talkBtn,noBtn,okBtn,ownRow);laterRow.append(laterBtn,laterPick,answersEl);acts.append(thenEl,laterRow);
  host.replaceChildren(top,stage,acts,live);
  /* words */
  const isOpt=it=>!!(it&&it.preview&&it.preview.type==='options');
@@ -475,7 +488,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const words=it=>{const d=it&&drafts[it.id];return !!it&&(pins[it.id]||[]).length>0||!!d&&(!!String(d.text||'').trim()||(d.clips||[]).length>0||(d.files||[]).length>0)};/* a marked spot is a comment too */
  /* R4 A / R6 A: a comment that waits, or a part still open, makes Send back the filled button: Looks good never sends it along */
  const sugOf=it=>it&&sendsBack(it)&&(words(it)||it.blocked)?'no':it&&it.kind==='check'&&(it.checkSuggest==='ok'||it.checkSuggest==='no')?it.checkSuggest:it&&it.suggest&&!isOpt(it)?it.suggest:null;
- const syncWords=()=>{const it=items[idx];if(!it)return;[[okBtn,'ok'],[noBtn,'no']].forEach(([b,v])=>{b.classList.toggle('suggested',sugOf(it)===v);b.querySelector('.act-sug')?.remove();if(sugOf(it)===v)b.append(el('span','opt-sug act-sug','Suggested'))});okBtn.querySelector('.act-word').textContent=okWord(it);noBtn.querySelector('.act-word').textContent=noWord(it);{const r=noBtn.querySelector('.ring'),want=it.kind==='check'?'play':'x';if(r&&r.dataset.icon!==want){r.replaceChildren(ic(want,18));r.dataset.icon=want}}
+ const syncWords=()=>{const it=items[idx];if(!it)return;syncLater(it);[[okBtn,'ok'],[noBtn,'no']].forEach(([b,v])=>{b.classList.toggle('suggested',sugOf(it)===v);b.querySelector('.act-sug')?.remove();if(sugOf(it)===v)b.append(el('span','opt-sug act-sug','Suggested'))});okBtn.querySelector('.act-word').textContent=okWord(it);noBtn.querySelector('.act-word').textContent=noWord(it);{const r=noBtn.querySelector('.ring'),want=it.kind==='check'?'play':'x';if(r&&r.dataset.icon!==want){r.replaceChildren(ic(want,18));r.dataset.icon=want}}
   okBtn.classList.toggle('wait',okWord(it)==='Pick one'||!!it.blocked||(isIdeas(it)&&!ideaSort(it).any));okBtn.setAttribute('aria-disabled',String(!!it.blocked));talkBtn.hidden=sendsBack(it)&&it.kind!=='check';thenLine(thenEl,it);/* R4 A: one Comment on every card, a result's too (ORCH-2316) */
   const own=ownAnswers(it),rn=isRun(it),only=ownOnly(it)||rn;[noBtn,okBtn].forEach(b=>{b.hidden=only});if(oneTap(it))okBtn.hidden=true;/* the answers are the buttons */if(ownOnly(it))talkBtn.hidden=true;/* a run card keeps Comment (R4 A) */ownRow.hidden=!own;/* a run card (ORCH-848) and a stuck card (ORCH-1108) answer with their own buttons */
   ownRow.replaceChildren(...(own||[]).map(a=>{const b=mk('own',null,a.label,null,()=>answerOwn(a));b.dataset.picked=a.picked;return b}));
@@ -531,9 +544,6 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   row.append(el('span','grow'));const pc=(pins[it.id]||[]).length;if(pc){const s=el('span','swipe-pins');s.append(ic('pin',14),pc+(pc===1?' spot marked':' spots marked'));row.append(s)}
   (it.links||[]).forEach(l=>{const a=el('a','btn ghost sm swipe-link');a.href=l.url;a.target='_blank';a.rel='noopener';a.append(ic('link',14),l.label);a.addEventListener('pointerdown',e=>e.stopPropagation());row.append(a)});/* the helper's links: a mockup, a reference */
   if(it.open){const a=el('a','btn '+(isLive(it)?'outline':'ghost')+' sm');a.href=it.open;a.target='_blank';a.rel='noopener';a.append(ic('external',14),isLive(it)?'See the changes':'Open');a.addEventListener('pointerdown',e=>e.stopPropagation());row.append(a)}
-  /* ORCH-2431: o.notNow(item) gives a click handler when the card's ticket can be parked: a quiet "Not now" button in the card's foot (never folded into More: it must be easy to find). The page asks until when. */
-  const nn=!layer&&typeof o.notNow==='function'?o.notNow(it):null;
-  if(typeof nn==='function'){const b=el('button','btn ghost sm swipe-not-now','Not now');b.type='button';b.dataset.key='not-now';b.title='Take this ticket off Home and Review until a day you pick';b.addEventListener('pointerdown',e=>e.stopPropagation());b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();nn(it,e)});row.append(b)}
   /* ORCH-1804: o.ticketLink(item) gives the address that shows the card's ticket beside the deck (the Review page's side panel); it takes the place of the plain Open */
   const tl=!layer&&typeof o.ticketLink==='function'?o.ticketLink(it):'';
   if(tl){const a=el('a','btn outline sm swipe-here swipe-ticket');a.href=tl;a.append(ic('ticket',14),'Open ticket');if(it.ticket)a.setAttribute('aria-label','Open ticket '+it.ticket+' beside this card');a.addEventListener('pointerdown',e=>e.stopPropagation());row.append(a)}

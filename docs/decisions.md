@@ -222,3 +222,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   phone's "Accepted workspaces only" is on unless the person turned it off. Phones stay let in at the workspace
   for now (a phone needs to pair again, and `orch.msg/2` from a phone has no envelope yet). The relay's own switch
   stays the relay admin's (on in production since release 56).
+- 2026-12-04 (ORCH-3016): **an update request from another workspace is carried out by orch, never by a helper.**
+  The helper hands it over (`orch relay update-request <message id>`); with the person's Always for that workspace
+  (`update_orch` on the Always list, a local rule never sent to phones) or their Update now on the card, the
+  dashboard's automatic-update look runs the same detached `orch update` at a quiet moment, also with automatic
+  updates off, and answers the sender with the old and new version and the self-check. The helper guard (ORCH-549)
+  is unchanged: a helper shell still cannot update, stop or restart anything.

@@ -48,7 +48,9 @@ RUN_CMDS = (
     "check", "ask", "log", "ref", "needs", "wait", "ticket show", "ticket list", "ticket tree", "ticket new",
     "ticket summary", "ticket outcome", "ticket status", "ticket artifacts", "ticket artifacts-dir",
     "ticket wait", "ticket set", "ticket plan", "ticket model", "run done", "run input", "run status",
+    "copy make",
 )  # fmt: skip
+# `copy make` only makes the ticket's own copy of one project of a several-projects workspace (ORCH-3008)
 # `ticket plan` writes only the ticket's goal / not-included text: no exec, no config, no network
 # `ticket model` lets a helper only move its ticket up to Opus (a person's choice is refused for an agent)
 # the agent may run the orch commands a run needs (tasks, questions, summary), nothing else

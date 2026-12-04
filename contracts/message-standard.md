@@ -337,6 +337,16 @@ dashboard's forward, never back and never past the last line. The workspace list
 these three commands and their decisions as v2; every other kind reaches it as v1). Phones and relays that answer `422` (they read only
 v1) get no mark for an hour; the newest one goes after that.
 
+**Acting is reading (ORCH-3018).** When the person answers a question or writes a line in a chat (phone, dashboard,
+CLI), their mark moves up to that point: up to the question (its `asked_at`) or up to and with their own line, never
+past it, so what came after stays unread. The workspace sends the grown mark as above; a phone marks its own copy at
+once. A helper's or a webhook's action reads nothing. A ticket's group chat is the same chat: a phone takes the mark for
+both and sends one when it read the group to the end. A phone removes the delivered notifications a mark covers (same
+workspace and ticket, delivered at or before the mark), never a later one. In a ticket chat only what needs the person
+counts as unread: a question, request or command, a result, an answer to their message, a person's or another
+workspace's line; a helper's own progress line does not (the dashboard since ORCH-2440, the phone since ORCH-3018).
+A newer helper message never marks older ones read.
+
 **§12.6 after the cut-over:** one mark per (reader, chat), the reader from the sign-in (a device's person, or the
 workspace's own `human:workspace`), sent once; the relay fans it out. A mark never moves another reader's mark.
 
