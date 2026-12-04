@@ -4,7 +4,8 @@ The command lives only in this computer's `.orch/config.toml` (not committed, ne
 `[automation.scripts.<name>] command = ["prog", "arg", ...]`. A ticket names the script (`ext.automation.script`), never
 the command, so a ticket that arrives by git or sync can never make this computer run something. The command runs
 without a shell, in the workspace folder, in the background; its output goes to `.orch/run/logs/<ticket>-script-*.log`
-and its exit code to runs.jsonl (the dashboard's run history). One run per ticket at a time.
+and its exit code to runs.jsonl (the dashboard's run history). One run per ticket at a time. Only the newest
+LOGS_KEPT logs of each script are kept (a failed run's output is with the ticket's files anyway).
 
 The trust rule of agent commands (contracts/local-files.md) holds here too: a script runs only if a person approved
 exactly that entry on this computer. The allowed entries are hashes (workspace path, name, command) in the orch home
@@ -364,6 +365,37 @@ def _attach_log(root: Path, tid: str, name: str, log: Path) -> str | None:
     return fname if p.returncode == 0 else None
 
 
+# A repeat every 5 minutes writes 288 logs a day: the run folder of one workspace held 7,700 script logs after
+# three weeks, and everything that lists the folder paid for them (ORCH-2687).
+LOGS_KEPT = 20
+_SCRIPT_LOG = re.compile(r"(t_[a-z0-9]{6,16}-script(?:-[a-z][a-z0-9-]{0,31})?)-\d{8}T\d{6}Z\.log")
+
+
+def trim_logs(logs: Path, keep: int = LOGS_KEPT) -> int:
+    """Remove all but the newest `keep` logs of every script (per ticket and script name) in the logs folder;
+    other files there (helper runs, copies) are never touched. Returns how many were removed. Never raises."""
+    by: dict[str, list[str]] = {}
+    try:
+        with os.scandir(logs) as it:
+            for e in it:
+                m = _SCRIPT_LOG.fullmatch(e.name)
+                if m:
+                    by.setdefault(m[1], []).append(e.name)
+    except OSError:
+        return 0
+    gone = 0
+    for names in by.values():
+        for old in sorted(names)[: max(0, len(names) - keep)]:  # the time in the name sorts oldest first
+            try:
+                p = logs / old
+                if not p.is_symlink() and p.is_file():
+                    p.unlink()
+                    gone += 1
+            except OSError:
+                pass
+    return gone
+
+
 def run(root: Path, tid: str, name: str, at: str, on_fail, member: bool = False) -> int:
     """Run the script in the foreground and wait: log file, runs.jsonl line, one question when it failed.
     Returns its exit code (75 = another run of it is going on, nothing was started).
@@ -412,6 +444,7 @@ def run(root: Path, tid: str, name: str, at: str, on_fail, member: bool = False)
             kept = _attach_log(root, tid, name, root / rel)
             where = f" Open {kept} under the ticket's files to read what it printed." if kept else ""
             on_fail(f"the script {name} stopped with exit code {code}.{where}")
+        trim_logs(logs)
         return code
     finally:
         runfiles.remove(_pidfile(root, tid, lock))

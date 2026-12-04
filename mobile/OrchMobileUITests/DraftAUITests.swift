@@ -41,6 +41,11 @@ final class DraftAUITests: XCTestCase {
         XCTAssertTrue(app.buttons["answer-Once"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["answer-No"].exists)
         XCTAssertFalse(app.buttons["answer-Always"].exists, "Always waits behind More")
+        // ORCH-2677: the three fit in one row on this phone
+        let once = app.buttons["answer-Once"].frame, more = app.buttons["answer-more"].frame
+        XCTAssertEqual(app.buttons["answer-No"].frame.midY, once.midY, accuracy: 2, "Don't allow sits beside Allow once")
+        XCTAssertEqual(more.midY, once.midY, accuracy: 2, "More sits in the same row")
+        XCTAssertGreaterThan(more.minX, once.maxX)
         app.buttons["answer-more"].tap()
         XCTAssertTrue(app.buttons["answer-Always"].waitForExistence(timeout: 5))
     }

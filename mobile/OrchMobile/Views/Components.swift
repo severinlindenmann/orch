@@ -56,14 +56,42 @@ struct PrimaryButtonStyle: ButtonStyle {
 struct ChoiceButtonStyle: ButtonStyle {
     var primary = false
     var faded = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.themeFont(17, .semibold).multilineTextAlignment(.center)
-            .padding(.horizontal, 18).padding(.vertical, 10).frame(minHeight: 48)
-            .foregroundStyle(primary ? Theme.onBrand : Theme.text)
-            .background(primary ? Theme.brand : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-            .overlay { if !primary { RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.borderStrong, lineWidth: 1.5) } }
-            .opacity(configuration.isPressed ? 0.75 : faded ? 0.45 : 1)
-            .contentShape(Rectangle())
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, primary: primary, faded: faded) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let primary: Bool
+        let faded: Bool
+        @Environment(\.choiceTight) private var tight
+        var body: some View {
+            configuration.label.themeFont(17, .semibold).multilineTextAlignment(.center)
+                .padding(.horizontal, tight ? 12 : 18).padding(.vertical, 10).frame(minWidth: 44, minHeight: 48)
+                .foregroundStyle(primary ? Theme.onBrand : Theme.text)
+                .background(primary ? Theme.brand : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+                .overlay { if !primary { RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.borderStrong, lineWidth: 1.5) } }
+                .opacity(configuration.isPressed ? 0.75 : faded ? 0.45 : 1)
+                .contentShape(Rectangle())
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Choice buttons with less room at their sides: the middle try of `ChoiceRow`.
+    @Entry var choiceTight = false
+}
+
+/// Choice buttons side by side when they fit, then side by side with less room at their sides (ORCH-2677: Allow
+/// once, Don't allow and More were a few points too wide for the card and went one under the other), else one under
+/// the other. Plain stacks, no custom layout: with the flow layout the cards of team and group chats stalled the app
+/// in the CI runs (main thread busy for 30 s).
+struct ChoiceRow<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { content }
+            HStack(spacing: 8) { content }.environment(\.choiceTight, true)
+            VStack(alignment: .leading, spacing: 10) { content }
+        }
     }
 }
 

@@ -1956,7 +1956,7 @@ button.gtree-row:hover{background:var(--surface-2)}
 .rail-sheet dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .rail-sheet dl>div.rail-top{align-items:start}.rail-sheet dl>div.rail-top dt{padding-top:var(--s2)}  /* a value taller than one line (a select with More under it): the label stays on the first line */
 .rail-sheet dl>div.rail-long{grid-template-columns:minmax(0,1fr);align-items:start;gap:var(--s1)}  /* a long value (Done when) reads under its label across the rail, not as a column of two words */
-@media(min-width:1100px){.rail-sheet{position:sticky;top:calc(var(--topbar-height) + var(--s5));padding-left:var(--s5);border-left:1px solid var(--border);max-height:calc(100dvh - var(--topbar-height) - var(--s5) - var(--live-pad,0px));overflow-y:auto}}  /* ends above the Focus layer and scrolls in itself: nothing of it sits under the layer (ORCH-1360) */
+@media(min-width:1100px){.rail-sheet{position:sticky;top:calc(var(--topbar-height) + var(--s5));padding-left:var(--s5);border-left:1px solid var(--border);max-height:max(200px,calc(100dvh - var(--col-top,calc(var(--topbar-height) + var(--s5))) - var(--s2) - var(--live-pad,0px)));overflow-y:auto}}  /* ends above the Focus layer and scrolls in itself: nothing of it sits under the layer (ORCH-1360). Its height is counted from where it stands now (--col-top, see components.js), not from where it sticks: where the page opens it stands lower and its end lay under the bar (ORCH-2709) */
 .rail-group{display:grid;gap:var(--s1);padding-top:var(--s3);border-top:1px solid var(--border)}
 .rail-sheet .rail-group h2,.rail-group h2{margin:0;font-size:var(--fs-meta);line-height:var(--s4);font-weight:600;color:var(--text-muted)}
 @media(max-width:1099px){
@@ -3310,7 +3310,7 @@ tr.is-picked>td,tr.is-picked:hover>td{background:var(--brand-soft)}
 @media (min-width:721px){
  .review-layout:not([data-narrow])>.review-rail{order:-1}
  .review-layout .swipe-top.is-fresh{display:none}
- .review-side{max-height:calc(100dvh - var(--topbar-height) - var(--s6) - var(--live-pad,0px))}
+ .review-side{max-height:max(200px,calc(100dvh - var(--col-top,calc(var(--topbar-height) + var(--s4))) - var(--s4) - var(--live-pad,0px)))}/* from where the list stands now (--col-top), as the ticket's column: at scroll 0 it stands under the tiles, lower than where it sticks (ORCH-2686) */
 }
 .review-main:not(:has(.swipe.pairing))>*{max-width:var(--review-card-w)}
 @media (max-width:720px){
