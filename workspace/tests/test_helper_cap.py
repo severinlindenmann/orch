@@ -155,10 +155,15 @@ def test_due_work_starts_one_after_the_other(sleeper, new_ticket, monkeypatch):
     with pytest.raises(runs.Busy, match="another helper that orch started by itself is just starting"):
         runs.start(proj, tids[1], AUTO, mode="oneshot")
     assert runs_live.start_waiting(proj) == [] and _alive(proj) == [tids[0]]
-    rec = runs.read(proj, tids[0])  # the first one started a while ago now
-    rec["started_at"] = runs._iso(time.time() - runs_live.AUTO_PACE_SECONDS - 1)
-    runs._write(proj, rec)
-    runs_live.start_waiting(proj)  # the pace is over: the next one, and only one
+    # The first one started a while ago now. Under the record's lock, as every writer of orch is: the helper's
+    # own process writes the same record while it starts (runs.set_process_fields), and on a slow computer
+    # its write put the old start time back, so the pace still held the second one (ORCH-2695).
+    with runs.locked(proj, tids[0]):
+        rec = runs.read(proj, tids[0])
+        rec["started_at"] = runs._iso(time.time() - runs_live.AUTO_PACE_SECONDS - 1)
+        runs._write(proj, rec)
+    # the pace is over: the next one, and only one (a failure names what still holds it)
+    assert runs_live.start_waiting(proj) == tids[1:2], runs_live.line_hold(proj, tids[1])
     assert _alive(proj) == sorted(tids[:2])
 
 

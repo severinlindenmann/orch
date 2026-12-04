@@ -792,12 +792,14 @@ def test_stash_show_gets_the_no_textconv_flags(tmp_path, monkeypatch):
 def test_every_call_runs_with_no_editor_no_prompt_and_no_stdin(tmp_path, monkeypatch):
     got = {}
 
+    real_spawn = safegit._spawn
+
     def fake_run(argv, **kw):
         got.update(kw)
         got["argv"] = argv
-        return subprocess.CompletedProcess(argv, 0, b"", b"")
+        return real_spawn(argv, **kw)
 
-    monkeypatch.setattr(safegit.subprocess, "run", fake_run)
+    monkeypatch.setattr(safegit, "_spawn", fake_run)
     monkeypatch.setenv("GIT_EDITOR", "vim")
     safegit.run(["status"], tmp_path, filters=False)
     assert got["stdin"] == subprocess.DEVNULL
@@ -1019,14 +1021,14 @@ def test_git_older_than_2_31_is_refused_when_drivers_would_have_to_be_switched_o
 def test_the_driver_overrides_really_reach_the_git_process(hostile, tmp_path, monkeypatch):
     r, _ = hostile
     seen = {}
-    real = safegit.subprocess.run
+    real = safegit._spawn
 
     def spy(argv, **kw):
         if "checkout-index" in argv:
             seen.update(kw["env"])
         return real(argv, **kw)
 
-    monkeypatch.setattr(safegit.subprocess, "run", spy)
+    monkeypatch.setattr(safegit, "_spawn", spy)
     wt = tmp_path / "wt"
     assert (
         safegit.run(["worktree", "add", "--no-checkout", "-b", "x", str(wt), "HEAD"], r, filters=False)[0]
@@ -1151,8 +1153,8 @@ def test_source_sha_uses_the_hardened_git(tmp_path, monkeypatch):
     monkeypatch.setattr(addons, "repo", lambda: str(tmp_path))
     monkeypatch.setattr(addons, "_is_local", lambda r: True)
     seen = []
-    real = addons.subprocess.run
-    monkeypatch.setattr(addons.subprocess, "run", lambda a, **k: seen.append((a, k)) or real(a, **k))
+    real = safegit._spawn
+    monkeypatch.setattr(safegit, "_spawn", lambda a, **k: seen.append((a, k)) or real(a, **k))
     assert addons._source_sha() == head
     argv, kw = seen[-1]
     assert os.path.isabs(argv[0]) and any(a.startswith("core.hooksPath=") for a in argv) and "env" in kw
@@ -1238,6 +1240,39 @@ def test_run_bytes_kills_git_and_its_child_on_timeout(proj, tmp_path, monkeypatc
     rc, out, _ = safegit.run_bytes(["ls-files", "-z"], proj, 1)
     assert rc == 124 and time.monotonic() - t < 10
     assert _gone(gpid)
+
+
+@posix_only
+def test_run_kills_git_and_its_child_on_timeout(proj, tmp_path, monkeypatch):
+    """ORCH-3070: the plain run() path (no max_bytes) ends at the timeout too and takes git's child along
+    (on Windows subprocess.run(timeout=) waited on the child that still held the pipes)."""
+    import time
+
+    gpid = tmp_path.parent / (tmp_path.name + "_gpid")
+    d = _fake_exe(tmp_path, f"sleep 30 & echo $! > {gpid}; wait")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(d), "/usr/bin", "/bin"]))
+    monkeypatch.setattr(safegit, "_exes", {})
+    t = time.monotonic()
+    rc, out, err = safegit._raw_bytes(["git", "ls-files"], proj, 1)
+    assert rc == 124 and time.monotonic() - t < 10 and "took longer" in err
+    assert _gone(gpid)
+
+
+def test_windows_finds_the_direct_git_not_the_launcher(tmp_path, monkeypatch):
+    """ORCH-3070: Git\\cmd\\git.exe starts mingw64\\bin\\git.exe as a child; run the real one."""
+    cmd = tmp_path / "Git" / "cmd"
+    real = tmp_path / "Git" / "mingw64" / "bin"
+    cmd.mkdir(parents=True)
+    (cmd / "git.exe").write_text("x")
+    monkeypatch.setattr(safegit.os, "name", "nt")
+    assert safegit._direct_git(str(cmd / "git.exe"), frozenset()) == str(cmd / "git.exe")  # no real one
+    real.mkdir(parents=True)
+    (real / "git.exe").write_text("x")
+    assert safegit._direct_git(str(cmd / "git.exe"), frozenset()) == str(real / "git.exe")
+    other = tmp_path / "bin"
+    other.mkdir()
+    (other / "git.exe").write_text("x")
+    assert safegit._direct_git(str(other / "git.exe"), frozenset()) == str(other / "git.exe")
 
 
 @posix_only
