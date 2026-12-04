@@ -161,6 +161,12 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
   person picked into `attachments/` (each at most 8 MB, 25 MB together; a cleaned file name, no folders, no leading dot,
   a second file of the same name gets `-2`). They are the person's own files and are stored as they are (a picture cannot
   pass the hider); the manifest lists them in `attachments: [{name, size}]`. Nothing in them is ever run or followed.
+  An added file orch cannot read as plain text (a picture, a PDF, an archive: a NUL byte, not UTF-8, or `%PDF-`) is
+  never sent with a shared report unless a person said that no password or key is visible in it (ORCH-3013: the
+  secret check reads bytes, not what a picture shows): the dashboard dialog's tick box (`looked: true` on
+  `POST /api/diag/report` and `/api/diag/share`) or `orch relay problem share <ref> --with-pictures` (a person only).
+  Without it the report is sent without those files, the sent `SUMMARY.md` and `summary` end with which stayed, the
+  sent `attachments` count is what left, and the answer names them in `stayed`. Added text files are checked as before.
   `--about problem|feature` (default `problem`; the dashboard sends `about`) says what the report is: a problem, or a
   feature wish. The manifest keeps it as `about` (an incident, or a report from before, is a `problem`), `SUMMARY.md`
   starts with "Feature wish" and the person's words under "What the person wants" / "Why it would help", and a shared

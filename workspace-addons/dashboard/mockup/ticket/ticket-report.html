@@ -37,13 +37,19 @@
   <label class="field"><span><span data-w="happened">What happened, and what did you expect?</span> <span class="meta">(optional)</span></span>
    <textarea class="input" rows="4" data-w="happenedIn" placeholder="For example: stuck since 10:00, nothing happens. I expected the newsletter to be sent.">Stuck on checking links since 10:00. I expected the newsletter to be sent.</textarea><span class="meta">74 / 4000</span></label>
   <div class="row"><button class="btn outline sm" type="button">Add pictures or files</button><span class="meta">Pick, drop or paste them. Up to 10.</span></div>
+  <!-- ORCH-3013: always there. orch's secret check reads text, never what a picture shows -->
+  <p class="meta" style="margin:0"><span class="dot-warn"></span> orch cannot read what a picture shows. Make sure no password or key is visible in a picture you add.</p>
   <ul class="report-checks stack-sm" aria-label="Added files"><li class="report-check"><span class="grow">Screenshot 12-26.png <span class="meta">64 KB</span></span><button class="btn ghost xs" type="button">Remove</button></li></ul>
   <fieldset class="check-block"><legend class="sr-only">What goes into the report</legend>
    <label class="check-label" data-p><input type="checkbox" checked> Add a picture of this page</label>
    <label class="check-label" data-p><input type="checkbox" checked> Include ticket text and helper conversation</label>
    <!-- only when this workspace is connected to a relay -->
    <label class="check-label"><input type="checkbox" checked> <span>Send this report to the admin of <strong>relay.example.com</strong></span></label>
-   <p class="meta"><span data-p>The picture can show ticket text. </span>A sent report goes with the files you added; the admin and the workspaces they choose can read it.</p>
+   <!-- ORCH-3013: only when the report is sent and a picture was added; starts unticked every time. Unticked, the
+        report is sent without the pictures and Report ready says so -->
+   <label class="check-label"><input type="checkbox" onchange="document.getElementById('picsStay').hidden=this.checked"> <span>Send the added pictures too: I checked that no password or key is visible in them</span></label>
+   <p class="meta" id="picsStay">Without that tick the report is sent without the added pictures. They stay on this computer.</p>
+   <p class="meta"><span data-p>The picture can show ticket text. </span>The admin and the workspaces they choose can read a sent report.</p>
   </fieldset>
  </div>
  <div class="dlg-f dstate st-form"><button class="btn outline">Cancel</button><button class="btn primary" onclick="show('busy')">Create report</button></div>
@@ -70,8 +76,8 @@
    <li class="row" style="gap:8px;align-items:flex-start"><span class="chip" style="flex:none"><span class="dot-ok"></span> OK</span><span>Disk space, dashboard, phone link.</span></li>
    <li class="row" style="gap:8px;align-items:flex-start"><span class="chip" style="flex:none">Couldn't check</span><span>Shared links (publish not reachable).</span></li>
   </ul>
-  <!-- only when "Send this report" was ticked -->
-  <p role="status" style="margin:0"><span class="dot-ok"></span> Sent to the admin of <strong>relay.example.com</strong>.</p>
+  <!-- only when "Send this report" was ticked; the second sentence only when an added picture was not ticked as checked -->
+  <p role="status" style="margin:0"><span class="dot-ok"></span> Sent to the admin of <strong>relay.example.com</strong>. Without the added picture: it stayed on this computer.</p>
   <p style="margin:8px 0 0"><strong>Give it to a helper</strong></p>
   <p class="muted" style="margin:0">Paste this into a helper chat:</p>
   <div class="row" style="gap:8px"><input class="input" readonly value="Investigate orch report r-1114-1014-DT41" style="flex:1"><button class="btn outline" onclick="show('copied')">Copy</button></div>

@@ -184,7 +184,7 @@ function reportOpen() {
     happened.placeholder = wish ? 'For example: a dark look for the dashboard, easier to read at night' : 'For example: stuck since 10:00, nothing happens. I expected the newsletter to be sent.';
     picture.checked = content.checked = !wish;
     for (const n of [pictureRow, contentRow]) n.hidden = wish;
-    hint.textContent = [wish ? '' : 'The picture can show ticket text.', relay ? 'A sent report goes with the files you added; the admin and the workspaces they choose can read it.' : ''].filter(Boolean).join(' ');
+    hint.textContent = [wish ? '' : 'The picture can show ticket text.', relay ? 'The admin and the workspaces they choose can read a sent report.' : ''].filter(Boolean).join(' ');
     hint.hidden = !hint.textContent;
     include.hidden = wish && !relay;  // a wish with no relay has no box to tick
   };

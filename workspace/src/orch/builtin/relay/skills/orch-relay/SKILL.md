@@ -187,6 +187,10 @@ the person asks for it. It can hold ticket text and helper conversation, so look
     orch relay problem share <report ref>             # the report folder of orch diag report, with the added files
     orch relay problem share <report ref> --without-content   # leaves the ticket text and helper conversation here
 
+An added picture (any file orch cannot read as text) is not sent: orch cannot see a password in a picture, so it
+stays on this computer and the sent report says so. Only a person can send it too (`--with-pictures`, or the tick
+box in Report a problem); never work around it by renaming or packing the file.
+
 Values the secret check would flag are hidden in the helper conversation when the report is made. When a send is
 still refused for content/, the refusal names the row and the kind; send it with --without-content, never by moving
 files out of the report folder.
