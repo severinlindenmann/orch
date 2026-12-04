@@ -45,7 +45,7 @@ jobs:
       - uses: ./.github/actions/mac-job-home
       # ORCH-2530 (inputs.w2w): the harness of the workspace-to-workspace phone walk, e2e/run.sh MSG-SIM: a local
       # relay and the Management, Fernscout and Personal test workspaces; the walk drives them through its folder.
-      - uses: astral-sh/setup-uv@v5
+      - uses: ./.github/actions/setup-uv
         if: inputs.w2w
         with:
           enable-cache: true
