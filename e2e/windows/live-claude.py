@@ -52,6 +52,9 @@ def fail(why: str):
     try:
         if TID[0]:
             print("screen:\n" + screen(TID[0])[-3000:])
+            print(f"live state: {live()}")
+            print("run status: " + orch("run", "status", TID[0], "--json", ok=False)[-1500:])
+            print("ticket: " + orch("ticket", "show", TID[0], ok=False)[-1500:])
     finally:
         cleanup()
     sys.exit(1)
@@ -64,9 +67,12 @@ def cleanup() -> None:
     runs_live.tmux(ROOT, "kill-server")
 
 
-def wait(what: str, cond, secs: float = 120.0):
-    end = time.monotonic() + secs
+def wait(what: str, cond, secs: float = 120.0, show: str = ""):
+    end, shown = time.monotonic() + secs, 0.0
     while time.monotonic() < end:
+        if show and os.environ.get("SMOKE_SHOW") and time.monotonic() - shown > 20:
+            shown = time.monotonic()
+            print(f"--- screen ({live().get('state')}):\n" + screen(show).rstrip()[-1200:], flush=True)
         got = cond()
         if got:
             print(f"ok: {what}")
@@ -75,12 +81,20 @@ def wait(what: str, cond, secs: float = 120.0):
     fail(f"{what} (waited {int(secs)} s)")
 
 
+def up_or_asks(tid: str) -> str:
+    text = screen(tid)
+    if "Detected a custom API key" in text:
+        return "asks"
+    return "up" if "PONG" in text or "? for shortcuts" in text else ""
+
+
 def live() -> dict:
-    claim = json.loads(orch("run", "status", TID[0], "--json")).get("claim") or {}
+    claim = json.loads(orch("run", "status", TID[0], "--json", ok=False) or "{}").get("claim") or {}
     return claim.get("live") or {}
 
 
 def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # the tool's box lines on any code page
     if not shutil.which("claude"):
         sys.exit("FAILED: no `claude` on PATH (install Claude Code and sign in first).")
     ROOT.mkdir(parents=True)
@@ -97,7 +111,17 @@ def main() -> int:
     if r.get("mode") != "live" or not isinstance(r.get("tmux"), dict):
         fail(f"the start did not open a live terminal: {r}")
     print(f"ok: a live run of the real tool started ({r['tmux']})")
-    wait("the task was typed in and the tool answered", lambda: "PONG" in screen(tid), 240)
+    first = wait("the tool showed its prompt box or a first-run screen", lambda: up_or_asks(tid), 120)
+    if first == "asks":
+        # a fresh tool with ANTHROPIC_API_KEY asks whether to use the key: a person's choice, which orch never
+        # answers (it shows the run as waiting for a person). Answer it as the person would in Focus.
+        wait("orch shows the run as waiting for a person", lambda: live().get("state") == "attention", 120)
+        at = runs_live.target(tid)
+        runs_live.tmux(ROOT, "send-keys", "-t", at, "Up")
+        time.sleep(0.5)
+        runs_live.tmux(ROOT, "send-keys", "-t", at, "Enter")
+        print("ok: answered the tool's API key question as the person")
+    wait("the task was typed in and the tool answered", lambda: "PONG" in screen(tid), 240, show=tid)
     wait("the tool's hooks say idle", lambda: live().get("state") == "idle", 180)
 
     orch("run", "send", tid, "Now answer with the single word PING2, nothing else")
