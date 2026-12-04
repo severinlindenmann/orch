@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fakes import WS
 from test_phone_proposal import PHONE, conn  # noqa: F401  (the fixture)
 
-from orch import chatstate, commands, msgsig, msgtrust, onesend, relay, tickets
+from orch import chatstate, commands, msgsig, msgtrust, onesend, people, relay, tickets
 
 _C = Path(__file__).resolve().parents[2] / "contracts"
 VEC = json.loads((_C / "vectors" / "message-standard-v1.json").read_text(encoding="utf-8"))
@@ -256,6 +256,39 @@ def test_an_answer_whose_signature_fails_is_not_used(proj, run, conn, new_ticket
     other = Ed25519PrivateKey.generate()  # a key this workspace never accepted
     assert "unknown_key" in chatstate.apply(proj, _sign(other, _answer(req)))
     assert _qstate(proj, tid).get("answer") is None
+
+
+def test_an_answer_the_people_list_refuses_says_why_and_what_to_do(proj, run, conn, new_ticket):  # noqa: F811
+    """ORCH-3014 (release 61 smoke): a browser not tied to a person answered and saw only "The workspace did
+    not accept it". The reason now names why and where the owner changes it (R8.4)."""
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    people.turn_on(proj, "Sev")  # the people list is on; this device is tied to nobody
+    signed = _sign(key, _answer(req))
+    signed["via"] = {**signed["via"], "by": "browser"}
+    note = chatstate.apply(proj, signed)
+    assert note.startswith("refused: ") and _qstate(proj, tid).get("answer") is None
+    st = next(m["state"] for m in reversed(conn.sent) if (m.get("state") or {}).get("of") == req["id"])
+    assert st["value"] == "expired" and st["where"] == "orch"
+    assert st["reason"] == (
+        "The workspace did not accept it: this browser is not tied to a person yet; the owner ties it in "
+        "Settings, People."
+    )
+
+
+def test_not_accepted_names_the_people_lists_reason_in_the_devices_word():
+    assert onesend.not_accepted("an answer to a question that is gone") == onesend.NOT_ACCEPTED
+    tail = "; the owner can change that in Settings, People."
+    assert onesend.not_accepted("refused: Lea may not decide here") == (
+        "The workspace did not accept it: Lea may not decide here" + tail
+    )
+    assert onesend.not_accepted("refused: this phone was cut off", "browser") == (
+        "The workspace did not accept it: this browser was cut off" + tail
+    )
+    gone = onesend.not_accepted("refused: this phone is not paired with this workspace any more")
+    assert gone == "The workspace did not accept it: this phone is not paired with this workspace any more."
+    assert len(onesend.not_accepted("refused: " + "x" * 400)) == 200
 
 
 def test_an_answer_after_the_workspace_answered_keeps_its_value(proj, run, conn, new_ticket):  # noqa: F811

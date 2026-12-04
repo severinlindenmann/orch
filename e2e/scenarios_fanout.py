@@ -784,9 +784,7 @@ def msg_n(e, f: Fan):
     cmd["params_sha256"] = hashlib.sha256(canon.encode()).hexdigest()
     m1 = {"schema": "orch.msg/2", "id": _mid(), "from": ids[M], "to": ids[F], "chat": chat, "created_at": _now(),
           "kind": "command", "subtype": "make_ticket", "summary": f"Make a ticket: {title}", "command": cmd}
-    # a workspace tells the relay it reads the new format once it has a phone (chatstate._declare)
-    device(e, F, ids[F], "MSG-N Fernscout phone")
-
+    # Fernscout has no phone: a workspace tells the relay it reads the new format without one (ORCH-3076)
     def takes_v2() -> bool:
         """Fernscout told the relay it takes this command in the new format (it does so with its first pulls;
         until then the relay hands a translation in the old format on, without the envelope)."""

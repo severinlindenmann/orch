@@ -653,6 +653,21 @@ def device_signature(root: Path, m: dict) -> str:
 
 CHECK_FAILED = "Could not check who answered"
 NOT_ACCEPTED = "The workspace did not accept it"
+_PEOPLE = "Settings, People"
+
+
+def not_accepted(note: str, where: str = "phone") -> str:
+    """The reason the device shows under "No longer needed" (ORCH-3014, R8.4): when the people list refused
+    the answer (relay._apply_answer's note "refused: <why>"), NOT_ACCEPTED plus why, in the device's own word,
+    and who can change it where. Any other note: NOT_ACCEPTED alone."""
+    if not note.startswith("refused: "):
+        return NOT_ACCEPTED
+    why = note[len("refused: ") :].strip()
+    if where == "browser":
+        why = why.replace("phone", "browser")
+    if _PEOPLE not in why and "paired" not in why:
+        why += f"; the owner can change that in {_PEOPLE}"
+    return f"{NOT_ACCEPTED}: {why}."[:200]
 
 
 def _where_of(m: dict) -> str:
@@ -773,7 +788,7 @@ def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
     if tid:
         owner_state(root, of, "answered", _where_of(m), None, chat, tk)
     else:
-        owner_state(root, of, "expired", "orch", NOT_ACCEPTED, chat, tk)
+        owner_state(root, of, "expired", "orch", not_accepted(note, _where_of(m)), chat, tk)
     return note, tid
 
 
