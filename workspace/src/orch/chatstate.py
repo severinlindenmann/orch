@@ -119,6 +119,7 @@ def sync(root: Path, now: float | None = None) -> list[str]:
     if own is None or relay.no_phone(root):
         return []
     sent: list[str] = []
+    tried = 0  # sends tried this pull, refused ones too: SEND_MAX bounds the calls, not only the successes
     with tickets._locked(root, "chat-state"):
         st = _load(root)
         try:
@@ -129,7 +130,7 @@ def sync(root: Path, now: float | None = None) -> list[str]:
             done = st.get("sent") if isinstance(st.get("sent"), dict) else {}
             marks = ticketchats.reads(root, READER)
             for tid, mark in sorted(marks.items()):
-                if len(sent) >= SEND_MAX:
+                if tried >= SEND_MAX:
                     break
                 n = mark.get("lines") if isinstance(mark, dict) else None
                 if not isinstance(n, int) or n <= 0 or n <= int(done.get(tid) or 0):
@@ -142,13 +143,20 @@ def sync(root: Path, now: float | None = None) -> list[str]:
                 if tickets.is_hidden(t):
                     done[tid] = n
                     continue
+                tried += 1
                 try:
                     onesend.send(root, _read_msg(own, t, n))  # §12.6: once, to `person` with fan-out
                 except Refused as e:
                     status = getattr(e, "status", None)
                     if status is None or status in (408, 429) or (isinstance(status, int) and status >= 500):
                         break  # not reachable now: the next pull tries again
-                    # 422 (an older relay, or phones that read only v1), 403, 404: wait, then send the newest
+                    if status == 404 and "No such chat" in str(e):
+                        # "No such chat.": the relay knows a ticket chat only once a line of it went through,
+                        # so the phones never had this one and have nothing to mark read. Never tried again
+                        # for this mark, and the tickets after it still go (ORCH-3001, issue 3954).
+                        done[tid] = n
+                        continue
+                    # 422 (an older relay, or phones that read only v1), 403: wait, then send the newest
                     st["quiet_until"] = at + BACK_OFF
                     relay.log_send_failure(root, "read mark to the phones", e)
                     break
