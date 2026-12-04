@@ -47,6 +47,19 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   assert.equal([...d.querySelectorAll('.card-row')].filter(n=>n.textContent==='None yet').length,3);
   assert.equal(JSON.parse(d.querySelector('[name=config]').placeholder).command,'example-tool');assert.match(text(),/Voice typing/);
  });
+ check('ORCH-2903 meeting transcripts card: off until a service is saved',()=>{
+  const card=[...d.querySelectorAll('section.card')].find(c=>/Meeting transcripts/.test(c.textContent));assert.ok(card);
+  assert.match(card.textContent,/Off/);assert.ok(card.querySelector('[name=meetUrl]')&&card.querySelector('[name=meetKey]').type==='password');assert.equal(card.querySelector('.used-by'),null);
+ });
+ Object.assign(w.portalDemo.shared,{credentials:['orch-transcription'],assign:{ws_demo_a:{skills:[],mcp:[],credentials:['orch-transcription']}},meeting_service:{url:'http://t.example:8104'}});
+ await go('config');
+ check('ORCH-2903 a saved service shows its address and the workspace choice, not a secret row',()=>{
+  const card=[...d.querySelectorAll('section.card')].find(c=>/Meeting transcripts/.test(c.textContent));
+  assert.match(card.textContent,/Recordings go to http:\/\/t\.example:8104/);assert.ok(card.querySelector('.used-by input:checked'));
+  assert.doesNotMatch(text(),/orch-transcription · /);
+ });
+ Object.assign(w.portalDemo.shared,{credentials:[],assign:{},meeting_service:null});
+ await go('config');
  check('PFX-01 an open form prevents refresh',()=>assert.equal(api.refreshAllowed(),false));
  await go('groups');
  check('P-019 explanation and empty sentence once; all sharing controls remain',()=>{
