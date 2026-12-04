@@ -68,6 +68,23 @@ def test_red_catch_up_run_counts_as_the_nightly():
     assert [(r["key"], r["run"]) for r in de.red_runs(runs_, B, T)] == [("nightly-e2e", 6)]
 
 
+def test_the_nightly_orch_starts_by_hand_is_the_nightly():
+    # ORCH-2792: the e2e nightly has no cron; an orch repeat starts it as "e2e (nightly)" at 03:17 UTC
+    def night(concl, at, rid, title="e2e (nightly)"):
+        return ghrun("e2e", "workflow_dispatch", concl, at, rid) | {"displayTitle": title}
+
+    by_hand = night("failure", "2026-11-17T05:00:00Z", 9, title="e2e")  # a run somebody started: no nightly
+    runs_ = [by_hand, night("failure", "2026-11-17T03:17:00Z", 8)]
+    runs_.append(night("success", "2026-11-16T03:17:00Z", 7))
+    assert [(r["key"], r["run"]) for r in de.red_runs(runs_, B, T)] == [("nightly-e2e", 8)]
+    assert de.nightlies(runs_, B) == {"e2e": "failure"}
+    assert de.missed_nightlies(runs_, B, T) == []
+    gone = datetime(2026, 11, 19, 9, 0, tzinfo=UTC)  # two days on and no nightly came
+    got = de.missed_nightlies(runs_, B, gone)
+    assert [m["key"] for m in got] == ["missed-e2e"]
+    assert "no nightly run since 17 Nov 03:17 UTC" in got[0]["why"]
+
+
 def test_branch_red_skips_cancelled_and_other_branches():
     runs_ = [
         ghrun("ci", "push", "cancelled", "2026-11-17T08:00:00Z", 9),

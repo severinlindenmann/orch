@@ -13,7 +13,7 @@ document.querySelectorAll('.state-frame').forEach(f=>{const clone=f.querySelecto
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b.hasAttribute('data-refresh')){announce('Refreshing · showing the last saved view');b.disabled=true;setTimeout(()=>{announce('Refreshed · content stayed visible');b.disabled=false},1200)}});
 state(new URLSearchParams(location.search).get('state')||'loaded');
 </script><script src="../../../../workspace/src/orch_ui/static/state-controls.js"></script><script>
-// W-058e: keep the queue first; a real needs-attention row also has a short Needs you block.
+// W-058e, ORCH-2632: a real needs-attention row has a short Needs you block, first on the page, above the queue.
 const loaded=document.querySelector('.loaded-view');
 const attention=[...loaded.querySelectorAll('tbody tr')].filter(row=>/Checks failed|Has a conflict/.test(row.textContent));
 if(attention.length){
@@ -21,7 +21,7 @@ if(attention.length){
  const header=document.createElement('header');header.className='card-h';
  const title=document.createElement('h2');title.textContent='Needs you';header.append(title);section.append(header);
  attention.forEach(source=>{const row=document.createElement('div');row.className='list-row';const main=document.createElement('div');main.className='grow';const link=source.querySelector('.cell-main a');if(link)main.append(link.cloneNode(true));const words=document.createElement('p');words.className='meta';words.textContent=source.querySelector('.cell-long').textContent;main.append(words);row.append(main);section.append(row);});
- const queues=loaded.querySelectorAll('.blk-flow');queues[queues.length-1].after(section);
+ loaded.prepend(section);
 }
 if(new URLSearchParams(location.search).get('checking')==='1'){
  const stage=loaded.querySelector('.flow-stage.active');stage.querySelector('.flow-value').textContent='Checking 1 pull request';

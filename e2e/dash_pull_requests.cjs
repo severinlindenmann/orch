@@ -71,9 +71,19 @@ test('Pull requests page: nav entry, open pull requests with ticket, checks and 
                          'tries again by itself in 6 min', '29 min', 'groups of up to 5', 'Opened and merged per day',
                          'How the merge queue went'])
         assert.ok(await page.getByText(word).first().count(), word);
-      // the merge queue first, each pull request a chip that opens it on GitHub (ORCH-746, draft B)
-      const first = page.locator('.addon-page .blk, main .blk').first();
-      assert.ok(await first.locator('.flow-stage').count(), 'the page starts with the merge queue');
+      // what needs you first (ORCH-2632), then the merge queue, each pull request a chip that opens it on GitHub
+      // (ORCH-746, draft B)
+      const blks = page.locator('.addon-page .blk, main .blk');
+      assert.equal((await blks.first().locator('h2, h3').first().innerText()).trim(), 'Needs you', 'the page starts with Needs you');
+      assert.ok(await blks.nth(1).locator('.flow-stage').count(), 'the merge queue comes right after Needs you');
+      if (size[0] < 720) {   // phone (ORCH-2632, draft A): a queue stage is short lines, its chips one row
+        const head = await page.locator('.flow-stage .flow-head').first().boundingBox();
+        assert.ok(head.height <= 28, `a stage's label and value share one line (${head.height}px)`);
+        for (const row of await page.locator('.flow-items').all()) {
+          const box = await row.boundingBox();
+          assert.ok(box.height <= 32, `a stage's chips stay in one row (${box.height}px)`);
+        }
+      }
       const chip = page.locator('a.flow-chip', {hasText: '#421'}).first();
       assert.equal(await chip.getAttribute('href'), 'https://github.com/acme/billing/pull/421');
       assert.equal(await chip.getAttribute('target'), '_blank');
