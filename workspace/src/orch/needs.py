@@ -28,7 +28,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import addons, history, services, ticketindex, tickets
+from orch import addons, diag, history, services, ticketindex, tickets
 from orch.errors import Refused
 
 PULL_TIMEOUT = 2  # the longest an add-on is waited for: first answer, background refresh
@@ -604,7 +604,10 @@ def needs(root: Path) -> list[dict]:
             pulls[name] = _Pull(root, name, m)
             pulls[name].start()  # side by side, while the core rows are made
     try:
-        core = core_rows(root)
+        with diag.span(
+            "needs.core_rows", root=root, min_ms=diag.SLOW_MS
+        ):  # ORCH-2928: where a slow needs waits
+            core = core_rows(root)
     except BaseException:
         for p in pulls.values():
             if isinstance(p, _Pull):
@@ -618,7 +621,9 @@ def needs(root: Path) -> list[dict]:
     rows = list(core)
     for name, p in pulls.items():
         budget = FAST_BUDGET if _cache_path(root, name).is_file() else PULL_TIMEOUT + 1
-        for r in _saved(root, name, p) if isinstance(p, list) else _settle(root, name, p, start + budget):
+        with diag.span("needs.addon", root=root, min_ms=diag.SLOW_MS, addon=name, saved=isinstance(p, list)):
+            got = _saved(root, name, p) if isinstance(p, list) else _settle(root, name, p, start + budget)
+        for r in got:
             if r["ticket"] is not None:
                 if resting is None:
                     resting = parked.ids(root)

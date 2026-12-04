@@ -34,6 +34,7 @@ MAX_TOTAL_BYTES = 200 * 1024 * 1024  # per workspace
 FILE_MAX = 8 * 1024 * 1024  # one part; the next write opens part n+1
 SRC_DAY_BYTES = 60 * 1024 * 1024  # per source and day
 SRC_EVENTS_PER_MIN = 1200  # per source and process
+SLOW_MS = 100  # a hot-path span (relay inbox, needs) is written only when a step took this long
 LINE_MAX = 4096
 STR_MAX = 300
 LIST_MAX = 20
@@ -529,8 +530,10 @@ def delete_notes(root: Path) -> int:
 
 
 @contextlib.contextmanager
-def span(ev: str, lvl: str = "debug", *, root: Path | None = None, **kv):
-    """A child span: one event at the end with dur_ms (an exception adds err and is re-raised)."""
+def span(ev: str, lvl: str = "debug", *, root: Path | None = None, min_ms: int = 0, **kv):
+    """A child span: one event at the end with dur_ms (an exception adds err and is re-raised).
+    `min_ms`: write it only when it took at least that long or failed, so a hot path (relay inbox, needs)
+    shows its slow steps without spending the per-process event budget on fast ones (ORCH-2928)."""
     trace_id, cur_span, _ = _current()
     token = _trace.set((trace_id, secrets.token_hex(8), cur_span))
     t0 = time.monotonic()
@@ -542,7 +545,14 @@ def span(ev: str, lvl: str = "debug", *, root: Path | None = None, **kv):
         raise
     finally:
         dur = int((time.monotonic() - t0) * 1000)
-        _safe(
-            root, ev, "error" if err is not None and not isinstance(err, SystemExit) else lvl, kv, err, dur, 4
-        )
+        if err is not None or dur >= min_ms:
+            _safe(
+                root,
+                ev,
+                "error" if err is not None and not isinstance(err, SystemExit) else lvl,
+                kv,
+                err,
+                dur,
+                4,
+            )
         _trace.reset(token)
