@@ -217,3 +217,12 @@ open the Prepare states of the ticket page (`../ticket/ticket-prepared.html`, `.
 - Ongoing rows are not lanes: no dragging, the ⋯ menu offers Open ticket and Stop keeping open (a repeat has neither).
   A work ticket's ⋯ menu has Keep open. A ticket of Ongoing with a question still shows in Work's Needs you.
 - Data: the six role tickets of this workspace on 30 Nov (ORCH-733, 279, 114, 121, 122, 123).
+
+## ORCH-3022 (4 Dec): drafts for "Keep it as a key" on New ticket
+
+`draft-3022/index.html` lists three clickable drafts of how New ticket offers "Keep it as a key" when the text holds a
+password or token (the key for one ticket shipped on ORCH-3003): `a.html` one click in the refusal, `b.html` a small
+window with the name and the line before and after, `c.html` offered while writing with the key as a chip beside the
+files. All three end on `ticket.html`, the ticket with a Keys row (names only, Remove). Drafts only: `new.html` and the
+product are unchanged until the owner picks; the pages are copies of `new.html` and `../ticket/ticket-idle.html` with
+`draft.js` / `ticket.js` on top, and go away when the pick is built.
