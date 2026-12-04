@@ -2109,7 +2109,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return actions.run_op(self.root, self.orch_bin, op, args, session=session)
         mem = self.server.act_ids
         caller = self._act_caller(session)
-        what = hashlib.sha256(json.dumps([op, args], sort_keys=True, default=str).encode()).hexdigest()
+        what = mem.what(op, args)  # keyed with this run's random value: args can hold a password
         while True:
             entry, first = mem.claim(act_id, str(op), caller, what)
             if first:
