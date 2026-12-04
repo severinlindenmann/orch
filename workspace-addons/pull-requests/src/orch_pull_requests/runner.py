@@ -89,6 +89,7 @@ MAX_GROUP = settings.DEFAULT_MAX_GROUP  # the setting max_group wins (settings.m
 MAX_TRIES = 3
 LEAD_WAIT_SECS = 3 * 3600  # how long a green group built on top of another waits for that one to end
 PAUSE_SECS = 120  # before a group that hit trouble is tried again
+SHADOW_LOOK_SECS = 20  # an idle runner looks this often whether its side-by-side local check has ended
 MARK_SECS = 60  # how long GitHub may take to mark the members of a merged group merged
 RED_PAUSE_SECS = 300  # an entry that waits for the fix of a red base branch is looked at again after this
 RED_LOOK_SECS = 60  # how long one look at the base branch's last push run is used
@@ -194,6 +195,9 @@ class Runner:
         self._red: dict[tuple[str, str], tuple[float, frozenset[str]]] = {}
         self._ahead: Lead | None = None  # set while a group is built and checked on top of a running one
         self._live: set[str] = set()  # group branches whose checks run now: tidy leaves them alone
+        self._shadow: _Shadow | None = (
+            None  # the side-by-side local check that runs now (group_check = shadow)
+        )
         self._since_lone = LONE_EVERY - 1  # rounds since a lone pull request had its turn (due at the start)
 
     def take(self, kind: str, what: str = "") -> bool:
@@ -227,6 +231,13 @@ class Runner:
     # -- the loop ----------------------------------------------------------------------------------------
     def run(self) -> int:
         """Work until no pull request of this login waits. Returns how many rounds ran."""
+        try:
+            return self._rounds()
+        finally:  # a side-by-side check never outlives its runner
+            if self._shadow is not None:
+                self._shadow.end(RUNNER_ENDS)
+
+    def _rounds(self) -> int:
         if not self.sign_in():
             return 0
         self.recover()
@@ -260,6 +271,12 @@ class Runner:
                 return rounds
             batch = self.next_batch()
             if batch is None:
+                if self._shadow is not None and self._shadow.running():
+                    # nothing waits, so nothing is held up: the runner stays until the side-by-side check of
+                    # the last group ends (its verdict is the point of it), and takes what is added meanwhile
+                    self.sleep(SHADOW_LOOK_SECS)
+                    idle = True
+                    continue
                 return rounds
             idle = not batch
             if not batch:
@@ -919,6 +936,16 @@ class Runner:
     def _check_group(
         self, repo: str, base: str, sha: str, inside: list[dict], alone: bool = False, on: str = ""
     ) -> list[dict]:
+        started: list[_Shadow] = []
+        try:
+            return self._check_group_on(repo, base, sha, inside, alone, on, started)
+        finally:
+            for s in started:  # a group that never got GitHub's verdict: nothing to compare with
+                s.end("the group got no verdict of GitHub")
+
+    def _check_group_on(
+        self, repo: str, base: str, sha: str, inside: list[dict], alone: bool, on: str, started: list
+    ) -> list[dict]:
         # the workspace's own mark: two workspaces on one repository never share a group branch
         mark = hashlib.sha256(str(self.root.resolve()).encode("utf-8")).hexdigest()[:6]
         branch = f"orch-queue/{base}-{int(self.clock())}-{mark}"
@@ -963,6 +990,7 @@ class Runner:
                                  line=res.line, built_at=built)  # fmt: skip
         elif mode == "shadow":  # next to GitHub's run; GitHub's verdict decides
             shadow = _Shadow(self, repo, sha, on, label)
+            started.append(shadow)
         # the develop rule requires the mark (a green local check has set it already)
         if local is None and not self.mark(repo, sha, "Built by the orch merge queue"):
             self.retry(inside, "the queue's mark was not set on the group commit")
@@ -1087,13 +1115,14 @@ class Runner:
         self.log(f"The group gets the {LABEL} label of {who}.")
         return LABEL
 
-    def local_check(self, repo: str, sha: str, on: str, labels: str = "") -> localcheck.Result:
+    def local_check(self, repo: str, sha: str, on: str, labels: str = "", **how) -> localcheck.Result:
+        """how: localcheck.run's options of a side-by-side check (wait, stop, low)."""
         try:
             git = self.make_git(repo)
         except Refused as e:
             return localcheck.Result(localcheck.BROKEN, 0.0, f"no copy of {repo} for the check: {e}")
         self.log(f"Local check on {sha[:12]} ...")
-        res = localcheck.run(git, sha, on or sha, settings.check_command(self.root), labels=labels)
+        res = localcheck.run(git, sha, on or sha, settings.check_command(self.root), labels=labels, **how)
         self.log(f"Local check on {sha[:12]}: {res.line}")
         if res.verdict != localcheck.GREEN and res.out:
             saved = localcheck.save_output(self.root, sha, res.out)
@@ -1526,20 +1555,55 @@ def end_merged(root: Path, url: str) -> bool:
 
 class _Shadow:
     """The local check next to GitHub's run of one group (group_check = shadow): its verdict is only written down
-    (localcheck.record) next to GitHub's, for `orch pull-requests queue local-checks`."""
+    (localcheck.record) next to GitHub's, for `orch pull-requests queue local-checks`. It never decides and the
+    queue never waits for it: the row is written when both verdicts are there, by whichever comes last.
+
+    It keeps this computer's load low (orch's own power limit, orch.procs): one at a time and no line (while one
+    runs, the next group is skipped), none on a busy computer, one background task slot of the workspace while
+    it runs, a lower priority, and it is stopped when its group gets no verdict of GitHub or the runner ends.
+    A group that is skipped is written down with the reason."""
 
     def __init__(self, r: Runner, repo: str, sha: str, on: str, label: str = ""):
-        self.root, self.sha, self.got = r.root, sha, []
+        self.r, self.root, self.sha = r, r.root, sha
+        self.lock, self.stop = threading.Lock(), threading.Event()
+        self.res: localcheck.Result | None = None
+        self.github: tuple[str, str, str] | None = None  # (group url, GitHub's verdict, its line)
+        self.written, self.slot, self.t = False, None, None
+        why = None
+        if r._shadow is not None and r._shadow.running() or localcheck.running():
+            why = "another local check was running"
+        else:
+            why = localcheck.hold(self.root)
+        if why is None:
+            self.slot = _slot(self.root)
+            if self.slot is None:
+                why = "this workspace's background tasks were all in use"
+        if why is not None:
+            self.res = localcheck.Result(localcheck.SKIPPED, 0.0, why)
+            r.log(f"No side-by-side local check of {sha[:12]}: {why}.")
+            return
+        r._shadow = self
         self.t = threading.Thread(
-            target=lambda: self.got.append(r.local_check(repo, sha, on, labels=label)),
-            name=f"local check {sha[:12]}",
-            daemon=True,
+            target=self._check, args=(repo, on, label), name=f"local check {sha[:12]}", daemon=True
         )
         self.t.start()
 
+    def _check(self, repo: str, on: str, label: str) -> None:
+        try:
+            res = self.r.local_check(repo, self.sha, on, labels=label, wait=False, stop=self.stop, low=True)
+        except Exception as e:  # noqa: BLE001 - extra work: never more than a row that says so
+            res = localcheck.Result(localcheck.BROKEN, 0.0, f"the check broke ({e.__class__.__name__})")
+        finally:
+            _unslot(self.slot)
+        with self.lock:
+            self.res = res
+        self._write()
+
+    def running(self) -> bool:
+        return self.t is not None and self.t.is_alive()
+
     def done(self, url: str, o) -> None:
-        self.t.join(localcheck.CHECK_SECS + 60)
-        res = self.got[0] if self.got else localcheck.Result(localcheck.BROKEN, 0.0, "the check did not end")
+        """GitHub's verdict of the group is there. Returns at once: a check that still runs writes the row."""
         unknown = bool(getattr(getattr(o, "verdict", None), "unknown", False))
         if o.ok and o.status in ("merged", "checks passed"):
             gh = localcheck.GREEN
@@ -1547,8 +1611,61 @@ class _Shadow:
             gh = localcheck.RED
         else:
             gh = "unknown"
-        localcheck.record(self.root, mode="shadow", url=url, sha=self.sha, local=res.verdict, secs=res.secs,
-                         line=res.line, failed=res.failed, github=gh, github_line=str(o.line)[:200])  # fmt: skip
+        with self.lock:
+            self.github = (url, gh, str(o.line)[:200])
+        self._write()
+
+    def end(self, why: str) -> None:
+        """No verdict of GitHub will come (or the runner ends): a check that still runs is stopped, and what is
+        known is written. Nothing happens when done() was called and the check may go on."""
+        with self.lock:
+            told = self.github is not None
+            if not told:
+                self.github = ("", "unknown", why)
+        if not told or why == RUNNER_ENDS:
+            self.stop.set()
+            if self.t is not None:
+                self.t.join(STOP_WAIT_SECS)
+        self._write()
+
+    def _write(self) -> None:
+        with self.lock:
+            if self.written or self.res is None or self.github is None:
+                return
+            self.written = True
+            res, (url, gh, line) = self.res, self.github
+        try:
+            localcheck.record(self.root, mode="shadow", url=url, sha=self.sha, local=res.verdict, secs=res.secs,
+                             line=res.line, failed=res.failed, github=gh, github_line=line)  # fmt: skip
+            if res.verdict in (localcheck.GREEN, localcheck.RED) and gh in (localcheck.GREEN, localcheck.RED):
+                same = "the same" if res.verdict == gh else "DIFFERENT"
+                self.r.log(f"Side by side {self.sha[:12]}: GitHub {gh}, local {res.verdict} ({same}).")
+        except Exception as e:  # noqa: BLE001 - the row is extra: the queue goes on without it
+            self.r.log(
+                f"The side-by-side result of {self.sha[:12]} was not written ({e.__class__.__name__})."
+            )
+
+
+RUNNER_ENDS = "the merge queue runner stopped"
+STOP_WAIT_SECS = 30  # how long a stopped side-by-side check gets to end its processes and clean up
+
+
+def _slot(root: Path):
+    """One of the workspace's background task slots for a side-by-side check (orch.procs, ORCH-2407), or None
+    when they are all in use. It names this runner until _unslot gives it back; a runner that died frees it."""
+    try:
+        from orch import procs
+
+        return procs.bg_claim(root)
+    except Exception:  # noqa: BLE001 - a limit that cannot be read: the extra check is not started
+        return None
+
+
+def _unslot(slot) -> None:
+    with contextlib.suppress(Exception):  # a slot whose process is gone is free anyway
+        from orch import procs
+
+        procs.bg_release(slot)
 
 
 @dataclass
