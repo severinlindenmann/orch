@@ -206,7 +206,11 @@ def make_report(root: Path, body) -> tuple[int, dict | str]:
 
 def share_report(root: Path, body) -> tuple[int, dict | str]:
     """Send one report of this workspace to the connected relay (`orch relay problem share`'s own code)."""
-    ok = isinstance(body, dict) and set(body) <= {"ref", "looked"} and body.get("looked") in (None, True, False)
+    ok = (
+        isinstance(body, dict)
+        and set(body) <= {"ref", "looked"}
+        and body.get("looked") in (None, True, False)
+    )
     ref = body.get("ref") if ok else None
     if not isinstance(ref, str) or not REF.fullmatch(ref):
         return 400, "That is not a report."

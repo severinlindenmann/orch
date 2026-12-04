@@ -166,7 +166,7 @@ function reportOpen() {
   };
   const field = (label, input) => h('label', {className:'field'}, h('span', {}, h('span', {}, label), ' ', h('span', {className:'meta'}, '(optional)')), input, counter(input));
   const happenedField = field('What happened, and what did you expect?', happened);
-  const sent = 'The report is saved in this workspace.' + (relay ? ' It is sent to the relay admin only if you tick the last box.' : '');
+  const sent = 'The report is saved in this workspace.' + (relay ? ' It is sent to the relay admin only if you tick "Send this report".' : '');
   const intro = h('p', {className:'muted', 'data-key':'report-intro'});
   const pictureRow = h('label', {className:'check-label'}, picture, ' Add a picture of this page');
   const contentRow = h('label', {className:'check-label'}, content, ' Include ticket text and helper conversation');

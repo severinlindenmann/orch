@@ -112,7 +112,8 @@ def _text(res: dict) -> str:
         from orch import relay_problems
 
         lines.append(
-            f"Sent to the admin of {res['shared']['to']}." + relay_problems.stayed_words(res.get("stayed") or [])
+            f"Sent to the admin of {res['shared']['to']}."
+            + relay_problems.stayed_words(res.get("stayed") or [])
         )
     elif res.get("share_error"):
         lines.append(
