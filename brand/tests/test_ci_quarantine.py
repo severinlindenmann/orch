@@ -1,9 +1,10 @@
 """Flaky checks quarantined out of the merge queue (ORCH-2363, owner 27 Nov).
 
-The suites at a fake clock (clock.yml) and the click-throughs on QUARANTINED in the click-through runner leave every
-run of ci.yml (so queue groups, pull requests and the final ci check) and run in quarantine.yml instead: nightly on
-develop, on every push to a release branch and by hand, never on a pull request. Plain text over the workflow files
-(no YAML package), like test_ci_queue_skip.py.
+The click-throughs on QUARANTINED in the click-through runner leave every run of ci.yml (so queue groups, pull
+requests and the final ci check) and run in quarantine.yml instead: nightly on develop, on every push to a release
+branch and by hand, never on a pull request. The suites at a fake clock (clock.yml) and the three click-throughs of
+27 Nov are back in the merge queue since ORCH-2427. Plain text over the workflow files (no YAML package), like
+test_ci_queue_skip.py.
 """
 
 import re
@@ -34,12 +35,14 @@ def needs_of_last(text: str) -> list[str]:
 RUNNER = (ROOT / "workspace-addons" / "dashboard" / "clickthrough" / "run.cjs").read_text()
 
 
-def test_ci_no_longer_calls_the_clock_suites_and_the_final_check_does_not_wait_for_them():
-    assert "clock.yml" not in "\n".join(x for x in CI.splitlines() if not x.lstrip().startswith("#"))
+def test_ci_calls_the_clock_suites_again_and_the_final_check_waits_for_them():
+    # ORCH-2427: out of quarantine; a queue group runs them always, a pull request when it touches their files
     ci_jobs = jobs(CI)
-    assert "clock" not in ci_jobs
-    assert "clock" not in needs_of_last(CI) and "addons" in needs_of_last(CI)
-    assert "outputs.clock" not in CI
+    assert "uses: ./.github/workflows/clock.yml" in ci_jobs["clock"]
+    assert "clock" in needs_of_last(CI) and "addons" in needs_of_last(CI)
+    assert "clock: ${{ steps.f.outputs.clock }}" in CI
+    cond = re.search(r"^    if: (.*)$", ci_jobs["clock"], re.MULTILINE).group(1)
+    assert "outputs.queue == 'true'" in cond and "outputs.clock == 'true'" in cond and "outputs.light != 'true'" in cond
 
 
 def test_quarantine_runs_nightly_on_release_branches_and_by_hand_never_on_a_pull_request():
@@ -51,9 +54,9 @@ def test_quarantine_runs_nightly_on_release_branches_and_by_hand_never_on_a_pull
     assert re.search(r"^name: quarantine$", QUARANTINE, re.MULTILINE)
 
 
-def test_quarantine_runs_the_clock_suites_and_only_the_quarantined_click_throughs():
+def test_quarantine_runs_only_the_quarantined_click_throughs():
     q = jobs(QUARANTINE)
-    assert "uses: ./.github/workflows/clock.yml" in q["clock"]
+    assert "clock" not in q and "clock.yml" not in "\n".join(x for x in QUARANTINE.splitlines() if not x.lstrip().startswith("#"))
     assert "clickthrough/run.cjs --quarantined" in q["clickthroughs"]
     # the queue's click-through job runs the default set, which leaves the quarantined ones out
     click = jobs((WORKFLOWS / "addons.yml").read_text())["dashboard-clickthroughs"]
@@ -61,8 +64,9 @@ def test_quarantine_runs_the_clock_suites_and_only_the_quarantined_click_through
 
 
 def test_the_runner_and_the_release_keeper_know_the_quarantine():
-    for name in ("a-board-families.cjs", "f-sync-page.cjs", "q-automation-repeats.cjs"):
-        assert f"'{name}': 'ORCH-" in RUNNER, name
+    assert "const QUARANTINED = {" in RUNNER
+    for name in ("a-board-families.cjs", "f-sync-page.cjs", "q-automation-repeats.cjs"):  # back since ORCH-2427
+        assert f"'{name}': 'ORCH-" not in RUNNER, name
     keeper = (ROOT / "workspace" / "src" / "orch" / "releasekeeper.py").read_text()
     assert 'QUARANTINE_WORKFLOW = "quarantine"' in keeper and "QUARANTINE_FILE = ghmerge.QUARANTINE_FILE" in keeper
     # the Merge click and tend-releases tell the quarantine checks by the workflow file (ORCH-2399)
@@ -76,5 +80,7 @@ def test_the_docs_say_where_the_quarantined_checks_run():
     assert "## Quarantine (ORCH-2363)" in doc
     row = next(r for r in doc.splitlines() if r.startswith("| clock "))
     cells = [c.strip() for c in row.strip("|").split("|")]
+    assert cells[2] == "required, always", row  # back in every queue group (ORCH-2427)
+    row = next(r for r in doc.splitlines() if r.startswith("| quarantined click-throughs "))
+    cells = [c.strip() for c in row.strip("|").split("|")]
     assert cells[1] == "" and cells[2] == "", row  # no pull request, no queue group
-    assert "quarantine" in row
