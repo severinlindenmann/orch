@@ -150,7 +150,10 @@ def test_page_has_the_team_section():
         assert part in html
     # ORCH-3010: By person is the kit's table block, each number cell named, so a narrow page area (a phone, beside
     # the panel) shows every column as a line under the name instead of cutting the last ones
-    assert '<table class="blk-table data-table"><caption class="sr-only">Tickets, helper time and cost by person' in html
+    assert (
+        '<table class="blk-table data-table"><caption class="sr-only">Tickets, helper time and cost by person'
+        in html
+    )
     for label in ("Finished", "Open", "Helper time", "Cost"):
         assert f"cell('{label}', " in js
     assert "td.dataset.label = label" in js
