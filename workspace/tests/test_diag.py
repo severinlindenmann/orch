@@ -364,3 +364,12 @@ def test_secret_straddling_the_cut_is_hidden(proj):
         diag.log("test.straddle2", root=proj, ticket="x" * (diag.STR_MAX - 5) + SECRET)
     raw = "".join(p.read_text() for p in (proj / ".orch" / "diag").iterdir())
     assert SECRET not in raw and SECRET[:10] not in raw
+
+
+def test_needs_records_a_timed_core_rows_span(proj):
+    """ORCH-2928: a slow `orch needs` in a report shows where it waits (span needs.core_rows with dur_ms)."""
+    from orch import needs
+
+    needs.needs(proj)
+    (e,) = events(proj, "needs.core_rows")
+    assert isinstance(e["dur_ms"], int)
