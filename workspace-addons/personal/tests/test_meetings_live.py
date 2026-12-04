@@ -211,6 +211,35 @@ def test_companion_app_state_machine_and_fake_call(tmp_path, companion_exe):
     assert oct((home / "now.json").stat().st_mode & 0o777) == "0o600"
 
 
+@MAC
+def test_a_recording_left_open_by_a_crash_is_closed_on_the_next_start(tmp_path, companion_exe):
+    """ORCH-3028: the app aborted mid-call and info.json stayed "recording", so the call was never listed."""
+    home = tmp_path / "chome"
+    rid = "3b9c1f2e-8d1a-4c55-9a7e-0f6d2b1c4a10"
+    rec = home / "recordings" / rid
+    rec.mkdir(parents=True)
+    (rec / "info.json").write_text(
+        json.dumps({"v": 1, "id": rid, "app": "Teams", "state": "recording", "started": iso(300)})
+    )
+    fake = tmp_path / "fake.txt"
+    fake.write_text("")
+    env = {**os.environ, "ORCH_COMPANION_HOME": str(home), "ORCH_COMPANION_TEST_KEYS": str(tmp_path / "keys")}
+    p = subprocess.Popen([str(companion_exe), "--headless", "--fake-input", str(fake)], env=env)
+    try:
+        end = time.time() + 20
+        info = {}
+        while time.time() < end:
+            info = json.loads((rec / "info.json").read_text())
+            if info["state"] != "recording":
+                break
+            time.sleep(0.2)
+    finally:
+        p.terminate()
+        p.wait(timeout=10)
+    assert info["state"] == "stopped" and info["why"] == "orch Companion closed unexpectedly", info
+    assert info["ended"] and info["seconds"] >= 0
+
+
 def test_companion_opened_after_turning_on_starts_working_without_waiting_a_day(
     cli, ws, companion_home, monkeypatch
 ):

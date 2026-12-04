@@ -302,6 +302,12 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--scope", default="workspace", help="add: workspace (default), chat:c_… or ticket:t_…")
     x.add_argument("--sender", help="list: only this sender")
     x.add_argument("--all", action="store_true", help="list: taken-back ones too")
+    x = rel.add_parser(
+        "update-request",
+        parents=[common, t],
+        help="hand another workspace's update request to orch (it updates itself; never run orch update)",
+    )
+    x.add_argument("id", help="the message that asks for the update")
     rel.add_parser("refresh", parents=[common], help="update settings and the workspace list")
     x = rel.add_parser("download", parents=[common], help="save the file of a file message")
     x.add_argument("id")
@@ -1167,6 +1173,11 @@ def _run_relay(args, root: Path, out) -> None:
         out(args, m, f"Allowed ({m['body']['mode']}). {relay.name_of(root, m['to'])} has been told.")
     elif sub == "always":
         _always(args, root, out)
+    elif sub == "update-request":
+        from orch import updaterequest
+
+        r = updaterequest.request(root, args.id, t, getattr(args, "by", None))
+        out(args, {k: v for k, v in r.items() if k != "text"}, r["text"])
     elif sub == "refresh":
         line = relay.refresh(root)
         out(args, {"ok": True, "result": line}, line)

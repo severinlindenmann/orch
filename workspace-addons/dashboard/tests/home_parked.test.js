@@ -86,7 +86,9 @@ test('Not now parks with one click: a day, or until the person brings it back', 
   const at = new Date('2026-11-29T09:00:00');
   const askNotNow = fromTickets('askNotNow', {h:el, snapshot:false, NOT_NOW:'Not now', clean:String, window:{orch:{close(){}}, UI:null}, dialog:() => ({d, actions:{append(){}}}),
     waitChoices:() => [['Tomorrow', at]], utcStamp:x => x.toISOString().replace(/\.\d{3}Z$/, 'Z'),
-    button:(label, cls, fn) => { const b = el('button', {className:cls}, label); b.onclick = fn; return b; }, moveTicket:(...a) => { moves.push(JSON.parse(JSON.stringify(a))); }});
+    button:(label, cls, fn) => { const b = el('button', {className:cls}, label); b.onclick = fn; return b; }, moveTicket:(...a) => { moves.push(JSON.parse(JSON.stringify(a))); },
+    parkUntil:(t, when) => parkUntil(t, when)});
+  const parkUntil = fromTickets('parkUntil', {snapshot:false, NOT_NOW:'Not now', utcStamp:x => x.toISOString().replace(/\.\d{3}Z$/, 'Z'), moveTicket:(...a) => { moves.push(JSON.parse(JSON.stringify(a))); }});
   askNotNow({id:'t1', title:'Try it'});
   made.find(n => n.tag === 'button' && text(n) === 'Tomorrow').onclick();
   made.find(n => n.tag === 'button' && text(n) === 'When I bring it back').onclick();
@@ -95,14 +97,22 @@ test('Not now parks with one click: a day, or until the person brings it back', 
     ['t1', 'waiting', false, {data:{waiting_on:{kind:'external', ref:'Not now'}}}]]);
 });
 
-test('Review: only a ticket\'s own question card offers Not now', () => {
-  const src = read('pages/review.js'), at = src.indexOf('function reviewNotNow('), end = src.indexOf('\n}\n', at) + 2;
-  const asked = [], tickets = [{id:'t1'}];
-  const c = vm.createContext({ticketOf:id => tickets.find(t => t.id === id), askNotNow:t => asked.push(t.id)});
+test('ORCH-3005 Review: only a ticket\'s own question card gets days under Later; a day parks its ticket', () => {
+  const src = read('pages/review.js'), at = src.indexOf('function reviewLaterDays('), end = src.indexOf('\n}\n', at) + 2;
+  const parked = [], asked = [], tickets = [{id:'t1'}], day = new Date('2026-12-05T09:00:00');
+  const c = vm.createContext({ticketOf:id => tickets.find(t => t.id === id), parkUntil:(t, when) => parked.push([t.id, when]),
+    askNotNow:t => asked.push(t.id), waitChoices:() => [['Tomorrow', day], ['Next Monday', day], ['In a week', day]]});
   vm.runInContext(src.slice(at, end), c);
-  assert.equal(c.reviewNotNow({id:'core:check:t1', ticketId:'t1'}), null, 'a result to check');
-  assert.equal(c.reviewNotNow({id:'core:q:t9:q1', ticketId:'t9'}), null, 'a ticket this page does not hold');
-  c.reviewNotNow({id:'core:q:t1:q1', ticketId:'t1'})();
+  assert.equal(c.reviewLaterDays({id:'core:check:t1', ticketId:'t1'}), null, 'a result to check');
+  assert.equal(c.reviewLaterDays({id:'core:q:t9:q1', ticketId:'t9'}), null, 'a ticket this page does not hold');
+  const days = c.reviewLaterDays({id:'core:q:t1:q1', ticketId:'t1'});
+  assert.deepEqual([...days].map(d => d.label), ['Tomorrow', 'Next Monday', 'In a week', 'When I bring it back', 'Pick a day'], 'times only');
+  days[0].onPick();
+  days[3].onPick();
+  assert.deepEqual(parked, [['t1', day], ['t1', null]], 'a day, or until the person brings it back');
+  assert.equal(days[4].keep, true, 'Pick a day asks first: the card stays');
+  days[4].onPick();
   assert.deepEqual(asked, ['t1']);
-  assert.match(src, /notNow:snapshot \? undefined : reviewNotNow/);
+  assert.match(src, /laterDays:snapshot \? undefined : reviewLaterDays/);
+  assert.doesNotMatch(src, /notNow:/, 'no second put-off button on the card');
 });

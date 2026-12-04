@@ -219,8 +219,8 @@ jobs:
   # A run that sent jobs to our own runners falls back to GitHub's machines when those runners stay offline (ORCH-1932,
   # 27 Nov: all four went offline after a network drop and develop's jobs waited for them): scripts/runner_watch.py
   # watches the run; after 10 minutes with queued self-hosted jobs and no runner online it leaves the artifact
-  # runner-fallback and cancels the run, and runner-fallback.yml starts the whole run again (route reads the runners
-  # again). Not in the gate's needs: it never turns a run red. The script comes from the base branch (no pull request
+  # runner-fallback, starts runner-fallback.yml for this run and cancels the run; runner-fallback.yml waits until the
+  # run has stopped and starts it again as a whole (route reads the runners again). Not in the gate's needs: it never turns a run red. The script comes from the base branch (no pull request
   # code next to the runner-list secret, like check-runner.yml).
   runner-watch:
     needs: [check-runner, route]
@@ -252,6 +252,14 @@ jobs:
         with:
           name: runner-fallback
           path: runner-fallback/why.txt
+      # Start runner-fallback.yml for this run before the cancel (the cancel ends this job too). It starts only here,
+      # never per finished ci run: a workflow_run trigger took a GitHub machine for every cancelled run (ORCH-2730).
+      - if: steps.w.outputs.fallback == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run runner-fallback.yml --repo "${{ github.repository }}"
+          --ref "${{ github.event.repository.default_branch }}" -f run_id="${{ github.run_id }}"
       - if: steps.w.outputs.fallback == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
