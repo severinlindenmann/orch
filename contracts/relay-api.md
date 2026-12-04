@@ -92,6 +92,15 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   is never replaced. A sender that does not know the line yet reads it as Delivered (every line it does not know
   counts as that). Not sent for a task of a group (chat-groups.md has its own note) or one put aside by a helper
   (`orch relay done`).
+- `Read` (ORCH-3017): the one fixed line the receiver's orch sends when its person reads the conversation with the
+  sender (opens it in Chat, or writes in it). Same form as `Declined` (`ack`, `body.general: true`, no `ticket`);
+  `reply_to` = the newest message of the sender's that the person has now read, so it is a read mark, not one line per
+  message: the sender shows "Read" on every text and file it sent to that workspace up to that one (by its own send
+  time; the mark only moves forward). At most one per newest message read; never for a status note. A sender that does
+  not know the line reads it as Delivered (as every line it does not know).
+- **Answered** needs no line: a text or file of the other workspace with `reply_to` = one of our messages answers it.
+  The sender shows "Answered" on that message with a link to the reply, and the reply says which message it answers.
+  A receipt or status note is never an answer.
 - The sender takes a receipt only from the workspace it sent that message to, and only the fixed lines: any other
   words count as `Delivered` (the text is data, R3.2). An older orch that does not know receipts lists the text as
   any other update; a sender that hears nothing shows `Sent` as before.

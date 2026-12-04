@@ -17,7 +17,9 @@ MSG-I  one item from a workspace to person shows on the phone, in the browser, a
 MSG-J  accept a command in the browser -> accepted everywhere; the owner confirms ("· from the relay" goes)
 MSG-K  the owner is offline when the phone answers: settled and fanned out at once, re-checked on reconnect; and an
        override (the person said No in the workspace meanwhile -> the owner refuses with a higher rev)
-MSG-L  no legacy after the cut-over (S10, ORCH-2836): runs only once the relay says `v2_only`"""
+MSG-L  no legacy after the cut-over (S10, ORCH-2836): runs only once the relay says `v2_only`
+MSG-M  a message to another workspace shows Delivered, Read and Answered (linking the reply) on the sender's side,
+       and the same for the reply on the other side (ORCH-3017)"""
 from __future__ import annotations
 
 import base64
@@ -670,3 +672,55 @@ def msg_l(e, f: Fan):
     check("needs_update" not in seen, "needs_update is still said somewhere: "
           + seen[max(0, seen.find("needs_update") - 200):seen.find("needs_update") + 60])
     return "v1 -> 422 old_format, phones/ph_ -> 422, old routes 410, no needs_update in answers, feed, events, status"
+
+
+# ---- MSG-M -----------------------------------------------------------------------------------------------------
+
+
+@fan_scenario("MSG-M")
+def msg_m(e, f: Fan):
+    """M. Sent workspace-to-workspace messages carry their state back (ORCH-3017, relay-api.md "Receipts between
+    workspaces"). Management's person writes to Personal in Chat: Delivered once Personal's orch took it. Personal's
+    person opens the conversation: Management's message shows Read. Personal answers it (reply_to): Management's
+    message shows Answered with a link to the reply, and the reply names the message it answers. The reply on
+    Personal's side shows Read once Management's person opened the conversation. Two local workspaces, real relay."""
+    M, P, ids, me = f.M, f.P, f.ids, "human:e2e"
+    text, back = "M1 can you check the seed order?", "M1 checked, all fine"
+
+    def ours(ws: str, peer: str, words: str) -> dict:
+        got = [m for m in f.n.thread(ws, peer) if m.get("text") == words]
+        check(len(got) == 1, f"{ws}: the conversation with {peer} has {len(got)} lines {words!r}")
+        return got[0]
+
+    def label(m: dict) -> str:
+        return (m.get("status") or {}).get("label") or m.get("state") or ""
+
+    e.orch(M, "chat", "send", ids[P], text, by=me)
+    e.orch(P, "relay", "inbox")  # Personal's pull: the text reaches its Chat (and the receipt goes back)
+    e.orch(M, "relay", "inbox")
+    sent = ours(M, P, text)
+    check(label(sent) not in ("Read", "Answered", "failed", "sending"), f"before Personal read it: {sent}")
+    first = label(sent)
+    mid = ours(P, M, text)["id"]  # the relay's id of the message, as Personal knows it
+
+    e.orch(P, "chat", "read", ids[M], by=me)  # Personal's person opens the conversation
+    e.orch(M, "relay", "inbox")
+    check(wait_for(lambda: label(ours(M, P, text)) == "Read", 10, 0.5),
+          f"Management's message does not show Read after Personal read it: {ours(M, P, text)}")
+
+    rc, out, err = e.orch(P, "relay", "send", ids[M], back, "--reply-to", mid, "--json", by=me)
+    check(rc == 0, f"Personal's answer: {(err or out)[-300:]}")
+    reply = json.loads(out)["id"]
+    e.orch(M, "relay", "inbox")
+    sent = ours(M, P, text)
+    check(label(sent) == "Answered" and sent.get("answer") == reply,
+          f"Management's message does not show Answered with a link to the reply {reply}: {sent}")
+    got = ours(M, P, back)
+    check(got.get("reply_to") == sent.get("relay_id", sent["id"]),
+          f"the reply does not name the message it answers: {got} vs {sent}")
+
+    e.orch(M, "chat", "read", ids[P], by=me)  # and back: Management's person reads the answer
+    e.orch(P, "relay", "inbox")
+    check(wait_for(lambda: label(ours(P, M, back)) == "Read", 10, 0.5),
+          f"Personal's answer does not show Read after Management read it: {ours(P, M, back)}")
+    return f"sent {first} -> Read -> Answered (reply {reply} linked both ways); the reply Read on the other side"

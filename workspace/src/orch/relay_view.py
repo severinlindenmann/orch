@@ -443,6 +443,7 @@ def _question_state(root: Path, entry: dict) -> str:
     return ""
 
 
+ANSWERED = "Answered"  # ORCH-3017: a reply of theirs names our message (reply_to)
 TASK_ASKS = "Asks your helper to work on it. You decide here whether it may."
 
 
@@ -508,6 +509,8 @@ def _peer_items(
         silent = {e["id"]: e["days"] for e in relay.no_answer(root)}
     by_peer: dict[str, list[tuple[str, dict]]] = {}
     became: dict[str, dict] | None = None  # the tickets received tasks became, read once and only when needed
+    # ORCH-3017: (their workspace, our message) -> the first text or file of theirs that answers it (reply_to)
+    answers: dict[tuple[str, str], tuple[str, str]] = {}
 
     def add(peer: str, at: str, item: dict) -> None:
         by_peer.setdefault(peer, []).append((at, item))
@@ -520,6 +523,12 @@ def _peer_items(
             continue
         at = str(m.get("created_at") or "")
         item: dict = {"id": str(m["id"]), "who": "them", "at": _stamp(at) or "-"}
+        rto = m.get("reply_to")
+        if m["type"] in ("text", "file") and not note and isinstance(rto, str) and MESSAGE_ID.fullmatch(rto):
+            item["reply_to"] = rto  # what it answers (the conversation links the two)
+            key = (str(m["from"]), rto)
+            if key not in answers or at < answers[key][1]:
+                answers[key] = (str(m["id"]), at)
         if note and body["update"]["kind"] != "note":
             item["auto"] = True  # a result or failure: in the conversation, not one more row of the log
         if m["type"] == "file":
@@ -547,6 +556,7 @@ def _peer_items(
             if tmp.get("detail"):  # passed to which ticket, taken by which helper run
                 item["detail"] = tmp["detail"]
         add(m["from"], at, item)
+    read_at: dict[str, str] = {}
     for e in sent:
         line = plain(e.get("preview") or "-")
         if is_update(e["type"], line, e.get("update")) and e.get("shown") is not True:  # ORCH-2519: a note
@@ -574,6 +584,14 @@ def _peer_items(
         if e.get("by") in ("helper", "person"):
             item["by"] = e["by"]
         unsent = any(w.get("id") == e["id"] for w in waiting.get(pid, []))
+        words = e["type"] in ("text", "file")
+        answer = answers.get((pid, str(e["id"]))) if words else None
+        if pid not in read_at:
+            read_at[pid] = relay.read_by(root, pid) if str(pid).startswith("ws_") else ""
+        if label := relay.receipt_label(got.get(e["id"])):
+            if words and (answer or (read_at[pid] and at <= read_at[pid])):
+                # where it went stays, under Read or Answered
+                item["detail"] = [{"label": "Delivered", "value": label}]
         if unsent:
             item["state"] = {"label": "Not sent yet", "tone": "warn"}
         elif (got.get(e["id"]) or {}).get("state") == "declined":  # ORCH-2189: their person said no
@@ -584,6 +602,11 @@ def _peer_items(
                 "label": relay.receipt_label(got[e["id"]]),
                 "tone": "warn" if st == "failed" else "good",
             }
+        elif answer:  # ORCH-3017: their reply names this message; the conversation links to it
+            item["state"] = {"label": ANSWERED, "tone": "good"}
+            item["answer"] = answer[0]
+        elif words and read_at[pid] and at <= read_at[pid]:  # their person read up to here (or later)
+            item["state"] = {"label": relay.READ, "tone": "good"}
         elif e["type"] in ("delegate", "start") and not _yes(allowed, pid, e["type"]):
             item["state"] = {"label": plain(f"Waiting for {name}", 40), "tone": "warn"}
         elif e["id"] in silent:  # ORCH-2348: the person was asked about it on the ticket
@@ -616,7 +639,7 @@ def thread(root: Path, ws: str) -> list[dict]:
             row["text"] = it["full"]
             if it.get("cut"):
                 row["cut"] = True
-        for k in ("file", "task", "note", "detail", "wrote"):
+        for k in ("file", "task", "note", "detail", "wrote", "answer", "reply_to"):
             if k in it:
                 row[k] = it[k]
         if "state" in it:
@@ -653,6 +676,10 @@ def _log_rows(root: Path, by_peer: dict) -> list[tuple[str, dict, tuple]]:
                     chips.append({"label": KINDS["delegate"]})
             if "state" in it:
                 chips.append(it["state"])
+                if it["state"].get("label") in (relay.READ, ANSWERED):  # ORCH-3017: where it went stays shown
+                    went = [d["value"] for d in it.get("detail") or [] if d.get("label") == "Delivered"]
+                    if went:
+                        chips.append({"label": plain(went[0], 40), "tone": "good"})
             if "note" in it:
                 tone = "good" if it["note"].startswith("Picked up") else "warn"
                 chips.append({"label": plain(it["note"], 40), "tone": tone})
