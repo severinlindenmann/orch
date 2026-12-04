@@ -281,7 +281,6 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "relay problem share": (
         "orch relay problem share <report> --dry-run",
         "orch relay problem share <report>",
-        "orch relay problem share <report> --with-pictures",
     ),
     "relay problem list": ("orch relay problem list", "orch relay problem list --status all"),
     "relay problem get": ("orch relay problem get p_ab12",),

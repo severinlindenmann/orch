@@ -899,8 +899,6 @@ def _problem(args, root: Path, out) -> None:
         out(args, v, said + rp.stayed_words(v["stayed"], v["ref"]))
     elif args.psub == "share":
         if args.with_pictures:  # only a person can say what a picture shows
-            from orch import tickets
-
             tickets.require_human(
                 "You looked at the added pictures and files: no password or key is visible in them?",
                 "sending pictures nobody looked at",
