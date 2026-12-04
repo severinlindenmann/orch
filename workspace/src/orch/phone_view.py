@@ -200,6 +200,65 @@ def _names_key_file(name: str, text: str, pos: int, end: int) -> bool:
     return words[-1] in _FILE_WORDS or "/.ssh/" in text[pos:end]
 
 
+# A value that cannot be a secret, whatever the label's rules above say (ORCH-2710, ORCH-2806). Each is the
+# whole value: anything glued to it keeps it a value, and the scan goes on right after it.
+# - a printf conversion (`n_tokens=%d`, `tokens: %d (max %d)`, `token='%s'`, `%5.2f`, `%lld`, `%zu`): the
+#   place a program writes a value to, as its log strings sit in a compiled program (whisper.cpp). After any
+#   label; `%s3cret`, `%2F%2Fx` and `%61` are no conversion. After `:` (the value is the rest of the line)
+#   only more conversions, plain words and small numbers may follow (`token: %d hunter2xyz9` stays a value),
+#   after a password word only more conversions.
+# - ticket ids (`sessions: ORCH-2700, ORCH-2701`, `session=DM1-12`): capitals, a dash, a number, as orch
+#   writes them. After `:` the list is all the line holds. Not after a password or one-time-code word
+#   (`password: ADMIN-2024`, `otp: AB-123456`).
+# - one letter in a line of arithmetic (`n_seq_tokens = T / B;`, `key = k;`): a key or token is never one
+#   letter. Only when everything after it on the line is operators and operands of at most three characters,
+#   and not after a password word (`pw: x`, `pin = a` stay).
+_PRINTF = re.compile(
+    r"(?P<q>(?:\\*+[\"'`])?+)%(?:[0-9]++\$)?+[-+ #0']*+(?:[0-9]++|\*)?+(?:\.(?:[0-9]++|\*))?+"
+    r"(?:hh|h|ll|l|L|z|j|t|q)?+[diouxXeEfFgGaAcspn@](?P=q)(?![\w%])"
+)
+_PRINTF_BARE = _PRINTF.pattern.replace("(?P<q>", "(?:").replace("(?P=q)", "[\"'`]?+")
+_PRINTF_REST = re.compile(
+    rf"(?:[ \t(\[,;]*+(?:{_PRINTF_BARE}|(?:[A-Za-z]{{1,20}}+|[0-9]{{1,5}}+)(?!\w))[)\],.;:!?]*+)*+\s*+"
+)
+_PRINTF_ONLY = re.compile(rf"(?:[ \t(\[,;]*+{_PRINTF_BARE}[)\],.;:!?]*+)*+\s*+")
+_TICKET_ID = r"[A-Z][A-Z0-9]{1,3}+-[1-9][0-9]{0,5}+(?![\w-])"
+_TICKET_IDS = re.compile(rf"{_TICKET_ID}(?:(?:[ \t]*+,[ \t]*+|[ \t]++(?:and[ \t]++)?+){_TICKET_ID})*+[.;]?+")
+_ONE_LETTER = re.compile(
+    r"[A-Za-z](?=(?:[ \t]*+[-+*/%<>|&^()=;,][ \t]*+\w{0,3}+)*+[ \t\r]*+(?:\n|\Z))(?![\w])"
+)
+_CODE_WORDS = frozenset({"otp", "totp", "code", "passcode", "pincode"})
+_BLANK = re.compile(r"[ \t\r]*+")
+_SHAPE_REST = 400
+
+
+def _no_secret_shape(text: str, head) -> int | None:
+    """Where the scan goes on when the value at head.end() is a printf conversion, a list of ticket ids or
+    one letter of arithmetic (see _PRINTF), else None. Reads at most _SHAPE_REST characters of the line
+    (linear over a line of many labels); a rule that needs the whole rest of a longer line does not apply."""
+    pos = head.end()
+    nl = text.find("\n", pos, pos + _SHAPE_REST + 1)
+    end = nl if nl != -1 else min(len(text), pos + _SHAPE_REST)
+    whole = nl != -1 or end == len(text)  # the line ends inside the window
+    colon = head.group("sep") == ":"  # the value is the rest of the line
+    last = _last_word(head.group(1))
+    password = _PASSWORD_WORD.search(last) is not None
+    if (m := _PRINTF.match(text, pos, end)) is not None:
+        rest = _PRINTF_ONLY if password else _PRINTF_REST
+        if not colon or (whole and rest.fullmatch(text, m.end(), end) is not None):
+            return m.end()
+    if password:
+        return None
+    if (m := _TICKET_IDS.match(text, pos, end)) is not None and last not in _CODE_WORDS:
+        if whole and _BLANK.fullmatch(text, m.end(), end) is not None:
+            return m.end()
+        if not colon and m.end() < end and text[m.end()].isspace():
+            return m.end()
+    if whole and (m := _ONE_LETTER.match(text, pos, end)) is not None:
+        return m.end()
+    return None
+
+
 class _Hit:
     """What callers use of a regex match: group(0..3), start(), end() (1 name, 2 separator, 3 value)."""
 
@@ -231,6 +290,11 @@ class _KV:
             cookie = _TO_EOL.search(head.group(1)) is not None
             if _test_count(text, head) or (not cookie and _code_or_prose(text, head)):
                 continue
+            if "\n" not in head.group(2):
+                skip = _no_secret_shape(text, head)
+                if skip is not None:
+                    pos = skip
+                    continue
             if head.group("sep") == ":" or cookie:
                 end = _line_end(text, pos)  # the rest of the line, scanned once: the scan goes on after it
                 if _PLACEHOLDER.fullmatch(text, pos, end):  # the value IS the placeholder: nothing to hide
@@ -677,6 +741,12 @@ _SPACED_VALUES = (
 #   fish `set -x API_TOKEN x`, non-English labels (Kennwort, mot de passe), PuTTY `Private-Lines:`.
 # - three plain words after a label that is no password word (`api_key: one two three`), and a code or text
 #   file name with a line number or words after it (`token.py: two words`): read as prose (#963, #1874);
+# - a value that is only a printf conversion (`token=%s`), a list of ticket ids after a label that is no
+#   password word (`sessions: ORCH-12, ORCH-13`) or one letter in a line of arithmetic (`key = k;`): never a
+#   secret (_no_secret_shape, ORCH-2710, ORCH-2806);
+# - in the value-shape scan (secretscan._judge) plain words after `PASS:` in capitals (a test result) and
+#   after a `pass:` that does not start its line (`One pass: clean up by path`) are read as prose, also when
+#   the first word is a letters-only password (ORCH-2559 closed only the label at the start of a line);
 # - in a file that is not UTF-8 text and no PNG (a JPEG, a program, a database), a label and value shorter
 #   than secretscan.TEXT_RUN between control characters (`\x01pw=1234\x01`); token patterns and stored
 #   values still read every byte (#997).

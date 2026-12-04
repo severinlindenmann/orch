@@ -198,7 +198,8 @@ def _looks_secret(word: str) -> bool:
 # by its default), a placeholder (`changeme`, `<your-token>`, `your-token-here`, `xxxx`, `...`), a type
 # (`token: string (required)`), the name of a setting or a header (`token_env = "FERN_API_TOKEN"`,
 # `["FERN_API_TOKEN", "FERN_ADMIN_TOKEN"]`, `X-Fern-Token`), a nested key (`api_token:` then `file: ./x`),
-# a test result after `pass:` (`pass: 12`, `PASS: test_signin`, `PASS: link opens the page`), the
+# a test result after `pass:` (`pass: 12`, `PASS: test_signin`, `PASS: link opens the page`; not words
+# after a `pass:` that starts its line, ORCH-2559), a printf conversion, a list of ticket ids, the
 # one-time sign-in token of a link (`launch_token=<pagelaunch token>`, single use, gone in minutes) and
 # prose (`api_key: read from FERN_API_KEY`, `Password: shown in the log once`). A comment (`#`, `//`, `/* */`,
 # doc comments) is read by the same rule, so a comment that names keys passes and a value in it does not.
@@ -250,6 +251,7 @@ _NESTED_KEY = re.compile(r"[\w.-]++:(?:\s|\Z)")
 # a test result after `pass:`: a small count, a count of all (3/3), a test's name, or three or more words
 # whose first is no value (_value_word, ORCH-2544: `pass: <password> for root` is a value)
 _PASS_RESULT = re.compile(r"(?:\d{1,3}+|\d++\s*+/\s*+\d++)(?=[\s,;]|\Z)|test[\w:.\[\]/-]*+(?=\s|\Z)")
+_LINE_START = " \t-*+>|\"'`"  # before a label that starts its line: indent, a bullet, a quote mark
 _THREE_WORDS = re.compile(r"(\S++)\s++\S++\s++\S")
 _LAUNCH_TOKEN = re.compile(r"[A-Za-z0-9_-]{32}(?=[\s&\"'`]|\Z)")  # pagelaunch: secrets.token_urlsafe(24)
 _PROSE_WORDS = frozenset(
@@ -568,9 +570,14 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
     if words[-2:] == ["launch", "token"] and _LAUNCH_TOKEN.match(t, start + (t[start : start + 1] in "\"'`")):
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
     if name.casefold() == "pass" and sep == ":":
-        w = _THREE_WORDS.match(t, start)
+        # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens. ORCH-2559: `pass:` or
+        # `Pass:` that starts its line is the short form of password, a label as `password:` is, and its
+        # words get that rule below (`pass: Sunshine for root`). PASS in capitals is the mark a test runner
+        # prints, and after words it is a sentence (`One pass: clean up by exact path`).
+        label = name != "PASS" and not before.strip(_LINE_START)
+        w = None if label else _THREE_WORDS.match(t, start)
         if _PASS_RESULT.match(t, start) or (w is not None and not _pass_value(w.group(1))):
-            return False  # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens
+            return False
     if sep == ":" and _PSEUDO.match(t, start) is not None:
         return False  # `.pin::after{`, `.pin.merged::after`: a selector's pseudo element or a path, no value
     if code is True:
@@ -596,6 +603,11 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
 
         # ORCH-2544: only words that start with a plain word are prose; a value followed by words is a value
         password = phone_view._PASSWORD_WORD.search(phone_view._last_word(name)) is not None
+        # ORCH-2531: an Authorization scheme (`Reader <token>" x`) is read past, as _value_shape does: the
+        # word after it decides. `token: token is read from the file` stays prose.
+        scheme = not password and _AUTH_SCHEME.fullmatch(words_after[0]) is not None
+        if scheme and _value_word(words_after[1], False, words_after[2]):
+            return _value_shape(value)
         if not _value_word(words_after[0], password, words_after[1]):
             if not password:
                 return False  # words after a label that is no password word: prose (api_key: read from X)
