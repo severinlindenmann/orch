@@ -199,8 +199,23 @@ def find_exe(name: str, avoid) -> str | None:
             continue
         p = os.path.join(d, fn)
         if os.path.isfile(p) and os.access(p, os.X_OK) and not any(_inside(p, a) for a in avoid):
-            return p
+            return _direct_git(p, avoid) if name == "git" else p
     return None
+
+
+def _direct_git(p: str, avoid) -> str:
+    """Windows: Git for Windows puts a launcher `Git\\cmd\\git.exe` on the PATH that starts the real
+    `Git\\mingw64\\bin\\git.exe` as a child. Run the real one: no grandchild that survives a kill of the
+    launcher, and about twice as fast. Anything else (or no such file) is returned unchanged."""
+    if os.name != "nt":
+        return p
+    d = os.path.dirname(p)
+    if os.path.basename(d).lower() != "cmd":
+        return p
+    real = os.path.join(os.path.dirname(d), "mingw64", "bin", "git.exe")
+    if os.path.isfile(real) and not any(_inside(real, a) for a in avoid):
+        return real
+    return p
 
 
 def have_git(cwd: Path, root: Path | None = None) -> bool:
@@ -479,16 +494,26 @@ def _stream(argv, cwd, env_, timeout, data, max_bytes):
     timed_out = False
     killed = True
     try:
-        end = time.monotonic() + timeout
+        end = None if timeout is None else time.monotonic() + timeout  # None: no limit (a merge is never cut)
         for t in readers:
-            t.join(max(0.0, end - time.monotonic()))
+            t.join(None if end is None else max(0.0, end - time.monotonic()))
             if t.is_alive():
                 timed_out = True
                 break
+        if not timed_out and not over.is_set():
+            # EOF on the pipes is not "git has finished" (a write or merge may still be ending): give git
+            # the rest of its time to exit by itself before the kill below
+            try:
+                p.wait(None if end is None else max(0.0, end - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                timed_out = True
     finally:
         killed = _kill(p, lock)  # always: also after a normal end, while git is still unreaped
         with lock:
-            p.wait()
+            try:
+                p.wait(timeout=10)  # never unbounded: a git that survives the kill must not hold the caller
+            except subprocess.TimeoutExpired:
+                killed = False
         for t in threads:
             t.join(5)
         stuck = any(t.is_alive() for t in threads)
@@ -531,27 +556,17 @@ def _raw_bytes(
     argv = [exe, *argv[1:]]
     environ = env(cwd, root, true, config)
     try:
-        if max_bytes is not None:
-            return _stream(argv, cwd, environ, timeout, data, max_bytes)
-        p = subprocess.run(
-            argv,
-            cwd=cwd,
-            capture_output=True,
-            input=data,
-            stdin=None if data is not None else subprocess.DEVNULL,  # never waits for a terminal
-            env=environ,
-            timeout=timeout,
-            check=False,
-        )
+        # ONE path for every call: `subprocess.run(timeout=)` on Windows kills only the launcher and then
+        # waits without a limit on the git grandchild that holds the pipes; `_stream` kills the whole tree.
+        return _stream(argv, cwd, environ, timeout, data, max_bytes)
     except FileNotFoundError:
         return 127, b"", "git is not installed"
     except subprocess.TimeoutExpired:
-        return 124, b"", f"git {argv[-1] if argv else ''} took longer than {int(timeout)} s"
+        return 124, b"", f"git {argv[-1] if argv else ''} took longer than {int(timeout or 0)} s"
     except OSError as e:  # the program exists but could not be started: not "git is not installed"
         if not os.path.isdir(cwd):  # no such folder (Windows: "invalid directory name", not ENOENT)
             return 127, b"", "git is not installed"  # as on POSIX
         return CANNOT_START, b"", str(e)
-    return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace").strip()
 
 
 def _raw(
