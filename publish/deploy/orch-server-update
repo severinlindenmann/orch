@@ -12,10 +12,11 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 SOURCE=https://github.com/severinlindenmann/orch/releases/download
 STATE_DIR=/var/lib/orch-update
-LOCK=/run/orch-update.lock
+LOCK=/run/orch-server-update.lock
 HEALTH_TRIES=30
 
-say() { printf '%s\n' "$*"; }
+# never fails: the terminal may be gone (a dropped ssh session) while the update still has to finish
+say() { printf '%s\n' "$*" 2>/dev/null || true; }
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 usage() { fail "Usage: orch-server-update <relay|publish> [--check]"; }
 
@@ -40,9 +41,14 @@ COMMAND="sudo /opt/orch/bin/orch-server-update $SVC"
 ROOT=0
 [ "$(id -u)" = 0 ] && ROOT=1
 
-# The service's own program never runs as root here: a download is only as good as its source.
+# The service's own program never runs as root here: a download is only as good as its source. It also gets no
+# terminal (own session, no input), so it cannot type into the admin's shell.
 as_service() {
-    if [ "$ROOT" = 1 ]; then runuser -u "$NAME" -- "$@"; else "$@"; fi
+    if [ "$ROOT" = 1 ]; then
+        setsid -w runuser -u "$NAME" -- "$@" </dev/null 2>/dev/null
+    else
+        "$@" </dev/null 2>/dev/null
+    fi
 }
 
 # HTTPS only (redirects too), with a time and a size limit. $1 address, $2 seconds, $3 bytes, $4 file.
@@ -67,7 +73,7 @@ newer() {
 
 # "orch-relay 0.2.0 (1a2b3c4d)" -> 0.2.0; empty when the program is missing or says something else.
 version_of() {
-    as_service "$1" --version 2>/dev/null | sed -n 's/^'"$NAME"' \([0-9][0-9.]*\)\( .*\)\{0,1\}$/\1/p' | head -n 1
+    as_service "$1" --version | sed -n 's/^'"$NAME"' \([0-9][0-9.]*\)\( .*\)\{0,1\}$/\1/p' | head -n 1
 }
 
 note_state() {
@@ -79,7 +85,7 @@ note_state() {
 }
 
 health() {
-    curl --silent --max-time 3 "http://$LISTEN/health" 2>/dev/null || true
+    curl --silent --globoff --max-time 3 "http://$LISTEN/health" 2>/dev/null || true
 }
 
 # Wait until /health gives the wanted answer ($1: the exact line, or "ok" for any healthy answer).
@@ -99,17 +105,16 @@ wait_health() {
 }
 
 WORK=''
-LOCKED=0
 SWAPPED=0
 cleanup() {
     code=$?
-    trap - EXIT INT TERM
+    trap - EXIT
+    trap '' HUP INT TERM PIPE
     if [ "$SWAPPED" = 1 ]; then
         put_back || true
         code=1
     fi
     [ -n "$WORK" ] && rm -rf "$WORK"
-    [ "$LOCKED" = 1 ] && rm -rf "$LOCK"
     exit "$code"
 }
 
@@ -130,7 +135,8 @@ put_back() {
 }
 
 trap cleanup EXIT
-trap 'exit 1' INT TERM
+# a closed terminal (HUP, PIPE) ends the run like Ctrl-C: cleanly, through cleanup
+trap 'exit 1' HUP INT TERM PIPE
 
 case "$(uname -m)" in
     x86_64|amd64) ARCH=x86_64 ;;
@@ -140,17 +146,9 @@ esac
 
 if [ "$CHECK" = 0 ]; then
     [ "$ROOT" = 1 ] || fail "Run this as root: $COMMAND"
-    if ! mkdir "$LOCK" 2>/dev/null; then
-        other=$(cat "$LOCK/pid" 2>/dev/null || true)
-        case "$other" in ''|*[!0-9]*) other=0 ;; esac
-        if [ "$other" -gt 1 ] && kill -0 "$other" 2>/dev/null; then
-            fail "Another update is running (process $other). Wait for it to end, then try again."
-        fi
-        # left behind by an update that was stopped: take it over
-        rm -rf "$LOCK" && mkdir "$LOCK" || fail "Could not take $LOCK. Remove that folder, then try again."
-    fi
-    LOCKED=1
-    echo $$ > "$LOCK/pid"
+    # held for as long as this process lives; the system lets go of it when the process ends, however it ends
+    exec 9>"$LOCK"
+    flock -n 9 || fail "Another update is running. Wait for it to end, then try again."
 fi
 
 [ -x "$BIN" ] || fail "$BIN is not installed on this server. Install it first (deploy/INSTALL.md)."
@@ -188,7 +186,11 @@ if [ "$CHECK" = 1 ]; then
     exit 0
 fi
 
-LISTEN=$(sed -n 's/^ORCH_'"$(printf '%s' "$SVC" | tr a-z A-Z)"'_LISTEN=//p' "$ENV_FILE" 2>/dev/null | head -n 1)
+# the settings folder belongs to the service user: read a plain file only, and only this one value
+LISTEN=''
+if [ -f "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ]; then
+    LISTEN=$(sed -n 's/^ORCH_'"$(printf '%s' "$SVC" | tr a-z A-Z)"'_LISTEN=//p' "$ENV_FILE" 2>/dev/null | head -n 1)
+fi
 case "$LISTEN" in
     \"*\") LISTEN=${LISTEN#\"}; LISTEN=${LISTEN%\"} ;;
     \'*\') LISTEN=${LISTEN#\'}; LISTEN=${LISTEN%\'} ;;
@@ -205,15 +207,18 @@ fetch "$SOURCE/$SVC-v$LATEST/$NAME-linux-$ARCH" 600 209715200 "$WORK/$NAME" 2>"$
 GOT=$(sha256sum "$WORK/$NAME" | cut -d ' ' -f 1)
 [ "$GOT" = "$SHA" ] || fail "The download does not match its published checksum. Nothing was changed. Try again later."
 chmod 0755 "$WORK/$NAME"
-[ "$(as_service "$WORK/$NAME" --version 2>/dev/null)" = "$NAME $LATEST ($COMMIT)" ] \
+[ "$(as_service "$WORK/$NAME" --version)" = "$NAME $LATEST ($COMMIT)" ] \
     || fail "The download does not run here as $NAME $LATEST. Nothing was changed."
 
 cp -p "$BIN" "$WORK/previous" && mv -f "$WORK/previous" "$BIN.previous"
+# From here the run always ends in one of two states, the new version answering or the old program back and
+# started: a closed terminal or Ctrl-C no longer stops it halfway.
+trap '' HUP INT TERM PIPE
 SWAPPED=1
 mv -f "$WORK/$NAME" "$BIN"
 if timeout 120 systemctl restart "$NAME" && wait_health "ok $COMMIT"; then
     SWAPPED=0
-    note_state "$LATEST"
+    note_state "$LATEST" || say "Could not note the new version in $STATE; the admin page catches up at the next daily look."
     say "$NAME is now $LATEST ($COMMIT) and answers. The old program is kept as $BIN.previous."
     exit 0
 fi

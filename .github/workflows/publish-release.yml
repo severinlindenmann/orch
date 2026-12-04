@@ -59,6 +59,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # one at a time across all tags: two tags pushed together must not both rewrite the versions file
+    concurrency:
+      group: publish-latest
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -90,7 +94,13 @@ jobs:
           version=${TAG#publish-v}
           sh relay/deploy/versions-file.sh publish "$version" "$(git rev-parse --short=8 HEAD)" assets > publish-latest.json
           if gh release view publish-latest >/dev/null 2>&1; then
-            old=$(gh release download publish-latest --pattern publish-latest.json --output - 2>/dev/null | sed -n 's/^ *"version": *"\([0-9.]*\)",\{0,1\} *$/\1/p' | head -n 1)
+            old=''
+            if gh release view publish-latest --json assets --jq '.assets[].name' | grep -qx publish-latest.json; then
+              # the file is there: not being able to read it stops here, it is never replaced blind
+              gh release download publish-latest --pattern publish-latest.json --output old-latest.json
+              old=$(sed -n 's/^ *"version": *"\([0-9.]*\)",\{0,1\} *$/\1/p' old-latest.json | head -n 1)
+              [ -n "$old" ] || { echo "publish-latest.json is not as expected; fix it by hand before the next release." >&2; exit 1; }
+            fi
             if [ -n "$old" ] && [ "$(printf '%s\n%s\n' "$old" "$version" | sort -V | tail -n 1)" != "$version" ]; then
               echo "publish-latest already names $old, newer than $version; left as it is."
               exit 0

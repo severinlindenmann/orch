@@ -1,6 +1,6 @@
 """Run the real update command against a temporary filesystem, a folder standing in for GitHub and a mocked service."""
+import fcntl
 import hashlib
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,12 +16,15 @@ MOCKS = {
     'uname': 'echo "${FAKE_ARCH:-x86_64}"\n',
     'sleep': 'exit 0\n',
     'timeout': 'shift\nexec "$@"\n',
-    # runuser -u <user> -- <command...>
-    'runuser': 'echo "$2" >> "$FAKE_LOG/runuser"\nshift 3\nexec "$@"\n',
+    # setsid -w runuser -u <user> -- <command...>: note who ran it and whether it had a terminal's input
+    'setsid': 'shift\nexec "$@"\n',
+    'runuser': 'echo "$2 $([ -t 0 ] && echo terminal || echo no-input)" >> "$FAKE_LOG/runuser"\nshift 3\nexec "$@"\n',
     # "restart" starts whatever program is installed now
     'systemctl': '''echo "$*" >> "$FAKE_LOG/systemctl"
 [ -z "${FAKE_RESTART_FAILS:-}" ] || exit 1
 [ "$1" = restart ] && cp "$FAKE_ROOT/opt/orch/bin/$2" "$FAKE_ROOT/running-$2"
+# a closed terminal or Ctrl-C in the middle of the swap
+[ -z "${FAKE_SIGNAL_AT_RESTART:-}" ] || kill -s "$FAKE_SIGNAL_AT_RESTART" "$PPID"
 exit 0
 ''',
     # GitHub is a folder; /health asks the "running" program
@@ -34,6 +37,7 @@ done
 case "$1" in
     %s*)
         file="$FAKE_GITHUB/${1#%s}"
+        case "$1" in *-linux-*) [ -z "${FAKE_SIGNAL_AT_DOWNLOAD:-}" ] || { kill -s "$FAKE_SIGNAL_AT_DOWNLOAD" "$PPID"; /bin/sleep 1; } ;; esac
         [ -f "$file" ] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
         cp "$file" "$out" ;;
     http://*/health)
@@ -80,6 +84,11 @@ class Server:
             mock = self.root / 'commands/sha256sum'
             mock.write_text('#!/bin/sh\nexec shasum -a 256 "$@"\n')
             mock.chmod(0o755)
+        if not shutil.which('flock'):  # macOS: the same kernel lock on the script's descriptor 9
+            mock = self.root / 'commands/flock'
+            mock.write_text('#!/bin/sh\nexec /usr/bin/python3 -c "import fcntl, sys\ntry: fcntl.flock(9, fcntl.LOCK_EX | '
+                            'fcntl.LOCK_NB)\nexcept OSError: sys.exit(1)"\n')
+            mock.chmod(0o755)
         script = (ROOT / (deploy or service) / 'deploy/orch-server-update').read_text()
         assert 'PATH=/usr/sbin:/usr/bin:/sbin:/bin\n' in script
         script = script.replace('PATH=/usr/sbin:/usr/bin:/sbin:/bin\n', f'PATH={self.root}/commands:/usr/bin:/bin\n')
@@ -88,7 +97,7 @@ class Server:
         self.script = self.root / 'orch-server-update'
         self.script.write_text(script)
         self.state = self.root / 'var/lib/orch-update' / f'{service}.json'
-        self.lock = self.root / 'run/orch-update.lock'
+        self.lock = self.root / 'run/orch-server-update.lock'
 
     def release(self, version='0.2.0', commit='22222222', arch='x86_64', healthy=True, says=None, sums=None):
         """Publish a version on the stand-in GitHub; returns the new program's text."""
@@ -121,7 +130,6 @@ class UpdateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertEqual(server.bin.read_text(), server.old)
         self.assertEqual(server.log('systemctl'), '')
-        self.assertFalse(server.lock.exists())
         self.assertEqual(server.leftovers(), [])
 
     def test_both_copies_are_the_same_file(self):
@@ -143,7 +151,6 @@ class UpdateTest(unittest.TestCase):
                     self.assertIn(f'127.0.0.1:{PORTS[service]}/health', server.log('health'))
                     self.assertIn(f'orch-{service} is now 0.2.0 (22222222)', result.stdout)
                     self.assertIn('"latest": "0.2.0"', server.state.read_text())
-                    self.assertFalse(server.lock.exists())
                     self.assertEqual(server.leftovers(), [])
                     # every download is HTTPS only with limits, and no program from the network runs as root
                     downloads = [line for line in server.log('curl').splitlines() if SOURCE in line]
@@ -152,7 +159,8 @@ class UpdateTest(unittest.TestCase):
                         self.assertIn('--proto =https --proto-redir =https', line)
                         self.assertIn('--max-time', line)
                         self.assertIn('--max-filesize', line)
-                    self.assertEqual(set(server.log('runuser').split()), {f'orch-{service}'})
+                    # ... and that program gets no terminal to type into
+                    self.assertEqual(set(server.log('runuser').splitlines()), {f'orch-{service} no-input'})
 
     def test_health_address_comes_from_the_settings_file(self):
         server = Server(self)
@@ -166,6 +174,41 @@ class UpdateTest(unittest.TestCase):
         result = other.run()
         self.assert_unchanged(other, result)
         self.assertIn('listen address', result.stderr)
+
+    def test_settings_file_that_is_a_link_is_not_read(self):
+        # the settings folder belongs to the service user, the update runs as root
+        server = Server(self)
+        server.release()
+        elsewhere = server.root / 'elsewhere'
+        elsewhere.write_text('ORCH_RELAY_LISTEN=127.0.0.1:9999\n')
+        (server.root / 'etc/orch-relay/env').symlink_to(elsewhere)
+        self.assertEqual(server.run().returncode, 0)
+        self.assertIn('http://127.0.0.1:8103/health', server.log('health'))
+        self.assertNotIn('9999', server.log('health'))
+        self.assertIn('--globoff', server.log('curl'))
+
+    def test_closed_terminal_during_the_swap_still_ends_in_a_whole_state(self):
+        for signal in ('HUP', 'TERM', 'INT'):
+            for healthy in (True, False):
+                with self.subTest(signal=signal, healthy=healthy):
+                    server = Server(self)
+                    new = server.release(healthy=healthy)
+                    result = server.run(FAKE_SIGNAL_AT_RESTART=signal)
+                    self.assertEqual(result.returncode, 0 if healthy else 1, result.stderr)
+                    self.assertEqual(server.bin.read_text(), new if healthy else server.old)
+                    self.assertEqual((server.root / 'running-orch-relay').read_text(), new if healthy else server.old)
+                    self.assertEqual(server.leftovers(), [])
+
+    def test_stopped_before_the_swap_changes_nothing(self):
+        for signal in ('HUP', 'TERM', 'INT'):
+            with self.subTest(signal=signal):
+                server = Server(self)
+                server.release()
+                result = server.run(FAKE_SIGNAL_AT_DOWNLOAD=signal)
+                self.assert_unchanged(server, result)
+                self.assertFalse(Path(f'{server.bin}.previous').exists())
+                # and the next run is not blocked by what the stopped one left
+                self.assertEqual(server.run().returncode, 0)
 
     def test_check_only_notes_the_newer_version(self):
         server = Server(self)
@@ -224,7 +267,6 @@ class UpdateTest(unittest.TestCase):
                 self.assertIn('old program back', result.stdout)
                 self.assertIn('journalctl -u orch-relay', result.stderr)
                 self.assertFalse(server.state.exists())
-                self.assertFalse(server.lock.exists())
                 self.assertEqual(server.leftovers(), [])
 
     def test_old_version_still_answering_does_not_count_as_updated(self):
@@ -247,6 +289,8 @@ class UpdateTest(unittest.TestCase):
             versions_file('relay', '0.2.0', '22222222', {'x86_64': good.upper()}),
             versions_file('relay', '0.2.0', '22222222', {'x86_64': good[:40]}),
             versions_file('relay', '0.2.0', '22222222', {'aarch64': good}),
+            versions_file('relay', '0.2.0', '22222222', {'x86_64': good}).replace('\n', '\r\n'),
+            '{"version": "0.2.0", "commit": "22222222", "sha256_x86_64": "%s"}\n' % good,
             '<html>Not Found</html>\n',
             '',
         ]
@@ -283,19 +327,18 @@ class UpdateTest(unittest.TestCase):
     def test_one_update_at_a_time(self):
         server = Server(self)
         server.release()
-        server.lock.mkdir()
-        (server.lock / 'pid').write_text(str(os.getpid()))
-        result = server.run()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Another update is running', result.stderr)
-        self.assertEqual(server.bin.read_text(), server.old)
+        with open(server.lock, 'w') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            result = server.run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Another update is running', result.stderr)
+            self.assertEqual(server.bin.read_text(), server.old)
+            self.assertEqual(server.log('systemctl'), '')
+            # looking is still possible while an update runs
+            self.assertEqual(server.run('--check').returncode, 0)
+        # the lock file stays, the lock itself went with its holder: nothing to clean up by hand
         self.assertTrue(server.lock.exists())
-        # a lock left by an update that is gone does not block the next one
-        gone = subprocess.Popen(['/bin/sh', '-c', 'exit 0'])
-        gone.wait()
-        (server.lock / 'pid').write_text(str(gone.pid))
         self.assertEqual(server.run().returncode, 0)
-        self.assertFalse(server.lock.exists())
 
     def test_unknown_processor_service_and_arguments(self):
         server = Server(self)
