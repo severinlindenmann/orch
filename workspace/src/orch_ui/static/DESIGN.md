@@ -582,7 +582,9 @@ Skip link; semantic landmarks; ordered headings; named icon buttons; visible 2 p
 
 Layers and overlays (ORCH-1360): anything fixed over the page (the Focus layer and bar) keeps the page's room for itself
 (`--live-pad`, and `scroll-padding-bottom` on the root so Tab scrolls the next link clear of it; the room is kept once: while
-the layer is on, `.page` keeps only its own bottom gap, ORCH-2480); a full-screen layer makes
+the layer is on, `.page` keeps only its own bottom gap, ORCH-2480); a column that sticks and scrolls in itself
+(`.rail-sheet`, `.review-side`) takes its height from where it stands now (`--col-top` on the body, kept by
+`UI.fitColumns`), never less than 200 px, so its end is above the bar where the page opens too (ORCH-2709); a full-screen layer makes
 the page and the side menu inert. Something only shown behind (the cards under a review card) is `aria-hidden` and inert.
 A focusable resize grip (`role=separator`) says `aria-valuemin`, `aria-valuemax` and `aria-valuenow`. A box that
 scrolls has something focusable in it or is focusable itself. `UI.progress(value, max, unit, label)` names its bar
