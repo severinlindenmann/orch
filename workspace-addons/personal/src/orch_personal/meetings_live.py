@@ -96,7 +96,12 @@ def add_companion(root: Path) -> dict:
 # Our transcription service (ORCH-1268): orch Companion sends finished recordings there itself. The workspace keeps
 # the address and its key and hands both to orch Companion with each look (the way in writes them into its wanted
 # file, 0600, in the person's own folder).
-#     .orch/secrets/transcription.json   {"url": "https://...", "token": "ort_..."}
+#     .orch/secrets/transcription.json   {"url": "https://...", "token": "ort_..."}   the person's own
+#                                        {"off": true}                               the person turned it off
+# No own file: the service the relay admin gives this workspace (ORCH-2903), the admin key RELAY_KEY = {url, token}
+# from the relay refresh (guarded orch home). The person's own setting wins; an own file that cannot be read never
+# falls back to the relay's (recordings never go somewhere the person did not expect).
+RELAY_KEY = "orch-transcription"
 TOKEN = re.compile(r"ort_[A-Za-z0-9_-]{43}")
 PRIVATE = [
     ipaddress.ip_network(n)
@@ -148,28 +153,37 @@ def set_service(root: Path, url: str, token: str) -> dict:
     token = (token or "").strip()
     if not TOKEN.fullmatch(token):
         raise Refused("That is not a transcription service key (it starts with ort_ and has 47 characters).")
+    _write_service(root, {"url": url, "token": token})
+    return {"set": True, "url": url}
+
+
+def _write_service(root: Path, data: dict) -> None:
     p = _service_file(root)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(".transcription.json.part")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
-        json.dump({"url": url, "token": token}, f)
+        json.dump(data, f)
     os.replace(tmp, p)
-    return {"set": True, "url": url}
 
 
 def remove_service(root: Path) -> dict:
+    """Turn off: orch Companion keeps new recordings on the Mac. An "off" mark, so a service the relay admin
+    gives this workspace (now or after a later refresh) never turns it back on by itself."""
+    _write_service(root, {"off": True})
+    return service_status(root)
+
+
+def use_relay(root: Path) -> dict:
+    """Use the service the relay admin gives this workspace: the own setting (or the off mark) goes."""
+    if not _from_relay(root):
+        raise Refused("Your relay admin gives this workspace no transcription service.")
     with contextlib.suppress(FileNotFoundError):
         _service_file(root).unlink()
-    return {"set": False, "url": None}
+    return service_status(root)
 
 
-def service(root: Path) -> dict | None:
-    """The service as kept ({url, token}), or None when none is set or the file is not in the agreed form."""
-    try:
-        d = json.loads(_service_file(root).read_text())
-    except (OSError, ValueError):
-        return None
+def _checked(d) -> dict | None:
     if not isinstance(d, dict) or not isinstance(d.get("url"), str) or not isinstance(d.get("token"), str):
         return None
     if not TOKEN.fullmatch(d["token"]) or not d["url"].startswith(("http://", "https://")):
@@ -177,9 +191,79 @@ def service(root: Path) -> dict | None:
     return {"url": d["url"], "token": d["token"]}
 
 
+def _own(root: Path) -> tuple[str, dict | None]:
+    """("none", None) no own file; ("off", None) turned off; ("own", service); ("bad", None) not readable."""
+    p = _service_file(root)
+    if not p.exists() and not p.is_symlink():
+        return "none", None
+    try:
+        d = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return "bad", None
+    if isinstance(d, dict) and d.get("off") is True:
+        return "off", None
+    s = _checked(d)
+    return ("own", s) if s else ("bad", None)
+
+
+_RELAY_URL_OK: dict[str, tuple[float, bool]] = {}
+
+
+def _relay_url_ok(url: str) -> bool:
+    """check_service_url for the relay's address (plain http only to the private network), kept 10 minutes
+    (a failed check 30 seconds, so a name lookup that failed once is tried again soon): each look asks, and a
+    name lookup per look is not needed."""
+    hit = _RELAY_URL_OK.get(url)
+    if hit and time.time() - hit[0] < (600 if hit[1] else 30):
+        return hit[1]
+    try:
+        ok = check_service_url(url) == url
+    except Refused:
+        ok = False
+    _RELAY_URL_OK[url] = (time.time(), ok)
+    return ok
+
+
+def _from_relay(root: Path) -> dict | None:
+    """The service the relay admin gives this workspace, checked, or None (none given, an older orch, or not in
+    the agreed form)."""
+    try:
+        from orch import keystore
+
+        raw = keystore.admin_value(root, RELAY_KEY)
+    except Exception:  # noqa: BLE001 - an older orch, no guarded home, a damaged key file: no relay service
+        return None
+    try:
+        s = _checked(json.loads(raw)) if raw else None
+    except ValueError:
+        return None
+    return s if s and _relay_url_ok(s["url"]) else None
+
+
+def service(root: Path) -> dict | None:
+    """The service orch Companion gets ({url, token}): the person's own, else the relay admin's; None when off,
+    when none is set, or when the own setting is not in the agreed form."""
+    kind, own = _own(root)
+    if kind == "own":
+        return own
+    if kind == "none":
+        return _from_relay(root)
+    return None
+
+
 def service_status(root: Path) -> dict:
-    s = service(root)
-    return {"set": bool(s), "url": s["url"] if s else None}
+    """What the Meetings page shows. Never the key. from: "own" | "relay" | None; relay: the relay admin gives
+    one (also while off or while the own one is used)."""
+    kind, own = _own(root)
+    relay = _from_relay(root)
+    s = own if kind == "own" else relay if kind == "none" else None
+    return {
+        "set": bool(s),
+        "url": s["url"] if s else None,
+        "from": None if not s else "own" if kind == "own" else "relay",
+        "off": kind == "off",
+        "relay": bool(relay),
+    }
 
 
 def setup(root: Path) -> dict:

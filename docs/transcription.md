@@ -35,6 +35,13 @@ also send long recordings (meetings) as encrypted jobs. API: `contracts/transcri
    (relay admin token). From then on the relay sends voice to our service and never to Deepgram. `DELETE` the same
    address to go back to Deepgram.
 
+6. Workspaces with orch Companion (ORCH-2903), without typing an address or key in each: make one key for them,
+   `orch-transcription token add workspaces`, and save it with the address on the relay admin page (Shared tools >
+   Meeting transcripts), then pick the workspaces under Used by. A picked workspace gets it on its next refresh and
+   hands it to orch Companion; the person's own setting (Meetings > Connect…) wins, and Turn off stays theirs.
+   Unpicking stops handing it out; it does not take the key back. A key that may have leaked: `token remove
+   workspaces` (this also ends its open jobs), make a new one and save it on the relay; every picked workspace gets it.
+
 Hosting it on our machine (sleep, start at boot, private network only, encrypted disk and swap) is its own ticket
 (ORCH-1194).
 
