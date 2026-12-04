@@ -182,7 +182,37 @@
       h('label', {className: 'field meta'}, 'Limit in ' + a.unit, value),
       h('label', {className: 'field meta'}, 'Counts', select),
       untilField);
-    return row;
+    // ORCH-3065: while the person types, what the new limit would mean for how long the work lasts (nothing saved)
+    const hint = h('p', {className: 'meta', 'aria-live': 'polite', 'data-whatif': '', hidden: true});
+    let timer = null, asking = 0;
+    const tryIt = () => {
+      clearTimeout(timer);
+      const mine = ++asking;  // every edit makes an answer still on its way old: it is not shown
+      const v = value.value.trim().replace(/\s+/g, '').replace(/[%$]/g, '');
+      const p = select.value;
+      if (!embedded || !v || !/^\d{1,7}(\.\d{1,4})?$/.test(v) || p === 'until' || (lim && Number(v) === lim.value && p === lim.period)) {
+        hint.hidden = true;
+        return;
+      }
+      timer = setTimeout(() => whatIf('limit', a.id + ':' + p + ':' + v + a.unit, hint, mine, () => asking), 400);
+    };
+    value.addEventListener('input', tryIt);
+    select.addEventListener('change', () => { asking++; hint.hidden = true; });  // a new period saves at once
+    return h('div', {className: 'stack'}, row, hint);
+  }
+
+  // What a change would do before it is saved: the server tries it on a copy (GET api/whatif writes nothing).
+  async function whatIf(verb, target, hint, mine, latest) {
+    try {
+      const r = await fetch(P + '/api/whatif?verb=' + encodeURIComponent(verb) + '&target=' + encodeURIComponent(target), {cache: 'no-store'});
+      const body = await r.json().catch(() => ({}));
+      if (mine !== latest()) return;  // the person typed on: an older answer is not shown
+      const text = r.ok ? body.text : body.error;
+      hint.textContent = text ? (r.ok ? 'If you save this: ' + text : text) : '';
+      hint.hidden = !text;
+    } catch (e) {
+      hint.hidden = true;
+    }
   }
 
   // The rule's end: a day (to the end of that day) or a day and a time, in the workspace's time zone. The server
@@ -520,7 +550,7 @@
         h('div', {className: 'row'}, h('span', {className: 'badge', text: String(i + 1)}), h('h3', {text: a.label})),
         list.length > 1 ? h('div', {className: 'row'}, move('up', list[i - 1]), move('down', list[i + 1])) : null),
       h('div', {className: 'row'}, from ? h('span', {className: 'meta', text: from}) : null, h('span', {className: stateClass, text: stateText})),
-      creditLines(a),
+      ...creditLines(a),  // two lines: spread, or append writes them as text
       h('p', {className: 'meta', text: 'Spent today ' + usd(c.spent_today || 0) + ' · this month ' + usd(c.spent_month || 0)}),
       // a $ limit the credit already has (from its skill or set earlier) stays changeable; new credits have none
       a.limits.length ? h('div', {className: 'row'}, h('span', {className: 'meta', text: 'Also stops at'}), a.limits.map(l => limitRow(a, l, false))) : null,
@@ -687,6 +717,21 @@
       h('p', {className: 'grow'}, name ? h('strong', {text: name}) : null, rest.join(''), time ? ' · ' + time : ''));
   }
 
+  // ORCH-3065: how long each kind of work lasts at today's pace, with the accounts it may use in their order.
+  const SOON = new Set(['soon', 'out']);
+  function kindsCard(fc) {
+    const box = h('section', {className: 'card', 'data-kinds': ''},
+      h('div', {className: 'card-h'}, h('h2', {text: 'Kinds of work'}), h('span', {className: 'meta', text: 'Accounts used in order · ' + fc.pace.words})));
+    for (const r of fc.kinds) {
+      const who = r.accounts.length ? r.accounts.join(' → ') : 'No account';
+      box.append(h('div', {className: 'list-row', 'data-kind': r.kind},
+        h('div', {className: 'grow'}, h('strong', {text: r.word}),
+          h('p', {className: 'meta', text: r.none_set ? who + ' · no account set for it, so it uses the subscriptions' : who})),
+        h('span', {className: SOON.has(r.state) ? 'pill needs' : 'pill', text: r.words})));
+    }
+    return box;
+  }
+
   // The last few changes; repeated lines are folded into one (page.history_rows) and the rest is one click away.
   const HISTORY_FIRST = 5;
   let historyOpen = false;  // stays open when the page draws itself again
@@ -757,6 +802,11 @@
         fix ? h('button', {className: 'btn', type: 'button', 'data-near-fix': '', text: 'Raise it to ' + fix.value,
           onclick: e => act('limit', fix.account + ':' + fix.period + ':' + fix.value, e.currentTarget)}) : null));
     }
+    // ORCH-3065: a kind of work runs out within a few hours at today's pace: the same words as Home and the phone
+    if (m.runs_out && !m.all_at_limit && !(m.waiting || []).length) {
+      parts.push(h('div', {className: 'banner attn', role: 'status', 'data-runs-out': ''}, h('div', {className: 'grow'},
+        h('h3', {text: m.runs_out.title}), h('p', {text: m.runs_out.text}))));
+    }
     if (m.flapping) {
       parts.push(h('div', {className: 'banner attn', role: 'alert'}, h('div', {className: 'grow'},
         h('h3', {text: 'Accounts switched ' + m.flapping.count + ' times back and forth'}),
@@ -802,6 +852,7 @@
     if (m.spread && m.spread.sources.length && window.UI?.spark) parts.push(today(m.spread));
     if (m.prepare) parts.push(prepareLine(m.prepare));
     if (m.share) parts.push(spread(m.share));
+    if (m.forecast) parts.push(kindsCard(m.forecast));
     parts.push(history(m.history || []));
     // ORCH-2746: whose accounts these are
     if (m.computer_wide) parts.push(h('p', {className: 'meta', text: 'Subscriptions are shared by every workspace on this computer; API credits and helper tools added here belong to this workspace.'}));

@@ -121,6 +121,23 @@ class Handler(BaseHTTPRequestHandler):
             except (Refused, RuntimeError, OSError) as e:
                 return self._send(503, str(e).encode())
             return self._send(200, json.dumps(body, ensure_ascii=False).encode(), "application/json")
+        # ORCH-3065: a change tried on a copy before the person saves it; writes nothing
+        if path == "/api/whatif":
+            from urllib.parse import parse_qs
+
+            from .store import Refused
+
+            q = parse_qs(query, max_num_fields=4)
+            verb, target = (q.get("verb") or [""])[0][:20], (q.get("target") or [""])[0][:300]
+            try:
+                from . import forecast
+
+                body = forecast.what_if(self.data.root, verb, target)
+            except Refused as e:
+                return self._send(400, json.dumps({"error": str(e)[:300]}).encode(), "application/json")
+            except (RuntimeError, OSError, ValueError) as e:
+                return self._send(503, str(e).encode())
+            return self._send(200, json.dumps(body, ensure_ascii=False).encode(), "application/json")
         if path == "/":
             prefix = self.headers.get("X-Forwarded-Prefix") or ""
             prefix = prefix if PREFIX.fullmatch(prefix) else ""
