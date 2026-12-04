@@ -186,6 +186,55 @@ def test_no_relay_reachable_tries_again_on_the_next_pull(proj, run, conn, shared
     assert chatstate.sync(proj, now=11.0) == [tid]
 
 
+def test_a_chat_the_relay_never_saw_is_skipped_and_the_next_ticket_still_goes(proj, run, conn, shared):  # noqa: F811
+    # ORCH-3001: "No such chat." for one ticket was tried again every hour and held every ticket after it
+    first, second = sorted([_chat(proj, run), _chat(proj, run)])
+    calls = []
+
+    def unknown(m, q, b):
+        body = json.loads(b)
+        calls.append(body["ticket"]["id"])
+        if body["ticket"]["id"] == first:
+            return 404, {"error": "not_found", "message": "No such chat."}
+        conn.sent.append(body)
+        return 201, {"id": body["id"]}
+
+    conn.routes.insert(0, ("POST", "/v1/messages", unknown))
+    for tid in (first, second):
+        ticketchats.mark_read(proj, tid, chatstate.READER)
+    assert chatstate.sync(proj, now=10.0) == [second]
+    assert chatstate.sync(proj, now=11.0) == []  # no back-off, and the unknown chat is not tried again
+    assert calls == [first, second]
+
+
+def test_a_404_that_is_not_a_missing_chat_waits_and_keeps_the_mark(proj, run, conn, shared):  # noqa: F811
+    tid = _chat(proj, run)
+    conn.routes.insert(
+        0, ("POST", "/v1/messages", lambda m, q, b: (404, {"error": "not_found", "message": "x"}))
+    )
+    ticketchats.mark_read(proj, tid, chatstate.READER)
+    assert chatstate.sync(proj, now=10.0) == []
+    conn.routes.pop(0)
+    assert chatstate.sync(proj, now=11.0) == []  # waits
+    assert chatstate.sync(proj, now=11.0 + chatstate.BACK_OFF) == [tid]  # the mark was kept
+
+
+def test_unknown_chats_count_toward_the_sends_of_one_pull(proj, run, conn, shared, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(chatstate, "SEND_MAX", 2)
+    tids = sorted(_chat(proj, run) for _ in range(3))
+    calls = []
+
+    def unknown(m, q, b):
+        calls.append(json.loads(b)["ticket"]["id"])
+        return 404, {"error": "not_found", "message": "No such chat."}
+
+    conn.routes.insert(0, ("POST", "/v1/messages", unknown))
+    for tid in tids:
+        ticketchats.mark_read(proj, tid, chatstate.READER)
+    assert chatstate.sync(proj, now=10.0) == [] and calls == tids[:2]
+    assert chatstate.sync(proj, now=11.0) == [] and calls == tids
+
+
 def test_read_on_the_phone_clears_unread_on_the_dashboard_and_is_not_sent_back(proj, run, conn, shared):  # noqa: F811
     tid = _chat(proj, run, n=3)
     assert _unread(proj, tid) == 3
