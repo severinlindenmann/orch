@@ -48,12 +48,14 @@ def start_update(
     return 202, "Update started. This page reconnects when it is done."
 
 
-def update_info() -> dict:
-    """Installed and newest version with what changed (plain words, cached by orch for 10 minutes)."""
+def update_info(again: bool = False) -> dict:
+    """Installed and newest version with what changed (plain words). orch keeps the answer for every workspace
+    of this computer and asks its source about once a day; `again` (a person's Check again) asks now, at most
+    every five minutes."""
     try:
         from orch import addons, updateinfo
 
-        data = dict(updateinfo.info())
+        data = dict(updateinfo.check_again() if again else updateinfo.info())
         data["source"] = f"{addons.repo()} ({addons.ref()})"[:200]
         data["ref"] = addons.ref()[:100]
         data["build"] = build()
@@ -264,20 +266,50 @@ def start_tool_update(root: Path, orch_bin, env, name: str, start=None) -> tuple
 
 
 # ---- orch Companion (ORCH-1721): the Mac app that records calls for Meetings. The card on About & updates links
-# to its newest release, picked like the app picks its own update (companion/mac/setup.swift pickRelease): the
-# newest "companion-vX.Y.Z" GitHub release of the orch repo, not a draft or pre-release, with its
-# "orch-Companion-X.Y.Z.zip". Always the main orch repo, also for an install from a fork. Asked at most every
-# 6 hours (a failed ask after 10 minutes); nothing is sent but the GitHub request.
+# to its newest release, picked like the app picks its own update (companion/mac/setup.swift): first the small
+# file companion-latest.json on the fixed "companion-latest" release (a download from github.com, not counted
+# against GitHub's limit for API asks), else the newest "companion-vX.Y.Z" GitHub release of the orch repo, not a
+# draft or pre-release, with its "orch-Companion-X.Y.Z.zip". Always the main orch repo, also for an install from a
+# fork. Asked about once a day for every workspace of this computer (orch.ghlook, ORCH-3044; a failed ask after an
+# hour); nothing is sent but the GitHub request.
 
 # the app reads 30 releases; 100 here keeps a margin when the repo has other releases
 COMPANION_RELEASES = "https://api.github.com/repos/severinlindenmann/orch/releases?per_page=100"
+COMPANION_LATEST = (
+    "https://github.com/severinlindenmann/orch/releases/download/companion-latest/companion-latest.json"
+)
 COMPANION_PAGE = "https://github.com/severinlindenmann/orch/releases?q=companion"
+COMPANION_EVERY = 24 * 3600
+COMPANION_RETRY = 3600
+COMPANION_LIST_EVERY = (
+    7 * 24 * 3600
+)  # with the file read, the API's list too at most once a week (as the app)
 _COMPANION_TAG = re.compile(r"companion-v(\d{1,4})\.(\d{1,4})\.(\d{1,4})")
 _COMPANION_ZIP = re.compile(
     r"https://github\.com/severinlindenmann/orch/releases/download/companion-v[0-9.]+/orch-Companion-[0-9.]+\.zip"
 )
-_companion: dict = {"at": -1e9, "ok": False, "value": None}
+_COMPANION_VERSION = re.compile(r"(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})")
 _companion_lock = threading.Lock()
+
+
+def pick_latest(doc) -> dict | None:
+    """From companion-latest.json ({"v": 1, "version": "X.Y.Z", "zip": <url>}, written by release.sh): {version,
+    url, page}, only when the zip is that version's file on its own companion-vX.Y.Z release."""
+    if not isinstance(doc, dict) or doc.get("v") != 1 or isinstance(doc.get("v"), bool):
+        return None
+    v, url = doc.get("version"), doc.get("zip")
+    if not isinstance(v, str) or not _COMPANION_VERSION.fullmatch(v) or not isinstance(url, str):
+        return None
+    want = (
+        f"https://github.com/severinlindenmann/orch/releases/download/companion-v{v}/orch-Companion-{v}.zip"
+    )
+    if url != want:
+        return None
+    return {
+        "version": v,
+        "url": url,
+        "page": f"https://github.com/severinlindenmann/orch/releases/tag/companion-v{v}",
+    }
 
 
 def pick_companion(rows) -> dict | None:
@@ -312,27 +344,67 @@ def pick_companion(rows) -> dict | None:
     return best[1] if best else None
 
 
-def _companion_fetch():
+def _companion_look(now: float) -> dict | None:
+    """The newest Companion release: the small file first; the API's release list when the file is missing,
+    and once a week anyway, so a file that was not updated never hides a newer release for long."""
     import json
     from urllib.request import Request, urlopen
 
-    req = Request(COMPANION_RELEASES, headers={"Accept": "application/vnd.github+json"})
-    with urlopen(req, timeout=6) as r:  # a fixed https address
-        return json.load(r)
+    from orch import ghlook
+
+    got = None
+    try:
+        req = Request(COMPANION_LATEST, headers={"Accept": "application/json"})
+        with urlopen(req, timeout=6) as r:  # a fixed https address on github.com
+            got = pick_latest(json.loads(r.read(64 * 1024)))
+    except Exception:  # noqa: BLE001, S110 - no file yet, offline: the release list next
+        pass
+    listed = ghlook.shared_get("companion-list", 1)
+    if (
+        got
+        and listed is not None
+        and not ghlook.failed(listed)
+        and ghlook.age(listed, now) < COMPANION_LIST_EVERY
+    ):
+        return got
+    try:
+        found = pick_companion(ghlook.api_json(COMPANION_RELEASES))
+    except Exception:  # noqa: BLE001 - the file's answer stands
+        return got
+    ghlook.shared_put("companion-list", 1, {}, at=now)
+    if got is None or (found and _vkey(found["version"]) > _vkey(got["version"])):
+        return found or got
+    return got
+
+
+def _vkey(v: str) -> tuple[int, ...]:
+    return tuple(int(p) for p in v.split("."))
 
 
 def companion_download(fetch=None, now=None) -> dict:
     """What the orch Companion card shows: {version, url, page} of the newest release, or only {page} (the
-    release list) when GitHub could not be asked or has none."""
-    now = time.monotonic() if now is None else now
-    with _companion_lock:
-        keep = 6 * 3600 if _companion["ok"] else 600
-        if _companion["value"] is not None and now - _companion["at"] < keep:
-            return dict(_companion["value"])
+    release list) when GitHub could not be asked or has none. `fetch` (tests) gives the API's release list."""
+    from orch import ghlook
+
+    now = time.time() if now is None else now
+
+    def kept():
+        got = ghlook.shared_get("companion", 1)
+        keep = COMPANION_RETRY if got is not None and ghlook.failed(got) else COMPANION_EVERY
+        return got if got is not None and ghlook.age(got, now) < keep else None
+
+    got = kept()
+    if got is not None:
+        return dict(got.get("value") or {"page": COMPANION_PAGE})
+    with _companion_lock, ghlook.looking():  # one look for every dashboard of this computer
+        got = kept()  # another one may have looked while this one waited
+        if got is not None:
+            return dict(got.get("value") or {"page": COMPANION_PAGE})
         try:
-            got = pick_companion((fetch or _companion_fetch)())
+            found = pick_companion(fetch()) if fetch else _companion_look(now)
         except Exception:  # noqa: BLE001 - offline or GitHub refused: the card links the release list
-            got = None
-        value = got or {"page": COMPANION_PAGE}
-        _companion.update(at=now, ok=got is not None, value=value)
-        return dict(value)
+            found = None
+        value = found or {"page": COMPANION_PAGE}
+        ghlook.shared_put("companion", 1, value, at=now, good=found is not None)
+        kept = ghlook.shared_get("companion", 1)
+        return dict((kept or {}).get("value") or value)

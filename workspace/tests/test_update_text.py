@@ -289,8 +289,8 @@ def test_release_metadata(github, monkeypatch, release, expected):  # noqa: F811
 
     calls = []
 
-    def urlopen(url, timeout):
-        calls.append((url, timeout))
+    def urlopen(req, timeout):  # a Request through orch.ghlook (ORCH-3044: one hold for GitHub's limit)
+        calls.append((req.full_url, timeout))
         return io.BytesIO(json.dumps(release).encode())
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)

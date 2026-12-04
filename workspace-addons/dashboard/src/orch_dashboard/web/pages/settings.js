@@ -1043,7 +1043,7 @@ const UPD_STEPS = ['Downloading', 'Installing', 'Restarting', 'Done'];
 function updLoad(force = false) {
   if (updUi.loading || (updUi.info && !force)) return;
   updUi.loading = true;
-  fetch('/api/update-info', {cache:'no-store'}).then(r => r.ok ? r.json() : {}).catch(() => ({})).then(info => {
+  fetch(force ? '/api/update-info?again=1' : '/api/update-info', {cache:'no-store'}).then(r => r.ok ? r.json() : {}).catch(() => ({})).then(info => {
     updUi.info = info && typeof info === 'object' ? info : {}; updUi.loading = false;
     if (updUi.phase === 'restarting' || updUi.phase === 'running') return;
     if (updUi.phase === 'done' && updUi.info.installed) updUi.to = updUi.info.installed.release || updUi.info.installed.label;
