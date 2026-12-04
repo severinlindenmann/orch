@@ -296,3 +296,23 @@ def test_status_while_a_refusal_finishes_never_breaks():
         mem.finish(entry, (409, "refused", None))
         t.join()
     assert not errors
+
+
+def test_the_kept_mark_of_a_click_cannot_be_guessed_from_its_contents():
+    """ORCH-2692: some clicks carry a password (app.env.set, logins.replace, link.connect). The mark kept with
+    the id is keyed with a random value of this run, so a copy of the memory does not allow trying passwords."""
+    import hashlib
+
+    from orch_dashboard import actids
+
+    mem = actids.ActIds()
+    op, args = "app.env.set", {"name": "DB_PASSWORD", "value": "hunter2"}
+    mark = mem.what(op, args)
+    plain = hashlib.sha256(json.dumps([op, args], sort_keys=True, default=str).encode()).hexdigest()
+    assert mark != plain and "hunter2" not in mark
+    assert mark == mem.what(op, dict(reversed(list(args.items()))))  # the same contents: the same mark
+    assert mark != mem.what(op, {**args, "value": "hunter3"})  # other contents: another mark
+    assert mark != actids.ActIds().what(op, args)  # another run of the dashboard: another key
+    entry, first = mem.claim("abcdefgh1", op, (True, None), mark)
+    assert first and entry.what == mark
+    assert not any("hunter2" in str(getattr(entry, s, "")) for s in entry.__slots__)
