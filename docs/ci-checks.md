@@ -336,7 +336,8 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   Busy online runners accept queued work; GitHub cannot move a job already assigned labels if the pool then
   disappears. The runner watch handles that by itself (ORCH-1932, `scripts/runner_watch.py`): when a run's jobs
   wait for our own runners and none that could take them has been online for 10 minutes in a row, the `runner-watch`
-  job cancels the run and `runner-fallback.yml` starts it again as a whole, so the route reads the runner list again
+  job starts `runner-fallback.yml` for that run (only then, never per finished ci run: ORCH-2730) and cancels the run;
+  the fallback waits until the run has stopped and starts it again as a whole, so the route reads the runner list again
   and sends the jobs to GitHub's machines (at most twice per run; no other job depends on the watch). The watch
   stops normally after 80 minutes, before its 90-minute job limit; busy online runners and repeated API errors
   must not make the monitor itself cancel the run. Jobs still waiting after that keep their normal scheduling
