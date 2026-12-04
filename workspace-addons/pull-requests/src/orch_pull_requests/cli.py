@@ -388,6 +388,7 @@ def main(argv: list[str] | None = None) -> int:
         help="the local check: side by side with GitHub (same verdict?) and minutes from built to merged",
     )
     gt.add_argument("--last", type=int, default=20, help="local groups counted (default 20)")
+    gt.add_argument("--hours", type=float, help="only the last so many hours (default: everything written)")
     gt.add_argument("--json", action="store_true")
     rm = q.add_parser("remove", help="take a waiting pull request out of the queue")
     rm.add_argument("url")
@@ -477,7 +478,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.sub == "local-checks":
             from . import localcheck, settings
 
-            got = localcheck.summary(root, max(1, args.last))
+            if args.hours is not None and args.hours <= 0:
+                raise Refused("--hours is a number of hours above 0.")
+            got = localcheck.summary(root, max(1, args.last), args.hours)
             got["group_check"] = settings.group_check(root)
             print(
                 json.dumps(got, indent=1)
