@@ -105,6 +105,8 @@ def test_a_refused_send_is_logged_not_raised(tmp_path, wired, monkeypatch):
     wired["save"]([row()])
     assert phone_needs.sync(tmp_path, NOW) == []
     assert wired["logged"]
+    monkeypatch.setattr(relay, "_message", lambda root, *a, **kw: {"sent": True})
+    assert len(phone_needs.sync(tmp_path, NOW)) == 1  # tried again on the next pull
 
 
 def test_the_inbox_pull_runs_it(tmp_path, monkeypatch):

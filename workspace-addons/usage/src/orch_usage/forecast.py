@@ -15,8 +15,9 @@ its reset; each API credit spends at its own pace until nothing is left of the a
 monthly limit starts again on its day). A kind of work runs out at the first step where no account it may use
 (`for` empty or holding the kind, on, not ended) has room; it is back at the first step after that where one has.
 
-Only numbers, labels and times: never a login or key. Not counted (said in the docs): a limit over several
-accounts of a provider (`together`), and which kind of work spends a shared subscription.
+Only numbers, labels and times: never a login or key. Not counted: a limit over several accounts of a provider
+(`together`), which kind of work spends a shared subscription, and spend leaving a rolling weekly $ limit (the
+forecast keeps it spent, so it may say a credit runs out early, never late).
 """
 
 from __future__ import annotations
@@ -168,6 +169,7 @@ class _Credit:
     rate: float  # dollars per hour
     left: float | None  # of the amount the person set; None: not set
     limits: list  # [value, spent in period, period end | None]
+    ends: datetime | None = None  # the credit's own end (credit_ends): no room from then on
 
 
 def _subs(accounts: list[dict], use: dict[str, dict]) -> list[_Sub]:
@@ -202,7 +204,11 @@ def _credit(root: Path | None, a: dict, at: datetime) -> _Credit:
         spent = left.credit_use(root, a, _period_start(lim["period"], lim, at)).spent or 0.0
         end = store.month_window(lim, at)[1].astimezone(UTC) if lim["period"] == "month" else None
         lims.append([float(lim["value"]), float(spent), end])
-    return _Credit(a["id"], credit_pace(root, a, at), lv.get("left"), lims)
+    try:
+        ends = store.to_time(str(a["credit_ends"])) if a.get("credit_ends") else None
+    except ValueError:
+        ends = None
+    return _Credit(a["id"], credit_pace(root, a, at), lv.get("left"), lims, ends)
 
 
 _EPS = 1e-6
@@ -250,7 +256,9 @@ def timeline(
             for lim in c.limits:
                 if lim[2] is not None and lim[2] <= t:
                     lim[1], lim[2] = 0.0, None  # one month ahead is past the horizon
-        room = {s.id for s in subs if not _full(s)} | {c.id for c in credits if _room(c)}
+        room = {s.id for s in subs if not _full(s)} | {
+            c.id for c in credits if _room(c) and (c.ends is None or c.ends > t)
+        }
         if not out or out[-1][1] != room:
             out.append((t, room))
         if t >= end:
@@ -266,6 +274,7 @@ def timeline(
         nxt = [end]
         nxt += [w[1] for s in subs for w in s.windows.values() if w[1] is not None and w[1] > t]
         nxt += [lim[2] for c in credits for lim in c.limits if lim[2] is not None and lim[2] > t]
+        nxt += [c.ends for c in credits if c.ends is not None and c.ends > t]
         if pick is not None:
             for name, w in pick.windows.items():
                 rate = pace.per_hour.get(name, 0.0)
@@ -321,7 +330,7 @@ def compute(
     cr = [credits[a["id"]] if credits and a["id"] in credits else _credit(root, a, at) for a in money]
     rates = {c.id: c.rate for c in cr}
     # the credits the caller counted are kept as they were (the what-if plays the same numbers twice)
-    cr = [_Credit(c.id, c.rate, c.left, [list(x) for x in c.limits]) for c in cr]
+    cr = [_Credit(c.id, c.rate, c.left, [list(x) for x in c.limits], c.ends) for c in cr]
     line = timeline(subs, cr, pace, at)
     known = {s.id for s in subs} | {c.id for c in cr}
     sub_ids = {s.id for s in subs}

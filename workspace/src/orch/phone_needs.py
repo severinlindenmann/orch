@@ -94,8 +94,10 @@ def sync(root: Path, now: datetime | None = None) -> list[str]:
             msg = relay._message(root, "phones", "text", body, mid=rec["id"], created_at=rec["at"])
             if not msg.get("sent", True):
                 relay.log_send_failure(root, f"warning {rec['id']} not sent yet", "kept for the next try")
-        except Exception as exc:  # noqa: BLE001  a refusal is only logged
+        except Exception as exc:  # noqa: BLE001  logged; forgotten, so the next pull tries it again
             relay.log_send_failure(root, f"warning {rec['id']} failed", exc)
+            sent.pop(r["id"], None)
+            net.write_json(path, sent, private=True)
             continue
         ids.append(rec["id"])
     return ids

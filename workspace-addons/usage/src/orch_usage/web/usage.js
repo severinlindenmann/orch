@@ -185,16 +185,19 @@
     // ORCH-3065: while the person types, what the new limit would mean for how long the work lasts (nothing saved)
     const hint = h('p', {className: 'meta', 'aria-live': 'polite', 'data-whatif': '', hidden: true});
     let timer = null, asking = 0;
-    value.addEventListener('input', () => {
+    const tryIt = () => {
       clearTimeout(timer);
+      const mine = ++asking;  // every edit makes an answer still on its way old: it is not shown
       const v = value.value.trim().replace(/\s+/g, '').replace(/[%$]/g, '');
       const p = select.value;
       if (!embedded || !v || !/^\d{1,7}(\.\d{1,4})?$/.test(v) || p === 'until' || (lim && Number(v) === lim.value && p === lim.period)) {
         hint.hidden = true;
         return;
       }
-      timer = setTimeout(() => whatIf('limit', a.id + ':' + p + ':' + v + a.unit, hint, ++asking, () => asking), 400);
-    });
+      timer = setTimeout(() => whatIf('limit', a.id + ':' + p + ':' + v + a.unit, hint, mine, () => asking), 400);
+    };
+    value.addEventListener('input', tryIt);
+    select.addEventListener('change', () => { asking++; hint.hidden = true; });  // a new period saves at once
     return h('div', {className: 'stack'}, row, hint);
   }
 

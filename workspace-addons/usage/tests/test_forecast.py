@@ -345,3 +345,11 @@ def test_a_change_on_the_page_is_shown_before_it_is_saved(cli, switcher, ws):
     assert store.load(ws) == before  # nothing was written
     with pytest.raises(store.Refused):
         forecast.what_if(ws, "remove", a["id"])  # only rule changes are tried
+
+
+def test_a_credit_that_ends_soon_ends_in_the_forecast_too():
+    a = credit("c", "Claude API", 1, left_usd=100.0)
+    a["credit_ends"] = iso(T0 + timedelta(hours=1))
+    ends = forecast._Credit("c", 1.0, 100.0, [], T0 + timedelta(hours=1))
+    fc = forecast.compute(None, [a], {}, measured(), T0, credits={"c": ends})
+    assert kind(fc, "lead")["hours"] == pytest.approx(1.0, abs=0.02)
