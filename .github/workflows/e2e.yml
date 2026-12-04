@@ -1,7 +1,9 @@
 name: e2e
 # Manual or nightly, never on a PR. Local mode: publish + relay are built and started on localhost.
-# When GitHub drops the nightly, a push to develop starts it as "e2e (catch-up)" (scripts/ci_catch_up.py, #2657).
-run-name: ${{ inputs.catch_up && 'e2e (catch-up)' || github.workflow }}
+# The nightly has no cron: GitHub started it 9-18 h late or not at all, so an orch repeat starts it at 04:17
+# Zurich time (03:17 UTC in winter) as "e2e (nightly)" (ORCH-2792, docs/ci-checks.md). When none came for 26 h,
+# a push to develop starts it as "e2e (catch-up)" (scripts/ci_catch_up.py, #2657).
+run-name: ${{ inputs.nightly && 'e2e (nightly)' || inputs.catch_up && 'e2e (catch-up)' || github.workflow }}
 on:
   workflow_dispatch:
     inputs:
@@ -12,8 +14,10 @@ on:
         description: "started by scripts/ci_catch_up.py for a nightly GitHub dropped (read like the nightly)"
         type: boolean
         default: false
-  schedule:
-    - cron: "17 3 * * *"
+      nightly:
+        description: "the nightly, started by an orch repeat (ORCH-2792)"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:

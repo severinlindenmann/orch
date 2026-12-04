@@ -59,6 +59,9 @@ UNTESTED_H = 6  # ... and no finished one for this long
 MERGE_SLOW_H = 6  # a median open-to-merge time over this is a finding
 # in the name of a manual run that scripts/ci_catch_up.py started for a dropped nightly (#2657)
 CATCH_UP = "(catch-up)"
+# in the name of the manual run orch starts at the nightly's time (ORCH-2792: GitHub's cron came 9-18 h late,
+# so an orch repeat starts the e2e nightly with `gh workflow run e2e.yml -f nightly=true`; it has no cron)
+NIGHTLY = "(nightly)"
 NIGHTLY_DUE_H = 26  # no scheduled run of a workflow for this long: the nightly did not run
 NIGHTLY_LATE_MIN = 120  # a nightly that started this much after its usual time of day ran late
 NIGHTLY_STUCK_H = 6  # a nightly still not finished this long after it was made
@@ -251,6 +254,13 @@ class GitHub:
 # ---------------------------------------------------------------- checks (pure: data in, findings out)
 
 
+def is_nightly(r: dict) -> bool:
+    """A nightly run: GitHub's schedule, or the manual run orch starts at the nightly's time (ORCH-2792)."""
+    return r.get("event") == "schedule" or (
+        r.get("event") == "workflow_dispatch" and NIGHTLY in str(r.get("displayTitle") or "")
+    )
+
+
 def red_runs(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
     """A failed nightly (the newest finished scheduled run of a workflow on the branch) or a failed push run
     (the newest finished, not cancelled, per workflow). One entry per workflow and kind. A nightly's red is
@@ -260,7 +270,7 @@ def red_runs(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
     done.sort(key=lambda r: r.get("createdAt") or "", reverse=True)
     seen: set[tuple[str, str]] = set()
     for r in done:
-        kind = {"schedule": "nightly", "push": "branch"}.get(r.get("event") or "")
+        kind = "nightly" if is_nightly(r) else {"push": "branch"}.get(r.get("event") or "")
         if r.get("event") == "workflow_dispatch" and CATCH_UP in str(r.get("displayTitle") or ""):
             kind = "nightly"  # started for a nightly GitHub dropped (scripts/ci_catch_up.py)
         if not kind or r.get("conclusion") in ("cancelled", "skipped", None):
@@ -298,9 +308,7 @@ def nightlies(runs_: list[dict], branch: str) -> dict[str, str]:
     """{workflow: conclusion} of the newest finished nightly of every workflow on the branch."""
     out: dict[str, str] = {}
     sched = [
-        r
-        for r in runs_
-        if r.get("headBranch") == branch and r.get("event") == "schedule" and r.get("status") == "completed"
+        r for r in runs_ if r.get("headBranch") == branch and is_nightly(r) and r.get("status") == "completed"
     ]
     for r in sorted(sched, key=lambda r: r.get("createdAt") or "", reverse=True):
         out.setdefault(str(r.get("workflowName") or "?"), str(r.get("conclusion") or "?"))
@@ -320,7 +328,7 @@ def missed_nightlies(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
     scheduled more than once a day (two scheduled runs under NIGHTLY_MIN_GAP_H apart) is no nightly and is
     skipped: its earliest time of day is no slot (ORCH-2468, hourly live-check read as 11 h late), and so is
     one in MANY_A_DAY (ORCH-2962: GitHub delivered only one hourly live-check slot a day)."""
-    sched = [r for r in runs_ if r.get("headBranch") == branch and r.get("event") == "schedule"]
+    sched = [r for r in runs_ if r.get("headBranch") == branch and is_nightly(r)]
     out: list[dict] = []
     for wf in sorted({str(r.get("workflowName") or "?") for r in sched}):
         mine = [r for r in sched if str(r.get("workflowName") or "?") == wf and ts(r.get("createdAt"))]
