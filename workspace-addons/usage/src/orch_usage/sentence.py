@@ -38,6 +38,8 @@ APPLY, DROP = "Apply", "Drop"
 VERBS = ("limit", "period", "order", "on", "off", "end", "for", "model", "together")
 MAX_CHANGES = 6
 KEEP = 50
+OPEN = ("asked", "applying")
+STUCK_MINUTES = 10  # an Apply that was cut off (the computer stopped) is said on the ticket, never redone
 SCHEMA = "orch.usage-proposals/1"
 
 
@@ -52,8 +54,20 @@ def _read(root: Path) -> dict:
 
 
 def _write(root: Path, props: dict) -> None:
-    keep = dict(sorted(props.items(), key=lambda kv: str(kv[1].get("at") or ""))[-KEEP:])
+    """Open cards are always kept (their answer must still act); of the finished ones the newest KEEP."""
+    done = [kv for kv in props.items() if kv[1].get("state") not in OPEN]
+    done = sorted(done, key=lambda kv: str(kv[1].get("at") or ""))[-KEEP:]
+    keep = {**dict(done), **{k: v for k, v in props.items() if v.get("state") in OPEN}}
     switching._write(_path(root), {"schema": SCHEMA, "proposals": keep})
+
+
+@contextlib.contextmanager
+def _locked(root: Path):
+    """One reader-writer of proposals.json at a time (the loop, `run --once`, a new card)."""
+    d = computer.local_dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    with computer.held(d / ".proposals.lock", wait=30, busy="Another Usage pass handles the rule cards."):
+        yield
 
 
 def parse_change(text: str) -> tuple[str, str]:
@@ -124,8 +138,18 @@ def _same(a: dict, b: dict) -> bool:
     )
 
 
+def _named(changes: list[tuple[str, str]]) -> list[str]:
+    """Every account or provider limit a change names, also one it would leave as it is."""
+    out = []
+    for verb, target in changes:
+        key = f"together:{target.partition(':')[0]}" if verb == "together" else target.partition(":")[0]
+        if key not in out:
+            out.append(key)
+    return out
+
+
 def _hash(root: Path, ids: list[str]) -> str:
-    """What the touched accounts look like now: Apply goes only while this is unchanged."""
+    """What the named accounts look like now: Apply goes only while this is unchanged."""
     doc = store.load(root)
     acc = {a["id"]: {k: a.get(k) for k in ("rule", "on", "order", "prev")} for a in doc["accounts"]}
     tog = {f"together:{t['provider']}": t["limit"] for t in doc["together"]}
@@ -156,16 +180,21 @@ def preview(root: Path, changes: list[tuple[str, str]]) -> dict:
     if len(changes) > MAX_CHANGES:
         raise Refused(f"One card holds at most {MAX_CHANGES} changes. Make two cards.")
     changes = [_by_id(root, verb, target) for verb, target in changes]
-    words = [acts.argv_for(root, verb, target, None) for verb, target in changes]
+    for verb, target in changes:
+        acts.argv_for(root, verb, target, None)  # every shape checked before anything is tried
     before = store.load(root)
     with store.dry():
-        for argv in words:
-            _run(root, argv)
+        for (
+            verb,
+            target,
+        ) in changes:  # one after the other, like Apply: an order move counts from the last one
+            _run(root, acts.argv_for(root, verb, target, None))
         after = store.load(root)
     ids, now, then = _lines(root, before, after)
     if not ids:
         raise Refused("That is already the rule: nothing would change.")
-    return {"ids": ids, "now": now, "after": then}
+    named = [i for i in _named(changes) if i not in ids]
+    return {"ids": ids + named, "now": now, "after": then}
 
 
 def _question(said: str, after: list[str]) -> str:
@@ -215,65 +244,95 @@ def propose(
         facts=[f[:200] for f in facts],
         said=message,
     )
-    props = _read(root)
-    props[pid] = {
-        "said": said[:300],
-        "changes": [list(p) for p in pairs],
-        "ids": view["ids"],
-        "now": view["now"],
-        "after": view["after"],
-        "hash": _hash(root, view["ids"]),
-        "ticket": t["id"],
-        "question": q["id"],
-        "at": switching._iso(at),
-        "by": by[:70],
-        "state": "asked",
-    }
-    _write(root, props)
+    with _locked(root):
+        props = _read(root)
+        props[pid] = {
+            "said": said[:300],
+            "changes": [list(p) for p in pairs],
+            "ids": view["ids"],
+            "now": view["now"],
+            "after": view["after"],
+            "hash": _hash(root, view["ids"]),
+            "ticket": t["id"],
+            "question": q["id"],
+            "at": switching._iso(at),
+            "by": by[:70],
+            "state": "asked",
+        }
+        _write(root, props)
     return {"proposal": pid, "ticket": t["id"], "question": q["id"], **view}
 
 
 def act_on_answers(root: Path, at: datetime | None = None) -> list[dict]:
-    """The Usage loop, every pass: a person's answer to a usage:rule card is acted on once. Agents' answers are
-    never acted on."""
-    from orch import tickets
+    """The Usage loop, every pass: a person's answer to a usage:rule card is acted on once. An answer a helper
+    wrote (no `person` mark from the core, whatever answered_by says) is never applied."""
+    from orch import history, tickets
 
-    props = _read(root)
-    open_ = {k: v for k, v in props.items() if v.get("state") == "asked"}
-    if not open_:
+    if not any(v.get("state") in OPEN for v in _read(root).values()):
         return []
     at = at or datetime.now(UTC)
     done = []
-    for pid, p in open_.items():
-        try:
-            t = tickets.load(root, p["ticket"])
-        except (Refused, OSError, KeyError):
-            continue
-        q = next((x for x in t.get("questions") or [] if x.get("id") == p.get("question")), None)
-        if q is None or q.get("kind") != KIND or q.get("answer") is None:
-            continue
-        who = str(q.get("answered_by") or "")
-        p["done_at"], p["done_by"] = switching._iso(at), who[:70]
-        if not who.startswith("human:"):
-            p["state"] = "refused"
-            note = "Usage did not change the rule: only a person applies a rule said in a sentence."
-        elif q["answer"] != APPLY:
-            p["state"] = "dropped"
-            note = "Usage rule card dropped; nothing changed."
-        elif _hash(root, p.get("ids") or []) != p.get("hash"):
-            p["state"] = "changed"
-            note = "Usage did not apply the card: the rule changed since. Say it again for a new card."
-        else:
-            p["state"] = "applied"  # saved first: a crash never applies it twice
-            props[pid] = p
+    with _locked(root):
+        props = _read(root)
+        for pid, p in props.items():
+            if p.get("state") == "applying":  # cut off in the middle earlier: say so once, never redo it
+                since = str(p.get("done_at") or "")
+                if since and switching._iso(at) > _later(since, STUCK_MINUTES):
+                    p["state"] = "stopped"
+                    note = (
+                        "Usage stopped while it applied a rule card. Look at the Usage page and its history."
+                    )
+                    _say(root, p, note)
+                    done.append({"proposal": pid, "state": p["state"], "note": note})
+                continue
+            if p.get("state") != "asked":
+                continue
+            try:  # as the core shows it: an answer synced from elsewhere and not proven here is no person's
+                raw = tickets.load(root, p["ticket"])
+                t = history.shown_ticket(root, raw)
+            except (Refused, OSError, KeyError):
+                continue
+            q = next((x for x in t.get("questions") or [] if x.get("id") == p.get("question")), None)
+            if q is None or q.get("kind") != KIND or q.get("answer") is None:
+                continue
+            raw_q = next((x for x in raw.get("questions") or [] if x.get("id") == p.get("question")), None)
+            who = str(q.get("answered_by") or "")
+            p["done_at"], p["done_by"] = switching._iso(at), who[:70]
+            person = q.get("person") is True and history.answer_proven(root, raw, raw_q)
+            if not who.startswith("human:") or not person:
+                p["state"] = "refused"
+                note = "Usage did not change the rule: only a person applies a rule said in a sentence."
+            elif q["answer"] != APPLY:
+                p["state"] = "dropped"
+                note = "Usage rule card dropped; nothing changed."
+            elif _hash(root, p.get("ids") or []) != p.get("hash"):
+                p["state"] = "changed"
+                note = "Usage did not apply the card: the rule changed since. Say it again for a new card."
+            else:
+                p["state"] = "applying"  # saved first: a crash in the middle is said, never applied twice
+                _write(root, props)
+                note = _apply(root, p, who)
             _write(root, props)
-            note = _apply(root, p, who)
-        props[pid] = p
+            _say(root, p, note)
+            done.append({"proposal": pid, "state": p["state"], "note": note})
         _write(root, props)
-        with contextlib.suppress(Exception):
-            tickets.log(root, t["id"], note, "agent:usage")
-        done.append({"proposal": pid, "state": p["state"], "note": note})
     return done
+
+
+def _later(iso: str, minutes: int) -> str:
+    from datetime import timedelta
+
+    try:
+        return switching._iso(store.to_time(iso) + timedelta(minutes=minutes))
+    except (TypeError, ValueError):
+        return iso
+
+
+def _say(root: Path, p: dict, note: str) -> None:
+    from orch import tickets
+
+    with contextlib.suppress(Exception):
+        tickets.log(root, p["ticket"], note, "agent:usage")
 
 
 def _apply(root: Path, p: dict, who: str) -> str:
@@ -286,6 +345,7 @@ def _apply(root: Path, p: dict, who: str) -> str:
         p["state"] = "refused" if applied == 0 else "applied"
         left = len(p.get("changes") or []) - applied
         return f"Usage applied {applied} of {applied + left} changes, then stopped: {e}"[:400]
+    p["state"] = "applied"
     row = {
         "at": store.now(),
         "who": who[:70],

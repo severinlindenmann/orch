@@ -5376,6 +5376,10 @@ def answer(
                 break
         q["answer"], q["answered_by"], q["via"] = ans, by, via
         q["answered_at"] = now()  # when, whatever `via` says (a page shows "Answered on your phone 12:34")
+        if person_click:  # a person's own click or terminal, not a helper writing human:<name> (usage:rule)
+            q["person"] = True
+        else:
+            q.pop("person", None)
         if decision is not None:
             q["decision"], q["at"] = dict(decision), now()
         _release_wait(root, tid, ticket, qid)

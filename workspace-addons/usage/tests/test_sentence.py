@@ -202,3 +202,66 @@ def test_until_the_weekly_reset_writes_nothing_until_applied(cli, ws, ticket, fa
     assert after.startswith("TEAMCO: 20% per week, for every kind of work (ends 19 Nov 2026, 07:59 CET)")
     assert after.endswith("; then back to 85% per week, for every kind of work.")
     assert _files(ws) == before
+
+
+def test_a_helper_writing_a_persons_name_does_not_apply(cli, ws, rules, ticket, monkeypatch):
+    from orch import tickets
+
+    jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", ticket)
+    monkeypatch.setattr("orch.tickets.agent_tool", lambda: "claude")  # a helper's terminal
+    tickets.answer(ws, ticket, "q1", "Apply", "human:owner", "cli")
+    (done,) = sentence.act_on_answers(ws)
+    assert done["state"] == "refused"
+    assert store.find(store.load(ws)["accounts"], "first")["rule"]["limits"][0]["value"] == 85
+
+
+def test_an_account_named_but_unchanged_still_counts_as_changed_since(cli, ws, rules, ticket):
+    jrun(cli, "on", "second")
+    jrun(
+        cli,
+        "propose",
+        "--said",
+        "x",
+        "--change",
+        "on second",
+        "--change",
+        "limit first:week:20%",
+        "--ticket",
+        ticket,
+    )
+    jrun(cli, "off", "second")  # the person turns it off on the page meanwhile
+    _answer(ws, ticket, "q1", "Apply")
+    assert sentence.act_on_answers(ws)[0]["state"] == "changed"
+    assert store.find(store.load(ws)["accounts"], "second")["on"] is False
+
+
+def test_two_moves_down_are_shown_as_they_are_applied(cli, ws, rules, ticket):
+    _, out = jrun(
+        cli,
+        "propose",
+        "--said",
+        "first last",
+        "--change",
+        "order first:down",
+        "--change",
+        "order first:down",
+        "--ticket",
+        ticket,
+    )
+    assert any(line.startswith("first:") and "place 3." in line for line in out["after"])
+    _answer(ws, ticket, "q1", "Apply")
+    assert sentence.act_on_answers(ws)[0]["state"] == "applied"
+    assert store.find(store.load(ws)["accounts"], "first")["order"] == 3
+
+
+def test_an_apply_cut_off_is_said_once_and_never_redone(cli, ws, rules, ticket):
+    from datetime import UTC, datetime, timedelta
+
+    _, out = jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", ticket)
+    props = sentence._read(ws)
+    props[out["proposal"]].update(state="applying", done_at="2026-12-04T10:00:00Z")
+    sentence._write(ws, props)
+    later = datetime(2026, 12, 4, 10, 0, tzinfo=UTC) + timedelta(minutes=11)
+    (done,) = sentence.act_on_answers(ws, later)
+    assert done["state"] == "stopped" and sentence.act_on_answers(ws, later) == []
+    assert store.find(store.load(ws)["accounts"], "first")["rule"]["limits"][0]["value"] == 85
