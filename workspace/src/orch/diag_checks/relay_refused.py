@@ -1,6 +1,6 @@
 """ORCH-3012: the relay answers, but it refused the same kind of send again and again.
 
-Apart from `relay_unreachable` on purpose: a refusal ("No such chat.", "not signed") means the relay works
+Apart from `relay_unreachable` on purpose: a refusal ("No such chat.") means the relay works
 and said no, so a report must not call it unreachable. The evidence names what was refused and the relay's
 own words."""
 
