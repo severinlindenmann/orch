@@ -1378,6 +1378,12 @@ body[data-live-narrow] .topbar>*{flex-shrink:0}
 body[data-live-narrow] .topbar>.breadcrumb{flex:0 1 auto;min-width:var(--s5);flex-wrap:nowrap;height:auto}
 body[data-live-narrow] .topbar .breadcrumb>#crumb{display:block;height:auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body[data-live-narrow] .topbar #updated{display:none}
+/* ORCH-3004 (4 Dec look): the page name stays a whole word. The shell measures the name (pages: fitTopbar) and, when it
+   is cut, marks the bar: data-fit=icons drops the buttons' words to their icons (the word stays the aria-label), and on a
+   phone data-fit=wrap puts the buttons on a second row when even that is not enough. A bar with room keeps the words. */
+.topbar[data-fit] .btn>:is(.btn-word-wide,.btn-word){display:none}
+body .topbar[data-fit=wrap]{flex-wrap:wrap}
+body .topbar[data-fit=wrap]>.breadcrumb{flex:1 0 auto;max-width:100%}
 body[data-live-narrow] .review-layout{grid-template-columns:minmax(0,1fr)}
 /* ORCH-2202 (owner pick I a): the ticket page beside Focus goes to one column: Properties under Progress, in the page
    (not the sticky side column), so no step text is cut; the side menu folds to its icon rail and Focus takes that room */
