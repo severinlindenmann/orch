@@ -611,8 +611,11 @@ def test_other_device_writes_are_checked_at_the_gate(proj, run, conn, new_ticket
     assert ok.kind == "plain" and ok.code == "device_v2" and ok.message["envelope"]["sig"]
     bad = msgtrust.check_incoming(proj, _sign(Ed25519PrivateKey.generate(), {**mark, "id": relay.new_id()}))
     assert bad.kind == "refused" and bad.code == "unknown_key"
-    other = {**_relay_state("m_dddddddddddddddd", "answered", 1), "from": "ws_someother1"}  # not ours
-    assert msgtrust.check_incoming(proj, other).code != "relay_state"
+    # the relay's state of another workspace's item (a copy for the chat's other workspaces, §12.1): the
+    # relay's own, never that workspace's unsigned message (ORCH-2872); nothing here uses it
+    other = {**_relay_state("m_dddddddddddddddd", "answered", 1), "from": "ws_someother1"}
+    assert msgtrust.check_incoming(proj, other).code == "relay_state"
+    assert "did not use" in chatstate.apply(proj, other) and onesend._items(proj) == {}
 
 
 def test_a_take_back_keeps_its_signature_when_the_relay_names_who_took_it_back(proj, run, conn):  # noqa: F811
