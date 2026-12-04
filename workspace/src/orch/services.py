@@ -14,13 +14,12 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import addons, launchenv, skills
+from orch import addons, launchenv, procs, skills
 from orch.errors import Refused
 
 _local = threading.local()  # lock depth per thread: reentrant inside one thread only
@@ -142,11 +141,7 @@ def _load() -> list[dict]:
 def _save(entries: list[dict]) -> None:
     p = running_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".tmp-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(entries, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, p)
+    procs.write_text_atomic(p, json.dumps(entries, indent=2) + "\n")
 
 
 def running() -> list[dict]:
@@ -189,11 +184,7 @@ def _remember_ports(found: dict[str, int], root: Path) -> None:
         data.update({_port_key(root, n): p for n, p in found.items()})
         p = _ports_path()
         p.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".tmp-", suffix=".json")
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(data, f, indent=2)
-            f.write("\n")
-        os.replace(tmp, p)
+        procs.write_text_atomic(p, json.dumps(data, indent=2) + "\n")
     except OSError:
         pass
 
@@ -582,10 +573,7 @@ def workspace_rows(root: Path) -> list[dict]:
         p = _seen_path(root)
         try:
             p.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".tmp-", suffix=".json")
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-                json.dump(seen, f)
-            os.replace(tmp, p)
+            procs.write_text_atomic(p, json.dumps(seen))
         except OSError:
             pass
     return rows

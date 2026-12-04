@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from orch import ghmerge, mergequeue, runs, runwatch
+from orch import ghmerge, mergequeue, procs, runs, runwatch
 
 IDLE_MINUTES = 10
 PERMISSION_MINUTES = 2  # a permission prompt this long with nobody answering it: stuck
@@ -56,10 +56,7 @@ def _write(root: Path, data: dict) -> None:
     p = _cache_path(root)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".tmp-", suffix=".json")
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(data, f)
-        os.replace(tmp, p)
+        procs.write_text_atomic(p, json.dumps(data))
     except OSError:
         pass
 

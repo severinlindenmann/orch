@@ -28,7 +28,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import addons, diag, history, services, ticketindex, tickets
+from orch import addons, diag, history, procs, services, ticketindex, tickets
 from orch.errors import Refused
 
 PULL_TIMEOUT = 2  # the longest an add-on is waited for: first answer, background refresh
@@ -273,10 +273,7 @@ def _write_cache(root: Path, name: str, rows: list[dict]) -> None:
     p = _cache_path(root, name)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".tmp-", suffix=".json")
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(rows, f)
-        os.replace(tmp, p)
+        procs.write_text_atomic(p, json.dumps(rows))
     except OSError:
         pass
 
