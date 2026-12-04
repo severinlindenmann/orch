@@ -40,6 +40,7 @@ def test_all_checks_are_registered_and_one_file_each():
         "run_gone_ticket_working", "dead_lock_holder", "no_heartbeat", "waiting_for_permission",
         "ticket_op_refused", "hook_lines_missing", "relay_unreachable", "clock_skew", "disk_low",
         "diag_dropped", "workspace_folder_moved", "idle_working_no_question", "relay_unhandled",
+        "relay_refused",
     }  # fmt: skip
 
 
@@ -232,20 +233,37 @@ def test_relay_send_failures_in_the_log(proj, monkeypatch):
 
 
 def test_relay_refusals_are_not_called_unreachable(proj, monkeypatch):
-    # ORCH-3001: the relay answered "No such chat." to read marks; the report said it was not taking messages
+    # ORCH-3001: the relay answered "No such chat." to read marks; the report said it was not taking messages.
+    # ORCH-3012: a refusal is no problem of relay_unreachable at all; relay_refused names it.
+    assert "relay_refused" not in {c["name"] for c in diag_checks.run_all(snap(proj))}  # relay off: not shown
     monkeypatch.setattr(diag_collect, "addon_on", lambda root, name: name == "relay")
+    assert one(proj, "relay_refused") == {
+        "name": "relay_refused", "verdict": "ok", "fact": "the relay refused no send", "evidence": [],
+    }  # fmt: skip
     for _ in range(3):
         diag.log(
             "relay.send_failed", "warn", root=proj, what="read mark to the phones", reason="Refused",
             why="No such chat.", status=404,
         )  # fmt: skip
-    c = one(proj, "relay_unreachable")
+    assert one(proj, "relay_unreachable")["verdict"] == "ok"
+    c = one(proj, "relay_refused")
     assert c["verdict"] == "problem" and c["fact"] == "the relay answers but refused some sends"
     assert c["evidence"] == ["3 refused", "3x read mark to the phones: No such chat."]
-    for _ in range(3):
-        diag.log("relay.send_failed", "warn", root=proj, what="proposal", reason="Refused", status=503)
+    for status in (503, 429, None):  # no answer, "try again later": not reachable, never a refusal
+        diag.log("relay.send_failed", "warn", root=proj, what="proposal", reason="Refused", status=status)
     c = one(proj, "relay_unreachable")
-    assert c["fact"] == "the relay is not taking messages" and c["evidence"] == ["3 send failures in the log"]
+    assert c["verdict"] == "problem" and c["fact"] == "the relay is not taking messages"
+    assert c["evidence"] == ["3 send failures in the log"]
+    assert one(proj, "relay_refused")["evidence"][0] == "3 refused"
+
+
+def test_a_few_relay_refusals_are_no_problem(proj, monkeypatch):
+    monkeypatch.setattr(diag_collect, "addon_on", lambda root, name: name == "relay")
+    for _ in range(2):
+        diag.log("relay.send_failed", "warn", root=proj, what="proposal", reason="Refused", status=403)
+    c = one(proj, "relay_refused")
+    assert c["verdict"] == "ok" and c["fact"] == "the relay refused 2 send(s)"
+    assert one(proj, "relay_unreachable")["verdict"] == "ok"
 
 
 def test_clock_skew(proj):

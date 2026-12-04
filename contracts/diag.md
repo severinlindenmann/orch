@@ -141,7 +141,9 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
   `run_gone_ticket_working`, `dead_lock_holder` (pid AND process start time), `no_heartbeat` ("progress unknown", never
   "hung"; a working run quiet over 30 min, a live session at its prompt or on a dialog is left out),
   `waiting_for_permission`, `ticket_op_refused` (3 times in the last hour with the same guard; write conflicts are not
-  counted), `hook_lines_missing`, `relay_unreachable`, `relay_unhandled` (a text or file from another workspace saved
+  counted), `hook_lines_missing`, `relay_unreachable` (no answer from the relay, or messages stuck in the outbox; never a
+  refusal), `relay_refused` (the relay answered and said no to 3 sends or more: what was refused and its own words),
+  `relay_unhandled` (a text or file from another workspace saved
   over an hour ago that nothing handled or passed on to a ticket; group copies and phones are left out), `clock_skew`,
   `disk_low`, `diag_dropped` (a problem only for drops in the last hour; older ones of the day are named in the fact), `workspace_folder_moved` (the workspace folder
   was moved or copied, so its saved keys still belong to the old folder; from `env.workspace_folder`, the state only,
