@@ -756,13 +756,15 @@ def _c(name, state):
 
 
 def _group(second):
-    """A merge queue group: lint fails while build still runs; build and the final check get cancelled
-    or red; the re-run first still shows the old results, then runs, then ends as `second` says."""
+    """A merge queue group: lint fails while build still runs; build ends green on its own and the final
+    check red; the re-run (lint and the final check) first still shows the old results, then runs, then ends
+    as `second` says."""
     polls = [
         [_c("build", "PENDING"), _c("lint", "FAILURE")],
-        [_c("build", "CANCELLED"), _c("lint", "FAILURE"), _c("final", "FAILURE")],
-        [_c("build", "CANCELLED"), _c("lint", "FAILURE"), _c("final", "FAILURE")],
-        [_c("build", "PENDING"), _c("lint", "PENDING"), _c("final", "PENDING")],
+        [_c("build", "PENDING"), _c("lint", "FAILURE")],
+        [_c("build", "SUCCESS"), _c("lint", "FAILURE"), _c("final", "FAILURE")],
+        [_c("build", "SUCCESS"), _c("lint", "FAILURE"), _c("final", "FAILURE")],
+        [_c("build", "SUCCESS"), _c("lint", "PENDING"), _c("final", "PENDING")],
         [
             _c("build", "SUCCESS"),
             _c("lint", second),
@@ -772,12 +774,14 @@ def _group(second):
     return {"repo": "acme/app", "isDraft": False, "required": [], "polls": polls}
 
 
-def test_a_queue_group_stops_at_the_first_red_and_runs_the_failed_jobs_once_more():
-    """ORCH-1118: a red job at minute 10 no longer waits for the rest; the run is cancelled, the failed and
-    cancelled jobs run once more (a flaky test does not split a group of ten), green then is green."""
+def test_a_queue_group_lets_the_rest_end_and_runs_only_the_failed_jobs_once_more():
+    """ORCH-1118: a flaky test does not split a group of ten: the failed jobs run once more, green then is
+    green. ORCH-2670: the rest of the run is not cancelled and run again with them (30 Nov: a whole group run
+    back in GitHub's line at once, 29 jobs waited); it ends on its own and keeps its results."""
     src = prwait.Replay(_group("SUCCESS"))
     v = prwait.wait(src, queue=True)
-    assert v.green and v.retried == ["lint"] and src.reran == ["lint"] and src.cancels == 1
+    assert v.green and v.retried == ["lint", "final"] and src.reran == ["lint", "final"]
+    assert not hasattr(src, "cancels")  # build was never cancelled, so it never ran again
     from orch import checkretry
 
     assert checkretry.summary()["checks"][0]["flaky"] == 1
@@ -787,7 +791,7 @@ def test_a_queue_group_red_again_after_the_one_re_run_is_red_and_cancelled_again
     src = prwait.Replay(_group("FAILURE"))
     v = prwait.wait(src, queue=True)
     assert not v.green and not v.unknown and "lint FAILURE" in v.why and "once more" in v.why
-    assert src.cancels == 2 and src.n == 5  # one re-run only, never a second
+    assert src.cancels == 1 and src.n == 6  # one re-run only, never a second; the rest cancelled only then
 
 
 def test_outside_the_queue_a_red_check_still_waits_for_the_rest_and_is_not_re_run():
@@ -810,11 +814,11 @@ def test_a_job_still_shown_cancelled_after_the_re_run_is_not_taken_for_its_new_r
     assert prwait.wait(src, queue=True).green
 
 
-def test_a_red_group_whose_run_did_not_stop_is_red_without_a_re_run():
+def test_a_red_group_whose_rerun_github_refuses_is_red_as_it_ended():
     src = prwait.Replay(_group("SUCCESS"))
-    src.cancel_runs = lambda: False
+    src.rerun = lambda names, cancelled=False: False
     v = prwait.wait(src, queue=True)
-    assert not v.green and not v.retried and not hasattr(src, "reran")
+    assert not v.green and not v.retried and "lint FAILURE" in v.why and src.n == 3
 
 
 def test_counting_a_retry_never_breaks_the_wait_when_the_orch_folder_is_refused(monkeypatch):
