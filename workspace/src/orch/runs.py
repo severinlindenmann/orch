@@ -1022,6 +1022,11 @@ def settle_orphan(root: Path, tid: str, at: float | None = None) -> bool:
 START_TIMEOUT_SECONDS = 60  # a started run has this long to get its agent going, then it is said not to have
 
 
+# Windows: a live tool takes minutes to come up (MCP servers, plugins, scanned process starts): its start is
+# not judged failed before runs_live.STARTUP_SECONDS (same number), whatever the shorter limit says.
+LIVE_START_FLOOR_SECONDS = 240 if os.name == "nt" else 0
+
+
 def start_timeout_seconds() -> float:
     """START_TIMEOUT_SECONDS; ORCH_RUN_START_TIMEOUT_SECONDS changes it (tests)."""
     try:
@@ -1124,6 +1129,8 @@ def _live_pane_has_output(root: Path, tid: str, rec: dict | None = None, at: flo
 def _stuck(rec: dict, at: float) -> bool:
     """No agent after the limit (a live tool gets three times as long: it is a whole terminal start-up)."""
     limit = start_timeout_seconds() * (3 if rec.get("mode") == "live" else 1)
+    if rec.get("mode") == "live":
+        limit = max(limit, LIVE_START_FLOOR_SECONDS)
     try:
         return not agent_up(rec) and at - _parse(rec["started_at"]) >= limit
     except (KeyError, ValueError):
