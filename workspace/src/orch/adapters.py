@@ -566,6 +566,16 @@ def hooks_doc(name: str, run_id: str, root: Path | None = None) -> dict | None:
     hooks = load(name, root).get("hooks")
     if not hooks:
         return None
+    orch = "orch"
+    if _is_windows():
+        # The launcher chain (bash, orch.exe, Python twice) takes seconds per event there, and the start
+        # waits for the SessionStart one: this Python directly, as the reminder hooks do. Not importable: the
+        # launcher.
+        from orch import reminder_settings
+
+        with contextlib.suppress(ValueError):
+            if reminder_settings.can_import_cached():
+                orch = reminder_settings.command_line(reminder_settings.orch_argv())
     doc = {
         "hooks": {
             event: [
@@ -573,7 +583,7 @@ def hooks_doc(name: str, run_id: str, root: Path | None = None) -> dict | None:
                     "hooks": [
                         {
                             "type": "command",
-                            "command": cmd.replace("orch run event", f"orch run event --run {run_id}", 1),
+                            "command": cmd.replace("orch run event", f"{orch} run event --run {run_id}", 1),
                         }
                     ]
                 }

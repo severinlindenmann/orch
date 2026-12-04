@@ -32,6 +32,8 @@ def _start(proj, tid, **fields):
 def _no_kill(monkeypatch):
     monkeypatch.setattr(runs, "kill_tree", lambda *a, **k: None)  # the wrapper is the test process itself
     monkeypatch.setattr(runs.shutil, "which", lambda b: "/usr/bin/" + b)  # the agent command exists
+    # the 3x live rule on every OS; the Windows floor has its own test (test_run_start_progress)
+    monkeypatch.setattr(runs, "LIVE_START_FLOOR_SECONDS", 0)
 
 
 def test_no_agent_after_60s_ends_the_run_and_the_ticket_says_why(proj, new_ticket):
