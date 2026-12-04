@@ -602,7 +602,9 @@ def needs(root: Path) -> list[dict]:
             pulls[name] = _Pull(root, name, m)
             pulls[name].start()  # side by side, while the core rows are made
     try:
-        with diag.span("needs.core_rows", root=root):  # ORCH-2928: where a slow needs waits
+        with diag.span(
+            "needs.core_rows", root=root, min_ms=diag.SLOW_MS
+        ):  # ORCH-2928: where a slow needs waits
             core = core_rows(root)
     except BaseException:
         for p in pulls.values():
@@ -617,7 +619,7 @@ def needs(root: Path) -> list[dict]:
     rows = list(core)
     for name, p in pulls.items():
         budget = FAST_BUDGET if _cache_path(root, name).is_file() else PULL_TIMEOUT + 1
-        with diag.span("needs.addon", root=root, addon=name, saved=isinstance(p, list)):
+        with diag.span("needs.addon", root=root, min_ms=diag.SLOW_MS, addon=name, saved=isinstance(p, list)):
             got = _saved(root, name, p) if isinstance(p, list) else _settle(root, name, p, start + budget)
         for r in got:
             if r["ticket"] is not None:

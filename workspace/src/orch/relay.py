@@ -4095,20 +4095,23 @@ def sync_peer_results(root: Path) -> list[str]:
 def inbox(root: Path, wait: int = 0) -> list[dict]:
     """Pull, save, journal, ack, then handle the ones not seen. Returns [{message, note, allowed}]."""
     # one span per phase (ORCH-2928): a report then shows which step of a slow inbox waits
-    with diag.span("relay.inbox.allow_answers", root=root), contextlib.suppress(Refused):
+    with diag.span("relay.inbox.allow_answers", root=root, min_ms=diag.SLOW_MS), contextlib.suppress(Refused):
         apply_allow_answers(root)
-    with diag.span("relay.inbox.request_answers", root=root), contextlib.suppress(Refused, OSError):
+    with (
+        diag.span("relay.inbox.request_answers", root=root, min_ms=diag.SLOW_MS),
+        contextlib.suppress(Refused, OSError),
+    ):
         apply_request_answers(root)
-    with diag.span("relay.inbox.phone_views", root=root):
+    with diag.span("relay.inbox.phone_views", root=root, min_ms=diag.SLOW_MS):
         sync_phone_views(root)
     with (
-        diag.span("relay.inbox.peer_results", root=root),
+        diag.span("relay.inbox.peer_results", root=root, min_ms=diag.SLOW_MS),
         contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError),
     ):
         sync_peer_results(root)
-    with diag.span("relay.inbox.groups", root=root):
+    with diag.span("relay.inbox.groups", root=root, min_ms=diag.SLOW_MS):
         sync_groups(root)
-    with diag.span("relay.inbox.pull", root=root):
+    with diag.span("relay.inbox.pull", root=root, min_ms=diag.SLOW_MS):
         _, arrival = _pull(root, wait)
     d = root / ".orch" / "inbox"
     pending = []
