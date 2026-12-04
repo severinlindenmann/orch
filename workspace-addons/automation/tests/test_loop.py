@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import time
@@ -822,3 +823,61 @@ def test_limit_stop_untouched_while_paused_or_running_or_finished(ws):
     assert tk(ws, "t_lim002")["waiting_on"]["kind"] == "time"
     assert not tk(ws, "t_lim003").get("waiting_on")  # a run is going: it is not ours to wait
     assert not tk(ws, "t_lim004").get("waiting_on")  # finished
+
+
+def test_two_passes_at_the_same_time_start_one_helper_per_request(ws, monkeypatch):
+    """ORCH-2722: a single pass (`run --once`) next to the running loop's pass. Both read the same released
+    request as not started and each started a helper (nightly 30 Nov: 3 helper runs of 2). A pass holds the
+    workspace's pass lock, so the second one reads what the first one started."""
+    import threading
+
+    request = ws / "request-started"
+    starts: list[str] = []
+    both = threading.Barrier(2)
+
+    def tick(self, now):
+        if not request.exists():  # the request is released and no helper works on it yet
+            time.sleep(0.3)  # the time a start takes: the other pass would read "not started" in it
+            starts.append(threading.current_thread().name)
+            request.write_text("1")
+        return []
+
+    monkeypatch.setattr(Scheduler, "tick", tick)
+
+    def one_pass():
+        s = Scheduler(ws)
+        both.wait(5)
+        s.run_forever(once=True)
+
+    passes = [threading.Thread(target=one_pass, name=f"pass {i}") for i in (1, 2)]
+    for p in passes:
+        p.start()
+    for p in passes:
+        p.join(20)
+    assert len(starts) == 1, starts
+
+
+def test_a_pass_that_cannot_have_its_turn_starts_nothing_and_says_so(ws, capsys, monkeypatch):
+    """Another pass holds the lock longer than the wait: a single pass starts nothing and says what to do;
+    the loop skips that turn and takes the next one."""
+    from orch_automation import service
+
+    add_ticket(ws, "t_wake2722", waiting_on={"kind": "time", "until": "2020-01-01T00:00:00Z"})
+    monkeypatch.setattr(service, "PASS_WAIT", 0)
+    waits = []
+
+    def sleep(secs):
+        waits.append(secs)
+        if len(waits) == 2:
+            raise KeyboardInterrupt
+
+    with service.one_pass(ws) as mine:
+        assert mine is True
+        Scheduler(ws).run_forever(once=True)
+        assert "Another automation pass is at work" in (out := capsys.readouterr().out)
+        assert "orch automation run --once" in out and runs_started(ws) == []
+        with contextlib.suppress(KeyboardInterrupt):
+            Scheduler(ws).run_forever(sleep=sleep)
+        assert len(waits) == 2 and runs_started(ws) == [] and capsys.readouterr().out == ""
+    Scheduler(ws).run_forever(once=True)  # the lock ended with its holder: the next pass starts the helper
+    assert runs_started(ws) == ["t_wake2722"]
