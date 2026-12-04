@@ -83,6 +83,14 @@
             "args": { "const": ["--add-dir", "{store}"] }
           }
         },
+        "dir_args": {
+          "type": "object", "additionalProperties": false, "required": ["after", "args"],
+          "description": "Optional, built-in adapters only (orch ignores it elsewhere). When the agent works in a workspace that holds several git projects, `--add-dir <the ticket's copy folder>` is inserted after the template word `after`, so the project copies it makes there are written without a question (ORCH-3008). Without it orch uses the place `store_args` names. Exactly `--add-dir` and `{dir}` once.",
+          "properties": {
+            "after": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "args": { "const": ["--add-dir", "{dir}"] }
+          }
+        },
         "detect": {
           "oneOf": [
             { "type": "null" },
