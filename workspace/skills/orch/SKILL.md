@@ -331,6 +331,10 @@ Plans may change: update the tickets and `orch log <id> "<what changed>"`. No on
 
     orch copy update <id>        # run it inside your copy, resolve any conflicts there, then commit
 
+**A workspace of several git projects** (you start in the workspace folder; your start text names the projects)
+
+    orch copy make <id> <project>   # before you change a project: your ticket's copy of it; change it only there
+
 **orch itself got in your way, or lacks something** (report it, then go on with your work)
 
     orch report problem "<what happened>" --expected "<what you expected>" [--file <picture or log>] [--ticket <id>]
