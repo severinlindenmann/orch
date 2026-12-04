@@ -189,8 +189,15 @@ struct ConversationInputs: Sendable {
 
 extension ReadState {
     func unread(_ chat: String, in items: [ConvItem]) -> Int {
-        let s = seen[chat] ?? ""
-        return items.filter { $0.incoming && $0.question?.isMakeTicket != true && $0.at > s }.count
+        let s = seen[chat] ?? "", topic = chat.hasPrefix("t:")
+        return items.filter { $0.incoming && $0.question?.isMakeTicket != true && $0.at > s && Self.counts($0, topic: topic) }.count
+    }
+    /// What counts as unread (ORCH-3018, the same as the dashboard since ORCH-2440): in a ticket chat, a helper's own
+    /// progress line does not; a question, request or command, a result (RESULT / DID NOT WORK / STOPPED), an answer to
+    /// your message, a person's line and another workspace's line do. General counts every incoming message.
+    static func counts(_ item: ConvItem, topic: Bool) -> Bool {
+        guard topic, item.kind == .message else { return true }
+        return item.label != nil || item.replyTo != nil || item.typedName || item.senderWs != nil
     }
     static func generalKey(_ ws: String) -> String { "g:" + ws }
     static func key(_ id: ConversationID) -> String {
@@ -475,10 +482,11 @@ enum ConversationBuilder {
             if d.messages.contains(where: { ($0.clientId ?? $0.message.body.clientId) == o.clientId }) { continue }
             out.append(startingSummary(.starting(workspace: ws, id: o.clientId), text: queuedBubble(o).preview, at: o.createdAt))
         }
-        return out.sorted { a, b in
-            let wa = a.status == .waitingOnYou ? 1 : 0, wb = b.status == .waitingOnYou ? 1 : 0
-            return (wa, a.lastAt ?? "") > (wb, b.lastAt ?? "")
-        }
+        // Newest first, like a messenger (ORCH-3018): a chat waiting on you does not jump ahead; Needs your OK shows it.
+        return out.enumerated().sorted { a, b in
+            let la = a.element.lastAt ?? "", lb = b.element.lastAt ?? ""
+            return la != lb ? la > lb : a.offset < b.offset
+        }.map(\.element)
     }
 
     private static func startingSummary(_ id: ConversationID, text: String, at: String) -> TopicSummary {
@@ -491,14 +499,14 @@ enum ConversationBuilder {
         return ConversationSummary(id: id, lastLine: last?.preview ?? "", lastAt: its.last?.at, unread: read.unread(ReadState.key(id), in: its))
     }
 
-    /// The workspace list: open questions first, then newest activity.
+    /// The workspace list: newest activity first (ORCH-3018; WorkspacesListRules.ordered keeps the same order).
     static func summaries(_ d: ConversationInputs, read: ReadState) -> [WorkspaceSummary] {
         let sp = PerfSignpost.begin("ConversationBuilder.summaries"); defer { PerfSignpost.end(sp) }
         return d.workspaces.map { w in
             WorkspaceSummary(workspace: w, presence: w.presence(now: d.now), general: general(workspace: w.id, d, read: read),
                              topics: topics(workspace: w.id, d, read: read),
                              openQuestions: ChatsRowRules.openQuestions(d.questions, answers: d.answers, workspace: w.id).count)
-        }.sorted { ($0.openQuestions > 0 ? 1 : 0, $0.lastAt ?? "") > ($1.openQuestions > 0 ? 1 : 0, $1.lastAt ?? "") }
+        }.sorted { ($0.lastAt ?? "") > ($1.lastAt ?? "") }
     }
 }
 

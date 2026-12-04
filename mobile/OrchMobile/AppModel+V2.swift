@@ -136,8 +136,17 @@ extension AppModel {
             v2ReadApplied[chat] = mark.upTo
             guard let at = Self.readUpTo(lines: self.ticket(mark.workspace, t)?.view?.historyTail ?? [], upTo: mark.upTo, markAt: mark.at) else { continue }
             r.markRead(ReadState.ticketKey(mark.workspace, t), upTo: at)
+            // ORCH-3018: the ticket's group chat is the same chat, and its notifications up to the mark are seen
+            for g in groups.groups where g.key.host == mark.workspace && g.ticket == t { r.markRead(GroupRoomRules.readKey(g), upTo: at) }
+            PushClear.clear(workspace: mark.workspace, ticket: t, upTo: PushClear.cutoff(lineAt: at, markAt: mark.at))
         }
         setReadState(r)
+    }
+
+    /// Read a ticket's group chat here = read its ticket chat everywhere (ORCH-3018): the group's host keeps the chat.
+    func sendGroupReadMark(_ group: PhoneGroup) {
+        guard let t = group.ticket else { return }
+        sendReadMark(workspace: group.key.host, ticket: t)
     }
 
     /// The time up to which `upTo` chat lines are read: the `upTo`-th chat line of the history (oldest first), or the
