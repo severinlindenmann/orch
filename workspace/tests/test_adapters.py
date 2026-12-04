@@ -647,6 +647,18 @@ def test_hooks_doc_comes_from_data(proj, collect_claude):
     assert adapters.hooks_doc("codex", "r_1") is None
 
 
+def test_windows_run_event_hooks_start_this_python_not_the_launcher(proj, monkeypatch):
+    """The start waits for the SessionStart run event; through bash and orch.exe it took minutes there."""
+    monkeypatch.setattr(reminder_settings, "can_import_cached", lambda: True)
+    monkeypatch.setattr(adapters, "_is_windows", lambda: True)
+    d = adapters.hooks_doc("claude", "r_8k2m", proj)
+    want = reminder_settings.command_line(reminder_settings.orch_argv("run", "event", "--run", "r_8k2m"))
+    assert d["hooks"]["SessionStart"][0]["hooks"][0]["command"] == f"{want} --kind session"
+    monkeypatch.setattr(reminder_settings, "can_import_cached", lambda: False)  # cannot import: the launcher
+    d = adapters.hooks_doc("claude", "r_8k2m", proj)
+    assert d["hooks"]["Stop"][0]["hooks"][0]["command"] == "orch run event --run r_8k2m --kind idle"
+
+
 def _orch_groups(doc, event):
     return [
         h["command"]

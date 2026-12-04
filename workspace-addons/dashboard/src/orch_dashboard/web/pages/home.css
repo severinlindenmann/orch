@@ -60,6 +60,7 @@ body[data-live-narrow] .home-columns{grid-template-columns:minmax(0,1fr)}
 /* O-01 D (28 Nov): the numbers are one quiet row; a finished ticket is one title and one short line of its result. */
 .home-numbers{gap:4px 24px;color:var(--text-muted)}
 .home-number{display:inline-flex;align-items:baseline;gap:4px;min-height:24px;color:inherit;text-decoration:none}
+.home-numbers .row{align-items:baseline}  /* ORCH-2501: the " · " between helpers and blocked sat below the words at phone width (44 px rows) */
 .home-number strong{color:var(--text);font-variant-numeric:tabular-nums}
 a.home-number:hover{color:var(--text)}
 a.home-number:focus-visible{outline:none;box-shadow:var(--focus-ring);border-radius:var(--radius)}
