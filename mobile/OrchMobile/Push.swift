@@ -84,6 +84,35 @@ enum PushPayload {
     }
 }
 
+/// Read elsewhere = seen here (ORCH-3018): when a chat was read on another device, its delivered notifications up to
+/// that point leave the notification list; one that came after the mark stays.
+enum PushClear {
+    struct Note { let id: String; let workspace: String?; let ticket: String?; let date: Date }
+    static func covered(_ notes: [Note], workspace: String, ticket: String, upTo: Date) -> [String] {
+        notes.filter { $0.workspace == workspace && $0.ticket == ticket && $0.date <= upTo }.map(\.id)
+    }
+    /// A notification arrives a little after its line was written: up to a minute after the last line read, never
+    /// after the reading itself. nil = a time that does not read.
+    static func cutoff(lineAt: String, markAt: String) -> Date? {
+        let parse = { (s: String) in SharedISO.iso.date(from: s) ?? SharedISO.isoFraction.date(from: s) }
+        guard let line = parse(lineAt) else { return nil }
+        let grace = line.addingTimeInterval(60)
+        return parse(markAt).map { min($0, grace) } ?? line
+    }
+    static func clear(workspace: String, ticket: String, upTo: Date?) {
+        guard let upTo else { return }
+        Task { @MainActor in
+            let center = UNUserNotificationCenter.current()
+            let notes = await center.deliveredNotifications().map { n in
+                let info = n.request.content.userInfo
+                return Note(id: n.request.identifier, workspace: info["workspace"] as? String, ticket: PushPayload.ticket(info), date: n.date)
+            }
+            let ids = covered(notes, workspace: workspace, ticket: ticket, upTo: upTo)
+            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        }
+    }
+}
+
 enum PushPermission {
     /// Asks the system, then registers with APNs (Apple silicon Simulators get a real token too).
     @MainActor static func request() async -> Bool {

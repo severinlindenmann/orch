@@ -42,6 +42,13 @@ function tcRow(r) {
 // The list (ORCH-3018): the ticket chats join chat.js's one list, mixed with the other chats by their last message.
 const tcMoreWithoutTickets = chatMoreRows;
 chatMoreRows = () => [...tcMoreWithoutTickets(), ...tcRows().map(r => ({at:Date.parse(r.last_at) || 0, row:tcRow(r)}))];
+// An open ticket chat is the current row, not your helper (chat.js marks the helper when no workspace or group is open).
+const tcListWithoutTickets = chatList;
+chatList = function () {
+  const aside = tcListWithoutTickets();
+  if (tcId(chatUi.open)) aside.querySelectorAll('.chat-list-row.chat-pinned[aria-current]').forEach(row => row.removeAttribute('aria-current'));
+  return aside;
+};
 const tcRichWithoutTickets = chatRich;
 chatRich = () => tcRichWithoutTickets() || tcRows().length > 0 || tcId(chatUi.open);
 const tcBadgeWithoutTickets = chatBadge;
