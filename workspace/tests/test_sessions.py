@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from orch import manager, runs, runs_live, sessions, tend, tickets
+from orch import conpty, manager, runs, runs_live, sessions, tend, tickets
 from orch.errors import Refused
 
 
@@ -204,6 +204,54 @@ def test_the_plain_terminal_runs_a_real_shell_in_the_workspace(proj):
         assert not runs_live.session_exists(proj, d["id"])
     finally:
         subprocess.run(["tmux", "-L", sock, "kill-server"], capture_output=True, check=False)
+
+
+def test_the_plain_terminal_on_windows_is_powershell(monkeypatch, tmp_path):
+    """ORCH-2503: on Windows the plain terminal runs PowerShell 7 when installed, else the Windows PowerShell
+    every Windows has, else the command prompt; a Mac and Linux keep the person's login shell."""
+    found = {"pwsh": r"C:\Program Files\PowerShell\7\pwsh.exe"}
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: found.get(name))
+    assert sessions._windows_shell() == [found["pwsh"], "-NoLogo"]
+    found.clear()
+    system = tmp_path / "Windows"
+    ps = system / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    ps.parent.mkdir(parents=True)
+    ps.write_text("")
+    monkeypatch.setenv("SystemRoot", str(system))
+    assert sessions._windows_shell() == [str(ps), "-NoLogo"]
+    ps.unlink()
+    monkeypatch.setenv("COMSPEC", r"C:\Windows\System32\cmd.exe")
+    assert sessions._windows_shell() == [r"C:\Windows\System32\cmd.exe"]
+    monkeypatch.setattr(sessions, "_windows_shell", lambda: ["pwsh.exe", "-NoLogo"])
+    monkeypatch.setattr(sessions.os, "name", "nt")
+    assert sessions.shell_argv() == ["pwsh.exe", "-NoLogo"]
+    monkeypatch.setattr(sessions.os, "name", "posix")
+    monkeypatch.setattr(sessions, "_login_shell", lambda: "/bin/zsh")
+    assert sessions.shell_argv() == ["/bin/zsh", "-l"]
+
+
+@pytest.mark.skipif(not conpty.supported(), reason="no pseudo console on this machine")
+def test_the_plain_terminal_runs_in_orchs_own_terminal_host(proj, monkeypatch):
+    """ORCH-2503: where orch's own terminal host stands in for tmux (Windows), the plain terminal starts its
+    shell there with the same calls, takes typing, shows its screen and ends with close."""
+    monkeypatch.setattr(runs_live, "tmux_bin", lambda: runs_live.BUILTIN)
+    if os.name != "nt":
+        monkeypatch.setattr(sessions, "shell_argv", lambda: ["/bin/sh"])
+    try:
+        d = sessions.new(proj, "terminal", "human:t")
+        assert d["shell"] and runs_live.session_exists(proj, d["id"])
+        assert d["tmux"] == {"socket": runs_live.socket_name(proj), "session": d["id"]}
+        at = runs_live.target(d["id"])
+        assert runs_live.tmux(proj, "send-keys", "-t", at, "-l", "echo pl''ain-ok").returncode == 0
+        runs_live.tmux(proj, "send-keys", "-t", at, "Enter")
+        end = time.monotonic() + 20
+        while time.monotonic() < end and "plain-ok" not in runs_live._pane_text(proj, d["id"]):
+            time.sleep(0.1)
+        assert "plain-ok" in runs_live._pane_text(proj, d["id"])
+        assert sessions.close(proj, "terminal", "human:t")["closed"]
+        assert not runs_live.session_exists(proj, d["id"])
+    finally:
+        runs_live.tmux(proj, "kill-server")
 
 
 def test_listing_names_only_what_was_made_in_menu_order(proj, fake_start):

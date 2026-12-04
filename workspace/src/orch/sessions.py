@@ -8,8 +8,9 @@ ticket, so runs, slots, the idle close and `orch run attach` treat it like any h
   slots and the idle close; it works in the workspace folder and waits for the person's first message.
 - terminal: a plain terminal (tickets.ensure_session "terminal"): the person's login shell in the workspace
   folder, on orch's own tmux server under the hidden ticket's id (the dashboard's terminal bridge shows it).
-  No helper and no slot; it shows open until it is ended (`orch session end terminal`), which ends the
-  shell. Without tmux (Windows, or not installed) it stays a placeholder.
+  On Windows it runs PowerShell in orch's own terminal host (ORCH-2483, ORCH-2503). No helper and no slot;
+  it shows open until it is ended (`orch session end terminal`), which ends the shell. Without a terminal
+  host (tmux not installed, a Windows before 1809) it stays a placeholder.
 One of each per workspace: a second New of the same kind goes to the one that is there."""
 
 from __future__ import annotations
@@ -74,21 +75,42 @@ def _login_shell() -> str:
     return "/bin/sh"
 
 
+def _windows_shell() -> list[str]:
+    """The plain terminal's shell on Windows: PowerShell 7 when installed, else the Windows PowerShell every
+    Windows has, else the command prompt (no profile tricks; the person's own profile loads as usual)."""
+    import shutil
+
+    found = shutil.which("pwsh")
+    if found:
+        return [found, "-NoLogo"]
+    system = os.environ.get("SystemRoot") or r"C:\Windows"
+    ps = os.path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    if os.path.isfile(ps):
+        return [ps, "-NoLogo"]
+    return [os.environ.get("COMSPEC") or os.path.join(system, "System32", "cmd.exe")]
+
+
+def shell_argv() -> list[str]:
+    """The program the plain terminal runs: a login shell on a Mac and Linux, PowerShell on Windows."""
+    return _windows_shell() if os.name == "nt" else [_login_shell(), "-l"]
+
+
 def shell_on(root: Path, tid: str) -> bool:
-    """The plain terminal's shell runs (its tmux session is there)."""
-    return os.name != "nt" and runs_live.session_exists(root, tid)
+    """The plain terminal's shell runs (its terminal host session is there)."""
+    return runs_live.session_exists(root, tid)
 
 
 def start_shell(root: Path, tid: str) -> bool:
-    """Start the plain terminal's shell (a login shell in the workspace folder, 200 x 50 like a helper's
-    session) unless it runs. False: this machine has no tmux, or tmux could not start it."""
-    if os.name == "nt" or not runs_live.tmux_bin():
+    """Start the plain terminal's shell (in the workspace folder, 200 x 50 like a helper's session) unless it
+    runs: tmux on a Mac and Linux, orch's own terminal host on Windows (the same commands, ORCH-2483). False:
+    this machine has no terminal host, or it could not start the shell."""
+    if not runs_live.tmux_bin():
         return False
     if runs_live.session_exists(root, tid):
         return True
     r = runs_live.tmux(
         root, "new-session", "-d", "-x", "200", "-y", "50", "-s", tid, "-c", str(root),
-        "-e", f"ORCH_ROOT={root}", "--", _login_shell(), "-l",
+        "-e", f"ORCH_ROOT={root}", "--", *shell_argv(),
     )  # fmt: skip
     return r.returncode == 0
 
