@@ -50,7 +50,15 @@
       "properties": {
         "name": { "enum": ["sonnet", "opus"] },
         "by": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "why": { "type": "string", "maxLength": 200 }
+        "why": { "type": "string", "maxLength": 200 },
+        "start": {
+          "type": "object", "required": ["name", "by"],
+          "description": "Optional. The model the last start ran on when an add-on's rule (Usage: a model per kind of work) or the start itself set another than this ticket's own; by = the add-on's name or 'this start'. Shown beside the ticket's model; removed when a start runs on the ticket's own model. Never changes the ticket's own choice.",
+          "properties": {
+            "name": { "enum": ["haiku", "sonnet", "opus", "fable"] },
+            "by": { "type": "string", "minLength": 1, "maxLength": 40 }
+          }
+        }
       }
     },
     "owner": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Optional. The person who owns the ticket, free text (a name), e.g. 'Severin'. Not a login." },

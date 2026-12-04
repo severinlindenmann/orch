@@ -400,7 +400,7 @@ def test_a_model_given_for_the_start_wins_over_an_addons_answer_not_over_a_perso
     from orch import runs_live
 
     seen = []
-    monkeypatch.setattr(runs, "_ask_addons", lambda *a, **k: ("claude", "sonnet"))
+    monkeypatch.setattr(runs, "_ask_addons", lambda *a, **k: ("claude", "sonnet", "usage"))
     # a live start needs tmux; a runner without it (Windows CI) would fall back to a real one-step run
     monkeypatch.setattr(runs_live, "available", lambda adapter: True)
     monkeypatch.setattr(runs_live, "start_live", lambda *a, **kw: seen.append(kw["model_hint"]) or {})
@@ -411,3 +411,28 @@ def test_a_model_given_for_the_start_wins_over_an_addons_answer_not_over_a_perso
     tickets.set_model(proj, c["id"], "sonnet", "human:severin")
     runs.start(proj, c["id"], "human:t", mode="live", agent="claude", model="opus")
     assert seen == ["opus", "sonnet", "sonnet"]
+
+
+def test_a_model_an_addon_narrowed_shows_on_the_ticket_and_goes_when_it_does_not(proj, monkeypatch):
+    # stage 2 Usage test: the helper ran on Sonnet by a Usage rule, but the ticket showed no model
+    from orch import modelpick, runs_live
+
+    answer = {"model": "sonnet"}
+    monkeypatch.setattr(runs, "_ask_addons", lambda *a, **k: ("claude", answer["model"], "usage"))
+    monkeypatch.setattr(runs_live, "available", lambda adapter: True)
+    monkeypatch.setattr(runs_live, "start_live", lambda *a, **kw: {})
+    t = tickets.create(proj, "Design the new export flow with several parts and security", "human:t")
+    runs.start(proj, t["id"], "human:t", mode="live", agent="claude")
+    got = tickets.load(proj, t["id"])
+    assert got["model"]["name"] == "opus" and got["model"]["by"] == "orch"  # orch's own pick is kept
+    assert got["model"]["start"] == {"name": "sonnet", "by": "usage"}
+    assert modelpick.started_on(got) == "sonnet"
+    assert modelpick.label(got) == "Sonnet for the last start (set by Usage); Opus (picked by orch)"
+    lines = [h["text"] for h in got["history"] if h["text"].startswith("This start runs on")]
+    assert lines == ["This start runs on Sonnet, set by usage (the ticket's model is Opus)"]
+    runs.start(proj, t["id"], "human:t", mode="live", agent="claude")  # the same answer: no second line
+    assert len([h for h in tickets.load(proj, t["id"])["history"] if "This start runs on" in h["text"]]) == 1
+    answer["model"] = None  # the rule is gone: the start runs on the ticket's own model again
+    runs.start(proj, t["id"], "human:t", mode="live", agent="claude")
+    got = tickets.load(proj, t["id"])
+    assert "start" not in got["model"] and modelpick.label(got) == "Opus (picked by orch)"

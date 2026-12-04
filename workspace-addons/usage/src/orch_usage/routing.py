@@ -407,7 +407,19 @@ def _switch_for(
     return f"Switched to {a['label']} for {word}."
 
 
-def _hold(root: Path, kind: str, req: dict, why: str, until: str | None, at: datetime) -> None:
+ROUTES = ("start", "ask")  # who waits: a helper start (decide) or a skill's or subagent's ask (asking.ask)
+
+
+def _routes(entry: dict) -> list[str]:
+    """The routes that wait for this kind of work: [] for an entry from before routes were kept, which room on
+    any route clears, as it did then."""
+    r = entry.get("routes")
+    return [x for x in ROUTES if x in r] if isinstance(r, list) else []
+
+
+def _hold(
+    root: Path, kind: str, req: dict, why: str, until: str | None, at: datetime, route: str = "start"
+) -> None:
     with store._lock(root):
         data = held(root)
         cur = data.get(kind)
@@ -416,11 +428,13 @@ def _hold(root: Path, kind: str, req: dict, why: str, until: str | None, at: dat
         tid = req.get("ticket")
         if isinstance(tid, str) and tid not in tickets:
             tickets.append(tid)
+        routes = set(_routes(cur) if cur else []) | {route}
         data[kind] = {
             "since": cur.get("since") if cur else switching._iso(at),
             "why": why[:200],
             "until": until,
             "tickets": tickets[-50:],
+            "routes": [x for x in ROUTES if x in routes],
         }
         switching._write(_held_path(root), data)
         if first:  # one warning per kind of work, not one per ticket or per try
@@ -437,13 +451,26 @@ def _hold(root: Path, kind: str, req: dict, why: str, until: str | None, at: dat
             store._append_history(root, [row])
 
 
-def _room_again(root: Path, kind: str, at: datetime) -> None:
+def _room_again(root: Path, kind: str, at: datetime, route: str = "start") -> None:
+    """Room for this kind of work on one route. The warning goes only when nothing waits any more: a credit
+    skill or subagent that gets room does not clear a helper start that still waits for a full subscription
+    (stage 2 test), and the other way round."""
     if kind not in held(root):
         return
     with store._lock(root):
         data = held(root)
-        if data.pop(kind, None) is None:
+        cur = data.get(kind)
+        if cur is None:
             return
+        mine = _routes(cur)
+        if mine and route not in mine:
+            return  # this route was not waiting: the warning stays as it is
+        rest = [x for x in mine if x != route]
+        if rest:
+            data[kind] = {**cur, "routes": rest}
+            switching._write(_held_path(root), data)
+            return
+        data.pop(kind)
         switching._write(_held_path(root), data)
         row = {
             "at": switching._iso(at),

@@ -149,8 +149,13 @@ test('ORCH-49: Properties shows the Model with Sonnet / Opus / Auto, and a chang
   assert.equal(pick(ctx.modelField({id:'t1', model:{name:'fable', by:'human:x'}})).value, 'fable', 'ORCH-257: Fable is a choice');
   assert.equal(pick(ctx.modelField({id:'t1', model:{name:'haiku', by:'human:x'}})).value, 'haiku', 'ORCH-257: Haiku is a choice');
   assert.equal(pick(ctx.modelField({id:'t1', model:{name:'gpt', by:'human:x'}})).value, 'auto', 'an unknown model is not shown as chosen');
+  // stage 2 Usage test: the model a Usage rule set for the last start shows beside the ticket's own
+  const narrowed = ctx.modelField({id:'t1', model:{name:'opus', by:'orch', why:'design', start:{name:'sonnet', by:'usage'}}});
+  assert.match(text(narrowed.children[1]), /^Model: Sonnet for the last start \(set by Usage\); Opus \(picked by orch: design\)\. /);
+  assert.equal(pick(narrowed).value, 'auto', 'the choice stays orch\'s pick: Usage does not change the ticket');
   ctx.snapshot = true;
   assert.equal(text(ctx.modelField({id:'t1'})), 'orch picks it when work starts');
+  assert.equal(text(ctx.modelField({id:'t1', model:{name:'opus', by:'orch', start:{name:'sonnet', by:'usage'}}})), 'Sonnet for the last start (set by Usage); Opus (picked by orch)');
 });
 test('ORCH-62: every ticket sits in its own status group, so group counts match the rows and the filters', () => {
   const items = [

@@ -3676,6 +3676,40 @@ def pick_model(root: Path, tid: str, by: str) -> str:
     return out["name"]
 
 
+def start_model(root: Path, tid: str, hint: str | None, hint_by: str | None, by: str) -> str:
+    """Before a real start: orch's pick on the ticket as usual (pick_model, so the ticket always shows one),
+    and the model this start runs on when it differs: model.start {name, by}, by = the add-on that set it
+    (Usage's rule for a kind of work) or "this start". A start on the ticket's own model takes the note away.
+    One history line when it changes. Returns the model the start runs on."""
+    from orch import modelpick
+
+    own = pick_model(root, tid, by)
+    name = hint if hint in modelpick.MODELS and hint != own else None
+    who = " ".join(clean_untrusted(str(hint_by or "an add-on"), 40).split()) or "an add-on"
+    want = {"name": name, "by": who} if name else None
+    m = modelpick.chosen(load(root, tid)) or {}
+    if m.get("start") == want or (want is None and "start" not in m):
+        return name or own
+
+    def op(ticket):
+        cur = ticket.get("model")
+        if not isinstance(cur, dict):
+            return
+        if want is None:
+            cur.pop("start", None)
+            return
+        cur["start"] = want
+        add_history(
+            ticket,
+            by,
+            f"This start runs on {modelpick.LABELS[name]}, set by {who} "
+            f"(the ticket's model is {modelpick.LABELS.get(cur.get('name'), cur.get('name'))})",
+        )
+
+    apply_op(root, tid, op, by=by)
+    return name or own
+
+
 def move_up(root: Path, tid: str, why: str, by: str) -> tuple[dict, bool]:
     """Move a ticket orch put on Sonnet up to Opus (the helper when its plan shows design, security or
     several parts; orch after two failed checks on one step). One history line says why. A person's choice
