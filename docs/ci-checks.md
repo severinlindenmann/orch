@@ -102,7 +102,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | publish, relay (with the relay browser page click-through, #2495), transcription | (ORCH-1118 q6) | required | runs unless proven | | required |
 | mobile | required (smoke set) | not run (owner, 20 Nov: ORCH-1118) | runs, full suite, also when proven | runs, with phone UI tests | required |
 | brand (words, tokens, CI time limits, Windows-safe paths: ORCH-872) | in light | required, always | runs unless proven | runs | required |
-| full e2e (`e2e` workflow, 03:17 UTC; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit: `e2e/parts.py`, ORCH-2399) | | | | runs | |
+| full e2e (`e2e` workflow, 03:17 UTC in winter, started by orch: see below; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit: `e2e/parts.py`, ORCH-2399) | | | | runs | |
 | perf at 10,000 seeded tickets (`perf` workflow: commands, pages, idle minute with the dashboard's share of one processor, ORCH-2507; nightly 02:41 UTC against the owner's limits in `e2e/perf/limits.json`, ORCH-525; a queue group that touches `workspace/`, `workspace-addons/` or `e2e/perf/` fails only on more than 30% slower than develop's newest nightly numbers, R8.3, ORCH-1609; develop's times are first rewritten for the speed of the runner at hand, measured by a fixed piece of work on every perf run: `scripts/perf_calibrate.py`, ORCH-2399) | | required, when it touches orch | | runs | |
 
 On a pull request and a release, a check runs only when the change touches files it reads (paths filter in
@@ -144,6 +144,12 @@ following with `gh workflow run` on develop:
 - `live-check`, when its newest run is 2 hours old;
 - the full `e2e`, when no nightly or manual run came for 26 hours. A dropped nightly, not a late one: a late one would
   run twice. It is named `e2e (catch-up)`, and the Development expert reads its result like the nightly.
+
+Since 4 Dec the `e2e` nightly has no cron at all (ORCH-2792): GitHub kept starting it 9-18 hours late. orch starts it
+instead: the script `e2e-nightly` (`gh workflow run e2e.yml --repo severinlindenmann/orch --ref develop -f
+nightly=true`) is part of the script roles repeat (ORCH-733) in the orch workspace, daily at 04:17 Zurich time (03:17 UTC in winter). The run is named
+`e2e (nightly)`, and the Development expert reads it exactly like a scheduled nightly (`devexpert.is_nightly`). The
+catch-up above still starts it when that computer was off for 26 hours.
 
 The `ci` nightly gets no catch-up. Every push to develop already runs macOS and Windows unless a green group proved it
 (ORCH-1107), and the release check runs everything again. The Development expert still reports a nightly that came
