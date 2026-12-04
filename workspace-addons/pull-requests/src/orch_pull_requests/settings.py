@@ -17,7 +17,9 @@
   its own on top of the base first, like every group: for a repository whose pull requests run only a light set of
   checks of their own and the full set runs on queue groups (orch development, ORCH-545).
 - `group_check`: how a queue group is checked (ORCH-1124, localcheck.py). `github` (default) = GitHub's checks of
-  the group pull request; `shadow` = the same, and the local check runs next to it so both verdicts can be compared;
+  the group pull request; `shadow` = the same, and the local check runs next to it so both verdicts can be compared
+  (`orch pull-requests queue local-checks`; it never decides, the queue never waits for it, and it keeps to orch's
+  power limit: one group at a time, none on a busy computer, see `[workspace] background_load` and `background_max`);
   `local` = the local check on this computer decides and GitHub's group run is skipped. Anything else = `github`.
 - `check_command`: the local check's command (a list of words, run in a clean copy of the group commit; `{base}` is
   the base commit). Default: DEFAULT_CHECK.

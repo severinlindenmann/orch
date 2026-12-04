@@ -54,6 +54,12 @@ lines, instead of after a 16 minute group run. The full set runs **once per merg
 files the group touches. A push to develop whose files equal a green queue group (`scripts/ci_proven.py`: a merge
 commit with the tree of its second parent, and a green `ci` run of that parent on an `orch-queue/` branch) runs no
 suite again. Contracts, publish, relay, mobile and the dashboard pictures still follow their paths on a pull request.
+With the queue setting `group_check = shadow` (ORCH-1124) GitHub checks and decides every group as before, and the
+local check runs next to it on the same group commit; `orch pull-requests queue local-checks [--hours N]` shows how
+often both gave the same verdict and why a group was not compared. The side-by-side check is extra work for this
+Mac, so it keeps to orch's own power limit: one group at a time and no line (a group that comes while a check runs
+is skipped), none while the load per processor core is over `[workspace] background_load`, one of the workspace's
+background task slots while it runs, a lower priority, and the queue never waits for it.
 With the queue setting `group_check = local` (ORCH-1124) the queue checks a group with the local check on this Mac
 instead: its group pull request carries `orch-group-check: local`, ci.yml and rules.yml skip it only while the repository variable `GROUP_CHECK` is `local` (set it with the queue setting; unset, a pull request body alone skips nothing, ORCH-1124), and the push to
 develop runs the full set because a skipped group run proves nothing.

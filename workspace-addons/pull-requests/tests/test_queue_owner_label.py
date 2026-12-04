@@ -117,7 +117,7 @@ def test_the_local_check_gets_the_label_too(ws):
     r, _ = make(ws, gh, FakeGit())
     seen: list[str] = []
 
-    def local_check(repo, sha, on, labels=""):
+    def local_check(repo, sha, on, labels="", **how):
         seen.append(labels)
         return localcheck.Result(localcheck.GREEN, 1.0, "the local check passed in 1s")
 
@@ -206,7 +206,7 @@ def test_a_label_taken_off_while_the_group_was_checked_opens_no_labelled_group(w
         return got
 
     r.owner_label = owner_label
-    r.local_check = lambda repo, sha, on, labels="": localcheck.Result(localcheck.GREEN, 1.0, "passed")
+    r.local_check = lambda repo, sha, on, labels="", **how: localcheck.Result(localcheck.GREEN, 1.0, "passed")
     r.process(r.next_batch())
     assert gh.opened_with == [] and posted == []
     assert all(x["state"] == "waiting" and "changed while it was checked" in x["why"] for x in store.read(ws))

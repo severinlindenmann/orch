@@ -7,15 +7,23 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
+from orch import procs
 from test_queue import FakeGit, FakeGitHub, _git, _make_prs, bare, make, states, url  # noqa: F401  (bare: a fixture)
 
 from orch_pull_requests import cli, localcheck, required_checks, runner, settings, store
 from orch_pull_requests.group import Git
 
 REPO = "acme/app"
+
+
+@pytest.fixture(autouse=True)
+def quiet_computer(monkeypatch):
+    """The side-by-side check is not started on a busy computer: the tests decide how busy this one is."""
+    monkeypatch.setattr(procs, "_load_per_core", lambda: 0.1)
 
 
 def _set(ws, **kv) -> None:
@@ -48,7 +56,7 @@ class BuiltGit(FakeGit):
 
 
 def fake_check(r, git, red=(), broken=False, seen=None):
-    def local_check(repo, sha, on, labels=""):
+    def local_check(repo, sha, on, labels="", **how):
         nums = list(getattr(git, "last", []))
         if seen is not None:
             seen.append(nums)
@@ -196,6 +204,176 @@ def test_shadow_github_decides_and_both_verdicts_are_written(ws):
     s = localcheck.summary(ws)
     assert s["shadow"]["groups"] == 1 and s["shadow"]["same"] == 0
     assert s["shadow"]["different"][0]["github"] == "green" and s["shadow"]["different"][0]["local"] == "red"
+
+
+# -- shadow keeps this computer's load low: one at a time, the power limit, never in the queue's way ------------
+def _held_check(r, git):
+    """A fake local check that runs until it is let go (or told to stop, as localcheck.run is)."""
+    go, began, seen = threading.Event(), threading.Event(), []
+
+    def local_check(repo, sha, on, labels="", **how):
+        seen.append({"how": how, "slots": procs.bg_count(r.root)})
+        began.set()
+        end = time.monotonic() + 20
+        while not go.is_set() and time.monotonic() < end:
+            if how["stop"].wait(0.01):
+                return localcheck.Result(
+                    localcheck.STOPPED, 1.0, "the local check was stopped before it ended"
+                )
+        return localcheck.Result(localcheck.GREEN, 120.0, "the local check passed in 120s")
+
+    r.local_check = local_check
+    return go, began, seen
+
+
+def test_shadow_never_holds_the_queue_and_checks_one_group_at_a_time(ws):
+    _set(ws, group_check="shadow")
+    _add(ws, 1, 2)
+    gh, git = StatusHub({1: {}, 2: {}, 3: {}, 4: {}}), BuiltGit()
+    r, _ = make(ws, gh, git)
+    go, began, seen = _held_check(r, git)
+    r.process(r.next_batch())  # returns while the local check still runs
+    assert began.wait(10) and states(ws) == {1: "merged", 2: "merged"} and r._shadow.running()
+    assert localcheck.rows(ws) == []  # one verdict only: nothing to write yet
+    assert seen[0]["slots"] == 1  # it holds one of the workspace's background task slots
+    assert seen[0]["how"]["wait"] is False and seen[0]["how"]["low"] is True
+    _add(ws, 3, 4)
+    r.process(r.next_batch())  # the next group: no second check, no line
+    assert states(ws)[3] == states(ws)[4] == "merged" and len(seen) == 1
+    (row,) = localcheck.rows(ws)
+    assert row["local"] == "skipped" and row["line"] == "another local check was running"
+    assert row["github"] == "green" and row["url"]
+    go.set()
+    r._shadow.t.join(10)
+    first = localcheck.rows(ws)[1]  # written by the check when it ended: GitHub's verdict was kept for it
+    assert (first["local"], first["github"]) == ("green", "green") and procs.bg_count(ws) == 0
+    s = localcheck.summary(ws)["shadow"]
+    assert s["groups"] == 1 and s["same"] == 1 and s["both"]["green/green"] == 1
+    assert s["not_compared"]["skipped"] == 1
+    assert s["not_compared"]["skipped_why"] == {"another local check was running": 1}
+
+
+def test_shadow_runner_stays_for_the_last_check_when_nothing_waits(ws):
+    _set(ws, group_check="shadow")
+    _add(ws, 1, 2)
+    gh, git = StatusHub({1: {}, 2: {}}), BuiltGit()
+    r, _ = make(ws, gh, git)
+    go, _began, _seen = _held_check(r, git)
+    looks, sleep = [], r.sleep
+    r.sleep = lambda secs: (looks.append(secs), go.set(), sleep(secs))  # the first look lets the check end
+    r.run()
+    assert runner.SHADOW_LOOK_SECS in looks and not r._shadow.running()
+    assert localcheck.summary(ws)["shadow"]["same"] == 1
+
+
+def test_shadow_is_skipped_on_a_busy_computer(ws, monkeypatch):
+    _set(ws, group_check="shadow")
+    monkeypatch.setattr(procs, "_load_per_core", lambda: 3.0)  # over [workspace] background_load (1.5)
+    _add(ws, 1, 2)
+    gh, git = StatusHub({1: {}, 2: {}}), BuiltGit()
+    logs: list[str] = []
+    r, _ = make(ws, gh, git, log=logs.append)
+    seen: list = []
+    fake_check(r, git, seen=seen)
+    r.run()
+    assert seen == [] and states(ws) == {1: "merged", 2: "merged"}
+    (row,) = localcheck.rows(ws)
+    assert row["local"] == "skipped" and "busy" in row["line"] and row["github"] == "green"
+    assert any("No side-by-side local check" in x for x in logs)
+    assert localcheck.summary(ws)["shadow"]["groups"] == 0
+
+
+def test_shadow_is_skipped_when_the_background_task_slots_are_used_up(ws, monkeypatch):
+    _set(ws, group_check="shadow")
+    monkeypatch.setattr(runner, "_slot", lambda root: None)
+    _add(ws, 1, 2)
+    gh, git = StatusHub({1: {}, 2: {}}), BuiltGit()
+    r, _ = make(ws, gh, git)
+    seen: list = []
+    fake_check(r, git, seen=seen)
+    r.run()
+    assert seen == [] and states(ws) == {1: "merged", 2: "merged"}
+    assert localcheck.rows(ws)[0]["line"] == "this workspace's background tasks were all in use"
+
+
+def test_shadow_check_is_stopped_when_the_runner_ends(ws):
+    _set(ws, group_check="shadow")
+    _add(ws, 1, 2)
+    gh, git = StatusHub({1: {}, 2: {}}), BuiltGit()
+    r, _ = make(ws, gh, git)
+    _go, began, _seen = _held_check(r, git)
+    r.process(r.next_batch())
+    assert began.wait(10) and r._shadow.running()
+    r._shadow.end(runner.RUNNER_ENDS)
+    assert not r._shadow.running() and procs.bg_count(ws) == 0
+    (row,) = localcheck.rows(ws)
+    assert (row["local"], row["github"]) == ("stopped", "green")
+    assert localcheck.summary(ws)["shadow"]["not_compared"]["stopped"] == 1
+
+
+def test_shadow_check_is_stopped_when_its_group_gets_no_github_run(ws):
+    _set(ws, group_check="shadow")
+    _add(ws, 1, 2)
+    gh, git = StatusHub({1: {}, 2: {}}), BuiltGit()
+    gh.create_pr = lambda *a, **k: None  # GitHub did not open the group pull request
+    r, _ = make(ws, gh, git)
+    _held_check(r, git)
+    r.process(r.next_batch())
+    assert not r._shadow.running()
+    (row,) = localcheck.rows(ws)
+    assert (row["local"], row["github"]) == ("stopped", "unknown")
+    assert row["github_line"] == "the group got no verdict of GitHub"
+
+
+def test_run_does_not_wait_behind_a_running_check_when_told_not_to():
+    with localcheck._ONE:
+        assert localcheck.running()
+        res = localcheck.run(None, "a" * 40, "b" * 40, ["true"], wait=False)
+    assert res.verdict == localcheck.SKIPPED and not localcheck.running()
+
+
+def test_a_call_is_stopped_early_and_runs_with_a_lower_priority(tmp_path):
+    stop = threading.Event()
+    threading.Timer(0.3, stop.set).start()
+    start = time.monotonic()
+    code, why, _ = localcheck._call(
+        [sys.executable, "-c", "import time; time.sleep(60)"], tmp_path, dict(os.environ), 60, stop, low=True
+    )
+    assert code is None and why == "was stopped" and time.monotonic() - start < 20
+    code, out, _ = localcheck._call(
+        [sys.executable, "-c", "import os; print(os.nice(0) if hasattr(os, 'nice') else 'n/a')"],
+        tmp_path, dict(os.environ), 60, low=True,
+    )  # fmt: skip
+    assert code == 0
+    if os.name != "nt" and shutil.which("nice"):
+        assert int(out) >= localcheck.NICE
+
+
+def test_local_checks_report_counts_what_was_not_compared_and_takes_hours(ws, capsys, monkeypatch):
+    old = time.time() - 30 * 3600
+    localcheck.record(
+        ws, mode="shadow", url=url(500), sha="a" * 40, local="green", github="red", secs=60, at=old
+    )
+    localcheck.record(ws, mode="shadow", url=url(501), sha="b" * 40, local="red", github="red", secs=240)
+    localcheck.record(ws, mode="shadow", url=url(502), sha="c" * 40, local="skipped", github="green",
+                      line="this computer was busy (load per processor core over 1.5)")  # fmt: skip
+    localcheck.record(ws, mode="shadow", url=url(503), sha="d" * 40, local="broken", github="green")
+    localcheck.record(ws, mode="shadow", url=url(504), sha="e" * 40, local="green", github="unknown")
+    s = localcheck.summary(ws)["shadow"]
+    assert s["groups"] == 2 and s["same"] == 1 and s["both"]["red/green"] == 1 and s["both"]["red/red"] == 1
+    assert s["not_compared"] == {
+        "skipped": 1,
+        "skipped_why": {"this computer was busy (load per processor core over 1.5)": 1},
+        "stopped": 0,
+        "broken": 1,
+        "no_github_verdict": 1,
+    }
+    monkeypatch.setattr(cli, "_root", lambda start=None: ws)
+    assert cli.main(["queue", "local-checks", "--hours", "24"]) == 0
+    out = capsys.readouterr().out
+    assert "1 group(s) with both verdicts, 1 the same" in out and "both red 1" in out
+    assert "not compared: 1 not started, 0 stopped early, 1 where the local check broke, 1 without" in out
+    assert "not started 1 time(s): this computer was busy" in out
 
 
 def test_gates_command(ws, capsys, monkeypatch):
