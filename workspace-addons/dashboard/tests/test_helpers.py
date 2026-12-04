@@ -956,6 +956,20 @@ def test_start_reason_never_shows_paths_commands_or_secrets():
 
 
 @node
+def test_a_slow_start_does_not_read_as_stopped():
+    r = lambda ref: call("plainStartReason", ref)
+    slow = "it is taking too long to start"
+    assert (
+        r(
+            "Claude has not started up after 4 minutes. Open the live session to see why: orch run attach KIS-2"
+        )
+        == slow
+    )
+    # the run was ended (runs.check_start_timeout): that one really stopped
+    assert r("Couldn't start the agent: no agent session appeared") == "it stopped right away"
+
+
+@node
 def test_start_reason_and_wait_line_name_a_login_in_plain_words():
     """ORCH-1688: "Waits: The agent stopped before it got going: Not logged in - Please run /login" on Tickets."""
     ref = "The agent stopped before it got going: Not logged in · Please run /login"

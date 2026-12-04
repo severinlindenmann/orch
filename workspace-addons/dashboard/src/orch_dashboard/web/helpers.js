@@ -594,6 +594,8 @@
     if (/Errno 13|Permission denied/i.test(s)) return 'it is not allowed to run';
     // ORCH-1688: the tool's login ended ("Not logged in · Please run /login", "API Error: 401"): the wording.md word
     if (/not logged in|\/login\b|log ?in again|\b401\b|unauthori[sz]ed|authentication/i.test(s)) return 'its login needs renewing';
+    // a slow start (runs_live.check_starting: the tool may still come up): it never said it was up, it did not stop
+    if (/has not started up after/i.test(s)) return 'it is taking too long to start';
     return 'it stopped right away';  // anything else (paths, commands, tokens) is never shown
   }
 
