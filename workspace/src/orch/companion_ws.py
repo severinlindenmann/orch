@@ -39,7 +39,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from orch import addons, config, relay, services, ticketindex, tickets, ticketsearch
+from orch import addons, config, procs, relay, services, ticketindex, tickets, ticketsearch
 from orch.errors import Refused
 
 V = 1
@@ -94,11 +94,7 @@ def _load() -> dict:
 def _save(data: dict) -> None:
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".tmp-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, p)
+    procs.write_text_atomic(p, json.dumps(data, indent=2) + "\n")
 
 
 def _known() -> dict[str, Path]:
@@ -400,11 +396,7 @@ def _save_delivered(made: dict, part: str = "tickets") -> None:
     keep = {other: _record(other)} if _record(other) else {}
     p = _delivered_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".tmp-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"v": V, **keep, part: made}, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, p)
+    procs.write_text_atomic(p, json.dumps({"v": V, **keep, part: made}, indent=2) + "\n")
 
 
 def new_ticket(wid: str, title: str, rec: str) -> dict:

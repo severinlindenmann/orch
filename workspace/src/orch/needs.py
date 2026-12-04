@@ -28,7 +28,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import addons, diag, history, services, ticketindex, tickets
+from orch import addons, diag, history, procs, services, ticketindex, tickets
 from orch.errors import Refused
 
 PULL_TIMEOUT = 2  # the longest an add-on is waited for: first answer, background refresh
@@ -273,10 +273,7 @@ def _write_cache(root: Path, name: str, rows: list[dict]) -> None:
     p = _cache_path(root, name)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".tmp-", suffix=".json")
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(rows, f)
-        os.replace(tmp, p)
+        procs.write_text_atomic(p, json.dumps(rows))
     except OSError:
         pass
 
@@ -323,8 +320,6 @@ class _Pull(threading.Thread):
     def _slot(self) -> Path | None:
         """A slot of the workspace's background budget for this child (ORCH-2407), waited for until one is
         free or this pull is stopped (its caller then answers from the saved rows). None: not started."""
-        from orch import procs
-
         if procs.bg_depth() >= 2:  # the child of background work never starts one more
             return None
         if procs.bg_depth() == 1:  # the background refresh: its one child runs in the refresh's own slot
@@ -337,8 +332,6 @@ class _Pull(threading.Thread):
             time.sleep(0.05)
 
     def run(self) -> None:
-        from orch import procs
-
         slot = self._slot()
         if slot is None:
             return
@@ -349,8 +342,6 @@ class _Pull(threading.Thread):
                 procs.bg_release(slot, self.proc.pid if self.proc is not None else None)
 
     def _run(self, slot: Path) -> None:
-        from orch import procs
-
         env = {
             **os.environ,
             procs.BG_DEPTH: str(procs.bg_depth() + 1),
@@ -470,8 +461,6 @@ def _spawn_refresh(root: Path, name: str) -> bool:
                 mark.unlink()  # left by a refresh that never finished
         except OSError:
             pass
-        from orch import procs
-
         if procs.bg_depth() >= 1:  # inside background work (ORCH-2407): no mark, no start
             return False
         try:
