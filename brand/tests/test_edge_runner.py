@@ -188,8 +188,7 @@ def test_the_route_job_also_decides_for_orch_edge_and_never_fails():
     assert "head.repo.full_name == github.repository" in cond and cond.endswith("|| ''")
 
 
-# clock: quarantined (ORCH-2363), called from quarantine.yml on GitHub's machines, no longer from ci.yml
-@pytest.mark.parametrize("job,inp", [("relay", "runs_on"), ("publish", "runs_on"),
+@pytest.mark.parametrize("job,inp", [("clock", "runs_on"), ("relay", "runs_on"), ("publish", "runs_on"),
                                      ("e2e-smoke", "runs_on"), ("addons", "linux_runs_on")])
 def test_ci_passes_the_route_to_every_linux_job_and_runs_all_of_them_on_orch_edge(job, inp):
     body = _job(CI, job)
@@ -523,8 +522,10 @@ def test_the_release_keepers_test_runs_always_run_on_github_machines():
 
 def test_clock_jobs_get_twice_the_time_on_orch_edge():
     wf = (ROOT / ".github" / "workflows" / "clock.yml").read_text()
-    assert "timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 12 || 24 }}" in wf
-    assert wf.count("timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 8 || 16 }}") == 2
+    assert "timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 15 || 24 }}" in wf
+    # the workspace part has 11 minutes on GitHub's machines (ORCH-2427: 4.5-7.2 of 8, one timeout at 8.2)
+    assert wf.count("timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 8 || 16 }}") == 1
+    assert wf.count("timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 11 || 16 }}") == 1
     assert "timeout-minutes: 8\n" not in wf and "timeout-minutes: 12\n" not in wf
 
 
