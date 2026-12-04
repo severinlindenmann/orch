@@ -19,7 +19,8 @@ module.exports = {
     await reload();
     const row = page.locator(`.chat-list-row[data-id="${tid}"]`);
     await row.waitFor();
-    must(/^tickets$/i.test((await page.locator('[data-key="ticket-chats-heading"]').innerText()).trim()), 'there is no Tickets heading in the list');
+    // ORCH-3018: one list newest first, ticket chats mixed with the others: no Tickets heading
+    must(!(await page.locator('[data-key="ticket-chats-heading"]').count()), 'the list still has a Tickets heading');
     // approved draft A (ORCH-2538): the row says the key and where it stands, as on the phone
     must(/Waiting for your answer/.test(await row.innerText()), 'the row does not say Waiting for your answer for its open question');
     must(!(await row.locator('.count').count()), "the row counts this workspace's own helper lines as unread");

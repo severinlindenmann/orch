@@ -614,6 +614,9 @@ def say_ticket(root: Path, ref: str, text: str, by: str | None = None, by_name: 
         ),
         by=who,
     )
+    from orch import ticketchats  # writing is reading (ORCH-3018): read up to this line, everywhere
+
+    ticketchats.mark_acted(root, t["id"], line_id=mid)
     runs.pending_add(root, t["id"], "orch", "event", ticket_hint(t.get("key") or t["id"]), "chat")
     sent = runs_live.send(root, t["id"], who, text)
     return {"id": mid, "ticket": t["id"], "key": t.get("key") or t["id"], "send": sent}
