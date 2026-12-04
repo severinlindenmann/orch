@@ -289,3 +289,40 @@ def test_two_clicks_at_once_keep_both_quick_changes(ws):
     held = {t["id"]: t for t in cache.state["tickets"]}
     assert all(held[tid].get("seen") for tid in ids)
     cache.close()
+
+
+def test_the_safety_refresh_comes_less_often_after_a_costly_build(ws, monkeypatch):
+    """ORCH-2687: with a page open, a 10,000-ticket workspace rebuilt its whole state every 120 s (30 processor
+    seconds each). The refresh nobody asked for now waits SAFETY_COST times the last build; a small workspace
+    keeps the 120 s, and a changed file still builds at once."""
+
+    class Watcher:
+        mark = "a"
+
+        def fingerprint(self):
+            return self.mark
+
+        current = fingerprint
+
+    cache = state_cache.StateCache(ws, None, Watcher())
+    kicks = []
+    monkeypatch.setattr(cache, "kick", lambda *a, **kw: kicks.append(kw))
+    try:
+        cache.get()
+        assert cache.took >= 0 and cache._safety_age() == state_cache.SAFETY_AGE  # a quick build: as before
+        cache.at -= state_cache.SAFETY_AGE + 1
+        cache.get()
+        assert len(kicks) == 1
+        cache.took = 30.0  # the build of a big workspace
+        assert cache._safety_age() == 30.0 * state_cache.SAFETY_COST > state_cache.SAFETY_AGE
+        cache.get()
+        assert len(kicks) == 1, "an old copy within the longer limit must not start a build"
+        cache.revisions.mark = "b"  # a file changed: the build starts whatever the copy's age
+        cache.get()
+        assert len(kicks) == 2
+        cache.revisions.mark = "a"
+        cache.at -= 30.0 * state_cache.SAFETY_COST
+        cache.get()
+        assert len(kicks) == 3
+    finally:
+        cache.close()
