@@ -375,8 +375,6 @@ def _older_files(m: dict, pid: int) -> bool:
     """True when a file of the add-on changed after its running process started (a hand-made fix, a dev copy):
     `orch start` leaves a running add-on as it is, so it still runs the old code (#1391). Compiled caches are
     not its files."""
-    from orch import procs
-
     base, started = m.get("dir"), procs.pid_started(pid)
     if not isinstance(base, Path) or not started:
         return False

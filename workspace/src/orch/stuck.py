@@ -145,8 +145,6 @@ def _spawn_look(root: Path) -> None:
     """One detached `orch needs --look-at-pulls`, from a neutral folder (as the copies cleanup does)."""
     if os.environ.get("ORCH_NO_PULL_LOOK"):  # tests: never the real GitHub
         return
-    from orch import procs
-
     env = {**os.environ, "ORCH_ROOT": str(root)}
     procs.background_start(  # False = not now (busy, budget used up): the next needs starts the look
         root,

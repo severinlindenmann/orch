@@ -320,8 +320,6 @@ class _Pull(threading.Thread):
     def _slot(self) -> Path | None:
         """A slot of the workspace's background budget for this child (ORCH-2407), waited for until one is
         free or this pull is stopped (its caller then answers from the saved rows). None: not started."""
-        from orch import procs
-
         if procs.bg_depth() >= 2:  # the child of background work never starts one more
             return None
         if procs.bg_depth() == 1:  # the background refresh: its one child runs in the refresh's own slot
@@ -334,8 +332,6 @@ class _Pull(threading.Thread):
             time.sleep(0.05)
 
     def run(self) -> None:
-        from orch import procs
-
         slot = self._slot()
         if slot is None:
             return
@@ -346,8 +342,6 @@ class _Pull(threading.Thread):
                 procs.bg_release(slot, self.proc.pid if self.proc is not None else None)
 
     def _run(self, slot: Path) -> None:
-        from orch import procs
-
         env = {
             **os.environ,
             procs.BG_DEPTH: str(procs.bg_depth() + 1),
@@ -467,8 +461,6 @@ def _spawn_refresh(root: Path, name: str) -> bool:
                 mark.unlink()  # left by a refresh that never finished
         except OSError:
             pass
-        from orch import procs
-
         if procs.bg_depth() >= 1:  # inside background work (ORCH-2407): no mark, no start
             return False
         try:
