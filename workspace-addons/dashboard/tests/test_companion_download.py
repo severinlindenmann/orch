@@ -41,8 +41,7 @@ def test_newest_plain_release_with_its_zip():
     assert update.pick_companion({"message": "rate limited"}) is None
 
 
-def test_offline_gives_the_release_list_and_asks_again_after_ten_minutes(monkeypatch):
-    monkeypatch.setattr(update, "_companion", {"at": -1e9, "ok": False, "value": None})
+def test_offline_gives_the_release_list_and_asks_again_after_an_hour():
     calls = []
 
     def down():
@@ -52,8 +51,49 @@ def test_offline_gives_the_release_list_and_asks_again_after_ten_minutes(monkeyp
     assert update.companion_download(fetch=down, now=1000) == {"page": update.COMPANION_PAGE}
     assert update.companion_download(fetch=down, now=1500) == {"page": update.COMPANION_PAGE}
     assert len(calls) == 1
-    got = update.companion_download(fetch=lambda: [rel("0.1.1")], now=1700)
+    got = update.companion_download(fetch=lambda: [rel("0.1.1")], now=1000 + update.COMPANION_RETRY + 1)
     assert got["version"] == "0.1.1"
-    # a good answer is kept 6 hours
-    assert update.companion_download(fetch=down, now=1700 + 5 * 3600)["version"] == "0.1.1"
+    # a good answer is kept a day for every workspace of this computer (ORCH-3044), also over a failed look
+    later = 1000 + update.COMPANION_RETRY + 1 + 20 * 3600
+    assert update.companion_download(fetch=down, now=later)["version"] == "0.1.1"
     assert len(calls) == 1
+    assert update.companion_download(fetch=down, now=later + 5 * 3600)["version"] == "0.1.1"
+    assert len(calls) == 2
+
+
+def test_latest_file_shape():
+    zip_ = f"{BASE}/download/companion-v0.2.0/orch-Companion-0.2.0.zip"
+    assert update.pick_latest({"v": 1, "version": "0.2.0", "zip": zip_}) == {
+        "version": "0.2.0",
+        "url": zip_,
+        "page": f"{BASE}/tag/companion-v0.2.0",
+    }
+    for bad in (
+        {"v": 2, "version": "0.2.0", "zip": zip_},
+        {"v": True, "version": "0.2.0", "zip": zip_},
+        {"v": 1, "version": "0.3.0", "zip": zip_},
+        {"v": 1, "version": "01.2.0", "zip": zip_.replace("0.2.0", "01.2.0")},
+        {"v": 1, "version": "0.2.0", "zip": zip_.replace("severinlindenmann", "someone")},
+        {"v": 1, "version": "0.2.0", "zip": zip_.replace("https", "http")},
+        [],
+        None,
+    ):
+        assert update.pick_latest(bad) is None
+
+
+def test_the_small_file_first_and_no_api_ask(monkeypatch):
+    import io
+    import json
+
+    asked = []
+    zip_ = f"{BASE}/download/companion-v0.2.0/orch-Companion-0.2.0.zip"
+
+    def urlopen(req, timeout=None):
+        asked.append(req.full_url)
+        if req.full_url == update.COMPANION_LATEST:
+            return io.BytesIO(json.dumps({"v": 1, "version": "0.2.0", "zip": zip_}).encode())
+        raise AssertionError(req.full_url)
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    assert update.companion_download()["version"] == "0.2.0"
+    assert asked == [update.COMPANION_LATEST]

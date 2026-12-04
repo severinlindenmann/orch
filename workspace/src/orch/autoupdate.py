@@ -2,7 +2,7 @@
 
 The running dashboard calls tick() about once a minute (no daemon of its own). When the setting is on, it
 asks the install source for a newer version (updateinfo: releases on main; a development build follows its
-own branch) at most once an hour, and starts the same detached `orch update` the Update button runs, but
+own branch) about once a day, and starts the same detached `orch update` the Update button runs, but
 only at a quiet moment: no helper at work in any workspace of this machine, no update or service restart
 under way and no click of a person still in progress. Not quiet: it looks again in a few minutes. Afterwards
 (in the restarted dashboard) the outcome is kept as one note for Home: the new version and what changed, or
@@ -42,7 +42,7 @@ from pathlib import Path
 
 from orch.errors import Refused
 
-CHECK_EVERY = 3600  # seconds between two looks at the install source
+CHECK_EVERY = 24 * 3600  # a release install looks at its source once a day (GitHub's limit, ORCH-3044)
 BRANCH_CHECK_EVERY = 900  # a development build (a branch such as develop) looks every 15 minutes
 BRANCH_MAX_WAIT = 3600  # a development build waits for working helpers at most an hour, then updates anyway
 RETRY_BUSY = 300  # not a quiet moment: look again after five minutes

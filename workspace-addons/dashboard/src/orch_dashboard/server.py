@@ -1036,7 +1036,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         ):  # versions + what changed: same-origin only (checked above), no secrets
             from . import update
 
-            return self._send(200, json.dumps(update.update_info()).encode(), "application/json")
+            again = (parse_qs(query).get("again") or [""])[0] == "1"  # Check again: ask the source now
+            return self._send(200, json.dumps(update.update_info(again)).encode(), "application/json")
         if (
             path == "/api/session-state"
         ):  # this browser: signed in, view only, or started by a helper (no secrets)
