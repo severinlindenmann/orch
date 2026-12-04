@@ -253,7 +253,7 @@ def resolve(root, path, keep, args=None, *, now=None):
             ),
         ):
             live = repo.safe(root, path)
-            head = step.blob(root, step.entries(root, "HEAD").get(path))
+            head = step.blob(root, step.entries(root, step.oid(root, "HEAD")).get(path))
             mine = live.read_bytes() if live.exists() else head
             saved = repo.safe(root, "run/sync/theirs/" + path)
             theirs = saved.read_bytes() if saved.exists() else None
