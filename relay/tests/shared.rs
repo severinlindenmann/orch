@@ -382,6 +382,8 @@ async fn meeting_service_goes_only_to_picked_workspaces() {
         json!({"value": {"url": "http://t.example:8104?x=1", "token": key}}),
         json!({"value": {"url": "http://t.example:8104", "token": "ort_short"}}),
         json!({"value": {"url": "http://t.example:8104"}}),
+        json!({"value": {"url": format!("https://t.example/{key}"), "token": key}}),
+        json!({"value": {"url": "https://t.example/v1", "token": key}}),
     ] {
         let (s, body) = t.admin_json("PUT", path, Some(bad)).await;
         assert_eq!(s, 422, "{body}");

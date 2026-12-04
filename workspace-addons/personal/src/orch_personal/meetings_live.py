@@ -168,13 +168,9 @@ def _write_service(root: Path, data: dict) -> None:
 
 
 def remove_service(root: Path) -> dict:
-    """Turn off: orch Companion keeps new recordings on the Mac. While the relay admin gives this workspace a
-    service, an "off" mark keeps it from taking over; otherwise the own setting is simply removed."""
-    if _from_relay(root):
-        _write_service(root, {"off": True})
-    else:
-        with contextlib.suppress(FileNotFoundError):
-            _service_file(root).unlink()
+    """Turn off: orch Companion keeps new recordings on the Mac. An "off" mark, so a service the relay admin
+    gives this workspace (now or after a later refresh) never turns it back on by itself."""
+    _write_service(root, {"off": True})
     return service_status(root)
 
 
@@ -214,10 +210,11 @@ _RELAY_URL_OK: dict[str, tuple[float, bool]] = {}
 
 
 def _relay_url_ok(url: str) -> bool:
-    """check_service_url for the relay's address (plain http only to the private network), kept 10 minutes:
-    each look asks, and a name lookup per look is not needed."""
+    """check_service_url for the relay's address (plain http only to the private network), kept 10 minutes
+    (a failed check 30 seconds, so a name lookup that failed once is tried again soon): each look asks, and a
+    name lookup per look is not needed."""
     hit = _RELAY_URL_OK.get(url)
-    if hit and time.time() - hit[0] < 600:
+    if hit and time.time() - hit[0] < (600 if hit[1] else 30):
         return hit[1]
     try:
         ok = check_service_url(url) == url

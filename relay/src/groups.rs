@@ -75,15 +75,16 @@ fn default_kinds(c: &Connection, grp: &str) -> rusqlite::Result<Vec<&'static str
         .collect())
 }
 
-/// Give `ws` every shared item of the `kinds` (adds `assign` rows, removes nothing).
+/// Give `ws` every shared item of the `kinds` (adds `assign` rows, removes nothing). Never the meeting
+/// transcription service: the admin picks its workspaces one by one (ORCH-2903).
 fn grant(c: &Connection, ws: &str, kinds: &[&str]) -> rusqlite::Result<()> {
     for kind in kinds {
         c.execute(
             &format!(
-                "INSERT OR IGNORE INTO assign(ws,kind,name) SELECT ?1,?2,name FROM {}",
+                "INSERT OR IGNORE INTO assign(ws,kind,name) SELECT ?1,?2,name FROM {} WHERE NOT (?2='credentials' AND name=?3)",
                 shared::table(kind)
             ),
-            params![ws, kind],
+            params![ws, kind, shared::MEETING_SERVICE],
         )?;
     }
     Ok(())
@@ -96,8 +97,11 @@ pub fn gives(c: &Connection, grp: &str) -> rusqlite::Result<Value> {
     for kind in shared::KINDS {
         let n: i64 = if kinds.contains(&kind) {
             c.query_row(
-                &format!("SELECT COUNT(*) FROM {}", shared::table(kind)),
-                [],
+                &format!(
+                    "SELECT COUNT(*) FROM {} WHERE NOT (?1='credentials' AND name=?2)",
+                    shared::table(kind)
+                ),
+                params![kind, shared::MEETING_SERVICE],
                 |r| r.get(0),
             )?
         } else {
@@ -124,6 +128,9 @@ pub fn join(c: &Connection, ws: &str, grp: &str) -> rusqlite::Result<Vec<String>
 
 /// A new shared item: give it to every member of a group whose defaults include `kind`. Returns those members.
 pub fn grant_new_item(c: &Connection, kind: &str, name: &str) -> rusqlite::Result<Vec<String>> {
+    if kind == "credentials" && name == shared::MEETING_SERVICE {
+        return Ok(vec![]); // picked one by one (ORCH-2903)
+    }
     let col = match kind {
         "skills" => "skills",
         "mcp" => "mcp",

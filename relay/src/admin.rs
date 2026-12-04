@@ -944,8 +944,7 @@ async fn put_shared(
     )?;
     let ver = shared::put_item(&c, &app.key, &kind, &name, &value)?;
     // A new tool goes to the members of every group whose defaults include its kind (an update changes no one's access).
-    // The meeting transcription service goes only to the workspaces the admin picks one by one.
-    if is_new && !(kind == "credentials" && name == shared::MEETING_SERVICE) {
+    if is_new {
         groups::grant_new_item(&c, &kind, &name)?;
     }
     let affected = shared::assigned_ws(&c, &kind, &name);

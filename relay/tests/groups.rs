@@ -494,4 +494,9 @@ async fn meeting_service_is_not_a_group_default() {
     assert_eq!(s, 200, "{v}");
     put_cred(&t, "PLAIN").await;
     assert_eq!(creds(&snap(&t, &w).await), vec!["PLAIN".to_string()]);
+    // nor when a workspace joins a group that gives all secrets, and the group does not count it
+    let (w2, _) = add_in(&t, "Home", json!({"group": g["id"]})).await;
+    assert_eq!(creds(&snap(&t, &w2).await), vec!["PLAIN".to_string()]);
+    let (_, list) = t.admin_json("GET", "/admin/api/groups", None).await;
+    assert_eq!(list["items"][0]["gives"]["credentials"], 1);
 }

@@ -494,7 +494,7 @@ def test_only_the_person_sets_the_service_and_only_https_or_the_private_network(
     monkeypatch.delenv("ORCH_AGENT")
     monkeypatch.delenv("ORCH_TICKET")
     assert jrun(cli, "meetings", "service", "--off")[1]["set"] is False
-    assert not f.exists()
+    assert json.loads(f.read_text()) == {"off": True}  # the key is gone; off stays off (ORCH-2903)
 
 
 @pytest.mark.skipif(
@@ -611,10 +611,13 @@ def test_the_relay_admins_service_reaches_companion_and_the_person_keeps_control
     for bad in ({"url": "http://example.com:8104", "token": RELAY_SVC["token"]}, {"url": RELAY_SVC["url"]}):
         relay_gives(monkeypatch, bad)
         assert handed() is None
-    # turning off without a relay service removes the own setting, as before
+    # off stays off: also when the relay gives a service only later (its refresh after the person turned it off)
     relay_gives(monkeypatch, None)
     meetings_live.set_service(ws, "https://own.example", TOKEN)
-    assert jrun(cli, "meetings", "service", "--off")[1]["set"] is False and not f.exists()
+    assert jrun(cli, "meetings", "service", "--off")[1]["set"] is False
+    assert json.loads(f.read_text()) == {"off": True} and TOKEN not in f.read_text()
+    relay_gives(monkeypatch, RELAY_SVC)
+    assert handed() is None and meetings_live.service_status(ws)["off"] is True
 
 
 class WorkspaceCompanion(Companion):

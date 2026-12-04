@@ -21,7 +21,9 @@ pub const MEETING_SERVICE: &str = "orch-transcription";
 pub fn meeting_service(v: &Value) -> Res<Value> {
     let url = v["url"].as_str().unwrap_or("").trim().trim_end_matches('/');
     let token = v["token"].as_str().unwrap_or("").trim();
-    if !crate::transcribe::valid_service_url(url) {
+    // only scheme, host and port: a path could carry a key, and the address is shown to the admin and the person
+    let path = url.splitn(4, '/').nth(3).unwrap_or("");
+    if !crate::transcribe::valid_service_url(url) || !path.is_empty() || url.contains("ort_") {
         return Err(invalid(
             "`value.url` must be the service address, such as http://transcription.example:8104.",
         ));

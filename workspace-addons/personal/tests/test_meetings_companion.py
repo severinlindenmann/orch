@@ -339,7 +339,7 @@ def test_the_service_is_set_and_turned_off_and_the_key_is_never_answered(cli, ws
     kept = [p for p in (ws / ".orch").rglob("*") if p.is_file() and SVC_KEY in p.read_text(errors="ignore")]
     assert kept == [ws / ".orch" / "secrets" / "transcription.json"]
     assert server._act(ws, "meet_service", {"off": True})["set"] is False
-    assert not (ws / ".orch" / "secrets" / "transcription.json").exists()
+    assert SVC_KEY not in (ws / ".orch" / "secrets" / "transcription.json").read_text()  # only the off mark
 
 
 def test_a_wrong_address_or_key_is_refused_in_plain_words_without_the_key(ws):
