@@ -373,3 +373,11 @@ def test_a_closed_session_that_needs_you_says_why():
     assert (failed["status"], failed["needs"], failed["word"]) == ("closed", True, "Could not start")
     assert (asked["needs"], asked["word"]) == (True, "Needs you")
     assert (check["needs"], check["word"]) == (True, "Review")
+
+
+def test_the_session_names_the_model_an_addon_set_for_its_start():
+    # stage 2 Usage test: the helper ran on Sonnet by a Usage rule; the session showed the ticket's Opus or nothing
+    t = {"model": {"name": "opus", "by": "orch", "start": {"name": "sonnet", "by": "usage"}}}
+    assert sessions.model_label(t, {}) == "Sonnet"
+    assert sessions.model_label(t, {"claim": {"model": "haiku"}}) == "Haiku"  # a switch in this run wins
+    assert sessions.model_label({"model": {"name": "opus", "by": "orch"}}, {}) == "Opus"

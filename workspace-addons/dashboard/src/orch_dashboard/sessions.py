@@ -88,11 +88,15 @@ def tool_label(root: Path, agent: str | None) -> str | None:
 
 
 def model_label(ticket: dict, run: dict) -> str | None:
-    """The model of the session: a switch in this run, else the ticket's choice (orch's pick or a person's)."""
+    """The model of the session: a switch in this run, else the model an add-on set for its start (Usage's rule,
+    model.start), else the ticket's choice (orch's pick or a person's)."""
     name = ((run.get("claim") or {}) if isinstance(run.get("claim"), dict) else {}).get("model")
     if not isinstance(name, str) or not name:
         m = ticket.get("model")
-        name = m.get("name") if isinstance(m, dict) else None
+        st = m.get("start") if isinstance(m, dict) else None
+        name = st.get("name") if isinstance(st, dict) else None
+        if not isinstance(name, str) or not name:
+            name = m.get("name") if isinstance(m, dict) else None
     if not isinstance(name, str) or not name:
         return None
     try:

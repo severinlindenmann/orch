@@ -435,11 +435,6 @@ function agentBar(t) {
         : line.primary && !['answer', 'open'].includes(line.primary.op) ? ticketButton(line.primary.label, line.primary.op === 'run.start' ? 'outline' : 'primary', () => { const current = window.DashHelpers.agentLine(ticketOf(t.id), state.runs?.[t.id], Date.now(), liveLinkFor(ticketOf(t.id)), state.settings); if (current.primary && !['answer', 'open'].includes(current.primary.op)) act(current.primary.op, current.primary.args); }) : null));
 }
 
-// "X is also changing this folder": one quiet line from the core (orch run status), no banner. A hint, not a lock.
-function sharedFolderLine(t) {
-  const text = state.runs?.[t.id]?.shared_folder?.line;
-  return typeof text === 'string' && text ? h('p', {className:'shared-folder muted', 'data-key':'shared-folder'}, clean(text)) : null;
-}
 // A ticket that works in its own copy of the project says so behind one small click, under Properties.
 // The ticket records branch/base/sub/host only, never the local path (it stays in the machine-local registry).
 function copyLine(t) {
@@ -2976,10 +2971,9 @@ function detail(t) {
     ticketReleaseLine(t),
     review ? ticketReviewCard(t) : null,
     ticketRequestCard(t),
-    working && !helperLive && !(openQuestions.length && !window.DashHelpers.helperAlive(t, run)) ? agentBar(t) : null, working && !helperLive ? sharedFolderLine(t) : null, working && !helperLive ? liveSessionStrip(t) : null,
+    working && !helperLive && !(openQuestions.length && !window.DashHelpers.helperAlive(t, run)) ? agentBar(t) : null, working && !helperLive ? liveSessionStrip(t) : null,
     ticketFound(t),
     review ? null : overviewInShort(t),
-    working && helperLive ? sharedFolderLine(t) : null,
     review ? null : overviewResult(t),
     ticketOutcomeCard(t),
     // the helper's browser, small and live (ORCH-1494): right above the tasks line, so it shows without scrolling
@@ -3026,7 +3020,12 @@ const FIELD_HINT = {title:'Untitled', owner:'Not chosen yet', due:'Not set', not
 const MODEL_NAMES = {haiku:'Haiku', sonnet:'Sonnet', opus:'Opus', fable:'Fable'};
 function modelChoice(t) {
   const m = t.model && MODEL_NAMES[t.model.name] ? t.model : null;
-  return m ? {name:m.name, auto:m.by === 'orch', why:m.why ? clean(String(m.why)) : ''} : null;
+  if (!m) return null;
+  // the model the last start ran on when an add-on's rule (Usage) set another one (core tickets.start_model)
+  const st = m.start && MODEL_NAMES[m.start.name] && m.start.name !== m.name ? m.start : null;
+  const by = st ? clean(String(st.by || 'an add-on')) : '';
+  return {name:m.name, auto:m.by === 'orch', why:m.why ? clean(String(m.why)) : '',
+    started:st ? st.name : '', startedBy:by.includes(' ') ? by : by.charAt(0).toUpperCase() + by.slice(1)};
 }
 // ORCH-156: what this ticket is part of (an epic, another ticket); a person puts it under one that exists or takes
 // it out. Never itself or a ticket inside it; epics first. FOLLOW-UP: kit select, a native one like Model until then.
@@ -3091,7 +3090,8 @@ function priorityField(t) {
 }
 function modelField(t) {
   const m = modelChoice(t);
-  const said = m ? MODEL_NAMES[m.name] + (m.auto ? ' (picked by orch' + (m.why ? ': ' + m.why : '') + ')' : '') : 'orch picks it when work starts';
+  const own = m ? MODEL_NAMES[m.name] + (m.auto ? ' (picked by orch' + (m.why ? ': ' + m.why : '') + ')' : '') : 'orch picks it when work starts';
+  const said = m && m.started ? MODEL_NAMES[m.started] + ' for the last start (set by ' + m.startedBy + '); ' + own : own;
   if (snapshot) return el('span', 'ed-ro', said);
   // Plain choices (ORCH-300, owner's word list item 31); which model each one is reads plainly under them (W-031: no "More").
   const select = h('select', {'aria-label':'Helper strength', 'data-key':'model-' + t.id},

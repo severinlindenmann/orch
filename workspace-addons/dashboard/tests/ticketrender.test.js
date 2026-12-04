@@ -123,18 +123,17 @@ test('the open ticket page shows the copy line when only tickets[id].work change
 
 test('a change notice that arrives while a state fetch is running is not lost', async () => {
   // load_state reads the tickets first and `orch run status` last: a fetch that started before the copy was recorded
-  // answers with the new shared-folder line but the old ticket. The notice that came meanwhile must fetch again.
+  // answers with the new run state but the old ticket. The notice that came meanwhile must fetch again.
   const p = page(state(ticket()));
   await tick(); await tick();
   let answer;
   p.replies.push(new Promise(r => { answer = r; }));
   const running = p.refresh();                       // e.g. the run record changed (SSE "rev")
   const notice = p.refresh();                        // the ticket file got `work` while that fetch runs
-  const shared = {t_x:{running:true, claim:{agent:'claude', mode:'run'}, shared_folder:{line:'"Other" is also changing this folder.'}}};
+  const shared = {t_x:{running:true, claim:{agent:'claude', mode:'run'}}};
   p.replies.push(state(ticket({work:{folders:[{branch:'orch/t_x', base:'abc', sub:'', host:'m'}]}, revision:5}), {rev:'c', runs:shared}));
   answer(state(ticket(), {rev:'b', runs:shared}));
   await running; await notice; await tick(); await tick();
-  assert.equal(p.count('shared-folder'), 1);
   assert.equal(p.count('work-copy'), 1, 'the second notice fetched the state again');
 });
 
@@ -151,7 +150,7 @@ test('a change notice that arrives while a change is being saved fetches once mo
   assert.equal(p.count('work-copy'), 1);
 });
 
-test('status chip, shared folder line, copy line and agent bar all follow each new state', async () => {
+test('status chip, copy line and agent bar all follow each new state', async () => {
   const p = page(state(ticket()));
   await tick(); await tick();
   const work = {folders:[{branch:'orch/t_x', base:'abc', sub:'', host:'m'}]};
@@ -164,7 +163,7 @@ test('status chip, shared folder line, copy line and agent bar all follow each n
   assert.equal(p.count('agent-bar'), 0, 'no agent bar in Review');
   await p.poll(state(ticket({status:'active'}), {rev:'d', runs:{t_x:{running:true, claim:{agent:'claude', mode:'run'}, shared_folder:{line:'"Other" is also changing this folder.'}}}}));
   assert.equal(p.count('work-copy'), 0, 'the copy line goes when the ticket no longer has one');
-  assert.equal(p.count('shared-folder'), 1, 'the shared folder line follows state.runs');
+  assert.equal(p.count('shared-folder'), 0, 'no shared folder line, even when an older core sends one (ORCH-3046)');
   assert.equal(p.count('ticket-kicker'), 1);
 });
 

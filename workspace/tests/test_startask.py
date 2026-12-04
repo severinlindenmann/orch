@@ -129,7 +129,7 @@ def test_answer_tool_model_and_account_are_used(proj, asker, monkeypatch):
     assert _valid("answer", ans) == []
     asker(ans)
     out, notes = startask.ask(proj, tid, "agent:automation", None, "other", False)
-    assert out == {"agent": "generic", "model": "sonnet", "account": "Personal 1"}
+    assert out == {"agent": "generic", "model": "sonnet", "model_by": "hello", "account": "Personal 1"}
     assert notes == ["On Personal 1."]
 
 

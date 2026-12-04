@@ -1,0 +1,293 @@
+"""Stage 3: a rule said in Chat or on the phone becomes one card, the rule now and after; one click applies it."""
+
+import hashlib
+
+import pytest
+from conftest import jrun
+
+from orch_usage import computer, sentence, store
+
+SAID = "lindenmann only 20 % now, until the weekly reset"
+
+
+def _files(ws):
+    """Every Usage file of the test home and the workspace, with its contents: a preview writes none of them."""
+    out = {}
+    for d in (store.usage_dir(ws), computer.local_dir(ws)):
+        if d.is_dir():
+            for f in sorted(d.rglob("*")):
+                if f.is_file() and not f.name.startswith("."):
+                    out[str(f)] = hashlib.sha256(f.read_bytes()).hexdigest()
+    return out
+
+
+@pytest.fixture
+def ticket(ws, monkeypatch):
+    from orch import tickets
+
+    monkeypatch.setattr("orch.tickets.agent_tool", lambda: None)
+    return tickets.create(ws, "Usage rules you said", "human:owner")["id"]
+
+
+@pytest.fixture
+def rules(cli, fake_switcher):
+    """17 Nov: the first subscription up to 85 % a week; the others as found."""
+    jrun(cli, "list")
+    jrun(cli, "limit", "first", "85%", "--period", "week")
+
+
+def _answer(ws, tid, qid, option, by="human:owner"):
+    from orch import tickets
+
+    tickets.answer(ws, tid, qid, option, by, "dashboard", person=by.startswith("human:"))
+
+
+def test_a_preview_shows_now_and_after_and_writes_nothing(cli, ws, rules):
+    before = _files(ws)
+    code, view = jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--dry-run")
+    assert code == 0, view
+    assert view["now"] == ["first: 85% per week, for every kind of work, on, place 1."]
+    assert view["after"] == ["first: 20% per week, for every kind of work, on, place 1."]
+    assert _files(ws) == before  # the accounts file and the history are untouched
+    assert store.find(store.load(ws)["accounts"], "first")["rule"]["limits"][0]["value"] == 85
+
+
+def test_a_card_on_the_ticket_then_apply_by_a_person(cli, ws, rules, ticket):
+    code, out = jrun(
+        cli,
+        "propose",
+        "--said",
+        SAID,
+        "--change",
+        "limit first:week:20%",
+        "--ticket",
+        ticket,
+        "--by",
+        "agent:claude",
+    )
+    assert code == 0 and out["question"] == "q1"
+    from orch import tickets
+
+    (q,) = tickets.load(ws, ticket)["questions"]
+    assert q["kind"] == "usage:rule" and q["options"] == ["Apply", "Drop"] and q["recommended"] == "Apply"
+    assert q["text"].startswith('Change the Usage rule as you said ("lindenmann only 20 %')
+    assert q["action"]["proposal"] == out["proposal"]
+    assert store.find(store.load(ws)["accounts"], "first")["rule"]["limits"][0]["value"] == 85  # not yet
+    assert sentence.act_on_answers(ws) == []  # nobody answered yet
+    _answer(ws, ticket, "q1", "Apply")
+    (done,) = sentence.act_on_answers(ws)
+    assert done["state"] == "applied"
+    a = store.find(store.load(ws)["accounts"], "first")
+    assert a["rule"]["limits"][0]["value"] == 20
+    hist = store.history(ws)
+    assert (
+        hist[0]["what"] == "rule changed as said"
+        and hist[0]["why"] == SAID
+        and hist[0]["who"] == "human:owner"
+    )
+    assert any(h["who"] == "human:owner" and h["account"] == a["id"] for h in hist[1:])
+    assert sentence.act_on_answers(ws) == []  # never twice
+    assert "Usage rule applied as you said" in tickets.load(ws, ticket)["history"][-1]["text"]
+
+
+def test_a_temporary_rule_shows_its_end_and_what_comes_back(cli, ws, rules, ticket):
+    _, out = jrun(
+        cli,
+        "propose",
+        "--said",
+        SAID,
+        "--change",
+        "limit first:week:20%",
+        "--change",
+        "end first:2026-12-31",
+        "--ticket",
+        ticket,
+    )
+    (after,) = out["after"]
+    assert after.startswith("first: 20% per week, for every kind of work (ends at the end of 31 Dec 2026)")
+    assert after.endswith("; then back to 85% per week, for every kind of work.")
+
+
+def test_drop_or_an_agent_answer_changes_nothing(cli, ws, rules, ticket):
+    jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", ticket)
+    jrun(cli, "propose", "--said", "first off", "--change", "off first", "--ticket", ticket)
+    _answer(ws, ticket, "q1", "Drop")
+    _answer(ws, ticket, "q2", "Apply", by="agent:claude")
+    states = sorted(d["state"] for d in sentence.act_on_answers(ws))
+    assert states == ["dropped", "refused"]
+    a = store.find(store.load(ws)["accounts"], "first")
+    assert a["rule"]["limits"][0]["value"] == 85 and a["on"] is True
+
+
+def test_a_rule_changed_since_the_card_is_not_applied(cli, ws, rules, ticket):
+    jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", ticket)
+    jrun(cli, "limit", "first", "50%", "--period", "week")  # changed on the page meanwhile
+    _answer(ws, ticket, "q1", "Apply")
+    (done,) = sentence.act_on_answers(ws)
+    assert done["state"] == "changed" and "changed since" in done["note"]
+    assert store.find(store.load(ws)["accounts"], "first")["rule"]["limits"][0]["value"] == 50
+
+
+def test_several_changes_on_one_card(cli, ws, rules, ticket):
+    _, out = jrun(
+        cli,
+        "propose",
+        "--said",
+        "altyca up to 50 %, first 90 %",
+        "--change",
+        "limit TEAMCO:week:50%",
+        "--change",
+        "limit first:week:90%",
+        "--ticket",
+        ticket,
+    )
+    assert len(out["now"]) == 2 and len(out["after"]) == 2
+    _answer(ws, ticket, "q1", "Apply")
+    assert sentence.act_on_answers(ws)[0]["state"] == "applied"
+    acc = store.load(ws)["accounts"]
+    assert store.find(acc, "TEAMCO")["rule"]["limits"][-1]["value"] == 50
+    assert store.find(acc, "first")["rule"]["limits"][0]["value"] == 90
+
+
+@pytest.mark.parametrize(
+    "change, words",
+    [
+        ("remove first", "not a rule change a sentence can make"),
+        ("switching off", "not a rule change a sentence can make"),
+        ("limit first:week:twenty", "not something Usage can change"),
+        ("limit first:week:85%", "already the rule"),
+    ],
+)
+def test_refusals_in_plain_words(cli, ws, rules, ticket, change, words):
+    code, out = jrun(cli, "propose", "--said", "x", "--change", change, "--ticket", ticket)
+    assert code == 2 and words in out["error"]
+    from orch import tickets
+
+    assert tickets.load(ws, ticket).get("questions") in (None, [])
+
+
+def test_from_chat_the_card_goes_on_the_one_usage_rules_ticket(cli, ws, rules, monkeypatch):
+    # owner 4 Dec (q1 on ORCH-3037): A, Home and the phone, on one Usage rules ticket
+    from orch import tickets
+
+    monkeypatch.setattr("orch.tickets.agent_tool", lambda: None)
+    chat = tickets.ensure_general(ws, "human:owner")
+    code, out = jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", chat)
+    assert code == 0 and out["ticket"] != chat
+    t = tickets.load(ws, out["ticket"])
+    assert t["title"] == "Usage rules" and not tickets.is_hidden(t) and "Nothing changes until" in t["note"]
+    assert tickets.load(ws, chat).get("questions") in (None, [])
+    # the next card from the phone (no ticket) goes on the same one; a closed one is made again
+    monkeypatch.delenv("ORCH_TICKET", raising=False)
+    _, again = jrun(cli, "propose", "--said", "first off", "--change", "off first")
+    assert again["ticket"] == out["ticket"] and again["question"] == "q2"
+    tickets.set_status(ws, out["ticket"], "dropped", "human:owner")
+    _, fresh = jrun(cli, "propose", "--said", "first on 30", "--change", "limit first:week:30%")
+    assert fresh["ticket"] not in (out["ticket"], chat)
+    _answer(ws, out["ticket"], "q1", "Apply")
+    assert sentence.act_on_answers(ws)[0]["state"] == "applied"  # its open card still acts
+
+
+def test_until_the_weekly_reset_writes_nothing_until_applied(cli, ws, ticket, fake_switcher, monkeypatch):
+    from test_end_time import NOW, _with_resets
+
+    from orch_usage import cli as usage_cli
+
+    (ws / ".orch" / "config.toml").write_text('[workspace]\ntz = "Europe/Zurich"\n', encoding="utf-8")
+    monkeypatch.setattr(usage_cli, "_now", lambda: NOW)  # a fixed clock: the reset is tomorrow 07:59
+
+    _with_resets(fake_switcher)
+    jrun(cli, "list")
+    jrun(cli, "limit", "TEAMCO", "85%", "--period", "week")
+    before = _files(ws)
+    code, view = jrun(
+        cli,
+        "propose",
+        "--said",
+        "altyca only 20 % until the weekly reset",
+        "--change",
+        "limit TEAMCO:week:20%",
+        "--change",
+        "end TEAMCO:reset",
+        "--dry-run",
+    )
+    assert code == 0, view
+    (after,) = view["after"]
+    assert after.startswith("TEAMCO: 20% per week, for every kind of work (ends 19 Nov 2026, 07:59 CET)")
+    assert after.endswith("; then back to 85% per week, for every kind of work.")
+    assert _files(ws) == before
+
+
+def test_a_helper_writing_a_persons_name_does_not_apply(cli, ws, rules, ticket, monkeypatch):
+    from orch import tickets
+
+    jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", ticket)
+    monkeypatch.setattr("orch.tickets.agent_tool", lambda: "claude")  # a helper's terminal
+    tickets.answer(ws, ticket, "q1", "Apply", "human:owner", "cli")
+    (done,) = sentence.act_on_answers(ws)
+    assert done["state"] == "refused"
+    assert store.find(store.load(ws)["accounts"], "first")["rule"]["limits"][0]["value"] == 85
+
+
+def test_an_account_named_but_unchanged_still_counts_as_changed_since(cli, ws, rules, ticket):
+    jrun(cli, "on", "second")
+    jrun(
+        cli,
+        "propose",
+        "--said",
+        "x",
+        "--change",
+        "on second",
+        "--change",
+        "limit first:week:20%",
+        "--ticket",
+        ticket,
+    )
+    jrun(cli, "off", "second")  # the person turns it off on the page meanwhile
+    _answer(ws, ticket, "q1", "Apply")
+    assert sentence.act_on_answers(ws)[0]["state"] == "changed"
+    assert store.find(store.load(ws)["accounts"], "second")["on"] is False
+
+
+def test_two_moves_down_are_shown_as_they_are_applied(cli, ws, rules, ticket):
+    _, out = jrun(
+        cli,
+        "propose",
+        "--said",
+        "first last",
+        "--change",
+        "order first:down",
+        "--change",
+        "order first:down",
+        "--ticket",
+        ticket,
+    )
+    assert any(line.startswith("first:") and "place 3." in line for line in out["after"])
+    _answer(ws, ticket, "q1", "Apply")
+    assert sentence.act_on_answers(ws)[0]["state"] == "applied"
+    assert store.find(store.load(ws)["accounts"], "first")["order"] == 3
+
+
+def test_an_apply_cut_off_is_said_once_and_never_redone(cli, ws, rules, ticket):
+    from datetime import UTC, datetime, timedelta
+
+    _, out = jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", ticket)
+    props = sentence._read(ws)
+    props[out["proposal"]].update(state="applying", done_at="2026-12-04T10:00:00Z")
+    sentence._write(ws, props)
+    later = datetime(2026, 12, 4, 10, 0, tzinfo=UTC) + timedelta(minutes=11)
+    (done,) = sentence.act_on_answers(ws, later)
+    assert done["state"] == "stopped" and sentence.act_on_answers(ws, later) == []
+    assert store.find(store.load(ws)["accounts"], "first")["rule"]["limits"][0]["value"] == 85
+
+
+def test_over_100_percent_and_the_same_card_twice_are_refused(cli, ws, rules, ticket):
+    code, out = jrun(
+        cli, "propose", "--said", "first 120%", "--change", "limit first:week:120%", "--ticket", ticket
+    )
+    assert code == 2 and "at most 100 %" in out["error"]
+    assert (
+        jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", ticket)[0] == 0
+    )
+    code, out = jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", ticket)
+    assert code == 2 and "already waiting (q1" in out["error"]

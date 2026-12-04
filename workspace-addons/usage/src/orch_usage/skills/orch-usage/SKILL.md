@@ -160,6 +160,22 @@ it for them.
     orch usage follow                              # the person keeps switching where it is (the notice gets small)
     orch usage take-over                           # the person moves switching to this workspace
 
+**A rule the person says in Chat or on the phone** ("lindenmann only 20 % until the weekly reset", "altyca up to
+50 %, lindenmann 85 %"): never change it yourself. Turn the words into the changes the page makes and put them on
+one card; the person applies it or drops it with one click.
+
+    orch usage propose --said "<their words>" --dry-run --change "limit lindenmann:week:20%" --change "end lindenmann:reset"
+    orch usage propose --said "<their words>" --change "limit lindenmann:week:20%" --change "end lindenmann:reset"
+
+Each `--change` is `<what> <account>:<the rest>`, up to 6 on one card: `limit <account>:<5h|week|month>:<20%|$100|none>`,
+`period <account>:<old>:<new>`, `order <account>:<place|up|down>`, `on <account>`, `off <account>`,
+`end <account>:<YYYY-MM-DD[THH:MM]|reset|none>` (reset = its next weekly reset), `for <account>:<kind,kind|any>`,
+`model <account>:<small|first|any>`, `together <provider>:<$100|none>`. Look with `--dry-run` first: it prints the rule
+now and after and changes nothing. From Chat or the phone the card goes on the workspace's one "Usage rules" ticket
+(Usage makes it the first time), so it shows on Home and the phone; `--ticket <id>` puts it on another ticket the person
+sees instead. `--message <id>` quotes their chat message on it. Say in one line that the card waits for them. Usage applies it only when a person
+picks Apply, and not when the rule changed since; adding or removing accounts and switching on or off stay clicks.
+
 Accounts, limits, order, ends, the share and switching on/off are kept once per computer, in the orch tool folder,
 and every workspace with Usage shows and changes the same ones (the history says which workspace changed what). Only
 one workspace's Usage loop looks and switches; the others follow it, and when that workspace stops, the next one
@@ -169,7 +185,8 @@ in workspaces without Usage. A second computer has its own.
 An account is named by its label from `orch usage list` (or the start of it). Every command takes `--json`.
 
 ## Rules
-- Change a rule only when the person asked for that change; never to make room for your own work.
+- Change a rule only when the person asked for that change; never to make room for your own work. A rule said in
+  Chat or on the phone becomes a card (`orch usage propose`); you never answer that card.
 - Never write a login, token, key or address into a label, a ticket or the history.
 - Without the account switcher Usage shows and warns only; it never switches.
 - Turn switching on or off only when the person asked for it. Never run the account switcher yourself to switch.
