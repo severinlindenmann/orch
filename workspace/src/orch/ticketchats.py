@@ -238,10 +238,10 @@ def mark_read(
 
 
 def mark_acted(root: Path, ref: str, *, at: str | None = None, line_id: str | None = None) -> int:
-    """The person acted in the ticket's chat (answered its question, wrote a line; ORCH-3018): their chat counts
-    as read up to that point, here and on every phone (chatstate sends the grown mark). Lines written after it
-    stay unread. `line_id`: up to and with that chat line; else up to `at` (a question's asked_at). Returns the
-    lines read by it (0: nothing moved). Never raises: an answer or a line never fails over a read mark."""
+    """The person acted in the ticket's chat (answered its question, wrote a line; ORCH-3018): their chat
+    counts as read up to that point, here and on every phone (chatstate sends the grown mark). Lines written
+    after it stay unread. `line_id`: up to and with that chat line; else up to `at` (a question's asked_at).
+    Returns the lines read by it (0: nothing moved). Never raises: an action never fails over a read mark."""
     try:
         from orch import chatstate
 
