@@ -435,11 +435,6 @@ function agentBar(t) {
         : line.primary && !['answer', 'open'].includes(line.primary.op) ? ticketButton(line.primary.label, line.primary.op === 'run.start' ? 'outline' : 'primary', () => { const current = window.DashHelpers.agentLine(ticketOf(t.id), state.runs?.[t.id], Date.now(), liveLinkFor(ticketOf(t.id)), state.settings); if (current.primary && !['answer', 'open'].includes(current.primary.op)) act(current.primary.op, current.primary.args); }) : null));
 }
 
-// "X is also changing this folder": one quiet line from the core (orch run status), no banner. A hint, not a lock.
-function sharedFolderLine(t) {
-  const text = state.runs?.[t.id]?.shared_folder?.line;
-  return typeof text === 'string' && text ? h('p', {className:'shared-folder muted', 'data-key':'shared-folder'}, clean(text)) : null;
-}
 // A ticket that works in its own copy of the project says so behind one small click, under Properties.
 // The ticket records branch/base/sub/host only, never the local path (it stays in the machine-local registry).
 function copyLine(t) {
@@ -2976,10 +2971,9 @@ function detail(t) {
     ticketReleaseLine(t),
     review ? ticketReviewCard(t) : null,
     ticketRequestCard(t),
-    working && !helperLive && !(openQuestions.length && !window.DashHelpers.helperAlive(t, run)) ? agentBar(t) : null, working && !helperLive ? sharedFolderLine(t) : null, working && !helperLive ? liveSessionStrip(t) : null,
+    working && !helperLive && !(openQuestions.length && !window.DashHelpers.helperAlive(t, run)) ? agentBar(t) : null, working && !helperLive ? liveSessionStrip(t) : null,
     ticketFound(t),
     review ? null : overviewInShort(t),
-    working && helperLive ? sharedFolderLine(t) : null,
     review ? null : overviewResult(t),
     ticketOutcomeCard(t),
     // the helper's browser, small and live (ORCH-1494): right above the tasks line, so it shows without scrolling

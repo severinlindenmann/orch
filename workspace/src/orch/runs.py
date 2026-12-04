@@ -875,7 +875,7 @@ def claim_routed(root: Path, tid: str, by: str, agent: str, mode: str, **kw) -> 
     """claim() after deciding where the agent works (worktrees.route): (record, notes for the person). The
     decision, the copy and the claim happen under ONE workspace lock (worktrees.start_lock), so two starts
     at the same moment cannot both find the folder free. A copy that cannot be made is never an error: the
-    run works in the workspace folder (and shows the "also changing this folder" line)."""
+    run works in the workspace folder."""
     from orch import worktrees
 
     with worktrees.start_lock(root):

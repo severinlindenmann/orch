@@ -573,33 +573,6 @@ def test_one_open_ticket_keeps_its_live_run(tmp_path, monkeypatch):
     assert data.load_runs(tmp_path, "orch", [{"id": "t_only0002", "status": "open"}], fresh=True) == {}
 
 
-def test_the_shared_folder_line_passes_as_short_plain_text_only(tmp_path, monkeypatch):
-    from orch_dashboard import data
-
-    replies = {
-        "t_a000001": {
-            "running": True,
-            "shared_folder": {
-                "line": '  "Fix\n login" is also  changing this folder. ' + "x" * 300,
-                "others": [1],
-            },
-        },
-        "t_b000001": {"running": True, "shared_folder": "junk"},
-        "t_c000001": {"running": True},
-    }
-    monkeypatch.setattr(
-        data,
-        "run_orch",
-        lambda b, args, root, **kw: {"runs": {i: dict(replies[i]) for i in args[2:-1]}},
-    )
-    tickets = [{"id": i, "status": "open"} for i in replies]
-    got = data.load_runs(tmp_path, "orch", tickets, fresh=True)
-    assert list(got["t_a000001"]["shared_folder"]) == ["line"]
-    line = got["t_a000001"]["shared_folder"]["line"]
-    assert line.startswith('"Fix login" is also changing') and len(line) <= 200 and "\n" not in line
-    assert "shared_folder" not in got["t_b000001"] and "shared_folder" not in got["t_c000001"]
-
-
 def test_board_moves_use_ticket_patch_with_the_revision_and_keyboard_menu():
     js = webjs.all_js()
     move = js[js.index("function moveTicket") :]
