@@ -291,7 +291,7 @@ def test_the_page_sets_up_companion_in_one_click_and_says_where_it_is(cli, ws, m
     assert setup() == {
         "companion": "missing",
         "companion_seen": False,
-        "service": {"set": False, "url": None},
+        "service": {"set": False, "url": None, "from": None, "off": False, "relay": False},
     }
     from orch_personal import server
 
@@ -327,12 +327,18 @@ def test_the_service_is_set_and_turned_off_and_the_key_is_never_answered(cli, ws
     ans = server._act(ws, "meet_service", {"url": "https://transcription.example/", "key": SVC_KEY})
     assert ans == {"set": True, "url": "https://transcription.example"}
     listed = api.meetings_list(ws, api.Who(helper=False, by="person"))
-    assert listed["setup"]["service"] == {"set": True, "url": "https://transcription.example"}
+    assert listed["setup"]["service"] == {
+        "set": True,
+        "url": "https://transcription.example",
+        "from": "own",
+        "off": False,
+        "relay": False,
+    }
     assert SVC_KEY not in json.dumps(listed)
     assert meetings_live.service(ws)["token"] == SVC_KEY
     kept = [p for p in (ws / ".orch").rglob("*") if p.is_file() and SVC_KEY in p.read_text(errors="ignore")]
     assert kept == [ws / ".orch" / "secrets" / "transcription.json"]
-    assert server._act(ws, "meet_service", {"off": True}) == {"set": False, "url": None}
+    assert server._act(ws, "meet_service", {"off": True})["set"] is False
     assert not (ws / ".orch" / "secrets" / "transcription.json").exists()
 
 

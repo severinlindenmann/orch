@@ -473,6 +473,22 @@ def get_value(root: Path, name: str):
     return v
 
 
+def admin_value(root: Path, name: str) -> str | None:
+    """The value of the relay admin's key `name` (from the last refresh), or None when there is none, it must
+    be entered again, or it is a key file. Never a workspace key of the same name: a caller that labels the
+    value as given by the relay admin reads it here (ORCH-2903). The caller never prints it."""
+    _name(name)
+    d = _existing_dir(root)
+    if d is None:
+        return None
+    theirs = _load(d, admin=True)
+    e = theirs.get(name)
+    if e is None or e.get("type") == "key-file" or name in _reentry(d, True, theirs):
+        return None
+    v = e.get("value")
+    return v if isinstance(v, str) else None
+
+
 def list_keys(root: Path) -> list[dict]:
     """Names, types, sources and state. Never a value. A workspace key and an admin key of the same name are
     both stored: the workspace key is used (`active`) and the admin one shows as `shadowed`; removing the
