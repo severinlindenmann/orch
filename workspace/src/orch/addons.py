@@ -2058,11 +2058,7 @@ def active(root: Path) -> dict[str, dict]:
 def _save_active(root: Path, a: dict[str, dict]) -> None:
     p = activation_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".tmp-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"active": a}, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, p)
+    procs.write_text_atomic(p, json.dumps({"active": a}, indent=2) + "\n")
 
 
 def active_manifests(root: Path) -> dict[str, dict]:

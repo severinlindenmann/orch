@@ -233,7 +233,31 @@ def preview(root: Path, changes: list[tuple[str, str]]) -> dict:
     if not ids:
         raise Refused("That is already the rule: nothing would change.")
     named = [i for i in _named(changes) if i not in ids]
-    return {"ids": ids + named, "now": now, "after": then}
+    return {"ids": ids + named, "now": now, "after": then, "lasts": lasts(root, before, after)}
+
+
+def lasts(root: Path, before: dict, after: dict, at: datetime | None = None) -> str | None:
+    """ORCH-3065: what the change means for how long the work lasts at today's pace, in one sentence:
+    "Lead then lasts until Mon 14:00 instead of Tue 21:00." None when the forecast cannot be made."""
+    from . import forecast
+    from .readers import cswap
+
+    at = at or datetime.now(UTC)
+    try:
+        try:
+            found = cswap.read() or []
+        except cswap.ReaderError:
+            found = []
+        use = forecast.use_from_found(before["accounts"], found)
+        memory = switching._read(switching.memory_path(root))
+        old = forecast.compute(root, before["accounts"], use, memory, at)
+        new = forecast.compute(root, after["accounts"], use, memory, at)
+    except (Refused, OSError, ValueError, KeyError, TypeError):
+        return None
+    if all(r["state"] == "unknown" for r in old["kinds"] + new["kinds"]):
+        return None  # no use read: nothing to say about how long the work lasts
+    lines = forecast.change_lines(old, new, when.zone(root))
+    return " ".join(lines) if lines else "How long each kind of work lasts stays the same."
 
 
 def _cut(text: str, n: int) -> str:
@@ -265,18 +289,27 @@ def _pair(now: str, after: str) -> str:
     return f"{label}: {', '.join(old)} → {', '.join(new)}."
 
 
-def _facts(now: list[str], after: list[str]) -> list[str]:
+def _facts(now: list[str], after: list[str], then: str | None = None) -> list[str]:
     """The card's "What matters" lines (at most four of 200 characters). One or two accounts: a Now and an
     After line each. More: one line per account with now and after; past four accounts, two or more share
-    a line, so every account's change stays on the card (ORCH-3055: three accounts hid every After line)."""
-    if len(now) * 2 <= _FACTS:
-        return [_cut(f"Now: {x}", _FACT_LEN) for x in now] + [_cut(f"After: {x}", _FACT_LEN) for x in after]
+    a line, so every account's change stays on the card (ORCH-3055: three accounts hid every After line).
+    `then` (ORCH-3065): what it means for how long the work lasts, as the last line; it takes one of the four."""
+    room = _FACTS - (1 if then else 0)
+    tail = [_cut(f"Then: {then}", _FACT_LEN)] if then else []
+    if len(now) * 2 <= room:
+        return (
+            [_cut(f"Now: {x}", _FACT_LEN) for x in now]
+            + [_cut(f"After: {x}", _FACT_LEN) for x in after]
+            + tail
+        )
     pairs = [_pair(a, b) for a, b in zip(now, after, strict=False)]
-    per = -(-len(pairs) // _FACTS)  # accounts per line, rounded up
+    per = -(-len(pairs) // room)  # accounts per line, rounded up
     lines = [" ".join(pairs[i : i + per]) for i in range(0, len(pairs), per)]
     if any(len(x) > _FACT_LEN for x in lines):  # a cut line would hide what Apply does
+        if then:
+            return _facts(now, after)  # the accounts' change comes first; the forecast stays in the history
         raise Refused("This changes too many accounts to show on one card. Make two cards.")
-    return lines
+    return lines + tail
 
 
 def _question(said: str, after: list[str]) -> str:
@@ -314,7 +347,7 @@ def propose(
     t = tickets.load(root, card_ticket(root, ticket))
     at = at or datetime.now(UTC)
     pid = "p_" + secrets.token_hex(4)
-    facts = _facts(view["now"], view["after"])
+    facts = _facts(view["now"], view["after"], view.get("lasts"))
     _t, q = tickets.ask(
         root,
         t["id"],
@@ -335,6 +368,7 @@ def propose(
             "ids": view["ids"],
             "now": view["now"],
             "after": view["after"],
+            "lasts": view.get("lasts"),
             "hash": _hash(root, view["ids"]),
             "ticket": t["id"],
             "question": q["id"],
