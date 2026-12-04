@@ -915,15 +915,20 @@ function askWaitUntil(t, from) {
 // ORCH-2431: "Not now" on a question: the ticket is parked. It asks nothing on Home or Review until the day picked
 // here, or until the person brings it back (Home, Parked). Its question is kept. One click per choice, with Undo.
 const NOT_NOW = 'Not now';
+// ORCH-3005: park a ticket until a day, or until the person brings it back (at = null); Review's one Later uses it
+function parkUntil(t, at) {
+  if (!t || snapshot) return Promise.resolve();
+  const wait = at ? {kind:'time', until:utcStamp(at), ref:NOT_NOW} : {kind:'external', ref:NOT_NOW};
+  return moveTicket(t.id, 'waiting', false, {data:{waiting_on:wait}});
+}
 function askNotNow(t) {
   if (!t || snapshot) return Promise.resolve();
   const {d, actions} = dialog('Bring it back when?');
-  const park = wait => { window.orch.close(d); return moveTicket(t.id, 'waiting', false, {data:{waiting_on:wait}}); };
-  const day = at => park({kind:'time', until:utcStamp(at), ref:NOT_NOW});
+  const day = at => { window.orch.close(d); return parkUntil(t, at); };
   const input = h('input', {className:'input', type:'datetime-local', id:'not-now-until-' + t.id, 'data-key':'not-now-until'});
   const error = h('p', {className:'meta bad', role:'alert', hidden:true});
   const quick = h('div', {className:'row wrap'}, waitChoices().map(([label, at]) => { const when = window.UI?.stamp ? window.UI.stamp(at) : ''; const b = button(when ? when.charAt(0).toUpperCase() + when.slice(1) : label, 'outline sm', () => day(at)); b.dataset.key = 'not-now-day'; return b; }));
-  const hand = button('When I bring it back', 'outline sm', () => park({kind:'external', ref:NOT_NOW}));
+  const hand = button('When I bring it back', 'outline sm', () => day(null));
   hand.dataset.key = 'not-now-hand';
   quick.append(hand);
   const save = button('Park until then', 'primary', () => {
