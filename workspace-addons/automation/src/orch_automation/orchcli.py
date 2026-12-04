@@ -25,8 +25,23 @@ BY = "agent:automation"
 ID_RE = re.compile(r"^t_[a-z0-9]{6,16}$")
 
 
+# `orch run start` waits up to 150 s for the copies lock (core: worktrees.LOCK_WAIT) and then says in its own
+# words why it did not start. The limit here is above that, so the person reads orch's reason, not
+# "TimeoutExpired" (ORCH-3072).
+RUN_START_TIMEOUT = 180
+
+
 def _run(*args, **kwargs):
-    """subprocess.run, looked up at each call: tests patch this (or this module's subprocess), never the global."""
+    """subprocess.run, looked up at each call: tests patch this (or this module's subprocess), never the global.
+    Windows: core's run_within, whose timeout also ends the real Python behind the venv launcher (plain
+    subprocess.run ends only the launcher, waits on, and the orch call given up on could still start a run)."""
+    if os.name == "nt":
+        try:
+            from orch import procs
+        except ImportError:  # no orch in this Python (the add-on's own test env)
+            procs = None
+        if procs is not None:
+            return procs.run_within(*args, **kwargs)
     return subprocess.run(*args, check=False, **kwargs)
 
 
@@ -232,7 +247,7 @@ def run_start(
     if text:
         cmd += ["--text", text]
     try:
-        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=120)
+        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=RUN_START_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"result": "failed", "reason": f"orch could not be run ({e.__class__.__name__})"}
     try:

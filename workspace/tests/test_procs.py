@@ -140,3 +140,79 @@ def test_die_with_me_is_a_no_op_off_windows():
 
     if os.name != "nt":
         assert procs.die_with_me(None) is False
+
+
+def test_run_within_returns_like_subprocess_run(tmp_path):
+    import sys
+
+    p = procs.run_within(
+        [sys.executable, "-c", "import sys; print('out'); print('err', file=sys.stderr); sys.exit(3)"],
+        timeout=30,
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert (p.returncode, p.stdout.strip(), p.stderr.strip()) == (3, "out", "err")
+
+
+def test_run_within_ends_on_timeout_even_when_a_child_keeps_the_output_open(tmp_path, monkeypatch):
+    """ORCH-3072: on Windows the venv launcher's real Python keeps the output open after the launcher is
+    killed; plain subprocess.run then waits for it without a limit. The call must end soon after its limit."""
+    import os
+    import sys
+    import time
+
+    pidfile = tmp_path / "pid"
+    child = "import time; time.sleep(60)"
+    parent = (
+        "import subprocess, sys, time, pathlib\n"
+        f"c = subprocess.Popen([sys.executable, '-c', {child!r}])\n"  # inherits stdout and stderr
+        f"pathlib.Path({str(pidfile)!r}).write_text(str(c.pid))\n"
+        "time.sleep(60)\n"
+    )
+    monkeypatch.setattr(procs, "RUN_WITHIN_GRACE", 1.0)
+    t0 = time.monotonic()
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            procs.run_within([sys.executable, "-c", parent], timeout=3, text=True)
+        assert time.monotonic() - t0 < 15
+    finally:
+        if pidfile.exists():
+            pid = int(pidfile.read_text())
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, check=False)
+            else:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+
+
+def test_run_within_ends_the_launchers_real_python_first_on_timeout(monkeypatch):
+    """The venv launcher's own child (the real Python running orch) is ended too, before the launcher."""
+    import sys
+
+    order = []
+    monkeypatch.setattr(procs, "_launcher_children", lambda pid: [4242])
+    monkeypatch.setattr(procs, "_win_taskkill", lambda pid: order.append(("taskkill", pid)))
+    real_kill = subprocess.Popen.kill
+    monkeypatch.setattr(
+        subprocess.Popen, "kill", lambda self: order.append(("kill", "launcher")) or real_kill(self)
+    )
+    with pytest.raises(subprocess.TimeoutExpired):
+        procs.run_within([sys.executable, "-c", "import time; time.sleep(60)"], timeout=1)
+    assert order[:2] == [("taskkill", 4242), ("kill", "launcher")]
+
+
+def test_launcher_children_are_none_off_windows_and_when_the_process_list_fails(monkeypatch):
+    monkeypatch.setattr(procs.sys, "platform", "linux")
+    assert procs._launcher_children(1234) == []
+    monkeypatch.setattr(procs.sys, "platform", "win32")
+    monkeypatch.setattr(procs, "_win_processes", Mock(side_effect=OSError("no list")))
+    assert procs._launcher_children(1234) == []
+    monkeypatch.setattr(
+        procs,
+        "_win_processes",
+        lambda: [(1234, 1, "python.exe"), (99, 1234, "python.exe"), (7, 1234, "git.exe")],
+    )
+    assert procs._launcher_children(1234) == [99]

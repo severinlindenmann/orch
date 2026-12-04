@@ -104,9 +104,17 @@ def test_the_flow_retries_only_the_timed_out_helper_start_and_only_once():
     assert "orch could not be run \\(TimeoutExpired\\)" in body and "-not $retried" in body
     assert body.count("O answer $tid $q '\"Try again\"' --by human:owner") == 1
     assert "$retried = $true" in body and "$t0 = Get-Date" in body.split("$retried = $true", 1)[1]
-    # the limit of the helper start itself stays as it is (the ask: the wait is in the flow)
+
+
+def test_the_helper_start_waits_longer_than_orch_waits_for_the_copies_lock():
+    """ORCH-3072: with 120 s the automation gave up before orch did (150 s for the copies lock), so the person
+    read "TimeoutExpired" instead of orch's own reason. Every other orch call keeps its 120 s."""
     cli = (ROOT / "workspace-addons/automation/src/orch_automation/orchcli.py").read_text(encoding="utf-8")
-    assert cli.count("timeout=120") == 2
+    core = (ROOT / "workspace/src/orch/worktrees.py").read_text(encoding="utf-8")
+    limit = int(re.search(r"^RUN_START_TIMEOUT = (\d+)$", cli, re.M).group(1))
+    lock_wait = float(re.search(r"^LOCK_WAIT = ([\d.]+)", core, re.M).group(1))
+    assert limit >= lock_wait + 30
+    assert cli.count("timeout=RUN_START_TIMEOUT") == 1 and cli.count("timeout=120") == 1
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="PowerShell is needed (available on Windows CI)")

@@ -2767,6 +2767,14 @@ def _digest(paths: list[str]) -> str:
 
 
 def _bring_back_locked(root: Path, ticket: str) -> dict | None:
+    """Bring the work of a Done ticket back, with the copies lock held. One unit: once it has started, every
+    git call in it runs with its own limit, never with what is left of a sweep's time box (ORCH-3072: after a
+    long object check or merge the roll-back's `git reset` got 1 s and was killed in the person's project)."""
+    with _no_deadline():
+        return _bring_back_whole(root, ticket)
+
+
+def _bring_back_whole(root: Path, ticket: str) -> dict | None:
     t = tickets.load(root, ticket)
     if t.get("status") != "done" or _multi_ticket(root, ticket):  # several projects: by pull request
         return None
@@ -4217,6 +4225,11 @@ def _sweep_registry(root: Path, top, deadline: float, notes: list[str]) -> None:
             if _ticket_closed(root, tid):
                 if tickets.ticket_path(root, tid).exists():
                     _bring_back_locked(root, tid)
+                    if _out_of_time(deadline):
+                        # the bring-back used up the time box: the removal is not started with 1 s per git
+                        # call (a killed git leaves a lock file a person has to clear); the next sweep does it
+                        notes.append("time box reached")
+                        return
                 notes += _remove_locked(root, tid, top, "sweep")
         except Exception as e:  # noqa: BLE001 - one broken ticket never stops the others (it is kept)
             notes.append(f"{tid}: kept: {e}")
@@ -4628,6 +4641,7 @@ def retry(root: Path, ticket: str) -> list[str]:
         _ctx.deadline = time.monotonic() + SWEEP_BUDGET
         try:
             _bring_back_locked(root, ticket)
+            _ctx.deadline = time.monotonic() + SWEEP_BUDGET  # the removal's own time, whatever the merge took
             notes = _remove_locked(root, ticket)
         finally:
             _ctx.deadline = before

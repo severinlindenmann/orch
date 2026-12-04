@@ -537,6 +537,25 @@ def test_merge_timeout_ignores_sweep_deadline(repo, monkeypatch):
         worktrees._ctx.deadline = before
 
 
+def test_a_bring_back_never_runs_git_on_what_is_left_of_a_time_box(repo, monkeypatch):
+    """ORCH-3072: a sweep's time box that ran out during the object check or the merge gave every later git
+    call of the same bring-back (the roll-back's `git reset` in the person's project) a 1 s limit."""
+    import time
+
+    seen = []
+    monkeypatch.setattr(
+        worktrees, "_bring_back_whole", lambda root, tid: seen.append(getattr(worktrees._ctx, "deadline", 0))
+    )
+    before = getattr(worktrees._ctx, "deadline", None)
+    try:
+        box = worktrees._ctx.deadline = time.monotonic() - 5  # the time box is long over
+        worktrees._bring_back_locked(repo, "t_abcdef")
+        assert seen == [None]
+        assert worktrees._ctx.deadline == box  # and the sweep has its time box back afterwards
+    finally:
+        worktrees._ctx.deadline = before
+
+
 def test_update_leaves_conflicts_only_in_copy(done_copy, monkeypatch):
     root, tid, copy = done_copy
     assert worktrees._save_leftovers(copy, tid)[0]
@@ -3148,7 +3167,7 @@ def test_b13y_the_round_comes_from_the_same_snapshot_as_the_approval(done_copy, 
     approval: the round is read from the authority snapshot the approval came from."""
     import inspect
 
-    src = inspect.getsource(worktrees._bring_back_locked)
+    src = inspect.getsource(worktrees._bring_back_whole)
     assert 'round_at_start = int(authority.get("done_round") or 0)' in src
     assert "_done_round(root, ticket)" not in src.split("round_at_start")[1].split("written =")[0]
     root, tid, copy = done_copy
