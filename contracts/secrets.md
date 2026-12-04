@@ -170,7 +170,7 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
 - **A profile kept for tickets (ORCH-3003).** A profile may carry `tickets = ["t_..."]`: then an **agent** caller of
   `env`, `file`, `exec` or `get` is refused unless its run's ticket (ORCH_TICKET of the live claim that `require_run`
   checked) is in the list: `Refused: the key profile <p> is kept for other tickets, so this ticket's helper cannot use
-  it. Ask the person to add this ticket to it.` (`data.refused` = `other_ticket`), checked before the agent-command gate.
+  it. Ask the person to add this ticket to it.` (`data.refused` = `other_ticket`), checked before the agent-command check.
   No `tickets` key: every helper as before; an empty list: no helper. A person or script caller is not limited.
   `orch secret add <name> --type token --ticket <id>` (person only, value on stdin) stores the key and makes or widens
   the profile `<name>` with env `<NAME>` (upper case, dashes as underscores), `tickets` holding the ticket and

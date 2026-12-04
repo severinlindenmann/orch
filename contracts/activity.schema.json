@@ -89,7 +89,7 @@
           "properties": {
             "via": { "const": "broker" }, "detail": { "type": "null" }, "used": { "type": "null" },
             "data": { "anyOf": [{ "required": ["action", "profile", "by"], "additionalProperties": false, "properties": {
-              "action": { "enum": ["profile.set", "profile.remove", "profile.get_enable", "profile.get_disable", "profile.agents_enable", "profile.agents_disable"] },
+              "action": { "enum": ["profile.set", "profile.remove", "profile.get_enable", "profile.get_disable", "profile.agents_enable", "profile.agents_disable", "profile.ticket_add", "profile.ticket_remove"] },
               "profile": { "$ref": "#/$defs/name" },
               "by": { "type": "string", "pattern": "^(human:.+|reset)$", "maxLength": 64, "description": "human:<name> from the proof, or reset (no proof)." }
             } }, {"type": "object", "required": ["cut"], "additionalProperties": false, "properties": {"cut": {"const": true}}}] }
