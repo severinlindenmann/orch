@@ -319,7 +319,7 @@ def test_with_no_workspace_the_own_service_makes_the_transcript(tmp_path, compan
     svc = FakeService()
     c = Companion(companion_exe, tmp_path / "home", svc.port, own=True)
     try:
-        d, t = c.wait(lambda t: t["state"] == "done", 90)
+        _d, t = c.wait(lambda t: t["state"] == "done", 90)
     finally:
         c.close()
         svc.stop()
@@ -353,7 +353,7 @@ def test_a_call_that_starts_during_record_now_is_not_recorded_on_its_own(tmp_pat
     script = "0 record\n1 com.microsoft.teams2 on\n4 answer yes\n7 stop\n12 com.microsoft.teams2 off\n"
     c = Companion(companion_exe, tmp_path / "home", svc.port, call=script, own=True)
     try:
-        d, t = c.wait(lambda t: t["state"] == "done", 90)
+        _d, t = c.wait(lambda t: t["state"] == "done", 90)
         time.sleep(3)
     finally:
         c.close()
@@ -372,7 +372,7 @@ def test_with_no_workspace_and_no_own_service_it_says_to_set_one_up(tmp_path, co
     for f in (tmp_path / "home" / "wanted").iterdir():
         f.unlink()
     try:
-        d, t = c.wait(lambda t: t["state"] == "waiting" and "Settings" in t.get("problem", ""), 60)
+        _d, t = c.wait(lambda t: t["state"] == "waiting" and "Settings" in t.get("problem", ""), 60)
     finally:
         c.close()
         svc.stop()
