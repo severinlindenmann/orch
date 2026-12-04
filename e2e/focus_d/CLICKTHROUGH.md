@@ -414,8 +414,8 @@ Must be seen:
 - Keys go to the helper only after a click into the screen (a small keyboard icon shows while typing).
 - A paste goes in at once as one block, without its last line end and without a question.
 - Selecting and copying works like on any page; Copy copies the selection or the screen.
-- While typing the screen follows the size of its pane.
-- It can only be reached from this computer (the bridge, ORCH-743).
+- The screen follows the size of its pane, also in watch only (ORCH-2461).
+- Only a signed-in person reaches it, from any computer (R4.1a).
 - The terminal fits its pane: no sideways scroll at any width, with the menu open or closed, also while the helper's screen is wider (it wraps at the pane, W-002).
 
 ## 23. Opening, zooming, pinning and splitting animate

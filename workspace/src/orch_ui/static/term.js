@@ -10,9 +10,9 @@
    server decides again (the workspace setting, so watch-only stays a setting, and the sign-in). Copy says what it
    copies: "Copy selection" or "Copy all". A paste goes in as one block without a question, and never presses Enter by
    itself (its last line ends are dropped). The helper's screen follows the size of its box (onSize):
-   while typing, and while watching too when typing is allowed and no other page types (ORCH-1758, owner: the last
-   page opened or resized sets the size). A screen of another size (another page set it, or typing is off in
-   Settings) is drawn with a smaller font so its whole width fits, but never under MIN_FONT (11 px, W-002: it was 8 px
+   while typing, and while watching too when no other page types (ORCH-1758, owner: the last page opened or resized
+   sets the size; ORCH-2461: also with typing off in Settings, a size is no key, so a watch-only screen does not wrap
+   at its pane). A screen of another size (another page set it, or the sign-in refused the size) is drawn with a smaller font so its whole width fits, but never under MIN_FONT (11 px, W-002: it was 8 px
    and unreadable in a 40 % panel); a plain terminal (your own) never under the page's 13 px. A screen that does not
    fit even then is drawn at the page font and wraps at the box's width (W-002 improve, owner: "it should fit to the
    screen it has"): the terminal is never wider than its pane and never scrolls sideways. The box size goes out again on a new stream (a reconnect: the
@@ -487,8 +487,8 @@
       if (p && p.cols > 0) wrapAt(p.cols);
     }
     /* the size: the helper's screen follows the box (sent once it stays the same for a moment) while typing, and
-       while watching when typing is allowed and no other page types (ORCH-1758) */
-    const sizer = () => typing || (live && allowed && canType && !taken && !sizeNo);
+       while watching when no other page types (ORCH-1758), typing allowed or not (ORCH-2461: watch only wrapped) */
+    const sizer = () => typing || (live && canType && !taken && !sizeNo);
     function measure(now) {
       if (!sizer() || !fit || typeof o.onSize !== 'function') return;
       clearTimeout(sizeTimer);
@@ -507,7 +507,7 @@
         Promise.resolve(o.onSize(z)).then(r => {
           if (!(r && r.ok === false) || sent !== sig) return;
           sent = '';  // a size that did not go is tried again; meanwhile it is drawn to fit
-          if (r.status === 403 && !typing) sizeNo = true;  // typing went off in Settings: no more sizes until a hello
+          if (r.status === 403 && !typing) sizeNo = true;  // refused (no sign-in): no more sizes until a hello
           fitWidth();
         });
       }, now ? 0 : 250);
