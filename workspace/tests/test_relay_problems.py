@@ -146,12 +146,24 @@ def test_report_command_adds_files(proj, run):
     assert code == 2 and "is not a file" in err
 
 
-def test_share_sends_the_whole_folder_once(proj, run, srv):
+@pytest.fixture
+def person(monkeypatch):
+    """The command is run by a person at a terminal (the test session itself may run under a helper)."""
+    monkeypatch.setattr(tickets, "_helper_tool", lambda: None)
+    monkeypatch.setattr(tickets, "attended", lambda: True)
+
+
+@pytest.fixture
+def helper(monkeypatch):
+    monkeypatch.setattr(tickets, "_helper_tool", lambda: "fake")
+
+
+def test_share_sends_the_whole_folder_once(proj, run, srv, person):
     made = make(proj, files=[("shot.png", b"\x89PNG")])
     ref = made["ref"]
-    code, out, err = run("relay", "problem", "share", ref, "--dry-run")
+    code, out, err = run("relay", "problem", "share", ref, "--dry-run", "--with-pictures")
     assert code == 0 and "Nothing was sent" in out and "1 added file" in out and not srv.problems
-    code, out, err = run("relay", "problem", "share", ref)
+    code, out, err = run("relay", "problem", "share", ref, "--with-pictures")
     assert code == 0, err
     assert f"Shared report {ref}" in out
     p = srv.problems[0]
@@ -246,7 +258,7 @@ def test_own_problem_without_its_report_here_is_fetched_but_marked_mine(proj, ru
 def test_pick_up_fetches_into_the_reports_folder(proj, run, srv, tmp_path):
     data = make(proj, files=[("shot.png", b"\x89PNG")])
     ref = data["ref"]
-    assert run("relay", "problem", "share", ref)[0] == 0
+    relay_problems.share(proj, ref, looked=True)
     pid = srv.problems[0]["id"]
     srv.problems[0]["from"] = "ws_other00001"  # shared by another workspace
     (Path(data["path"]) / "shared.json").unlink()
@@ -652,3 +664,93 @@ def test_a_report_shared_more_than_a_day_ago_does_not_hold_lines_back(proj, run,
     os.utime(Path(first["path"]) / relay_problems.SHARED, (old, old))
     assert run("relay", "problem", "share", second["ref"])[0] == 0
     assert "Sent before" not in srv.problems[1]["summary"]
+
+
+# ---------------------------------------------------------------- pictures nobody looked at (ORCH-3013)
+
+# A screenshot whose pixels show a live key: the bytes hold no text the secret check can read.
+SHOT = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
+
+
+def test_cannot_read_tells_pictures_and_packed_files_from_text():
+    cannot = relay_problems.cannot_read
+    assert cannot(SHOT) and cannot(b"\xff\xd8\xff\xe0JFIF") and cannot(b"GIF89a\x01\x00\x80")
+    assert cannot(b"PK\x03\x04\x14\x00") and cannot(b"%PDF-1.7\nplain") and cannot("ü".encode("utf-16"))
+    assert not cannot(b"") and not cannot("a log line\nGrüezi\n".encode()) and not cannot(b'{"a": 1}')
+
+
+def test_a_picture_nobody_looked_at_stays_here_and_the_rest_is_sent(proj, run, srv, helper):
+    """The leak: a screenshot with a live key in its pixels went to the relay because the secret check
+    reads bytes. Now the picture stays, the report still goes, and both sides are told."""
+    made = make(proj, files=[("Screenshot 06-44.png", SHOT), ("notes.txt", b"it froze at ten\n")])
+    ref = made["ref"]
+    code, out, _ = run("relay", "problem", "share", ref, "--dry-run")
+    assert code == 0 and "1 added file(s)" in out and "Screenshot 06-44.png" in out
+    assert "stays on this computer" in out and f"orch relay problem share {ref} --with-pictures" in out
+    code, out, err = run("relay", "problem", "share", ref)
+    assert code == 0, err
+    assert "1 added picture or file (Screenshot 06-44.png) stays on this computer" in out
+    p = srv.problems[0]
+    blob = srv.blobs[p["blob_id"]]
+    got = names(blob)
+    assert f"{ref}/attachments/notes.txt" in got and not any("Screenshot" in n for n in got)
+    assert SHOT not in blob and p["attachments"] == 1 and p["files"] == len(got)
+    said = "Stayed on the sender's computer: 1 added picture or file orch cannot read (Screenshot 06-44.png)"
+    assert said in p["summary"]
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:") as t:
+        assert said in t.extractfile(f"{ref}/SUMMARY.md").read().decode()
+    # the picture itself is still in the report here
+    assert (Path(made["path"]) / "attachments" / "Screenshot 06-44.png").read_bytes() == SHOT
+
+
+def test_a_person_who_looked_sends_the_pictures_too(proj, run, srv, person):
+    made = make(proj, files=[("shot.png", SHOT)])
+    ref = made["ref"]
+    code, out, err = run("relay", "problem", "share", ref, "--with-pictures")
+    assert code == 0, err
+    assert "stay" not in out
+    p = srv.problems[0]
+    assert f"{ref}/attachments/shot.png" in names(srv.blobs[p["blob_id"]]) and p["attachments"] == 1
+    assert "Stayed on the sender" not in p["summary"]
+
+
+def test_a_helper_cannot_say_it_looked_at_the_pictures(proj, run, srv, helper, monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    made = make(proj, files=[("shot.png", SHOT)])
+    code, _, err = run("relay", "problem", "share", made["ref"], "--with-pictures")
+    assert code == 2 and "Only a human can do this" in err
+    assert not srv.problems and not srv.blobs
+
+
+def test_report_command_keeps_a_picture_here_and_says_so(proj, run, srv, helper):
+    (proj / "shot.png").write_bytes(SHOT)
+    code, out, err = run("report", "problem", "the board froze", "--file", "shot.png")
+    assert code == 0, err
+    assert "Sent to the admin of" in out and "(shot.png) stays on this computer" in out
+    assert not any("shot.png" in n for n in names(srv.blobs[srv.problems[0]["blob_id"]]))
+    res = json.loads(run("report", "problem", "again", "--file", "shot.png", "--json")[1])
+    assert res["stayed"] == ["shot.png"] and res["shared"]["id"]
+
+
+def test_dashboard_report_sends_pictures_only_with_the_persons_tick(proj, srv):
+    code, out = _dash_report(proj, share=True, files=[("shot.png", SHOT)])
+    assert code == 200 and out["shared"]["to"] and out["stayed"] == ["shot.png"]
+    assert not any("shot.png" in n for n in names(srv.blobs[srv.problems[0]["blob_id"]]))
+    assert srv.problems[0]["attachments"] == 0
+    srv.problems.clear()
+    code, out = _dash_report(proj, share=True, looked=True, files=[("shot.png", SHOT)])
+    assert code == 200 and out["shared"]["to"] and "stayed" not in out
+    assert any(n.endswith("/attachments/shot.png") for n in names(srv.blobs[srv.problems[0]["blob_id"]]))
+    code, out = _dash_report(proj, share=True, looked="yes")
+    assert code == 400
+
+
+def test_a_text_file_is_still_read_and_a_secret_in_it_still_stops_the_send(proj, srv):
+    key = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    made = make(proj, files=[("notes.txt", f"token {key}\n".encode()), ("shot.png", SHOT)])
+    for looked in (False, True):
+        with pytest.raises(Refused, match="nothing was sent"):
+            relay_problems.share(proj, made["ref"], looked=looked)
+    assert not srv.problems and not srv.blobs
