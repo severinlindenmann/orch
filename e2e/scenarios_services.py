@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -21,6 +22,25 @@ def _answers(port: int) -> bool:
             return True
     except OSError:
         return False
+
+
+def _real_agents() -> set[str]:
+    """The SVC-1 jobs in the account's own LaunchAgents folder (macOS). The run's HOME is a temp folder, so the jobs
+    must land there. Until 20 Nov a restarted dashboard got the real HOME and left seven svc1-* jobs in the account's
+    folder (ORCH-2944, fixed by eb534efc9): this catches it coming back."""
+    if sys.platform != "darwin":
+        return set()
+    folder = _real_home() / "Library" / "LaunchAgents"
+    return {p.name for sid in IDS for p in folder.glob(f"ch.orch.svc.*.{sid}.plist")}
+
+
+def _drop_real_agents(names: set[str]) -> None:
+    """Take out the jobs this run wrongly wrote to the account's folder, by their exact names."""
+    folder = _real_home() / "Library" / "LaunchAgents"
+    for name in sorted(names):
+        label = name.removesuffix(".plist")
+        subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True, check=False)
+        (folder / name).unlink(missing_ok=True)
 
 
 def _rows(e, ws) -> dict:
@@ -47,6 +67,7 @@ def svc1(e):
         check((bus / "bus").exists(), "no user bus: turn on linger for the CI user first")
         linux = {"HOME": str(_real_home()), "XDG_RUNTIME_DIR": str(bus), "DBUS_SESSION_BUS_ADDRESS": f"unix:path={bus}/bus"}
     ws = e.ws("Services")
+    agents_before = _real_agents()
     # before the add-ons: `addon add dashboard` already starts the dashboard, and a dashboard started without the
     # user's bus says "the service manager of your account is not running" (orch start keeps it as it is)
     saved = {k: e.env.get(k) for k in linux}
@@ -97,4 +118,7 @@ def svc1(e):
             else:
                 e.env[k] = v
         time.sleep(0.5)
+        leaked = _real_agents() - agents_before
+        _drop_real_agents(leaked)
+    check(not leaked, f"jobs written to the account's own LaunchAgents, not the test HOME: {sorted(leaked)}")
     check(not _answers(port), "the web preview still answers after the clean-up")
