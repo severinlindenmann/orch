@@ -100,10 +100,11 @@ def gql_pr(
 
 
 class FakeGitHub:
-    """prread.fetch stand-in: {repo: [graphql pull requests]}; records each call."""
+    """prread.fetch stand-in: {repo: [graphql pull requests]}; records each call. `others`: repositories of other
+    projects, which this login can read but not change."""
 
-    def __init__(self, prs: dict, fail: dict | None = None):
-        self.prs, self.fail, self.calls = prs, fail or {}, []
+    def __init__(self, prs: dict, fail: dict | None = None, others=()):
+        self.prs, self.fail, self.calls, self.others = prs, fail or {}, [], set(others)
 
     def __call__(self, repo, numbers=None):
         self.calls.append((repo, list(numbers or [])))
@@ -112,4 +113,4 @@ class FakeGitHub:
         rows = [prstate.row(repo, p) for p in self.prs.get(repo, [])]
         open_ = [r for r in rows if r["state"] == "OPEN"]
         linked = {r["number"]: r for r in rows if r["number"] in (numbers or [])}
-        return {"open": open_, "linked": linked}
+        return {"open": open_, "linked": linked, "own": repo not in self.others}
