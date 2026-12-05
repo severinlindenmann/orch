@@ -47,6 +47,9 @@ fn every_list_is_replayed() {
         "fold",
         "read",
         "subscriber",
+        "seq_gate",
+        // the host's numbering (ORCH-3186) is the workspace's part (workspace/tests/test_onesend.py replays it)
+        "host_seq",
         // the owning workspace's re-check (ORCH-2833 S7, workspace) is not the relay's part; its ticket replays it
         "recheck",
     ];
@@ -194,5 +197,13 @@ fn subscriber_events() {
     // §12.7 (ORCH-2831 S5): the reduced event, or none
     for c in cases("subscriber") {
         assert_eq!(ms_sub_event(&c), c["event"], "{}", label(&c));
+    }
+}
+
+#[test]
+fn seq_next_to_the_envelope() {
+    // §3.4 (ORCH-3186): the chat host's `seq` rides outside the signed bytes; everything else is as signed
+    for c in cases("seq_gate") {
+        assert_eq!(ms_seq_gate(&c), c["result"], "{}", label(&c));
     }
 }

@@ -1107,9 +1107,9 @@ async fn whoami_and_refresh_always_say_the_relay_serves_fanout() {
     let t = start().await;
     let w = t.add_ws("Serves").await;
     let (s, me) = t.call(&w, "GET", "/v1/whoami", None).await;
-    assert_eq!((s, &me["serves"]), (200, &json!(["fanout"])));
+    assert_eq!((s, &me["serves"]), (200, &json!(["fanout", "seq"])));
     let (s, snap) = t.call(&w, "GET", "/v1/refresh", None).await;
-    assert_eq!((s, &snap["serves"]), (200, &json!(["fanout"])));
+    assert_eq!((s, &snap["serves"]), (200, &json!(["fanout", "seq"])));
     let (s, _) = t
         .admin_json("PUT", "/admin/api/fanout", Some(json!({"on": false})))
         .await;
@@ -1241,4 +1241,100 @@ async fn mobile_mode_routes_are_gone() {
     let (s, cards) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
     assert_eq!(s, 200);
     assert!(!cards.to_string().contains("mobile_mode"), "{cards}");
+}
+
+/// ORCH-3186: a workspace signs its note and puts the host's `seq` next to the envelope (§3.4). With signed
+/// messages only on, the relay takes it, the feed hands it out, the chat's last `seq` moves and the browser's
+/// read mark is accepted (it was `422`: the chat had no line that far). The number is never signed.
+#[tokio::test]
+async fn a_signed_note_carries_the_hosts_seq_and_its_read_mark_is_accepted() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let wk = SigningKey::from_bytes(&[23; 32]);
+    let pk = URL_SAFE_NO_PAD.encode(wk.verifying_key().as_bytes());
+    let (s, v) = t
+        .call(
+            &a,
+            "PUT",
+            "/v1/me/signing-key",
+            Some(json!({"alg": "ed25519", "public_key": pk})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            "/admin/api/signing-keys/settings",
+            Some(json!({"require_signed": true})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let browser = device(&t, &[&a], "browser", Some(2)).await;
+    let plain = |text: &str| v2(&a.id, "person", "message", "note", json!({"summary": text}));
+    let numbered = |m: &Value, seq: Value| {
+        let mut out = m.clone();
+        out["envelope"] = envelope(&wk, m);
+        out["seq"] = seq;
+        out
+    };
+    // before any numbered line the chat has no last seq: a mark is refused, as on the live relay before the fix
+    let first = plain("No number yet");
+    let mut unnumbered = first.clone();
+    unnumbered["envelope"] = envelope(&wk, &first);
+    assert_eq!(post(&t, &a, &unnumbered).await.0, 201);
+    let mark = |n: i64| read(&browser.id, &a.id, CONV, n, "human:x");
+    assert_eq!(dsend(&t, &browser, &mark(1)).await.0, 422);
+
+    let line = plain("test");
+    let sent = numbered(&line, json!(1));
+    let (s, v) = post(&t, &a, &sent).await;
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(post(&t, &a, &sent).await.1["duplicate"], true, "a retry");
+    let items = feed(&t, &browser, "").await;
+    let got: Vec<&Value> = items["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| &i["message"])
+        .collect();
+    assert_eq!(got[0]["id"], first["id"]);
+    assert!(
+        got[0].get("seq").is_none(),
+        "an item without seq still shows"
+    );
+    assert_eq!((&got[1]["id"], &got[1]["seq"]), (&line["id"], &json!(1)));
+    assert_eq!(got[1]["envelope"], sent["envelope"], "handed on unchanged");
+    // the read mark goes back: accepted up to the last seq, refused beyond it
+    let (s, v) = dsend(&t, &browser, &mark(1)).await;
+    assert_eq!((s, v["read_up_to"].as_i64()), (201, Some(1)), "{v}");
+    assert_eq!(dsend(&t, &browser, &mark(2)).await.0, 422);
+
+    // what is refused: a number out of range or of another type, a number inside the signed bytes, and any
+    // other change next to a good number
+    for bad in [json!(0), json!(2147483648i64), json!("2"), json!(1.5)] {
+        let (s, v) = post(&t, &a, &numbered(&plain("x"), bad.clone())).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (422, Some("bad_field")),
+            "{bad} {v}"
+        );
+    }
+    let mut inside = plain("x");
+    inside["seq"] = 2.into();
+    let mut m = inside.clone();
+    m["envelope"] = envelope(&wk, &inside);
+    let (s, v) = post(&t, &a, &m).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (422, Some("signed_mismatch")),
+        "{v}"
+    );
+    let mut changed = numbered(&plain("x"), json!(2));
+    changed["summary"] = "y".into();
+    let (s, v) = post(&t, &a, &changed).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (422, Some("signed_mismatch")),
+        "{v}"
+    );
 }

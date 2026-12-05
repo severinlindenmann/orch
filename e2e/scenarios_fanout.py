@@ -21,7 +21,9 @@ MSG-L  no legacy after the cut-over (S10, ORCH-2836): runs only once the relay s
 MSG-M  a message to another workspace shows Delivered, Read and Answered (linking the reply) on the sender's side,
        and the same for the reply on the other side (ORCH-3017)
 MSG-N  a workspace takes another workspace's orch.msg/2 with its envelope: a command and its state back, and the
-       fan-out copies of a group chat's item (the owner's states and the relay's own) (ORCH-2872)"""
+       fan-out copies of a group chat's item (the owner's states and the relay's own) (ORCH-2872)
+MSG-O  a note to a device carries the host's `seq`: the browser app counts it as new and its read mark goes back to
+       the workspace and the other devices (ORCH-3186)"""
 from __future__ import annotations
 
 import base64
@@ -107,6 +109,12 @@ class Device:
              "created_at": _now(), "kind": "message", "subtype": "answer", "reply_to": item["id"], "summary": label,
              "answer": {"option": option, "label": label, "client_id": str(uuid.uuid4())}}
         return self.write({k: v for k, v in m.items() if v is not None})
+
+    def read(self, to: str, chat: str, up_to: int):
+        """This device's read mark of a chat (§12.6): the reader is the sign-in, whatever the message says."""
+        return self.write({"schema": "orch.msg/2", "id": _mid(), "from": self.id, "to": to, "chat": chat,
+                           "created_at": _now(), "kind": "state", "subtype": "read",
+                           "state": {"reader": "human:" + self.id, "read_up_to": up_to, "at": _now()}})
 
 
 def accept_device(e, ws: str, dev_id: str) -> None:
@@ -855,3 +863,70 @@ def msg_n(e, f: Fan):
     return (f"Management's command in the new format: taken by Fernscout, its state ({back[-1]['state']['value']}) taken by Management; "
             f"group chat: {len(own)} owner state(s) with an envelope + {len(relays)} from the relay taken by Management; "
             f"nothing refused, nobody Not valid")
+
+
+# ---- MSG-O -----------------------------------------------------------------------------------------------------
+
+
+@fan_scenario("MSG-O")
+def msg_o(e, f: Fan):
+    """O. A note to a device is counted as new and marked read (ORCH-3186, message-standard.md §3.4). The helper
+    runs `orch relay send "<device>" "..."`: the workspace, as the host of its General chat, gives the line a `seq`
+    next to the envelope (never inside the signed bytes), the relay keeps it and the feed hands it out. The
+    browser app (phone width, the list showing) counts 1 new on the workspace's row; opening the chat sends its
+    read mark, which the relay takes (it was 422: the chat had no line that far) and hands to the person's other
+    device and to the workspace. Without a browser the phone stand-in sends the mark. A mark past the last line
+    is still refused."""
+    P, ids = f.P, f.ids
+    serves = net_read(e.ws(P) / ".orch/run/relay/serves.json").get("serves") or []
+    check("seq" in serves, f"the workspace did not read that the relay takes the host's seq: {serves}")
+    ph = f.phone("phone")
+    other = Device(e, [ids[P]], "MSG-O tablet")  # the person's second device: it gets the read mark
+    bid, link = f.invite_browser("browser")
+    try:
+        b = Browser(e, f.done, "count", link, ids[P])
+    except Skip:
+        b = None  # no Playwright here: the phone stand-in reads instead
+    if b:
+        b.step("signed_in", 120)  # a device sees what was stored since it paired (§12.2)
+    text = f"O1 the seed order is in {secrets.token_hex(3)}"
+    rc, out, err = e.orch(P, "relay", "send", ph.name, text, by="agent:e2e")
+    check(rc == 0, f"relay send to the device: {(err or out)[-300:]}")
+    got: list[dict] = []
+
+    def find():
+        got[:] = [m for m in ph.feed() if m.get("kind") == "message" and m.get("summary") == text]
+        return bool(got)
+
+    check(wait_for(find, 20, 0.5), f"the note is not in the phone's feed: {[m.get('summary') for m in ph.items][-5:]}")
+    item = got[-1]
+    seq, chat = item.get("seq"), item.get("chat")
+    check(item["to"] == "person" and isinstance(seq, int) and seq >= 1, f"the note has no seq in the feed: {item}")
+    env = item.get("envelope") or {}
+    said = json.loads(base64.urlsafe_b64decode(env["signed"] + "=" * (-len(env["signed"]) % 4))) if env.get("signed") else None
+    check(isinstance(said, dict) and "seq" not in said and said.get("id") == item["id"],
+          f"the note is not signed, or its seq is inside the signed bytes: {said}")
+    check(ph.read(ids[P], chat, seq + 1).status == 422, "a read mark past the last line was taken")
+    if b:
+        b.go("look")
+        counted = b.step("counted", 90)
+        check(counted.get("n") == "1", f"the browser app does not count the note as 1 new: {counted}")
+        b.step("read", 90)
+        b.step("done", 60)
+        b.stop()
+        reader = bid
+    else:
+        r = ph.read(ids[P], chat, seq)
+        check(r.status == 201, f"the phone's read mark was refused: {r}")
+        reader = ph.id
+
+    def mark_in(items: list[dict]) -> bool:
+        return any(m.get("kind") == "state" and m.get("subtype") == "read" and m.get("from") == reader and m.get("chat") == chat
+                   and (m.get("state") or {}).get("read_up_to") == seq for m in items)
+
+    check(wait_for(lambda: mark_in(other.feed()), 30, 0.5),
+          f"the read mark did not reach the other device: {[(m.get('subtype'), m.get('from')) for m in other.items][-6:]}")
+    check(wait_for(lambda: mark_in(f.inbox(P)), 15, 0.5), "the read mark did not go back to the workspace's inbox")
+    e.orch(P, "relay", "inbox")  # the workspace takes it without a failure (General has no dashboard mark to move)
+    return (f"note {item['id']} seq {seq} outside the signed bytes; {'browser app counted 1 new and' if b else 'phone stand-in'} "
+            f"marked it read; the mark reached the other device and the workspace; a mark past the last line is 422")

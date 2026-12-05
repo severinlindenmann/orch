@@ -3,6 +3,8 @@
 //   see   <ticket title> <question words> <option>   sign in, open the ticket by a click, the question card shows
 //   allow <command title> <command id>               sign in, wait for ctl/click, Allow once on the command card,
 //                                                    then wait for ctl/confirm and for the label without "· from the relay"
+//   count <workspace id>                             sign in at phone width (the list shows), wait for ctl/look, the
+//                                                    workspace's row counts 1 new; open it: the count goes (read mark)
 // Prints one JSON line per step ({step, ...}); a failed step prints {fail} and exits 1.
 const fs = require('fs');
 const path = require('path');
@@ -26,7 +28,9 @@ async function waitFile(name, ms) {
   const errors = [];
   let p;
   try {
-    p = await (await b.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+    // count: phone width, so the list shows and no chat is open (an open chat is read at once)
+    const view = mode === 'count' ? { width: 390, height: 844 } : { width: 1280, height: 800 };
+    p = await (await b.newContext({ viewport: view })).newPage();
     p.on('pageerror', (e) => errors.push(String(e)));
     const pictures = async (name) => {
       if (!shots) return;
@@ -35,7 +39,7 @@ async function waitFile(name, ms) {
         await p.waitForTimeout(300);
         await p.screenshot({ path: path.join(shots, `${name}-${w}.png`), fullPage: true });
       }
-      await p.setViewportSize({ width: 1280, height: 800 });
+      await p.setViewportSize(view);
     };
     await p.goto(link);
     await p.getByRole('button', { name: 'Sign in' }).click();
@@ -78,6 +82,19 @@ async function waitFile(name, ms) {
       }
       await pictures('msg-j-browser-owner');
       say({ step: 'confirmed', label });
+    } else if (mode === 'count') {
+      const [ws] = rest;
+      await waitFile('look', 180000);
+      const row = p.locator(`.b-row[data-open="${ws}"]`);
+      const count = row.locator('.count');
+      await count.waitFor({ timeout: 30000 });
+      say({ step: 'counted', n: (await count.innerText()).trim(), label: await count.getAttribute('aria-label') });
+      if (shots) await p.screenshot({ path: path.join(shots, 'msg-o-browser-new.png'), fullPage: true });
+      await row.click();
+      // the open chat is read: the app sends its read mark and the count goes once the relay took it
+      await p.waitForFunction((id) => !document.querySelector(`.b-row[data-open="${id}"] .count`), ws, { timeout: 30000 });
+      if (shots) await p.screenshot({ path: path.join(shots, 'msg-o-browser-read.png'), fullPage: true });
+      say({ step: 'read' });
     } else {
       throw new Error('unknown mode ' + mode);
     }

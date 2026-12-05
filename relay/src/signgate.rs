@@ -330,6 +330,8 @@ impl V2Check {
 /// it. Without one: refused while signed messages only is on (`missing_signature`), else the old path. With
 /// one: the signed bytes must verify with `me`'s registered key and say exactly the rest of `msg`, field for
 /// field and type for type (`signed_mismatch` otherwise); the caller then runs the v2 rules on `msg`.
+/// One field may ride next to the envelope: the chat host's `seq` (message-standard.md §3.4, ORCH-3186). It is
+/// never inside the signed bytes, must be a whole number in range (`bad_field`), and stays on `msg`.
 pub fn check_v2(c: &Connection, me: &str, msg: &mut Value) -> Res<V2Check> {
     let plain = V2Check {
         duplicate: false,
@@ -350,12 +352,22 @@ pub fn check_v2(c: &Connection, me: &str, msg: &mut Value) -> Res<V2Check> {
     if let Some(e) = read_err.into_inner() {
         return Err(e.into());
     }
+    let seq = crate::fanout::take_seq(msg).map_err(|_| {
+        sig_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "bad_field",
+            "`seq` must be a whole number from 1 to 2147483647.",
+        )
+    })?;
     if *msg != Value::Object(v.msg) {
         return Err(sig_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "signed_mismatch",
             "The message says something other than its signed bytes.",
         ));
+    }
+    if let Some(q) = seq {
+        msg["seq"] = q;
     }
     Ok(V2Check {
         duplicate: outcome == RelayOutcome::Duplicate,

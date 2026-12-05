@@ -15,7 +15,35 @@ const RUN: [&str; 3] = ["started", "finished", "failed"];
 
 /// What this relay serves beyond the base API (relay-api.md "What the relay serves"): §12 fan-out, sent in
 /// `GET /v1/whoami` and `GET /v1/refresh`. Always on since the cut-over (ORCH-2836): there is no switch.
-pub const SERVES: [&str; 1] = ["fanout"];
+/// `seq` (ORCH-3186): a signed message may carry the chat host's `seq` next to its envelope (§3.4).
+pub const SERVES: [&str; 2] = ["fanout", "seq"];
+
+/// The highest `seq` a chat host may give (§3.4).
+pub const SEQ_MAX: i64 = 2_147_483_647;
+
+/// §3.4 (ORCH-3186): take the chat host's `seq` off a message, so the rest can be held against the signed bytes.
+/// `Ok(None)`: it carries none. `Err`: it is not a whole number from 1 to [`SEQ_MAX`].
+pub fn take_seq(m: &mut Value) -> Result<Option<Value>, &'static str> {
+    let Some(q) = m.as_object_mut().and_then(|o| o.remove("seq")) else {
+        return Ok(None);
+    };
+    // a float (`7.0`), text or `true` is no number here: `as_i64` reads whole JSON numbers only
+    match q.as_i64().filter(|_| q.is_i64() || q.is_u64()) {
+        Some(n) if (1..=SEQ_MAX).contains(&n) => Ok(Some(q)),
+        _ => Err("bad_seq"),
+    }
+}
+
+/// The model of the relay's reading of a signed message's `seq` (vectors `seq_gate`): `sent` is the message
+/// without its envelope, `signed` what the signed bytes say.
+pub fn ms_seq_gate(c: &Value) -> &'static str {
+    let mut sent = c["sent"].clone();
+    match take_seq(&mut sent) {
+        Err(e) => e,
+        Ok(_) if sent == c["signed"] => "ok",
+        Ok(_) => "signed_mismatch",
+    }
+}
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
