@@ -43,7 +43,10 @@ class W:
             if p and not (self.bindir / tool).exists():
                 (self.bindir / tool).symlink_to(p)
         parts = ([str(extra_bin)] if extra_bin else []) + [str(e.bin), str(self.bindir)]
-        self.env = {"PATH": os.pathsep.join(parts), "GENERIC_AGENT_LOG": str(self.log), "ORCH_CMD": "orch", **(env or {})}
+        # ORCH_NO_PERSON_DIRS: the private PATH is all orch may look in. Without it orch also finds a Homebrew tmux
+        # or Codex in /opt/homebrew/bin on a developer's Mac, and "no tmux / no such tool" is not true (ORCH-3161).
+        self.env = {"PATH": os.pathsep.join(parts), "GENERIC_AGENT_LOG": str(self.log), "ORCH_CMD": "orch",
+                    "ORCH_NO_PERSON_DIRS": "1", **(env or {})}
         e.sh(["git", "init", "-q", "-b", "main"], cwd=self.root, env=self.env, check_rc=True)
         # registered now, so a failing scenario still kills the tmux server it started (socket = hash of the folder)
         self.tmux_sockets: list[str] = (
