@@ -1105,7 +1105,132 @@ def wa_show(
         "left_out": left_out,
         "uses": _wa_uses(p, c),
         "data_note": WA_NOTE,
+        **({} if who.helper else {"tickets": _keys(root, store.tickets_using(root, "messages", cid))}),
     }
+
+
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _real_day(v: str) -> bool:
+    """A day that is on the calendar (not 2026-02-30), written YYYY-MM-DD."""
+    try:
+        return bool(_DAY.fullmatch(v)) and dt.date.fromisoformat(v).isoformat() == v
+    except ValueError:
+        return False
+
+
+def _wa_label(name: str) -> str:
+    """The chat's name as a label in a file name and the data header: no comment end, no line breaks, no path."""
+    s = re.sub(r"[\x00-\x1f\x7f<>/\\:*?\"|]+", " ", name).replace("--", "-")
+    return " ".join(s.split())[:60].strip(" .-") or "chat"
+
+
+def _wa_said(m: dict) -> str:
+    if m["kind"] == "system":
+        return f"· {m['text']}"
+    text = m["text"] if m["kind"] == "text" else ("Attachment not brought in. " + m["text"]).strip()
+    return f"{m['who'] or '?'}: {text}"
+
+
+def _wa_markdown(c: dict, rows: list[dict], left_out: int) -> str:
+    """The messages as written on the phone, in one fenced block (nothing in a chat renders as Markdown)."""
+
+    def day(iso: str) -> str:
+        return f"{iso[8:10]}.{iso[5:7]}.{iso[2:4]}"
+
+    lines = [f"{day(m['when'])} {m['when'][11:16]}  {_wa_said(m)}" for m in rows]
+    text = "\n".join(lines)
+    runs = re.findall(r"`+", text)
+    fence = "`" * max(3, 1 + max((len(r) for r in runs), default=0))
+    first, last = rows[0]["when"][:10], rows[-1]["when"][:10]
+    head = [
+        f"<!-- {WA_NOTE} From Personal > Messages > WhatsApp: {_wa_label(c['name'])} -->",
+        "",
+        f"# WhatsApp: {_wa_label(c['name'])}",
+        "",
+        (
+            f"{len(rows)} message{'' if len(rows) == 1 else 's'} from {first} to {last}, from a chat export. "
+            "Times as written on the phone, without a time zone. Text only: attachments were not brought in."
+        ),
+    ]
+    if left_out:
+        head.append(
+            f"{left_out} message{' was' if left_out == 1 else 's were'} left out: "
+            f"{'it looks' if left_out == 1 else 'they look'} like a secret."
+        )
+    return "\n".join([*head, "", fence + "text", text, fence, ""])
+
+
+def _wa_part(
+    root: Path, who: Who, cid: str, since: str | None, until: str | None
+) -> tuple[dict, list[dict], int]:
+    """The messages of one chat on and between two written days, with what looks like a secret left out."""
+    p = _inbox_part(root, "messages")
+    try:
+        c = wa_mod.chat(root, cid)
+    except Refused:
+        if who.helper:
+            raise Refused(WA_CLOSED) from None
+        raise
+    if who.helper and not _wa_open(p, c):
+        raise Refused(WA_CLOSED)
+    for v, flag in ((since, "--since"), (until, "--until")):
+        if v is not None and not _real_day(v):
+            raise Refused(f"{flag} is a day, for example 2026-11-18.")
+    if since and until and since > until:
+        raise Refused("The first day is after the last day. Pick the days again.")
+    rows = wa_mod.messages(root, cid)
+    picked = [
+        i
+        for i, m in enumerate(rows)
+        if (not since or m["when"][:10] >= since) and (not until or m["when"][:10] <= until)
+    ]
+    if not picked:
+        raise Refused("There are no messages on these days. Pick other days.")
+    start, end = picked[0], picked[-1] + 1
+    bad = _wa_secret_rows(root, c, rows, start, end)  # may name the message just outside the days too
+    part = [rows[i] for i in range(start, end) if i not in bad]
+    if not part:
+        raise Refused("Every message on these days looks like a secret, so nothing is handed over.")
+    return c, part, (end - start) - len(part)
+
+
+def wa_use(
+    root: Path,
+    who: Who,
+    ticket: str,
+    cid: str,
+    since: str | None = None,
+    until: str | None = None,
+    preview: bool = False,
+) -> dict:
+    """Hand a WhatsApp chat, or the days of it picked, to a ticket as one file. The person always may; a helper
+    only to its own ticket and only a chat it may read (the Messages rule and this chat's switch)."""
+    if who.helper and ticket != who.ticket:
+        raise Refused("Helpers attach only to their own ticket. Put it on your ticket instead.")
+    c, part, left_out = _wa_part(root, who, cid, since, until)
+    out = {
+        "schema": "orch.personal.whatsapp.use/1",
+        "ticket": ticket,
+        "part": "messages",
+        "id": c["id"],
+        "title": c["name"],
+        "count": len(part),
+        "first": part[0]["when"][:10],
+        "last": part[-1]["when"][:10],
+        "left_out": left_out,
+    }
+    if preview:
+        return out
+    body = _wa_markdown(c, part, left_out)
+    _no_secret(root, body)  # the whole file once more, as it goes out
+    name = f"WhatsApp {_wa_label(c['name'])} {out['first']} to {out['last']}.md"
+    attached = _attach(root, ticket, name, body, who.by)
+    store.mark_used(root, ticket, "messages", c["id"], who.by, attached)
+    # what was done, never the chat's name or words
+    store.log(root, "messages", f"handed {len(part)} messages of a WhatsApp chat to a ticket", who.by, ticket)
+    return {**out, "schema": "orch.personal.used/1", "file": attached}
 
 
 def wa_import(
@@ -1532,9 +1657,22 @@ def calendar_answer(root: Path, who: Who, sid: str, accept: bool) -> dict:
 
 
 # --- Use in a ticket ----------------------------------------------------------------------------------------
-def use(root: Path, who: Who, ticket: str, part: str, ref: str) -> dict:
+def use(
+    root: Path,
+    who: Who,
+    ticket: str,
+    part: str,
+    ref: str,
+    since: str | None = None,
+    until: str | None = None,
+    preview: bool = False,
+) -> dict:
     if who.helper and ticket != who.ticket:
         raise Refused("Helpers attach only to their own ticket. Put it on your ticket instead.")
+    if part == "messages" and wa_mod.CHAT_ID.fullmatch(ref or ""):
+        return wa_use(root, who, ticket, ref, since, until, preview)
+    if since or until or preview:
+        raise Refused("Days and a preview work only for a WhatsApp chat.")
     if part == "meetings":
         return _use_meeting(root, who, ticket, ref)
     if part in store.INBOX_PARTS:

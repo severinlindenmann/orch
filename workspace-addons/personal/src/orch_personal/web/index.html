@@ -34,7 +34,17 @@
 <h2 id="use-title">Use in a ticket</h2>
 <p class="meta" id="use-what"></p>
 <p class="muted" id="use-allow">Helpers on that ticket can read this note. Nothing in your notes folder changes.</p>
-<fieldset class="stack-sm" id="use-tickets"><legend class="sr-only">Pick a ticket</legend></fieldset>
+<div class="stack-sm" id="use-range" hidden><p id="use-range-h"><strong>Which messages</strong></p>
+<div class="segmented" id="use-range-pick" role="radiogroup" aria-labelledby="use-range-h">
+<label><input class="sr-only" type="radio" name="use-range" value="all" checked>All</label>
+<label><input class="sr-only" type="radio" name="use-range" value="7">Last 7 days</label>
+<label><input class="sr-only" type="radio" name="use-range" value="30">Last 30 days</label>
+<label><input class="sr-only" type="radio" name="use-range" value="days">Pick days</label>
+</div>
+<div class="row" id="use-days" hidden><label class="field"><span>From</span><input class="input" type="date" id="use-since"></label><label class="field"><span>To</span><input class="input" type="date" id="use-until"></label></div>
+<p class="meta" id="use-preview" role="status"></p>
+</div>
+<div class="stack-sm" id="use-tickets" role="radiogroup" aria-label="Pick a ticket"></div>
 <div class="actions"><button class="btn ghost" type="button" id="use-cancel">Cancel</button><button class="btn primary" type="button" id="use-ok">Attach to ticket</button></div>
 </dialog>
 <dialog id="folder-dialog" class="dialog" aria-labelledby="folder-title">
