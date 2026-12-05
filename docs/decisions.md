@@ -192,6 +192,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its admin could read it) over sealing it for the phone. Ticket files, other workspaces and groups still never
   get the key; app links keep their token at home. An update to all phones is also read by the admin's
   subscribers, so it stays keyless and each paired phone gets a quiet note copy with the key (owner q2).
+  Kept on 2026-12-05 (ORCH-3187 q1) for the fanout path (ORCH-2833): the one item to `person` and its stored ticket
+  snapshot carry the key, since only the person's own devices read it.
 - 2026-11-30 (ORCH-2645 q2/q3, ORCH-2646): **a published app can get its own host name, and there it runs without the
   sandbox.** The owner chose a host name per app (first: Fernscout's travel app at travel.severin.io) over
   allow-same-origin on the shared origin. Only the server operator assigns one (`ORCH_PUBLISH_APP_HOSTS`, bound to app
