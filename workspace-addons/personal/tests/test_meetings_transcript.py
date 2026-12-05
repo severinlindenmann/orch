@@ -204,7 +204,7 @@ class Companion:
     """orch Companion headless with a fake call (yes at 3 s, call app off at 9 s) and fake audio; the wanted file
     is renewed every second as the workspace would, with the transcription service."""
 
-    def __init__(self, exe, home, port, others=None, call=YES_CALL, own=False):
+    def __init__(self, exe, home, port, others=None, call=YES_CALL, own=False, mic=False):
         self.home = home
         self.others = others or {}  # more workspaces that want calls: name -> service
         (home / "wanted").mkdir(parents=True)
@@ -226,6 +226,8 @@ class Companion:
             "ORCH_COMPANION_POLL_SECONDS": "0.1",
         }
         argv = [str(exe), "--headless", "--fake-input", str(fake), "--fake-audio"]
+        if mic:  # the real microphone path on a fake device; "<seconds> mic <hz>" lines switch it (ORCH-3031)
+            argv.append("--fake-mic")
         self.p = subprocess.Popen(argv, env=env)
         self.stop_renew = threading.Event()
         threading.Thread(target=self._renew_loop, daemon=True).start()
@@ -343,6 +345,70 @@ def test_record_now_records_an_in_person_meeting_with_no_call(tmp_path, companio
     assert info["app"] == "In person" and info["state"] == "done" and info["why"] == "you stopped it"
     assert {x["who"] for x in t["lines"]} == {"me"}  # no call sound: the room is on the microphone only
     assert svc.seen
+
+
+def _now(home):
+    try:
+        return json.loads((home / "now.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+@MAC
+def test_a_microphone_switch_during_a_recording_goes_on_with_the_new_microphone(tmp_path, companion_exe):
+    """ORCH-3031: the microphone changes 3 s into the recording (48 kHz -> 44.1 kHz device). The same recording
+    goes on, ends with the call as done, and the transcript has my words from after the switch too."""
+    svc = FakeService()
+    call = "0 com.microsoft.teams2 on\n3 answer yes\n6 mic 44100\n9 com.microsoft.teams2 off\n"
+    c = Companion(companion_exe, tmp_path / "home", svc.port, call=call, own=True, mic=True)
+    try:
+        d, t = c.wait(lambda t: t["state"] == "done", 90)
+        now = _now(c.home)
+    finally:
+        c.close()
+        svc.stop()
+    info = json.loads((d / "info.json").read_text())
+    assert info["state"] == "done" and info["why"] == "the call ended", info
+    assert len(list((c.home / "recordings").iterdir())) == 1  # one recording, not a second one after the switch
+    assert "problem" not in now, now
+    me = [x for x in t["lines"] if x["who"] == "me"]
+    assert me and all(x["text"] == "tone 440" for x in me), t["lines"]
+    assert max(x["end"] for x in me) >= 8, me  # the switch was about 3 s in: the new microphone is in it
+    assert info["seconds"] >= 10, info  # no long hole: about 14 s of call, all but the moment of the switch
+
+
+@MAC
+def test_a_microphone_that_is_gone_ends_the_recording_and_the_part_so_far_is_transcribed(tmp_path, companion_exe):
+    """ORCH-3031: the microphone is gone 4 s into the recording and does not come back while the call goes on.
+    The recording ends by itself (never left as "recording"), both tracks are ended, the part so far gets its
+    transcript, the person is told why, and the same call does not start a second recording."""
+    svc = FakeService()
+    call = "0 com.microsoft.teams2 on\n3 answer yes\n7 mic 0\n40 com.microsoft.teams2 off\n"
+    c = Companion(companion_exe, tmp_path / "home", svc.port, call=call, own=True, mic=True)
+    try:
+        d, t = c.wait(lambda t: t["state"] == "done", 90)
+        now = _now(c.home)
+        info = json.loads((d / "info.json").read_text())
+        read = subprocess.run(
+            [str(companion_exe), "--headless", "--read-recording", str(d)],
+            env={**os.environ, "ORCH_COMPANION_HOME": str(c.home), "ORCH_COMPANION_TEST_KEYS": str(c.keys)},
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+    finally:
+        c.close()
+        svc.stop()
+    assert now.get("state") == "call", now  # the call still runs: the recording ended on its own
+    assert info["state"] == "stopped" and info["why"] == "the microphone could not be recorded", info
+    assert info["ended"] and 2 <= info["seconds"] <= 8, info
+    assert now.get("problem") == "Recording stopped: the microphone could not be recorded", now
+    tracks = json.loads(read.stdout)
+    assert tracks["me"]["state"] == "complete" and tracks["others"]["state"] == "complete", tracks
+    assert {x["who"] for x in t["lines"]} == {"me", "others"} and "problem" not in t
+    assert all(x["text"] == ("tone 440" if x["who"] == "me" else "tone 660") for x in t["lines"]), t["lines"]
+    assert len(list((c.home / "recordings").iterdir())) == 1  # not started again in this call
 
 
 @MAC
