@@ -293,7 +293,7 @@ async function runCardWantTypingIn(id) {
   for (let i = 0; i < 25 && !window.LiveTerm.has(id); i++) await new Promise(r => setTimeout(r, 200));
   window.LiveTerm.want(id);
 }
-let runCardWantTyping = false;
+let runCardWantTyping = false;  // the card's typing switch was clicked while no terminal was open yet
 // Run in terminal on a card orch cannot run itself (ORCH-3197: a command it did not check, or a sign-in with no login
 // check): the workspace's plain terminal opens in the page's live layer with the command typed (pages/livechat.js
 // liveRunPlain), so the person sees it run and answers what it asks, from any browser they are signed in on. Typing
@@ -314,7 +314,7 @@ async function runCardTypeIn(cmd) {
   // a phone: the terminal takes the whole screen; Leave full screen (and Esc) goes back to the card
   if (typeof liveLayerPhone === 'function' && liveLayerPhone()) window.LiveLayer?.place?.('full');
   return {ok:true, terminal:r.id};
-}  // the card's typing switch was clicked while no terminal was open yet
+}
 // The plain terminal's session id (a sign-in card's terminal), from the page's sessions.
 const runCardTermId = q => (q?.run_login?.terminal) || array(state?.sessions).find(x => x?.kind === 'terminal')?.id || '';
 // "Turn on typing to sign in here" on a sign-in card (ORCH-865): the person's own click turns on typing in the plain
