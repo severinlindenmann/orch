@@ -1,8 +1,8 @@
 """One branch never runs the full CI twice at once (ORCH-3112).
 
-On 3 Dec a manual full run and the pull request run of one branch started within 5 s, about 30 jobs each, and 67 jobs
-waited for a machine. The two `concurrency` lines of ci.yml are worked out here for every kind of run, with a small
-reader for the GitHub expressions they use (&&, ||, !, ==, !=, >, format, startsWith).
+On 3 Dec a manual full run and the pull request run of one branch started within 5 s, about 30 jobs each,
+and 67 jobs waited for a machine. The two `concurrency` lines of ci.yml are worked out here for every kind of
+run, with a small reader for the GitHub expressions they use (&&, ||, !, ==, !=, >, format, startsWith).
 """
 
 import re
@@ -42,7 +42,8 @@ def run(event, *, branch="", action="", number=None, fork=False, attempt=1, run_
         ctx |= {"head_ref": branch, "ref": f"refs/pull/{number}/merge", "ref_type": "branch"}
         ctx["event"] = {"action": action, "pull_request": {"number": number, "head": head}}
     else:
-        ctx |= {"head_ref": "", "ref": f"refs/heads/{branch}", "ref_name": branch, "ref_type": "branch", "event": {}}
+        ctx |= {"head_ref": "", "ref": f"refs/heads/{branch}", "ref_name": branch, "ref_type": "branch"}
+        ctx["event"] = {}
     return "ci-" + str(_value(_expr("group"), ctx)), bool(_value(_expr("cancel-in-progress"), ctx))
 
 

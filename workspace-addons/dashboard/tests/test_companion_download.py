@@ -108,3 +108,19 @@ def test_the_small_file_first_and_the_api_list_once_a_week(monkeypatch):
     listed["rows"] = [rel("0.3.0")]  # the file was not updated, the list has a newer release
     assert update.companion_download(now=t + update.COMPANION_LIST_EVERY + 1)["version"] == "0.3.0"
     assert asked == [update.COMPANION_LATEST, update.COMPANION_RELEASES]
+
+
+def test_a_refused_orch_folder_still_gets_an_answer(monkeypatch):
+    """ORCH-3100: on our own Mac runner the job's orch folder lies outside the runner account's home, so orch
+    refuses it (ORCH_HOME_STRICT). The card then links the release list and GitHub is not asked; before, the
+    refusal ended the request with no answer at all (net::ERR_EMPTY_RESPONSE in page-smoke)."""
+    from orch import ghlook
+    from orch.errors import Refused
+
+    def refused():
+        raise Refused("ORCH_HOME is not a trusted folder")
+
+    monkeypatch.setattr(ghlook, "_home", refused)
+    calls = []
+    got = update.companion_download(fetch=lambda: calls.append(1) or [rel("0.1.1")], now=1000)
+    assert got == {"page": update.COMPANION_PAGE} and calls == []
