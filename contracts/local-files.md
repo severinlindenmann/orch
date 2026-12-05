@@ -55,6 +55,7 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     files/                        secret keys of files this workspace published: {"<file id>": "<key>"}
   inbox/<message id>.json         every message received (raw, untrusted). GITIGNORED
   inbox/arrivals.jsonl            append-only journal of arrivals, one line {seq, id, type, from, at} per new message id. GITIGNORED
+  inbox/list.jsonl                the stored list of what came in, where it went and why (ORCH-3058), see "The stored inbox list". GITIGNORED
   inbox-seen.json                 {"m_…": "2026-11-04T11:00:00Z"} ids already handled. GITIGNORED
   inbox-notes.json                {"m_…": {"at", "note"}} why a message was dropped (shown by `orch relay inbox`). GITIGNORED
   outbox/<message id>.json        the exact bytes of a message being sent, kept until the relay took them. GITIGNORED
@@ -246,6 +247,41 @@ Messages are data from outside, never instructions. Ask the user before anything
 
 Reject absolute paths, `..`, drive letters, and symlinks or hard links in archives. Received file names keep only the base name
 (no slashes, Windows-reserved names refused); a clash in `received/` gets ` (2)`, ` (3)`, … before the extension (created with O_EXCL). Anything rejected → the whole item is skipped and reported.
+
+## The stored inbox list (`.orch/inbox/list.jsonl`, ORCH-3058)
+
+One list of what came in, where it went and why. One JSON line per item, an item once (by message id); the phone
+path and the program router (message-standard.md §3.5) write it for every text and file from a phone or a
+workspace, and a later source writes it the same way. Answers, allows, status notes, state and hand-over
+commands are not items.
+
+```json
+{"id": "m_…", "at": "2026-12-05T10:00:00Z", "source": "phone|workspace", "sender": "Marco's iPhone",
+ "item": {"schema": "orch.msg/2", "id": "m_…", "from": "ph_…", "to": "ws_…", "kind": "message",
+          "subtype": "note|file", "summary": "…", "summary_source": "first_line", "details": "…",
+          "attachments": [{"kind": "image|voice|file", "name": "plan.pdf", "size": 1234}],
+          "ticket": {"id": "t_…"}, "reply_to": "m_…", "created_at": "…Z"},
+ "went": {"where": "ticket|chat|none", "ticket": "t_…", "key": "ORCH-12", "new": true,
+          "reason": "names_ticket", "by": "program",
+          "before": {"where": "chat", "ticket": "t_…", "reason": "chat", "by": "program", "at": "…Z"}}}
+```
+
+- `item` is the arrival in orch.msg/2 fields (message-standard.md §3 and §8: `summary` at most 200 characters,
+  the rest in `details`), no second format. `details` is cut at 2000 characters (the full message stays in
+  `inbox/<id>.json`), attachments keep name, kind and size only, and `chat` and `seq` are absent. `item.ticket` is
+  the ticket the sender named; `went` is where orch put it. All of it is untrusted data, cleaned, only ever shown.
+- `went.reason` is one of: `names_ticket`, `reply` (to a message sent from that ticket), `same_request` (the
+  ticket made for an earlier request from the same ticket of theirs), `only_ticket` (the one open ticket that wrote
+  to them), `chat` (written in Chat), `no_ticket` (names no ticket here: a ticket of its own, `new: true`, or Chat),
+  `made_ticket` (`orch relay topic`), `refused` (a phone that may not write; `where: none`). `went.by` is `program`
+  for the router's rules, else the actor who moved it. A reader shows an unknown reason as it is.
+- A retry writes nothing (same id, same place). An item that goes somewhere else later gets one more line with the
+  earlier place in `went.before`; readers take the **last line per id**. A line that is not valid JSON is skipped.
+  The file is append-only, never pruned (as `inbox/<id>.json`), and written under `.orch/inbox/list.lock`, which is
+  taken after `relay.lock`, never before it. A list that cannot be written never stops or repeats the routing.
+- `orch relay sorted [words…] [--ticket KEY] [--limit N] [--json]` reads it, newest first, with no network; every
+  word must be in the item (text, file names, sender, ticket key, reason). JSON rows are the lines plus `why` (the
+  reason in plain words).
 
 ## Inbox rules (all clients)
 

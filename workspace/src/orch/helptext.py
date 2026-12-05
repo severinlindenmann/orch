@@ -248,6 +248,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "relay done": ("orch relay done m_ab12",),
     "relay update-request": ("orch relay update-request m_ab12 --ticket ORCH-12",),
     "relay pickups": ("orch relay pickups", "orch relay pickups --waiting"),
+    "relay sorted": ("orch relay sorted", "orch relay sorted invoice --ticket ORCH-12"),
     "relay send": (
         'orch relay send Design "The report is ready"',
         "orch relay send Design --file report.pdf",

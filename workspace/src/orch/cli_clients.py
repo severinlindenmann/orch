@@ -228,6 +228,14 @@ def add_parsers(sub, common) -> None:
     x = rel.add_parser("inbox", parents=[common], help="pull new messages")
     x.add_argument("--wait", type=int, default=0, help="wait up to N seconds (max 30)")
     x.add_argument("--since", type=int, help="add-ons: list every arrival after this number (marks nothing)")
+    x = rel.add_parser(
+        "sorted",
+        parents=[common],
+        help="what came in, where it went and why; give words to search (no network)",
+    )
+    x.add_argument("words", nargs="*", help="only items with all these words")
+    x.add_argument("--ticket", help="only what went to this ticket")
+    x.add_argument("--limit", type=int, default=20, help="how many to show, newest first (default 20)")
     x = rel.add_parser("outbox", parents=[common], help="messages saved but not sent yet")
     x.add_argument("--resend", action="store_true", help="try to send them now")
     x = rel.add_parser(
@@ -1128,6 +1136,15 @@ def _run_relay(args, root: Path, out) -> None:
                 "Next: orch relay refresh"
             )
         out(args, data, "\n".join(shown) or "No new messages.")
+    elif sub == "sorted":
+        from orch import inboxlist
+
+        if args.limit < 1:
+            raise Refused("--limit must be 1 or more. Example: orch relay sorted --limit 50")
+        rows = inboxlist.find(root, " ".join(args.words), args.ticket, args.limit)
+        asked = bool(args.words or args.ticket)
+        empty = "Nothing in the list fits that." if asked else "Nothing has come in yet."
+        out(args, rows, "\n".join(inboxlist.line(root, r) for r in rows) or empty)
     elif sub == "done":
         r = relay.done(root, args.id)
         txt = "Marked as handled." if r["new"] else "That message was already handled."

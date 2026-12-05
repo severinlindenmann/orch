@@ -23,6 +23,7 @@ from orch import (
     diag,
     harness,
     history,
+    inboxlist,
     keystore,
     net,
     people,
@@ -3466,6 +3467,8 @@ def _phone_text(root: Path, msg: dict, final: bool = False) -> tuple[str, str]:
     try:
         who = _people_check(root, msg, "text")
     except people.PhoneRefused as e:
+        sender = _line(name_of(root, msg["from"]), 100) or _line(msg["from"], 100)
+        _listed_arrival(root, msg, "phone", sender, where="none", reason="refused")
         return f"refused: {e}", ""
     with people.acting(who):
         return _phone_text_checked(root, msg, final)
@@ -3486,16 +3489,22 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
     if tid is not None and _relay_ext(root, tid).get("message") != mid:
         # a re-run of a text that continued a ticket: only an ack that did not go out is still sent
         _ack_once(root, mid, frm, tid, general, "Got it")
+        if general:  # a line the first run could not write (a crash in between); one that is there stays
+            _listed_arrival(root, msg, "phone", who, where="chat", ticket=tid, reason="chat")
+        else:
+            _listed_arrival(root, msg, "phone", who, where="ticket", ticket=tid, reason="names_ticket")
         return f"added to {tid}", tid
     if tid is None and general:
         tid = tickets.ensure_general(root, by)
         _continue(root, tid, mid, who, by, body, True, final, frm=frm)
+        _listed_arrival(root, msg, "phone", who, where="chat", ticket=tid, reason="chat")
         _working_add(root, mid, frm, tid, True, "item")
         _ack_once(root, mid, frm, tid, True, "Got it")
         return "General conversation", tid
     if tid is None and msg.get("ticket") and _ticket_exists(root, msg["ticket"]):
         tid = msg["ticket"]
         _continue(root, tid, mid, who, by, body, False, final, frm=frm)
+        _listed_arrival(root, msg, "phone", who, where="ticket", ticket=tid, reason="names_ticket")
         _working_add(root, mid, frm, tid, False, "item")
         _ack_once(root, mid, frm, tid, False, "Got it")
         from orch import chat_groups
@@ -3533,6 +3542,7 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
         )
         _mark_described(root, mid)
         _working_add(root, mid, frm, tid, False, "run")
+    _listed_arrival(root, msg, "phone", who, where="ticket", ticket=tid, reason="no_ticket", new=True)
     _ack_once(root, mid, frm, tid, False, f"Got it: {tickets.load(root, tid)['title']}"[:300])
     return f"new ticket {tid}", tid
 
@@ -3575,6 +3585,10 @@ def topic(root: Path, mid: str, title: str, by: str) -> dict:
     st = _v3_state(root)
     st["acked"].append(mid)  # this ack names the ticket; the General "Got it" is not sent again
     _v3_save(root, st)
+    # the stored list follows: the item left Chat for this ticket, and who decided that
+    _listed_arrival(
+        root, msg, "phone", who, where="ticket", ticket=tid, reason="made_ticket", new=True, by=by
+    )
     ack = send_text(root, frm, f"Got it: {title}"[:300], tid, "ack", mid)
     return {"ticket": tid, "key": t.get("key"), "message": ack}
 
@@ -4821,8 +4835,18 @@ def _peer_target(root: Path, msg: dict, by: str) -> tuple[str, bool]:
 
 def _answered_ticket(root: Path, msg: dict) -> tuple[str, bool] | None:
     """_peer_target without the General fallback: None when the message reaches no ticket of ours."""
+    hit = _answered_why(root, msg)
+    return None if hit is None else hit[:2]
+
+
+def _answered_why(root: Path, msg: dict) -> tuple[str, bool, str] | None:
+    """(ticket, general, reason) for _answered_ticket: the reason is the rule that found the ticket, as a
+    code of inboxlist.REASONS (the stored list says why an item went where it went, ORCH-3058)."""
     frm = msg["from"]
-    for cand in (msg.get("ticket"), _sent_ticket(root, msg.get("reply_to"), frm)):
+    for cand, reason in (
+        (msg.get("ticket"), "names_ticket"),
+        (_sent_ticket(root, msg.get("reply_to"), frm), "reply"),
+    ):
         if not isinstance(cand, str) or not cand:
             continue
         try:
@@ -4830,18 +4854,27 @@ def _answered_ticket(root: Path, msg: dict) -> tuple[str, bool] | None:
         except (Refused, ValueError, OSError):
             continue
         if t.get("general") is True:
-            return t["id"], True
+            return t["id"], True, "chat" if reason == "names_ticket" else reason
         if t.get("status") != "dropped" and _linked_to(root, t, frm):
-            return t["id"], False
+            return t["id"], False, reason
     if topic := _open_topic(root, msg):
-        return topic, False
+        return topic, False, "same_request"
     # an answer (a reply link, or the sender's own ticket key) that reached none of ours: the one ticket
     # waiting on this workspace; a fresh message with neither stays in General (ORCH-1762)
     if msg.get("reply_to") or msg.get("ticket"):
         asked = _waiting_on(root, frm)
         if asked:
-            return asked, False
+            return asked, False, "only_ticket"
     return None
+
+
+def _listed_arrival(root: Path, msg: dict, source: str, sender: str, **went) -> None:
+    """One line in the stored list of what came in (inboxlist, ORCH-3058). The list is a record of a routing
+    that already happened: a list that cannot be written is logged and never stops or repeats the routing."""
+    try:
+        inboxlist.record(root, msg, source=source, sender=sender, **went)
+    except (Refused, OSError, ValueError, KeyError, TypeError) as e:
+        diag.log("relay.inbox_list_failed", root=root, id=str(msg.get("id")), note=type(e).__name__)
 
 
 def _open_topic(root: Path, msg: dict) -> str | None:
@@ -4954,11 +4987,12 @@ def _route_peer_text(root: Path, msg: dict) -> tuple[str, str]:
     words = clean_untrusted(str(body.get("text") or ""), PEER_TEXT_MAX)
     hold: str | None = None
     new = False
-    hit = _answered_ticket(root, msg)
+    hit = _answered_why(root, msg)
     if hit is not None:
-        tid, general = hit
+        tid, general, reason = hit
         hold = None if general else _waiting_request(root, tid)  # still waits for the person's OK
     else:  # ORCH-2575: a new request gets a ticket of its own, never the Chat ticket
+        reason = "no_ticket"
         try:
             tid, hold = _request_ticket(root, msg, who, words, by)
             general, new = False, True
@@ -5044,6 +5078,16 @@ def _route_peer_text(root: Path, msg: dict) -> tuple[str, str]:
         # a task we handed over: its result came back, or its helper there could not start
         with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
             _note_task_state(root, msg, "result" if kind == "result" else "failed")
+    _listed_arrival(
+        root,
+        msg,
+        "workspace",
+        who,
+        where="chat" if general else "ticket",
+        ticket=tid,
+        reason=reason,
+        new=new,
+    )
     if general:
         note = "picked up in Chat"
     elif new:

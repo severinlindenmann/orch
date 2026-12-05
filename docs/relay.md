@@ -100,6 +100,11 @@ from them, or we sent them a message about it),
 else to the ticket of the message it answers, as queued input framed as outside data, and records it in
 `.orch/run/relay/pickups.json`; the automation host starts one helper run per ticket and records the run on each
 message (`orch relay pickups`). Status updates and group copies are not passed on.
+Every text and file that comes in from a phone or a workspace is kept once in one list, `.orch/inbox/list.jsonl`
+(ORCH-3058): what it is (in the orch.msg/2 fields), who sent it, where orch put it, why, and when. The phone path
+and the program router write it; `orch relay sorted [words] [--ticket KEY] [--limit N] [--json]` reads it, newest
+first, with no network ("where did my file go"). An item made into a ticket later (`orch relay topic`) gets a new
+line that names the earlier place.
 A message that reaches no ticket here is a new request (ORCH-2575): core makes a ticket of its own for it ("From
 <workspace>: <first words>"), never the Chat ticket. When the person lets that workspace give tasks here (an Always
 answer on one of its tasks) the helper starts by itself; else the ticket carries one card (kind `relay:request`,

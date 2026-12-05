@@ -592,6 +592,11 @@ HINTS = {
         else "carry on; orch updates at the next quiet moment and replies to the sender by itself"
     ),
     "relay pickups": "orch relay inbox",
+    "relay sorted": lambda d, a: (
+        "open where one went: orch ticket show <ticket>; fewer lines: orch relay sorted <words>"
+        if d
+        else "orch relay inbox  (pulls what is new)"
+    ),
     "relay outbox": lambda d, a: (
         "orch relay outbox --resend  (try the waiting messages now)"
         if isinstance(d, dict) and d.get("waiting")
