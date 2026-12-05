@@ -1,6 +1,7 @@
 """Run the real update command against a temporary filesystem, a folder standing in for GitHub and a mocked service."""
 import fcntl
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -222,6 +223,23 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(server.bin.read_text(), server.old)
         self.assertEqual(server.log('systemctl'), '')
         self.assertFalse(Path(f'{server.bin}.previous').exists())
+
+    @unittest.skipIf(os.geteuid() == 0, 'root writes into any folder')
+    def test_check_by_a_user_answers_when_the_note_folder_is_roots(self):
+        # found on orch-edge (ORCH-3049 c6): the folder belongs to root, and a user's --check died on chmod
+        server = Server(self)
+        folder = server.state.parent.parent  # var/lib: the user can neither make nor change the note folder
+        folder.chmod(0o555)
+        self.addCleanup(folder.chmod, 0o755)
+        server.release()
+        newer = server.run('--check', FAKE_UID='1000')
+        server.release(version='0.1.0', commit='11111111')
+        same = server.run('--check', FAKE_UID='1000')
+        for result, answer in ((newer, '0.2.0 is available'), (same, 'is the newest version')):
+            self.assertEqual((result.returncode, result.stderr), (0, ''))
+            self.assertIn(answer, result.stdout)
+        self.assertEqual(list(folder.iterdir()), [])
+        self.assertEqual(server.bin.read_text(), server.old)
 
     def test_same_or_older_version_is_never_installed(self):
         for version in ('0.1.0', '0.0.9'):
