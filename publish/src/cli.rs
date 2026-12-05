@@ -8,6 +8,16 @@ use std::path::{Path, PathBuf};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The commit the release build was made from (`ORCH_RELEASE`), `dev` for a local build.
+pub fn commit() -> &'static str {
+    option_env!("ORCH_RELEASE").unwrap_or("dev")
+}
+
+/// `orch-publish 0.2.0 (1a2b3c4d)`: the update command compares this line with the published version.
+pub fn version_text() -> String {
+    format!("orch-publish {} ({})", VERSION, commit())
+}
+
 pub const HELP: &str = "\
 orch-publish: the orch publish server (private file links and small apps).
 

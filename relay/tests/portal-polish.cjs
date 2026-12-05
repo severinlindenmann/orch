@@ -36,6 +36,10 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   assert.deepEqual([...d.querySelectorAll('#nav a')].map(a=>a.hash),['#overview','#messages','#problems','#groups','#rules','#phones','#config','#webhooks','#subscribers','#signatures']);
   assert.equal(d.querySelectorAll('#nav hr').length,2);
  });
+ await go('overview');
+ check('ORCH-3049 running version in the sidebar; a newer one shows the line to run, never a button that installs',()=>{
+  assert.equal(d.querySelector('#ver').textContent,'Version 0.2.0');const n=d.querySelector('#update-note');assert.match(n.textContent,/Version 0\.3\.0 is available/);
+  assert.equal(n.querySelector('pre').textContent,'sudo /opt/orch/bin/orch-server-update relay');assert.deepEqual([...n.querySelectorAll('button')].map(b=>b.textContent),['Copy'])});
  await go('problems');
  check('P-009 whole report is a link with its state inside the text column',()=>{
   const row=d.querySelector('[data-problem]');assert.equal(row.tagName,'A');assert.ok(row.classList.contains('row-link'));assert.ok(row.querySelector('.grow .meta .chip'),'state chip sits in the grey line');assert.equal(row.querySelector('button'),null);
@@ -149,6 +153,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  check('P-004 absent address leaves peer link hidden',()=>assert.equal(d.querySelector('#other-portal').hidden,true));
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
+ check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));
  console.log(`${passed} targeted DOM checks passed (no visual assertions).`);
  }finally{dom.window.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

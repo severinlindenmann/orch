@@ -13,6 +13,7 @@
   let value=null,status=200;
   if(options.has('error'))return {status:503,ok:false,json:async()=>({})};
   if(method==='GET'&&['/workspaces','/files','/apps'].includes(p))value={items:state[p.slice(1)],next:null};
+  else if(method==='GET'&&p==='/version')value=state.version||{version:'0.2.0',commit:'1a2b3c4d',latest:'0.3.0',newer:true,checked_at:1796400000,command:'sudo /opt/orch/bin/orch-server-update publish'};
   else if(method==='PATCH'&&p.startsWith('/workspaces/')){value=state.workspaces.find(w=>w.id===p.split('/').pop());if(value)Object.assign(value,body)}
   else if(method==='POST'&&p.includes('/profile/')){const w=state.workspaces.find(w=>w.id===p.split('/')[2]);if(w?.pending){if(p.endsWith('/approve'))Object.assign(w,{description:w.pending.description,tags:w.pending.tags});w.pending=null;value={}}}
   else if(method==='DELETE'&&p.startsWith('/files/')){state.files=state.files.filter(f=>f.id!==p.split('/').pop());state.workspaces[0].files=state.files.length;value={}}
