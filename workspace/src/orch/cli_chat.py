@@ -1,11 +1,12 @@
-"""`orch chat status|days|day|say`: the Chat of this workspace (contracts/chat-groups.md section 1)."""
+"""`orch chat status|days|day|say|sorted`: the Chat of this workspace (contracts/chat-groups.md section 1)."""
 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
-from orch import chat, history, nextstep, runs_live, ticketchats, tickets
+from orch import chat, history, inbox_sorted, nextstep, runs_live, ticketchats, tickets
 from orch.errors import Refused
 
 
@@ -46,6 +47,13 @@ def add_parsers(sub, common) -> None:
     x = s.add_parser("read", parents=[common], help="mark a ticket chat as read up to now")
     x.add_argument("id", help="a ticket, or a workspace (ws_...) for the conversation with it")
     x.add_argument("--reader", help="who read it (default: you)")
+    x = s.add_parser("sorted", parents=[common], help="what came in, where it went and why (search)")
+    x.add_argument("words", nargs="?", default="", help="words to find (summary, sender, ticket, file name)")
+    x.add_argument("--from", dest="sender", default="", help="only from this sender (id or part of its name)")
+    x.add_argument("--ticket", default="", help="only what went to this ticket (key or id; chat for Chat)")
+    x.add_argument("--source", default="", choices=["", *inbox_sorted.SOURCES], help="only from this source")
+    x.add_argument("--since", default="", metavar="YYYY-MM-DD", help="only what came in on or after this day")
+    x.add_argument("--limit", type=int, default=20, help="at most this many (default 20; 0 = all)")
     _add_dm_parsers(s, common)
 
 
@@ -83,6 +91,8 @@ def dispatch(args, root: Path) -> bool:
         tid = tickets.resolve_cli(root, args.id, json_output=args.json)
         d = ticketchats.mark_read(root, tid, args.reader)
         _out(args, d, f"{d['key']}: read.")
+    elif args.sub == "sorted":
+        _sorted(args, root)
     elif args.sub == "make-ticket":
         # the phone path calls chat.make_ticket in this process with the relay-authenticated sender instead
         # (relay._apply_proposal_answer).
@@ -131,6 +141,33 @@ def dispatch(args, root: Path) -> bool:
     else:
         return _dispatch_dm(args, root)
     return True
+
+
+def _sorted(args, root: Path) -> None:
+    """ORCH-3058: search the one stored list of what came in (inbox_sorted)."""
+    if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
+        raise Refused(f"'{args.since}' is not a day. Use e.g. --since 2026-12-01.")
+    if args.limit < 0:
+        raise Refused("--limit is a count: 0 for all, or a number like 20.")
+    found = inbox_sorted.search(
+        root,
+        args.words,
+        sender=args.sender,
+        ticket=args.ticket,
+        source=args.source,
+        since=args.since,
+        limit=args.limit or None,
+    )
+    filtered = any((args.words, args.sender, args.ticket, args.source, args.since))
+    if found:
+        text = "\n".join(inbox_sorted.line(e) for e in found)
+        if args.limit and len(found) == args.limit:
+            text += f"\nShowing the newest {args.limit}. All of them: orch chat sorted --limit 0"
+    elif filtered:
+        text = "Nothing came in that fits."
+    else:
+        text = "Nothing came in yet. Texts and files that reach this workspace show here."
+    _out(args, found, text)
 
 
 def _chat_row(r: dict) -> str:
