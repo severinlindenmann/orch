@@ -26,8 +26,10 @@ concurrency:
 jobs:
   upload:
     if: github.repository == 'severinlindenmann/orch'
-    # always GitHub's Mac, never a self-hosted runner: the job holds the App Store Connect key
-    runs-on: macos-latest
+    # always GitHub's Mac, never a self-hosted runner: the job holds the App Store Connect key.
+    # ORCH-3184: GitHub's Xcode 27 image (label xcode-27, arm64, Xcode 27.0-27.2); macos-latest (macOS 26) has Xcode 26.x
+    # only, and App Store Connect needs the iOS 27 SDK.
+    runs-on: xcode-27
     # archive and upload ~15-25 min, then testflight_asc.py waits up to ~40 min for Apple's processing
     timeout-minutes: 80
     steps:
@@ -36,8 +38,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-uv
       - name: Use Xcode 27 or later
-        # ORCH-2960: macos-latest defaults to an older Xcode (26.5 built 2.0.0, Apple warned ITMS-90725); from April 2027
-        # App Store Connect takes only builds made with the iOS 27 SDK. Pick the newest installed Xcode 27+.
+        # ORCH-2960: Xcode 26.5 built 2.0.0 (Apple warned ITMS-90725); from April 2027 App Store Connect takes only builds
+        # made with the iOS 27 SDK. Pick the newest installed Xcode 27+ (the image default may be an older minor).
         run: |
           set -eu
           x=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sed -n 's|^/Applications/Xcode_\([0-9][0-9]*\)\(\.[0-9.]*\)\{0,1\}\.app$|\1 &|p' \

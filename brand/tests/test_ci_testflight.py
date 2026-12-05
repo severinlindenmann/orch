@@ -46,7 +46,8 @@ def test_triggers_are_manual_and_mobile_release_tags_only():
 def test_least_rights_and_a_github_hosted_mac():
     assert re.search(r"^permissions:\n  contents: read\n(?!  \S)", WF, re.MULTILINE)
     assert WF.count("permissions:") == 1  # no job widens it
-    assert re.search(r"^    runs-on: macos-latest$", WF, re.MULTILINE)
+    # ORCH-3184: GitHub's hosted Xcode 27 image; macos-latest has Xcode 26.x only
+    assert re.search(r"^    runs-on: xcode-27$", WF, re.MULTILINE)
     assert "self-hosted" not in WF.split("runs-on:", 1)[1].split("\n", 1)[0]
     assert re.search(r"^    timeout-minutes: \d+$", WF, re.MULTILINE)
     assert "persist-credentials: false" in WF
