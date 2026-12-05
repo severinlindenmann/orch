@@ -352,7 +352,19 @@ def _act(root: Path, op: str, args: dict):
         ):
             raise Refused("That ticket is not there any more. Reload the page and pick another.")
         part = args.get("part") if args.get("part") in ("meetings", *INBOX) else "notes"
-        return api.use(root, who, ticket, part, _s(args, "id"))
+        days = [args.get(k) for k in ("since", "until")]
+        if any(d is not None and not isinstance(d, str) for d in days):
+            raise Refused("Something is missing in that click. Reload the page and try again.")
+        return api.use(
+            root,
+            who,
+            ticket,
+            part,
+            _s(args, "id"),
+            days[0] or None,
+            days[1] or None,
+            args.get("preview") is True,
+        )
     if op in ("inbox_source", "inbox_add_source", "inbox_throw_away"):
         part = args.get("part")
         if part not in INBOX:
