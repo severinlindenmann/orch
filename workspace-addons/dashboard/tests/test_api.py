@@ -787,6 +787,29 @@ def test_event_and_ref_routes_enforce_origin_and_host_without_a_listener(ws):
             assert sent[0][0] == expected
 
 
+def test_a_ticket_page_link_on_a_remote_address_without_sign_in_goes_to_the_sign_in(ws):
+    """ORCH-3164: a ticket page opened as a tab on another address has no sign-in cookie. It is sent to the
+    dashboard's own sign-in (which returns to the ticket), not left on a terminal hint. A frame keeps the 401."""
+    from orch_dashboard.server import Handler
+
+    path = "/view/t_8sp3ol/k/0e0fe39337575a47/artifacts/travel-budget/c.html"
+    for extra, code, where in [
+        ({"Sec-Fetch-Dest": "document"}, 302, "/#ticket/t_8sp3ol"),
+        ({"Accept": "text/html,*/*"}, 302, "/#ticket/t_8sp3ol"),
+        ({"Sec-Fetch-Dest": "iframe"}, 401, None),
+        ({}, 401, None),
+    ]:
+        handler = object.__new__(Handler)
+        handler.path, handler.root = path, ws
+        handler.headers = {"Host": "ws-personal.internal.example.io", **extra}
+        sent = []
+        handler._send = lambda *args, sent=sent, **kw: sent.append(args)
+        handler.do_GET()
+        assert sent[0][0] == code
+        if where:
+            assert sent[0][3]["Location"] == where
+
+
 def test_event_handler_flushes_initial_and_changed_revision_without_a_listener(ws):
     import threading
     from types import SimpleNamespace
