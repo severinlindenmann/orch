@@ -109,6 +109,9 @@ REQUIRED_FALLBACK = ["gate"]
 # opens one "later" ticket (quarantine_red).
 QUARANTINE_WORKFLOW = "quarantine"
 QUARANTINE_FILE = ghmerge.QUARANTINE_FILE  # the Merge click tells its checks by this file as well
+# in the name of the manual run an orch repeat starts at a nightly's time (devexpert.NIGHTLY, ORCH-3132)
+NIGHTLY_TITLE = "(nightly)"
+
 QUARANTINE_WORDS = "Quarantined CI checks are red (later)"
 # A job GitHub stopped at its timeout-minutes (the check run's annotation) whose log has no failed test runs
 # once more per release before the release is blocked or closed (ORCH-1050).
@@ -549,6 +552,16 @@ def parse_known(items: list[str] | None) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- the world (every read and write outside)
+
+
+def is_orch_nightly(r: dict) -> bool:
+    """A manual run that an orch repeat started as a workflow's nightly (its name ends in "(nightly)")."""
+    return r.get("event") == "workflow_dispatch" and NIGHTLY_TITLE in str(r.get("displayTitle") or "")
+
+
+def as_nightly(r: dict) -> dict:
+    """The run, read as a schedule run when orch started it as the nightly; any other run as it is."""
+    return {**r, "event": "schedule"} if is_orch_nightly(r) else r
 
 
 class World:
@@ -1112,11 +1125,27 @@ class World:
 
     def runs(self, workflow: str, event: str, branch: str = "develop") -> list[dict]:
         """Runs of one event only: merge bursts push the nightly run far down an unfiltered list. `branch` is
-        develop, or the release's test branch for the runs the keeper dispatched (ORCH-1475)."""
+        develop, or the release's test branch for the runs the keeper dispatched (ORCH-1475). A manual run
+        named "(nightly)" is the nightly an orch repeat starts in place of GitHub's late cron (ORCH-2792,
+        ORCH-3132): it counts as a schedule run, never as a manual one."""
         if self.sim is not None:
             return [
-                r for r in self.sim.get("runs", {}).get(workflow, []) if r.get("headBranch", branch) == branch
+                as_nightly(r)
+                for r in self.sim.get("runs", {}).get(workflow, [])
+                if r.get("headBranch", branch) == branch
             ]
+        if event == "schedule":
+            return self._runs(
+                workflow, "schedule", branch
+            ) + [  # 30: other manual runs never hide the nightly
+                as_nightly(r)
+                for r in self._runs(workflow, "workflow_dispatch", branch, 30)
+                if is_orch_nightly(r)
+            ]
+        rows = self._runs(workflow, event, branch)
+        return [r for r in rows if not is_orch_nightly(r)] if event == "workflow_dispatch" else rows
+
+    def _runs(self, workflow: str, event: str, branch: str, limit: int = 10) -> list[dict]:
         return (
             self._gh_json(
                 [
@@ -1131,9 +1160,9 @@ class World:
                     "--event",
                     event,
                     "--limit",
-                    "10",
+                    str(limit),
                     "--json",
-                    "databaseId,headSha,event,status,conclusion,createdAt,url,attempt",
+                    "databaseId,headSha,event,status,conclusion,createdAt,url,attempt,displayTitle",
                 ]
             )
             or []

@@ -5,9 +5,11 @@ name: w2w-phone
 # nightly, never on a pull request: it builds the relay and the app (about 25 minutes on GitHub's macOS machines).
 # On a branch: gh workflow run e2e.yml --ref <branch> -f scenario=MSG-PHONE. Flows A-G without the app run in the
 # e2e workflow (scenarios MSG-A to MSG-G) and on every pull request that touches the relay path (e2e-w2w.yml).
-# When GitHub drops the nightly, a push to develop starts it as "w2w-phone (catch-up)" (scripts/ci_catch_up.py,
-# ORCH-2869).
-run-name: ${{ inputs.catch_up && 'w2w-phone (catch-up)' || github.workflow }}
+# The nightly has no cron (ORCH-3139 in ORCH-3132, like e2e in ORCH-2792): GitHub fired the 03:47 UTC one 7-9 h late,
+# so an orch repeat starts it as "w2w-phone (nightly)" (`-f nightly=true`) at 04:47 Zurich time (03:47 UTC in
+# winter). When that computer was off for 26 h, a push to develop starts it as "w2w-phone (catch-up)"
+# (scripts/ci_catch_up.py, ORCH-2869).
+run-name: ${{ inputs.nightly && 'w2w-phone (nightly)' || inputs.catch_up && 'w2w-phone (catch-up)' || github.workflow }}
 on:
   workflow_dispatch:
     inputs:
@@ -15,8 +17,10 @@ on:
         description: "started by scripts/ci_catch_up.py for a nightly GitHub dropped (read like the nightly)"
         type: boolean
         default: false
-  schedule:
-    - cron: "47 3 * * *"
+      nightly:
+        description: "the nightly, started by an orch repeat (ORCH-3132)"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
