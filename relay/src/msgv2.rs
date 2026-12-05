@@ -1410,10 +1410,10 @@ pub fn push_form(m: &Value) -> Option<Value> {
         q["ticket"] = t.into();
         q["key"] = m["ticket"]["key"].clone();
     }
-    // ORCH-3183: the phone shows a push's words only when the workspace's signature over them checks out
-    // (ORCH-1296). The signed bytes are the whole message, so the envelope rides along only when the message
-    // holds nothing the push may not carry (§4.6: never details or links); `phone::add_signed` still drops it
-    // above the APNs size. Without it the phone shows "New message from <workspace>" and the tap opens the chat.
+    // ORCH-3183: the phone shows a push's words only when the workspace's envelope over them checks out
+    // (ORCH-1296). The envelope covers the whole message, so it rides along only when the message holds
+    // nothing the push may not carry (§4.6: never details or links); the size check in `phone.rs` still drops
+    // it above the APNs limit. Without it the phone shows "New message from <workspace>"; the tap opens the chat.
     if m["envelope"].is_object() && summary_alone(m) {
         q["envelope"] = m["envelope"].clone();
     }
