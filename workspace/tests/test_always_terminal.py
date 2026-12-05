@@ -58,12 +58,14 @@ def test_a_test_run_can_empty_the_folders_outside_path(tmp_path, monkeypatch):
     tool = brew / "zz-agent-tool"
     tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     tool.chmod(0o755)
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    short = tmp_path / "short"  # a PATH with no tmux in it on any computer (/usr/bin has one on CI's Linux)
+    short.mkdir()
+    monkeypatch.setenv("PATH", str(short))
     monkeypatch.setattr(runs_live.shutil, "which", lambda n, *a, **k: None)
     monkeypatch.setattr(runs_live, "TMUX_DIRS", (str(brew),))
     monkeypatch.setattr(launchenv, "TMUX_DIRS", (str(brew),))
     monkeypatch.setattr(adapters, "TOOL_DIRS", (str(brew),))
-    env = {"PATH": "/usr/bin:/bin"}
+    env = {"PATH": str(short)}
     monkeypatch.delenv("ORCH_NO_PERSON_DIRS", raising=False)
     assert runs_live.tmux_bin() == str(exe)
     assert launchenv.with_tmux(env)["PATH"].endswith(str(brew))
