@@ -197,6 +197,16 @@ def _order(cands: list[dict], wanted: str | None) -> tuple[str, bool]:
     return "dmy", False
 
 
+def _half_quote(who: str) -> bool:
+    """A grey line with a colon inside a quoted name (Tom changed the subject to “Trip: Rome”) is no person
+    speaking: the part before the colon opens a quote it does not close."""
+    if who.count('"') % 2:
+        return True
+    if "„" in who:
+        return who.count("„") > who.count("“") + who.count("”")
+    return who.count("“") > who.count("”") or who.count("«") > who.count("»")
+
+
 def _kind(style: str, who: str, text: str) -> tuple[str, str]:
     """(kind, text): a message, an attachment that was not brought in (its caption kept) or a small grey line."""
     first, _, rest = text.partition("\n")
@@ -260,6 +270,8 @@ def parse(text: str, filename: str = "", dates: str | None = None) -> dict:
             continue
         body = "\n".join(c["lines"]).rstrip("\n")
         m = _WHO.fullmatch(body)
+        if m and ((style == "iphone" and body[:1] == "\u200e") or _half_quote(m.group(1))):
+            m = None  # a grey line that happens to hold a colon, not a person speaking
         who = _clean(m.group(1), 80).lstrip("~ ") if m else ""
         said = (m.group(2) or "") if m else body
         kind, said = _kind(style, who, said)

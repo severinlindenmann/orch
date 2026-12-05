@@ -494,3 +494,28 @@ def test_a_secret_split_over_two_messages_is_left_out_whatever_part_is_asked(
     wa.set_helpers(ws, r["id"], True)
     code, d = jrun(cli, "messages", "show", r["id"], "--since", "2026-11-19")
     assert code == 0 and [m["text"] for m in d["messages"]] == ["Danke!"] and d["total"] == 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[18.11.26, 10:21:03] Lea: hi\n[18.11.26, 10:23:09] ‎Tom changed the subject to “Trip: Rome”",
+        '18.11.26, 10:21 - Lea: hi\n18.11.26, 10:22 - Tom changed the group name to "Trip: Rome"',
+        "18.11.26, 10:21 - Lea: hi\n18.11.26, 10:22 - Tom hat den Betreff zu „Reise: Rom“ geändert",
+    ],
+)
+def test_a_grey_line_with_a_colon_in_a_quoted_name_is_no_person(wa, text):
+    got = wa.parse(text)
+    assert got["people"] == ["Lea"]
+    last = got["messages"][-1]
+    assert last["kind"] == "system" and last["who"] == "" and "Rom" in last["text"]
+
+
+def test_a_name_with_a_closed_quote_still_speaks(wa):
+    got = wa.parse('18.11.26, 10:21 - Tom "T" Miller: hi: there')
+    assert got["messages"][0] == {
+        "when": "2026-11-18T10:21:00",
+        "who": 'Tom "T" Miller',
+        "text": "hi: there",
+        "kind": "text",
+    }
