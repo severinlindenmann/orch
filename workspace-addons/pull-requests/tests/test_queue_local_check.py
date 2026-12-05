@@ -396,7 +396,7 @@ def test_a_difference_names_what_github_failed(ws, capsys, monkeypatch):
     assert rows[0].endswith(
         "(the local check passed in 60s); GitHub: light FAILURE, workspace / test (windows-latest, 14/20) FAILURE"
     )
-    assert rows[1].endswith("; GitHub: " + "x" * (localcheck.GITHUB_SAID - 1) + "…")
+    assert rows[1].endswith("; GitHub: " + "x" * localcheck.GITHUB_SAID + " ...")
     assert rows[2].endswith("(the local check failed in 60s: e2e smoke)")  # GitHub was green: nothing to name
     assert rows[3].endswith("local green ()")  # an old row without GitHub's line
     assert localcheck.summary(ws)["shadow"]["different"][0]["github_line"] == said

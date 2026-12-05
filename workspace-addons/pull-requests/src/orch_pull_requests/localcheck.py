@@ -441,7 +441,7 @@ def _github_said(r: dict) -> str:
     if r.get("github") != RED or not said:
         return ""
     said = said.split("NOT green: ", 1)[-1]
-    return "; GitHub: " + (said if len(said) <= GITHUB_SAID else said[: GITHUB_SAID - 1].rstrip() + "…")
+    return "; GitHub: " + (said if len(said) <= GITHUB_SAID else said[:GITHUB_SAID].rstrip() + " ...")
 
 
 def _round(x: float | None) -> float | None:
