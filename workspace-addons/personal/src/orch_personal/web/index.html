@@ -47,9 +47,15 @@
 <dialog id="delete-dialog" class="dialog" aria-labelledby="delete-title">
 <h2 id="delete-title">Delete this meeting from Personal?</h2>
 <p class="meta" id="delete-what"></p>
-<p class="muted">Its transcript, summary and next steps leave Personal. Tickets already made stay. Your recorder on this computer still has it; delete it there too if you want it gone.</p>
+<p class="muted" id="delete-more">Its transcript, summary and next steps leave Personal. Tickets already made stay. Your recorder on this computer still has it; delete it there too if you want it gone.</p>
 <div class="actions"><button class="btn ghost" type="button" id="delete-cancel">Cancel</button><button class="btn danger" type="button" id="delete-ok">Delete</button></div>
 </dialog>
+<dialog id="dates-dialog" class="dialog" aria-labelledby="dates-title">
+<h2 id="dates-title">Which day is it?</h2>
+<p class="muted">This export does not show whether the day or the month comes first. orch asks once for this chat.</p>
+<div class="actions"><button class="btn ghost" type="button" id="dates-cancel">Cancel</button><button class="btn outline" type="button" id="dates-dmy"></button><button class="btn outline" type="button" id="dates-mdy"></button></div>
+</dialog>
+<input id="wa-file" type="file" accept=".txt,.zip,text/plain,application/zip" hidden aria-label="A chat export from WhatsApp">
 <dialog id="service-dialog" class="dialog" aria-labelledby="service-title">
 <h2 id="service-title">Transcription service</h2>
 <p class="muted">The key is kept on this computer and never shown again.</p>
