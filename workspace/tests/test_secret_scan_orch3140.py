@@ -21,6 +21,10 @@ GLUED = [
     f"password: ${{ABC}}'{RAND} for root",
     f"db_password: $DB'{RAND} on the box",
     f"secret: $S'{RAND[:6]} is the new one",
+    f"password: %ABC%'{RAND} for root",
+    f'password: <token>"{RAND} for root',
+    f"password: {{token}}'{RAND} for root",
+    f"password: $ABC's{RAND} for root",
     # a chain of references is judged piece by piece: a value inside one of them is still a value
     'token: "{' + RAND + '}-{id}" is it',
     'token: "<' + RAND + '>-<id>" is it',
@@ -47,6 +51,8 @@ REFERENCES = [
     "password: '$PASSWORD' is read at start",
     'password: "$PASSWORD", then go',
     "password: $PASSWORD's value is in the vault",
+    "password: <password>'s hash is kept, never the word",
+    'body = f"password={pw}".encode()',
     'curl -H "password: $ABC" works',
     "password: $ABC works on staging now",
     # only references, with a mark between them

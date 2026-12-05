@@ -650,8 +650,8 @@ def _value_shape(value: str) -> bool:
     if _NESTED_KEY.match(v):
         return False
     r = _REF.match(v)
-    if r is not None and v.startswith("$") and _GLUED.match(v, r.end()) is not None:
-        r = None  # $NAME'x9Kq...: the quote does not end it, the shell joins what follows to it (ORCH-3140)
+    if r is not None and _GLUED.match(v, r.end()) is not None:
+        r = None  # $NAME'x9Kq..., <token>"x9Kq...: the quote does not end it, a word is joined (ORCH-3140)
     if r is not None and (r.end() == len(v) or v[r.end()].isspace() or v[r.end()] in ",;\"'`)"):
         return not _names_a_value(r.group(0))  # also the end of the string it is in: -H "X-Key: $API_KEY"
     if (a := _AUTH_SCHEME.match(v)) is not None and a.end() < len(v):
