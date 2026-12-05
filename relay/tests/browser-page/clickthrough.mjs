@@ -301,6 +301,7 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   await kc.getByRole('button', { name: 'Allow once' }).waitFor();
   must(await kc.getByText('Run the switch-over test on Friday.').isVisible() && await kc.getByText('Spending money always asks you.').isVisible(), 'command card shows the full task and the money line');
   await kc.locator('.x-more > summary').click();
+  await kc.locator('.x-more-pop .btn').first().waitFor();
   const scopes = await kc.locator('.x-more-pop .btn').allInnerTexts();
   must(scopes.length === 2 && /in this chat$/.test(scopes[0]) && /anywhere in Orch Dev$/.test(scopes[1]), 'More… names each Always scope: ' + scopes.join(' | '));
   // Management is not on this browser's list: the relay's from_name still names who asks (ORCH-2854)
