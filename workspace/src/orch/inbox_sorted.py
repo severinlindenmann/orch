@@ -318,7 +318,8 @@ def line(e: dict) -> str:
     files = e.get("files") or []
     n = len(files)
     extra = f" (+{n} file{'s' if n != 1 else ''})" if files and e.get("type") != "file" else ""
-    moved = f", decided {len(e.get('earlier') or []) + 1} times" if e.get("earlier") else ""
+    n_moved = len(e.get("earlier") or [])
+    moved = f", moved {n_moved} time{'s' if n_moved != 1 else ''}" if n_moved else ""
     when = e["came_at"][:16].replace("T", " ")
     return (
         f"{when}  {e.get('source', '?')}  {who}: {e.get('summary', '')}{extra}\n"
