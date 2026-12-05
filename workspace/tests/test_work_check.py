@@ -252,7 +252,9 @@ def test_git_is_never_taken_from_the_project_or_a_relative_path_entry(ws, monkey
     path = os.pathsep.join([str(ws / "tools"), "bin", "", ".", str(ws), os.path.dirname(real)])
     monkeypatch.setenv("PATH", path)
     monkeypatch.chdir(ws)
-    assert os.path.normcase(safegit.git_exe(ws)) == os.path.normcase(real)  # Windows: git.EXE vs git.exe
+    # Windows: git.EXE vs git.exe, and the launcher Git\cmd\git.exe is swapped for the real git (ORCH-3072)
+    want = safegit._direct_git(real, frozenset())
+    assert os.path.normcase(safegit.git_exe(ws)) == os.path.normcase(want)
     _edit(ws)
     assert workcheck.check(ws)["remind"] is True
     assert not (ws / "planted.txt").exists()
