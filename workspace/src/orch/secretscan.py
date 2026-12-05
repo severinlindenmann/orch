@@ -843,6 +843,33 @@ def _open_quote(before: str, sep: str) -> str | None:
     return None
 
 
+_JOINED = re.compile(r"\s*+\+\s*+(?=[\"'`])")  # `+` and the next literal: "" + "x"
+# pending, expired, missing: one plain lower-case word. 16 letters or five consonants in a row are no word a
+# program names a state with: an app password is 16 lower-case letters, a random run has no vowels to speak of
+_STATE_WORD = re.compile(r"(?![a-z]*[^aeiouy]{5})[a-z]{2,15}+")
+
+
+def _compared(value: str) -> list[str]:
+    """The literals a name is compared with: the first one of the expression, each one joined to it with `+`
+    (`== "" + "x"`, ORCH-2720: an empty first literal hid the rest), and the whole they make."""
+    m = _QUOTED.search(value)
+    if m is None:
+        return []
+    out = []
+    while m is not None:
+        out.append(m.group(2))
+        end = m.end() + (1 if value[m.end() : m.end() + 1] == m.group(1) else 0)
+        j = _JOINED.match(value, end)
+        m = _QUOTED.match(value, j.end()) if j is not None else None
+    return out if len(out) == 1 else [*out, "".join(out)]
+
+
+def _state_word(c: str, name: str) -> bool:
+    """A token compared with one plain lower-case word (`token === 'pending'`, `== "expired"`, ORCH-2720): a
+    state the program names, no token is one. After a password word it stays a value (`password == "x"`)."""
+    return not _password_name(name) and _STATE_WORD.fullmatch(c) is not None
+
+
 def _literal(
     value: str, typed: bool = True, *, name: str = "", test: bool = False, lenient: bool = False
 ) -> bool:
@@ -857,7 +884,8 @@ def _literal(
         if value.lstrip().startswith("="):  # e.key === 'ArrowRight', authStep == 'code': a comparison
             # after a password or token name the compared literal is judged as an assigned one (ORCH-2597)
             return _strong_name(name) and any(
-                c.strip() and _secret_text(c, name, test) for c in _strings(value)[:1]
+                c.strip() and not _state_word(c, name) and _secret_text(c, name, test)
+                for c in _compared(value)
             )
     again = {"name": name, "test": test, "lenient": lenient}
     if typed and (m := _TYPED_VALUE.match(value)) is not None and _literal(value[m.end() :], False, **again):

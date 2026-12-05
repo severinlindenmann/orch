@@ -31,6 +31,18 @@ FETCH_WORDS = (
 STILL_OLD = "orch is still the old version"
 
 
+def _copy_if_there(src, dst):
+    # A running orch (the dashboard) writes into the tool folder while it is copied: Python saves compiled
+    # files under a temporary name and renames them, so a file listed a moment ago can be gone (ORCH-2720).
+    # A file that left is no part of the copy; any other error still stops the update.
+    try:
+        return _shutil.copy2(src, dst)
+    except FileNotFoundError:
+        if _os.path.lexists(src):
+            raise
+        return dst
+
+
 def backup_tool(env, bins):
     # A copy of the tool environment and its bin entries, beside it; None when there is nothing to keep.
     env = str(env)
@@ -40,7 +52,7 @@ def backup_tool(env, bins):
     for old in (bak, bak + "-bin"):
         if _os.path.lexists(old):
             _shutil.rmtree(old, ignore_errors=True)
-    _shutil.copytree(env, bak, symlinks=True)
+    _shutil.copytree(env, bak, symlinks=True, copy_function=_copy_if_there)
     _os.makedirs(bak + "-bin")
     kept = []
     for i, b in enumerate(bins or []):
