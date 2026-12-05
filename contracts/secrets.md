@@ -231,7 +231,10 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   (`api_key: <17 random characters, a brace inside> works on staging now` is refused). ORCH-2571: a first word that reads like a generated password (10 or more
   characters, three or more kinds of symbol, letters and digits that change case or kind at random, no plain word
   or number inside) is a value after every label, so `token: <16 generated characters> from the vault` is refused;
-  a value written right after an empty pair of quotes is judged as the value it is. Comments are read by the
+  a value written right after an empty pair of quotes is judged as the value it is. ORCH-3140: a reference (`$NAME`, `<token>`)
+  with a quote and a word right after it (`password: $ABC'<random>`) is no reference, the shell joins the two; a
+  text made only of references with a mark between them (`f"{prefix}-{id}"`, `${HOST}:${PORT}`) names values,
+  each reference judged as it would be alone. Comments are read by the
   same rule, so one that names keys passes. ORCH-2518: `$(command)`, `$name`, `{token}`, an angle placeholder with
   more in it (`<base64(user:password)>`; not a random-looking word in brackets) and a cut example (`eyJ...`) are
   references or placeholders too; a `${X:-default}` whose default is letters only with a test word in it (`gps-test`,
