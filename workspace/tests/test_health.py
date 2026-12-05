@@ -600,6 +600,7 @@ def _tool_settings(monkeypatch, doc='{"userID": "u", "projects": {"/other": {"al
     from orch import home as orch_home
 
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setenv("USERPROFILE" if os.name == "nt" else "HOME", str(orch_home.account_home()))
     f = orch_home.account_home() / ".claude.json"
     if doc is not None:
         f.write_text(doc, encoding="utf-8")
@@ -772,3 +773,17 @@ def test_a_local_tool_that_fails_cannot_be_reached_and_is_never_a_login_to_renew
     rows, _ = _rows(proj, monkeypatch, [needs])
     assert rows["pw"]["state"] == "renew"  # the tool itself asked for a sign-in
     assert "sign in to pw" in rows["pw"]["how"]
+
+
+def test_the_mark_goes_where_the_tool_reads_it_not_into_the_account_home(proj, monkeypatch, tmp_path):
+    """A run with its own home (a test, a fresh install check) marks that home's settings: the tool started
+    with that home reads them there, and the account's real settings stay untouched (ORCH-3154)."""
+    real = _tool_settings(monkeypatch)
+    before = real.read_text(encoding="utf-8")
+    own = tmp_path / "own-home"
+    own.mkdir()
+    (own / ".claude.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("USERPROFILE" if os.name == "nt" else "HOME", str(own))
+    assert health.trust_folder(tmp_path, TRUST) is True
+    assert _mark(own / ".claude.json", Path(os.path.realpath(tmp_path)).as_posix()) is True
+    assert real.read_text(encoding="utf-8") == before

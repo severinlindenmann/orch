@@ -627,7 +627,11 @@ def trust_folder(folder: Path, spec: dict | None) -> bool:
             return False
         from orch import home as orch_home
 
-        base = os.environ.get(str(spec.get("home_env") or "")) or str(orch_home.account_home())
+        # the tool finds its settings through its process's home ($HOME, on Windows USERPROFILE, as Node's
+        # os.homedir does), passed on unchanged by the check: the mark goes into the file the tool reads, and
+        # a run with its own home never writes the account's real settings; the account home only without one
+        own = os.environ.get("USERPROFILE" if os.name == "nt" else "HOME")
+        base = os.environ.get(str(spec.get("home_env") or "")) or own or str(orch_home.account_home())
         # the tool's own spelling of a folder: forward slashes (Windows too), composed characters
         name = unicodedata.normalize("NFC", os.path.realpath(folder)).replace("\\", "/")
         keys = [name if k == "{folder}" else k for k in spec["path"]]
