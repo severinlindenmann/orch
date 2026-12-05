@@ -223,6 +223,9 @@ strangers a separate apps domain on the Public Suffix List is the later fix.
 
 ## Sandbox (`ORCH_PUBLISH_SANDBOX`)
 - unset: plain child process (development and tests). `systemd`: one transient unit per app (static, python, node).
+- Stopping an app (stop, redeploy, delete, sleep): it gets 5 s to end on SIGTERM, then it is killed (unit
+  `TimeoutStopSec=5`, `docker stop -t 5`); a stop command that hangs longer than 15 s is followed by a kill
+  (`systemctl kill --signal=SIGKILL`, `docker kill`), so `orch publish stop` always answers (ORCH-3189).
 - `container`: one container per app on the Kiri engine, driven with the `docker` CLI against
   `ORCH_PUBLISH_ENGINE_SOCKET` (default `/run/kiri/docker.sock`; CLI path `ORCH_PUBLISH_DOCKER`, default `docker`).
   Per app: its own network (`orch-net-…`, one /28 from 10.213.0.0/16, never removed), port published on 127.0.0.1 only, 128 MB, 0.5 CPU, 64 processes, read-only root,
