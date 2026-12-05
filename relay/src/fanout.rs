@@ -15,7 +15,8 @@ const RUN: [&str; 3] = ["started", "finished", "failed"];
 
 /// What this relay serves beyond the base API (relay-api.md "What the relay serves"): §12 fan-out, sent in
 /// `GET /v1/whoami` and `GET /v1/refresh`. Always on since the cut-over (ORCH-2836): there is no switch.
-pub const SERVES: [&str; 1] = ["fanout"];
+/// `chat_seq` (ORCH-3186, §12.11): an item to `person` may carry the host's `seq` on top of its signed bytes.
+pub const SERVES: [&str; 2] = ["fanout", "chat_seq"];
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
@@ -116,6 +117,49 @@ pub fn ms_cutover(m: &Value) -> &'static str {
         return "ok";
     }
     "refused_target"
+}
+
+/// The largest whole number every JSON reader keeps exactly (§12.11).
+pub const SEQ_MAX: i64 = (1 << 53) - 1;
+
+/// §12.11 (ORCH-3186): the `seq` a host gives its next item in one chat: the last one it gave plus one, in a ticket
+/// chat never below the ticket's chat lines at send time (§6.3). `c`: `{last, lines}`. The workspace numbers; the
+/// relay only replays the rule.
+pub fn ms_next_seq(c: &Value) -> i64 {
+    (c["last"].as_i64().unwrap_or(0) + 1).max(c["lines"].as_i64().unwrap_or(0))
+}
+
+/// §12.11 (ORCH-3186): may the relay take a workspace item's `seq` on top of its signed bytes? `c`: `{message`: the
+/// item as posted without `envelope`, `signed`: the signed bytes read, `host`: the chat's host or null`}`. The item
+/// equal to its signed bytes is the old rule ("ok"). Otherwise only `seq` may come on top, on a message, request or
+/// command to `person` (or to the chat, from its host), a whole number from 1 to 2^53-1.
+pub fn ms_host_seq(c: &Value) -> &'static str {
+    let (m, sg) = (&c["message"], &c["signed"]);
+    if m == sg {
+        return "ok";
+    }
+    let (Some(mo), Some(so)) = (m.as_object(), sg.as_object()) else {
+        return "refused_signed_mismatch";
+    };
+    let mut rest = mo.clone();
+    let Some(seq) = rest.remove("seq") else {
+        return "refused_signed_mismatch";
+    };
+    if so.contains_key("seq") || &rest != so {
+        return "refused_signed_mismatch";
+    }
+    if !seq.as_i64().is_some_and(|n| (1..=SEQ_MAX).contains(&n)) {
+        return "refused_bad_seq";
+    }
+    if !["message", "request", "command"].contains(&s(m, "kind")) {
+        return "refused_seq_on_state";
+    }
+    let to = s(m, "to");
+    let host = c["host"].as_str();
+    if to == "person" || (to == s(m, "chat") && host.is_some() && host == m["from"].as_str()) {
+        return "ok";
+    }
+    "refused_not_host"
 }
 
 /// §12.3, §12.9: a sender's `via` or `relay` is refused before anything else, then the cut-over rules.
