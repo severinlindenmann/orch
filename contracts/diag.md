@@ -63,6 +63,7 @@ the key values the hider guards).
 - Per source: at most 1200 events per minute per process and 60 MB per day; above that events are dropped.
 - A dropped event is counted, never an error for the caller. The next line that can be written is first a
   `diag.dropped` event (`lvl` `warn`, `kv` = `count` and `n_<reason>`: `source_events source_bytes hider_off write no_folder invalid error`).
+  Each dropped event has one reason: an event over the day's 60 MB is `source_bytes`, never also `write`.
 
 ## Trace (W3C `traceparent`)
 
@@ -145,7 +146,8 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
   refusal), `relay_refused` (the relay answered and said no to 3 sends or more: what was refused and its own words),
   `relay_unhandled` (a text or file from another workspace saved
   over an hour ago that nothing handled or passed on to a ticket; group copies and phones are left out), `clock_skew`,
-  `disk_low`, `diag_dropped` (a problem only for drops in the last hour; older ones of the day are named in the fact), `workspace_folder_moved` (the workspace folder
+  `disk_low`, `diag_dropped` (a problem only for drops in the last hour; older ones of the day are named in the fact; events left out by the
+  per-source budget, `source_events` and `source_bytes`, are the limit at work and never a problem, only named in the fact), `workspace_folder_moved` (the workspace folder
   was moved or copied, so its saved keys still belong to the old folder; from `env.workspace_folder`, the state only,
   never a folder name; the way out is `orch workspace move-here`). A problem goes away by itself once its cause stops.
 - `report [--ticket T] [--addon A] [--since 2h] [--note ...] [--expected ...] [--content|--no-content]` writes
