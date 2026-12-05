@@ -185,3 +185,18 @@ def test_a_long_list_counts_the_files_it_does_not_name(tmp_path):
     assert f"{publish.LIST_FILES + 3} files have a secret" in msg and "; and 3 more files." in msg
     assert "'f19.env'" in msg and "'f20.env'" not in msg
     assert "orch publish env set site NAME" in msg and "Then remove them from the files" in msg
+
+
+def test_a_huge_item_count_in_a_heic_is_no_proof_and_quick():
+    """A forged iloc count (2**32 - 1 items) must not make the walk loop for minutes."""
+    import time
+
+    data = bytearray(shot("shot.heic"))
+    at = data.index(b"iloc") + 4
+    version = data[at]
+    count_at = at + 4 + 2
+    width = 4 if version == 2 else 2
+    data[count_at : count_at + width] = b"\xff" * width
+    t = time.monotonic()
+    assert picturedata.label_view(bytes(data)) is None
+    assert time.monotonic() - t < 1

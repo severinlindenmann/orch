@@ -17,9 +17,9 @@ rule, as before.
   bytes of the coded picture units (NAL units or OBUs) that the item table points at count.
 
 In every proven run, text stays text: a run of TEXT_RUN or more characters of plain text (ASCII or UTF-16)
-is kept for the label rules. Random bytes give such a run about once in 10 MB; text placed into the picture
-data on purpose is always one. Accepted gap (as for an encoding like base64): a secret written in the coded
-form itself."""
+is kept for the label rules, as for any other bytes that are not text (secretscan._text_lines). Text placed
+into the picture data on purpose is always such a run. Accepted gap (as for an encoding like base64): a
+secret written in the coded form itself."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ import re
 
 from orch import jpegpixels, pngpixels
 
-TEXT_RUN = 16
+TEXT_RUN = 12  # as secretscan.TEXT_RUN: never longer than for other bytes that are not text
 SEP = pngpixels.SEP
 EDGE = pngpixels.EDGE
 MAX_PARTS = 10000  # a bounded walk: more blocks, chunks or boxes than this = no proof
@@ -269,6 +269,8 @@ def _locations(data: bytes, a: int, z: int) -> dict[int, list[tuple[int, int]]]:
     p += 2
     count_n = 4 if version == 2 else 2
     count, p = int.from_bytes(data[p : p + count_n], "big"), p + count_n
+    if count > MAX_PARTS:
+        raise _Bad("iloc count")
     out = {}
 
     def num(n: int) -> int:
@@ -283,6 +285,8 @@ def _locations(data: bytes, a: int, z: int) -> dict[int, list[tuple[int, int]]]:
         num(2)  # data reference index
         base = num(base_n)
         extents = []
+        if p > z:
+            raise _Bad("iloc")
         for _ in range(num(2)):
             num(idx_n)
             off, size = num(off_n), num(len_n)
