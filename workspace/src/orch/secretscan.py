@@ -331,7 +331,49 @@ def _marked_value(raw: str, inner: str, password: bool = False) -> bool:
             _looks_secret(p) or (_piece_value(p) and (password or not _NUMBERED_NAME.fullmatch(p)))
             for p in pieces
         )
-    return password or any(_piece_value(p) for p in pieces)  # after a password word only code shapes pass
+    # after a password word only code shapes pass; after another label the pieces must read like names
+    return password or any(_piece_value(p) for p in pieces) or not _reads_as_code(inner)
+
+
+_NAME_RUN = re.compile(r"[A-Za-z0-9_]++")
+_NAME_DIGITS = re.compile(r"(?<=[A-Za-z])\d{1,3}+")
+# getElementById, innerHTML: a capital with one small letter after it only as a short word names are made of
+_CAMEL_NAME = re.compile(
+    r"[a-z]*+(?:[A-Z]{1,5}[a-z]{2,}+|(?:Id|By|To|Of|In|On|At|Is|As|Or|If|No|Up|Do|Go|Db|Ui|Io|Os|Fn|Ms)(?![a-z]))*+"
+    r"[A-Z]{0,5}+"
+)
+_ACRONYM = re.compile(r"[A-Z]{2,}+")
+
+
+def _name_part(part: str) -> bool:
+    """One part of a name between underscores: a short number, a word of the program (utf8, sha256sum) or a
+    camelCase word with at most two short numbers inside (getElementById, Uint8Array, keyB64, v2beta1)."""
+    if part.isdigit():
+        return len(part) <= 5
+    if part.lower().startswith(tuple(_DIGIT_WORDS)):
+        return True
+    letters, groups = _NAME_DIGITS.subn("", part)
+    return groups <= 2 and letters.isalpha() and _CAMEL_NAME.fullmatch(letters) is not None
+
+
+def _reads_as_code(inner: str) -> bool:
+    """Do the pieces of a word with a bracket or quote inside read like program code: every run of letters
+    and digits a name (`fetch(url,`, `Map<String,`, `f"{prefix}-{id}`), and small letters in the majority
+    (ORCH-2564)? A random key or token does not: its runs start with a digit, mix digits in everywhere or
+    change case at random (`api_key: <17 random characters, a brace inside> works on staging now` passed
+    after a label that is no password word, when no piece between the marks was 6+ long and mixed)."""
+    runs = _NAME_RUN.findall(inner)
+    if not all(_name_part(p) for r in runs for p in r.split("_") if p):
+        return False
+    alnum = "".join(runs).replace("_", "")
+    if len(alnum) >= 10 and (
+        sum(c.isdigit() for c in alnum) * 10 > len(alnum) * 3 or len(re.findall(r"\d++", alnum)) >= 3
+    ):
+        return False  # digits all over the word (`<5 hex>(<5 hex>`): a name has a number or two
+    if any(len(_ACRONYM.findall(r)) >= 2 for r in runs if not r.isupper()):
+        return False  # two runs of capitals in one mixed-case name: random letters
+    mixed = "".join(c for r in runs if not (r.islower() or r.isupper()) for c in r if c.isalpha())
+    return len(mixed) < 8 or sum(c.isupper() for c in mixed) * 20 <= len(mixed) * 9
 
 
 _RARE_MARKS = frozenset("#%^~|\\@!*?$&+=;`")  # symbols a generated password has and a name or path does not
