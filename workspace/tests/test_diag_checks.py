@@ -301,6 +301,30 @@ def test_diag_dropped(proj):
     assert c["verdict"] == "problem" and "1 dropped" in c["evidence"][0]
 
 
+def test_diag_dropped_leaves_out_the_logs_own_limit(proj, monkeypatch):
+    """ORCH-3152: quick page reloads sent more page events than the log takes per minute; the limit doing its
+    job made doctor say "1 thing to fix" with nothing a person could do."""
+    monkeypatch.setattr(diag, "SRC_EVENTS_PER_MIN", 5)
+    for _ in range(9):
+        diag.log_as("ui", "ui.fetch", "debug", root=proj, route="/x")
+    c = one(proj, "diag_dropped")  # still counted in this process, not yet written
+    assert c["verdict"] == "ok" and "4 over the log's own limit" in c["fact"]
+    monkeypatch.setattr(diag, "SRC_EVENTS_PER_MIN", 50)
+    diag.log_as("ui", "ui.fetch", "debug", root=proj, route="/x")  # writes the diag.dropped line
+    (line,) = [e for e in diag_collect.recent_events(proj, time.time() - 60) if e["ev"] == "diag.dropped"]
+    assert line["kv"] == {"count": 4, "n_source_events": 4}
+    c = one(proj, "diag_dropped")
+    assert c["verdict"] == "ok" and "4 over the log's own limit" in c["fact"] and c["evidence"] == []
+    # a line the log could not write, next to the limit: only that one is the problem
+    now = time.time()
+    at = diag_collect._iso(now - 60)
+    kv = {"count": 7, "n_source_events": 5, "n_write": 2}
+    line = {"v": 1, "at": at, "src": "ui", "lvl": "warn", "ev": "diag.dropped", "kv": kv}
+    diag._append(diag._folder(proj), "ui", at[:10], (json.dumps(line) + "\n").encode())
+    c = one(proj, "diag_dropped", now=now)
+    assert c["verdict"] == "problem" and c["evidence"] == [f"2 dropped in the last hour, last {at}"]
+
+
 def test_diag_dropped_only_counts_the_last_hour(proj):
     """r-1117-1015-ws: a burst of dropped dashboard events at 08:30 kept the check red at 10:15."""
     now = time.time()

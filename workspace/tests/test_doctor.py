@@ -33,6 +33,25 @@ def test_fresh_init_reports_nothing_wrong(proj, run):
     assert code == 0 and "Nothing wrong." in out.splitlines()[-2:-1], out
 
 
+def test_the_debug_logs_own_limit_is_nothing_to_fix(proj, run, monkeypatch):
+    """ORCH-3152: quick page reloads sent more page events than the log takes per minute; doctor said
+    "1 thing to fix" and named nothing a person could do. A line the log could not write still counts."""
+    assert run("init")[0] == 0
+    monkeypatch.setattr(diag, "SRC_EVENTS_PER_MIN", 5)
+    for _ in range(9):
+        diag.log_as("ui", "ui.fetch", "debug", root=proj, route="/x")
+    code, out, _ = run("doctor")  # the dropped events are still only counted in this process
+    assert code == 0 and "Nothing wrong." in out.splitlines()[-2:-1], out
+    monkeypatch.setattr(diag, "SRC_EVENTS_PER_MIN", 1200)
+    diag.log_as("ui", "ui.fetch", "debug", root=proj, route="/x")  # writes the diag.dropped line
+    assert any(e["ev"] == "diag.dropped" for e in diag_collect.recent_events(proj, time.time() - 60))
+    code, out, _ = run("doctor")
+    assert code == 0 and "Nothing wrong." in out.splitlines()[-2:-1], out
+    diag._drop("write")
+    code, out, _ = run("doctor")
+    assert "Debug log events were dropped" in out and "1 thing to fix." in out, out
+
+
 def test_a_missing_skill_link_is_one_problem_with_a_next_step(proj, run):
     assert run("init")[0] == 0
     link = proj / ".agents/skills/orch"
