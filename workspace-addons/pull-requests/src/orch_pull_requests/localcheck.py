@@ -400,7 +400,10 @@ def summary(root: Path, last: int = 20, hours: float | None = None) -> dict:
         "shadow": {
             "groups": len(shadow),
             "same": len(shadow) - len(differ),
-            "different": [{k: r.get(k) for k in ("url", "sha", "github", "local", "line")} for r in differ],
+            "different": [
+                {k: r.get(k) for k in ("url", "sha", "github", "local", "line", "github_line")}
+                for r in differ
+            ],
             "check_minutes_middle": _round(
                 _middle([r["secs"] / 60 for r in shadow if isinstance(r.get("secs"), (int, float))])
             ),
@@ -426,6 +429,21 @@ def summary(root: Path, last: int = 20, hours: float | None = None) -> dict:
     }
 
 
+GITHUB_SAID = 200  # characters of GitHub's line shown with a group it failed and the local check passed
+
+
+def _github_said(r: dict) -> str:
+    """What GitHub failed in a group the local check passed (its failed checks, as the queue wrote them down): the
+    reason of the difference, without a look at GitHub. Up to 4 Dec every such difference had to be looked up by
+    hand: 34 of them were click-throughs, the clock suites, the full workspace suite and the Windows parts, none of
+    which the local check runs (ORCH-1120)."""
+    said = str(r.get("github_line") or "")
+    if r.get("github") != RED or not said:
+        return ""
+    said = said.split("NOT green: ", 1)[-1]
+    return "; GitHub: " + (said if len(said) <= GITHUB_SAID else said[:GITHUB_SAID].rstrip() + " ...")
+
+
 def _round(x: float | None) -> float | None:
     return None if x is None else round(x, 1)
 
@@ -443,6 +461,7 @@ def text(s: dict) -> str:
     for r in sh["different"]:
         lines.append(
             f"  different: {r['url']} GitHub {r['github']}, local {r['local']} ({r.get('line') or ''})"
+            + _github_said(r)
         )
     both, no = sh.get("both") or {}, sh.get("not_compared") or {}
     if sh["groups"]:

@@ -116,6 +116,7 @@ E2E_SMOKE_STEP = {"name": "e2e smoke", "cwd": ".", "cmd": "e2e/run.sh smoke-offl
 # services add-on, whose job also runs a real Linux service and its browser click-through (SVC-1); on this Mac that
 # would go through launchd, which is the real user's. Group 2445 of 22 Nov passed here and was red there in SVC-1.
 # A group that changes one of them ends with exit 2 = broken: the local check sends it to GitHub, unchecked here.
+# So does a group whose GitHub run has the Windows parts (windows_parts below, ORCH-1120).
 # Of contracts/ only what those servers and the phone app read (manager 22 Nov: add-on manifests and the ticket
 # schema sent groups to GitHub that no server reads); the rest is checked here by contracts/validate.py and the
 # workspace tests. brand/tests/test_ci_group_set.py fails when server or phone code names a contract not listed.
@@ -469,6 +470,23 @@ def github_only(files: list[str]) -> list[str]:
     return [f for f in files if GITHUB_ONLY.match(f)]
 
 
+def windows_parts(base: str) -> list[str]:
+    """Why GitHub's group run also runs the Windows parts for this group, or [] when it does not: the answer of
+    scripts/touches_os_code.py --pr, which ci.yml asks for every queue group (file, process or path code, while
+    Windows is not known red). This computer cannot run them, so such a group is checked on GitHub. Group 3953 of
+    4 Dec changed how a run's process is started and stopped: red on GitHub in three Windows parts only, and the
+    local set would have passed it."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import touches_os_code
+
+    if touches_os_code.windows_known_red():
+        return []
+    diff = subprocess.run(
+        ["git", "diff", "--no-color", "-U0", f"{base}...HEAD"], capture_output=True, text=True, check=True, cwd=ROOT
+    ).stdout
+    return list(dict.fromkeys(touches_os_code.reasons(touches_os_code.parse(diff))))
+
+
 def group_plan(
     files: list[str], addons: dict[str, int], base: str, labels: str = "", texts: dict[str, str] | None = None
 ) -> list[dict]:
@@ -761,6 +779,10 @@ def main(argv: list[str] | None = None) -> int:
         only = github_only(files)
         if only and not a.plan:  # first: nothing else is read or run for a group GitHub checks
             print(f"local check: GitHub only: the group changes {', '.join(only[:3])}", flush=True)
+            return GITHUB_ONLY_EXIT
+        win = [] if a.plan else windows_parts(a.base)
+        if win:
+            print(f"local check: GitHub only: the group runs the Windows parts ({win[0]})", flush=True)
             return GITHUB_ONLY_EXIT
         addons = ci_addons((ROOT / ".github/workflows/addons.yml").read_text(encoding="utf-8"))
         steps = group_plan(files, addons, a.base, a.labels, None if a.all_tests else test_texts())

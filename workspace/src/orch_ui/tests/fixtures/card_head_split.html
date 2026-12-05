@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark">
+<title>Split card head · orch master fixture</title>
+<!-- ORCH-3092: the real master styles, nothing page-local. Used by tests/card_head_split.cjs. The split card head as
+     the Insights Health check draws it (workspace-addons/insights web/checkup.js head()): title and one line under
+     it, the weekly switch, a link while a check runs, and the button. -->
+<link rel="stylesheet" href="../../static/tokens.css"><link rel="stylesheet" href="../../static/components.css"><link rel="stylesheet" href="../../static/motion.css"><link rel="stylesheet" href="../../static/widgets.css"><link rel="stylesheet" href="../../static/interaction.css">
+</head><body>
+<main class="page stack" id="main">
+  <div class="card" id="weekly-on"><div class="card-h card-h-split"><div class="grow"><h2>Health check</h2><p class="meta">Last health check (run by hand): 3 Dec 2026, 14:02 · 2 proposals</p></div><label class="row check-row"><input class="switch" type="checkbox" role="switch" checked><span>Every Monday 07:00</span></label><button class="btn" type="button">Run a health check</button></div></div>
+  <div class="card" id="weekly-needs"><div class="card-h card-h-split"><div class="grow"><h2>Health check</h2><p class="meta">No health check yet</p></div><label class="row check-row"><input class="switch" type="checkbox" role="switch" disabled><span>Every Monday 07:00</span><span class="meta">Needs the Automation add-on</span></label><button class="btn" type="button">Run a health check</button></div></div>
+  <div class="card" id="running"><div class="card-h card-h-split"><div class="grow"><h2>Health check</h2><p class="meta">Last health check (run by hand): 3 Dec 2026, 14:02 · 12 proposals</p></div><label class="row check-row"><input class="switch" type="checkbox" role="switch" disabled><span>Every Monday 07:00</span><span class="meta">Needs the Automation add-on</span></label><a class="btn ghost sm" href="#ticket">See the ticket</a><button class="btn" type="button" disabled>Checking…</button></div></div>
+</main>
+</body></html>

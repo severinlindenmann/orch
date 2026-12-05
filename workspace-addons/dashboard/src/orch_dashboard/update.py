@@ -385,6 +385,7 @@ def companion_download(fetch=None, now=None) -> dict:
     """What the orch Companion card shows: {version, url, page} of the newest release, or only {page} (the
     release list) when GitHub could not be asked or has none. `fetch` (tests) gives the API's release list."""
     from orch import ghlook
+    from orch.errors import Refused
 
     now = time.time() if now is None else now
 
@@ -393,7 +394,12 @@ def companion_download(fetch=None, now=None) -> dict:
         keep = COMPANION_RETRY if got is not None and ghlook.failed(got) else COMPANION_EVERY
         return got if got is not None and ghlook.age(got, now) < keep else None
 
-    got = kept()
+    try:
+        got = kept()
+    except Refused:
+        # no orch folder to keep the answer in (an ORCH_HOME orch refuses, ORCH-3100): the release list, and
+        # GitHub is not asked on every opening of the page. Before, the request ended with no answer at all.
+        return {"page": COMPANION_PAGE}
     if got is not None:
         return dict(got.get("value") or {"page": COMPANION_PAGE})
     with _companion_lock, ghlook.looking():  # one look for every dashboard of this computer

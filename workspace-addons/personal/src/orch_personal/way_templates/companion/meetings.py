@@ -8,7 +8,11 @@ Companion writes, per recording (ORCH-1267, ORCH-1268):
   recordings/<id>/transcript.json  {"v":1,"id","state":"waiting|done|failed","problem","started","minutes",
                                     "lines":[{"start","end","who":"me|others","text"}]}
 A call is a meeting once its transcript is done. A call still being recorded or transcribed, or whose transcript
-failed, is listed under "pending" with plain words so Meetings can say so. A workspace sees only the calls made
+failed, is listed under "pending" with plain words so Meetings can say so. A recording is "being recorded" only
+while Companion names it in a fresh now.json ("recording_id"; companion_files.making). One that still says
+"recording" with no end but that Companion no longer makes (the call was cut off by a quit, a crash or a shut
+lid) is listed as cut off, never as being recorded (ORCH-3047); Companion closes it and transcribes what was
+recorded when it runs, and from then on it reads like any other call. A workspace sees only the calls made
 while it used Companion, and of those only the ones the person gave it: nothing at all, not even the time, before
 the person picked in Companion. Nothing is written here.
 """
@@ -21,6 +25,7 @@ import os
 import re
 import stat
 import sys
+import time
 from datetime import datetime, timezone
 
 import companion_files
@@ -33,6 +38,7 @@ PAGE = 500
 WHO = {"me": "Me", "others": "Others"}
 PENDING_WORDS = {
     "recording": "Being recorded.",
+    "cut": "Cut off. What was recorded is kept and is transcribed once orch Companion is open.",
     "waiting": "Being transcribed. It arrives here when the transcript is ready.",
     "failed": "The transcript could not be made. The recording is kept.",
 }
@@ -79,8 +85,15 @@ def _folders():
     return [p for p in base.iterdir() if _ok(p)] if base else []
 
 
-def _call(folder):
-    """(row, state, problem, transcript) of one recording, or None when it is not a usable recording."""
+def _being_made(rid: str, started, making) -> bool:
+    """Companion names this recording as the one it makes now; one started a moment ago counts too (Companion
+    writes now.json right after it starts)."""
+    return making == rid or abs(time.time() - started.timestamp()) < companion_files.STALE
+
+
+def _call(folder, making=None):
+    """(row, state, problem, transcript) of one recording, or None when it is not a usable recording.
+    making: the id of the recording Companion makes right now, if any."""
     info = _read(folder / "info.json", MAX_INFO)
     if not info or info.get("id") != folder.name:
         return None
@@ -115,11 +128,12 @@ def _call(folder):
         "people": [],
         "agreed_at": str(consent.get("at") or "")[:32],
     }
-    if info.get("state") == "recording" and not ended:
+    cut = info.get("state") == "recording" and not ended  # no end written: still running, or cut off
+    if cut and _being_made(folder.name, started, making):
         return row, "recording", None, None
     t = _read(folder / "transcript.json", MAX_TRANSCRIPT)
     if not t or t.get("id") != folder.name:
-        return row, "waiting", None, None
+        return row, "cut" if cut else "waiting", None, None
     problem = t.get("problem") if isinstance(t.get("problem"), str) and t["problem"].strip() else None
     if t.get("state") == "done" and isinstance(t.get("lines"), list):
         if isinstance(t.get("minutes"), (int, float)) and 0 < t["minutes"] < 24 * 60:
@@ -143,9 +157,10 @@ def _at(seconds) -> str:
 
 def meetings() -> dict:
     done, pending = [], []
+    making = companion_files.making()
     for folder in _folders():
         try:
-            got = _call(folder)
+            got = _call(folder, making)
         except (TypeError, ValueError, OverflowError, OSError):
             got = None  # one odd recording never hides the others
         if not got:

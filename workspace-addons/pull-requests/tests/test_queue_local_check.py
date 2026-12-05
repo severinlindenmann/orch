@@ -340,10 +340,10 @@ def test_a_call_is_stopped_early_and_runs_with_a_lower_priority(tmp_path):
         [sys.executable, "-c", "import time; time.sleep(60)"], tmp_path, dict(os.environ), 60, stop, low=True
     )
     assert code is None and why == "was stopped" and time.monotonic() - start < 20
-    code, out, _ = localcheck._call(
-        [sys.executable, "-c", "import os; print(os.nice(0) if hasattr(os, 'nice') else 'n/a')"],
-        tmp_path, dict(os.environ), 60, low=True,
-    )  # fmt: skip
+    # getpriority, not os.nice(0): on macOS that call is refused at the lowest priority, where this test is when
+    # it runs inside a side-by-side check (which is at a lower priority already): group 4036 was red here for it
+    read = "import os; print(os.getpriority(os.PRIO_PROCESS, 0) if hasattr(os, 'getpriority') else 'n/a')"
+    code, out, _ = localcheck._call([sys.executable, "-c", read], tmp_path, dict(os.environ), 60, low=True)
     assert code == 0
     if os.name != "nt" and shutil.which("nice"):
         assert int(out) >= localcheck.NICE
@@ -374,6 +374,32 @@ def test_local_checks_report_counts_what_was_not_compared_and_takes_hours(ws, ca
     assert "1 group(s) with both verdicts, 1 the same" in out and "both red 1" in out
     assert "not compared: 1 not started, 0 stopped early, 1 where the local check broke, 1 without" in out
     assert "not started 1 time(s): this computer was busy" in out
+
+
+def test_a_difference_names_what_github_failed(ws, capsys, monkeypatch):
+    """ORCH-1120: a group GitHub failed and the local check passed shows GitHub's failed checks in its line."""
+    said = (
+        "Checks of "
+        + url(500)
+        + ": NOT green: light FAILURE, workspace / test (windows-latest, 14/20) FAILURE"
+    )
+    localcheck.record(ws, mode="shadow", url=url(500), sha="a" * 40, local="green", github="red", secs=60,
+                      line="the local check passed in 60s", github_line=said)  # fmt: skip
+    localcheck.record(ws, mode="shadow", url=url(501), sha="b" * 40, local="green", github="red", secs=60,
+                      github_line="NOT green: " + "x" * 400)  # fmt: skip
+    localcheck.record(ws, mode="shadow", url=url(502), sha="c" * 40, local="red", github="green", secs=60,
+                      line="the local check failed in 60s: e2e smoke", github_line="Merged on green checks")  # fmt: skip
+    localcheck.record(ws, mode="shadow", url=url(503), sha="d" * 40, local="green", github="red", secs=60)
+    monkeypatch.setattr(cli, "_root", lambda start=None: ws)
+    assert cli.main(["queue", "local-checks"]) == 0
+    rows = [x for x in capsys.readouterr().out.splitlines() if x.startswith("  different: ")]
+    assert rows[0].endswith(
+        "(the local check passed in 60s); GitHub: light FAILURE, workspace / test (windows-latest, 14/20) FAILURE"
+    )
+    assert rows[1].endswith("; GitHub: " + "x" * localcheck.GITHUB_SAID + " ...")
+    assert rows[2].endswith("(the local check failed in 60s: e2e smoke)")  # GitHub was green: nothing to name
+    assert rows[3].endswith("local green ()")  # an old row without GitHub's line
+    assert localcheck.summary(ws)["shadow"]["different"][0]["github_line"] == said
 
 
 def test_gates_command(ws, capsys, monkeypatch):

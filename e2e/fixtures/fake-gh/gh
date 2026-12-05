@@ -262,7 +262,11 @@ def graphql(s: dict, args: list[str]) -> int:
         return {k: v[k] for k in ("number", "title", "url", "state", "isDraft", "mergeable", "mergeStateStatus",
                                   "baseRefName", "headRefName", "updatedAt", "author", "commits")}  # fmt: skip
 
-    repo = {"open": {"nodes": [node(p) for p in s["prs"].values() if p["state"] == "OPEN"]}}
+    # the test login works in this repository (it may change it), so its open pull requests all show (ORCH-2633)
+    repo = {
+        "viewerPermission": "WRITE",
+        "open": {"nodes": [node(p) for p in s["prs"].values() if p["state"] == "OPEN"]},
+    }
     for n in nums:
         p = s["prs"].get(str(n))
         repo[f"p{n}"] = node(p) if p else None

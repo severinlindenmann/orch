@@ -723,7 +723,9 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
   .preview-metrics{grid-template-columns:minmax(0,1fr)}
 }
 /* Split card header, check row, code block, disclosure, end-aligned actions (check-up card, any add-on) */
-.card-h-split{gap:16px}.card-h-split .grow{display:grid;gap:2px}
+/* ORCH-3092: the title block keeps a least width, so beside wide controls (a switch with a note, a button) they go to
+   the next line; with flex 1 and no least width it shrank to nothing and the title broke letter by letter */
+.card-h-split{gap:16px}.card-h-split .grow{display:grid;gap:2px;min-width:min(100%,180px)}
 .check-row{gap:8px;font-size:13px;cursor:pointer}
 .row-split .grow h3{font-size:14px}.row-split .grow p{margin-top:2px}
 .code-block{margin:0;padding:8px 12px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);font-size:12px;line-height:16px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
