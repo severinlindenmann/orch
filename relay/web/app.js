@@ -444,6 +444,9 @@
     const t = tById(V.id), w = wsById(V.id) || wsById(t && t.ws);
     const scroll = $('.b-scroll'), keep = scroll ? scroll.scrollTop : null;
     const draft = V.shown === V.id ? $('[data-composer] [name=text]') : null, draftText = draft ? draft.value : '', hadFocus = draft && document.activeElement === draft;
+    // The open More… comes from the page too: its toggle event arrives a moment after the click, and a redraw in
+    // between would close the menu again (ORCH-3195).
+    if (V.shown === V.id) { const o = $('#b-thread details[data-more][open]'); F.moreOpen = o ? o.dataset.more : null; }
     V.shown = V.id;
     if (!w) { $('#b-thread').innerHTML = ''; return; }
     const v = t && t.view, done = v && typeof v.done === 'number' ? v.done : null, total = v && typeof v.total === 'number' ? v.total : null;
