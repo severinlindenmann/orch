@@ -29,8 +29,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                                             withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
         let info = response.notification.request.content.userInfo
         let id = PushPayload.messageId(info), textWorkspace = PushPayload.textWorkspace(info), ticket = PushPayload.ticket(info)
+        let textId = PushPayload.textId(info)
         DispatchQueue.main.async {
-            if let textWorkspace { AppDelegate.handleTap(textWorkspace: textWorkspace, ticket: ticket) } else { AppDelegate.handleTap(messageId: id) }
+            if let textWorkspace { AppDelegate.handleTap(textWorkspace: textWorkspace, ticket: ticket, textId: textId) } else { AppDelegate.handleTap(messageId: id) }
             completionHandler()
         }
     }
@@ -47,15 +48,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     static var pendingQuestion: String?
     static var pendingText: String?
     static var pendingTextTicket: String?
+    static var pendingTextId: String?
     static weak var model: AppModel? {
         didSet {
             if let m = model, let id = pendingQuestion { pendingQuestion = nil; m.openQuestion(messageId: id) }
-            if let m = model, let ws = pendingText { pendingText = nil; let t = pendingTextTicket; pendingTextTicket = nil; m.openMessages(workspaceId: ws, ticket: t) }
+            if let m = model, let ws = pendingText {
+                pendingText = nil; let t = pendingTextTicket, tid = pendingTextId; pendingTextTicket = nil; pendingTextId = nil
+                m.openMessages(workspaceId: ws, ticket: t, textId: tid)
+            }
         }
     }
 
-    @MainActor static func handleTap(textWorkspace: String, ticket: String? = nil) {
-        if let model { model.openMessages(workspaceId: textWorkspace, ticket: ticket) } else { pendingText = textWorkspace; pendingTextTicket = ticket }
+    @MainActor static func handleTap(textWorkspace: String, ticket: String? = nil, textId: String? = nil) {
+        if let model { model.openMessages(workspaceId: textWorkspace, ticket: ticket, textId: textId) }
+        else { pendingText = textWorkspace; pendingTextTicket = ticket; pendingTextId = textId }
     }
 
     @MainActor static func handleTap(messageId: String?) {
@@ -69,6 +75,12 @@ enum PushPayload {
     static func textWorkspace(_ userInfo: [AnyHashable: Any]) -> String? {
         guard userInfo["type"] as? String == "text", let ws = userInfo["workspace"] as? String, !ws.isEmpty else { return nil }
         return ws
+    }
+
+    /// `text_id` of a text push (the message the tap opens, ORCH-3183); nil when missing or malformed.
+    static func textId(_ userInfo: [AnyHashable: Any]) -> String? {
+        guard let id = userInfo["text_id"] as? String, id.range(of: "^m_[a-z0-9]{16}$", options: .regularExpression) != nil else { return nil }
+        return id
     }
 
     /// `ticket` of a push about a topic (`"ticket": "t_…"`); nil for General or anything malformed.
