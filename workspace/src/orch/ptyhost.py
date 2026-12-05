@@ -315,6 +315,7 @@ class Host:
         self.blocks = 0
         self.had_session = False
         self.ending = 0  # sessions being ended right now: the host waits for them before it leaves
+        self.answering = 0  # commands whose answer is not sent yet: the host never leaves before it answers
 
     # ------------------------------------------------------------ life
 
@@ -342,7 +343,7 @@ class Host:
 
     def _leave_if_empty(self, first: bool = False) -> None:
         with self.lock:
-            if self.sessions or self.ending or (first and self.had_session):
+            if self.sessions or self.ending or self.answering or (first and self.had_session):
                 return
             for left in ([address(self.name)] if os.name != "nt" else []) + [_key_path(self.name)]:
                 try:
@@ -387,6 +388,7 @@ class Host:
     # ------------------------------------------------------------ commands
 
     def _client(self, conn: Connection) -> None:
+        answering, cmd = False, None
         try:
             deliver_challenge(conn, self.key)  # who talks to this host knows its key ...
             answer_challenge(conn, self.key)  # ... and hears that this host knows it too
@@ -396,10 +398,13 @@ class Host:
             if "attach" in msg:
                 self._attach(conn, msg)
                 return
+            cmd = (msg.get("argv") or [None])[0]
+            with self.lock:
+                self.answering += 1  # a kill of the last session must not end the host before this answer
+            answering = True
             _send(conn, self.run(msg.get("argv") or [], msg))
-            if msg.get("argv", [None])[0] == "kill-server":
+            if cmd == "kill-server":
                 time.sleep(0.2)
-                self._leave_if_empty()
         except (OSError, EOFError, ValueError, AuthenticationError):
             pass
         finally:
@@ -407,6 +412,11 @@ class Host:
                 conn.close()
             except OSError:
                 pass
+            if answering:
+                with self.lock:
+                    self.answering -= 1
+                if cmd in ("kill-session", "kill-server"):
+                    self._leave_if_empty()  # the answer is out: now the host may go
 
     def run(self, words: list[str], msg: dict | None = None) -> dict:
         out, err, rc = "", "", 0
