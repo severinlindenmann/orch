@@ -304,6 +304,9 @@ phone's command only with its own grant for that phone; otherwise it shows its p
 (§5.7). An answer or decision needs its `client_id` (`422` without); the same `client_id` again with the same content
 → `200 {id, client_id, duplicate: true}`, with other content → `409`. A workspace that does not read v2 →
 `422 needs_update` (a text still works through `/v1/phone/send`). `201 {id}`.
+This older route takes no envelope, so it is only for a device with no key (paired before keys). A device that
+registered a key at pairing is refused here (`403 not_allowed`) and sends the same message with its envelope to
+`POST /v1/feed/messages` ("Device signature"): its token alone writes nothing.
 
 **Webhooks in** (§5.8): each webhook stays its own sender (`webhook:wh_…`) and only ever delivers a `webhook`
 message (message only). A webhook made with `verify` takes only calls the service proved, each once:

@@ -5,7 +5,9 @@
 - A workflow that gives any job a write permission uses no outside action by tag or branch.
 - An action or workflow of this repo (./...) is followed: a release build, or a job with a write permission, reaches
   no outside action by tag or branch through it.
-Plain text over the block style of our workflow files, like check_ci_timeouts.py.
+Plain text, like check_ci_timeouts.py: a `uses` key is read wherever YAML lets it stand, in block style
+(`- uses: x`), in flow style (`- {uses: x, with: {...}}`) and with quotes; the same for a write permission
+(`permissions: {contents: write}`) and a job written on one line (ORCH-3140).
 """
 
 import re
@@ -15,17 +17,32 @@ import pytest
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 RELEASES = ("relay-release.yml", "publish-release.yml")
-USES = re.compile(r"^\s*(?:-\s*)?uses:\s*(\S+)(?:\s+#\s*(\S.*))?$")
+# a `uses` key: first on its line (after `- ` or not), or after `{` or `,` in flow style; key and value may be quoted
+USES = re.compile(r"""(?:^\s*(?:-\s+)?|[{,]\s*)["']?uses["']?\s*:\s*["']?([^\s"',{}#]+)""")
+COMMENT = re.compile(r"\s#\s*(\S.*)$")
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
-WRITE = re.compile(r"^\s+[a-z-]+:\s*write\b|^permissions:\s*write-all", re.MULTILINE)
-LOCAL = re.compile(r"^\s*(?:-\s*)?uses:\s*\./(\S+)", re.MULTILINE)
-JOB = re.compile(r"^  [\w-]+:\s*(?:#.*)?$", re.MULTILINE)
+WRITE = re.compile(
+    r"""^\s+["']?[a-z-]+["']?:\s*["']?write\b|^permissions:\s*["']?write-all"""
+    r"""|permissions["']?\s*:\s*\{[^}\n]*:\s*["']?write\b""",
+    re.MULTILINE,
+)
+JOB = re.compile(r"""^  ["']?[\w-]+["']?\s*:""", re.MULTILINE)
+
+
+def all_uses(text: str) -> list[tuple[str, str]]:
+    """(action, comment at the end of its line) for every `uses` key outside a comment line."""
+    out = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        note = COMMENT.search(line)
+        out += [(m.group(1), note.group(1) if note else "") for m in USES.finditer(line)]
+    return out
 
 
 def uses(text: str) -> list[tuple[str, str]]:
-    """(action, comment) for every `uses:` line; actions and workflows of this repo (./...) are left out."""
-    found = [USES.match(line) for line in text.splitlines()]
-    return [(m.group(1), m.group(2) or "") for m in found if m and not m.group(1).startswith("./")]
+    """(action, comment) for every `uses` key; actions and workflows of this repo (./...) are left out."""
+    return [(a, c) for a, c in all_uses(text) if not a.startswith("./")]
 
 
 def not_fixed(text: str, *, also_github: bool) -> list[str]:
@@ -39,7 +56,7 @@ def not_fixed(text: str, *, also_github: bool) -> list[str]:
 def reached(text: str, root: Path, seen: frozenset = frozenset()) -> str:
     """The text plus every action and workflow of this repo it uses, followed all the way down."""
     out = [text]
-    for path in LOCAL.findall(text):
+    for path in [a[2:] for a, _ in all_uses(text) if a.startswith("./")]:
         f = root / path
         f = (
             f
@@ -75,6 +92,49 @@ def test_tag_branch_and_missing_comment_are_found():
         no_comment,
     ]
     assert not_fixed(sample, also_github=False) == ["some/thing@main", no_comment]
+
+
+def test_flow_style_and_quoted_lines_are_read_too(tmp_path):
+    pin = "b" * 40
+    sample = (
+        "      - {uses: actions/checkout@v4, with: {fetch-depth: 0}}\n"
+        "      - { name: x, uses: 'some/thing@main' }\n"
+        '      - "uses": "other/thing@v2"\n'
+        f"      - {{uses: good/thing@{pin}, with: {{a: 1}}}}  # v1.2.3\n"
+        f"      - {{name: no version, uses: bare/thing@{pin}}}\n"
+        "      # - uses: commented/out@main\n"
+        "      - run: echo it uses: nothing\n"
+        "      - {uses: ./.github/actions/setup}\n"
+    )
+    assert not_fixed(sample, also_github=True) == [
+        "actions/checkout@v4",
+        "some/thing@main",
+        "other/thing@v2",
+        f"bare/thing@{pin}",
+    ]
+    assert not_fixed(sample, also_github=False) == [
+        "some/thing@main",
+        "other/thing@v2",
+        f"bare/thing@{pin}",
+    ]
+    # a local action named in flow style is followed, and write permissions in flow style or quotes are found
+    (tmp_path / ".github/actions/setup").mkdir(parents=True)
+    (tmp_path / ".github/actions/setup/action.yml").write_text(
+        "    - {uses: inner/thing@v5}\n", encoding="utf-8"
+    )
+    assert not_fixed(reached(sample, tmp_path), also_github=False)[-1] == "inner/thing@v5"
+    jobs = (
+        "permissions:\n  contents: read\njobs:\n"
+        "  reads:\n    permissions: {contents: read}\n    steps:\n      - {uses: a/b@main}\n"
+        "  flow:\n    permissions: {contents: read, actions: write}\n    steps:\n      - {uses: c/d@main}\n"
+        "  quoted:\n    permissions:\n      'contents': \"write\"\n    steps:\n      - {uses: e/f@main}\n"
+        "  one-line: {permissions: {issues: write}, steps: [{uses: g/h@main}]}\n"
+    )
+    found = write_jobs(jobs)
+    assert [j.split(":")[0].strip() for j in found] == ["flow", "quoted", "one-line"]
+    assert [not_fixed(j, also_github=False) for j in found] == [["c/d@main"], ["e/f@main"], ["g/h@main"]]
+    all_write = jobs.replace("permissions:\n  contents: read", "permissions: {contents: write}", 1)
+    assert len(write_jobs(all_write)) == 4
 
 
 @pytest.mark.parametrize("name", RELEASES)

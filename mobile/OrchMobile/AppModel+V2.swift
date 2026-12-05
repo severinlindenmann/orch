@@ -119,8 +119,11 @@ extension AppModel {
     /// One write of this phone: signed to the feed route on a relay with the feed, else the older route.
     @discardableResult
     func sendDevice(_ msg: JSONValue) async throws -> FeedReceipt {
-        if signsWrites, let key = PhoneKey.current() {
-            return try await relayClient.sendFeed(try FeedSign.body(msg, key: key))
+        // a phone with a key signs: the relay refuses its unsigned write on the older route (ORCH-3140). Before the
+        // first feed pull of this start said which relay this is, the signed route is tried first.
+        if feedOn != false, let key = PhoneKey.current() {
+            do { return try await relayClient.sendFeed(try FeedSign.body(msg, key: key)) }
+            catch RelayError.api(404, _, _) where feedOn == nil {}   // a relay without the feed: the older route
         }
         let r = try await relayClient.sendV2(msg)
         return FeedReceipt(id: r.id, duplicate: r.duplicate)
