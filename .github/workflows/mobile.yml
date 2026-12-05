@@ -206,6 +206,7 @@ jobs:
           name: mobile-red-run
           path: |
             mobile/xcb.log
+            mobile/xcb-first.log
             mobile/load.txt
             mobile/app-busy-*.txt
             mobile/xcb.xcresult

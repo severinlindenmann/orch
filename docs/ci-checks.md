@@ -40,7 +40,7 @@ never throws a running full run away, and a manual run started next to a fresh p
 has ended, so the pull request shows no cancelled check. A second manual run on the branch waits for the first. Not
 changed: queue groups (`orch-queue/...`) and pull requests from forks (one group per pull request, a new push cancels
 the older run), pushes to develop (one group per commit, never cancelled), and manual or nightly runs on develop or
-main (a group of their own). `workspace/tests/test_ci_one_run_per_branch.py` works the two `concurrency` lines out for
+main (a group of their own). `brand/tests/test_ci_one_run_per_branch.py` works the two `concurrency` lines out for
 every kind of run.
 
 **Quick set on a ready pull request (ORCH-1118 q6, owner 24 Nov).** Next to light and banned-words a pull request into
