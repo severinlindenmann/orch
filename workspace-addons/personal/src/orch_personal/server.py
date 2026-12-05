@@ -8,12 +8,17 @@ any other way, the page says to open Personal from the dashboard. Reads and writ
 
 from __future__ import annotations
 
+import base64
+import binascii
 import getpass
 import hashlib
 import hmac
 import json
 import os
 import re
+import secrets
+import threading
+import time
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -22,10 +27,21 @@ from urllib.parse import parse_qs
 
 from . import api, store
 from . import calendar as cal_mod
+from . import whatsapp as wa_mod
 from .store import Refused
 
 DEFAULT_PORT = 8433
-MAX_BODY = 8192
+MAX_BODY = 16384  # what the dashboard passes on to an add-on page in one request
+# A chat export reaches the page server in parts (base64 in JSON, each under MAX_BODY) and is put together in
+# memory only: nothing of it is written to disk before it is read as a chat.
+UPLOAD_PART = 11400
+UPLOAD_MAX = 20 * 1024 * 1024
+UPLOAD_KEEP = 600  # seconds without a new part
+UPLOADS_AT_ONCE = 3
+TOO_LARGE = "This file is too large for the page (over 20 MB). Export the chat without media and try again."
+UPLOAD_LOST = "The file did not arrive whole. Add the chat export again."
+_UPLOADS: dict[str, dict] = {}
+_UPLOADS_LOCK = threading.Lock()
 KIT_FILES = (
     "frame.js",
     "tokens.css",
@@ -69,6 +85,11 @@ OPS = (
     "inbox_source",
     "inbox_add_source",
     "inbox_throw_away",
+    "wa_start",
+    "wa_part",
+    "wa_finish",
+    "wa_helpers",
+    "wa_delete",
 )
 INBOX = ("mail", "messages")
 
@@ -211,6 +232,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(api.meetings_show(self.root, who, one("id")))
             if path in ("/api/mail", "/api/messages"):
                 return self._json(api.inbox_page(self.root, who, path[5:], one("fresh") == "1"))
+            if path == "/api/messages/whatsapp":
+                before = int(one("before")) if one("before").isascii() and one("before").isdigit() else None
+                return self._json(api.wa_show(self.root, who, one("id"), None, before))
             if path in ("/api/mail/one", "/api/messages/one"):
                 return self._json(api.inbox_show(self.root, who, path[5:].split("/")[0], one("id")))
             if path in ("/api/mail/find", "/api/messages/find"):
@@ -344,6 +368,16 @@ def _act(root: Path, op: str, args: dict):
         ):
             raise Refused("Something is missing in that click. Reload the page and try again.")
         return api.inbox_source(root, who, part, _s(args, "way"), helpers, accounts)
+    if op == "wa_start":
+        return _upload_start(args.get("size"))
+    if op == "wa_part":
+        return _upload_part(_s(args, "id"), args.get("n"), args.get("data"))
+    if op == "wa_finish":
+        return _upload_finish(root, who, args)
+    if op == "wa_helpers":
+        return api.wa_helpers(root, who, _s(args, "id"), args.get("on") is True)
+    if op == "wa_delete":
+        return api.wa_delete(root, who, _s(args, "id"))
     if op == "meet_pickup":
         return api.meetings_pickup(root, who)
     if op == "meet_companion":
@@ -366,6 +400,67 @@ def _act(root: Path, op: str, args: dict):
             raise Refused("Something is missing in that click. Reload the page and try again.")
         return api.meetings_tickets(root, who, _s(args, "id"), steps)
     raise Refused("Unknown action.")
+
+
+def _upload_start(size) -> dict:
+    if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+        raise Refused("This file is empty. Add the chat export WhatsApp made.")
+    if size > UPLOAD_MAX:
+        raise Refused(TOO_LARGE)
+    now = time.monotonic()
+    with _UPLOADS_LOCK:
+        for k in [k for k, u in _UPLOADS.items() if now - u["at"] > UPLOAD_KEEP]:
+            del _UPLOADS[k]
+        while len(_UPLOADS) >= UPLOADS_AT_ONCE:  # the oldest gives way: memory stays bounded
+            del _UPLOADS[min(_UPLOADS, key=lambda k: _UPLOADS[k]["at"])]
+        uid = secrets.token_hex(8)
+        _UPLOADS[uid] = {"buf": bytearray(), "size": size, "parts": 0, "at": now}
+    return {"id": uid, "part": UPLOAD_PART}
+
+
+def _upload_part(uid: str, n, data) -> dict:
+    if not isinstance(data, str) or not isinstance(n, int) or isinstance(n, bool):
+        raise Refused(UPLOAD_LOST)
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        raise Refused(UPLOAD_LOST) from None
+    with _UPLOADS_LOCK:
+        u = _UPLOADS.get(uid)
+        if not u or n != u["parts"] or not raw or len(raw) > UPLOAD_PART:
+            _UPLOADS.pop(uid, None)
+            raise Refused(UPLOAD_LOST)
+        if len(u["buf"]) + len(raw) > u["size"]:
+            del _UPLOADS[uid]
+            raise Refused(UPLOAD_LOST)
+        u["buf"] += raw
+        u["parts"] += 1
+        u["at"] = time.monotonic()
+        return {"got": len(u["buf"])}
+
+
+def _upload_finish(root: Path, who: api.Who, args: dict) -> dict:
+    """Read the file that arrived as a chat. When the day/month order is unclear the file waits for the answer."""
+    uid = _s(args, "id")
+    with _UPLOADS_LOCK:
+        u = _UPLOADS.get(uid)
+        if not u or len(u["buf"]) != u["size"]:
+            _UPLOADS.pop(uid, None)
+            raise Refused(UPLOAD_LOST)
+        data = bytes(u["buf"])
+        u["at"] = time.monotonic()
+    name = args.get("name") if isinstance(args.get("name"), str) else ""
+    dates = args.get("dates") if args.get("dates") in ("dmy", "mdy") else None
+    keep = False
+    try:
+        return api.wa_import(root, who, data, name[:300], None, False, dates)
+    except wa_mod.Unsure as e:
+        keep = True
+        return {"ask": "dates", "sample": e.sample, "dmy": e.dmy, "mdy": e.mdy}
+    finally:
+        if not keep:
+            with _UPLOADS_LOCK:
+                _UPLOADS.pop(uid, None)
 
 
 def _open_tickets(root: Path) -> list[dict]:
