@@ -213,7 +213,8 @@ class GitHub:
             ["--limit", "100"],  # every branch: re-runs
             ["--branch", branch, "--event", "push", "--limit", "60"],
             ["--branch", branch, "--event", "schedule", "--limit", "20"],
-            ["--branch", branch, "--event", "workflow_dispatch", "--limit", "20"],
+            # the nightlies orch starts (ORCH-2792, ORCH-3132) share it with the live-check catch-ups
+            ["--branch", branch, "--event", "workflow_dispatch", "--limit", "60"],
         ):
             for r in self._json(base + extra) or []:
                 if isinstance(r, dict) and r.get("databaseId") not in seen:

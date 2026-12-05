@@ -1135,13 +1135,17 @@ class World:
                 if r.get("headBranch", branch) == branch
             ]
         if event == "schedule":
-            return self._runs(workflow, "schedule", branch) + [
-                as_nightly(r) for r in self._runs(workflow, "workflow_dispatch", branch) if is_orch_nightly(r)
+            return self._runs(
+                workflow, "schedule", branch
+            ) + [  # 30: other manual runs never hide the nightly
+                as_nightly(r)
+                for r in self._runs(workflow, "workflow_dispatch", branch, 30)
+                if is_orch_nightly(r)
             ]
         rows = self._runs(workflow, event, branch)
         return [r for r in rows if not is_orch_nightly(r)] if event == "workflow_dispatch" else rows
 
-    def _runs(self, workflow: str, event: str, branch: str) -> list[dict]:
+    def _runs(self, workflow: str, event: str, branch: str, limit: int = 10) -> list[dict]:
         return (
             self._gh_json(
                 [
@@ -1156,7 +1160,7 @@ class World:
                     "--event",
                     event,
                     "--limit",
-                    "10",
+                    str(limit),
                     "--json",
                     "databaseId,headSha,event,status,conclusion,createdAt,url,attempt,displayTitle",
                 ]
