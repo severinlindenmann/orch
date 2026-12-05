@@ -281,8 +281,11 @@ def _is_link(path: Path) -> bool:
     return False
 
 
-def _append(d: Path, src: str, day: str, data: bytes) -> bool:
-    """Append one line to the newest part of today's file of `src` (a full part starts the next)."""
+def _append(d: Path, src: str, day: str, data: bytes) -> str | None:
+    """Append one line to the newest part of today's file of `src` (a full part starts the next). Returns
+    None when written, else the drop reason: `source_bytes` (the day's budget is used up, the limit at work)
+    or `write` (the line could not be written). One reason per line, so a full day is never also counted as
+    a failed write."""
     part = 1
     for p in d.glob(f"{day}.{src}.*.jsonl"):
         m = _FILE.fullmatch(p.name)
@@ -295,24 +298,23 @@ def _append(d: Path, src: str, day: str, data: bytes) -> bool:
             os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         )
         if _is_link(path):
-            return False
+            return "write"
         fd = os.open(path, flags, 0o600)
         try:
             if _is_link(path):  # swapped for a link between the check and the open: write nothing
-                return False
+                return "write"
             size = os.fstat(fd).st_size
             if size + len(data) > FILE_MAX and size > 0:
                 part += 1
                 continue
             total_day = size + (part - 1) * FILE_MAX
             if total_day + len(data) > SRC_DAY_BYTES:
-                _drop("source_bytes")
-                return False
+                return "source_bytes"
             os.write(fd, data)
-            return True
+            return None
         finally:
             os.close(fd)
-    return False
+    return "write"
 
 
 def prune(root: Path) -> None:
@@ -410,8 +412,9 @@ def _emit(
         if len(data) > LINE_MAX:
             line["kv"] = {}
             data = json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
-        if not _append(d, src, day, data):
-            return _restore(pending if i == 0 else {}, "write")
+        why = _append(d, src, day, data)
+        if why:
+            return _restore(pending if i == 0 else {}, why)
     mono = time.monotonic()
     if _state["last_prune"] is None or mono - _state["last_prune"] > PRUNE_EVERY:
         _state["last_prune"] = mono
