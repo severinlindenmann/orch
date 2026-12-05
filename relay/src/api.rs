@@ -402,6 +402,9 @@ async fn post_message(
         } else {
             store::insert_message(&c, &app.key, &stored, &digest)?;
         }
+        if to_device(&stored) {
+            store::note_phone_path(&c, &me, true); // ORCH-3183: an older workspace, not on the one feed
+        }
         let push = pushed(&stored);
         (stored, push)
     };
@@ -415,11 +418,16 @@ async fn post_message(
 /// A v1 text or question to a phone is pushed; a review question (body.review) is not: the "Ready for your review"
 /// text was pushed.
 fn pushed(stored: &Value) -> bool {
-    let to = stored["to"].as_str().unwrap_or("");
     let quiet_review = stored["type"] == "question" && stored["body"]["review"] == true;
     matches!(stored["type"].as_str(), Some("question" | "text"))
-        && (to == "phones" || to.starts_with("ph_"))
+        && to_device(stored)
         && !quiet_review
+}
+
+/// The message is for the person's phones on the old path (`phones` or one phone), not the one feed.
+fn to_device(stored: &Value) -> bool {
+    let to = stored["to"].as_str().unwrap_or("");
+    to == "phones" || to.starts_with("ph_")
 }
 
 /// `POST /v1/messages` with `schema: orch.msg/2` (message-standard.md): checked by msgv2, then stored as v2 for a
@@ -462,6 +470,7 @@ async fn post_message_v2(
         let to = msg["to"].as_str().unwrap_or("");
         if to == "person" || crate::fanout::is_chat(to) {
             let m = crate::feed::accept_ws(&c, &app.key, &me, msg, &digest, &chk)?;
+            store::note_phone_path(&c, &me, false); // ORCH-3183: on the one feed
             if m.get("kept") == Some(&Value::Bool(true)) {
                 drop(c);
                 app.notify.notify_waiters();
@@ -477,6 +486,9 @@ async fn post_message_v2(
                 crate::msgv2::Out::V2(mut m) => {
                     chk.attach(&mut m);
                     chk.store(&c, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
+                    if to_device(&m) {
+                        store::note_phone_path(&c, &me, true); // ORCH-3183: v2, but not to `person`
+                    }
                     crate::feed::after_old_store(&c, &app.key, &m)?;
                     // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
                     match crate::msgv2::push_form(&m) {

@@ -401,6 +401,10 @@ struct V2Fold: Equatable, Sendable {
     var requests: [String: RequestCard] = [:]
     /// Messages a workspace sent to the person through the feed (updates, results, notes), by id.
     var notes: [String: V2Message] = [:]
+    /// ORCH-3183: the tickets a workspace on the one feed tells its person about, one folded update per
+    /// "<workspace>|<ticket>" (its `state` `ticket` snapshots, its work updates, its first note on a ticket). The
+    /// older `/v1/phone/updates` list never holds them, so without this its topics never show or refresh.
+    var tickets: [String: TicketUpdate] = [:]
 
     struct ReadMark: Equatable, Sendable { var upTo: Int; var at: String; var ticket: String?; var workspace: String }
     struct ItemState: Equatable, Sendable { var value: String; var where_: String?; var rev: Int; var reason: String? }
@@ -428,6 +432,8 @@ struct V2Fold: Equatable, Sendable {
             }
         case "message" where Self.toPerson(m) && !["answer", "decision"].contains(m.subtype):
             notes[m.id] = m
+            applyTicketNote(m)
+        case "state" where m.subtype == "ticket": applyTicketState(m)
         case "state": applyState(m)
         default: break
         }
@@ -482,6 +488,54 @@ struct V2Fold: Equatable, Sendable {
         default: break
         }
     }
+
+    /// The ticket an item belongs to when its own workspace sent it for that ticket's chat (V2Place's rule); else nil.
+    static func ownTicket(_ m: V2Message) -> String? {
+        guard toPerson(m), let t = m.ticketId, m.ticketOwner == m.from,
+              m.chat == nil || m.chat == V2.chatId(workspace: m.from, ticket: t) else { return nil }
+        return t
+    }
+
+    /// `ticket_view` as the app reads it from the older update list (same decoder, so both paths agree).
+    static func snapshot(_ v: JSONValue?) -> TicketSnapshot? {
+        guard let v, v.object != nil, let data = try? JSONEncoder().encode(v) else { return nil }
+        return try? JSONCoding.decoder.decode(TicketSnapshot.self, from: data)
+    }
+
+    /// The ticket's snapshot (§6.1 `state` `ticket`, the workspace's quiet page of it): its status, tasks and chat.
+    private mutating func applyTicketState(_ m: V2Message) {
+        guard let t = Self.ownTicket(m), let snap = Self.snapshot(m.state?["ticket_view"]) else { return }
+        foldTicket(m, ticket: t, kind: nil, title: nil, text: nil, view: snap, at: m.state?["at"]?.string)
+    }
+
+    /// A work update (`body.update`, with the ticket's page when it brings one) moves the ticket like the older list did;
+    /// a plain note only makes a ticket the phone did not know yet appear (its chat then shows the note).
+    private mutating func applyTicketNote(_ m: V2Message) {
+        guard let t = Self.ownTicket(m) else { return }
+        let text = m.summary + (m.details.map { "\n\n" + $0 } ?? "")
+        if let u = m.raw["body"]?["update"]?.object {
+            foldTicket(m, ticket: t, kind: u["kind"]?.string ?? "note", title: u["title"]?.string, text: text,
+                       view: Self.snapshot(m.raw["body"]?["ticket_view"]), at: nil)
+        } else if tickets["\(m.from)|\(t)"] == nil {
+            foldTicket(m, ticket: t, kind: "note", title: nil, text: text, view: nil, at: nil)
+        }
+    }
+
+    private mutating func foldTicket(_ m: V2Message, ticket t: String, kind: String?, title: String?, text: String?,
+                                     view: TicketSnapshot?, at: String?) {
+        let key = "\(m.from)|\(t)"
+        let old = tickets[key]
+        let merged = view.map { $0.overlaid(on: old?.ticketView).keepingChat(of: old?.ticketView).keepingLinkKeys(of: old?.ticketView) }
+            ?? old?.ticketView
+        let when = at ?? m.createdAt
+        tickets[key] = TicketUpdate(id: m.id, workspace: m.from, workspaceName: m.workspaceName ?? old?.workspaceName ?? "",
+                                    ticket: t, kind: kind ?? old?.kind ?? "note", title: title ?? old?.title,
+                                    text: text ?? old?.text ?? "", replyTo: nil, at: max(when, old?.at ?? ""),
+                                    key: m.ticketKey ?? old?.key, ticketView: merged)
+    }
+
+    /// The folded feed tickets, oldest first: applied after the older list, a newer feed update wins (TicketBuilder).
+    var ticketUpdates: [TicketUpdate] { tickets.values.sorted { ($0.at, $0.id) < ($1.at, $1.id) } }
 
     static func fold(_ items: [V2Message]) -> V2Fold {
         var f = V2Fold()
