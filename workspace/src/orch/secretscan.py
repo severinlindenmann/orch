@@ -1042,7 +1042,7 @@ def find(
     on line 1 (fail closed) when `strict`. With strict=False (sends: relay, publish) only that comparison is
     skipped, with a visible note (note_skipped); every other detector still runs and blocks. With labels=False
     the line scrub (key=value, spaced values, flag values) is skipped: only for the raw bytes of a picture
-    whose pixel runs were proven (pngpixels), which then get the full rules in their label_view (passes).
+    whose coded data was proven (picturedata), which then gets the full rules in its label_view (passes).
     With code=True (a file of program code in a file scan, is_code) a secret name counts only when its value
     is a literal (_literal). With shape=True (every file scan and every text saved or sent, ORCH-2511) a
     secret name counts only when its value has a value's shape (_value_shape). In a code file a doc comment
@@ -1248,13 +1248,14 @@ def refuse_if_secret_in(
 
 
 def passes(data: bytes) -> list[tuple[bytes, bool]]:
-    """(bytes, labels) to scan for a file: the file with every rule; or, for a PNG whose compressed pixel runs
-    are proven (pngpixels: only Huffman-coded deflate data, which spells a short label by chance in about half
-    of all screenshots, #1022), its label_view with every rule and the whole file with the token patterns and
-    the stored-key check (labels=False). Any doubt about the picture: every byte, every rule."""
-    from orch import pngpixels
+    """(bytes, labels) to scan for a file: the file with every rule; or, for a picture whose coded data is
+    proven (picturedata: PNG, JPEG, GIF, WebP, HEIC/AVIF, found from the bytes; coded data spells a short
+    label by chance in many screenshots, #1022, ORCH-3210), its label_view with every rule and the whole file
+    with the token patterns and the stored-key check (labels=False). Any doubt about the picture: every byte,
+    every rule (for a PNG), or the rules for bytes that are not text (_scan_bytes)."""
+    from orch import picturedata
 
-    view = pngpixels.label_view(data) if data.startswith(pngpixels.MAGIC) else None
+    view = picturedata.label_view(data)
     return [(data, True)] if view is None else [(view, True), (data, False)]
 
 
@@ -1354,8 +1355,10 @@ def _scan_bytes(data: bytes, root: Path | None, strict: bool = False, code: bool
 
     step, overlap = MAX_BYTES, 65536
     assert step > 2 * overlap and (step - overlap) % 2 == 0  # windows advance, and keep their alignment
-    for blob, labels in passes(data):
-        text_only = labels and not blob.startswith(pngpixels.MAGIC) and not _is_utf8_text(blob)
+    scans = passes(data)
+    for blob, labels in scans:
+        picture = len(scans) > 1 or blob.startswith(pngpixels.MAGIC)  # a proven view: every rule
+        text_only = labels and not picture and not _is_utf8_text(blob)
         for start in range(0, max(len(blob), 1), step - overlap):
             for text in _views(blob[start : start + step]):
                 if text_only:
@@ -1380,8 +1383,8 @@ def refuse_if_secret(
     name: str | None = None,
 ) -> None:
     """The same scanner over a file about to be uploaded: the whole file, in overlapping windows, each window
-    read in every encoding (_views) with the full find() including the stored-key check. A PNG's proven pixel
-    runs are kept from the label rules only (passes). A zip, gzip or tar is scanned inside as well.
+    read in every encoding (_views) with the full find() including the stored-key check. A picture's proven
+    data runs are kept from the label rules only (passes). A zip, gzip or tar is scanned inside as well.
     strict: as in refuse_if_secret_in. name: the file's name; a file of program code (is_code) is read with
     find(code=True), only the file itself, never what is unpacked from it. Every file is read with the
     value-shape rule (find(shape=True)). The refusal names the file and the line (ORCH-2511), never the
