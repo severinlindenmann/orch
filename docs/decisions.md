@@ -234,3 +234,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   the old one back otherwise. The admin page only shows the running version, a newer one and that line: the
   servers run without rights to their own program, and nothing reachable over the network can replace it. The
   programs carry a published SHA-256 only (no second proof); that stays an accepted risk for the prototype.
+- 2026-12-05 (ORCH-3186, manager, technical): **the workspace numbers its chat lines to the person.** It hosts its
+  General and ticket chats and gives each message, request and command to `person` the next `seq` of that chat,
+  outside the signed bytes; the relay keeps that `seq` (never adds one) and says `chat_seq` in `serves`
+  (message-standard.md §12.11).
