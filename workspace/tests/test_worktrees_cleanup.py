@@ -825,6 +825,30 @@ def test_sweep_stops_at_its_time_box(repo):
     assert worktrees.count(repo) == 0
 
 
+def test_sweep_starts_no_removal_after_a_bring_back_used_up_the_time_box(repo, monkeypatch):
+    """ORCH-3072: with the time box over, every git call gets 1 s; a removal started then is killed half way
+    on a slow computer. The copy stays and the next sweep takes it."""
+    make(repo, 0)
+    with monkeypatch.context() as m:  # the copy outlives the status change: the sweep is what is tested
+        m.setattr(worktrees, "remove", lambda *a, **k: [])
+        m.setattr(worktrees, "schedule_sweep", lambda *a, **k: None)
+        tickets.set_status(repo, repo.tids[0], "dropped", "human:test")
+    assert worktrees.count(repo) == 1
+    over = []
+    removed = []
+    real = worktrees._remove_locked
+    with monkeypatch.context() as m:  # (never monkeypatch.undo(): it would also drop the test home)
+        m.setattr(worktrees, "_out_of_time", lambda deadline: bool(over))
+        m.setattr(worktrees, "_bring_back_locked", lambda root, tid: over.append(tid))
+        m.setattr(worktrees, "_remove_locked", lambda *a, **k: removed.append(a) or real(*a, **k))
+        notes = worktrees.sweep(repo)
+    assert over == [repo.tids[0]] and removed == []
+    assert "time box reached" in notes
+    assert worktrees.count(repo) == 1
+    worktrees.sweep(repo)  # the next sweep, with time: the copy goes
+    assert worktrees.count(repo) == 0
+
+
 def test_sweep_without_copies_is_a_no_op(proj):
     assert worktrees.sweep(proj) == []
 
