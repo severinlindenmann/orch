@@ -376,6 +376,32 @@ def test_local_checks_report_counts_what_was_not_compared_and_takes_hours(ws, ca
     assert "not started 1 time(s): this computer was busy" in out
 
 
+def test_a_difference_names_what_github_failed(ws, capsys, monkeypatch):
+    """ORCH-1120: a group GitHub failed and the local check passed shows GitHub's failed checks in its line."""
+    said = (
+        "Checks of "
+        + url(500)
+        + ": NOT green: gate FAILURE, workspace / test (windows-latest, 14/20) FAILURE"
+    )
+    localcheck.record(ws, mode="shadow", url=url(500), sha="a" * 40, local="green", github="red", secs=60,
+                      line="the local check passed in 60s", github_line=said)  # fmt: skip
+    localcheck.record(ws, mode="shadow", url=url(501), sha="b" * 40, local="green", github="red", secs=60,
+                      github_line="NOT green: " + "x" * 400)  # fmt: skip
+    localcheck.record(ws, mode="shadow", url=url(502), sha="c" * 40, local="red", github="green", secs=60,
+                      line="the local check failed in 60s: e2e smoke", github_line="Merged on green checks")  # fmt: skip
+    localcheck.record(ws, mode="shadow", url=url(503), sha="d" * 40, local="green", github="red", secs=60)
+    monkeypatch.setattr(cli, "_root", lambda start=None: ws)
+    assert cli.main(["queue", "local-checks"]) == 0
+    rows = [x for x in capsys.readouterr().out.splitlines() if x.startswith("  different: ")]
+    assert rows[0].endswith(
+        "(the local check passed in 60s); GitHub: gate FAILURE, workspace / test (windows-latest, 14/20) FAILURE"
+    )
+    assert rows[1].endswith("; GitHub: " + "x" * (localcheck.GITHUB_SAID - 1) + "…")
+    assert rows[2].endswith("(the local check failed in 60s: e2e smoke)")  # GitHub was green: nothing to name
+    assert rows[3].endswith("local green ()")  # an old row without GitHub's line
+    assert localcheck.summary(ws)["shadow"]["different"][0]["github_line"] == said
+
+
 def test_gates_command(ws, capsys, monkeypatch):
     _set(ws, group_check="shadow")
     localcheck.record(ws, mode="shadow", url=url(500), sha="a" * 40, local="green", github="green", secs=240)
