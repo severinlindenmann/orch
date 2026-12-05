@@ -389,7 +389,7 @@ function paintUpdated() {
   const text = !lastOk ? '' : down ? ' · Last updated ' + new Date(lastOk).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : ' · ' + window.DashHelpers.updatedText(lastOk, Date.now());
   if (node.textContent !== text) node.textContent = text;
 }
-// ORCH-3004 (4 Dec look): the page name in the top bar stays a whole word. When it is cut (beside the Focus panel, on a
+// ORCH-3004 (4 Dec look): the page name in the top bar stays a whole word. When it is cut (beside an open side panel, on a
 // phone with the menu open), the bar's buttons drop their words to their icons first (data-fit=icons, widgets.css);
 // on a phone still too narrow, the buttons go to a second row (data-fit=wrap). Measured again when the bar's width or
 // the page name changes; a bar with room keeps the words.
@@ -412,7 +412,7 @@ if (window.ResizeObserver) {
   // only a change of width: the second row of data-fit=wrap changes the height and must not measure again
   if (topbar) new ResizeObserver(entries => { const w = Math.round(entries[0].contentRect.width); if (w !== topbarWidth) { topbarWidth = w; fitTopbar(); } }).observe(topbar);
 }
-const card =(key, title, suffix, body, chevron = false) => h('section', {className:'card', 'data-key':key, id:key === 'needs-you' ? key : null}, h('div', {className:'card-h'}, chevron ? iconEl('down') : null, h('h2', {}, title, suffix ? h('span', {className:'muted'}, ' · ', suffix) : null)), body);
+const card = (key, title, suffix, body, chevron = false) => h('section', {className:'card', 'data-key':key, id:key === 'needs-you' ? key : null}, h('div', {className:'card-h'}, chevron ? iconEl('down') : null, h('h2', {}, title, suffix ? h('span', {className:'muted'}, ' · ', suffix) : null)), body);
 // The one master empty/error state for a page area (UI.state); a plain line if the kit is not loaded. `action`
 // ({label, onClick}): its one next step, a button (an error's Try again).
 const stateNote = (title, text = '', kind = 'empty', action = null) => window.UI?.state ? window.UI.state({kind, title, text, ...(action ? {action} : {})}) : h('p', {className:'meta'}, title + (text ? ' ' + text : ''));
