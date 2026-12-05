@@ -82,7 +82,9 @@ def tmux_bin() -> str | None:
         from orch import runs_live
 
         return runs_live.BUILTIN if runs_live.builtin_host() else None
-    for d in TMUX_DIRS:
+    from orch import launchenv
+
+    for d in launchenv.person_dirs(TMUX_DIRS):
         cand = os.path.join(d, "tmux")
         if os.path.isfile(cand) and os.access(cand, os.X_OK):
             return cand

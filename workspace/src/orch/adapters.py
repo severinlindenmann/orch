@@ -24,7 +24,7 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
-from orch import agentsdata, config
+from orch import agentsdata, config, launchenv
 from orch.errors import Refused
 from orch.session_ids import SESSION_ID_RE, valid_session_id
 
@@ -230,6 +230,9 @@ def tool_model(a: Mapping, model: str | None) -> str | None:
     return str(model) if names is None else names.get(str(model))
 
 
+TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")  # where Homebrew or a system-wide npm puts an agent tool
+
+
 def find_binary(binary: str | None) -> str | None:
     """Where an agent's program is: the PATH first, then the usual install folders of a tool that npm, nvm,
     Homebrew or the user's own bin folder put in. A helper started with a clean PATH still finds it.
@@ -245,7 +248,7 @@ def find_binary(binary: str | None) -> str | None:
     with contextlib.suppress(OSError):
         folders += [d / "bin" for d in sorted(nvm.iterdir(), reverse=True) if d.is_dir()]
     if os.name != "nt":
-        folders += [Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+        folders += [Path(d) for d in launchenv.person_dirs(TOOL_DIRS)]
     for d in folders:
         cand = d / binary
         if cand.is_file() and os.access(cand, os.X_OK):

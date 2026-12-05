@@ -46,6 +46,37 @@ def test_tmux_on_path_wins(tmp_path, monkeypatch):
     assert runs_live.tmux_bin() == str(on_path)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="no tmux on Windows")
+def test_a_test_run_can_empty_the_folders_outside_path(tmp_path, monkeypatch):
+    """ORCH-3161: e2e scenarios take tmux and the agent tools off PATH, but on a Mac with Homebrew orch found
+    both in /opt/homebrew/bin. ORCH_NO_PERSON_DIRS empties every such fixed folder in one place; unset (every
+    person's install) nothing changes."""
+    from orch import adapters, launchenv
+
+    brew = tmp_path / "brew" / "bin"
+    exe = _fake_tmux(brew)
+    tool = brew / "zz-agent-tool"
+    tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setattr(runs_live.shutil, "which", lambda n, *a, **k: None)
+    monkeypatch.setattr(runs_live, "TMUX_DIRS", (str(brew),))
+    monkeypatch.setattr(launchenv, "TMUX_DIRS", (str(brew),))
+    monkeypatch.setattr(adapters, "TOOL_DIRS", (str(brew),))
+    env = {"PATH": "/usr/bin:/bin"}
+    monkeypatch.delenv("ORCH_NO_PERSON_DIRS", raising=False)
+    assert runs_live.tmux_bin() == str(exe)
+    assert launchenv.with_tmux(env)["PATH"].endswith(str(brew))
+    assert adapters.find_binary("zz-agent-tool") == str(tool)
+    assert launchenv.person_dirs(("/a", "/b")) == ("/a", "/b")
+
+    monkeypatch.setenv("ORCH_NO_PERSON_DIRS", "1")
+    assert runs_live.tmux_bin() is None and not runs_live.available(LIVE_TOOL)
+    assert launchenv.with_tmux(env) is env
+    assert adapters.find_binary("zz-agent-tool") is None
+    assert launchenv.person_dirs(("/a", "/b")) == ()
+
+
 def test_windows_never_looks_for_tmux(monkeypatch, tmp_path):
     _fake_tmux(tmp_path)
     monkeypatch.setattr(runs_live.shutil, "which", lambda n, *a, **k: None)
