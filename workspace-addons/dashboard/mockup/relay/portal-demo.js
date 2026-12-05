@@ -22,6 +22,7 @@
   if(!u.pathname.startsWith('/admin/api/'))throw Error('This preview only uses demo data.');
   if(method==='GET'){
    if(path==='/workspaces')value={items:state.workspaces};
+   else if(path==='/version')value=state.version||{version:'0.2.0',commit:'1a2b3c4d',latest:'0.3.0',newer:true,checked_at:1796400000,command:'sudo /opt/orch/bin/orch-server-update relay'};
    else if(path==='/phones')value={items:state.phones};
    else if(path==='/groups')value={items:state.groups};
    else if(path==='/subscribers'||path==='/webhooks'||path==='/allows')value={items:[]};

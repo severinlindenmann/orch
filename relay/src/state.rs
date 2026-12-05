@@ -18,6 +18,8 @@ pub struct Config {
     pub public_url: String,
     pub install_ref: String,
     pub apns: Option<ApnsConfig>,
+    /// The note the server's once-a-day look for a newer version leaves (`update`); read only.
+    pub update_note: PathBuf,
 }
 
 impl Config {
@@ -64,6 +66,7 @@ impl Config {
                 .to_string(),
             install_ref: get("ORCH_INSTALL_REF").unwrap_or("main".into()),
             apns,
+            update_note: crate::update::NOTE_FILE.into(),
         })
     }
 }
