@@ -49,6 +49,8 @@ def test_least_rights_and_a_github_hosted_mac():
     # ORCH-3184: GitHub's hosted Xcode 27 image; macos-latest has Xcode 26.x only
     assert re.search(r"^    runs-on: xcode-27$", WF, re.MULTILINE)
     assert "self-hosted" not in WF.split("runs-on:", 1)[1].split("\n", 1)[0]
+    guard = WF.index('"${RUNNER_ENVIRONMENT:-}" != "github-hosted"')
+    assert guard < WF.index("${{ secrets.")  # stops before any step gets the key
     assert re.search(r"^    timeout-minutes: \d+$", WF, re.MULTILINE)
     assert "persist-credentials: false" in WF
     assert "if: github.repository == 'severinlindenmann/orch'" in WF
