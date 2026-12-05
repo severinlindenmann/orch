@@ -2672,3 +2672,37 @@ def test_a_ticket_opened_without_start_never_starts_a_run(tmp_path, monkeypatch)
     monkeypatch.setattr(rk.runs, "start", lambda *a, **k: started.append(a))
     assert w.new_ticket("ORCH-1", rk.QUARANTINE_WORDS, "n", "d", start=False) == "ORCH-901"
     assert started == []
+
+
+# ---- ORCH-3132: an orch repeat starts the ci and quarantine nightlies as manual runs named "(nightly)"
+def nightly(sha, title, conclusion="success", rid=None):
+    return {**run(sha, "workflow_dispatch", conclusion, rid=rid), "displayTitle": title}
+
+
+def test_an_orch_nightly_counts_as_the_scheduled_one(tmp_path, capsys):
+    runs = {"ci.yml": [nightly(DEV, "ci (nightly)")], "e2e.yml": [nightly(DEV, "e2e (nightly)")]}
+    out = go(tmp_path, capsys, runs=runs)
+    assert [d.split(":")[0] for d in out["did"]] == ["cut"]
+
+
+def test_a_red_orch_quarantine_nightly_opens_the_later_ticket(tmp_path, capsys):
+    out = go(
+        tmp_path, capsys, runs={"quarantine.yml": [nightly(DEV, "quarantine (nightly)", "failure", rid=93)]}
+    )
+    assert f"ticket:{rk.QUARANTINE_WORDS}" in out["did"] and out["state"]["quarantine_red_run"] == "93"
+
+
+def test_world_runs_reads_an_orch_nightly_as_schedule_and_never_as_manual(tmp_path, monkeypatch):
+    rows = {
+        "schedule": [run(OLD, "schedule")],
+        "workflow_dispatch": [
+            nightly(DEV, "ci (nightly)"),
+            {**run(DEV, "workflow_dispatch"), "displayTitle": "ci"},
+        ],
+    }
+    w = rk.World(None, cfg(tmp_path))
+    monkeypatch.setattr(w, "_gh_json", lambda args: rows[args[args.index("--event") + 1]])
+    sched = w.runs("ci.yml", "schedule")
+    assert [(r["headSha"], r["event"]) for r in sched] == [(OLD, "schedule"), (DEV, "schedule")]
+    manual = w.runs("ci.yml", "workflow_dispatch")
+    assert [r.get("displayTitle") for r in manual] == ["ci"]

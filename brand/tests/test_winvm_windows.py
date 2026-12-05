@@ -30,7 +30,7 @@ def _dispatch():
 def test_the_variable_moves_only_develop_pushes_and_the_nightly_run():
     windows = re.search(r"^      windows: (.+)$", CI, re.MULTILINE).group(1)
     assert (
-        "(vars.WINDOWS_RUNNER != 'winvm' && (github.event_name == 'schedule' || "
+        "(vars.WINDOWS_RUNNER != 'winvm' && ((github.event_name == 'schedule' || inputs.nightly) || "
         "(github.event_name == 'push' && github.ref == 'refs/heads/develop')))"
     ) in windows
     # the release check (manual run with windows=true) and pull requests that change OS code keep GitHub's run
