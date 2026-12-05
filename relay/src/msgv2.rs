@@ -1410,7 +1410,23 @@ pub fn push_form(m: &Value) -> Option<Value> {
         q["ticket"] = t.into();
         q["key"] = m["ticket"]["key"].clone();
     }
+    // ORCH-3183: the phone shows a push's words only when the workspace's signature over them checks out
+    // (ORCH-1296). The signed bytes are the whole message, so the envelope rides along only when the message
+    // holds nothing the push may not carry (§4.6: never details or links); `phone::add_signed` still drops it
+    // above the APNs size. Without it the phone shows "New message from <workspace>" and the tap opens the chat.
+    if m["envelope"].is_object() && summary_alone(m) {
+        q["envelope"] = m["envelope"].clone();
+    }
     Some(q)
+}
+
+/// The message says nothing beyond its summary that a push may not carry (§4.6): no details, links,
+/// attachments or ticket page.
+fn summary_alone(m: &Value) -> bool {
+    ["details", "links", "attachments"]
+        .iter()
+        .all(|k| m.get(*k).is_none_or(|v| v.is_null()))
+        && m["body"].get("ticket_view").is_none()
 }
 
 /// What the relay does with a checked v2 message.
