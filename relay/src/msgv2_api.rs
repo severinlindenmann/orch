@@ -3,7 +3,7 @@
 //! workspace on its list, or a Take back of an Always that workspace told it about (`state` `grant`). The workspace runs a command only with a grant for this phone, else it asks its person
 //! (Allow this phone once / always / No). The relay sets `via` and the person from the sign-in.
 //! The older, unsigned route: only for a device that has no key (paired before keys). A device with a key is
-//! refused here and writes signed to `POST /v1/feed/messages` (ORCH-3140).
+//! refused here and writes with its envelope to `POST /v1/feed/messages` (ORCH-3140).
 use crate::api::parse_body;
 use crate::auth;
 use crate::error::*;
@@ -36,11 +36,12 @@ pub async fn phone_send(
     {
         let c = app.db.lock().unwrap();
         let (pid, _, _) = auth::phone(&c, &h)?;
-        // a device that registered a key at pairing signs every write (POST /v1/feed/messages, §12.5): its
-        // token alone posts nothing here. Only a device paired before keys still uses this route (ORCH-3140).
+        // a device that registered a key at pairing sends every write with its envelope (POST /v1/feed/messages,
+        // §12.5): its token alone posts nothing here. Only a device paired before keys still uses this route
+        // (ORCH-3140).
         if crate::phonekeys::raw_key(&c, &pid).is_some() {
             return Err(not_allowed(
-                "This device signs what it sends: send it to POST /v1/feed/messages (update the orch app).",
+                "This device has a key: send it with its envelope to POST /v1/feed/messages (update the orch app).",
             ));
         }
         // with the relay's envelopes-only switch on (phonegate.rs), a phone message needs an envelope; a v2
