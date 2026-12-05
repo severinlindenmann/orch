@@ -228,3 +228,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   dashboard's automatic-update look runs the same detached `orch update` at a quiet moment, also with automatic
   updates off, and answers the sender with the old and new version and the self-check. The helper guard (ORCH-549)
   is unchanged: a helper shell still cannot update, stop or restart anything.
+- 2026-12-04 (ORCH-3049, plan of ORCH-3044 picked by the owner): **relay and publish are updated by one root command
+  on the server, not by a button on the admin page.** `orch-server-update relay|publish` downloads the published
+  program over HTTPS, compares the SHA-256, keeps the old program, waits for the new version on `/health` and puts
+  the old one back otherwise. The admin page only shows the running version, a newer one and that line: the
+  servers run without rights to their own program, and nothing reachable over the network can replace it. The
+  programs carry a published SHA-256 only (no second proof); that stays an accepted risk for the prototype.

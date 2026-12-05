@@ -9,6 +9,8 @@
 //   orch-companion --selftest           check the call state machine, exit 0 when all pass
 //   orch-companion --diagnose [secs]    print every Core Audio process (pid, bundle id, mic input) each second
 //   orch-companion --fake-input FILE    lines "<seconds> <bundle-id> on|off" instead of Core Audio (tests)
+//   orch-companion --fake-mic           with --headless: a fake microphone that "<seconds> mic <hz>" lines in
+//                                       FILE switch to another device (0: gone) during a recording (tests)
 // ORCH_COMPANION_HOME overrides ~/Library/Application Support/orch Companion.
 
 import AppKit
@@ -78,6 +80,7 @@ let startAfter = 3.0  // seconds a call app must hold the microphone before it c
 /// short reconnect (yogurt uses 30 s). Tests with --fake-input use 8 s.
 var endAfter = 30.0
 let heartbeat = 15.0
+let leftOpenEvery = 60.0  // seconds between looks for recordings nobody makes any more
 
 /// The menu's "Offer to record calls" (on by default). Off: Companion watches for nothing and asks nothing.
 /// The app name of an in-person recording ("Record now", ORCH-3045, owner 4 Dec 2026: "i can click just record now
@@ -367,6 +370,7 @@ final class FakeSource: Source {
     var answers: [(Double, Bool)]
     var joins: [Double]
     var clicks: [(Double, Bool)] = []  // "Record now" (true) and "Stop recording" (false) in the menu
+    var mics: [(Double, Double)] = []  // "<seconds> mic <hz>": the microphone is switched to one at hz (0: gone)
     let start = Date()
     init(path: String) {
         let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
@@ -378,7 +382,8 @@ final class FakeSource: Source {
             guard f.count == 3 else { return nil }
             return (t, String(f[1]), String(f[2]))
         }
-        lines = rows.filter { !["answer", "join", "record", "stop"].contains($0.1) }.map { ($0.0, $0.1, $0.2 == "on") }
+        lines = rows.filter { !["answer", "join", "record", "stop", "mic"].contains($0.1) }.map { ($0.0, $0.1, $0.2 == "on") }
+        mics = rows.filter { $0.1 == "mic" }.compactMap { r in Double(r.2).map { (r.0, $0) } }
         clicks = rows.filter { $0.1 == "record" || $0.1 == "stop" }.map { ($0.0, $0.1 == "record") }
         answers = rows.filter { $0.1 == "answer" }.map { ($0.0, $0.2 == "yes") }
         joins = rows.filter { $0.1 == "join" }.map { $0.0 }
@@ -394,6 +399,12 @@ final class FakeSource: Source {
         let now = Date().timeIntervalSince(start)
         guard let i = clicks.firstIndex(where: { $0.0 <= now }) else { return nil }
         return clicks.remove(at: i).1
+    }
+    /// The next microphone switch that is due, once (used with --fake-mic).
+    func dueMic() -> Double? {
+        let now = Date().timeIntervalSince(start)
+        guard let i = mics.firstIndex(where: { $0.0 <= now }) else { return nil }
+        return mics.remove(at: i).1
     }
     /// The next click that is due, once.
     func dueAnswer() -> Bool? {
@@ -599,6 +610,13 @@ final class Watcher {
     var recordProblem: String?
     var stoppedThisCall = false
     var fakeAudio = false
+    /// Tests (--fake-mic): the real microphone path on a fake device that "<seconds> mic <hz>" lines switch.
+    var fakeMicOn = false
+    var fakeMic: FakeMicEngine?
+    func newFakeMic() -> FakeMicEngine? {
+        fakeMic = fakeMicOn ? FakeMicEngine([FakeMicEngine.device(48000)], feeds: true) : nil
+        return fakeMic
+    }
     var keys: KeyStore = KeychainStore()
     lazy var transcriber: Transcriber = {
         let t = Transcriber(home: home.url, keys: keys)
@@ -608,6 +626,8 @@ final class Watcher {
         return t
     }()
     var lastPoke = Date.distantPast
+    var lastLeftOpenLook = Date()  // start() looks first; tests that only call tick() never look
+    var closingLeftOpen = false
     let lockId = NSLock()
     var recordingIdNow: String?
     var currentRecordingId: String? { lockId.lock(); defer { lockId.unlock() }; return recordingIdNow }
@@ -626,7 +646,7 @@ final class Watcher {
         let (forWs, remote) = forInPerson()
         do {
             recording = try Recording(home: home.url, keys: keys, app: inPersonApp, bundles: [], consentAt: Date(),
-                                      fake: fakeAudio, forWorkspaces: forWs, inPerson: true) { [weak self] why in
+                                      fake: fakeAudio, forWorkspaces: forWs, inPerson: true, fakeMic: newFakeMic()) { [weak self] why in
                 DispatchQueue.main.async { self?.recordingStopped(why) }
             }
             recordProblem = nil
@@ -661,7 +681,7 @@ final class Watcher {
             let bundles: Set<String> = hit.map { [$0.bundle] } ?? Set(callApps.filter { $0.value == app }.map { $0.key })
             do {
                 recording = try Recording(home: home.url, keys: keys, app: app, bundles: bundles, consentAt: at,
-                                          fake: fakeAudio, forWorkspaces: forNow()) { [weak self] why in
+                                          fake: fakeAudio, forWorkspaces: forNow(), fakeMic: newFakeMic()) { [weak self] why in
                     DispatchQueue.main.async { self?.recordingStopped(why) }
                 }
                 recordProblem = nil
@@ -818,11 +838,13 @@ final class Watcher {
         }
         if inCall, source.someoneJoined(), consent == .agreed { someoneJoined(); changed = true }
         if let fake = source as? FakeSource, let yes = fake.dueAnswer() { answer(yes); changed = true }
+        if let fake = source as? FakeSource, let hz = fake.dueMic() { fakeMic?.switchTo(hz) }
         if let fake = source as? FakeSource, let on = fake.dueClick() { if on { recordNow() } else { stopRecording() }; changed = true }
         let wasRecording = isRecording
         keepRecordingInStep()
         if isRecording != wasRecording { changed = true }
         lockId.lock(); recordingIdNow = recording?.id; lockId.unlock()
+        if now.timeIntervalSince(lastLeftOpenLook) >= leftOpenEvery { closeLeftOpenSoon(now: now, quietFor: 2 * leftOpenEvery) }
         if now.timeIntervalSince(lastPoke) >= 5 {
             lastPoke = now
             transcriber.poke(current: recording?.id, services: { [home] in home.services() })
@@ -851,13 +873,24 @@ final class Watcher {
         }
     }
 
-    func start() {
-        // A crash left a recording open: list it as stopped (ORCH-3028). Found now, before a new recording can
-        // start; closed off the main thread, as reading a long track takes a moment.
-        let open = leftOpenRecordings(home: home.url)
-        if !open.isEmpty {
-            DispatchQueue.global(qos: .utility).async { [home, keys] in closeLeftOpen(home: home.url, keys: keys, ids: open) }
+    /// A recording nobody makes any more still says "recording": a crash, a forced quit, or another orch Companion
+    /// that ended in the meantime (ORCH-3028, ORCH-3047). It becomes "stopped", so it is listed, picked and
+    /// transcribed with what was recorded. Looked for on start and then once a minute; closed off the main
+    /// thread, as reading a long track takes a moment. One look at a time.
+    func closeLeftOpenSoon(now: Date = Date(), quietFor: Double = 0) {
+        lastLeftOpenLook = now
+        if closingLeftOpen { return }
+        let open = leftOpenRecordings(home: home.url, current: recording?.id, quietFor: quietFor)
+        if open.isEmpty { return }
+        closingLeftOpen = true
+        DispatchQueue.global(qos: .utility).async { [weak self, home, keys] in
+            closeLeftOpen(home: home.url, keys: keys, ids: open)
+            DispatchQueue.main.async { self?.closingLeftOpen = false }
         }
+    }
+
+    func start() {
+        closeLeftOpenSoon()  // found now, before a new recording can start
         tick()
         Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.tick() }
     }
@@ -1338,6 +1371,7 @@ if let i = args.firstIndex(of: "--fake-input"), i + 1 < args.count {
 }
 let watcher = Watcher(source: source)
 watcher.fakeAudio = args.contains("--fake-audio")
+watcher.fakeMicOn = args.contains("--fake-mic") && args.contains("--headless")
 if args.contains("--headless"), let dir = ProcessInfo.processInfo.environment["ORCH_COMPANION_TEST_KEYS"], !dir.isEmpty {
     watcher.keys = FileKeyStore(dir: URL(fileURLWithPath: dir))
 }

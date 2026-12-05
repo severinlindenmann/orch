@@ -12,7 +12,7 @@ import time
 import pytest
 from fakes import WS
 
-from orch import msgsig, msgtrust, net, signkey
+from orch import msgsig, msgtrust, net, relay, signkey
 
 PEER = "ws_reports001"
 OTHER = "ws_contoso001"
@@ -1477,3 +1477,202 @@ def test_group_copy_from_a_member_that_joined_after_our_refresh_is_kept_not_lost
         (copy["id"], OTHER, "author_not_accepted")
     ]
     assert [x["result"] for x in accept(ws, OTHER)["released"]] == ["released"]
+
+
+# ---------------------------------------------------------------- a workspace's signed orch.msg/2 (ORCH-2872)
+
+CHAT = "c_00000000000000aa"
+
+
+def _v2(frm: str = PEER, to: str = WS, kind: str = "state", subtype: str = "item", **more) -> dict:
+    m = {
+        "schema": "orch.msg/2",
+        "id": _mid(),
+        "from": frm,
+        "to": to,
+        "chat": CHAT,
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "kind": kind,
+        "subtype": subtype,
+    }
+    if kind == "state":
+        m["state"] = {"of": "m_aaaaaaaaaaaaaaaa", "value": "allowed", "rev": 2, "at": m["created_at"]}
+    m.update(more)
+    return m
+
+
+def _seal(seed: bytes, m: dict) -> dict:
+    """As msgtrust.seal_v2 on the sender's side: the signed bytes are the message itself."""
+    data = json.dumps(m, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return {**m, "envelope": msgsig.sign(seed, "msg", data)}
+
+
+def _flip(sig: str) -> str:
+    return ("B" if sig[0] == "A" else "A") + sig[1:]  # another first byte, still a well-formed signature
+
+
+@pytest.mark.unsigned_refused_default
+def test_a_signed_v2_message_from_another_workspace_is_handled(ws, run, rel, person):
+    """The ticket: it was read as a v1 envelope, refused as bad_field and counted as Not valid."""
+    accept(ws, PEER)
+    m = _seal(SEED_PEER, _v2())
+    rel.inbox.append({**m, "via": {"by": "workspace"}, "seq": 7})  # what the relay adds on delivery
+    inbox(run)
+    assert m["id"] in rel.acked and msgtrust.refused(ws) == []
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "accepted" and c["not_valid"] == 0
+    v = msgtrust.check_incoming(ws, _seal(SEED_PEER, _v2()))
+    assert v.kind == "ok" and v.peer == PEER and "envelope" not in v.message  # only what was signed goes on
+    assert m["id"] in handled_ids(ws) or m["id"] in relay.seen(ws)  # taken by the pull, never left behind
+
+
+@pytest.mark.unsigned_refused_default
+def test_a_first_signed_v2_message_pins_the_listed_key_like_v1(ws):
+    m = _seal(SEED_PEER, _v2())
+    v = msgtrust.check_incoming(ws, m)
+    assert v.kind == "ok" and _keys_of(ws) == ["relay-pairing"]  # accepted from the pairing, as for v1
+    assert msgtrust.check_incoming(ws, m).kind == "duplicate"  # the relay sent it again (a lost ack)
+    other = _seal(SEED_PEER, {**_v2(summary="other words"), "id": m["id"]})  # the same id, other signed bytes
+    assert msgtrust.check_incoming(ws, other).code == "replayed"
+    # a key the relay does not list for that workspace: refused, and held only by the relay pull (ORCH-2749)
+    evil = _seal(SEED_EVIL, _v2(frm=OTHER))
+    assert msgtrust.check_incoming(ws, evil).code == "unknown_key"
+    assert msgtrust.check_incoming(ws, evil, hold_unlisted=True).kind == "held"
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (lambda m: m["state"].update(value="finished"), "signed_mismatch"),
+        (lambda m: m.update(to="ws_someother1"), "signed_mismatch"),
+        (lambda m: m.update(summary="added on the way"), "signed_mismatch"),
+        (lambda m: m.pop("chat"), "signed_mismatch"),
+        (lambda m: m["envelope"].update(sig=_flip(m["envelope"]["sig"])), "bad_signature"),
+        (lambda m: m["envelope"].update(extra=1), "bad_envelope"),
+    ],
+)
+def test_a_signed_v2_message_changed_on_the_way_is_refused(ws, person, change, code):
+    accept(ws, PEER)
+    m = _seal(SEED_PEER, _v2())
+    change(m)
+    v = msgtrust.check_incoming(ws, m)
+    assert v.kind == "refused" and v.code == code
+
+
+def test_a_signed_v2_message_must_be_ours_fresh_and_really_v2(ws, person):
+    accept(ws, PEER)
+    accept(ws, OTHER)
+    now = int(time.time() * 1000)
+
+    def code(m, seed=SEED_PEER, **kw):
+        return msgtrust.check_incoming(ws, _seal(seed, m), **kw).code
+
+    assert code(_v2(to="ws_someother1")) == "wrong_to"  # redirected by a relay
+    assert code(_v2(frm=OTHER)) == "unknown_key"  # Reports' key is not one of Contoso's
+    # Reports' key never speaks for Contoso, whatever the outer message says
+    forged = {**_seal(SEED_PEER, _v2(frm=OTHER)), "from": PEER}
+    assert msgtrust.check_incoming(ws, forged).code == "wrong_sender"
+    assert code(_v2(frm=WS)) == "unknown_key"  # nobody else signs as this workspace
+    # a copy the relay fanned out (§12.1) is only ever a state: a command must name this workspace
+    assert msgtrust.check_incoming(ws, _seal(SEED_PEER, _v2(to="person"))).kind == "ok"
+    assert msgtrust.check_incoming(ws, _seal(SEED_PEER, _v2(to=CHAT))).kind == "ok"
+    assert code(_v2(to="person", kind="command", subtype="make_ticket")) == "wrong_to"
+    assert code(_v2(to=CHAT, kind="message", subtype="text")) == "wrong_to"
+    assert code(_v2(created_at="2026-01-01T00:00:00Z"), now_ms=now) == "too_old"
+    assert code(_v2(created_at="2099-01-01T00:00:00Z"), now_ms=now) == "future"
+    assert code(_v2(created_at="yesterday")) == "bad_field"
+    assert code({k: v for k, v in _v2().items() if k != "created_at"}) == "bad_field"
+    assert code(_v2(id="m_short")) == "bad_field"
+    # a v1 signed object never passes as v2 (msgsig.md): v1 bytes under an outer message that says v2
+    v1 = signed_msg(SEED_PEER)
+    assert msgtrust.check_incoming(ws, {**_v2(id=v1["id"]), "envelope": v1["envelope"]}).code == "bad_field"
+    # and the other way round stays refused: v2 bytes under an outer v1 message
+    v2 = _seal(SEED_PEER, _v2())
+    mixed = {**signed_msg(SEED_PEER), "envelope": v2["envelope"]}
+    assert msgtrust.check_incoming(ws, mixed).code == "bad_field"
+
+
+def test_what_goes_on_of_a_signed_v2_message_is_what_was_signed(ws, person):
+    accept(ws, PEER)
+    m = _seal(SEED_PEER, _v2())
+    wire = {
+        **m,
+        "via": {"by": "workspace"},
+        "seq": 3,
+        "relay": {"settled": True},
+        "signed": {"origin": "person"},
+    }
+    v = msgtrust.check_incoming(ws, wire)
+    # `signed` is not something the relay adds: the outer message says more than the signed bytes
+    assert v.code == "signed_mismatch"
+    wire.pop("signed")
+    v = msgtrust.check_incoming(ws, wire)
+    assert v.kind == "ok"
+    # the relay's delivery notes stay; `relay` (the relay's own state only) never rides on a signed message
+    assert v.message == {
+        **{k: x for k, x in m.items() if k != "envelope"},
+        "via": {"by": "workspace"},
+        "seq": 3,
+    }
+
+
+def test_a_held_v2_command_is_dropped_on_accept(ws, run, rel, person):
+    """Like a held delegate or start: it would start work, so it is never run by itself on Accept."""
+    accept(ws, PEER)
+    msgtrust.withdraw(ws, PEER, "human:tester", "cli")
+    cmd = _seal(SEED_PEER, _v2(kind="command", subtype="make_ticket", command={"target": WS, "title": "x"}))
+    state = _seal(SEED_PEER, _v2())
+    rel.inbox += [cmd, state]
+    inbox(run)
+    assert {x["id"] for x in msgtrust.held(ws)} == {cmd["id"], state["id"]}
+    notes = {n["id"]: n["result"] for n in accept(ws, PEER)["released"]}
+    assert notes == {cmd["id"]: "dropped", state["id"]: "released"}
+    assert handled_ids(ws) == {state["id"]}
+    assert msgtrust.check_incoming(ws, cmd).kind == "duplicate"  # sent again: never run
+
+
+@pytest.mark.unsigned_refused_default
+def test_two_workspaces_signed_v2_relay_bypassed(ws, run, rel, person, tmp_path, homes):
+    """A's real v2 send path (onesend.send -> relay.post_v2 -> seal_v2) signs; the exact bytes go into B's
+    check. And the state of a command B sent goes back signed (commands._tell_senders)."""
+    from orch import addons, onesend
+
+    pub_a, _ = signkey.ensure(ws)
+    entry_a = _dir_entry(WS, None, "Pilatus")
+    entry_a["signing_key"] = {
+        "alg": "ed25519",
+        "public_key": msgsig.b64url(pub_a),
+        "key_id": msgsig.key_id(pub_a),
+    }
+    b = _second_workspace(tmp_path, PEER, [entry_a])
+    addons.put_local_id(b, "b" * 32)
+    msgtrust.keep_listed(b, {"workspaces": [entry_a]})
+    onesend.send(ws, _v2(frm=WS, to=PEER))
+    wire = json.loads(json.dumps(rel.sent[-1]))
+    assert wire["envelope"]["sig"] and wire["schema"] == "orch.msg/2"
+    v = msgtrust.check_incoming(b, {**wire, "via": {"by": "workspace"}})
+    assert v.kind == "ok" and v.message["state"]["value"] == "allowed" and msgtrust.refused(b) == []
+    assert msgtrust.contacts(b)[0]["not_valid"] == 0
+    bad = json.loads(json.dumps(wire))
+    bad["state"]["value"] = "finished"
+    assert msgtrust.check_incoming(b, bad).code == "signed_mismatch"
+
+
+@pytest.mark.unsigned_refused_default
+def test_relay_written_state_of_another_workspaces_item_never_counts_against_it(ws, run, rel, person):
+    """§12.1: the relay fans its own state of an item out to the chat's other workspaces. It is unsigned and
+    names the item's owner as `from`: before, that owner was counted Not valid for it."""
+    from orch import onesend
+
+    accept(ws, PEER)
+    rel.snapshot["serves"] = ["fanout"]
+    assert run("relay", "refresh")[0] == 0 and onesend.serves(ws)
+    m = {**_v2(to="person"), "relay": {"settled": True}}
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] in rel.acked and msgtrust.refused(ws) == []
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "accepted" and c["not_valid"] == 0
+    assert onesend._items(ws) == {}  # not this workspace's item: nothing is kept of it
+    # without the relay's own field it is that workspace's unsigned message, as before
+    assert msgtrust.check_incoming(ws, _v2(to="person")).code == "missing_signature"

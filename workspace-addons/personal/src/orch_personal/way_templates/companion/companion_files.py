@@ -1,6 +1,7 @@
 """Read what orch Companion writes in its own folder; the only thing written there is this workspace's wanted file.
 
-~/Library/Application Support/orch Companion/now.json        {"v":1,"state":"inactive|idle|call",...}
+~/Library/Application Support/orch Companion/now.json        {"v":1,"state":"inactive|idle|call",...,
+                                                              "recording_id": the recording made right now}
 ~/Library/Application Support/orch Companion/wanted/<id>.json  renewed on each look; Companion watches for calls
                                                               only while one is younger than 2 minutes
     {"v": 1, "jobs": ["calls"], "service": {"url", "token"}, "name": "Personal"}
@@ -44,25 +45,42 @@ def _age(iso: str) -> float | None:
         return None
 
 
-def read_now() -> dict:
-    """Companion's state, checked: {"state": "missing"|"unavailable"|"inactive"|"idle"|"call", ...}."""
+def _now():
+    """What now.json holds while it is fresh (dict), else the word for why not: "missing" | "unavailable"."""
     base = home()
     if not base.is_dir() or base.is_symlink():
-        return {"state": "missing"}
+        return "missing"
     p = base / "now.json"
     try:
         st = os.lstat(p)
         if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_READ:
-            return {"state": "unavailable"}
+            return "unavailable"
         with open(p, "rb") as f:
             data = json.loads(f.read(MAX_READ).decode("utf-8"))
     except (OSError, ValueError, UnicodeDecodeError):
-        return {"state": "unavailable"}
+        return "unavailable"
     if not isinstance(data, dict) or data.get("v") != 1 or data.get("state") not in STATES:
-        return {"state": "unavailable"}
+        return "unavailable"
     age = _age(data.get("updated"))
     if age is None or age > STALE:
-        return {"state": "unavailable"}
+        return "unavailable"
+    return data
+
+
+def making() -> str | None:
+    """The id of the recording Companion makes right now (a paused one too), else None: Companion says so in
+    now.json at least every 15 s, so a recording it no longer names, or names in a now.json older than STALE,
+    is not being made any more (ORCH-3047)."""
+    data = _now()
+    rid = data.get("recording_id") if isinstance(data, dict) else None
+    return rid if isinstance(rid, str) and 0 < len(rid) <= 36 else None
+
+
+def read_now() -> dict:
+    """Companion's state, checked: {"state": "missing"|"unavailable"|"inactive"|"idle"|"call", ...}."""
+    data = _now()
+    if not isinstance(data, dict):
+        return {"state": data}
     out = {
         "state": data["state"],
         "updated": data["updated"],

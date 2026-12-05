@@ -195,7 +195,14 @@ function tcMembersWs(t) {
   }
   return [...seen.values()];
 }
-const TC_ACTION_WORDS = {open_chat:'open a chat', make_ticket:'open new requests', start_ticket:'start tickets'};
+// update_orch (ORCH-3016, ORCH-3020): this workspace's own rule for update requests; it is on the same Always list
+const TC_ACTION_WORDS = {open_chat:'open a chat', make_ticket:'open new requests', start_ticket:'start tickets', update_orch:'have orch updated'};
+// who gave an Always and when; with several givers each Always gets its own line, named by what it allows
+function tcGivenLines(always) {
+  const line = (a, lead) => [lead, a.created_by ? 'given by ' + name(a.created_by) : '', a.created_at ? date(a.created_at) : ''].filter(Boolean).join(' · ');
+  if (new Set(always.map(a => String(a.created_by || ''))).size < 2) return always.length ? [line(always[0], 'Always')] : [];
+  return always.map(a => line(a, 'Always, ' + TC_ACTION_WORDS[a.action]));
+}
 function tcRights(t) {
   const rows = tcMembersWs(t).map(m => {
     const contact = chatDm.contacts.find(c => c?.ws === m.ws), always = chatObjects(contact?.always).filter(a => TC_ACTION_WORDS[a.action]);
@@ -203,7 +210,7 @@ function tcRights(t) {
     const given = always[0], words = always.length ? 'may ' + [...new Set(always.map(a => TC_ACTION_WORDS[a.action]))].join(' and ') + ' here without asking you' : 'asks you before it starts something here';
     return h('div', {className:'info-row', 'data-key':'right-' + m.ws}, chatAvatar(m, true),
       h('span', {className:'grow'}, h('strong', {}, m.name), ' ' + words,
-        given ? chatText('span', 'meta', ['Always', given.created_by ? 'given by ' + name(given.created_by) : '', given.created_at ? date(given.created_at) : ''].filter(Boolean).join(' · ')) : null,
+        ...tcGivenLines(always).map(text => chatText('span', 'meta', text)),
         // under the line, so the sentence keeps its width (draft A)
         given && !snapshot ? h('button', {type:'button', className:'btn outline sm', 'data-chat-action':'take-back', 'data-ws':m.ws, 'data-key':'take-back-' + m.ws,
           'aria-label':'Take back: ' + m.name + ' asks you again'}, 'Take back') : null));

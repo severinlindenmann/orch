@@ -3,30 +3,65 @@ own, the same workspace for the same seed, and never a folder that is not a thro
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
+import os
+import time
 from pathlib import Path
 
 import pytest
 
 from orch import tickets
+from orch.services import pid_alive
 
 SEED = Path(__file__).resolve().parents[2] / "e2e" / "perf" / "seed.py"
 NOW = "2026-11-18T12:00:00Z"
+
+
+STARTED: list[int] = []  # every stand-in process a test of this file started
 
 
 def _seed_module():
     spec = importlib.util.spec_from_file_location("perf_seed", SEED)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    start = mod.stand_in
+
+    def stand_in() -> int:
+        pid = start()
+        STARTED.append(pid)
+        return pid
+
+    mod.stand_in = stand_in
     return mod
+
+
+def _end_stand_ins() -> None:
+    """End every stand-in the tests started and wait until it is gone (ORCH-2504: each run left one
+    6-hour `time.sleep` process behind, on the dev host and on the Mac CI runner)."""
+    while STARTED:
+        pid = STARTED.pop()
+        with contextlib.suppress(OSError):
+            os.kill(pid, 15)  # SIGTERM; on Windows this ends the process
+        if hasattr(os, "waitpid") and os.name != "nt":
+            with contextlib.suppress(OSError):
+                os.waitpid(pid, 0)  # our child: take its exit, so no defunct entry stays either
+        end = time.monotonic() + 10
+        while pid_alive(pid) and time.monotonic() < end:
+            time.sleep(0.05)
+        assert not pid_alive(pid), f"the stand-in process {pid} is still running"
+
+
+@pytest.fixture(autouse=True)
+def _no_stand_in_left():
+    yield
+    _end_stand_ins()
 
 
 def _ws(proj: Path, run, name: str) -> Path:
     ws = proj / name
     ws.mkdir()
-    import os
-
     old = Path.cwd()
     os.chdir(ws)
     try:
@@ -63,8 +98,6 @@ def test_live_records_name_a_stand_in_never_the_caller(proj, run, capsys):
     """orch stops a live run whose terminal is gone (kill_tree of its pid): with the caller's pid in the
     records that stop ended the measuring script itself and the 10,000-ticket check never finished
     (ORCH-1609)."""
-    import os
-
     seed = _seed_module()
     ws = _ws(proj, run, "live")
     assert seed.main([str(ws), "--tickets", "60", "--live", "3", "--now", NOW]) == 0
@@ -73,12 +106,23 @@ def test_live_records_name_a_stand_in_never_the_caller(proj, run, capsys):
         pids = {json.loads(p.read_text())["pid"] for p in (ws / ".orch" / "run" / "tickets").glob("t_*.json")}
         assert pids == {stand_in}
         assert stand_in not in (os.getpid(), os.getppid())
-        os.kill(stand_in, 0)  # running, so the dashboard shows the runs as live
+        assert pid_alive(stand_in)  # running, so the dashboard shows the runs as live
         if hasattr(os, "getsid"):
             # its own session: a stop of its group reaches nothing else
             assert os.getsid(stand_in) == stand_in
     finally:
         seed.stand_in_end(stand_in)
+
+
+def test_a_seed_with_live_records_leaves_no_process_behind(proj, run, capsys):
+    """ORCH-2504: a test that seeds live records and never asks for the pid still ends its stand-in."""
+    seed = _seed_module()
+    ws = _ws(proj, run, "left")
+    assert seed.main([str(ws), "--tickets", "40", "--live", "2", "--now", NOW]) == 0
+    pid = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["live_pid"]
+    assert STARTED == [pid] and pid_alive(pid)
+    _end_stand_ins()
+    assert not STARTED and not pid_alive(pid)
 
 
 def test_same_seed_same_workspace(proj, run, capsys):
@@ -323,6 +367,40 @@ def test_against_develop_fails_only_on_more_than_30_percent_slower():
         "Search: 0.40 s, +300% against develop (0.10 s)",
     ]
     assert "| orch ticket list | 0.85 s | 0.60 s | +42% |" in lines
+
+
+def test_against_develop_takes_the_slowest_of_develops_newest_runs(tmp_path, capsys):
+    """ORCH-3112: one develop run is one machine. On 4 Dec develop's newest run came from a fast one (Search
+    0.67 s after the speed factor) and a group with 0.90 s looked 36% slower; the runs before were slower."""
+    mod = _limits_module()
+
+    def run(name, search, needs, idle=9000, **more):
+        rows = [{"page": "Search", "ms": search, **more}, {"page": "Idle Home 60 s", "ms": None, "enc": idle}]
+        (tmp_path / name).write_text(json.dumps({"commands": {"needs": needs}, "dash": {"rows": rows}}))
+        return str(tmp_path / name)
+
+    newest = run("a.json", 670, 1.0)
+    also = [run("b.json", 720, 0.8, idle=50_000), run("c.json", 770, 1.2), str(tmp_path / "gone.json")]
+    here = {"rows": [{"page": "Search", "ms": 900}, {"page": "Idle Home 60 s", "ms": None, "enc": 60_000}]}
+    # against the newest run alone: red, as on 4 Dec
+    assert mod.against_develop(Path(newest), {"needs": 1.5}, here, "table\n", []) == 1
+    capsys.readouterr()
+    assert mod.against_develop(Path(newest), {"needs": 1.5}, here, "table\n", [], also) == 0
+    out = capsys.readouterr().out
+    assert "| Search | 0.90 s | 0.77 s | +17% |" in out and "| orch needs | 1.50 s | 1.20 s | +25% |" in out
+    assert "the slowest number of its newest perf runs" in out
+    # a real slowdown is still red: slower than every one of them by more than 30%
+    slow = {"rows": [{"page": "Search", "ms": 1100}]}
+    assert mod.against_develop(Path(newest), {"needs": 1.0}, slow, "table\n", [], also) == 1
+    assert "Search: 1.10 s, +43% against develop (0.77 s)" in capsys.readouterr().out
+    # a page that fails in develop's newest run stays failed, whatever the runs before it had
+    failed = run("f.json", None, 1.0, err="Timeout")
+    got = mod.slowest_of([json.loads(Path(x).read_text()) for x in (failed, newest)])
+    assert got["dash"]["rows"][0]["ms"] is None and got["commands"] == {"needs": 1.0}
+    # no newest numbers: nothing to compare with, the older ones alone decide nothing
+    assert mod.against_develop(tmp_path / "missing.json", {"needs": 9.0}, None, "table\n", [], also) == 0
+    wf = (SEED.parents[2] / ".github" / "workflows" / "perf.yml").read_text(encoding="utf-8")
+    assert '--also "$f"' in wf and '[ "$n" -ge 3 ] && break' in wf
 
 
 def test_against_develop_without_develop_numbers_passes(tmp_path, capsys):

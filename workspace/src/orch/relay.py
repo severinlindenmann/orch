@@ -3870,6 +3870,10 @@ def sync_phone_views(root: Path) -> None:
         from orch import phone_stuck
 
         phone_stuck.sync(root)  # stuck tickets, as at the top of dashboard Home (ORCH-426)
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+        from orch import phone_needs
+
+        phone_needs.sync(root)  # an add-on's Home row it marked for the phone, once (ORCH-3065)
 
 
 def _hint_applied(root: Path, m: dict) -> bool:

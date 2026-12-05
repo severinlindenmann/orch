@@ -5,7 +5,7 @@
 <a class="skip-link btn primary sm" href="#app" id="skip-link">Skip to content</a>
 <div class="shell"><aside class="sidebar">
 <a href="#overview" class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-label="orch"><circle cx="32" cy="32" r="20" fill="none" stroke="var(--text)" stroke-width="6"/><circle cx="32" cy="32" r="6" fill="var(--brand)"/><circle cx="47" cy="17" r="7" fill="var(--brand)" stroke="var(--sidebar)" stroke-width="3"/></svg>orch <em>relay</em></a>
-<button type="button" class="btn mobile-menu" id="menu" aria-expanded="false" aria-controls="nav">Menu</button><nav class="side-nav" id="nav" aria-label="Admin"></nav><footer class="side-foot meta"><span data-icon="lock"></span> Private network only<br>Admin · <button type="button" class="btn ghost sm" id="sign-out">Sign out</button><br><a class="quiet-link" id="other-portal" hidden>Open publish admin</a></footer></aside>
+<button type="button" class="btn mobile-menu" id="menu" aria-expanded="false" aria-controls="nav">Menu</button><nav class="side-nav" id="nav" aria-label="Admin"></nav><footer class="side-foot meta"><span data-icon="lock"></span> Private network only<br>Admin · <button type="button" class="btn ghost sm" id="sign-out">Sign out</button><br><a class="quiet-link" id="other-portal" hidden>Open publish admin</a><div class="muted" id="ver"></div></footer></aside>
 <div><header class="topbar"><span id="crumb">Overview</span><span id="upd" class="updated muted"></span><a id="top-add" class="btn primary sm" href="#add">Add workspace</a></header><main id="app" class="page" aria-live="polite"></main></div></div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <script src="/admin/kit.js"></script>
@@ -106,6 +106,7 @@ function pageParams(fn){if(refreshDraft)refreshDraft.onParams=fn;else onParams=f
 function setParams(patch,push){const {key,params}=hashState();for(const [k,v] of Object.entries(patch)){if(v===''||v===null||v===undefined||v===false)params.delete(k);else params.set(k,String(v))}const q=params.toString(),h='#'+(key||'overview')+(q?'?'+q:'');if(h===location.hash)return;if(push){openPushed=true;location.hash=h}else history.replaceState(null,'',h)}
 function closeOpen(){if(!hashState().params.get('open'))return;if(openPushed){openPushed=false;history.back()}else setParams({open:''})}
 function persist(){try{sessionStorage.setItem('orch_admin',token)}catch{}}
+let verInfo=null,verAt=0;
 function signOut(){
  token='';persist();try{sessionStorage.removeItem('orch_admin')}catch{}
  document.cookie='orch_admin=; path=/; SameSite=Strict; Max-Age=0';
@@ -115,7 +116,7 @@ $('#sign-out').addEventListener('click',signOut);
 // Optional deployment metadata; do not guess another portal's host.
 try{const u=new URL(document.querySelector('meta[name="publish-admin-url"]')?.content);if(['https:','http:'].includes(u.protocol)&&!u.username&&!u.password){const a=$('#other-portal');a.href=u.href;a.hidden=false}}catch{}
 function auth(msg){
- refreshDraft=null;epoch++;document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));workspaces=[];phoneList=[];subList=[];$('#crumb').textContent='Sign in';
+ verInfo=null;verAt=0;$('#ver').textContent='';refreshDraft=null;epoch++;document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));workspaces=[];phoneList=[];subList=[];$('#crumb').textContent='Sign in';
  const f=form(async f=>{const t=f.elements.token.value.trim();if(!t)throw new FieldError('Enter your access key.','token');token=t;api.quiet=1;try{await api('/workspaces')}catch(e){token='';if(e.status===401)throw new FieldError('That access key didn’t work. Check it and try again.','token');throw e}finally{api.quiet=0}persist();await route()},
   field('Access key',chk(input('token','',{type:'password',autocomplete:'current-password'}),needs('Enter your access key.'))),submit('Sign in'));
  f.querySelector('button[type=submit]').classList.remove('sm');
@@ -188,13 +189,18 @@ function updateBanner(){const b=refreshDraft?refreshDraft.root.querySelector('#n
 function hasChange(w){const p=w.pending;if(!p)return false;const dd=p.description!==null&&p.description!==undefined&&p.description!==w.description,tt=p.tags&&JSON.stringify(p.tags)!==JSON.stringify(w.tags||[]);return !!(dd||tt)}
 function feedRow(m,n){return el('div',{class:'card-row feed'},el('span',{class:'feed-icon'},uiIcon('send')),el('div',{},el('h3',{},readable(m).split('\n')[0]+(n>1?' ×'+n:'')),el('p',{},name(m.from)+' → '+name(m.to)),el('p',{},ago(m.created_at)+' · '+(typeLabel[m.type]||'Update'))))}
 let networkRules=[];
+// ---------- version ----------
+// The running version (sidebar) and, on Overview, a newer one the server's own daily look found. The page only
+// shows the line to run on the server: nothing here downloads or restarts anything.
+async function loadVersion(){if(Date.now()-verAt>6e5){try{verInfo=await api('/version');verAt=Date.now()}catch(e){if(e.status===401||e.name==='AbortError')throw e}}const s=$('#ver');if(s)s.textContent=verInfo?.version?'Version '+verInfo.version:''}
+function updateNote(){if(!verInfo?.newer)return null;return el('section',{class:'card',id:'update-note'},el('div',{class:'card-h'},el('h2',{},'Version '+verInfo.latest+' is available')),el('div',{class:'form-body'},el('p',{},'This server runs '+verInfo.version+'. To update, run this line on the server. It keeps the old version and puts it back if the new one does not start.'),el('div',{class:'copy-wrap'},el('pre',{class:'copy-box',tabindex:0},verInfo.command),button('Copy',()=>copy(verInfo.command)))))}
 async function overview(v){
  const [recent,r,pr]=await Promise.all([api('/messages?limit=40&progress=hide'),api('/rules'),api('/problems').catch(()=>({items:[]}))]);if(v!==epoch)return;networkRules=r.rules||[];newProblems=(pr.items||[]).filter(p=>p.status==='new').length;
  const feed=[];for(const m of (recent.items||[]).filter(m=>!noise(m)&&isKnown(m.from)&&isKnown(m.to))){const k=readable(m).split('\n')[0]+'|'+m.from+'|'+m.to+'|'+m.type,p=feed[feed.length-1];if(p&&p.k===k){p.n++;continue}if(feed.length<5)feed.push({m,k,n:1});else break}
  reviewNotes={};const on=workspaces.filter(w=>w.online).length;
  const net=panel('Your network',el('div',{id:'network-host'},networkView()));net.firstChild.append(el('span',{class:'meta muted'},workspaces.length+(workspaces.length===1?' workspace':' workspaces')+' · '+on+' online · '+phoneList.length+(phoneList.length===1?' phone':' phones')+(subList.length?' · '+subList.length+(subList.length===1?' subscriber':' subscribers'):'')),button('Add connection',()=>edgeSheet(),'outline'));
  const activity=panel('Recent activity',...(feed.length?feed.map(f=>feedRow(f.m,f.n)):[empty('Nothing yet','Messages between your workspaces show up here.')]),el('div',{class:'form-body'},link('All messages →','#messages')));activity.querySelector('h2').id='network-end';
- show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Overview'),workspaces.length?el('p',{class:'sub meta',id:'needs-line'}):null),el('section',{class:'card',id:'reviews',hidden:true}),workspaces.length||subList.length?net:panel('Your network',empty('No workspaces yet','',el('a',{class:'button primary',href:'#add'},'Add workspace'))),activity);renderReviews();updateBanner();
+ show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Overview'),workspaces.length?el('p',{class:'sub meta',id:'needs-line'}):null),updateNote(),el('section',{class:'card',id:'reviews',hidden:true}),workspaces.length||subList.length?net:panel('Your network',empty('No workspaces yet','',el('a',{class:'button primary',href:'#add'},'Add workspace'))),activity);renderReviews();updateBanner();
 }
 // ---------- groups ----------
 const KIND_WORDS={skills:['skill','skills'],credentials:['secret','secrets'],mcp:['connection','connections']};
@@ -382,9 +388,10 @@ const SKILL_STATUS={draft:['Draft','attn'],deprecated:['Old','outline'],retired:
 function skillMeta(item){const m=item&&item.header&&item.header.metadata;return m&&typeof m==='object'?m:{}}
 function skillStatus(item){const s=SKILL_STATUS[String(skillMeta(item).status||'').trim().toLowerCase()];return s?[' ',el('span',{class:'badge '+s[1]},s[0])]:null}
 function skillFacts(item){const m=skillMeta(item),v=item.shown_version??item.version,parts=[];if(v!==undefined&&v!=='')parts.push('Version '+v);if(m.owner)parts.push('Owner: '+m.owner);const p=String(m.platforms||'').split(',').map(x=>x.trim()).filter(Boolean);if(p.length)parts.push(p.map(x=>PLATFORM_NAMES[x.toLowerCase()]||x).join(', '));return parts.length?sub(parts.join(' · ')):null}
+const MEET='orch-transcription';
 async function config(v){
  const data=await api('/shared');if(v!==epoch)return;const groups=[['credentials','Secrets'],['mcp','Connections'],['skills','Skills']],cards={credentials:[],mcp:[],skills:[]};
- for(const [kind,label] of groups)for(const item of data[kind]||[]){const itemName=typeof item==='string'?item:item.name;
+ for(const [kind,label] of groups)for(const item of data[kind]||[]){const itemName=typeof item==='string'?item:item.name;if(kind==='credentials'&&itemName===MEET)continue;
  const saved=el('span',{class:'save-state',role:'status'}),assignments=usedBy(data,kind,itemName,saved,groups);
  cards[kind].push(el('div',{class:'card-row tool-row with-groups'},el('div',{class:'grow'},el('div',{},el('h3',{},itemName+(kind==='credentials'?' · ••••':''),kind==='skills'?skillStatus(item):null),kind==='skills'?skillFacts(item):null),el('div',{class:'row-meta'},sub('Used by'),assignments,saved)),moreMenu(itemName,button('Remove',async()=>{if(!await confirmDialog('Remove '+itemName+'?','It is taken away from all workspaces.','Remove'))return;await api('/shared/'+kind+'/'+enc(itemName),'DELETE');toast(itemName+' removed');await route();focusMain()},'ghost danger'))));
  }
@@ -394,10 +401,14 @@ async function config(v){
  const credForm=form(async f=>{const n=f.elements.credName.value.trim();if(!n)throw new FieldError('Give the secret a name.','credName');if(!f.elements.secret.value)throw new FieldError('Enter the value.','secret');await api('/shared/credentials/'+enc(n),'PUT',{value:f.elements.secret.value});f.reset();toast('Secret saved');await route();focusMain()},field('Name',chk(input('credName'),needs('Give the secret a name.'))),field('Secret value',input('secret','',{type:'password',autocomplete:'new-password'})),submit('Add secret'));
  let voice={set:false};try{const vr=await api('/voice');voice=Object.assign({},vr.deepgram,{tts_enabled:vr.tts_enabled})}catch(e){}if(v!==epoch)return;
  const voiceForm=form(async f=>{const k=f.elements.deepgramKey.value.trim();if(!k)throw new FieldError('Enter the key.','deepgramKey');await api('/voice','PUT',{deepgram_key:k});f.reset();toast('Voice key saved');await route();focusMain()},el('p',{class:'voice-status'},el('span',{class:'badge'+(voice.set?'':' neutral')},voice.set?'On':'Off'),' '+(voice.set?'Key ending in '+voice.last4+(voice.tts_enabled===false?' (reading aloud is off)':'')+'. Paste a new key to replace it.':'')),field('Voice typing key',chk(input('deepgramKey','',{type:'password',autocomplete:'new-password'}),needs('Enter the key.'))),submit(voice.set?'Replace key':'Save key'),voice.set?button(voice.tts_enabled===false?'Turn reading aloud on':'Turn reading aloud off',async()=>{await api('/voice','PUT',{tts_enabled:voice.tts_enabled===false});toast(voice.tts_enabled===false?'Reading aloud is on':'Reading aloud is off');await route();focusMain()},'small'):null,voice.set?button('Remove key',async()=>{if(!await confirmDialog('Turn off voice typing?','The phone app goes back to speech on the phone itself.','Remove key'))return;await api('/voice','DELETE');toast('Voice key removed');await route();focusMain()},'small danger'):null);
+ // Meeting transcripts (ORCH-2903): the transcription service for orch Companion, only in the workspaces picked here.
+ const meet=data.meeting_service,meetSaved=el('span',{class:'save-state',role:'status'});
+ const meetForm=form(async f=>{const url=f.elements.meetUrl.value.trim(),k=f.elements.meetKey.value.trim();if(!url)throw new FieldError('Enter the service address.','meetUrl');if(!k)throw new FieldError('Enter the key.','meetKey');await api('/shared/credentials/'+MEET,'PUT',{value:{url,token:k}});f.reset();toast('Transcription service saved');await route();focusMain()},field('Service address',chk(input('meetUrl','',{placeholder:'http://transcription.example:8104',autocomplete:'off'}),needs('Enter the service address.'))),field('Key for workspaces',chk(input('meetKey','',{type:'password',autocomplete:'new-password'}),needs('Enter the key.'))),submit(meet?'Replace':'Save'),meet?button('Remove',async()=>{if(!await confirmDialog('Remove the transcription service?','Workspaces keep new recordings on the Mac until a service is set again.','Remove'))return;await api('/shared/credentials/'+MEET,'DELETE');toast('Transcription service removed');await route();focusMain()},'small danger'):null);
  const section=(title,description,kind,f)=>{f.classList.add('compact-add');const card=panel(title,...(cards[kind].length?cards[kind]:[el('div',{class:'card-row muted'},'None yet')]),f);card.firstChild.append(el('span',{class:'section-description'},description));return card};
- for(const f of [skillForm,mcpForm,credForm,voiceForm]){const b=f.querySelector('button[type=submit]');b.classList.remove('primary');b.classList.add('outline')}
+ for(const f of [skillForm,mcpForm,credForm,voiceForm,meetForm]){const b=f.querySelector('button[type=submit]');b.classList.remove('primary');b.classList.add('outline')}
  const voiceCard=panel('Voice typing',el('div',{class:'form-body'},voiceForm));voiceCard.firstChild.append(el('span',{class:'section-description'},'One key for voice typing in the phone app.'));
- show(...head('','Shared tools'),section('Secrets','Private values your workspaces can use.','credentials',credForm),section('Connections','Connections to tools and services.','mcp',mcpForm),section('Skills','Instructions your workspaces can follow.','skills',skillForm),voiceCard);
+ const meetCard=panel('Meeting transcripts',el('div',{class:'form-body'},el('p',{class:'voice-status'},el('span',{class:'badge'+(meet?'':' neutral')},meet?'On':'Off'),' '+(meet?'Recordings go to '+meet.url+'. Pick the workspaces that use it. Enter a new address and key to replace it.':'Save the address and a key made for workspaces, then pick the workspaces.'))),meet?el('div',{class:'card-row tool-row with-groups'},el('div',{class:'grow'},el('div',{class:'row-meta'},sub('Used by'),usedBy(data,'credentials',MEET,meetSaved,groups),meetSaved))):null,el('div',{class:'form-body'},meetForm));meetCard.firstChild.append(el('span',{class:'section-description'},'One transcription service for orch Companion in the workspaces you pick.'));
+ show(...head('','Shared tools'),section('Secrets','Private values your workspaces can use.','credentials',credForm),section('Connections','Connections to tools and services.','mcp',mcpForm),section('Skills','Instructions your workspaces can follow.','skills',skillForm),voiceCard,meetCard);
 }
 async function webhooks(v){
  const hooks=await all('/webhooks');if(v!==epoch)return;const filter=workspaceSelect(),list=panel('Webhooks'),rows=el('div');list.append(rows);
@@ -725,7 +736,7 @@ function refreshAllowed(){
   ![...app.querySelectorAll('form')].some(f=>f.getClientRects().length)&&
   !app.contains(document.activeElement)&&!document.body.classList.contains('menu-open');
 }
-async function loadPage(v){const key=lastRoute;const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await ({overview,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,signatures:signaturesPage,problems:problemsPage}[key])(v);}
+async function loadPage(v){const key=lastRoute;const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await loadVersion();if(v!==epoch)return;await ({overview,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,signatures:signaturesPage,problems:problemsPage}[key])(v);}
 async function refreshVisible(){
  if(refreshRunning||!refreshAllowed())return;
  const v=epoch,hash=location.hash,seen=activity,x=window.scrollX,y=window.scrollY;

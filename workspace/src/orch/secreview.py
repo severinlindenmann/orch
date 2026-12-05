@@ -523,6 +523,46 @@ def _start(w, sec: dict, role: str, pr: dict, hits: list[str], window: str, sinc
     return f"#{n}: security review {r['key']} opened ({part}); {r['how']}"
 
 
+FACT_MAX = 200  # one --fact line of `orch ask` (tickets.BECAUSE_MAX)
+
+
+def card_args(role: str, n: int, url: str, line: str) -> list[str]:
+    """The `orch ask` arguments of the card for a "problems" verdict. The question is one short sentence; the
+    finding (a verdict line has up to 300 characters) and the address go on the card as facts. With the
+    finding inside the question, a finding of more than about 20 words made the question longer than a
+    question may be (40 words), the card was refused and the person never saw it (ORCH-2571)."""
+    from orch import cardkinds
+
+    found = " ".join(line.split())
+    facts = []
+    while found and len(facts) < 2:  # two lines hold a whole verdict line, cut between words
+        cut = found if len(found) <= FACT_MAX else found[: FACT_MAX + 1].rsplit(" ", 1)[0][:FACT_MAX]
+        facts.append(cut)
+        found = found[len(cut) :].strip()
+    if url and len(url) + 14 <= FACT_MAX:
+        facts.append(f"Pull request: {url}")
+    q = (
+        f"The security review of pull request #{n} found a problem. "
+        "Releases wait until it is fixed. Release anyway?"
+    )
+    cardkinds.refuse_bad_question(
+        q, [KEEP_WAITING, RELEASE_ANYWAY], False
+    )  # never a card orch itself refuses
+    args = [role, q]
+    for f in facts:
+        args += ["--fact", f]
+    return [
+        *args,
+        "--option",
+        KEEP_WAITING,
+        "--option",
+        RELEASE_ANYWAY,
+        "--recommend",
+        KEEP_WAITING,
+        "--json",
+    ]
+
+
 def _card(w, sec: dict, role: str, n: int, e: dict, v: dict) -> list[str]:
     """One card on the role ticket for a "problems" verdict; a person's "Release anyway" counts as an OK."""
     from orch import releasekeeper
@@ -539,19 +579,7 @@ def _card(w, sec: dict, role: str, n: int, e: dict, v: dict) -> list[str]:
     closed = _role_closed(w, role)
     if closed:
         return [f"#{n}: security review found problems; {_closed_line(closed)}"]
-    url = str(e.get("url") or f"#{n}")
-    args = [
-        role,
-        f"The security review of pull request #{n} ({url}) found a problem: {v.get('line')}. Releases wait "
-        "until it is fixed. Release anyway?",
-        "--option",
-        KEEP_WAITING,
-        "--option",
-        RELEASE_ANYWAY,
-        "--recommend",
-        KEEP_WAITING,
-        "--json",
-    ]
+    args = card_args(role, n, str(e.get("url") or ""), str(v.get("line") or ""))
     r = w.ask(args) if not (w.dry or w.sim is not None) else None
     w.did.append(f"card:security #{n}")
     if r is not None and r.returncode != 0:

@@ -17,6 +17,48 @@ from pathlib import Path
 _run = subprocess.run  # module-local seam: tests must not patch subprocess.run for other threads
 
 
+def _launcher_children(pid: int) -> list[int]:
+    """Windows: the real-python child of a venv launcher (`Scripts\\python.exe` starts the base interpreter
+    as its child). Elsewhere, or when the process list cannot be read: none."""
+    if sys.platform != "win32":
+        return []
+    try:
+        return _win_launcher_children(pid, _win_processes())
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+RUN_WITHIN_GRACE = 5.0  # after the kill: how long the output may still take to end
+
+
+def run_within(argv: list[str], *, timeout: float, capture_output: bool = True, **popen):
+    """`subprocess.run(argv, capture_output=True, timeout=...)` whose timeout really ends the call AND the
+    program (ORCH-3072). On Windows `subprocess.run` kills only the venv launcher and then reads the output
+    with no limit, while the real Python behind it holds the output and keeps running: the caller hung, and
+    the orch command it had given up on could still do its work later. Here the launcher's real-python child
+    is ended too (not the rest of the tree: a helper it already started keeps running) and the last read is
+    limited. Raises subprocess.TimeoutExpired like `subprocess.run`."""
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **popen)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        for child in _launcher_children(p.pid):  # the child first, while its parent still says whose it is
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                _win_taskkill(child)
+        with contextlib.suppress(OSError):
+            p.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
+            p.communicate(
+                timeout=RUN_WITHIN_GRACE
+            )  # never without a limit: something may still hold the output
+        raise
+    except BaseException:
+        with contextlib.suppress(OSError):
+            p.kill()
+        raise
+    return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
 def orch_python_argv(*args: str) -> list[str]:
     """argv that runs this orch again. Always `-I -P`: Python must not put the current folder on sys.path
     (and ignores PYTHON* variables), or a planted orch.py / json.py in a workspace would run as the user.
@@ -730,6 +772,49 @@ FILE_BUSY_SECONDS = 5.0
 def replace(src, dst) -> None:
     """os.replace that waits out a reader holding the target open (Windows only)."""
     _wait_free(lambda: os.replace(src, dst))
+
+
+_swept: set[str] = set()
+STALE_TMP_SECONDS = 3600
+
+
+def sweep_tmp(folder, older_than: float = STALE_TMP_SECONDS) -> int:
+    """Delete `.tmp-*` files in folder not touched for `older_than` seconds (a dead writer's leftovers)."""
+    n, cutoff = 0, time.time() - older_than
+    try:
+        names = [e for e in Path(folder).glob(".tmp-*") if e.is_file()]
+    except OSError:
+        return 0
+    for e in names:
+        try:
+            if e.stat().st_mtime < cutoff:
+                e.unlink()
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
+def write_text_atomic(path, text: str, *, prefix: str = ".tmp-", suffix: str = ".json") -> None:
+    """Write text to path through a temp file in the same folder. The temp never outlives a failed write
+    (Windows: os.replace fails while another program holds the target), and the first write of a process
+    sweeps old `.tmp-*` leftovers of the folder. Raises the OSError; best-effort callers catch it."""
+    import tempfile
+
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    key = os.path.normcase(str(p.parent))
+    if key not in _swept:
+        _swept.add(key)
+        sweep_tmp(p.parent)
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=prefix, suffix=suffix)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        replace(tmp, p)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
 
 
 def unlink(path) -> None:

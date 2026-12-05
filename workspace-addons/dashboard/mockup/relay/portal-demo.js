@@ -13,6 +13,7 @@
   readers:['ws_demo_a'],shared:{credentials:[],mcp:[],skills:[],assign:{}},require_signed:false,
   signatures:[{workspace:'ws_demo_a',name:'Marketing',key:{state:'active',fingerprint:'DEMO DEMO DEMO DEMO DEMO DEMO DEMO DEMO',registered_at:stamp,key_id:'demo-key'}},{workspace:'ws_demo_b',name:'Studio',key:null}]
  };
+ if(options.has('meeting'))Object.assign(state.shared,{credentials:['orch-transcription'],assign:{ws_demo_a:{skills:[],mcp:[],credentials:['orch-transcription']}},meeting_service:{url:'http://transcription.example:8104'}});
  if(options.has('pending'))state.workspaces[0].pending={description:'Campaigns and customer reports',tags:['team'],rev:1};
  window.portalDemo=state;
  window.fetch=async(url,options={})=>{
@@ -21,6 +22,7 @@
   if(!u.pathname.startsWith('/admin/api/'))throw Error('This preview only uses demo data.');
   if(method==='GET'){
    if(path==='/workspaces')value={items:state.workspaces};
+   else if(path==='/version')value=state.version||{version:'0.2.0',commit:'1a2b3c4d',latest:'0.3.0',newer:true,checked_at:1796400000,command:'sudo /opt/orch/bin/orch-server-update relay'};
    else if(path==='/phones')value={items:state.phones};
    else if(path==='/groups')value={items:state.groups};
    else if(path==='/subscribers'||path==='/webhooks'||path==='/allows')value={items:[]};
@@ -38,6 +40,7 @@
   else if(method==='PATCH'&&path.startsWith('/groups/')){value=state.groups.find(g=>g.id===path.split('/').pop());if(value)Object.assign(value,body,{defaults:{...value.defaults,...body.defaults}})}
   else if(method==='PUT'&&path==='/problems/readers'){state.readers=body.workspaces;value={readers:state.readers}}
   else if(method==='PATCH'&&path==='/problems/pb_demo'){Object.assign(state.problems[0],body);value=state.problems[0]}
+  else if(method==='PUT'&&path.startsWith('/shared/assign/')){state.shared.assign[path.split('/').pop()]=body;value={added:[],missing:[]}}
   else if(method==='PUT'&&path==='/idle-limits'){Object.assign(state.idle,body);value=state.idle}
   else if(method==='PUT'&&path==='/signing-keys/settings'){state.require_signed=body.require_signed;value={require_signed:state.require_signed}}
   else if(method==='POST'&&path.endsWith('/block')){const w=state.signatures.find(w=>path.includes(w.workspace));if(w?.key){w.key.state='blocked';value={}}}

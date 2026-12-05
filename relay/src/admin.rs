@@ -130,6 +130,7 @@ pub fn router(app: AppState) -> Router {
         )
         .route("/admin/api/phones", get(list_phones).post(add_phone))
         .route("/admin/api/idle-limits", get(get_idle).put(put_idle))
+        .route("/admin/api/version", get(get_version))
         .route(
             "/admin/api/phones/:id",
             axum::routing::patch(edit_phone).delete(del_phone),
@@ -898,7 +899,7 @@ async fn get_shared(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value
     Ok(Json(
         json!({"version": store::version(&c), "skills": skills,
         "mcp": names("SELECT name FROM mcp ORDER BY name")?, "credentials": names("SELECT name FROM creds ORDER BY name")?,
-        "assign": assign}),
+        "assign": assign, "meeting_service": shared::meeting_service_url(&c, &app.key)}),
     ))
 }
 
@@ -921,6 +922,10 @@ async fn put_shared(
             }
             (v["config"].clone(), false)
         }
+        _ if name == shared::MEETING_SERVICE => (
+            shared::meeting_service(&parse_body(&body)?["value"])?,
+            false,
+        ),
         _ => {
             let v = parse_body(&body)?;
             let val = v["value"]
@@ -1207,6 +1212,16 @@ async fn get_idle(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>>
     guard(&app, &h)?;
     let c = app.db.lock().unwrap();
     Ok(Json(crate::idle::limits(&c).json()))
+}
+
+/// The running version and, when the server's own look found one, the newer version with the line to run.
+async fn get_version(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    Ok(Json(crate::update::info(
+        &app.cfg.update_note,
+        crate::cli::VERSION,
+        crate::cli::commit(),
+    )))
 }
 
 async fn put_idle(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Json<Value>> {

@@ -366,7 +366,7 @@ def test_an_answer_orch_cannot_read_is_said(monkeypatch):
 
 def test_no_pull_requests_is_an_empty_answer():
     got = prread.fetch(REPO, [0, -1, 10**9, "7"], run=_answer(out=json.dumps({"data": {"repository": {}}})))
-    assert got == {"open": [], "linked": {}}
+    assert got == {"open": [], "linked": {}, "own": False}  # GitHub named no permission: not the login's own
 
 
 def test_no_gh_or_a_slow_gh_is_one_plain_sentence(monkeypatch):

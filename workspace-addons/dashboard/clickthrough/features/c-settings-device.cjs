@@ -23,6 +23,21 @@ module.exports = {
       await page.keyboard.press('Escape');
       await dialog.waitFor({state:'detached'});
       must(await make.evaluate(n => n === document.activeElement), 'closing did not return keyboard focus');
+      // ORCH-2571: a refusal shows the server's own sentence (a token login is told what works), no dialog
+      const said = 'A token login cannot make this link. Log in with your token on the other device.';
+      // answered inside the page: a 403 from the network would count as a console error of this run
+      await page.evaluate(text => {
+        const real = window.fetch;
+        window.fetch = (url, opts) => String(url) === '/session/device-link'
+          ? (window.fetch = real, Promise.resolve(new Response(text, {status:403, headers:{'Content-Type':'text/plain; charset=utf-8'}})))
+          : real(url, opts);
+      }, said);
+      await make.click();
+      const toast = page.locator('#ui-toasts .ui-toast.error').filter({hasText:said});
+      await toast.waitFor();
+      must(await page.getByRole('dialog', {name:'Open on another device', exact:true}).count() === 0, 'a refused link still opened the dialog');
+      must(await make.isEnabled(), 'the button stays off after a refusal');
+      await toast.getByRole('button', {name:'Dismiss'}).first().click({timeout:2000}).catch(() => {});
     } finally { await page.unroute(route); }
   },
 };

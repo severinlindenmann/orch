@@ -42,6 +42,7 @@ pub fn router(st: State) -> Router {
             "/admin/api/workspaces/:id/profile/reject",
             post(profile_reject),
         )
+        .route("/admin/api/version", get(version))
         .route("/admin/api/files", get(files_list))
         .route("/admin/api/files/:id", delete(file_delete))
         .route("/admin/api/apps", get(apps_list))
@@ -141,6 +142,16 @@ fn ws_json(w: &Workspace) -> Value {
     json!({"id": w.id, "name": w.name, "description": w.description, "tags": w.tags, "rights": w.rights,
         "description_by": w.description_by, "tags_by": w.tags_by, "pending": db::Pending::json(&w.pending),
         "icon": w.icon, "color": w.color, "look_by": w.look_by, "show_on_shared_pages": w.show_on_shared_pages})
+}
+
+/// The running version and, when the server's own look found one, the newer version with the line to run.
+async fn version(St(st): St<State>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    Ok(Json(crate::update::info(
+        &st.cfg.update_note,
+        crate::cli::VERSION,
+        crate::cli::commit(),
+    )))
 }
 
 async fn ws_list(St(st): St<State>, h: HeaderMap, Query(q): Query<Q>) -> ApiResult<Json<Value>> {

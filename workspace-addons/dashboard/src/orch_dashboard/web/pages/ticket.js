@@ -1053,7 +1053,18 @@ function taskEditStart(tid, cid, mode) {
   if (!task) return;
   Object.assign(taskEdit, {tid, cid, mode, value:mode === 'text' ? String(task.text || '') : '', busy:false});
   render();
-  setTimeout(() => { const box = document.querySelector('[data-key="' + taskEditKey(tid, cid) + '"]'); if (box) { box.focus(); if (mode === 'text') box.select(); } }, 0);
+  // The field takes the keyboard, with its text selected, in the same step that draws it. Selecting it a moment later
+  // (a timer) selected what the person had typed meanwhile on a slow page, and their next key replaced it (ORCH-2725).
+  // Only when the field is not drawn yet does a timer hand it the keyboard, and then it leaves a field alone that
+  // already has it.
+  const take = late => {
+    const box = document.querySelector('[data-key="' + taskEditKey(tid, cid) + '"]');
+    if (!box) return false;
+    if (late && document.activeElement === box) return true;
+    box.focus(); if (mode === 'text') box.select();
+    return true;
+  };
+  if (!take(false)) setTimeout(() => take(true), 0);
 }
 function taskEditEnd(back = true) {
   const cid = taskEdit.cid;

@@ -57,6 +57,7 @@
             }
           }
         },
+        "phone": { "type": "boolean", "description": "Optional, an add-on's own row without a ticket: true = a paired phone hears about it once, as one plain text of its title and text, the first time its id is seen (phone_needs.py). Older readers ignore it." },
         "stale": { "type": "boolean", "description": "true = an add-on's row from its last good pull (the pull failed or timed out now)." }
       }
     }

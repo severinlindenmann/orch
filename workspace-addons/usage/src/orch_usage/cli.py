@@ -1289,7 +1289,7 @@ def main(argv=None) -> int:
     s.add_argument("--name", help="the name the credit skill uses for its credit (never the key)")
     s.add_argument("--known", help="the credits the skill knows, on stdin: --known -")
     s = p("seen", "Mark a warning as seen so it stops showing")
-    s.add_argument("warning", choices=("all-at-limit", "switch-failed"), help="which warning")
+    s.add_argument("warning", choices=switching.WARNINGS, help="which warning")
     s.add_argument("--since", help="the time of the warning that was seen")
     s.add_argument("--by", help=BY)
     s = p("propose", "Turn a rule the person said into one card: the rule now and after, Apply or Drop")

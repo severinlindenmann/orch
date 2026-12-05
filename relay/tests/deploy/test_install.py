@@ -38,7 +38,8 @@ exec /usr/bin/install "$@"
             for prefix in ('/etc/', '/opt/', '/var/lib/', '/srv/'):
                 script = script.replace(prefix, str(root) + prefix)
             (root / 'install.sh').write_text(script)
-            for name in (f'{service}.caddy', f'orch-{service}.service'):
+            for name in (f'{service}.caddy', f'orch-{service}.service', 'orch-server-update',
+                         f'orch-{service}-update-check.service', f'orch-{service}-update-check.timer'):
                 (root / name).write_bytes((source / name).read_bytes())
             binary = root / 'downloaded binary'
             binary.write_text('fake executable')
@@ -50,6 +51,9 @@ exec /usr/bin/install "$@"
                 env[f'ORCH_{service.upper()}_PUBLIC_ORIGIN'] = env_origin
             result = subprocess.run(args, env=env, text=True, capture_output=True)
             files = {p.name: p.read_text() for p in config.iterdir() if p.name in ('env', f'{service}.caddy')}
+            self.installed = sorted(p.name for p in (root / 'opt/orch/bin').glob('*')) + sorted(
+                p.name for p in (root / 'etc/systemd/system').glob('*update*'))
+            self.update_mode = (root / 'opt/orch/bin/orch-server-update').stat().st_mode & 0o777 if self.installed else 0
             return result, files
 
     def test_custom_origin_and_stock_caddy(self):
@@ -62,6 +66,18 @@ exec /usr/bin/install "$@"
                 self.assertNotIn('severin.io', ''.join(files.values()))
                 self.assertIn('/etc/caddy/Caddyfile', result.stdout)
                 self.assertNotIn('reverse_proxy 100.64.', files[f'{service}.caddy'])
+
+    def test_update_command_and_daily_look_are_installed(self):
+        for service in ('relay', 'publish'):
+            with self.subTest(service=service):
+                result, _ = self.run_install(service, 'https://sandbox.example.com')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.installed, [f'orch-{service}', 'orch-server-update',
+                                                  f'orch-{service}-update-check.service',
+                                                  f'orch-{service}-update-check.timer'])
+                self.assertEqual(self.update_mode, 0o755)
+                unit = (ROOT / service / 'deploy' / f'orch-{service}-update-check.service').read_text()
+                self.assertIn(f'ExecStart=/opt/orch/bin/orch-server-update {service} --check\n', unit)
 
     def test_existing_settings_win_and_are_preserved(self):
         for service in ('relay', 'publish'):

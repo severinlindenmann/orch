@@ -44,7 +44,10 @@ def _slots(root) -> str:
 class _Fakes:
     """Fake child processes: Popen is replaced, and a pid is alive until its fake child ends."""
 
-    def __init__(self, monkeypatch, pull_seconds=0.05, job_seconds=0.2):
+    def __init__(self, monkeypatch, pull_seconds=0.05, job_seconds=0.2, together=0):
+        # together=N: no asked add-on answers before N of them run at once (or 5 s passed), so "side by side"
+        # is told from a queue by the count alone and not by how fast a busy machine starts threads
+        self.all_in = threading.Event()
         self.alive: set[int] = set()
         self.kinds: dict[int, bool] = {}
         self.started: list[list[str]] = []
@@ -84,6 +87,8 @@ class _Fakes:
                     if len(same) > fakes.most[self.detached]:
                         fakes.most[self.detached] = len(same)
                         fakes.peak[self.detached] = [fakes.who[p] for p in sorted(same)]
+                    if not self.detached and together and len(same) >= together:
+                        fakes.all_in.set()
                 if not self.waited_for:  # nobody waits for it: it ends by itself
                     t = threading.Timer(job_seconds, self._end)
                     t.daemon = True  # never keeps the test run open
@@ -95,6 +100,8 @@ class _Fakes:
                 self.ended.set()
 
             def communicate(self, timeout=None):
+                if together:
+                    fakes.all_in.wait(5)
                 time.sleep(pull_seconds)
                 self._end()
                 return "[]", ""
@@ -536,17 +543,18 @@ def test_one_needs_asks_all_its_addons_side_by_side_even_with_the_task_budget_us
     background tasks, even when those hold their whole budget (a computer with enough cores: a small one
     asks as many at once as it has cores, test_the_asked_add_ons_never_outnumber_the_cores)."""
     monkeypatch.setattr(procs, "_cores", lambda: 8)
-    f = _Fakes(monkeypatch, pull_seconds=0.2, job_seconds=3600)
+    # ORCH-3075: each add-on answers only once all seven run, so a busy machine that starts the seventh
+    # thread late still shows seven at once; a needs that queues them shows fewer and fails here
+    f = _Fakes(monkeypatch, pull_seconds=0.05, job_seconds=3600, together=7)
     assert all(procs.background_start(ws, ["x"]) for _ in range(4)) and procs.bg_count(ws) == 4
     names = [f"a{i}" for i in range(7)]
     manifests = {n: {"name": n, "run": f"orch_{n}", "needs": True} for n in names}
     monkeypatch.setattr(needs_mod.addons, "active_manifests", lambda root: manifests)
     monkeypatch.setattr(needs_mod.addons, "orch_bin", lambda: "orch")
     monkeypatch.setattr(needs_mod, "core_rows", lambda root: [])
-    began = time.monotonic()
     assert needs_mod.needs(ws) == []
-    assert time.monotonic() - began < 1.5  # side by side: about one add-on's time, not seven
-    assert f.most[False] == 7 and len(f.started) == 4 + 7
+    assert f.most[False] == 7, "\n".join(f.peak[False])  # side by side: all seven at once, none queued
+    assert len(f.started) == 4 + 7
     assert not any(needs_mod._late_mark(ws, n).exists() for n in names)
 
 

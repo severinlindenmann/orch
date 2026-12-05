@@ -72,6 +72,134 @@ def test_own_checks_read_while_some_still_run(monkeypatch):
     assert g.own_checks_failed(URL) is True
 
 
+def test_a_check_with_a_result_counts_as_ended_while_github_still_shows_it_running(monkeypatch):
+    """ORCH-2707: GitHub left ci/changes of #3693 at in_progress after it had set "success" and an end time;
+    gh called it pending and the pull request waited for hours. The result on the check run decides."""
+    job = "https://github.com/acme/app/actions/runs/1/job/{}"
+    row = {"bucket": "pending", "state": "IN_PROGRESS", "workflow": "ci", "startedAt": "2026-12-01T08:27:13Z"}
+    rows = [
+        dict(row, name="changes", link=job.format(11), completedAt="2026-12-01T08:27:22Z"),  # passed, shown running
+        dict(row, name="lint", link=job.format(12), completedAt="2026-12-01T08:28:00Z"),  # failed, shown running
+        dict(row, name="stopped", link=job.format(13), completedAt="2026-12-01T08:28:00Z"),
+        dict(row, name="tests", link=job.format(14), completedAt="0001-01-01T00:00:00Z"),  # really running
+        dict(row, name="no answer", link=job.format(15), completedAt="2026-12-01T08:28:00Z"),
+        dict(row, name="no result", link=job.format(16), completedAt="2026-12-01T08:28:00Z"),
+        dict(row, name="other app", link="https://ci.example.com/7", completedAt="2026-12-01T08:28:00Z"),
+        dict(row, name="docs", bucket="pass", state="SUCCESS", link=job.format(17),
+             completedAt="2026-12-01T08:28:00Z"),
+    ]  # fmt: skip
+    jobs = [
+        {"id": 11, "status": "in_progress", "conclusion": "success", "completed_at": "2026-12-01T08:27:22Z"},
+        {"id": 12, "status": "in_progress", "conclusion": "failure", "completed_at": "2026-12-01T08:28:00Z"},
+        {
+            "id": 13,
+            "status": "in_progress",
+            "conclusion": "cancelled",
+            "completed_at": "2026-12-01T08:28:00Z",
+        },
+        {"id": 16, "status": "in_progress", "conclusion": None, "completed_at": None},
+    ]  # 15 is not listed: it is read from its check run alone, and that gives no answer
+    for j in jobs:
+        j["run_id"] = 1
+
+    def answer(a):
+        if a[0] == "pr":
+            return 8, json.dumps(rows)
+        if "/jobs?" in a[1]:
+            return 0, json.dumps({"total_count": 150, "jobs": jobs})  # a large run: 15 is on a later page
+        return 1, ""
+
+    g = gh(monkeypatch, answer)
+    got = g.own_checks(URL)
+    assert got == {
+        "failed": [{"name": "lint", "link": job.format(12), "state": "FAILURE"}],
+        "pending": ["tests", "no answer", "no result", "other app"],
+        "cancelled": [{"name": "stopped", "link": job.format(13)}],
+    }
+    # one read for the run of the rows that have an end time and still read as running, one for the job it
+    # did not list; none for the others
+    assert [a[1] for a in g.calls if a[0] == "api"] == [
+        "repos/acme/app/actions/runs/1/jobs?filter=all&per_page=100",
+        "repos/acme/app/check-runs/15",
+    ]
+    rows[1:] = []  # only the passed one is left: nothing is pending, the queue takes the pull request
+    assert g.own_checks(URL) == {"failed": [], "pending": [], "cancelled": []}
+
+
+def test_every_lagging_check_is_put_right_in_one_look_with_one_read_per_run(monkeypatch):
+    """Codex review of PR 4026: a cap per row left the checks past it pending at every look. One read per
+    run covers all lagging jobs of that run, so none waits for a next look."""
+    link = "https://github.com/acme/app/actions/runs/{}/job/{}"
+    rows = [
+        {"name": f"c{i}", "bucket": "pending", "state": "IN_PROGRESS", "workflow": "ci",
+         "link": link.format(1 + i % 2, 100 + i), "startedAt": "2026-12-01T08:27:13Z",
+         "completedAt": "2026-12-01T08:27:22Z"}
+        for i in range(14)
+    ]  # fmt: skip
+    done = {"conclusion": "success", "completed_at": "2026-12-01T08:27:22Z"}
+
+    def answer(a):
+        if a[0] == "pr":
+            return 8, json.dumps(rows)
+        run = a[1].split("/runs/", 1)[1].split("/", 1)[0]
+        ids = [100 + i for i in range(14) if str(1 + i % 2) == run]
+        return 0, json.dumps({"jobs": [dict(done, id=n, run_id=int(run)) for n in ids]})
+
+    g = gh(monkeypatch, answer)
+    assert g.own_checks(URL) == {"failed": [], "pending": [], "cancelled": []}
+    assert sorted(a[1] for a in g.calls if a[0] == "api") == [
+        f"repos/acme/app/actions/runs/{n}/jobs?filter=all&per_page=100" for n in (1, 2)
+    ]
+
+
+def test_lagging_rows_of_another_repository_or_past_the_read_limit_are_not_read(monkeypatch):
+    """Security review of PR 4026: another app's check may carry any link. Rows of another repository are
+    not read, a run list that has every job needs no read per job, and one look reads LAG_READS at most."""
+    row = {"bucket": "pending", "state": "IN_PROGRESS", "workflow": "ci", "startedAt": "2026-12-01T08:27:13Z",
+           "completedAt": "2026-12-01T08:27:22Z"}  # fmt: skip
+    rows = [dict(row, name="elsewhere", link="https://github.com/evil/repo/actions/runs/5/job/9")]
+    rows += [
+        dict(row, name=f"r{i}", link=f"https://github.com/acme/app/actions/runs/{i}/job/{1000 + i}")
+        for i in range(github.LAG_READS + 5)
+    ]
+    g = gh(monkeypatch, lambda a: (8, json.dumps(rows)) if a[0] == "pr" else (0, json.dumps({"jobs": []})))
+    got = g.own_checks(URL)
+    reads = [a[1] for a in g.calls if a[0] == "api"]
+    assert len(reads) == github.LAG_READS
+    assert all(r.startswith("repos/acme/app/actions/runs/") for r in reads)  # no read per job, none elsewhere
+    assert "elsewhere" in got["pending"]
+
+
+def test_a_row_is_put_right_only_by_the_job_of_its_own_run(monkeypatch):
+    """Security review of PR 4026: a row that names a real passed job under another run, or whose check run
+    says another run, stays pending; only the job of the row's own repository, run and id counts."""
+    row = {"bucket": "pending", "state": "IN_PROGRESS", "workflow": "x", "startedAt": "2026-12-01T08:27:13Z",
+           "completedAt": "2026-12-01T08:27:22Z"}  # fmt: skip
+    run = "https://github.com/acme/app/actions/runs/{}/job/{}"
+    rows = [
+        dict(row, name="real", workflow="real", link=run.format(1, 11)),
+        dict(
+            row, name="borrowed", workflow="borrowed", link=run.format(2, 11)
+        ),  # job 11 is of run 1, not of run 2
+        dict(
+            row, name="far", workflow="far", link=run.format(2, 12)
+        ),  # not on run 2's first page; its check run says run 3
+    ]
+    done = {"conclusion": "success", "completed_at": "2026-12-01T08:27:22Z"}
+
+    def answer(a):
+        if a[0] == "pr":
+            return 8, json.dumps(rows)
+        if a[1].startswith("repos/acme/app/actions/runs/1/"):
+            return 0, json.dumps({"total_count": 1, "jobs": [dict(done, id=11, run_id=1)]})
+        if a[1].startswith("repos/acme/app/actions/runs/2/"):
+            return 0, json.dumps({"total_count": 150, "jobs": [dict(done, id=11, run_id=1)]})
+        return 0, json.dumps(dict(done, html_url=run.format(3, 12)))
+
+    g = gh(monkeypatch, answer)
+    assert g.own_checks(URL)["pending"] == ["borrowed", "far"]
+
+
 def test_first_failure_reads_the_failed_log_and_falls_back_to_the_whole_log(monkeypatch):
     def answer(a):
         if "--log-failed" in a:

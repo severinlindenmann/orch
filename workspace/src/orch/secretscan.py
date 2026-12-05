@@ -198,7 +198,8 @@ def _looks_secret(word: str) -> bool:
 # by its default), a placeholder (`changeme`, `<your-token>`, `your-token-here`, `xxxx`, `...`), a type
 # (`token: string (required)`), the name of a setting or a header (`token_env = "FERN_API_TOKEN"`,
 # `["FERN_API_TOKEN", "FERN_ADMIN_TOKEN"]`, `X-Fern-Token`), a nested key (`api_token:` then `file: ./x`),
-# a test result after `pass:` (`pass: 12`, `PASS: test_signin`, `PASS: link opens the page`), the
+# a test result after `pass:` (`pass: 12`, `PASS: test_signin`, `PASS: link opens the page`; not words
+# after a `pass:` that starts its line, ORCH-2559), a printf conversion, a list of ticket ids, the
 # one-time sign-in token of a link (`launch_token=<pagelaunch token>`, single use, gone in minutes) and
 # prose (`api_key: read from FERN_API_KEY`, `Password: shown in the log once`). A comment (`#`, `//`, `/* */`,
 # doc comments) is read by the same rule, so a comment that names keys passes and a value in it does not.
@@ -250,6 +251,7 @@ _NESTED_KEY = re.compile(r"[\w.-]++:(?:\s|\Z)")
 # a test result after `pass:`: a small count, a count of all (3/3), a test's name, or three or more words
 # whose first is no value (_value_word, ORCH-2544: `pass: <password> for root` is a value)
 _PASS_RESULT = re.compile(r"(?:\d{1,3}+|\d++\s*+/\s*+\d++)(?=[\s,;]|\Z)|test[\w:.\[\]/-]*+(?=\s|\Z)")
+_LINE_START = " \t-*+>|\"'`"  # before a label that starts its line: indent, a bullet, a quote mark
 _THREE_WORDS = re.compile(r"(\S++)\s++\S++\s++\S")
 _LAUNCH_TOKEN = re.compile(r"[A-Za-z0-9_-]{32}(?=[\s&\"'`]|\Z)")  # pagelaunch: secrets.token_urlsafe(24)
 _PROSE_WORDS = frozenset(
@@ -332,16 +334,60 @@ def _marked_value(raw: str, inner: str, password: bool = False) -> bool:
     return password or any(_piece_value(p) for p in pieces)  # after a password word only code shapes pass
 
 
+_RARE_MARKS = frozenset("#%^~|\\@!*?$&+=;`")  # symbols a generated password has and a name or path does not
+_PLAIN_RUN = re.compile(r"[a-z]{4}|[A-Z]{5}|\d{4}")
+_CLASS_RANGE = re.compile(r"[A-Za-z0-9]-[A-Za-z0-9]")  # a-z, 0-9 in a pattern: no random letters
+
+
+def _generated(w: str) -> bool:
+    """Does a word read like a generated password: symbols of several kinds between short runs of letters
+    and digits that change case or kind at random (ORCH-2571)? After a label that is no password word such a
+    word passed when it had a bracket or quote inside or was cut into short pieces by its symbols, and words
+    followed it (`token: <16 generated characters> from the vault`). Code, paths, web addresses and patterns
+    do not read like this: their runs are names (`request.headers['x']?.split('`, `[A-Za-z0-9_-]{32}`)."""
+    if len(w) < 10 or "://" in w or _PLAIN_RUN.search(w) is not None:
+        return False  # a word or a number inside (path, 2026, forEach): a name, a date, quoted code
+    marks = {c for c in w if not c.isalnum() and c != "_"}
+    if len(marks) < 3:
+        return False
+    pairs = odd = 0
+    for run in re.findall(r"[A-Za-z0-9]++", _CLASS_RANGE.sub(" ", w)):
+        for a, b in zip(run, run[1:], strict=False):
+            pairs += 1
+            odd += (a.islower() and b.isupper()) or (a.isdigit() != b.isdigit())
+    if odd >= 2 and odd * 10 >= pairs * 3:
+        return True
+    return odd >= 1 and len(marks & _RARE_MARKS) >= 2
+
+
 def _inner_word(word: str) -> str:
     """A word without its outer brackets, quotes and end marks: (hunter2), -> hunter2."""
     return word.rstrip(".,;:!?").lstrip("([{<'\"`").rstrip(")]}>'\"`").rstrip(".,;:!?")
 
 
-def _pass_value(word: str) -> bool:
+def _result_call(word: str) -> bool:
+    """A closed call, index or generic with a plain name in front and nothing inside that mixes letters and
+    digits in one run of 6 or more: foo(), Vec<u8>, snapshot[home-1280]; not f(Summer2024)."""
+    raw = word.rstrip(".,;:!?")
+    call = _CALL_WORD.fullmatch(raw)
+    if call is None or not raw.endswith(_CLOSER[call.group(1)]):
+        return False
+    inside = raw[call.start(1) :]
+    return not any(_piece_value(x) for p in _CODE_SPLIT.split(inside) if (x := p.strip(".:!?")))
+
+
+def _pass_value(word: str, runner: bool = False) -> bool:
     """The first word after `pass:` (also a short form of password): a value by the plain rule, as a test
     result line has plain words (`PASS: link opens the page`); a word with a bracket or quote inside is judged
-    as after a password word (security review of #3585)."""
-    return _value_word(word) or (not _CODE_MARKS.isdisjoint(_inner_word(word)) and _value_word(word, True))
+    as after a password word (security review of #3585). runner: the label is PASS in capitals, the mark a
+    test runner prints: there a closed call, index or generic stays code by the plain rule (`PASS: foo()
+    works`, `PASS: Vec<u8> round trip`, `PASS: snapshot[home-1280] matches`, ORCH-2571), unless a piece
+    inside it mixes letters and digits (`PASS: f(Summer2024)` is refused as before)."""
+    if _value_word(word):
+        return True
+    if _CODE_MARKS.isdisjoint(_inner_word(word)) or (runner and _result_call(word)):
+        return False
+    return _value_word(word, True)
 
 
 def _value_word(word: str, password: bool = False, nxt: str = "") -> bool:
@@ -351,6 +397,8 @@ def _value_word(word: str, password: bool = False, nxt: str = "") -> bool:
     dotted = _DOTTED.fullmatch(w) is not None and not any(_looks_secret(p) for p in w.split("."))
     if not w or dotted or _path_word(w):
         return False  # [], t.key, this.dataset?.key, $0.key, ./secrets/token.txt
+    if _generated(w):
+        return True
     if not _CODE_MARKS.isdisjoint(
         w
     ):  # gid('ORCH-300') is code; a value with a bracket or quote inside is not
@@ -545,6 +593,8 @@ def _value_shape(value: str) -> bool:
     """Does the text after a secret name's separator have the shape of a value (see _REF)?"""
     v = value.strip()
     if (q := _quoted(v)) is not None:
+        if not q[0] and _DOUBLED.match(v) is not None:
+            return _value_shape(v[2:])  # ""hunter2"": the shell joins it to hunter2 (ORCH-2571)
         return not _names_a_value(q[0])
     if _NESTED_KEY.match(v):
         return False
@@ -557,6 +607,8 @@ def _value_shape(value: str) -> bool:
     return not _names_a_value(first.rstrip(",;`"))  # `token: String` in backticks: the type, not "String`"
 
 
+# an empty pair of quotes with a word right after it (not a third quote: a docstring)
+_DOUBLED = re.compile(r"""(["'])\1(?=[^\s,;:)\]}+"'`])""")
 FENCED = "fenced"  # a line of a fenced code block in a text: read as code, a bare digit word a value
 
 
@@ -568,9 +620,18 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
     if words[-2:] == ["launch", "token"] and _LAUNCH_TOKEN.match(t, start + (t[start : start + 1] in "\"'`")):
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
     if name.casefold() == "pass" and sep == ":":
-        w = _THREE_WORDS.match(t, start)
-        if _PASS_RESULT.match(t, start) or (w is not None and not _pass_value(w.group(1))):
-            return False  # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens
+        # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens. ORCH-2559: `pass:` or
+        # `Pass:` that starts its line is the short form of password, a label as `password:` is, and its
+        # words get that rule below (`pass: Sunshine for root`). PASS in capitals is the mark a test runner
+        # prints, and after words it is a sentence (`One pass: clean up by exact path`).
+        runner = name == "PASS"
+        label = not runner and not before.strip(_LINE_START)
+        w = None if label else _THREE_WORDS.match(t, start)
+        if _PASS_RESULT.match(t, start) or (w is not None and not _pass_value(w.group(1), runner)):
+            return False
+        first = t[start:].split(None, 1)[:1]
+        if runner and first and _result_call(first[0]) and not _pass_value(first[0], True):
+            return False  # `PASS: foo()`, `PASS: foo() works`: a result line of one or two words (ORCH-2571)
     if sep == ":" and _PSEUDO.match(t, start) is not None:
         return False  # `.pin::after{`, `.pin.merged::after`: a selector's pseudo element or a path, no value
     if code is True:
@@ -590,12 +651,19 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
     value = hit.group(3)
     if _REF_AT.match(t, start) is not None:  # $(cat .token), <secret from the portal>: the whole reference
         value = t[start:]
+    if _DOUBLED.match(t, start) is not None:  # an empty pair before the value: it goes on after the pair
+        value = t[start:]
     words_after = value.split()
     if sep == ":" and len(words_after) >= 3 and _quoted(value.strip()) is None:
         from orch import phone_view
 
         # ORCH-2544: only words that start with a plain word are prose; a value followed by words is a value
         password = phone_view._PASSWORD_WORD.search(phone_view._last_word(name)) is not None
+        # ORCH-2531: an Authorization scheme (`Reader <token>" x`) is read past, as _value_shape does: the
+        # word after it decides. `token: token is read from the file` stays prose.
+        scheme = not password and _AUTH_SCHEME.fullmatch(words_after[0]) is not None
+        if scheme and _value_word(words_after[1], False, words_after[2]):
+            return _value_shape(value)
         if not _value_word(words_after[0], password, words_after[1]):
             if not password:
                 return False  # words after a label that is no password word: prose (api_key: read from X)
@@ -775,6 +843,33 @@ def _open_quote(before: str, sep: str) -> str | None:
     return None
 
 
+_JOINED = re.compile(r"\s*+\+\s*+(?=[\"'`])")  # `+` and the next literal: "" + "x"
+# pending, expired, missing: one plain lower-case word. 16 letters or five consonants in a row are no word a
+# program names a state with: an app password is 16 lower-case letters, a random run has no vowels to speak of
+_STATE_WORD = re.compile(r"(?![a-z]*[^aeiouy]{5})[a-z]{2,15}+")
+
+
+def _compared(value: str) -> list[str]:
+    """The literals a name is compared with: the first one of the expression, each one joined to it with `+`
+    (`== "" + "x"`, ORCH-2720: an empty first literal hid the rest), and the whole they make."""
+    m = _QUOTED.search(value)
+    if m is None:
+        return []
+    out = []
+    while m is not None:
+        out.append(m.group(2))
+        end = m.end() + (1 if value[m.end() : m.end() + 1] == m.group(1) else 0)
+        j = _JOINED.match(value, end)
+        m = _QUOTED.match(value, j.end()) if j is not None else None
+    return out if len(out) == 1 else [*out, "".join(out)]
+
+
+def _state_word(c: str, name: str) -> bool:
+    """A token compared with one plain lower-case word (`token === 'pending'`, `== "expired"`, ORCH-2720): a
+    state the program names, no token is one. After a password word it stays a value (`password == "x"`)."""
+    return not _password_name(name) and _STATE_WORD.fullmatch(c) is not None
+
+
 def _literal(
     value: str, typed: bool = True, *, name: str = "", test: bool = False, lenient: bool = False
 ) -> bool:
@@ -789,7 +884,8 @@ def _literal(
         if value.lstrip().startswith("="):  # e.key === 'ArrowRight', authStep == 'code': a comparison
             # after a password or token name the compared literal is judged as an assigned one (ORCH-2597)
             return _strong_name(name) and any(
-                c.strip() and _secret_text(c, name, test) for c in _strings(value)[:1]
+                c.strip() and not _state_word(c, name) and _secret_text(c, name, test)
+                for c in _compared(value)
             )
     again = {"name": name, "test": test, "lenient": lenient}
     if typed and (m := _TYPED_VALUE.match(value)) is not None and _literal(value[m.end() :], False, **again):
@@ -855,14 +951,22 @@ _DOC_OPEN = re.compile(r"[ \t]*+/\*[*!](?!/)")
 
 def doc_comment_lines(lines: list[str]) -> set[int]:
     """The line numbers (from 1) of the doc comments of a code file: `///`, `//!` and a `/** ... */` or
-    `/*! ... */` block (ORCH-2518). They describe the code (`/// Expects Authorization: Bearer <token>`)."""
+    `/*! ... */` block (ORCH-2518). They describe the code (`/// Expects Authorization: Bearer <token>`).
+    A block counts only when it is closed: an opening `/**` with no `*/` after it is no comment (in Python
+    or Ruby it never was one), and the lines after it are read as the code they are (ORCH-2571)."""
     doc: set[int] = set()
+    block: list[int] = []  # the lines of the block that is open now; kept only once its `*/` is read
     inside = False
     for n, raw in enumerate(lines, 1):
         if inside or _DOC_OPEN.match(raw) is not None:
             body = raw if inside else raw.lstrip()[3:]
             inside = "*/" not in body
-            if inside or not body.split("*/", 1)[1].strip():  # code after the `*/`: the line is scanned
+            if inside:
+                block.append(n)
+                continue
+            doc.update(block)
+            block = []
+            if not body.split("*/", 1)[1].strip():  # code after the `*/`: the line is scanned
                 doc.add(n)
         elif _DOC_LINE.match(raw) is not None:
             doc.add(n)

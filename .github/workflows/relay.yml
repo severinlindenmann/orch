@@ -39,20 +39,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('e2e/walkthrough/package-lock.json') }}-${{ runner.os }}-${{ runner.arch }}
+      # Chromium and, on GitHub's machine, the Ubuntu packages it needs, both kept between runs (ORCH-2992, as the
+      # Services job since ORCH-2974): a slow Ubuntu mirror can no longer use up this job's time. On orch edge the
+      # action installs the browser only (system libraries from setup.sh, no sudo). The action's version is the one
+      # of e2e/walkthrough/package.json, so its Playwright finds this Chromium.
+      - uses: ./.github/actions/playwright-chromium
       - name: Browser page click-through
         env:
           OUT: ${{ runner.temp }}/relay-browser-page
         run: |
           (cd ../e2e/walkthrough && npm ci --no-audit --no-fund)
-          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            (cd ../e2e/walkthrough && npx playwright install chromium)   # orch edge: system libraries from setup.sh, no sudo
-          else
-            (cd ../e2e/walkthrough && npx playwright install --with-deps chromium)
-          fi
+          (cd ../e2e/walkthrough && npx playwright install chromium)   # finds the one above; downloads only if the versions ever differ
           mkdir -p "$OUT"
           PW_DIR="$PWD/../e2e/walkthrough/node_modules" tests/browser-page/run.sh target/debug/orch-relay
       - if: failure()

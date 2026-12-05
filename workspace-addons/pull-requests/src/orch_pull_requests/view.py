@@ -616,8 +616,9 @@ def build(
     # what needs you first (ORCH-2632: on a phone the queue boxes pushed it below the first screen), then the merge
     # queue (owner pick B, ORCH-746), then the two charts, then every open pull request; with no open pull request the
     # queue's recent work and the charts still show when there is any, above the empty state
-    # report r-1130-1253-ws: only a pull request of one of your tickets needs you; one no ticket links (another
-    # project's, read because a ticket names its repository) stays in the table with "make a ticket for it"
+    # report r-1130-1253-ws: only a pull request of one of your tickets needs you; one no ticket links (opened in
+    # one of your own repositories) stays in the table with "make a ticket for it". Another project's repository
+    # a ticket only names never lists its open pull requests here (poll.read, ORCH-2633)
     needs = [row for key, row in rows if key[0] == NEEDS and row["cells"]["ticket"]]
     if needs:
         blocks.append(

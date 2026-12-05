@@ -48,6 +48,7 @@ SIZE_VARS = ("COLUMNS", "LINES")  # never passed to a helper: its size is the pt
 START_WAIT = 30.0  # a host with no session after this long ends itself
 CONNECT_WAIT = 10.0  # how long new-session waits for the host it started
 CLIENT_QUEUE = 4000  # chunks a watcher may fall behind before it is dropped
+LAST_WAIT = 5.0  # how long the host stays for a watcher that has not taken its last lines yet
 SELF = [sys.executable, "-I", "-P", "-m", "orch.ptyhost"]  # how this program is started (the host too)
 _OPTS = {  # command -> (flags, options that take a value)
     "new-session": ("dP", "Fxyscen"),
@@ -278,11 +279,12 @@ class Session:
 class Watcher:
     """One open connection that gets a session's output: a control client (the dashboard) or a terminal."""
 
-    def __init__(self, conn: Connection, control: bool):
-        self.conn, self.control = conn, control
+    def __init__(self, conn: Connection, control: bool, on_sent=None):
+        self.conn, self.control, self.on_sent = conn, control, on_sent
         self.q: queue.Queue = queue.Queue()
         self.activity = time.time()
         self.dropped = False
+        self.sent = False  # everything queued for it went out (or it can take no more)
         threading.Thread(target=self._write, daemon=True).start()
 
     def put(self, data: bytes | None) -> bool:
@@ -304,6 +306,10 @@ class Watcher:
             self.conn.send_bytes(b"x")
         except (OSError, ValueError, EOFError):
             pass
+        finally:
+            self.sent = True
+            if self.on_sent:
+                self.on_sent()
 
 
 class Host:
@@ -315,6 +321,8 @@ class Host:
         self.blocks = 0
         self.had_session = False
         self.ending = 0  # sessions being ended right now: the host waits for them before it leaves
+        self.answering = 0  # commands whose answer is not sent yet: the host never leaves before it answers
+        self.last: dict[Watcher, float] = {}  # watchers of an ended session, until their last lines are out
 
     # ------------------------------------------------------------ life
 
@@ -342,8 +350,11 @@ class Host:
 
     def _leave_if_empty(self, first: bool = False) -> None:
         with self.lock:
-            if self.sessions or self.ending or (first and self.had_session):
+            if self.sessions or self.ending or self.answering or (first and self.had_session):
                 return
+            now = time.monotonic()
+            if any(not w.sent and now < end for w, end in self.last.items()):
+                return  # a watcher's %exit is still on its way: its end, or the limit, calls this again
             for left in ([address(self.name)] if os.name != "nt" else []) + [_key_path(self.name)]:
                 try:
                     os.unlink(left)  # its socket and its key go with it
@@ -359,16 +370,23 @@ class Host:
             s.gone = True
             if self.sessions.get(s.name) is s:
                 del self.sessions[s.name]
+            # the watchers get their last lines first: the host stays until each one's are out (ORCH-3121); a
+            # watcher that does not take them holds it for LAST_WAIT at most
+            now = time.monotonic()
+            self.last = {w: end for w, end in self.last.items() if not w.sent and now < end}
             for w in s.watchers:
                 if w.control:
                     w.put(b"%exit\n")
                 w.put(None)
+                self.last[w] = now + LAST_WAIT
+            waits = [1.0, LAST_WAIT + 0.1] if s.watchers else [1.0]
             s.watchers.clear()
             empty = not self.sessions
         if empty:
-            t = threading.Timer(1.0, self._leave_if_empty)  # the watchers get their last lines first
-            t.daemon = True
-            t.start()
+            for wait in waits:
+                t = threading.Timer(wait, self._leave_if_empty)
+                t.daemon = True
+                t.start()
 
     def _kill(self, s: Session) -> None:
         def end() -> None:
@@ -387,6 +405,7 @@ class Host:
     # ------------------------------------------------------------ commands
 
     def _client(self, conn: Connection) -> None:
+        answering, cmd = False, None
         try:
             deliver_challenge(conn, self.key)  # who talks to this host knows its key ...
             answer_challenge(conn, self.key)  # ... and hears that this host knows it too
@@ -396,10 +415,13 @@ class Host:
             if "attach" in msg:
                 self._attach(conn, msg)
                 return
+            cmd = (msg.get("argv") or [None])[0]
+            with self.lock:
+                self.answering += 1  # a kill of the last session must not end the host before this answer
+            answering = True
             _send(conn, self.run(msg.get("argv") or [], msg))
-            if msg.get("argv", [None])[0] == "kill-server":
+            if cmd == "kill-server":
                 time.sleep(0.2)
-                self._leave_if_empty()
         except (OSError, EOFError, ValueError, AuthenticationError):
             pass
         finally:
@@ -407,6 +429,11 @@ class Host:
                 conn.close()
             except OSError:
                 pass
+            if answering:
+                with self.lock:
+                    self.answering -= 1
+                if cmd in ("kill-session", "kill-server"):
+                    self._leave_if_empty()  # the answer is out: now the host may go
 
     def run(self, words: list[str], msg: dict | None = None) -> dict:
         out, err, rc = "", "", 0
@@ -544,7 +571,7 @@ class Host:
             except ValueError as e:
                 conn.send_bytes(b"e" + str(e).encode())
                 return
-            w = Watcher(conn, control)
+            w = Watcher(conn, control, on_sent=self._leave_if_empty)
             if control:
                 w.put(self._block("", flag=0))
             else:

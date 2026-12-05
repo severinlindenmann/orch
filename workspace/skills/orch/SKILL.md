@@ -342,8 +342,8 @@ Plans may change: update the tickets and `orch log <id> "<what changed>"`. No on
 
 Report a problem when an orch command fails, refuses something it should allow, loses or mixes up work, or a page
 shows something wrong; report a feature wish when you or the person keep missing something in orch. One report per
-thing, in plain words, never a secret. It is saved here and, when this workspace is set up to share reports, sent on
-by itself. It is not your ticket's work: do not stop to wait for it, and do not report the person's own project bugs.
+thing, in plain words, never a secret, and never a picture that shows one. It is saved here and, when this workspace
+is set up to share reports, sent on by itself (a picture stays here until a person has looked at it). It is not your ticket's work: do not stop to wait for it, and do not report the person's own project bugs.
 
 **The logins and tools this workspace depends on** (checked in the background; a warning names its own fix)
 

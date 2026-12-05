@@ -21,11 +21,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      # Every action here is fixed to a full commit, and nothing is restored from a build cache: servers trust
+      # the SHA-256 of this binary, so it must come from a clean build of the tagged source (ORCH-3113).
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable branch, 5 Dec 2026
         with:
-          workspaces: relay
+          toolchain: stable
       - name: Identify build and check tag
         env:
           REF_TYPE: ${{ github.ref_type }}
@@ -48,7 +49,7 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: sh relay/deploy/package-release.sh relay/target/release/orch-relay "$ARCH" "$RELAY_TAG" dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: relay-release-${{ matrix.arch }}
           path: dist/*
@@ -59,13 +60,23 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # one at a time across all tags: two tags pushed together must not both rewrite the versions file
+    concurrency:
+      group: relay-latest
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           pattern: relay-release-*
           path: dist
+      # servers offer the newest release as an update: only a commit already on develop or main may become one
+      - name: Check the tagged commit is reviewed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh relay/deploy/release-source.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"
       - name: Publish downloadable assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -78,3 +89,30 @@ jobs:
           gh release create "$TAG" assets/* --verify-tag --latest=false \
             --title "orch relay ${TAG#relay-v}" \
             --notes "Linux relay binaries and SHA-256 checksums. Download relay-deploy-$TAG.tar.gz for the deploy folder and fresh-server instructions in deploy/INSTALL.md. Each binary reports its source commit with --version."
+      # The tagged release above never changes. This one file on the fixed relay-latest release names the newest
+      # version and its checksums; servers read it as a plain download (no GitHub API call) in orch-server-update.
+      - name: Point the versions file at this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#relay-v}
+          sh relay/deploy/versions-file.sh relay "$version" "$(git rev-parse --short=8 HEAD)" assets > relay-latest.json
+          if gh release view relay-latest >/dev/null 2>&1; then
+            old=''
+            if gh release view relay-latest --json assets --jq '.assets[].name' | grep -qx relay-latest.json; then
+              # the file is there: not being able to read it stops here, it is never replaced blind
+              gh release download relay-latest --pattern relay-latest.json --output old-latest.json
+              old=$(sed -n 's/^ *"version": *"\([0-9.]*\)",\{0,1\} *$/\1/p' old-latest.json | head -n 1)
+              [ -n "$old" ] || { echo "relay-latest.json is not as expected; fix it by hand before the next release." >&2; exit 1; }
+            fi
+            if [ -n "$old" ] && [ "$(printf '%s\n%s\n' "$old" "$version" | sort -V | tail -n 1)" != "$version" ]; then
+              echo "relay-latest already names $old, newer than $version; left as it is."
+              exit 0
+            fi
+          else
+            gh release create relay-latest --target "$GITHUB_SHA" --latest=false --title "orch relay: newest version" \
+              --notes "relay-latest.json names the newest relay version and the SHA-256 of its Linux programs. The update command on a relay server (orch-server-update relay) reads it. The programs themselves are in the relay-vVERSION releases."
+          fi
+          gh release upload relay-latest relay-latest.json --clobber

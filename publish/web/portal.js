@@ -106,6 +106,23 @@
 
   function setSignedIn(on) {
     document.body.classList.toggle('signed-out', !on);
+    if (!on) { versionInfo = null; versionAt = 0; document.querySelector('#ver').textContent = ''; }
+  }
+
+  // The running version (sidebar) and, on the start page, a newer one the server's own daily look found. The page
+  // only shows the line to run on the server: nothing here downloads or restarts anything.
+  let versionInfo = null, versionAt = 0;
+  async function loadVersion() {
+    if (Date.now() - versionAt > 600000) {
+      try { versionInfo = await api('/admin/api/version'); versionAt = Date.now(); }
+      catch (error) { if (error === unauthorized) throw error; }
+    }
+    document.querySelector('#ver').textContent = versionInfo?.version ? `Version ${versionInfo.version}` : '';
+  }
+  function showUpdateNote() {
+    if (!versionInfo?.newer) return;
+    view.querySelector('.page-heading')?.insertAdjacentHTML('afterend', `<section class="card" id="update-note"><div class="card-h"><h2>Version ${esc(versionInfo.latest)} is available</h2></div><div class="form-body"><p>This server runs ${esc(versionInfo.version)}. To update, run this line on the server. It keeps the old version and puts it back if the new one does not start.</p><div class="copy-wrap"><pre class="copy-box" tabindex="0">${esc(versionInfo.command)}</pre><button class="small" type="button" data-copy-update>Copy</button></div></div></section>`);
+    view.querySelector('[data-copy-update]').addEventListener('click', () => copy(versionInfo.command, 'Copied'));
   }
 
   function login(message = '', keep = '') {
@@ -345,8 +362,8 @@
     });
   }
 
-  async function copy(text) {
-    try { await navigator.clipboard.writeText(String(text)); notify('Copied. Paste it to your helper.'); return true; }
+  async function copy(text, said = 'Copied. Paste it to your helper.') {
+    try { await navigator.clipboard.writeText(String(text)); notify(said); return true; }
     catch (_) {
       const field = document.createElement('textarea');
       const focused = document.activeElement;
@@ -354,7 +371,7 @@
       let ok = false;
       try { ok = document.execCommand('copy'); } catch (_) { /* Offer manual copy below. */ }
       field.remove(); focused?.focus();
-      notify(ok ? 'Copied. Paste it to your helper.' : 'Select the text and copy it manually.');
+      notify(ok ? said : 'Select the text and copy it manually.');
       return ok;
     }
   }
@@ -553,7 +570,9 @@ export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">$
       document.querySelector('#count-apps').textContent = sum('apps');
       document.querySelector('#add-workspace').hidden = route !== 'workspaces' || !workspaces.length;
       if (route === 'api') showApi();
-      if (route === 'workspaces') showWorkspaces(workspaces);
+      await loadVersion();
+      if (current !== generation) return;
+      if (route === 'workspaces') { showWorkspaces(workspaces); showUpdateNote(); }
       if (route === 'add') {
         view.innerHTML = head('Add workspace', '') + `<form class="card form form-body" novalidate>${fields({}, true)}<div class="actions"><button class="primary" type="submit">Create workspace</button><a class="button quiet" href="#workspaces">Cancel</a></div></form>`;
         const form = view.querySelector('form');

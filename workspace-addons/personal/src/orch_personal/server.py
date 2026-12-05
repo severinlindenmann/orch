@@ -351,6 +351,8 @@ def _act(root: Path, op: str, args: dict):
     if op == "meet_service":
         if args.get("off") is True:
             return api.meetings_service(root, who, None, None, True)
+        if args.get("relay") is True:
+            return api.meetings_service(root, who, None, None, False, relay=True)
         return api.meetings_service(root, who, _s(args, "url"), _s(args, "key"), False)
     if op == "meet_agree":
         return api.meetings_agree(root, who, _s(args, "key"), args.get("yes") is True)

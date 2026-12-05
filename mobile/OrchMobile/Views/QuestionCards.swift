@@ -117,7 +117,7 @@ struct QuestionCard: View {
         } else {
             // One button style: the suggested (else the first) answer filled, the others outlined.
             let primary = AnswerButtonRules.primary(q.message.body.options, recommended: q.message.body.recommended)
-            answerRow {
+            ChoiceRow {
                 ForEach(q.message.body.options, id: \.self) { option in choiceButton(q, option: option, primary: option == primary) }
             }
         }
@@ -133,7 +133,7 @@ struct QuestionCard: View {
     /// Wants-to cards: Allow once (filled) · No · More; "Always" and its scope wait behind More (round 2 challenge, §5.5).
     @ViewBuilder private func allowButtons(_ q: Question) -> some View {
         let split = AnswerButtonRules.allowSplit(q.message.body.options)
-        answerRow {
+        ChoiceRow {
             ForEach(split.shown, id: \.self) { option in choiceButton(q, option: option, primary: option == split.shown.first) }
             if !split.more.isEmpty {
                 Menu {
@@ -144,16 +144,6 @@ struct QuestionCard: View {
                     .buttonStyle(ChoiceButtonStyle()).disabled(model.pendingAnswers[q.id] != nil)
                     .accessibilityIdentifier("answer-more").accessibilityHint("Always allow, with what it covers")
             }
-        }
-    }
-
-    /// The answers side by side when they fit, else one under the other. Plain stacks, no custom layout: with the
-    /// flow layout the cards of team and group chats stalled the app in the CI runs (main thread busy for 30 s).
-    private func answerRow<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        let buttons = content()
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { buttons }
-            VStack(alignment: .leading, spacing: 10) { buttons }
         }
     }
 

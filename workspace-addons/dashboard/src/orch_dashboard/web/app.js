@@ -293,11 +293,17 @@ function offAddonName(hash) {
 function addonRowLabel(row) {
   return String(row?.label || '').trim() || capitalise(row?.name || '');
 }
+// ORCH-3009: a turned-off add-on's page keeps its own name (Relay) in the top bar and the tab title too, like its
+// heading; the notice on the page says that it is off.
+function offAddonLabel(hash) {
+  const off = offAddonName(hash);
+  return off ? addonRowLabel(array(state?.settings?.addons).find(a => a && a.name === off)) : '';
+}
 function notFoundPage() {
   const off = offAddonName(location.hash);
   if (off) {
     // D5 (26 Nov): the page keeps its name; one notice under it with one green button (the Turn on of Settings).
-    const row = array(state?.settings?.addons).find(a => a && a.name === off), label = addonRowLabel(row);
+    const label = offAddonLabel(location.hash);
     return fragment(heading(label, '', {settings:addonSettingsHref(off)}),
       pageNotice({what:label + ' is turned off.', still:'Your tickets and everything else still work.', dataKey:'addon-off',
         action:snapshot ? null : h('button', {type:'button', className:'btn primary sm', 'data-action':'settings-addon', 'data-name':off, 'data-key':'addon-off-on', disabled:settingsBusy.has('addon-' + off)}, 'Turn on ' + label)}));
@@ -617,7 +623,7 @@ function render(arrived = new Set()) {
   const scroll = [window.scrollX, window.scrollY];
   const active = document.activeElement;
   const activeKey = nodeKey(active);
-  const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'notfound' ? (offAddonName(r.hash) ? 'Add-on turned off' : 'Page not found') : 'Home';
+  const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
   // ORCH-2176 (messenger draft, option A): the top bar's Chat button is not on the Chat page, which is the chat already
   document.getElementById('open-agent').hidden = snapshot || r.kind === 'chat';
   document.getElementById('workspace-name').textContent = clean(state.settings?.ws_name || state.workspace || 'Workspace');

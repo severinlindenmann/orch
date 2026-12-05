@@ -22,9 +22,13 @@ test('an add-on is named by its menu label (Relay), not its folder name (relay),
   assert.ok(/function addonRowLabel\(row\) \{\s*return String\(row\?\.label/.test(app), 'the label comes first');
   assert.ok(app.includes("settingsConfirm('Turn on ' + addonRowLabel(addon) + '?'"));
   assert.ok(app.includes("settingsConfirm('Remove ' + addonRowLabel(addon) + '?'"));
-  const off = app.slice(app.indexOf('function notFoundPage'), app.indexOf("'Page not found'"));
+  const off = app.slice(app.indexOf('function offAddonLabel'), app.indexOf("heading('Page not found'"));
   assert.ok(off.includes('addonRowLabel(') && !off.includes('capitalise(off)'));
   assert.ok(!/capitalise\(addon\.name\)/.test(app), 'no folder name shown as a title');
+  // ORCH-3009: the top bar names the turned-off page like its heading (Relay), not 'Add-on turned off'
+  assert.ok(!app.includes('Add-on turned off'));
+  assert.ok(app.includes("offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found'"));
+  assert.ok(/function offAddonLabel\(hash\) \{[^}]*addonRowLabel\(/.test(app));
 });
 
 test('the report dialog keeps what was typed when it closes without a report, and every field shows its limit', () => {

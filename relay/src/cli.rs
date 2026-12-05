@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The commit the release build was made from (`ORCH_RELEASE`), `dev` for a local build.
+pub fn commit() -> &'static str {
+    option_env!("ORCH_RELEASE").unwrap_or("dev")
+}
+
 pub fn version_text() -> String {
-    format!(
-        "orch-relay {} ({})",
-        VERSION,
-        option_env!("ORCH_RELEASE").unwrap_or("dev")
-    )
+    format!("orch-relay {} ({})", VERSION, commit())
 }
 
 pub const HELP: &str = "\

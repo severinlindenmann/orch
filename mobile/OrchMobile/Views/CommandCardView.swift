@@ -78,9 +78,6 @@ struct CommandCardView: View {
                 .buttonStyle(ChoiceButtonStyle()).accessibilityIdentifier("command-more")
                 .accessibilityHint("Always allow, with what it covers")
         }
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { row }
-            VStack(alignment: .leading, spacing: 10) { row }
-        }
+        return ChoiceRow { row }
     }
 }

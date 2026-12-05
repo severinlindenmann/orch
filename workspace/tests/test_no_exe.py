@@ -74,7 +74,11 @@ def test_doctor_says_orch_still_works_through_python(monkeypatch, problem):
     row = cli_leave._launcher_row()
     assert not row["ok"] and "still works through Python" in row["fact"]
     assert ("blocked" in row["fact"]) == (problem == "blocked")
-    assert procs.python_command_line() in row["next"] and row["next"].count(".") <= 2
+    # one sentence or two; the dots of the command's own path do not count: with orch in a folder whose
+    # name has a dot (the merge queue's local check runs in ~/.orch-test/...; a person named jane.doe)
+    # this failed on a green tree (ORCH-1120)
+    assert procs.python_command_line() in row["next"]
+    assert row["next"].replace(procs.python_command_line(), "").count(".") <= 2
 
 
 def test_doctor_row_unchanged_when_the_launcher_works(monkeypatch):

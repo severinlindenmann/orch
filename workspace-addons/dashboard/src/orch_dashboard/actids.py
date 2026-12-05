@@ -8,6 +8,9 @@ click to means "forgotten", never "not done", and the page says it could not tel
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import re
 import secrets
 import threading
@@ -26,7 +29,7 @@ class Entry:
     def __init__(self, op: str, caller: tuple = (), what: str = ""):
         self.op = op
         self.caller = caller  # who sent it: (has the person's session, the add-on page's pass or None)
-        self.what = what  # a hash of the op and its arguments: a repeat must send the same
+        self.what = what  # ActIds.what(op, args): a repeat must send the same
         self.done = threading.Event()
         self.result: tuple[int, str, object] | None = None  # (status, text, extra) of the op
         self.reply: dict | None = (
@@ -39,6 +42,7 @@ class ActIds:
     def __init__(self):
         self.lock = threading.Lock()
         self.boot = secrets.token_hex(6)  # this run of the dashboard
+        self._key = secrets.token_bytes(32)  # this run's own; never sent, never written (ORCH-2692)
         self.items: OrderedDict[str, Entry] = OrderedDict()
 
     def _prune(self):
@@ -50,6 +54,14 @@ class ActIds:
             if key is None:
                 break
             del self.items[key]
+
+    def what(self, op, args) -> str:
+        """The mark of a click's contents that is kept with its id, to tell a repeat from other contents under
+        the same id. Some clicks carry a password or a key in their arguments (app.env.set, logins.replace,
+        link.connect), so the mark is keyed with a random value of this run (ORCH-2692): a plain hash in memory
+        would let a weak password be guessed offline from a copy of that memory."""
+        text = json.dumps([op, args], sort_keys=True, default=str).encode()
+        return hmac.new(self._key, text, hashlib.sha256).hexdigest()
 
     def claim(self, act_id: str, op: str, caller: tuple = (), what: str = "") -> tuple[Entry, bool]:
         """(entry, True) when this request runs the op; (entry, False) when an earlier request with the same id

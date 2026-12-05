@@ -24,6 +24,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from orch import keepold
@@ -796,9 +797,10 @@ def replacing(home: Path):
         raise
     finally:
         try:
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S")
             with log_path(home).open("a", encoding="utf-8") as log:
                 if detail:
-                    log.write(f"uv failed: {detail}\n")
-                log.write(f"RESULT {result}\n")
+                    log.write(f"{stamp} uv failed: {detail}\n")
+                log.write(f"{stamp} RESULT {result}\n")  # dated: a report counts updates per hour
         finally:
             mark.unlink(missing_ok=True)
