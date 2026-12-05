@@ -243,3 +243,17 @@ def test_a_repository_no_open_ticket_names_is_forgotten(prws):
     poll.once(prws, fetch=fake)
     data = poll.load(prws)
     assert list(data["repos"]) == ["acme/app"] and sorted(data["prs"]) == [PR.format(1)]
+
+
+def test_a_look_for_one_ticket_keeps_the_other_tickets_rows_of_another_project(prws):
+    """ORCH-2633: two tickets link pull requests of another project's repository. A person's refresh of one ticket
+    asks GitHub only about that ticket's link; the other ticket's row stays on the page until the next pass."""
+    one = add_ticket(prws, "t_aaaaa1", [{"url": f"{OTHER}/pull/3"}])
+    add_ticket(prws, "t_aaaaa2", [{"url": f"{OTHER}/pull/4"}])
+    fake = FakeGitHub({"else/tool": [other_pr(n) for n in (3, 4, 5)]}, others=["else/tool"])
+    poll.once(prws, fetch=fake)
+    assert poll.load(prws)["repos"]["else/tool"]["open"] == [3, 4]
+    poll.refresh_one(prws, one, cached=False, fetch=fake)
+    data = poll.load(prws)
+    assert sorted(data["repos"]["else/tool"]["open"]) == [3, 4]
+    assert sorted(data["prs"]) == [f"{OTHER}/pull/3", f"{OTHER}/pull/4"]

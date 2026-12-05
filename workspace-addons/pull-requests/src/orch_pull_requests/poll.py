@@ -219,8 +219,16 @@ def read(root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch) -> 
         # ticket links are kept, never its whole open list (100 rows of other projects, ORCH-2633)
         rec["own"] = bool(got.get("own", True))
         shown = got["open"] if rec["own"] else [r for r in got["linked"].values() if r.get("state") == "OPEN"]
-        rec["open"] = [r["number"] for r in shown]
         fresh = {r["url"]: r for r in [*shown, *got["linked"].values()]}
+        if not rec["own"]:
+            # a look for one ticket asks only about its own links: what the last pass kept for other tickets stays
+            was = data.get("linked") or {}
+            keep = [
+                r for u, r in data["prs"].items() if r.get("repo") == repo and u in was and u not in fresh
+            ]
+            shown = [*shown, *[r for r in keep if r.get("state") == "OPEN"]]
+            fresh.update({r["url"]: r for r in keep})
+        rec["open"] = [r["number"] for r in shown]
         for url, r in fresh.items():
             data["prs"][url] = settled(data["prs"].get(url), r)
         # a pull request kept as open that GitHub did not answer about now (no longer open, or left out of the
