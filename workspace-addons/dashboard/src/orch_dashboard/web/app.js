@@ -397,7 +397,10 @@ let topbarWidth = -1;
 function fitTopbar() {
   const crumb = document.getElementById('crumb'), bar = crumb?.closest('.topbar');
   if (!bar || !bar.offsetParent) return;
-  const cut = () => crumb.scrollWidth > crumb.clientWidth + 1 || crumb.scrollHeight > crumb.clientHeight + 1;
+  // the words' own right edge against the box's, in parts of a pixel: scrollWidth and clientWidth are whole pixels and
+  // missed a name cut by one pixel (the bar kept its words and the name got its dots)
+  const words = document.createRange();
+  const cut = () => { words.selectNodeContents(crumb); return words.getBoundingClientRect().right > crumb.getBoundingClientRect().right + 0.1 || crumb.scrollWidth > crumb.clientWidth || crumb.scrollHeight > crumb.clientHeight + 1; };
   const was = bar.dataset.fit || '';
   let fit = '';
   if (was) delete bar.dataset.fit;

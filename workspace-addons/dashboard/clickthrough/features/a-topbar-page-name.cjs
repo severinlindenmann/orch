@@ -80,6 +80,16 @@ module.exports = {
       if (hash === '#docs') await shot('docs-1440-focus');
       must(r.barH <= 64, `1440 beside Focus ${hash}: the top bar takes two rows ${JSON.stringify(r)}`);
     }
+    // every width around the points where the words stop fitting: a name cut by one pixel is cut too (whole-pixel
+    // measuring missed it: on the Linux check 'Home' lost a pixel at 1440 and the bar kept its words)
+    await go('#docs');
+    for (let w = 1150; w <= 1560; w += 1) {
+      await page.setViewportSize({ width: w, height: 900 });
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const r = await look();
+      must(!r.cut && r.shown >= r.word - 1, `${w} beside Focus #docs: the page name 'Documentation' is cut in the top bar ${JSON.stringify(r)}`);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
     // a wide window keeps the buttons' words
     await page.evaluate(() => window.LiveLayer.place('bar'));
     await page.setViewportSize({ width: 1920, height: 1080 });
