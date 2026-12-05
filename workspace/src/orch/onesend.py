@@ -33,6 +33,8 @@ from orch.errors import Refused
 SCHEMA_V2 = "orch.msg/2"
 PERSON = "person"
 FANOUT = "fanout"  # the relay serves §12: send once to person, a chat or a workspace
+HOST_SEQ = "seq"  # the relay takes the host's `seq` next to a signed message (§3.4, ORCH-3186)
+SEQ_MAX = 2147483647
 _PHONE = re.compile(r"ph_[a-z0-9]{10}")
 _WS = re.compile(r"ws_[a-z0-9]{10}")
 _CHAT = re.compile(r"c_[a-z0-9]{16}")
@@ -457,12 +459,58 @@ def _claim_rev(root: Path, key: str, rev, mid: str) -> int:
     return out
 
 
+def _seq_path(root: Path) -> Path:
+    return root / ".orch" / "run" / "relay" / "chat-seq.json"
+
+
+def host_seq(root: Path, m: dict) -> int | None:
+    """The `seq` this workspace, as the host, gives an item it sends to its person (§3.4, validate.py
+    `ms_host_seq`): the next number of its General chat, or the ticket's chat line count in a ticket chat
+    (§6.3: none while the ticket has no chat line). None for a state and for a chat this workspace does not
+    host."""
+    own, chat = str(m.get("from") or ""), m.get("chat")
+    if m.get("to") != PERSON or m.get("kind") not in ("message", "request") or not _WS.fullmatch(own):
+        return None
+    if chat == _general_chat(own):
+        p = _seq_path(root)
+        if _linked(p, root):
+            return None
+        with tickets._locked(root, "relay-chat-seq"):
+            d = net.read_json(p, {})
+            d = d if isinstance(d, dict) else {}
+            last = d.get(chat)
+            last = last if isinstance(last, int) and not isinstance(last, bool) and last > 0 else 0
+            if last >= SEQ_MAX:
+                return None
+            d[chat] = last + 1
+            _write(root, p, d)
+        return last + 1
+    tk = m.get("ticket")
+    tid = tk.get("id") if isinstance(tk, dict) else None
+    if not isinstance(tid, str) or not _TID.fullmatch(tid) or chat != _ticket_chat(own, tid):
+        return None
+    from orch import ticketchats
+
+    try:
+        n = len(ticketchats._chat_lines(root, tickets.load(root, tid)))
+    except (Refused, OSError, ValueError, KeyError):
+        return None
+    return n if 1 <= n <= SEQ_MAX else None
+
+
 def signed(root: Path, m: dict) -> dict:
     """`m` with this workspace's msgsig envelope over the message itself: the one v2 signing path,
-    msgtrust.seal_v2 (ORCH-2743; a relay with signed messages only refuses one without it)."""
+    msgtrust.seal_v2 (ORCH-2743; a relay with signed messages only refuses one without it). The host's `seq`
+    goes next to the envelope, never into the signed bytes, and only to a relay that says it takes it (§3.4,
+    ORCH-3186: an older relay reads it as a changed message)."""
     from orch import msgtrust
 
-    return msgtrust.seal_v2(root, m)
+    out = msgtrust.seal_v2(root, m)
+    if "seq" not in out and serves(root, HOST_SEQ):
+        seq = host_seq(root, m)
+        if seq is not None:
+            out = {**out, "seq": seq}
+    return out
 
 
 def send(root: Path, m: dict) -> dict:

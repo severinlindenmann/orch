@@ -2524,6 +2524,46 @@ def ms_read_marks(c):
     return {"results": out, "marks": marks}
 
 
+MS_SEQ_MAX = 2147483647
+
+
+def ms_chat_of(ws, what):
+    """The fixed id of a chat a workspace hosts with its person: `what` = a ticket id, or "general" (§6.3)."""
+    return "c_" + hashlib.sha256(f"{ws}/{what}".encode()).hexdigest()[:16]
+
+
+def ms_host_seq(c):
+    """§3.4 (ORCH-3186): the `seq` a workspace gives each item it sends to `person`, or None. `last`: chat -> the
+    highest number the host gave in its General chat; `lines`: ticket chat -> the ticket's chat lines when the item
+    goes. Only `message` and `request` are numbered, and only in a chat the sender hosts."""
+    last, out = dict(c.get("last", {})), []
+    for m in c["items"]:
+        frm, chat, tid = m["from"], m["chat"], (m.get("ticket") or {}).get("id")
+        if m["to"] != "person" or m["kind"] not in ("message", "request"):
+            out.append(None)
+        elif chat == ms_chat_of(frm, "general"):
+            last[chat] = last.get(chat, 0) + 1
+            out.append(last[chat])
+        elif tid and chat == ms_chat_of(frm, tid):
+            out.append(c.get("lines", {}).get(chat) or None)
+        else:
+            out.append(None)
+    return out
+
+
+def ms_seq_gate(c):
+    """§3.4: the relay's reading of a signed message's `seq`. `sent` is the message without its envelope, `signed`
+    what the signed bytes say: a `seq` next to the envelope must be a whole number from 1 to MS_SEQ_MAX, and the
+    rest must be exactly what was signed, field for field and type for type."""
+    sent = dict(c["sent"])
+    if "seq" in sent:
+        q = sent.pop("seq")
+        if type(q) is not int or not 1 <= q <= MS_SEQ_MAX:
+            return "bad_seq"
+    same = json.dumps(sent, sort_keys=True) == json.dumps(c["signed"], sort_keys=True)
+    return "ok" if same else "signed_mismatch"
+
+
 MS_SUB_KEEP = ("schema", "id", "from", "to", "chat", "ticket", "reply_to", "created_at", "seq", "kind", "subtype", "summary", "via", "relay")
 MS_SUB_STATE = {"item": ("of", "value", "where", "rev", "at"), "read": ("reader", "read_up_to", "at")}
 MS_SUB_RECEIVES = {"update": "updates", "receipt": "updates", "result": "results", "digest": "results"}
@@ -2647,6 +2687,14 @@ def kind_message_standard():
             _expect(f"message-standard fanout read {c['name']} {w['message']['id']} is a valid orch.msg/2", _msgs(vm2, w["message"]), [])
     for c in fan["subscriber"]:
         _expect(f"message-standard fanout subscriber {c['name']}", ms_sub_event(c), c["event"])
+    for c in fan["host_seq"]:
+        _expect(f"message-standard fanout host_seq {c['name']}", ms_host_seq(c), c["result"])
+        for m, q in zip(c["items"], c["result"], strict=True):  # what goes out, with its number, is a valid item
+            _expect(f"message-standard fanout host_seq {c['name']} {m['id']} is a valid orch.msg/2",
+                    _msgs(vm2, m if q is None else {**m, "seq": q}), [])
+    for c in fan["seq_gate"]:
+        _expect(f"message-standard fanout seq_gate {c['name']}", ms_seq_gate(c), c["result"])
+        _expect(f"message-standard fanout seq_gate {c['name']} signed is a valid orch.msg/2", _msgs(vm2, c["signed"]), [])
 
 
 # --- dispatch (keep last in this block) ------------------------------------------------------------------------------

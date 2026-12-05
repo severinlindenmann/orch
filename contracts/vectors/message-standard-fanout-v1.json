@@ -3664,5 +3664,642 @@
    "receives": [],
    "event": null
   }
+ ],
+ "host_seq": [
+  {
+   "name": "General: the next number of the chat, from 1",
+   "last": {},
+   "lines": {},
+   "items": [
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000seq01",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_6a45d49f5cd9f9c9",
+     "created_at": "2026-12-05T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "summary": "Line"
+    },
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000seq02",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_6a45d49f5cd9f9c9",
+     "created_at": "2026-12-05T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "summary": "Line"
+    },
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000seq03",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_6a45d49f5cd9f9c9",
+     "created_at": "2026-12-05T09:00:00Z",
+     "kind": "request",
+     "subtype": "question",
+     "summary": "Line",
+     "request": {
+      "options": [
+       {
+        "id": "yes",
+        "label": "Yes"
+       },
+       {
+        "id": "no",
+        "label": "No"
+       }
+      ],
+      "respondents": [
+       "human:owner"
+      ]
+     }
+    }
+   ],
+   "result": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "name": "General goes on above the last number the host gave",
+   "last": {
+    "c_6a45d49f5cd9f9c9": 41
+   },
+   "lines": {},
+   "items": [
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000seq04",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_6a45d49f5cd9f9c9",
+     "created_at": "2026-12-05T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "summary": "Line"
+    }
+   ],
+   "result": [
+    42
+   ]
+  },
+  {
+   "name": "a General item that names a ticket is still numbered by General",
+   "last": {
+    "c_6a45d49f5cd9f9c9": 2
+   },
+   "lines": {
+    "c_dd699260e557b4d5": 5
+   },
+   "items": [
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000seq05",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_6a45d49f5cd9f9c9",
+     "created_at": "2026-12-05T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "summary": "Line",
+     "ticket": {
+      "id": "t_abc123",
+      "key": "ORCH-7",
+      "owner": "ws_orchdev001"
+     }
+    }
+   ],
+   "result": [
+    3
+   ]
+  },
+  {
+   "name": "a ticket chat line takes the ticket's chat line count",
+   "last": {
+    "c_6a45d49f5cd9f9c9": 9
+   },
+   "lines": {
+    "c_dd699260e557b4d5": 4
+   },
+   "items": [
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000seq06",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_dd699260e557b4d5",
+     "created_at": "2026-12-05T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "summary": "Line",
+     "ticket": {
+      "id": "t_abc123",
+      "key": "ORCH-7",
+      "owner": "ws_orchdev001"
+     }
+    }
+   ],
+   "result": [
+    4
+   ]
+  },
+  {
+   "name": "a question in a ticket chat takes the number of the last line before it",
+   "last": {},
+   "lines": {
+    "c_dd699260e557b4d5": 4
+   },
+   "items": [
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000seq07",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_dd699260e557b4d5",
+     "created_at": "2026-12-05T09:00:00Z",
+     "kind": "request",
+     "subtype": "question",
+     "summary": "Line",
+     "ticket": {
+      "id": "t_abc123",
+      "key": "ORCH-7",
+      "owner": "ws_orchdev001"
+     },
+     "request": {
+      "options": [
+       {
+        "id": "yes",
+        "label": "Yes"
+       },
+       {
+        "id": "no",
+        "label": "No"
+       }
+      ],
+      "respondents": [
+       "human:owner"
+      ]
+     }
+    },
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000seq08",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_dd699260e557b4d5",
+     "created_at": "2026-12-05T09:00:00Z",
+     "kind": "message",
+     "subtype": "result",
+     "summary": "Line",
+     "ticket": {
+      "id": "t_abc123",
+      "key": "ORCH-7",
+      "owner": "ws_orchdev001"
+     }
+    }
+   ],
+   "result": [
+    4,
+    4
+   ]
+  },
+  {
+   "name": "a ticket with no chat line yet gives no seq",
+   "last": {},
+   "lines": {},
+   "items": [
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000seq09",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_dd699260e557b4d5",
+     "created_at": "2026-12-05T09:00:00Z",
+     "kind": "message",
+     "subtype": "result",
+     "summary": "Line",
+     "ticket": {
+      "id": "t_abc123",
+      "key": "ORCH-7",
+      "owner": "ws_orchdev001"
+     }
+    }
+   ],
+   "result": [
+    null
+   ]
+  },
+  {
+   "name": "a state takes no seq and uses no number",
+   "last": {
+    "c_6a45d49f5cd9f9c9": 3
+   },
+   "lines": {
+    "c_dd699260e557b4d5": 2
+   },
+   "items": [
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000seq10",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_dd699260e557b4d5",
+     "created_at": "2026-12-05T09:00:00Z",
+     "kind": "state",
+     "subtype": "read",
+     "ticket": {
+      "id": "t_abc123",
+      "key": "ORCH-7",
+      "owner": "ws_orchdev001"
+     },
+     "state": {
+      "reader": "human:workspace",
+      "read_up_to": 1,
+      "at": "2026-12-05T09:00:00Z"
+     }
+    },
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000seq11",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_6a45d49f5cd9f9c9",
+     "created_at": "2026-12-05T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "summary": "Line"
+    }
+   ],
+   "result": [
+    null,
+    4
+   ]
+  },
+  {
+   "name": "a chat this workspace does not host gets no seq from it",
+   "last": {},
+   "lines": {},
+   "items": [
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000seq12",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-05T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "summary": "Line"
+    },
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000seq13",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_0c39e0a9090eb118",
+     "created_at": "2026-12-05T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "summary": "Line"
+    }
+   ],
+   "result": [
+    null,
+    null
+   ]
+  }
+ ],
+ "seq_gate": [
+  {
+   "name": "the host's seq next to the envelope",
+   "sent": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line",
+    "seq": 7
+   },
+   "signed": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line"
+   },
+   "result": "ok"
+  },
+  {
+   "name": "no seq (an older workspace, or a state)",
+   "sent": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line"
+   },
+   "signed": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line"
+   },
+   "result": "ok"
+  },
+  {
+   "name": "the highest seq",
+   "sent": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line",
+    "seq": 2147483647
+   },
+   "signed": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line"
+   },
+   "result": "ok"
+  },
+  {
+   "name": "seq 0",
+   "sent": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line",
+    "seq": 0
+   },
+   "signed": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line"
+   },
+   "result": "bad_seq"
+  },
+  {
+   "name": "a negative seq",
+   "sent": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line",
+    "seq": -1
+   },
+   "signed": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line"
+   },
+   "result": "bad_seq"
+  },
+  {
+   "name": "seq above the limit",
+   "sent": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line",
+    "seq": 2147483648
+   },
+   "signed": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line"
+   },
+   "result": "bad_seq"
+  },
+  {
+   "name": "seq as text",
+   "sent": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line",
+    "seq": "7"
+   },
+   "signed": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line"
+   },
+   "result": "bad_seq"
+  },
+  {
+   "name": "seq with a fraction",
+   "sent": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line",
+    "seq": 1.5
+   },
+   "signed": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line"
+   },
+   "result": "bad_seq"
+  },
+  {
+   "name": "seq true",
+   "sent": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line",
+    "seq": true
+   },
+   "signed": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line"
+   },
+   "result": "bad_seq"
+  },
+  {
+   "name": "seq inside the signed bytes",
+   "sent": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line",
+    "seq": 7
+   },
+   "signed": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line",
+    "seq": 7
+   },
+   "result": "signed_mismatch"
+  },
+  {
+   "name": "another field next to the envelope",
+   "sent": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line",
+    "seq": 7,
+    "lang": "de"
+   },
+   "signed": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line"
+   },
+   "result": "signed_mismatch"
+  },
+  {
+   "name": "a changed summary with a good seq",
+   "sent": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Other",
+    "seq": 7
+   },
+   "signed": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000seq14",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_6a45d49f5cd9f9c9",
+    "created_at": "2026-12-05T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Line"
+   },
+   "result": "signed_mismatch"
+  }
  ]
 }

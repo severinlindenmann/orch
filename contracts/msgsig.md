@@ -146,6 +146,8 @@ itself, then `to`, freshness and replay. Three things differ from a v1 `msg`:
 - The delivered message must equal the signed one in every field and type (`signed_mismatch`); only what the relay
   adds on delivery may come on top (`envelope`, `via`, `seq`, `relay`). What goes on is the signed message plus
   `via` and `seq`; `relay` is never taken from a signed message.
+  The relay's own gate reads a sender's message the same way for one field: the chat host's `seq` may ride next to
+  the envelope (message-standard.md §3.4, `ms_seq_gate`); every other difference is `signed_mismatch`.
 
 A state the relay wrote itself (`relay`, no envelope) about another workspace's item is the relay's, not that
 workspace's unsigned message: it is never counted against that workspace. A held v2 command is dropped on Accept

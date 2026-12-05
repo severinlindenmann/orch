@@ -96,6 +96,23 @@ The host gives each chat item a `seq` (as `group.seq` today), one sequence per c
 `created_at` is the sender's claim and only shown. An item a member may not see (a command to another workspace)
 still takes its `seq`; that member's view skips it and counts it as read.
 
+**A workspace hosts its own chats with its person (ORCH-3186).** It numbers every `message` and `request` it sends
+to `person` in its General chat or one of its ticket chats (`ms_host_seq`):
+
+- General (a chat with no ticket chat behind it): the next number of that chat, 1, 2, 3, …; one counter per chat, kept
+  by the host.
+- A ticket chat: the number of chat lines the ticket has when the item goes (§6.3). A chat line so gets its own number;
+  an item that is no chat line (a question, a result) takes the number of the last line before it, and none while the
+  ticket has no chat line.
+- A `state` takes no `seq`. A chat the workspace does not host gets none from it.
+
+`seq` is never inside the signed bytes (§3.2, msgsig.md): the host puts it next to the envelope. The relay checks it
+is a whole number from 1 to 2147483647 and that the rest is exactly what was signed (`ms_seq_gate`; `422` `bad_field`
+or `signed_mismatch` otherwise, also for a `seq` inside the signed bytes), stores it, and the chat's last `seq`
+(§12.6) moves with it. A relay that takes it says `seq` in `serves` (relay-api.md); to a relay without the word the
+host sends no `seq`. An item without `seq` still shows on every device; it is only not counted as new, and no read
+mark is sent for it.
+
 ### 3.5 What the router reads (ORCH-2575)
 A receiving workspace decides from fields alone, no AI call (`ms_route`). State goes to the state handler and other
 commands to the command handler first; only messages and requests reach ticket routing:
@@ -759,4 +776,5 @@ The old event types (`type: text`, `question`, …, `subscriber-event.schema.jso
 | `ms_owner_recheck` | the owner checks again, confirms or overrides with a higher `rev` |
 | `ms_fold_relay` | relay and owner state together, "from the relay" label |
 | `ms_reader`, `ms_read_marks` | one mark per (reader, chat), only grows, never past the last `seq` |
+| `ms_host_seq`, `ms_seq_gate` | §3.4: the host numbers what it sends to its person; `seq` rides outside the signed bytes |
 | `ms_sub_event` | the reduced subscriber event |

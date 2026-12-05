@@ -25,6 +25,65 @@ def test_up_replays_the_contract_vectors(case):
     assert onesend.up(case["v1"]) == case["v2"]
 
 
+FAN = json.loads((_C / "vectors" / "message-standard-fanout-v1.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", FAN["host_seq"], ids=[c["name"] for c in FAN["host_seq"]])
+def test_the_host_numbers_as_the_contract_vectors_say(proj, case, monkeypatch):
+    """R9.4, §3.4 (ORCH-3186): the number this workspace gives is validate.py ms_host_seq, case for case."""
+    from orch import net, ticketchats
+
+    net.write_json(onesend._seq_path(proj), dict(case["last"]))
+    lines = {m["ticket"]["id"]: case["lines"].get(m["chat"], 0) for m in case["items"] if "ticket" in m}
+    monkeypatch.setattr(tickets, "load", lambda root, tid: {"id": tid})
+    monkeypatch.setattr(ticketchats, "_chat_lines", lambda root, t: [{}] * lines[t["id"]])
+    assert [onesend.host_seq(proj, m) for m in case["items"]] == case["result"]
+
+
+def test_a_note_to_a_device_carries_the_hosts_seq_outside_the_signed_bytes(proj, run, conn):  # noqa: F811
+    """ORCH-3186: `orch relay send <device>` numbers the General line, so the devices can count it as new and
+    send a read mark; the number is next to the envelope, never inside the signed bytes."""
+    _serve(proj, conn, run, "fanout", "seq")
+    n = len(conn.sent)
+    for text in ("First", "Second"):
+        assert run("relay", "send", "iPhone", text)[0] == 0
+    notes = conn.sent[n:]
+    assert [(m["to"], m["subtype"]) for m in notes] == [("person", "note")] * 2
+    assert [m.get("seq") for m in notes] == [1, 2]
+    assert {m["chat"] for m in notes} == {commands.general_chat(WS)}
+    for m in notes:
+        said = msgsig.read_strict_json(msgsig.read_envelope(m["envelope"]).signed)
+        assert "seq" not in said and said == {k: v for k, v in m.items() if k not in ("envelope", "seq")}
+
+
+def test_a_relay_that_does_not_take_seq_gets_none(proj, run, conn):  # noqa: F811
+    """An older relay reads a `seq` next to the envelope as a changed message: it is sent none, as before."""
+    _serve(proj, conn, run, "fanout")
+    assert run("relay", "send", "iPhone", "Hello")[0] == 0
+    assert conn.sent[-1]["to"] == "person" and "seq" not in conn.sent[-1]
+    assert not onesend._seq_path(proj).exists()  # and no number is used up
+
+
+def test_a_ticket_chat_line_takes_its_line_number_and_a_state_takes_none(proj, run, conn):  # noqa: F811
+    from test_chat_state_phone import _chat
+
+    from orch import ticketchats
+
+    _serve(proj, conn, run, "fanout", "seq")
+    tid = _chat(proj, run)
+    t = tickets.load(proj, tid)
+    lines = len(ticketchats._chat_lines(proj, t))
+    assert lines >= 1
+    n = len(conn.sent)
+    assert run("relay", "send", "phones", "Done: ready", "--ticket", tid, "--update", "result")[0] == 0
+    m = conn.sent[n:][0]
+    assert m["chat"] == chatstate.chat_id(WS, tid) and m["seq"] == lines  # §6.3: its chat lines so far
+    ticketchats.mark_read(proj, tid, chatstate.READER)
+    assert chatstate.sync(proj) == [tid]
+    mark = conn.sent[-1]
+    assert mark["subtype"] == "read" and "seq" not in mark
+
+
 def _serve(proj, rel, run, *words):
     rel.snapshot["serves"] = list(words)
     assert run("relay", "refresh")[0] == 0
