@@ -94,8 +94,7 @@ def test_a_transcribed_call_arrives_with_its_transcript_without_a_second_ask(cli
 
 
 def test_waiting_and_failed_calls_say_so_and_arrive_later(cli, ws, companion_home):  # noqa: F811
-    rec = recording(companion_home, state="recording")
-    write_now(companion_home, "call", recording_id=rec)  # Companion is making it right now
+    write_now(companion_home, "idle")
     soon = recording(companion_home, transcript=None)
     down = (
         "Transcript waits: the transcription service cannot be reached. orch Companion tries again at 14:05."
@@ -110,14 +109,13 @@ def test_waiting_and_failed_calls_say_so_and_arrive_later(cli, ws, companion_hom
     words = sorted(p["words"] for p in d["pending"])
     assert words == sorted(
         [
-            "Being recorded.",
             "Being transcribed. It arrives here when the transcript is ready.",
             down,
             "The transcript could not be made. The recording is kept.",
         ]
     )
     assert all(p["source"] == "orch Companion" and p["title"] == "Teams call" for p in d["pending"])
-    assert {rec, soon, late, gone}  # four different recordings
+    assert len({soon, late, gone}) == 3  # a call still being recorded: see the ORCH-3047 tests below
     # the service is back: the transcript is done and the call arrives; it is no longer pending
     (companion_home / "recordings" / late / "transcript.json").write_text(
         json.dumps({"v": 1, "id": late, "state": "done", "lines": LINES[:1]})
@@ -125,9 +123,14 @@ def test_waiting_and_failed_calls_say_so_and_arrive_later(cli, ws, companion_hom
     r = jrun(cli, "meetings", "pickup")[1]
     assert r["taken"] == 1
     d = jrun(cli, "meetings", "list")[1]
-    assert len(d["meetings"]) == 1 and len(d["pending"]) == 3
+    assert len(d["meetings"]) == 1 and len(d["pending"]) == 2
 
 
+# The way in runs in a clean environment without libfaketime (clock.yml): it reads the real time while write_now
+# stamps the moved one, so no now.json looks fresh there (same reason as test_meetings_live).
+real_clock = pytest.mark.skipif(
+    "faketime" in os.environ.get("LD_PRELOAD", ""), reason="the way in sees the real clock, not libfaketime's"
+)
 CUT = "Cut off. What was recorded is kept and is transcribed once orch Companion is open."
 
 
@@ -136,6 +139,7 @@ def pending_words(cli):
     return [p["words"] for p in jrun(cli, "meetings", "list")[1]["pending"]]
 
 
+@real_clock
 def test_a_call_cut_off_while_recording_says_so_and_arrives_once_companion_is_back(cli, ws, companion_home):  # noqa: F811
     """ORCH-3047: orch Companion quit, crashed or the lid was shut mid-call: the recording keeps "recording" and
     no end. It is never "Being recorded." again; what was recorded is transcribed when Companion runs."""
@@ -165,6 +169,7 @@ def test_a_call_cut_off_while_recording_says_so_and_arrives_once_companion_is_ba
     assert d["pending"] == [] and [m["minutes"] for m in d["meetings"]] == [7]
 
 
+@real_clock
 def test_being_recorded_only_while_companion_names_the_recording_in_a_fresh_now(cli, ws, companion_home):  # noqa: F811
     """The time limit: Companion writes now.json at least every 15 s; one older than 45 s no longer counts."""
     rid = recording(companion_home, state="recording")
@@ -181,6 +186,7 @@ def test_being_recorded_only_while_companion_names_the_recording_in_a_fresh_now(
     assert pending_words(cli) == [CUT]
 
 
+@real_clock
 def test_a_recording_started_a_moment_ago_is_being_recorded_before_now_json_names_it(cli, ws, companion_home):  # noqa: F811
     recording(companion_home, state="recording", started_ago=5)
     write_now(companion_home, "call")  # written before the recording started
