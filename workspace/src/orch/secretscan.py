@@ -844,7 +844,9 @@ def _open_quote(before: str, sep: str) -> str | None:
 
 
 _JOINED = re.compile(r"\s*+\+\s*+(?=[\"'`])")  # `+` and the next literal: "" + "x"
-_STATE_WORD = re.compile(r"[a-z]{2,16}+")  # pending, expired, missing: one plain lower-case word
+# pending, expired, missing: one plain lower-case word. 16 letters or five consonants in a row are no word a
+# program names a state with: an app password is 16 lower-case letters, a random run has no vowels to speak of
+_STATE_WORD = re.compile(r"(?![a-z]*[^aeiouy]{5})[a-z]{2,15}+")
 
 
 def _compared(value: str) -> list[str]:

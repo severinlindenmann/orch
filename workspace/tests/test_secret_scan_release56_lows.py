@@ -12,6 +12,7 @@ from orch import secretscan
 
 VALUE = "Sommer" + "2024!"  # a made-up password a person would choose
 PAIR = '"' * 2  # an empty pair of quotes
+RANDOM16 = "".join(reversed("dsmplrtwnbvxkzhq"))  # made-up letters, built at run time
 
 
 def code(line: str, **kw) -> list[dict]:
@@ -53,6 +54,7 @@ def test_an_empty_compared_literal_with_no_value_joined_to_it_passes(line):
         "if (apiToken === 'missing') askAgain();",
         "if (session.token == 'revoked') signOut();",
         'if access_token == "invalid" { return Err(Denied) }',
+        "if (token === 'unauthenticated') signIn();",  # the longest state word: 15 letters
     ],
 )
 def test_a_token_compared_with_a_plain_state_word_passes(line):
@@ -68,6 +70,8 @@ def test_a_token_compared_with_a_plain_state_word_passes(line):
         "if (apiToken === 'orch-production') allow();",
         'if token == "Pending1": allow()',  # a capital or a digit: no state word
         f'if token == "{VALUE}": allow()',
+        f'if token == "{RANDOM16}": allow()',  # 16 lower-case letters: the shape of an app password
+        f'if api_key == "{RANDOM16[:11]}": allow()',  # letters without vowels: no word
     ],
 )
 def test_a_password_or_a_chosen_token_value_still_counts(line):
