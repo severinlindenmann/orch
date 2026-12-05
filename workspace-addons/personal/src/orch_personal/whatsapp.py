@@ -52,12 +52,12 @@ STYLES = {
     "iphone": re.compile(rf"\[{_DATE}{_BETWEEN}{_TIME}\]{_S}?(.*)"),
     "android": re.compile(rf"{_DATE}{_BETWEEN}{_TIME}{_S}-{_S}(.*)"),
 }
-_WHO = re.compile(r"([^:\n]{1,60}):(?: (.*)|$)", re.S)
+_WHO = re.compile(r"([^:\n]{1,60}):(?: (.*)|$)", re.DOTALL)
 # iPhone, export with media: <attached: 00000012-PHOTO-2026-11-18.jpg> (the word differs per language)
 _ATTACHED = re.compile(r"\u200e<[^<>:\n]{3,24}: ?[^<>\n]{1,200}>")
 # iPhone, without media: "image omitted", "Bild weggelassen", "image absente", "immagine omessa" ...
 _OMITTED = re.compile(
-    r"[^\n]{0,40}\b(omitted|weggelassen|absente?s?|omise?s?|omess[aoie]|omitid[ao]s?)\.?", re.I
+    r"[^\n]{0,40}\b(omitted|weggelassen|absente?s?|omise?s?|omess[aoie]|omitid[ao]s?)\.?", re.IGNORECASE
 )
 # Android, without media: <Media omitted>, <Medien ausgeschlossen>, <Médias omis>, <Media omessi>
 _ANGLE = re.compile(r"<[^<>\n]{3,60}>")
@@ -68,7 +68,7 @@ _FILE = re.compile(
 _NAME_LEAD = re.compile(
     r"^(WhatsApp[ -]Chat[ -]*(with|mit)?|Discussion WhatsApp avec|Chat (de )?WhatsApp con|"
     r"Conversa do WhatsApp com)[ -]*",
-    re.I,
+    re.IGNORECASE,
 )
 _LOCK = threading.Lock()
 
@@ -138,7 +138,7 @@ def read_export(data: bytes, filename: str = "") -> tuple[str, str]:
 
 
 def _name_from_file(filename: str) -> str:
-    stem = re.sub(r"\.(txt|zip)$", "", Path(filename.replace("\\", "/")).name, flags=re.I)
+    stem = re.sub(r"\.(txt|zip)$", "", Path(filename.replace("\\", "/")).name, flags=re.IGNORECASE)
     stem = re.sub(r"[ _]?\(\d+\)$", "", stem)  # "… (1).txt": a second download of the same export
     name = _NAME_LEAD.sub("", stem).strip(" -_")
     return "" if name.lower() in ("", "chat", "whatsapp chat") else _clean(name, 120)

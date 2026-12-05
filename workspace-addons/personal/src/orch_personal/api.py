@@ -997,6 +997,10 @@ def _wa_uses(p: dict, c: dict) -> str:
     return "all of it" if p["read"] == "all" else "nothing (Read chats does not let helpers read chats)"
 
 
+def _wa_head(c: dict) -> str:
+    return c["name"] + "\n" + "\n".join(c["people"])
+
+
 def _chats_word(n: int) -> str:
     return f"{n} WhatsApp chat" if n == 1 else f"{n} WhatsApp chats"
 
@@ -1020,8 +1024,8 @@ def _wa_tile(root: Path, p: dict, tile: dict, who: Who) -> None:
 def wa_chats(root: Path, who: Who) -> dict:
     p = _inbox_part(root, "messages")
     rows = wa_mod.chats(root)
-    if who.helper:  # a closed chat is not named, counted or hinted at
-        rows = [c for c in rows if _wa_open(p, c)]
+    if who.helper:  # a closed chat is not named, counted or hinted at; nor one whose name looks like a secret
+        rows = [c for c in rows if _wa_open(p, c) and not _secret(root, _wa_head(c))]
     return {
         "schema": "orch.personal.whatsapp.chats/1",
         "chats": [{**c, "uses": _wa_uses(p, c)} for c in rows],
@@ -1057,11 +1061,17 @@ def wa_show(
     start = max(0, end - max(1, min(limit, WA_MOST)))
     page, left_out = rows[start:end], 0
     if who.helper:
-        whole = "\n".join(f"{m['who']}: {m['text']}" for m in page)
-        if _secret(root, f"{c['name']}\n{whole}"):
-            if _secret(root, c["name"] + "\n" + "\n".join(c["people"])):
-                raise Refused(WA_CLOSED)
+        said = lambda rows: "\n".join(f"{m['who']}: {m['text']}" for m in rows)
+        if _secret(root, _wa_head(c)):
+            raise Refused(WA_CLOSED)
+        if _secret(root, f"{_wa_head(c)}\n{said(page)}"):
             kept = [m for m in page if not _secret(root, f"{m['who']}: {m['text']}")]
+            # something that only shows across several messages: nothing of this part is handed over
+            if len(kept) == len(page) or _secret(root, f"{_wa_head(c)}\n{said(kept)}"):
+                raise Refused(
+                    "These messages hold something that looks like a secret, so helpers do not get them. "
+                    "Ask the person on your ticket."
+                )
             left_out, page = len(page) - len(kept), kept
         store.log(root, "messages", f"read a WhatsApp chat ({len(page)} messages)", who.by, who.ticket)
     return {

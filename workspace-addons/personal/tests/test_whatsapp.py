@@ -431,12 +431,12 @@ def test_cli_import_show_since_and_delete(cli, ws, tmp_path, wa):
     code, d2 = jrun(cli, "messages", "import", str(unsure))
     assert code == 2 and "--dates" in d2["error"]
     assert jrun(cli, "messages", "import", str(unsure), "--dates", "dmy")[0] == 0
-    code, d3 = jrun(cli, "messages", "delete", d["id"])
+    code, _ = jrun(cli, "messages", "delete", d["id"])
     assert code == 0 and len(wa.chats(ws)) == 1
 
 
 def test_the_messages_tile_names_whatsapp_for_the_person(chat, cli):
-    code, d = jrun(cli, "today")
+    _, d = jrun(cli, "today")
     tile = next(t for t in d["parts"] if t["part"] == "messages")
     assert "1 WhatsApp chat" in tile["status"] + tile["line"] + tile.get("source", "")
     assert "WhatsApp: nothing" in tile["uses"]
@@ -449,3 +449,18 @@ def test_what_helpers_did_holds_no_chat_text(chat, cli, ws, monkeypatch, wa):
     assert jrun(cli, "messages", "show", chat["id"])[0] == 0
     log = (ws / ".orch" / "addons" / "personal" / "activity.jsonl").read_text(encoding="utf-8")
     assert "WhatsApp chat" in log and "Muster" not in log and "Kinder" not in log
+
+
+def test_a_chat_whose_name_looks_like_a_secret_is_not_listed_for_helpers(
+    cli, ws, monkeypatch, wa, stored_keys
+):
+    assert cli("add", "messages")[0] == 0
+    assert cli("messages", "rules", "--read", "all")[0] == 0
+    stored_keys["wlan"] = "Sommer-Regen-Tisch-4471"
+    r = wa.bring_in(ws, IPHONE_DE.encode(), "WhatsApp Chat with Sommer-Regen-Tisch-4471.txt")
+    wa.set_helpers(ws, r["id"], True)
+    as_helper(monkeypatch)
+    code, d = jrun(cli, "messages", "chats")
+    assert code == 0 and d["chats"] == []
+    code, d = jrun(cli, "messages", "show", r["id"])
+    assert code == 2 and "4471" not in json.dumps(d)
