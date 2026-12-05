@@ -311,6 +311,44 @@ def test_a_watcher_that_stops_reading_is_let_go_and_nothing_more_is_kept_for_it(
     stuck.set()
 
 
+def test_ending_the_last_session_answers_before_the_host_leaves(monkeypatch):
+    """ORCH-3123: kill-session of the last session ends its program on another thread; under load that thread
+    used to end the host before the answer went out ('the terminal host did not answer')."""
+    host = ptyhost.Host("t-answer")
+    host.key = b"k"
+    events: list[str] = []
+
+    class Pty:
+        def kill(self):
+            events.append("killed")
+
+    s = ptyhost.Session(host, "t_abc123", 0, Pty(), 80, 24)
+    host.sessions[s.name] = s
+
+    class Conn:
+        def close(self):
+            events.append("closed")
+
+    def send(conn, obj):
+        for _ in range(200):  # the slow answer of a busy machine: the session's end runs first
+            if "killed" in events and host.ending == 0:
+                break
+            time.sleep(0.01)
+        events.append("answered")
+
+    monkeypatch.setattr(ptyhost, "deliver_challenge", lambda c, k: None)
+    monkeypatch.setattr(ptyhost, "answer_challenge", lambda c, k: None)
+    monkeypatch.setattr(ptyhost, "_recv", lambda c: {"argv": ["kill-session", "-t", "=t_abc123:"]})
+    monkeypatch.setattr(ptyhost, "_send", send)
+    monkeypatch.setattr(ptyhost.os, "_exit", lambda rc: events.append("left"))
+    monkeypatch.setattr(ptyhost, "_key_path", lambda name: Path(os.devnull + ".none"))
+    monkeypatch.setattr(ptyhost, "address", lambda name: os.devnull + ".none")
+    host._client(Conn())
+    seen = list(events)
+    time.sleep(1.3)  # the host's own later look (a timer) runs while os._exit is still the fake one
+    assert seen[-3:] == ["answered", "closed", "left"] and seen.count("left") == 1
+
+
 def test_key_names_become_the_bytes_a_terminal_sends():
     class S:
         class screen:
