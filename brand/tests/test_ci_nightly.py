@@ -39,3 +39,8 @@ def test_every_schedule_check_also_takes_the_nightly_input():
 
 def test_the_route_steps_see_the_nightly_as_a_schedule_run():
     assert CI.count("EVENT: ${{ inputs.nightly && 'schedule' || github.event_name }}") == 2
+
+
+def test_the_nightly_runs_no_more_add_on_suites_than_the_schedule_did():
+    # the schedule never matched the manual run's Mac clause of the add-on suites; the nightly input must not either
+    assert "(github.event_name == 'workflow_dispatch' && !inputs.nightly && needs.route.outputs.where == 'mac')" in CI

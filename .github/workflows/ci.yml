@@ -366,7 +366,8 @@ jobs:
     needs: [changes, route]
     # A push to develop that a green group proved runs only page-smoke (it runs the Focus click-through, ORCH-1457);
     # the click-throughs ran in the group (ORCH-1107). Every other place runs the suites and the click-throughs.
-    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.proven == 'true' || (needs.changes.outputs.light != 'true' && (needs.changes.outputs.addons == 'true' || needs.changes.outputs.queue == 'true')) || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both' || (github.event_name == 'workflow_dispatch' && needs.route.outputs.where == 'mac')) }}
+    # The nightly (inputs.nightly, ORCH-3132) runs them as little as the scheduled run did: not on the Mac route.
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.proven == 'true' || (needs.changes.outputs.light != 'true' && (needs.changes.outputs.addons == 'true' || needs.changes.outputs.queue == 'true')) || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both' || (github.event_name == 'workflow_dispatch' && !inputs.nightly && needs.route.outputs.where == 'mac')) }}
     uses: ./.github/workflows/addons.yml
     with:
       suites: ${{ needs.changes.outputs.proven != 'true' }}
