@@ -931,8 +931,9 @@ relay stores the row once and fans it out as a read view (§12.1, §12.2). A mes
 workspace, with the summary alone (§4.6) and the same rules as before (mutes, the text budget, quiet update kinds);
 a `state` is never pushed (§6.1). A `state` `grant` to `person` is recorded, so a device may take that Always back.
 The push carries the workspace's `envelope` (signed push, ORCH-1296) only when the message holds nothing beyond its
-summary that a push may not carry: no `details`, `links`, `attachments` or `body.ticket_view` (ORCH-3183); it is still
-left out above 4096 bytes. The phone checks a v2 envelope itself (signed `schema: "orch.msg/2"`, `id` and `from` as
+summary that a push may not carry (ORCH-3183), read as an allowlist: only the routing fields, `summary`, a question's
+`request` and the body fields `update`, `by`, `group`, `group_ref`, `question_id`, `general`, `speak`; so never with
+`details`, `links`, `attachments` or a ticket page. It is still left out above 4096 bytes. The phone checks a v2 envelope itself (signed `schema: "orch.msg/2"`, `id` and `from` as
 pushed, `to` = `person` or a chat, `kind` = `request` for a question push, `message` for a text push) and then shows
 `<key> · <summary>` (or `<update title>: <summary>`); otherwise "New message from <workspace>", and the tap still
 opens the chat the item is in.

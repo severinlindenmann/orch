@@ -1420,13 +1420,43 @@ pub fn push_form(m: &Value) -> Option<Value> {
     Some(q)
 }
 
-/// The message says nothing beyond its summary that a push may not carry (§4.6): no details, links,
-/// attachments or ticket page.
+/// The message says nothing beyond its summary that a push may not carry (§4.6). An allowlist: the routing
+/// fields, the summary, a question's options, and the body fields a push already names; anything else (details,
+/// links, attachments, a ticket page, a field added later) keeps the envelope out.
 fn summary_alone(m: &Value) -> bool {
-    ["details", "links", "attachments"]
-        .iter()
-        .all(|k| m.get(*k).is_none_or(|v| v.is_null()))
-        && m["body"].get("ticket_view").is_none()
+    const TOP: [&str; 17] = [
+        "schema",
+        "id",
+        "from",
+        "to",
+        "chat",
+        "created_at",
+        "kind",
+        "subtype",
+        "summary",
+        "summary_source",
+        "ticket",
+        "reply_to",
+        "seq",
+        "request",
+        "body",
+        "envelope",
+        "via",
+    ];
+    const BODY: [&str; 7] = [
+        "update",
+        "by",
+        "group",
+        "group_ref",
+        "question_id",
+        "general",
+        "speak",
+    ];
+    let Some(o) = m.as_object() else { return false };
+    o.keys().all(|k| TOP.contains(&k.as_str()))
+        && m["body"]
+            .as_object()
+            .is_none_or(|b| b.keys().all(|k| BODY.contains(&k.as_str())))
 }
 
 /// What the relay does with a checked v2 message.
