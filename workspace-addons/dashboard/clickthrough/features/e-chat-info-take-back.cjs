@@ -84,6 +84,9 @@ module.exports = {
 
     // Take back: one click, the person's own; Kitchen asks again, also after a reload
     await act('contact.take_back', () => rights.getByRole('button', { name: /Take back/ }).click());
+    // Kitchen holds two (new requests, update requests): the page takes them back one after the other and says so
+    // once at the end. A reload after the first answer left the second one live (ORCH-2720).
+    await page.locator('#ui-toasts .ui-toast').filter({ hasText: 'Taken back.' }).waitFor({ timeout: 20000 });
     await reload();
     await panel.locator('[data-key="right-ws_kitchen001"]').waitFor({ timeout: 20000 });
     must(/Kitchen asks you before it starts something here/.test(await panel.locator('[data-key="ticket-chat-rights"]').innerText()), 'Kitchen still may open new requests after Take back');
