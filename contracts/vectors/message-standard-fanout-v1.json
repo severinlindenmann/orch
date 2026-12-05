@@ -3693,7 +3693,7 @@
  ],
  "host_seq": [
   {
-   "name": "no seq: the item is its signed bytes",
+   "name": "no seq: the item is its envelope bytes",
    "message": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
@@ -3711,7 +3711,7 @@
     "summary": "3 things need you; the rest is done.",
     "details": "- ORCH-2509 merged"
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_orchdev001",
@@ -3751,7 +3751,7 @@
     "details": "- ORCH-2509 merged",
     "seq": 5
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_orchdev001",
@@ -3805,7 +3805,7 @@
     },
     "seq": 6
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_orchdev001",
@@ -3859,7 +3859,7 @@
     "details": "- ORCH-2509 merged",
     "seq": 12
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_orchdev001",
@@ -3894,7 +3894,7 @@
     "details": "- ORCH-2509 merged",
     "seq": 12
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_mgmtwks001",
@@ -3929,7 +3929,7 @@
     "details": "- ORCH-2509 merged",
     "seq": 3
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_orchdev001",
@@ -3967,7 +3967,7 @@
     },
     "seq": 4
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_orchdev001",
@@ -4005,7 +4005,7 @@
     "details": "- ORCH-2509 merged",
     "seq": 0
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_orchdev001",
@@ -4045,7 +4045,7 @@
     "details": "- ORCH-2509 merged",
     "seq": "5"
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_orchdev001",
@@ -4085,7 +4085,7 @@
     "details": "- ORCH-2509 merged",
     "seq": 9007199254740992
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_orchdev001",
@@ -4125,7 +4125,7 @@
     "details": "- ORCH-2509 merged",
     "seq": true
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_orchdev001",
@@ -4165,7 +4165,7 @@
     "details": "- ORCH-2509 merged",
     "seq": 5
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_orchdev001",
@@ -4183,7 +4183,7 @@
     "details": "- ORCH-2509 merged"
    },
    "host": null,
-   "result": "refused_signed_mismatch"
+   "result": "refused_mismatch"
   },
   {
    "name": "another field on top instead of seq",
@@ -4205,7 +4205,7 @@
     "details": "- ORCH-2509 merged",
     "lang": "de"
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_orchdev001",
@@ -4223,10 +4223,10 @@
     "details": "- ORCH-2509 merged"
    },
    "host": null,
-   "result": "refused_signed_mismatch"
+   "result": "refused_mismatch"
   },
   {
-   "name": "a signed seq changed on the way",
+   "name": "a seq inside the envelope changed on the way",
    "message": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
@@ -4245,7 +4245,7 @@
     "details": "- ORCH-2509 merged",
     "seq": 9
    },
-   "signed": {
+   "covered": {
     "schema": "orch.msg/2",
     "id": "m_00000000000note1",
     "from": "ws_orchdev001",
@@ -4264,7 +4264,7 @@
     "seq": 5
    },
    "host": null,
-   "result": "refused_signed_mismatch"
+   "result": "refused_mismatch"
   }
  ]
 }

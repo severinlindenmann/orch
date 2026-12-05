@@ -129,24 +129,24 @@ pub fn ms_next_seq(c: &Value) -> i64 {
     (c["last"].as_i64().unwrap_or(0) + 1).max(c["lines"].as_i64().unwrap_or(0))
 }
 
-/// §12.11 (ORCH-3186): may the relay take a workspace item's `seq` on top of its signed bytes? `c`: `{message`: the
-/// item as posted without `envelope`, `signed`: the signed bytes read, `host`: the chat's host or null`}`. The item
-/// equal to its signed bytes is the old rule ("ok"). Otherwise only `seq` may come on top, on a message, request or
-/// command to `person` (or to the chat, from its host), a whole number from 1 to 2^53-1.
+/// §12.11 (ORCH-3186): may the relay take a workspace item's `seq` on top of its envelope bytes? `c`: `{message`:
+/// the item as posted without `envelope`, `covered`: the bytes the envelope covers, `host`: the chat's host or
+/// null`}`. The item equal to its envelope bytes is the old rule ("ok"). Otherwise only `seq` may come on top, on a
+/// message, request or command to `person` (or to the chat, from its host), a whole number from 1 to 2^53-1.
 pub fn ms_host_seq(c: &Value) -> &'static str {
-    let (m, sg) = (&c["message"], &c["signed"]);
+    let (m, sg) = (&c["message"], &c["covered"]);
     if m == sg {
         return "ok";
     }
     let (Some(mo), Some(so)) = (m.as_object(), sg.as_object()) else {
-        return "refused_signed_mismatch";
+        return "refused_mismatch";
     };
     let mut rest = mo.clone();
     let Some(seq) = rest.remove("seq") else {
-        return "refused_signed_mismatch";
+        return "refused_mismatch";
     };
     if so.contains_key("seq") || &rest != so {
-        return "refused_signed_mismatch";
+        return "refused_mismatch";
     }
     if !seq.as_i64().is_some_and(|n| (1..=SEQ_MAX).contains(&n)) {
         return "refused_bad_seq";

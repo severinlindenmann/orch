@@ -2269,15 +2269,15 @@ def ms_next_seq(c):
 
 
 def ms_host_seq(c):
-    """§12.11 (ORCH-3186): may the relay take this workspace item's `seq` on top of its signed bytes? `c`:
-    {message: the item as posted without `envelope`, signed: the signed bytes read, host: the chat's host or null}.
-    The item equal to its signed bytes is always the old rule ("ok"). Otherwise only `seq` may come on top, on a
+    """§12.11 (ORCH-3186): may the relay take this workspace item's `seq` on top of its envelope bytes? `c`:
+    {message: the item as posted without `envelope`, covered: the bytes the envelope covers, host: the chat's host
+    or null}. The item equal to its envelope bytes is always the old rule ("ok"). Otherwise only `seq` may come on top, on a
     message, request or command to `person` (or to the chat, from its host), a whole number from 1 to 2^53-1."""
-    m, sg = c["message"], c["signed"]
+    m, sg = c["message"], c["covered"]
     if m == sg:
         return "ok"
     if "seq" not in m or "seq" in sg or {k: v for k, v in m.items() if k != "seq"} != sg:
-        return "refused_signed_mismatch"
+        return "refused_mismatch"
     seq = m["seq"]
     if not isinstance(seq, int) or isinstance(seq, bool) or not 1 <= seq <= MS_SEQ_MAX:
         return "refused_bad_seq"

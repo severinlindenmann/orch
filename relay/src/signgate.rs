@@ -356,10 +356,10 @@ pub fn check_v2(c: &Connection, me: &str, msg: &mut Value) -> Res<V2Check> {
         Some(chat) => crate::feed::chat(c, chat)?.map(|ch| ch["host"].clone()),
         None => None,
     };
-    let ctx = json!({"message": &*msg, "signed": signed, "host": host.unwrap_or(Value::Null)});
+    let ctx = json!({"message": &*msg, "covered": signed, "host": host.unwrap_or(Value::Null)});
     match crate::fanout::ms_host_seq(&ctx) {
         "ok" => {}
-        "refused_signed_mismatch" => {
+        "refused_mismatch" => {
             return Err(sig_err(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "signed_mismatch",

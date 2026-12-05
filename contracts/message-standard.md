@@ -744,14 +744,14 @@ chat (its General chat, its ticket chats), so it numbers them itself; the relay 
 - **The number (`ms_next_seq`):** one sequence per chat, kept by the workspace: the last `seq` it gave in that chat
   plus one. In a ticket chat it is never below the ticket's chat lines at send time (§6.3: `seq` n = the n-th line),
   so a dashboard mark in lines names a `seq` the relay knows. A retry sends the same bytes with the same `seq`.
-- **Outside the signed bytes:** the envelope signs the item without `seq`; `seq` is added on top, like `via` and
-  `relay` (§3.2). Every receiver already compares the signed bytes with the item minus those fields.
-- **The relay (`ms_host_seq`)** takes a `seq` on top of the signed bytes only when the rest is exactly what was
-  signed, the item is a `message`, `request` or `command`, `to` is `person` (or the chat, from that chat's host),
+- **Outside the envelope bytes:** the envelope (msgsig.md) covers the item without `seq`; `seq` is added on top,
+  like `via` and `relay` (§3.2). Every receiver already compares the envelope bytes with the item minus those fields.
+- **The relay (`ms_host_seq`)** takes a `seq` on top of the envelope bytes only when the rest is exactly what the
+  envelope covers, the item is a `message`, `request` or `command`, `to` is `person` (or the chat, from that chat's host),
   and `seq` is a whole number from 1 to 2^53-1. Anything else is `422`. It stores the `seq` with the row; the chat's
   last `seq` is the highest one its own workspaces gave (§12.6), so a device's read mark up to it is taken.
 - **Older parts keep working:** the relay says `chat_seq` in `serves` (relay-api.md); a workspace adds `seq` only
-  then (an older relay compares the signed bytes exactly and would refuse it). An item without `seq` (an older
+  then (an older relay compares the envelope bytes exactly and would refuse it). An item without `seq` (an older
   workspace) still shows; it is never counted as unread and takes no read mark. An older phone ignores `seq`.
 
 ### 12.10 What this replaces, and the model
@@ -779,5 +779,5 @@ chat (its General chat, its ticket chats), so it numbers them itself; the relay 
 | `ms_owner_recheck` | the owner checks again, confirms or overrides with a higher `rev` |
 | `ms_fold_relay` | relay and owner state together, "from the relay" label |
 | `ms_reader`, `ms_read_marks` | one mark per (reader, chat), only grows, never past the last `seq` |
-| `ms_next_seq`, `ms_host_seq` | the host numbers its items to `person`, outside the signed bytes; the relay keeps the number (§12.11) |
+| `ms_next_seq`, `ms_host_seq` | the host numbers its items to `person`, outside the envelope bytes; the relay keeps the number (§12.11) |
 | `ms_sub_event` | the reduced subscriber event |
