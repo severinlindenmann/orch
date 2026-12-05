@@ -46,6 +46,11 @@ HARMLESS = [
     "Enter password: '%s' (%d)",
     "api_key=%s&page=%d",
     "session: %lld, %zu",
+    # ORCH-3084: what closes a format string after the conversion keeps it a conversion
+    'printf("%s: n_tokens=%d\\n", fn);',
+    'log("token=%s", t)',
+    "(token=%s).",
+    "token=%s;page=%d,size=%zu",
     "    const uint n_seq_tokens = T / B;",
     "key = k;",
     "latest[key] = m",
@@ -84,6 +89,22 @@ STILL_REFUSED = [
     "password=%61bc9",
     "password: %s Sunshine",
     f"n_tokens=%d password={PW}",
+    # ORCH-3084 (security review of #4029): after `=` a conversion, punctuation and more is one value
+    f"password=%s-{PW}",
+    f"password=%s.{PW}",
+    f"token=%s-{HEX20}",
+    f"token=%s;{HEX20}",
+    f"password=%d!{PW}",
+    f"password=%s){PW}",
+    f'password=%s"{PW}',
+    f"password=%s,{PW}",
+    f"password=%s\\n{PW}",
+    f"api_key=%s&{HEX20}",
+    f"api_key=%s&page={HEX20}",
+    f"token=%s/{PW}",
+    f"password='%s'{PW}",
+    f"password=%s\x01{PW}",  # a control character is no blank: the value goes on
+    "password=%s-" + PW * 40,  # longer than the window the shape rule reads
     # one letter: not after a password word, and only in a line of arithmetic
     "pw: x",
     "pin = a",

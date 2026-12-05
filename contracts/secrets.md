@@ -210,7 +210,9 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   program is full of such log strings), a list of ticket ids after a label that is no password or one-time-code
   word (`tmux sessions: ORCH-2700, ORCH-2701`), and one letter in a line of arithmetic after a label that is no
   password word (`n_seq_tokens = T / B;`). Each must be the whole value: `token = %s<more>`,
-  `token: %d <value>`, `sessions: ORCH-2700 <value>`, `password: ADMIN-2024` and `pw: x` stay refused. A compiled
+  `token: %d <value>`, `sessions: ORCH-2700 <value>`, `password: ADMIN-2024` and `pw: x` stay refused. After `=`
+  only what closes a format string may follow the conversion up to the next blank (`n_ctx=%d\n");`,
+  `api_key=%s&page=%d`): `password=%s-<more>` and `token=%s;<more>` stay refused (ORCH-3084). A compiled
   program is still scanned byte for byte: a real token or `password=<value>` inside it refuses the send.
 - Sends, ticket writes and evidence (relay texts and files, publish uploads, ticket notes, `orch check done --file`)
   read a `name=value` secret by the **value's shape** (ORCH-2499, ORCH-2511): a reference (`${API_TOKEN}`, `$X`,
