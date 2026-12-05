@@ -368,11 +368,13 @@ def test_a_red_step_stops_a_background_step_and_its_children(tmp_path):
     lines: list[str] = []
     pid = tmp_path / "pid"
     # the child that matters is the sleep (a server, a browser), not the shell that started it
-    smoke = _bg("smoke", f"sleep 30 & echo $! > {pid}; wait")
+    # a long sleep and a wide limit: on a busy Mac the stop itself took over 20 s three times on 27 Nov, and this
+    # test then failed the local check of groups GitHub passed (ORCH-1120); what it proves is "not the whole sleep"
+    smoke = _bg("smoke", f"sleep 600 & echo $! > {pid}; wait")
     first = {"name": "wait", "cwd": ".", "cmd": f"while [ ! -s {pid} ]; do sleep 0.05; done"}
     t = __import__("time").monotonic()
     assert light.run_group([smoke, first, *_steps(2)], {"PATH": "/usr/bin:/bin"}, out=lines.append) == 1
-    assert __import__("time").monotonic() - t < 20
+    assert __import__("time").monotonic() - t < 120
     assert _gone(_wait_pid(pid))
     assert lines[-1].startswith("local check: FAIL at s0 (step 3 of 3, exit 2,")
 
@@ -440,6 +442,45 @@ def test_a_group_that_changes_what_only_github_checks_is_sent_there(capsys, monk
     monkeypatch.setattr(light, "run_group", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ran")))
     assert light.main(["--group"]) == 2  # the local check's code for broken: GitHub checks the group
     assert capsys.readouterr().out.strip().endswith("local check: GitHub only: the group changes relay/src/main.rs")
+    assert light.main(["--group", "--plan"]) == 0  # the plan still shows what would run here
+
+
+def test_a_group_whose_github_run_has_the_windows_parts_is_sent_there(capsys, monkeypatch):
+    """ORCH-1120, group 3953 of 4 Dec: red on GitHub only in three Windows parts, which this Mac cannot run."""
+    import sys
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import touches_os_code
+
+    os_code = "diff --git a/workspace/src/orch/runs.py b/workspace/src/orch/runs.py\n+x = os.replace(a, b)\n"
+    plain = "diff --git a/workspace/src/orch/runs.py b/workspace/src/orch/runs.py\n+x = 1\n"
+    diff = {"text": os_code}
+
+    class Got:
+        @property
+        def stdout(self):
+            return diff["text"]
+
+    def fake_run(args, **kw):
+        assert args[:2] == ["git", "diff"] and args[-1] == "b...HEAD"
+        return Got()
+
+    monkeypatch.setattr(light.subprocess, "run", fake_run)
+    monkeypatch.setattr(touches_os_code, "windows_known_red", lambda: False)
+    assert light.windows_parts("b") == ["workspace/src/orch/runs.py: x = os.replace(a, b)"]
+    diff["text"] = plain
+    assert light.windows_parts("b") == []
+    diff["text"] = os_code
+    monkeypatch.setattr(touches_os_code, "windows_known_red", lambda: True)
+    assert light.windows_parts("b") == []  # known red: GitHub's group run has no Windows part either
+
+    monkeypatch.setattr(light, "changed", lambda base: ["workspace/src/orch/runs.py"])
+    monkeypatch.setattr(light, "run_group", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ran")))
+    monkeypatch.setattr(light, "windows_parts", lambda base: ["workspace/src/orch/runs.py: x = os.replace(a, b)"])
+    assert light.main(["--group"]) == 2
+    assert capsys.readouterr().out.strip().endswith(
+        "local check: GitHub only: the group runs the Windows parts (workspace/src/orch/runs.py: x = os.replace(a, b))"
+    )
     assert light.main(["--group", "--plan"]) == 0  # the plan still shows what would run here
 
 

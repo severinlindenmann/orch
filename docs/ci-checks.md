@@ -71,7 +71,11 @@ local check runs next to it on the same group commit; `orch pull-requests queue 
 often both gave the same verdict and why a group was not compared. The side-by-side check is extra work for this
 Mac, so it keeps to orch's own power limit: one group at a time and no line (a group that comes while a check runs
 is skipped), none while the load per processor core is over `[workspace] background_load`, one of the workspace's
-background task slots while it runs, a lower priority, and the queue never waits for it.
+background task slots while it runs, a lower priority, and the queue never waits for it. A group GitHub failed and
+the local check passed is listed with GitHub's failed checks. The local check runs no Windows part, so a group
+whose GitHub run has them (file, process or path code, `scripts/touches_os_code.py`) is not checked here: it ends
+"GitHub only" like a group that changes the servers or the phone app, in `shadow` and in `local` (ORCH-1120:
+group 3953 of 4 Dec was red on GitHub in three Windows parts only).
 With the queue setting `group_check = local` (ORCH-1124) the queue checks a group with the local check on this Mac
 instead: its group pull request carries `orch-group-check: local`, ci.yml and rules.yml skip it only while the repository variable `GROUP_CHECK` is `local` (set it with the queue setting; unset, a pull request body alone skips nothing, ORCH-1124), and the push to
 develop runs the full set because a skipped group run proves nothing.
