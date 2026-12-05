@@ -59,6 +59,9 @@ OUTSIDE_POLL_S = 30  # GitHub allows 60 calls an hour without a login: at most 9
 RUNS_PER_DAY = 30  # automatic runs in a rolling 24 h: the hourly plan plus a few Try again (R8.6)
 TIMEOUT = 8
 RETRY_S = 5
+# `orch` refuses every command for a few minutes while it updates itself (4 Dec 18:00): wait that out
+UPDATING_WAIT_S = 300
+UPDATING_POLL_S = 30
 
 
 def check(name: str, fn: Callable[[], str]) -> dict:
@@ -257,14 +260,25 @@ def admin_gateway(url: str) -> str:
 
 
 def outside_result(
-    repo: str, now: dt.datetime | None = None, fetch=github_runs, wait_s: float = 0, sleep=time.sleep
+    repo: str,
+    now: dt.datetime | None = None,
+    fetch=github_runs,
+    wait_s: float = 0,
+    sleep=time.sleep,
+    restart: Callable[[], object] | None = None,
 ) -> str:
     """The newest finished run of the outside job (GitHub Actions) must be green and recent.
 
     wait_s > 0 (this run just started a new outside run): a too-old result is read again every
     OUTSIDE_POLL_S until the new run has finished, at most wait_s. Without it the first hourly run after
-    this computer was off fails on the old result although the started run would pass (2 Dec)."""
+    this computer was off fails on the old result although the started run would pass (2 Dec).
+
+    A failed outside run gets one more try before it alerts: the run started here (wait_s), or else one
+    started now through `restart`, and the next finished run counts. On 4 Dec 22:00 UTC a GitHub runner
+    had no network at all ("Network is unreachable" on every site), which says nothing about relay or
+    publish. Two failed runs in a row alert."""
     waited = 0.0
+    failed: dict | None = None  # the failed run this check waits past
     while True:
         code, data = fetch(repo)
         if code == 404:
@@ -275,16 +289,41 @@ def outside_result(
         if not runs:
             raise Skip("no finished outside run yet (live-check.yml)")
         r = runs[0]
-        started = dt.datetime.fromisoformat(r["created_at"])
         clock = now + dt.timedelta(seconds=waited) if now else dt.datetime.now(dt.UTC)
-        age_h = (clock - started).total_seconds() / 3600
-        if r["conclusion"] != "success":
-            raise AssertionError(f"outside run {r['conclusion']}: {r['html_url']}")
-        if age_h <= OUTSIDE_MAX_AGE_H:
-            return f"outside run passed {age_h:.1f} h ago" + (f" (waited {waited:.0f} s)" if waited else "")
-        if waited >= wait_s:
-            more = f", the run started now did not finish within {wait_s:.0f} s" if wait_s else ""
-            raise AssertionError(f"newest outside run is {age_h:.1f} h old{more}: {r['html_url']}")
+        if failed is None or r["html_url"] != failed["html_url"]:  # a run not looked at yet
+            if r["conclusion"] != "success":
+                if failed is not None:
+                    raise AssertionError(
+                        f"outside run {r['conclusion']} twice in a row: {r['html_url']} "
+                        f"(before: {failed['html_url']})"
+                    )
+                if not wait_s:
+                    if restart is None:
+                        raise AssertionError(f"outside run {r['conclusion']}: {r['html_url']}")
+                    try:
+                        restart()
+                    except Exception as e:  # noqa: BLE001 - no second try: the failed run counts
+                        raise AssertionError(
+                            f"outside run {r['conclusion']}: {r['html_url']} (no second try: {e})"
+                        ) from e
+                    wait_s = waited + OUTSIDE_WAIT_S
+                failed = r
+            else:
+                age_h = (clock - dt.datetime.fromisoformat(r["created_at"])).total_seconds() / 3600
+                if age_h <= OUTSIDE_MAX_AGE_H:
+                    return (
+                        f"outside run passed {age_h:.1f} h ago"
+                        + (f" (waited {waited:.0f} s)" if waited else "")
+                        + (f" (the run before failed: {failed['html_url']})" if failed else "")
+                    )
+                if waited >= wait_s:
+                    more = f", the run started now did not finish within {wait_s:.0f} s" if wait_s else ""
+                    raise AssertionError(f"newest outside run is {age_h:.1f} h old{more}: {r['html_url']}")
+        if failed is not None and waited >= wait_s:
+            raise AssertionError(
+                f"outside run {failed['conclusion']}: {failed['html_url']}, and the run started again "
+                f"did not finish within {wait_s:.0f} s"
+            )
         sleep(OUTSIDE_POLL_S)
         waited += OUTSIDE_POLL_S
 
@@ -293,10 +332,16 @@ def gh(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60, check=False)
 
 
-def start_outside(repo: str, now: dt.datetime | None = None, run=gh) -> str:
+def start_outside(repo: str, now: dt.datetime | None = None, run=gh, force: bool = False) -> str:
     """GitHub drops or delays its hourly plan (issue #2657), so the inside run starts the outside job when the
     newest one is older than DISPATCH_AFTER_MIN. The hourly cron stays as a fallback. A gh failure is a skip:
-    a missing outside run fails the freshness check above within OUTSIDE_MAX_AGE_H."""
+    a missing outside run fails the freshness check above within OUTSIDE_MAX_AGE_H. force: start one even
+    when the newest is recent (the second try after a failed outside run)."""
+    if force:
+        p = run("workflow", "run", "live-check.yml", "-R", repo)
+        if p.returncode != 0:
+            raise Skip(f"gh could not start the outside run ({(p.stderr or '').strip()[:120]})")
+        return "started the outside run once more"
     p = run("run", "list", "-R", repo, "--workflow", "live-check.yml", "-L", "1", "--json", "createdAt")
     if p.returncode != 0:
         raise Skip(f"gh could not list the outside runs ({(p.stderr or '').strip()[:120]})")
@@ -341,19 +386,33 @@ def count_run(root: Path, now: float | None = None) -> bool:
 
 
 def orch(ws: str, *args: str) -> dict | list:
-    p = subprocess.run(
-        [os.environ.get("ORCH_BIN", "orch"), *args, "--json"],
-        cwd=ws,
-        # the automation runs with ORCH_ROOT set to its own workspace; the check folder must be used instead
-        env={k: v for k, v in os.environ.items() if k != "ORCH_ROOT"},
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    if p.returncode != 0:
-        raise AssertionError(f"orch {' '.join(args[:2])} failed: {(p.stderr or p.stdout).strip()[:200]}")
-    return json.loads(p.stdout)
+    """`orch <args> --json` in the check workspace. While orch updates itself it refuses every command for a
+    few minutes ("orch is still updating"): that is waited out, at most UPDATING_WAIT_S, and then the
+    part is skipped, as it says nothing about relay or publish."""
+    waited = 0
+    while True:
+        p = subprocess.run(
+            [os.environ.get("ORCH_BIN", "orch"), *args, "--json"],
+            cwd=ws,
+            # the automation sets ORCH_ROOT to its own workspace; the check folder must be used instead
+            env={k: v for k, v in os.environ.items() if k != "ORCH_ROOT"},
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        if p.returncode == 0:
+            return json.loads(p.stdout)
+        said = (p.stderr or p.stdout).strip()
+        if "still updating" not in said.lower():
+            raise AssertionError(f"orch {' '.join(args[:2])} failed: {said[:200]}")
+        if waited >= UPDATING_WAIT_S:
+            raise Skip(
+                f"orch on this computer was still updating after {waited // 60} min, so this part was not "
+                "tried; it runs again with the next check"
+            )
+        time.sleep(UPDATING_POLL_S)
+        waited += UPDATING_POLL_S
 
 
 def relay_round_trip(a: str, b: str, wait_s: int = 60) -> str:
@@ -442,10 +501,11 @@ def run(a: argparse.Namespace) -> dict:
             if getattr(a, "scheduled", False):
                 start = check("start the next outside check", lambda: start_outside(a.outside_from))
             wait_s = OUTSIDE_WAIT_S if start and start["ok"] else 0
+            again = (lambda: start_outside(a.outside_from, force=True)) if start else None
             checks.append(
                 check(
                     "check from outside the private network",
-                    lambda: outside_result(a.outside_from, wait_s=wait_s),
+                    lambda: outside_result(a.outside_from, wait_s=wait_s, restart=again),
                 )
             )
             if start:

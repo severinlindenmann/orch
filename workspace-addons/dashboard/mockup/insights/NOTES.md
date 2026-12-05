@@ -65,3 +65,7 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 ## Last 7 days (ORCH-2037)
 
 - insights.html: a "Last 7 days" card after the team section: Done and Time to done tiles, then Done and Blocked now lists by name (stuck rows carry the reason). The empty view shows the card's empty state. Same words and parts as the product (`orch insights week`).
+
+## By person fits a narrow page area (ORCH-3010)
+
+- insights.html: "By person" is the master's table block (`blk-table data-table`, `data-label` on each number cell). Up to 720 px (a phone, the frame beside the panel at 1440) a person is one name with "Finished: 5" lines under it; no column is cut or off screen. Same markup as the product.

@@ -130,6 +130,7 @@ pub fn router(app: AppState) -> Router {
         )
         .route("/admin/api/phones", get(list_phones).post(add_phone))
         .route("/admin/api/idle-limits", get(get_idle).put(put_idle))
+        .route("/admin/api/version", get(get_version))
         .route(
             "/admin/api/phones/:id",
             axum::routing::patch(edit_phone).delete(del_phone),
@@ -1211,6 +1212,16 @@ async fn get_idle(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>>
     guard(&app, &h)?;
     let c = app.db.lock().unwrap();
     Ok(Json(crate::idle::limits(&c).json()))
+}
+
+/// The running version and, when the server's own look found one, the newer version with the line to run.
+async fn get_version(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    Ok(Json(crate::update::info(
+        &app.cfg.update_note,
+        crate::cli::VERSION,
+        crate::cli::commit(),
+    )))
 }
 
 async fn put_idle(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Json<Value>> {

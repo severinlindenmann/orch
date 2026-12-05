@@ -60,7 +60,7 @@ test('O-03: connected sharing starts ticked, one untick saves locally, and no re
     vm.runInContext(read('pages/report.js') + '\nreportPageSnapshot=()=>"demo page"; reportFiles=()=>({nodes:[],count:()=>0}); reportOpen();', ctx);
     assert.equal(nodes.get('report-share').checked, connected);
     // the line under the box says what goes along, and only when there is a box (no relay: no relay words)
-    assert.equal(/goes with the files you added; the admin/.test(nodes.get('report-hint').textContent || ''), connected);
+    assert.equal(/The admin and the workspaces they choose can read a sent report/.test(nodes.get('report-hint').textContent || ''), connected);
     assert.equal(/relay/.test(JSON.stringify(nodes.get('report-intro').children)), connected);
     if (untick) nodes.get('report-share').checked = false;
     await submit();
@@ -68,6 +68,59 @@ test('O-03: connected sharing starts ticked, one untick saves locally, and no re
     assert.equal(payload.content, true);
     assert.equal(payload.page, 'demo page');
   }
+});
+
+test("ORCH-3013: the dialog always warns about pictures, and one is sent only with the person's tick", async () => {
+  // [relay connected, a picture added, the person ticks "I checked"] -> `looked` goes to the server
+  for (const [connected, picture, tick] of [[true, true, true], [true, true, false], [true, false, false], [false, true, false]]) {
+    const nodes = new Map(); let submit, payload;
+    const h = (tag, attrs = {}, ...children) => {
+      const on = {};
+      const n = {tag, checked:false, ...attrs, value:'', children:children.flat().filter(Boolean), style:{setProperty(){}}, isConnected:true,
+        addEventListener(name, fn){on[name] = fn;}, fire(name, event = {}){on[name]?.(event);}, focus(){}, append(...c){this.children.push(...c);},
+        replaceChildren(...c){this.children=c;}, querySelectorAll(){return [];}};
+      Object.defineProperty(n, 'firstChild', {get(){return this.children[0];}});
+      if (attrs['data-key']) nodes.set(attrs['data-key'], n);
+      return n;
+    };
+    const d = h('dialog');
+    const ctx = {h, snapshot:false, state:{settings:{addons:connected ? [{name:'relay',active:true,detail:{connected:true,address:'https://relay.example.test'}}] : []}},
+      array:x=>x||[], clean:String, route:()=>({kind:'home'}), ready:null,
+      dialog:()=>({d,actions:h('div')}), button:(label, cls, fn)=>{if(label==='Create report')submit=fn;return h('button');},
+      FileReader:function () { this.readAsDataURL = () => { this.result = 'data:image/png;base64,QQ=='; this.onload(); }; },
+      window:{orch:{open(){}}}, fetch:async(url, opts)=>{payload=JSON.parse(opts.body);return {ok:true,json:async()=>({ref:'demo'})};}};
+    vm.createContext(ctx);
+    vm.runInContext(read('pages/report.js') + '\nreportPageSnapshot=()=>"demo page"; reportReady=(d, actions, body, result)=>{ready=result;}; reportOpen();', ctx);
+    assert.match(JSON.stringify(nodes.get('report-files-warning').children), /orch cannot read what a picture shows/, 'the warning is there before anything is added');
+    const row = nodes.get('report-looked-row'), looked = nodes.get('report-looked'), stay = nodes.get('report-pictures-stay');
+    assert.equal(row.hidden, true, 'no picture yet: no box');
+    assert.ok(!looked.checked, 'the box starts unticked');
+    const files = [{name:'notes.txt', type:'text/plain', size:5}, ...(picture ? [{name:'shot.png', type:'image/png', size:10}] : [])];
+    d.fire('drop', {dataTransfer:{files}, preventDefault(){}});
+    assert.equal(row.hidden, !(connected && picture), 'the box shows only when a picture would leave this computer');
+    assert.equal(stay.hidden, !(connected && picture), 'unticked: the dialog says the pictures stay');
+    if (tick) { looked.checked = true; looked.fire('change'); assert.equal(stay.hidden, true); }
+    await submit();
+    assert.equal(payload.files.length, files.length);
+    assert.equal(payload.looked === true, tick);
+    assert.equal(ctx.ready.looked === true, tick, 'Try again sends the same answer');
+    if (connected && picture) {  // unticking Send takes the box away and its tick with it
+      nodes.get('report-share').checked = false; nodes.get('report-share').fire('change');
+      assert.equal(row.hidden, true); assert.ok(!looked.checked);
+    }
+  }
+});
+
+test('ORCH-3013: Report ready says when the added pictures stayed on this computer', () => {
+  const text = n => typeof n === 'string' ? n : (n.children || []).map(text).join('');
+  const h = (tag, attrs = {}, ...children) => ({tag, ...attrs, children:children.flat().filter(Boolean)});
+  const ctx = {h, array:x=>x||[], clean:String};
+  vm.createContext(ctx);
+  vm.runInContext(read('pages/report.js'), ctx);
+  const said = result => text(ctx.reportShared(result));
+  assert.equal(said({shared:{to:'relay.example.test'}}), ' Sent to the admin of relay.example.test.');
+  assert.equal(said({shared:{to:'relay.example.test'}, stayed:['shot.png']}), ' Sent to the admin of relay.example.test. Without the added picture: it stayed on this computer.');
+  assert.match(said({shared:{to:'relay.example.test'}, stayed:['a.png', 'b.png']}), /Without the 2 added pictures: they stayed on this computer\.$/);
 });
 
 test('the report says what the window drew: a blank tab panel reads as no size, with what is on top (ORCH-2580)', () => {

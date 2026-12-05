@@ -195,12 +195,84 @@ def test_outside_result_waits_for_the_run_it_started():
     with pytest.raises(AssertionError, match="did not finish within 240 s"):
         lc.outside_result("r", NOW, lambda repo: stale, wait_s=240, sleep=slept.append)
     assert sum(slept) == 240
-    # a failed outside run fails at once, no waiting
-    with pytest.raises(AssertionError, match="failure"):
-        lc.outside_result("r", NOW, gh("failure"), wait_s=240, sleep=lambda s: pytest.fail("waited"))
+    # a failed outside run that never gets a newer one: fails after the wait, naming the failed run
+    slept.clear()
+    with pytest.raises(AssertionError, match="failure: u, and the run started again did not finish"):
+        lc.outside_result("r", NOW, gh("failure"), wait_s=240, sleep=slept.append)
+    assert sum(slept) == 240
     # without a started run nothing waits
     with pytest.raises(AssertionError, match="h old: u"):
         lc.outside_result("r", NOW, lambda repo: stale, sleep=lambda s: pytest.fail("waited"))
+
+
+def run_at(url, conclusion="success", created="2026-11-19T21:58:00Z"):
+    return 200, {"workflow_runs": [{"conclusion": conclusion, "created_at": created, "html_url": url}]}
+
+
+def test_one_failed_outside_run_gets_a_second_try():
+    """4 Dec 22:00 UTC: the GitHub runner had no network ("Network is unreachable" on every site), its run
+    failed and the next hourly check alerted the owner, although relay and publish were fine. A failed run
+    is started once more and the next finished run counts; two failures in a row still alert."""
+    bad = run_at("u1", "failure", "2026-11-19T21:00:00Z")
+    started, slept = [], []
+    reads = iter([bad, bad, run_at("u2")])
+    got = lc.outside_result(
+        "r", NOW, lambda repo: next(reads), sleep=slept.append, restart=lambda: started.append(1)
+    )
+    assert started == [1] and "passed" in got and "the run before failed: u1" in got
+    # the hourly check started a run already: that one is waited for, nothing more is started
+    reads = iter([bad, run_at("u2")])
+    got = lc.outside_result(
+        "r",
+        NOW,
+        lambda repo: next(reads),
+        wait_s=240,
+        sleep=slept.append,
+        restart=lambda: pytest.fail("started twice"),
+    )
+    assert "passed" in got
+    # the second run fails as well: a real alert, naming both
+    reads = iter([bad, run_at("u2", "failure")])
+    with pytest.raises(AssertionError, match="twice in a row: u2 \\(before: u1\\)"):
+        lc.outside_result("r", NOW, lambda repo: next(reads), sleep=slept.append, restart=lambda: None)
+
+    # gh cannot start it again: the failed run counts at once
+    def refuse():
+        raise lc.Skip("gh could not start the outside run (no login)")
+
+    with pytest.raises(AssertionError, match="failure: u1 \\(no second try: gh could not start"):
+        lc.outside_result("r", NOW, lambda repo: bad, sleep=lambda s: pytest.fail("waited"), restart=refuse)
+    # a run by hand (no restart) fails at once, as before
+    with pytest.raises(AssertionError, match="outside run failure: u1$"):
+        lc.outside_result("r", NOW, lambda repo: bad, sleep=lambda s: pytest.fail("waited"))
+
+
+def test_orch_still_updating_is_waited_out(monkeypatch):
+    """4 Dec 18:00: orch updated itself during the hourly run, both round trips failed with "orch is still
+    updating, try again in a moment." and the owner got a question. That is waited out; when the update
+    takes longer than UPDATING_WAIT_S the part is skipped, never failed."""
+    answers = []
+
+    def fake_run(argv, **kw):
+        code, out, err = (
+            answers.pop(0) if answers else (1, "", "orch is still updating, try again in a moment.")
+        )
+        return lc.subprocess.CompletedProcess(argv, code, out, err)
+
+    slept = []
+    monkeypatch.setattr(lc.subprocess, "run", fake_run)
+    monkeypatch.setattr(lc.time, "sleep", slept.append)
+    answers[:] = [(1, "", "orch is still updating. Try again in a moment."), (0, '{"configured": true}', "")]
+    assert lc.orch("ws", "relay", "status") == {"configured": True}
+    assert slept == [lc.UPDATING_POLL_S]
+    slept.clear()
+    with pytest.raises(lc.Skip, match="still updating after 5 min"):
+        lc.orch("ws", "relay", "status")
+    assert sum(slept) == lc.UPDATING_WAIT_S
+    # any other refusal is a failure at once
+    answers[:] = [(1, "", "not connected")]
+    with pytest.raises(AssertionError, match="relay status failed: not connected"):
+        lc.orch("ws", "relay", "status")
 
 
 @pytest.fixture(autouse=True)
@@ -249,12 +321,18 @@ def test_scheduled_run_writes_its_result_and_fails_loudly(site, tmp_path, monkey
     monkeypatch.setattr(lc, "cert_days", lambda host, port=443, now=None: 5)
     monkeypatch.setattr(lc, "hsts", lambda b: "Strict-Transport-Security max-age 365 days")
     monkeypatch.setattr(lc, "admin_open_private", lambda h, p: "200")
-    waits = []
+    waits, again = [], []
     monkeypatch.setattr(
-        lc, "outside_result", lambda repo, wait_s=0: waits.append(wait_s) or "outside run passed 0.7 h ago"
+        lc,
+        "outside_result",
+        lambda repo, wait_s=0, restart=None: (
+            waits.append(wait_s) or again.append(restart) or "outside run passed 0.7 h ago"
+        ),
     )
     started = []
-    monkeypatch.setattr(lc, "start_outside", lambda repo: started.append(repo) or "started")
+    monkeypatch.setattr(
+        lc, "start_outside", lambda repo, force=False: started.append((repo, force)) or "started"
+    )
     out = ws / ".orch" / "tickets" / "t_x" / "artifacts" / "live-check.json"
     argv = [
         "--where",
@@ -273,8 +351,10 @@ def test_scheduled_run_writes_its_result_and_fails_loudly(site, tmp_path, monkey
     assert failed == {"relay health", "relay TLS", "publish TLS"}
     assert res["ok"] is False and res["summary"].startswith("3 failed")
     assert "FAIL relay TLS: AssertionError: TLS ends in 5 days" in capsys.readouterr().out
-    assert started == ["o/r"]  # the scheduled run starts the outside job itself
+    assert started == [("o/r", False)]  # the scheduled run starts the outside job itself
     assert waits == [lc.OUTSIDE_WAIT_S]  # ... and may wait for it when the newest result is too old
+    again[0]()  # a failed outside run is started once more, past the 50-minute rule
+    assert started[-1] == ("o/r", True)
     names = [c["name"] for c in res["checks"]]
     assert names.index("check from outside the private network") < names.index("start the next outside check")
 

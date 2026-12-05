@@ -20,6 +20,10 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  check('P-024 separate description and warning sharing fact',()=>{const row=d.querySelector('[data-row]');assert.equal(row.querySelector('p.meta').textContent,'Campaigns and reports');assert.match(row.querySelector('.chip.warning').textContent,/without an access link/);assert.ok([...row.querySelectorAll('.chip')].some(c=>c.textContent==='3 files'))});
  check('P-027 workspace and app icons remain different',()=>{assert.notEqual(w.icon('workspace'),w.icon('app'));assert.ok(d.querySelector('#main-nav [data-icon=workspace]'));assert.ok(d.querySelector('#main-nav [data-icon=app]'))});
  check('P-004 configured peer link uses the supplied address',()=>{assert.equal(d.querySelector('#other-portal').hidden,false);assert.match(d.querySelector('#other-portal').href,/relay\/portal.html$/)});
+ check('ORCH-3049 running version in the sidebar; a newer one shows the line to run, never a button that installs',()=>{
+  assert.equal(d.querySelector('#ver').textContent,'Version 0.2.0');const n=d.querySelector('#update-note');assert.match(n.textContent,/Version 0\.3\.0 is available/);
+  assert.equal(n.querySelector('pre').textContent,'sudo /opt/orch/bin/orch-server-update publish');assert.deepEqual([...n.querySelectorAll('button')].map(b=>b.textContent),['Copy'])});
+ click(d.querySelector('[data-copy-update]'));await tick();check('ORCH-3049 Copy takes the update line',()=>assert.equal(copied,'sudo /opt/orch/bin/orch-server-update publish'));
  click(d.querySelector('[data-edit]'));
  check('P-025 edit exposes readonly workspace id',()=>{assert.equal(d.querySelector('#workspace-id').readOnly,true);assert.equal(d.querySelector('#workspace-id').value,'ws_demo_a')});
  click(d.querySelector('[data-copy-id]'));await tick();check('P-025 Copy writes only workspace id',()=>assert.equal(copied,'ws_demo_a'));
@@ -37,6 +41,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  click(d.querySelector('[data-act=approve]'));await tick();check('PFX-02 confirmation uses existing endpoint and shows result',()=>{assert.equal(w.portalDemo.workspaces[0].pending,null);assert.match(d.querySelector('#view').textContent,/Confirmed. The new text is now in use/)});
  const demoFetch=w.fetch;let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const pending=w.testPortal.render();click(d.querySelector('#sign-out'));finish();await pending;
  check('PFX-04 sign out forgets key; pending response cannot restore page',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.equal(d.querySelector('#admin-token').value,'');assert.equal(d.querySelector('#login-form label').textContent,'Access key');assert.equal(d.querySelector('[data-row]'),null)});
+ check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));
  console.log(`${passed} targeted DOM checks passed (no visual assertions).`);
  }finally{w.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

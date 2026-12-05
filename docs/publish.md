@@ -116,6 +116,13 @@ name first, from your own domain. See also the relay's Deploy section (`docs/rel
 
 Built by the `publish` CI job (artifact `orch-publish-linux-x86_64`), copied to the server and `systemctl restart orch-publish`, check `/health`. First install: `publish/deploy/install.sh` (user, folders, admin token, settings, service); the Caddy site is `publish/deploy/publish.caddy`. Moving to a new server: `relay/deploy/MOVE.md`.
 
+Releases and updates work as for the relay: `publish-vVERSION` tags build Linux binaries with SHA-256 checksums and the
+deploy folder (`publish-release` workflow), `orch-publish --version` prints version and commit, the admin page shows
+the running version and a note when a newer one is published, and the admin updates with
+`sudo /opt/orch/bin/orch-server-update publish` on the server (old program kept, health check, automatic return to
+the old one). See [the relay's INSTALL.md, Updates](../relay/deploy/INSTALL.md#updates); for a server installed before
+0.2.0 use the `orch-publish-update-check` unit names in the first-time step.
+
 ## Command line
 `orch-publish --help` (`-h`) prints help, `--version` (`-V`) the version; neither reads settings, writes to the data
 folder (no admin token, no apps folder) or binds a port. Unknown arguments are refused (exit 2). The server refuses to

@@ -16,11 +16,12 @@ inputs:
 runs:
   using: composite
   steps:
-    # the browser download (16-27 s) is kept between runs (ORCH-1118)
+    # the browser download (16-27 s) is kept between runs (ORCH-1118). The orch edge server is Linux on ARM64 and
+    # GitHub's Linux is x64: each keeps its own copy, or one would start with the other's browser (ORCH-2992).
     - uses: actions/cache@v4
       with:
         path: ${{ env.PLAYWRIGHT_BROWSERS_PATH || '~/.cache/ms-playwright' }}
-        key: playwright-${{ inputs.version }}-${{ runner.os }}${{ inputs.browser != 'chromium' && format('-{0}', inputs.browser) || '' }}
+        key: playwright-${{ inputs.version }}-${{ runner.os }}${{ runner.os == 'Linux' && runner.arch != 'X64' && format('-{0}', runner.arch) || '' }}${{ inputs.browser != 'chromium' && format('-{0}', inputs.browser) || '' }}
     - shell: bash
       run: npm install -g "playwright@${{ inputs.version }}"
     # The Ubuntu packages, per image and week: a new week saves what apt fetched new since, and an older week's or

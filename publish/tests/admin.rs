@@ -522,3 +522,42 @@ async fn delete_workspace_leaves_no_row_or_file_of_it() {
     assert!(!paths_naming(&dir, &[&keep]).is_empty());
     assert!(!paths_naming(&dir, &["kept-site"]).is_empty());
 }
+
+#[tokio::test]
+async fn version_is_for_the_admin_only_and_names_a_newer_version_from_the_note() {
+    // ORCH-3049: the page shows the running version; a newer one comes only from the note the server's
+    // root-run look leaves. No request here can start a download or a restart.
+    let t = setup();
+    let open = call(&t.admin, "GET", "/admin/api/version", &[], vec![]).await;
+    assert_eq!(open.status, 401);
+    let r = t.adm("GET", "/admin/api/version", Value::Null).await;
+    assert_eq!(r.status, 200);
+    let v = r.json();
+    assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(v["commit"], option_env!("ORCH_RELEASE").unwrap_or("dev"));
+    assert_eq!((&v["latest"], &v["newer"]), (&Value::Null, &json!(false)));
+    std::fs::write(
+        &t.st.cfg.update_note,
+        r#"{"service": "publish", "checked_at": 1796400000, "latest": "99.0.0"}"#,
+    )
+    .unwrap();
+    let v = t.adm("GET", "/admin/api/version", Value::Null).await.json();
+    assert_eq!(
+        (&v["latest"], &v["newer"]),
+        (&json!("99.0.0"), &json!(true))
+    );
+    assert_eq!(
+        v["command"],
+        "sudo /opt/orch/bin/orch-server-update publish"
+    );
+    let header = [("x-orch-admin", ADMIN)];
+    let public = call(&t.public, "GET", "/admin/api/version", &header, vec![]).await;
+    assert_ne!(public.status, 200);
+    for m in ["POST", "PUT", "DELETE"] {
+        assert_eq!(
+            t.adm(m, "/admin/api/version", Value::Null).await.status,
+            405,
+            "{m}"
+        );
+    }
+}

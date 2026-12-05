@@ -322,6 +322,31 @@ def test_a_relay_that_knows_v2_hears_once_that_this_workspace_reads_state(proj, 
     assert len(patched) == 1  # it says so already
 
 
+def test_a_workspace_with_no_phone_still_says_what_it_reads(proj, run, conn, monkeypatch):  # noqa: F811
+    """ORCH-3076: the relay was told only after the phone check, so a workspace with no phone got another
+    workspace's orch.msg/2 command in the old format without its envelope, and refused it."""
+    patched = []
+
+    def patch(m, q, b):
+        patched.append(json.loads(b))
+        conn.me["msg"] = patched[-1]["msg"]
+        return 200, conn.me
+
+    conn.routes.insert(0, ("PATCH", "/v1/me", patch))
+    conn.me["msg"] = {"versions": [1], "actions": []}
+    conn.snapshot["workspaces"]["phones"] = []
+    assert run("relay", "refresh")[0] == 0
+    assert relay.no_phone(proj)
+    tid = _chat(proj, run, n=2)
+    ticketchats.mark_read(proj, tid, chatstate.READER)
+    chatstate._path(proj).unlink(missing_ok=True)
+    patched.clear()
+    assert chatstate.sync(proj, now=100.0) == []  # no phone: no read mark goes out
+    assert patched == [{"msg": chatstate.READS}] and _reads(conn) == []
+    chatstate.sync(proj, now=200.0)
+    assert len(patched) == 1  # once, then every CAPS_EVERY seconds at most
+
+
 def test_an_older_relay_is_not_asked(proj, run, conn):  # noqa: F811
     patched = []
     conn.routes.insert(0, ("PATCH", "/v1/me", lambda m, q, b: patched.append(b) or (200, conn.me)))

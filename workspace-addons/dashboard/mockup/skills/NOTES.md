@@ -28,3 +28,6 @@
   under From, and the panel says to keep one; a header orch cannot read says why instead of "Has no real description".
   Demo: weekly-report in this workspace and on your computer, docs-page with an unreadable header, invoice-export
   with a helper-written description.
+- ORCH-3011: a row with no switch (it needs a look) keeps no empty room on its left: its name takes the switch's room
+  (`colspan="2"`, the master hides the empty first cell). The page runs the product script, so it shows the same.
+- errors/addon-off.html (ORCH-3009): the top bar of a turned-off add-on's page reads the page's own name ("Usage").

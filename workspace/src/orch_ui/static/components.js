@@ -43,6 +43,15 @@ function layer(d){const first=$(':scope>.menu-pop',d);if(d._uiLayer||!first||typ
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!UI.overlay?.top())UI.closePopover();const tab=e.target.closest?.('[role=tab]'),group=e.target.closest?.('.segmented,.view-switch,[data-segmented]');const parent=tab?.closest('[role=tablist]')||group;if(!parent||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))return;const a=$$(tab?'[role=tab]':'button,input[type=radio]',parent).filter(b=>!b.disabled),i=a.indexOf(e.target);if(i<0)return;e.preventDefault();e.stopImmediatePropagation();const n=e.key==='Home'?0:e.key==='End'?a.length-1:(i+(['ArrowLeft','ArrowUp'].includes(e.key)?-1:1)+a.length)%a.length;a[n]?.focus();a[n]?.click()},true);
 document.addEventListener('click',e=>{const tab=e.target.closest?.('[role=tab]');if(tab){const group=tab.closest('[role=tablist]');$$('[role=tab]',group).forEach(b=>{b.tabIndex=b===tab?0:-1;b.setAttribute('aria-selected',String(b===tab));const panel=document.getElementById(b.getAttribute('aria-controls'));if(panel){panel.hidden=b!==tab;panel.setAttribute('role','tabpanel');if(b.id)panel.setAttribute('aria-labelledby',b.id)}})}},true);
 document.addEventListener('click',e=>{const b=e.target.closest?.('[data-copy],[data-copy-link]');if(!b)return;e.preventDefault();e.stopImmediatePropagation();const value=b.dataset.copy||b.dataset.copyLink;UI.copy(value?new URL(value,location.href).href:location.href)},true);
+/* A column that sticks under the top bar and scrolls in itself (the ticket's Properties, Review's list beside the card)
+   ends above the Live bar. Its room is counted from where it stands now: body --col-top is its top edge in the window.
+   Where the page opens the column stands lower than where it sticks, so a height counted from the sticking place ran
+   under the bar (ORCH-2709, ORCH-2686). Measured once a frame at most, after a scroll, a resize or a change of the
+   page; no column that sticks = no value (the style sheet's own default counts). */
+let colFrame=0;
+UI.fitColumns=()=>{colFrame=0;const b=document.body;if(!b)return;const n=$$('.rail-sheet,.review-side').find(n=>n.getClientRects().length&&getComputedStyle(n).position==='sticky'),top=n?Math.max(0,Math.round(n.getBoundingClientRect().top))+'px':'';if(b.style.getPropertyValue('--col-top')===top)return;if(top)b.style.setProperty('--col-top',top);else b.style.removeProperty('--col-top')};
+const fitSoon=()=>{if(!colFrame&&typeof requestAnimationFrame==='function')colFrame=requestAnimationFrame(UI.fitColumns)};
+if(typeof addEventListener==='function'){addEventListener('resize',fitSoon);addEventListener('scroll',fitSoon,{capture:true,passive:true})}
 function init(){menus();$$('details.menu-layer').forEach(layer);$$('input.switch').forEach(n=>n.setAttribute('role','switch'));$$('[role=tablist]').forEach(g=>$$('[role=tab]',g).forEach(b=>b.tabIndex=b.getAttribute('aria-selected')==='true'?0:-1))}
-document.addEventListener('DOMContentLoaded',()=>{init();new MutationObserver(init).observe(document.body,{childList:true,subtree:true})});
+document.addEventListener('DOMContentLoaded',()=>{init();fitSoon();new MutationObserver(fitSoon).observe(document.body,{attributes:true});new MutationObserver(()=>{init();fitSoon()}).observe(document.body,{childList:true,subtree:true})});
 })();

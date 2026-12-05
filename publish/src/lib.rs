@@ -12,6 +12,7 @@ pub mod listen;
 pub mod look;
 pub mod runner;
 pub mod sweep;
+pub mod update;
 pub mod util;
 pub mod web;
 

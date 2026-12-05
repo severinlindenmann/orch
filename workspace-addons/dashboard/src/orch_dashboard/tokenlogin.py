@@ -21,6 +21,8 @@ import threading
 import time
 
 PICK_PROFILE = "Pick a profile first."
+# asked for the link for another device: that link opens the sign-in link's own session, never a token login
+NO_DEVICE_LINK = "A token login cannot make this link. Log in with your token on the other device."
 BAD_TOKEN = (
     "This token does not work: it may have ended or been turned off. "
     "Ask the person who gave it to you for a new one."

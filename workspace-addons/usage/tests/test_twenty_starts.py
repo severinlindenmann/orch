@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from conftest import jrun
 
 from orch_usage import cli as usage_cli
-from orch_usage import page, picker, sources, store
+from orch_usage import page, picker, sources, spread, store
 
 # 20 helper starts as orch would ask for them: kind of work and orch's model pick
 STARTS = [
@@ -86,7 +86,22 @@ def _seed(cli, ws, fake_switcher, tmp_path):
     return {a["label"]: a["id"] for a in data["accounts"]}
 
 
-def test_twenty_starts_follow_the_owners_share(cli, ws, fake_switcher, tmp_path):
+def _hold_one_day(monkeypatch):
+    """The starts and the day's spread read one clock: at 23:59:40 UTC (the CI clock job) the 20 starts would
+    otherwise land on two days and the page counts only today's."""
+    held = datetime.now(UTC)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return held if tz is None else held.astimezone(tz)
+
+    for module in (sources, picker, spread):
+        monkeypatch.setattr(module, "datetime", _Clock)
+
+
+def test_twenty_starts_follow_the_owners_share(cli, ws, fake_switcher, tmp_path, monkeypatch):
+    _hold_one_day(monkeypatch)
     ids = _seed(cli, ws, fake_switcher, tmp_path)
     first, second = ids["first"], ids["second"]
 

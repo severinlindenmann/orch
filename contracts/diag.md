@@ -141,7 +141,9 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
   `run_gone_ticket_working`, `dead_lock_holder` (pid AND process start time), `no_heartbeat` ("progress unknown", never
   "hung"; a working run quiet over 30 min, a live session at its prompt or on a dialog is left out),
   `waiting_for_permission`, `ticket_op_refused` (3 times in the last hour with the same guard; write conflicts are not
-  counted), `hook_lines_missing`, `relay_unreachable`, `relay_unhandled` (a text or file from another workspace saved
+  counted), `hook_lines_missing`, `relay_unreachable` (no answer from the relay, or messages stuck in the outbox; never a
+  refusal), `relay_refused` (the relay answered and said no to 3 sends or more: what was refused and its own words),
+  `relay_unhandled` (a text or file from another workspace saved
   over an hour ago that nothing handled or passed on to a ticket; group copies and phones are left out), `clock_skew`,
   `disk_low`, `diag_dropped` (a problem only for drops in the last hour; older ones of the day are named in the fact), `workspace_folder_moved` (the workspace folder
   was moved or copied, so its saved keys still belong to the old folder; from `env.workspace_folder`, the state only,
@@ -161,6 +163,12 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
   person picked into `attachments/` (each at most 8 MB, 25 MB together; a cleaned file name, no folders, no leading dot,
   a second file of the same name gets `-2`). They are the person's own files and are stored as they are (a picture cannot
   pass the hider); the manifest lists them in `attachments: [{name, size}]`. Nothing in them is ever run or followed.
+  An added file orch cannot read as plain text (a picture, a PDF, an archive: a NUL byte, not UTF-8, or `%PDF-`) is
+  never sent with a shared report unless a person said that no password or key is visible in it (ORCH-3013: the
+  secret check reads bytes, not what a picture shows): the dashboard dialog's tick box (`looked: true` on
+  `POST /api/diag/report` and `/api/diag/share`) or `orch relay problem share <ref> --with-pictures` (a person only).
+  Without it the report is sent without those files, the sent `SUMMARY.md` and `summary` end with which stayed, the
+  sent `attachments` count is what left, and the answer names them in `stayed`. Added text files are checked as before.
   `--about problem|feature` (default `problem`; the dashboard sends `about`) says what the report is: a problem, or a
   feature wish. The manifest keeps it as `about` (an incident, or a report from before, is a `problem`), `SUMMARY.md`
   starts with "Feature wish" and the person's words under "What the person wants" / "Why it would help", and a shared

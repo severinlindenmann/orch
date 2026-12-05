@@ -33,6 +33,10 @@ module.exports = {
     // Factory, owner D3 B)
     must(await page.locator('[data-key="addon-off"] [data-key="addon-off-on"]').count() === 1, 'the turned-off notice has no Turn on button');
     must(/Turn on Factory/.test(await page.locator('[data-key="addon-off-on"]').innerText()), 'the Turn on button does not name Factory');
+    // ORCH-3009: the top bar and the tab keep the page's own name too, never 'Add-on turned off'
+    const crumb = (await page.locator('#crumb').innerText()).trim();
+    must(crumb === 'Factory', `the top bar of the turned-off page reads "${crumb}", not "Factory"`);
+    must(await page.title() === 'Factory · orch', `the tab of the turned-off page reads "${await page.title()}"`);
     // D6: the page's one Settings button (the page top's) opens its part of Settings inside the Settings tabs, and Back
     // returns here
     must(await page.locator('[data-key="page-settings"]').count() === 1, 'the page has not exactly one Settings button');

@@ -4,7 +4,12 @@ The setting `[pull_requests] group_check` (settings.group_check) says how a queu
 
 - `github` (default): GitHub's checks of the group pull request, as before.
 - `shadow`: as `github`, and the local check runs next to it on the same group commit. Both verdicts are written
-  to `local-checks.jsonl` so `orch pull-requests queue local-checks` shows whether they agree. GitHub's verdict decides.
+  to `local-checks.jsonl` so `orch pull-requests queue local-checks` shows whether they agree. GitHub's verdict decides,
+  and the queue never waits for the local check. It is extra work for this computer, so it keeps to orch's own
+  power limit (orch.procs, ORCH-2407): one group at a time and no line (a group that comes while a check runs is
+  skipped), none while the computer is busy (`[workspace] background_load`), one of the workspace's background
+  task slots (`background_max`) while it runs, and a lower priority than the person's own work. A skipped group
+  is written down with the reason.
 - `local`: the local check runs on the group commit before the group pull request is opened. Green: the queue
   posts the required checks (required_checks.py, and its mark `orch/merge-queue`) as commit statuses and opens
   the group pull request with a line that tells ci.yml and rules.yml to skip it; the core waiter merges it on
@@ -41,6 +46,7 @@ from pathlib import Path
 from . import store
 
 GREEN, RED, BROKEN = "green", "red", "broken"
+SKIPPED, STOPPED = "skipped", "stopped"  # side by side only: not started (why is in the line), or ended early
 CHECK_SECS = 15 * 60  # longer than this counts as broken: the group goes to GitHub
 LOCAL_LINE = "orch-group-check: local"  # in the group pull request's body: ci.yml and rules.yml skip it
 WORDS_SCRIPT = "scripts/check_banned_words.py"  # run on its own before the check command: banned-words is its result  # the develop rule's required checks the local check stands for
@@ -57,18 +63,53 @@ class Result:
 
 
 def run(
-    git, sha: str, base_sha: str, command: list[str], timeout: float = CHECK_SECS, labels: str = ""
+    git,
+    sha: str,
+    base_sha: str,
+    command: list[str],
+    timeout: float = CHECK_SECS,
+    labels: str = "",
+    wait: bool = True,
+    stop: threading.Event | None = None,
+    low: bool = False,
 ) -> Result:
     """Run the check on sha in a clean copy. Never raises: anything that goes wrong is BROKEN. labels: what the
-    banned-words check is given as the group's labels (the owner-approved label of a member, ORCH-1363)."""
-    with _ONE:
+    banned-words check is given as the group's labels (the owner-approved label of a member, ORCH-1363).
+    Side by side (shadow): wait=False = SKIPPED instead of waiting behind a running check; stop = an event that
+    ends the check early (STOPPED); low = its processes run with a lower priority."""
+    if not _ONE.acquire(blocking=wait):
+        return Result(SKIPPED, 0.0, "another local check was running")
+    try:
         start = time.monotonic()
         try:
-            return _run(git, sha, base_sha, command, timeout, start, labels)
+            res = _run(git, sha, base_sha, command, timeout, start, labels, stop, low)
         except Exception as e:  # noqa: BLE001 - a broken check sends the group to GitHub, never merges it
-            return Result(
+            res = Result(
                 BROKEN, time.monotonic() - start, f"the check broke ({e.__class__.__name__}: {str(e)[:160]})"
             )
+        if stop is not None and stop.is_set() and res.verdict == BROKEN:
+            res = Result(STOPPED, res.secs, "the local check was stopped before it ended")
+        return res
+    finally:
+        _ONE.release()
+
+
+def running() -> bool:
+    """True while a local check of this runner runs."""
+    return _ONE.locked()
+
+
+def hold(root: Path) -> str | None:
+    """Why a side-by-side check is not started now, or None: this computer is busy (orch's own limit for
+    background work, `[workspace] background_load`). Never raises."""
+    try:
+        from orch import procs
+
+        if not procs.bg_busy(root):
+            return None
+        return f"this computer was busy (load per processor core over {procs.bg_limits(root)[1]:g})"
+    except Exception:  # noqa: BLE001 - a limit that cannot be read: the check is extra, so it is not started
+        return "this computer's load could not be read"
 
 
 def _check_dir() -> Path:
@@ -85,7 +126,15 @@ def _check_dir() -> Path:
 
 
 def _run(
-    git, sha: str, base_sha: str, command: list[str], timeout: float, start: float, labels: str = ""
+    git,
+    sha: str,
+    base_sha: str,
+    command: list[str],
+    timeout: float,
+    start: float,
+    labels: str = "",
+    stop: threading.Event | None = None,
+    low: bool = False,
 ) -> Result:
     if not command:
         return Result(BROKEN, 0.0, "no check command is set")
@@ -126,7 +175,12 @@ def _run(
             if base_sha != sha and git.changes(base_sha, sha, own):
                 return Result(BROKEN, time.monotonic() - start, "the group changes the check itself")
             code, out, tail = _call(
-                ["python3", WORDS_SCRIPT, "--base", base_sha, "--labels", labels], copy, env, timeout
+                ["python3", WORDS_SCRIPT, "--base", base_sha, "--labels", labels],
+                copy,
+                env,
+                timeout,
+                stop,
+                low,
             )
             if code is None:
                 return Result(BROKEN, time.monotonic() - start, f"the banned-words check {out}", out=tail)
@@ -140,7 +194,9 @@ def _run(
                     out=tail,
                 )
             left = max(1.0, timeout - (time.monotonic() - start))
-            code, out, tail = _call([a.replace("{base}", base_sha) for a in command], copy, env, left)
+            code, out, tail = _call(
+                [a.replace("{base}", base_sha) for a in command], copy, env, left, stop, low
+            )
             secs = time.monotonic() - start
             if code is None:
                 return Result(BROKEN, secs, f"the check {out}", out=tail)
@@ -157,28 +213,61 @@ def _run(
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _call(args: list[str], cwd: Path, env: dict, timeout: float) -> tuple[int | None, str, str]:
-    """(exit code, last output line, end of the output); (None, why, end of the output) when it did not start or
-    did not end in time. It runs in a
+STOP_LOOK = 1.0  # how often a running side-by-side check looks whether it was told to stop
+NICE = 10  # the lower priority of a side-by-side check's processes (POSIX nice; Windows: below normal)
+
+
+def _low(args: list[str]) -> tuple[list[str], dict]:
+    """(command, Popen options) that start args with a lower priority; unchanged where that is not possible."""
+    if os.name == "nt":
+        return args, {"creationflags": getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)}
+    nice = shutil.which("nice")
+    return ([nice, "-n", str(NICE), *args] if nice else args), {}
+
+
+def _call(
+    args: list[str],
+    cwd: Path,
+    env: dict,
+    timeout: float,
+    stop: threading.Event | None = None,
+    low: bool = False,
+) -> tuple[int | None, str, str]:
+    """(exit code, last output line, end of the output); (None, why, end of the output) when it did not start,
+    did not end in time or was told to stop. It runs in a
     process group of its own, and on a timeout the whole group is stopped (pytest workers, browsers). Its output
     goes to files, not pipes, so a process that left the group and still holds them never keeps the queue
     waiting."""
+    more: dict = {}
+    if low:
+        args, more = _low(args)
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as out:
+        if stop is not None and stop.is_set():
+            return None, "was stopped", ""
         try:
             proc = subprocess.Popen(
                 args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                start_new_session=True,
+                start_new_session=True, **more,
             )  # fmt: skip
         except OSError as e:
             return None, f"did not start ({e.strerror or e})", ""
-        try:
-            code = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
+        end = time.monotonic() + timeout
+        why = f"did not finish in {int(timeout)}s"
+        while True:
+            left = end - time.monotonic()
+            try:
+                code = proc.wait(timeout=max(0.0, left if stop is None else min(left, STOP_LOOK)))
+                break
+            except subprocess.TimeoutExpired:
+                if stop is not None and stop.is_set():
+                    why = "was stopped"
+                elif end - time.monotonic() > 0:
+                    continue
             _stop_group(proc)
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(timeout=10)
             out.seek(0)
-            return None, f"did not finish in {int(timeout)}s", _tail(out.read())
+            return None, why, _tail(out.read())
         out.seek(0)
         tail = _tail(out.read())
         return code, _last_line(tail), tail
@@ -284,16 +373,23 @@ def _middle(xs: list[float]) -> float | None:
     return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2
 
 
-def summary(root: Path, last: int = 20) -> dict:
-    """Side by side: groups where both verdicts are known and whether they agree. Local: the last `last` groups
-    the local check decided, minutes from build to merged at the middle."""
+def summary(root: Path, last: int = 20, hours: float | None = None) -> dict:
+    """Side by side: groups where both verdicts are known and whether they agree, and why the others were not
+    compared. Local: the last `last` groups the local check decided, minutes from build to merged at the middle.
+    hours: only what was written in the last so many hours (a count after a fix starts again)."""
     got = rows(root)
-    shadow = [
-        r
-        for r in got
-        if r.get("mode") == "shadow" and r.get("github") in (GREEN, RED) and r.get("local") in (GREEN, RED)
-    ]
+    if hours is not None:
+        since = time.time() - hours * 3600
+        got = [r for r in got if isinstance(r.get("at"), (int, float)) and r["at"] >= since]
+    side = [r for r in got if r.get("mode") == "shadow"]
+    shadow = [r for r in side if r.get("github") in (GREEN, RED) and r.get("local") in (GREEN, RED)]
     differ = [r for r in shadow if r["github"] != r["local"]]
+    skipped = [r for r in side if r.get("local") == SKIPPED]
+    why: dict[str, int] = {}
+    for r in skipped:
+        k = str(r.get("line") or "no reason written")
+        why[k] = why.get(k, 0) + 1
+    done = [r for r in side if r.get("local") in (GREEN, RED)]
     local = [r for r in got if r.get("mode") == "local" and r.get("local") in (GREEN, RED)][-last:]
     merged = [
         (r["merged_at"] - r["built_at"]) / 60
@@ -308,6 +404,18 @@ def summary(root: Path, last: int = 20) -> dict:
             "check_minutes_middle": _round(
                 _middle([r["secs"] / 60 for r in shadow if isinstance(r.get("secs"), (int, float))])
             ),
+            "both": {
+                f"{g}/{lo}": sum(1 for r in shadow if r["github"] == g and r["local"] == lo)
+                for g in (GREEN, RED)
+                for lo in (GREEN, RED)
+            },  # GitHub's verdict first
+            "not_compared": {
+                "skipped": len(skipped),
+                "skipped_why": why,
+                "stopped": sum(1 for r in side if r.get("local") == STOPPED),
+                "broken": sum(1 for r in side if r.get("local") == BROKEN),
+                "no_github_verdict": sum(1 for r in done if r.get("github") not in (GREEN, RED)),
+            },
         },
         "local": {
             "groups": len(local),
@@ -336,6 +444,20 @@ def text(s: dict) -> str:
         lines.append(
             f"  different: {r['url']} GitHub {r['github']}, local {r['local']} ({r.get('line') or ''})"
         )
+    both, no = sh.get("both") or {}, sh.get("not_compared") or {}
+    if sh["groups"]:
+        lines.append(
+            f"  both green {both.get('green/green', 0)}, both red {both.get('red/red', 0)}, "
+            f"GitHub green and local red {both.get('green/red', 0)}, "
+            f"GitHub red and local green {both.get('red/green', 0)}."
+        )
+    if any(v for k, v in no.items() if k != "skipped_why"):
+        lines.append(
+            f"  not compared: {no['skipped']} not started, {no['stopped']} stopped early, "
+            f"{no['broken']} where the local check broke, {no['no_github_verdict']} without a verdict of GitHub."
+        )
+        for k, n in sorted(no["skipped_why"].items(), key=lambda kv: -kv[1]):
+            lines.append(f"    not started {n} time(s): {k}")
     lines.append(
         f"Local check: {lo['groups']} group(s), {lo['merged']} merged"
         + (

@@ -69,6 +69,10 @@ chown orch-publish:orch-publish /etc/orch-publish/app-env.key
 chmod 0600 /etc/orch-publish/app-env.key
 install -m 0644 "$(dirname "$0")/orch-publish.service" /etc/systemd/system/orch-publish.service
 systemctl daemon-reload && systemctl enable --now orch-publish
+# the update command (run by the admin as root) and its once-a-day look for a newer version
+install -m 0755 "$(dirname "$0")/orch-server-update" /opt/orch/bin/orch-server-update
+install -m 0644 "$(dirname "$0")/orch-publish-update-check.service" "$(dirname "$0")/orch-publish-update-check.timer" /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now orch-publish-update-check.timer
 sed "s|__PUBLIC_ORIGIN__|$ORIGIN|g" "$(dirname "$0")/publish.caddy" > /etc/orch-publish/publish.caddy
 chmod 0644 /etc/orch-publish/publish.caddy
 echo "Copy the site block from /etc/orch-publish/publish.caddy into /etc/caddy/Caddyfile, keeping any existing sites."

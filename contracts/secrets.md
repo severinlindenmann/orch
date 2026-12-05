@@ -205,6 +205,15 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   Local evidence writes (`orch check done`, `orch check run`, evidence files) are not sends: they stay strict and refuse
   before the ticket changes or a file is copied, `orch could not compare the evidence with your saved keys, so nothing was
   saved: <reason and way out>`. A readable store with no keys is not unreadable.
+- Every scan (`orch secret scan`, sends, ticket writes, evidence, the phone view) reads three values as no secret
+  (ORCH-2710, ORCH-2806): a printf conversion (`n_tokens=%d`, `tokens: %d (max %d)`, `token='%s'`; a compiled
+  program is full of such log strings), a list of ticket ids after a label that is no password or one-time-code
+  word (`tmux sessions: ORCH-2700, ORCH-2701`), and one letter in a line of arithmetic after a label that is no
+  password word (`n_seq_tokens = T / B;`). Each must be the whole value: `token = %s<more>`,
+  `token: %d <value>`, `sessions: ORCH-2700 <value>`, `password: ADMIN-2024` and `pw: x` stay refused. After `=`
+  only what closes a format string may follow the conversion up to the next blank (`n_ctx=%d\n");`,
+  `api_key=%s&page=%d`): `password=%s-<more>` and `token=%s;<more>` stay refused (ORCH-3084). A compiled
+  program is still scanned byte for byte: a real token or `password=<value>` inside it refuses the send.
 - Sends, ticket writes and evidence (relay texts and files, publish uploads, ticket notes, `orch check done --file`)
   read a `name=value` secret by the **value's shape** (ORCH-2499, ORCH-2511): a reference (`${API_TOKEN}`, `$X`,
   `%X%`, `/run/secrets/x`; a `${X:-default}` by its default), a placeholder (`changeme`, `<your-token>`, `xxxx`), a
@@ -216,13 +225,22 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   and a path of letter pieces stay no value. A bracket or quote inside the first word does not make it code: a piece
   between them with letters and digits mixed (a generated password with a brace inside) is a value; only a closed
   call or index with a plain name in front (`gid('ORCH-300')`, `Vec<u8>`) stays code, and after a password word
-  nothing else with such a mark does. Comments are read by the
+  nothing else with such a mark does. ORCH-2571: a first word that reads like a generated password (10 or more
+  characters, three or more kinds of symbol, letters and digits that change case or kind at random, no plain word
+  or number inside) is a value after every label, so `token: <16 generated characters> from the vault` is refused;
+  a value written right after an empty pair of quotes is judged as the value it is. Comments are read by the
   same rule, so one that names keys passes. ORCH-2518: `$(command)`, `$name`, `{token}`, an angle placeholder with
   more in it (`<base64(user:password)>`; not a random-looking word in brackets) and a cut example (`eyJ...`) are
   references or placeholders too; a `${X:-default}` whose default is letters only with a test word in it (`gps-test`,
   `dev-token`) is a local test setting; an Authorization scheme (`Bearer`, `Basic`, `Token`, `Reader`, ...) is read
-  past, so `Authorization: Bearer $API_TOKEN` and `"Bearer " + token` name no value. A doc comment line of a code
-  file (`///`, `//!`, `/** ... */`) is documentation: only the token patterns and the stored-key check read it.
+  past, so `Authorization: Bearer $API_TOKEN` and `"Bearer " + token` name no value, and the word after the scheme
+  decides also when more words follow (ORCH-2531: `curl -H "Authorization: Reader <token>" x` is refused).
+  ORCH-2559: words after `pass:` are a test result only after `PASS` in capitals or after other words on the line
+  (`One pass: clean up by path`); a `pass:` or `Pass:` that starts its line is read as `password:` is, so
+  `pass: <word> for root` is refused; after `PASS` in capitals a closed call, index or generic stays a test
+  result (`PASS: foo() works`) unless a piece inside it mixes letters and digits (`PASS: f(<password>)`). A doc comment line of a code
+  file (`///`, `//!`, a closed `/** ... */`) is documentation: only the token patterns and the stored-key check
+  read it; a `/**` that is never closed is no comment.
   In program code only a literal counts. A text that quotes program code
   is read as the code file would be, in four narrow places: the parameters of a named function on its line
   (`fn mac(secret: &[u8])`), a value that is a type (`&[u8]`, `Option<String>`, `[u8; 32]`, `auth::Token`), a call

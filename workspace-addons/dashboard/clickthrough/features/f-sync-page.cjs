@@ -50,8 +50,26 @@ module.exports = {
     // loop had synced, the click-through still waited). Since ORCH-2107 the page shows no 'Last synced' line when all
     // went well; a finished sync is a visible row with a green dot in the history card (hidden copies don't count).
     const synced = () => page.locator('[data-key="sync-history-row"] .dot.ok >> visible=true').count().then(n => n > 0, () => false);
+    // ORCH-3079: on a lane other click-throughs used first, a file one of them left (a-ticket-files-explorer's
+    // 'Spring catalogue.pptx', a PDF) is one Sync cannot look into: it waits for a person's "keep my file" and
+    // nothing syncs. The seeded workspace has no such file; here the person keeps each one, so this click-through
+    // passes whichever ran before it. Any other reason to wait (a secret, a clash) still fails below.
+    const kept = new Set();
+    const keepLeftovers = () => {
+      let paused = null;
+      try { paused = (JSON.parse(orchAsPerson('sync', 'status', '--json')).state || {}).paused; } catch (_) { return; }
+      if (!paused || !/: cannot-check$/.test(paused.reason || '')) return;
+      for (const f of paused.files || []) {
+        if (kept.has(f)) continue;   // asked once: a file still waiting after that is a real failure
+        kept.add(f);
+        try { orchAsPerson('sync', 'resolve', f, '--keep', 'mine'); } catch (_) { /* named by the failure below */ }
+      }
+    };
     let shown = '';
-    for (const end = Date.now() + 60000; !(await synced()) && Date.now() < end;) await page.waitForTimeout(500);
+    for (const end = Date.now() + 60000; !(await synced()) && Date.now() < end;) {
+      await page.waitForTimeout(500);
+      keepLeftovers();
+    }
     if (!(await synced())) {
       shown = await text();
       let st = '';
