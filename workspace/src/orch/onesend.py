@@ -33,6 +33,8 @@ from orch.errors import Refused
 SCHEMA_V2 = "orch.msg/2"
 PERSON = "person"
 FANOUT = "fanout"  # the relay serves §12: send once to person, a chat or a workspace
+CHAT_SEQ = "chat_seq"  # the relay keeps the host's `seq` on top of the signed bytes (§12.11, ORCH-3186)
+CHAT_ITEMS = ("message", "request", "command")  # the kinds that are lines of a chat and take a `seq` (§12.11)
 _PHONE = re.compile(r"ph_[a-z0-9]{10}")
 _WS = re.compile(r"ws_[a-z0-9]{10}")
 _CHAT = re.compile(r"c_[a-z0-9]{16}")
@@ -438,7 +440,60 @@ def _ready(root: Path, m: dict) -> dict:
         m["state"] = {**st, "rev": _claim_rev(root, f"item:{st['of']}", st.get("rev"), str(m.get("id")))}
     if isinstance(m.get("summary"), str):
         m["summary"] = _CTRL.sub("", m["summary"])
-    return m
+    return _numbered(root, m)
+
+
+def _seq_path(root: Path) -> Path:
+    return root / ".orch" / "run" / "relay" / "chat-seq.json"
+
+
+def next_seq(last, lines) -> int:
+    """§12.11 `ms_next_seq`: the last `seq` given in the chat plus one, in a ticket chat never below its chat
+    lines (§6.3), so a dashboard mark in lines names a `seq` the relay knows."""
+    return max(int(last or 0) + 1, int(lines or 0))
+
+
+def _ticket_lines(root: Path, m: dict) -> int:
+    """The chat lines of the ticket whose chat `m` is in (0 for General or a ticket of another workspace)."""
+    from orch import ticketchats
+
+    t = m.get("ticket") if isinstance(m.get("ticket"), dict) else {}
+    tid = t.get("id")
+    if not (isinstance(tid, str) and _TID.fullmatch(tid)) or m.get("chat") != _ticket_chat(
+        str(m["from"]), tid
+    ):
+        return 0
+    try:
+        return len(ticketchats._chat_lines(root, tickets.load(root, tid)))
+    except (Refused, OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def _numbered(root: Path, m: dict) -> dict:
+    """§12.11 (ORCH-3186): this workspace hosts its General and ticket chats, so it numbers each chat line it
+    sends to `person`, one sequence per chat. The `seq` goes outside the signed bytes (msgtrust.seal_v2), and
+    only to a relay that says it keeps it (`chat_seq`): an older one compares the signed bytes exactly. State
+    takes none."""
+    chat = m.get("chat")
+    if not (
+        m.get("to") == PERSON
+        and m.get("kind") in CHAT_ITEMS
+        and isinstance(chat, str)
+        and _CHAT.fullmatch(chat)
+        and _WS.fullmatch(str(m.get("from")))
+        and serves(root, CHAT_SEQ)
+    ):
+        return m
+    lines = _ticket_lines(root, m)
+    with tickets._locked(root, "relay-chat-seq"):
+        d = net.read_json(_seq_path(root), {})
+        d = d if isinstance(d, dict) else {}
+        last = d.get(chat)
+        last = last if isinstance(last, int) and not isinstance(last, bool) and last > 0 else 0
+        seq = next_seq(last, lines)
+        d[chat] = seq
+        _write(root, _seq_path(root), d)
+    return {**m, "seq": seq}
 
 
 def _claim_rev(root: Path, key: str, rev, mid: str) -> int:
