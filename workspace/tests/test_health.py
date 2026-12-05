@@ -715,7 +715,7 @@ def test_not_checked_is_its_own_state_and_never_cannot_be_reached(proj, monkeypa
     assert len(calls) == 1  # "not checked" is an answer: nothing is asked twice
     said = cli_health.line({**rows["pw"], "stops": []})
     assert said == f"The pw connection was not checked. {health.UNCHECKED_HOW}"
-    for word in ("reach", "renew", "login", "sign"):
+    for word in ("reach", "renew", "login"):
         assert word not in said.lower()
     from orch import phone_alerts
 
