@@ -31,6 +31,18 @@ read the whole tree (`RULE_TESTS` plus every file named `test_no_*`, `test_*_lin
 `test_*names*` or `test_spawn_argv`, and the node ids in `RULE_NODES`; about 25 s; they made most red queue groups on
 18-19 Nov), the suites of the add-ons it changed, the click-throughs it changed. A new rule test runs on every pull request by its file name alone.
 
+**One `ci` run per branch at a time (ORCH-3112).** A pull request from this repo and a manual run
+(`gh workflow run ci.yml --ref <branch>`, the full set) on the same branch share one group, the branch name. So the two
+never run next to each other: on 3 Dec a manual run and the pull request run started within 5 s on one branch, about
+30 jobs each, and 67 jobs waited for a machine. Only new commits cancel the run before them (a push to the pull
+request, or reopening it). A pull request that opens or leaves draft and a manual run wait: opening the pull request
+never throws a running full run away, and a manual run started next to a fresh pull request starts when its quick set
+has ended, so the pull request shows no cancelled check. A second manual run on the branch waits for the first. Not
+changed: queue groups (`orch-queue/...`) and pull requests from forks (one group per pull request, a new push cancels
+the older run), pushes to develop (one group per commit, never cancelled), and manual or nightly runs on develop or
+main (a group of their own). `brand/tests/test_ci_one_run_per_branch.py` works the two `concurrency` lines out for
+every kind of run.
+
 **Quick set on a ready pull request (ORCH-1118 q6, owner 24 Nov).** Next to light and banned-words a pull request into
 develop runs only what R3.4 asks for: the e2e smoke (the fake-agent F1/F2 scenarios) when it touches `workspace/`,
 `workspace-addons/`, `e2e/` or `install.sh`, and the Windows + macOS CLI smoke when it touches `workspace/`,
@@ -113,7 +125,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | mobile | required (smoke set) | not run (owner, 20 Nov: ORCH-1118) | runs, full suite, also when proven | runs, with phone UI tests | required |
 | brand (words, tokens, CI time limits, Windows-safe paths: ORCH-872) | in light | required, always | runs unless proven | runs | required |
 | full e2e (`e2e` workflow, 03:17 UTC in winter, started by orch: see below; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit: `e2e/parts.py`, ORCH-2399) | | | | runs | |
-| perf at 10,000 seeded tickets (`perf` workflow: commands, pages, idle minute with the dashboard's share of one processor, ORCH-2507; nightly 02:41 UTC against the owner's limits in `e2e/perf/limits.json`, ORCH-525; a queue group that touches `workspace/`, `workspace-addons/` or `e2e/perf/` fails only on more than 30% slower than develop's newest nightly numbers, R8.3, ORCH-1609; develop's times are first rewritten for the speed of the runner at hand, measured by a fixed piece of work on every perf run: `scripts/perf_calibrate.py`, ORCH-2399) | | required, when it touches orch | | runs | |
+| perf at 10,000 seeded tickets (`perf` workflow: commands, pages, idle minute with the dashboard's share of one processor, ORCH-2507; nightly 02:41 UTC against the owner's limits in `e2e/perf/limits.json`, ORCH-525; a queue group that touches `workspace/`, `workspace-addons/` or `e2e/perf/` fails only on more than 30% slower than develop's numbers, R8.3, ORCH-1609: per row the slowest of develop's three newest perf runs, because one develop run is one machine: against develop's newest run from a fast one the same group measured Search at +36% (red) and then +26% (green) on 4 Dec, ORCH-3112; develop's times are first rewritten for the speed of the runner at hand, measured by a fixed piece of work on every perf run: `scripts/perf_calibrate.py`, ORCH-2399) | | required, when it touches orch | | runs | |
 
 On a pull request and a release, a check runs only when the change touches files it reads (paths filter in
 `ci.yml`); a skipped check counts as passed. "Always" = a queue group runs it whatever files it touches. Queue groups run no macOS part
@@ -245,6 +257,10 @@ ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
   timed out in that time (ORCH-2572). So the job starts the simulator before the build and starts the tests when
   the load is falling (at most 8 minutes of waiting). A red run keeps `mobile-red-run`: the full log, the machine's
   load (`load.txt`), the result bundle and, when the app's main thread was busy, what the app was doing (`app-busy-*.txt`).
+  **Known flaky (ORCH-3112):** now and then xcodebuild does not find the iPhone that `simctl` just listed and started
+  ("Unable to find a device matching the provided destination specifier", 4 Dec, run 47427490741; green on the
+  second try of the job). The build then gets one more try in the same job, only for that answer. If the job is
+  still red with that line, it is the machine, not the change: run the job again.
 - **The phone suite by hand**: `gh workflow run mobile.yml --ref <branch>` runs the full suite on a branch;
   `-f only="OrchMobileUITests/<Class>" -f iterations=20` runs the named tests that often and stops at the first
   failure (to hunt a flaky test).
@@ -270,7 +286,10 @@ ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
   owned by root (`scripts/mac-runner/runner-loop.sh`) starts the runner for ONE job at a time and, before each job,
   stops everything of `orch-ci`, makes a fresh runner folder from a read-only copy owned by root, and gives the
   runner and the job a HOME and TMPDIR that root makes anew (`/private/var/orch-ci/run`). Each job also gets a
-  throwaway home with its own download caches (`.github/actions/mac-job-home`). `orch-ci` then clears what it can
+  throwaway home with its own download caches (`.github/actions/mac-job-home`). That home is the job's temp
+  folder, outside the account's registered home, so orch refuses the job's `ORCH_HOME` there (`ORCH_HOME_STRICT`):
+  a page that needs the orch folder must still answer. The dashboard's `/api/companion` did not and ended the
+  request with no answer, which failed `page-smoke (pages)` on this runner only (ORCH-3100). `orch-ci` then clears what it can
   of its registered home (`/private/var/orch-ci/home`) and its temp and cache folders: macOS keeps even root from
   moving that home, keeps some of its folders from their own user, and its own services write into them at any
   moment, so this part is best effort; a link there or a left launch agent stops the round.

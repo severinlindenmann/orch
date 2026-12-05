@@ -6,7 +6,7 @@ name: perf
 # processor with Home open and under 5% with no page open, ORCH-2507). The table goes in the job summary.
 # Nightly and by hand on develop: the owner's limits decide, and the numbers are kept as develop's (artifact perf-10000).
 # Merge queue groups that touch orch call it from ci.yml with against_develop (ORCH-1609, R8.3): there the limits are
-# only shown, and it fails only when a row is more than 30% slower than develop's newest numbers
+# only shown, and it fails only when a row is more than 30% slower than the slowest of develop's three newest runs
 # (check_limits.py --against). No develop numbers yet: it passes and says so. develop's times are first rewritten for
 # this runner's speed (scripts/perf_calibrate.py, ORCH-2399), so a slow runner is not a slow orch.
 # When GitHub drops the nightly, a push to develop starts it as "perf (catch-up)" (scripts/ci_catch_up.py, ORCH-2699).
@@ -63,32 +63,44 @@ jobs:
           npm install --silent --prefix "$RUNNER_TEMP/pw" playwright@1.64.1
           (cd "$RUNNER_TEMP/pw" && npx playwright install --with-deps chromium)
           echo "PW_DIR=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
-      - name: develop's numbers (its newest finished perf run)
+      # ORCH-3112: the numbers of develop's three newest perf runs, not of one. One run is one machine: on 4 Dec
+      # develop's newest run came from a fast one, and the same group measured Search at +36% (red) and then +26%
+      # (green) against it. check_limits.py compares each row with the slowest of the three.
+      - name: develop's numbers (its three newest finished perf runs)
         if: inputs.against_develop
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           dir="$RUNNER_TEMP/perf-develop"
           echo "AGAINST=$dir/limits.json" >> "$GITHUB_ENV"
+          n=0; also=""
           for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow perf.yml --branch develop --status completed \
               --limit 10 --json databaseId -q '.[].databaseId'); do
-            rm -rf "$dir"
-            if gh run download "$id" -R "$GITHUB_REPOSITORY" -n perf-10000 -D "$dir" && [ -s "$dir/limits.json" ]; then
+            to="$dir"; [ "$n" -gt 0 ] && to="$dir-$((n + 1))"
+            rm -rf "$to"
+            if gh run download "$id" -R "$GITHUB_REPOSITORY" -n perf-10000 -D "$to" && [ -s "$to/limits.json" ]; then
               echo "develop's numbers: perf run $id"
-              exit 0
+              [ "$n" -gt 0 ] && also="$also $to/limits.json"
+              n=$((n + 1))
+              [ "$n" -ge 3 ] && break
             fi
           done
-          echo "No finished perf run on develop with numbers: nothing to compare with."
+          echo "AGAINST_ALSO=${also# }" >> "$GITHUB_ENV"
+          [ "$n" -gt 0 ] || echo "No finished perf run on develop with numbers: nothing to compare with."
       # ORCH-2399: GitHub's machines differ up to 2x in speed, and a slow one failed every page against develop.
       # A fixed piece of work says how fast this runner is; it is kept with the numbers (the artifact), and
       # develop's times are rewritten for this runner before the comparison (only for a slower runner, at most 3x).
       - name: This runner's speed
         run: |
           python3 scripts/perf_calibrate.py measure "$PERF_BASE/out/calibration.json"
-          if [ -n "${AGAINST:-}" ]; then python3 scripts/perf_calibrate.py scale "$AGAINST" "$PERF_BASE/out/calibration.json"; fi
+          for f in ${AGAINST:-} ${AGAINST_ALSO:-}; do
+            python3 scripts/perf_calibrate.py scale "$f" "$PERF_BASE/out/calibration.json"
+          done
       - name: Seed 10,000 tickets and check the limits
         timeout-minutes: 20
-        run: python3 e2e/perf/check_limits.py "$PERF_BASE" ${AGAINST:+--against "$AGAINST"}
+        run: |
+          also=(); for f in ${AGAINST_ALSO:-}; do also+=(--also "$f"); done
+          python3 e2e/perf/check_limits.py "$PERF_BASE" ${AGAINST:+--against "$AGAINST"} ${also[@]+"${also[@]}"}
       - if: always()
         uses: actions/upload-artifact@v4
         with:

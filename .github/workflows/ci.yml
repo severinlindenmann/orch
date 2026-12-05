@@ -28,17 +28,25 @@ on:
   # Nightly on develop (the default branch): the mobile suite with UI tests, even when no push ran it to the end.
   schedule:
     - cron: "0 1 * * *"
-# one run per PR: a new push cancels the PR's older run. A push to develop is NEVER cancelled (ORCH-314): every
+# one run per branch at a time (ORCH-3112). A pull request from this repo and a manual run on the same branch share
+# one group (the branch name), so the two never run next to each other: on 3 Dec a manual full run and the pull
+# request run started within 5 s on one branch, about 30 jobs each. Only NEW COMMITS cancel (a push to the pull
+# request, or reopening it): a pull request that opens or leaves draft and a manual run WAIT for the run before them
+# on the branch, so a full manual run is never thrown away by opening its pull request, and the pull request never
+# shows a cancelled check. Never shared or changed: queue groups (orch-queue/...) and pull requests from forks keep
+# one group per pull request number and cancel their older run as before; a manual run on develop or main keeps a
+# group of its own. A push to develop is NEVER cancelled (ORCH-314): every
 # develop commit gets a group of its own (its sha) and runs to the end, so "last green develop commit" is a fact the
 # release keeper can read (before, the next merge cancelled the running macOS suite and no develop commit was known
 # green). A group with a cancel-free run still lets a newer PENDING run replace a waiting one, hence one group per sha.
-# Pushes to main keep one group per branch and cancel the older run. Schedule and manual runs keep their own group.
+# Pushes to main keep one group per branch and cancel the older run. Schedule runs keep their own group.
 # A re-run (run_attempt > 1) replays its ORIGINAL event, so it is not news about the PR: it gets a group of its own
 # and cancels nothing. Before, re-running the red job of a draft-time run joined the PR's group and cancelled the real
 # run that marking the PR ready had started (16 Nov, ORCH-7).
+# brand/tests/test_ci_one_run_per_branch.py works these two lines out for every kind of run.
 concurrency:
-  group: ci-${{ (github.run_attempt > 1 && format('rerun-{0}', github.run_id)) || github.event.pull_request.number || (github.event_name == 'push' && github.ref == 'refs/heads/develop' && format('develop-{0}', github.sha)) || (github.event_name == 'push' && format('push-{0}', github.ref)) || format('{0}-{1}', github.event_name, github.run_id) }}
-  cancel-in-progress: ${{ github.run_attempt == 1 && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/develop')) }}
+  group: ci-${{ (github.run_attempt > 1 && format('rerun-{0}', github.run_id)) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'orch-queue/') && format('branch-{0}', github.head_ref)) || github.event.pull_request.number || (github.event_name == 'push' && github.ref == 'refs/heads/develop' && format('develop-{0}', github.sha)) || (github.event_name == 'push' && format('push-{0}', github.ref)) || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/main' && format('branch-{0}', github.ref_name)) || format('{0}-{1}', github.event_name, github.run_id) }}
+  cancel-in-progress: ${{ github.run_attempt == 1 && ((github.event_name == 'pull_request' && (github.event.action == 'synchronize' || github.event.action == 'reopened' || startsWith(github.head_ref, 'orch-queue/') || github.event.pull_request.head.repo.full_name != github.repository)) || (github.event_name == 'push' && github.ref != 'refs/heads/develop')) }}
 permissions:
   contents: read
 jobs:
