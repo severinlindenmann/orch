@@ -340,10 +340,10 @@ def test_a_call_is_stopped_early_and_runs_with_a_lower_priority(tmp_path):
         [sys.executable, "-c", "import time; time.sleep(60)"], tmp_path, dict(os.environ), 60, stop, low=True
     )
     assert code is None and why == "was stopped" and time.monotonic() - start < 20
-    code, out, _ = localcheck._call(
-        [sys.executable, "-c", "import os; print(os.nice(0) if hasattr(os, 'nice') else 'n/a')"],
-        tmp_path, dict(os.environ), 60, low=True,
-    )  # fmt: skip
+    # getpriority, not os.nice(0): on macOS that call is refused at the lowest priority, where this test is when
+    # it runs inside a side-by-side check (which is at a lower priority already): group 4036 was red here for it
+    read = "import os; print(os.getpriority(os.PRIO_PROCESS, 0) if hasattr(os, 'getpriority') else 'n/a')"
+    code, out, _ = localcheck._call([sys.executable, "-c", read], tmp_path, dict(os.environ), 60, low=True)
     assert code == 0
     if os.name != "nt" and shutil.which("nice"):
         assert int(out) >= localcheck.NICE
