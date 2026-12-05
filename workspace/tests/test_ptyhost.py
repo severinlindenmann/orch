@@ -349,6 +349,87 @@ def test_ending_the_last_session_answers_before_the_host_leaves(monkeypatch):
     assert seen[-3:] == ["answered", "closed", "left"] and seen.count("left") == 1
 
 
+class _SlowPage:
+    """A watcher's connection whose %exit goes out only when the test lets it (a busy machine)."""
+
+    def __init__(self, events):
+        self.events, self.go = events, threading.Event()
+
+    def send_bytes(self, data):
+        if data == b"o%exit\n":
+            self.go.wait(30)
+        self.events.append(data)
+
+
+def _host_with_a_watched_session(monkeypatch, events):
+    timers: list[threading.Timer] = []
+
+    class Timer(threading.Timer):  # the host's later looks, kept so the test can end them
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            timers.append(self)
+
+    monkeypatch.setattr(ptyhost.threading, "Timer", Timer)
+    monkeypatch.setattr(ptyhost.os, "_exit", lambda rc: events.append("left"))
+    monkeypatch.setattr(ptyhost, "_key_path", lambda name: Path(os.devnull + ".none"))
+    monkeypatch.setattr(ptyhost, "address", lambda name: os.devnull + ".none")
+    host = ptyhost.Host("t-last")
+
+    class Pty:
+        def kill(self):
+            events.append("killed")
+
+    s = ptyhost.Session(host, "t_abc123", 0, Pty(), 80, 24)
+    host.sessions[s.name] = s
+    page = _SlowPage(events)
+    s.watchers.append(ptyhost.Watcher(page, control=True, on_sent=host._leave_if_empty))
+    return host, s, page, timers
+
+
+def _until(cond, wait=10.0):
+    end = time.monotonic() + wait
+    while not cond() and time.monotonic() < end:
+        time.sleep(0.01)
+    return cond()
+
+
+def _end_timers(page, timers):
+    page.go.set()
+    for t in timers:
+        t.cancel()
+        t.join()
+
+
+def test_the_host_stays_until_a_watcher_got_its_exit_line(monkeypatch):
+    """ORCH-3121: ending the last session queued %exit for the page and left at once; when the thread that
+    writes to the page ran late (a loaded Linux runner), the host was gone first and the page never read
+    %exit. The host now leaves only when every watcher's last lines are out."""
+    events: list = []
+    host, s, page, timers = _host_with_a_watched_session(monkeypatch, events)
+    try:
+        host._kill(s)
+        assert _until(lambda: "killed" in events and host.ending == 0)
+        host._leave_if_empty()  # the look after kill-session's answer: the page's %exit is not out yet
+        assert "left" not in events
+        page.go.set()
+        assert _until(lambda: "left" in events)
+        assert events[: events.index("left")] == ["killed", b"o%exit\n", b"x"]
+    finally:
+        _end_timers(page, timers)
+
+
+def test_a_watcher_that_never_takes_its_exit_line_holds_the_host_only_for_a_while(monkeypatch):
+    events: list = []
+    monkeypatch.setattr(ptyhost, "LAST_WAIT", 0.3)
+    host, s, page, timers = _host_with_a_watched_session(monkeypatch, events)
+    try:
+        host._kill(s)
+        assert _until(lambda: "left" in events)  # the limit's own look, with %exit still not taken
+        assert b"o%exit\n" not in events
+    finally:
+        _end_timers(page, timers)
+
+
 def test_key_names_become_the_bytes_a_terminal_sends():
     class S:
         class screen:
