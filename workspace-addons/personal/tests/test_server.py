@@ -131,3 +131,134 @@ def test_server_edges(server, ws):
         assert code == 409 and "Reload the page" in json.loads(body)["error"]
     code, body = call(server, "POST", "/api/act", {"op": "meet_tickets", "args": {"id": "m", "steps": [0]}})
     assert code == 409 and "Reload the page" in json.loads(body)["error"]
+
+
+# --- WhatsApp by chat export (ORCH-653): the page sends the file in parts ------------------------------------
+WA_CHAT = (
+    "[18.11.26, 10:21:40] Nina Muster: Wer holt morgen die Kinder ab?\n"
+    "[18.11.26, 10:23:05] Tom Beispiel: Ich kann um 16 Uhr.\n"
+) * 400  # made up; long enough for several parts
+
+
+def act(port, op, args, **kw):
+    code, body = call(port, "POST", "/api/act", {"op": op, "args": args}, **kw)
+    data = json.loads(body) if body[:1] == b"{" else {"raw": body}
+    return code, data.get("result", data)
+
+
+def send_file(port, data: bytes, name: str, **finish):
+    import base64
+
+    code, r = act(port, "wa_start", {"size": len(data)})
+    assert code == 200, r
+    for n, i in enumerate(range(0, len(data), r["part"])):
+        part = base64.b64encode(data[i : i + r["part"]]).decode()
+        assert act(port, "wa_part", {"id": r["id"], "n": n, "data": part})[0] == 200
+    return act(port, "wa_finish", {"id": r["id"], "name": name, **finish})
+
+
+def test_a_chat_export_dropped_on_the_page_shows_updates_and_deletes(server, ws):
+    assert act(server, "add", {"part": "messages"})[0] == 200
+    data = WA_CHAT.encode()
+    assert len(data) > 3 * 11400
+    code, r = send_file(server, data, "WhatsApp Chat with Nina Muster.txt")
+    assert code == 200 and r["name"] == "Nina Muster" and r["count"] == 800 and r["helpers"] is False
+    assert "Brought in Nina Muster: 800 messages." == r["words"]
+    page = json.loads(call(server, "GET", "/api/messages")[1])
+    assert [c["id"] for c in page["whatsapp"]] == [r["id"]]
+    one = json.loads(call(server, "GET", f"/api/messages/whatsapp?id={r['id']}")[1])
+    assert one["total"] == 800 and one["start"] == 600 and len(one["messages"]) == 200
+    earlier = json.loads(call(server, "GET", f"/api/messages/whatsapp?id={r['id']}&before=600")[1])
+    assert earlier["start"] == 400 and len(earlier["messages"]) == 200
+    # dropped again with one more message: the chat is updated, not doubled
+    more = data + b"[19.11.26, 08:00:00] Tom Beispiel: Erledigt.\n"
+    code, r2 = send_file(server, more, "WhatsApp Chat with Nina Muster.txt")
+    assert code == 200 and r2["id"] == r["id"] and r2["added"] == 1 and r2["count"] == 801
+    assert r2["words"] == "1 new message added to Nina Muster."
+    # the switch and delete
+    code, sw = act(server, "wa_helpers", {"id": r["id"], "on": True})
+    assert code == 200 and sw["helpers"] is True and "nothing" in sw["uses"]  # Read chats is not "all" yet
+    assert act(server, "wa_delete", {"id": r["id"]})[0] == 200
+    assert json.loads(call(server, "GET", "/api/messages")[1])["whatsapp"] == []
+    assert call(server, "GET", f"/api/messages/whatsapp?id={r['id']}")[0] == 409
+    assert not list((ws / ".orch" / "addons" / "personal").rglob("wa_*"))
+
+
+def test_the_page_asks_for_unclear_dates_and_keeps_the_file_until_answered(server):
+    assert act(server, "add", {"part": "messages"})[0] == 200
+    data = b"03/04/26, 10:00 - A Muster: a\n03/04/26, 10:05 - B Muster: b\n"
+    import base64
+
+    _, r = act(server, "wa_start", {"size": len(data)})
+    act(server, "wa_part", {"id": r["id"], "n": 0, "data": base64.b64encode(data).decode()})
+    code, ask = act(server, "wa_finish", {"id": r["id"], "name": "_chat.txt"})
+    assert code == 200 and ask == {
+        "ask": "dates",
+        "sample": "03/04/26",
+        "dmy": "3 April 2026",
+        "mdy": "4 March 2026",
+    }
+    code, done = act(server, "wa_finish", {"id": r["id"], "name": "_chat.txt", "dates": "dmy"})
+    assert code == 200 and done["first"] == "2026-04-03T10:00:00"
+    assert act(server, "wa_finish", {"id": r["id"], "name": "_chat.txt", "dates": "dmy"})[0] == 409  # used up
+
+
+def test_upload_limits_and_what_is_not_a_chat(server, ws):
+    import base64
+
+    from orch_personal import server as srv
+
+    assert act(server, "add", {"part": "messages"})[0] == 200
+    code, r = act(server, "wa_start", {"size": srv.UPLOAD_MAX + 1})
+    assert code == 409 and "too large" in r["error"]
+    assert act(server, "wa_start", {"size": 0})[0] == 409
+    assert act(server, "wa_start", {"size": "12"})[0] == 409
+    b64 = lambda b: base64.b64encode(b).decode()
+    # more than was announced, a part out of order, a part that is not base64, a part too big for one request
+    _, r = act(server, "wa_start", {"size": 4})
+    assert act(server, "wa_part", {"id": r["id"], "n": 0, "data": b64(b"12345")})[0] == 409
+    _, r = act(server, "wa_start", {"size": 4})
+    assert act(server, "wa_part", {"id": r["id"], "n": 1, "data": b64(b"12")})[0] == 409
+    _, r = act(server, "wa_start", {"size": 4})
+    assert act(server, "wa_part", {"id": r["id"], "n": 0, "data": "<not base64>"})[0] == 409
+    _, r = act(server, "wa_start", {"size": 40000})
+    assert (
+        call(
+            server,
+            "POST",
+            "/api/act",
+            {"op": "wa_part", "args": {"id": r["id"], "n": 0, "data": "A" * 20000}},
+        )[0]
+        == 400
+    )
+    # finished before every part arrived
+    _, r = act(server, "wa_start", {"size": 4})
+    act(server, "wa_part", {"id": r["id"], "n": 0, "data": b64(b"12")})
+    code, e = act(server, "wa_finish", {"id": r["id"], "name": "x.txt"})
+    assert code == 409 and "did not arrive whole" in e["error"]
+    # a file that is no chat export: one sentence, nothing kept
+    code, e = send_file(server, b"shopping list\nmilk\n", "notes.txt")
+    assert code == 409 and "could not read this as a WhatsApp chat export" in e["error"]
+    assert not list((ws / ".orch" / "addons" / "personal").rglob("wa_*"))
+    assert srv._UPLOADS == {} or all(len(u["buf"]) <= 4 for u in srv._UPLOADS.values())
+    # never more than a few files wait in memory
+    for _ in range(10):
+        act(server, "wa_start", {"size": 4})
+    assert len(srv._UPLOADS) <= srv.UPLOADS_AT_ONCE
+
+
+def test_a_helper_cannot_reach_whatsapp_through_the_page(server, ws):
+    assert act(server, "add", {"part": "messages"})[0] == 200
+    code, r = send_file(server, WA_CHAT.encode(), "_chat.txt")
+    assert code == 200
+    # without the dashboard's word that the person sent it, nothing is read and nothing changes
+    assert call(server, "GET", f"/api/messages/whatsapp?id={r['id']}", vouched=False)[0] == 403
+    for op, args in (
+        ("wa_start", {"size": 4}),
+        ("wa_helpers", {"id": r["id"], "on": True}),
+        ("wa_delete", {"id": r["id"]}),
+    ):
+        assert call(server, "POST", "/api/act", {"op": op, "args": args}, vouched=False)[0] == 403
+    from orch_personal import whatsapp
+
+    assert whatsapp.chat(ws, r["id"])["helpers"] is False
