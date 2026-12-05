@@ -78,6 +78,9 @@ def check(root: Path, now: str, tool: dict, names: list[str]) -> dict:
             f"to allow them: start {label} in this folder once, then check again."
         )
     servers = {n: WORDS[w] for n, w in says.items() if w in WORDS}
+    # "not checked" (the tool did not test it this time) says nothing new: the last answer for it stays
+    last = read(root)["servers"]
+    servers.update({n: last[n] for n, w in says.items() if w == health.NOT_CHECKED and n in last})
     servers.update({n: WORDS[listed[n]] for n in account if listed[n] in WORDS})
     doc = {"schema": SCHEMA, "checked_at": now, "servers": servers, "account": account, "by": label}
     with switches._locked(root):

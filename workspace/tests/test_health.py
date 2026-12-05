@@ -670,8 +670,27 @@ def test_the_mark_waits_while_the_tool_writes_its_settings(proj, monkeypatch, tm
     assert health.trust_folder(tmp_path, TRUST) is False and "hasTrust" not in f.read_text(encoding="utf-8")
     old = health.time.time() - 2 * health.TRUST_LOCK_OLD
     os.utime(lock, (old, old))  # a lock left behind long ago no longer holds the mark back
-    assert health.trust_folder(tmp_path, TRUST) is True and lock.is_dir()
+    assert health.trust_folder(tmp_path, TRUST) is True and not lock.exists()  # taken over, then given back
     assert _mark(f, Path(os.path.realpath(tmp_path)).as_posix()) is True
+
+
+def test_the_mark_never_clobbers_a_write_made_meanwhile(proj, monkeypatch, tmp_path):
+    f = _tool_settings(monkeypatch)
+    orig = health.Path.read_bytes
+    calls = {"n": 0}
+
+    def changed_on_second_read(self):
+        out = orig(self)
+        if self == Path(os.path.realpath(f)):
+            calls["n"] += 1
+            if calls["n"] == 2:  # the check right before the replace sees the tool's new content
+                f.write_text('{"theme": "dark"}', encoding="utf-8")
+                return orig(self)
+        return out
+
+    monkeypatch.setattr(health.Path, "read_bytes", changed_on_second_read)
+    assert health.trust_folder(tmp_path, TRUST) is False
+    assert json.loads(f.read_text(encoding="utf-8")) == {"theme": "dark"}
 
 
 def test_the_mark_follows_the_tools_own_settings_folder(proj, monkeypatch, tmp_path):

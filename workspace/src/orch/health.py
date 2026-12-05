@@ -650,14 +650,20 @@ def trust_folder(folder: Path, spec: dict | None) -> bool:
         lock = path.with_name(path.name + ".lock")  # the tool's own lock for this file
         try:
             lock.mkdir()
-            ours = True
         except FileExistsError:
             if time.time() - lock.stat().st_mtime < TRUST_LOCK_OLD:
                 return False  # the tool writes its settings right now: next check
-            ours = False
+            # a lock left behind long ago: take it over the way the tool does (remove, then take it), never
+            # write without it; another writer that got it first wins and the mark waits for the next check
+            try:
+                lock.rmdir()
+                lock.mkdir()
+            except OSError:
+                return False
         try:
+            raw = path.read_bytes() if path.is_file() and path.stat().st_size <= TRUST_MAX else None
             doc = read()  # again, under the lock
-            if doc is None:
+            if doc is None or raw is None:
                 return False
             at = doc
             for k in keys[:-1]:
@@ -675,15 +681,18 @@ def trust_folder(folder: Path, spec: dict | None) -> bool:
                     f.write(json.dumps(doc, indent=2, ensure_ascii=False))
                 with contextlib.suppress(OSError):
                     os.chmod(tmp, path.stat().st_mode & 0o777)
+                if path.read_bytes() != raw:
+                    return (
+                        False  # written meanwhile without the lock: never clobber, the next check tries again
+                    )
                 os.replace(tmp, path)
             finally:
                 with contextlib.suppress(OSError):
                     tmp.unlink()
             return True
         finally:
-            if ours:
-                with contextlib.suppress(OSError):
-                    lock.rmdir()
+            with contextlib.suppress(OSError):
+                lock.rmdir()
     except Exception:  # noqa: BLE001  the tool's settings are its own: when in doubt nothing is written
         return False
 

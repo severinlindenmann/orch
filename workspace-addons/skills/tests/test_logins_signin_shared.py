@@ -124,6 +124,22 @@ def test_check_sign_in_keeps_the_answer_and_shows_it(ws, tmp_path, monkeypatch, 
     cache = json.loads((ws / ".orch/addons/skills/signin.json").read_text())
     assert set(cache) == {"schema", "checked_at", "servers", "account", "by"}  # names and states only
 
+    # ORCH-3154: a later check where the tool did not test playwright keeps its last answer
+    _fake_claude(
+        tmp_path,
+        monkeypatch,
+        "playwright: npx @playwright/mcp - - Not checked (folder not trusted)\n"
+        + "linear: https://mcp.linear.example (HTTP) - ✔ Connected\n",
+    )
+    assert (
+        cli.main(["--dir", str(ws), "act", "check", "--by", "human:Anna", "--json", "--", "service:workspace:linear"])
+        == 0
+    )
+    capsys.readouterr()
+    again = model.build(ws)
+    assert _item(again, "services", "playwright")["signin_state"] == "connected"
+    assert _item(again, "services", "linear")["signin_state"] == "connected"
+
 
 def test_check_sign_in_without_claude_is_refused(ws, tmp_path, monkeypatch, capsys):
     _conns(monkeypatch, "linear")
