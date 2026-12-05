@@ -564,6 +564,8 @@ def test_some_days_of_a_chat_and_a_preview_that_attaches_nothing(chat, cli, fake
     for argv, words in (
         (["--since", "2026-12-01"], "no messages on these days"),
         (["--since", "19.11.26"], "is a day"),
+        (["--since", "2026-02-30"], "is a day"),
+        (["--until", "2026-13-01"], "is a day"),
         (["--since", "2026-11-19", "--until", "2026-11-18"], "first day is after the last"),
     ):
         code, d = jrun(cli, "use", "t_abc123", "messages", chat["id"], *argv)
@@ -610,6 +612,9 @@ def test_a_message_that_looks_like_a_secret_is_left_out_of_the_hand_over(
     assert code == 0 and "4471" not in body and "1 message was left out: it looks like a secret." in body
     code, d = jrun(cli, "use", "t_abc123", "messages", chat["id"], "--since", "2026-11-21")
     assert code == 2 and "looks like a secret" in d["error"]
+    # the secret just after the days picked is checked but not counted as left out of them
+    code, d = jrun(cli, "use", "t_abc123", "messages", chat["id"], "--until", "2026-11-19", "--preview")
+    assert code == 0 and d["count"] == 6 and d["left_out"] == 0
 
 
 def test_chat_text_cannot_break_out_of_the_file(cli, ws, fake_orch, wa):

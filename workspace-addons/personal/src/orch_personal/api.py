@@ -1112,6 +1112,14 @@ def wa_show(
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
+def _real_day(v: str) -> bool:
+    """A day that is on the calendar (not 2026-02-30), written YYYY-MM-DD."""
+    try:
+        return bool(_DAY.fullmatch(v)) and dt.date.fromisoformat(v).isoformat() == v
+    except ValueError:
+        return False
+
+
 def _wa_label(name: str) -> str:
     """The chat's name as a label in a file name and the data header: no comment end, no line breaks, no path."""
     s = re.sub(r"[\x00-\x1f\x7f<>/\\:*?\"|]+", " ", name).replace("--", "-")
@@ -1168,7 +1176,7 @@ def _wa_part(
     if who.helper and not _wa_open(p, c):
         raise Refused(WA_CLOSED)
     for v, flag in ((since, "--since"), (until, "--until")):
-        if v is not None and not _DAY.fullmatch(v):
+        if v is not None and not _real_day(v):
             raise Refused(f"{flag} is a day, for example 2026-11-18.")
     if since and until and since > until:
         raise Refused("The first day is after the last day. Pick the days again.")
@@ -1181,11 +1189,11 @@ def _wa_part(
     if not picked:
         raise Refused("There are no messages on these days. Pick other days.")
     start, end = picked[0], picked[-1] + 1
-    bad = _wa_secret_rows(root, c, rows, start, end)
+    bad = _wa_secret_rows(root, c, rows, start, end)  # may name the message just outside the days too
     part = [rows[i] for i in range(start, end) if i not in bad]
     if not part:
         raise Refused("Every message on these days looks like a secret, so nothing is handed over.")
-    return c, part, len(bad)
+    return c, part, (end - start) - len(part)
 
 
 def wa_use(
