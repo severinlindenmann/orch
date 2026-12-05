@@ -566,7 +566,20 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
     def _view_key_ok(self, kv) -> bool:
         return ticketfiles.view_key_ok(kv.group(1), kv.group(2), self._signin_tag())
 
-    def _refuse_host(self):
+    def _view_signin_redirect(self, path: str) -> str | None:
+        """A person who opens a ticket page's link as a tab (not a frame) without a sign-in on this address (a link
+        from another device, ORCH-3164) gets the dashboard's own sign-in, which comes back to that ticket."""
+        m = re.match(r"/view/(t_[a-z0-9]{6,16})/", path)
+        if not m:
+            return None
+        dest = self.headers.get("Sec-Fetch-Dest")
+        if dest is not None:
+            tab = dest == "document"
+        else:
+            tab = "text/html" in (self.headers.get("Accept") or "")
+        return f"/#ticket/{m.group(1)}" if tab else None
+
+    def _refuse_host(self, path: str = ""):
         """The answer when _host_ok says no. A well-formed host name (a proxy, another computer) only lacks the
         sign-in: 401 with the sign-in words, so the page can say so. A malformed Host is 421 (misdirected)."""
         try:
@@ -576,6 +589,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(421, b"misdirected request", "text/plain")
         if not any_host_ok((self.headers.get("Host") or "").strip()):
             return self._send(421, b"misdirected request", "text/plain")
+        back = self._view_signin_redirect(path)
+        if back:  # the sign-in screen of this dashboard, then the ticket: works on any device
+            return self._send(302, b"", "text/plain", {"Location": back, "Cache-Control": "no-store"})
         return self._send(
             401,
             SIGNIN_MSG.encode(),  # always the plain words: no sign-in, no hint about the session (review L5)
@@ -975,7 +991,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if self._frame_bad:
             return self._frame_refused()
         if not self._host_ok(path):  # DNS rebinding guard
-            return self._refuse_host()
+            return self._refuse_host(path)
         if path == "/" and selfupdate.answer(self):
             return
         if path == "/session/me":
