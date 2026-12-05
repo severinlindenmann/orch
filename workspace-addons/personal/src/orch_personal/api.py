@@ -1021,6 +1021,32 @@ def _wa_tile(root: Path, p: dict, tile: dict, who: Who) -> None:
         tile["source"] = " · ".join(x for x in (tile.get("source"), _chats_word(len(rows))) if x)
 
 
+def _wa_without_secrets(root: Path, c: dict, rows: list[dict], start: int, end: int) -> list[dict]:
+    """The messages rows[start:end] a helper gets: none that looks like a secret, alone or together with the
+    message next to it (also the one just outside the part asked for, so no choice of part splits a secret)."""
+    if _secret(root, _wa_head(c)):
+        raise Refused(WA_CLOSED)
+    lo, hi = max(0, start - 1), min(len(rows), end + 1)
+    line = lambda m: f"{m['who']}: {m['text']}"
+    joined = lambda ms: "\n".join(
+        ["\n".join(line(m) for m in ms), "".join(m["text"] for m in ms), " ".join(m["text"] for m in ms)]
+    )
+    if not _secret(root, joined(rows[lo:hi])):
+        return rows[start:end]
+    bad = {i for i in range(lo, hi) if _secret(root, line(rows[i]))}
+    for i in range(lo, hi - 1):
+        if not {i, i + 1} & bad and _secret(root, joined(rows[i : i + 2])):
+            bad |= {i, i + 1}
+    kept = [rows[i] for i in range(start, end) if i not in bad]
+    if not bad or _secret(root, joined(kept)):
+        # it only shows across several messages: nothing of this part is handed over
+        raise Refused(
+            "These messages hold something that looks like a secret, so helpers do not get them. "
+            "Ask the person on your ticket."
+        )
+    return kept
+
+
 def wa_chats(root: Path, who: Who) -> dict:
     p = _inbox_part(root, "messages")
     rows = wa_mod.chats(root)
@@ -1061,18 +1087,8 @@ def wa_show(
     start = max(0, end - max(1, min(limit, WA_MOST)))
     page, left_out = rows[start:end], 0
     if who.helper:
-        said = lambda rows: "\n".join(f"{m['who']}: {m['text']}" for m in rows)
-        if _secret(root, _wa_head(c)):
-            raise Refused(WA_CLOSED)
-        if _secret(root, f"{_wa_head(c)}\n{said(page)}"):
-            kept = [m for m in page if not _secret(root, f"{m['who']}: {m['text']}")]
-            # something that only shows across several messages: nothing of this part is handed over
-            if len(kept) == len(page) or _secret(root, f"{_wa_head(c)}\n{said(kept)}"):
-                raise Refused(
-                    "These messages hold something that looks like a secret, so helpers do not get them. "
-                    "Ask the person on your ticket."
-                )
-            left_out, page = len(page) - len(kept), kept
+        page = _wa_without_secrets(root, c, rows, start, end)
+        left_out = (end - start) - len(page)
         store.log(root, "messages", f"read a WhatsApp chat ({len(page)} messages)", who.by, who.ticket)
     return {
         **c,

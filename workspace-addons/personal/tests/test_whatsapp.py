@@ -464,3 +464,27 @@ def test_a_chat_whose_name_looks_like_a_secret_is_not_listed_for_helpers(
     assert code == 0 and d["chats"] == []
     code, d = jrun(cli, "messages", "show", r["id"])
     assert code == 2 and "4471" not in json.dumps(d)
+
+
+def test_a_secret_split_over_two_messages_is_left_out_whatever_part_is_asked(
+    cli, ws, monkeypatch, wa, stored_keys
+):
+    assert cli("add", "messages")[0] == 0
+    assert cli("messages", "rules", "--read", "all")[0] == 0
+    stored_keys["wlan"] = "Sommer-Regen-Tisch-4471"
+    text = (
+        "18.11.26, 10:20 - Tom Beispiel: Das WLAN ist\n"
+        "18.11.26, 10:21 - Tom Beispiel: Sommer-Regen-\n"
+        "18.11.26, 10:22 - Tom Beispiel: Tisch-4471\n"
+        "18.11.26, 10:23 - Nina Muster: Danke!\n"
+    )
+    r = wa.bring_in(ws, text.encode(), "WhatsApp Chat with Tom Beispiel.txt")
+    wa.set_helpers(ws, r["id"], True)
+    as_helper(monkeypatch)
+    code, d = jrun(cli, "messages", "show", r["id"])
+    assert (
+        code == 0 and [m["text"] for m in d["messages"]] == ["Das WLAN ist", "Danke!"] and d["left_out"] == 2
+    )
+    # asking for the last two only does not hand over the second half
+    code, d = jrun(cli, "messages", "show", r["id"], "--limit", "2")
+    assert code == 0 and [m["text"] for m in d["messages"]] == ["Danke!"] and d["left_out"] == 1
