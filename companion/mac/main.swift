@@ -78,6 +78,7 @@ let startAfter = 3.0  // seconds a call app must hold the microphone before it c
 /// short reconnect (yogurt uses 30 s). Tests with --fake-input use 8 s.
 var endAfter = 30.0
 let heartbeat = 15.0
+let leftOpenEvery = 60.0  // seconds between looks for recordings nobody makes any more
 
 /// The menu's "Offer to record calls" (on by default). Off: Companion watches for nothing and asks nothing.
 /// The app name of an in-person recording ("Record now", ORCH-3045, owner 4 Dec 2026: "i can click just record now
@@ -608,6 +609,8 @@ final class Watcher {
         return t
     }()
     var lastPoke = Date.distantPast
+    var lastLeftOpenLook = Date()  // start() looks first; tests that only call tick() never look
+    var closingLeftOpen = false
     let lockId = NSLock()
     var recordingIdNow: String?
     var currentRecordingId: String? { lockId.lock(); defer { lockId.unlock() }; return recordingIdNow }
@@ -823,6 +826,7 @@ final class Watcher {
         keepRecordingInStep()
         if isRecording != wasRecording { changed = true }
         lockId.lock(); recordingIdNow = recording?.id; lockId.unlock()
+        if now.timeIntervalSince(lastLeftOpenLook) >= leftOpenEvery { closeLeftOpenSoon(now: now, quietFor: 2 * leftOpenEvery) }
         if now.timeIntervalSince(lastPoke) >= 5 {
             lastPoke = now
             transcriber.poke(current: recording?.id, services: { [home] in home.services() })
@@ -851,13 +855,24 @@ final class Watcher {
         }
     }
 
-    func start() {
-        // A crash left a recording open: list it as stopped (ORCH-3028). Found now, before a new recording can
-        // start; closed off the main thread, as reading a long track takes a moment.
-        let open = leftOpenRecordings(home: home.url)
-        if !open.isEmpty {
-            DispatchQueue.global(qos: .utility).async { [home, keys] in closeLeftOpen(home: home.url, keys: keys, ids: open) }
+    /// A recording nobody makes any more still says "recording": a crash, a forced quit, or another orch Companion
+    /// that ended in the meantime (ORCH-3028, ORCH-3047). It becomes "stopped", so it is listed, picked and
+    /// transcribed with what was recorded. Looked for on start and then once a minute; closed off the main
+    /// thread, as reading a long track takes a moment. One look at a time.
+    func closeLeftOpenSoon(now: Date = Date(), quietFor: Double = 0) {
+        lastLeftOpenLook = now
+        if closingLeftOpen { return }
+        let open = leftOpenRecordings(home: home.url, current: recording?.id, quietFor: quietFor)
+        if open.isEmpty { return }
+        closingLeftOpen = true
+        DispatchQueue.global(qos: .utility).async { [weak self, home, keys] in
+            closeLeftOpen(home: home.url, keys: keys, ids: open)
+            DispatchQueue.main.async { self?.closingLeftOpen = false }
         }
+    }
+
+    func start() {
+        closeLeftOpenSoon()  // found now, before a new recording can start
         tick()
         Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.tick() }
     }
