@@ -612,8 +612,10 @@ let leftOpenWhy = "orch Companion closed unexpectedly"
 /// The audio up to the crash is kept: the tracks read as "cut off". Seconds come from the me track when its key is
 /// there, else from when the tracks were last written. Returns the ids it closed.
 /// The ids of recordings left open (cheap: reads info.json only). Skips `current` and the one another running
-/// Companion reports in now.json.
-func leftOpenRecordings(home: URL, current: String? = nil) -> [String] {
+/// Companion reports in now.json. `quietFor` (the look that runs once a minute, ORCH-3047): also skips a recording
+/// whose tracks were written in the last so many seconds, so one a second running Companion still writes is
+/// never closed under it.
+func leftOpenRecordings(home: URL, current: String? = nil, quietFor: Double = 0) -> [String] {
     let fm = FileManager.default
     let rec = home.appendingPathComponent("recordings")
     var liveElsewhere: String?
@@ -626,7 +628,15 @@ func leftOpenRecordings(home: URL, current: String? = nil) -> [String] {
         guard name != current, name != liveElsewhere, UUID(uuidString: name) != nil,
               let d = try? Data(contentsOf: rec.appendingPathComponent(name).appendingPathComponent("info.json")),
               d.count < 65536, let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return false }
-        return (o["id"] as? String) == name && o["state"] as? String == "recording"
+        guard (o["id"] as? String) == name, o["state"] as? String == "recording" else { return false }
+        if quietFor > 0 {
+            for f in [Track.me.file, Track.others.file] {
+                let p = rec.appendingPathComponent(name).appendingPathComponent(f).path
+                if let m = (try? fm.attributesOfItem(atPath: p))?[.modificationDate] as? Date,
+                   Date().timeIntervalSince(m) < quietFor { return false }
+            }
+        }
+        return true
     }
 }
 
@@ -857,6 +867,8 @@ func recordSelftest() -> Int {
     let (noKey, noKeyDir) = folder("recording")
     let (current, currentDir) = folder("recording")
     let (_, doneDir) = folder("done")
+    check(leftOpenRecordings(home: home, current: current, quietFor: 120) == [noKey],
+          "the look once a minute leaves a recording alone whose tracks were just written")
     let found = leftOpenRecordings(home: home, current: current)
     let closed = closeLeftOpen(home: home, keys: keys, ids: found)
     let c = info(crashedDir), n = info(noKeyDir)
@@ -869,5 +881,21 @@ func recordSelftest() -> Int {
           "the running and the finished recordings are left alone")
     check(Set(found) == [crashed, noKey] && closeLeftOpen(home: home, keys: keys, ids: found).isEmpty
           && leftOpenRecordings(home: home, current: current).isEmpty, "closing twice changes nothing")
+
+    // The look that runs once a minute (ORCH-3047): a recording another orch Companion makes is left alone while
+    // that one runs, and closed once it is gone.
+    let (elsewhere, elsewhereDir) = folder("recording")
+    func writeNow(pid: Int) {
+        let now: [String: Any] = ["v": 1, "state": "call", "pid": pid, "recording_id": elsewhere]
+        try? JSONSerialization.data(withJSONObject: now).write(to: home.appendingPathComponent("now.json"))
+    }
+    writeNow(pid: Int(getppid()))
+    check(leftOpenRecordings(home: home, current: current).isEmpty,
+          "a recording another running orch Companion makes is left alone")
+    writeNow(pid: Int(Int32.max - 1))
+    let gone = leftOpenRecordings(home: home, current: current)
+    check(gone == [elsewhere] && closeLeftOpen(home: home, keys: keys, ids: gone) == [elsewhere]
+          && info(elsewhereDir)["state"] as? String == "stopped" && info(currentDir)["state"] as? String == "recording",
+          "once that orch Companion is gone its recording is closed; the one made here stays")
     return failed
 }
