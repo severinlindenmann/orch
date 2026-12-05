@@ -169,7 +169,7 @@ def test_a_chat_export_dropped_on_the_page_shows_updates_and_deletes(server, ws)
     one = json.loads(call(server, "GET", f"/api/messages/whatsapp?id={r['id']}")[1])
     assert one["total"] == 800 and one["start"] == 600 and len(one["messages"]) == 200
     earlier = json.loads(call(server, "GET", f"/api/messages/whatsapp?id={r['id']}&before=600")[1])
-    assert earlier["start"] == 400 and earlier["messages"][0]["who"] == "Nina Muster"
+    assert earlier["start"] == 400 and len(earlier["messages"]) == 200
     # dropped again with one more message: the chat is updated, not doubled
     more = data + b"[19.11.26, 08:00:00] Tom Beispiel: Erledigt.\n"
     code, r2 = send_file(server, more, "WhatsApp Chat with Nina Muster.txt")

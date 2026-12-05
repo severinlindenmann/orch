@@ -994,7 +994,9 @@ def _wa_open(p: dict, c: dict) -> bool:
 def _wa_uses(p: dict, c: dict) -> str:
     if not c["helpers"]:
         return "nothing"
-    return "all of it" if p["read"] == "all" else "nothing (Read chats does not let helpers read chats)"
+    return (
+        "all of it" if p["read"] == "all" else "nothing until Read chats is “Sources you opened to helpers”"
+    )
 
 
 def _wa_head(c: dict) -> str:
