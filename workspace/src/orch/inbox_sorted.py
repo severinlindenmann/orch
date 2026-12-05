@@ -38,7 +38,7 @@ REASONS = {
     "chat": "named no ticket: kept in Chat",
     "refused": "not let in",
 }
-SOURCES = ("phone", "workspace", "webhook", "dashboard", "companion", "other")
+SOURCES = ("phone", "workspace", "webhook", "other")  # later sources add their own word
 DECISIONS = ("route",)  # how the decision was made; later: "suggest" (ORCH-3059), "move" (ORCH-3060)
 
 SUMMARY_MAX = 200  # orch.msg/2 §4.1
