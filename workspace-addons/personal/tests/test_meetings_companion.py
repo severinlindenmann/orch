@@ -31,7 +31,15 @@ def wid(root):
 
 
 def recording(
-    home, minutes=12, state="done", transcript=None, consent="agreed", rid=None, made_for=None, pick=None
+    home,
+    minutes=12,
+    state="done",
+    transcript=None,
+    consent="agreed",
+    rid=None,
+    made_for=None,
+    pick=None,
+    started_ago=None,
 ):
     rid = rid or str(uuid.uuid4())
     d = home / "recordings" / rid
@@ -40,7 +48,7 @@ def recording(
         "v": 1,
         "id": rid,
         "app": "Teams",
-        "started": iso(minutes * 60 + 60),
+        "started": iso(minutes * 60 + 60 if started_ago is None else started_ago),
         "state": state,
         "consent": {"answer": consent, "at": iso(minutes * 60 + 70)},
         "for": made_for if made_for is not None else [wid(os.environ["ORCH_ROOT"])],
@@ -86,8 +94,8 @@ def test_a_transcribed_call_arrives_with_its_transcript_without_a_second_ask(cli
 
 
 def test_waiting_and_failed_calls_say_so_and_arrive_later(cli, ws, companion_home):  # noqa: F811
-    write_now(companion_home, "idle")
     rec = recording(companion_home, state="recording")
+    write_now(companion_home, "call", recording_id=rec)  # Companion is making it right now
     soon = recording(companion_home, transcript=None)
     down = (
         "Transcript waits: the transcription service cannot be reached. orch Companion tries again at 14:05."
@@ -118,6 +126,79 @@ def test_waiting_and_failed_calls_say_so_and_arrive_later(cli, ws, companion_hom
     assert r["taken"] == 1
     d = jrun(cli, "meetings", "list")[1]
     assert len(d["meetings"]) == 1 and len(d["pending"]) == 3
+
+
+CUT = "The recording was cut off. What was recorded is kept and is transcribed once orch Companion is open."
+
+
+def pending_words(cli):
+    assert jrun(cli, "meetings", "pickup")[0] == 0
+    return [p["words"] for p in jrun(cli, "meetings", "list")[1]["pending"]]
+
+
+def test_a_call_cut_off_while_recording_says_so_and_arrives_once_companion_is_back(cli, ws, companion_home):  # noqa: F811
+    """ORCH-3047: orch Companion quit, crashed or the lid was shut mid-call: the recording keeps "recording" and
+    no end. It is never "Being recorded." again; what was recorded is transcribed when Companion runs."""
+    rid = recording(companion_home, state="recording")
+    write_now(companion_home, "call", recording_id=rid)
+    on(cli, ws)
+    assert pending_words(cli) == ["Being recorded."]
+    # Companion is gone: its last now.json still names the recording but is hours old
+    write_now(companion_home, "call", ago=3 * 3600, recording_id=rid)
+    assert pending_words(cli) == [CUT]
+    tile = api._meetings_tile(ws, {}, [], api.Who(helper=False, by="human"))
+    assert tile["line"] == f"Teams call: {CUT}"
+    (companion_home / "now.json").unlink()  # or it left no now.json at all
+    assert pending_words(cli) == [CUT]
+    # Companion runs again and makes no recording: still cut off until it closed this one
+    write_now(companion_home, "idle")
+    assert pending_words(cli) == [CUT]
+    # it closes the recording (stopped, with an end) and transcribes what was recorded
+    info = companion_home / "recordings" / rid / "info.json"
+    info.write_text(json.dumps({**json.loads(info.read_text()), "state": "stopped", "ended": iso(3 * 3600)}))
+    assert pending_words(cli) == ["Being transcribed. It arrives here when the transcript is ready."]
+    (companion_home / "recordings" / rid / "transcript.json").write_text(
+        json.dumps({"v": 1, "id": rid, "state": "done", "minutes": 7, "lines": LINES})
+    )
+    assert jrun(cli, "meetings", "pickup")[1]["taken"] == 1
+    d = jrun(cli, "meetings", "list")[1]
+    assert d["pending"] == [] and [m["minutes"] for m in d["meetings"]] == [7]
+
+
+def test_being_recorded_only_while_companion_names_the_recording_in_a_fresh_now(cli, ws, companion_home):  # noqa: F811
+    """The time limit: Companion writes now.json at least every 15 s; one older than 45 s no longer counts."""
+    rid = recording(companion_home, state="recording")
+    on(cli, ws)
+    write_now(companion_home, "call", ago=30, recording_id=rid)  # a late heartbeat, still inside the limit
+    assert pending_words(cli) == ["Being recorded."]
+    write_now(companion_home, "idle", recording_id=rid)  # paused, or recorded with no call ("Record now")
+    assert pending_words(cli) == ["Being recorded."]
+    write_now(companion_home, "call", ago=60, recording_id=rid)  # past the limit
+    assert pending_words(cli) == [CUT]
+    write_now(companion_home, "call", recording_id=str(uuid.uuid4()))  # Companion records another call now
+    assert pending_words(cli) == [CUT]
+    write_now(companion_home, "call", recording_id=["odd"])
+    assert pending_words(cli) == [CUT]
+
+
+def test_a_recording_started_a_moment_ago_is_being_recorded_before_now_json_names_it(cli, ws, companion_home):  # noqa: F811
+    recording(companion_home, state="recording", started_ago=5)
+    write_now(companion_home, "call")  # written before the recording started
+    on(cli, ws)
+    assert pending_words(cli) == ["Being recorded."]
+
+
+def test_a_cut_off_recording_whose_transcript_is_done_arrives_as_a_meeting(cli, ws, companion_home):  # noqa: F811
+    """Companion transcribed what was recorded before it closed the recording: the call arrives all the same."""
+    write_now(companion_home, "idle")
+    rid = recording(companion_home, state="recording", transcript={"state": "done", "lines": LINES})
+    bad = recording(companion_home, state="recording", transcript={"state": "failed", "problem": ""})
+    on(cli, ws)
+    assert jrun(cli, "meetings", "pickup")[1]["taken"] == 1
+    d = jrun(cli, "meetings", "list")[1]
+    assert [meetings.load(ws, m["id"])["ref"] for m in d["meetings"]] == [rid]
+    assert [p["words"] for p in d["pending"]] == ["The transcript could not be made. The recording is kept."]
+    assert bad != rid
 
 
 def test_odd_files_are_never_shown(cli, ws, companion_home):  # noqa: F811
