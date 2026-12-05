@@ -217,6 +217,46 @@ def test_a_failed_restore_keeps_the_copy(tmp_path):
     assert keepold.restore_tool(state, wait=1) is True and (env / "a").read_text() == "old"
 
 
+def test_backup_survives_a_file_that_leaves_while_it_is_copied(tmp_path, monkeypatch):
+    """ORCH-2720 (e2e SVC-1, release 56): a running orch writes compiled files into the tool folder under a
+    temporary name and renames them. Such a file was listed, then gone, and the update was refused."""
+    from orch import keepold
+
+    env = tmp_path / "env"
+    (env / "pkg" / "__pycache__").mkdir(parents=True)
+    (env / "pkg" / "mod.py").write_text("OLD = True\n")
+    gone = env / "pkg" / "__pycache__" / "mod.cpython-313.pyc.4391"
+    gone.write_text("half written")
+    real = shutil.copy2
+
+    def copy2(src, dst, **kw):
+        if str(src) == str(gone):
+            gone.unlink()  # renamed away by the other orch between the listing and the copy
+        return real(src, dst, **kw)
+
+    monkeypatch.setattr(keepold._shutil, "copy2", copy2)
+    state = keepold.backup_tool(env, [])
+    assert (tmp_path / "env.orch-backup" / "pkg" / "mod.py").read_text() == "OLD = True\n"
+    assert not (tmp_path / "env.orch-backup" / "pkg" / "__pycache__" / gone.name).exists()
+    shutil.rmtree(env)
+    assert keepold.restore_tool(state) is True and (env / "pkg" / "mod.py").is_file()
+
+
+def test_backup_still_fails_on_a_file_it_cannot_read(tmp_path, monkeypatch):
+    from orch import keepold
+
+    env = tmp_path / "env"
+    env.mkdir()
+    (env / "a").write_text("old")
+
+    def copy2(src, dst, **kw):
+        raise PermissionError(13, "Permission denied", str(src))
+
+    monkeypatch.setattr(keepold._shutil, "copy2", copy2)
+    with pytest.raises(OSError):
+        keepold.backup_tool(env, [])
+
+
 def test_locked_failures_are_recognised():
     from orch import keepold
 
