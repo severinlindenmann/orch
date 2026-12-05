@@ -421,7 +421,7 @@ def bring_in(
         else:
             if len(chats(root)) >= MAX_CHATS:
                 raise Refused(f"Personal keeps at most {MAX_CHATS} WhatsApp chats. Delete one first.")
-            rows, added = got["messages"], len(got["messages"])
+            rows, added = sorted(got["messages"], key=lambda m: m["when"]), len(got["messages"])
             cid, name, helpers = "wa_" + secrets.token_hex(6), got["name"], False
         people = [
             w

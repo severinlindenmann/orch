@@ -488,3 +488,9 @@ def test_a_secret_split_over_two_messages_is_left_out_whatever_part_is_asked(
     # asking for the last two only does not hand over the second half
     code, d = jrun(cli, "messages", "show", r["id"], "--limit", "2")
     assert code == 0 and [m["text"] for m in d["messages"]] == ["Danke!"] and d["left_out"] == 1
+    # nor does starting from a later day
+    text2 = text.replace("18.11.26, 10:22", "19.11.26, 00:01").replace("18.11.26, 10:23", "19.11.26, 00:02")
+    r = wa.bring_in(ws, text2.encode(), "x.txt", new=True)
+    wa.set_helpers(ws, r["id"], True)
+    code, d = jrun(cli, "messages", "show", r["id"], "--since", "2026-11-19")
+    assert code == 0 and [m["text"] for m in d["messages"]] == ["Danke!"] and d["total"] == 2
