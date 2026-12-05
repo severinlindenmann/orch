@@ -293,7 +293,25 @@ async function runCardWantTypingIn(id) {
   for (let i = 0; i < 25 && !window.LiveTerm.has(id); i++) await new Promise(r => setTimeout(r, 200));
   window.LiveTerm.want(id);
 }
-let runCardWantTyping = false;  // the card's typing switch was clicked while no terminal was open yet
+let runCardWantTyping = false;
+// Run in terminal on a card orch cannot run itself (ORCH-3197: a command it did not check, or a sign-in with no login
+// check): the workspace's plain terminal opens in the page's live layer with the command typed (pages/livechat.js
+// liveRunPlain), so the person sees it run and answers what it asks, from any browser they are signed in on. Typing
+// into the plain terminal is a setting (off by default): this click of the person turns it on first, as a sign-in
+// card's switch does; when the person may not (not the owner) the card shows the server's one sentence.
+async function runCardTypeIn(cmd) {
+  if (typeof liveRunPlain !== 'function') return {ok:false, error:'The terminal is not ready. Reload the page and try again.'};
+  if (state?.settings?.terminal_typing_on !== true) {
+    const r = await act('terminal-typing.set', {on:true}, {quiet:true});
+    if (!r.ok) return {ok:false, error:String(r.text || 'Typing did not turn on.').slice(0, 300)};
+    if (state?.settings) state.settings.terminal_typing_on = true;
+  }
+  const r = await liveRunPlain(cmd);
+  if (!r.ok) return {ok:false, error:String(r.text).slice(0, 300)};
+  // a phone: the terminal takes the whole screen; Leave full screen (and Esc) goes back to the card
+  if (typeof liveLayerPhone === 'function' && liveLayerPhone()) window.LiveLayer?.place?.('full');
+  return {ok:true, terminal:r.id};
+}  // the card's typing switch was clicked while no terminal was open yet
 // The plain terminal's session id (a sign-in card's terminal), from the page's sessions.
 const runCardTermId = q => (q?.run_login?.terminal) || array(state?.sessions).find(x => x?.kind === 'terminal')?.id || '';
 // "Turn on typing to sign in here" on a sign-in card (ORCH-865): the person's own click turns on typing in the plain
@@ -333,6 +351,7 @@ function runCardNode(ticketId, q) {
     primary: false, last: q.run_last && typeof q.run_last === 'object' ? q.run_last : undefined,
     terminal: q.run_terminal === true, underway: q.run_login && typeof q.run_login === 'object' ? q.run_login : undefined,
     show: runCardTerminal,
+    typeIn: snapshot ? undefined : runCardTypeIn,
     run: ({confirmed}) => runCardClick({ticket:ticketId, key, digest:q.digest, confirmed}),
     no: async () => {
       const r = await act('review.answer', {ticket:ticketId, key, verdict:'no', digest:q.digest});
@@ -382,6 +401,7 @@ function reviewApi() {
       return runCardClick({ticket:m[1], key:m[2], digest, confirmed});
     },
     showTerminal: id => runCardTerminal(id),
+    typeIn: snapshot ? undefined : cmd => runCardTypeIn(cmd),
     typing: row => runCardTyping(row, {node:null}),
     hold: (it, verdict) => { reviewHold(it); acceptHold(it, verdict); },
     release: it => { reviewUnhold(it, true); acceptRelease(it, false); },
