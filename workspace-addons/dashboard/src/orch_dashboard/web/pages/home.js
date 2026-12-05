@@ -511,7 +511,7 @@ async function checkLogins(item, key) {
     const result = await act('logins.check', {});
     if (!result.ok) { window.orch.toast(changeError(result), 'error'); return; }
     const after = window.DashHelpers.needItems(state?.logins).find(i => i.name === item.name);
-    window.orch.toast(clean(window.DashHelpers.needName(item)) + ': ' + (after ? window.DashHelpers.needState(after).word.replace(/^✓ /, '') : 'checked'), after?.state === 'works' ? 'ok' : 'error');
+    window.orch.toast(clean(window.DashHelpers.needName(item)) + ': ' + (after ? window.DashHelpers.needState(after).word.replace(/^✓ /, '') : 'checked'), after?.state === 'works' ? 'ok' : after?.state === 'unchecked' ? undefined : 'error');
   } finally { locks.delete(key); render(); }
 }
 function loginAction(item, key, quiet = false) {

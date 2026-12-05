@@ -69,7 +69,7 @@ def check(root: Path, now: str, tool: dict, names: list[str]) -> dict:
     exe = shutil.which(tool["binary"])
     if not exe:
         raise Refused(f"{label} is not installed on this computer, so orch cannot ask it about the sign-in state.")
-    listed = health.conn_list(Path(root), exe, spec["list"])
+    listed = health.conn_list(Path(root), exe, spec["list"], spec.get("trust"))
     says = health.match_names(listed, names, spec.get("plugin_prefix"))
     account = account_names(listed, names, spec)
     if not says and not account:
@@ -78,6 +78,9 @@ def check(root: Path, now: str, tool: dict, names: list[str]) -> dict:
             f"to allow them: start {label} in this folder once, then check again."
         )
     servers = {n: WORDS[w] for n, w in says.items() if w in WORDS}
+    # "not checked" (the tool did not test it this time) says nothing new: the last answer for it stays
+    last = read(root)["servers"]
+    servers.update({n: last[n] for n, w in says.items() if w == health.NOT_CHECKED and n in last})
     servers.update({n: WORDS[listed[n]] for n in account if listed[n] in WORDS})
     doc = {"schema": SCHEMA, "checked_at": now, "servers": servers, "account": account, "by": label}
     with switches._locked(root):

@@ -399,6 +399,24 @@ def key_dir(root: Path, create: bool = True) -> Path:
     return d
 
 
+CHECK_DIR = "conn-check"
+
+
+def check_dir(root: Path) -> Path:
+    """<guarded home>/conn-check/ (0700): an empty folder of orch's own where a helper tool's list command
+    runs (health.conn_list, ORCH-3154). Never the project folder (its files are not trusted) and never the
+    temp folder (anyone can put files there), so it is the one folder orch marks as trusted for the tool."""
+    home = guarded_home(root)
+    winacl.no_reparse(home)
+    fresh = not home.exists()
+    home.mkdir(parents=True, exist_ok=True)
+    if fresh:
+        winacl.set_private(home, True)
+    _check_dir(home)
+    _private_dir(home / CHECK_DIR, home)
+    return home / CHECK_DIR
+
+
 def _healed_id(root: Path, create: bool) -> str:
     """The workspace id as healed and bound by key_dir (the name of its key folder). A MAC uses this id, never
     the raw .local-id read before healing. Refused when there is none."""
