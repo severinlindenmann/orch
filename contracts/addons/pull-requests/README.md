@@ -191,10 +191,14 @@ under the ticket's Details; set with `orch ticket set <ticket> pull-requests.mer
 ## Pull requests page and live state on tickets (ORCH-165)
 - Every watcher round first reads the repositories the tickets link (a pull request, an issue or the repository on an
   open ticket, plus every linked pull request not yet recorded merged or closed), one read-only `gh api graphql`
-  call per repository (open pull requests, newest 50, and the linked ones by number), at most 10 repositories.
+  call per repository (open pull requests, newest 50, the linked ones by number, and `viewerPermission`), at most
+  10 repositories. A repository this login may change (`ADMIN`, `MAINTAIN`, `WRITE`) is the workspace's own: all
+  its open pull requests are kept. Of any other repository (another project's, which a ticket names) only the
+  pull requests a ticket links are kept (ORCH-2633). A repository no round reads any more is dropped with the open
+  pull requests kept from it.
   Nothing is written to GitHub. Kept in `.orch/addons/pull-requests/prs.json` (`{"schema":
-  "orch.pull-requests-prs/1", "polled_at", "repos": {repo: {"polled_at", "error"?, "open": [n]}}, "prs": {url:
-  row}}`; the folder and file are never followed through a link).
+  "orch.pull-requests-prs/1", "polled_at", "repos": {repo: {"polled_at", "error"?, "own", "open": [n]}}, "prs":
+  {url: row}}`; the folder and file are never followed through a link).
 - A ticket changes only through the core: `orch pull-requests act refresh --by agent:pull-requests -- <ticket>`
   (env `ORCH_PULL_REQUESTS_CACHED=1`: answer from prs.json), and only when what it shows differs. The answer sets
   each pull request link's `status` (`open`, `draft`, `checks running`, `checks failed`, `conflict`, `behind`,
