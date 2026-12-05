@@ -474,9 +474,11 @@ pub fn accept_ws(
     Ok(m)
 }
 
-/// The chat a read mark names, as the relay knows it: a registered group chat's members, or the one workspace
-/// whose own rows carry that chat. `None` = unknown.
-fn chat_members(c: &Connection, chat_id: &str) -> rusqlite::Result<Option<Vec<String>>> {
+/// The chat a read mark names, as the relay knows it: a registered group chat's members, or `own` alone when the
+/// chat is that workspace's own conversation (it stored rows in it). `None` = unknown; empty = someone else's.
+/// A chat nobody registered has no shared member list: a workspace that writes rows under another's chat id
+/// joins nothing, pushes nobody out, and its `seq` never counts for the other's marks (ORCH-3140).
+fn chat_members(c: &Connection, chat_id: &str, own: &str) -> rusqlite::Result<Option<Vec<String>>> {
     if let Some(ch) = chat(c, chat_id)? {
         return Ok(Some(
             ch["members"]
@@ -487,15 +489,22 @@ fn chat_members(c: &Connection, chat_id: &str) -> rusqlite::Result<Option<Vec<St
                 .collect(),
         ));
     }
-    // a workspace's own conversation: every workspace that sent rows in it speaks only for itself (no first-writer
-    // owns the id); the reader still needs a workspace of its own in it
-    let mut st = c.prepare(
-        "SELECT DISTINCT from_addr FROM messages WHERE chat=?1 AND from_addr LIKE 'ws\\_%' ESCAPE '\\' LIMIT 16",
+    let has = |sql: &str, p: &[&str]| -> rusqlite::Result<bool> {
+        c.query_row(sql, rusqlite::params_from_iter(p), |r| r.get(0))
+    };
+    if own.starts_with("ws_")
+        && has(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE chat=?1 AND from_addr=?2)",
+            &[chat_id, own],
+        )?
+    {
+        return Ok(Some(vec![own.to_string()]));
+    }
+    let known = has(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE chat=?1 AND from_addr LIKE 'ws\\_%' ESCAPE '\\')",
+        &[chat_id],
     )?;
-    let ws: Vec<String> = st
-        .query_map([chat_id], |r| r.get(0))?
-        .collect::<Result<_, _>>()?;
-    Ok(Some(ws).filter(|w| !w.is_empty()))
+    Ok(known.then(Vec::new))
 }
 
 /// The chat's last line: the highest `seq` its own workspaces stored (the host of a group chat gives them).
@@ -558,7 +567,7 @@ fn ws_read(
         ));
     };
     let chat_id = s(&m, "chat").to_string();
-    let Some(inside) = chat_members(c, &chat_id)? else {
+    let Some(inside) = chat_members(c, &chat_id, me)? else {
         return Err(not_found("No such chat."));
     };
     if !inside.iter().any(|w| w == me) {
@@ -728,7 +737,7 @@ fn device_read(
     digest: &str,
 ) -> Res<Response> {
     let chat_id = s(&m, "chat").to_string();
-    let Some(inside) = chat_members(c, &chat_id)? else {
+    let Some(inside) = chat_members(c, &chat_id, s(&m, "to"))? else {
         return Err(not_found("No such chat."));
     };
     if !inside.iter().any(|w| list.contains(w)) || !inside.contains(&s(&m, "to").to_string()) {
