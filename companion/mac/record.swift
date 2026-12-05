@@ -220,8 +220,8 @@ final class To16k {
 /// My microphone: AVAudioEngine input; a configuration change (AirPods, new default microphone) rebuilds it.
 /// What MicCapture needs from the audio engine; the selftest gives a fake one.
 protocol MicEngine: AnyObject {
-    /// The engine whose configuration changes are watched (nil for a fake).
-    var avEngine: AVAudioEngine? { get }
+    /// From now on `changed` is called whenever the input device changes (nil: no more calls).
+    func watch(_ changed: (() -> Void)?)
     /// The input's hardware format now (0 Hz or no channel while a device switch is under way).
     var hardwareFormat: AVAudioFormat { get }
     /// Stop, take the old tap off, install a tap in `format` and start again. Throws instead of aborting, also
@@ -237,7 +237,13 @@ func micFormatUsable(_ f: AVAudioFormat) -> Bool { f.sampleRate > 0 && f.channel
 
 final class AVMicEngine: MicEngine {
     let engine = AVAudioEngine()
-    var avEngine: AVAudioEngine? { engine }
+    var observer: NSObjectProtocol?
+    func watch(_ changed: (() -> Void)?) {
+        if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
+        guard let changed else { return }
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
+                                                          queue: nil) { _ in changed() }
+    }
     var hardwareFormat: AVAudioFormat { engine.inputNode.inputFormat(forBus: 0) }
 
     func tap(_ format: AVAudioFormat, _ block: @escaping AVAudioNodeTapBlock) throws {
@@ -269,7 +275,6 @@ final class MicCapture: Capture {
     let backlog: Backlog
     var deliver: Deliver?
     var onFail: ((String) -> Void)?
-    var observer: NSObjectProtocol?
     /// After a device change the input can be unusable for a moment: tries this often, this far apart, then the
     /// recording stops cleanly instead of crashing.
     var retries = 5
@@ -291,10 +296,7 @@ final class MicCapture: Capture {
     func start(_ deliver: @escaping Deliver) throws {
         self.deliver = deliver
         try install()
-        if let e = mic.avEngine {
-            observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: e,
-                                                              queue: nil) { [weak self] _ in self?.configurationChanged() }
-        }
+        mic.watch { [weak self] in self?.configurationChanged() }
     }
 
     /// The microphone changed (another input, a headset going into call mode): install the tap again.
@@ -335,7 +337,7 @@ final class MicCapture: Capture {
     }
 
     func stop() {
-        if let o = observer { NotificationCenter.default.removeObserver(o) }
+        mic.watch(nil)
         lock.lock(); stopped = true; mic.halt(); lock.unlock()
     }
 }
@@ -477,9 +479,11 @@ final class Recording {
 
     /// Starts recording now. Throws (and records nothing) when the key cannot be kept or a capture cannot start.
     /// `inPerson`: only the microphone is recorded; the others track stays empty (it is still written, so every
-    /// reader sees the same two files).
+    /// reader sees the same two files). `fakeMic` (tests): the real microphone path (MicCapture) on a fake device
+    /// that can be switched, with a fake call sound beside it.
     init(home: URL, keys: KeyStore, app: String, bundles: Set<String>, consentAt: Date, fake: Bool,
-         forWorkspaces: [String] = [], inPerson: Bool = false, onStop: @escaping (String) -> Void) throws {
+         forWorkspaces: [String] = [], inPerson: Bool = false, fakeMic: MicEngine? = nil,
+         onStop: @escaping (String) -> Void) throws {
         self.inPerson = inPerson
         let uuid = UUID()
         id = uuid.uuidString.lowercased()
@@ -508,11 +512,12 @@ final class Recording {
         writeInfo()
         let host = mach_absolute_time()
         backlog.over = { [weak self] in self?.stop(why: "the computer was too slow to keep up") }
-        let mic = MicCapture(startedHostTime: host, work: work, backlog: backlog)
+        let mic = MicCapture(startedHostTime: host, work: work, backlog: backlog, mic: fakeMic ?? AVMicEngine())
         let sound = CallSoundCapture(bundles: bundles, startedHostTime: host, work: work, backlog: backlog)
         mic.onFail = { [weak self] why in self?.stop(why: why) }
         sound.onFail = { [weak self] why in self?.stop(why: why) }
-        captures = fake ? [FakeCapture(work: work, tracks: inPerson ? [.me] : [.me, .others])]
+        captures = fakeMic != nil ? (inPerson ? [mic] : [mic, FakeCapture(work: work, tracks: [.others])])
+            : fake ? [FakeCapture(work: work, tracks: inPerson ? [.me] : [.me, .others])]
             : inPerson ? [mic] : [mic, sound]
         do {
             for c in captures { try c.start { [weak self] t, s, pcm in self?.take(t, s, pcm) } }
@@ -764,14 +769,28 @@ func readRecording(_ folder: URL, keys: KeyStore) -> [String: Any] {
 
 // MARK: - selftest (ORCH-3028)
 
-/// A microphone for the selftest: its format can be made unusable, and its tap can raise like AVFAudio does.
+/// A microphone for tests: its format can be made unusable, and its tap can raise like AVFAudio does. With
+/// `feeds` it also hands a 440 Hz tone to the tap, and `switchTo` is a device change in the middle of a recording
+/// (ORCH-3031): the engine stops, as the real one does, and tells its watcher.
 final class FakeMicEngine: MicEngine {
-    var avEngine: AVAudioEngine? { nil }
     let lock = NSLock()
     var formats: [AVAudioFormat]  // one per install; the last one stays
     var raise = false
     var taps = 0, halts = 0
-    init(_ formats: [AVAudioFormat]) { self.formats = formats }
+    let feeds: Bool
+    var changed: (() -> Void)?
+    var timer: DispatchSourceTimer?
+    var fed = 0.0  // seconds of tone handed out so far: the tone goes on in step across a switch
+    let feedQueue = DispatchQueue(label: "orch.companion.fake-mic")
+    init(_ formats: [AVAudioFormat], feeds: Bool = false) { self.formats = formats; self.feeds = feeds }
+    /// A fake device at `hz` (0: a device that is not there, as in the middle of a switch).
+    static func device(_ hz: Double) -> AVAudioFormat {
+        var zero = AudioStreamBasicDescription()
+        // AVAudioFormat refuses 0 Hz in its initializer; a stream description with 0 Hz is what a switch shows.
+        return (hz > 0 ? AVAudioFormat(standardFormatWithSampleRate: hz, channels: 1) : nil)
+            ?? AVAudioFormat(streamDescription: &zero) ?? AVAudioFormat()
+    }
+    func watch(_ changed: (() -> Void)?) { lock.lock(); self.changed = changed; lock.unlock() }
     var hardwareFormat: AVAudioFormat {
         lock.lock(); defer { lock.unlock() }
         return formats.count > 1 ? formats.removeFirst() : formats[0]
@@ -780,18 +799,41 @@ final class FakeMicEngine: MicEngine {
         if raise, let e = orchTry({ NSException(name: .invalidArgumentException, reason: "format mismatch").raise() }) {
             throw MicError.raised(e.name.rawValue)
         }
-        lock.lock(); taps += 1; lock.unlock()
+        lock.lock(); defer { lock.unlock() }
+        taps += 1
+        guard feeds else { return }
+        timer?.cancel()
+        let n = AVAudioFrameCount(format.sampleRate / 10)
+        let t = DispatchSource.makeTimerSource(queue: feedQueue)
+        t.schedule(deadline: .now(), repeating: .milliseconds(100))
+        t.setEventHandler { [weak self] in
+            guard let self, let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: n),
+                  let ch = buf.floatChannelData else { return }
+            buf.frameLength = n
+            for i in 0..<Int(n) { ch[0][i] = Float(0.25 * sin(2 * .pi * 440 * (self.fed + Double(i) / format.sampleRate))) }
+            self.fed += 0.1
+            block(buf, AVAudioTime(hostTime: mach_absolute_time()))
+        }
+        t.resume()
+        timer = t
     }
-    func halt() { lock.lock(); halts += 1; lock.unlock() }
+    func halt() { lock.lock(); halts += 1; timer?.cancel(); timer = nil; lock.unlock() }
+    /// The person switches the microphone: the device is now `hz` (0: gone).
+    func switchTo(_ hz: Double) {
+        lock.lock()
+        formats = [FakeMicEngine.device(hz)]
+        timer?.cancel(); timer = nil
+        let tell = changed
+        lock.unlock()
+        tell?()
+    }
 }
 
 func recordSelftest() -> Int {
     var failed = 0
     func check(_ ok: Bool, _ what: String) { if ok { print("ok   \(what)") } else { failed += 1; print("FAIL \(what)") } }
     let good = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
-    // AVAudioFormat refuses 0 Hz in its initializer; a stream description with 0 Hz is what a switch shows.
-    var zero = AudioStreamBasicDescription()
-    let bad = AVAudioFormat(streamDescription: &zero) ?? AVAudioFormat()
+    let bad = FakeMicEngine.device(0)
     check(!micFormatUsable(bad) && micFormatUsable(good), "a 0 Hz or channel-less microphone format is not used")
 
     func run(_ fake: FakeMicEngine, change: Bool = true) -> (String?, MicCapture) {
@@ -838,6 +880,8 @@ func recordSelftest() -> Int {
     Thread.sleep(forTimeInterval: 0.4)
     q4.sync {}
     check(why4 == nil && stopping.taps == 1, "a stopped recording does not start the microphone again")
+
+    failed += micSwitchSelftest()
 
     // A recording left open by a crash is closed as stopped on the next start; others stay as they are.
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("orch-companion-selftest-\(UUID().uuidString)")
@@ -897,5 +941,73 @@ func recordSelftest() -> Int {
     check(gone == [elsewhere] && closeLeftOpen(home: home, keys: keys, ids: gone) == [elsewhere]
           && info(elsewhereDir)["state"] as? String == "stopped" && info(currentDir)["state"] as? String == "recording",
           "once that orch Companion is gone its recording is closed; the one made here stays")
+    return failed
+}
+
+/// ORCH-3031: the microphone is switched in the middle of a whole recording (fake device, real MicCapture and
+/// Recording). It goes on with the new device, or it ends by itself with both tracks ended and the part so far
+/// readable; it is never left as "recording".
+func micSwitchSelftest() -> Int {
+    var failed = 0
+    func check(_ ok: Bool, _ what: String) { if ok { print("ok   \(what)") } else { failed += 1; print("FAIL \(what)") } }
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("orch-companion-selftest-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: home) }
+    let keys = FileKeyStore(dir: home.appendingPathComponent("keys"))
+    func info(_ r: Recording) -> [String: Any] {
+        (try? Data(contentsOf: r.folder.appendingPathComponent("info.json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+    }
+    /// A recording on a fake 48 kHz microphone; `stopped` gets the reason when it ends.
+    func record(_ mic: FakeMicEngine, _ stopped: DispatchSemaphore, _ why: @escaping (String) -> Void) -> Recording? {
+        let r = try? Recording(home: home, keys: keys, app: "Teams", bundles: [], consentAt: Date(), fake: false,
+                               fakeMic: mic) { w in why(w); stopped.signal() }
+        (r?.captures.first as? MicCapture)?.retryDelay = 0.02
+        return r
+    }
+    func meSeconds(_ r: Recording) -> Double { r.work.sync { Double(r.writers[.me]?.samples ?? 0) / sampleRate } }
+    func wait(_ seconds: Double, _ ok: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { if ok() { return true }; Thread.sleep(forTimeInterval: 0.02) }
+        return ok()
+    }
+
+    // 1. Another microphone (48 kHz -> 44.1 kHz): the same recording goes on with it.
+    let mic1 = FakeMicEngine([FakeMicEngine.device(48000)], feeds: true)
+    let end1 = DispatchSemaphore(value: 0)
+    var why1: String?
+    guard let r1 = record(mic1, end1, { why1 = $0 }) else { print("FAIL a recording on the fake microphone starts"); return 1 }
+    check(wait(2) { meSeconds(r1) >= 0.2 }, "the fake microphone is recorded")
+    mic1.switchTo(44100)
+    let atSwitch = meSeconds(r1)
+    check(wait(2) { meSeconds(r1) >= atSwitch + 0.3 } && mic1.taps == 2 && why1 == nil && !r1.isClosing
+          && info(r1)["state"] as? String == "recording", "after a switch to another microphone the recording goes on")
+    r1.stopAndWait(why: "the call ended")
+    let read1 = readRecording(r1.folder, keys: keys)["me"] as? [String: Any] ?? [:]
+    check(read1["state"] as? String == "complete" && (read1["hz"] as? Double).map { abs($0 - 440) < 30 } == true
+          && info(r1)["state"] as? String == "done", "both microphones are in one complete track")
+
+    // 2. The new microphone never works (0 Hz), or the audio engine raises: the recording ends by itself, cleanly.
+    for (raises, what) in [(false, "a microphone that is gone after the switch"), (true, "an exception at the switch")] {
+        let mic = FakeMicEngine([FakeMicEngine.device(48000)], feeds: true)
+        let end = DispatchSemaphore(value: 0)
+        var why: String?
+        guard let r = record(mic, end, { why = $0 }) else { failed += 1; print("FAIL \(what): starts"); continue }
+        _ = wait(2) { meSeconds(r) >= 0.3 }
+        mic.raise = raises
+        mic.switchTo(raises ? 44100 : 0)
+        let ended = end.wait(timeout: .now() + 3) == .success
+        let i = info(r), tracks = readRecording(r.folder, keys: keys)
+        let me = tracks["me"] as? [String: Any] ?? [:], others = tracks["others"] as? [String: Any] ?? [:]
+        check(ended && why == "the microphone could not be recorded" && i["state"] as? String == "stopped"
+              && i["why"] as? String == why && i["ended"] is String, "\(what) ends the recording, it is not left open")
+        check(me["state"] as? String == "complete" && others["state"] as? String == "complete"
+              && (me["seconds"] as? Double ?? 0) >= 0.3 && i["seconds"] as? Double == me["seconds"] as? Double
+              && leftOpenRecordings(home: home).isEmpty, "\(what): the part so far is saved in two ended tracks")
+        let before = mic.taps
+        mic.raise = false
+        mic.switchTo(48000)  // a later change must not start the microphone of an ended recording again
+        Thread.sleep(forTimeInterval: 0.2)
+        check(mic.taps == before, "\(what): a later change does not start the microphone again")
+    }
     return failed
 }

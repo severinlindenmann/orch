@@ -74,6 +74,12 @@ app's sound (track "others", a Core Audio process tap on the call app only) as 1
 the Keychain; format at the top of `record.swift`). The menu offers "Stop recording"; the icon is a red dot while
 it records. Audio callbacks only copy samples; a slow disk or a write error stops the recording visibly.
 `--read-recording <folder>` checks and reads a recording back (complete, cut off or broken).
+When the microphone changes during a recording (another input, a headset going into call mode) the same recording
+goes on with the new one; when the new one cannot be used after a few tries the recording ends by itself as
+`stopped` ("the microphone could not be recorded"), both tracks are ended and the part so far gets its transcript.
+It is never left as `recording`; one a crash left open is closed on the next start. Tests: `--fake-mic` with
+`--headless` records the real microphone path on a fake device, and `<seconds> mic <hz>` lines in the
+`--fake-input` file switch it (0: gone).
 
 Step 5 job: install and stay current. The first start opens a window that explains the two Mac permissions in plain
 words before the Mac asks (Microphone; Screen & System Audio Recording, of which it takes only the call app's
