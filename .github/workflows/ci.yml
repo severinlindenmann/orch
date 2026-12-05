@@ -97,7 +97,7 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - id: f
         if: github.event_name != 'schedule'
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad  # v3.0.4
         with:
           base: ${{ steps.base.outputs.sha }}
           filters: |
