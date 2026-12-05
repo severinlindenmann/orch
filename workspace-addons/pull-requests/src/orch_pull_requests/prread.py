@@ -1,8 +1,9 @@
 """Read pull requests from GitHub with the person's own `gh` (read-only: one GraphQL query per repository).
 
 One call answers the repository's open pull requests (newest first, up to OPEN_MAX) with their checks and merge
-state, plus the linked pull requests by number (aliased into the same query, the newest LINKED_MAX). Nothing
-is ever written to GitHub here, so the hourly write limit (orch.ghlimit) is not touched.
+state, plus the linked pull requests by number (aliased into the same query, the newest LINKED_MAX), plus whether
+this login may change the repository (its own project, not one a ticket only names). Nothing is ever written to
+GitHub here, so the hourly write limit (orch.ghlimit) is not touched.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from . import prstate
 OPEN_MAX = 50
 LINKED_MAX = 40  # linked pull requests looked up by number in one query
 TIMEOUT = 30
+OWN = ("ADMIN", "MAINTAIN", "WRITE")  # GitHub's viewerPermission of a repository this login works in
 REPO_RE = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 NO_GH = "GitHub isn't set up on this computer: install gh and run gh auth login once."
 NOT_SIGNED_IN = "GitHub isn't signed in on this computer: run gh auth login once."
@@ -38,7 +40,7 @@ class GhError(Exception):
 def query(numbers: list[int]) -> str:
     linked = " ".join(f"p{n}: pullRequest(number: {n}) {{ {FIELDS} }}" for n in numbers[:LINKED_MAX])
     return (
-        "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { "
+        "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { viewerPermission "
         f"open: pullRequests(states: OPEN, first: {OPEN_MAX}, orderBy: {{field: UPDATED_AT, direction: DESC}}) "
         f"{{ nodes {{ {FIELDS} }} }} {linked} }} }}"
     )
@@ -77,7 +79,10 @@ def _why(stderr: str) -> str:
 
 
 def fetch(repo: str, numbers: list[int] | None = None, run=_gh) -> dict:
-    """{"open": [row], "linked": {number: row}} for one repository. Raises GhError."""
+    """{"open": [row], "linked": {number: row}, "own": bool} for one repository. Raises GhError.
+
+    "own" is true when this login may change the repository: its open pull requests belong on the page. Another
+    project's repository (read only for this login) shows only the pull requests a ticket links (ORCH-2633)."""
     if not REPO_RE.fullmatch(repo or ""):
         raise GhError("That is not a GitHub repository name.")
     owner, name = repo.split("/", 1)
@@ -100,4 +105,5 @@ def fetch(repo: str, numbers: list[int] | None = None, run=_gh) -> dict:
         r = prstate.row(repo, repo_data.get(f"p{n}"))
         if r is not None:
             linked[n] = r
-    return {"open": [r for r in rows if r is not None], "linked": linked}
+    own = repo_data.get("viewerPermission") in OWN
+    return {"open": [r for r in rows if r is not None], "linked": linked, "own": own}

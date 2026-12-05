@@ -117,6 +117,7 @@ def test_gh_fetch_reads_one_query(monkeypatch):
         body = {
             "data": {
                 "repository": {
+                    "viewerPermission": "WRITE",
                     "open": {"nodes": [gql_pr(5)]},
                     "p3": gql_pr(3, state="MERGED"),
                 }
@@ -129,6 +130,14 @@ def test_gh_fetch_reads_one_query(monkeypatch):
     (args,) = seen
     assert args[:2] == ["api", "graphql"] and "p3: pullRequest(number: 3)" in args[3]
     assert "mutation" not in " ".join(args)  # read-only
+    # ORCH-2633: the same call says whether this login may change the repository (its own, not another project's)
+    assert got["own"] is True and "viewerPermission" in args[3]
+
+    def read_only(args):
+        body = {"data": {"repository": {"viewerPermission": "READ", "open": {"nodes": [gql_pr(5)]}}}}
+        return subprocess.CompletedProcess(args, 0, json.dumps(body), "")
+
+    assert gh.fetch("acme/app", run=read_only)["own"] is False
 
 
 def test_gh_fetch_errors_are_plain():
@@ -196,3 +205,41 @@ def test_queue_verdict_found_when_the_link_spells_the_repository_in_capitals(prw
     poll.read(prws, {"Acme/App": [1]}, data, got)
     (r,) = data["prs"].values()
     assert r["status"] == "checks failed"
+
+
+OTHER = "https://github.com/else/tool"
+
+
+def other_pr(n, **kw):
+    return {**gql_pr(n, **kw), "url": f"{OTHER}/pull/{n}"}
+
+
+def test_another_projects_repository_keeps_only_linked_pull_requests(prws):
+    """ORCH-2633: a ticket names another project's repository (and links one of its pull requests). Its other open
+    pull requests are not kept; this workspace's own repository keeps every open one."""
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    add_ticket(prws, "t_aaaaa2", [{"url": OTHER}, {"url": f"{OTHER}/pull/3"}])
+    fake = FakeGitHub(
+        {"acme/app": [gql_pr(1), gql_pr(2)], "else/tool": [other_pr(n) for n in (3, 4, 5, 6)]},
+        others=["else/tool"],
+    )
+    poll.once(prws, fetch=fake)
+    data = poll.load(prws)
+    assert sorted(data["prs"]) == [PR.format(1), PR.format(2), f"{OTHER}/pull/3"]
+    assert data["repos"]["acme/app"]["open"] == [1, 2] and data["repos"]["acme/app"]["own"] is True
+    assert data["repos"]["else/tool"]["open"] == [3] and data["repos"]["else/tool"]["own"] is False
+
+
+def test_a_repository_no_open_ticket_names_is_forgotten(prws):
+    """ORCH-2633: the ticket that named a repository is done: the repository is no longer read, so the open pull
+    requests kept from its last read leave too (they showed for days as if still open)."""
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    add_ticket(prws, "t_aaaaa2", [{"url": "https://github.com/acme/site"}])
+    site = {**gql_pr(9), "url": "https://github.com/acme/site/pull/9"}
+    fake = FakeGitHub({"acme/app": [gql_pr(1)], "acme/site": [site]})
+    poll.once(prws, fetch=fake)
+    assert "acme/site" in poll.load(prws)["repos"] and len(poll.load(prws)["prs"]) == 2
+    add_ticket(prws, "t_aaaaa2", [{"url": "https://github.com/acme/site"}], status="done")
+    poll.once(prws, fetch=fake)
+    data = poll.load(prws)
+    assert list(data["repos"]) == ["acme/app"] and sorted(data["prs"]) == [PR.format(1)]

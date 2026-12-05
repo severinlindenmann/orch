@@ -3,8 +3,9 @@ per repository), keep what was seen in .orch/addons/pull-requests/prs.json, and 
 shows changed. Tickets change only through the core (`orch pull-requests act refresh -- <ticket>`), never here.
 
 prs.json: {"schema": "orch.pull-requests-prs/1", "polled_at", "repos": {"<owner/name>": {"polled_at", "error"?,
-"open": [<number>]}}, "prs": {"<url>": <row>}, "linked": {"<url>": {"id", "key"}}} (rows from prstate.row;
+"own", "open": [<number>]}}, "prs": {"<url>": <row>}, "linked": {"<url>": {"id", "key"}}} (rows from prstate.row;
 linked: the ticket that links each pull request in prs, written by the job's pass).
+own: this login may change the repository; of another project's repository only linked pull requests are kept.
 """
 
 from __future__ import annotations
@@ -214,8 +215,12 @@ def read(root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch) -> 
             continue
         rec.pop("error", None)
         rec["polled_at"] = stamp
-        rec["open"] = [r["number"] for r in got["open"]]
-        fresh = {r["url"]: r for r in [*got["open"], *got["linked"].values()]}
+        # another project's repository (a ticket names it, this login cannot change it): only the pull requests a
+        # ticket links are kept, never its whole open list (100 rows of other projects, ORCH-2633)
+        rec["own"] = bool(got.get("own", True))
+        shown = got["open"] if rec["own"] else [r for r in got["linked"].values() if r.get("state") == "OPEN"]
+        rec["open"] = [r["number"] for r in shown]
+        fresh = {r["url"]: r for r in [*shown, *got["linked"].values()]}
         for url, r in fresh.items():
             data["prs"][url] = settled(data["prs"].get(url), r)
         # a pull request kept as open that GitHub did not answer about now (no longer open, or left out of the
@@ -346,12 +351,23 @@ def apply(root: Path, ts: list[dict], data: dict) -> list[str]:
     return done
 
 
+def forget(data: dict, want: dict[str, list[int]]) -> None:
+    """A repository no open ticket names any more is no longer read: drop it and the open pull requests kept from
+    its last read, so the page never shows them as today's truth (ORCH-2633)."""
+    for repo in [r for r in data["repos"] if r not in want]:
+        del data["repos"][repo]
+        for url, r in list(data["prs"].items()):
+            if r.get("repo") == repo and r.get("state") == "OPEN":
+                del data["prs"][url]
+
+
 def once(root: Path, fetch=gh.fetch) -> dict:
     """One pass of the background job: {"repos", "prs", "refreshed", "errors"}."""
     ts = tickets(root)
     data = load(root)
     want = plan(ts)
     read(root, want, data, fetch)
+    forget(data, want)
     linked = ticket_of(ts)
     for url, r in list(data["prs"].items()):  # a finished pull request no ticket links any more: forget it
         if r.get("state") != "OPEN" and url not in linked:

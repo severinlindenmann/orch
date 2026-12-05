@@ -477,3 +477,21 @@ def test_a_red_pull_request_no_ticket_links_is_not_needs_you(prws):
     (table,) = [b for b in v["blocks"] if b.get("title") == "Open pull requests"]
     other = next(r for r in table["rows"] if r["cells"]["num"] == "#7")
     assert other["cells"]["state"] == "Checks failed" and "make a ticket" in other["cells"]["why"]
+
+
+def test_another_projects_open_pull_requests_are_not_on_the_page(prws):
+    """ORCH-2633: the page listed 100 open pull requests of other projects (a ticket only named their repository).
+    It lists the pull requests a ticket links and the open ones of this workspace's own repositories."""
+    other = "https://github.com/else/tool"
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    add_ticket(prws, "t_aaaaa2", [{"url": other}, {"url": other + "/pull/3"}])
+    theirs = [{**gql_pr(n, title=f"Their change {n}"), "url": f"{other}/pull/{n}"} for n in range(3, 40)]
+    fake = FakeGitHub({"acme/app": [gql_pr(1), gql_pr(7)], "else/tool": theirs}, others=["else/tool"])
+    poll.once(prws, fetch=fake)
+    v = valid(view.build(prws, running=True, queue_alive=True))
+    (table,) = [b for b in v["blocks"] if b.get("title") == "Open pull requests"]
+    shown = sorted(r["links"]["num"] for r in table["rows"])
+    assert shown == [PR.format(1), PR.format(7), other + "/pull/3"]
+    assert table["meta"] == "3 open · 2 repositories"
+    linked = next(r for r in table["rows"] if r["links"]["num"] == other + "/pull/3")
+    assert linked["cells"]["ticket"] == "DM-2"
