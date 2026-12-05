@@ -24,7 +24,9 @@ of the two counts (ORCH-2289): a busy runner is not a slow orch, and a slow orch
 --against (the merge queue, ORCH-1609, R8.3): the owner's limits are only shown, never fail the run. It fails only
 when a row is more than 30% slower or costlier than develop's numbers (the out/limits.json of develop's newest perf
 run) and by more than a small noise floor, or when a page develop loads fails here. No develop numbers: it says so
-and passes.
+and passes. --also <file> (several times, ORCH-3112) adds the numbers of develop's runs before it: each row is then
+compared with the slowest of them. develop's own numbers differ up to 2x from one run to the next on GitHub's
+machines, and one fast develop run made a group look 36% slower on Search (4 Dec, green on the second try).
 """
 
 from __future__ import annotations
@@ -208,15 +210,51 @@ def dash_pages(ws: Path, orch: str, idle: int, out: Path) -> dict:
     return got
 
 
-def _develop(path: str | None) -> dict | None:
-    """develop's numbers for --against, or None (not asked for, or no readable file)."""
+def _develop(path: str | None, also: list[str] | tuple[str, ...] = ()) -> dict | None:
+    """develop's numbers for --against, or None (not asked for, or no readable file). With `also` (older develop
+    runs; an unreadable one is left out) every row holds the slowest number of them all, see slowest_of()."""
     if path is None:
         return None
-    try:
-        got = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return got if isinstance(got, dict) else None
+    got = []
+    for one in (path, *also):
+        try:
+            d = json.loads(Path(one).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = None
+        if isinstance(d, dict):
+            got.append(d)
+        elif one is path:
+            return None
+    return slowest_of(got)
+
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def slowest_of(develops: list[dict]) -> dict:
+    """The newest develop run's numbers (the first), each row raised to the slowest of the runs after it
+    (ORCH-3112): what develop is known to take on these machines. The rows are the newest run's: a row only an
+    older run has is not added, and a row that fails in the newest run stays failed."""
+    first = develops[0]
+    cmds = dict(first.get("commands") or {})
+    dash = first.get("dash")
+    rows = [dict(r) for r in (dash or {}).get("rows", [])]
+    for d in develops[1:]:
+        for k, v in (d.get("commands") or {}).items():
+            if _num(v) and _num(cmds.get(k)):
+                cmds[k] = max(cmds[k], v)
+        older = {r.get("page"): r for r in (d.get("dash") or {}).get("rows", [])}
+        for r in rows:
+            o = older.get(r["page"])
+            if o is None:
+                continue
+            if _idle(r):
+                if _num(o.get("enc")) and _num(r.get("enc")):
+                    r["enc"] = max(r["enc"], o["enc"])
+            elif _num(r.get("ms")) and not r.get("err") and _num(o.get("ms")) and not o.get("err"):
+                r["ms"] = max(r["ms"], o["ms"])
+    return {**first, "commands": cmds, "dash": {**dash, "rows": rows} if isinstance(dash, dict) else dash}
 
 
 def _shown(v: float | None, unit: str) -> str:
@@ -253,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip", default="", help="dash: commands only")
     ap.add_argument("--tickets", type=int, default=None, help="another size for a local try (CI: the limits file)")
     ap.add_argument("--against", default=None, help="develop's out/limits.json: fail only on a >30%% regression")
+    ap.add_argument("--also", action="append", default=[], help="the same file of a develop run before it")
     a = ap.parse_args(argv)
     if os.environ.get("ORCH_HOME_STRICT") != "1":
         raise SystemExit("Run it in a throwaway home: ORCH_HOME=<throwaway folder>, ORCH_HOME_STRICT=1.")
@@ -274,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
         turn_on(ws, orch)
         cmds = commands(ws, orch, py, list(lim["command_seconds"]), out / "commands.json")
         dash = None if "dash" in a.skip else dash_pages(ws, orch, a.idle, out / "dash.json")
-        develop = _develop(a.against)
+        develop = _develop(a.against, a.also)
         if a.against is None:
             missed = check(lim, cmds, dash)[1]
         else:
@@ -290,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
     text = f"### orch at {lim['tickets']:,} tickets\n\n" + "\n".join(lines) + "\n"
     (out / "limits.json").write_text(json.dumps({"commands": cmds, "dash": dash, "too_slow": bad}, indent=1) + "\n")
     if a.against is not None:
-        return against_develop(Path(a.against), cmds, dash, text, bad)
+        return against_develop(Path(a.against), cmds, dash, text, bad, a.also)
     print(text)
     summarize(text + ("\n**Too slow:**\n" + "\n".join(f"- {b}" for b in bad) + "\n" if bad else ""))
     if bad:
@@ -306,12 +345,18 @@ def summarize(text: str) -> None:
             f.write(text)
 
 
-def against_develop(path: Path, cmds: dict[str, float], dash: dict | None, limits_text: str, over: list[str]) -> int:
+def against_develop(
+    path: Path,
+    cmds: dict[str, float],
+    dash: dict | None,
+    limits_text: str,
+    over: list[str],
+    also: list[str] | tuple[str, ...] = (),
+) -> int:
     """The merge queue's verdict (R8.3): only a >30% regression against develop fails; the limits are information."""
     info = limits_text + (f"\n{len(over)} over the owner's limit (shown only, R8.3).\n" if over else "")
-    try:
-        develop = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    develop = _develop(str(path), also)
+    if develop is None:
         text = "No develop numbers to compare with (no finished nightly perf run): nothing to fail on.\n\n" + info
         print(text)
         summarize(text)
@@ -319,6 +364,8 @@ def against_develop(path: Path, cmds: dict[str, float], dash: dict | None, limit
     lines, bad = regressions(cmds, dash, develop)
     head = f"### Against develop (fails on more than {round((REGRESSION - 1) * 100)}% slower)\n\n"
     text = head + "\n".join(lines) + "\n"
+    if also:
+        text += "\ndevelop: the slowest number of its newest perf runs (up to " + str(1 + len(also)) + ").\n"
     if bad:
         text += "\n**Slower than develop:**\n" + "\n".join(f"- {b}" for b in bad) + "\n"
     print(text + "\n" + info)

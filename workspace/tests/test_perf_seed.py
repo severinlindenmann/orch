@@ -369,6 +369,40 @@ def test_against_develop_fails_only_on_more_than_30_percent_slower():
     assert "| orch ticket list | 0.85 s | 0.60 s | +42% |" in lines
 
 
+def test_against_develop_takes_the_slowest_of_develops_newest_runs(tmp_path, capsys):
+    """ORCH-3112: develop's own numbers differ up to 2x between runs on GitHub's machines. On 4 Dec one fast
+    develop run (Search 0.67 s) made a group with 0.90 s look 36% slower; the runs before it were slower."""
+    mod = _limits_module()
+
+    def run(name, search, needs, idle=9000, **more):
+        rows = [{"page": "Search", "ms": search, **more}, {"page": "Idle Home 60 s", "ms": None, "enc": idle}]
+        (tmp_path / name).write_text(json.dumps({"commands": {"needs": needs}, "dash": {"rows": rows}}))
+        return str(tmp_path / name)
+
+    newest = run("a.json", 670, 1.0)
+    also = [run("b.json", 720, 0.8, idle=50_000), run("c.json", 770, 1.2), str(tmp_path / "gone.json")]
+    here = {"rows": [{"page": "Search", "ms": 900}, {"page": "Idle Home 60 s", "ms": None, "enc": 60_000}]}
+    # against the newest run alone: red, as on 4 Dec
+    assert mod.against_develop(Path(newest), {"needs": 1.5}, here, "table\n", []) == 1
+    capsys.readouterr()
+    assert mod.against_develop(Path(newest), {"needs": 1.5}, here, "table\n", [], also) == 0
+    out = capsys.readouterr().out
+    assert "| Search | 0.90 s | 0.77 s | +17% |" in out and "| orch needs | 1.50 s | 1.20 s | +25% |" in out
+    assert "the slowest number of its newest perf runs" in out
+    # a real slowdown is still red: slower than every one of them by more than 30%
+    slow = {"rows": [{"page": "Search", "ms": 1100}]}
+    assert mod.against_develop(Path(newest), {"needs": 1.0}, slow, "table\n", [], also) == 1
+    assert "Search: 1.10 s, +43% against develop (0.77 s)" in capsys.readouterr().out
+    # a page that fails in develop's newest run stays failed, whatever the runs before it had
+    failed = run("f.json", None, 1.0, err="Timeout")
+    got = mod.slowest_of([json.loads(Path(x).read_text()) for x in (failed, newest)])
+    assert got["dash"]["rows"][0]["ms"] is None and got["commands"] == {"needs": 1.0}
+    # no newest numbers: nothing to compare with, the older ones alone decide nothing
+    assert mod.against_develop(tmp_path / "missing.json", {"needs": 9.0}, None, "table\n", [], also) == 0
+    wf = (SEED.parents[2] / ".github" / "workflows" / "perf.yml").read_text(encoding="utf-8")
+    assert '--also "$f"' in wf and '[ "$n" -ge 3 ] && break' in wf
+
+
 def test_against_develop_without_develop_numbers_passes(tmp_path, capsys):
     mod = _limits_module()
     over = ["needs too slow"]

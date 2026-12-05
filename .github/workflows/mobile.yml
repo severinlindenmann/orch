@@ -144,7 +144,20 @@ jobs:
           LOCK=""; [ -n "${ORCH_MAC_RUNNER:-}" ] && LOCK="bash ../scripts/mac-runner/lock.sh run xcode ci-$GITHUB_RUN_ID --"
           XB=(-scheme OrchMobile -destination "platform=iOS Simulator,name=$SIM_NAME" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual)
           red() { grep -E ":[0-9]+:[0-9]+: error:|error: " xcb.log | sort -u | head -60; tail -60 xcb.log; exit 1; }
-          $LOCK xcodebuild build-for-testing "${XB[@]}" > xcb.log 2>&1 || red
+          build() { $LOCK xcodebuild build-for-testing "${XB[@]}" > xcb.log 2>&1; }
+          # ORCH-3112: on GitHub's Mac xcodebuild sometimes does not find the iPhone that simctl just listed and
+          # started ("Unable to find a device matching the provided destination specifier" after 4 minutes, 4 Dec,
+          # run 47427490741; the whole job was green on its second try): the simulator service was not ready yet.
+          # One more try, only for that answer; every other red build is red at once.
+          if ! build; then
+            grep -q "Unable to find a device matching the provided destination specifier" xcb.log || red
+            echo "xcodebuild did not find \"$SIM_NAME\" (the simulator service was not ready): one more try"
+            cp xcb.log xcb-first.log
+            xcrun simctl list devices available | grep -F "$SIM_NAME" || true
+            xcrun simctl boot "$SIM_NAME" 2>/dev/null || true
+            sleep 20
+            build || red
+          fi
           # ORCH-2572: the tests start when the simulator's first start is over: the load of the last minute is low, or
           # clearly under the last five minutes' (it is falling). At most 8 minutes, then the tests run anyway.
           for n in $(seq 0 48); do
