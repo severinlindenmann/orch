@@ -200,3 +200,17 @@ def test_a_huge_item_count_in_a_heic_is_no_proof_and_quick():
     t = time.monotonic()
     assert picturedata.label_view(bytes(data)) is None
     assert time.monotonic() - t < 1
+
+
+def test_a_heic_item_table_with_empty_fields_is_no_proof_and_quick():
+    """Field sizes of 0 keep the walk on the same byte: the extent count over all items is capped."""
+    import time
+
+    data = bytearray(shot("shot.heic"))
+    at = data.index(b"iloc") + 4
+    width = 4 if data[at] == 2 else 2
+    data[at + 4 : at + 6] = b"\x00\x00"  # offset, length, base offset and index sizes 0
+    data[at + 6 : at + 6 + width] = (picturedata.MAX_PARTS).to_bytes(width, "big")
+    t = time.monotonic()
+    assert picturedata.label_view(bytes(data)) is None
+    assert time.monotonic() - t < 1

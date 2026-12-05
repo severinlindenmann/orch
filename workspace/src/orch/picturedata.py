@@ -272,6 +272,7 @@ def _locations(data: bytes, a: int, z: int) -> dict[int, list[tuple[int, int]]]:
     if count > MAX_PARTS:
         raise _Bad("iloc count")
     out = {}
+    total = 0  # extents over all items
 
     def num(n: int) -> int:
         nonlocal p
@@ -280,14 +281,17 @@ def _locations(data: bytes, a: int, z: int) -> dict[int, list[tuple[int, int]]]:
         return v
 
     for _ in range(count):
+        if p > z:
+            raise _Bad("iloc")
         item = num(count_n)
         method = num(2) & 15 if version else 0
         num(2)  # data reference index
         base = num(base_n)
         extents = []
-        if p > z:
-            raise _Bad("iloc")
         for _ in range(num(2)):
+            total += 1
+            if p > z or total > MAX_PARTS:
+                raise _Bad("iloc")  # bounded work, whatever the counts and field sizes say
             num(idx_n)
             off, size = num(off_n), num(len_n)
             extents.append((base + off, size))
