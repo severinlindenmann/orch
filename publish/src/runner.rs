@@ -935,6 +935,9 @@ fn make_cmd_env(
             "PrivateTmp=yes".into(),
             "NoNewPrivileges=yes".into(),
             "MemoryMax=256M".into(),
+            // ORCH-3189: an app that ignores SIGTERM is killed after 5 s (like `docker stop -t 5`), not
+            // after systemd's default of 90 s, which held `orch publish stop` past its time limit
+            format!("TimeoutStopSec={STOP_GRACE_SECS}"),
             format!("WorkingDirectory={}", dir.display()),
             // other apps and the server's own data stay invisible; only this app's dirs are bound back in
             format!("TemporaryFileSystem={}:ro", apps.display()),
@@ -1143,16 +1146,14 @@ impl Runner {
     pub async fn stop_taken(&self, Taken(mut p): Taken) {
         self.stop_wait().await;
         if sandboxed() {
-            let _ = Command::new("systemctl")
-                .args(["stop", &p.unit])
-                .output()
-                .await;
+            stop_unit(&p.unit).await;
         }
         if container_mode() {
-            let _ = Command::from(docker_std())
-                .args(["stop", "-t", "5", &p.unit])
-                .output()
-                .await;
+            let mut stop = Command::from(docker_std());
+            stop.args(["stop", "-t", &STOP_GRACE_SECS.to_string(), &p.unit]);
+            let mut kill = Command::from(docker_std());
+            kill.args(["kill", &p.unit]);
+            stop_or_kill(stop, kill, STOP_LIMIT).await;
         }
         let _ = p.child.kill().await;
     }
@@ -1204,12 +1205,31 @@ impl Runner {
     }
 }
 
+/// Seconds an app gets to end on SIGTERM before it is killed (systemd unit and container alike).
+const STOP_GRACE_SECS: u64 = 5;
+/// Hard limit for one stop command (ORCH-3189): a stop that hangs longer (an engine or systemd that does
+/// not answer) is followed by a kill, so `orch publish stop` answers well within its time limit.
+const STOP_LIMIT: Duration = Duration::from_secs(STOP_GRACE_SECS + 10);
+
+/// Runs `stop`; when it has not finished within `limit`, it is dropped (its process killed) and `kill` runs.
+/// Returns true when `stop` finished in time.
+async fn stop_or_kill(mut stop: Command, mut kill: Command, limit: Duration) -> bool {
+    stop.kill_on_drop(true).stdin(Stdio::null());
+    if tokio::time::timeout(limit, stop.output()).await.is_ok() {
+        return true;
+    }
+    kill.kill_on_drop(true).stdin(Stdio::null());
+    let _ = tokio::time::timeout(limit, kill.output()).await;
+    false
+}
+
 async fn stop_unit(unit: &str) {
     if sandboxed() {
-        let _ = Command::new("systemctl")
-            .args(["stop", unit])
-            .output()
-            .await;
+        let mut stop = Command::new("systemctl");
+        stop.args(["stop", unit]);
+        let mut kill = Command::new("systemctl");
+        kill.args(["kill", "--signal=SIGKILL", unit]);
+        stop_or_kill(stop, kill, STOP_LIMIT).await;
     }
 }
 
@@ -1301,6 +1321,34 @@ pub async fn run_step(cmd: &str, dir: &Path, ctx: &StepCtx<'_>) -> (bool, String
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_hanging_stop_is_cut_off_and_followed_by_a_kill() {
+        // ORCH-3189: a stop command that does not end (systemd waiting 90 s on an app that ignores SIGTERM)
+        // must not hold the stop request: after the limit the kill command runs
+        let d = std::env::temp_dir().join(format!("orch-stopkill-{}", crate::util::rand_id(6)));
+        std::fs::create_dir_all(&d).unwrap();
+        let mark = d.join("killed");
+        let mut stop = Command::new("sleep");
+        stop.arg("30");
+        let mut kill = Command::new("touch");
+        kill.arg(&mark);
+        let t = std::time::Instant::now();
+        assert!(!stop_or_kill(stop, kill, Duration::from_millis(300)).await);
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "took {:?}",
+            t.elapsed()
+        );
+        assert!(mark.exists(), "the kill ran");
+        // a stop that ends in time: no kill
+        let _ = std::fs::remove_file(&mark);
+        let mut kill = Command::new("touch");
+        kill.arg(&mark);
+        assert!(stop_or_kill(Command::new("true"), kill, Duration::from_secs(5)).await);
+        assert!(!mark.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_new_version_gets_its_own_unit_and_live_units_are_never_leftovers() {
         let old = unit_name("demo", 9100);
@@ -1385,6 +1433,7 @@ mod tests {
             "NoNewPrivileges=yes",
             "MemoryMax=256M",
             "RuntimeMaxSec=60",
+            "TimeoutStopSec=5",
         ] {
             assert!(args.iter().any(|a| a == want), "missing {want}");
         }
