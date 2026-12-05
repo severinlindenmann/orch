@@ -133,7 +133,8 @@ def test_flow_style_and_quoted_lines_are_read_too(tmp_path):
     found = write_jobs(jobs)
     assert [j.split(":")[0].strip() for j in found] == ["flow", "quoted", "one-line"]
     assert [not_fixed(j, also_github=False) for j in found] == [["c/d@main"], ["e/f@main"], ["g/h@main"]]
-    assert len(write_jobs(jobs.replace("permissions:\n  contents: read", "permissions: {contents: write}", 1))) == 4
+    all_write = jobs.replace("permissions:\n  contents: read", "permissions: {contents: write}", 1)
+    assert len(write_jobs(all_write)) == 4
 
 
 @pytest.mark.parametrize("name", RELEASES)

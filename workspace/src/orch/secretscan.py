@@ -584,6 +584,11 @@ def code_fence_lines(lines: list[str]) -> set[int]:
     return inside
 
 
+_REF_CHAIN = re.compile(r"(?:(?:" + _REF.pattern + r")[-_/.:@]?+){2,}+")
+# a quote, then a word right after it ('s is not one)
+_GLUED = re.compile(r"[\"'`](?!s(?![A-Za-z0-9]))[A-Za-z0-9]")
+
+
 def _quoted(v: str) -> tuple[str, str] | None:
     """(content, after) of a value that starts with a quoted text, else None."""
     m = _QUOTED.match(v)
@@ -615,6 +620,10 @@ def _names_a_value(v: str) -> bool:
             return True
         default = (r.group(3) or "").strip()
         return _test_default(default) or not _value_shape(default)
+    if _REF_CHAIN.fullmatch(v) is not None:
+        # only references with a mark between them and no letter or digit of its own: "{prefix}-{id}",
+        # ${HOST}:${PORT} (ORCH-3140); each one is judged as it would be alone (<s3cr3t99>, ${X:-hunter2})
+        return all(_names_a_value(m.group(0)) for m in _REF.finditer(v))
     if (h := _HEADER_LABEL.match(v)) is not None:  # "Authorization: Bearer $API_TOKEN" in a string
         return _names_a_value(v[h.end() :])
     if (a := _AUTH_SCHEME.match(v)) is not None:  # "Bearer ", "Bearer ${API_TOKEN}", Reader <token>
@@ -641,6 +650,8 @@ def _value_shape(value: str) -> bool:
     if _NESTED_KEY.match(v):
         return False
     r = _REF.match(v)
+    if r is not None and v.startswith("$") and _GLUED.match(v, r.end()) is not None:
+        r = None  # $NAME'x9Kq...: the quote does not end it, the shell joins what follows to it (ORCH-3140)
     if r is not None and (r.end() == len(v) or v[r.end()].isspace() or v[r.end()] in ",;\"'`)"):
         return not _names_a_value(r.group(0))  # also the end of the string it is in: -H "X-Key: $API_KEY"
     if (a := _AUTH_SCHEME.match(v)) is not None and a.end() < len(v):
