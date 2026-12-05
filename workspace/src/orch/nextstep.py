@@ -394,7 +394,18 @@ def _addon_check(data, args) -> str:
     return f"fix what is listed, then run orch addon check {args.name} again"
 
 
+def _chat_sorted(data, args) -> str:
+    """ORCH-3058: open where the newest found item went; nothing found: widen the search."""
+    first = next((e for e in data or [] if isinstance(e, dict) and e.get("ticket")), None)
+    if first:
+        return f"open where it went: orch ticket show {first['ticket'].get('key') or first['ticket']['id']}"
+    if any(getattr(args, k, "") for k in ("words", "sender", "ticket", "source", "since")):
+        return "orch chat sorted  (everything, newest first)"
+    return "keep working: orch ticket list"
+
+
 HINTS = {
+    "chat sorted": _chat_sorted,
     "init": _init,
     "update": _update,
     "start": "keep working; the dashboard link is above. orch ticket list",
