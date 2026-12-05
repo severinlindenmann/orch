@@ -138,7 +138,9 @@ def test_the_flows_exist_and_run_sh_builds_the_relay_for_them():
 def test_the_phone_walk_stays_nightly_and_by_hand():
     phone = (WF / "w2w-phone.yml").read_text(encoding="utf-8")
     on = phone.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
-    assert "workflow_dispatch:" in on and "schedule:" in on and "pull_request" not in on and "workflow_call" not in on
+    assert "workflow_dispatch:" in on and "pull_request" not in on and "workflow_call" not in on
+    # nightly: no cron since ORCH-3132 (GitHub fired it 7-9 h late); an orch repeat runs it with nightly=true
+    assert "schedule:" not in on and "      nightly:\n" in on and "'w2w-phone (nightly)'" in phone
     assert "w2w-phone.yml" not in CI and "w2w: true" not in CI
 
 

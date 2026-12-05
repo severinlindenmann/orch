@@ -183,7 +183,11 @@ days and not at all on 3 Dec, and nothing else was the cause (no jobs waiting fo
 severinlindenmann/orch --ref develop -f nightly=true`) in the same script roles repeat starts it daily at 02:00 Zurich
 time (01:00 UTC in winter). The run is named `ci (nightly)`; every job that the schedule turned on reads
 `github.event_name == 'schedule' || inputs.nightly`, and the route steps see it as a schedule run, so it does what the
-scheduled run did. The `ci` nightly gets no catch-up. Every push to develop already runs macOS and Windows unless a
+scheduled run did. `quarantine` (ORCH-3138) and `w2w-phone` (ORCH-3139) lost their crons the same way: the scripts
+`quarantine-nightly` (03:23 Zurich time, 02:23 UTC in winter) and `w2w-phone-nightly` (04:47 Zurich time, 03:47 UTC)
+start them with `-f nightly=true` as `quarantine (nightly)` and `w2w-phone (nightly)`. The release keeper reads a
+manual run named `(nightly)` as the schedule run (`releasekeeper.as_nightly`), the Development expert as the nightly
+(`devexpert.is_nightly`); the `w2w-phone` catch-up stays. The `ci` nightly gets no catch-up. Every push to develop already runs macOS and Windows unless a
 green group proved it (ORCH-1107), and the release check runs everything again. The Development expert still reports
 a nightly that came late or did not come (ORCH-454).
 
