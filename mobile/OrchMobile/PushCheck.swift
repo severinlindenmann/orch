@@ -37,6 +37,12 @@ enum PushCheck {
         } else {
             return fallback
         }
+        // ORCH-3183: since the relay's one feed, a workspace's push is an `orch.msg/2` item to its person; its
+        // envelope signs that item (the relay sends it only when the item holds nothing beyond its summary).
+        if let env = userInfo["envelope"] as? [String: Any],
+           let text = v2Text(env, workspace: ws, id: id, type: type, key: userInfo["key"] as? String, accepted: accepted, nowMs: nowMs) {
+            return Shown(title: name, body: text, verified: true)
+        }
         // Not accepted yet (held) counts as not checked: the push never shows it, the app holds it until Accept.
         let (verdict, s) = SignedCheck.run(envelope: userInfo["envelope"] as? [String: Any], from: ws, id: id, type: type,
                                            me: me, accepted: accepted, hints: [:], nowMs: nowMs)
@@ -48,14 +54,32 @@ enum PushCheck {
     /// or "<key> · <text>", cut to 120 characters. `key` (DM1-12) is the relay's label; it is not signed.
     static func pushText(_ s: [String: MessageSignature.JSON], key: String?) -> String? {
         guard let body = s["body"]?.object, let text = body["text"]?.string else { return nil }
-        var line = text
-        if let t = body["update"]?.object?["title"]?.string {
-            line = "\(t): \(text.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? "")"
+        return line(text, updateTitle: body["update"]?.object?["title"]?.string, key: key)
+    }
+
+    /// The words of a signed `orch.msg/2` push (ORCH-3183): checked with the accepted key of the pushing workspace, the
+    /// same id, and the kind the push claims (`request` for a question, `message` for a text); the line is built from
+    /// the signed `summary` as the relay builds its own. nil = not checked (the plain notice shows).
+    static func v2Text(_ env: [String: Any], workspace: String, id: String, type: String, key: String?,
+                       accepted: [String: [[UInt8]]], nowMs: Int64) -> String? {
+        guard let s = try? MessageSignature.receiverCheckV2(env, from: workspace, accepted: accepted, nowMs: nowMs),
+              s["id"]?.string == id, let summary = s["summary"]?.string else { return nil }
+        let kind = s["kind"]?.string
+        guard type == "question" ? kind == "request" : kind == "message" else { return nil }
+        if type != "question", ["answer", "decision", "receipt"].contains(s["subtype"]?.string ?? "") { return nil }
+        return line(summary, updateTitle: s["body"]?.object?["update"]?.object?["title"]?.string, key: key)
+    }
+
+    /// "<key> · <update title>: <first line>" or "<key> · <text>", cut to 120 characters; nil when empty.
+    static func line(_ text: String, updateTitle: String?, key: String?) -> String? {
+        var out = text
+        if let t = updateTitle {
+            out = "\(t): \(text.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? "")"
         }
         if let key, key.range(of: "^[A-Z0-9]{2,4}-[1-9][0-9]{0,8}$", options: .regularExpression) != nil {
-            line = "\(key) · \(line)"
+            out = "\(key) · \(out)"
         }
-        let cut = String(line.prefix(maxChars))
+        let cut = String(out.prefix(maxChars))
         return cut.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : cut
     }
 }

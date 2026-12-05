@@ -1410,7 +1410,53 @@ pub fn push_form(m: &Value) -> Option<Value> {
         q["ticket"] = t.into();
         q["key"] = m["ticket"]["key"].clone();
     }
+    // ORCH-3183: the phone shows a push's words only when the workspace's envelope over them checks out
+    // (ORCH-1296). The envelope covers the whole message, so it rides along only when the message holds
+    // nothing the push may not carry (§4.6: never details or links); the size check in `phone.rs` still drops
+    // it above the APNs limit. Without it the phone shows "New message from <workspace>"; the tap opens the chat.
+    if m["envelope"].is_object() && summary_alone(m) {
+        q["envelope"] = m["envelope"].clone();
+    }
     Some(q)
+}
+
+/// The message says nothing beyond its summary that a push may not carry (§4.6). An allowlist: the routing
+/// fields, the summary, a question's options, and the body fields a push already names; anything else (details,
+/// links, attachments, a ticket page, a field added later) keeps the envelope out.
+fn summary_alone(m: &Value) -> bool {
+    const TOP: [&str; 17] = [
+        "schema",
+        "id",
+        "from",
+        "to",
+        "chat",
+        "created_at",
+        "kind",
+        "subtype",
+        "summary",
+        "summary_source",
+        "ticket",
+        "reply_to",
+        "seq",
+        "request",
+        "body",
+        "envelope",
+        "via",
+    ];
+    const BODY: [&str; 7] = [
+        "update",
+        "by",
+        "group",
+        "group_ref",
+        "question_id",
+        "general",
+        "speak",
+    ];
+    let Some(o) = m.as_object() else { return false };
+    o.keys().all(|k| TOP.contains(&k.as_str()))
+        && m["body"]
+            .as_object()
+            .is_none_or(|b| b.keys().all(|k| BODY.contains(&k.as_str())))
 }
 
 /// What the relay does with a checked v2 message.

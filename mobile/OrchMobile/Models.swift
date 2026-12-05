@@ -56,6 +56,9 @@ struct Workspace: Codable, Sendable, Equatable, Identifiable {
     /// ORCH-2846: the other workspaces on this phone the admin lets text this one both ways (relay `talks_with`);
     /// only these can be added to a chat this workspace hosts. nil from an older relay = none.
     var talksWith: [String]? = nil
+    /// ORCH-3183: the relay says this workspace still sends the phones on the old path, so its chats here stay old
+    /// until it runs `orch update` (relay `outdated`). nil from an older relay = not known.
+    var outdated: Bool? = nil
     var displayName: String { OrchMobile.displayName(name) }
     func isMuted(now: Date = Date()) -> Bool {
         MuteRules.isMuted(mutedUntil, now: now)
@@ -82,6 +85,7 @@ extension Workspace {
         can = try? c.decodeIfPresent(WorkspaceCan.self, forKey: .can)
         signingKey = try? c.decodeIfPresent(WorkspaceKey.self, forKey: .signingKey)
         talksWith = try? c.decodeIfPresent([String].self, forKey: .talksWith)
+        outdated = try? c.decodeIfPresent(Bool.self, forKey: .outdated)
     }
 }
 
