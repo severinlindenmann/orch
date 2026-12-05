@@ -115,8 +115,9 @@ def test_without_develop_numbers_or_its_runner_speed_nothing_is_rewritten(tmp_pa
 def test_perf_yml_measures_every_run_and_rewrites_develops_times_before_the_comparison():
     wf = (ROOT / ".github" / "workflows" / "perf.yml").read_text()
     step = 'python3 scripts/perf_calibrate.py measure "$PERF_BASE/out/calibration.json"'
-    scale = 'python3 scripts/perf_calibrate.py scale "$AGAINST" "$PERF_BASE/out/calibration.json"'
-    assert step in wf and scale in wf
+    # every develop run the comparison reads is rewritten: the newest and the ones before it (ORCH-3112)
+    scale = 'python3 scripts/perf_calibrate.py scale "$f" "$PERF_BASE/out/calibration.json"'
+    assert step in wf and scale in wf and "for f in ${AGAINST:-} ${AGAINST_ALSO:-}; do" in wf
     # after develop's numbers are fetched, before the measuring; and the file is part of the kept numbers
     assert wf.index("gh run download") < wf.index(step) < wf.index(scale) < wf.index("e2e/perf/check_limits.py \"$PERF_BASE\"")
     assert "path: ${{ env.PERF_BASE }}/out" in wf
