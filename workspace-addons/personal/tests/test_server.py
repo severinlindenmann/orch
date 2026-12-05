@@ -262,3 +262,20 @@ def test_a_helper_cannot_reach_whatsapp_through_the_page(server, ws):
     from orch_personal import whatsapp
 
     assert whatsapp.chat(ws, r["id"])["helpers"] is False
+
+
+def test_the_page_hands_some_days_of_a_chat_to_a_ticket(server, ws, fake_orch):
+    act(server, "add", {"part": "messages"})
+    data = (
+        "[17.11.26, 09:00:00] Nina Muster: Früher\n[18.11.26, 10:21:40] Nina Muster: Wer holt morgen die Kinder ab?\n"
+    ).encode()
+    code, r = send_file(server, data, "_chat.txt")
+    assert code == 200, r
+    args = {"ticket": "t_abc123", "part": "messages", "id": r["id"], "since": "2026-11-18"}
+    code, p = act(server, "use", {**args, "preview": True})
+    assert code == 200 and p["count"] == 1 and p["first"] == "2026-11-18" and not fake_orch.exists()
+    code, u = act(server, "use", args)
+    assert code == 200 and u["count"] == 1 and "Früher" not in json.loads(fake_orch.read_text())["data"]
+    assert act(server, "use", {**args, "since": 18})[0] == 409
+    one = json.loads(call(server, "GET", f"/api/messages/whatsapp?id={r['id']}")[1])
+    assert one["tickets"] == {"t_abc123": "DM1-12"}

@@ -141,7 +141,23 @@ def run(args) -> int:
             f"orch personal add {args.part}  (to turn it on again)",
         )
     if cmd == "use":
-        r = api.use(root, who, _ticket(root, args.ticket), args.part, args.item)
+        r = api.use(
+            root, who, _ticket(root, args.ticket), args.part, args.item, args.since, args.until, args.preview
+        )
+        if "count" in r:
+            n = f"{r['count']} message{'' if r['count'] == 1 else 's'} from {r['first']} to {r['last']}"
+            cut = f" ({r['left_out']} left out: they look like a secret)" if r["left_out"] else ""
+            if args.preview:
+                return _emit(
+                    args,
+                    r,
+                    f"{n} would go to the ticket{cut}.",
+                    f"orch personal use {args.ticket} messages {args.item}"
+                    + (f" --since {args.since}" if args.since else "")
+                    + (f" --until {args.until}" if args.until else ""),
+                )
+            text = f"Attached {n} of a WhatsApp chat to the ticket{cut}."
+            return _emit(args, r, text, f"orch ticket show {args.ticket}")
         return _emit(args, r, f"Attached “{r['title']}” to the ticket.", f"orch ticket show {args.ticket}")
     if cmd == "notes":
         return _notes(root, who, args)
@@ -773,6 +789,11 @@ def main(argv=None) -> int:
     s.add_argument("ticket")
     s.add_argument("part", choices=("notes", "meetings", "mail", "messages"))
     s.add_argument("item")
+    s.add_argument("--since", help="a WhatsApp chat: from this day on, YYYY-MM-DD")
+    s.add_argument("--until", help="a WhatsApp chat: up to and with this day, YYYY-MM-DD")
+    s.add_argument(
+        "--preview", action="store_true", help="a WhatsApp chat: say what would go, attach nothing"
+    )
     p(sub, "view")
     s = p(sub, "open", help="open the Personal page")
     s.add_argument("--no-browser", action="store_true")

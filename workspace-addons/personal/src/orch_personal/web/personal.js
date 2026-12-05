@@ -1028,7 +1028,14 @@
     waMessages(msgs, c.messages, null);
     if (!c.messages.length) msgs.append(el('p', 'muted', 'No messages to show.'));
     panel.append(msgs);
-    panel.append(el('div', 'row', button('Delete this chat', 'btn outline', () => openWaDelete(c))));
+    if (c.tickets && Object.keys(c.tickets).length) {
+      const on = el('div', 'card');
+      on.append(el('div', 'card-h', el('h3', null, 'On tickets')));
+      Object.entries(c.tickets).forEach(([t, key]) => on.append(el('div', 'list-row', el('span', 'chip', key || t), el('span', 'grow meta', 'Messages of this chat are in its files'), ticketLink(t))));
+      panel.append(on);
+    }
+    panel.append(el('div', 'row', button('Use in a ticket', 'btn primary', () => openUse({id: c.id, title: c.name, part: 'messages', chat: c})),
+      button('Delete this chat', 'btn outline', () => openWaDelete(c))));
     return panel;
   }
   function openWaDelete(c) {
@@ -1171,15 +1178,25 @@
   });
   async function openUse(n) {
     useFrom = n;
-    $('use-what').textContent = ({meetings: 'Meeting: ', mail: 'Mail: ', messages: 'Chat: '}[n.part] || 'Note: ') + n.title;
-    $('use-allow').textContent = n.part === 'meetings'
+    $('use-what').textContent = (n.chat ? 'WhatsApp chat: ' : {meetings: 'Meeting: ', mail: 'Mail: ', messages: 'Chat: '}[n.part] || 'Note: ') + n.title;
+    $('use-range').hidden = !n.chat;
+    if (n.chat) {
+      document.querySelector('input[name=use-range][value=all]').checked = true;
+      $('use-days').hidden = true;
+      for (const d of [$('use-since'), $('use-until')]) { d.min = n.chat.first.slice(0, 10); d.max = n.chat.last.slice(0, 10); }
+      $('use-since').value = n.chat.first.slice(0, 10); $('use-until').value = n.chat.last.slice(0, 10);
+      $('use-preview').textContent = '';
+    }
+    $('use-allow').textContent = n.chat
+      ? 'Only the messages you pick are copied to the ticket. Helpers there can read them; the chat in Personal stays as it is.'
+      : n.part === 'meetings'
       ? 'Helpers on that ticket can read this meeting with its whole transcript. Never the sound.'
       : n.part === 'mail' ? 'Helpers on that ticket can read this mail and draft a reply. They never send.'
       : n.part === 'messages' ? 'Helpers on that ticket can read this chat and draft a reply. They never send.'
       : noteRules && noteRules.read === 'all' ? 'Only this note is copied to the ticket. Helpers there can read it; your rules also let helpers read all your notes. Nothing in your notes folder changes.'
       : 'Only this note is copied to the ticket. Helpers there can read it; your other notes stay closed to them. Nothing in your notes folder changes.';
     const box = $('use-tickets');
-    box.replaceChildren(el('legend', 'sr-only', 'Pick a ticket'));
+    box.replaceChildren();
     let list = [];
     try { list = (await read('/api/tickets')).tickets; } catch (e) { say(e.message); return; }
     if (!list.length) box.append(el('p', 'muted', 'There is no open ticket to attach it to. Make one, then come back to this note.'), ticketLink(null, 'New ticket', 'new'));
@@ -1189,12 +1206,48 @@
     });
     $('use-ok').disabled = !list.length;
     $('use-dialog').showModal();
+    if (n.chat) usePreview();
   }
+  // WhatsApp: which days go. "Last 7 days" counts back from the chat's newest message (an export is a snapshot)
+  function useDays() {
+    const c = useFrom && useFrom.chat;
+    if (!c) return {};
+    const pick = document.querySelector('input[name=use-range]:checked').value;
+    if (pick === 'all') return {};
+    if (pick === 'days') return {since: $('use-since').value || null, until: $('use-until').value || null};
+    const [y, m, d] = c.last.slice(0, 10).split('-').map(Number);
+    const from = new Date(Date.UTC(y, m - 1, d - Number(pick) + 1));
+    return {since: from.toISOString().slice(0, 10)};
+  }
+  let useAsk = 0;
+  async function usePreview() {
+    const pick = document.querySelector('input[name=use-ticket]:checked');
+    if (!pick || !useFrom || !useFrom.chat) return;
+    const mine = ++useAsk;
+    $('use-preview').textContent = 'Counting the messages …';
+    $('use-ok').disabled = true;
+    try {
+      const r = await act('use', {ticket: pick.value, id: useFrom.id, part: 'messages', preview: true, ...useDays()});
+      if (mine !== useAsk) return;
+      $('use-preview').textContent = waCount(r.count) + ' from ' + waDay(r.first) + ' to ' + waDay(r.last) + ' go to ' + pick.dataset.name + '.'
+        + (r.left_out ? ' ' + r.left_out + (r.left_out === 1 ? ' message is' : ' messages are') + ' left out: they look like a secret.' : '');
+      $('use-ok').disabled = false;
+    } catch (e) { if (mine === useAsk) $('use-preview').textContent = e.message; }
+  }
+  $('use-range-pick').addEventListener('change', () => { $('use-days').hidden = document.querySelector('input[name=use-range]:checked').value !== 'days'; usePreview(); });
+  $('use-since').addEventListener('change', usePreview);
+  $('use-until').addEventListener('change', usePreview);
+  $('use-tickets').addEventListener('change', usePreview);
   $('use-cancel').addEventListener('click', () => $('use-dialog').close());
   $('use-ok').addEventListener('click', async () => {
     const pick = document.querySelector('input[name=use-ticket]:checked');
     if (!pick || !useFrom) return;
-    try { await act('use', {ticket: pick.value, id: useFrom.id, part: useFrom.part || 'notes'}); $('use-dialog').close(); say('Attached to ' + pick.dataset.name + '. Open the ticket to check it.'); route(); }
+    try {
+      const r = await act('use', {ticket: pick.value, id: useFrom.id, part: useFrom.part || 'notes', ...useDays()});
+      $('use-dialog').close();
+      say(useFrom.chat ? 'Attached ' + waCount(r.count) + ' to ' + pick.dataset.name + '. Open the ticket to check it.' : 'Attached to ' + pick.dataset.name + '. Open the ticket to check it.');
+      route();
+    }
     catch (e) { say(e.message); }
   });
 
