@@ -54,13 +54,13 @@ test('liveRunPlain: a terminal that cannot start, or a refused typing, says why 
 });
 
 // pages/review.js's runCardTypeIn and its wiring into the cards (Review, Home and the ticket page)
-function review({typing = false, setOk = true, plain = {ok:true, id:'t_term01'}, snapshot = false, phone = false} = {}) {
+function review({typing = false, setOk = true, plain = {ok:true, id:'t_term01'}, snapshot = false, phone = false, live = true} = {}) {
   const acts = [], typed = [], places = [];
   const c = {
     state:{settings:{terminal_typing_on:typing}}, snapshot, acts, typed, places,
     act:async (op, args) => { acts.push([op, args]); return setOk ? {ok:true} : {ok:false, status:403, text:'Only the owner can turn typing into the plain terminal on or off. Ask the owner to do it in Settings, People.'}; },
     liveRunPlain:async cmd => { typed.push(cmd); return plain; },
-    liveLayerPhone:() => phone,
+    liveLayerPhone:() => phone, liveLayerPage:() => live ? {name:'live'} : null,
     window:{DashHelpers:require(path.join(WEB, 'helpers.js')), orch:{toast() {}}, LiveLayer:{place:p => places.push(p)}},
     document:{addEventListener() {}, getElementById:() => null}, addEventListener() {}, localStorage:{getItem:() => null, setItem() {}},
     setTimeout, clearTimeout, array:v => Array.isArray(v) ? v : [], clean:String, mounts:new Map(), h:() => ({}),
@@ -97,7 +97,11 @@ test('on a phone the terminal takes the whole screen', async () => {
   assert.deepEqual(c.places, ['full']);
 });
 
-test('the Review deck gets typeIn; a snapshot (read-only page) does not', () => {
+test('the Review deck gets typeIn; a snapshot (read-only page) or a page without the live view does not', async () => {
   assert.equal(typeof review().reviewApi().typeIn, 'function');
   assert.equal(review({snapshot:true}).reviewApi().typeIn, undefined);
+  const off = review({live:false});
+  assert.equal(off.reviewApi().typeIn, undefined, 'no live view: the card keeps Copy and its own words');
+  assert.equal((await off.runCardTypeIn('git log -5')).ok, false);
+  assert.equal(off.acts.length, 0, 'nothing is turned on');
 });
