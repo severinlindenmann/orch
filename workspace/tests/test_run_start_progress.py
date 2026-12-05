@@ -314,26 +314,70 @@ class _Proc:
         return None
 
 
-def test_the_wrapper_passes_the_first_run_screens_and_says_so_once(proj, run, monkeypatch):
+class _OwnClock:
+    """runs_live's clock with its sleep replaced, for this one module only. Patching `time.sleep` itself
+    replaces it for the whole process: on Windows orch's waits for a busy file (procs._wait_free, the run
+    lock) sleep too, so a test that counts sleeps as seconds jumps ahead whenever a file is held for a
+    moment (ORCH-3179)."""
+
+    def __init__(self, sleep):
+        self.sleep = sleep
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def _wrapper_passes_the_screens(proj, run, monkeypatch):
+    """watch_start on a pane that shows the first-run screens in turn; the tool is up (its hook fires) on
+    the wrapper's first wait after the folder-trust answer went out. Returns (ticket, answered, keys)."""
     run("init", "--yes")
     screens = [THEME_SCREEN, THEME_SCREEN, NOTES_SCREEN, _trust(proj.resolve()), "loading"]
     tid, sent = _screens(proj, run, monkeypatch, screens)
     rec = runs.read(proj, tid)
-    ticks = {"n": 0}
+    up = []
 
-    def tick(_s):  # one second passes; after the trust answer the tool is up and its hook fires
-        ticks["n"] += 1
-        if ticks["n"] == len(screens):
-            run("run", "event", "--run", rec["run"], "--kind", "session")
+    def wait(_s):  # the wrapper waits a second: the real condition decides, never a count of sleeps
+        if not up and [k for _, k in sent][-2:] == ["Down", "Enter"]:
+            up.append(run("run", "event", "--run", rec["run"], "--kind", "session"))
 
-    monkeypatch.setattr(runs_live.time, "sleep", tick)
+    monkeypatch.setattr(runs_live, "time", _OwnClock(wait))
     answered = runs_live.watch_start(proj, tid, rec["run"], "claude", _Proc())
+    assert [code for code, _, _ in up] == [0]  # the hook's event was taken, once
+    return tid, answered, sent
+
+
+def test_the_wrapper_passes_the_first_run_screens_and_says_so_once(proj, run, monkeypatch):
+    tid, answered, sent = _wrapper_passes_the_screens(proj, run, monkeypatch)
     assert answered == ["theme", "notes", "folder trust"]
     assert [k for _, k in sent] == ["Enter", "Enter", "Down", "Enter"]
     assert {t for t, _ in sent} == {runs_live.target(tid)}  # only this run's own pane
     texts = [h.get("text", "") for h in tickets.load(proj, tid)["history"]]
     said = [t for t in texts if "first-run screens" in t]
     assert said == ["Answered Claude's first-run screens (theme, notes, folder trust)."]
+
+
+def test_the_wrapper_passes_the_screens_while_the_run_lock_is_busy_for_a_moment(proj, run, monkeypatch):
+    """ORCH-3179, seen on Windows: a lock file deleted a moment ago refuses the next one (PermissionError)
+    for a few tries, and each try waits. Those waits are not the wrapper's seconds: every screen is still
+    answered, and the tool is up only after the last one."""
+    real_create, real_note, refused, noting = runs._create_lock, runs_live._note_screen, [], []
+
+    def create(lock):
+        if noting and len(refused) < 6:
+            refused.append(lock)
+            raise PermissionError(13, "The process cannot access the file")
+        return real_create(lock)
+
+    def note(*a):  # the first answer went out: the lock taken to note it is the one that refuses
+        noting.append(a)
+        return real_note(*a)
+
+    monkeypatch.setattr(runs, "_create_lock", create)
+    monkeypatch.setattr(runs_live, "_note_screen", note)
+    _tid, answered, sent = _wrapper_passes_the_screens(proj, run, monkeypatch)
+    assert len(refused) == 6
+    assert answered == ["theme", "notes", "folder trust"]
+    assert [k for _, k in sent] == ["Enter", "Enter", "Down", "Enter"]
 
 
 def test_the_wrapper_stops_at_a_login(proj, run, monkeypatch):
