@@ -95,6 +95,16 @@ def home_said(over: dict[str, str], used: dict[str, str]) -> str:
 
 
 TMUX_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")  # where a person's tmux sits on a Mac (Homebrew) or Linux
+NO_PERSON_DIRS = "ORCH_NO_PERSON_DIRS"
+
+
+def person_dirs(dirs: tuple[str, ...]) -> tuple[str, ...]:
+    """The fixed folders outside PATH that orch also looks in for a person's programs (tmux, an agent tool,
+    Homebrew): `dirs` as given, on every install. The one place a test run can empty them: with
+    ORCH_NO_PERSON_DIRS set there are none, so "this computer has no tmux / no such tool" is true for a test
+    whose PATH leaves them out, also on a developer's Mac where Homebrew has both (ORCH-3161). It can only
+    take folders away, never name one."""
+    return () if os.environ.get(NO_PERSON_DIRS) else tuple(dirs)
 
 
 def with_tmux(env: dict[str, str], dirs: tuple[str, ...] | None = None) -> dict[str, str]:
@@ -114,7 +124,7 @@ def with_tmux(env: dict[str, str], dirs: tuple[str, ...] | None = None) -> dict[
 
     if any(has(p) for p in parts):
         return env
-    for d in TMUX_DIRS if dirs is None else dirs:
+    for d in person_dirs(TMUX_DIRS) if dirs is None else dirs:
         if d not in parts and has(d):
             return {**env, "PATH": os.pathsep.join([*parts, d])}
     return env
