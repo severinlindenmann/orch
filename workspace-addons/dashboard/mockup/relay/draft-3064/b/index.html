@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark">
+<title>Shared tools (relay admin, draft B: one table) · orch</title>
+<!-- ORCH-3064 draft B. Add ?empty to the address to see the page with nothing shared yet. -->
+<link rel="stylesheet" href="../../../../../../workspace/src/orch_ui/static/tokens.css">
+<link rel="stylesheet" href="../../../../../../workspace/src/orch_ui/static/components.css">
+<link rel="stylesheet" href="../../../../../../workspace/src/orch_ui/static/motion.css">
+<link rel="stylesheet" href="../../../../../../workspace/src/orch_ui/static/interaction.css">
+<link rel="stylesheet" href="../../../../../../workspace/src/orch_ui/static/widgets.css">
+<link rel="stylesheet" href="draft.css">
+</head>
+<body class="rs-b">
+<a class="skip-link btn sm" href="#app">Skip to content</a>
+<div class="shell"><aside class="sidebar">
+<div class="side-head"><a href="#" class="brand"><svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 10a8 8 0 1 1-5-6" stroke="currentColor" stroke-width="2"/><circle cx="11" cy="12" r="3" fill="currentColor"/><circle cx="19" cy="5" r="2" fill="var(--brand)"/></svg><span class="brand-word">orch</span><span class="meta mono">relay</span></a>
+<button type="button" class="btn mobile-menu" id="menu" aria-expanded="false" aria-controls="nav">Menu</button></div>
+<nav id="nav" aria-label="Admin">
+<a class="nav-item" href="#"><span data-icon="cards"></span><span>Overview</span></a>
+<a class="nav-item" href="#"><span data-icon="chat"></span><span>Messages</span></a>
+<a class="nav-item" href="#"><span data-icon="file"></span><span>Report a problem</span></a>
+<a class="nav-item" href="#"><span data-icon="users"></span><span>Groups</span></a>
+<a class="nav-item" href="#"><span data-icon="compare"></span><span>Who can do what</span></a>
+<a class="nav-item" href="#"><span data-icon="phone"></span><span>Phones and browsers</span></a>
+<a class="nav-item" href="#app" aria-current="page"><span data-icon="hammer"></span><span>Shared tools</span></a>
+<a class="nav-item" href="#"><span data-icon="link"></span><span>Webhooks</span></a>
+<a class="nav-item" href="#"><span data-icon="wave"></span><span>Subscribers</span></a>
+<a class="nav-item" href="#"><span data-icon="lock"></span><span>Signatures</span></a>
+</nav>
+<footer class="side-foot"><p class="meta pad">Draft B · demo data<br>Private network only</p></footer>
+</aside>
+<div><header class="topbar"><nav class="breadcrumb" aria-label="You are here"><span aria-current="page">Shared tools</span></nav><span class="grow"></span><span class="updated-at">Updated just now</span></header>
+<main id="app" class="page"></main></div></div>
+<script src="../../../../../../workspace/src/orch_ui/static/icons.js"></script>
+<script src="draft.js"></script>
+</body></html>

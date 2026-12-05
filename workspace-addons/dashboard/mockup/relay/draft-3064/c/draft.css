@@ -1,0 +1,61 @@
+/* ORCH-3064 draft of the relay admin page Shared tools. Tokens only; every rule under the body class of this draft. Product pages never link this file. */
+body.rs-c .page{max-width:calc(var(--content-width) + var(--page-gutter)*2)}
+body.rs-c .page>section+section{margin-top:var(--s2)}
+body.rs-c .card-h>.ic{color:var(--text-muted)}
+body.rs-c .rs-say{margin-left:var(--s2)}
+body.rs-c .rs-wsgrid{display:grid;gap:var(--s3)}
+body.rs-c .rs-wsgroup{display:grid;grid-template-columns:var(--s9) minmax(0,1fr);align-items:start;gap:var(--s2)}
+body.rs-c .rs-wsgroup>.meta{padding-top:var(--s1)}
+body.rs-c .rs-wsrow{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s5)}
+body.rs-c .rs-wsswitch{flex-wrap:nowrap;cursor:pointer}
+body.rs-c .rs-usedby{align-items:start}
+body.rs-c .switch:disabled{cursor:not-allowed;background:var(--disabled-bg);border-color:var(--disabled-border)}
+body.rs-c .switch:disabled:checked{background:var(--brand-soft);border-color:var(--brand-soft)}
+body.rs-c .switch:disabled:checked:after{background:var(--brand)}
+body.rs-c .rs-form{display:grid;gap:var(--s4)}
+body.rs-c .rs-secret{display:flex;align-items:center;gap:var(--s2)}
+body.rs-c .rs-fieldset{display:grid;gap:var(--s2);margin:0;padding:0;border:0;min-width:0}
+body.rs-c .rs-fieldset legend{padding:0;margin-bottom:var(--s2)}
+body.rs-c .rs-picker{display:grid;gap:var(--s2)}
+body.rs-c .rs-pick{min-height:var(--h);flex-wrap:nowrap;cursor:pointer}
+body.rs-c .rs-pick-in{padding-left:var(--s5)}
+body.rs-c dialog .list-row{cursor:pointer}
+body.rs-c dialog.sheet .card{overflow:visible}
+body.rs-c dialog .toasts{position:fixed}
+body.rs-c dialog.sheet .setting-row{grid-template-columns:minmax(0,1fr);gap:var(--s2)}
+body.rs-c dialog.sheet .setting-row .row-action{grid-column:1;justify-content:flex-start}
+body.rs-c .rs-every{flex-wrap:nowrap;cursor:pointer}
+@media(max-width:720px){body.rs-c .rs-say{flex-basis:100%;margin-left:0}}
+body.rs-c .rs-sec{display:grid;gap:var(--s1);margin-top:var(--s2)}
+body.rs-c .rs-err{color:var(--danger);font-size:var(--fs-meta);line-height:var(--s4)}
+body.rs-c .rs-err[hidden]{display:none}
+body.rs-c .rs-every>span{min-width:0}
+body.rs-c .card>div>.setting-row{grid-template-columns:calc(var(--s9)*2) minmax(0,1fr);row-gap:var(--s2)}
+body.rs-c .card>div>.setting-row .row-action{grid-column:2;justify-content:flex-start}
+body.rs-c .rs-aloud{border-top:1px solid var(--border);padding:var(--s3) var(--s4);cursor:pointer}
+body.rs-c .rs-aloud .grow{display:grid;gap:var(--s0)}
+body.rs-c .card[id]:focus{outline:none}
+body.rs-c .card[id]:focus-visible{box-shadow:var(--focus-ring)}
+@media(max-width:600px){body.rs-c .card>div>.setting-row{grid-template-columns:minmax(0,1fr)}body.rs-c .card>div>.setting-row .row-action{grid-column:1}}
+body.rs-c .c-head{display:grid;gap:var(--s1)}
+body.rs-c .c-every{color:var(--text-muted)}
+body.rs-c .split-list .card-h{border-bottom:0;color:var(--text-muted);background:var(--sidebar)}
+body.rs-c .c-ws{position:relative;min-height:var(--s9)}
+body.rs-c .c-ws>a:after{content:"";position:absolute;inset:0}
+body.rs-c .c-ws>a:hover{text-decoration:none}
+body.rs-c .c-ws:hover{background:var(--surface-2)}
+body.rs-c .c-ws>.ic{color:var(--text-faint)}
+body.rs-c .split-panel{border-left:1px solid var(--border);background:var(--bg);padding:var(--s5)}
+body.rs-c .c-back{display:none;align-self:flex-start}
+body.rs-c .c-name{display:grid;gap:var(--s0)}
+body.rs-c .c-name strong{font-weight:500}
+body.rs-c .c-pick{cursor:pointer;min-height:var(--s9)}
+body.rs-c .c-pick:hover{background:var(--surface-2)}
+@media(min-width:721px){body.rs-c .c-ws[aria-current]{background:var(--surface-2);box-shadow:inset 2px 0 var(--brand)}}
+@media(max-width:720px){
+body.rs-c .c-back{display:inline-flex}
+body.rs-c .split-panel{border-left:0;padding:var(--s4)}
+body.rs-c .segmented .btn{flex:1 1 auto}
+body.rs-c .c-voice{flex-wrap:wrap}
+body.rs-c .c-voice>.grow{flex-basis:100%}
+}
