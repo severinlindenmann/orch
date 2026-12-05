@@ -13,6 +13,11 @@ name: ci
 # quarantine.yml runs it nightly and on release branches. The suites at a fake clock (clock.yml) left the quarantine
 # again with ORCH-2427 (green there from 2 to 3 Dec once their last flakes were fixed).
 # brand/tests/test_ci_queue_skip.py keeps ci.yml, addons.yml and docs/ci-checks.md in step.
+# The nightly has no cron (ORCH-3132, like e2e in ORCH-2792): GitHub created the 01:00 run 7-9 h late on most days
+# and not at all on 3 Dec, so an orch repeat starts it as "ci (nightly)" (`-f nightly=true`) at 02:00 Zurich time
+# (01:00 UTC in winter, the old slot; docs/ci-checks.md). Every check below that asks for the nightly reads "the event is schedule or inputs.nightly", so
+# the run does exactly what the scheduled one did; the route steps read it as a schedule run.
+run-name: ${{ inputs.nightly && 'ci (nightly)' || github.workflow }}
 on:
   pull_request:
     # draft PRs get no CI run (the gate says "draft"); marking the PR ready starts it
@@ -23,11 +28,12 @@ on:
         description: "also run the Windows jobs (pushes to develop, the nightly run and pull requests that change file, process or path code run them by themselves)"
         type: boolean
         default: false
+      nightly:
+        description: "the nightly, started by an orch repeat (ORCH-3132): the mobile suite with UI tests, Windows, clock and brand, as the scheduled run did"
+        type: boolean
+        default: false
   push:
     branches: [develop, main]
-  # Nightly on develop (the default branch): the mobile suite with UI tests, even when no push ran it to the end.
-  schedule:
-    - cron: "0 1 * * *"
 # one run per branch at a time (ORCH-3112). A pull request from this repo and a manual run on the same branch share
 # one group (the branch name), so the two never run next to each other: on 3 Dec a manual full run and the pull
 # request run started within 5 s on one branch, about 30 jobs each. Only NEW COMMITS cancel (a push to the pull
@@ -91,7 +97,7 @@ jobs:
       # compares with main: everything since the last release. The default compared with develop and found 0
       # changed files, so 14 of 17 jobs were skipped (#2559).
       - id: base
-        if: (github.ref == 'refs/heads/main' && github.event_name != 'schedule') || github.event_name == 'workflow_dispatch'
+        if: (github.ref == 'refs/heads/main' && github.event_name != 'schedule') || (github.event_name == 'workflow_dispatch' && !inputs.nightly)
         env:
           BEFORE: ${{ github.event.before }}
           SINCE_MAIN: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
@@ -104,7 +110,7 @@ jobs:
           echo "changes since: ${sha:-default}"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - id: f
-        if: github.event_name != 'schedule'
+        if: github.event_name != 'schedule' && !inputs.nightly
         uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad  # v3.0.4
         with:
           base: ${{ steps.base.outputs.sha }}
@@ -202,7 +208,7 @@ jobs:
       - id: r
         continue-on-error: true
         env:
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ inputs.nightly && 'schedule' || github.event_name }}
           REF: ${{ github.ref }}
           BASE_REF: ${{ github.base_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -215,7 +221,7 @@ jobs:
       - id: e
         continue-on-error: true
         env:
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ inputs.nightly && 'schedule' || github.event_name }}
           REF: ${{ github.ref }}
           BASE_REF: ${{ github.base_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -309,7 +315,7 @@ jobs:
     # process or path code: ORCH-1107, ORCH-1118).
     # With the Windows parts on our own Windows VM (vars.WINDOWS_RUNNER == 'winvm', ORCH-1127) a proven push has nothing
     # left here (no Linux, no macOS, no Windows): skipped, else the empty part list fails the run.
-    if: ${{ !cancelled() && needs.changes.result == 'success' && ((needs.changes.outputs.proven != 'true' || vars.WINDOWS_RUNNER != 'winvm') && (needs.changes.outputs.proven == 'true' || (needs.changes.outputs.light != 'true' && (needs.changes.outputs.workspace == 'true' || needs.changes.outputs.queue == 'true')) || (needs.changes.outputs.oscode == 'true' && needs.changes.outputs.light != 'true') || github.event_name == 'schedule') || (github.event_name == 'workflow_dispatch' && needs.route.outputs.where == 'mac')) }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && ((needs.changes.outputs.proven != 'true' || vars.WINDOWS_RUNNER != 'winvm') && (needs.changes.outputs.proven == 'true' || (needs.changes.outputs.light != 'true' && (needs.changes.outputs.workspace == 'true' || needs.changes.outputs.queue == 'true')) || (needs.changes.outputs.oscode == 'true' && needs.changes.outputs.light != 'true') || (github.event_name == 'schedule' || inputs.nightly)) || (github.event_name == 'workflow_dispatch' && needs.route.outputs.where == 'mac')) }}
     uses: ./.github/workflows/workspace.yml
     with:
       linux: ${{ needs.changes.outputs.proven != 'true' }}
@@ -332,7 +338,7 @@ jobs:
       # ORCH-1127: the repository variable WINDOWS_RUNNER=winvm moves the develop pushes and the nightly run to a fresh
       # Windows VM clone on our own machine (e2e/winvm/, result as the commit status 'windows (winvm)'); unset or any other
       # value = GitHub's machines (the switch back). Release checks and pull requests stay on GitHub (x86-64).
-      windows: ${{ (vars.WINDOWS_RUNNER != 'winvm' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/develop'))) || (github.event_name == 'workflow_dispatch' && inputs.windows) || (needs.changes.outputs.oscode == 'true' && needs.changes.outputs.light != 'true') }}
+      windows: ${{ (vars.WINDOWS_RUNNER != 'winvm' && ((github.event_name == 'schedule' || inputs.nightly) || (github.event_name == 'push' && github.ref == 'refs/heads/develop'))) || (github.event_name == 'workflow_dispatch' && inputs.windows) || (needs.changes.outputs.oscode == 'true' && needs.changes.outputs.light != 'true') }}
       mac_runs_on: ${{ needs.route.outputs.mac || '"macos-latest"' }}
   # Fast CLI smoke on Windows + macOS for PRs that touch the CLI or an add-on (R1.6, R3.4); the full suite is nightly.
   # Queue groups always; every pull request (light ones too, ORCH-1118 q6) when it touches its files.
@@ -395,7 +401,7 @@ jobs:
     needs: [changes, route]
     # Always on GitHub's Mac, whatever the route says (owner 23 Nov, ORCH-1125 trial): on this Mac's runner the suite
     # did not finish in 75 minutes (GitHub: 45-48) and held the one runner and the xcodebuild lock for helpers.
-    if: ${{ !cancelled() && needs.changes.result == 'success' && (github.event_name == 'schedule' || (needs.changes.outputs.mobile == 'true' && needs.changes.outputs.queue != 'true')) }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && ((github.event_name == 'schedule' || inputs.nightly) || (needs.changes.outputs.mobile == 'true' && needs.changes.outputs.queue != 'true')) }}
     uses: ./.github/workflows/mobile.yml
     with:
       runs_on: '"macos-latest"'
@@ -404,7 +410,7 @@ jobs:
   # Quarantined from 27 Nov (ORCH-2363) and back with ORCH-2427.
   clock:
     needs: [changes, route]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && ((needs.changes.outputs.light != 'true' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.clock == 'true' || needs.changes.outputs.queue == 'true' || github.event_name == 'schedule')) || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && ((needs.changes.outputs.light != 'true' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.clock == 'true' || needs.changes.outputs.queue == 'true' || (github.event_name == 'schedule' || inputs.nightly))) || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both') }}
     uses: ./.github/workflows/clock.yml
     with:
       runs_on: ${{ needs.route.outputs.edge || '["ubuntu-latest"]' }}
@@ -413,7 +419,7 @@ jobs:
     # Always on GitHub's machines: brand/tests/test_edge_runner.py runs the edge runner's own hooks and setup, which
     # act for real on that runner (ORCH-1932).
     needs: changes
-    if: needs.changes.outputs.light != 'true' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.brand == 'true' || needs.changes.outputs.queue == 'true' || github.event_name == 'schedule')
+    if: needs.changes.outputs.light != 'true' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.brand == 'true' || needs.changes.outputs.queue == 'true' || (github.event_name == 'schedule' || inputs.nightly))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -1,0 +1,41 @@
+"""The ci nightly is started by orch, not by GitHub's schedule (ORCH-3132, like e2e in ORCH-2792).
+
+GitHub created the 01:00 UTC run 7-9 h late on most days and not at all on 3 Dec, so ci.yml has no
+cron; an orch repeat runs `gh workflow run ci.yml -f nightly=true`. That manual run must do what the
+scheduled one did: every place that asks for a schedule run also takes the nightly input. Plain text
+over the workflow file (no YAML package), like test_ci_queue_skip.py.
+"""
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+CI = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+ON = CI[CI.index("\non:\n") : CI.index("\nconcurrency:")]
+
+
+def test_ci_has_no_cron_and_a_nightly_input():
+    assert "schedule:" not in ON and "cron:" not in ON
+    assert re.search(
+        r"^      nightly:\n        description: .+\n        type: boolean\n        default: false$",
+        ON,
+        re.MULTILINE,
+    )
+
+
+def test_the_nightly_run_is_named_so_the_development_expert_reads_it():
+    # devexpert.NIGHTLY = "(nightly)": a manual run with it in its name counts as the nightly
+    assert "run-name: ${{ inputs.nightly && 'ci (nightly)' || github.workflow }}" in CI
+
+
+def test_every_schedule_check_also_takes_the_nightly_input():
+    yes = CI.count("github.event_name == 'schedule'")
+    assert yes >= 5  # workspace, windows, mobile, clock, brand
+    assert yes == CI.count("(github.event_name == 'schedule' || inputs.nightly)")
+    # the paths filter and the changes base are skipped for the nightly, as for a schedule run
+    assert "if: github.event_name != 'schedule' && !inputs.nightly\n        uses: dorny/paths-filter" in CI
+    assert "(github.event_name == 'workflow_dispatch' && !inputs.nightly)" in CI
+
+
+def test_the_route_steps_see_the_nightly_as_a_schedule_run():
+    assert CI.count("EVENT: ${{ inputs.nightly && 'schedule' || github.event_name }}") == 2
