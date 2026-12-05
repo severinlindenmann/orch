@@ -128,7 +128,7 @@ def test_waiting_and_failed_calls_say_so_and_arrive_later(cli, ws, companion_hom
     assert len(d["meetings"]) == 1 and len(d["pending"]) == 3
 
 
-CUT = "The recording was cut off. What was recorded is kept and is transcribed once orch Companion is open."
+CUT = "Cut off. What was recorded is kept and is transcribed once orch Companion is open."
 
 
 def pending_words(cli):

@@ -38,7 +38,7 @@ PAGE = 500
 WHO = {"me": "Me", "others": "Others"}
 PENDING_WORDS = {
     "recording": "Being recorded.",
-    "cut": "The recording was cut off. What was recorded is kept and is transcribed once orch Companion is open.",
+    "cut": "Cut off. What was recorded is kept and is transcribed once orch Companion is open.",
     "waiting": "Being transcribed. It arrives here when the transcript is ready.",
     "failed": "The transcript could not be made. The recording is kept.",
 }
