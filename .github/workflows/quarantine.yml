@@ -1,43 +1,54 @@
 name: quarantine
-# Flaky checks taken out of the merge queue (ORCH-2363, owner 27 Nov): the queue was red 756 of 840 minutes because of
-# three dashboard click-throughs (a-board-families, f-sync-page, q-automation-repeats; p-looks-good-cases and
-# s-role-page joined them with the 27 Nov train and left again when ORCH-2372 fixed their slow lane) and the suites
-# at a fake clock (clock.yml). All of them left again with ORCH-2427 (green here in every run from 2 Dec 23:12 to
-# 3 Dec 15:39 UTC; the click-throughs in every run since 29 Nov): QUARANTINED is empty and ci.yml calls clock.yml.
-# A new flaky click-through comes here first (QUARANTINED, with the ticket that fixes it). Quarantined checks run
-# here, never required anywhere: nightly on develop, on every push to a release branch and by hand. No pull_request trigger, so a queue group or a pull request never sees these checks; the release keeper
-# leaves this workflow's checks out when it judges a release pull request (releasekeeper.QUARANTINE_WORKFLOW).
-# A red nightly run opens one "later" ticket, or adds a note to the open one (releasekeeper.quarantine_red).
-# A check leaves quarantine when it is fixed and green here again: back into ci.yml / addons.yml, out of
-# QUARANTINED in workspace-addons/dashboard/clickthrough/run.cjs, and docs/ci-checks.md updated.
+# THROW-AWAY (ORCH-3121 evidence, never merged): the terminal host's tests 30 times in a row on Linux.
 on:
-  schedule:
-    - cron: "23 2 * * *"
-  push:
-    branches: ["release/**"]
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: quarantine-${{ github.ref }}
-  cancel-in-progress: true
+env:
+  PYTHONPATH: ${{ github.workspace }}/.github/pytest
 jobs:
-  clickthroughs:
-    # the QUARANTINED click-throughs only (run.cjs --quarantined), the same set-up as addons.yml dashboard-clickthroughs
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+  loop:
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: ['"ubuntu-latest"', '["self-hosted","Linux","ARM64","orch-edge"]']
+        code: [fix, develop]
+    runs-on: ${{ fromJSON(matrix.machine) }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: workspace
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0  # the Update click-through reads this checkout as the update source: orch refuses a shallow one
+      - uses: ./.github/actions/edge-job-home
       - uses: ./.github/actions/setup-uv
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-1.64.1-${{ runner.os }}
-      - run: npm install -g playwright@1.64.1
-      - run: playwright install --with-deps chromium
-      - run: PW_DIR="$(npm root -g)" node workspace-addons/dashboard/clickthrough/run.cjs --quarantined
+      - run: uv sync
+      - name: develop's host (the code before the fix)
+        if: matrix.code == 'develop'
+        run: |
+          git fetch --depth=1 origin develop
+          git show FETCH_HEAD:workspace/src/orch/ptyhost.py > src/orch/ptyhost.py
+      - name: 30 runs in a row
+        id: plain
+        continue-on-error: ${{ matrix.code == 'develop' }}
+        run: |
+          pick=""; [ "${{ matrix.code }}" = develop ] && pick="-k control_mode"
+          fails=0
+          for i in $(seq 1 30); do
+            uv run pytest tests/test_ptyhost.py $pick -q -n 0 -p no:cacheprovider > "$RUNNER_TEMP/run.log" 2>&1 || { fails=$((fails+1)); grep -E "^(FAILED|E  )" "$RUNNER_TEMP/run.log" | head -8; }
+          done
+          echo "plain: $fails of 30 runs failed (${{ matrix.code }})" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$fails" = 0 ]
+      - name: 30 runs in a row on a busy machine
+        continue-on-error: ${{ matrix.code == 'develop' }}
+        run: |
+          pick=""; [ "${{ matrix.code }}" = develop ] && pick="-k control_mode"
+          pids=""
+          for i in $(seq 1 $(( $(nproc) * 2 ))); do ( while :; do :; done ) & pids="$pids $!"; done
+          trap 'kill $pids 2>/dev/null || true' EXIT
+          fails=0
+          for i in $(seq 1 30); do
+            uv run pytest tests/test_ptyhost.py $pick -q -n 0 -p no:cacheprovider > "$RUNNER_TEMP/run.log" 2>&1 || { fails=$((fails+1)); grep -E "^(FAILED|E  )" "$RUNNER_TEMP/run.log" | head -8; }
+          done
+          echo "busy: $fails of 30 runs failed (${{ matrix.code }})" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$fails" = 0 ]
