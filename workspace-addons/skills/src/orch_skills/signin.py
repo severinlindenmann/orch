@@ -69,7 +69,7 @@ def check(root: Path, now: str, tool: dict, names: list[str]) -> dict:
     exe = shutil.which(tool["binary"])
     if not exe:
         raise Refused(f"{label} is not installed on this computer, so orch cannot ask it about the sign-in state.")
-    listed = health.conn_list(Path(root), exe, spec["list"])
+    listed = health.conn_list(Path(root), exe, spec["list"], spec.get("trust"))
     says = health.match_names(listed, names, spec.get("plugin_prefix"))
     account = account_names(listed, names, spec)
     if not says and not account:

@@ -11,7 +11,10 @@ A recipe says which command to run and how to read its answer:
     the workspace added it as a check file (`orch checks add <name>`, checkfiles.py); a tool that is merely
     set up on this computer is never checked by itself (ORCH-833 ended the ORCH-529 fallback).
   - an outside connection set in this workspace (inventory.connections): asked through the chosen helper's
-    own list command (adapter `connection_check`); only each connection's state word is read.
+    own list command (adapter `connection_check`); only each connection's state word is read. The command
+    runs in an empty folder of orch's own in the guarded orch home (home.check_dir), which orch marks as
+    trusted for the tool (`connection_check.trust`): a tool that starts no local connection in a folder it
+    does not trust would say "not checked" for every one of them (ORCH-3154).
   - a workspace recipe, written by a person on this computer into the guarded orch home (key folder record
     `checks`, keystore.RECORDS): never in the project folder, so a cloned project cannot bring commands that
     run by themselves:
@@ -27,7 +30,8 @@ A recipe says which command to run and how to read its answer:
     Copy button (ORCH-218). orch never runs it; it is text for the person.
 
 States: works | soon (runs out within WARN_DAYS) | renew (stopped working, a person renews it) |
-unreachable (the command could not run or gave no readable answer). Nothing else the command prints is
+unreachable (the command could not run or gave no readable answer) | unchecked (a connection the helper
+tool did not test or did not name: nobody knows, so it is never a warning). Nothing else the command prints is
 kept, shown or logged, so no key and no account detail can leave through here (R5.2). The last result
 is kept in the guarded orch home (key folder, health.json) for the dashboard and the phone, never in .orch/run
 where a helper could write it; it holds the same few facts.
@@ -43,6 +47,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -51,7 +56,7 @@ from orch.errors import Refused
 
 WARN_DAYS = 3  # the warning starts this many days before the end
 TIMEOUT = 10  # seconds for one status command
-STATES = ("works", "soon", "renew", "unreachable")
+STATES = ("works", "soon", "renew", "unreachable", "unchecked")
 _MAX = 65536  # status answers are small; a longer one is not read
 _NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
 _BINARY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -545,7 +550,12 @@ def _used_here(root: Path, r: dict, chosen: str | None) -> bool:
 
 CONN_TIMEOUT = 60  # seconds: the helper starts every connection once to see whether it answers
 # the helper's own word for each state of a connection (its list command prints one line per connection)
-_CONN_SAYS = (("needs authentication", False), ("failed", False), ("connected", True))
+NOT_CHECKED = "not checked"  # the tool did not start it (its folder is not trusted): nothing is known
+_CONN_SAYS = ((NOT_CHECKED, None), ("needs authentication", False), ("failed", False), ("connected", True))
+# what the row says for a connection nobody could test: plain, and never a warning (ORCH-3154)
+UNCHECKED_HOW = "Your helper tool did not test this connection this time. orch asks again at the next check."
+TRUST_MAX = 16 * 1024 * 1024  # a helper tool's settings file bigger than this is left alone
+TRUST_LOCK_OLD = 60  # seconds after which a left-over lock folder beside the settings file no longer counts
 
 
 def _conn_name(name: str, taken: set[str]) -> str:
@@ -574,12 +584,17 @@ def connection_rows(root: Path, adapter: str | None, now: datetime | None = None
     names = sorted({i["name"] for i in items if not i.get("shadowed")})
     if not (names and binary and spec.get("list")):
         return []
-    says = _conn_states(root, binary, spec["list"], names, spec.get("plugin_prefix"))
+    local = {i["name"] for i in items if not i.get("shadowed") and i.get("transport") == "stdio"}
+    says = _conn_states(root, binary, spec["list"], names, spec.get("plugin_prefix"), spec.get("trust"))
     rows, taken = [], set()
     for name in names:
         word = says.get(name)
-        works = None if word is None else dict(_CONN_SAYS)[word]
+        # a local tool (a program on this computer) has no login: one that fails cannot be reached, it never
+        # "needs renewing"; one the tool did not test or did not name is not checked, never a warning
+        unchecked = word in (None, NOT_CHECKED)
+        works = None if unchecked or (word == "failed" and name in local) else dict(_CONN_SAYS)[word]
         how = spec.get("sign_in", "").format(name=name) if word == "needs authentication" else None
+        how = UNCHECKED_HOW if unchecked else how
         row_name = _conn_name(name, taken)
         taken.add(row_name)
         rows.append(
@@ -587,7 +602,7 @@ def connection_rows(root: Path, adapter: str | None, now: datetime | None = None
                 "name": row_name,
                 "label": name[:40],
                 "kind": "connection",
-                "state": state(works, None, now),
+                "state": "unchecked" if unchecked else state(works, None, now),
                 "ends_at": None,
                 "helper": None,
                 "chosen": False,
@@ -601,12 +616,98 @@ def connection_rows(root: Path, adapter: str | None, now: datetime | None = None
     return rows
 
 
-def conn_list(root: Path, binary: str, argv: list[str]) -> dict[str, str]:
+def trust_folder(folder: Path, spec: dict | None) -> bool:
+    """Mark orch's own check folder as trusted in the helper tool's settings (adapter data
+    `connection_check.trust`: {"file", "path", "home_env"?}), so the tool tests local connections there. True
+    when the mark is there afterwards. Only this one value is added; a settings file that is missing, not
+    readable as the tool's own, too big or being written by the tool right now is left alone (the rows then
+    say "not checked", and the next check tries again). Never raises."""
+    try:
+        if not (isinstance(spec, dict) and isinstance(spec.get("file"), str) and spec.get("path")):
+            return False
+        from orch import home as orch_home
+
+        base = os.environ.get(str(spec.get("home_env") or "")) or str(orch_home.account_home())
+        # the tool's own spelling of a folder: forward slashes (Windows too), composed characters
+        name = unicodedata.normalize("NFC", os.path.realpath(folder)).replace("\\", "/")
+        keys = [name if k == "{folder}" else k for k in spec["path"]]
+        path = Path(os.path.realpath(spec["file"].replace("{home}", base)))  # a linked file stays a link
+
+        def read():
+            if not path.is_file() or path.stat().st_size > TRUST_MAX:
+                return None
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            return doc if isinstance(doc, dict) else None
+
+        def marked(doc) -> bool:
+            for k in keys:
+                doc = doc.get(k) if isinstance(doc, dict) else None
+            return doc is True
+
+        doc = read()
+        if doc is None or marked(doc):
+            return doc is not None
+        lock = path.with_name(path.name + ".lock")  # the tool's own lock for this file: never written inside it
+        try:
+            lock.mkdir()
+            ours = True
+        except FileExistsError:
+            if time.time() - lock.stat().st_mtime < TRUST_LOCK_OLD:
+                return False  # the tool writes its settings right now: next check
+            ours = False
+        try:
+            doc = read()  # again, under the lock
+            if doc is None:
+                return False
+            at = doc
+            for k in keys[:-1]:
+                nxt = at.get(k)
+                if nxt is None:
+                    nxt = at[k] = {}
+                if not isinstance(nxt, dict):
+                    return False
+                at = nxt
+            at[keys[-1]] = True
+            tmp = path.with_name(f".{path.name}.orch-{os.getpid()}.tmp")
+            try:
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(json.dumps(doc, indent=2, ensure_ascii=False))
+                with contextlib.suppress(OSError):
+                    os.chmod(tmp, path.stat().st_mode & 0o777)
+                os.replace(tmp, path)
+            finally:
+                with contextlib.suppress(OSError):
+                    tmp.unlink()
+            return True
+        finally:
+            if ours:
+                with contextlib.suppress(OSError):
+                    lock.rmdir()
+    except Exception:  # noqa: BLE001  the tool's settings are its own: when in doubt nothing is written
+        return False
+
+
+def check_folder(root: Path, trust: dict | None = None) -> str:
+    """Where the tool's list command runs: orch's own empty folder in the guarded orch home, marked as
+    trusted for the tool. A workspace with no guarded home falls back to the temp folder (never the
+    workspace: its files are not trusted); the tool then tests no local connection there ("not checked")."""
+    from orch import home as orch_home
+
+    try:
+        folder = orch_home.check_dir(Path(root))
+    except (Refused, OSError):
+        return os.path.realpath(tempfile.gettempdir())
+    trust_folder(folder, trust)
+    return os.path.realpath(folder)
+
+
+def conn_list(root: Path, binary: str, argv: list[str], trust: dict | None = None) -> dict[str, str]:
     """{name: state word} of every line like '<name>: <where> - <mark> <state>' the tool's list prints."""
     try:
         r = subprocess.run(
             [binary, *argv],
-            cwd=os.path.realpath(tempfile.gettempdir()),  # not the workspace: its files are not trusted
+            cwd=check_folder(root, trust),  # not the workspace: its files are not trusted
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
@@ -644,10 +745,21 @@ def match_names(says: dict[str, str], names: list[str], plugin_prefix: str | Non
 
 
 def _conn_states(
-    root: Path, binary: str, argv: list[str], names: list[str], plugin_prefix: str | None = None
+    root: Path,
+    binary: str,
+    argv: list[str],
+    names: list[str],
+    plugin_prefix: str | None = None,
+    trust: dict | None = None,
 ) -> dict[str, str]:
-    """{connection name: state word} of the wanted names."""
-    return match_names(conn_list(root, binary, argv), names, plugin_prefix)
+    """{connection name: state word} of the wanted names. Asked once more, and only once, when the tool gave
+    no answer at all or said "failed" for a wanted one: a first start can be slow (a local tool that is
+    downloaded before it runs), and that is not a failure. The second answer counts where it has one."""
+    listed = conn_list(root, binary, argv, trust)
+    says = match_names(listed, names, plugin_prefix)
+    if not listed or "failed" in says.values():
+        says = {**says, **match_names(conn_list(root, binary, argv, trust), names, plugin_prefix)}
+    return says
 
 
 def _path(root: Path) -> Path:

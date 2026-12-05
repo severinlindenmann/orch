@@ -583,3 +583,159 @@ def test_connection_check_runs_outside_the_workspace(proj, monkeypatch):
     monkeypatch.setattr(health.subprocess, "run", fake)
     health.conn_list(proj, "/bin/claude", ["mcp", "list"])
     assert Path(seen["cwd"]).resolve() != Path(proj).resolve()
+
+
+# ---- ORCH-3154: the check folder of orch's own, "not checked", local tools, one more try
+
+TRUST = {
+    "file": "{home}/.claude.json",
+    "home_env": "CLAUDE_CONFIG_DIR",
+    "path": ["projects", "{folder}", "hasTrustDialogAccepted"],
+}
+NOT_CHECKED = "pw: npx @playwright/mcp@latest - - Not checked (folder not trusted; run `claude` here)\n"
+
+
+def _tool_settings(monkeypatch, doc='{"userID": "u", "projects": {"/other": {"allowedTools": []}}}'):
+    """The helper tool's own settings file in the faked account home."""
+    from orch import home as orch_home
+
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    f = orch_home.account_home() / ".claude.json"
+    if doc is not None:
+        f.write_text(doc, encoding="utf-8")
+    return f
+
+
+def _mark(f, folder):
+    return ((json.loads(f.read_text(encoding="utf-8")).get("projects") or {}).get(folder) or {}).get(
+        "hasTrustDialogAccepted"
+    )
+
+
+def test_the_check_runs_in_orchs_own_empty_folder_marked_for_the_tool(proj, monkeypatch):
+    """Not the temp folder (the tool tests no local connection there) and never the project folder."""
+    from orch import home as orch_home
+
+    f, seen = _tool_settings(monkeypatch), []
+    _answers(monkeypatch, "", seen)
+    health.conn_list(proj, "/bin/claude", ["mcp", "list"], TRUST)
+    cwd = Path(seen[0][1]["cwd"])
+    assert cwd == Path(os.path.realpath(orch_home.guarded_home(proj) / "conn-check"))
+    assert cwd.is_dir() and not list(cwd.iterdir())
+    assert Path(os.path.realpath(proj)) not in [cwd, *cwd.parents]
+    assert cwd != Path(os.path.realpath(health.tempfile.gettempdir()))
+    if os.name == "posix":
+        assert cwd.stat().st_mode & 0o777 == 0o700
+    doc = json.loads(f.read_text(encoding="utf-8"))
+    assert _mark(f, cwd.as_posix()) is True
+    assert doc["userID"] == "u" and doc["projects"]["/other"] == {"allowedTools": []}  # nothing else changed
+    assert set(doc["projects"]) == {"/other", cwd.as_posix()}  # the temp and project folders are never marked
+    before = f.stat().st_mtime_ns
+    health.conn_list(proj, "/bin/claude", ["mcp", "list"], TRUST)
+    assert f.stat().st_mtime_ns == before  # already marked: the tool's file is not written again
+    assert not f.with_name(".claude.json.lock").exists()
+
+
+def test_the_built_in_helper_names_where_its_folder_mark_goes():
+    assert adapters.load("claude")["connection_check"]["trust"] == TRUST
+
+
+@pytest.mark.parametrize("doc", [None, "not json", "[1]", '{"projects": 3}', '{"projects": {"x": 1}} trailing'])
+def test_a_settings_file_orch_cannot_read_as_the_tools_own_is_left_alone(proj, monkeypatch, doc):
+    f, seen = _tool_settings(monkeypatch, doc), []
+    _answers(monkeypatch, "", seen)
+    assert health.trust_folder(Path(proj), TRUST) is False
+    health.conn_list(proj, "/bin/claude", ["mcp", "list"], TRUST)  # the check still runs
+    assert len(seen) == 1
+    assert (f.read_text(encoding="utf-8") if f.exists() else None) == doc
+
+
+def test_the_mark_waits_while_the_tool_writes_its_settings(proj, monkeypatch, tmp_path):
+    f = _tool_settings(monkeypatch)
+    lock = f.with_name(".claude.json.lock")
+    lock.mkdir()
+    assert health.trust_folder(tmp_path, TRUST) is False and "hasTrust" not in f.read_text(encoding="utf-8")
+    old = health.time.time() - 2 * health.TRUST_LOCK_OLD
+    os.utime(lock, (old, old))  # a lock left behind long ago no longer holds the mark back
+    assert health.trust_folder(tmp_path, TRUST) is True and lock.is_dir()
+    assert _mark(f, Path(os.path.realpath(tmp_path)).as_posix()) is True
+
+
+def test_the_mark_follows_the_tools_own_settings_folder(proj, monkeypatch, tmp_path):
+    f = _tool_settings(monkeypatch)
+    own = tmp_path / "own"
+    own.mkdir()
+    (own / ".claude.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(own))
+    assert health.trust_folder(tmp_path, TRUST) is True
+    assert _mark(own / ".claude.json", Path(os.path.realpath(tmp_path)).as_posix()) is True
+    assert "hasTrust" not in f.read_text(encoding="utf-8")
+
+
+def _rows(proj, monkeypatch, answers, items=None):
+    """connection_rows with the helper's list answering `answers` in turn (the last one again after that)."""
+    from orch import inventory
+
+    items = items or [
+        {"name": "pw", "transport": "stdio", "shadowed": False},
+        {"name": "wiki", "transport": "http", "shadowed": False},
+    ]
+    calls = []
+
+    def fake(argv, **kw):
+        calls.append(argv)
+        out = answers[min(len(calls), len(answers)) - 1]
+        if out is None:
+            raise subprocess.TimeoutExpired(argv, 1)
+        return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(health.subprocess, "run", fake)
+    monkeypatch.setattr(health.shutil, "which", lambda b: "/bin/" + b)
+    monkeypatch.setattr(inventory, "connections", lambda root: (items, {}))
+    return {r["label"]: r for r in health.connection_rows(proj, "claude", NOW)}, calls
+
+
+def test_not_checked_is_its_own_state_and_never_cannot_be_reached(proj, monkeypatch):
+    rows, calls = _rows(proj, monkeypatch, [NOT_CHECKED + "wiki: https://x.example/mcp - ✔ Connected\n"])
+    assert rows["pw"]["state"] == "unchecked" and rows["wiki"]["state"] == "works"
+    assert rows["pw"]["how"] == health.UNCHECKED_HOW and rows["pw"]["renew"] is False
+    assert len(calls) == 1  # "not checked" is an answer: nothing is asked twice
+    said = cli_health.line({**rows["pw"], "stops": []})
+    assert said == f"The pw connection was not checked. {health.UNCHECKED_HOW}"
+    for word in ("reach", "renew", "login", "sign"):
+        assert word not in said.lower()
+    from orch import phone_alerts
+
+    assert phone_alerts.due([{**rows["pw"], "checked_at": "2026-11-16T12:00:00Z"}], {}) == []
+
+
+def test_a_connection_the_tool_did_not_name_is_not_checked(proj, monkeypatch):
+    """A list that gave no answer in time, twice: nobody knows, so no row says 'cannot be reached'."""
+    rows, calls = _rows(proj, monkeypatch, [None])
+    assert {r["state"] for r in rows.values()} == {"unchecked"} and len(calls) == 2
+    rows, _ = _rows(proj, monkeypatch, ["wiki: https://x.example/mcp - ✔ Connected\n"])
+    assert rows["pw"]["state"] == "unchecked" and rows["wiki"]["state"] == "works"
+
+
+def test_a_slow_first_start_is_asked_once_more_before_a_row_shows(proj, monkeypatch):
+    slow = "pw: npx @playwright/mcp@latest - ✘ Failed to connect\nwiki: https://x.example/mcp - ✔ Connected\n"
+    fine = "pw: npx @playwright/mcp@latest - ✔ Connected\nwiki: https://x.example/mcp - ✔ Connected\n"
+    rows, calls = _rows(proj, monkeypatch, [slow, fine])
+    assert rows["pw"]["state"] == "works" and len(calls) == 2
+    rows, calls = _rows(proj, monkeypatch, [None, fine])  # no answer in time the first time
+    assert rows["pw"]["state"] == "works" and rows["wiki"]["state"] == "works" and len(calls) == 2
+    rows, calls = _rows(proj, monkeypatch, [fine])
+    assert len(calls) == 1  # everything answers: one question
+
+
+def test_a_local_tool_that_fails_cannot_be_reached_and_is_never_a_login_to_renew(proj, monkeypatch):
+    bad = "pw: npx @playwright/mcp@latest - ✘ Failed to connect\nwiki: https://x.example/mcp - ✘ Failed to connect\n"
+    rows, calls = _rows(proj, monkeypatch, [bad])
+    assert len(calls) == 2  # once more, never a third time
+    assert rows["pw"]["state"] == "unreachable" and rows["pw"]["how"] is None and rows["pw"]["renew"] is False
+    assert rows["wiki"]["state"] == "renew"  # an outside service keeps its words
+    said = cli_health.line({**rows["pw"], "stops": []})
+    assert "connection" in said and "renew" not in said.lower() and "login" not in said.lower()
+    needs = "pw: npx x - ! Needs authentication\n"
+    rows, _ = _rows(proj, monkeypatch, [needs])
+    assert rows["pw"]["state"] == "renew" and "sign in to pw" in rows["pw"]["how"]  # the tool asked for a sign-in
