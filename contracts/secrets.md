@@ -225,7 +225,10 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   and a path of letter pieces stay no value. A bracket or quote inside the first word does not make it code: a piece
   between them with letters and digits mixed (a generated password with a brace inside) is a value; only a closed
   call or index with a plain name in front (`gid('ORCH-300')`, `Vec<u8>`) stays code, and after a password word
-  nothing else with such a mark does. ORCH-2571: a first word that reads like a generated password (10 or more
+  nothing else with such a mark does. ORCH-2564: after any other label a word with such a mark that is no closed call
+  stays code only when every run of letters and digits in it reads like a name (`fetch(url,`, `Map<String,`): a run
+  that starts with a digit, digits all over the word or capitals at random make it a value
+  (`api_key: <17 random characters, a brace inside> works on staging now` is refused). ORCH-2571: a first word that reads like a generated password (10 or more
   characters, three or more kinds of symbol, letters and digits that change case or kind at random, no plain word
   or number inside) is a value after every label, so `token: <16 generated characters> from the vault` is refused;
   a value written right after an empty pair of quotes is judged as the value it is. Comments are read by the
