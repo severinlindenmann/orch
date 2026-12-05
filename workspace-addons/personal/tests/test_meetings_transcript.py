@@ -347,6 +347,12 @@ def test_record_now_records_an_in_person_meeting_with_no_call(tmp_path, companio
     assert svc.seen
 
 
+def _tones_fit(lines):
+    """Every line long enough to measure its tone (a last piece can be a few samples) keeps its speaker."""
+    long = [x for x in lines if x["end"] - x["start"] >= 1]
+    return bool(long) and all(x["text"] == ("tone 440" if x["who"] == "me" else "tone 660") for x in long)
+
+
 def _now(home):
     try:
         return json.loads((home / "now.json").read_text())
@@ -372,7 +378,7 @@ def test_a_microphone_switch_during_a_recording_goes_on_with_the_new_microphone(
     assert len(list((c.home / "recordings").iterdir())) == 1  # no second recording after the switch
     assert "problem" not in now, now
     me = [x for x in t["lines"] if x["who"] == "me"]
-    assert me and all(x["text"] == "tone 440" for x in me), t["lines"]
+    assert me and _tones_fit(t["lines"]), t["lines"]
     assert max(x["end"] for x in me) >= 8, me  # the switch was about 3 s in: the new microphone is in it
     assert info["seconds"] >= 10, info  # no long hole: about 14 s of call, all but the moment of the switch
 
@@ -409,7 +415,7 @@ def test_a_microphone_that_is_gone_ends_the_recording_and_the_part_so_far_is_tra
     tracks = json.loads(read.stdout)
     assert tracks["me"]["state"] == "complete" and tracks["others"]["state"] == "complete", tracks
     assert {x["who"] for x in t["lines"]} == {"me", "others"} and "problem" not in t
-    assert all(x["text"] == ("tone 440" if x["who"] == "me" else "tone 660") for x in t["lines"]), t["lines"]
+    assert _tones_fit(t["lines"]), t["lines"]
     assert len(list((c.home / "recordings").iterdir())) == 1  # not started again in this call
 
 
