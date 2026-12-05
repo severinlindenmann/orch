@@ -5,7 +5,12 @@
         "list": ["mcp", "list"],
         "sign_in": "Open Claude Code, type /mcp and sign in to {name} again.",
         "plugin_prefix": "plugin:",
-        "account_prefix": "claude.ai "
+        "account_prefix": "claude.ai ",
+        "trust": {
+          "file": "{home}/.claude.json",
+          "home_env": "CLAUDE_CONFIG_DIR",
+          "path": ["projects", "{folder}", "hasTrustDialogAccepted"]
+        }
       },
       "mcp_settings": [
         {"file": "{home}/.claude.json", "format": "json", "path": ["mcpServers"]},

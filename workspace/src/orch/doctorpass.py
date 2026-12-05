@@ -539,11 +539,23 @@ def checks(cfg: dict, p: Probes, mem: dict) -> list[dict]:
                 continue
             name = it.get("label") or it.get("name") or "A tool"
             when = f" (ends {str(it['ends_at'])[:16].replace('T', ' ')} UTC)" if it.get("ends_at") else ""
+            if it.get("kind") == "connection" and it.get("state") == "unreachable":
+                # ORCH-3154: a connection that does not answer (a local tool has no login at all) is never
+                # "a login to renew"; one that was not checked is not in this list at all
+                add(
+                    f"login-{it.get('name')}",
+                    f"{name} connection cannot be reached",
+                    f"orch logins says the {name} connection does not answer. No sign-in is involved: "
+                    "check that the tool behind it is installed and starts, then run orch logins again.",
+                )
+                continue
+            conn = it.get("kind") == "connection"
+            title = f"{name} connection needs a new sign-in" if conn else f"{name} login needs renewing"
             add(
                 f"login-{it.get('name')}",
-                f"{name} login needs renewing{when}",
+                title + when,
                 f"orch logins says {it.get('state')} for {name}. Every helper on it stops when it lapses. "
-                "A person renews the login.",
+                + ("A person signs in to the connection again." if conn else "A person renews the login."),
             )
     mem["logins_bad"] = bad_logins
 

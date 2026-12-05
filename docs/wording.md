@@ -47,6 +47,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | a login that ends in a few days | Runs out soon · <date> | - | Expires, Ends in |
 | a login that stopped working | Needs renewing | - | Expired, Login ended |
 | a connection that does not answer | Cannot be reached | - | Offline, Not answering |
+| a connection the helper tool did not test this time (ORCH-3154; never a warning) | Not checked | - | Unknown, Skipped |
 | start a new login for a tool | Renew (button) | - | Re-authenticate, Log in again |
 | swap a key for a new one | Replace (button) | - | Renew key, Rotate |
 | look at a connection or login again | Try again (connection) / Check again (after a renew done by hand) | - | Retry |
