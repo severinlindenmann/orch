@@ -647,7 +647,7 @@ def trust_folder(folder: Path, spec: dict | None) -> bool:
         doc = read()
         if doc is None or marked(doc):
             return doc is not None
-        lock = path.with_name(path.name + ".lock")  # the tool's own lock for this file: never written inside it
+        lock = path.with_name(path.name + ".lock")  # the tool's own lock for this file
         try:
             lock.mkdir()
             ours = True
@@ -700,6 +700,19 @@ def check_folder(root: Path, trust: dict | None = None) -> str:
         return os.path.realpath(tempfile.gettempdir())
     trust_folder(folder, trust)
     return os.path.realpath(folder)
+
+
+def prepare(root: Path) -> None:
+    """Setup (`orch init`): the check folder is there and marked for every built-in helper tool installed on
+    this computer, so the first check already tests local connections. A check makes it too when it is
+    missing (a workspace from before ORCH-3154 gets it with its next check, no step by hand). Never raises."""
+    try:
+        for a in adapters._registry().values():
+            spec = a.get("connection_check") or {}
+            if spec.get("trust") and shutil.which((a.get("detect") or {}).get("binary") or ""):
+                check_folder(root, spec["trust"])
+    except Exception:  # noqa: BLE001  setup never fails over a check folder
+        pass
 
 
 def conn_list(root: Path, binary: str, argv: list[str], trust: dict | None = None) -> dict[str, str]:

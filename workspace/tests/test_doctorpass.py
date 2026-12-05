@@ -209,7 +209,7 @@ def test_a_login_that_fails_once_opens_no_ticket(ws):
 
 
 def test_a_connection_that_was_not_checked_or_does_not_answer_is_never_a_login_to_renew(ws):
-    """ORCH-3154: 'playwright login needs renewing' was opened for a local tool that works and has no login."""
+    """ORCH-3154: 'playwright login needs renewing' was opened for a local tool that works (no login)."""
     rows = [
         {"name": "connection-playwright", "label": "playwright", "kind": "connection", "state": "unchecked"},
         {"name": "connection-devtools", "label": "devtools", "kind": "connection", "state": "unreachable"},

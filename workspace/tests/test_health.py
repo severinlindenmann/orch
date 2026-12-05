@@ -636,11 +636,24 @@ def test_the_check_runs_in_orchs_own_empty_folder_marked_for_the_tool(proj, monk
     assert not f.with_name(".claude.json.lock").exists()
 
 
+def test_setup_makes_the_check_folder_and_marks_it(proj, monkeypatch):
+    from orch import home as orch_home
+    from orch import init as init_mod
+
+    f = _tool_settings(monkeypatch)
+    monkeypatch.setattr(health.shutil, "which", lambda b: "/bin/" + b if b == "claude" else None)
+    init_mod.init(proj)
+    folder = Path(os.path.realpath(orch_home.guarded_home(proj) / "conn-check"))
+    assert folder.is_dir() and _mark(f, folder.as_posix()) is True
+    monkeypatch.setattr(orch_home, "check_dir", lambda root: (_ for _ in ()).throw(OSError("full")))
+    health.prepare(proj)  # never raises
+
+
 def test_the_built_in_helper_names_where_its_folder_mark_goes():
     assert adapters.load("claude")["connection_check"]["trust"] == TRUST
 
 
-@pytest.mark.parametrize("doc", [None, "not json", "[1]", '{"projects": 3}', '{"projects": {"x": 1}} trailing'])
+@pytest.mark.parametrize("doc", [None, "not json", "[1]", '{"projects": 3}', '{"projects": {}} trailing'])
 def test_a_settings_file_orch_cannot_read_as_the_tools_own_is_left_alone(proj, monkeypatch, doc):
     f, seen = _tool_settings(monkeypatch, doc), []
     _answers(monkeypatch, "", seen)
@@ -729,7 +742,7 @@ def test_a_slow_first_start_is_asked_once_more_before_a_row_shows(proj, monkeypa
 
 
 def test_a_local_tool_that_fails_cannot_be_reached_and_is_never_a_login_to_renew(proj, monkeypatch):
-    bad = "pw: npx @playwright/mcp@latest - ✘ Failed to connect\nwiki: https://x.example/mcp - ✘ Failed to connect\n"
+    bad = "pw: npx pw-mcp - ✘ Failed to connect\nwiki: https://x.example/mcp - ✘ Failed to connect\n"
     rows, calls = _rows(proj, monkeypatch, [bad])
     assert len(calls) == 2  # once more, never a third time
     assert rows["pw"]["state"] == "unreachable" and rows["pw"]["how"] is None and rows["pw"]["renew"] is False
@@ -738,4 +751,5 @@ def test_a_local_tool_that_fails_cannot_be_reached_and_is_never_a_login_to_renew
     assert "connection" in said and "renew" not in said.lower() and "login" not in said.lower()
     needs = "pw: npx x - ! Needs authentication\n"
     rows, _ = _rows(proj, monkeypatch, [needs])
-    assert rows["pw"]["state"] == "renew" and "sign in to pw" in rows["pw"]["how"]  # the tool asked for a sign-in
+    assert rows["pw"]["state"] == "renew"  # the tool itself asked for a sign-in
+    assert "sign in to pw" in rows["pw"]["how"]

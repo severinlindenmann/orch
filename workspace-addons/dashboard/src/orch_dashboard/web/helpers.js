@@ -770,7 +770,8 @@
   }
 
   /* What helpers need (ORCH-45; look and words chosen by the owner on ORCH-43): the last check of every tool login,
-     connection and key (state.logins = orch.health.last). States: works | soon | renew | unreachable. */
+     connection and key (state.logins = orch.health.last). States: works | soon | renew | unreachable | unchecked (a
+     connection the helper tool did not test: listed with a plain chip, never a warning, ORCH-3154). */
   const NEED_KINDS = ['login', 'connection', 'key', 'tool'];
   const needKind = item => NEED_KINDS.includes(item && item.kind) ? item.kind : 'login';
   /* "GitHub login", "Company wiki connection", "Payments key" (a label that already ends in its kind keeps it). */
@@ -797,6 +798,7 @@
     const s = item && item.state;
     if (item && ['new', 'changed'].includes(item.approve)) return {word:'Not approved yet', tone:'needs'};
     if (item && item.approve === 'broken') return {word:'Cannot be read', tone:'error'};
+    if (s === 'unchecked') return {word:'Not checked', tone:''};
     return s === 'works' ? {word:'✓ Works', tone:'done'} : s === 'soon' ? {word:'Runs out soon' + short, tone:'needs'}
       : s === 'renew' ? {word:'Needs renewing', tone:'error'} : {word:'Cannot be reached', tone:'error'};
   }
@@ -818,7 +820,7 @@
   const needHow = item => !needOwnStep(item) ? '' : typeof item.how === 'string' && item.how ? item.how : needSignIn(item) ? 'Open a terminal and run:' : '';
   /* The rows of the last check, cleaned: [{name, label, kind, state, ends_at, chosen, stops:[{id, key, title}]}]. */
   function needItems(logins) {
-    return arr(logins && logins.items).filter(i => i && ['works', 'soon', 'renew', 'unreachable'].includes(i.state))
+    return arr(logins && logins.items).filter(i => i && ['works', 'soon', 'renew', 'unreachable', 'unchecked'].includes(i.state))
       .map(i => ({...i, kind:needKind(i), stops:arr(i.stops).filter(t => t && t.id)}));
   }
   // Only a helper's own failed login blocks a start; unrelated connections do not.

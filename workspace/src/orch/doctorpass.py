@@ -550,9 +550,10 @@ def checks(cfg: dict, p: Probes, mem: dict) -> list[dict]:
                 )
                 continue
             conn = it.get("kind") == "connection"
+            title = f"{name} connection needs a new sign-in" if conn else f"{name} login needs renewing"
             add(
                 f"login-{it.get('name')}",
-                f"{name} connection needs a new sign-in{when}" if conn else f"{name} login needs renewing{when}",
+                title + when,
                 f"orch logins says {it.get('state')} for {name}. Every helper on it stops when it lapses. "
                 + ("A person signs in to the connection again." if conn else "A person renews the login."),
             )

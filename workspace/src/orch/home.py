@@ -405,7 +405,7 @@ CHECK_DIR = "conn-check"
 def check_dir(root: Path) -> Path:
     """<guarded home>/conn-check/ (0700): an empty folder of orch's own where a helper tool's list command
     runs (health.conn_list, ORCH-3154). Never the project folder (its files are not trusted) and never the
-    temp folder (anyone can put files there), so it is the one folder orch may mark as trusted for the tool."""
+    temp folder (anyone can put files there), so it is the one folder orch marks as trusted for the tool."""
     home = guarded_home(root)
     winacl.no_reparse(home)
     fresh = not home.exists()
