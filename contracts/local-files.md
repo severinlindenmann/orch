@@ -302,7 +302,7 @@ One JSON line per decision, schema `orch.sorted/1`:
 
 - **Who writes:** the ORCH-2575 router (`relay._route_peer_text`: `named`, `reply`, `their_ticket`, `waiting`, `new`,
   `chat`), the phone rules (`chat` for General, `named`, `new`, `refused` when the people list does not let the phone
-  in) and `orch relay topic` (a Chat text made a ticket: a newer `new` line, `by` the person or helper). `ticket` is
+  in; such an item keeps only who and when, summary "(not let in)", no files) and `orch relay topic` (a Chat text made a ticket: a newer `new` line, `by` the person or helper). `ticket` is
   null for Chat and for refused items.
 - **Once:** the same decision (decision, ticket, reason) for the same id again writes nothing, so a retried or
   redelivered message stays one entry. A later, different line for the same id is a newer decision; the newest says

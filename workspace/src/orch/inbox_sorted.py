@@ -167,7 +167,9 @@ def record(
             key = t.get("key") or None
             if t.get("general") is True:
                 tid, key = None, None  # Chat: no ticket a person picked, reason "chat" says where
-    summary, ssrc = summary_of(msg)
+    refused = reason == "refused"
+    # a sender that was not let in gets none of its words into the list: helpers may read it (R3.2)
+    summary, ssrc = ("(not let in)", "orch") if refused else summary_of(msg)
     entry: dict = {
         "schema": SCHEMA,
         "id": mid,
@@ -185,7 +187,7 @@ def record(
         entry["from_name"] = _line(from_name, 100)
     if msg.get("type") in ("text", "file"):
         entry["type"] = msg["type"]
-    if files := _files_of(msg):
+    if not refused and (files := _files_of(msg)):
         entry["files"] = files
     if isinstance(msg.get("created_at"), str):
         entry["sent_at"] = _line(msg["created_at"], 40)
