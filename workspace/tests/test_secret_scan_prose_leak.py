@@ -16,6 +16,11 @@ HEX20 = "3f9a8b7c6d" + "5e4f3a2b1c"  # 20 random hex characters, no known token 
 HEX24 = "9f8e7d6c5b" + "4a39281706" + "f5e4"
 MIXED = "Tr0ub" + "4dor&3"  # a mixed-character password
 GEN = "Xk9{mQ2" + "]vL7pR4z"  # a generated password with a brace and a square bracket inside
+# random letters as a key generator gives them, cut into the pieces the ORCH-2564 lines use
+RAND = (
+    "AjaERTpvibvXXJ" + "OyIvGIMYAOmtV" + "VvFICqicQek" + "dgRprzUfbJMkk" + "OWOWybITSgL" + "tgHXLAaiqcQy"
+    "nDTJQeEnuxQO" + "DaNWwlJDuEU" + "iNyLhKMBXRic" + "ZCBxgLsqdjaFLrzpL" + "xRBYCwKc" + "unYJDXFSaZv"
+)
 
 # the security review's four failing lines (Medium) and the `pass` one (Low), word for word in shape
 LEAKS = [
@@ -70,6 +75,23 @@ LEAKS = [
     "pass: a!b{c#d~e'f%g for the admin account",
     f"PASS: {GEN[:3]}%{GEN[3:6]}&~x for root",
     "password: db.load(hunter2) for the admin account",
+    # ORCH-2564: after a label that is no password word, a random key with a bracket or quote inside whose
+    # pieces between the marks are short or letters only (no piece 6+ long with letters and digits mixed)
+    f"api_key: 60{{{RAND[:14]} works on staging now",
+    f"api_key: 3RS{{{RAND[14:27]} on prod server",
+    f"api key: {RAND[27:38]}(3wsPX is the new one",
+    f"token: {RAND[38:51]}(1rq on prod server",
+    f"token: {RAND[51:62]}[6BPGU from the vault",
+    f"access_token: La9q`{RAND[62:74]} from the vault",
+    f"access_token: 5eyv({RAND[74:86]} for root",
+    f"key: 44CDH){RAND[86:97]} for the admin account",
+    f"key: {RAND[97:109]}'gq1K for root",
+    f"key: {RAND[109:126]}<f8I works on staging now",
+    f"api_key: {RAND[126:134]}'9iK for the admin account",
+    f'api key: sUwe9"{RAND[134:145]} works on staging now',
+    f"api key: {HEX20[:5]}<{HEX20[5:10]} is the new one",
+    f"token: {HEX20[10:15]}({HEX24[:5]} for root",
+    f"key: {HEX24[5:10]}]{HEX24[10:15]} from the vault",
 ]
 
 
@@ -134,6 +156,16 @@ PROSE = [
     "secret: don't share it with anyone",
     "key: items['ORCH-300'] holds the ticket here",
     "token: Map<String, Vec<u8>> keeps them all",
+    # ORCH-2564: code whose pieces read like names stays code after a label that is no password word
+    "key: users/{id}/keys is the path here",
+    "key: toISOString(d, opts) gives the date",
+    "token: parseURL(req, base64url) reads it there",
+    "token: request.headers['x-token']?.split(' ')[1] is read here",
+    "key: snapshot[home-1280, wide] for every page",
+    "api_key: getElementById('key1', doc) finds the field",
+    "key: toArray<T, 32> holds the bytes",
+    "token: i18n(v2, lang) picks the text",
+    "key: innerHTML[row, col2] holds the text",
 ]
 
 
