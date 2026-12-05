@@ -370,8 +370,8 @@ def test_against_develop_fails_only_on_more_than_30_percent_slower():
 
 
 def test_against_develop_takes_the_slowest_of_develops_newest_runs(tmp_path, capsys):
-    """ORCH-3112: develop's own numbers differ up to 2x between runs on GitHub's machines. On 4 Dec one fast
-    develop run (Search 0.67 s) made a group with 0.90 s look 36% slower; the runs before it were slower."""
+    """ORCH-3112: one develop run is one machine. On 4 Dec develop's newest run came from a fast one (Search
+    0.67 s after the speed factor) and a group with 0.90 s looked 36% slower; the runs before were slower."""
     mod = _limits_module()
 
     def run(name, search, needs, idle=9000, **more):

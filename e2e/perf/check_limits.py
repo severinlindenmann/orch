@@ -25,8 +25,9 @@ of the two counts (ORCH-2289): a busy runner is not a slow orch, and a slow orch
 when a row is more than 30% slower or costlier than develop's numbers (the out/limits.json of develop's newest perf
 run) and by more than a small noise floor, or when a page develop loads fails here. No develop numbers: it says so
 and passes. --also <file> (several times, ORCH-3112) adds the numbers of develop's runs before it: each row is then
-compared with the slowest of them. develop's own numbers differ up to 2x from one run to the next on GitHub's
-machines, and one fast develop run made a group look 36% slower on Search (4 Dec, green on the second try).
+compared with the slowest of them. One develop run is one machine: on 4 Dec develop's newest run came from a fast
+one, the runner's speed factor made the commands look 22% faster and the pages 24% slower in the same run, and the
+same group measured Search at +36% (red) and then +26% (green) against it.
 """
 
 from __future__ import annotations

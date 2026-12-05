@@ -6,7 +6,7 @@ name: perf
 # processor with Home open and under 5% with no page open, ORCH-2507). The table goes in the job summary.
 # Nightly and by hand on develop: the owner's limits decide, and the numbers are kept as develop's (artifact perf-10000).
 # Merge queue groups that touch orch call it from ci.yml with against_develop (ORCH-1609, R8.3): there the limits are
-# only shown, and it fails only when a row is more than 30% slower than develop's newest numbers
+# only shown, and it fails only when a row is more than 30% slower than the slowest of develop's three newest runs
 # (check_limits.py --against). No develop numbers yet: it passes and says so. develop's times are first rewritten for
 # this runner's speed (scripts/perf_calibrate.py, ORCH-2399), so a slow runner is not a slow orch.
 # When GitHub drops the nightly, a push to develop starts it as "perf (catch-up)" (scripts/ci_catch_up.py, ORCH-2699).
@@ -63,9 +63,9 @@ jobs:
           npm install --silent --prefix "$RUNNER_TEMP/pw" playwright@1.64.1
           (cd "$RUNNER_TEMP/pw" && npx playwright install --with-deps chromium)
           echo "PW_DIR=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
-      # ORCH-3112: the numbers of develop's three newest perf runs, not of one. develop's own times differ up to 2x
-      # from run to run on GitHub's machines; against one fast develop run a group looked 36% slower on Search
-      # (4 Dec, green on the second try). check_limits.py compares each row with the slowest of the three.
+      # ORCH-3112: the numbers of develop's three newest perf runs, not of one. One run is one machine: on 4 Dec
+      # develop's newest run came from a fast one, and the same group measured Search at +36% (red) and then +26%
+      # (green) against it. check_limits.py compares each row with the slowest of the three.
       - name: develop's numbers (its three newest finished perf runs)
         if: inputs.against_develop
         env:
