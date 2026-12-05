@@ -325,6 +325,21 @@ def test_diag_dropped_leaves_out_the_logs_own_limit(proj, monkeypatch):
     assert c["verdict"] == "problem" and c["evidence"] == [f"2 dropped in the last hour, last {at}"]
 
 
+def test_diag_dropped_a_full_day_is_the_limit_too(proj, monkeypatch):
+    """ORCH-3152 review: an event over the day's size budget was counted twice, as `source_bytes` and as a
+    failed write, so the limit at work was still a thing to fix."""
+    monkeypatch.setattr(diag, "SRC_DAY_BYTES", 2500)
+    for _ in range(10):
+        diag.log_as("ui", "ui.fetch", "debug", root=proj, route="/x")
+    over = diag.dropped_count("source_bytes")
+    assert over > 0 and diag.dropped_count() == over  # one reason per event, no "write" next to it
+    c = one(proj, "diag_dropped")
+    assert c["verdict"] == "ok" and f"{over} over the log's own limit" in c["fact"]
+    diag._drop("write")  # a real loss, only counted in this process: no time to name yet
+    c = one(proj, "diag_dropped")
+    assert c["verdict"] == "problem" and c["evidence"] == ["1 dropped in the last hour"]
+
+
 def test_diag_dropped_only_counts_the_last_hour(proj):
     """r-1117-1015-ws: a burst of dropped dashboard events at 08:30 kept the check red at 10:15."""
     now = time.time()

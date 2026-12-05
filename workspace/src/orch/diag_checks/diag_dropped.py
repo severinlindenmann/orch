@@ -18,12 +18,13 @@ def check(snap):
     if not d:
         return verdict(NAME, "cannot_check", "the debug log state was not collected")
     recent = d.get("lost_last_hour", 0) + d.get("lost_in_this_process", 0)
+    last = d.get("last_lost_at")  # None while the losses are only counted in this process
     if recent:
         return verdict(
             NAME,
             "problem",
             "debug log events were dropped: the picture may have holes",
-            [f"{recent} dropped in the last hour, last {d.get('last_lost_at')}"],
+            [f"{recent} dropped in the last hour" + (f", last {last}" if last else "")],
         )
     over = (
         d.get("dropped_last_hour", 0)
@@ -33,14 +34,13 @@ def check(snap):
     )
     limit = ""
     if over > 0:
-        limit = f"; {over} over the log's own limit were left out in a busy minute, nothing to do"
+        limit = f"; {over} over the log's own limit were left out at a busy time, nothing to do"
     earlier = d.get("lost_events_24h", 0)
     if earlier:
         return verdict(
             NAME,
             "ok",
-            f"no debug log event dropped in the last hour ({earlier} earlier today, "
-            f"last {d.get('last_lost_at')}){limit}",
+            f"no debug log event dropped in the last hour ({earlier} earlier today, last {last}){limit}",
         )
     if limit:
         return verdict(NAME, "ok", "no debug log event was lost" + limit)
