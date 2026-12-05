@@ -381,7 +381,7 @@ def test_a_difference_names_what_github_failed(ws, capsys, monkeypatch):
     said = (
         "Checks of "
         + url(500)
-        + ": NOT green: gate FAILURE, workspace / test (windows-latest, 14/20) FAILURE"
+        + ": NOT green: light FAILURE, workspace / test (windows-latest, 14/20) FAILURE"
     )
     localcheck.record(ws, mode="shadow", url=url(500), sha="a" * 40, local="green", github="red", secs=60,
                       line="the local check passed in 60s", github_line=said)  # fmt: skip
@@ -394,7 +394,7 @@ def test_a_difference_names_what_github_failed(ws, capsys, monkeypatch):
     assert cli.main(["queue", "local-checks"]) == 0
     rows = [x for x in capsys.readouterr().out.splitlines() if x.startswith("  different: ")]
     assert rows[0].endswith(
-        "(the local check passed in 60s); GitHub: gate FAILURE, workspace / test (windows-latest, 14/20) FAILURE"
+        "(the local check passed in 60s); GitHub: light FAILURE, workspace / test (windows-latest, 14/20) FAILURE"
     )
     assert rows[1].endswith("; GitHub: " + "x" * (localcheck.GITHUB_SAID - 1) + "…")
     assert rows[2].endswith("(the local check failed in 60s: e2e smoke)")  # GitHub was green: nothing to name
