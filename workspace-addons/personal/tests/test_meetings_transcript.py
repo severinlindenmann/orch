@@ -369,7 +369,7 @@ def test_a_microphone_switch_during_a_recording_goes_on_with_the_new_microphone(
         svc.stop()
     info = json.loads((d / "info.json").read_text())
     assert info["state"] == "done" and info["why"] == "the call ended", info
-    assert len(list((c.home / "recordings").iterdir())) == 1  # one recording, not a second one after the switch
+    assert len(list((c.home / "recordings").iterdir())) == 1  # no second recording after the switch
     assert "problem" not in now, now
     me = [x for x in t["lines"] if x["who"] == "me"]
     assert me and all(x["text"] == "tone 440" for x in me), t["lines"]
@@ -378,7 +378,9 @@ def test_a_microphone_switch_during_a_recording_goes_on_with_the_new_microphone(
 
 
 @MAC
-def test_a_microphone_that_is_gone_ends_the_recording_and_the_part_so_far_is_transcribed(tmp_path, companion_exe):
+def test_a_microphone_that_is_gone_ends_the_recording_and_the_part_so_far_is_transcribed(
+    tmp_path, companion_exe
+):
     """ORCH-3031: the microphone is gone 4 s into the recording and does not come back while the call goes on.
     The recording ends by itself (never left as "recording"), both tracks are ended, the part so far gets its
     transcript, the person is told why, and the same call does not start a second recording."""
