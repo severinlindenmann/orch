@@ -205,3 +205,36 @@ def test_the_card_counts_as_running_while_its_job_runs(proj, new_ticket, run, mo
 def test_allowed_list_cli_reads_without_a_ticket(proj, run):
     code, out, _ = run("run", "allowed-list", "--json")
     assert code == 0 and json.loads(out) == {"allowed": []}
+
+
+@POSIX
+def test_an_edited_job_record_never_answers_another_card(proj, new_ticket, run):
+    """Security review 6 Dec: the job record is in the workspace; the watcher checks it again against the card."""
+    tid = new_ticket()
+    _script(proj)
+    _script(proj, "tools/other.sh", "echo other\n")
+    qid = _card(run, tid, "sh tools/hello.sh")
+    rec = {"kind": "once", "ticket": tid, "by": ME, "argv": ["sh", "tools/other.sh"],
+           "card": {"q": qid, "digest": tickets.question_digest(_q(proj, tid, qid))}}  # fmt: skip
+    rec.update({k: v for k, v in runonce.plan(proj, rec["argv"]).items() if k in ("exe", "script", "files")})
+    with pytest.raises(Refused, match="card changed"):
+        runonce.verify(proj, rec)
+    rec["by"] = "agent:x"
+    with pytest.raises(Refused, match="only the person"):
+        runonce.verify(proj, rec)
+
+
+@pytest.mark.parametrize("argv", [["make", "test"], ["npm", "run", "x"], ["uv", "run", "x.py"], ["python3.12", "-c", "1"],
+                                  ["bun"], ["node", "-e", "1"]])  # fmt: skip
+def test_runners_and_inline_code_are_never_offered(proj, argv):
+    p = {"argv": argv, "exe": None, "cwd": str(proj), "script": None, "files": []}
+    assert runonce.allow_why(proj, p)
+
+
+def test_a_data_file_argument_is_hashed_too(proj):
+    _script(proj, "tools/check.sh", 'cat "$1"\n')
+    _script(proj, "data/list.txt", "a\n")
+    p = runonce.plan(proj, ["sh", "tools/check.sh", "data/list.txt"])
+    assert p["files"][0]["path"] == "data/list.txt"
+    _script(proj, "data/list.txt", "b\n")
+    assert runonce.plan(proj, p["argv"])["files"] != p["files"]

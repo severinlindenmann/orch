@@ -44,7 +44,12 @@ POLICY = 1  # bump when the rules below change: entries made under older rules a
 LIST_FILE = "allowed-commands.json"
 ENTRIES_MAX = 200
 SCRIPT_MAX = 256 * 1024  # bytes of a script file that is hashed and copied
-INTERPRETERS = ("sh", "bash", "zsh", "dash", "fish", "python3", "python", "node", "ruby", "perl")
+INTERPRETERS = ("sh", "bash", "zsh", "dash", "fish", "ksh", "python3", "python", "node", "ruby", "perl")
+INTERPRETER = re.compile(r"^(?:[a-z]*sh|python[\d.]*|pypy[\d.]*|node(js)?|bun|deno|ruby[\d.]*|perl[\d.]*|php[\d.]*|lua[\d.]*|"
+                         r"rscript|tclsh|osascript|pwsh|powershell)$", re.I)
+# programs that run what a build or project file says: an edit of that file would change what runs
+RUNNERS = ("make", "gmake", "npm", "npx", "pnpm", "yarn", "cargo", "uv", "uvx", "poetry", "pipenv", "just", "task",
+           "gradle", "gradlew", "mvn", "go", "dotnet", "bundle", "rake", "tox", "nox", "invoke", "pip", "pip3")
 INLINE = ("-c", "-e", "--eval", "-E", "-r", "--exec", "-x")  # code on the line (any interpreter)
 REMOTE = ("ssh", "scp", "sftp", "rsync", "mosh", "telnet", "ftp", "rclone")
 RIGHTS = ("sudo", "doas", "su", "pkexec", "runas", "chown", "chmod", "launchctl", "crontab")
@@ -132,13 +137,24 @@ def plan(root: Path, argv: list[str]) -> dict:
             raise Refused(f"{prog} is not installed in the usual folders of this computer.")
         out["exe"] = os.path.realpath(found)
         base = Path(prog).name
-        if base in INTERPRETERS and len(argv) > 1 and not argv[1].startswith("-"):
+        if INTERPRETER.match(base) and len(argv) > 1 and not argv[1].startswith("-"):
             idx = 1
     if idx is not None:
         f = _workspace_file(root, argv[idx])
         if idx == 0 and not os.access(f, os.X_OK):
             raise Refused(f"{prog} cannot be run directly: run it with its program, e.g. sh {prog}.")
         out["script"] = {"index": idx, "path": str(f.relative_to(root)), "sha256": _sha(f.read_bytes())}
+    # every other argument that names a file of the workspace is hashed too: an edit of it asks again
+    files = []
+    for i, a in enumerate(argv[1:], start=1):
+        if i == idx or a.startswith("-"):
+            continue
+        cand = Path(a) if Path(a).is_absolute() else root / a
+        with contextlib.suppress(OSError, ValueError):
+            if cand.is_file() and _inside(Path(os.path.realpath(cand)), root):
+                f = _workspace_file(root, a)
+                files.append({"index": i, "path": str(f.relative_to(root)), "sha256": _sha(f.read_bytes())})
+    out["files"] = files
     return out
 
 
@@ -151,6 +167,10 @@ def job_argv(root: Path, d: Path, rec: dict) -> list[str]:
     allowed, and that content runs from a private copy in the job's folder (a swap after the check cannot
     win). Refused when the script changed."""
     argv = list(rec["argv"])
+    for f in rec.get("files") or []:
+        data = _workspace_file(Path(rec.get("folder") or root), f["path"]).read_bytes()
+        if _sha(data) != f.get("sha256"):
+            raise Refused(f"{f['path']} changed after it was shown. Nothing ran.")
     sc = rec.get("script")
     if isinstance(sc, dict):
         f = _workspace_file(Path(rec.get("folder") or root), sc["path"])
@@ -184,10 +204,14 @@ def allow_why(root: Path, p: dict) -> str | None:
         return "orch's own commands have their own cards."
     if base == "rm" and any(a.startswith("-") and ("r" in a or "f" in a or a in ("--recursive", "--force")) for a in argv[1:]):
         return "It deletes with -r or -f, so it asks every time."
-    if base in INTERPRETERS and len(argv) > 1 and argv[1] in INLINE:
-        return "It runs code written on the line, so it asks every time."
-    if base in INTERPRETERS and len(argv) > 1 and p.get("script") is None:
+    if base in RUNNERS:
+        return "It runs what a project file says, so it asks every time."
+    if INTERPRETER.match(base) and len(argv) > 1 and p.get("script") is None:
+        if argv[1] in INLINE or argv[1].startswith("-"):
+            return "It runs code written on the line, so it asks every time."
         return "Its script is not a file of this workspace, so it asks every time."
+    if INTERPRETER.match(base) and len(argv) == 1:
+        return "It reads code from its input, so it asks every time."
     if any(DEPLOY.search(w) for w in words) or (p.get("script") and DEPLOY.search(p["script"]["path"])):
         return "A deploy asks every time."
     sc = p.get("script")
@@ -229,7 +253,8 @@ def _save(root: Path, rows: list[dict]) -> None:
 
 def _key(p: dict) -> str:
     sc = p.get("script") or {}
-    raw = json.dumps([p["cwd"], p["argv"], p.get("exe"), sc.get("path"), sc.get("sha256")], ensure_ascii=False)
+    files = [[f.get("index"), f.get("path"), f.get("sha256")] for f in p.get("files") or []]
+    raw = json.dumps([p["cwd"], p["argv"], p.get("exe"), sc.get("path"), sc.get("sha256"), files], ensure_ascii=False)
     return _sha(raw.encode("utf-8"))
 
 
@@ -271,6 +296,10 @@ def allow_offer(rec: dict) -> dict:
         sc, was = p.get("script"), rec.get("script")
         if isinstance(was, dict) and (not sc or sc.get("sha256") != was.get("sha256")):
             return {"ok": False, "why": "The script changed after it ran."}
+        if (p.get("files") or []) != (rec.get("files") or []):
+            return {"ok": False, "why": "A file it reads changed after it ran."}
+        if shown_command(rec) != rec.get("command"):
+            return {"ok": False, "why": "This command cannot be allowed."}
         why = allow_why(root, p)
         if why:
             return {"ok": False, "why": why}
@@ -289,7 +318,8 @@ def add(root: Path, tid: str, job: str, by: str, *, person: bool) -> dict:
     tickets.load(root, tid)
     d = localrun._job_dir(root, tid, job)  # noqa: SLF001
     rec = localrun._read(d)  # noqa: SLF001
-    if rec.get("kind") != "once" or rec.get("state") != "done" or rec.get("exit") != 0:
+    if (rec.get("kind") != "once" or rec.get("state") != "done" or rec.get("exit") != 0
+            or not str(rec.get("by") or "").startswith("human:")):  # fmt: skip
         raise Refused("Only a command you ran once, that ended with exit 0, can be allowed without asking.")
     offer = allow_offer(rec)
     if not offer["ok"]:
@@ -298,7 +328,8 @@ def add(root: Path, tid: str, job: str, by: str, *, person: bool) -> dict:
     rows = _load(root)
     entry = {
         "v": POLICY, "id": "a_" + secrets.token_hex(5), "key": _key(p), "cwd": p["cwd"], "argv": p["argv"],
-        "exe": p.get("exe"), "script": p.get("script"), "command": rec.get("command"), "added": _now(),
+        "exe": p.get("exe"), "script": p.get("script"), "files": p.get("files") or [],
+        "command": shown_command({"argv": p["argv"]}), "added": _now(),
         "by": by, "ticket": tid, "last_used": None, "uses": 0,
     }  # fmt: skip
     _save(root, [*rows, entry])
@@ -350,9 +381,9 @@ def start_allowed(root: Path, tid: str, by: str, argv: list[str]) -> dict:
         if same and p.get("script"):
             raise Refused(f"The script changed since the person allowed it, so it asks again. {ask}")
         raise Refused(f"This command is not on the list of commands allowed without asking. {ask}")
-    command = " ".join(_quote(a) for a in argv)
+    command = shown_command({"argv": p["argv"]})
     extra = {"kind": "allowed", "argv": p["argv"], "exe": p.get("exe"), "script": p.get("script"),
-             "allowed": entry["id"], "allowed_on": entry.get("added")}  # fmt: skip
+             "files": p.get("files") or [], "allowed": entry["id"], "allowed_on": entry.get("added")}  # fmt: skip
     with localrun._admit(root, tid):  # noqa: SLF001
         doc = localrun._start(root, t, by, command, extra)  # noqa: SLF001
     _touch(root, entry["id"])
@@ -363,6 +394,38 @@ def _quote(a: str) -> str:
     import shlex
 
     return shlex.quote(a)
+
+
+def shown_command(rec: dict) -> str:
+    """The command words of a job as orch shows them, rebuilt from its argument list (never stored text)."""
+    import shlex
+
+    argv = rec.get("argv") or []
+    return shlex.join(argv) if all(isinstance(a, str) for a in argv) else ""
+
+
+def verify(root: Path, rec: dict) -> None:
+    """The watcher's check before a Run once or allowed job runs (security review, 6 Dec): the job record lives in
+    the workspace a helper can write, so what runs is checked again against what the person approved: for Run
+    once the card's own command (parsed again), for an allowed command its entry on the list. Refused otherwise."""
+    from orch import runcard, tickets
+
+    p = plan(root, rec.get("argv") or [])
+    same = ("argv", "exe", "script", "files")
+    if any((p.get(k) or None) != (rec.get(k) or None) for k in same):
+        raise Refused("what was approved changed before it ran. Nothing ran.")
+    if not str(rec.get("by") or "").startswith("human:") and rec.get("kind") == "once":
+        raise Refused("only the person runs a card's command. Nothing ran.")
+    if rec.get("kind") == "allowed":
+        entry = _find(root, p)
+        if entry is None or entry.get("id") != rec.get("allowed"):
+            raise Refused("it is not on the list of commands allowed without asking. Nothing ran.")
+        return
+    card = rec.get("card") if isinstance(rec.get("card"), dict) else {}
+    q = next((x for x in tickets.load(root, rec["ticket"]).get("questions") or [] if x.get("id") == card.get("q")), None)
+    spec = runcard.check_spec(root, (runcard.card_of(q) or {}).get("run")) if q else None
+    if not spec or spec["argv"] != p["argv"] or tickets.question_digest(q) != card.get("digest"):
+        raise Refused("the card changed before it ran. Nothing ran.")
 
 
 # ------------------------------------------------------------------ Run once on a card
@@ -408,11 +471,11 @@ def once(
             raise Refused("orch did not check this command: confirm it first (it runs exactly as shown).")
         p = plan(root, spec["argv"])
         extra = {"kind": "once", "argv": p["argv"], "exe": p.get("exe"), "script": p.get("script"),
-                 "card": {"q": qid, "digest": digest}}  # fmt: skip
+                 "files": p.get("files") or [], "card": {"q": qid, "digest": digest}}  # fmt: skip
         with localrun._admit(root, tid):  # noqa: SLF001
             if card_running(root, tid, qid):
                 raise Refused("It is running already. Wait for it to finish.")
-            doc = localrun._start(root, t, by, spec["command"], extra)  # noqa: SLF001
+            doc = localrun._start(root, t, by, shown_command(p), extra)  # noqa: SLF001
     except Refused as e:
         runcard._log(root, {**attempt, "refused": str(e)})  # noqa: SLF001
         raise
@@ -453,6 +516,7 @@ def ended(root: Path, tid: str, rec: dict, word: str, tail: list[str]) -> None:
         "ran": {"at": at, "exit": 0, "secs": secs, "output": out, "digest": card.get("digest"), "once": True},
     }  # fmt: skip
     try:
+        verify(root, {**rec, "ticket": tid})  # the record read back at the end could have been edited meanwhile
         tickets.answer(root, tid, card["q"], runcard.OK_LABEL, rec["by"], "dashboard",
                        expected_question_digest=card.get("digest"), decision=d, person=True, ran=True)  # fmt: skip
         runcard._save_attempt(root, tid, card["q"], attempt, None)  # noqa: SLF001

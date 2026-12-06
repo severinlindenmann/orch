@@ -30,17 +30,20 @@ UI.commandCopy=(command,o)=>{o=o||{};command=String(command||'');const box=el('d
        (a sign-in's terminal: "Turn on typing to sign in here" with a switch while the person cannot type there yet;
        only the person's click turns it on), typeIn(command) -> Promise<{ok, terminal, error}> (ORCH-3197: a copy-only card's
        Run in terminal; the page opens a terminal of its own and types the command there, never Enter), typed (that terminal's id:
-       the command is typed there already, the card starts as typed; a page that draws its cards again keeps the state, ORCH-3225)}.
+       the command is typed there already, the card starts as typed; a page that draws its cards again keeps the state, ORCH-3225),
+       once({confirmed:true}) -> Promise<{ok, id, error}> (ORCH-3274: a copy-only card's Run once; after a confirm with orch's words the page runs the
+       exact command as a job, its output shows in the chat and the card closes when it ends with exit 0), started (that job's id: the card starts as started)}.
    States (data-state): waiting, confirm (a command that is not orch's own: one way out, Cancel), running, done, failed,
-   left, login (copy only: orch cannot sign in for you), terminal (the sign-in runs in the Focus terminal; the card answers itself once
+   left, login (copy only: orch cannot sign in for you), once (Run once asks: orch's words and Cancel), started (Run once runs it; the chat shows the output), terminal (the sign-in runs in the Focus terminal; the card answers itself once
    it ended and its login check is green), copy (copy only: run it in your own terminal), phone (copy only), typed (Run in terminal typed it into the page's
    terminal; the person presses Enter there). Text only (textContent), never innerHTML. */
 UI.runCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(r.command||''),cwd=String(r.cwd||''),cls=r.class==='other'||r.class==='login'||r.class==='copy'?r.class:'orch',
  noLabel=String(item.no_label||item.noLabel||'Leave it off for now'),okLabel=String(item.ok_label||item.okLabel||'I ran it'),
  inTerm=cls==='login'&&!!o.terminal,copyOnly=(cls==='login'&&!inTerm)||cls==='copy',phoneOnly=!!o.phone&&!o.phoneRun&&!copyOnly,root=el('div','run-card');
  let st=copyOnly?cls:phoneOnly?'phone':inTerm&&o.underway?'terminal':'waiting',res=null,at=null,pending=false,termId=o.underway&&o.underway.terminal||'',typingBusy=false,
- typeBusy=false,typeErr='';const canType=copyOnly&&!o.phone&&typeof o.typeIn==='function';
+ typeBusy=false,typeErr='',onceBusy=false,onceErr='';const canType=copyOnly&&!o.phone&&typeof o.typeIn==='function',canOnce=cls==='copy'&&!o.phone&&typeof o.once==='function';
  if(canType&&o.typed){st='typed';termId=String(o.typed)}
+ if(canOnce&&o.started)st='started';
  const typingOn=()=>{try{return !!(o.typing&&o.typing.on())}catch(e){return false}};
  if(o.typing&&typeof o.typing.watch==='function')o.typing.watch(()=>{if(!typingBusy)draw()},root);
  const hm=d=>{d=d||(o.now?new Date(o.now):new Date());return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
@@ -59,6 +62,9 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(r.co
  const typeRun=()=>{if(typeBusy)return;const back=hadFocus();typeBusy=true;typeErr='';draw();let p;try{p=Promise.resolve(o.typeIn(cmd))}catch(e){p=Promise.reject(e)}
   p.then(x=>{typeBusy=false;if(x&&x.ok){termId=String(x.terminal||'');setSt('typed',back?'[data-act="show"]':null)}else{typeErr=String((x&&(x.error&&x.error.message||x.error))||'The terminal did not open. Copy the command instead.');draw()}},
    ()=>{typeBusy=false;typeErr='orch did not answer. Try again in a moment.';draw()})};
+ const runOnce=()=>{if(onceBusy)return;const back=hadFocus();onceBusy=true;onceErr='';draw();let p;try{p=Promise.resolve(o.once({confirmed:true}))}catch(e){p=Promise.reject(e)}
+  p.then(x=>{onceBusy=false;if(x&&x.ok){setSt('started')}else{onceErr=String((x&&(x.error&&x.error.message||x.error))||'It did not start. Try again.');setSt('copy',back?'[data-act="once"]':null)}},
+   ()=>{onceBusy=false;onceErr='orch did not answer. Try again in a moment.';setSt('copy',back?'[data-act="once"]':null)})};
  const leave=()=>{if(st==='running'||pending)return;pending=true;draw();let p;try{p=Promise.resolve(o.no?o.no({}):{ok:true})}catch(e){p=Promise.reject(e)}
   p.then(x=>{pending=false;if(x&&x.ok===false){draw();if(UI.toast)UI.toast((x.error&&x.error.message)||x.error||x.text||'Could not save your answer.',null,'error');return}at=hm();setSt('left');if(o.onNo)o.onNo()},()=>{pending=false;draw();if(UI.toast)UI.toast('Could not reach orch.',null,'error')})};
  const term=()=>{const t=el('div','term run-out'),h=el('div','term-h'),b=el('div','term-b');h.append(el('span','','In '+cwd));
@@ -73,7 +79,8 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(r.co
   if(st==='done'){const p=el('span','pill done');p.append(UI.statusIcon?UI.statusIcon('done'):'',el('span','',okLabel));row.append(p)}
 
   else if(st==='waiting'||st==='failed'||st==='running')row.append(runBtn());
-  else if(canType&&(st==='copy'||st==='login'||st==='typed')){const b=btn((o.primary&&st!=='typed'?'primary':'outline')+' sm','',typeRun);b.dataset.act='type';
+  if(canOnce&&st==='copy'){const b=btn((o.primary?'primary':'outline')+' sm','Run once',()=>setSt('once','[data-act="once-cancel"]'));b.dataset.act='once';row.append(b)}
+  if(canType&&(st==='copy'||st==='login'||st==='typed')){const b=btn((o.primary&&st!=='typed'?'primary':'outline')+' sm','',typeRun);b.dataset.act='type';
    if(typeBusy){b.disabled=true;b.setAttribute('aria-busy','true');b.append(el('span','spinner'),el('span','','Opening…'))}else b.textContent='Run in terminal';row.append(b)}
   body.push(box);
   if(st==='waiting')body.push(el('p','meta run-where',inTerm?'Opens the terminal in Focus and starts the sign-in there, in '+cwd:'Runs in '+cwd));
@@ -86,10 +93,16 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(r.co
    d.append(sw,el('span','','Turn on typing to sign in here'));body.push(d)}
   if(st==='phone')body.push(el('p','run-help','The phone runs only orch’s own commands. Run this one at your computer.'));
   if(st==='login')body.push(el('p','run-help',canType?'This is a sign-in: Run in terminal types it into a terminal here. Press Enter there and follow the steps.':'This is a sign-in: run it in your terminal.'));
-  if(st==='copy')body.push(el('p','meta run-unchecked',canType?'orch did not check this command. Run in terminal types it into a terminal here: read it, then press Enter there.':'orch did not check this command. Read it before you run it in your terminal.'));
+  if(st==='copy'&&canOnce)body.push(el('p','meta run-unchecked','orch did not check this command. Read it first: Run once runs it here, with your account\u2019s rights.'));
+  else if(st==='copy')body.push(el('p','meta run-unchecked',canType?'orch did not check this command. Run in terminal types it into a terminal here: read it, then press Enter there.':'orch did not check this command. Read it before you run it in your terminal.'));
   if(st==='typed'){const s=el('p','run-help','Typed into the terminal on this page. Read it, press Enter there and follow what it asks.');s.setAttribute('role','status');body.push(s);
    if(o.show){const d=el('div','run-row'),b=btn('outline sm','Show terminal',()=>o.show(termId));b.dataset.act='show';d.append(b);body.push(d)}}
   if(typeErr&&canType){const e=el('p','run-help run-error',typeErr);e.setAttribute('role','alert');body.push(e)}
+  if(onceErr&&canOnce&&st==='copy'){const e=el('p','run-help run-error',onceErr);e.setAttribute('role','alert');body.push(e)}
+  if(st==='once'){const k=el('div','banner attn run-confirm'),g=el('div','grow'),p=el('p','','It runs exactly this, in '+cwd+', with your account\u2019s rights: '),code=el('code','run-code',cmd);p.append(code);
+   g.append(el('strong','','orch did not check this command'),p,el('p','meta','Its output shows in the chat. The card closes when it ends with exit 0.'));const a=el('div','run-row'),c=btn('outline sm','Cancel',()=>setSt('copy','[data-act="once"]')),g2=btn('primary sm','',runOnce);
+   c.dataset.act='once-cancel';g2.dataset.act='once-confirmed';if(onceBusy){g2.disabled=true;g2.setAttribute('aria-busy','true');g2.append(el('span','spinner'),el('span','','Starting…'))}else g2.textContent='Run once';a.append(c,g2);k.append(g,a);body.push(k)}
+  if(st==='started'){const s2=el('p','run-help','Running. Its output shows in the chat; this card closes when it ends with exit 0.');s2.setAttribute('role','status');body.push(s2)}
   if(st==='confirm'){const k=el('div','banner attn run-confirm'),g=el('div','grow'),p=el('p','','It runs exactly this, in '+cwd+': '),code=el('code','run-code',cmd);p.append(code);
    g.append(el('strong','','This is not an orch command'),p);const a=el('div','run-row'),c=btn('outline sm','Cancel',()=>setSt('waiting','[data-act="run"]')),g2=btn('primary sm','Run it now',()=>run(true));c.dataset.act='cancel';g2.dataset.act='confirmed';a.append(c,g2);k.append(g,a);body.push(k)}
   if((st==='running'&&!inTerm)||st==='done'||st==='failed')body.push(term());
@@ -97,7 +110,7 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(r.co
   if(st==='failed'){const e=el('p','run-help run-error',String((res&&res.error)||'It did not work. Try again.'));e.setAttribute('role','alert');body.push(e);}
   if(st==='left'){const d=el('div','run-row'),p=el('span','pill done');p.append(UI.statusIcon?UI.statusIcon('done'):'',el('span','',noLabel));d.append(p,el('span','meta','You answered at '+at));body.push(d)}
   if(cls!=='copy'&&!inTerm&&(r.changes||r.undo)){const dl=el('dl','run-facts');if(r.changes)fact(dl,'Changes',r.changes);if(r.undo)fact(dl,'Undo',null,r.undo);body.push(dl)}
-  if(st!=='done'&&st!=='left'&&st!=='confirm'){const n=btn('outline sm run-leave',noLabel,leave);n.dataset.act='no';if(busy)n.disabled=true;body.push(n)}
+  if(st!=='done'&&st!=='left'&&st!=='confirm'&&st!=='once'&&st!=='started'){const n=btn('outline sm run-leave',noLabel,leave);n.dataset.act='no';if(busy)n.disabled=true;body.push(n)}
   root.replaceChildren(...body)}
  draw();return root};
 /* Helpers list (ORCH-61): one row per live helper, the same on dashboard Home and in Focus. The state comes from the core

@@ -422,6 +422,7 @@ def _watch(root: Path, tid: str, job: str) -> None:
         if rec.get("argv"):  # Run once or an allowed command (ORCH-3274): no shell, orch's fixed environment
             from orch import runonce
 
+            runonce.verify(root, {**rec, "ticket": tid})  # checked again: the record is in the workspace
             argv, env = runonce.job_argv(root, d, rec), runonce.job_env(root)
         else:
             argv, env = _shell(rec["command"]), _env()
@@ -461,7 +462,9 @@ def _watch(root: Path, tid: str, job: str) -> None:
     reader.join(timeout=5)
     _mask_file(root, d / "out.log")
     state = "stopped" if (d / "stop").exists() or why else "done"
-    end = {**_read(d), "state": state, "exit": code if state == "done" else None, "ended": _now(),
+    # what ran and for whom stay as the watcher read them at the start (never an edit made meanwhile)
+    fixed = {k: rec[k] for k in ("kind", "argv", "exe", "script", "files", "card", "by", "command", "allowed") if k in rec}
+    end = {**_read(d), **fixed, "state": state, "exit": code if state == "done" else None, "ended": _now(),
            "cut": cut[0], **({"why": why} if why else {})}  # fmt: skip
     _tell(root, tid, end, d)  # before the end state: whoever sees it ended finds the record too
     _write(d, end)
