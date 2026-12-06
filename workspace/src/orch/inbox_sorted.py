@@ -37,9 +37,12 @@ REASONS = {
     "new": "named no ticket: a new ticket",
     "chat": "named no ticket: kept in Chat",
     "refused": "not let in",
+    # ORCH-3061: put on a ticket later (inbox_place): guessed from the content, or put there by a person
+    "guess": "guessed from the content",
+    "put": "put here by hand",
 }
 SOURCES = ("phone", "workspace", "webhook", "other")  # later sources add their own word
-DECISIONS = ("route",)  # how the decision was made; later: "move" (ORCH-3060)
+DECISIONS = ("route", "place")  # how: the router on arrival, or put on a ticket later (ORCH-3061)
 # ORCH-3059: lines ABOUT an item that never move it: a guess where it belongs (a small model, or the program
 # when it already knows) and a person's "right" / "wrong" for that guess. items() reads them as `guess`.
 GUESS_LINES = ("suggest", "mark")
@@ -197,6 +200,26 @@ def record(
         entry["sent_at"] = _line(msg["created_at"], 40)
     if note:
         entry["note"] = _line(note, NOTE_MAX)
+    return _append(root, entry, ("decision", "ticket", "reason"))
+
+
+def place(root: Path, item: dict, ticket: dict, reason: str, *, by: str) -> dict | None:
+    """ORCH-3061: item (a row of items()) was put on `ticket` ({id, key}) later; this line says where it is
+    now. The item's own fields are kept, so the newest line reads alone. The same again writes nothing."""
+    if reason not in REASONS:
+        raise ValueError(f"unknown reason {reason!r}")
+    entry: dict = {
+        "schema": SCHEMA,
+        "id": item["id"],
+        "at": tickets.now(),
+        "decision": "place",
+        "ticket": {"id": ticket["id"], "key": ticket.get("key")},
+        "reason": reason,
+        "by": _line(by, 80),
+    }
+    for k in ("source", "from", "from_name", "summary", "summary_source", "type", "files", "sent_at"):
+        if k in item:
+            entry[k] = item[k]
     return _append(root, entry, ("decision", "ticket", "reason"))
 
 

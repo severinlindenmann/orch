@@ -226,21 +226,40 @@ def _held_by_person(root: Path, tid: str) -> bool:
     return False
 
 
+def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
+    """Why orch may not start this ticket by itself (plain words), or None when it may. The one rule for every
+    start orch makes on its own: the dispatcher's picks and an inbox item (ORCH-3061, inbox_place)."""
+    tid = t.get("id")
+    if not isinstance(tid, str):
+        return "it is not a ticket"
+    if t.get("status") not in PICKABLE:
+        return "it is not in Ready"
+    if tid in (queued if queued is not None else {x for x, _ in runs_live.waiting_line(root)}):
+        return "it already waits in line for a helper"
+    if t.get("waiting_on") or _open_question(t):
+        return "it waits for an answer"
+    if _scheduled(t):
+        return "it runs on its own schedule"
+    if _person_owner(t):
+        return "a person holds it"
+    if _held_by_person(root, tid):
+        return "a person stopped its helper"
+    if runs.read(root, tid):
+        return "a helper is on it"
+    if t["status"] == "open" and not _factory_work(t):
+        return "it is in Backlog"  # ORCH-2502: Backlog is kept for later on purpose; nothing starts by itself
+    return None
+
+
 def candidates(root: Path) -> list[dict]:
     """Tickets the dispatcher may start, in the order it starts them."""
     queued = {tid for tid, _ in runs_live.waiting_line(root)}
     rows = []
     for t in tickets.list_all(root):
         tid = t.get("id")
-        if t.get("status") not in PICKABLE or not isinstance(tid, str) or tid in queued:
-            continue
-        if t.get("waiting_on") or _open_question(t) or _scheduled(t) or _person_owner(t):
-            continue
-        if runs.read(root, tid) or _held_by_person(root, tid):
+        if why_not(root, t, queued) is not None:
             continue
         factory = _factory_work(t)
-        if t["status"] == "open" and not factory:
-            continue  # ORCH-2502: Backlog is kept for later on purpose; nothing there starts by itself
         prio = runs_live.PRIORITIES.index(tickets.priority(t))
         rank = 0 if factory else 1
         due = t.get("due") if isinstance(t.get("due"), str) else "9999-99-99"
