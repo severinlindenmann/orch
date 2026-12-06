@@ -1080,3 +1080,17 @@ def test_windows_direct_program_pins_native_executable(monkeypatch):
     monkeypatch.setattr(adapters, "_is_windows", lambda: True)
     monkeypatch.setattr(adapters, "find_binary", lambda binary: "C:/Tools/claude.exe")
     assert adapters.direct_program("claude") == "C:/Tools/claude.exe"
+
+
+def test_every_windows_hook_starts_with_absolute_interpreter(proj, monkeypatch):
+    monkeypatch.setattr(adapters, "_is_windows", lambda: True)
+    monkeypatch.setattr(reminder_settings, "can_import_cached", lambda: True)
+    prefix = reminder_settings.command_line(reminder_settings.orch_argv()) + " "
+    assert os.path.isabs(reminder_settings.orch_argv()[0])
+    docs = [adapters.hooks_doc("claude", "r_test", proj), adapters.reminder_doc("claude", proj)]
+    for doc in docs:
+        assert doc and doc["hooks"]
+        for groups in doc["hooks"].values():
+            for group in groups:
+                for hook in group["hooks"]:
+                    assert hook["command"].startswith(prefix)
