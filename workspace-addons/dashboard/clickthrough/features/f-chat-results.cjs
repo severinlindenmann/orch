@@ -122,7 +122,7 @@ module.exports = {
       must(await pub.getByRole('link', { name: /Open/ }).getAttribute('href') === 'https://publish.example.org/f/f_8k2pq#k=demo-key', 'the publish row does not open the link');
       await pub.getByRole('button', { name: /Copy link/ }).click();
       await page.locator('.ui-toast').first().waitFor();
-      must(/Runs on the computer with orch/.test(await rows.filter({ hasText: '127.0.0.1' }).innerText()), 'the preview does not say where it runs');
+      must(/Preview of picks\.html[\s\S]*Runs on the computer with orch · port 8789/.test(await rows.filter({ hasText: 'Preview' }).innerText()), 'the preview does not say what it is and where it runs');
 
       // a long answer shows its first lines and Show all
       const longMsg = chat.locator('.live-chat-msg[data-w="h"]').filter({ hasText: 'Here is what changed' });
