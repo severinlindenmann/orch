@@ -353,3 +353,14 @@ def test_a_failing_tool_is_counted_and_stops_the_pass(proj, two, monkeypatch):
         inbox_suggest.run(proj)
     spent = inbox_suggest.spent_today(proj)
     assert spent["items"] == 1 and spent["failed"] == ["m_sugg000000000060"]
+
+
+@pytest.mark.parametrize("program", ["claude", "C:/Tools/claude.CMD", "C:/Tools/claude.bat"])
+def test_windows_answer_refuses_batch_before_start(monkeypatch, program):
+    import subprocess
+
+    monkeypatch.setattr(adapters, "_is_windows", lambda: True)
+    monkeypatch.setattr(adapters, "find_binary", lambda binary: "C:/Tools/claude.cmd")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("batch launcher started"))
+    with pytest.raises(Refused, match="native executable"):
+        inbox_suggest._run([program, "--", 'outside " & echo injected > marker'])
