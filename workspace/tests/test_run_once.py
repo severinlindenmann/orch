@@ -19,8 +19,8 @@ def _here(monkeypatch, tmp_path):
     """The watcher in a thread (as test_stopped_chat.py), and the list in the test's own folder."""
     import threading
 
-    def spawn(root, tid, job, seal=None):
-        threading.Thread(target=localrun._watch, args=(root, tid, job, seal), daemon=True).start()
+    def spawn(root, tid, job, line, seal):
+        threading.Thread(target=localrun._watch, args=(root, tid, job, line, seal), daemon=True).start()
         return os.getpid()
 
     monkeypatch.setattr(localrun, "_spawn_watcher", spawn)
@@ -193,12 +193,13 @@ def test_a_job_edited_after_it_started_runs_nothing(proj, new_ticket):
            "at": "2026-12-06T10:00:00Z", "t0": time.time(), "folder": str(proj)}  # fmt: skip
     seal = localrun._seal(rec)
     localrun._write(d, {**rec, "command": "echo other"})
-    localrun._watch(proj, tid, "j_sealtest01", seal)
+    localrun._watch(proj, tid, "j_sealtest01", "echo hi", seal)
     end = localrun._read(d)
     assert end["state"] == "failed" and "changed after it was started" in end["why"]
     assert not (d / "out.log").exists() or "other" not in (d / "out.log").read_text()
-    localrun._write(d, {**rec, "kind": "once", "state": "running"})
-    localrun._watch(proj, tid, "j_sealtest01", None)
+    once = {**rec, "kind": "once", "state": "running"}  # sealed as it is, but a Run once without its argv
+    localrun._write(d, once)
+    localrun._watch(proj, tid, "j_sealtest01", "echo hi", localrun._seal(once))
     assert "changed after it was started" in localrun._read(d)["why"]
 
 

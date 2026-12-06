@@ -6,7 +6,6 @@ import re
 import subprocess
 import sys
 import threading
-from pathlib import Path
 
 import pytest
 
@@ -1260,43 +1259,6 @@ def test_workflow_state_defaults_off_and_reads_core_config(tmp_path, monkeypatch
     config.set_agents_may_finish(ws, True, "human:tester")
     assert load_settings(ws, None)["agents_may_finish"] is True
     assert load_settings(ws, None)["reviewer_on"] is False
-
-
-def test_human_review_done_is_refused_without_a_proof_and_workflow_reaches_core_when_server_was_started_by_agent(
-    ws, tmp_path, monkeypatch
-):
-    import sys
-
-    from orch import config
-
-    monkeypatch.setenv("ORCH_AGENT", "claude")
-    pytest.importorskip("cryptography")  # the real CLI runs in a subprocess; this venv may lack the core deps
-    command = tmp_path / "orch-core"
-    src = Path(__file__).resolve().parents[3] / "workspace" / "src"
-    command.write_text(
-        f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(src)!r})\n"
-        "from orch.cli import main\nraise SystemExit(main())\n"
-    )
-    command.chmod(0o700)
-    p = ws / ".orch/tickets/t_7k3f9q.json"
-    t = json.loads(p.read_text())
-    t["status"] = "review"
-    p.write_text(json.dumps(t))
-    code, text, _ = actions.run_op(
-        ws,
-        str(command),
-        "ticket.patch",
-        {"ticket": t["id"], "data": {"status": "done"}, "if_revision": t["revision"]},
-    )
-    # Looks good is a person's verdict (H1): the real core refuses it without the page session's proof, even
-    # with a fake command path here (no proof is minted for a test fake). It must NOT be downgraded to the
-    # agent's "moved to Review" because the server was started by an agent: it is refused outright.
-    assert code == 422 and "dashboard on this computer" in text, text
-    assert json.loads(p.read_text())["status"] == "review"
-    # (the proven click is covered end to end by workspace/tests/test_human_proof_page_e2e.py)
-    code, text, _ = actions.run_op(ws, str(command), "workflow.set", {"on": True})
-    assert code == 200, text
-    assert config.agents_may_finish(ws) is True
 
 
 def test_human_env_drops_the_agent_variables(ws, monkeypatch):

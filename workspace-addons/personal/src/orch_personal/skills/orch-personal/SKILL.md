@@ -43,6 +43,9 @@ Nothing of a recording is read until the person said that everyone on the call a
 answer that (`orch personal meetings agree <key> yes|no`), make tickets from next steps (`meetings tickets`) and
 delete a meeting. A ticket made from a next step lets its helper read the summary and steps, not the transcript. A
 recorder way in is never asked directly; Meetings reads it.
+While guessing is on (`workflow.sort` suggest), each meeting taken in is also split into points that orch sorts to
+tickets (suggest only, unless the person turned `call` on in `workflow.sort_on`); a point never starts a helper.
+See them with `orch chat sorted --source call`; the transcript stays in Meetings.
 Whether a call runs right now (orch Companion, the app in the Mac menu bar) is the person's to see, not a
 helper's: they set it up on Personal > Meetings (Recording calls: Add and turn on, Connect… for the transcription
 service, or nothing when the relay admin gives this workspace one) and see it with `orch personal meetings now`.

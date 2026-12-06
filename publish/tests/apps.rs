@@ -754,6 +754,45 @@ async fn apps_static_responses_are_sandboxed() {
     .await;
     assert_eq!(pf.status, 204);
     assert_eq!(pf.headers["access-control-allow-origin"], "null");
+    // no private-network request, no private-network allow
+    assert!(pf
+        .headers
+        .get("access-control-allow-private-network")
+        .is_none());
+    // Chrome's private-network check asks for it on the capability path and gets it (ORCH-3325)
+    let pf = call(
+        &t.public,
+        "OPTIONS",
+        &format!("{cap}api/photos"),
+        &[
+            ("origin", "null"),
+            ("access-control-request-method", "GET"),
+            ("access-control-request-private-network", "true"),
+        ],
+        vec![],
+    )
+    .await;
+    assert_eq!(pf.status, 204);
+    assert_eq!(pf.headers["access-control-allow-origin"], "null");
+    assert_eq!(pf.headers["access-control-allow-private-network"], "true");
+    // without the capability: neither CORS nor the private-network allow
+    let pf = call(
+        &t.public,
+        "OPTIONS",
+        "/a/site/api/photos",
+        &[
+            ("origin", "null"),
+            ("access-control-request-method", "GET"),
+            ("access-control-request-private-network", "true"),
+        ],
+        vec![],
+    )
+    .await;
+    assert!(pf.headers.get("access-control-allow-origin").is_none());
+    assert!(pf
+        .headers
+        .get("access-control-allow-private-network")
+        .is_none());
     let pf = call(
         &t.public,
         "OPTIONS",
@@ -844,7 +883,26 @@ async fn apps_public_proxy_sandbox_and_cors_for_null_origin() {
         "content-type, accept, x-requested-with, authorization"
     );
     assert_eq!(pf.headers["access-control-max-age"], "600");
+    assert!(pf
+        .headers
+        .get("access-control-allow-private-network")
+        .is_none());
     assert_sandboxed(&pf, "preflight");
+    // a public app asked through Chrome's private-network check gets the allow too (ORCH-3325)
+    let pf = call(
+        &t.public,
+        "OPTIONS",
+        "/a/poll/vote",
+        &[
+            ("origin", "null"),
+            ("access-control-request-method", "POST"),
+            ("access-control-request-private-network", "true"),
+        ],
+        vec![],
+    )
+    .await;
+    assert_eq!(pf.status, 204);
+    assert_eq!(pf.headers["access-control-allow-private-network"], "true");
     let hits = call(&t.public, "GET", "/a/poll/", &[], vec![]).await.json();
     assert!(!hits.to_string().contains("OPTIONS"), "{hits}");
 }

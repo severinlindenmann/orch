@@ -482,6 +482,25 @@ def decide(root: Path, m: dict) -> str:
     try:
         by, who = _phone(root, m)
     except Refused as e:
+        # Only a paired device with a valid envelope may close a command. Its person's refusal must
+        # reach the devices too, not just the local people log (ORCH-3091).
+        if relay._paired_phone(root, str(m.get("from", ""))) and onesend.checked_decision(root, m) is None:
+            with lock(root):
+                d = _load(root)
+                recs = [r for r in d["runs"].values() if r.get("id") == m.get("reply_to")]
+                if (
+                    len(recs) == 1
+                    and recs[0].get("state") in OPEN
+                    and dec.get("params_sha256") == recs[0].get("sha")
+                ):
+                    _move(
+                        recs[0],
+                        "refused",
+                        by="orch",
+                        where="orch",
+                        reason=onesend.not_accepted(f"refused: {e}"),
+                    )
+                    _save(root, d)
         return f"a decision that is not used: {e}"
     if (why := onesend.checked_decision(root, m)) is not None:
         # §12.3: an Allow runs nothing unless the device's key checks here. The command is refused here

@@ -404,6 +404,11 @@ _SHORT_FLAGS = {  # the letter alone (-pX: X is the value) or after boolean lett
 }
 # the next list item after "--token", : a quoted string, an already hidden value, else up to the item's end
 _ITEM_VAL = re.compile(r"\"(?:[^\"\\\n]|\\.)*+\"?|'[^'\n]*+'?|`[^`\n]*+`?|\[hidden\]|[^\s,\])]++")
+# A shell argument can concatenate quoted and bare pieces. Hide the whole argument, including curly
+# quotes copied from prose, rather than leaving the piece after a closing quote visible (ORCH-2952).
+_FLAG_VAL = re.compile(
+    r"""(?:"(?:[^"\\\n]|\\.)*+"?|'(?:[^'\\\n]|\\.)*+'?|`[^`\n]*+`?|“[^”\n]*+”?|‘[^’\n]*+’?|[^\s"'`“”‘’]++)++"""
+)
 # the rest of a value inside the flag's own quotes ("-phunter2", "--token abc"): up to the closing quote
 _IN_QUOTES = {
     '"': re.compile(r'(?:[^"\\\n]|\\.)++'),
@@ -431,8 +436,11 @@ def _flag_value(text: str, flag, end: int):
     if flag.group("item") is not None:
         return _ITEM_VAL.match(text, pos, end)
     if quote in _IN_QUOTES:
-        return _IN_QUOTES[quote].match(text, pos, end)
-    return _KV_VAL.match(text, pos, end)
+        # A closing quote can be followed by another piece of the same shell argument.
+        inside = _IN_QUOTES[quote].pattern
+        tail = rf"(?:{re.escape(quote)}(?=[^\s),;\]}}])(?=[^\n]*[A-Za-z0-9]){_FLAG_VAL.pattern})?"
+        return re.compile(inside + tail).match(text, pos, end)
+    return _FLAG_VAL.match(text, pos, end)
 
 
 _NEXT_FLAG = ("--", '"--', "'--", "`--")
@@ -454,7 +462,15 @@ _FLAG_REF = re.compile(
 def _closes_open_quote(text: str, pos: int, tail: str) -> bool:
     """Does every quote in `tail` close a quote of the same kind that is still open before pos on its line?"""
     start = text.rfind("\n", 0, pos) + 1
-    return all(text.count(c, start, pos) % 2 == 1 for c in set(tail) & set("\"'`"))
+
+    def count(c):
+        return sum(
+            text[i] == c
+            and not (c == "'" and i > start and text[i - 1].isalnum() and text[i + 1 : i + 2].isalnum())
+            for i in range(start, pos)
+        )
+
+    return all(count(c) % 2 == 1 for c in set(tail) & set("\"'`"))
 
 
 def _flag_placeholder(text: str, pos: int, end: int) -> int | None:

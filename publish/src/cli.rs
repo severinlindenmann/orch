@@ -181,6 +181,11 @@ pub fn move_text(v: &Value, dry_run: bool) -> String {
     if v["open_address_reset"] == Value::Bool(true) {
         out.push_str("Its private-network address changes: the new workspace sees the new one in its list.\n");
     }
+    if let Some(d) = v["domain_removed"].as_str() {
+        out.push_str(&format!(
+            "Its own domain {d} stops answering: the new workspace adds it again in the app's settings.\n"
+        ));
+    }
     for h in v["hosts"].as_array().into_iter().flatten() {
         let host = h["host"].as_str().unwrap_or("");
         if h["ready"] == Value::Bool(true) {

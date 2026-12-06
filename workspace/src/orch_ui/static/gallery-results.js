@@ -60,6 +60,27 @@
     ['conflict', 'checks failed', 'ready to merge'].forEach(status => live.append(UI.result(Object.assign({}, pr, {status, checks: [], meta: 'Pull request · ' + status}), {size: 'sm'})));
     host.append(live);
   }
+  // ORCH-3273: the same results inside a chat answer
+  function chat() {
+    const act = q('#rw-activity'), host = q('#rw-chat');
+    if (!act || !host || !UI.activity) return;
+    const ok = [
+      {id: 'a1', words: 'Read picks.html', state: 'ok'},
+      {id: 'a2', words: 'Edited picks.css', state: 'ok', plus: 12, minus: 3, cmd: '', out: ''},
+      {id: 'a3', words: 'Ran pytest', state: 'ok', cmd: 'uv run pytest -q tests/test_picks.py', out: '......................................\n38 passed in 2.41s', test: {passed: 38, failed: 0, names: []}},
+      {id: 'a4', words: 'Ran gh pr create', state: 'ok', cmd: 'gh pr create --fill', out: 'https://github.com/example/travel/pull/33'}];
+    const bad = [ok[0], ok[1],
+      {id: 'b3', words: 'Ran pytest', state: 'failed', exit: 1, cmd: 'uv run pytest -q tests/test_picks.py', out: '....F\nFAILED tests/test_picks.py::test_phone_width - 412 != 390\n1 failed, 37 passed in 2.38s', out_lines: 3, test: {passed: 37, failed: 1, names: ['tests/test_picks.py::test_phone_width']}}];
+    const run = [ok[0], {id: 'c2', words: 'Ran npm test', state: 'running', cmd: 'npm test'}];
+    act.append(UI.activity(ok, {pictures: 3}), UI.activity(bad, {open: true}), UI.activity(run, {more: 12}));
+    const pics = ITEMS.filter(x => x.type === 'picture').concat([Object.assign({}, ITEMS.find(x => x.type === 'picture'), {name: 'picks-390.svg', meta: 'Phone, 390 wide'})]);
+    const pr = ITEMS.find(x => x.type === 'pr'), grid = document.createElement('div'); grid.className = 'result-grid';
+    grid.append(UI.result(Object.assign({}, pr, {href: 'https://github.com/example/travel/pull/33'}), {size: 'sm', copy: true}));
+    const rows = document.createElement('div'); rows.className = 'result-rows';
+    rows.append(UI.resultRow({kind: 'pr', href: 'https://github.com/example/travel/pull/33'}), UI.resultRow({kind: 'link', href: 'https://publish.example.org/f/f_8k2#k=demo', name: 'picks.html'}),
+      UI.resultRow({kind: 'preview', href: 'http://127.0.0.1:8789/picks.html', name: 'Preview of picks.html'}));
+    host.append(UI.resultStrip(pics), grid, rows);
+  }
   function start() {
     if (!q('#rw-grid')) return;
     const p = (new URLSearchParams(location.search).get('rw') || '').split(',');
@@ -71,6 +92,7 @@
     q('#rw-open-loading')?.addEventListener('click', () => UI.resultOverlay([Object.assign({}, ITEMS[4], {state: 'loading'})], 0));
     q('#rw-open-error')?.addEventListener('click', () => UI.resultOverlay([Object.assign({}, ITEMS[6], {state: 'error'})], 0, {onRetry: () => UI.toast?.('Trying again (demo).')}));
     q('#rw-open-large')?.addEventListener('click', () => UI.resultOverlay([bigItem(ITEMS[1]), bigItem(ITEMS[8])], 0));
+    chat();
     const ov = new URLSearchParams(location.search).get('rwov');
     if (ov !== null) UI.resultOverlay(ITEMS, Number(ov) || 0);
   }

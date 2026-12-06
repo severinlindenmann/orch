@@ -242,7 +242,7 @@ def _allowed(args, root: Path, tid: str, by: str) -> None:
     if not args.json:
         on = str(doc.get("allowed_on") or "")[:10]
         print(f"Runs without asking (you allowed it on {on}): {doc['command']}")
-    while localrun._settle(d, localrun._read(d)).get("state") == "running":  # noqa: SLF001
+    while localrun._settle(root, d, localrun._read(d)).get("state") == "running":  # noqa: SLF001
         time.sleep(0.3)  # the person sees it live in the chat; the helper gets the kept, masked output
     res = localrun.show(root, tid, doc["id"], 2000)
     if args.json:
