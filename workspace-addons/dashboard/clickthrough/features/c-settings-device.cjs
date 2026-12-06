@@ -1,10 +1,34 @@
 // ORCH-2512: exercise the new Settings action without putting a real sign-in token in failure pictures.
 // The endpoint's authentication, one-time use and lifetime are covered by test_page_session.py.
+// ORCH-3032: Settings > Sign-in lists the signed-in devices (this one marked) with Sign out per device; the session
+// records themselves are covered by workspace/tests/test_signin_sessions.py and tests/test_signin_list.py.
 module.exports = {
-  name: 'Settings: open on another device',
-  covers: ['page:settings/general'],
+  name: 'Settings: sign-in, devices and open on another device',
+  covers: ['page:settings/signin', 'session:list', 'session:end'],
   async run({page, open, must}) {
-    await open('#settings/general');
+    const now = Math.floor(Date.now() / 1000);
+    const list = {idle_days:30, cap_days:180, sessions:[
+      {sid:'aaaaaaaaaaaaaaaa', door:'link', device:'Safari on Mac', person:'Severin', last_used:now, until:now + 30 * 86400, this:true},
+      {sid:'bbbbbbbbbbbbbbbb', door:'link', device:'Chrome on iPhone', person:'Severin', last_used:now - 2 * 86400, until:now + 28 * 86400, this:false}]};
+    const ended = [];
+    await page.route('**/session/list', r => r.fulfill({status:200, contentType:'application/json', body:JSON.stringify(list)}));
+    await page.route('**/session/end', r => {
+      const body = JSON.parse(r.request().postData() || '{}');
+      ended.push(body.sid);
+      list.sessions = list.sessions.filter(s => s.sid !== body.sid);
+      return r.fulfill({status:200, contentType:'application/json', body:JSON.stringify({ended:1, self:false})});
+    });
+    await open('#settings/signin');
+    try {
+      const rows = page.locator('[data-key^="signin-row-"]');
+      await rows.nth(1).waitFor();
+      must((await rows.nth(0).innerText()).includes('This device'), 'this device is not marked');
+      must((await page.locator('[data-key="signin-stay"]').innerText()).includes('Sign-in lasts 30 days and renews on use.'), 'the 30 days line is missing');
+      await page.getByRole('button', {name:'Sign out Chrome on iPhone', exact:true}).click();
+      await page.locator('[data-key="signin-row-bbbbbbbbbbbbbbbb"]').waitFor({state:'detached'});
+      must(ended.join() === 'bbbbbbbbbbbbbbbb', 'the other device was not signed out: ' + ended.join());
+      must(await page.getByRole('button', {name:'Sign out everywhere', exact:true}).isVisible(), 'Sign out everywhere is missing');
+    } finally { await page.unroute('**/session/list'); await page.unroute('**/session/end'); }
     const route = '**/session/device-link';
     await page.route(route, r => r.fulfill({status:200, contentType:'application/json',
       body:JSON.stringify({fragment:'#launch=example-only', base:null, valid_seconds:600})}));
