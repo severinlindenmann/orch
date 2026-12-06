@@ -258,6 +258,7 @@ def parse(text: str, short: list[dict]) -> tuple[dict | None, int, str] | None:
 def _run(argv: list[str]) -> str:
     """Run the answer command in an empty temporary folder: the tool reads no project settings or hooks.
     The environment says no agent is running (a helper's own session must not count it as its own)."""
+    argv = [adapters.direct_program(argv[0]), *argv[1:]]
     env = adapters.with_binary_dir(adapters.human_environ(os.environ), argv)
     with tempfile.TemporaryDirectory(prefix="orch-sort-") as cwd:
         res = subprocess.run(
