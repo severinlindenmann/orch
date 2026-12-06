@@ -151,7 +151,7 @@ def test_a_kept_link_inside_ticket_text_opens_with_its_key_on_the_live_page(ws):
         {"at": "2026-11-04T09:00:00Z", "by": "agent:x", "event": "note", "text": f"Page: {kept} ok"}
     )
     p.write_text(json.dumps(t))
-    assert FILE_KEY not in str(read_ticket(ws, None, "t_7k3f9q"))  # nothing shared here: as it is
+    assert kept in str(read_ticket(ws, None, "t_7k3f9q"))  # nothing shared here: as it is
     d = net.secrets_dir(ws)
     net.write_json(d / "publish.json", {"url": SEVERIN, "workspace": "ws_x", "token": "pt_x"}, True)
     net.write_json(d / "files" / "keys.json", {EX_ID: EX_KEY}, True)

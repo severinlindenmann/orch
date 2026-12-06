@@ -97,9 +97,9 @@ for apps without auth. In apps with auth use relative links (`style.css`, not `/
     orch publish delete <f_id or app> # gone for everyone
 
 Record every link on its ticket: `orch ref add <id> "<link>" --title "<what it is>"`. Always write the whole
-link as printed, also in a question, a note or a message: never shorten it and never write `#k=…` yourself (a
-cut link does not open). orch keeps the key out of the ticket file by itself and puts it back where the person
-reads the ticket on this computer.
+link as printed, also in a question, a note and your reply to the person: never shorten it and never write
+`#k=…` yourself (a cut link does not open). orch keeps the key out of the ticket file by itself and puts it back
+where the person reads the ticket on this computer. Never send the key to another workspace.
 
 **Describe this workspace (once, after connecting)**
 
