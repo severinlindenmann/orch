@@ -129,7 +129,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | mobile | required (smoke set) | not run (owner, 20 Nov: ORCH-1118) | runs, full suite, also when proven | runs, with phone UI tests | required |
 | brand (words, tokens, CI time limits, Windows-safe paths: ORCH-872) | in light | required, always | runs unless proven | runs | required |
 | full e2e (`e2e` workflow, 03:17 UTC in winter, started by orch: see below; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit: `e2e/parts.py`, ORCH-2399) | | | | runs | |
-| perf at 10,000 seeded tickets (`perf` workflow: commands, pages, idle minute with the dashboard's share of one processor, ORCH-2507; nightly 02:41 UTC against the owner's limits in `e2e/perf/limits.json`, ORCH-525; a queue group that touches `workspace/`, `workspace-addons/` or `e2e/perf/` fails only on more than 30% slower than develop's numbers, R8.3, ORCH-1609: per row the slowest of develop's three newest perf runs, because one develop run is one machine: against develop's newest run from a fast one the same group measured Search at +36% (red) and then +26% (green) on 4 Dec, ORCH-3112; develop's times are first rewritten for the speed of the runner at hand, measured by a fixed piece of work on every perf run: `scripts/perf_calibrate.py`, ORCH-2399) | | required, when it touches orch | | runs | |
+| perf at 10,000 seeded tickets (`perf` workflow: commands, pages, idle minute with the dashboard's share of one processor, ORCH-2507; nightly 02:41 UTC (started by orch, ORCH-3137) against the owner's limits in `e2e/perf/limits.json`, ORCH-525; a queue group that touches `workspace/`, `workspace-addons/` or `e2e/perf/` fails only on more than 30% slower than develop's numbers, R8.3, ORCH-1609: per row the slowest of develop's three newest perf runs, because one develop run is one machine: against develop's newest run from a fast one the same group measured Search at +36% (red) and then +26% (green) on 4 Dec, ORCH-3112; develop's times are first rewritten for the speed of the runner at hand, measured by a fixed piece of work on every perf run: `scripts/perf_calibrate.py`, ORCH-2399) | | required, when it touches orch | | runs | |
 
 On a pull request and a release, a check runs only when the change touches files it reads (paths filter in
 `ci.yml`); a skipped check counts as passed. "Always" = a queue group runs it whatever files it touches. Queue groups run no macOS part
@@ -187,7 +187,9 @@ scheduled run did. `quarantine` (ORCH-3138) and `w2w-phone` (ORCH-3139) lost the
 `quarantine-nightly` (03:23 Zurich time, 02:23 UTC in winter) and `w2w-phone-nightly` (04:47 Zurich time, 03:47 UTC)
 start them with `-f nightly=true` as `quarantine (nightly)` and `w2w-phone (nightly)`. The release keeper reads a
 manual run named `(nightly)` as the schedule run (`releasekeeper.as_nightly`), the Development expert as the nightly
-(`devexpert.is_nightly`); the `w2w-phone` catch-up stays. The `ci` nightly gets no catch-up. Every push to develop already runs macOS and Windows unless a
+(`devexpert.is_nightly`); the `w2w-phone` catch-up stays. `perf` followed on 6 Dec (ORCH-3137: its 02:41 UTC
+cron came at 11:10 on 5 Dec and not by 06:00 on 6 Dec): the script `perf-nightly` starts it at 03:41 Zurich time
+(02:41 UTC in winter) as `perf (nightly)`, and its catch-up stays too. The `ci` nightly gets no catch-up. Every push to develop already runs macOS and Windows unless a
 green group proved it (ORCH-1107), and the release check runs everything again. The Development expert still reports
 a nightly that came late or did not come (ORCH-454).
 
