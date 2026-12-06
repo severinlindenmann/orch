@@ -2422,7 +2422,9 @@ def act_reply(body: dict, extra) -> dict:
             "again": extra.get("again") is True,
         }
     if body.get("op") == "run.local" and isinstance(extra, dict) and isinstance(extra.get("id"), str):
-        reply["local_result"] = {"id": extra["id"][:20]}  # ORCH-3272: the "!" command's job, drawn in the chat
+        reply["local_result"] = {
+            "id": extra["id"][:20]
+        }  # ORCH-3272: the "!" command's job, drawn in the chat
     if (
         body.get("op") in ("ticket.new", "triage.start")
         and isinstance(extra, dict)

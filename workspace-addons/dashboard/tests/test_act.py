@@ -381,7 +381,6 @@ def test_argv_snapshot_per_op(act_server, act_orch):
             {"op": "run.continue", "args": {"ticket": "t_abcdef", "text": "-go on", "id": "c-12345678"}},
             ["run", "continue", "t_abcdef", "--id", "c-12345678", *common, "--", "-go on"],
         ),
-
         ({"op": "share.set", "args": {"on": True}}, ["share", "on", *common]),
         ({"op": "share.set", "args": {"on": False}}, ["share", "off", *common]),
         ({"op": "private.move", "args": {}}, ["private", "move", *common]),

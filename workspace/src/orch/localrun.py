@@ -125,7 +125,11 @@ def _shell(line: str) -> list[str]:
 def _env() -> dict:
     """The person's own environment without the marks of orch's processes (a helper run, the dashboard's
     grant), so an `orch` command in the line acts as the person, not as a helper."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("ORCH_") or k in ("ORCH_HOME", "ORCH_HOME_STRICT")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("ORCH_") or k in ("ORCH_HOME", "ORCH_HOME_STRICT")
+    }
     env.update({"NO_COLOR": "1", "TERM": "dumb"})
     return env
 
@@ -249,7 +253,7 @@ def show(root: Path, tid: str, job: str, lines: int = TAIL_LINES) -> dict:
 
 
 def listing(root: Path, tid: str) -> list[dict]:
-    """The ticket's commands, oldest first, each with its last lines (the chat draws them under their line)."""
+    """The ticket's commands, oldest first, each with its last lines (the chat draws them under the line)."""
     out = []
     for r in _list(root, tid):
         tail, size = _tail(jobs_dir(root, tid) / r["id"], TAIL_LINES)
@@ -258,7 +262,10 @@ def listing(root: Path, tid: str) -> list[dict]:
 
 
 def _public(rec: dict) -> dict:
-    return {k: rec.get(k) for k in ("id", "command", "state", "exit", "at", "ended", "why", "cut", "computer", "by")}
+    return {
+        k: rec.get(k)
+        for k in ("id", "command", "state", "exit", "at", "ended", "why", "cut", "computer", "by")
+    }
 
 
 def stop(root: Path, tid: str, by: str, job: str, *, person: bool) -> dict:
@@ -281,7 +288,9 @@ def _signal(pgid, sig) -> None:
         return
     with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
         if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pgid)], capture_output=True, timeout=10, check=False)
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(pgid)], capture_output=True, timeout=10, check=False
+            )
         else:
             os.killpg(pgid, sig)
 
@@ -292,7 +301,9 @@ def _tell(root: Path, tid: str, rec: dict, d: Path) -> None:
 
     word = {"done": f"exit {rec.get('exit')}", "stopped": "stopped", "failed": "did not finish"}[rec["state"]]
     with contextlib.suppress(Exception):
-        tickets.note_history(root, tid, rec["by"], f"You ran on this computer: {rec['command'][:200]} · {word}")
+        tickets.note_history(
+            root, tid, rec["by"], f"You ran on this computer: {rec['command'][:200]} · {word}"
+        )
     tail, _ = _tail(d, TAIL_LINES)
     body = "\n".join(x[:300] for x in _masked(root, tail)) or "(no output)"
     cut = " The output was cut at 1 MB." if rec.get("cut") else ""
@@ -329,7 +340,9 @@ def _watch(root: Path, tid: str, job: str) -> None:
     d = jobs_dir(root, tid) / job
     rec = _read(d)
     extra = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        if os.name == "nt"
+        else {"start_new_session": True}
     )
     try:
         p = subprocess.Popen(

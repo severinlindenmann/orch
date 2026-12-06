@@ -111,9 +111,13 @@ def add_parsers(sub, common) -> None:
             x.add_argument("--kind", choices=runs.PENDING_KINDS, default="message")
         if name == "continue":
             x.add_argument("text", help="what the helper should do next")
-            x.add_argument("--id", dest="client_id", required=True, help="the message's own id (a retry is safe)")
+            x.add_argument(
+                "--id", dest="client_id", required=True, help="the message's own id (a retry is safe)"
+            )
         if name == "local":
-            x.add_argument("command", nargs="?", help="one line; runs in the workspace folder (the dashboard only)")
+            x.add_argument(
+                "command", nargs="?", help="one line; runs in the workspace folder (the dashboard only)"
+            )
         if name == "local-stop":
             x.add_argument("job", help="the command's id (orch run jobs shows it)")
         if name == "take-back":
@@ -645,7 +649,9 @@ def dispatch(args, root: Path) -> bool:
     elif sub == "continue":
         from orch import runcontinue
 
-        res = runcontinue.run(root, tickets.resolve(root, tid), tickets.acting_by(args), args.text, args.client_id)
+        res = runcontinue.run(
+            root, tickets.resolve(root, tid), tickets.acting_by(args), args.text, args.client_id
+        )
         _out(args, res, runcontinue.text_of(res))
     elif sub in ("local", "local-stop"):
         from orch import localrun, ownerpick
@@ -662,7 +668,11 @@ def dispatch(args, root: Path) -> bool:
         from orch import localrun
 
         rows = localrun.listing(root, tickets.resolve(root, tid))
-        _out(args, {"jobs": rows}, "\n".join(f"{r['id']}  {r['state']}  {r['command']}" for r in rows) or "No commands.")
+        _out(
+            args,
+            {"jobs": rows},
+            "\n".join(f"{r['id']}  {r['state']}  {r['command']}" for r in rows) or "No commands.",
+        )
     elif sub == "attach":
         runs_live.attach(root, tid, args.watch)
     elif sub == "stop":

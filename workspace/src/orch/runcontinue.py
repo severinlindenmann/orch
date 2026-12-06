@@ -4,10 +4,10 @@ One step for the message box of a stopped helper's chat: the message is queued f
 starts on its saved conversation, in one go, so the page never has a message queued without a start or a start
 without the message.
 - Only a person; refused while a helper works on the ticket (then Send is a plain `orch run send`).
-- The continuation is the ticket's newest saved conversation on this computer (tool, session id). When there is
-  none, orch refuses with the reason; it never starts fresh by itself (the page offers Start fresh as its own
-  click).
-- The client id makes a retry safe: the same id never queues twice, and a second tab gets "Already continuing".
+- The continuation is the ticket's newest saved conversation on this computer (tool, session id). If there
+  is none, orch refuses with the reason; it never starts fresh by itself (the page offers Start fresh as
+  its own click).
+- The client id makes a retry safe: the same id never queues twice; a second tab gets "Already continuing".
 - A start that orch puts in line keeps the message queued (it goes in when the helper starts); any other
   refusal takes the message back, so its words stay in the box.
 """
@@ -127,7 +127,8 @@ def run(root: Path, tid: str, by: str, text: str, cid: str) -> dict:
             answer = {"ticket": tid, "id": item["id"], "state": "queued", "agent": last["agent"],
                       "run": r.get("run")}  # fmt: skip
         else:
-            answer = {"ticket": tid, "id": item["id"], "state": "starting", "agent": r.get("agent") or last["agent"],
+            agent = r.get("agent") or last["agent"]
+            answer = {"ticket": tid, "id": item["id"], "state": "starting", "agent": agent,
                       "run": r.get("run"), "resumed": bool(r.get("resumed"))}  # fmt: skip
         _remember(root, tid, cid, answer)
         return answer
