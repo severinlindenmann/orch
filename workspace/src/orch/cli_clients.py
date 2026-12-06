@@ -615,8 +615,8 @@ def _read_token() -> str:
     token = token.strip().strip("`'\"")
     if not token:
         raise Refused(
-            "No token given. Run it again and paste the token when asked, or save the admin's whole text "
-            "as relay.txt and run: orch relay connect --paste < relay.txt"
+            "No token given. Run this command in a terminal and paste the token when asked "
+            "(typing stays hidden)."
         )
     return token
 

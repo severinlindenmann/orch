@@ -743,7 +743,12 @@
     $('delete-title').textContent = 'Delete this meeting from Personal?';
     $('delete-more').textContent = 'Its transcript, summary and next steps leave Personal. Tickets already made stay. Your recorder on this computer still has it; delete it there too if you want it gone.';
     $('delete-what').textContent = m.title;
-    $('delete-ok').onclick = async () => { $('delete-dialog').close(); location.hash = '#meetings'; await meetAct('meet_delete', {id: m.id}, () => 'Deleted from Personal. Your recorder still has it.'); };
+    $('delete-ok').onclick = async () => {
+      $('delete-dialog').close();
+      try { await act('meet_delete', {id: m.id}); today = null; say('Deleted from Personal. Your recorder still has it.'); }
+      catch (e) { say(e.message); return; }
+      if (location.hash === '#meetings') route(); else location.hash = '#meetings';  // one redraw, after it is gone
+    };
     $('delete-dialog').showModal();
   }
   $('delete-cancel').addEventListener('click', () => $('delete-dialog').close());

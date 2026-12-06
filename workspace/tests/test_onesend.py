@@ -356,10 +356,14 @@ def test_an_answer_after_the_workspace_answered_keeps_its_value(proj, run, conn,
     assert st["value"] == "answered" and st["where"] == "workspace" and st["rev"] == 3
 
 
-def test_an_unsigned_device_decision_runs_nothing_once_the_relay_fans_out(proj, run, conn):  # noqa: F811
+@pytest.mark.parametrize("fanout", [False, True])
+def test_an_unsigned_device_decision_runs_nothing(proj, run, conn, fanout):  # noqa: F811
     from test_relay_commands import _pull, command, decision
 
-    _serve(proj, conn, run, "fanout")
+    if fanout:
+        _serve(proj, conn, run, "fanout")
+    else:
+        assert not onesend.serves(proj)
     cmd = command("m_cmdcmdcmdcmdcm01")
     _pull(proj, conn, cmd)
     onesend.note_rev(proj, f"item:{cmd['id']}", 6)  # the relay settled it already (rev 6)
@@ -369,7 +373,10 @@ def test_an_unsigned_device_decision_runs_nothing_once_the_relay_fans_out(proj, 
     assert rec["state"] == "refused" and commands.allowed(proj, cmd) is None
     commands.sync(proj)
     st = [m for m in conn.sent if m.get("subtype") == "item" and m["state"]["of"] == cmd["id"]][-1]
-    assert st["to"] == "person" and st["state"]["value"] == "refused" and st["state"]["rev"] > 6
+    assert st["to"] == ("person" if fanout else "phones")
+    assert st["state"]["value"] == "refused"
+    if fanout:
+        assert st["state"]["rev"] > 6
     assert st["state"]["reason"] == onesend.CHECK_FAILED
 
 

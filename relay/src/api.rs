@@ -45,7 +45,7 @@ pub fn router(app: AppState) -> Router {
             post(crate::signgate::withdraw),
         )
         // Mobile mode is gone (message-standard.md §12.8, ORCH-2836): an old workspace's heartbeat hears so
-        .route("/v1/heartbeat", post(mobile_gone))
+        .route("/v1/heartbeat", post(workspace_mobile_gone))
         .route("/v1/messages", post(post_message))
         .route("/v1/inbox", get(inbox))
         .route("/v1/inbox/ack", post(ack))
@@ -88,8 +88,13 @@ pub fn router(app: AppState) -> Router {
 }
 
 /// The answer of the Mobile mode routes since the cut-over (relay-api.md: `410 gone`).
-pub async fn mobile_gone() -> ApiError {
+pub fn mobile_gone() -> ApiError {
     gone("Mobile mode is gone: every item goes to all of the person's devices. Update orch.")
+}
+
+async fn workspace_mobile_gone(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+    auth::workspace(&app.db.lock().unwrap(), &h)?;
+    Err(mobile_gone())
 }
 
 pub fn parse_body(b: &Bytes) -> Res<Value> {

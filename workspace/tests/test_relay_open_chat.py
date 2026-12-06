@@ -18,6 +18,7 @@ HOME = "ws_hom0000001"
 
 
 def _connect(proj, run, rel, *ws):
+    rel.snapshot["serves"] = ["fanout"]
     rel.snapshot["workspaces"]["workspaces"] = list(ws)
     rel.snapshot["workspaces"]["phones"] = [
         {"id": PHONE, "name": "iPhone", "online": True, "last_seen": None}
