@@ -2782,6 +2782,18 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .door-hint{display:grid;gap:4px;margin:8px 0 0;padding-top:12px;border-top:1px solid var(--border)}
 .door-help .door-hint p{color:var(--text-faint);font-size:12px;line-height:16px}
 .door-hint code{font-family:var(--font-mono);color:var(--text-muted);white-space:nowrap}
+/* Password door and setup (ORCH-3035): the 6-digit code field, the authenticator QR box, the ten recovery codes */
+.door-steps-box{display:grid;justify-items:center;width:min(400px,100%)}
+.door-steps-box>.door-card{width:100%}
+.door-code{min-height:48px;font-family:var(--font-mono);font-size:20px;line-height:28px;letter-spacing:.3em;text-align:center}
+.door-codes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0;padding:12px;list-style:none;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);font-family:var(--font-mono);text-align:center}
+.door-auth{display:grid;justify-items:center;gap:12px}
+.door-key{font-family:var(--font-mono);color:var(--text);letter-spacing:.08em;word-break:break-all}
+.door-who{display:flex;align-items:center;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+.door-center{text-align:center;justify-self:center;margin:0}
+.door-center-row{justify-content:center;gap:8px}
+.door-card .btn.door-quiet,.door-card .door-center-row .btn{width:auto;justify-self:center}
+.door-bar{max-width:none}
 .profiles{display:flex;flex-wrap:wrap;justify-content:center;gap:24px;margin:0;padding:0;list-style:none}
 .profile{display:grid;justify-items:center;gap:12px;width:112px;padding:8px;border:0;border-radius:var(--radius-card);background:transparent;color:var(--text-muted);font:inherit;font-size:14px;line-height:20px;cursor:pointer}
 .profile-face{display:grid;place-items:center;width:96px;height:96px;border-radius:24px;border:2px solid transparent;color:var(--c,var(--text-muted));background:color-mix(in srgb,var(--c,var(--text-muted)) 18%,var(--surface));font-size:40px;line-height:1;font-weight:600;transition:border-color var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
