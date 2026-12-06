@@ -816,7 +816,7 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         # `e.key === 'Escape'` quoted in a text or a ```js block: a comparison with a quoted literal, judged
         # as a code file judges it (after a password or token name the literal counts, ORCH-2597; ORCH-3206).
         # Only quoted code (backticks, a fenced block) and a literal of plain letters (a key or state name);
-        # prose, a bare word, or a literal with digits or signs keeps the text rule.
+        # prose, a bare word, or a literal with digits or other marks keeps the text rule.
         return _literal(t[start:], name=name, test=test, lenient=True)
     if before.endswith("${"):  # `: "${API_TOKEN:=changeme}"`: the name of a reference, judged as one
         return _value_shape(t[len(before) - 2 :])
