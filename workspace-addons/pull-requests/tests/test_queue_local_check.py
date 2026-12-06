@@ -17,6 +17,14 @@ from test_queue import FakeGit, FakeGitHub, _git, _make_prs, bare, make, states,
 from orch_pull_requests import cli, localcheck, required_checks, runner, settings, store
 from orch_pull_requests.group import Git
 
+
+@pytest.fixture(autouse=True)
+def orch_repository(monkeypatch):
+    import test_queue
+
+    monkeypatch.setattr(test_queue, "REPO", localcheck.REPO)
+
+
 REPO = "acme/app"
 
 
@@ -366,13 +374,17 @@ def test_local_checks_report_counts_what_was_not_compared_and_takes_hours(ws, ca
         "skipped_why": {"this computer was busy (load per processor core over 1.5)": 1},
         "stopped": 0,
         "broken": 1,
+        "github_only": 0,
         "no_github_verdict": 1,
     }
     monkeypatch.setattr(cli, "_root", lambda start=None: ws)
     assert cli.main(["queue", "local-checks", "--hours", "24"]) == 0
     out = capsys.readouterr().out
     assert "1 group(s) with both verdicts, 1 the same" in out and "both red 1" in out
-    assert "not compared: 1 not started, 0 stopped early, 1 where the local check broke, 1 without" in out
+    assert (
+        "not compared: 1 not started, 0 stopped early, 1 where the local check broke, 0 GitHub only, 1 without"
+        in out
+    )
     assert "not started 1 time(s): this computer was busy" in out
 
 
@@ -587,3 +599,51 @@ def test_an_output_that_cannot_be_scanned_for_secrets_is_not_kept(ws, monkeypatc
     monkeypatch.setattr(phone_results, "value_hider", lambda root: None)
     saved = localcheck.save_output(ws, "8" * 40, "W3 FAIL")
     assert "not kept" in saved.read_text(encoding="utf-8") and "W3" not in saved.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("mode", ["shadow", "local"])
+@pytest.mark.parametrize("repo", ["severinlindenmann/orch-dev-kit", "acme/app"])
+def test_other_repositories_use_github_without_starting_local_checks(ws, monkeypatch, mode, repo):
+    import test_queue
+
+    monkeypatch.setattr(test_queue, "REPO", repo)
+    _set(ws, group_check=mode)
+    _add(ws, 1, 2)
+    gh, git = StatusHub({1: {}, 2: {}}), BuiltGit()
+    r, calls = make(ws, gh, git)
+    seen = []
+    fake_check(r, git, seen=seen)
+    r.run()
+    assert seen == [] and gh.posted == [] and len(calls) == 1
+    assert states(ws) == {1: "merged", 2: "merged"}
+    assert localcheck.rows(ws) == []
+    assert localcheck.LOCAL_LINE not in gh.bodies[0]
+
+
+@pytest.mark.parametrize("mode", ["shadow", "local"])
+def test_intentional_github_handoff_is_counted_separately(ws, check_repo, monkeypatch, mode):
+    git, heads = _copy(ws, check_repo)
+    res = localcheck.run(
+        git,
+        heads["1"],
+        heads["base"],
+        _cmd("print('local check: GitHub only: the group changes contracts/'); raise SystemExit(2)"),
+    )
+    assert res.verdict == localcheck.BROKEN  # fallback behaviour stays the same
+    _set(ws, group_check=mode)
+    _add(ws, 1, 2)
+    gh, queue_git = StatusHub({1: {}, 2: {}}), BuiltGit()
+    r, calls = make(ws, gh, queue_git)
+    monkeypatch.setattr(r, "local_check", lambda *a, **kw: res)
+    r.run()
+    assert states(ws) == {1: "merged", 2: "merged"} and len(calls) == 1
+    assert gh.posted == [] and localcheck.LOCAL_LINE not in gh.bodies[0]
+    # Old records use this same line; plain exit 2 and timeouts remain broken.
+    for line in ("the check ended with exit code 2: error", "the check did not finish in time"):
+        localcheck.record(ws, mode=mode, local="broken", line=line)
+    summary = localcheck.summary(ws)
+    counts = summary["shadow"]["not_compared"] if mode == "shadow" else summary["local"]
+    assert counts["github_only"] == 1
+    assert counts["broken" if mode == "shadow" else "fell_back"] == 2
+    assert "1 GitHub only" in localcheck.text(summary)
+    assert summary["shadow"]["groups"] == summary["local"]["groups"] == 0
