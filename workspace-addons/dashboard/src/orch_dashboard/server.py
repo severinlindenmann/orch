@@ -326,7 +326,9 @@ def _link_msg(session, name: str) -> bytes:
         return REVOKED_MSG.encode()
     if getattr(session, "active", True) is False:  # a helper started this server: watch-only
         return WATCH_ONLY_MSG.encode()
-    return b"This sign-in link was already used or has ended. Sign in again: run orch dashboard open in your terminal."
+    from orch.pagesession import LOGIN_LINE
+
+    return f"This sign-in link was already used or has ended. Sign in again: {LOGIN_LINE}.".encode()
 
 
 # Ops that reinstall orch's tool env and so restart the running services, this server too (an add-on add/remove).
@@ -504,7 +506,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self.send_header("traceparent", tp)
         for k, v in (extra or {}).items():
             if k != "Cache-Control":
-                self.send_header(k, v)
+                for one in v if isinstance(v, list) else [v]:  # a list: the header once per value (Set-Cookie)
+                    self.send_header(k, one)
         if getattr(
             self, "_frame_cors", False
         ):  # a sandboxed add-on page (origin "null") may read this answer
@@ -996,6 +999,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return
         if path == "/session/me":
             return tokenlogin.me_get(self)
+        if path == "/session/list":  # Settings > Sign-in: the signed-in devices (ORCH-3032)
+            return tokenlogin.list_get(self)
         px = PROXY.fullmatch(path)
         if (
             px
@@ -2002,15 +2007,20 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if self.session is None:
             return self._send(403, b"forbidden", "text/plain")
         token = body.get("token") if isinstance(body, dict) else None
-        cookie = self.session.launch(token)
+        cookie = self.session.launch(token, tokenlogin.device(self))
         if not cookie:
             return self._send(403, _link_msg(self.session, "dashboard"), "text/plain; charset=utf-8")
         # the cookie plus the page secret (PAGE_HEADER); the page keeps the secret in its localStorage
+        from orch.pagesession import set_cookie_header
+
+        cookie_line = set_cookie_header(
+            "dashboard", self._page_port(), cookie, self.session.cookie_life(cookie)
+        )
         self._send(
             200,
-            json.dumps({"secret": self.session.secret}).encode(),
+            json.dumps({"secret": self.session.secret_for(cookie)}).encode(),
             "application/json",
-            {"Set-Cookie": self.session.set_cookie(self._page_port(), cookie) + tokenlogin.secure_attr(self)},
+            {"Set-Cookie": cookie_line + tokenlogin.secure_attr(self), "Cache-Control": "no-store"},
         )
 
     def do_POST(self):
@@ -2025,10 +2035,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._device_link()
         if path == "/session":
             return self._session_post()
-        if path in ("/session/profile", "/session/logout"):
+        if path in ("/session/profile", "/session/logout", "/session/end"):
             why = self._fence()
             if why:
                 return self._send(403, why.encode(), "text/plain; charset=utf-8")
+            if path == "/session/end":  # Settings > Sign-in: sign out one device or every device (ORCH-3032)
+                return tokenlogin.end_post(self)
             return (tokenlogin.profile_post if path == "/session/profile" else tokenlogin.logout_post)(self)
         if path == "/api/term/keys":
             return self._term_keys()

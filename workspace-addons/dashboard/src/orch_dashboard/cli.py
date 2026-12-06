@@ -285,7 +285,7 @@ def _link(args, root: Path, out) -> int:
     return 0
 
 
-OPEN_COMMAND = "orch dashboard open"  # the command the sign-in notice names (orch.pagesession.SIGNIN_MSG)
+OPEN_COMMAND = "orch login"  # the command the sign-in notice names (orch.pagesession.SIGNIN_MSG, ORCH-3032)
 
 
 def _open(args, root: Path) -> int:

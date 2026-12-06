@@ -38,6 +38,8 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--no-open", action="store_true", help=argparse.SUPPRESS)  # a restart never opens a page
     x.add_argument("--print-launch-url", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("status", parents=[common], help="what runs in the background, and where")
+    x = sub.add_parser("login", parents=[common], help="open the dashboard in your browser, signed in")
+    x.add_argument("--status", action="store_true", help="how people sign in here, one line per way in")
     x = sub.add_parser("pause", parents=[common], help="stop all automation in this workspace")
     x.add_argument("--reason", help="why, in one short line (shown when a start is held back)")
     sub.add_parser("resume", parents=[common], help="turn automation back on after orch pause")
@@ -449,7 +451,54 @@ def _brake_cmd(args, root: Path) -> None:
         )
 
 
+LOGIN_LINE = "Run orch login in your own terminal, or click Open dashboard in the orch menu."
+
+
+def login_lines(root: Path) -> list[str]:
+    """`orch login --status` (ORCH-3032): how people sign in to this workspace, one line per way in, each the
+    one thing the person does. Read only: it makes no link and starts nothing. Agents pass the line on word for
+    word (skill orch-dashboard, "Log me in")."""
+    lines = [f"This computer: {LOGIN_LINE[0].lower()}{LOGIN_LINE[1:]}"]
+    base = pagelaunch.remote_base(root, "dashboard")
+    if base:
+        lines.append(
+            f"Network address: open {base} on the other device and sign in with a one-time link: on a signed-in"
+            " page, Settings > Sign-in > Create sign-in link."
+        )
+    return lines
+
+
+def _login(args, root: Path) -> None:
+    """`orch login`: open the dashboard in the person's browser, already signed in (a fresh one-time launch
+    token in the address, spent by the page). Starts the background add-ons first when they are not running.
+    `--status`: the lines of login_lines. A person only: under an agent tool it says the one line instead."""
+    if args.status:
+        lines = login_lines(root)
+        _out(args, {"lines": lines}, "\n".join(lines))
+        return
+    from orch import tickets
+
+    if tickets._helper_tool() is not None and not pagelaunch.is_test_workspace(root):
+        raise Refused(f"Only a person can sign in. {LOGIN_LINE}")
+    if not (root / ".orch").is_dir():
+        raise Refused("This folder is not an orch workspace. Go into one, or run: orch init")
+    rows = services.start(root)
+    row = next(
+        (r for r in rows if r.get("addon") in pagelaunch.LAUNCH_SERVERS and services.local_url(r.get("url"))),
+        None,
+    )
+    if row is None:
+        raise Refused("No page runs in this workspace, so there is nothing to sign in to. See why: orch status")
+    url = services.local_url(row.get("url"))
+    if not pagelaunch.open_browser(pagelaunch.launch_url(root, row["addon"], url)):
+        raise Refused("No browser could be opened here. To sign in from another device: orch login --status")
+    _out(args, {"opened": url}, f"Opened the dashboard, signed in: {url}")
+
+
 def dispatch(args, root: Path) -> bool:
+    if args.cmd == "login":
+        _login(args, root)
+        return True
     if args.cmd == "copy":
         _copy_clean(args, root)
         return True

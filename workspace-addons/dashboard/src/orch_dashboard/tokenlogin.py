@@ -11,7 +11,11 @@ agent): the token, made by a person on the command line, is the proof. Revoking 
 30 days, logs the browser out on its next request.
 
 Routes: POST /session {"login": token} · GET /session/me · POST /session/profile {"name", "add"} ·
-POST /session/logout.
+POST /session/logout · GET /session/list · POST /session/end {"sid"} or {"all": true}.
+
+Settings > Sign-in (ORCH-3032) lists every signed-in browser, whatever its way in (a sign-in link or a token):
+its device, how it signed in and when it was last used, with Sign out per device and Sign out everywhere. Any
+signed-in person who may act can sign a device out (it only takes access away).
 """
 
 from __future__ import annotations
@@ -115,7 +119,7 @@ def login_post(h, token) -> None:
     if dl is None:
         return _text(h, 403, "Login with a token is not available in this install.")
     token = token.strip() if isinstance(token, str) else token
-    s = dl.login(h.root, token)  # a right token always gets in: wrong tries of others never lock it out
+    s = dl.login(h.root, token, device(h))  # a right token always gets in: wrong tries of others never lock it out
     if not s:
         if _too_many(h):
             return _text(h, 429, TOO_MANY, {"Retry-After": "60"})
@@ -135,6 +139,89 @@ def login_post(h, token) -> None:
     )
 
 
+def device(h) -> str:
+    """A plain label of the browser that signs in ("Safari on Mac"), for the signed-in list."""
+    dl = _dashlogin()
+    return dl.device_label(h.headers.get("User-Agent")) if dl is not None else ""
+
+
+def own_sid(h) -> str | None:
+    """The session record id of this browser (a token login's, or a sign-in link's), or None."""
+    tok = current(h, need_page=False)
+    if tok:
+        return tok.get("sid")
+    sess = getattr(h, "session", None)
+    rec = sess.record(h.headers, h._page_port(), need_page=False) if sess is not None else None
+    return rec.get("sid") if rec else None
+
+
+def _clear_cookies(h) -> list[str]:
+    """Set-Cookie lines that drop this browser's session cookies (token login and sign-in link)."""
+    from orch.pagesession import cookie_name
+
+    dl = _dashlogin()
+    out = []
+    if dl is not None:
+        out.append(cookie_header(h, dl.cookie_name(h.root), "", 0))
+    if getattr(h, "session", None) is not None:
+        out.append(cookie_header(h, cookie_name("dashboard", h._page_port()), "", 0))
+    return out
+
+
+def list_get(h) -> None:
+    """GET /session/list: the signed-in browsers (Settings > Sign-in). Never a secret."""
+    from . import people
+
+    dl = _dashlogin()
+    if dl is None or not h._can_act():
+        from orch.pagesession import SIGNIN_MSG
+
+        return _text(h, 403, SIGNIN_MSG)
+    me = people.load(h.root)["me"]
+    mine = own_sid(h)
+    rows = []
+    for r in dl.list_sessions(h.root):
+        rows.append(
+            {
+                "sid": r["sid"],
+                "door": r["door"],
+                "device": r["device"] or "A browser",
+                "person": me if r["door"] == "link" else r.get("person"),
+                "last_used": r["last_used"],
+                "until": r["expires"],
+                "this": r["sid"] == mine,
+            }
+        )
+    out = {"sessions": rows, "idle_days": dl.IDLE_DAYS, "cap_days": dl.CAP_DAYS}
+    h._send(200, json.dumps(out).encode(), "application/json", {"Cache-Control": "no-store"})
+
+
+def end_post(h) -> None:
+    """POST /session/end {"sid"} or {"all": true}: sign out one device or every device (the fence ran). Signing
+    out this browser also drops its cookies."""
+    dl = _dashlogin()
+    if dl is None or not h._can_act():
+        from orch.pagesession import SIGNIN_MSG
+
+        return _text(h, 403, SIGNIN_MSG)
+    body = _read_json(h)
+    if body is None:
+        return _text(h, 400, "That request could not be read.")
+    mine = own_sid(h)
+    if body.get("all") is True:
+        ended, own = dl.end_all(h.root), True
+    else:
+        sid = body.get("sid")
+        if not isinstance(sid, str) or not dl.logout(h.root, sid):
+            return _text(h, 404, "That device is already signed out. Reload the list.")
+        ended, own = 1, sid == mine
+    hdr = {"Cache-Control": "no-store"}
+    out = json.dumps({"ended": ended, "self": own}).encode()
+    if not own:
+        return h._send(200, out, "application/json", hdr)
+    h._send(200, out, "application/json", {**hdr, "Set-Cookie": _clear_cookies(h)})
+
+
 def me_get(h) -> None:
     """GET /session/me: how this browser is signed in and as whom (the page shows the login screen, the profile
     picker or the dashboard from it). Never a secret."""
@@ -151,6 +238,7 @@ def me_get(h) -> None:
         out = {"login": None, "person": None, "needs_profile": False}
     out["people"] = listed["people"]
     out["token_login"] = _dashlogin() is not None
+    out["sid"] = own_sid(h) if out["login"] else None
     h._send(200, json.dumps(out).encode(), "application/json", {"Cache-Control": "no-store"})
 
 
@@ -185,12 +273,10 @@ def profile_post(h) -> None:
 
 
 def logout_post(h) -> None:
-    """POST /session/logout: end this browser's token session and clear its cookie (the fence ran)."""
+    """POST /session/logout: end this browser's session (a token login, or a sign-in link's session record) and
+    clear its cookies (the fence ran)."""
     dl = _dashlogin()
-    tok = current(h, need_page=False)
-    if dl is not None and tok:
-        dl.logout(h.root, tok["sid"])
-    hdr = {"Cache-Control": "no-store"}
-    if dl is not None:
-        hdr["Set-Cookie"] = cookie_header(h, dl.cookie_name(h.root), "", 0)
-    h._send(200, b"{}", "application/json", hdr)
+    sid = own_sid(h)
+    if dl is not None and sid:
+        dl.logout(h.root, sid)
+    h._send(200, b"{}", "application/json", {"Cache-Control": "no-store", "Set-Cookie": _clear_cookies(h)})

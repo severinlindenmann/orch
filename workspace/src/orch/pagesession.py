@@ -45,14 +45,13 @@ COOKIE_PREFIX = "orch_page"
 SERVERS = ("dashboard", "insights")
 _SERVER_NAME_RE = re.compile(r"[a-z0-9_]{1,32}")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{20,64}")
-SIGNIN_MSG = "Sign in to do this: run orch dashboard open in your terminal."
+LOGIN_LINE = "run orch login in your own terminal, or click Open dashboard in the orch menu"  # ORCH-3032
+SIGNIN_MSG = f"Sign in to do this: {LOGIN_LINE}."
 SIGNIN_PREFIX = "Sign in to "  # session.js shows the sign-in notice for a refusal that starts with this
 VOUCH_HEADER = "X-Orch-Person"  # the dashboard's word to an add-on page behind it: the person sent this
 READ_VOUCH_HEADER = "X-Orch-Reader"  # the dashboard's word that a signed-in person reads this (never acts)
 SESSION_LIFE = 30 * 24 * 3600  # seconds a page session lasts (cookie Max-Age and the kept session file)
-REVOKED_MSG = (
-    "Someone else tried to use this sign-in link. Sign in again: run orch dashboard open in your terminal."
-)
+REVOKED_MSG = f"Someone else tried to use this sign-in link. Sign in again: {LOGIN_LINE}."
 # A page server started from a helper session never lets anyone in (see PageSession.active). Say so, and how
 # to get a page you can use: a start by the person restarts it (restart_watch_only).
 WATCH_ONLY_MSG = (
@@ -108,9 +107,16 @@ def cookie_name(server: str, port: int) -> str:
     return f"{COOKIE_PREFIX}_{server}_{port}"
 
 
-def set_cookie_header(server: str, port: int, value: str) -> str:
-    """The Set-Cookie value of a page session (HttpOnly, SameSite=Strict, Path=/, kept SESSION_LIFE)."""
-    return f"{cookie_name(server, port)}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_LIFE}"
+def set_cookie_header(server: str, port: int, value: str, max_age: int = SESSION_LIFE) -> str:
+    """The Set-Cookie value of a page session (HttpOnly, SameSite=Strict, Path=/, kept `max_age` seconds)."""
+    return f"{cookie_name(server, port)}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={int(max_age)}"
+
+
+def _records():
+    """The session records of the dashboard (orch.dashlogin): one per signed-in browser (ORCH-3032)."""
+    from orch import dashlogin
+
+    return dashlogin
 
 
 _KEEP_RE = re.compile(r"[A-Za-z0-9_-]{20,80}")
@@ -211,6 +217,11 @@ class PageSession:
         self.revoked = False
         self.resumed = False  # True when this start adopted the open tab's session (after an update restart)
         self._lock = threading.Lock()  # one lock across check, consume and spent.add (no race on reuse)
+        # ORCH-3032: the dashboard keeps one session record per signed-in browser (orch.dashlogin, door "link"),
+        # so each device can be listed and signed out on its own and stays signed in 30 days from its last use
+        self.records = server == "dashboard" and port is not None
+        self._minted: dict[str, str] = {}  # cookie -> page secret of a record made by launch(), until handed out
+        self._from: dict[str, str] = {}  # launch token digest -> the record it made (a second use ends it)
         if not self.active:
             return
         # a restart the person asked for (update) keeps the open tab's session
@@ -231,15 +242,21 @@ class PageSession:
         keep_session(root, server, port, self.cookie, self.secret)
 
     # -- the launch token (one time, 120 s) ----------------------------------------------------------
-    def launch(self, token) -> str | None:
+    def launch(self, token, device: str = "") -> str | None:
         """Spend the launch token. Returns the cookie value to set, or None; the page secret for the answer
-        body is `self.secret`. A SECOND use of a token that was already spent revokes the session minted from
-        it (new cookie and secret: the old ones are dead) and logs one line without any token value."""
+        body is `secret_for(cookie)`. On the dashboard every sign-in makes its own session record (a new id,
+        `device` as its label). A SECOND use of a token that was already spent revokes the session minted from
+        it (its record ends, and the server's shared one gets a new cookie and secret) and logs one line
+        without any token value."""
         if not self.active or not isinstance(token, str) or not _TOKEN_RE.fullmatch(token):
             return None
         digest = hashlib.sha256(token.encode()).hexdigest()
         with self._lock:
             if digest in self.spent:
+                sid = self._from.pop(digest, None)
+                if sid:
+                    with contextlib.suppress(Exception):
+                        _records().logout(self.root, sid)
                 self.cookie = secrets.token_urlsafe(32)
                 self.secret = secrets.token_urlsafe(32)
                 self.revoked = True
@@ -253,7 +270,42 @@ class PageSession:
                 return None
             self.spent.add(digest)
             self.revoked = False
+            if self.records:
+                rec = _records().open_link_session(self.root, device)
+                if rec:
+                    self._from[digest] = rec["sid"]
+                    self._minted[rec["cookie"]] = rec["page"]
+                    return rec["cookie"]
             return self.cookie
+
+    def secret_for(self, cookie: str) -> str:
+        """The page secret that goes with `cookie` from launch(): the record's own (handed out once), else the
+        server's shared one."""
+        with self._lock:
+            return self._minted.pop(cookie, None) or self.secret
+
+    def cookie_life(self, cookie: str) -> int:
+        """Max-Age of the cookie: a session record's hard cap (it ends sooner without use), else SESSION_LIFE."""
+        if self.records and "." in cookie:
+            return _records().CAP_DAYS * 86400
+        return SESSION_LIFE
+
+    def record(self, headers, port: int, need_page: bool = True) -> dict | None:
+        """The session record of this request (cookie of THIS server and port, plus the page secret unless
+        `need_page` is False), or None. A use renews it."""
+        if not self.active or not self.records:
+            return None
+        try:
+            c = SimpleCookie(headers.get("Cookie") or "").get(self.cookie_name(port))
+        except Exception:  # noqa: BLE001 - a broken cookie header is no session
+            return None
+        if c is None or "." not in c.value:
+            return None
+        sent = headers.get(PAGE_HEADER) if need_page else None
+        try:
+            return _records().session(self.root, c.value, sent, need_page=need_page, door="link")
+        except Exception:  # noqa: BLE001 - an unreadable store signs nobody in
+            return None
 
     def cookie_name(self, port: int) -> str:
         return cookie_name(self.server, port)
@@ -268,7 +320,7 @@ class PageSession:
         the session asks authed() or can_act()."""
         sent = headers.get(PAGE_HEADER) or ""
         if not isinstance(sent, str) or not hmac.compare_digest(sent.encode(), self.secret.encode()):
-            return False
+            return self.record(headers, port) is not None
         raw = headers.get("Cookie") or ""
         try:
             name = self.cookie_name(port)
@@ -276,7 +328,9 @@ class PageSession:
         except Exception:  # noqa: BLE001 - a broken cookie header (or port) is no session
             return False
         c = jar.get(name)
-        return bool(c and hmac.compare_digest(c.value, self.cookie))
+        if c and hmac.compare_digest(c.value, self.cookie):
+            return True
+        return self.record(headers, port) is not None
 
     def stale(self, headers, port: int) -> bool:
         """The page presents a session (this server's cookie name or the page secret) that this server does
@@ -298,7 +352,9 @@ class PageSession:
             c = SimpleCookie(headers.get("Cookie") or "").get(self.cookie_name(port))
         except Exception:  # noqa: BLE001
             return False
-        return bool(c and hmac.compare_digest(c.value, self.cookie))
+        if c and hmac.compare_digest(c.value, self.cookie):
+            return True
+        return self.record(headers, port, need_page=False) is not None
 
     def vouched(self, headers) -> bool:
         """The dashboard in front of this add-on page vouches that the person sent this (VOUCH_HEADER)."""
