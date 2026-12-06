@@ -292,3 +292,22 @@ def test_old_sessions_die_by_generation_even_if_not_dropped(tws, monkeypatch):
     new = signin.authenticator_begin(tws, p["id"])
     signin.authenticator_finish(tws, p["id"], _code(new["key"]))
     assert dashlogin.alive(tws, s["sid"]) is None
+
+
+def test_orch_login_setup_prints_a_link_once(tws, monkeypatch, capsys):
+    from argparse import Namespace
+
+    from orch import cli_status, pagelaunch
+
+    monkeypatch.setattr(pagelaunch, "remote_base", lambda root, server: "http://ws.office.example:8791")
+    cli_status._login(Namespace(status=False, setup=True, json=False), tws)
+    out = capsys.readouterr().out
+    assert "http://ws.office.example:8791/#setup=" in out and "https" in out
+    link = out.split("#setup=", 1)[1].split()[0]
+    assert signin.link_info(tws, link)["kind"] == "setup"
+    lines = cli_status.login_lines(tws)
+    assert "orch login --setup" in lines[1]
+    _set_up(tws, link=link)
+    assert "password and authenticator code" in cli_status.login_lines(tws)[1]
+    with pytest.raises(Refused, match="invite"):
+        cli_status._login(Namespace(status=False, setup=True, json=False), tws)
