@@ -304,3 +304,12 @@ def test_show_all_reads_one_whole_answer(tmp_path, monkeypatch):
     got = sessiontalk.turn_text(tmp_path, "t_abcdef", a["id"])
     assert got == {"found": True, "text": long}
     assert sessiontalk.turn_text(tmp_path, "t_abcdef", "nope")["found"] is False
+
+
+def test_a_key_across_the_shown_line_end_is_still_hidden(tmp_path, monkeypatch):
+    """The scrub runs on the whole output before a long line is cut for showing (a cut key is no key to it)."""
+    token = "ghp_" + "a1B2c3D4e5" * 4
+    line = "x" * (sessiontalk.LINE - 10) + " " + token
+    d = _steps_session(tmp_path, monkeypatch, [_use("c1", "echo " + token), _res("c1", line), _say("Done.")])
+    blob = json.dumps(d)
+    assert token[:12] not in blob and "[hidden]" in d["turns"][0]["steps"][0]["cmd"]

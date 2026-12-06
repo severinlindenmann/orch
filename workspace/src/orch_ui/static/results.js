@@ -7,6 +7,7 @@
      UI.result.kindOf('notes.md') -> 'md'      UI.result.TYPES -> [{id, word, icon}]
    item = {type?, name, meta?, size? (bytes), href? (open), download? (url), state?, ...the kind's own fields below}.
    state: 'ready' (default), 'empty', 'loading', 'error', 'large' (too big: a partial preview when the item has one).
+     UI.resultRow(item), UI.resultStrip(pictures, o), UI.activity(steps, o)       -> the same results inside a chat (below)
    Text only ever goes in with textContent; a web page only inside a frame with an empty sandbox. No fetching here:
    the page that uses a widget hands it the content. */
 (() => {
@@ -472,7 +473,124 @@
     return d;
   }
 
+  // ---- in a conversation (ORCH-3273): what a helper made, and what it did to get there
+  // UI.resultRow(item) -> one row for a link: its icon, its name, where it goes, Open and Copy link.
+  //   item = {kind: 'pr' | 'link' | 'preview', href, name?, meta?}. A preview is a page served on the computer running
+  //   orch: it says so (it opens only there or through the private network), with Open only.
+  // UI.resultStrip(items, o) -> pictures as one row of thumbnails (it scrolls sideways when narrow); a click opens the
+  //   big overlay at that picture, ← → move through the strip. items: picture items as for UI.result.
+  // UI.activity(steps, o) -> <details class="activity">: ONE line that names the outcome ("Did 9 things · 38 tests
+  //   passed · 3 pictures", a failed test or step in red, a spinner while one still runs); opened, the steps as a
+  //   timeline, one line each, a failed one open with its output. The list is built when it is first opened.
+  //   step = {words, state: 'ok'|'failed'|'running'|'unknown', exit?, plus?, minus?, cmd?, out?, out_lines?, test?:
+  //   {passed, failed, names}}. o = {pictures: n, more: n (steps not sent), open: bool}.
+  const ROW_IC = {pr: 'pull', link: 'link', preview: 'globe'};
+  function copyBtn(label, value, what) {
+    const b = button(label, 'ghost xs', async () => {
+      const ok = UI.copyText ? await UI.copyText(value) : false;
+      if (UI.toast) UI.toast(ok ? what + ' copied' : 'Could not copy. Select it and press Ctrl+C (Cmd+C on a Mac).', null, ok ? undefined : 'error');
+    });
+    b.setAttribute('aria-label', label + ': ' + value);
+    return b;
+  }
+  function resultRow(item) {
+    item = item || {};
+    const href = safeHref(item.href), kind = ROW_IC[item.kind] ? item.kind : 'link';
+    const row = el('div', 'result-row'); row.dataset.kind = kind;
+    row.append(ic(ROW_IC[kind], 16));
+    const text = el('span', 'result-linktext');
+    const pr = kind === 'pr' && /\/(pull|issues)\/(\d+)/.exec(href);
+    text.append(el('span', 'result-name', item.name || (pr ? (pr[1] === 'issues' ? 'GitHub issue ' : 'Pull request ') + pr[2] : hostOf(href))));
+    text.append(el('span', 'meta', item.meta || (kind === 'preview' ? 'Runs on the computer with orch · ' + hostOf(href) : kind === 'pr' ? href.replace(/^https:\/\/github\.com\//, '') : 'Private link · anyone with this link can open it')));
+    row.append(text);
+    const acts = el('span', 'result-row-acts');
+    const open = href && linkBtn('Open', href, 'outline xs');
+    if (open) { open.rel = 'noopener noreferrer'; open.setAttribute('aria-label', 'Open ' + (item.name || href)); acts.append(open); }
+    if (href && kind !== 'preview') acts.append(copyBtn('Copy link', href, 'Link'));
+    row.append(acts);
+    return row;
+  }
+  function resultStrip(items, o) {
+    o = o || {}; items = (items || []).filter(Boolean);
+    const strip = el('div', 'result-strip'); strip.setAttribute('role', 'group');
+    strip.setAttribute('aria-label', plural(items.length, 'picture'));
+    items.forEach((it, i) => {
+      const b = el('button', 'result-thumb'); b.type = 'button';
+      b.setAttribute('aria-label', 'Open a big preview of ' + (it.name || 'the picture'));
+      const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+      const src = safeHref(it.src); if (src) img.src = src;
+      b.append(img, el('span', 'result-thumb-name', it.meta || it.name || ''));
+      b.addEventListener('click', () => o.onOpen ? o.onOpen(it, i) : UI.resultOverlay(items, i, o));
+      strip.append(b);
+    });
+    return strip;
+  }
+  const failedStep = s => s && s.state === 'failed';
+  function activityWords(steps, o) {
+    const n = steps.length + (o.more || 0), parts = [];
+    const tests = steps.filter(s => s.test), t = tests[tests.length - 1]?.test;
+    const running = steps.filter(s => s.state === 'running'), bad = steps.filter(s => failedStep(s) && !s.test);
+    parts.push([running.length && n === running.length ? 'Working' : 'Did ' + plural(n, 'thing'), '']);
+    if (t) parts.push(t.failed ? [plural(t.failed, 'test') + ' failed', 'bad'] : [plural(t.passed, 'test') + ' passed', 'good']);
+    if (o.pictures) parts.push([plural(o.pictures, 'picture'), '']);
+    if (bad.length) parts.push([plural(bad.length, 'step') + ' failed', 'bad']);
+    if (running.length) parts.push(['still running: ' + running[running.length - 1].words, 'run']);
+    return parts;
+  }
+  function stepRow(s) {
+    const state = ['ok', 'failed', 'running'].includes(s.state) ? s.state : 'unknown';
+    const head = el('span', 'activity-step-head');
+    const mark = state === 'running' ? el('span', 'spinner') : el('span', 'activity-mark ' + (state === 'ok' ? 'good' : state === 'failed' ? 'bad' : 'meta'), state === 'ok' ? '✓' : state === 'failed' ? '✕' : '?');
+    mark.setAttribute('aria-label', {ok: 'done', failed: 'failed', running: 'still running', unknown: 'no answer seen'}[state]);
+    if (state === 'running') mark.setAttribute('role', 'img');
+    head.append(mark, el('span', 'activity-words', s.words || 'Used a tool'));
+    const facts = [];
+    if (s.plus || s.minus) facts.push('+' + (s.plus || 0) + ' −' + (s.minus || 0));
+    if (s.test) facts.push(s.test.failed ? plural(s.test.failed, 'test') + ' failed, ' + s.test.passed + ' passed' : plural(s.test.passed, 'test') + ' passed');
+    if (state === 'failed' && typeof s.exit === 'number') facts.push('exit ' + s.exit);
+    if (facts.length) head.append(el('span', 'meta activity-facts', facts.join(' · ')));
+    if (!s.cmd && !s.out && !(s.test && s.test.names && s.test.names.length)) { const row = el('div', 'activity-step'); row.dataset.state = state; row.append(head); return row; }
+    const d = el('details', 'activity-step'); d.dataset.state = state; d.open = state === 'failed';
+    const sum = el('summary'); sum.append(head, UI.chevron ? UI.chevron() : el('span', 'chev')); d.append(sum);
+    const more = el('div', 'activity-more');
+    if (s.cmd) { const c = el('div', 'activity-cmd'); c.append(el('code', '', s.cmd), copyBtn('Copy', s.cmd, 'Command')); more.append(c); }
+    for (const name of (s.test && s.test.names) || []) more.append(el('p', 'bad activity-failname', '✕ ' + name));
+    if (s.out) {
+      const pre = el('pre', 'result-code wrap activity-out', s.out); pre.tabIndex = 0;
+      pre.setAttribute('aria-label', 'What it printed' + (s.out_lines > 40 ? ', the first and last lines of ' + s.out_lines : ''));
+      more.append(pre, copyBtn('Copy output', s.out, 'Output'));
+    }
+    d.append(more);
+    return d;
+  }
+  function activity(steps, o) {
+    o = o || {}; steps = (steps || []).filter(s => s && typeof s === 'object');
+    const d = el('details', 'activity'); d.dataset.state = steps.some(s => s.state === 'running') ? 'running' : steps.some(failedStep) ? 'failed' : 'ok';
+    const sum = el('summary', 'activity-line'); sum.append(ic('list', 14));
+    const words = el('span', 'activity-sum');
+    activityWords(steps, o).forEach(([w, cls], i) => {
+      if (i) words.append(el('span', 'meta', ' · '));
+      if (cls === 'run') { const r = el('span', 'activity-run'); r.append(el('span', 'spinner'), el('span', '', w)); words.append(r); }
+      else words.append(el('span', cls, w));
+    });
+    sum.append(words, UI.chevron ? UI.chevron() : el('span', 'chev'));
+    d.append(sum);
+    const list = el('div', 'activity-list');
+    let built = false;
+    const build = () => {
+      if (built) return; built = true;
+      list.append(...steps.map(stepRow));
+      if (o.more) list.append(el('p', 'meta activity-more-count', 'and ' + plural(o.more, 'earlier step') + ' not shown'));
+    };
+    d.addEventListener('toggle', () => { if (d.open) build(); });
+    d.append(list);
+    if (o.open) { build(); d.open = true; }
+    return d;
+  }
+  activity.words = (steps, o) => activityWords((steps || []).filter(Boolean), o || {}).map(x => x[0]).join(' · ');
+
   result.TYPES = TYPES; result.kindOf = kindOf; result.LIMIT = LIMIT; result.parseRows = parseRows;
   result.gist = gist; result.safeHref = safeHref;
   UI.result = result; UI.resultOverlay = resultOverlay;
+  UI.resultRow = resultRow; UI.resultStrip = resultStrip; UI.activity = activity;
 })();

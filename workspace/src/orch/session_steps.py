@@ -45,7 +45,8 @@ TURN_TEXT = 64 * 1024  # characters of one turn kept ("Show all" reads them)
 SCAN = 1024 * 1024  # characters of one step's output the pick-up reads
 HEAD = 20  # lines of a step's output shown first ...
 TAIL = 20  # ... and last
-LINE = 400  # characters of one shown output line
+KEEP = 256 * 1024  # characters of a step's shown output, a command or a turn kept before the dashboard hides
+# secrets and cuts what it shows: every cut here ends at white space, so a key is never split in two halves
 _FILES: OrderedDict[str, dict] = OrderedDict()
 _FILES_MAX = 24
 _LOCK = threading.Lock()
@@ -150,7 +151,7 @@ def _add(c: dict, item: dict) -> dict:
 def _turn(c: dict, t: dict | None, key: str = "") -> None:
     if not t:
         return
-    t = {"t": "turn", "role": t["role"], "text": t["text"][:TURN_TEXT], "at": t.get("at")}
+    t = {"t": "turn", "role": t["role"], "text": cut_ws(t["text"], TURN_TEXT), "at": t.get("at")}
     if key:
         t["id"] = "u" + key[:40]
     _add(c, t)
@@ -371,7 +372,7 @@ def _step_codex(cid: str, p: dict, at) -> dict:
             _shell(s, cmds[0])
             if len(cmds) > 1:
                 s["words"] += f" and {len(cmds) - 1} more"
-                s["cmd"] = "\n".join(cmds)[:4000]
+                s["cmd"] = cut_ws("\n".join(cmds), KEEP)
         else:
             s["words"] = "Ran a script"
     elif name == "update_plan":
@@ -449,7 +450,7 @@ def _program(seg: str) -> list[str]:
 
 
 def _shell(s: dict, cmd: str) -> None:
-    s["cmd"] = cmd[:4000]
+    s["cmd"] = cut_ws(cmd, KEEP)
     segs = [
         x
         for x in _segments(cmd)
@@ -505,7 +506,16 @@ def _done(s: dict, out: str, failed: bool, exit_, at, image: bool) -> None:
     s["out_lines"] = len(lines)
     if len(lines) > HEAD + TAIL:
         lines = lines[:HEAD] + [f"… {len(lines) - HEAD - TAIL} lines not shown …"] + lines[-TAIL:]
-    s["out"] = "\n".join(x if len(x) <= LINE else x[: LINE - 1] + "…" for x in lines)
+    s["out"] = cut_ws("\n".join(lines), KEEP)
+
+
+def cut_ws(text: str, n: int) -> str:
+    """`text` cut to about `n` characters at white space, never inside a word (a key split in two would no
+    longer look like a key to the scrub that runs later); "…" marks the cut."""
+    if len(text) <= n:
+        return text
+    i = max(text.rfind(" ", 0, n), text.rfind("\n", 0, n), text.rfind("\t", 0, n))
+    return (text[:i].rstrip() if i > 0 else "") + "…"
 
 
 def _files_in(text: str) -> list[dict]:
@@ -600,7 +610,7 @@ def _test(out: str) -> dict | None:
         m = re.match(r"^(?:FAILED|ERROR) (\S+)", ln) or re.match(r"^not ok \d+ - (.+)$", ln)
         m = m or re.match(r"^test (\S+) \.\.\. FAILED$", ln)
         if m and len(names) < 10:
-            names.append(m.group(1)[:200])
+            names.append(cut_ws(m.group(1), 200))
     if passed is None and failed is None:
         return None
     return {"passed": passed or 0, "failed": failed or 0, "names": names}

@@ -26,6 +26,8 @@ TURNS = 60  # turns returned, the newest
 TEXT = 4000  # characters of one turn; a longer one says "long" and "Show all" reads it whole (turn_text)
 STEPS = 50  # steps shown per answer (failed and running ones first kept); the rest is counted
 RESULTS = 12  # results shown per answer
+LINE = 400  # characters of one shown output line
+CMD = 4000  # characters of a shown command
 _CACHE: dict[tuple, dict] = {}
 _CACHE_MAX = 32
 NONE = {"available": False, "turns": [], "more": False}
@@ -92,10 +94,14 @@ def _step_out(s: dict, safe) -> dict:
     for k in ("exit", "plus", "minus", "out_lines", "end"):
         if s.get(k) is not None:
             out[k] = s[k]
+    # secrets are hidden on the whole text first, then it is cut for showing
     if s.get("cmd"):
-        out["cmd"] = safe(s["cmd"])
+        c = safe(s["cmd"])
+        out["cmd"] = c if len(c) <= CMD else c[: CMD - 1] + "…"
     if s.get("out"):
-        out["out"] = safe(s["out"])
+        out["out"] = "\n".join(
+            x if len(x) <= LINE else x[: LINE - 1] + "…" for x in safe(s["out"]).split("\n")
+        )
     t = s.get("test")
     if isinstance(t, dict):
         out["test"] = {
