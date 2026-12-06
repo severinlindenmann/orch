@@ -182,6 +182,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "run screen": (f"orch run screen {K}",),
     "run send": (f'orch run send {K} "Use the blue button"',),
     "run take-back": (f"orch run take-back {K} 1",),
+    "run continue": (f'orch run continue {K} --id m-20261206a "Go on with the tests"',),
     "run interrupt": (f"orch run interrupt {K}",),
     "run stop": (f"orch run stop {K}",),
     "run history": (f"orch run history {K}",),

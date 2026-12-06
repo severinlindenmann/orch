@@ -350,3 +350,12 @@ def test_a_token_browser_line_is_not_stamped_as_the_owner(proj, monkeypatch):
     line = {"by": "human:Lea", "via": "dashboard", "text": "x"}
     people.stamp(proj, line)
     assert "person" not in line and "device" not in line
+
+
+def test_settings_shows_recent_device_refusals(proj):
+    _on(proj)
+    people.note_refused(proj, "ph_abcdefghij", "This phone is not tied to a person yet")
+    shown = people.view(proj)["refused"]
+    assert len(shown) == 1
+    assert shown[0]["device"] == "ph_abcdefghij"
+    assert "not tied" in shown[0]["why"] and shown[0]["at"]

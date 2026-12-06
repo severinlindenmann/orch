@@ -36,3 +36,23 @@ test('listedName: a person id or a phone line stamp reads as the name; anything 
   H.setPersonNames(null);
   assert.strictEqual(H.listedName('pr_k3f9q2m1xa'), null);
 });
+
+
+test('refusal history names devices, keeps newest first and has an empty state', () => {
+  const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
+  const source = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
+  const start = source.indexOf('function peopleRefusals(');
+  const code = source.slice(start, source.indexOf('// Phones and browsers', start));
+  const h = (tag, attrs, ...children) => ({tag, attrs, children});
+  const ctx = vm.createContext({h, settingsText:h, array:x => Array.isArray(x) ? x : [], window:{UI:{stamp:x => x}}});
+  vm.runInContext(code, ctx);
+  assert.strictEqual(ctx.peopleRefusals({}), null);
+  const result = ctx.peopleRefusals({phones:[{id:'ph_known', name:'Browser'}], refused:[
+    {device:'ph_known', why:'Not tied', at:'2026-12-06T10:00:00Z'},
+    {device:'ph_unknown', why:'Cut off', at:'2026-12-06T11:00:00Z'},
+  ]});
+  const text = JSON.stringify(result);
+  assert.ok(text.includes('Browser') && text.includes('Unlisted device') && text.includes('try again'));
+  assert.ok(text.indexOf('Cut off') < text.indexOf('Not tied'));
+  assert.ok(!text.includes('ph_unknown'));
+});

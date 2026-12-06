@@ -1229,6 +1229,15 @@ async fn a_person_text_is_read_aloud_and_a_muted_one_is_still_in_the_feed() {
 #[tokio::test]
 async fn mobile_mode_routes_are_gone() {
     let t = start().await;
+    for path in ["/v1/heartbeat", "/v1/phone/control"] {
+        let r = t
+            .http
+            .post(format!("{}{path}", t.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 401);
+    }
     let a = t.add_ws("Old").await;
     let p = t.pair_phone(&[&a]).await;
     let hb = json!({"mobile_mode": {"on": true, "since": AT, "ends_at": AT, "machine": "Mac"}});
@@ -1334,4 +1343,41 @@ async fn a_signed_note_keeps_the_hosts_seq_and_a_read_mark_up_to_it_is_taken() {
         out
     };
     assert_eq!(post(&t, &a, &st).await.0, 422);
+}
+
+#[tokio::test]
+async fn a_failed_grant_store_leaves_no_grant_record() {
+    let t = start().await;
+    let a = t.add_ws("Owner").await;
+    let b = t.add_ws("Sender").await;
+    let m = v2(
+        &a.id,
+        "person",
+        "state",
+        "grant",
+        json!({"state": {"at": AT, "grant": {
+            "id": "g_a1a1a1a1a1a1", "receiver": a.id, "sender": b.id, "action": "start_ticket",
+            "scope": {"of": "workspace"}, "created_at": AT, "created_by": "human:owner"
+        }}}),
+    );
+    {
+        let c = t.app.db.lock().unwrap();
+        c.execute_batch("CREATE TRIGGER fail_message BEFORE INSERT ON messages BEGIN SELECT RAISE(FAIL, 'test storage failure'); END;").unwrap();
+    }
+    let (status, body) = post(&t, &a, &m).await;
+    assert_eq!(status, 500, "{body}");
+    {
+        let c = t.app.db.lock().unwrap();
+        let count: i64 = c
+            .query_row("SELECT COUNT(*) FROM msg_grants", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+        c.execute_batch("DROP TRIGGER fail_message").unwrap();
+    }
+    assert_eq!(post(&t, &a, &m).await.0, 201);
+    let c = t.app.db.lock().unwrap();
+    let count: i64 = c
+        .query_row("SELECT COUNT(*) FROM msg_grants", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
 }

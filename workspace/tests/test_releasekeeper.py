@@ -2706,3 +2706,48 @@ def test_world_runs_reads_an_orch_nightly_as_schedule_and_never_as_manual(tmp_pa
     assert [(r["headSha"], r["event"]) for r in sched] == [(OLD, "schedule"), (DEV, "schedule")]
     manual = w.runs("ci.yml", "workflow_dispatch")
     assert [r.get("displayTitle") for r in manual] == ["ci"]
+
+
+def test_missing_deploy_card_is_retried_and_its_id_kept(tmp_path, monkeypatch):
+    w = rk.World(None, cfg(tmp_path), {})
+    monkeypatch.setattr(w, "ticket", lambda role: {"questions": []})
+    calls = []
+
+    def act(what, fn=None):
+        calls.append(what)
+        return subprocess.CompletedProcess([], 0, stdout='{"id":"q9"}')
+
+    monkeypatch.setattr(w, "act", act)
+    dep = {"n": 61, "what": "relay", "sha": DEV}
+    assert "card asked" in rk.deploy_answered(w, {}, "ORCH-79", dep)[0]
+    assert dep["qid"] == "q9" and dep["ask_attempts"] == 1
+    rk.deploy_answered(w, {}, "ORCH-79", dep)
+    assert calls == ["deploy-card:relay"]
+
+
+def test_existing_deploy_card_is_recovered_without_asking_twice(tmp_path, monkeypatch):
+    w = rk.World(None, cfg(tmp_path), {})
+    monkeypatch.setattr(
+        w,
+        "ticket",
+        lambda role: {
+            "questions": [
+                {
+                    "id": "q8",
+                    "text": "Release 61 changed the relay server. Deploy it to production now?",
+                    "answer": None,
+                }
+            ]
+        },
+    )
+    dep = {"n": 61, "what": "relay", "sha": DEV}
+    rk.deploy_answered(w, {}, "ORCH-79", dep)
+    assert dep["qid"] == "q8" and w.did == []
+
+
+def test_failed_deploy_card_retries_are_bounded(tmp_path):
+    w = rk.World(None, cfg(tmp_path), {})
+    dep = {"n": 61, "what": "relay", "sha": DEV}
+    for _ in range(5):
+        rk.deploy_answered(w, {}, "ORCH-79", dep)
+    assert dep["ask_attempts"] == 3 and len(w.did) == 3

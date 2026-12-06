@@ -796,3 +796,19 @@ def test_the_problems_card_asks_one_short_sentence_whatever_the_finding(proj, ru
     assert code == 0, err
     q = tickets.load(proj, role)["questions"][-1]
     assert q["facts"] == facts and q["options"] == [secreview.KEEP_WAITING, secreview.RELEASE_ANYWAY]
+
+
+@pytest.mark.parametrize("fixed_by, cleared", [(3, False), (4, True)])
+def test_a_cherry_pick_ends_the_hold_only_by_its_own_pr_number(tmp_path, fixed_by, cleared):
+    """ORCH-3105: original fix #3 is absent; only its reviewed cherry-pick #4 reached this release."""
+    picked = change(4, ["relay/src/subs.rs"])
+    st = entry(card_sha="h2", qid="q7")
+    st["security"]["prs"]["4"] = {"sha": "h4", "tid": "t_sec4", "key": "SEC-4"}
+    verdicts = {
+        "2": {"sha": "h2", "verdict": "problems", "line": "race", "fixed_by": fixed_by},
+        "3": {"sha": "h3", "verdict": "ok", "line": "original fix"},
+        "4": {"sha": "h4", "verdict": "ok", "line": "cherry-pick checked"},
+    }
+    out = go(tmp_path, changes=[SAFE, RELAY, picked], state=st, security_verdicts=verdicts)
+    assert any(d.startswith("dispatch:") for d in out["did"]) is cleared
+    assert any("waits for every security OK" in x for x in out["lines"]) is not cleared

@@ -45,7 +45,7 @@ def test_no_token_says_how_to_hand_it_in_without_a_command_line(proj, run, rel, 
     _stdin(monkeypatch, "")
     code, out, err = run("relay", "connect", rel.url, "--workspace", WS)
     # the hint never suggests a command that would hold the token (shell history, an agent's command log)
-    assert code != 0 and "--paste < relay.txt" in out + err and "printf" not in out + err
+    assert code != 0 and "typing stays hidden" in out + err and "printf" not in out + err
     assert not (proj / ".orch/secrets/relay.json").exists()
 
 

@@ -444,6 +444,9 @@ pub fn accept_ws(
         Err(e) => return Err(invalid(format!("This message cannot be sent ({e})."))),
         Ok(_) => {}
     }
+    // The state/grant and the message become visible together, or neither does.
+    let tx = c.unchecked_transaction()?;
+    let c = &tx;
     if kind == "state" {
         let st = &m["state"];
         match sub.as_str() {
@@ -471,6 +474,7 @@ pub fn accept_ws(
     msgv2::check_attachments(c, me, &m)?;
     m["via"] = json!({"by": "workspace"});
     store_checked(c, key, &mut m, digest, chk)?;
+    tx.commit()?;
     Ok(m)
 }
 
@@ -963,6 +967,11 @@ fn settle(
 
 // ---------- the device feed ----------
 
+/// Shared by the feed and read-aloud: current workspaces, pairing time, and the feed cursor.
+pub(crate) const DEVICE_VISIBLE: &str = "stored_at>=:since AND seq IN (
+    SELECT f.seq FROM fan_rows f JOIN json_each(:workspaces) j ON f.ws=j.value
+    WHERE f.dev=1 AND f.seq>:after)";
+
 /// One page of a device's feed (§12.2): rows it is a target of through a workspace on its list (read now), stored
 /// since it paired, after `after`, oldest first.
 fn page(
@@ -979,12 +988,10 @@ fn page(
     )?;
     let list = serde_json::to_string(&store::parse_ws_list(&list)).unwrap_or("[]".into());
     let mut st = c.prepare(&format!(
-        "SELECT {MSG_COLS} FROM messages WHERE seq IN (
-            SELECT f.seq FROM json_each(?1) j JOIN fan_rows f ON f.ws=j.value WHERE f.dev=1 AND f.seq>?2)
-         AND stored_at>=?3 ORDER BY seq LIMIT ?4"
+        "SELECT {MSG_COLS} FROM messages WHERE {DEVICE_VISIBLE} ORDER BY seq LIMIT :limit"
     ))?;
     let mut out: Vec<store::Msg> = st
-        .query_map(params![list, after, since, limit as i64 + 1], msg_from_row)?
+        .query_map(rusqlite::named_params! {":after": after, ":workspaces": list, ":since": since, ":limit": limit as i64 + 1}, msg_from_row)?
         .collect::<Result<_, _>>()?;
     let more = out.len() > limit;
     out.truncate(limit);

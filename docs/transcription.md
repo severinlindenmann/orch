@@ -67,3 +67,31 @@ per-minute limit (default 30) and at most 4 open jobs. All stored recordings tog
 
 `cargo test` in `transcription/`: the API, sign-in and jobs with a fake engine; the real engine with the tiny Whisper
 model when `ORCH_TRANSCRIPTION_TEST_MODEL` and `ORCH_TRANSCRIPTION_TEST_VAD` point at the files (CI downloads them).
+
+## Idle memory investigation (ORCH-2817, 6 Dec 2026)
+
+Management measured about 110 MB after the 0.2.0 service on battlebox unloaded its model, down from 1.1 GB
+(ORCH-2813). The 20 MB comparison in PR #3759 was measured in a VM without a real GPU. These are different
+execution paths, not evidence that another 90 MB of model tensors remain alive. A read-only health check on
+6 Dec returned `version: 0.2.0`, `model_loaded: false`. No new RSS measurement was obtained: SSH to battlebox
+timed out. The exact split between Metal, allocator pages and the service runtime remains unmeasured.
+
+The dependency pinned here, `whisper-rs-sys 0.15.0`, provides a concrete reason for a higher Metal idle floor:
+its bundled `ggml-metal-device.cpp::ggml_metal_device_get` owns a function-static device, freed at process exit.
+That device owns the Metal library; `ggml-metal-device.m` keeps its compiled pipelines in the library's cache.
+`whisper_free` releases model buffers and inference state, and the per-inference state releases its VAD
+context, but none of those frees destroys the process-wide device. The wrapper's context destructor does
+call `whisper_free`. Thus model unload is not a promise to unload Metal or return every allocator page to
+the OS. This establishes retained resources, not their measured share of the 110 MB.
+
+There is also a source/deployment mismatch to retain in any follow-up: this branch's service is still 0.1.0
+with eager loading. [PR #3759](https://github.com/severinlindenmann/orch/pull/3759), whose head contains the
+0.2.0 `OnDemand` unload code, was closed unmerged as superseded by
+[PR #3761](https://github.com/severinlindenmann/orch/pull/3761); #3761 actually changed only Companion tests.
+Its merge did not bring the unload implementation into develop.
+
+The time-boxed investigation makes no runtime change: manually freeing a dependency's static device would
+leave its cached pointers invalid, and restarting the production process or changing process architecture
+is outside this ticket's small memory investigation. Keep the reported idle floor for now. A precise
+attribution needs a VM-map/allocator snapshot of the deployed binary after unload, compared with a fresh
+process of the same build on the same GPU host; do not promise a 20 MB Metal idle footprint from the VM result.

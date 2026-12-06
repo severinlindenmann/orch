@@ -149,6 +149,22 @@ def install_checks(root: Path) -> list[dict]:
         )
     )
     agents = skills.detected_agents(root)
+    if linked:  # ORCH-3309: every skill that is on reaches every agent kind, the workspace's own too
+        try:
+            missing = skills.missing_links(root, agents)
+        except (Refused, OSError):
+            missing = []
+        more = f" and {len(missing) - 3} more" if len(missing) > 3 else ""
+        rows.append(
+            _row(
+                "skills for helpers",
+                not missing,
+                "Every skill that is on reaches your helpers."
+                if not missing
+                else f"Helpers do not see these skills: {', '.join(missing[:3])}{more}.",
+                "Run: orch init",
+            )
+        )
     for fn in skills.local_instruction_files(agents):
         text = _read_quiet(root / fn)
         has = harness.LOCAL_MARK[0] in text

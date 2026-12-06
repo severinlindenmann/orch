@@ -96,7 +96,7 @@ async fn admin_add_workspace_prompt_token_stored_hashed() {
         [format!("When it asks for the token, paste: {token}")]
     );
     assert!(!p.contains("printf"));
-    assert!(p.contains("orch relay connect --paste < relay.txt"));
+    assert!(p.contains("separate standard-input stream") && !p.contains("relay.txt"));
     assert!(p.contains("onboarding.sh") && p.contains("onboarding.ps1"));
     let hash: String = t
         .app

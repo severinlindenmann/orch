@@ -1123,6 +1123,31 @@ def _run_send(a):
     return ["run", "send"], [], [_tid(a.get("ticket")), _text(a.get("text"), "message")]
 
 
+def _run_continue(a):
+    """Send in a stopped helper's chat (ORCH-3272): the message is queued and the helper goes on with its saved
+    conversation, in one step (`orch run continue`); the client id makes a retry safe."""
+    _only(a, ("ticket", "text", "id"))
+    cid = a.get("id")
+    if not isinstance(cid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", cid):
+        raise BadRequest("That is not a message id.")
+    return ["run", "continue", _tid(a.get("ticket"))], ["--id", cid], [_text(a.get("text"), "message")]
+
+
+def _run_local(a):
+    """A line that starts with "!" in a stopped helper's chat (ORCH-3272): it runs on this computer as its own
+    job (`orch run local`), only with the signed-in person's grant (PERSON_GRANT_OPS)."""
+    _only(a, ("ticket", "text"))
+    return ["run", "local", _tid(a.get("ticket"))], [], [_text(a.get("text"), "command", limit=1001)]
+
+
+def _run_local_stop(a):
+    _only(a, ("ticket", "job"))
+    job = a.get("job")
+    if not isinstance(job, str) or not re.fullmatch(r"j_[a-z0-9]{10}", job):
+        raise BadRequest("That is not a command of this ticket.")
+    return ["run", "local-stop", _tid(a.get("ticket")), job], [], []
+
+
 def _run_take_back(a):
     _only(a, ("ticket", "id"))
     pid = a.get("id")
@@ -1666,6 +1691,9 @@ OPS = {
     "session.end": _session_end,
     "run.send": _run_send,
     "run.take_back": _run_take_back,
+    "run.continue": _run_continue,
+    "run.local": _run_local,
+    "run.local.stop": _run_local_stop,
     "pull.merge": _pull_merge,
     "addon.start": _addon_start,
     "addon.act": _addon_act,
@@ -1737,6 +1765,13 @@ PEOPLE_OWNER_ONLY = (
 )
 # The plain terminal's typing switch (ORCH-1684): a shell with the owner's logins and keys, so the owner's alone too.
 TERMINAL_OWNER_ONLY = "Only the owner can turn typing into the plain terminal on or off. Ask the owner to do it in Settings, People."
+# A "!" line in a stopped helper's chat (ORCH-3272) is a free shell line with the owner's logins and keys, like the
+# plain terminal: only the sign-in link's session (orch login) runs these ops, never a token-login browser or an
+# add-on page's pass (security review ORCH-3279).
+LOCAL_RUN_OPS = frozenset({"run.local", "run.local.stop"})
+LOCAL_RUN_OWNER_ONLY = (
+    'Only the owner can run a "!" command, from their own sign-in (orch login). Ask the owner to run it.'
+)
 BROWSER_ENV = "ORCH_BROWSER_PERSON"  # orch.people.BROWSER_ENV: the core refuses list changes when it is set
 REQUEST_PERSON: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "orch_request_person", default=None
@@ -2071,6 +2106,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise NeedsPerson(PEOPLE_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-1486)
     if op == "terminal-typing.set" and REQUEST_PERSON.get():
         raise NeedsPerson(TERMINAL_OWNER_ONLY)
+    if op in LOCAL_RUN_OPS and REQUEST_PERSON.get():
+        raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-3279)
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
     if op in LOGIN_INPUT_OPS:  # a pasted code or a new key: on stdin only (ORCH-46)
@@ -2356,6 +2393,8 @@ PERSON_GRANT_OPS = frozenset(
     {
         "logins.renew",
         "logins.status",
+        "run.local",  # ORCH-3272: a "!" line runs only for the signed-in person (orch run local refuses without)
+        "run.local.stop",
         "logins.cancel",
         "logins.code",
         "logins.replace",
@@ -2390,7 +2429,7 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
         except Exception:  # noqa: BLE001  no guarded orch home here: nothing to renew from this page
             raise Unavailable(
                 "orch cannot do this in this workspace."
-                if op.startswith("contact.")
+                if op.startswith(("contact.", "run."))
                 else "orch cannot renew logins in this workspace."
             ) from None
         fds = () if fd is None else (fd,)
