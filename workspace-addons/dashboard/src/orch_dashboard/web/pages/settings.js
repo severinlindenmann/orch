@@ -1012,8 +1012,9 @@ function settingsPage() {
     null);
   const detailAddon = settingsTab === 'addons' && settingsAddon ? array(settings.addons).find(a => a.name === settingsAddon && a.name !== 'dashboard') : null;
   return fragment(h('div', {className:'settings stack form-width', 'data-key':'settings-root'}, heading('Settings', 'Make ' + clean(state.workspace || 'this workspace') + ' work your way.'),
-    h('div', {className:'settings-layout'}, h('nav', {className:'tabs settings-nav', role:'tablist', 'aria-label':'Settings'}, [['general', 'General'], ['people', 'People'], ['agent', 'Helper'], ...(phoneAddon ? [['phone', phoneAddon.dashboard.label]] : []), ['addons', 'Add-ons'], ['about', 'About & updates']].map(([id, label]) => h('button', {type:'button', id:'settings-tab-' + id, role:'tab', 'aria-selected':settingsTab === id, 'aria-controls':'settings-panel-' + id, tabindex:settingsTab === id ? '0' : '-1', 'data-action':'settings-tab', 'data-tab':id}, label))), h('div', {className:'settings-content'},
-    panel('general', [deviceLinkCard(), snapshot ? null : window.OrchLook?.profileCard(), privateCard(settings), h('div', {className:'stack', 'data-key':'settings-workspace'}, h('h2', {className:'set-sub'}, 'Workspace'), h('div', {className:'card'},
+    h('div', {className:'settings-layout'}, h('nav', {className:'tabs settings-nav', role:'tablist', 'aria-label':'Settings'}, [['general', 'General'], ...(snapshot ? [] : [['signin', 'Sign-in']]), ['people', 'People'], ['agent', 'Helper'], ...(phoneAddon ? [['phone', phoneAddon.dashboard.label]] : []), ['addons', 'Add-ons'], ['about', 'About & updates']].map(([id, label]) => h('button', {type:'button', id:'settings-tab-' + id, role:'tab', 'aria-selected':settingsTab === id, 'aria-controls':'settings-panel-' + id, tabindex:settingsTab === id ? '0' : '-1', 'data-action':'settings-tab', 'data-tab':id}, label))), h('div', {className:'settings-content'},
+    snapshot ? null : panel('signin', settingsTab === 'signin' ? signinPanel() : []),
+    panel('general', [snapshot ? null : window.OrchLook?.profileCard(), privateCard(settings), h('div', {className:'stack', 'data-key':'settings-workspace'}, h('h2', {className:'set-sub'}, 'Workspace'), h('div', {className:'card'},
       // Folder: its name plainly and Copy path; the full path only on hover (ORCH-1693: no raw path at first level).
       h('div', {className:'card-row name-row folder-row'}, h('span', {className:'set-label'}, 'Folder'), h('div', {className:'grow set-ctl'},
         settingsText('strong', {title:String(settings.folder || ''), 'data-key':'settings-folder-name'}, folderName(settings.folder) || state.workspace)),
@@ -2428,6 +2429,66 @@ function bindAddonControls(host) {
 }
 
 
+// Settings > Sign-in (ORCH-3032): this browser, how long a sign-in lasts, every signed-in device with Sign out, and
+// Sign out everywhere. The list comes from GET /session/list (no secrets); a sign-out posts /session/end.
+const signinUi = {data:null, loading:false, at:0, failed:false};
+function signinLoad(force) {
+  if (signinUi.loading || (!force && signinUi.data && Date.now() - signinUi.at < 60000)) return;
+  signinUi.loading = true; signinUi.at = Date.now();
+  fetch('/session/list', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
+    signinUi.loading = false;
+    signinUi.failed = !data || !Array.isArray(data.sessions);
+    signinUi.data = signinUi.failed ? signinUi.data : data;
+    if (route().kind === 'settings') render();
+  });
+}
+function signinDate(sec) { const d = new Date(sec * 1000); return isNaN(d) ? '' : d.toLocaleDateString([], {day:'numeric', month:'short', year:'numeric'}); }
+async function signinEnd(body, own) {
+  const res = await fetch('/session/end', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).catch(() => null);
+  if (!res || !res.ok) {
+    const said = res ? (await res.text().catch(() => '')).slice(0, 200) : '';
+    window.orch.toast(said || 'That did not work. Try again.', 'error');
+    signinLoad(true);
+    return;
+  }
+  const out = await res.json().catch(() => ({}));
+  if (own || out.self) { try { localStorage.removeItem('orch_page_secret'); } catch (e) { /* none */ } location.reload(); return; }
+  window.orch.toast('Signed out.', 'ok');
+  signinLoad(true);
+}
+function signinRow(s) {
+  const how = s.door === 'token' ? 'with a token' : 'with a sign-in link';
+  const who = s.person ? clean(s.person) + ' \u00b7 ' : '';
+  const used = s.this ? 'In use now' : 'Last used ' + fmtAgo(new Date(s.last_used * 1000).toISOString());
+  const out = button('Sign out', 'outline sm', () => signinEnd({sid:s.sid}, s.this));
+  out.dataset.key = 'signin-out-' + s.sid;
+  out.setAttribute('aria-label', 'Sign out ' + (s.device || 'this browser'));
+  return h('div', {className:'card-row', 'data-key':'signin-row-' + s.sid},
+    h('div', {className:'grow'}, h('p', {}, settingsText('strong', {}, s.device || 'A browser'), s.this ? ' ' : null, s.this ? h('span', {className:'chip success'}, 'This device') : null),
+      settingsText('p', {className:'meta'}, who + 'Signed in ' + how + ' \u00b7 ' + used + ' \u00b7 until ' + signinDate(s.until))),
+    out);
+}
+function signinPanel() {
+  if (settingsTab === 'signin') signinLoad();
+  const data = signinUi.data, rows = array(data?.sessions);
+  const everywhere = button('Sign out everywhere', 'danger sm', () => settingsConfirm('Sign out everywhere?', 'Every device is signed out, this one too. Each one signs in again.', '', 'Sign out everywhere', () => signinEnd({all:true}, true)));
+  everywhere.dataset.key = 'signin-everywhere';
+  everywhere.disabled = !rows.length;
+  return [
+    h('div', {className:'stack', 'data-key':'signin-stay'}, h('h2', {className:'set-sub'}, 'Sign-in'),
+      h('div', {className:'card'}, h('div', {className:'card-row name-row'}, h('span', {className:'set-label'}, 'Stay signed in'),
+        h('div', {className:'grow set-ctl'}, settingsText('p', {}, 'Sign-in lasts ' + (data?.idle_days || 30) + ' days and renews on use.'),
+          settingsText('p', {className:'meta'}, 'After ' + (data?.cap_days || 180) + ' days each device signs in once more.'))))),
+    h('div', {className:'stack', 'data-key':'signin-devices'},
+      h('div', {className:'row between'}, h('h2', {className:'set-sub'}, 'Signed-in devices'), everywhere),
+      h('div', {className:'card'},
+        !data && !signinUi.failed ? h('div', {className:'card-row'}, h('div', {className:'grow'}, aboutLoading('Loading the signed-in devices\u2026', 2, 'signin-loading')))
+          : !data ? h('div', {className:'card-row'}, settingsText('p', {className:'meta grow', 'data-key':'signin-failed'}, 'The signed-in devices could not be loaded.'),
+            (() => { const b = button('Try again', 'outline sm', () => signinLoad(true)); b.dataset.key = 'signin-retry'; return b; })())
+          : rows.length ? rows.map(signinRow)
+          : h('div', {className:'card-row'}, settingsText('p', {className:'meta', 'data-key':'signin-empty'}, 'No device is signed in.')))),
+    deviceLinkCard()];
+}
 // Kept only in the open dialog: sign-in links never enter page state, storage or diagnostics.
 function deviceLinkCard() {
   // a token login has its own way onto another device (its token): the link is only for the sign-in link's session

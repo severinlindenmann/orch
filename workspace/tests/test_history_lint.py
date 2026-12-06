@@ -99,10 +99,15 @@ PERSON_OK = {
     ): "writer guard: the stored Won't do state before/after an op",
     ("workspace/src/orch/dashlogin.py", "session"): "a dashboard token login's picked profile, not a ticket",
     ("workspace/src/orch/dashlogin.py", "alive"): "a dashboard token login's picked profile, not a ticket",
+    ("workspace/src/orch/dashlogin.py", "_public_session"): "a session record's picked profile, not a ticket",
     (
         "workspace-addons/dashboard/src/orch_dashboard/tokenlogin.py",
         "person_of",
     ): "a dashboard token login's picked profile, checked against the people list, not a ticket",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/tokenlogin.py",
+        "list_get",
+    ): "a session record's picked profile for Settings > Sign-in, not a ticket",
     (
         "workspace/src/orch/tickets.py",
         "_reviewer_answer_stored",

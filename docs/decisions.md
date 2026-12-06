@@ -240,3 +240,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   General and ticket chats and gives each message, request and command to `person` the next `seq` of that chat,
   outside the envelope bytes; the relay keeps that `seq` (never adds one) and says `chat_seq` in `serves`
   (message-standard.md §12.11).
+- 2026-12-06 (ORCH-3032, plan of ORCH-3027 approved by the owner 4 Dec): **one sign-in session per browser.** Every
+  sign-in (orch login, the orch menu, a link from Settings > Sign-in, a login token) makes its own session record in
+  the key folder; it lasts 30 days from its last use, at most 180 days, and Settings > Sign-in signs out one device
+  or every device. Agents say only what `orch login --status` prints. Words for Login 2-4: a person "works here" or
+  "manages people"; an invite link works once for 24 hours; a setup or recovery link once for 10 minutes.

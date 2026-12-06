@@ -4,7 +4,7 @@
 > Host and "no `X-Forwarded-*`" requirements below no longer apply: a signed-in session (cookie + page secret, now kept in
 > the browser's localStorage and in the key folder for 30 days) acts from any computer, through any proxy. The dashboard
 > vouches for the person to an add-on page behind it (`X-Orch-Person`, a private key in the key folder). A person prints a
-> sign-in link for another computer with `orch start --print-launch-url` (never under an agent tool). See `pagesession.py`.
+> sign-in link for another computer in Settings > Sign-in (never under an agent tool; `orch login --status` says how). See `pagesession.py`.
 
 > **Token login (ORCH-1035, owner request 20 Nov):** a person makes a login token on the command line
 > (`orch dashboard token new`, 30 days, refused under an agent tool like the printed link). The dashboard keeps only
