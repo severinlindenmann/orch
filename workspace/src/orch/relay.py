@@ -1648,9 +1648,11 @@ def send_question(
     card: dict | None = None,
     card_files: list[dict] | None = None,
     digest: str | None = None,
+    phone_missing: int | None = None,
 ) -> dict:
     """card / card_files / digest: a Review stack card (phone_view.sync_cards; relay-api.md 'Review cards on
-    the phone'). Each goes into the body only when given, so any other question is byte-identical (RULE A)."""
+    the phone'). Each goes into the body only when given, so any other question is byte-identical (RULE A).
+    phone_missing: how many of the card's pictures did not go with it (kept on the question, never sent)."""
     body = {
         "question_id": q["id"],
         "title": _update_title(root, ticket["id"]) or "Ticket",
@@ -1677,7 +1679,7 @@ def send_question(
     with contextlib.suppress(
         Refused, OSError
     ):  # a page says "Sent to your phone 12:31"; never blocks the send
-        tickets.mark_question_sent(root, ticket["id"], q["id"])
+        tickets.mark_question_sent(root, ticket["id"], q["id"], missing=phone_missing)
     # the ticket chat gets the snapshot too (a question carries none): quietly, never pushed
     with contextlib.suppress(Refused):
         send_text(root, "phones", "Waiting for your answer", ticket["id"], "note", view=True)

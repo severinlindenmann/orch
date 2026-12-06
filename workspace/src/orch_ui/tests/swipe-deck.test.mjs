@@ -843,3 +843,11 @@ test('O-06: a deck with compare:false has no Compare button, no ticks and no pai
   assert.equal(ov.querySelector('.review-list-compare'), null, 'the phone list has no Compare'); assert.equal(ov.querySelectorAll('.review-tick-box').length, 0);
   assert.equal(ov.querySelectorAll('.review-row').length, 3);
 });
+
+// ORCH-3205: a card whose pictures did not all reach the phone says so in its quiet meta line
+test('ORCH-3205: the meta line says how many pictures are not on the phone, and nothing when all went', () => {
+  const meta = it => { const {host} = deck([it]); return host.querySelectorAll('.swipe-card').find(c => !c.className.includes('under')).querySelector('.swipe-meta'); };
+  assert.equal(meta(check('a', {ticket:'PER-56', phoneMissing:3})).querySelector('.swipe-phone-missing').textContent, "3 pictures didn't reach your phone");
+  assert.equal(meta(check('b', {ticket:'PER-56', phoneMissing:1})).querySelector('.swipe-phone-missing').textContent, "1 picture didn't reach your phone");
+  assert.equal(meta(check('c', {ticket:'PER-56'})).querySelectorAll('.swipe-phone-missing').length, 0);
+});

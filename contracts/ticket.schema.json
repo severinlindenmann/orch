@@ -487,6 +487,7 @@
         "answer": { "type": ["string", "null"] },
         "answered_by": { "oneOf": [{ "$ref": "#/$defs/who" }, { "type": "null" }] },
         "sent_at": { "$ref": "#/$defs/time", "description": "Optional. When the question was sent to the person's phones. Set once by the core; absent when it never went to a phone." },
+        "phone_missing": { "type": "integer", "minimum": 1, "description": "Optional (ORCH-3205). How many pictures of the question's card did not go to the person's phones with it (the secret check in front of every phone upload refused them, or they were over the size budget). Set by the core when the card is sent; absent when all went." },
         "asked_at": { "$ref": "#/$defs/time", "description": "Optional. When the question was asked (set by the core in orch ask; absent on questions from older versions). The Reviewer's routine answers wait from this time." },
         "asked_by": { "$ref": "#/$defs/who", "description": "Optional. Who asked the question (the --by of orch ask, e.g. agent:copilot; set by the core; absent on questions from older versions). Screens name the asker from it; without it, the agent of the run on the ticket, else Helper." },
         "from_ticket": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$", "description": "Optional (ORCH-2509). The ticket of the helper run that asked, when that is another ticket (a sub-ticket's helper asking on its parent). The answer goes to that helper's session; set by the core in orch ask, absent otherwise. Older orch versions ignore it." },
