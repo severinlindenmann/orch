@@ -244,6 +244,12 @@ def _answer(a):
     )
 
 
+def _discard(a):
+    """ORCH-3069: Discard on an open question card: `orch answer <ticket> <q> --discard` (the person only)."""
+    _only(a, ("ticket", "question"))
+    return ["answer", _tid(a.get("ticket")), _qid(a.get("question"))], ["--discard", "--via", "dashboard"], []
+
+
 REVIEW_KEY = re.compile(r"review|q[0-9]{1,4}")
 # An option id is short, but a plain-text option (orch ask --option "After the update") uses its whole label as id:
 # any printable text up to 200 characters, not starting with "-" (it is one argv item, never a shell string).
@@ -1661,6 +1667,7 @@ OPS = {
     "app.set": _app_set,
     "app.env.unset": _app_env_unset,
     "answer": _answer,
+    "question.discard": _discard,
     "review.answer": _review_answer,
     "card.run": _card_run,
     "ticket.new": _ticket_new,

@@ -511,6 +511,7 @@ ACT_ARGS = {
     "app.env.unset": {"name": "rust-test", "var": "TOKEN"},
     "app.env.set": {"name": "rust-test", "var": "TOKEN", "value": "x"},
     "answer": {"ticket": TID, "question": "q1", "digest": "a" * 64, "answer": "x"},
+    "question.discard": {"ticket": TID, "question": "q1"},
     "review.answer": {"ticket": TID, "key": "q1", "verdict": "ok", "digest": "a" * 64},
     "ticket.changes": {"ticket": TID, "text": "more"},
     "chat.say": {"text": "hi"},

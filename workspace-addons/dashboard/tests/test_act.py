@@ -2213,3 +2213,19 @@ def test_a_bang_command_needs_the_page_session(ws, monkeypatch):
     assert argv[:3] == ["run", "local", "t_abcdef"] and argv[-2:] == ["--", "git status"]
     with pytest.raises(actions.BadRequest):
         actions.build_argv("run.continue", {"ticket": "t_abcdef", "text": "go", "id": "x"})
+
+
+def test_discard_is_the_persons_answer_discard():
+    """ORCH-3069: Discard on a question card is `orch answer <t> <q> --discard`, by the person; nothing else."""
+    from orch_dashboard.actions import BadRequest, build_argv
+
+    argv = build_argv("question.discard", {"ticket": "t_abcdef", "question": "q3"})
+    assert argv[:6] == ["answer", "t_abcdef", "q3", "--discard", "--via", "dashboard"]
+    assert argv[argv.index("--by") + 1].startswith("human:") and "--" not in argv
+    for bad in (
+        {"ticket": "t_abcdef", "question": "q3; ls"},
+        {"ticket": "../x", "question": "q3"},
+        {"ticket": "t_abcdef", "question": "q3", "answer": "Yes"},
+    ):
+        with pytest.raises(BadRequest):
+            build_argv("question.discard", bad)

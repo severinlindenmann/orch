@@ -1140,7 +1140,12 @@ def _remaining_parsers(sub, common):
     x = sub.add_parser("answer", parents=[common], help="answer a question")
     x.add_argument("id")
     x.add_argument("question")
-    x.add_argument("answer")
+    x.add_argument("answer", nargs="?")
+    x.add_argument(
+        "--discard",
+        action="store_true",
+        help="settle a question that no longer matters, without an answer (the person only)",
+    )
     x.add_argument("--via", default="cli", metavar="WORD", help="where the answer comes from (default cli)")
     x.add_argument(
         "--question-digest", metavar="D", help=argparse.SUPPRESS
@@ -2094,7 +2099,25 @@ def run(args: argparse.Namespace) -> None:
                 else ""
             ),
         )
+    elif cmd == "answer" and args.discard:
+        if args.answer is not None:
+            raise Refused("--discard goes without an answer: orch answer <ticket> q3 --discard.")
+        who = tickets.acting_by(args)
+        t, q, changed = tickets.discard(root, args.id, args.question, who)
+        if changed:
+            relay.send_taken_back(root, t["id"], q)  # the phones drop the card (only when it was sent there)
+            with contextlib.suppress(Refused):  # saved; a busy run only delays the helper hearing of it
+                runs_live.pass_answer(root, t["id"], q, who, wait=False)
+        _out(
+            args,
+            history.shown_item(root, t, "questions", q),
+            f"Discarded {q['id']}. The helper is told; the ticket can move on."
+            if changed
+            else f"{q['id']} was already discarded.",
+        )
     elif cmd == "answer":
+        if args.answer is None:
+            raise Refused('Give the answer: orch answer <ticket> q3 "<your answer>" (or --discard).')
         # a person's answer needs the person's proof (H1); an agent answers as itself, whatever --by says.
         # The question is read BEFORE it is shown for the proof: if it changes after that, the answer refuses.
         shown_q = next(

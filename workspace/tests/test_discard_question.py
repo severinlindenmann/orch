@@ -1,0 +1,70 @@
+"""ORCH-3069: `orch answer T q3 --discard`: the person settles an open question that no longer matters."""
+
+import json
+
+import pytest
+
+from orch import runs_live, tickets
+from orch.errors import Refused
+
+
+@pytest.fixture
+def tk(proj, run):
+    code, out, _ = run("ticket", "new", "Weekly hours", "--json", "--by", "agent:x")
+    assert code == 0
+    tid = json.loads(out)["id"]
+    code, out, err = run(
+        "ask", tid, "Spesen?", "--option", "Yes", "--option", "No", "--recommend", "No", "--json",
+        "--by", "agent:x",
+    )  # fmt: skip
+    assert code == 0, out + err
+    return proj, tid, json.loads(out)["id"]
+
+
+def test_a_person_discards_and_the_ticket_can_move_on(tk, run, monkeypatch):
+    root, tid, qid = tk
+    told = []
+    monkeypatch.setattr(runs_live, "pass_answer", lambda *a, **k: told.append((a, k)))
+    assert tickets.load(root, tid)["waiting_on"] == {"kind": "question", "ref": qid}
+    # the helper cannot finish while the question is open
+    with pytest.raises(Refused, match="is not answered yet"):
+        tickets._check_not_too_early(root, tickets.load(root, tid))
+    code, out, err = run("answer", tid, qid, "--discard", "--by", "human:pat")
+    assert code == 0, out + err
+    assert out.startswith(f"Discarded {qid}. The helper is told")
+    t = tickets.load(root, tid)
+    q = t["questions"][0]
+    assert q["taken_back"]["by"] == "human:pat" and q["taken_back"]["reason"] == tickets.DISCARDED
+    assert q["answer"] == tickets.TAKEN_BACK + tickets.DISCARDED
+    assert t["waiting_on"] is None and t["status"] != "waiting"
+    assert tickets._open_questions(t) == []
+    tickets._check_not_too_early(root, t)  # no refusal any more
+    assert json.loads(run("needs", "--json")[1]) == []
+    # the helper is told, as with an answer
+    assert len(told) == 1 and told[0][0][1] == tid and told[0][0][2]["id"] == qid
+    # a second discard changes nothing; an answer after it is refused
+    code, out, _ = run("answer", tid, qid, "--discard", "--by", "human:pat")
+    assert code == 0 and out.startswith(f"{qid} was already discarded.")
+    assert len(told) == 1
+    code, out, err = run("answer", tid, qid, "Yes", "--by", "human:pat")
+    assert code != 0 and "This question was taken back: Discarded by the person" in out + err
+
+
+def test_only_a_person_discards(tk):
+    root, tid, qid = tk
+    with pytest.raises(Refused, match="Only the person discards a question"):
+        tickets.discard(root, tid, qid, "agent:x")
+    assert tickets.load(root, tid)["questions"][0]["answer"] is None
+
+
+def test_refusals(tk, run):
+    root, tid, qid = tk
+    code, out, err = run("answer", tid, qid, "Yes", "--discard", "--by", "human:pat")
+    assert code != 0 and "--discard goes without an answer" in out + err
+    code, out, err = run("answer", tid, qid, "--by", "human:pat")
+    assert code != 0 and "Give the answer" in out + err
+    code, out, err = run("answer", tid, "q9", "--discard", "--by", "human:pat")
+    assert code != 0 and "has no question q9" in out + err
+    assert run("answer", tid, qid, "Yes", "--by", "human:pat")[0] == 0
+    code, out, err = run("answer", tid, qid, "--discard", "--by", "human:pat")
+    assert code != 0 and "already answered" in out + err
