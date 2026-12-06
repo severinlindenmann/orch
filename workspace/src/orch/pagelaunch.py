@@ -56,11 +56,14 @@ def is_test_workspace(root: Path) -> bool:
 
 
 def printable_launch_url(root: Path, server: str, base_url: str) -> str:
-    """`orch start --print-launch-url`: a one-time sign-in link printed for a person, so they can sign in from
-    another computer (a headless server, a proxy in front). Never under an agent tool (an agent must not log
-    in as the person); a test install in a test folder may (the Playwright lane). Single use, PRINTED_LIFE."""
+    """`orch start --print-launch-url`: a one-time sign-in link, printed. Retired for people (ORCH-3034, Login 4:
+    `orch login` opens the page signed in, another device signs in with password and code, through the relay or
+    with a link from Settings > Sign-in). Kept only as the hook of the test harnesses on a dev or test install,
+    never under an agent tool (except a test install in a test folder). Single use, PRINTED_LIFE."""
     from orch import tickets
 
+    if orch_home.install_kind() == "normal":
+        raise Refused(PRINT_RETIRED)
     if tickets._helper_tool() is not None and not is_test_workspace(root):
         raise Refused("Only a person can print a sign-in link. Run orch start in your own terminal.")
     why: list = []
@@ -68,6 +71,11 @@ def printable_launch_url(root: Path, server: str, base_url: str) -> str:
     if token is None:
         raise Refused(why[0] if why else NO_LINK)
     return f"{base_url.rstrip('/')}/#launch={token}"
+
+
+PRINT_RETIRED = (
+    "Printed sign-in links were retired. Sign in with orch login; for another device see orch login --status."
+)
 
 
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -96,52 +104,20 @@ def remote_base(root: Path, server: str) -> str | None:
     return f"http://{name.lower()}:{port}"
 
 
-# ---- The standing sign-in link (a bookmark): GET /go/<secret> on the dashboard answers with a fresh
-# one-time launch link, so a person who is usually on another computer signs in again without a terminal
-# here. The secret lives in the key folder (0600); only a person makes or renews it (`orch dashboard remote
-# link`), and renewing kills the old bookmark. Without the file, /go answers 404 like any unknown address.
+# ---- The standing sign-in link (a bookmark, `/go/<secret>`) is retired (ORCH-3034, Login 4). The dashboard
+# answers every /go/ address with the sign-in page and a note on how to sign in now, and removes the old secret
+# file when it starts (remove_standing_link), so an old bookmark opens nothing by itself.
 
 _GO_FILE = "go-dashboard.key"
 
 
-def standing_link_secret(root: Path, new: bool = False) -> str:
-    """The secret of the standing sign-in link, made on first use; `new` replaces it (the old link dies).
-    A person only (never under an agent tool, except a test install in a test folder)."""
-    from orch import tickets
-
-    if tickets.agent_tool() is not None and not is_test_workspace(root):
-        raise Refused("Only a person can make a sign-in bookmark. Run this in your own terminal.")
-    d = orch_home.key_dir(root)
-    f = d / _GO_FILE
-    if not new:
-        with contextlib.suppress(FileNotFoundError, Refused, OSError, ValueError):
-            cur = orch_home._read_guarded(f).decode("utf-8").strip()
-            if len(cur) >= 32:
-                return cur
-    secret = secrets.token_urlsafe(32)
-    orch_home._write_private(f, secret + "\n")
-    return secret
-
-
 def remove_standing_link(root: Path) -> bool:
+    """Remove the retired bookmark's secret (migration, ORCH-3034). True when there was one."""
     try:
         (orch_home.key_dir(root, create=False) / _GO_FILE).unlink()
     except (FileNotFoundError, Refused, OSError):
         return False
     return True
-
-
-def standing_link_ok(root: Path, sent: str) -> bool:
-    """`sent` is the secret of the standing sign-in link (constant-time compare); no file = never."""
-    if not isinstance(sent, str) or not 32 <= len(sent) <= 100:
-        return False
-    try:
-        cur = (
-            orch_home._read_guarded(orch_home.key_dir(root, create=False) / _GO_FILE).decode("utf-8").strip()
-        )
-    except (FileNotFoundError, Refused, OSError, ValueError):
-        return False
-    return len(cur) >= 32 and hmac.compare_digest(cur.encode(), sent.encode())
 
 
 NO_LINK = "A sign-in link could not be made. Try again in a moment."

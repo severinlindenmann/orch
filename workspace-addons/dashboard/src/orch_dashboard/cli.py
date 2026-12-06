@@ -92,29 +92,22 @@ def main(argv: list[str] | None = None) -> int:
         "--port", help="always use this port for this workspace (kept across restarts); auto: forget it"
     )
     op = sub.add_parser("open", help="open the dashboard in your browser, signed in")
-    op.add_argument(
-        "--print", action="store_true", help=argparse.SUPPRESS
-    )  # retired (ORCH-3032): Settings > Sign-in
     op.add_argument("--json", action="store_true")
-    rm = sub.add_parser("remote", help="let other computers open the dashboard (with a sign-in link)")
-    rm.add_argument("action", nargs="?", choices=("on", "off", "status", "link"), default="status")
-    rm.add_argument("--new", action="store_true", help="link: a new bookmark (the old one stops working)")
-    rm.add_argument("--remove", action="store_true", help="link: remove the bookmark")
+    rm = sub.add_parser("remote", help="let other computers open the dashboard (after the sign-in)")
+    rm.add_argument("action", nargs="?", choices=("on", "off", "status"), default="status")
     rm.add_argument("--listen", default="0.0.0.0", help="address to listen on (default 0.0.0.0: all)")
     rm.add_argument("--port", help="the fixed port other computers use")
     rm.add_argument("--name", help="the name other computers use for this computer")
     rm.add_argument("--json", action="store_true")
-    tk = sub.add_parser("token", help="login tokens for the dashboard's login screen (30 days)")
-    tk.add_argument("action", nargs="?", choices=("new", "list", "revoke"), default="list")
-    tk.add_argument("id", nargs="?", help="revoke: the token's id (from orch dashboard token list)")
-    tk.add_argument("--label", help="new: a short name to tell tokens apart (e.g. Anna's laptop)")
-    tk.add_argument("--json", action="store_true")
     sn = sub.add_parser("snapshot", help="write a static read-only HTML snapshot")
     sn.add_argument("--out", default="dashboard-snapshot.html")
     sn.add_argument(
         "--with-addons", action="store_true", help="include add-on tabs and ticket rows (left out by default)"
     )
     sn.add_argument("--publish", action="store_true", help="publish it as a private publish app")
+    retired = _retired(sys.argv[1:] if argv is None else argv)
+    if retired:
+        return retired
     args = ap.parse_args(argv)
     root = find_workspace(Path(args.dir))
     if root is None:
@@ -126,8 +119,6 @@ def main(argv: list[str] | None = None) -> int:
         return _open(args, root)
     if args.cmd == "remote":
         return _remote(args, root)
-    if args.cmd == "token":
-        return _token(args, root)
     if args.cmd == "snapshot":
         if args.publish:
             return publish_snapshot(root, with_addons=args.with_addons)
@@ -212,8 +203,6 @@ def _remote(args, root: Path) -> int:
     def out(data: dict, text: str) -> None:
         print(json.dumps(data) if args.json else text)
 
-    if args.action == "link":
-        return _link(args, root, out)
     try:
         if args.action == "on":
             if not args.port:
@@ -244,47 +233,36 @@ def _remote(args, root: Path) -> int:
     return 0
 
 
-def _link(args, root: Path, out) -> int:
-    """The standing sign-in link (a bookmark that logs this browser in again; a person only)."""
-    from orch import pagelaunch
-    from orch.errors import Refused
+RETIRED_TEXT = "{} was retired. Sign in with orch login; for another device see orch login --status."
 
-    if args.remove:
-        gone = pagelaunch.remove_standing_link(root)
-        out(
-            {"removed": gone},
-            "The sign-in bookmark was removed." if gone else "There was no sign-in bookmark.",
-        )
+
+def _retired(argv: list[str]) -> int:
+    """The commands Login 4 retired (ORCH-3034): `orch dashboard token …`, `orch dashboard remote link`,
+    `orch dashboard open --print`. They say how to sign in now instead of an unknown-command error. 0: not one of
+    them."""
+    rest, skip = [], False
+    for a in argv:
+        if skip:
+            skip = False
+        elif a == "--dir":
+            skip = True
+        elif not a.startswith("--dir="):
+            rest.append(a)
+    words = [a for a in rest if not a.startswith("-")]
+    if words[:1] == ["token"]:
+        cmd = "orch dashboard token"
+    elif words[:2] == ["remote", "link"]:
+        cmd = "orch dashboard remote link"
+    elif words[:1] == ["open"] and "--print" in rest:
+        cmd = "orch dashboard open --print"
+    else:
         return 0
-    try:
-        s = remote.settings(root)
-    except remote.Invalid:
-        s = None
-    cur = service.running(root)
-    base = (remote.url(s) if s else None) or (service.url(cur["port"]) if cur else None)
-    if base is None:  # checked before the secret is made or renewed: a refused --new keeps the old bookmark
-        print(
-            json.dumps({"error": "not running"})
-            if args.json
-            else "Refused: The dashboard is not running, so its address is not known. Start it with: orch start",
-            file=None if args.json else sys.stderr,
-        )
-        return 2
-    try:
-        secret = pagelaunch.standing_link_secret(root, new=args.new)
-    except Refused as e:
-        print(
-            json.dumps({"error": str(e)}) if args.json else f"Refused: {e}",
-            file=None if args.json else sys.stderr,
-        )
-        return 2
-    link = f"{base}/go/{secret}"
-    out(
-        {"url": link},
-        f"Sign-in bookmark: {link}\nOpening it logs that browser in (30 days). Keep it private like a password;"
-        " a new one: orch dashboard remote link --new.",
-    )
-    return 0
+    text = RETIRED_TEXT.format(cmd)
+    if "--json" in rest:
+        print(json.dumps({"error": "retired", "text": text}))
+    else:
+        print(f"Refused: {text}", file=sys.stderr)
+    return 2
 
 
 OPEN_COMMAND = "orch login"  # the command the sign-in notice names (orch.pagesession.SIGNIN_MSG, ORCH-3032)
@@ -292,10 +270,8 @@ OPEN_COMMAND = "orch login"  # the command the sign-in notice names (orch.pagese
 
 def _open(args, root: Path) -> int:
     """`orch dashboard open`: open the running dashboard in the person's browser, signed in (a fresh one-time
-    sign-in link). `--print`: print that link instead, to open in a browser on another computer (10 minutes,
-    once). A person only: under an agent tool it is refused (an agent never signs in as the person)."""
+    sign-in link). A person only: under an agent tool it is refused (an agent never signs in as the person)."""
     from orch import pagelaunch, tickets
-    from orch.errors import Refused
 
     def fail(text: str, code: str) -> int:
         print(
@@ -310,92 +286,15 @@ def _open(args, root: Path) -> int:
     if not cur:
         return fail("The dashboard is not running. Start it with: orch start", "not running")
     local = service.url(cur["port"])
-    if args.print:
-        try:
-            s = remote.settings(root)
-        except remote.Invalid:
-            s = None
-        try:
-            link = pagelaunch.printable_launch_url(root, "dashboard", (remote.url(s) if s else None) or local)
-        except Refused as e:
-            return fail(str(e), "refused")
-        print(
-            json.dumps({"url": link})
-            if args.json
-            else f"Sign-in link (works once, for 10 minutes): {link}\nKeep it private like a password."
-        )
-        return 0
     why: list = []
     token = pagelaunch.write_launch_token(root, "dashboard", why=why)
     if not token:  # never open a page without the sign-in and call it signed in
         return fail(why[0] if why else pagelaunch.NO_LINK, "no token")
     if not pagelaunch.open_browser(f"{local}/#launch={token}"):
         return fail(
-            f"No browser could be opened here. Use {OPEN_COMMAND} --print and open the link.", "no browser"
+            "No browser could be opened here. To sign in from another device: orch login --status", "no browser"
         )
     print(json.dumps({"opened": local}) if args.json else f"Opened the dashboard, signed in: {local}")
-    return 0
-
-
-def _when(ts) -> str:
-    return time.strftime("%d %b %Y", time.localtime(ts)) if isinstance(ts, int) else "?"
-
-
-def _token(args, root: Path) -> int:
-    """`orch dashboard token new|list|revoke`: the tokens of the login screen (ORCH-1035)."""
-
-    def refuse(text: str) -> int:
-        print(
-            json.dumps({"error": text}) if args.json else f"Refused: {text}",
-            file=None if args.json else sys.stderr,
-        )
-        return 2
-
-    try:
-        from orch import dashlogin
-        from orch.errors import Refused
-    except ImportError:  # a stand-alone dashboard without orch next to it: no login screen either
-        return refuse("Login tokens need orch installed next to the dashboard.")
-
-    if args.action == "new":
-        try:
-            token, entry = dashlogin.new_token(root, args.label)
-        except Refused as e:
-            return refuse(str(e))
-        if args.json:
-            print(json.dumps({"token": token, **entry}))
-        else:
-            print(
-                f"Login token (works until {_when(entry['expires'])}):\n\n  {token}\n\n"
-                "Paste it on the dashboard's login screen. It is shown only now: keep it private.\n"
-                f"Stop it: orch dashboard token revoke {entry['id']}"
-            )
-        return 0
-    if args.action == "revoke":
-        if not args.id:
-            return refuse(
-                "Say which token: orch dashboard token revoke <id> (see orch dashboard token list)."
-            )
-        if not dashlogin.revoke_token(root, args.id):
-            return refuse(f"There is no token {args.id}. See orch dashboard token list.")
-        print(
-            json.dumps({"revoked": args.id})
-            if args.json
-            else f"Token {args.id} revoked. Browsers that logged in with it are logged out."
-        )
-        return 0
-    tokens = dashlogin.list_tokens(root)
-    if args.json:
-        print(json.dumps({"tokens": tokens}))
-        return 0
-    if not tokens:
-        print("No login tokens yet. Make one: orch dashboard token new")
-        return 0
-    words = {"active": "works until", "expired": "ended", "revoked": "revoked"}
-    for t in tokens:
-        when = "" if t["state"] == "revoked" else " " + _when(t["expires"])
-        label = f"  {t['label']}" if t["label"] else ""
-        print(f"{t['id']}  {words[t['state']]}{when}  (made {_when(t['created'])}){label}")
     return 0
 
 

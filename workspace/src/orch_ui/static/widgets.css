@@ -2761,9 +2761,8 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .history-foot{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);flex-wrap:wrap}
 .ticket-talk.talk-line{display:grid;gap:var(--s2)}
 
-/* Login door and profile picker (ORCH-1035): a full-page screen over the app before it can be used. .door covers the
-   page; .door-card is the login card (title, one field, one button); .profiles / .profile is the "Who is using orch?"
-   picker: big round initials with the name under them (colour from [data-c] like the workspace badge). */
+/* Sign-in doors (ORCH-1035, ORCH-3035, ORCH-3033): a full-page screen over the app before it can be used. .door covers
+   the page; .door-card is a sign-in card (title, fields, one button); .door-help says whom to ask for a sign-in link. */
 .door{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:24px 16px;overflow:auto;background:var(--bg);animation:door-in var(--dur-base) var(--ease-enter)}
 @keyframes door-in{from{opacity:0}to{opacity:1}}
 .door-inner{display:grid;justify-items:center;gap:24px;width:min(640px,100%)}
@@ -2776,9 +2775,8 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .door-notice{width:min(400px,100%)}
 .door-help{display:grid;gap:8px;width:min(400px,100%)}
 .door-help-title{margin:0;font-size:16px;line-height:24px;font-weight:600}
-.door-help p,.door-steps{margin:0;color:var(--text-muted);font-size:14px;line-height:20px}
+.door-help p{margin:0;color:var(--text-muted);font-size:14px;line-height:20px}
 .door-help strong{color:var(--text);font-weight:600}
-.door-steps{display:grid;gap:4px;padding-left:20px}
 .door-hint{display:grid;gap:4px;margin:8px 0 0;padding-top:12px;border-top:1px solid var(--border)}
 .door-help .door-hint p{color:var(--text-faint);font-size:12px;line-height:16px}
 .door-hint code{font-family:var(--font-mono);color:var(--text-muted);white-space:nowrap}
@@ -2794,18 +2792,8 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .door-center-row{justify-content:center;gap:8px}
 .door-card .btn.door-quiet,.door-card .door-center-row .btn{width:auto;justify-self:center}
 .door-bar{max-width:none}
-.profiles{display:flex;flex-wrap:wrap;justify-content:center;gap:24px;margin:0;padding:0;list-style:none}
-.profile{display:grid;justify-items:center;gap:12px;width:112px;padding:8px;border:0;border-radius:var(--radius-card);background:transparent;color:var(--text-muted);font:inherit;font-size:14px;line-height:20px;cursor:pointer}
-.profile-face{display:grid;place-items:center;width:96px;height:96px;border-radius:24px;border:2px solid transparent;color:var(--c,var(--text-muted));background:color-mix(in srgb,var(--c,var(--text-muted)) 18%,var(--surface));font-size:40px;line-height:1;font-weight:600;transition:border-color var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
-.profile:hover,.profile:focus-visible{color:var(--text)}
-.profile:hover .profile-face,.profile:focus-visible .profile-face{border-color:var(--c,var(--text-muted));transform:translateY(-2px)}
-.profile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
-.profile[aria-current=true] .profile-face{border-color:var(--c,var(--brand))}
-.profile.add .profile-face{border:2px dashed var(--border-strong);background:transparent;color:var(--text-muted);font-size:32px}
-.profile-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.profiles-add{display:flex;gap:8px;width:min(400px,100%)}
-@media(max-width:600px){.profiles{gap:12px}.profile{width:96px}.profile-face{width:72px;height:72px;border-radius:20px;font-size:30px}.door-title{font-size:20px;line-height:28px}}
-@media(prefers-reduced-motion:reduce){.door{animation:none}.profile-face{transition:none}}
+@media(max-width:600px){.door-title{font-size:20px;line-height:28px}}
+@media(prefers-reduced-motion:reduce){.door{animation:none}}
 /* ORCH-576 (owner picked board draft C, 18 Nov): status rows. Every status is a row of small tiles, the most urgent row
    first. .status-rows > .status-row[data-status] > .status-row-h (dot, name, count) + .status-row-main > .tile-grid >
    .ticket-tile. A tile: .tile-title (kind tag, key, 2 lines) and .tile-foot (tasks, ONE .tile-sig, .tile-part-of, one add-on

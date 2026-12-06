@@ -1,25 +1,24 @@
-"""The dashboard's session records (ORCH-3032, one sign-in session) and its login with a token (ORCH-1035).
+"""The dashboard's session records (ORCH-3032, one sign-in session).
 
 Every browser that signs in gets its own session record, whatever the way in: a one-time sign-in link (`orch
-login`, the orch menu, a link for another device made in Settings > Sign-in) or a login token (`orch dashboard
-token new`, 30 days, pasted once on the login screen). A session lasts IDLE_DAYS (30) from its last use and at
-most CAP_DAYS (180) from its sign-in; a use renews it, so a person who uses it weekly is never asked again.
-Settings > Sign-in lists the records (device, way in, last use) with Sign out per device and Sign out
-everywhere.
+login`, the orch menu, a link for another device made in Settings > Sign-in), name + password + authenticator
+code (ORCH-3035) or the relay (ORCH-3033). A session lasts IDLE_DAYS (30) from its last use and at most CAP_DAYS
+(180) from its sign-in; a use renews it, so a person who uses it weekly is never asked again. Settings > Sign-in
+lists the records (device, way in, last use) with Sign out per device and Sign out everywhere.
+
+Login tokens (`odt_…`, ORCH-1035) and the profile a token browser picked are retired (ORCH-3034, Login 4): no
+token makes a new session any more, and no browser picks or switches a profile. A token session that already
+acts as a picked profile keeps working until it runs out (its token's end, at most 30 days), so nobody who is
+signed in loses access at the update; a token session without a profile is no session.
 
 Both files live in the key folder of the guarded orch home (0600, written under keys.lock, atomic replace):
-- `dashboard-tokens.json`: `{id, label, sha256, created, expires, revoked}` per token. Never the token itself.
+- `dashboard-tokens.json`: the retired tokens, `{id, label, sha256, created, expires, revoked}` each, read only
+  so the last token sessions end with their token. Removed once no token session is left.
 - `dashboard-sessions.json`: `{sid, door, cookie_sha256, page_sha256, token, created, last_used, expires,
   device, person}` per browser; a relay session (door "relay", ORCH-3033) also `{name, right, iss,
   gen, relay_checked}`: the relay person id is `person`, and the session ends signin_relay.OFFLINE_MAX after
   its last good check with the relay. Never the cookie or the page key themselves, so the file cannot be
   replayed.
-
-A token is a bearer key: whoever holds it can sign in (owner: one token for everyone, for now). After a token
-login the browser picks a profile (a label, not a verified identity; replaced by people with their own
-password in Login 2). Making a token is refused under an agent tool (a guard, like the sign-in link; see
-contracts/human-proof.md R4.1a). A revoked or expired token ends every session made from it on the next
-request.
 """
 
 from __future__ import annotations
@@ -36,8 +35,6 @@ from pathlib import Path
 from orch import home as orch_home
 from orch.errors import Refused
 
-TOKEN_DAYS = 30
-MAX_TOKENS = 50
 MAX_SESSIONS = 50
 # One session record per signed-in browser (ORCH-3032, plan 2.1): it lasts IDLE_DAYS from its last use and at
 # most CAP_DAYS from its sign-in, then the person signs in again. A use renews it at most every
@@ -45,16 +42,13 @@ MAX_SESSIONS = 50
 IDLE_DAYS = 30
 CAP_DAYS = 180
 TOUCH_EVERY = 600
-DOORS = ("link", "token", "password", "relay")  # how the browser signed in: a one-time sign-in link, a login
-# token, name + password + authenticator code (ORCH-3035, orch.signin), or through the relay (ORCH-3033,
-# orch.signin_relay)
+DOORS = ("link", "token", "password", "relay")  # how the browser signed in: a one-time sign-in link, a retired
+# login token (ORCH-3034: only sessions made before the retirement, until they run out), name + password +
+# authenticator code (ORCH-3035, orch.signin), or through the relay (ORCH-3033, orch.signin_relay)
 DEVICE_MAX = 60
-LABEL_MAX = 40
 _TOKENS = "dashboard-tokens.json"
 _SESSIONS = "dashboard-sessions.json"
-_TOKEN_RE = re.compile(r"odt_([a-z0-9]{8})_([A-Za-z0-9_-]{43})")
 _SID_RE = re.compile(r"[a-z0-9]{16}")
-_LABEL_RE = re.compile(r"[^A-Za-z0-9_.@ -]")
 
 
 def _sha(value: str) -> str:
@@ -86,116 +80,12 @@ def _save(d: Path, name: str, key: str, items: list[dict]) -> None:
     orch_home._write_private(d / name, json.dumps({key: items}, indent=1, sort_keys=True) + "\n")
 
 
-def _clean_label(label) -> str:
-    if not isinstance(label, str):
-        return ""
-    return _LABEL_RE.sub("", label).strip()[:LABEL_MAX]
-
-
 def _state(t: dict, now: int) -> str:
     if t.get("revoked"):
         return "revoked"
     if not isinstance(t.get("expires"), int) or t["expires"] <= now:
         return "expired"
     return "active"
-
-
-def _public(t: dict, now: int) -> dict:
-    return {
-        "id": t.get("id"),
-        "label": t.get("label") or "",
-        "created": t.get("created"),
-        "expires": t.get("expires"),
-        "state": _state(t, now),
-    }
-
-
-# ---- tokens (CLI) ---------------------------------------------------------------------------------------
-
-
-def new_token(root: Path, label: str | None = None, days: int = TOKEN_DAYS) -> tuple[str, dict]:
-    """Make a token. Returns (token, its public entry); the token is shown once and never stored.
-    A person only: refused under an agent tool, except a test install in a test folder."""
-    from orch import pagelaunch, tickets
-
-    if tickets.agent_tool() is not None and not pagelaunch.is_test_workspace(root):
-        raise Refused("Only a person can make a login token. Run this in your own terminal.")
-    if not isinstance(days, int) or not 1 <= days <= TOKEN_DAYS:
-        raise Refused(f"A token lasts 1 to {TOKEN_DAYS} days.")
-    d = _dir(root, create=True)
-    now = _now()
-    with orch_home._key_lock(d):
-        # keep ended tokens 90 days (for `list`), then drop them
-        tokens = [t for t in _load(d, _TOKENS, "tokens") if (t.get("expires") or 0) > now - 90 * 86400]
-        if sum(1 for t in tokens if _state(t, now) == "active") >= MAX_TOKENS:
-            raise Refused(f"There are already {MAX_TOKENS} working tokens. Revoke one first.")
-        ids = {t.get("id") for t in tokens}
-        tid = secrets.token_hex(4)
-        while tid in ids:
-            tid = secrets.token_hex(4)
-        token = f"odt_{tid}_{secrets.token_urlsafe(32)}"  # 32 random bytes = 43 characters
-        entry = {
-            "id": tid,
-            "label": _clean_label(label),
-            "sha256": _sha(token),
-            "created": now,
-            "expires": now + days * 86400,
-            "revoked": False,
-        }
-        tokens.append(entry)
-        _save(d, _TOKENS, "tokens", tokens)
-    return token, _public(entry, now)
-
-
-def list_tokens(root: Path) -> list[dict]:
-    """Every token with its state (active, expired, revoked), newest first. No secret in it."""
-    try:
-        d = _dir(root, create=False)
-    except (Refused, OSError):
-        return []
-    now = _now()
-    return sorted(
-        (_public(t, now) for t in _load(d, _TOKENS, "tokens")),
-        key=lambda t: t.get("created") or 0,
-        reverse=True,
-    )
-
-
-def revoke_token(root: Path, tid: str) -> bool:
-    """Revoke a token and end every session made from it. Open to anyone (it only takes access away).
-    False when there is no such token."""
-    if not isinstance(tid, str) or not re.fullmatch(r"[a-z0-9]{8}", tid):
-        return False
-    try:
-        d = _dir(root, create=False)
-    except (Refused, OSError):
-        return False
-    with orch_home._key_lock(d):
-        tokens = _load(d, _TOKENS, "tokens")
-        hit = False
-        for t in tokens:
-            if t.get("id") == tid:
-                t["revoked"] = True
-                hit = True
-        if not hit:
-            return False
-        _save(d, _TOKENS, "tokens", tokens)
-        sessions = [s for s in _load(d, _SESSIONS, "sessions") if s.get("token") != tid]
-        _save(d, _SESSIONS, "sessions", sessions)
-    return True
-
-
-def _token_entry(tokens: list[dict], token: str, now: int) -> dict | None:
-    m = _TOKEN_RE.fullmatch(token) if isinstance(token, str) else None
-    if not m:
-        return None
-    digest = _sha(token)
-    for t in tokens:
-        if t.get("id") == m.group(1) and isinstance(t.get("sha256"), str):
-            if hmac.compare_digest(t["sha256"].encode(), digest.encode()) and _state(t, now) == "active":
-                return t
-            return None
-    return None
 
 
 # ---- sessions (dashboard server) ------------------------------------------------------------------------
@@ -259,7 +149,8 @@ def device_label(user_agent) -> str:
 
 
 def _alive_sessions(d: Path, now: int) -> list[dict]:
-    """The session records that still work (a token session also needs its token)."""
+    """The session records that still work. A token session (retired, ORCH-3034) also needs its token and the
+    profile it picked before the retirement."""
     tokens = {t.get("id"): t for t in _load(d, _TOKENS, "tokens")}
     out = []
     for s in _load(d, _SESSIONS, "sessions"):
@@ -267,7 +158,7 @@ def _alive_sessions(d: Path, now: int) -> list[dict]:
             continue
         if _door(s) == "token":
             t = tokens.get(s.get("token"))
-            if t is None or _state(t, now) != "active":
+            if t is None or _state(t, now) != "active" or not isinstance(s.get("person"), str):
                 continue
         if _door(s) == "password" and not _person_ok(d, s.get("person"), s.get("gen")):
             continue  # removed, or their sign-in was reset
@@ -475,37 +366,6 @@ def end_person(root: Path, pid: str, keep: str | None = None, gen: int | None = 
     return len(sessions) - len(left)
 
 
-def login(root: Path, token: str, device: str = "") -> dict | None:
-    """Spend nothing, check the token and open a new browser session. Returns
-    `{sid, cookie, page, expires}` (the cookie and page key only here, once) or None."""
-    try:
-        d = _dir(root, create=False)
-    except (Refused, OSError):
-        return None
-    now = _now()
-    with orch_home._key_lock(d):
-        t = _token_entry(_load(d, _TOKENS, "tokens"), token, now)
-        if t is None:
-            return None
-        sid = _new_sid(d)
-        cookie = f"{sid}.{secrets.token_urlsafe(32)}"
-        page = secrets.token_urlsafe(32)
-        entry = {
-            "sid": sid,
-            "door": "token",
-            "cookie_sha256": _sha(cookie),
-            "page_sha256": _sha(page),
-            "token": t["id"],
-            "created": now,
-            "last_used": now,
-            "expires": t["expires"],
-            "device": str(device or "")[:DEVICE_MAX],
-            "person": None,
-        }
-        _add_session(d, entry, now)
-    return {"sid": sid, "cookie": cookie, "page": page, "expires": until(entry)}
-
-
 def _public_session(s: dict) -> dict:
     return {
         "sid": s.get("sid"),
@@ -639,26 +499,6 @@ def from_headers(root: Path, headers, need_page: bool = True) -> dict | None:
     return session(root, c.value, headers.get("X-Orch-Page"), need_page=need_page)
 
 
-def set_person(root: Path, sid: str, person: str | None) -> bool:
-    """Store the profile this browser picked (None: no profile). The caller checks the name is listed.
-    Only a token login's session has a profile to pick: a password session's `person` is who signed in, so it
-    is never changed here (security review ORCH-3246, H1). Returns False for any other session."""
-    try:
-        d = _dir(root, create=False)
-    except (Refused, OSError):
-        return False
-    with orch_home._key_lock(d):
-        sessions = _load(d, _SESSIONS, "sessions")
-        hit = False
-        for s in sessions:
-            if s.get("sid") == sid and _door(s) == "token":
-                s["person"] = person
-                hit = True
-        if hit:
-            _save(d, _SESSIONS, "sessions", sessions)
-    return hit
-
-
 def logout(root: Path, sid: str) -> bool:
     """End one browser session (sign out one device)."""
     try:
@@ -671,6 +511,29 @@ def logout(root: Path, sid: str) -> bool:
         if len(left) == len(sessions):
             return False
         _save(d, _SESSIONS, "sessions", left)
+    return True
+
+
+def retire_tokens(root: Path) -> bool:
+    """Migration of the retired login tokens (ORCH-3034): once no token session is left, remove the tokens file
+    and the ended token session records. Called when the dashboard starts; True when the file was removed."""
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        return False
+    if not (d / _TOKENS).exists():
+        return False
+    now = _now()
+    with orch_home._key_lock(d):
+        alive = _alive_sessions(d, now)
+        if any(_door(s) == "token" for s in alive):
+            return False
+        sessions = _load(d, _SESSIONS, "sessions")
+        left = [s for s in sessions if _door(s) != "token"]
+        if len(left) != len(sessions):
+            _save(d, _SESSIONS, "sessions", left)
+        with contextlib.suppress(FileNotFoundError):
+            (d / _TOKENS).unlink()
     return True
 
 

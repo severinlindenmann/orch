@@ -1,40 +1,31 @@
-"""The dashboard's login screen with a token (ORCH-1035): the routes and checks of the server side.
+"""The dashboard's sign-in session routes (ORCH-3032): who this browser is, the signed-in list, sign out.
 
-A person makes a token on the command line (`orch dashboard token new`), pastes it on the login screen, and the
-browser gets its own session (orch.dashlogin): a cookie (HttpOnly, SameSite=Strict, Secure over https) plus a
-page key the page sends as X-Orch-Page, like the sign-in link's session. Then the browser picks a profile (a
-name from people.py); that profile is the acting person of this browser only (`--by human:<profile>`), and a
-token session acts only once one is picked.
+Every way in (a one-time sign-in link, name + password + code, the relay) gives the browser its own session
+(orch.dashlogin): a cookie (HttpOnly, SameSite=Strict, Secure over https) plus a page key the page sends as
+X-Orch-Page. A password or relay session acts as the person who signed in.
 
-Unlike the sign-in link, a token session works on every dashboard server, whoever started it (a person or an
-agent): the token, made by a person on the command line, is the proof. Revoking the token, or its end after
-30 days, logs the browser out on its next request.
+Retired (ORCH-3034, Login 4): the login token (`odt_…`, ORCH-1035) and the profile picker ("Who is using
+orch?"). POST /session {"login": …} and POST /session/profile answer 410 with how to sign in now. A token session
+made before the retirement keeps acting as the profile it picked until it runs out (orch.dashlogin).
 
-Routes: POST /session {"login": token} · GET /session/me · POST /session/profile {"name", "add"} ·
-POST /session/logout · GET /session/list · POST /session/end {"sid"} or {"all": true}.
+Routes: GET /session/me · POST /session/logout · GET /session/list · POST /session/end {"sid"} or {"all": true}.
 
-Settings > Sign-in (ORCH-3032) lists every signed-in browser, whatever its way in (a sign-in link or a token):
-its device, how it signed in and when it was last used, with Sign out per device and Sign out everywhere. Any
-signed-in person who may act can sign out any device (it only takes access away).
+Settings > Sign-in lists every signed-in browser, whatever its way in: its device, how it signed in and when it
+was last used, with Sign out per device and Sign out everywhere. Any signed-in person who may act can sign out
+any device (it only takes access away).
 """
 
 from __future__ import annotations
 
 import json
-import threading
-import time
 
-PICK_PROFILE = "Pick a profile first."
-# asked for the link for another device: that link opens the sign-in link's own session, never a token login
-NO_DEVICE_LINK = "A token login cannot make this link. Log in with your token on the other device."
-BAD_TOKEN = (
-    "This token does not work: it may have ended or been turned off. "
-    "Ask the person who gave it to you for a new one."
+# asked for the link for another device: that link opens the sign-in link's own session, never another sign-in's
+NO_DEVICE_LINK = "This sign-in cannot make that link. On the other device, sign in the way you signed in here."
+TOKEN_RETIRED = (
+    "Login tokens were retired. Sign in with a link from the person who runs this workspace"
+    " (they see how with orch login --status)."
 )
-TOO_MANY = "Too many tries. Wait a minute, then try again."
-MAX_FAILS = 10  # failed logins per minute per server (a token is 256 bits: this only keeps the noise down)
-
-_FAILS_LOCK = threading.Lock()
+PROFILE_RETIRED = "You act as the person you signed in as. Sign out to sign in as someone else."
 
 
 def _dashlogin():
@@ -98,19 +89,6 @@ def _read_json(h, limit: int = 400) -> dict | None:
     return body if isinstance(body, dict) else None
 
 
-def _too_many(h) -> bool:
-    now = time.monotonic()
-    with _FAILS_LOCK:
-        fails = [t for t in getattr(h.server, "_login_fails", []) if now - t < 60]
-        h.server._login_fails = fails
-        return len(fails) >= MAX_FAILS
-
-
-def _failed(h) -> None:
-    with _FAILS_LOCK:
-        h.server._login_fails = [*getattr(h.server, "_login_fails", []), time.monotonic()]
-
-
 def _https(h) -> bool:
     """The page is on https (Origin was already checked to equal this Host by the fence)."""
     return (h.headers.get("Origin") or "").lower().startswith("https://")
@@ -127,34 +105,6 @@ def cookie_header(h, name: str, value: str, max_age: int) -> str:
 
 def _text(h, code: int, text: str, headers: dict | None = None):
     return h._send(code, text.encode(), "text/plain; charset=utf-8", headers)
-
-
-def login_post(h, token) -> None:
-    """POST /session {"login": token}: the fence ran (at_login). A new browser session, or 403."""
-    dl = _dashlogin()
-    if dl is None:
-        return _text(h, 403, "Login with a token is not available in this install.")
-    token = token.strip() if isinstance(token, str) else token
-    s = dl.login(
-        h.root, token, device(h)
-    )  # a right token always gets in: wrong tries of others never lock it out
-    if not s:
-        if _too_many(h):
-            return _text(h, 429, TOO_MANY, {"Retry-After": "60"})
-        _failed(h)
-        return _text(h, 403, BAD_TOKEN)
-    from . import people
-
-    max_age = int(s["expires"] - time.time())
-    h._send(
-        200,
-        json.dumps({"secret": s["page"], "login": "token", "people": people.load(h.root)["people"]}).encode(),
-        "application/json",
-        {
-            "Set-Cookie": cookie_header(h, dl.cookie_name(h.root), s["cookie"], max_age),
-            "Cache-Control": "no-store",
-        },
-    )
 
 
 def _password_door(h) -> bool:
@@ -270,8 +220,8 @@ def end_post(h) -> None:
 
 
 def me_get(h) -> None:
-    """GET /session/me: how this browser is signed in and as whom (the page shows the login screen, the profile
-    picker or the dashboard from it). Never a secret."""
+    """GET /session/me: how this browser is signed in and as whom (the page shows the sign-in screen or the
+    dashboard from it). Never a secret."""
     from . import people
 
     listed = people.load(h.root)
@@ -281,58 +231,19 @@ def me_get(h) -> None:
             "login": tok["door"],
             "own_name": True,  # the person signed in as themselves (no profile to pick)
             "person": person_of(h, tok),
-            "needs_profile": False,
             "expires": tok["expires"],
         }
-    elif tok:
-        person = person_of(h, tok)
-        out = {"login": "token", "person": person, "needs_profile": person is None, "expires": tok["expires"]}
+    elif tok:  # a retired token's last session (ORCH-3034): the profile it picked, until it runs out
+        out = {"login": "token", "person": person_of(h, tok), "expires": tok["expires"]}
     elif h._can_act():
-        out = {"login": "link", "person": listed["me"], "needs_profile": False}
+        out = {"login": "link", "person": listed["me"]}
     else:
-        out = {"login": None, "person": None, "needs_profile": False}
+        out = {"login": None, "person": None}
     out["people"] = listed["people"]
-    out["token_login"] = _dashlogin() is not None
+    out["sign_in_page"] = _dashlogin() is not None  # the full-page sign-in (orch installed next to the dashboard)
     out["password_login"] = _password_door(h)  # ORCH-3035: someone here signs in with password and code
     out["sid"] = own_sid(h) if out["login"] else None
     h._send(200, json.dumps(out).encode(), "application/json", {"Cache-Control": "no-store"})
-
-
-def profile_post(h) -> None:
-    """POST /session/profile {"name", "add"}: this browser's profile (token sessions only; the fence ran)."""
-    from . import people
-
-    tok = current(h, need_page=True)
-    if not tok:
-        from orch.pagesession import SIGNIN_MSG
-
-        return _text(h, 403, SIGNIN_MSG)
-    if tok.get("door") != "token":  # a password session is the person who signed in (ORCH-3246, H1)
-        return _text(
-            h, 403, "Your profile is the name you sign in with. Sign out to sign in as someone else."
-        )
-    body = _read_json(h)
-    if body is None:
-        return _text(h, 400, "That request could not be read.")
-    try:
-        name = people.clean_name(body.get("name"))
-        listed = people.load(h.root)["people"]
-        if name not in listed:
-            if not body.get("add"):
-                raise people.BadName("That profile is not in the list.")
-            people.add(h.root, name)
-    except people.BadName as e:
-        return _text(h, 400, str(e))
-    if not _dashlogin().set_person(h.root, tok["sid"], name):
-        from orch.pagesession import SIGNIN_MSG
-
-        return _text(h, 403, SIGNIN_MSG)
-    h._send(
-        200,
-        json.dumps({"person": name, "people": people.load(h.root)["people"]}).encode(),
-        "application/json",
-        {"Cache-Control": "no-store"},
-    )
 
 
 def logout_post(h) -> None:
