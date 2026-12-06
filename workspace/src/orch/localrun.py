@@ -220,9 +220,9 @@ SEALED = ("kind", "argv", "exe", "script", "files", "card", "by", "command", "al
 
 
 def _seal(rec: dict) -> str:
-    """What runs and for whom, as one fingerprint the starting process hands the watcher on its own command line
-    (Codex review, 6 Dec): the job record lives in the workspace, so an edit made after the start (another
-    command, another card, another person) runs nothing."""
+    """What runs and for whom, as one fingerprint the starting process hands the watcher on its own command
+    line (Codex review, 6 Dec): the job record lives in the workspace, so an edit made after the start
+    (another command, another card, another person) runs nothing."""
     import hashlib
 
     raw = json.dumps({k: rec.get(k) for k in SEALED}, sort_keys=True, ensure_ascii=False)
@@ -264,7 +264,8 @@ def _spawn_watcher(root: Path, tid: str, job: str, seal: str) -> int:
         else {"start_new_session": True}
     )
     w = subprocess.Popen(
-        [sys.executable, "-I", "-P", "-m", "orch.localrun", str(root), tid, job, seal],  # -I -P: no folder code
+        # -I -P: no folder code
+        [sys.executable, "-I", "-P", "-m", "orch.localrun", str(root), tid, job, seal],
         cwd=root, env=_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         close_fds=True, **extra,
     )  # fmt: skip
@@ -330,7 +331,8 @@ def _public(rec: dict) -> dict:
     if out["kind"] == "once" and out["state"] == "done" and out["exit"] == 0:
         from orch import runonce
 
-        out["allow"] = runonce.allow_offer(rec)  # {"ok": bool, "why"?: str} for "Allow without asking next time"
+        # {"ok": bool, "why"?: str} for "Allow without asking next time"
+        out["allow"] = runonce.allow_offer(rec)
     return out
 
 

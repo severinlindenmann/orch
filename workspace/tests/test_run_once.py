@@ -160,7 +160,8 @@ def test_allow_then_a_helper_runs_it_without_asking(proj, new_ticket, run, perso
 
 @POSIX
 def test_allow_is_bound_to_the_command_shown_and_the_script_as_it_ran(proj, new_ticket, run):
-    """Codex review, 6 Dec: the confirm names the command the person saw; a script edited after it ran asks again."""
+    """Codex review, 6 Dec: the confirm names the command the person saw; a script edited after it ran asks
+    again."""
     tid = new_ticket()
     _script(proj)
     qid = _card(run, tid, "sh tools/hello.sh")
@@ -182,7 +183,8 @@ def test_a_use_never_brings_back_a_removed_entry(proj):
 
 @POSIX
 def test_a_job_edited_after_it_started_runs_nothing(proj, new_ticket):
-    """Codex review, 6 Dec: the starting process seals what runs and for whom; the watcher refuses another record
+    """Codex review, 6 Dec: the starting process seals what runs and for whom; the watcher refuses another
+    record
     (another command, a card made to look clicked, a Run once with its argument list taken away)."""
     tid = new_ticket()
     d = localrun.jobs_dir(proj, tid) / "j_sealtest01"
@@ -260,7 +262,8 @@ def test_allowed_list_cli_reads_without_a_ticket(proj, run):
 
 @POSIX
 def test_an_edited_job_record_never_answers_another_card(proj, new_ticket, run):
-    """Security review 6 Dec: the job record is in the workspace; the watcher checks it again against the card."""
+    """Security review 6 Dec: the job record is in the workspace; the watcher checks it again against the
+    card."""
     tid = new_ticket()
     _script(proj)
     _script(proj, "tools/other.sh", "echo other\n")
@@ -275,8 +278,8 @@ def test_an_edited_job_record_never_answers_another_card(proj, new_ticket, run):
         runonce.verify(proj, rec)
 
 
-@pytest.mark.parametrize("argv", [["make", "test"], ["npm", "run", "x"], ["uv", "run", "x.py"], ["python3.12", "-c", "1"],
-                                  ["bun"], ["node", "-e", "1"]])  # fmt: skip
+@pytest.mark.parametrize("argv", [["make", "test"], ["npm", "run", "x"], ["uv", "run", "x.py"],
+                                  ["python3.12", "-c", "1"], ["bun"], ["node", "-e", "1"]])  # fmt: skip
 def test_runners_and_inline_code_are_never_offered(proj, argv):
     p = {"argv": argv, "exe": None, "cwd": str(proj), "script": None, "files": []}
     assert runonce.allow_why(proj, p)

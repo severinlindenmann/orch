@@ -8,9 +8,9 @@ most 10 minutes. The chat shows its output live. Ended with exit 0, the card is 
 exit code and the last lines as proof (the helper reads that answer); otherwise the card stays open with the
 error. The phone never runs it.
 
-Allowed without asking (the words the owner picked, q2 6 Dec): after a Run once that ended with exit 0 its line
-offers "Allow without asking next time". Only the person adds or removes an entry, by a click on this
-computer's dashboard (the person grant; never a helper, a script or a token-login browser). An entry is
+Allowed without asking (the words the owner picked, q2 6 Dec): after a Run once that ended with exit 0 its
+line offers "Allow without asking next time". Only the person adds or removes an entry, by a click on
+this computer's dashboard (the person grant; never a helper, a script or a token-login browser). An entry is
 (workspace folder, program by absolute path, exact argument list, for a script file the sha256 of its
 content). A helper runs it with `orch run allowed <ticket> -- <argv...>`: orch finds the entry, reads the
 script once, checks its hash, runs THAT content from a private copy and shows the run in the chat like Run
@@ -19,7 +19,8 @@ once. An edited script, another argument or another folder is refused with the w
 Only a script of this workspace is offered for the list (an interpreter with a workspace script file, or a
 workspace script run directly), and every other argument that names a workspace file is hashed and copied too.
 Not offered (Run once only), with orch's reason on the card: any system program on its own (its behaviour
-depends on files orch does not hash), an argument that is a link or a path outside the workspace, a command that reaches another
+depends on files orch does not hash), an argument that is a link or a path outside the workspace, a command
+that reaches another
 computer (ssh, scp, rsync, a host:path argument) or names a deploy, sudo and other rights changers, `rm -r`,
 secrets tools, orch itself (its own commands have their own cards), code written on the line (`-c`, `-e`), and
 a script that is not a file of this workspace. These words are warnings, not the boundary: the boundary is the
@@ -48,11 +49,39 @@ LIST_FILE = "allowed-commands.json"
 ENTRIES_MAX = 200
 SCRIPT_MAX = 256 * 1024  # bytes of a script file that is hashed and copied
 INTERPRETERS = ("sh", "bash", "zsh", "dash", "fish", "ksh", "python3", "python", "node", "ruby", "perl")
-INTERPRETER = re.compile(r"^(?:[a-z]*sh|python[\d.]*|pypy[\d.]*|node(js)?|bun|deno|ruby[\d.]*|perl[\d.]*|php[\d.]*|lua[\d.]*|"
-                         r"rscript|tclsh|osascript|pwsh|powershell)$", re.I)
+INTERPRETER = re.compile(
+    r"^(?:[a-z]*sh|python[\d.]*|pypy[\d.]*|node(js)?|bun|deno|ruby[\d.]*|perl[\d.]*|"
+    r"php[\d.]*|lua[\d.]*|rscript|tclsh|osascript|pwsh|powershell)$",
+    re.I,
+)
 # programs that run what a build or project file says: an edit of that file would change what runs
-RUNNERS = ("make", "gmake", "npm", "npx", "pnpm", "yarn", "cargo", "uv", "uvx", "poetry", "pipenv", "just", "task",
-           "gradle", "gradlew", "mvn", "go", "dotnet", "bundle", "rake", "tox", "nox", "invoke", "pip", "pip3")
+RUNNERS = (
+    "make",
+    "gmake",
+    "npm",
+    "npx",
+    "pnpm",
+    "yarn",
+    "cargo",
+    "uv",
+    "uvx",
+    "poetry",
+    "pipenv",
+    "just",
+    "task",
+    "gradle",
+    "gradlew",
+    "mvn",
+    "go",
+    "dotnet",
+    "bundle",
+    "rake",
+    "tox",
+    "nox",
+    "invoke",
+    "pip",
+    "pip3",
+)
 INLINE = ("-c", "-e", "--eval", "-E", "-r", "--exec", "-x")  # code on the line (any interpreter)
 REMOTE = ("ssh", "scp", "sftp", "rsync", "mosh", "telnet", "ftp", "rclone")
 RIGHTS = ("sudo", "doas", "su", "pkexec", "runas", "chown", "chmod", "launchctl", "crontab")
@@ -214,7 +243,9 @@ def allow_why(root: Path, p: dict) -> str | None:
         return "It handles secrets, so it asks every time."
     if base == "orch":
         return "orch's own commands have their own cards."
-    if base == "rm" and any(a.startswith("-") and ("r" in a or "f" in a or a in ("--recursive", "--force")) for a in argv[1:]):
+    if base == "rm" and any(
+        a.startswith("-") and ("r" in a or "f" in a or a in ("--recursive", "--force")) for a in argv[1:]
+    ):
         return "It deletes with -r or -f, so it asks every time."
     if base in RUNNERS:
         return "It runs what a project file says, so it asks every time."
@@ -227,7 +258,8 @@ def allow_why(root: Path, p: dict) -> str | None:
     if any(DEPLOY.search(w) for w in words) or (p.get("script") and DEPLOY.search(p["script"]["path"])):
         return "A deploy asks every time."
     sc = p.get("script")
-    if not sc:  # allow-only (security review 6 Dec): a system program's behaviour depends on files orch does not hash
+    # allow-only (security review 6 Dec): a system program's behaviour depends on files orch does not hash
+    if not sc:
         return "Only a script of this workspace can be allowed without asking. This one asks every time."
     if p.get("loose"):
         return "It names a link or a file outside this workspace, so it asks every time."
@@ -311,7 +343,9 @@ def _list_lock(root: Path, timeout: float = 10.0):
 def _key(p: dict) -> str:
     sc = p.get("script") or {}
     files = [[f.get("index"), f.get("path"), f.get("sha256")] for f in p.get("files") or []]
-    raw = json.dumps([p["cwd"], p["argv"], p.get("exe"), sc.get("path"), sc.get("sha256"), files], ensure_ascii=False)
+    raw = json.dumps(
+        [p["cwd"], p["argv"], p.get("exe"), sc.get("path"), sc.get("sha256"), files], ensure_ascii=False
+    )
     return _sha(raw.encode("utf-8"))
 
 
@@ -346,7 +380,8 @@ def _person(by: str, person: bool, msg: str = PERSON_REFUSAL) -> None:
 
 
 def allow_offer(rec: dict) -> dict:
-    """Whether a Run once job's line offers "Allow without asking next time" ({"ok"} or {"ok": False, why})."""
+    """Whether a Run once job's line offers "Allow without asking next time" ({"ok"} or {"ok": False,
+    why})."""
     root = Path(rec.get("folder") or ".")
     try:
         p = plan(root, rec.get("argv") or [])
@@ -368,8 +403,10 @@ def allow_offer(rec: dict) -> dict:
 
 
 def add(root: Path, tid: str, job: str, by: str, *, person: bool, shown: str | None = None) -> dict:
-    """Allow without asking next time, from a Run once job of this ticket that ended with exit 0. `shown` is the
-    command the person saw in the confirm (Codex review, 6 Dec): a job edited after the sheet opened is refused,
+    """Allow without asking next time, from a Run once job of this ticket that ended with exit 0. `shown` is
+    the
+    command the person saw in the confirm (Codex review, 6 Dec): a job edited after the sheet opened is
+    refused,
     and so is a script that changed since it ran."""
     from orch import localrun, tickets
 
@@ -435,7 +472,7 @@ def start_allowed(root: Path, tid: str, by: str, argv: list[str]) -> dict:
 
     t = tickets.load(root, tid)
     if not argv:
-        raise Refused('Give the command after --, e.g. orch run allowed <ticket> -- sh tools/check.sh')
+        raise Refused("Give the command after --, e.g. orch run allowed <ticket> -- sh tools/check.sh")
     ask = f'Ask the person instead: orch ask {tid} "<why>" --run "<the command>"'
     try:
         p = plan(root, argv)
@@ -449,7 +486,8 @@ def start_allowed(root: Path, tid: str, by: str, argv: list[str]) -> dict:
         raise Refused(f"This command is not on the list of commands allowed without asking. {ask}")
     command = shown_command({"argv": p["argv"]})
     extra = {"kind": "allowed", "argv": p["argv"], "exe": p.get("exe"), "script": p.get("script"),
-             "files": p.get("files") or [], "allowed": entry["id"], "allowed_on": entry.get("added")}  # fmt: skip
+             "files": p.get("files") or [], "allowed": entry["id"],
+             "allowed_on": entry.get("added")}  # fmt: skip
     with localrun._admit(root, tid):  # noqa: SLF001
         doc = localrun._start(root, t, by, command, extra)  # noqa: SLF001
     _touch(root, entry["id"])
@@ -471,9 +509,11 @@ def shown_command(rec: dict) -> str:
 
 
 def verify(root: Path, rec: dict) -> None:
-    """The watcher's check before a Run once or allowed job runs (security review, 6 Dec): the job record lives in
+    """The watcher's check before a Run once or allowed job runs (security review, 6 Dec): the job record
+    lives in
     the workspace a helper can write, so what runs is checked again against what the person approved: for Run
-    once the card's own command (parsed again), for an allowed command its entry on the list. Refused otherwise."""
+    once the card's own command (parsed again), for an allowed command its entry on the list. Refused
+    otherwise."""
     from orch import runcard, tickets
 
     p = plan(root, rec.get("argv") or [])
@@ -488,7 +528,8 @@ def verify(root: Path, rec: dict) -> None:
             raise Refused("it is not on the list of commands allowed without asking. Nothing ran.")
         return
     card = rec.get("card") if isinstance(rec.get("card"), dict) else {}
-    q = next((x for x in tickets.load(root, rec["ticket"]).get("questions") or [] if x.get("id") == card.get("q")), None)
+    questions = tickets.load(root, rec["ticket"]).get("questions") or []
+    q = next((x for x in questions if x.get("id") == card.get("q")), None)
     spec = runcard.check_spec(root, (runcard.card_of(q) or {}).get("run")) if q else None
     if not spec or spec["argv"] != p["argv"] or tickets.question_digest(q) != card.get("digest"):
         raise Refused("the card changed before it ran. Nothing ran.")
@@ -573,7 +614,8 @@ def ended(root: Path, tid: str, rec: dict, word: str, tail: list[str]) -> None:
     ok = rec.get("state") == "done" and rec.get("exit") == 0
     attempt = {"at": at, "by": rec["by"], "exit": rec.get("exit"), "secs": secs, "ok": ok, "output": out,
                "reason": None if ok else ("exit" if rec.get("state") == "done" else "timeout")}  # fmt: skip
-    runcard._log(root, {**attempt, "ticket": tid, "question": card.get("q"), "job": rec.get("id"), "once": True})  # noqa: SLF001
+    entry = {**attempt, "ticket": tid, "question": card.get("q"), "job": rec.get("id"), "once": True}
+    runcard._log(root, entry)  # noqa: SLF001
     if not ok:
         runcard._save_attempt(root, tid, card["q"], attempt, None)  # noqa: SLF001
         return
@@ -583,9 +625,11 @@ def ended(root: Path, tid: str, rec: dict, word: str, tail: list[str]) -> None:
         "ran": {"at": at, "exit": 0, "secs": secs, "output": out, "digest": card.get("digest"), "once": True},
     }  # fmt: skip
     try:
-        verify(root, {**rec, "ticket": tid})  # the record read back at the end could have been edited meanwhile
+        # the record read back at the end could have been edited meanwhile
+        verify(root, {**rec, "ticket": tid})
         tickets.answer(root, tid, card["q"], runcard.OK_LABEL, rec["by"], "dashboard",
-                       expected_question_digest=card.get("digest"), decision=d, person=True, ran=True)  # fmt: skip
+                       expected_question_digest=card.get("digest"), decision=d, person=True,
+                       ran=True)  # fmt: skip
         runcard._save_attempt(root, tid, card["q"], attempt, None)  # noqa: SLF001
     except Refused as e:  # the card changed or was answered meanwhile: the run stays in the chat
         runcard._log(root, {"at": _now(), "ticket": tid, "question": card.get("q"), "refused": str(e)})  # noqa: SLF001

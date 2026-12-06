@@ -228,7 +228,8 @@ def _out(args, data, text: str) -> None:
 
 def _allowed(args, root: Path, tid: str, by: str) -> None:
     """`orch run allowed <ticket> -- <argv...>` (ORCH-3274): starts the allowed command as a job the chat
-    shows, prints its output (secret-looking lines hidden) when it ends and exits with its exit code (1 when it was stopped or failed)."""
+    shows, prints its output (secret-looking lines hidden) when it ends and exits with its exit code (1 when
+    it was stopped or failed)."""
     import time
 
     from orch import localrun, runonce
@@ -239,7 +240,8 @@ def _allowed(args, root: Path, tid: str, by: str) -> None:
     doc = runonce.start_allowed(root, tid, by, argv)
     d = localrun.jobs_dir(root, tid) / doc["id"]
     if not args.json:
-        print(f"Runs without asking (you allowed it on {str(doc.get('allowed_on') or '')[:10]}): {doc['command']}")
+        on = str(doc.get("allowed_on") or "")[:10]
+        print(f"Runs without asking (you allowed it on {on}): {doc['command']}")
     while localrun._settle(d, localrun._read(d)).get("state") == "running":  # noqa: SLF001
         time.sleep(0.3)  # the person sees it live in the chat; the helper gets the kept, masked output
     res = localrun.show(root, tid, doc["id"], 2000)
@@ -633,7 +635,8 @@ def dispatch(args, root: Path) -> bool:
         from orch import runonce
 
         rows = runonce.listing(root)
-        text = "\n".join(f"{r['id']}  {r['command']}" for r in rows) or "No commands are allowed without asking."
+        none = "No commands are allowed without asking."
+        text = "\n".join(f"{r['id']}  {r['command']}" for r in rows) or none
         _out(args, {"allowed": rows}, text)
         return True
     if sub == "allow-remove":
