@@ -304,7 +304,7 @@ def _step_claude(cid: str, name: str, inp: dict, at) -> dict:
         s["words"] = "Read a web page " + _host(str(inp.get("url") or ""))
     elif name == "WebSearch":
         s["words"] = "Searched the web for " + cut_ws(str(inp.get("query") or ""), 80)
-    elif name in ("Agent", "Task"):
+    elif name.lower() in ("agent", "task"):  # the subagent tool (its name in lowercase: a key, no shown word)
         s["words"] = "Asked a second helper: " + cut_ws(str(inp.get("description") or ""), 80)
     elif name == "Skill":
         s["words"] = "Used the skill " + cut_ws(str(inp.get("skill") or ""), 60)
