@@ -572,7 +572,8 @@ def _recheck(root: Path, s: dict) -> str:
         return "end"
     if not _is_gen(p.get("gen")):
         return "offline"  # an answer orch cannot read: like no answer
-    if not _is_gen(s.get("gen")) or p["gen"] > s["gen"]:  # after a Reset at the relay the person is signed out
+    # after a Reset at the relay the person is signed out
+    if not _is_gen(s.get("gen")) or p["gen"] > s["gen"]:
         dashlogin.end_session(root, s.get("sid"))
         _diag("relay_signin.ended", person=pid)
         return "end"
