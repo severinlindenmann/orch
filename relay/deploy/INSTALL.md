@@ -73,6 +73,10 @@ waits until `/health` answers with the new version. If it does not answer in abo
 and started again. Data and settings are never touched. Add `--check` to only look. Only one update runs at a time,
 and only root can run it: the relay itself runs without rights to its own program and has no button that installs.
 
+Connected workspaces notice the new release by themselves: within about five minutes their next inbox pull sees the
+new version on `/health` and reads what the relay now serves again (for example `seq` for the phones' unread counts).
+Nobody has to run `orch relay refresh` after an update.
+
 Back up data and keys before an update (`MOVE.md` shows how). To go back by hand:
 `sudo install -m 0755 /opt/orch/bin/orch-relay.previous /opt/orch/bin/orch-relay && sudo systemctl restart orch-relay`.
 
