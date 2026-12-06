@@ -174,9 +174,11 @@ def test_tie_and_cut_from_cli_and_helpers_refused(proj, run, team, monkeypatch):
 def test_tying_again_does_not_revive_queued_work_of_a_cut_phone(proj, team, new_ticket, monkeypatch):
     people.set_rights(proj, "Lea", ["write", "start"])
     tid = new_ticket()
+    monkeypatch.setattr(tickets, "now", lambda: "2098-01-01T00:00:00Z")
     runs.pending_add(proj, tid, "agent:relay from " + LEA, "message", "hello", "phone", phone=LEA)
     people.cut(proj, LEA)
     assert runs.human_waiting(proj, tid) == []
+    monkeypatch.setattr(people, "now", lambda: "2098-01-01T00:00:01Z")
     people.tie(proj, LEA, "Lea")  # tied again (the phone was found)
     assert runs.human_waiting(proj, tid) == []  # what it queued before the new tie never starts
     monkeypatch.setattr(tickets, "now", lambda: "2099-01-01T00:00:00Z")  # a later message
