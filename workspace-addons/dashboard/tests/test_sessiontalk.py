@@ -1,6 +1,7 @@
 """ORCH-2204: the Chat view reads the helper's real conversation (GET /api/talk/<ticket>)."""
 
 import json
+import re
 import os
 
 import pytest
@@ -362,5 +363,26 @@ def test_a_step_note_reaches_the_chat_with_secrets_hidden(tmp_path, monkeypatch)
     )
     assert token not in json.dumps(d)
     (a,) = d["turns"]
-    assert a["steps"][0]["note"] == {"kind": "lesson", "text": "use [hidden] for the shop"}
+    assert a["steps"][0]["note"] == {"kind": "lesson", "text": "[hidden]"}  # hidden in its source: left out whole
     assert a["steps"][1]["note"] == {"kind": "refused", "why": "A summary is at most 200 characters."}
+
+
+def test_a_note_text_is_left_out_when_its_whole_source_held_a_secret(tmp_path, monkeypatch):
+    """A scrub that needs the words around a key (a label before it) runs on the whole command or line the
+    note was taken from; when it hid anything there, the note's texts go as [hidden], never cut out raw."""
+
+    class Hide:  # hides the word only next to its label, as a context-dependent scrub does
+        def hide_text(self, s):
+            return re.sub(r'add "plumtree9', 'add "[hidden]', s)
+
+    from orch import phone_results
+
+    monkeypatch.setattr(phone_results, "value_hider", lambda root: Hide())
+    d = _steps_session(
+        tmp_path,
+        monkeypatch,
+        [_use("c1", 'orch lessons add "plumtree9 opens the shop"'), _res("c1", "Saved."), _say("Done.")],
+    )
+    assert "plumtree9" not in json.dumps(d)
+    (a,) = d["turns"]
+    assert a["steps"][0]["note"] == {"kind": "lesson", "text": "[hidden]"}

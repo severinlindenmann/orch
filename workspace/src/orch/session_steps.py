@@ -653,7 +653,9 @@ def _test(out: str) -> dict | None:
 #   lesson    {"text"}: it saved a lesson for later helpers
 #   secret    {"ok"}: it ran the secret check on a text (ok False: the check stopped the text)
 #   service   {"id"?, "why"}: a background service of the workspace stopped
-# Texts are kept whole here; the dashboard hides secrets on them before they leave the computer.
+# Each note also keeps "src": the whole command or output line its texts were taken from. The dashboard hides
+# secrets on that whole text and drops the note's texts when anything in it was hidden (a key next to its label
+# would no longer look like one once cut out), then leaves "src" out.
 _REFUSED = re.compile(r"^\s*Refused:\s*(.+)$", re.M)
 _HOOK_NO = re.compile(r"(\S+ is a protected machine \(production\)[^\n]*|This would start [^\n]* on this computer\.[^\n]*)")
 _SEVW = r"(critical|blocker|high|major|medium|moderate|minor|low|nit|p[0-3])"
@@ -717,7 +719,7 @@ def _findings(out: str) -> list[dict]:
         text = re.sub(r"\*\*|`", "", body).strip(" -–—:")
         if len(text) < 8:
             continue
-        f = {"sev": _SEV_OF[sev.lower()], "text": cut_ws(text, 400)}
+        f = {"sev": _SEV_OF[sev.lower()], "text": cut_ws(text, 400), "line": line}
         r = _FILEREF.search(body)
         if r:
             f["file"] = r.group(1)
@@ -734,26 +736,26 @@ def _note(cmd: str, s: dict, out: str) -> dict | None:
     hook = _HOOK_NO.search(out) if s["state"] == "failed" else None
     if no or hook:
         why = (no.group(1) if no else hook.group(1)).strip()
-        return {"kind": "refused", "why": cut_ws(why, 400)}
+        return {"kind": "refused", "why": cut_ws(why, 400), "src": (no or hook).group(0)}
     low = " ".join(cmd.split())
     if re.search(r"\bcodex\s+exec\b|claude-api-run|openai-api-run|\borch\s+review\b", low) and ok:
         by = ("Codex" if "codex" in low else "Claude API credit" if "claude-api-run" in low
               else "OpenAI API credit" if "openai-api-run" in low else "orch review")  # fmt: skip
         f = _findings(out)
         if f:
-            return {"kind": "review", "by": by, "findings": f}
+            return {"kind": "review", "by": by, "findings": f, "src": "\n".join(x.pop("line") for x in f)}
     for a in calls:
         head = a[:2]
         if head == ["usage", "ask"]:
             m = re.search(r"^.*\bNo room\b.*$", out, re.M | re.I)
             if m:
-                return {"kind": "usage", "why": cut_ws(m.group(0).strip(), 300)}
+                return {"kind": "usage", "why": cut_ws(m.group(0).strip(), 300), "src": m.group(0)}
         if not ok:
             continue
         if head == ["ticket", "summary"]:
-            return {"kind": "handover", "ticket": _first_free(a[2:])}
+            return {"kind": "handover", "ticket": _first_free(a[2:]), "src": cmd}
         if head == ["ticket", "new"]:
-            n = {"kind": "ticket", "what": "made", "title": cut_ws(_first_free(a[2:]), 200)}
+            n = {"kind": "ticket", "what": "made", "title": cut_ws(_first_free(a[2:]), 200), "src": cmd}
             k = _KEY.search(out) or _TID.search(out)
             if k:
                 n["ticket"] = k.group(0) if k.re is _TID else k.group(1)
@@ -761,17 +763,17 @@ def _note(cmd: str, s: dict, out: str) -> dict | None:
         if head == ["ticket", "status"]:
             rest = [w for w in a[2:] if not w.startswith("-")]
             if len(rest) >= 2:
-                return {"kind": "ticket", "what": "moved", "ticket": rest[0], "to": rest[1]}
+                return {"kind": "ticket", "what": "moved", "ticket": rest[0], "to": rest[1], "src": cmd}
         if a[:1] == ["answer"]:
             t = _first_free(a[1:])
             if t:
-                return {"kind": "ticket", "what": "answered", "ticket": t}
+                return {"kind": "ticket", "what": "answered", "ticket": t, "src": cmd}
         if head == ["relay", "send"]:
             to = _first_free(a[2:])
             if to:
-                return {"kind": "sent", "to": cut_ws(to, 80)}
+                return {"kind": "sent", "to": cut_ws(to, 80), "src": cmd}
         if head == ["lessons", "add"]:
-            return {"kind": "lesson", "text": cut_ws(_first_free(a[2:]), 300)}
+            return {"kind": "lesson", "text": cut_ws(_first_free(a[2:]), 300), "src": cmd}
     for a in calls:
         if a[:2] == ["secret", "scan"]:
             return {"kind": "secret", "ok": ok}

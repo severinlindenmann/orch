@@ -49,6 +49,17 @@
         "Merged",
         "Closed"
       ]
+    },
+    "failed": {
+      "type": "array",
+      "title": "Failing checks",
+      "readOnly": true,
+      "maxItems": 5,
+      "items": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "description": "The names of the failing checks of that pull request, only while its checks failed (read only)."
     }
   },
   "additionalProperties": false

@@ -371,7 +371,10 @@ def _notes(tmp_path, pairs):
         name = inp.pop("_tool", "Bash")
         rows += [_use(cid, name, inp), _res(cid, out, err)]
     rows.append(_say("done"))
-    return [s.get("note") for s in _steps(_read(tmp_path, rows))]
+    notes = [dict(s["note"]) if s.get("note") else None for s in _steps(_read(tmp_path, rows))]
+    for n in notes:
+        assert n is None or isinstance(n.pop("src", ""), str)  # the whole text the dashboard scrubs first
+    return notes
 
 
 def test_orch_said_no_is_picked_with_its_reason(tmp_path):

@@ -125,6 +125,9 @@
   "ext": {
    "pull-requests": {
     "checks": "Failed",
+    "failed": [
+     "lint"
+    ],
     "merge": "Blocked",
     "pr": "#418"
    }
@@ -184,6 +187,13 @@
     "by": "agent:pull-requests",
     "chat_message": false,
     "text": "pull-requests refresh: merge - -> Blocked",
+    "via": "cli"
+   },
+   {
+    "at": "2026-11-17T09:41:00Z",
+    "by": "agent:pull-requests",
+    "chat_message": false,
+    "text": "pull-requests refresh: failed - -> ['lint']",
     "via": "cli"
    }
   ],

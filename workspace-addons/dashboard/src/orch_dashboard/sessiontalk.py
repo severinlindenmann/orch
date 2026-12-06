@@ -117,21 +117,30 @@ def _step_out(s: dict, safe) -> dict:
     return out
 
 
-def _note_out(n: dict, safe) -> dict:
-    """A step's note (ORCH-3275: orch said no, a handover, a ticket changed, ...) with every text scrubbed."""
+_NOTE_FIXED = {"kind", "sev", "what", "fixed", "ok", "new", "by"}  # a program's own words, never the helper's
 
-    def clean(v):
+
+def _note_out(n: dict, safe) -> dict:
+    """A step's note (ORCH-3275: orch said no, a handover, a ticket changed, ...) with every text scrubbed.
+    The scrub runs on the whole text the note was taken from ("src"): when it hid anything there, the note's
+    own texts are left out too (a key cut away from its label would no longer look like a key)."""
+    src = n.get("src")
+    dirty = isinstance(src, str) and safe(src) != src
+
+    def clean(v, key=""):
         if isinstance(v, str):
+            if dirty and key not in _NOTE_FIXED:
+                return "[hidden]"
             return safe(v)
         if isinstance(v, bool) or v is None or isinstance(v, (int, float)):
             return v
         if isinstance(v, list):
-            return [clean(x) for x in v[:20]]
+            return [clean(x, key) for x in v[:20]]
         if isinstance(v, dict):
-            return {str(k): clean(x) for k, x in v.items()}
+            return {str(k): clean(x, str(k)) for k, x in v.items() if k != "src"}
         return None
 
-    return clean(n)
+    return clean({k: v for k, v in n.items() if k != "src"})
 
 
 def _pick_steps(steps: list[dict]) -> tuple[list[dict], int]:
