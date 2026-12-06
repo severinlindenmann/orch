@@ -7,7 +7,7 @@
 // sign-in answers are held back (the setup link's until the refused calls asked for the login), so each order is
 // tried for sure: nothing held back; the setup steps open while the login waits for its door answer (the bug); the
 // login's door answer comes before the setup link's answer. At the end the shared signed-in browser reloads: a setup
-// link changes nothing for a browser that is signed in already.
+// link made for the first person signs out no browser that is signed in already.
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const within = (promise, ms) => Promise.race([promise, wait(ms)]);
 
@@ -68,7 +68,7 @@ module.exports = {
         await ctx.close();
       }
     }
-    // a browser already signed in stays signed in while a setup link is open: it reloads with no door
+    // making a setup link signs no one out: the shared browser, signed in already, reloads with no door
     await open('#home');
     const me = page.waitForResponse(r => new URL(r.url()).pathname === '/session/me', { timeout: 15000 });
     await reload();
