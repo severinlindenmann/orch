@@ -337,3 +337,19 @@ def test_run_uses_an_empty_folder_and_a_plain_environment(proj, monkeypatch):
     monkeypatch.setenv("ORCH_TICKET", "t_x")
     assert inbox_suggest._run(["tool", "--", "q"]) == "out"
     assert got["files"] == [] and got["stdin"] == subprocess.DEVNULL and "ORCH_TICKET" not in got["env"]
+
+
+def test_a_failing_tool_is_counted_and_stops_the_pass(proj, two, monkeypatch):
+    _on(proj)
+    _item(proj, "m_sugg000000000060", "the csv export")
+    monkeypatch.setattr(adapters, "chosen", lambda root: "claude")
+    monkeypatch.setattr(adapters, "answer_argv", lambda n, p, root=None: (["tool", "--", p], "result-json/1"))
+
+    def boom(argv):
+        raise inbox_suggest.CallFailed("The guess did not run (exit 1). See what is wrong: orch doctor")
+
+    monkeypatch.setattr(inbox_suggest, "_run", boom)
+    with pytest.raises(Refused, match="orch doctor"):
+        inbox_suggest.run(proj)
+    spent = inbox_suggest.spent_today(proj)
+    assert spent["items"] == 1 and spent["failed"] == ["m_sugg000000000060"]

@@ -149,8 +149,9 @@ def _linked_ids(root: Path, frm: str) -> set[str]:
     return ids
 
 
-def reachable(root: Path, item: dict) -> list[dict] | None:
-    """The open tickets this item's sender may reach, or None when its sender gets no guess at all."""
+def reachable(root: Path, item: dict, every: list[dict] | None = None) -> list[dict] | None:
+    """The open tickets this item's sender may reach, or None when its sender gets no guess at all.
+    `every`: the workspace's tickets when the caller already read them (one read per pass)."""
     frm, src = str(item.get("from", "")), item.get("source")
     if src == "phone" and _owner_phone(root, frm):
         allowed = None
@@ -160,7 +161,7 @@ def reachable(root: Path, item: dict) -> list[dict] | None:
         return None
     own = (item.get("ticket") or {}).get("id")  # the item's own new ticket is not a place to move it to
     out = []
-    for t in tickets.list_all(root):
+    for t in tickets.list_all(root) if every is None else every:
         if t.get("status") in tickets.CLOSED or t.get("general") or t["id"] == own:
             continue
         if allowed is None or t["id"] in allowed:
@@ -199,6 +200,10 @@ def program_knows(item: dict, cands: list[dict]) -> tuple[dict | None, int, str]
 
 
 # ------------------------------------------------------------------ the model's guess
+
+
+class CallFailed(Refused):
+    """The answer command ran and failed: the call may have cost money, so it is counted."""
 
 
 def _clean(text, limit: int) -> str:
@@ -260,7 +265,7 @@ def _run(argv: list[str]) -> str:
             check=False,
         )
     if res.returncode != 0:
-        raise Refused(f"The guess did not run (exit {res.returncode}). See what is wrong: orch doctor")
+        raise CallFailed(f"The guess did not run (exit {res.returncode}). See what is wrong: orch doctor")
     return res.stdout[:ANSWER_MAX]
 
 
@@ -304,10 +309,11 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
         rows = inbox_sorted.items(root)
         spent = spent_today(root)
         todo = waiting(root, rows)
+        every = tickets.list_all(root) if todo else []
         for item in todo:
             if len(res["guessed"]) + res["failed"] >= limit:
                 break
-            cands = reachable(root, item)
+            cands = reachable(root, item, every)
             if cands is None:
                 continue  # a sender that gets no guess: the item stays as the program left it
             known = program_knows(item, cands)
@@ -331,6 +337,9 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
                 answer, cost = ask(root, prompt(item, short))
             except subprocess.TimeoutExpired:
                 answer, cost = "", None
+            except CallFailed:
+                _count_call(root, spent, frm, None, item["id"])  # it may have cost: counted, then stop
+                raise
             got_guess = parse(answer, short)
             _count_call(root, spent, frm, cost, None if got_guess else item["id"])
             if got_guess is None:
