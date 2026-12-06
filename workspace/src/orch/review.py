@@ -1218,10 +1218,19 @@ def _open_steps(ticket: dict) -> list[str]:
 def check_left(ticket: dict, uncovered: list) -> dict:
     """What is left on a finished-work card (ORCH-2593 draft C): the strip above its two buttons. tone ok =
     nothing is left (Close it is the suggested button), warn = a step is open or a Done-when part has no
-    task (Keep working is suggested, with the open part written in its box)."""
+    task and no step is open (Close it is suggested, the part is a note); an open step suggests Keep
+    working."""
     steps = _open_steps(ticket)
     total = sum(1 for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do"))
     parts = [_clip(str(p), 120) for p in uncovered]
+    if (
+        parts and not steps
+    ):  # ORCH-3271: every step is done with evidence; an unmatched word is a note, not a stop
+        return {
+            "tone": "ok",
+            "title": "All steps are done",
+            "text": "Not matched to a step: " + "; ".join(parts[:3]) + ("…" if len(parts) > 3 else ""),
+        }
     if steps or parts:  # both kinds together when a ticket has both: nothing left out of the strip or the box
         n, m = len(steps), len(parts)
         heads = ([("1 step is left" if n == 1 else f"{n} steps are left")] if n else []) + (
