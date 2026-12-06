@@ -264,7 +264,7 @@ A GitHub pull request only the person may merge: `orch ask <id> "Merge release 3
 
 The ticket now waits for the answer (Waiting). Keep working on the steps that do not depend on it; stop only when
 nothing is left that you can do without the answer. Do not treat silence as an answer. On your next run, when the
-answer is in `orch ticket show <id>`, set the ticket active again and follow it. A person answers with `orch answer <id> q1 "<answer>"`. See everything that
+answer is in `orch ticket show <id>`, set the ticket active again and follow it. A person answers with `orch answer <id> q1 "<answer>"`, or discards a question that no longer matters with `orch answer <id> q1 --discard` (it reads "Taken back: Discarded by the person"; go on without it). See everything that
 waits for a person with `orch needs`.
 
 **Wait**

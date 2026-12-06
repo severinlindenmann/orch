@@ -33,6 +33,7 @@ TAG_SYMLINK = 0xA000000C  # IO_REPARSE_TAG_SYMLINK
 TAG_NAME_SURROGATE = 0x20000000  # IsReparseTagNameSurrogate: the tag names another file system object
 TAG_MOUNT_POINT = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT (a junction)
 SYSTEM_SID = "S-1-5-18"
+ADMINISTRATORS_SID = "S-1-5-32-544"
 FILE_ALL_ACCESS = 0x1F01FF
 ACE_ALLOWED = 0
 ACE_INHERIT_FLAGS = 0x03  # OBJECT_INHERIT (1) | CONTAINER_INHERIT (2): allowed on a folder's own entries
@@ -618,6 +619,32 @@ def check_private(path: str | os.PathLike) -> None:
     parse_aces(protected, aces, sid)
 
 
+def token_elevated() -> bool:
+    """Whether this process has an elevated token, not merely administrator membership."""
+    try:
+        ctypes, wintypes, adv, k32 = _api()
+        tok = ctypes.c_void_p()
+        if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x8, ctypes.byref(tok)):
+            raise _cant("your terminal's elevation could not be checked; reopen a normal terminal and retry")
+        try:
+            elevated, size = wintypes.DWORD(), wintypes.DWORD()
+            if not adv.GetTokenInformation(
+                tok, 20, ctypes.byref(elevated), ctypes.sizeof(elevated), ctypes.byref(size)
+            ):  # TokenElevation
+                raise _cant(
+                    "your terminal's elevation could not be checked; reopen a normal terminal and retry"
+                )
+            return bool(elevated.value)
+        finally:
+            k32.CloseHandle(tok)
+    except Refused:
+        raise
+    except Exception as e:  # noqa: BLE001 - an unreadable token grants nothing
+        raise _cant(
+            "your terminal's elevation could not be checked; reopen a normal terminal and retry"
+        ) from e
+
+
 def ensure_private(path: str | os.PathLike) -> None:
     """check_private, but a FOLDER that is OWNED by this user and too open (made before this check
     existed, or by an older version) is tightened to user+SYSTEM and verified, so nobody is locked out. That
@@ -639,7 +666,10 @@ def ensure_private(path: str | os.PathLike) -> None:
         raise
     except Exception as e:  # noqa: BLE001 - fail closed
         raise _cant("Windows would not tell who owns it") from e
-    if owner != user_sid():
+    if owner == ADMINISTRATORS_SID:
+        if not token_elevated():
+            raise _no("Administrators owns it; reopen the elevated terminal that created it and retry")
+    elif owner != user_sid():
         raise _no("it belongs to another account")
     set_private(p, True)
 

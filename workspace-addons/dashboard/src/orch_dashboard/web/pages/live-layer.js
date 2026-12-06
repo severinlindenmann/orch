@@ -1008,7 +1008,18 @@ function liveAskItem(box, id, q, i, started = false) {
     if (node) { wrap.append(node); return wrap; }
   }
   const fill = on => 'btn outline sm' + (on ? ' suggested' : '');
-  if (!q.plain) { wrap.append(h('a', {className:'btn outline sm', href:'#ticket/' + encodeURIComponent(id), 'data-key':key('open')}, 'Answer on the ticket')); return wrap; }
+  // ORCH-3069: a question that no longer matters (answered another way, done elsewhere) is settled in one click; the
+  // helper is told and the ticket can move on. Not on a question only on the helper's screen (no ticket question).
+  const discard = q.lone ? null : h('button', {type:'button', className:'btn ghost sm', 'data-key':key('discard'), title:'It no longer matters: close it without an answer', 'aria-label':'Discard this question: it no longer matters'}, 'Discard');
+  discard?.addEventListener('click', async () => {
+    if (discard.disabled || box.dataset.busy) return;
+    discard.disabled = true;
+    const r = await act('question.discard', {ticket:id, question:q.id});
+    if (r.ok) { liveAskDrafts.delete(id + '/' + q.id); window.orch?.toast?.('Discarded · the helper is told', 'ok'); liveLayerFill(); return; }
+    discard.disabled = false;
+    (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not discard this question.');
+  });
+  if (!q.plain) { wrap.append(h('div', {className:'live-ask-opts'}, h('a', {className:'btn outline sm', href:'#ticket/' + encodeURIComponent(id), 'data-key':key('open')}, 'Answer on the ticket'), discard)); return wrap; }
   const row = h('div', {className:'live-ask-opts'});
   // at most one filled button per pane, as in draft D (ORCH-1357): the suggested choice when it has a reason (ORCH-1643);
   // the own answer's Send stays outlined (the message box's Send is always outlined)
@@ -1024,6 +1035,7 @@ function liveAskItem(box, id, q, i, started = false) {
     write.addEventListener('click', () => { liveAskOpen.add(slot); line.hidden = false; write.remove(); input.focus(); });
     row.append(write);
   }
+  if (discard) (q.options.length ? row : line).append(discard);
   if (q.options.length) wrap.append(row);
   wrap.append(line);
   return wrap;

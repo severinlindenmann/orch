@@ -93,6 +93,25 @@
       other.setAttribute('aria-expanded', 'false');
       if (plain) controls.append(options, other, editor, err);  // under the tiles, as on Home
       else { options.append(other); controls.append(options, editor, err); }
+      /* opts.discard (ORCH-3069): a question that no longer matters (answered another way, done elsewhere) is
+         settled in one click without an answer; the helper is told. The host removes the card on success. */
+      if (typeof opts.discard === 'function') {
+        const drop = button('Discard', 'btn ghost sm qdiscard', async () => {
+          if (drop.disabled) return;
+          drop.disabled = true;
+          status.className = 'qstatus sending';
+          status.textContent = 'Discarding…';
+          let r;
+          try { r = await opts.discard(); } catch (e) { r = {ok: false, text: String(e && e.message || '')}; }
+          if (r && r.ok) return;
+          drop.disabled = false;
+          status.className = 'qstatus error';
+          status.textContent = (r && r.text) || 'Could not discard this question.';
+        });
+        drop.title = 'It no longer matters: close it without an answer';
+        drop.setAttribute('aria-label', 'Discard this question: it no longer matters');
+        controls.append(drop);
+      }
       function choose(answer, options) {
         const result = state.choose(answer, options);
         if (!result.ok) { err.textContent = result.error; input.setAttribute('aria-invalid', 'true'); }
