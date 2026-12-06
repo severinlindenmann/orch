@@ -168,7 +168,7 @@ async function signIn(browser, srv) {
 }
 
 /** The context still gets the page's state and still holds the page secret: a click-through that logged the
- *  browser out (m-token-login) and failed before it logged in again leaves neither (#2456). */
+ *  browser out (m-signin-card) and failed before it logged in again leaves neither (#2456). */
 async function loggedIn(ctx, base) {
   try {
     if (!(await ctx.request.get(`${base}/api/state`)).ok()) return false;
@@ -202,13 +202,10 @@ function recorder(page, base) {
     const s = /^503 GET ([^?]+)/.exec(line);
     if (s && [...rec.slowOk].some(a => (a instanceof RegExp ? a.test(s[1]) : a === s[1]))) rec.slow503++;
   });
-  // the login routes (ORCH-1035): a login with a token, how this browser is signed in, its profile, Log out; the
-  // signed-in devices and their sign-out (ORCH-3032)
+  // the login routes: how this browser is signed in, Log out; the signed-in devices and their sign-out (ORCH-3032)
   page.on('response', r => {
-    const m = /^\/session(?:\/(me|profile|logout|list|end))?$/.exec(r.url().replace(base, '').split('?')[0]);
-    if (!m || r.status() >= 400) return;
-    if (m[1]) rec.pages.add(`session:${m[1]}`);
-    else if (/"login"/.test(r.request().postData() || '')) rec.pages.add('session:login');
+    const m = /^\/session\/(me|logout|list|end)$/.exec(r.url().replace(base, '').split('?')[0]);
+    if (m && r.status() < 400) rec.pages.add(`session:${m[1]}`);
   });
   page.on('pageerror', e => rec.errors.push(`uncaught exception: ${String(e.stack || e.message).slice(0, 1000)}`));
   page.on('console', m => {

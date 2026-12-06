@@ -67,12 +67,9 @@
   async function call(op, name) {
     if (busy || typeof window.orchAct !== 'function') return;
     busy = true; paint();
-    let r;
-    if (window.orchLogin?.token()) {  // a token login: this browser's own profile (ORCH-1035)
-      let why = null;
-      try { why = await window.orchLogin.pick(name, op === 'person.add'); } catch (_) { why = 'That did not work. Try again.'; }
-      r = {ok: !why, text: why};
-    } else r = await window.orchAct(op, {name});
+    // a browser signed in as its own person (password, relay, a retired token's last session) is refused by the
+    // server with the reason (ORCH-3034: no profile picking any more)
+    const r = await window.orchAct(op, {name});
     busy = false;
     if (!r.ok) window.orch?.toast(r.text || 'That did not work. Try again.', 'error');
     else { adding = false; closeNext = true; }  // picked: the menu closes

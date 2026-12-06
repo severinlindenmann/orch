@@ -19,7 +19,6 @@ else {
     name: NAME,
     notice: state === 'down' ? DOWN : null,
     onStart: async () => state === 'down' ? DOWN : (document.body.textContent = 'The relay’s sign-in page opens here, then the dashboard, signed in.', null),
-    onToken: () => { document.body.textContent = 'The token login (mockup/login/login.html).'; },
   });
   document.body.append(door);
 }

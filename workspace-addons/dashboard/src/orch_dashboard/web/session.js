@@ -46,10 +46,10 @@
   // plain words. Nothing restarted: this is never an update notice (those come from update.js after a real update).
   function signInNotice(r) {
     r.clone().text().then(function (t) {
-      var login = window.orchLogin;  // login.js (ORCH-1035): the login screen and the profile picker
+      var login = window.orchLogin;  // login.js: the sign-in screen
       if (t.indexOf("Sign in to ") === 0) {
         if (login && login.available()) login.showLogin(); else showSignIn(t);
-      } else if (t === "Pick a profile first." && login) login.showPicker();
+      }
     }).catch(function () {});
   }
   function showSignIn(t) {
@@ -94,8 +94,8 @@
     document.cookie = "orch_relay_page=; Path=/; Max-Age=0; SameSite=Strict" + (location.protocol === "https:" ? "; Secure" : "");
   })();
   spend(true);
-  // A refused sign-in link: the login screen says the link no longer works and how to get in (ask for a new link,
-  // or log in with a token), and the page goes on as a browser that is not signed in (ORCH-1851). Without the login
+  // A refused sign-in link: the sign-in screen says the link no longer works and how to get in (ask for a new
+  // link), and the page goes on as a browser that is not signed in (ORCH-1851). Without the login
   // screen (or for a watch-only page) the notice keeps the server's words and nothing starts.
   function refused(t) {
     if (document.readyState === "loading") {  // login.js may not be there yet: answer once the page's scripts ran
@@ -104,7 +104,7 @@
     var login = window.orchLogin;
     if (login && login.available() && t.indexOf("watch-only") === -1) {
       var first = (/^[^.]*\./.exec(t) || ["This sign-in link did not work."])[0];
-      login.showLogin(first + " Ask the person who sent it for a new link, or log in with a token.");
+      login.showLogin(first + " Ask the person who sent it for a new one.");
       return undefined;
     }
     showSignIn(t);
