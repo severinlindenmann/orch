@@ -11,8 +11,9 @@ Both files live in the key folder of the guarded orch home (0600, written under 
 - `dashboard-tokens.json`: `{id, label, sha256, created, expires, revoked}` per token. Never the token itself.
 - `dashboard-sessions.json`: `{sid, door, cookie_sha256, page_sha256, token, created, last_used, expires,
   device, person}` per browser; a relay session (door "relay", ORCH-3033) also `{name, right, iss,
-  relay_checked}`: the relay person id is `person`, and the session ends signin_relay.OFFLINE_MAX after its
-  last good check with the relay. Never the cookie or the page key themselves, so the file cannot be replayed.
+  gen, relay_checked}`: the relay person id is `person`, and the session ends signin_relay.OFFLINE_MAX after
+  its last good check with the relay. Never the cookie or the page key themselves, so the file cannot be
+  replayed.
 
 A token is a bearer key: whoever holds it can sign in (owner: one token for everyone, for now). After a token
 login the browser picks a profile (a label, not a verified identity; replaced by people with their own
@@ -382,8 +383,8 @@ def open_password_session(root: Path, pid: str, device: str = "", gen: int | Non
 
 def open_relay_session(root: Path, person: dict, device: str = "") -> dict | None:
     """A new session record for a person the relay signed in (orch.signin_relay.finish checked the hand-over).
-    `person`: `{id, name, right, iss}`. Returns `{sid, cookie, page, expires}` (cookie and page key only here,
-    once). A new id on every sign-in."""
+    `person`: `{id, name, right, iss, gen}`. Returns `{sid, cookie, page, expires}` (cookie and page key only
+    here, once). A new id on every sign-in."""
     try:
         d = _dir(root, create=False)
     except (Refused, OSError):
@@ -406,6 +407,7 @@ def open_relay_session(root: Path, person: dict, device: str = "") -> dict | Non
             "name": person["name"],
             "right": person["right"],
             "iss": person.get("iss"),
+            "gen": person.get("gen"),
             "relay_checked": now,
         }
         _add_session(d, entry, now)

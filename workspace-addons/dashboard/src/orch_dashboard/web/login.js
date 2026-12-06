@@ -13,7 +13,7 @@
 // ORCH-3033 (Login 3): when the owner pinned the door through the relay (GET /signin/door: relay {name}), the screen
 // shows only "Sign in with <relay>" (UI.doorRelay); a relay that cannot be reached is said in one line, never a silent
 // fallback to the password door. Back from the relay the server leaves this page's key in a short cookie
-// (orch_relay_page): it moves into this page's storage at once and the cookie is dropped.
+// (orch_relay_page): session.js (the first script) moves it into this page's storage and drops the cookie.
 (() => {
   const KEY = 'orch_page_secret';
   let me = null, door = null, kind = null;
@@ -81,14 +81,6 @@
       onToken: () => showLogin(notice, true),
     }), 'account');
     return true;
-  }
-
-  // back from the relay: the page key the server left in a short cookie moves into this page's storage
-  function relayKey() {
-    const m = /(?:^|;\s*)orch_relay_page=([A-Za-z0-9_-]{20,100})/.exec(document.cookie || '');
-    if (!m) return;
-    keep(m[1]);
-    document.cookie = 'orch_relay_page=; Path=/; Max-Age=0; SameSite=Strict' + (location.protocol === 'https:' ? '; Secure' : '');
   }
 
   // right after a sign-in with a recovery code: a new authenticator (the old one is lost), new recovery codes
@@ -211,6 +203,5 @@
     showSetup(setup[1]);
     return;
   }
-  relayKey();
   load();
 })();

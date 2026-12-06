@@ -20,7 +20,8 @@ The door is pinned by the owner (`orch relay signin on|off`, off by default): wh
 screen shows only "Sign in with <relay>" and never falls back to the password door when the relay is down.
 
 Files in the key folder of the guarded orch home (0600, written under keys.lock, atomic replace):
-- `relay-signin.json`: `{on, pin: {key, iss, at} | null}`. `orch relay connect` clears the pin.
+- `relay-signin.json`: `{on, pin: {key, iss, at} | null}`. `orch relay connect` clears the pin and turns the
+  door off (a person turns it on again for the new relay).
 - `relay-signin-flows.json`: the open flows (`state` sha256, verifier, nonce, browser value sha256, origin,
   relay origin, created), at most FLOW_LIFE old, at most MAX_FLOWS.
 Nothing here logs a code, verifier, nonce or browser value.
@@ -70,6 +71,7 @@ KEY_CHANGED = (
 )
 BAD_HANDOVER = "The relay's answer could not be checked, so orch refused this sign-in. Try again."
 NO_RIGHT = "The relay did not give you a right to this workspace. Ask your relay admin."
+BAD_NAME = "Your relay name has characters this workspace cannot show. Ask your relay admin to rename you."
 
 
 class Unreachable(Refused):
@@ -191,6 +193,9 @@ def turn_on(root: Path) -> dict:
         data = _read(d, SETTINGS)
         data["on"] = True
         _write(d, SETTINGS, data)
+    from orch import dashlogin
+
+    dashlogin.end_door(root, "password")  # the door is pinned to the relay: no password session stays open
     return status(root)
 
 
@@ -228,19 +233,27 @@ def status(root: Path) -> dict:
     }
 
 
-def forget_pin(root: Path) -> None:
-    """`orch relay connect` (again): the next exchange pins the key of the relay connected now."""
+def forget_pin(root: Path) -> bool:
+    """`orch relay connect` (again): the door turns off and every relay session ends (an agent may run
+    connect, so a new relay never inherits the owner's "on"); the next exchange pins the key of the relay
+    connected now, after a person turned the door on again. Returns True when the door was on."""
     try:
         d = _dir(root, create=False)
     except (Refused, OSError):
-        return
+        return False
+    was_on = False
     # a pin that could not be cleared stays: sign-in then refuses (KEY_CHANGED) and never lets a new key in
     with contextlib.suppress(Refused, OSError), orch_home._key_lock(d):
         data = _read(d, SETTINGS)
-        if data.get("pin") is None:
-            return
-        data["pin"] = None
-        _write(d, SETTINGS, data)
+        was_on = data.get("on") is True
+        if data.get("pin") is not None or was_on:
+            data["pin"], data["on"] = None, False
+            _write(d, SETTINGS, data)
+            _write(d, FLOWS, {"flows": []})
+    from orch import dashlogin
+
+    dashlogin.end_door(root, "relay")
+    return was_on
 
 
 # ---- start and finish -------------------------------------------------------------------------------
@@ -422,7 +435,7 @@ def _verify(key: bytes, data: bytes, seal: bytes) -> bool:
 
 
 def _check_ticket(t, flow: dict, workspace: str) -> dict:
-    """The fields of the hand-over (contract: v, iss, aud, sub, name, right, nonce, iat, exp)."""
+    """The fields of the hand-over (contract: v, iss, aud, sub, name, right, nonce, iat, exp, gen)."""
     if not isinstance(t, dict) or t.get("v") != 1:
         raise Refused(BAD_HANDOVER)
     if t.get("iss") != flow.get("iss") or t.get("aud") != workspace:
@@ -438,18 +451,37 @@ def _check_ticket(t, flow: dict, workspace: str) -> dict:
     sub = t.get("sub")
     if not isinstance(sub, str) or not _PERSON_RE.fullmatch(sub):
         raise Refused(BAD_HANDOVER)
+    gen = t.get("gen")
+    if not _is_gen(gen):
+        raise Refused(BAD_HANDOVER)
     if t.get("right") not in RIGHTS:
         raise Refused(NO_RIGHT)
-    return {"id": sub, "name": _clean_name(t.get("name")), "right": t["right"], "iss": flow["iss"]}
+    return {
+        "id": sub,
+        "name": _clean_name(t.get("name")),
+        "right": t["right"],
+        "iss": flow["iss"],
+        "gen": gen,
+    }
+
+
+def _is_gen(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
 
 
 def _clean_name(value) -> str:
+    """The relay name as it is: one this workspace would have to change to show is refused, never cleaned."""
     from orch import whoami
 
+    if not isinstance(value, str):
+        raise Refused(BAD_HANDOVER)
     try:
-        return whoami.clean_name(value)
+        clean = whoami.clean_name(value)
     except whoami.BadName:
-        raise Refused(BAD_HANDOVER) from None
+        raise Refused(BAD_NAME) from None
+    if clean != value:
+        raise Refused(BAD_NAME)
+    return clean
 
 
 def name_taken(root: Path, name: str) -> bool:
@@ -484,9 +516,9 @@ _CHECKING_LOCK = threading.Lock()
 
 def recheck(root: Path, s: dict) -> str:
     """Ask the relay about the person of the relay session `s` (last good check CHECK_EVERY or more ago).
-    Returns "ok" (checked now: name and right updated), "end" (removed, no right, renamed onto someone here,
-    another relay: the session is ended) or "offline" (no answer: the session keeps its last check). One
-    request per session at a time; the others use the last check."""
+    Returns "ok" (checked now: name and right updated), "end" (removed, no right, a Reset at the relay (a
+    higher `gen`), renamed onto someone here, another relay: the session is ended) or "offline" (no answer:
+    the session keeps its last check). One request per session at a time; the others use the last check."""
     sid = str(s.get("sid") or "")
     with _CHECKING_LOCK:
         if sid in _CHECKING:
@@ -535,6 +567,12 @@ def _recheck(root: Path, s: dict) -> str:
         return "offline"  # an answer orch cannot read: like no answer
     p = people[pid]
     if not isinstance(p, dict) or p.get("right") not in RIGHTS:
+        dashlogin.end_session(root, s.get("sid"))
+        _diag("relay_signin.ended", person=pid)
+        return "end"
+    if not _is_gen(p.get("gen")):
+        return "offline"  # an answer orch cannot read: like no answer
+    if not _is_gen(s.get("gen")) or p["gen"] > s["gen"]:  # a Reset at the relay signs the person out
         dashlogin.end_session(root, s.get("sid"))
         _diag("relay_signin.ended", person=pid)
         return "end"

@@ -5,7 +5,8 @@
 //! Every POST must come from the relay's own public origin (`Origin`). The step after the password (or after the
 //! outside account) is bound to the browser that did it: a random value in an HttpOnly cookie, its hash kept with
 //! the flow. Pages are plain HTML on the master styles (`/app/app.css`), no inline script or style, never cached,
-//! never framed, no referrer.
+//! never framed. The referrer goes only to the relay itself (`same-origin`): with `no-referrer` Chromium sends
+//! `Origin: null` on the form POSTs and the Origin check above refuses every one.
 use crate::api::parse_body;
 use crate::error::*;
 use crate::signin::{self as si, Flow};
@@ -35,7 +36,7 @@ pub fn router() -> Router<AppState> {
         .route("/signin/setup.js", get(setup_js))
         .route("/signin/setup/start", post(setup_start))
         .route("/signin/setup/finish", post(setup_finish))
-        .route("/signin/setup/with/:provider", get(link_begin))
+        .route("/signin/setup/with/:provider", post(link_begin))
         .route("/signin/oidc/back", get(oidc_back))
         .route("/signin/:flow", get(flow_page))
         .route("/signin/:flow/password", post(password_step))
@@ -76,7 +77,7 @@ fn secure(mut r: Response, form_to: Option<&str>, cookie: Option<String>) -> Res
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     h.insert(
         header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
+        HeaderValue::from_static("same-origin"),
     );
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     h.insert(
@@ -352,8 +353,9 @@ async fn password_step(
     let f = form(&body);
     let typed = f.get("name").cloned().unwrap_or_default();
     let pw = f.get("password").cloned().unwrap_or_default();
-    // read what the check needs, then let go of the database while argon2 runs
-    let (person, hash, key, blocked) = {
+    // read what the check needs and count the try before it is checked (parallel tries cannot pass the
+    // limits), then let go of the database while argon2 runs
+    let (person, hash, reserved) = {
         let c = app.db.lock().unwrap();
         let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
             return ended();
@@ -379,8 +381,18 @@ async fn password_step(
             .flatten()
         });
         let key = si::person_key(person.as_deref(), &typed);
-        let blocked = si::person_blocked(&c, &key);
-        (person, hash, key, blocked)
+        if si::person_blocked(&c, &key) {
+            return start_page(
+                &app,
+                &c,
+                &fl,
+                &typed,
+                Some(WAIT),
+                StatusCode::TOO_MANY_REQUESTS,
+            );
+        }
+        let reserved = (si::reserve(&c, &key), si::reserve(&c, &si::addr_key(&addr)));
+        (person, hash, reserved)
     };
     // same work for every answer: one argon2 check (against a dummy hash for an unknown name)
     // a password longer than any that can be set never matches (still the same work)
@@ -391,19 +403,8 @@ async fn password_step(
     let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
         return ended();
     };
-    if blocked {
-        return start_page(
-            &app,
-            &c,
-            &fl,
-            &typed,
-            Some(WAIT),
-            StatusCode::TOO_MANY_REQUESTS,
-        );
-    }
     let (true, Some(p)) = (ok, person) else {
-        si::fail(&c, &key);
-        si::fail(&c, &si::addr_key(&addr));
+        // the reserved rows stay: they are this wrong try
         return start_page(
             &app,
             &c,
@@ -413,7 +414,9 @@ async fn password_step(
             StatusCode::UNAUTHORIZED,
         );
     };
-    si::clear_failures(&c, &key);
+    // a right password: the try it reserved does not count
+    si::unreserve(&c, reserved.0);
+    si::unreserve(&c, reserved.1);
     let (set, hash) = new_binding();
     let n = c
         .execute(
@@ -542,17 +545,20 @@ async fn oidc_begin(
     }
 }
 
+/// After setup, the setup page asks (POST, same origin) where to send the browser to link an outside account:
+/// `{url}` of the provider. A POST, so another site cannot start it.
 async fn link_begin(
     State(app): State<AppState>,
     Path(provider): Path<String>,
     h: HeaderMap,
 ) -> Response {
+    if !same_origin(&app, &h) {
+        return api_err(forbidden("Open the setup link again."));
+    }
     let Some(p) = oidc::provider(&app.cfg, &provider) else {
-        return message(
-            StatusCode::NOT_FOUND,
-            "This way to sign in is not here",
-            "You are set up. Sign in with your name and password.",
-        );
+        return api_err(not_found(
+            "This way to sign in is not here. You are set up: sign in with your name and password.",
+        ));
     };
     let person: Option<String> = cookie(&h).and_then(|v| {
         let c = app.db.lock().unwrap();
@@ -564,17 +570,22 @@ async fn link_begin(
         .ok()
     });
     let (Some(person), Some(v)) = (person, cookie(&h)) else {
-        return message(
-            StatusCode::FORBIDDEN,
-            "This step has ended",
-            "To add an outside account, ask your relay admin for a new setup link.",
-        );
+        return api_err(forbidden(
+            "This step has ended. To add an outside account, ask your relay admin for a new setup link.",
+        ));
     };
     match oidc::begin(&app, &p, "link", &person, &token_hash(&v)).await {
-        Ok(url) => see_other(&url, None, None),
+        Ok(url) => json_secure(StatusCode::OK, json!({ "url": url }), None),
         Err(e) => {
             tracing::warn!("link with {}: {e}", p.id);
-            provider_trouble(&p.name)
+            api_err(ApiError {
+                status: StatusCode::BAD_GATEWAY,
+                code: "provider_trouble",
+                message: format!(
+                    "{} could not be reached or refused it. Try again later, or sign in with your name and password.",
+                    p.name
+                ),
+            })
         }
     }
 }
@@ -876,8 +887,8 @@ async fn setup_finish(
             }
         }
     };
-    let hash = match tokio::task::spawn_blocking(move || si::hash_password(&pw)).await {
-        Ok(Ok(h)) => h,
+    let hash = match si::argon_blocking(move || si::hash_password(&pw)).await {
+        Some(Ok(h)) => h,
         _ => return api_err(internal("password hash")),
     };
     let codes = si::new_recovery_codes();

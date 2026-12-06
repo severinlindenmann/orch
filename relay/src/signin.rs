@@ -80,6 +80,12 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     // The address the relay may send people back to (admin "Dashboard address"), and the person a phone belongs to.
     let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_url TEXT", []);
     let _ = c.execute("ALTER TABLE phones ADD COLUMN person_id TEXT", []);
+    // The person's generation: raised by every admin Reset, carried in the ticket and the check, so a Reset signs
+    // the person out of every workspace.
+    let _ = c.execute(
+        "ALTER TABLE people ADD COLUMN gen INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
     Ok(())
 }
 
@@ -124,10 +130,11 @@ pub fn ticket_text(
     nonce: &str,
     iat: i64,
     amr: &[String],
+    gen: i64,
 ) -> String {
     let s = |x: &str| serde_json::to_string(x).unwrap();
     format!(
-        "{{\"v\":1,\"iss\":{},\"aud\":{},\"sub\":{},\"name\":{},\"right\":{},\"nonce\":{},\"iat\":{},\"exp\":{},\"amr\":{}}}",
+        "{{\"v\":1,\"iss\":{},\"aud\":{},\"sub\":{},\"name\":{},\"right\":{},\"nonce\":{},\"iat\":{},\"exp\":{},\"amr\":{},\"gen\":{}}}",
         s(iss),
         s(aud),
         s(sub),
@@ -136,7 +143,8 @@ pub fn ticket_text(
         s(nonce),
         iat,
         iat + CODE_SECS,
-        serde_json::to_string(amr).unwrap()
+        serde_json::to_string(amr).unwrap(),
+        gen
     )
 }
 
@@ -226,11 +234,17 @@ pub fn norm_name(s: &str) -> String {
     s.trim().nfc().collect()
 }
 
+/// The longest person name; names use only what workspaces accept, so a relay name is the workspace name.
+pub const MAX_NAME: usize = 40;
+
 fn valid_name(s: &str) -> Res<String> {
     let n = norm_name(s);
     let len = n.chars().count();
-    if len == 0 || len > 80 || n.chars().any(char::is_control) {
-        return Err(invalid("Give the person a name (up to 80 characters)."));
+    let ok_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | ' ' | '-');
+    if len == 0 || len > MAX_NAME || !n.chars().all(ok_char) {
+        return Err(invalid(
+            "Use up to 40 letters A-Z, digits, spaces and . _ @ - for the name.",
+        ));
     }
     Ok(n)
 }
@@ -298,6 +312,23 @@ pub fn fail(c: &Connection, k: &str) {
         "INSERT INTO signin_failures(k,at) VALUES(?1,?2)",
         params![k, now()],
     );
+}
+
+/// Counts one try before it is checked (the caller holds the database): the row's id, to take back when the
+/// try was right.
+pub fn reserve(c: &Connection, k: &str) -> Option<i64> {
+    c.execute(
+        "INSERT INTO signin_failures(k,at) VALUES(?1,?2)",
+        params![k, now()],
+    )
+    .ok()
+    .map(|_| c.last_insert_rowid())
+}
+
+pub fn unreserve(c: &Connection, row: Option<i64>) {
+    if let Some(r) = row {
+        let _ = c.execute("DELETE FROM signin_failures WHERE rowid=?1", [r]);
+    }
 }
 
 pub fn clear_failures(c: &Connection, k: &str) {
@@ -405,6 +436,17 @@ fn dummy_hash() -> &'static str {
     H.get_or_init(|| hash_password(&rand_token("", 24)).expect("argon2"))
 }
 
+/// Password hashing at once is bounded (argon2 takes memory per check).
+static ARGON: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+/// Runs `f` (an argon2 hash or check) off the async threads, at most four at once.
+pub async fn argon_blocking<R: Send + 'static>(
+    f: impl FnOnce() -> R + Send + 'static,
+) -> Option<R> {
+    let _permit = ARGON.acquire().await.ok()?;
+    tokio::task::spawn_blocking(f).await.ok()
+}
+
 pub fn verify_password(hash: Option<&str>, pw: &str) -> bool {
     use argon2::password_hash::{PasswordHash, PasswordVerifier};
     let (h, real) = match hash {
@@ -421,7 +463,7 @@ pub fn verify_password(hash: Option<&str>, pw: &str) -> bool {
 }
 
 pub async fn verify_password_async(hash: Option<String>, pw: String) -> bool {
-    tokio::task::spawn_blocking(move || verify_password(hash.as_deref(), &pw))
+    argon_blocking(move || verify_password(hash.as_deref(), &pw))
         .await
         .unwrap_or(false)
 }
@@ -673,9 +715,10 @@ async fn exchange(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res
     let Some(right) = right_of(&c, &person, &ws)? else {
         return Err(invalid_grant());
     };
-    let name: String = c.query_row("SELECT name FROM people WHERE id=?1", [&person], |r| {
-        r.get(0)
-    })?;
+    let (name, gen): (String, i64) =
+        c.query_row("SELECT name,gen FROM people WHERE id=?1", [&person], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
     let amr: Vec<String> = serde_json::from_str(&amr).unwrap_or_default();
     let text = ticket_text(
         &app.cfg.public_url,
@@ -686,6 +729,7 @@ async fn exchange(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res
         &nonce,
         t,
         &amr,
+        gen,
     );
     let sk = handover_key(&app.key);
     let sig = sk.sign(text.as_bytes());
@@ -720,16 +764,19 @@ async fn check(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Js
                 "Each entry of `people` must be a person id (rp_…).",
             ));
         };
-        let row: Option<(String, String)> = c
+        let row: Option<(String, String, i64)> = c
             .query_row(
-                "SELECT p.name, r.access FROM people p JOIN person_rights r ON r.person=p.id WHERE p.id=?1 AND r.workspace=?2",
+                "SELECT p.name, r.access, p.gen FROM people p JOIN person_rights r ON r.person=p.id WHERE p.id=?1 AND r.workspace=?2",
                 params![id, ws],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
         out.insert(
             id.to_string(),
-            row.map_or(Value::Null, |(n, r)| json!({"name": n, "right": r})),
+            row.map_or(
+                Value::Null,
+                |(n, r, g)| json!({"name": n, "right": r, "gen": g}),
+            ),
         );
     }
     Ok(Json(json!({ "people": out })))
@@ -937,7 +984,7 @@ async fn reset_person(
     person_json(&c, &id)?;
     let tx = c.transaction()?;
     tx.execute(
-        "UPDATE people SET pw_hash=NULL, totp=NULL, totp_pending=NULL, totp_step=0, link_hash=NULL, link_exp=NULL WHERE id=?1",
+        "UPDATE people SET pw_hash=NULL, totp=NULL, totp_pending=NULL, totp_step=0, link_hash=NULL, link_exp=NULL, gen=gen+1 WHERE id=?1",
         [&id],
     )?;
     tx.execute("DELETE FROM person_recovery WHERE person=?1", [&id])?;
@@ -1126,6 +1173,7 @@ pub fn new_totp_secret() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::response::IntoResponse;
 
     #[test]
     fn totp_matches_the_rfc_6238_vectors() {
@@ -1201,11 +1249,35 @@ mod tests {
             "n",
             100,
             &["pwd".into(), "otp".into()],
+            3,
         );
         assert_eq!(
             t,
-            r#"{"v":1,"iss":"https://relay.test","aud":"ws_a","sub":"rp_b","name":"Anna \"A\"","right":"owner","nonce":"n","iat":100,"exp":160,"amr":["pwd","otp"]}"#
+            r#"{"v":1,"iss":"https://relay.test","aud":"ws_a","sub":"rp_b","name":"Anna \"A\"","right":"owner","nonce":"n","iat":100,"exp":160,"amr":["pwd","otp"],"gen":3}"#
         );
+    }
+
+    #[test]
+    fn names_use_only_what_workspaces_accept() {
+        assert_eq!(valid_name("  Anna B.  ").unwrap(), "Anna B.");
+        assert!(valid_name("anna_b-2@team").is_ok());
+        assert!(valid_name(&"a".repeat(40)).is_ok());
+        for bad in [
+            "",
+            "   ",
+            &"a".repeat(41),
+            "Jürg",
+            "Anna<b>",
+            "a/b",
+            "a\tb",
+            "名前",
+        ] {
+            assert_eq!(
+                valid_name(bad).unwrap_err().into_response().status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

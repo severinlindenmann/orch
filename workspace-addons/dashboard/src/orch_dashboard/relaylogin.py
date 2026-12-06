@@ -29,7 +29,7 @@ START = "/signin/relay/start"
 BACK = "/signin/relay/back"
 FLOW_COOKIE = "orch_relay_flow"
 PAGE_COOKIE = (
-    "orch_relay_page"  # the page key, read once by login.js (not HttpOnly: the page script keeps it)
+    "orch_relay_page"  # the page key, read once by session.js (not HttpOnly: the page script keeps it)
 )
 PAGE_COOKIE_LIFE = 120
 

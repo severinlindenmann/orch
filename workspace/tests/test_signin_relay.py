@@ -31,7 +31,7 @@ class FakeRelay:
     def __init__(self):
         self.sk = Ed25519PrivateKey.generate()
         self.flows, self.codes = {}, {}
-        self.people = {"rp_anna1": {"name": "Anna", "right": "member"}}
+        self.people = {"rp_anna1": {"name": "Anna", "right": "member", "gen": 0}}
         self.down = False
         self.ticket_edit = (
             None  # a function that changes the hand-over before it is sealed (tests of the checks)
@@ -74,7 +74,7 @@ class FakeRelay:
             p = self.people[pid]
             now = int(time.time())
             t = {"v": 1, "iss": RELAY, "aud": WS, "sub": pid, "name": p["name"], "right": p["right"]}
-            t.update(nonce=flow["nonce"], iat=now, exp=now + 60, amr=["pwd", "otp"])
+            t.update(nonce=flow["nonce"], iat=now, exp=now + 60, amr=["pwd", "otp"], gen=p.get("gen", 0))
             if self.ticket_edit:
                 t = self.ticket_edit(t)
             text = json.dumps(t, separators=(",", ":"))
@@ -151,7 +151,14 @@ def test_happy_path_signs_in_and_pins_the_key(tws):
     assert flow["return_to"] == ORIGIN + "/signin/relay/back"
     code, state = fake(tws).sign_in(url)
     p = signin_relay.finish(tws, code, state, binding, host="dash.example.org")
-    assert p == {"id": "rp_anna1", "name": "Anna", "right": "member", "iss": RELAY, "origin": ORIGIN}
+    assert p == {
+        "id": "rp_anna1",
+        "name": "Anna",
+        "right": "member",
+        "iss": RELAY,
+        "gen": 0,
+        "origin": ORIGIN,
+    }
     assert signin_relay.status(tws)["key_pinned"]
     # nothing secret of the flow is left on disk; the browser value only ever as its hash
     d = home_mod.key_dir(tws, create=False)
@@ -218,8 +225,24 @@ def test_pending_flows_are_capped(tws):
         lambda t: {**t, "iat": int(time.time()) + 300, "exp": int(time.time()) + 360},
         lambda t: {**t, "v": 2},
         lambda t: {**t, "sub": "p_123"},
+        lambda t: {k: v for k, v in t.items() if k != "gen"},
+        lambda t: {**t, "gen": -1},
+        lambda t: {**t, "gen": True},
+        lambda t: {**t, "gen": "3"},
     ],
-    ids=["nonce", "aud", "iss", "exp", "iat-future", "version", "sub"],
+    ids=[
+        "nonce",
+        "aud",
+        "iss",
+        "exp",
+        "iat-future",
+        "version",
+        "sub",
+        "no-gen",
+        "gen-neg",
+        "gen-bool",
+        "gen-str",
+    ],
 )
 def test_a_wrong_handover_field_is_refused(tws, edit):
     fake(tws).ticket_edit = edit
@@ -269,7 +292,68 @@ def test_another_key_after_the_pin_is_refused_and_connect_clears_the_pin(tws, mo
     with contextlib.suppress(Exception):  # the rest of connect (keys, refresh) is not what is tested here
         relay.connect(tws, RELAY, WS, "orn_x")
     assert not signin_relay.status(tws)["key_pinned"]
+    signin_relay.turn_on(tws)  # connect turned the door off: a person turns it on again
     assert _sign_in(tws)["id"] == "rp_anna1"
+
+
+def test_connect_turns_the_door_off_ends_relay_sessions_and_says_the_next_step(tws, monkeypatch):
+    """An agent may run `orch relay connect`: a new relay never inherits the owner's "on" (review finding)."""
+    from orch import relay, signkey
+
+    s = _session(tws)
+    monkeypatch.setattr(net, "connect_service", lambda *a, **k: {"name": "Pilatus"})
+    monkeypatch.setattr(relay, "refresh", lambda root: "")
+    monkeypatch.setattr(signkey, "register", lambda root: (_ for _ in ()).throw(Refused("offline")))
+    _, line = relay.connect(tws, RELAY, WS, "orn_x")
+    assert "Sign in with the relay is now off" in line and "orch relay signin on" in line
+    assert not signin_relay.door_on(tws) and not signin_relay.status(tws)["key_pinned"]
+    assert dashlogin.session(tws, s["cookie"], s["page"]) is None
+    with pytest.raises(Refused, match="does not sign in through the relay"):
+        signin_relay.start(tws, ORIGIN)
+    # connecting again while the door is off says nothing about sign-in
+    _, line = relay.connect(tws, RELAY, WS, "orn_x")
+    assert "Sign in with the relay" not in line
+
+
+def test_turning_on_ends_every_password_session(tws):
+    d = home_mod.key_dir(tws, create=False)
+    signin_relay.turn_off(tws)
+    dashlogin.open_password_session(tws, "p_anna", "Safari on Mac", gen=0)
+    rel = dashlogin.open_relay_session(tws, {"id": "rp_x1234", "name": "X", "right": "member", "gen": 0})
+    assert rel is not None
+    doors = lambda: [r["door"] for r in dashlogin._load(d, dashlogin._SESSIONS, "sessions")]  # noqa: E731
+    assert "password" in doors()
+    signin_relay.turn_on(tws)
+    assert "password" not in doors()
+
+
+@pytest.mark.parametrize("name", [" Anna", "Anna ", "Anna  B", "Anna<b>", "A" * 41, ""])
+def test_a_name_this_workspace_would_change_is_refused(tws, name):
+    fake(tws).people["rp_anna1"]["name"] = name
+    with pytest.raises(Refused, match="cannot show. Ask your relay admin to rename you"):
+        _sign_in(tws)
+    assert dashlogin.list_sessions(tws) == []
+
+
+def test_a_reset_at_the_relay_ends_the_session(tws):
+    s = _session(tws)
+    _age(tws, s["sid"], signin_relay.CHECK_EVERY + 1)
+    assert dashlogin.session(tws, s["cookie"], s["page"])  # the same gen: kept
+    _age(tws, s["sid"], signin_relay.CHECK_EVERY + 1)
+    fake(tws).people["rp_anna1"]["gen"] = 1  # the admin pressed Reset
+    assert dashlogin.session(tws, s["cookie"], s["page"]) is None
+    assert dashlogin.list_sessions(tws) == []
+    assert _sign_in(tws)["gen"] == 1  # signing in again takes the new gen
+
+
+def test_a_check_answer_without_gen_counts_as_no_answer(tws):
+    s = _session(tws)
+    _age(tws, s["sid"], signin_relay.CHECK_EVERY + 1)
+    del fake(tws).people["rp_anna1"]["gen"]
+    d = home_mod.key_dir(tws, create=False)
+    row = next(r for r in dashlogin._load(d, dashlogin._SESSIONS, "sessions") if r["sid"] == s["sid"])
+    assert row["gen"] == 0
+    assert signin_relay.recheck(tws, row) == "offline"  # kept on its last good check, never let longer
 
 
 def test_name_of_a_password_person_is_refused_unless_owner(tws, monkeypatch):
@@ -281,7 +365,7 @@ def test_name_of_a_password_person_is_refused_unless_owner(tws, monkeypatch):
 
 
 def test_owner_name_at_this_computer_is_refused_unless_owner(tws):
-    fake(tws).people["rp_sev01"] = {"name": " SEVERIN ", "right": "member"}
+    fake(tws).people["rp_sev01"] = {"name": "SEVERIN", "right": "member", "gen": 0}
     with pytest.raises(Refused, match="already has someone called SEVERIN"):
         _sign_in(tws, pid="rp_sev01")
     fake(tws).people["rp_sev01"]["right"] = "owner"

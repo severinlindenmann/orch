@@ -17,6 +17,13 @@
     return v;
   }
   const gone = () => show('bad');
+  // linking an outside account: a POST from this page (another site cannot start it), then off to the provider
+  async function link(id, b) {
+    const e = $('[data-link-error]');
+    b.disabled = true; e.hidden = true;
+    try { const v = await call('/signin/setup/with/' + encodeURIComponent(id), {}); location.assign(v.url) }
+    catch (err) { e.textContent = err.message; e.hidden = false; b.disabled = false }
+  }
   let password = '', codes = [];
   if (!token) { gone(); return }
   call('/signin/setup/start', { token }).then(v => {
@@ -43,7 +50,7 @@
       password = ''; codes = v.recovery_codes || [];
       $('[data-codes]').replaceChildren(...codes.map(c => { const li = document.createElement('li'); li.textContent = c; return li }));
       const box = $('[data-providers]');
-      for (const p of v.providers || []) { const a = document.createElement('a'); a.className = 'btn outline'; a.href = '/signin/setup/with/' + encodeURIComponent(p.id); a.textContent = 'Also sign in with ' + p.name; box.append(a) }
+      for (const p of v.providers || []) { const a = document.createElement('button'); a.type = 'button'; a.className = 'btn outline'; a.textContent = 'Also sign in with ' + p.name; a.addEventListener('click', () => link(p.id, a)); box.append(a) }
       box.hidden = !(v.providers || []).length;
       show('codes');
     } catch (err) { if (err.status === 410) gone(); else say(f, err.message) }

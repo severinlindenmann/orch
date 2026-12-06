@@ -84,6 +84,15 @@
     if (!spend(false)) return;
     if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
   });
+  // Back from Sign in with the relay (ORCH-3033): the server left this page's key in a short cookie. It moves into
+  // this page's storage here, before any other script fetches, so the first requests (the sign-in chip's state too)
+  // already carry it; the cookie is dropped at once.
+  (function relayKey() {
+    var m = /(?:^|;\s*)orch_relay_page=([A-Za-z0-9_-]{20,100})/.exec(document.cookie || "");
+    if (!m) return;
+    try { localStorage.setItem(KEY, m[1]); sessionStorage.removeItem(KEY); } catch (e) { /* no storage: watch-only */ }
+    document.cookie = "orch_relay_page=; Path=/; Max-Age=0; SameSite=Strict" + (location.protocol === "https:" ? "; Secure" : "");
+  })();
   spend(true);
   // A refused sign-in link: the login screen says the link no longer works and how to get in (ask for a new link,
   // or log in with a token), and the page goes on as a browser that is not signed in (ORCH-1851). Without the login

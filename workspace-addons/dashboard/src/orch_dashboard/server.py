@@ -1079,11 +1079,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if (
             path == "/api/session-state"
         ):  # this browser: signed in, view only, or started by a helper (no secrets)
+            # a browser that may act is signed in, however the dashboard was started (a token, password or relay
+            # sign-in acts without the start's page session, ORCH-3033); the rest is view only, or a helper's page
             session = getattr(self, "session", None)
-            if session is None or not session.active:
+            if self._can_act():
+                st = "signed-in"
+            elif session is None or not session.active:
                 st = "helper"
             else:
-                st = "signed-in" if self._can_act() else "view-only"
+                st = "view-only"
             return self._send(
                 200, json.dumps({"state": st}).encode(), "application/json", {"Cache-Control": "no-store"}
             )

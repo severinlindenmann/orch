@@ -467,7 +467,7 @@ async fn full_sign_in_with_password_and_code() {
     let r = page_get(&t, &format!("/signin/{}", f.flow), None).await;
     assert_eq!(r.status(), 200);
     assert_eq!(r.headers()["cache-control"], "no-store");
-    assert_eq!(r.headers()["referrer-policy"], "no-referrer");
+    assert_eq!(r.headers()["referrer-policy"], "same-origin");
     assert_eq!(r.headers()["x-frame-options"], "DENY");
     assert!(r.headers()["content-security-policy"]
         .to_str()
@@ -622,7 +622,7 @@ async fn full_sign_in_with_password_and_code() {
     assert_eq!(
         ticket,
         format!(
-            r#"{{"v":1,"iss":"https://relay.test","aud":"{}","sub":"{}","name":"Anna","right":"owner","nonce":"{nonce}","iat":{iat},"exp":{},"amr":["pwd","otp"]}}"#,
+            r#"{{"v":1,"iss":"https://relay.test","aud":"{}","sub":"{}","name":"Anna","right":"owner","nonce":"{nonce}","iat":{iat},"exp":{},"amr":["pwd","otp"],"gen":0}}"#,
             w.id,
             anna.id,
             iat + 60
@@ -899,9 +899,12 @@ async fn check_says_null_after_a_removed_right_or_person() {
     assert_eq!(s, 200, "{v}");
     assert_eq!(
         v["people"][&anna.id],
-        json!({"name": "Anna", "right": "owner"})
+        json!({"name": "Anna", "right": "owner", "gen": 0})
     );
-    assert_eq!(v["people"][&bid], json!({"name": "Ben", "right": "member"}));
+    assert_eq!(
+        v["people"][&bid],
+        json!({"name": "Ben", "right": "member", "gen": 0})
+    );
     assert_eq!(v["people"]["rp_0000000000000000"], Value::Null);
     // the right on this workspace goes
     let (s, _) = t
@@ -1284,11 +1287,38 @@ async fn via_provider(
     cookie: &str,
 ) -> reqwest::Response {
     assert_eq!(relay_redirect.status(), 303);
-    let to_idp = location(relay_redirect);
-    let r = http().get(&to_idp).send().await.unwrap();
+    via_provider_url(t, &location(relay_redirect), cookie).await
+}
+
+/// The provider → relay part of the round, from the provider address the relay gave.
+async fn via_provider_url(t: &T, to_idp: &str, cookie: &str) -> reqwest::Response {
+    let r = http().get(to_idp).send().await.unwrap();
     assert!(r.status().is_redirection());
     let back = location(&r).replacen(ORIGIN, &t.base, 1);
     page_get(t, &back.replacen(&t.base, "", 1), Some(cookie)).await
+}
+
+/// The setup page's POST that starts linking an outside account.
+async fn link_start(t: &T, cookie: Option<&str>, origin: Option<&str>) -> reqwest::Response {
+    let mut r = http()
+        .post(format!("{}/signin/setup/with/test", t.base))
+        .json(&json!({}));
+    if let Some(o) = origin {
+        r = r.header("Origin", o);
+    }
+    if let Some(c) = cookie {
+        r = r.header("Cookie", c);
+    }
+    r.send().await.unwrap()
+}
+
+/// The provider address the relay answers for linking.
+async fn link_url(t: &T, cookie: &str) -> String {
+    let r = link_start(t, Some(cookie), Some(ORIGIN)).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    let v: Value = r.json().await.unwrap();
+    v["url"].as_str().unwrap().to_string()
 }
 
 #[tokio::test]
@@ -1309,13 +1339,27 @@ async fn outside_account_link_during_setup_then_sign_in() {
         json!([{"id": "test", "name": "Test Login", "issuer": idp.issuer, "second_factor": false}])
     );
 
-    // linking needs the setup browser
+    // linking needs the setup browser, a POST from the relay's own page
+    assert_eq!(link_start(&t, None, Some(ORIGIN)).await.status(), 403);
     assert_eq!(
-        page_get(&t, "/signin/setup/with/test", None).await.status(),
+        page_get(&t, "/signin/setup/with/test", Some(&anna.link_cookie))
+            .await
+            .status(),
+        405,
+        "no GET: another site cannot start it with a link"
+    );
+    assert_eq!(
+        link_start(&t, Some(&anna.link_cookie), None).await.status(),
         403
     );
-    let r = page_get(&t, "/signin/setup/with/test", Some(&anna.link_cookie)).await;
-    let done = via_provider(&t, &r, &anna.link_cookie).await;
+    assert_eq!(
+        link_start(&t, Some(&anna.link_cookie), Some("https://evil.example"))
+            .await
+            .status(),
+        403
+    );
+    let to_idp = link_url(&t, &anna.link_cookie).await;
+    let done = via_provider_url(&t, &to_idp, &anna.link_cookie).await;
     assert_eq!(done.status(), 200);
     assert!(done
         .text()
@@ -1402,8 +1446,13 @@ async fn outside_account_refusals() {
     providers_file(&t, &idp.issuer, true);
     let w = t.add_ws("Studio").await;
     let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
-    let r = page_get(&t, "/signin/setup/with/test", Some(&anna.link_cookie)).await;
-    assert_eq!(via_provider(&t, &r, &anna.link_cookie).await.status(), 200);
+    let to_idp = link_url(&t, &anna.link_cookie).await;
+    assert_eq!(
+        via_provider_url(&t, &to_idp, &anna.link_cookie)
+            .await
+            .status(),
+        200
+    );
 
     let attempt = |sub: &'static str, wrong_nonce: bool, aud: Option<&'static str>| {
         let (t, idp, w) = (&t, idp.clone(), &w);
@@ -1478,4 +1527,203 @@ async fn deleting_a_workspace_removes_its_rights_flows_and_codes() {
         )
         .unwrap();
     assert_eq!(n, 1);
+}
+
+/// Security review (ORCH-3033): wrong codes sent at once still count one by one (the code step holds the
+/// database for its whole check), so parallel guesses never get past the five-per-person limit.
+#[tokio::test]
+async fn parallel_wrong_codes_stay_within_the_limit() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let p = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let f = start_flow(&t, &w).await;
+    let ck = password(&t, &f, &p.name, PW).await;
+    let mut tasks = vec![];
+    for i in 0..20 {
+        let url = format!("{}/signin/{}/code", t.base, f.flow);
+        let ck = ck.clone();
+        tasks.push(tokio::spawn(async move {
+            let guess = format!("{:06}", (i * 7919) % 1_000_000);
+            http()
+                .post(url)
+                .form(&[("code", guess.as_str())])
+                .header("Origin", ORIGIN)
+                .header("Cookie", ck)
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16()
+        }));
+    }
+    let mut checked = 0;
+    for h in tasks {
+        let s = h.await.unwrap();
+        assert!(s == 401 || s == 429 || s == 303, "{s}");
+        if s == 401 {
+            checked += 1;
+        }
+    }
+    assert!(checked <= 5, "{checked} wrong codes were checked");
+}
+
+/// Live Chromium run (ORCH-3033): with `no-referrer` Chromium sends `Origin: null` on the form POSTs and the
+/// Origin check refuses them all. The pages send the referrer to the relay itself only.
+#[tokio::test]
+async fn sign_in_pages_keep_the_origin_header() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let f = start_flow(&t, &w).await;
+    for path in [format!("/signin/{}", f.flow), "/signin/setup".to_string()] {
+        let r = page_get(&t, &path, None).await;
+        assert_eq!(r.status(), 200, "{path}");
+        assert_eq!(r.headers()["referrer-policy"], "same-origin", "{path}");
+        let html = r.text().await.unwrap();
+        assert!(
+            html.contains(r#"<meta name="referrer" content="same-origin">"#)
+                && !html.contains("no-referrer"),
+            "{path}"
+        );
+    }
+}
+
+/// Security review (ORCH-3033): wrong passwords sent at once are counted before argon2 runs, so parallel
+/// guesses never get past the five-per-person limit.
+#[tokio::test]
+async fn parallel_wrong_passwords_stay_within_the_limit() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let p = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let f = start_flow(&t, &w).await;
+    let mut tasks = vec![];
+    for i in 0..40 {
+        let url = format!("{}/signin/{}/password", t.base, f.flow);
+        tasks.push(tokio::spawn(async move {
+            let guess = format!("wrong password {i}");
+            http()
+                .post(url)
+                .form(&[("name", "Anna"), ("password", guess.as_str())])
+                .header("Origin", ORIGIN)
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16()
+        }));
+    }
+    let (mut checked, mut waited) = (0, 0);
+    for h in tasks {
+        match h.await.unwrap() {
+            401 => checked += 1,
+            429 => waited += 1,
+            s => panic!("{s}"),
+        }
+    }
+    assert!(checked <= 5, "{checked} wrong passwords were checked");
+    assert_eq!(checked + waited, 40);
+    let stored: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM signin_failures WHERE k=?1",
+            [format!("p:{}", p.id)],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(stored <= 5, "{stored} failures stored");
+    assert_eq!(stored, checked);
+}
+
+/// Review (ORCH-3033): an admin Reset signs the person out of every workspace: the check answers a higher
+/// `gen` than the ticket the workspace holds.
+#[tokio::test]
+async fn check_after_a_reset_answers_a_higher_gen() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let (f, c) = sign_in(&t, &w, &anna).await;
+    let (s, v) = exchange(&t, &w, &c, &f.verifier).await;
+    assert_eq!(s, 200, "{v}");
+    let tv: Value = serde_json::from_str(v["ticket"].as_str().unwrap()).unwrap();
+    assert_eq!(tv["gen"], 0);
+    let check = || async {
+        t.call(
+            &w,
+            "POST",
+            "/v1/signin/check",
+            Some(json!({"people": [anna.id]})),
+        )
+        .await
+        .1["people"][&anna.id]
+            .clone()
+    };
+    assert_eq!(check().await["gen"], 0);
+    let (s, v) = t
+        .admin_json(
+            "POST",
+            &format!("/admin/api/people/{}/reset", anna.id),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        check().await,
+        json!({"name": "Anna", "right": "owner", "gen": 1})
+    );
+    // set up again: the new ticket carries the new gen
+    let token = v["setup_url"].as_str().unwrap().split('#').nth(1).unwrap();
+    let anna = setup(&t, &anna.id, "Anna", token).await;
+    let (f, c) = sign_in(&t, &w, &anna).await;
+    let (_, v) = exchange(&t, &w, &c, &f.verifier).await;
+    let tv: Value = serde_json::from_str(v["ticket"].as_str().unwrap()).unwrap();
+    assert_eq!(tv["gen"], 1);
+}
+
+/// Review (ORCH-3033): relay names are what workspaces accept (A-Z, digits, space, . _ @ -; 1 to 40), so a
+/// workspace shows the same name and never merges two people.
+#[tokio::test]
+async fn person_names_use_only_what_workspaces_accept() {
+    let t = start().await;
+    let (id, _) = add_person(&t, "Anna B.", json!({})).await;
+    for bad in [
+        "".to_string(),
+        "   ".into(),
+        "a".repeat(41),
+        "Jürg".into(),
+        "Anna<script>".into(),
+        "a/b".into(),
+    ] {
+        let (s, v) = t
+            .admin_json("POST", "/admin/api/people", Some(json!({"name": bad})))
+            .await;
+        assert_eq!(s, 422, "{bad:?}: {v}");
+        assert!(v["message"].as_str().unwrap().contains("40"), "{v}");
+        let (s, _) = t
+            .admin_json(
+                "PATCH",
+                &format!("/admin/api/people/{id}"),
+                Some(json!({"name": bad})),
+            )
+            .await;
+        assert_eq!(s, 422, "rename {bad:?}");
+    }
+    let (s, v) = t
+        .admin_json(
+            "PATCH",
+            &format!("/admin/api/people/{id}"),
+            Some(json!({"name": "  anna_b-2@team  "})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["name"], "anna_b-2@team");
+    let (s, _) = t
+        .admin_json(
+            "POST",
+            "/admin/api/people",
+            Some(json!({"name": "a".repeat(40)})),
+        )
+        .await;
+    assert_eq!(s, 201);
 }

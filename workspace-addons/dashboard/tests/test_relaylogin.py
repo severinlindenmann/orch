@@ -17,12 +17,13 @@ pytest.importorskip("orch")
 from orch import addons, dashlogin, net, signin, signin_relay, tickets
 from orch.errors import Refused
 
-from orch_dashboard import actions, data
+from orch_dashboard import actions, data, pwlogin
 from orch_dashboard.server import make_server
 
 HOST = "ws-orch.office.example"
 RELAY = "https://relay.example.org"
 WS = "ws_pilatus"
+SERVERS: dict = {}
 pytestmark = pytest.mark.real_signin  # the real sign-in rule for reads (conftest)
 
 
@@ -39,7 +40,7 @@ class FakeRelay:
 
     def __init__(self):
         self.flows, self.codes = {}, {}
-        self.people = {"rp_anna1": {"name": "Anna", "right": "member"}}
+        self.people = {"rp_anna1": {"name": "Anna", "right": "member", "gen": 0}}
         self.down = False
 
     def call_json(self, method, url, headers=None, body=None, timeout=120, redirects=True, retry=True):
@@ -61,7 +62,7 @@ class FakeRelay:
             now = int(time.time())
             p = self.people[pid]
             t = {"v": 1, "iss": RELAY, "aud": WS, "sub": pid, "name": p["name"], "right": p["right"]}
-            t.update(nonce=flow["nonce"], iat=now, exp=now + 60, amr=["pwd", "otp"])
+            t.update(nonce=flow["nonce"], iat=now, exp=now + 60, amr=["pwd", "otp"], gen=p.get("gen", 0))
             text = json.dumps(t, separators=(",", ":"))
             return 200, {"ticket": text, "sig": b64u(seal(self.KEY, text.encode())), "key": b64u(self.KEY)}
         if path == "/v1/signin/check":
@@ -105,6 +106,7 @@ def live(tmp_path, monkeypatch):
     monkeypatch.setattr(actions, "_run", no_child)
     monkeypatch.setattr(data, "_run", no_child)
     srv = make_server(root, 0, orch_bin=None)
+    SERVERS[srv.server_address[1]] = srv
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield root, srv.server_address[1], relay
     srv.shutdown()
@@ -232,7 +234,7 @@ def test_back_with_the_cookie_signs_in_and_always_goes_to_the_start_page(live):
     assert "orch_relay_flow" not in b.jar  # the flow cookie is gone
     page = next(c for c in b.set_cookies if c.startswith("orch_relay_page="))
     assert "HttpOnly" not in page and "SameSite=Strict" in page and "Max-Age=120" in page
-    # the page moves its key into its own storage (login.js); then the browser acts as the relay person
+    # the page moves its key into its own storage (session.js); then the browser acts as the relay person
     b.page = b.jar.pop("orch_relay_page")
     r, out = b.req("GET", "/session/me", origin=False)
     me = json.loads(out)
@@ -276,6 +278,58 @@ def test_password_sign_in_is_closed_while_the_relay_door_is_on(live):
     _on(root)
     r, out = Browser(port).req("POST", "/signin/password", {"name": "Anna", "password": "x" * 12})
     assert r.status == 403 and b"Sign in with relay.example.org" in out
+
+
+@pytest.mark.parametrize("path", pwlogin.ROUTES)
+def test_every_password_route_is_closed_while_the_relay_door_is_on(live, path):
+    """Also for a browser that passes the fence (here a relay person): no password route stays open."""
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    if path in pwlogin.SIGNED_IN:
+        code, state = relay.sign_in(_start(b))
+        b.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
+        b.page = b.jar.pop("orch_relay_page")
+    r, out = b.req("POST", path, {"link": "x" * 43, "name": "Anna", "password": "x" * 12})
+    assert r.status == 403
+    assert out == b"This workspace signs in with relay.example.org. Use Sign in with relay.example.org."
+
+
+def test_a_setup_link_made_before_the_relay_door_no_longer_works(live):
+    root, port, _ = live
+    link = signin.setup_link(root)
+    b = Browser(port)
+    r, out = b.req("POST", "/signin/link", {"link": link})
+    assert r.status == 200 and json.loads(out)["kind"] == "setup"
+    _on(root)
+    for path, body in (
+        ("/signin/link", {"link": link}),
+        ("/signin/setup", {"link": link, "name": "Mallory", "password": "a long pass phrase 42"}),
+        ("/signin/setup/finish", {"link": link, "code": "123456"}),
+    ):
+        r, out = b.req("POST", path, body)
+        assert r.status == 403 and b"Use Sign in with relay.example.org" in out, path
+    r, out = b.req("GET", "/signin/door", origin=False)
+    assert json.loads(out) == {"password": False, "relay": {"name": "relay.example.org"}}
+
+
+@pytest.mark.parametrize("right", ["owner", "member"])
+def test_a_relay_person_is_signed_in_on_the_sign_in_chip(live, right):
+    """The person block says "Signed in" for a relay person, like a password person (same path: _can_act), also on
+    a dashboard whose start has no page session (this server, like one a helper started: it said "View only")."""
+    assert SERVERS[live[1]].RequestHandlerClass.keywords["session"] is None
+    root, port, relay = live
+    relay.people["rp_anna1"]["right"] = right
+    _on(root)
+    b = Browser(port)
+    code, state = relay.sign_in(_start(b))
+    b.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
+    b.page = b.jar.pop("orch_relay_page")
+    r, out = b.req("GET", "/api/session-state")
+    assert r.status == 200 and json.loads(out) == {"state": "signed-in"}
+    b.page = None  # the cookie alone (no page key): view only
+    r, out = b.req("GET", "/api/session-state")
+    assert json.loads(out)["state"] in ("view-only", "helper")
 
 
 def test_unreachable_relay_is_said_in_one_line(live):

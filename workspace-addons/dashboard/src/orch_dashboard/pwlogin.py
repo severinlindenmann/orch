@@ -134,11 +134,11 @@ def post(h, path: str):
         return _text(h, 403, "This request was refused.")
     if not secure(h):
         return _text(h, 403, signin.NEEDS_HTTPS)
-    if path in ("/signin/password", "/signin/code"):
+    if path in ROUTES:
         from . import relaylogin
 
         relay = relaylogin.door(h)
-        if relay:  # ORCH-3033: the owner pinned the door through the relay; no fallback to the password door
+        if relay:  # ORCH-3033: the owner pinned the door through the relay; no password route stays open
             return _text(
                 h, 403, f"This workspace signs in with {relay['name']}. Use Sign in with {relay['name']}."
             )
