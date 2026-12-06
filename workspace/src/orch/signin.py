@@ -1,0 +1,829 @@
+"""Two-step sign-in on a network address (ORCH-3035, Login 2 of the login plan ORCH-3027, part 2.3).
+
+A person signs in to the dashboard from another device with their name, a password and the 6-digit code of an
+authenticator app (TOTP, RFC 6238: SHA-1, 6 digits, 30 s, one step either side). A lost authenticator is
+replaced with one of ten one-time recovery codes, or by a person who manages people (a reset link). After the
+second step the browser gets a session record of orch.dashlogin (door "password"): 30 days from its last use,
+at most 180, like every other sign-in.
+
+People: the first person comes from a setup link (`orch login --setup`, one use, 10 minutes), which exists only
+while nobody is set up yet. Everyone after that is invited from Settings > Sign-in by a person who manages
+people (one use, 24 hours). Every person has a fixed id; the name is a label.
+
+Storage, in the key folder of the guarded orch home (0600, written under keys.lock, atomic replace):
+- `signin-people.json`: per person `{id, name, admin, owner, pw, totp, totp_last, recovery, fails, created}`;
+  the open links (only the sha256 of a link); a short sign-in log (no secret in it).
+  - `pw`: scrypt (n=2^15, r=8, p=1, 16-byte random salt), the parameters kept per hash so they can be raised.
+  - `totp`: the authenticator secret, AES-GCM encrypted with `signin.key` (32 random bytes, its own file), so
+    the people file alone (a copy, a backup) does not give the codes away.
+  - `recovery`: HMAC-SHA256 of each unused code under the same key, never the code.
+  - `totp_last`: the last code step used: a code is accepted once (no replay).
+- Nothing here is ever logged: no password, code, link or secret goes to diag, stderr or the sign-in log.
+
+Limits: 5 wrong tries per person in 15 minutes, then a wait (a right password is refused too until then); 30
+wrong tries per address in an hour (kept in memory by the page server). Every compare is constant-time; an
+unknown name costs the same scrypt as a known one.
+
+The password door opens only over https or on this computer's own address (the page server checks the
+request; see orch_dashboard.pwlogin). Nothing here looks at where a request comes from.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import struct
+import threading
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+from orch import home as orch_home
+from orch.errors import Refused
+
+FILE = "signin-people.json"
+KEY_FILE = "signin.key"
+SCHEMA = "orch.signin/1"
+SETUP_LIFE = 600  # the first person's setup link and a reset link: 10 minutes, one use
+INVITE_LIFE = 86400  # an invite link: 24 hours, one use
+HALF_LIFE = 300  # between the password and the code: 5 minutes
+FRESH = 600  # a sign-in younger than this may change sign-in settings without another code (step-up)
+PW_MIN, PW_MAX = 12, 200
+SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**15, 8, 1
+STEP, DIGITS, WINDOW = 30, 6, 1
+RECOVERY_N = 10
+FAIL_MAX, FAIL_WINDOW = 5, 15 * 60
+ADDR_MAX, ADDR_WINDOW = 30, 3600
+MAX_PEOPLE = 50
+MAX_LINKS = 50
+LOG_KEEP = 200
+_LINK_RE = re.compile(r"[A-Za-z0-9_-]{32,64}")
+_PID_RE = re.compile(r"p_[a-f0-9]{12}")
+_CODE_RE = re.compile(r"\d{6}")
+_RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I
+# a short list of the most used long passwords (the length rule already stops the short ones)
+COMMON = frozenset(
+    """
+123456789012 1234567890123 12345678901234 123456789123 password1234 password12345 passwordpassword
+qwertyuiopas qwertyuiop12 qwertyuiop123 qwerty123456 1q2w3e4r5t6y 1qaz2wsx3edc abcdefghijkl abc123456789
+iloveyou1234 letmein12345 welcome12345 welcome123456 administrator admin1234567 changeme1234 trustno1trustno1
+111111111111 000000000000 123123123123 aaaaaaaaaaaa passw0rd1234 p@ssw0rd1234 football1234 baseball1234
+sunshine1234 princess1234 starwars1234 dragon123456 monkey123456 master123456 superman1234 batman123456
+correcthorsebatterystaple
+""".split()
+) | {"correct horse battery staple"}
+
+BAD_SIGNIN = "That name and password do not match. Check both and try again."
+BAD_CODE = "That code is not right. Use the newest code in your app."
+BAD_RECOVERY = "That recovery code does not work. Each code works once; try another one."
+BAD_LINK = "This setup link does not work any more. Ask for a new one."
+EXPIRED_STEP = "That took too long. Start again with your name and password."
+NEEDS_HTTPS = "Sign-in with a password only works over https. Open the https address of this dashboard."
+
+
+class TooMany(Refused):
+    """Too many wrong tries: `wait` seconds until the next try."""
+
+    def __init__(self, wait: int):
+        self.wait = max(1, int(wait))
+        mins = max(1, (self.wait + 59) // 60)
+        super().__init__(f"Too many wrong tries. Wait {mins} minute{'s' if mins != 1 else ''}, then try again.")
+
+
+# ---- small parts --------------------------------------------------------------------------------------
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+def _b64(b: bytes) -> str:
+    return base64.b64encode(b).decode("ascii")
+
+
+def _unb64(s) -> bytes:
+    return base64.b64decode(s.encode("ascii"), validate=True) if isinstance(s, str) else b""
+
+
+def _sha(v: str) -> str:
+    return hashlib.sha256(v.encode("utf-8")).hexdigest()
+
+
+def _dir(root: Path, create: bool) -> Path:
+    return orch_home.key_dir(root, create=create)
+
+
+def _empty() -> dict:
+    return {"schema": SCHEMA, "people": [], "links": [], "log": []}
+
+
+def _load(d: Path) -> dict:
+    """The people file, or an empty one when missing. A file that cannot be read is treated as empty for
+    reads (nobody signs in: fail closed); writers refuse instead (see _load_for_write)."""
+    try:
+        data = json.loads(orch_home._read_guarded(d / FILE).decode("utf-8"))
+    except FileNotFoundError:
+        return _empty()
+    except (Refused, OSError, ValueError):
+        return _empty()
+    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+        return _empty()
+    for k in ("people", "links", "log"):
+        if not isinstance(data.get(k), list):
+            data[k] = []
+        data[k] = [x for x in data[k] if isinstance(x, dict)]
+    return data
+
+
+def _load_for_write(d: Path) -> dict:
+    """Like _load, but a file that is there and cannot be read refuses (a write would drop every person)."""
+    p = d / FILE
+    if not p.exists():
+        return _empty()
+    try:
+        data = json.loads(orch_home._read_guarded(p).decode("utf-8"))
+    except (Refused, OSError, ValueError):
+        raise Refused("The sign-in file cannot be read. Run orch doctor.") from None
+    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+        raise Refused("The sign-in file has a format this orch does not know. Run orch update.")
+    return _load(d)
+
+
+def _save(d: Path, data: dict) -> None:
+    data["log"] = data.get("log", [])[-LOG_KEEP:]
+    orch_home._write_private(d / FILE, json.dumps(data, indent=1, sort_keys=True) + "\n")
+
+
+def _key(d: Path, create: bool) -> bytes | None:
+    """The 32-byte key that encrypts the authenticator secrets and keys the recovery code hashes."""
+    p = d / KEY_FILE
+    try:
+        raw = _unb64(orch_home._read_guarded(p).decode("ascii").strip())
+        if len(raw) == 32:
+            return raw
+    except FileNotFoundError:
+        pass
+    except (Refused, OSError, ValueError):
+        return None
+    if not create:
+        return None
+    if p.exists():  # there but broken: never replace it (every authenticator would stop working)
+        return None
+    key = secrets.token_bytes(32)
+    orch_home._write_private(p, _b64(key) + "\n")
+    return key
+
+
+def _seal(key: bytes, pid: str, secret: bytes) -> dict:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    nonce = secrets.token_bytes(12)
+    return {"nonce": _b64(nonce), "ct": _b64(AESGCM(key).encrypt(nonce, secret, b"orch-totp:" + pid.encode()))}
+
+
+def _open(key: bytes, pid: str, box) -> bytes | None:
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    if not isinstance(box, dict):
+        return None
+    try:
+        return AESGCM(key).decrypt(_unb64(box.get("nonce")), _unb64(box.get("ct")), b"orch-totp:" + pid.encode())
+    except (InvalidTag, ValueError, TypeError):
+        return None
+
+
+# ---- password -----------------------------------------------------------------------------------------
+
+
+def hash_password(password: str) -> dict:
+    salt = secrets.token_bytes(16)
+    n, r, p = SCRYPT_N, SCRYPT_R, SCRYPT_P
+    h = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, maxmem=128 * r * n * 2, dklen=32)
+    return {"alg": "scrypt", "n": n, "r": r, "p": p, "salt": _b64(salt), "hash": _b64(h)}
+
+
+_DUMMY: dict | None = None
+
+
+def check_password(stored, password: str) -> bool:
+    """Constant-time check of `password` against a stored scrypt hash. A missing or broken hash still costs one
+    scrypt (an unknown name takes as long as a known one)."""
+    global _DUMMY
+    ok_shape = (
+        isinstance(stored, dict)
+        and stored.get("alg") == "scrypt"
+        and all(isinstance(stored.get(k), int) for k in ("n", "r", "p"))
+        and 2**14 <= stored["n"] <= 2**20
+        and 1 <= stored["r"] <= 32
+        and 1 <= stored["p"] <= 16
+    )
+    if not ok_shape:
+        if _DUMMY is None:
+            _DUMMY = hash_password(secrets.token_urlsafe(16))
+        stored, real = _DUMMY, False
+    else:
+        real = True
+    try:
+        n, r, p = stored["n"], stored["r"], stored["p"]
+        got = hashlib.scrypt(
+            str(password).encode("utf-8")[:1024],
+            salt=_unb64(stored["salt"]),
+            n=n,
+            r=r,
+            p=p,
+            maxmem=128 * r * n * 2,
+            dklen=32,
+        )
+        want = _unb64(stored["hash"])
+    except (ValueError, TypeError, KeyError):
+        return False
+    return hmac.compare_digest(got, want) and real
+
+
+def password_problem(password, name: str = "") -> str | None:
+    """Why a new password cannot be used (one sentence), or None."""
+    if not isinstance(password, str) or len(password) < PW_MIN:
+        return f"Use at least {PW_MIN} characters."
+    if len(password) > PW_MAX:
+        return f"Use at most {PW_MAX} characters."
+    low = password.lower()
+    if low in COMMON or len(set(low)) < 4:
+        return "That password is too easy to guess. Try a few words that belong together only for you."
+    if name and len(name) >= 3 and name.lower() in low and len(low) - len(name) <= 8:
+        return "That password is too close to your name. Try a few other words."
+    return None
+
+
+# ---- authenticator (TOTP, RFC 6238) and recovery codes -------------------------------------------------
+
+
+def new_secret() -> bytes:
+    return secrets.token_bytes(20)
+
+
+def secret_text(secret: bytes) -> str:
+    """The key in base32 as an authenticator app takes it (no padding)."""
+    return base64.b32encode(secret).decode("ascii").rstrip("=")
+
+
+def code_at(secret: bytes, step: int) -> str:
+    mac = hmac.new(secret, struct.pack(">Q", step), hashlib.sha1).digest()
+    off = mac[-1] & 0x0F
+    val = (struct.unpack(">I", mac[off : off + 4])[0] & 0x7FFFFFFF) % (10**DIGITS)
+    return f"{val:0{DIGITS}d}"
+
+
+def _match_step(secret: bytes, code, last: int, now: float | None = None) -> int | None:
+    """The step of `code` within one step either side of now, newer than `last` (a code works once)."""
+    if not isinstance(code, str):
+        return None
+    code = re.sub(r"\s", "", code)
+    if not _CODE_RE.fullmatch(code):
+        return None
+    t = int((time.time() if now is None else now) // STEP)
+    hit = None
+    for step in range(t - WINDOW, t + WINDOW + 1):  # every step is checked (no early exit on a match)
+        if hmac.compare_digest(code_at(secret, step).encode(), code.encode()) and step > last:
+            hit = step if hit is None else hit
+    return hit
+
+
+def otpauth_uri(secret: bytes, name: str, workspace: str) -> str:
+    issuer = "orch"
+    label = quote(f"{issuer}:{name} ({workspace})" if workspace else f"{issuer}:{name}", safe="")
+    return f"otpauth://totp/{label}?secret={secret_text(secret)}&issuer={issuer}&algorithm=SHA1&digits={DIGITS}&period={STEP}"
+
+
+def _recovery_codes() -> list[str]:
+    out = []
+    for _ in range(RECOVERY_N):
+        raw = "".join(secrets.choice(_RECOVERY_ALPHABET) for _ in range(10))
+        out.append(f"{raw[:5]}-{raw[5:]}")
+    return out
+
+
+def _norm_recovery(code) -> str:
+    return re.sub(r"[^A-Z0-9]", "", code.upper()) if isinstance(code, str) else ""
+
+
+def _recovery_hash(key: bytes, pid: str, code: str) -> str:
+    return hmac.new(key, f"orch-recovery:{pid}:{_norm_recovery(code)}".encode(), hashlib.sha256).hexdigest()
+
+
+# ---- people -------------------------------------------------------------------------------------------
+
+
+def _clean_name(value) -> str:
+    from orch import whoami
+
+    try:
+        return whoami.clean_name(value)
+    except whoami.BadName as e:
+        raise Refused(str(e)) from None
+
+
+def _person(data: dict, pid) -> dict | None:
+    return next((p for p in data["people"] if p.get("id") == pid), None) if isinstance(pid, str) else None
+
+
+def _by_name(data: dict, name: str) -> dict | None:
+    key = name.strip().lower() if isinstance(name, str) else ""
+    return next((p for p in data["people"] if str(p.get("name", "")).lower() == key), None) if key else None
+
+
+def _public(p: dict, data: dict | None = None) -> dict:
+    return {
+        "id": p.get("id"),
+        "name": p.get("name"),
+        "admin": bool(p.get("admin")),
+        "owner": bool(p.get("owner")),
+        "created": p.get("created"),
+        "recovery_left": len(p.get("recovery") or []),
+        "ready": isinstance(p.get("totp"), dict),
+    }
+
+
+def _log(data: dict, what: str, pid: str | None, device: str = "", by: str | None = None) -> None:
+    entry = {"at": _now(), "what": what, "person": pid}
+    if device:
+        entry["device"] = str(device)[:60]
+    if by:
+        entry["by"] = by
+    data["log"].append(entry)
+    with contextlib.suppress(Exception):
+        from orch import diag
+
+        diag.log("signin." + what, "info", person=pid or "", by=by or "")
+
+
+def people(root: Path) -> list[dict]:
+    """Everyone who can sign in with a password here (no secret in it), first set up first."""
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        return []
+    data = _load(d)
+    return [_public(p) for p in sorted(data["people"], key=lambda p: p.get("created") or 0)]
+
+
+def person(root: Path, pid) -> dict | None:
+    """One person (public fields) while they can still sign in, else None."""
+    if not isinstance(pid, str) or not _PID_RE.fullmatch(pid):
+        return None
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        return None
+    p = _person(_load(d), pid)
+    return _public(p) if p and isinstance(p.get("totp"), dict) else None
+
+
+def has_people(root: Path) -> bool:
+    return any(p.get("ready") for p in people(root))
+
+
+def log(root: Path, limit: int = 50) -> list[dict]:
+    """The newest sign-in events (sign-in, wrong tries, recovery, resets): no secret in them."""
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        return []
+    return list(reversed(_load(d)["log"][-limit:]))
+
+
+# ---- links: the first person's setup, invites, resets ---------------------------------------------------
+
+
+def _new_link(data: dict, kind: str, life: int, **extra) -> str:
+    now = _now()
+    data["links"] = [x for x in data["links"] if (x.get("expires") or 0) > now][-(MAX_LINKS - 1) :]
+    token = secrets.token_urlsafe(32)
+    data["links"].append({"sha256": _sha(token), "kind": kind, "expires": now + life, "created": now, **extra})
+    return token
+
+
+def _link(data: dict, token) -> dict | None:
+    if not isinstance(token, str) or not _LINK_RE.fullmatch(token):
+        return None
+    digest, now, hit = _sha(token), _now(), None
+    for x in data["links"]:
+        if hmac.compare_digest(str(x.get("sha256", "")).encode(), digest.encode()) and (x.get("expires") or 0) > now:
+            hit = x
+    if hit and hit.get("kind") == "setup" and any(isinstance(p.get("totp"), dict) for p in data["people"]):
+        return None  # the first person's link dies once anyone is set up
+    return hit
+
+
+def setup_link(root: Path) -> str:
+    """A setup link for the first person (one use, SETUP_LIFE). Only while nobody is set up, and only a person:
+    refused under an agent tool. Returns the link token (shown once, never stored)."""
+    from orch import pagelaunch, tickets
+
+    if tickets.agent_tool() is not None and not pagelaunch.is_test_workspace(root):
+        raise Refused("Only a person can set up sign-in. Run orch login --setup in your own terminal.")
+    d = _dir(root, create=True)
+    with orch_home._key_lock(d):
+        data = _load_for_write(d)
+        if any(isinstance(p.get("totp"), dict) for p in data["people"]):
+            raise Refused(
+                "Someone is set up already. New people come by invite: Settings > Sign-in > Invite someone."
+            )
+        _key(d, create=True)
+        data["links"] = [x for x in data["links"] if x.get("kind") != "setup"]  # a new link ends the old one
+        token = _new_link(data, "setup", SETUP_LIFE)
+        _save(d, data)
+    return token
+
+
+def link_info(root: Path, token) -> dict | None:
+    """What a setup, invite or reset link is for: `{kind, name, expires}`, or None when it does not work."""
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        return None
+    x = _link(_load(d), token)
+    if not x:
+        return None
+    return {"kind": x.get("kind"), "name": x.get("name") or "", "expires": x.get("expires")}
+
+
+def setup_begin(root: Path, token, name, password, workspace: str = "") -> dict:
+    """Step 1 of a setup link: name and password checked, a new authenticator secret made (kept, encrypted, in
+    the link until step 2). Returns `{otpauth, key, name}`; the key is shown to the person once, here."""
+    d = _dir(root, create=False)
+    with orch_home._key_lock(d):
+        data = _load_for_write(d)
+        x = _link(data, token)
+        if not x:
+            raise Refused(BAD_LINK)
+        if x.get("kind") == "reset":
+            target = _person(data, x.get("person"))
+            if not target:
+                raise Refused(BAD_LINK)
+            name = target["name"]
+        else:
+            name = _clean_name(name)
+            other = _by_name(data, name)
+            if other is not None:
+                raise Refused("Someone here already signs in with that name. Pick another one.")
+        why = password_problem(password, name)
+        if why:
+            raise Refused(why)
+        key = _key(d, create=True)
+        if key is None:
+            raise Refused("The sign-in key cannot be read. Run orch doctor.")
+        pid = x.get("person") or x.setdefault("pid", "p_" + secrets.token_hex(6))
+        secret = new_secret()
+        x["pending"] = {"name": name, "pw": hash_password(password), "totp": _seal(key, pid, secret)}
+        _save(d, data)
+    return {"otpauth": otpauth_uri(secret, name, workspace), "key": secret_text(secret), "name": name}
+
+
+def setup_finish(root: Path, token, code, device: str = "") -> dict:
+    """Step 2 of a setup link: the first code from the new authenticator. The person is set up (or, for a
+    reset link, their password and authenticator replaced and every session of theirs ended); the link is
+    spent. Returns `{person, recovery}` with the ten recovery codes, shown once."""
+    d = _dir(root, create=False)
+    with orch_home._key_lock(d):
+        data = _load_for_write(d)
+        x = _link(data, token)
+        pend = x.get("pending") if x else None
+        if not x or not isinstance(pend, dict):
+            raise Refused(BAD_LINK)
+        key = _key(d, create=False)
+        pid = x.get("person") or x.get("pid")
+        secret = _open(key, pid, pend.get("totp")) if key and isinstance(pid, str) else None
+        if secret is None:
+            raise Refused(BAD_LINK)
+        step = _match_step(secret, code, -1)
+        if step is None:
+            raise Refused(BAD_CODE)
+        codes = _recovery_codes()
+        kind = x.get("kind")
+        if kind == "reset":
+            p = _person(data, pid)
+            if p is None:
+                raise Refused(BAD_LINK)
+        else:
+            if kind == "setup" and any(isinstance(q.get("totp"), dict) for q in data["people"]):
+                raise Refused(BAD_LINK)
+            if _by_name(data, pend["name"]) is not None:
+                raise Refused("Someone here already signs in with that name. Pick another one.")
+            if len(data["people"]) >= MAX_PEOPLE:
+                raise Refused(f"There are already {MAX_PEOPLE} people here. Remove one first.")
+            p = {"id": pid, "name": pend["name"], "created": _now(), "admin": kind == "setup" or bool(x.get("admin"))}
+            p["owner"] = kind == "setup"
+            data["people"].append(p)
+        p.update(
+            pw=pend["pw"],
+            totp=pend["totp"],
+            totp_last=step,
+            recovery=[_recovery_hash(key, pid, c) for c in codes],
+            fails=[],
+        )
+        data["links"] = [y for y in data["links"] if y is not x]
+        _log(data, "reset_done" if kind == "reset" else "set_up", pid, device)
+        _save(d, data)
+    if kind == "reset":
+        _end_sessions(root, pid)
+    return {"person": _public(p), "recovery": codes}
+
+
+# ---- the two steps --------------------------------------------------------------------------------------
+
+_HALF: dict[str, tuple[str, float]] = {}  # half-done sign-ins of this page server: token -> (person id, until)
+_ADDR: dict[str, list[float]] = {}  # wrong tries per address (this page server)
+_MEM = threading.Lock()
+
+
+def _addr_check(addr: str) -> None:
+    now = time.monotonic()
+    with _MEM:
+        tries = [t for t in _ADDR.get(addr, []) if now - t < ADDR_WINDOW]
+        _ADDR[addr] = tries
+        if len(tries) >= ADDR_MAX:
+            raise TooMany(int(ADDR_WINDOW - (now - tries[0])))
+
+
+def _addr_fail(addr: str) -> None:
+    with _MEM:
+        _ADDR.setdefault(addr, []).append(time.monotonic())
+        if len(_ADDR) > 5000:  # keep memory bounded
+            for k in list(_ADDR)[:1000]:
+                _ADDR.pop(k, None)
+
+
+def _person_wait(p: dict, now: int) -> int:
+    fails = [t for t in p.get("fails") or [] if isinstance(t, int) and now - t < FAIL_WINDOW]
+    p["fails"] = fails
+    return (fails[0] + FAIL_WINDOW - now) if len(fails) >= FAIL_MAX else 0
+
+
+def _fail(d: Path, pid: str | None, addr: str, what: str) -> None:
+    _addr_fail(addr)
+    with orch_home._key_lock(d):
+        data = _load_for_write(d)
+        p = _person(data, pid)
+        if p is not None:
+            p.setdefault("fails", []).append(_now())
+        _log(data, what, pid)
+        _save(d, data)
+
+
+def password_step(root: Path, name, password, addr: str = "") -> str:
+    """Step 1 of 2: the name and password. Returns a short-lived token for step 2 (in memory, HALF_LIFE)."""
+    _addr_check(addr)
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        raise Refused(BAD_SIGNIN) from None
+    data = _load(d)
+    p = _by_name(data, name) if isinstance(name, str) else None
+    ready = p is not None and isinstance(p.get("totp"), dict)
+    if ready:
+        wait = _person_wait(p, _now())
+        if wait:
+            check_password(None, "x")  # the same time as a real check
+            raise TooMany(wait)
+    ok = check_password(p.get("pw") if ready else None, password if isinstance(password, str) else "")
+    if not (ok and ready):
+        _fail(d, p.get("id") if p else None, addr, "wrong_password")
+        raise Refused(BAD_SIGNIN)
+    half = secrets.token_urlsafe(32)
+    now = time.monotonic()
+    with _MEM:
+        for k in [k for k, v in _HALF.items() if v[1] < now]:
+            _HALF.pop(k, None)
+        if len(_HALF) > 1000:
+            _HALF.clear()
+        _HALF[half] = (p["id"], now + HALF_LIFE)
+    return half
+
+
+def _take_half(half) -> str | None:
+    if not isinstance(half, str):
+        return None
+    with _MEM:
+        v = _HALF.get(half)
+        if not v or v[1] < time.monotonic():
+            _HALF.pop(half, None)
+            return None
+        return v[0]
+
+
+def code_step(root: Path, half, code=None, recovery=None, addr: str = "", device: str = "") -> dict:
+    """Step 2 of 2: the authenticator code (or one recovery code). Returns `{person, recovery_left, recovered}`;
+    the half token is spent. The caller then opens the session (orch.dashlogin.open_password_session)."""
+    _addr_check(addr)
+    pid = _take_half(half)
+    if pid is None:
+        raise Refused(EXPIRED_STEP)
+    d = _dir(root, create=False)
+    with orch_home._key_lock(d):
+        data = _load_for_write(d)
+        p = _person(data, pid)
+        if p is None or not isinstance(p.get("totp"), dict):
+            raise Refused(EXPIRED_STEP)
+        wait = _person_wait(p, _now())
+        if wait:
+            raise TooMany(wait)
+        key = _key(d, create=False)
+        ok, recovered = False, False
+        if recovery is not None:
+            want = _recovery_hash(key, pid, recovery) if key and _norm_recovery(recovery) else ""
+            left = []
+            for h in p.get("recovery") or []:
+                if want and hmac.compare_digest(str(h).encode(), want.encode()) and not ok:
+                    ok = True
+                    continue
+                left.append(h)
+            if ok:
+                p["recovery"] = left
+                recovered = True
+        else:
+            secret = _open(key, pid, p.get("totp")) if key else None
+            step = _match_step(secret, code, int(p.get("totp_last") or -1)) if secret else None
+            if step is not None:
+                p["totp_last"] = step
+                ok = True
+        if ok:
+            with _MEM:
+                _HALF.pop(half, None)
+            p["fails"] = []
+            _log(data, "signed_in_recovery" if recovered else "signed_in", pid, device)
+            _save(d, data)
+            return {"person": _public(p), "recovery_left": len(p.get("recovery") or []), "recovered": recovered}
+    _fail(d, pid, addr, "wrong_recovery" if recovery is not None else "wrong_code")
+    raise Refused(BAD_RECOVERY if recovery is not None else BAD_CODE)
+
+
+# ---- changes by a signed-in person ----------------------------------------------------------------------
+
+
+def verify_code(root: Path, pid: str, code, addr: str = "") -> bool:
+    """A fresh authenticator code of `pid` (step-up for a change). Wrong codes count like at the sign-in."""
+    _addr_check(addr)
+    d = _dir(root, create=False)
+    with orch_home._key_lock(d):
+        data = _load_for_write(d)
+        p = _person(data, pid)
+        if p is None:
+            return False
+        wait = _person_wait(p, _now())
+        if wait:
+            raise TooMany(wait)
+        key = _key(d, create=False)
+        secret = _open(key, pid, p.get("totp")) if key else None
+        step = _match_step(secret, code, int(p.get("totp_last") or -1)) if secret else None
+        if step is not None:
+            p["totp_last"] = step
+            _save(d, data)
+            return True
+    _fail(d, pid, addr, "wrong_code")
+    return False
+
+
+def authenticator_begin(root: Path, pid: str, workspace: str = "") -> dict:
+    """A new authenticator for the signed-in person `pid` (after a recovery sign-in, or a new phone): a new
+    secret kept pending until authenticator_finish. The caller checked the step-up. Returns `{otpauth, key}`."""
+    d = _dir(root, create=False)
+    with orch_home._key_lock(d):
+        data = _load_for_write(d)
+        p = _person(data, pid)
+        key = _key(d, create=True)
+        if p is None or key is None:
+            raise Refused("You are not signed in with a password here.")
+        secret = new_secret()
+        p["totp_pending"] = {**_seal(key, pid, secret), "until": _now() + SETUP_LIFE}
+        _save(d, data)
+    return {"otpauth": otpauth_uri(secret, p["name"], workspace), "key": secret_text(secret), "name": p["name"]}
+
+
+def authenticator_finish(root: Path, pid: str, code, keep_sid: str | None = None, device: str = "") -> list[str]:
+    """The first code from the new authenticator: it replaces the old one, ten new recovery codes are made (the
+    old ones stop working), and every other session of this person ends. Returns the new recovery codes."""
+    d = _dir(root, create=False)
+    with orch_home._key_lock(d):
+        data = _load_for_write(d)
+        p = _person(data, pid)
+        key = _key(d, create=False)
+        pend = p.get("totp_pending") if p else None
+        if not p or not key or not isinstance(pend, dict) or (pend.get("until") or 0) < _now():
+            raise Refused("That took too long. Start the new authenticator again.")
+        secret = _open(key, pid, pend)
+        step = _match_step(secret, code, -1) if secret else None
+        if step is None:
+            raise Refused(BAD_CODE)
+        codes = _recovery_codes()
+        p.pop("totp_pending", None)
+        p.update(
+            totp={"nonce": pend["nonce"], "ct": pend["ct"]},
+            totp_last=step,
+            recovery=[_recovery_hash(key, pid, c) for c in codes],
+        )
+        _log(data, "new_authenticator", pid, device)
+        _save(d, data)
+    _end_sessions(root, pid, keep=keep_sid)
+    return codes
+
+
+def new_recovery_codes(root: Path, pid: str) -> list[str]:
+    """Ten new recovery codes for `pid` (the old ones stop working). The caller checked the step-up."""
+    d = _dir(root, create=False)
+    with orch_home._key_lock(d):
+        data = _load_for_write(d)
+        p = _person(data, pid)
+        key = _key(d, create=False)
+        if p is None or key is None:
+            raise Refused("You are not signed in with a password here.")
+        codes = _recovery_codes()
+        p["recovery"] = [_recovery_hash(key, pid, c) for c in codes]
+        _log(data, "new_recovery_codes", pid)
+        _save(d, data)
+    return codes
+
+
+def _admin(data: dict, pid) -> dict:
+    p = _person(data, pid)
+    if p is None or not p.get("admin"):
+        raise Refused("Only a person who manages people can do this.")
+    return p
+
+
+def invite(root: Path, by: str, name, admin: bool = False) -> str:
+    """An invite link (one use, INVITE_LIFE) for a new person, made by `by`, who manages people. The caller
+    checked the step-up. Returns the link token (shown once)."""
+    d = _dir(root, create=False)
+    with orch_home._key_lock(d):
+        data = _load_for_write(d)
+        _admin(data, by)
+        name = _clean_name(name)
+        if _by_name(data, name) is not None:
+            raise Refused("Someone here already signs in with that name. Pick another one.")
+        if len(data["people"]) >= MAX_PEOPLE:
+            raise Refused(f"There are already {MAX_PEOPLE} people here. Remove one first.")
+        token = _new_link(data, "invite", INVITE_LIFE, name=name, admin=bool(admin), by=by)
+        _log(data, "invited", None, by=by)
+        _save(d, data)
+    return token
+
+
+def reset(root: Path, by: str, pid: str) -> str:
+    """A person who manages people resets `pid`'s sign-in: their authenticator and recovery codes stop working,
+    every session of theirs ends, and a reset link (one use, SETUP_LIFE) lets them choose a new password and
+    authenticator. Logged for everyone who manages people to see (Settings > Sign-in). Returns the link."""
+    d = _dir(root, create=False)
+    with orch_home._key_lock(d):
+        data = _load_for_write(d)
+        _admin(data, by)
+        p = _person(data, pid)
+        if p is None:
+            raise Refused("That person is not here any more.")
+        p.pop("totp", None)
+        p.pop("totp_pending", None)
+        p["recovery"] = []
+        data["links"] = [x for x in data["links"] if x.get("person") != pid]
+        token = _new_link(data, "reset", SETUP_LIFE, person=pid, name=p["name"], by=by)
+        _log(data, "reset", pid, by=by)
+        _save(d, data)
+    _end_sessions(root, pid)
+    return token
+
+
+def remove(root: Path, by: str, pid: str) -> None:
+    """A person who manages people removes `pid` (never the owner, never themselves): every session of theirs
+    ends."""
+    d = _dir(root, create=False)
+    with orch_home._key_lock(d):
+        data = _load_for_write(d)
+        _admin(data, by)
+        p = _person(data, pid)
+        if p is None:
+            raise Refused("That person is not here any more.")
+        if p.get("owner") or pid == by:
+            raise Refused("The owner and you yourself cannot be removed here.")
+        data["people"] = [q for q in data["people"] if q is not p]
+        data["links"] = [x for x in data["links"] if x.get("person") != pid]
+        _log(data, "removed", pid, by=by)
+        _save(d, data)
+    _end_sessions(root, pid)
+
+
+def _end_sessions(root: Path, pid: str, keep: str | None = None) -> None:
+    from orch import dashlogin
+
+    with contextlib.suppress(Exception):
+        dashlogin.end_person(root, pid, keep=keep)
+
+
+def reset_memory() -> None:
+    """Forget the in-memory half sign-ins and address tries (tests)."""
+    with _MEM:
+        _HALF.clear()
+        _ADDR.clear()

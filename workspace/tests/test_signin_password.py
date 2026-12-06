@@ -1,0 +1,258 @@
+"""ORCH-3035 (Login 2): two-step sign-in on a network address: setup link for the first person, name + password
+then the authenticator code (TOTP), one-time recovery codes, invites and resets by a person who manages people,
+limits on wrong tries, and nothing secret on disk in the clear or in the log."""
+
+import json
+import time
+
+import pytest
+
+from orch import dashlogin, signin
+from orch import home as home_mod
+from orch.errors import Refused
+
+PW = "blue kettle on a quiet hill"
+
+
+@pytest.fixture
+def tws(tmp_path, monkeypatch):
+    from orch import addons, tickets
+
+    acct = tmp_path / "acct"
+    ws = acct / ".orch-test" / "ws"
+    (ws / ".orch").mkdir(parents=True)
+    (acct / ".orch-test" / "home").mkdir()
+    monkeypatch.setattr(addons, "real_home", lambda: acct)
+    monkeypatch.setenv("ORCH_HOME", str(acct / ".orch-test" / "home"))
+    monkeypatch.setattr(home_mod, "install_kind", lambda: "test")
+    for k in ("ORCH_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    monkeypatch.setattr(tickets, "_helper_tool", lambda: None)
+    monkeypatch.setattr(signin, "SCRYPT_N", 2**14)  # the lowest the checker takes: fast tests
+    signin.reset_memory()
+    yield ws
+    signin.reset_memory()
+
+
+def _code(key_text: str, offset: int = 0) -> str:
+    import base64
+
+    secret = base64.b32decode(key_text + "=" * (-len(key_text) % 8))
+    return signin.code_at(secret, int(time.time() // signin.STEP) + offset)
+
+
+def _set_up(ws, name="Anna", pw=PW, link=None):
+    link = link or signin.setup_link(ws)
+    got = signin.setup_begin(ws, link, name, pw, workspace="ws")
+    done = signin.setup_finish(ws, link, _code(got["key"]), device="Safari on Mac")
+    return done["person"], got["key"], done["recovery"]
+
+
+def _sign_in(ws, name="Anna", pw=PW, key=None, recovery=None, offset=0, addr="a"):
+    half = signin.password_step(ws, name, pw, addr=addr)
+    if recovery is not None:
+        return signin.code_step(ws, half, recovery=recovery, addr=addr)
+    return signin.code_step(ws, half, code=_code(key, offset), addr=addr)
+
+
+def test_rfc6238_vector():
+    # RFC 6238 appendix B, SHA-1, T = 59 s -> 94287082 (8 digits); 6 digits = the last six
+    secret = b"12345678901234567890"
+    assert signin.code_at(secret, 59 // 30) == "287082"
+    assert signin.code_at(secret, 1111111109 // 30) == "081804"
+
+
+def test_first_person_sets_up_and_signs_in_with_both_steps(tws):
+    p, key, codes = _set_up(tws)
+    assert p["name"] == "Anna" and p["admin"] and p["owner"] and len(codes) == 10
+    assert signin.has_people(tws)
+    # the code just used at setup cannot be used again (replay): the next step's code works
+    with pytest.raises(Refused):
+        _sign_in(tws, key=key)
+    signin.reset_memory()
+    got = _sign_in(tws, key=key, offset=1)
+    assert got["person"]["id"] == p["id"] and not got["recovered"]
+    s = dashlogin.open_password_session(tws, p["id"], "Firefox on Linux")
+    rows = dashlogin.list_sessions(tws)
+    assert rows[0]["door"] == "password" and rows[0]["person"] == p["id"]
+    # the session lasts 30 days from its last use (Login 1's record)
+    assert s["expires"] - int(time.time()) == dashlogin.IDLE_DAYS * 86400
+    cookie = {"Cookie": f"{dashlogin.cookie_name(tws)}={s['cookie']}", "X-Orch-Page": s["page"]}
+    assert dashlogin.from_headers(tws, cookie)["sid"] == s["sid"]
+
+
+def test_setup_link_only_before_the_first_person_and_once(tws):
+    link = signin.setup_link(tws)
+    second = signin.setup_link(tws)  # a new link ends the old one
+    with pytest.raises(Refused):
+        signin.setup_begin(tws, link, "Anna", PW)
+    _set_up(tws, link=second)
+    with pytest.raises(Refused, match="invite"):
+        signin.setup_link(tws)
+    with pytest.raises(Refused):
+        signin.setup_begin(tws, second, "Ben", PW)  # spent
+
+
+def test_setup_link_refused_to_an_agent(tws, monkeypatch):
+    from orch import pagelaunch, tickets
+
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    monkeypatch.setattr(pagelaunch, "is_test_workspace", lambda root: False)
+    with pytest.raises(Refused, match="Only a person"):
+        signin.setup_link(tws)
+
+
+def test_setup_link_expires(tws, monkeypatch):
+    link = signin.setup_link(tws)
+    later = int(time.time()) + signin.SETUP_LIFE + 1
+    monkeypatch.setattr(signin, "_now", lambda: later)
+    assert signin.link_info(tws, link) is None
+
+
+def test_password_rules(tws):
+    link = signin.setup_link(tws)
+    for bad in ("short", "password1234", "aaaaaaaaaaaaaaaa", "Anna12345678"):
+        with pytest.raises(Refused):
+            signin.setup_begin(tws, link, "Anna", bad)
+
+
+def test_wrong_code_at_setup_keeps_the_link(tws):
+    link = signin.setup_link(tws)
+    got = signin.setup_begin(tws, link, "Anna", PW)
+    bad = "000000" if _code(got["key"]) != "000000" else "111111"
+    with pytest.raises(Refused, match="code"):
+        signin.setup_finish(tws, link, bad)
+    signin.setup_finish(tws, link, _code(got["key"]))
+
+
+def test_wrong_password_and_unknown_name_same_answer(tws):
+    _set_up(tws)
+    with pytest.raises(Refused) as a:
+        signin.password_step(tws, "Anna", "not the password at all")
+    with pytest.raises(Refused) as b:
+        signin.password_step(tws, "Nobody", "not the password at all")
+    assert str(a.value) == str(b.value) == signin.BAD_SIGNIN
+
+
+def test_name_ignores_case(tws):
+    _, key, _ = _set_up(tws)
+    assert _sign_in(tws, name="anna", key=key, offset=1)["person"]["name"] == "Anna"
+
+
+def test_recovery_code_works_once_then_new_authenticator(tws):
+    p, key, codes = _set_up(tws)
+    got = _sign_in(tws, recovery=codes[0].lower().replace("-", " "))
+    assert got["recovered"] and got["recovery_left"] == 9
+    with pytest.raises(Refused, match="recovery"):
+        _sign_in(tws, recovery=codes[0])
+    # a new authenticator replaces the old one; ten new codes; the old codes stop working
+    old = dashlogin.open_password_session(tws, p["id"])
+    keep = dashlogin.open_password_session(tws, p["id"])
+    new = signin.authenticator_begin(tws, p["id"])
+    fresh = signin.authenticator_finish(tws, p["id"], _code(new["key"]), keep_sid=keep["sid"])
+    assert len(fresh) == 10 and not set(fresh) & set(codes)
+    assert {r["sid"] for r in dashlogin.list_sessions(tws)} == {keep["sid"]}, old
+    signin.reset_memory()
+    with pytest.raises(Refused):
+        _sign_in(tws, recovery=codes[1])
+    signin.reset_memory()
+    assert _sign_in(tws, key=new["key"], offset=1)["person"]["id"] == p["id"]
+
+
+def test_five_wrong_tries_lock_the_person_for_a_while(tws, monkeypatch):
+    _, key, _ = _set_up(tws)
+    for _ in range(signin.FAIL_MAX):
+        with pytest.raises(Refused):
+            signin.password_step(tws, "Anna", "wrong password here", addr=f"x{_}")
+    with pytest.raises(signin.TooMany):
+        signin.password_step(tws, "Anna", PW, addr="y")  # even the right password waits
+    later = int(time.time()) + signin.FAIL_WINDOW + 1
+    monkeypatch.setattr(signin, "_now", lambda: later)
+    assert signin.password_step(tws, "Anna", PW, addr="y")
+
+
+def test_wrong_codes_count_too(tws):
+    _set_up(tws)
+    for i in range(signin.FAIL_MAX):
+        half = signin.password_step(tws, "Anna", PW, addr=f"z{i}")
+        with pytest.raises(Refused):
+            signin.code_step(tws, half, code="12345", addr=f"z{i}")  # never a valid code
+    with pytest.raises(signin.TooMany):
+        signin.password_step(tws, "Anna", PW, addr="w")
+
+
+def test_thirty_wrong_tries_per_address_per_hour(tws, monkeypatch):
+    _set_up(tws)
+    monkeypatch.setattr(signin, "check_password", lambda stored, pw: False)
+    for _ in range(signin.ADDR_MAX):
+        with pytest.raises(Refused):
+            signin.password_step(tws, "Nobody", "x" * 12, addr="1.2.3.4")
+    with pytest.raises(signin.TooMany):
+        signin.password_step(tws, "Nobody", "x" * 12, addr="1.2.3.4")
+    with pytest.raises(Refused) as e:  # another address is not held up
+        signin.password_step(tws, "Nobody", "x" * 12, addr="5.6.7.8")
+    assert not isinstance(e.value, signin.TooMany)
+
+
+def test_half_step_expires_and_works_once(tws, monkeypatch):
+    _, key, _ = _set_up(tws)
+    half = signin.password_step(tws, "Anna", PW)
+    signin.code_step(tws, half, code=_code(key, 1))
+    with pytest.raises(Refused, match="too long"):
+        signin.code_step(tws, half, code=_code(key, 1))
+
+
+def test_nothing_secret_on_disk_or_in_the_log(tws):
+    p, key, codes = _set_up(tws)
+    d = home_mod.key_dir(tws)
+    raw = (d / signin.FILE).read_text()
+    assert PW not in raw and key not in raw
+    assert not any(c in raw or c.replace("-", "") in raw for c in codes)
+    data = json.loads(raw)
+    assert data["people"][0]["pw"]["alg"] == "scrypt" and "ct" in data["people"][0]["totp"]
+    assert (d / signin.FILE).stat().st_mode & 0o077 == 0
+    assert (d / signin.KEY_FILE).stat().st_mode & 0o077 == 0
+    log = json.dumps(signin.log(tws))
+    assert PW not in log and key not in log
+
+
+def test_invite_reset_and_remove(tws):
+    owner, okey, _ = _set_up(tws)
+    link = signin.invite(tws, owner["id"], "Ben", admin=False)
+    assert signin.link_info(tws, link) == {"kind": "invite", "name": "Ben", "expires": pytest.approx(
+        int(time.time()) + signin.INVITE_LIFE, abs=5)}
+    ben, bkey, _ = _set_up(tws, name="Ben", pw="green door by the old mill", link=link)
+    assert not ben["admin"] and not ben["owner"]
+    with pytest.raises(Refused, match="manages people"):
+        signin.invite(tws, ben["id"], "Cleo")
+    s = dashlogin.open_password_session(tws, ben["id"])
+    assert dashlogin.alive(tws, s["sid"])
+    # reset: Ben's sessions end, his old authenticator no longer signs in, the reset link sets a new one
+    rlink = signin.reset(tws, owner["id"], ben["id"])
+    assert dashlogin.alive(tws, s["sid"]) is None
+    with pytest.raises(Refused):
+        _sign_in(tws, name="Ben", pw="green door by the old mill", key=bkey, offset=1)
+    signin.reset_memory()
+    got = signin.setup_begin(tws, rlink, "ignored", "a brand new set of words")
+    assert got["name"] == "Ben"
+    signin.setup_finish(tws, rlink, _code(got["key"]))
+    assert _sign_in(tws, name="Ben", pw="a brand new set of words", key=got["key"], offset=1)["person"]["id"] == ben["id"]
+    seen = [e["what"] for e in signin.log(tws)]
+    assert seen[0] == "signed_in" and seen.index("reset_done") < seen.index("reset")
+    # remove: never the owner; Ben's sessions end
+    s2 = dashlogin.open_password_session(tws, ben["id"])
+    with pytest.raises(Refused):
+        signin.remove(tws, owner["id"], owner["id"])
+    signin.remove(tws, owner["id"], ben["id"])
+    assert dashlogin.alive(tws, s2["sid"]) is None
+    assert [p["name"] for p in signin.people(tws)] == ["Anna"]
+
+
+def test_unreadable_people_file_lets_nobody_in(tws):
+    _set_up(tws)
+    (home_mod.key_dir(tws) / signin.FILE).write_text("{broken")
+    with pytest.raises(Refused):
+        signin.password_step(tws, "Anna", PW)
+    with pytest.raises(Refused):
+        signin.setup_link(tws)  # never overwritten blind

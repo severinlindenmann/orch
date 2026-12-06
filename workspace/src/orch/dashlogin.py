@@ -42,7 +42,8 @@ MAX_SESSIONS = 50
 IDLE_DAYS = 30
 CAP_DAYS = 180
 TOUCH_EVERY = 600
-DOORS = ("link", "token")  # how the browser signed in: a one-time sign-in link, a login token
+DOORS = ("link", "token", "password")  # how the browser signed in: a one-time sign-in link, a login token, or
+# name + password + authenticator code (ORCH-3035, orch.signin)
 DEVICE_MAX = 60
 LABEL_MAX = 40
 _TOKENS = "dashboard-tokens.json"
@@ -264,8 +265,22 @@ def _alive_sessions(d: Path, now: int) -> list[dict]:
             t = tokens.get(s.get("token"))
             if t is None or _state(t, now) != "active":
                 continue
+        if _door(s) == "password" and not _person_ok(d, s.get("person")):
+            continue  # removed, or their sign-in was reset
         out.append(s)
     return out
+
+
+def _person_ok(d: Path, pid) -> bool:
+    """A password session's person can still sign in (orch.signin): not removed, not reset."""
+    from orch import signin
+
+    try:
+        data = signin._load(d)
+    except Exception:  # noqa: BLE001 - an unreadable people file: nobody
+        return False
+    p = signin._person(data, pid)
+    return p is not None and isinstance(p.get("totp"), dict)
 
 
 def _add_session(d: Path, entry: dict, now: int) -> None:
@@ -312,6 +327,51 @@ def open_link_session(root: Path, device: str = "") -> dict | None:
         }
         _add_session(d, entry, now)
     return {"sid": sid, "cookie": cookie, "page": page, "until": until(entry)}
+
+
+def open_password_session(root: Path, pid: str, device: str = "") -> dict | None:
+    """A new session record for a person who just passed both steps of orch.signin (name + password, then the
+    authenticator or a recovery code). Returns `{sid, cookie, page, expires}` (cookie and page key only here,
+    once). A new id on every sign-in."""
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        return None
+    now = _now()
+    with orch_home._key_lock(d):
+        sid = _new_sid(d)
+        cookie = f"{sid}.{secrets.token_urlsafe(32)}"
+        page = secrets.token_urlsafe(32)
+        entry = {
+            "sid": sid,
+            "door": "password",
+            "cookie_sha256": _sha(cookie),
+            "page_sha256": _sha(page),
+            "token": None,
+            "created": now,
+            "last_used": now,
+            "device": str(device or "")[:DEVICE_MAX],
+            "person": pid,
+        }
+        _add_session(d, entry, now)
+    return {"sid": sid, "cookie": cookie, "page": page, "expires": until(entry)}
+
+
+def end_person(root: Path, pid: str, keep: str | None = None) -> int:
+    """Sign out every password session of the person `pid` (a reset, a removal, a new authenticator), except
+    the session `keep`. Returns how many ended."""
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        return 0
+    with orch_home._key_lock(d):
+        sessions = _load(d, _SESSIONS, "sessions")
+        left = [
+            s for s in sessions if not (_door(s) == "password" and s.get("person") == pid and s.get("sid") != keep)
+        ]
+        if len(left) != len(sessions):
+            _save(d, _SESSIONS, "sessions", left)
+    return len(sessions) - len(left)
 
 
 def login(root: Path, token: str, device: str = "") -> dict | None:
@@ -369,10 +429,12 @@ def _touch(d: Path, sid: str, now: int) -> None:
                 return
 
 
-def session(root: Path, cookie, page=None, *, need_page: bool = True, door: str = "token") -> dict | None:
+def session(
+    root: Path, cookie, page=None, *, need_page: bool = True, door: str | tuple = ("token", "password")
+) -> dict | None:
     """The browser session for this cookie (and page key, unless `need_page` is False: a read), or None.
-    `door`: the kind of cookie this is (a token login's cookie, or a sign-in link's). Checked against the
-    store
+    `door`: the kind of cookie this is (a token or password login's cookie, or a sign-in link's). Checked
+    against the store
     every time: an ended session, a signed-out one or (for a token login) a revoked or expired token is no
     session. A use renews the session (IDLE_DAYS from now, never past CAP_DAYS)."""
     if not isinstance(cookie, str) or "." not in cookie or len(cookie) > 200:
@@ -388,7 +450,7 @@ def session(root: Path, cookie, page=None, *, need_page: bool = True, door: str 
         return None
     now = _now()
     for s in _alive_sessions(d, now):
-        if s.get("sid") != sid or _door(s) != door:
+        if s.get("sid") != sid or _door(s) not in ((door,) if isinstance(door, str) else door):
             continue
         if not hmac.compare_digest(str(s.get("cookie_sha256", "")).encode(), _sha(cookie).encode()):
             return None
