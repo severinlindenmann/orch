@@ -40,8 +40,10 @@ REASONS = {
     # ORCH-3061: put on a ticket later (inbox_place): guessed from the content, or put there by a person
     "guess": "guessed from the content",
     "put": "put here by hand",
+    # ORCH-3062: one point of a call transcript (inbox_points), not on a ticket yet: it stays with the call
+    "point": "a point from a call",
 }
-SOURCES = ("phone", "workspace", "webhook", "other")  # later sources add their own word
+SOURCES = ("phone", "workspace", "webhook", "call", "other")  # later sources add their own word
 DECISIONS = ("route", "place")  # how: the router on arrival, or put on a ticket later (ORCH-3061)
 # ORCH-3059: lines ABOUT an item that never move it: a guess where it belongs (a small model, or the program
 # when it already knows) and a person's "right" / "wrong" for that guess. items() reads them as `guess`.
@@ -217,7 +219,39 @@ def place(root: Path, item: dict, ticket: dict, reason: str, *, by: str) -> dict
         "reason": reason,
         "by": _line(by, 80),
     }
-    for k in ("source", "from", "from_name", "summary", "summary_source", "type", "files", "sent_at"):
+    for k in (
+        "source",
+        "from",
+        "from_name",
+        "summary",
+        "summary_source",
+        "type",
+        "files",
+        "sent_at",
+        "point",
+        "text",
+    ):
+        if k in item:
+            entry[k] = item[k]
+    return _append(root, entry, ("decision", "ticket", "reason"))
+
+
+def add_point(root: Path, item: dict) -> dict | None:
+    """ORCH-3062: one point of a call (inbox_points) arrives: kept with the call (reason "point", no ticket).
+    `item` holds the point's fields, already cleaned (id, source, from, from_name, summary, point, text?). The
+    same point again writes nothing."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(item.get("id") or "")):
+        raise ValueError("a point needs an id")
+    entry: dict = {
+        "schema": SCHEMA,
+        "id": item["id"],
+        "at": tickets.now(),
+        "decision": "route",
+        "ticket": None,
+        "reason": "point",
+        "by": "orch",
+    }
+    for k in ("source", "from", "from_name", "summary", "summary_source", "sent_at", "point", "text"):
         if k in item:
             entry[k] = item[k]
     return _append(root, entry, ("decision", "ticket", "reason"))
@@ -386,6 +420,8 @@ def _text_of(e: dict) -> str:
         e.get("note"),
         *[f.get("name") for f in e.get("files") or []],
         ((e.get("guess") or {}).get("ticket") or {}).get("key"),
+        *[(e.get("point") or {}).get(k) for k in ("call", "title", "who")],
+        e.get("text"),
     ]
     return " ".join(str(p) for p in parts if p).casefold()
 
@@ -432,7 +468,9 @@ def search(
 
 def where(e: dict) -> str:
     t = e.get("ticket") or {}
-    return t.get("key") or t.get("id") or ("nowhere" if e.get("reason") == "refused" else "Chat")
+    if t.get("key") or t.get("id"):
+        return t.get("key") or t.get("id")
+    return {"refused": "nowhere", "point": "the call"}.get(e.get("reason"), "Chat")
 
 
 def line(e: dict) -> str:
@@ -444,6 +482,9 @@ def line(e: dict) -> str:
     n_moved = len(e.get("earlier") or [])
     moved = f", moved {n_moved} time{'s' if n_moved != 1 else ''}" if n_moved else ""
     when = e["came_at"][:16].replace("T", " ")
+    if pt := e.get("point"):
+        said = ", ".join(x for x in (pt.get("who"), pt.get("at")) if x)
+        who = f"{pt.get('title') or 'call'}" + (f" ({said})" if said else "")
     out = (
         f"{when}  {e.get('source', '?')}  {who}: {e.get('summary', '')}{extra}\n"
         f"    -> {where(e)}: {REASONS.get(e.get('reason'), e.get('reason', ''))}{moved}  [{e['id']}]"

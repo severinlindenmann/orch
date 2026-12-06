@@ -163,6 +163,8 @@ def reachable(root: Path, item: dict, every: list[dict] | None = None) -> list[d
         allowed = None
     elif src == "workspace" and frm.startswith("ws_"):
         allowed = _linked_ids(root, frm)
+    elif src == "call" and isinstance(item.get("point"), dict):
+        allowed = None  # ORCH-3062: a point of the owner's own call (inbox_points) may reach any open ticket
     else:
         return None
     own = (item.get("ticket") or {}).get("id")  # the item's own new ticket is not a place to move it to

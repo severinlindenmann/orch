@@ -1,6 +1,6 @@
-"""`orch chat status|days|day|say|sorted|sort|guess|put|daily`: the Chat of this workspace.
+"""`orch chat status|days|day|say|sorted|sort|guess|put|daily|points`: the Chat of this workspace.
 
-Contracts: chat-groups.md section 1; local-files.md "Sorted" for sorted, sort, guess, put and daily.
+Contracts: chat-groups.md section 1; local-files.md "Sorted" for sorted, sort, guess, put, daily and points.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from orch import (
     history,
     inbox_daily,
     inbox_place,
+    inbox_points,
     inbox_sorted,
     inbox_suggest,
     nextstep,
@@ -76,6 +77,12 @@ def add_parsers(sub, common) -> None:
     x = s.add_parser("put", parents=[common], help="put an item from orch chat sorted on a ticket")
     x.add_argument("id", help="the item's id (the last part of its line in orch chat sorted)")
     x.add_argument("ticket", help="the ticket's key or id")
+    x = s.add_parser(
+        "points", parents=[common], help="split a call transcript into points, each to its ticket"
+    )
+    x.add_argument(
+        "file", help='a JSON file: {"id", "title", "transcript": [{"who", "at", "text"}], "link"?}'
+    )
     x = s.add_parser(
         "daily", parents=[common], help="the daily card: what came in, where it went, the guesses"
     )
@@ -140,6 +147,16 @@ def dispatch(args, root: Path) -> bool:
             root, args.id, tickets.resolve_cli(root, args.ticket, json_output=args.json), how=how, by=who
         )
         _out(args, r, inbox_place.text(r))
+    elif args.sub == "points":
+        # ORCH-3062: any tool hands a call in; suggest only unless a person put "call" in workflow.sort_on
+        try:
+            raw = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise Refused(
+                f"orch cannot read {args.file} as JSON ({e}). Check the file and try again."
+            ) from None
+        r = inbox_points.take(root, raw)
+        _out(args, r, inbox_points.text(r))
     elif args.sub == "daily":
         # ORCH-3063: the daily card. --post writes yesterday's once in Chat (the automation's inbox pass)
         if args.post:
