@@ -38,6 +38,27 @@ other computers itself (off by default; `--listen <address>` limits it to one ne
 computer gets only the empty page: no tickets, no actions, whatever address it uses. `orch dashboard remote off` turns
 it off again.
 
+**Sign in with password and code** (ORCH-3035, Login 2): on the dashboard's **https** address (a TLS proxy in
+front; plain http from another computer is refused with one line), people sign in with their name, a password and
+the 6-digit code of an authenticator app. Then the device stays signed in like any other (30 days from its last use).
+
+- **The first person:** run `orch login --setup` in your own terminal. It prints a setup link (once, 10 minutes, only
+  while nobody is set up). Open it on the device: name, password (at least 12 characters), scan the QR code with an
+  authenticator app, type its code, save the ten recovery codes. That person is the owner and manages people.
+- **More people:** Settings > Sign-in > Password sign-in > Invite someone (a person who manages people; once, 24
+  hours). Reset makes a new setup link for someone who lost their phone and codes (they are signed out
+  everywhere); Remove takes their sign-in away.
+- **Lost the phone:** "Lost your authenticator?" takes one recovery code (each works once); the page then asks for a
+  new authenticator at once (new recovery codes, other devices signed out). Settings has New authenticator and New
+  recovery codes too.
+- A change (invite, reset, remove, new codes or authenticator) needs a sign-in from the last 10 minutes or a fresh
+  code. 5 wrong tries for a name lock it for 15 minutes; 30 wrong tries from one address in an hour lock that address.
+- Stored in the key folder: `signin-people.json` (scrypt password hashes, the authenticator secrets encrypted with
+  `signin.key`, recovery code hashes, a short activity list) and nothing in the clear. No password, code or link is
+  ever logged.
+
+Once someone is set up, a browser that is not signed in sees this door; "Log in with a token instead" stays under it.
+
 **Log in with a login token** (the login screen, until people get their own password in Login 2): a browser that is
 not signed in shows "Welcome, log in with your token". The person who runs the workspace makes one in their own
 terminal (`orch dashboard token new`, 30 days, shown once; `list` and `revoke <id>` too). A token login is a session

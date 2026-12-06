@@ -245,3 +245,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   the key folder; it lasts 30 days from its last use, at most 180 days, and Settings > Sign-in signs out one device
   or every device. Agents say only what `orch login --status` prints. Words for Login 2-4: a person "works here" or
   "manages people"; an invite link works once for 24 hours; a setup or recovery link once for 10 minutes.
+- 2026-12-06 (ORCH-3035, Login 2 of the ORCH-3027 plan): **password + authenticator code on the network address.**
+  The first person comes from `orch login --setup` (once, 10 min, only while nobody is set up), others by invite from
+  a person who manages people (once, 24 h). TOTP RFC 6238 (SHA-1, 6 digits, 30 s, one step either side, a code works
+  once), scrypt n=2^15, ten one-time recovery codes; only over https or on this computer's own address; 5 wrong tries
+  per name / 15 min, 30 per address / hour; a change needs a sign-in from the last 10 min or a fresh code. Sign in
+  with name (not email: people here have no email yet).
