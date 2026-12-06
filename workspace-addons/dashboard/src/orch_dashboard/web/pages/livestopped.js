@@ -143,17 +143,22 @@ if (typeof module === 'object' && module.exports) {
     return {ok:true, text:''};
   };
   // Fresh start: today's Start choice, in place of the stopped pane until the helper runs or the pane closes.
-  const freshOpen = new Set();
+  const freshOpen = new Map();  // ticket id -> its run was seen not running since Fresh start opened
   window.liveFreshOpen = id => freshOpen.has(id);
-  // a helper that runs again ends Fresh start: when it stops later its pane shows its chat again
+  // a helper that runs again ends Fresh start: when it stops later its pane shows its chat again. A run list that
+  // still says running from before the stop (it can lag the session list) does not end it at once.
   // the dock paints again when a pane's ticket gets its first saved conversation (the chat replaces the Start choice)
   window.liveStoppedKey = panes => {
-    for (const id of freshOpen) if (state?.runs?.[id]?.running === true) freshOpen.delete(id);
-    return [[...freshOpen], (Array.isArray(panes) ? panes : []).map(k => liveStoppedShows({id:k}, ticketNow(k)))];
+    for (const [id, idle] of freshOpen) {
+      const runs = state?.runs?.[id]?.running === true;
+      if (runs && idle) freshOpen.delete(id);
+      else if (!runs) freshOpen.set(id, true);
+    }
+    return [[...freshOpen.keys()], (Array.isArray(panes) ? panes : []).map(k => liveStoppedShows({id:k}, ticketNow(k)))];
   };
   document.addEventListener('click', async e => {
     const f = e.target.closest?.('#live-dock [data-live-fresh]');
-    if (f) { freshOpen.add(f.dataset.liveFresh); if (typeof liveLayerPaint === 'function') liveLayerPaint(); else if (typeof liveLayerFill === 'function') liveLayerFill(); return; }
+    if (f) { freshOpen.set(f.dataset.liveFresh, state?.runs?.[f.dataset.liveFresh]?.running !== true); if (typeof liveLayerPaint === 'function') liveLayerPaint(); else if (typeof liveLayerFill === 'function') liveLayerFill(); return; }
     const back = e.target.closest?.('#live-dock [data-live-fresh-back]');
     if (back) { freshOpen.delete(back.dataset.liveFreshBack); if (typeof liveLayerPaint === 'function') liveLayerPaint(); return; }
     const b = e.target.closest?.('#live-dock [data-live-job-stop]');
