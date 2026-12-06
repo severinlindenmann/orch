@@ -381,8 +381,16 @@ def test_orch_said_no_is_picked_with_its_reason(tmp_path):
     n = _notes(
         tmp_path,
         [
-            ({"command": 'orch ticket summary t_abc123 "x" 2>&1 | tail -1'}, "Refused: A summary is at most 200 characters.", False),
-            ({"command": "ssh root@prod uptime"}, "prod is a protected machine (production). A helper does not connect.", True),
+            (
+                {"command": 'orch ticket summary t_abc123 "x" 2>&1 | tail -1'},
+                "Refused: A summary is at most 200 characters.",
+                False,
+            ),
+            (
+                {"command": "ssh root@prod uptime"},
+                "prod is a protected machine (production). A helper does not connect.",
+                True,
+            ),
             ({"command": "grep Refused: notes.md"}, "Refused: words in a file", False),
         ],
     )
@@ -396,11 +404,19 @@ def test_ticket_handover_and_changes(tmp_path):
         tmp_path,
         [
             ({"command": 'orch ticket summary t_abc123 "All done, two left."'}, "Next: ...", False),
-            ({"command": 'orch ticket new "Map of the picks" --parent t_abc123'}, "Made ORCH-71 [t_zzzzzz1]", False),
+            (
+                {"command": 'orch ticket new "Map of the picks" --parent t_abc123'},
+                "Made ORCH-71 [t_zzzzzz1]",
+                False,
+            ),
             ({"command": "orch ticket status ORCH-60 done"}, "ORCH-60 is in Review now.", False),
             ({"command": 'orch answer ORCH-61 q2 "Start work"'}, "Answered q2.", False),
             ({"command": 'orch relay send Management "Are the records right?"'}, "Sent.", False),
-            ({"command": 'orch lessons add "Run the deploy from the run card" --ticket t_abc123'}, "Saved.", False),
+            (
+                {"command": 'orch lessons add "Run the deploy from the run card" --ticket t_abc123'},
+                "Saved.",
+                False,
+            ),
             ({"command": "orch secret scan --file r.md"}, "", False),
             ({"command": "orch secret scan --file r.md"}, "Exit code 2\nlooks like a key", True),
         ],
@@ -421,8 +437,16 @@ def test_usage_block_and_push(tmp_path):
         [
             ({"command": "orch usage ask Reviews"}, "Room: yes, Claude API credit", False),
             ({"command": "orch usage ask Reviews"}, "No room for Reviews today (limit 5 reached).", False),
-            ({"command": "git push -u origin feat/picks"}, "To github.com:a/b.git\n * [new branch]      feat/picks -> feat/picks", False),
-            ({"command": "git push"}, "To github.com:a/b.git\n   1e18e4f..9a8b7c6  feat/picks -> feat/picks", False),
+            (
+                {"command": "git push -u origin feat/picks"},
+                "To github.com:a/b.git\n * [new branch]      feat/picks -> feat/picks",
+                False,
+            ),
+            (
+                {"command": "git push"},
+                "To github.com:a/b.git\n   1e18e4f..9a8b7c6  feat/picks -> feat/picks",
+                False,
+            ),
             ({"command": "git push"}, "Everything up-to-date", False),
             ({"command": f"orch pull-requests queue add {PR} --ticket t_abc123"}, "In line.", False),
             ({"command": f"orch pull-requests queue add {PR}"}, "Exit code 2\nnot queued: draft", True),
@@ -450,8 +474,16 @@ def test_second_opinion_findings_and_fixed_by_a_later_edit(tmp_path):
     n = _notes(
         tmp_path,
         [
-            ({"command": "git diff origin/develop... | codex exec --skip-git-repo-check 'Review this diff'"}, review, False),
-            ({"_tool": "Edit", "file_path": "/w/src/deploy.py", "old_string": "a", "new_string": "b"}, "ok", False),
+            (
+                {"command": "git diff origin/develop... | codex exec --skip-git-repo-check 'Review it'"},
+                review,
+                False,
+            ),
+            (
+                {"_tool": "Edit", "file_path": "/w/src/deploy.py", "old_string": "a", "new_string": "b"},
+                "ok",
+                False,
+            ),
         ],
     )
     r = n[0]

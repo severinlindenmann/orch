@@ -691,21 +691,23 @@ def _test(out: str) -> dict | None:
 
 # ---- what kind of step it was, for the Chat's own widgets (ORCH-3275) ----
 # A step can carry one note: {"kind": ...} picked by a program from its command and its whole output (no AI):
-#   refused   orch said no: {"why"} (an orch command printed "Refused: ...", or orch's before-tool check stopped it)
+#   refused   {"why"}: orch said no (an orch command printed "Refused: ...", or its before-tool check)
 #   handover  {"ticket"}: the helper wrote its handover (orch ticket summary)
 #   ticket    {"what": "made"|"moved"|"answered", "ticket"?, "title"?, "to"?}: it made or changed a ticket
 #   usage     {"why"}: Usage said there is no room for what it wanted to spend on
-#   review    {"by", "findings": [{"sev": "high"|"medium"|"low", "text", "file"?, "fixed"?}]}: a second opinion
+#   review    {"by", "findings": [{"sev": "high"|"medium"|"low", "text", "file"?, "fixed"?}]}: 2nd opinion
 #   push      {"branch", "new"?}: it pushed commits
 #   sent      {"to"}: it sent a message to another workspace
 #   lesson    {"text"}: it saved a lesson for later helpers
 #   secret    {"ok"}: it ran the secret check on a text (ok False: the check stopped the text)
 #   queued    {"url"}: it put a pull request in the merge queue (exit 0: it is in line)
-# Each note also keeps "src": the whole command or output line its texts were taken from. The dashboard hides
-# secrets on that whole text and drops the note's texts when anything in it was hidden (a key next to its label
-# would no longer look like one once cut out), then leaves "src" out.
+# Each note also keeps "src": the whole command or output line its texts were taken from. The dashboard
+# hides secrets on that whole text and drops the note's texts when anything in it was hidden (a key next to
+# its label would no longer look like one once cut out), then leaves "src" out.
 _REFUSED = re.compile(r"^\s*Refused:\s*(.+)$", re.M)
-_HOOK_NO = re.compile(r"(\S+ is a protected machine \(production\)[^\n]*|This would start [^\n]* on this computer\.[^\n]*)")
+_HOOK_NO = re.compile(
+    r"(\S+ is a protected machine \(production\)[^\n]*|This would start [^\n]* on this computer\.[^\n]*)"
+)
 _SEVW = r"(critical|blocker|high|major|medium|moderate|minor|low|nit|p[0-3])"
 _SEV = re.compile(  # "1. **High** - text", "[Medium] text", "- Low: text", "Severity: high — text"
     r"^\s*(?:[-*•]|\d+[.)])?\s*(?:severity\s*:\s*)?"
@@ -734,7 +736,9 @@ def _orch_calls(cmd: str) -> list[list[str]]:
     out = []
     for seg in _segments(cmd):
         words = _args(seg)
-        while words and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]) or words[0] in ("env", "time", "{", "(", "!")):
+        while words and (
+            re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]) or words[0] in ("env", "time", "{", "(", "!")
+        ):
             words.pop(0)
         if words and _base(words[0]) == "orch":
             out.append(words[1:])
@@ -830,9 +834,15 @@ def _note(cmd: str, s: dict, out: str) -> dict | None:
         if a[:2] == ["secret", "scan"]:
             return {"kind": "secret", "ok": ok}
     if ok and re.search(r"(?:^|[;&|(\s])git\s+push\b(?!.*--dry-run)", low):
-        m = re.findall(r"^\s*[*+!\- ]?\s*(\[new branch\]|[0-9a-f]{7,}\.\.\.?[0-9a-f]{7,})?\s*\S+\s+->\s+(\S+)", out, re.M)
+        m = re.findall(
+            r"^\s*[*+!\- ]?\s*(\[new branch\]|[0-9a-f]{7,}\.\.\.?[0-9a-f]{7,})?\s*\S+\s+->\s+(\S+)", out, re.M
+        )
         if m:
-            return {"kind": "push", "branch": m[-1][1], **({"new": True} if m[-1][0] == "[new branch]" else {})}
+            return {
+                "kind": "push",
+                "branch": m[-1][1],
+                **({"new": True} if m[-1][0] == "[new branch]" else {}),
+            }
         if "Everything up-to-date" not in out:
             return {"kind": "push", "branch": ""}
     return None
@@ -852,7 +862,9 @@ def _fixed(items: list[dict]) -> None:
         fs = []
         for f in n["findings"]:
             f = dict(f)
-            if f.get("file") and any(p.endswith("/" + f["file"].lstrip("./")) or p == f["file"] for p in later):
+            if f.get("file") and any(
+                p.endswith("/" + f["file"].lstrip("./")) or p == f["file"] for p in later
+            ):
                 f["fixed"] = True
             fs.append(f)
         it["note"] = {**n, "findings": fs}

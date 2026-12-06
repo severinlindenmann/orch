@@ -1,8 +1,8 @@
 """ORCH-2204: the Chat view reads the helper's real conversation (GET /api/talk/<ticket>)."""
 
 import json
-import re
 import os
+import re
 
 import pytest
 
@@ -363,7 +363,10 @@ def test_a_step_note_reaches_the_chat_with_secrets_hidden(tmp_path, monkeypatch)
     )
     assert token not in json.dumps(d)
     (a,) = d["turns"]
-    assert a["steps"][0]["note"] == {"kind": "lesson", "text": "[hidden]"}  # hidden in its source: left out whole
+    assert a["steps"][0]["note"] == {
+        "kind": "lesson",
+        "text": "[hidden]",
+    }  # hidden in its source: left out whole
     assert a["steps"][1]["note"] == {"kind": "refused", "why": "A summary is at most 200 characters."}
 
 
