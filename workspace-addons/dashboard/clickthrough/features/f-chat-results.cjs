@@ -3,7 +3,7 @@
 // failed step open) and what came out: pictures as a strip that opens big, an HTML draft big in its safe frame, the
 // pull request as a result card with Copy link, a private publish link and a preview on this computer as rows with
 // Open and Copy link. A long answer shows its first lines with Show all, which reads the whole answer. Nothing needs
-// the Terminal view. The conversation is a real Claude transcript file in the throw-away home (no helper can run
+// the Terminal view. The conversation is a real transcript file (the helper tool whose conversation files hold chat lines) in the throw-away home (no helper can run
 // here); the ticket remembers its session, so the dashboard reads it through GET /api/talk/<ticket> like a live one.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -20,7 +20,14 @@ module.exports = {
   async run({ page, home, workspace, open, must, python, orchAsPerson, shot }) {
     const tid = python('import sys; from pathlib import Path; from orch import tickets; print(tickets.create(Path.cwd(), sys.argv[1], "agent:standin")["id"])',
       'Picks page for the lunch site').trim();
-    python('import sys; from pathlib import Path; from orch import tickets; tickets.record_session(Path.cwd(), sys.argv[1], "claude", sys.argv[2], "here")', tid, SID);
+    // the helper tool whose saved conversations are "chat" lines, and where its file for this session goes (read
+    // from the adapter data: no tool is named here)
+    const tool = JSON.parse(python('import json, sys; from orch import agentsdata\n'
+      + 'for n, a in agentsdata.load()["adapters"].items():\n'
+      + '    h = (a.get("session") or {}).get("chat_files") or {}\n'
+      + '    if h.get("lines") == "chat":\n'
+      + '        print(json.dumps({"name": n, "file": h["home"] + "/" + h["glob"].replace("*", "-lunch").replace("{session}", sys.argv[1])})); break', SID));
+    python('import sys; from pathlib import Path; from orch import tickets; tickets.record_session(Path.cwd(), sys.argv[1], sys.argv[2], sys.argv[3], "here")', tid, tool.name, SID);
     const art = path.join(workspace, '.orch', 'tickets', tid, 'artifacts');
     fs.mkdirSync(art, { recursive: true });
     const png = await page.evaluate(() => [1280, 1920, 390].map(w => {
@@ -60,9 +67,9 @@ module.exports = {
       { type: 'user', timestamp: at(), uuid: 'u1', message: { content: 'What changed exactly?' } },
       say('t2', long),
     ];
-    const dir = path.join(home, '.claude', 'projects', '-lunch');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, SID + '.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+    const file = path.join(home, tool.file);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
 
     const sess = { id: tid, key: '', title: 'Picks page for the lunch site', kind: null, name: null, pinned: true, parent: null, small: [],
       status: 'idle', word: 'Idle', detail: '', waiting_on: [], question: null, tool: 'Helper', model: 'Opus', mode: 'live', opened_at: null,

@@ -150,7 +150,7 @@ def _grow(f: Path, c: dict, size: int) -> None:
         except ValueError:
             continue  # a broken or unknown record is skipped
         if isinstance(ev, dict):
-            (_claude if c["lines"] == "chat" else _codex)(c, ev)
+            (_chat if c["lines"] == "chat" else _items)(c, ev)
     # a call whose step dropped out of the window is forgotten
     if len(c["calls"]) > MAX_ITEMS:
         keep = {id(x) for x in c["items"]}
@@ -177,10 +177,10 @@ def _full_text(content) -> str:
     return session_history._text(content)
 
 
-# ---- Claude: assistant tool_use blocks, user tool_result blocks ----
+# ---- "chat" lines: assistant tool_use blocks, user tool_result blocks ----
 
 
-def _claude(c: dict, ev: dict) -> None:
+def _chat(c: dict, ev: dict) -> None:
     if ev.get("type") not in ("user", "assistant") or ev.get("isSidechain"):
         return
     m = ev.get("message")
@@ -201,7 +201,7 @@ def _claude(c: dict, ev: dict) -> None:
         if ev["type"] == "assistant" and b.get("type") == "tool_use" and isinstance(b.get("id"), str):
             name = str(b.get("name") or "tool")
             inp = b.get("input") if isinstance(b.get("input"), dict) else {}
-            c["calls"][b["id"]] = _add(c, _step_claude(b["id"], name, inp, at))
+            c["calls"][b["id"]] = _add(c, _step_chat(b["id"], name, inp, at))
         elif ev["type"] == "user" and b.get("type") == "tool_result":
             s = c["calls"].get(b.get("tool_use_id"))
             if s is None:
@@ -229,7 +229,7 @@ def _base(p) -> str:
     return str(p or "").rstrip("/").split("/")[-1]
 
 
-def _step_claude(cid: str, name: str, inp: dict, at) -> dict:
+def _step_chat(cid: str, name: str, inp: dict, at) -> dict:
     s = {"t": "step", "id": "s" + cid[-40:], "at": at, "tool": name, "state": "running", "found": []}
     if name == "Bash":
         _shell(s, str(inp.get("command") or ""))
@@ -280,23 +280,23 @@ def _host(url: str) -> str:
     return m.group(1) if m else ""
 
 
-# ---- Codex: function_call / custom_tool_call / local_shell_call and their outputs ----
+# ---- "items" lines: function_call / custom_tool_call / local_shell_call and their outputs ----
 
 
-def _codex(c: dict, ev: dict) -> None:
+def _items(c: dict, ev: dict) -> None:
     p = ev.get("payload")
     if ev.get("type") != "response_item" or not isinstance(p, dict):
         return
     at = ev.get("timestamp") if isinstance(ev.get("timestamp"), str) else None
     kind = p.get("type")
     if kind == "message":
-        _turn(c, _codex_turn(p, at), str(p.get("id") or ""))
+        _turn(c, _items_turn(p, at), str(p.get("id") or ""))
         return
     cid = p.get("call_id") or p.get("id")
     if not isinstance(cid, str):
         return
     if kind in ("function_call", "custom_tool_call", "local_shell_call"):
-        c["calls"][cid] = _add(c, _step_codex(cid, p, at))
+        c["calls"][cid] = _add(c, _step_items(cid, p, at))
     elif kind in ("function_call_output", "custom_tool_call_output", "local_shell_call_output"):
         s = c["calls"].get(cid)
         if s is None:
@@ -307,16 +307,16 @@ def _codex(c: dict, ev: dict) -> None:
         elif isinstance(out, dict):
             out = json.dumps(out)
         out = str(out or "")
-        body, exit_ = _codex_output(out)
+        body, exit_ = _items_output(out)
         if exit_ is None and _STILL.search(out):
-            return  # the command goes on in the background (Codex gives it a session): still running
+            return  # the command goes on in the background (the tool gives it a session): still running
         _done(s, body, exit_ is not None and exit_ != 0, exit_, at, False)
 
 
 _STILL = re.compile(r"Process running with session ID \d+")
 
 
-def _codex_turn(p: dict, at) -> dict | None:
+def _items_turn(p: dict, at) -> dict | None:
     role = {"user": "user", "assistant": "helper"}.get(p.get("role"))
     text = session_history._text(p.get("content")).strip()
     if not role or not text or (role == "user" and text.startswith(session_history._SKIP_START)):
@@ -324,8 +324,8 @@ def _codex_turn(p: dict, at) -> dict | None:
     return {"role": role, "text": text, "at": at}
 
 
-def _codex_output(out: str) -> tuple[str, int | None]:
-    """The printed output and the exit code of a Codex tool result (JSON with metadata, or plain text)."""
+def _items_output(out: str) -> tuple[str, int | None]:
+    """The printed output and the exit code of an "items" tool result (JSON with metadata, or plain text)."""
     try:
         v = json.loads(out)
     except ValueError:
@@ -349,7 +349,7 @@ def _codex_output(out: str) -> tuple[str, int | None]:
     return body, int(m.group(1)) if m else None
 
 
-def _step_codex(cid: str, p: dict, at) -> dict:
+def _step_items(cid: str, p: dict, at) -> dict:
     s = {
         "t": "step",
         "id": "s" + cid[-40:],
