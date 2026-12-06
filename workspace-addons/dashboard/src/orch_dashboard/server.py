@@ -546,7 +546,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return True
         if local and path == "/ready" and self.nonce:
             return True  # orch's start/stop check: answered only with a proof of the start secret, no data
-        if path == "/signin/door":  # ORCH-3035: only whether the password door is on (no data), for the login screen
+        if (
+            path == "/signin/door"
+        ):  # ORCH-3035: only whether the password door is on (no data), for the login screen
             return True
         if local and path == "/api/session-state":
             return (
