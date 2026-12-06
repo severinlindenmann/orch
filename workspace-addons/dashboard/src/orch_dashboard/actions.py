@@ -1765,6 +1765,13 @@ PEOPLE_OWNER_ONLY = (
 )
 # The plain terminal's typing switch (ORCH-1684): a shell with the owner's logins and keys, so the owner's alone too.
 TERMINAL_OWNER_ONLY = "Only the owner can turn typing into the plain terminal on or off. Ask the owner to do it in Settings, People."
+# A "!" line in a stopped helper's chat (ORCH-3272) is a free shell line with the owner's logins and keys, like the
+# plain terminal: only the sign-in link's session (orch login) runs these ops, never a token-login browser or an
+# add-on page's pass (security review ORCH-3279).
+LOCAL_RUN_OPS = frozenset({"run.local", "run.local.stop"})
+LOCAL_RUN_OWNER_ONLY = (
+    'Only the owner can run a "!" command, from their own sign-in (orch login). Ask the owner to run it.'
+)
 BROWSER_ENV = "ORCH_BROWSER_PERSON"  # orch.people.BROWSER_ENV: the core refuses list changes when it is set
 REQUEST_PERSON: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "orch_request_person", default=None
@@ -2099,6 +2106,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise NeedsPerson(PEOPLE_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-1486)
     if op == "terminal-typing.set" and REQUEST_PERSON.get():
         raise NeedsPerson(TERMINAL_OWNER_ONLY)
+    if op in LOCAL_RUN_OPS and REQUEST_PERSON.get():
+        raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-3279)
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
     if op in LOGIN_INPUT_OPS:  # a pasted code or a new key: on stdin only (ORCH-46)

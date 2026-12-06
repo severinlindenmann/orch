@@ -1372,10 +1372,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if m:  # the "!" commands of a stopped helper's chat with their last lines (ORCH-3272), read only
             from orch import localrun
 
-            try:
-                rows = localrun.listing(self.root, m.group(1))
-            except Exception:  # noqa: BLE001  an unreadable folder shows no commands
-                rows = []
+            rows = []
+            # the owner's command lines and output: the sign-in link's session only, as running them (ORCH-3279)
+            if getattr(self, "_frame", None) is None and self._launch_session():
+                try:
+                    rows = localrun.listing(self.root, m.group(1))
+                except Exception:  # noqa: BLE001  an unreadable folder shows no commands
+                    rows = []
             return self._send(
                 200, json.dumps({"jobs": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
             )
@@ -2152,6 +2155,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         ):
             # the people list is the owner's at this computer: the sign-in link's session only (ORCH-1486)
             return self._send(403, actions.PEOPLE_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
+        if body.get("op") in actions.LOCAL_RUN_OPS and (self._frame is not None or not launch):
+            # a "!" line is a shell with the owner's logins and keys: the sign-in link's session only (ORCH-3279)
+            return self._send(403, actions.LOCAL_RUN_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
         if tok is not None:  # a token login acts as the profile this browser picked, never as someone else
             if body.get("op") in (

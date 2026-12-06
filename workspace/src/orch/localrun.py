@@ -10,7 +10,9 @@ page reload or a closed browser finds the same job. `orch run local-stop <ticket
 Safety (plan challenged on 6 Dec, see the ticket's challenge-of-plan-2026-12-06.md):
 - Only the signed-in person: the dashboard's page session hands the call a one-time person grant
   (ownerpick.person_granted, as for Run cards and drafts). Never a helper run, an agent tool, an automation,
-  a view-only sign-in or the read-only copy: they get no grant.
+  a view-only sign-in or the read-only copy: they get no grant. Never a token-login browser either (another
+  person's profile, ORCH-3279): the dashboard refuses the op for it, and this module refuses when the call
+  carries that browser's person (people.BROWSER_ENV).
 - One line only, not empty, no control characters, at most COMMAND_MAX characters; the secret check runs on
   the line before anything starts.
 - Only while no helper works on the ticket, and at most JOBS_AT_ONCE jobs of one ticket at once.
@@ -172,10 +174,17 @@ def _prune(root: Path, tid: str) -> None:
             d.rmdir()
 
 
+def _token_browser() -> bool:
+    """True when the call comes from a token-login browser (another person's profile, ORCH-3279)."""
+    from orch.people import BROWSER_ENV
+
+    return bool(os.environ.get(BROWSER_ENV))
+
+
 def start(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
     from orch import tickets
 
-    if not person or not by.startswith("human:"):
+    if not person or not by.startswith("human:") or _token_browser():
         raise Refused(PERSON_REFUSAL)
     t = tickets.load(root, tid)
     line = check_line(text)
@@ -294,7 +303,7 @@ def _public(rec: dict) -> dict:
 def stop(root: Path, tid: str, by: str, job: str, *, person: bool) -> dict:
     from orch import tickets
 
-    if not person or not by.startswith("human:"):
+    if not person or not by.startswith("human:") or _token_browser():
         raise Refused(PERSON_REFUSAL)
     tickets.load(root, tid)
     d = _job_dir(root, tid, job)

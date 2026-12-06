@@ -180,6 +180,20 @@ def test_only_a_signed_in_person_runs_a_line(proj, new_ticket):
         localrun.start(proj, tid, "agent:helper", "echo hi", person=True)
 
 
+def test_a_token_login_browser_never_runs_or_stops_a_line(proj, new_ticket, monkeypatch):
+    """ORCH-3279: a call that carries a token-login browser's person (another profile, from anywhere) is
+    refused by the core too, even with a grant."""
+    from orch.people import BROWSER_ENV
+
+    tid = new_ticket()
+    monkeypatch.setenv(BROWSER_ENV, "Lea")
+    with pytest.raises(Refused, match="Only you"):
+        localrun.start(proj, tid, "human:Lea", "echo hi", person=True)
+    with pytest.raises(Refused, match="Only you"):
+        localrun.stop(proj, tid, "human:Lea", "j_abcdefghij", person=True)
+    assert localrun.listing(proj, tid) == []
+
+
 @pytest.mark.parametrize(
     "text, why",
     [("", "after the !"), ("   ", "after the !"), ("echo a\necho b", "one line"), ("a\x07b", "hidden"),
