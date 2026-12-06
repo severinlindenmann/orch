@@ -473,7 +473,7 @@ def test_slow_orch_returns_last_good_answer_stale(ws, run, monkeypatch):
 def test_slow_orch_without_any_good_answer_is_503(ws, run, monkeypatch):
     started(ws, run)
     monkeypatch.setattr(pageapi.orchcli, "own_tickets", lambda root: time.sleep(1.0))
-    s = server.make_server(ws, budget=0.2)
+    s = server.make_server(ws, budget=0.2, first=0.3)
     server.serve_in_thread(s)
     try:
         code, body, _ = get(s, "/api/home")
@@ -481,6 +481,29 @@ def test_slow_orch_without_any_good_answer_is_503(ws, run, monkeypatch):
     finally:
         s.shutdown()
         s.server_close()
+
+
+# ORCH-3293: on a large workspace the first build of the home or of an order took over the 2 s budget, the server
+# answered 503 (no good answer to fall back on) and the page showed "Factory could not load this page".
+def test_first_answer_waits_longer_than_the_budget(ws, run, monkeypatch):
+    started(ws, run)
+    real = pageapi.orchcli.own_tickets
+    monkeypatch.setattr(pageapi.orchcli, "own_tickets", lambda root: (time.sleep(0.8), real(root))[1])
+    s = server.make_server(ws, budget=0.2, first=5.0)
+    server.serve_in_thread(s)
+    try:
+        code, body, _ = get(s, "/api/home")
+        assert code == 200 and "stale" not in body and isinstance(body["orders"], list)
+        t0 = time.time()  # once a good answer exists, a slow build gives it back at the short budget
+        code, body, _ = get(s, "/api/home")
+        assert code == 200 and body["stale"] is True and time.time() - t0 < 0.7
+    finally:
+        s.shutdown()
+        s.server_close()
+
+
+def test_first_answer_wait_stays_under_the_page_and_proxy_limits():
+    assert server.BUDGET < server.FIRST_BUDGET < 15  # factory.js aborts a read after 15 s, the dashboard proxy at 20 s
 
 
 # ---- fences ---------------------------------------------------------------------------------------------------
