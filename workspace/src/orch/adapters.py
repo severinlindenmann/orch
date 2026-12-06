@@ -256,12 +256,14 @@ def find_binary(binary: str | None) -> str | None:
     plainly)."""
     if not binary:
         return None
-    path = os.pathsep.join(
-        p
-        for p in (os.environ.get("PATH") or os.defpath).split(os.pathsep)
-        if p and not launchenv.terminal_dir(p)
+    parts = (os.environ.get("PATH") or os.defpath).split(os.pathsep)
+    kept = [p for p in parts if p and not launchenv.terminal_dir(p)]
+    # The plain lookup when no terminal folder is on PATH, so callers that swap `which` keep working.
+    found = (
+        shutil.which(binary)
+        if len(kept) == len([p for p in parts if p])
+        else shutil.which(binary, path=os.pathsep.join(kept))
     )
-    found = shutil.which(binary, path=path)
     if found or os.path.basename(binary) != binary:
         return found
     home = Path.home()
