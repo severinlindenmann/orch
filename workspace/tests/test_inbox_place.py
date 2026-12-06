@@ -1,9 +1,9 @@
-"""ORCH-3061: put an item from the stored inbox list on a ticket (inbox_place), and start its helper only when allowed.
+"""ORCH-3061: put an item from the inbox list on a ticket (inbox_place); start its helper only when allowed.
 
-Putting and starting are two decisions: the item lands once as a chat line with its source and reason (its saved
-files as attachments); a guess or a helper's put never starts anything; a ticket the sender named in its own field,
-or a person's put, starts the helper only within today's rules (sender's rights, the dispatcher's switch, its
-budget and holds, the ticket rules). No agent is spawned: runs.start is recorded.
+Putting and starting are two decisions: the item lands once as a chat line with its source and reason (its
+saved files as attachments); a guess or a helper's put never starts anything; a ticket the sender named in its
+own field, or a person's put, starts the helper only within today's rules (sender's rights, the dispatcher's
+switch, its budget and holds, the ticket rules). No agent is spawned: runs.start is recorded.
 """
 
 from __future__ import annotations
