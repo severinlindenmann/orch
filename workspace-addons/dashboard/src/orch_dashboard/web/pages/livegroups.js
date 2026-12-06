@@ -182,7 +182,12 @@ async function liveSessionSend(sess, message) {
 const liveMsgKey = (sess, stopped) => sess.id + (stopped ? ':stopped' : '');
 function liveMsgComposer(sess, stopped = false) {
   const was = liveMsgBoxes.get(liveMsgKey(sess, stopped));
-  if (was) return was;
+  if (was) {
+    // the other box (working / stopped) may have sent or changed the words since: the kept box shows the draft now
+    const draft = liveMsgDraft.get(sess.id) || '', field = was.composer?.field;
+    if (field && field.value !== draft && document.activeElement !== field) field.value = draft;
+    return was;
+  }
   const root = h('div', {id:'live-msg-' + liveMsgKey(sess, stopped).replace(/[^A-Za-z0-9_-]/g, '_'), 'data-key':'live-msg-box'});
   const box = typeof FEEDBACK_BOX === 'object' ? FEEDBACK_BOX : {};
   const who = () => { const s = liveLayerSession(sess.id); return s?.key || s?.title || 'the helper'; };

@@ -87,6 +87,15 @@ def _remember(root: Path, tid: str, cid: str, answer: dict) -> None:
     os.replace(tmp, p)
 
 
+def _forget(root: Path, tid: str, cid: str) -> None:
+    seen = _seen(root, tid)
+    if seen.pop(cid, None) is not None:
+        p = _ids_file(root, tid)
+        tmp = p.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(seen), encoding="utf-8")
+        os.replace(tmp, p)
+
+
 def run(root: Path, tid: str, by: str, text: str, cid: str) -> dict:
     from orch import runs, tickets
 
@@ -112,6 +121,9 @@ def run(root: Path, tid: str, by: str, text: str, cid: str) -> dict:
                 "Start fresh with this message instead."
             )
         item = runs.pending_add(root, tid, by, "message", text)
+        # kept at once: a crash or a lost answer from here on never queues the message a second time
+        early = {"ticket": tid, "id": item["id"], "state": "queued", "agent": last["agent"]}
+        _remember(root, tid, cid, early)
         try:
             r = runs.start(root, tid, by, fresh=False, agent=last["agent"])
         except Refused as e:
@@ -122,6 +134,7 @@ def run(root: Path, tid: str, by: str, text: str, cid: str) -> dict:
                 return answer
             with contextlib.suppress(Exception):
                 runs.unsend_input(root, tid, item["id"])
+            _forget(root, tid, cid)  # taken back: the same message may be sent again
             raise
         if r.get("pending"):
             answer = {"ticket": tid, "id": item["id"], "state": "queued", "agent": last["agent"],

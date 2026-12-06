@@ -84,12 +84,11 @@ def _write(d: Path, rec: dict) -> None:
 
 
 def check_line(text) -> str:
-    """The command line as it runs: one line, trimmed, the leading "!" taken off. Refused with plain words."""
+    """The command line as it runs: one line, trimmed. The chat's leading "!" is taken off by the page, once,
+    so a shell "!" (negation) in the command stays. Refused with plain words."""
     if not isinstance(text, str):
         raise Refused("Write the command after the !.")
     s = text.strip()
-    if s.startswith("!"):
-        s = s[1:].strip()
     if not s:
         raise Refused("Write the command after the !.")
     if "\n" in s or "\r" in s:
@@ -135,16 +134,9 @@ def _env() -> dict:
 
 
 def _alive(rec: dict) -> bool:
-    pid = rec.get("watcher")
-    if not isinstance(pid, int) or pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except (PermissionError, OSError):
-        return True
-    return True
+    from orch import services
+
+    return services.pid_alive(rec.get("watcher"))  # never os.kill(pid, 0): on Windows that ends the process
 
 
 def _settle(d: Path, rec: dict) -> dict:
@@ -181,13 +173,44 @@ def _prune(root: Path, tid: str) -> None:
 
 
 def start(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
-    from orch import runs, tickets
+    from orch import tickets
 
     if not person or not by.startswith("human:"):
         raise Refused(PERSON_REFUSAL)
     t = tickets.load(root, tid)
     line = check_line(text)
     _no_secret(root, line)
+    with _admit(root, tid):  # one start at a time per ticket: the limit holds for clicks at the same moment
+        return _start(root, t, by, line)
+
+
+@contextlib.contextmanager
+def _admit(root: Path, tid: str):
+    p = jobs_dir(root, tid).parent / f".{tid}.jobs.lock"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    end = time.monotonic() + 10
+    while True:
+        with contextlib.suppress(OSError):
+            if time.time() - p.stat().st_mtime > 60:  # left by a crash
+                p.unlink()
+        try:
+            os.close(os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            break
+        except FileExistsError:
+            if time.monotonic() > end:
+                raise Refused("Another command of this ticket is just starting. Try again.") from None
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            p.unlink()
+
+
+def _start(root: Path, t: dict, by: str, line: str) -> dict:
+    from orch import runs
+
+    tid = t["id"]
     rec = runs.read(root, tid)
     if rec and runs.state(rec) == "alive":
         raise Refused("A helper works on this ticket now. Send it a message, or wait until it stops.")
@@ -306,6 +329,7 @@ def _tell(root: Path, tid: str, rec: dict, d: Path) -> None:
         )
     tail, _ = _tail(d, TAIL_LINES)
     body = "\n".join(x[:300] for x in _masked(root, tail)) or "(no output)"
+    body = re.sub(r"(?i)<(/?)command-output", r"<\1command output", body)  # the output cannot close the frame
     cut = " The output was cut at 1 MB." if rec.get("cut") else ""
     text = (
         f"The person ran a command on this computer (in the workspace folder): {rec['command'][:300]}\n"
@@ -331,6 +355,23 @@ def _copy(stream, path: Path, limit: int) -> bool:
             if len(chunk) > room:
                 cut = True
     return cut
+
+
+def _mask_file(root: Path, path: Path) -> None:
+    """At the end the kept output is written again with secret-looking lines hidden, so no secret a command
+    printed stays on disk (while it runs, only this computer's own file holds the raw lines)."""
+    from orch import runcard
+
+    try:
+        raw = path.read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return
+    if not raw:
+        return
+    tmp = path.with_suffix(".tmp")
+    with contextlib.suppress(OSError):
+        tmp.write_text(runcard.masked(root, _strip(raw)), encoding="utf-8")
+        os.replace(tmp, path)
 
 
 def _watch(root: Path, tid: str, job: str) -> None:
@@ -378,6 +419,7 @@ def _watch(root: Path, tid: str, job: str) -> None:
     if os.name != "nt":
         _signal(p.pid, signal.SIGKILL)  # what the line left behind in its group
     reader.join(timeout=5)
+    _mask_file(root, d / "out.log")
     state = "stopped" if (d / "stop").exists() or why else "done"
     end = {**_read(d), "state": state, "exit": code if state == "done" else None, "ended": _now(),
            "cut": cut[0], **({"why": why} if why else {})}  # fmt: skip

@@ -145,7 +145,12 @@ if (typeof module === 'object' && module.exports) {
   // Fresh start: today's Start choice, in place of the stopped pane until the helper runs or the pane closes.
   const freshOpen = new Set();
   window.liveFreshOpen = id => freshOpen.has(id);
-  window.liveStoppedKey = () => [...freshOpen];
+  // a helper that runs again ends Fresh start: when it stops later its pane shows its chat again
+  // the dock paints again when a pane's ticket gets its first saved conversation (the chat replaces the Start choice)
+  window.liveStoppedKey = panes => {
+    for (const id of freshOpen) if (state?.runs?.[id]?.running === true) freshOpen.delete(id);
+    return [[...freshOpen], (Array.isArray(panes) ? panes : []).map(k => liveStoppedShows({id:k}, ticketNow(k)))];
+  };
   document.addEventListener('click', async e => {
     const f = e.target.closest?.('#live-dock [data-live-fresh]');
     if (f) { freshOpen.add(f.dataset.liveFresh); if (typeof liveLayerPaint === 'function') liveLayerPaint(); else if (typeof liveLayerFill === 'function') liveLayerFill(); return; }
