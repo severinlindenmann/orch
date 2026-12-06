@@ -28,14 +28,17 @@ UI.commandCopy=(command,o)=>{o=o||{};command=String(command||'');const box=el('d
        terminal (a sign-in whose Run it now opens the Focus terminal, ORCH-865), underway {at} (its sign-in is under way there),
        show(terminalId) (Show sign-in: opens that session), typing {on() -> bool, set() -> Promise<{ok, error}>, watch(fn, cardElement)}
        (a sign-in's terminal: "Turn on typing to sign in here" with a switch while the person cannot type there yet;
-       only the person's click turns it on)}.
+       only the person's click turns it on), typeIn(command) -> Promise<{ok, terminal, error}> (ORCH-3197: a copy-only card's
+       Run in terminal; the page opens a terminal of its own and types the command there, never Enter)}.
    States (data-state): waiting, confirm (a command that is not orch's own: one way out, Cancel), running, done, failed,
    left, login (copy only: orch cannot sign in for you), terminal (the sign-in runs in the Focus terminal; the card answers itself once
-   it ended and its login check is green), copy (copy only: run it in your own terminal), phone (copy only). Text only (textContent), never innerHTML. */
+   it ended and its login check is green), copy (copy only: run it in your own terminal), phone (copy only), typed (Run in terminal typed it into the page's
+   terminal; the person presses Enter there). Text only (textContent), never innerHTML. */
 UI.runCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(r.command||''),cwd=String(r.cwd||''),cls=r.class==='other'||r.class==='login'||r.class==='copy'?r.class:'orch',
  noLabel=String(item.no_label||item.noLabel||'Leave it off for now'),okLabel=String(item.ok_label||item.okLabel||'I ran it'),
  inTerm=cls==='login'&&!!o.terminal,copyOnly=(cls==='login'&&!inTerm)||cls==='copy',phoneOnly=!!o.phone&&!o.phoneRun&&!copyOnly,root=el('div','run-card');
- let st=copyOnly?cls:phoneOnly?'phone':inTerm&&o.underway?'terminal':'waiting',res=null,at=null,pending=false,termId=o.underway&&o.underway.terminal||'',typingBusy=false;
+ let st=copyOnly?cls:phoneOnly?'phone':inTerm&&o.underway?'terminal':'waiting',res=null,at=null,pending=false,termId=o.underway&&o.underway.terminal||'',typingBusy=false,
+ typeBusy=false,typeErr='';const canType=copyOnly&&!o.phone&&typeof o.typeIn==='function';
  const typingOn=()=>{try{return !!(o.typing&&o.typing.on())}catch(e){return false}};
  if(o.typing&&typeof o.typing.watch==='function')o.typing.watch(()=>{if(!typingBusy)draw()},root);
  const hm=d=>{d=d||(o.now?new Date(o.now):new Date());return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
@@ -51,6 +54,9 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(r.co
   if(cls==='other'&&!confirmed){return setSt('confirm',back?'[data-act="cancel"]':null)}
   setSt('running');let p;try{p=Promise.resolve(o.run?o.run({confirmed:!!confirmed}):{ok:false,error:'This page cannot run it.'})}catch(e){p=Promise.reject(e)}
   p.then(x=>{res=x&&typeof x==='object'?x:{ok:false};if(res.ok&&inTerm){termId=String(res.terminal||'');setSt('terminal',back?'[data-act="show"]':null)}else if(res.ok){at=hm();setSt('done');if(o.onDone)o.onDone(res)}else setSt('failed',back?'[data-act="run"]':null)},()=>{res={ok:false,error:'orch did not answer. Try again in a moment.'};setSt('failed',back?'[data-act="run"]':null)})};
+ const typeRun=()=>{if(typeBusy)return;const back=hadFocus();typeBusy=true;typeErr='';draw();let p;try{p=Promise.resolve(o.typeIn(cmd))}catch(e){p=Promise.reject(e)}
+  p.then(x=>{typeBusy=false;if(x&&x.ok){termId=String(x.terminal||'');setSt('typed',back?'[data-act="show"]':null)}else{typeErr=String((x&&(x.error&&x.error.message||x.error))||'The terminal did not open. Copy the command instead.');draw()}},
+   ()=>{typeBusy=false;typeErr='orch did not answer. Try again in a moment.';draw()})};
  const leave=()=>{if(st==='running'||pending)return;pending=true;draw();let p;try{p=Promise.resolve(o.no?o.no({}):{ok:true})}catch(e){p=Promise.reject(e)}
   p.then(x=>{pending=false;if(x&&x.ok===false){draw();if(UI.toast)UI.toast((x.error&&x.error.message)||x.error||x.text||'Could not save your answer.',null,'error');return}at=hm();setSt('left');if(o.onNo)o.onNo()},()=>{pending=false;draw();if(UI.toast)UI.toast('Could not reach orch.',null,'error')})};
  const term=()=>{const t=el('div','term run-out'),h=el('div','term-h'),b=el('div','term-b');h.append(el('span','','In '+cwd));
@@ -65,6 +71,8 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(r.co
   if(st==='done'){const p=el('span','pill done');p.append(UI.statusIcon?UI.statusIcon('done'):'',el('span','',okLabel));row.append(p)}
 
   else if(st==='waiting'||st==='failed'||st==='running')row.append(runBtn());
+  else if(canType&&(st==='copy'||st==='login'||st==='typed')){const b=btn((o.primary&&st!=='typed'?'primary':'outline')+' sm','',typeRun);b.dataset.act='type';
+   if(typeBusy){b.disabled=true;b.setAttribute('aria-busy','true');b.append(el('span','spinner'),el('span','','Opening…'))}else b.textContent='Run in terminal';row.append(b)}
   body.push(box);
   if(st==='waiting')body.push(el('p','meta run-where',inTerm?'Opens the terminal in Focus and starts the sign-in there, in '+cwd:'Runs in '+cwd));
   if(st==='terminal'){const s=el('p','run-help','Finish the sign-in on the right: press Enter and follow the steps. This card closes by itself when you are done.');s.setAttribute('role','status');
@@ -75,8 +83,11 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(r.co
     p.then(x=>{typingBusy=false;draw();if(x&&x.ok===false&&UI.toast)UI.toast(String((x.error&&x.error.message)||x.error||'Typing did not turn on.'),null,'error')},()=>{typingBusy=false;draw();if(UI.toast)UI.toast('Could not reach orch.',null,'error')})};
    d.append(sw,el('span','','Turn on typing to sign in here'));body.push(d)}
   if(st==='phone')body.push(el('p','run-help','The phone runs only orch’s own commands. Run this one at your computer.'));
-  if(st==='login')body.push(el('p','run-help','This is a sign-in: run it in your terminal.'));
-  if(st==='copy')body.push(el('p','meta run-unchecked','orch did not check this command. Read it before you run it in your terminal.'));
+  if(st==='login')body.push(el('p','run-help',canType?'This is a sign-in: Run in terminal types it into a terminal here. Press Enter there and follow the steps.':'This is a sign-in: run it in your terminal.'));
+  if(st==='copy')body.push(el('p','meta run-unchecked',canType?'orch did not check this command. Run in terminal types it into a terminal here: read it, then press Enter there.':'orch did not check this command. Read it before you run it in your terminal.'));
+  if(st==='typed'){const s=el('p','run-help','Typed into the terminal on this page. Read it, press Enter there and follow what it asks.');s.setAttribute('role','status');body.push(s);
+   if(o.show){const d=el('div','run-row'),b=btn('outline sm','Show terminal',()=>o.show(termId));b.dataset.act='show';d.append(b);body.push(d)}}
+  if(typeErr&&canType){const e=el('p','run-help run-error',typeErr);e.setAttribute('role','alert');body.push(e)}
   if(st==='confirm'){const k=el('div','banner attn run-confirm'),g=el('div','grow'),p=el('p','','It runs exactly this, in '+cwd+': '),code=el('code','run-code',cmd);p.append(code);
    g.append(el('strong','','This is not an orch command'),p);const a=el('div','run-row'),c=btn('outline sm','Cancel',()=>setSt('waiting','[data-act="run"]')),g2=btn('primary sm','Run it now',()=>run(true));c.dataset.act='cancel';g2.dataset.act='confirmed';a.append(c,g2);k.append(g,a);body.push(k)}
   if((st==='running'&&!inTerm)||st==='done'||st==='failed')body.push(term());
@@ -500,7 +511,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const settle=(it,verdict,note,wait)=>setTimeout(()=>{if(items[idx]!==it||ans[it.id]||!cur)return;busy=true;cur.classList.add('leaving');setTimeout(()=>{busy=false;if(items[idx]===it&&!ans[it.id])commit(verdict,note)},120)},wait);
  const runBox=it=>{const b=el('div','swipe-run');b.addEventListener('pointerdown',e=>e.stopPropagation());
   b.append(UI.runCard(it,{primary:true,phone:mode==='phone',phoneRun:it.phoneRun,last:it.runLast,terminal:it.runTerminal&&mode!=='phone',underway:it.runLogin,
-   show:o.onShowTerminal?id=>o.onShowTerminal(id):undefined,typing:it.runTerminal&&mode!=='phone'&&o.runTyping?o.runTyping(it):undefined,
+   show:o.onShowTerminal?id=>o.onShowTerminal(id):undefined,typeIn:o.onTypeIn&&mode!=='phone'?c=>o.onTypeIn(c):undefined,typing:it.runTerminal&&mode!=='phone'&&o.runTyping?o.runTyping(it):undefined,
    run:x=>o.onRun?o.onRun(it,x):Promise.resolve({ok:false,error:'This page cannot run it.'}),
    no:()=>{settle(it,'no',null,0);return Promise.resolve({ok:true})},onDone:()=>settle(it,'ok',{ran:true},1800)}));return b};
  /* due within a day (it.dueAt) shows amber; any other deadline stays quiet */
