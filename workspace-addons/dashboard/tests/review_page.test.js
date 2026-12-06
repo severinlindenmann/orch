@@ -831,7 +831,9 @@ test('O-04: the layout watcher draws the page again only when the layout really 
 test('W-039: the keyboard moves only when the ticket panel opens or closes, and a scroll kept for a click is used once and soon', () => {
   const focused = [], timers = [];
   const at = hash => ({location:{hash, origin:'', pathname:'/'}});
-  const win = {DashHelpers:helpers, UI:kit.UI, orch:{toast(){}}, scrollTo:(x, y) => { focused.push('scroll:' + y); win.scrollY = y; }, scrollY:0};
+  const heard = {};
+  const win = {DashHelpers:helpers, UI:kit.UI, orch:{toast(){}}, scrollTo:(x, y) => { focused.push('scroll:' + y); win.scrollY = y; }, scrollY:0,
+    addEventListener:(w, fn) => { (heard[w] ||= new Set()).add(fn); }, removeEventListener:(w, fn) => heard[w]?.delete(fn)};
   const c = ctx({review:{cards:[]}}, {...at('#review'), setTimeout:fn => timers.push(fn), window:win});
   const main = {querySelector:sel => ({focus:() => focused.push(sel)})};
   const run = () => { while (timers.length) timers.shift()(); };
@@ -848,6 +850,12 @@ test('W-039: the keyboard moves only when the ticket panel opens or closes, and 
   // ORCH-3354: the shell's own scroll to the top can land after the first restore: the restore repeats until the page is back
   win.scrollY = 0; vm.runInContext('reviewKeepY = {y:240, at:Date.now()}', c); c.reviewKeepPlace(main);
   timers.shift()(); win.scrollY = 0; run(); assert.equal(focused.slice(3).join(), 'scroll:240,scroll:240', 'put back after a late scroll');
+  focused.length = 3;
+  // ORCH-3354: the person scrolls themselves while it waits: the page stays where they put it, and nothing keeps listening
+  win.scrollY = 0; vm.runInContext('reviewKeepY = {y:240, at:Date.now()}', c); c.reviewKeepPlace(main);
+  timers.shift()(); win.scrollY = 500; heard.wheel.forEach(fn => fn()); run();
+  assert.equal(focused.slice(3).join(), 'scroll:240', 'a scroll of their own is never pulled back');
+  assert.equal(['wheel', 'touchstart', 'pointerdown', 'keydown'].reduce((n, w) => n + (heard[w]?.size || 0), 0), 0, 'the listeners are gone after the last try');
   focused.length = 3;
   c.reviewKeepPlace(main); run(); assert.equal(focused.length, 3, 'used once');
   vm.runInContext('reviewKeepY = {y:99, at:Date.now() - 5000}', c); c.reviewKeepPlace(main); run();

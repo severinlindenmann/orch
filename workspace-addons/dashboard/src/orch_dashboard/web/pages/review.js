@@ -1041,8 +1041,7 @@ function reviewKeepPlace(main) {
   if (reviewKeepY != null && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
     const keep = reviewKeepY; reviewKeepY = null;
     // only the paint that follows the click at once (a click that changed nothing must not pull a later paint back)
-    // ORCH-3354: the shell's scroll can land after the first restore on a slow machine, so the restore repeats a few times
-    if (Date.now() - keep.at < 1500) for (const ms of [0, 50, 150, 300]) setTimeout(() => { if (Math.abs((window.scrollY || 0) - keep.y) > 1) window.scrollTo(0, keep.y); }, ms);  // after the shell's own scroll at the end of this paint
+    if (Date.now() - keep.at < 1500) reviewPutBack(keep.y);
   }
   reviewMotion(main, open);
   if (open !== reviewPanelWas) {
@@ -1051,6 +1050,21 @@ function reviewKeepPlace(main) {
     reviewPanelWas = open;
     if (to) setTimeout(() => (main.querySelector(to) || main.querySelector('#deck'))?.focus({preventScroll:true}), 0);
   }
+}
+// ORCH-3354: puts the page back at y after the shell's own scroll at the end of this paint. On a slow machine the
+// shell's scroll can land after the first try, and a ticket panel that is still short cuts the scroll off until its
+// content arrives, so it tries again for about a second; it stops as soon as the person scrolls, taps or types.
+const REVIEW_PUT_BACK_MS = [0, 50, 150, 300, 600, 1000];
+function reviewPutBack(y) {
+  let theirs = false;
+  const stop = () => { theirs = true; };
+  const ways = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+  const listen = typeof window.addEventListener === 'function';
+  if (listen) ways.forEach(w => window.addEventListener(w, stop, {passive:true, capture:true}));
+  REVIEW_PUT_BACK_MS.forEach((ms, i) => setTimeout(() => {
+    if (!theirs && Math.abs((window.scrollY || 0) - y) > 1) window.scrollTo(0, y);
+    if (listen && i === REVIEW_PUT_BACK_MS.length - 1) ways.forEach(w => window.removeEventListener(w, stop, {capture:true}));
+  }, ms));
 }
 // W-039 improved 28 Nov (owner: "add some animation when open something"): what a person opens on Review comes in
 // with the master's motion and nothing else moves. The ticket slides in from the list's side into the list's place
