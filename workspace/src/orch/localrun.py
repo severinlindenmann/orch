@@ -52,6 +52,7 @@ JOB_ID = re.compile(r"j_[a-z0-9]{10}")
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 PERSON_REFUSAL = "Only you can run a command here, from the signed-in dashboard."
 STATES = ("running", "done", "failed", "stopped")
+NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)  # job files are never followed through a link (not on Windows)
 
 
 def _now() -> str:
@@ -366,7 +367,7 @@ def _copy(stream, path: Path, limit: int) -> bool:
     """Keep at most `limit` bytes of the output in `path`, reading on to the end so the command never blocks
     on a full pipe. True when output was left out."""
     kept, cut = 0, False
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0), 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | NOFOLLOW | getattr(os, "O_BINARY", 0), 0o600)
     with os.fdopen(fd, "ab") as out, contextlib.suppress(OSError, ValueError):
         read = getattr(stream, "read1", None) or stream.read
         for chunk in iter(lambda: read(8192), b""):
@@ -391,9 +392,9 @@ def _mask_file(root: Path, path: Path) -> None:
         return
     if not raw:
         return
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_name(f".out.{secrets.token_hex(6)}.tmp")  # new file of our own: no planted link followed
     with contextlib.suppress(OSError):
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(runcard.masked(root, _strip(raw)))
         os.replace(tmp, path)
