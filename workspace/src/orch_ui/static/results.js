@@ -2,7 +2,7 @@
    One widget per kind of result a helper hands back: Markdown, text and logs, code, JSON and YAML, table, web page,
    PDF, picture, video, audio, chart, change, pull request link, archive, plain link and unknown file.
    The overlay uses the dialog lifecycle of overlay.js (× Close, Esc, focus back to the opener; a click beside it does nothing).
-     UI.result(item, {size: 'sm' | 'lg', state, list, index, onOpen, onRetry})   -> element
+     UI.result(item, {size: 'sm' | 'lg', state, list, index, onOpen, onRetry, copy})   -> element
      UI.resultOverlay(list, index, {onRetry})                                   -> the open <dialog>
      UI.result.kindOf('notes.md') -> 'md'      UI.result.TYPES -> [{id, word, icon}]
    item = {type?, name, meta?, size? (bytes), href? (open), download? (url), state?, ...the kind's own fields below}.
@@ -256,7 +256,9 @@
         return box;
       }
       case 'page': {
-        const f = el('iframe', 'result-frame'); f.setAttribute('sandbox', ''); f.setAttribute('referrerpolicy', 'no-referrer'); f.loading = 'lazy'; f.title = name;
+        // item.scripts: a ticket's own page served by the dashboard's file pass (its own sandbox and content rules, no
+        // cookie, an opaque origin), so a clickable draft works as in the file viewer; anything else runs no script
+        const f = el('iframe', 'result-frame'); f.setAttribute('sandbox', item.scripts === true && /^\/view\/t_[a-z0-9]+\//.test(String(item.src || '')) ? 'allow-scripts' : ''); f.setAttribute('referrerpolicy', 'no-referrer'); f.loading = 'lazy'; f.title = name;
         if (safeHref(item.src)) f.src = safeHref(item.src); else f.srcdoc = String(item.html || '');
         if (!xl) { f.tabIndex = -1; f.setAttribute('aria-hidden', 'true'); }
         return f;
@@ -420,6 +422,8 @@
       { const b = item.download && linkBtn('', item.download, 'ghost icon sm', 'download', true); if (b) { b.setAttribute('aria-label', 'Download ' + (item.name || '')); head.append(b); } }
       if (canOpen) head.append(button('', 'ghost icon sm', open, {icon: 'expand', 'aria-label': 'Open a big preview of ' + (item.name || BY[type].word), title: 'Open big'}));
     }
+    // o.copy: a Copy link button in the head (a pull request in a chat, ORCH-3273)
+    if (o.copy && safeHref(item.href) && state !== 'loading') { if (size === 'sm') head.append(el('span', 'grow')); head.append(copyBtn('Copy link', safeHref(item.href), 'Link')); }
     const main = el('div', 'result-body'); main.append(content(item, type, size, state, o));
     if (size === 'sm') { main.setAttribute('aria-hidden', 'true'); main.inert = true; }
     const foot = el('p', 'result-meta meta', metaOf(item, type));
@@ -500,8 +504,9 @@
     row.append(ic(ROW_IC[kind], 16));
     const text = el('span', 'result-linktext');
     const pr = kind === 'pr' && /\/(pull|issues)\/(\d+)/.exec(href);
-    text.append(el('span', 'result-name', item.name || (pr ? (pr[1] === 'issues' ? 'GitHub issue ' : 'Pull request ') + pr[2] : hostOf(href))));
-    text.append(el('span', 'meta', item.meta || (kind === 'preview' ? 'Runs on the computer with orch · ' + hostOf(href) : kind === 'pr' ? href.replace(/^https:\/\/github\.com\//, '') : 'Private link · anyone with this link can open it')));
+    const page = (() => { try { return decodeURIComponent(new URL(href).pathname.split('/').filter(Boolean).pop() || ''); } catch (e) { return ''; } })();
+    text.append(el('span', 'result-name', item.name || (pr ? (pr[1] === 'issues' ? 'GitHub issue ' : 'Pull request ') + pr[2] : kind === 'preview' ? 'Preview' + (page ? ' of ' + page : '') : hostOf(href))));
+    text.append(el('span', 'meta', item.meta || (kind === 'preview' ? 'Runs on the computer with orch · port ' + (hostOf(href).split(':')[1] || '') : kind === 'pr' ? href.replace(/^https:\/\/github\.com\//, '') : 'Private link · anyone with this link can open it')));
     row.append(text);
     const acts = el('span', 'result-row-acts');
     const open = href && linkBtn('Open', href, 'outline xs');
@@ -551,6 +556,7 @@
     if (facts.length) head.append(el('span', 'meta activity-facts', facts.join(' · ')));
     if (!s.cmd && !s.out && !(s.test && s.test.names && s.test.names.length)) { const row = el('div', 'activity-step'); row.dataset.state = state; row.append(head); return row; }
     const d = el('details', 'activity-step'); d.dataset.state = state; d.open = state === 'failed';
+    if (s.id) d.dataset.key = 'step-' + s.id;
     const sum = el('summary'); sum.append(head, UI.chevron ? UI.chevron() : el('span', 'chev')); d.append(sum);
     const more = el('div', 'activity-more');
     if (s.cmd) { const c = el('div', 'activity-cmd'); c.append(el('code', '', s.cmd), copyBtn('Copy', s.cmd, 'Command')); more.append(c); }
@@ -565,7 +571,11 @@
   }
   function activity(steps, o) {
     o = o || {}; steps = (steps || []).filter(s => s && typeof s === 'object');
-    const d = el('details', 'activity'); d.dataset.state = steps.some(s => s.state === 'running') ? 'running' : steps.some(failedStep) ? 'failed' : 'ok';
+    // red only while something is still failed: a step that is no test, or the newest test run (an earlier failing run
+    // that the helper fixed is in the timeline, not on the line)
+    const tests = steps.filter(s => s.test), lastTest = tests[tests.length - 1];
+    const failedNow = steps.some(s => failedStep(s) && !s.test) || !!(lastTest && (lastTest.test.failed || failedStep(lastTest)));
+    const d = el('details', 'activity'); d.dataset.state = steps.some(s => s.state === 'running') ? 'running' : failedNow ? 'failed' : 'ok';
     const sum = el('summary', 'activity-line'); sum.append(ic('list', 14));
     const words = el('span', 'activity-sum');
     activityWords(steps, o).forEach(([w, cls], i) => {
