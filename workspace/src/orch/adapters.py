@@ -196,6 +196,8 @@ def render(name: str, kind: str, mode: str, v: Mapping, root: Path | None = None
         return _PLACEHOLDER.sub(sub, item)
 
     out = [fill(i) for i in items]
+    if out:
+        out[0] = direct_program(out[0])
     extra: list[str] = permission_args(name, root, v.get("permissions"), v.get("person"))
     model = tool_model(a, v.get("model"))
     if model and a.get("model_args") and not user:  # the ticket's model (Sonnet or Opus)
@@ -269,6 +271,19 @@ def find_binary(binary: str | None) -> str | None:
         if cand.is_file() and os.access(cand, os.X_OK):
             return str(cand)
     return None
+
+
+def direct_program(binary: str) -> str:
+    """Resolve Windows programs before carrying prompt text; batch shims invoke cmd.exe."""
+    if not _is_windows():
+        return binary
+    exe = find_binary(binary) or binary
+    if exe.lower().endswith((".cmd", ".bat")):
+        raise Refused(
+            "This helper uses a Windows batch launcher that cannot safely carry prompts. "
+            "Install the helper's native executable and retry."
+        )
+    return exe
 
 
 def with_binary_dir(env: dict, argv: list[str]) -> dict:
