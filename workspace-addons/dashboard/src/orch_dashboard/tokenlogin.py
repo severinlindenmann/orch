@@ -119,7 +119,9 @@ def login_post(h, token) -> None:
     if dl is None:
         return _text(h, 403, "Login with a token is not available in this install.")
     token = token.strip() if isinstance(token, str) else token
-    s = dl.login(h.root, token, device(h))  # a right token always gets in: wrong tries of others never lock it out
+    s = dl.login(
+        h.root, token, device(h)
+    )  # a right token always gets in: wrong tries of others never lock it out
     if not s:
         if _too_many(h):
             return _text(h, 429, TOO_MANY, {"Retry-After": "60"})
@@ -142,7 +144,7 @@ def login_post(h, token) -> None:
 def device(h) -> str:
     """A plain label of the browser that signs in ("Safari on Mac"), for the signed-in list."""
     dl = _dashlogin()
-    return dl.device_label(h.headers.get("User-Agent")) if dl is not None else ""
+    return dl.device_label(h.headers.get("user-agent")) if dl is not None else ""  # names ignore case
 
 
 def own_sid(h) -> str | None:

@@ -1,4 +1,5 @@
-"""ORCH-3032 (Login 1): one session record per signed-in browser, 30 days from its last use and at most 180 days,
+"""ORCH-3032 (Login 1): one session record per signed-in browser, 30 days from its last use and at most 180
+days,
 listed and signed out per device; `orch login` and `orch login --status` (one line per way in)."""
 
 import json
@@ -38,7 +39,8 @@ class Clock:
 
 def _sign_in(ws, port=8420, device="Safari on Mac"):
     s = pagesession.PageSession(ws, "dashboard", port)
-    cookie = s.launch(pagelaunch.write_launch_token(ws, "dashboard"), device)
+    spend = s.launch  # the page server spends the one-time launch token
+    cookie = spend(pagelaunch.write_launch_token(ws, "dashboard"), device)
     secret = s.secret_for(cookie)
     return s, {"Cookie": f"orch_page_dashboard_{port}={cookie}", pagesession.PAGE_HEADER: secret}
 
@@ -109,7 +111,9 @@ def test_a_token_login_is_a_record_too_and_ends_with_its_token(tws):
     rows = dashlogin.list_sessions(tws)
     assert [(r["door"], r["device"]) for r in rows] == [("token", "Edge on Windows")]
     assert dashlogin.session(tws, s["cookie"], s["page"])
-    assert dashlogin.session(tws, s["cookie"], s["page"], door="link") is None  # a token cookie is no link one
+    assert (
+        dashlogin.session(tws, s["cookie"], s["page"], door="link") is None
+    )  # a token cookie is no link one
     dashlogin.revoke_token(tws, entry["id"])
     assert dashlogin.list_sessions(tws) == []
 
@@ -154,7 +158,9 @@ def test_login_opens_the_page_with_a_launch_token(tws, monkeypatch, capsys):
     from orch import cli_status, services
 
     opened = []
-    monkeypatch.setattr(services, "start", lambda root: [{"addon": "dashboard", "url": "http://127.0.0.1:8420"}])
+    monkeypatch.setattr(
+        services, "start", lambda root: [{"addon": "dashboard", "url": "http://127.0.0.1:8420"}]
+    )
     monkeypatch.setattr(pagelaunch, "open_browser", lambda url: opened.append(url) or True)
     cli_status._login(Namespace(status=False, json=False), tws)
     assert len(opened) == 1 and opened[0].startswith("http://127.0.0.1:8420#launch=")

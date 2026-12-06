@@ -80,15 +80,22 @@ def test_two_browsers_each_get_a_session_listed_and_signed_out(live):
     assert "cookie" not in body.decode() and mac["page"] not in body.decode()
     # the phone signs the Mac out; the Mac is refused from then on, the phone still works
     mac_sid = next(r["sid"] for r in rows if r["device"] == "Safari on Mac")
-    st, _, body = req(port, "POST", "/session/end", {"sid": mac_sid}, host="ws-orch.office.example", ua=PHONE, **phone)
+    st, _, body = req(
+        port, "POST", "/session/end", {"sid": mac_sid}, host="ws-orch.office.example", ua=PHONE, **phone
+    )
     assert st == 200 and json.loads(body) == {"ended": 1, "self": False}
     assert req(port, "GET", "/session/list", **mac)[0] in (401, 403)
     assert req(port, "GET", "/session/list", host="ws-orch.office.example", ua=PHONE, **phone)[0] == 200
     # sign out everywhere: this browser too, and its cookie is dropped
-    st, headers, body = req(port, "POST", "/session/end", {"all": True}, host="ws-orch.office.example", ua=PHONE, **phone)
+    st, headers, body = req(
+        port, "POST", "/session/end", {"all": True}, host="ws-orch.office.example", ua=PHONE, **phone
+    )
     assert st == 200 and json.loads(body)["self"] is True
     assert any(k.lower() == "set-cookie" and "Max-Age=0" in v for k, v in headers)
-    assert req(port, "GET", "/session/list", host="ws-orch.office.example", ua=PHONE, **phone)[0] in (401, 403)
+    assert req(port, "GET", "/session/list", host="ws-orch.office.example", ua=PHONE, **phone)[0] in (
+        401,
+        403,
+    )
     assert dashlogin.list_sessions(root) == []
 
 
@@ -96,7 +103,10 @@ def test_the_list_needs_a_session_that_may_act(live):
     root, port = live
     assert req(port, "GET", "/session/list")[0] in (401, 403)
     mac = sign_in(root, port)
-    assert req(port, "GET", "/session/list", cookie=mac["cookie"])[0] in (401, 403)  # the cookie alone only reads
+    assert req(port, "GET", "/session/list", cookie=mac["cookie"])[0] in (
+        401,
+        403,
+    )  # the cookie alone only reads
     assert req(port, "POST", "/session/end", {"all": True}, cookie=mac["cookie"])[0] in (401, 403)
     assert dashlogin.list_sessions(root)
 

@@ -2,9 +2,10 @@
 
 Every browser that signs in gets its own session record, whatever the way in: a one-time sign-in link (`orch
 login`, the orch menu, a link for another device made in Settings > Sign-in) or a login token (`orch dashboard
-token new`, 30 days, pasted once on the login screen). A session lasts IDLE_DAYS (30) from its last use and at most
-CAP_DAYS (180) from its sign-in; a use renews it, so a person who uses it weekly is never asked again. Settings >
-Sign-in lists the records (device, way in, last use) with Sign out per device and Sign out everywhere.
+token new`, 30 days, pasted once on the login screen). A session lasts IDLE_DAYS (30) from its last use and at
+most CAP_DAYS (180) from its sign-in; a use renews it, so a person who uses it weekly is never asked again.
+Settings > Sign-in lists the records (device, way in, last use) with Sign out per device and Sign out
+everywhere.
 
 Both files live in the key folder of the guarded orch home (0600, written under keys.lock, atomic replace):
 - `dashboard-tokens.json`: `{id, label, sha256, created, expires, revoked}` per token. Never the token itself.
@@ -12,9 +13,10 @@ Both files live in the key folder of the guarded orch home (0600, written under 
   device, person}` per browser. Never the cookie or the page key themselves, so the file cannot be replayed.
 
 A token is a bearer key: whoever holds it can sign in (owner: one token for everyone, for now). After a token
-login the browser picks a profile (a label, not a verified identity; replaced by people with their own password
-in Login 2). Making a token is refused under an agent tool (a guard, like the sign-in link; see
-contracts/human-proof.md R4.1a). A revoked or expired token ends every session made from it on the next request.
+login the browser picks a profile (a label, not a verified identity; replaced by people with their own
+password in Login 2). Making a token is refused under an agent tool (a guard, like the sign-in link; see
+contracts/human-proof.md R4.1a). A revoked or expired token ends every session made from it on the next
+request.
 """
 
 from __future__ import annotations
@@ -35,8 +37,8 @@ TOKEN_DAYS = 30
 MAX_TOKENS = 50
 MAX_SESSIONS = 50
 # One session record per signed-in browser (ORCH-3032, plan 2.1): it lasts IDLE_DAYS from its last use and at
-# most CAP_DAYS from its sign-in, then the person signs in again. A use renews it at most every TOUCH_EVERY seconds
-# (one write, not one per request).
+# most CAP_DAYS from its sign-in, then the person signs in again. A use renews it at most every
+# TOUCH_EVERY seconds (one write, not one per request).
 IDLE_DAYS = 30
 CAP_DAYS = 180
 TOUCH_EVERY = 600
@@ -195,7 +197,8 @@ def _token_entry(tokens: list[dict], token: str, now: int) -> dict | None:
 
 
 def until(s: dict, now: int | None = None) -> int:
-    """When the session `s` ends unless it is used again: IDLE_DAYS after its last use, never later than CAP_DAYS
+    """When the session `s` ends unless it is used again: IDLE_DAYS after its last use, never later than
+    CAP_DAYS
     after its sign-in, and for a token login never after its token (`expires`)."""
     created = s.get("created") if isinstance(s.get("created"), int) else 0
     last = s.get("last_used") if isinstance(s.get("last_used"), int) else created
@@ -266,7 +269,8 @@ def _alive_sessions(d: Path, now: int) -> list[dict]:
 
 
 def _add_session(d: Path, entry: dict, now: int) -> None:
-    """Store a new session record (under the key lock), dropping ended ones and the oldest past MAX_SESSIONS."""
+    """Store a new session record (under the key lock), dropping ended ones and the oldest past
+    MAX_SESSIONS."""
     sessions = [s for s in _load(d, _SESSIONS, "sessions") if until(s) > now]
     sessions.append(entry)
     sessions.sort(key=lambda s: s.get("created") or 0)
@@ -282,7 +286,8 @@ def _new_sid(d: Path) -> str:
 
 
 def open_link_session(root: Path, device: str = "") -> dict | None:
-    """A new session record for a browser that spent a one-time sign-in link (the page server checked the link).
+    """A new session record for a browser that spent a one-time sign-in link (the page server checked the
+    link).
     Returns `{sid, cookie, page, until}` (cookie and page key only here, once) or None when the key folder is
     not there. A new id on every sign-in; nothing of an older session is reused."""
     try:
@@ -366,7 +371,8 @@ def _touch(d: Path, sid: str, now: int) -> None:
 
 def session(root: Path, cookie, page=None, *, need_page: bool = True, door: str = "token") -> dict | None:
     """The browser session for this cookie (and page key, unless `need_page` is False: a read), or None.
-    `door`: the kind of cookie this is (a token login's cookie, or a sign-in link's). Checked against the store
+    `door`: the kind of cookie this is (a token login's cookie, or a sign-in link's). Checked against the
+    store
     every time: an ended session, a signed-out one or (for a token login) a revoked or expired token is no
     session. A use renews the session (IDLE_DAYS from now, never past CAP_DAYS)."""
     if not isinstance(cookie, str) or "." not in cookie or len(cookie) > 200:
@@ -397,7 +403,8 @@ def session(root: Path, cookie, page=None, *, need_page: bool = True, door: str 
 
 
 def alive(root: Path, sid) -> dict | None:
-    """The session `sid` while it (and its token) still work (for a pass minted from it: an add-on page's frame
+    """The session `sid` while it (and its token) still work (for a pass minted from it: an add-on page's
+    frame
     pass ends when its browser signs out or its token is revoked), else None.
     `{sid, door, token, expires, person, device, created, last_used}`."""
     if not isinstance(sid, str) or not _SID_RE.fullmatch(sid):

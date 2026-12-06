@@ -456,14 +456,15 @@ LOGIN_LINE = "Run orch login in your own terminal, or click Open dashboard in th
 
 def login_lines(root: Path) -> list[str]:
     """`orch login --status` (ORCH-3032): how people sign in to this workspace, one line per way in, each the
-    one thing the person does. Read only: it makes no link and starts nothing. Agents pass the line on word for
+    one thing the person does. Read only: it makes no link and starts nothing. Agents pass the line on word
+    for
     word (skill orch-dashboard, "Log me in")."""
     lines = [f"This computer: {LOGIN_LINE[0].lower()}{LOGIN_LINE[1:]}"]
     base = pagelaunch.remote_base(root, "dashboard")
     if base:
         lines.append(
-            f"Network address: open {base} on the other device and sign in with a one-time link: on a signed-in"
-            " page, Settings > Sign-in > Create sign-in link."
+            f"Network address: open {base} on the other device and sign in with a one-time link:"
+            " on a signed-in page, Settings > Sign-in > Create sign-in link."
         )
     return lines
 
@@ -488,7 +489,9 @@ def _login(args, root: Path) -> None:
         None,
     )
     if row is None:
-        raise Refused("No page runs in this workspace, so there is nothing to sign in to. See why: orch status")
+        raise Refused(
+            "No page runs in this workspace, so there is nothing to sign in to. See why: orch status"
+        )
     url = services.local_url(row.get("url"))
     if not pagelaunch.open_browser(pagelaunch.launch_url(root, row["addon"], url)):
         raise Refused("No browser could be opened here. To sign in from another device: orch login --status")

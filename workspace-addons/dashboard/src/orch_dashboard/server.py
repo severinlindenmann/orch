@@ -506,7 +506,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self.send_header("traceparent", tp)
         for k, v in (extra or {}).items():
             if k != "Cache-Control":
-                for one in v if isinstance(v, list) else [v]:  # a list: the header once per value (Set-Cookie)
+                for one in (
+                    v if isinstance(v, list) else [v]
+                ):  # a list: the header once per value (Set-Cookie)
                     self.send_header(k, one)
         if getattr(
             self, "_frame_cors", False

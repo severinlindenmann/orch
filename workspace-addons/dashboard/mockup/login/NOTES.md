@@ -3,7 +3,7 @@
 - `login.html` shows what a browser sees when it is not signed in: "Welcome", "Log in with your token", one field
   and Log in. Below it, for someone without a token (ORCH-1851): "No token yet?", ask the person who sent you this
   address for a private sign-in link or a token, how to use each, and last, small, the two commands for the person
-  who runs the workspace (`orch dashboard open --print`: a sign-in link, once, 10 minutes; `orch dashboard token
+  who runs the workspace (`orch login --status`: how people sign in here, a sign-in link comes from Settings > Sign-in; `orch dashboard token
   new`: a token, 30 days). `?state=wrong` shows a token that does not work (ask for a new one), `?state=link` a
   sign-in link that was already used or has ended (notice above the card; the heading turns to "Need a new link or
   token?"), `?state=picker` the "Who is using orch?" picker right after

@@ -217,10 +217,13 @@ class PageSession:
         self.revoked = False
         self.resumed = False  # True when this start adopted the open tab's session (after an update restart)
         self._lock = threading.Lock()  # one lock across check, consume and spent.add (no race on reuse)
-        # ORCH-3032: the dashboard keeps one session record per signed-in browser (orch.dashlogin, door "link"),
+        # ORCH-3032: the dashboard keeps one session record per signed-in browser (orch.dashlogin, door
+        # "link"),
         # so each device can be listed and signed out on its own and stays signed in 30 days from its last use
         self.records = server == "dashboard" and port is not None
-        self._minted: dict[str, str] = {}  # cookie -> page secret of a record made by launch(), until handed out
+        self._minted: dict[
+            str, str
+        ] = {}  # cookie -> page secret of a record made by launch(), until handed out
         self._from: dict[str, str] = {}  # launch token digest -> the record it made (a second use ends it)
         if not self.active:
             return
@@ -285,7 +288,8 @@ class PageSession:
             return self._minted.pop(cookie, None) or self.secret
 
     def cookie_life(self, cookie: str) -> int:
-        """Max-Age of the cookie: a session record's hard cap (it ends sooner without use), else SESSION_LIFE."""
+        """Max-Age of the cookie: a session record's hard cap (it ends sooner without use), else
+        SESSION_LIFE."""
         if self.records and "." in cookie:
             return _records().CAP_DAYS * 86400
         return SESSION_LIFE

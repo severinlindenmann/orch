@@ -18,35 +18,34 @@ same across restarts. To choose it yourself (for an SSH tunnel or a bookmark), r
 in that workspace: it is saved as `port` in the `[dashboard]` table of `.orch/config.toml` and used on every start. A
 port that is taken gives an error, never another port. `--port auto` forgets it.
 
-**From another computer** (a team workspace, a headless server, a proxy in front): run `orch start --print-launch-url`
-in your own terminal. It prints a one-time sign-in link (10 minutes). Open it through your proxy's address, keeping the
-part from `/#launch=` on. After that the browser stays signed in (30 days, also across restarts and updates), and every
-action works there exactly as on the computer orch runs on.
+**Signing in** (ORCH-3032, the one way every skill and page says it): `orch login --status` prints how this
+workspace signs people in, one line per way in, each with the one thing the person does.
+
+- **This computer:** run `orch login` in your own terminal, or click Open dashboard in the orch menu. It starts the
+  dashboard when it is not running and opens it already signed in. A helper cannot do this for you: orch refuses a
+  sign-in from a helper and prints this line instead.
+- **Network address** (a team workspace, a headless server, a proxy in front): on a page that is signed in, open
+  Settings > Sign-in > Create sign-in link. It makes a one-time link (10 minutes, once) with a QR code; open it on the
+  other device. Every action then works there exactly as on the computer orch runs on.
+
+Every browser that signs in gets its own session. It lasts 30 days from its last use and renews on every use, so a
+weekly user is never asked again; after 180 days it asks once more. Restarts and updates keep it. Settings > Sign-in
+lists the signed-in devices (device, way in, last use, until when) with Sign out per device and Sign out everywhere.
 
 **Without a proxy:** `orch dashboard remote on --port 8791 --name <this computer's name>` lets the dashboard answer
 other computers itself (off by default; `--listen <address>` limits it to one network, default all). Restart it
-(`orch stop`, `orch start`). The printed sign-in link then names `http://<name>:8791`. Before the sign-in, another
+(`orch stop`, `orch start`). `orch login --status` then names `http://<name>:8791`. Before the sign-in, another
 computer gets only the empty page: no tickets, no actions, whatever address it uses. `orch dashboard remote off` turns
 it off again.
 
-**Log in with a token** (the login screen): a browser that is not signed in shows "Welcome, log in with your token".
-Make a token in your own terminal: `orch dashboard token new [--label "Anna's laptop"]`. It
-works for 30 days and is shown only once; paste it on the login screen. Someone without a token reads on that screen
-whom to ask (the person who sent them the address) and what for: a private sign-in link (`orch dashboard open
---print`, once, 10 minutes; they open it in their browser) or a token (they paste it). A sign-in link that was already
-used or has ended opens the same screen with a line that says so (ORCH-1851). That browser then stays logged in until the
-token ends, also across restarts and on a dashboard an agent started. Behind a gateway the address stays the same
-when the dashboard comes back on another port; on a direct address a new port asks for the token once more. `orch dashboard token list` shows every
-token (no secrets), `orch dashboard token revoke <id>` stops one and logs out every browser that used it. For now one
-token works for everyone.
+**Log in with a login token** (the login screen, until people get their own password in Login 2): a browser that is
+not signed in shows "Welcome, log in with your token". The person who runs the workspace makes one in their own
+terminal (`orch dashboard token new`, 30 days, shown once; `list` and `revoke <id>` too). A token login is a session
+like any other: it shows in Settings > Sign-in and ends at the latest with its token. After the login the browser
+picks a profile ("Who is using orch?"); the profile says who did what, it is not a password per person.
 
-After the login the browser picks a profile ("Who is using orch?": the names under "You:"). The profile is who that
-browser acts as (owner of tasks, history, answers); each browser has its own, and "You:" switches it or logs out.
-Anyone with the token can pick any profile: it says who did what, it is not a password per person.
-
-**A sign-in bookmark** for when you are usually on another computer: `orch dashboard remote link` (in your own
-terminal) prints `http://<name>:<port>/go/<secret>`. Opening it logs that browser in (30 days). Keep it private like a
-password. `--new` makes a new one (the old one stops working), `--remove` removes it.
+Retired ways in (they still work for one release, then go; never suggest them): the printed link of `orch start
+--print-launch-url` or `orch dashboard open --print`, and the standing bookmark of `orch dashboard remote link`.
 
 - **Home:** what is blocked first ("Blocked now": a sign-in or tool that stopped, a helper that could not start, a
   merge that waits, a helper that waits for your OK; one line and one button each), then one line that says how many
