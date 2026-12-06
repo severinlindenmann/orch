@@ -411,10 +411,17 @@ def _chat_sort(data, args) -> str:
     return "check the guesses: orch chat sorted"
 
 
+def _chat_put(data, args) -> str:
+    """ORCH-3061: after a put, look at the ticket it went on."""
+    key = data.get("key") if isinstance(data, dict) else None
+    return f"see it on the ticket: orch ticket show {key}" if key else "orch chat sorted"
+
+
 HINTS = {
     "chat sorted": _chat_sorted,
     "chat sort": _chat_sort,
     "chat guess": "orch chat sorted",
+    "chat put": _chat_put,
     "init": _init,
     "update": _update,
     "start": "keep working; the dashboard link is above. orch ticket list",
