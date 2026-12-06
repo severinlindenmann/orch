@@ -260,8 +260,14 @@ How a domain becomes the app's (`PUT /v1/apps/<name>/domain`, contracts/publish-
    DNS gets it, and then the others are told the name is used.
 
 A domain stops when the workspace removes it, the app is deleted or expires, the app turns to the private network,
-or the admin moves the app to another workspace. The admin can take one away:
+or the admin moves the app to another workspace. A verified name stays the app's until then, also when its DNS
+points elsewhere for a while; if a name changed hands outside (a domain was sold), the admin takes it away:
 `DELETE /admin/api/apps/<name>/domain` (the admin app list shows each app's `domain`).
+
+While own domains are on, the publish site itself answers only under its public name (and when the `Host` is a
+plain address or a name without a dot, as health checks use). Every other name is a verified domain or answers
+`404` on every path: a domain that was removed never shows the publish site, even while the proxy still holds
+https for it. When you turn own domains off again, take the catch-all site out of the proxy too.
 
 **https for own domains.** The proxy in front asks the server before it gets a TLS cert for a name it has no site
 for: `GET http://127.0.0.1:8102/_/ask-domain?domain=<name>` (Caddy "on-demand TLS" with an `ask` address; the sample

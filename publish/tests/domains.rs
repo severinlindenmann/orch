@@ -515,6 +515,16 @@ async fn the_question_is_answered_only_on_this_machine() {
         404
     );
     assert_eq!(ask_as(&t, HOST, None, &local).await, 404);
+    assert_eq!(
+        ask_as(
+            &t,
+            HOST,
+            Some("198.51.100.7:50000"),
+            &[("host", "localhost")]
+        )
+        .await,
+        404
+    );
     // a visitor's request that the proxy passed on (it comes from loopback too)
     for fwd in [
         ("x-forwarded-for", "198.51.100.7"),
@@ -673,10 +683,10 @@ async fn removing_replacing_deleting_and_moving_stop_the_name() {
             .status,
         204
     );
-    assert!(!on_host(&t, HOST, "/")
-        .await
-        .text()
-        .contains("<h1>site</h1>"));
+    // the proxy may still hold https for the name: neither the app nor the publish site answers on it
+    for path in ["/", "/health", "/v1/whoami", "/_/style.css"] {
+        assert_eq!(on_host(&t, HOST, path).await.status, 404, "{path}");
+    }
     assert_eq!(ask(&t, HOST).await, 404);
     assert_eq!(
         t.api(&a, "POST", "/v1/apps/site/domain/check", vec![])
@@ -729,10 +739,8 @@ async fn removing_replacing_deleting_and_moving_stop_the_name() {
         .await;
     assert_eq!(r.status, 200, "{}", r.text());
     assert_eq!(ask(&t, HOST).await, 404);
-    assert!(!on_host(&t, HOST, "/")
-        .await
-        .text()
-        .contains("<h1>site</h1>"));
+    assert_eq!(on_host(&t, HOST, "/").await.status, 404);
+    assert_eq!(on_host(&t, HOST, "/health").await.status, 404);
     // the new owner adds it again, with a proof of its own; deleting the app frees the name for someone else
     assert_eq!(
         set(&t, &b, "site", HOST).await.json()["domain"]["status"],
@@ -749,6 +757,7 @@ async fn removing_replacing_deleting_and_moving_stop_the_name() {
         204
     );
     assert_eq!(ask(&t, HOST).await, 404);
+    assert_eq!(on_host(&t, HOST, "/health").await.status, 404);
     deploy(&t, &a, "again", OPEN_TOML, "").await;
     assert_eq!(set(&t, &a, "again", HOST).await.status, 200);
 }
@@ -933,4 +942,84 @@ async fn a_name_that_points_here_cannot_be_taken_without_the_proof() {
     // B never sees A's code: it is only in A's own list
     let list = t.api(&b, "GET", "/v1/apps", vec![]).await.text();
     assert!(!list.contains(&code_a), "{list}");
+}
+
+/// With own domains on, the proxy passes every name on: the publish site answers under its own name only.
+#[tokio::test]
+async fn the_publish_site_answers_only_under_its_own_name() {
+    let (t, _a) = ready().await;
+    for own in [
+        "publish.test",
+        "PUBLISH.test.:443",
+        "127.0.0.1:8102",
+        "[::1]:8102",
+        "localhost:8102",
+        "publish",
+    ] {
+        assert_eq!(on_host(&t, own, "/health").await.status, 200, "{own}");
+    }
+    let r = call(&t.public, "GET", "/health", &[], vec![]).await;
+    assert_eq!(r.status, 200, "no Host at all");
+    for foreign in [
+        "never-stored.example.test",
+        "x.travel.example.test",
+        "publish.test.evil.test",
+        "sub.publish.test",
+    ] {
+        for path in [
+            "/",
+            "/health",
+            "/v1/whoami",
+            "/f/abc",
+            "/_/style.css",
+            "/onboarding.sh",
+        ] {
+            assert_eq!(
+                on_host(&t, foreign, path).await.status,
+                404,
+                "{foreign}{path}"
+            );
+        }
+    }
+    // while own domains are off nothing changes: any name reaches the publish site as before
+    let off = setup();
+    assert_eq!(
+        on_host(&off, "never-stored.example.test", "/health")
+            .await
+            .status,
+        200
+    );
+}
+
+#[tokio::test]
+async fn setting_the_same_name_again_does_not_look_it_up_again_at_once() {
+    let (t, a) = ready().await;
+    let checked = |t: &T| -> String {
+        t.st.db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT checked_at FROM app_domains WHERE host=?1",
+                [HOST],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    // an old check time that is still "a moment ago" for the server would be rewritten by a new look
+    let now = chrono::Utc::now() - chrono::Duration::seconds(2);
+    let stamp = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    t.st.db
+        .lock()
+        .unwrap()
+        .execute("UPDATE app_domains SET checked_at=?1", [&stamp])
+        .unwrap();
+    dns(&t, HOST, &["198.51.100.7"]);
+    let r = set(&t, &a, "site", HOST).await;
+    assert_eq!(r.json()["domain"]["status"], "ready", "{}", r.text());
+    assert_eq!(checked(&t), stamp);
+    let r = t
+        .api(&a, "POST", "/v1/apps/site/domain/check", vec![])
+        .await;
+    assert_eq!(r.json()["domain"]["status"], "ready", "{}", r.text());
+    assert_eq!(checked(&t), stamp);
 }

@@ -306,16 +306,18 @@ pub async fn set(st: &State, w: &Workspace, app: &str, raw: &str) -> ApiResult<V
             return Err(ApiError::conflict(TAKEN));
         }
         match db::domain_of(&c, &a.name)? {
-            Some(d) if d.host == host && d.workspace == w.id => d,
+            // the same name again: a look at its DNS, no more often than "check again"
+            Some(d) if d.host == host && d.workspace == w.id => (d, RECHECK_SECS),
             _ => {
                 db::put_domain(&c, &host, &a.name, &w.id, &util::now())?;
                 tracing::info!(app = %a.name, workspace = %w.id, host = %host, "own domain set");
-                db::domain_of(&c, &a.name)?
-                    .ok_or_else(|| ApiError::internal("domain not stored"))?
+                let d = db::domain_of(&c, &a.name)?
+                    .ok_or_else(|| ApiError::internal("domain not stored"))?;
+                (d, 0)
             }
         }
     };
-    check(st, row, 0).await?;
+    check(st, row.0, row.1).await?;
     answer(st, app)
 }
 
@@ -332,7 +334,7 @@ pub async fn recheck(st: &State, w: &Workspace, app: &str) -> ApiResult<Value> {
     answer(st, app)
 }
 
-/// Takes the app's domain away; the name stops answering at once. Fine when there was none.
+/// Takes the app's domain away; the name answers nothing from then on. Fine when there was none.
 pub fn remove(st: &State, w: &Workspace, app: &str) -> ApiResult<()> {
     let c = st.db.lock().unwrap();
     db::get_app(&c, app)?
@@ -355,23 +357,30 @@ pub fn admin_remove(st: &State, app: &str) -> ApiResult<bool> {
 
 /// Where a request goes by its Host.
 pub enum Route {
-    /// Not a stored domain: the publish server itself answers.
+    /// The publish server itself answers: its own name, or no name at all (an address, `localhost`).
     Publish,
     /// A verified domain: only its app answers.
     App(AppHost),
-    /// A stored domain that is not served (not verified yet, or reserved since): nothing answers.
+    /// Any other name: nothing answers. A domain that waits, one that was removed (the proxy may still hold
+    /// its TLS cert) and a name nobody stored never show the publish site under a foreign name.
     Closed,
 }
 
-/// Only the Host of the request counts (never a forwarded-host header), compared whole, in lower case,
-/// without port and trailing dot. Whether the app still exists, belongs to that workspace and has reach
+/// With own domains on, the publish server answers only under its own name; every other name is an app's
+/// verified domain or nothing. Only the Host of the request counts (never a forwarded-host header), compared
+/// whole, in lower case, without port and trailing dot. Whether the app still exists, belongs to that workspace and has reach
 /// public is checked again by `apps::serve_host` on every request.
 pub fn route(st: &State, host_header: &str) -> Route {
     if !enabled(st) {
         return Route::Publish;
     }
     let (h, _) = split_authority(host_header, 443);
-    let Some(host) = host_name(&h) else {
+    let is_address = h
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<IpAddr>()
+        .is_ok();
+    let Some(host) = host_name(&h).filter(|_| !is_address) else {
         return Route::Publish;
     };
     if host == st.cfg.public_host() {
@@ -383,10 +392,8 @@ pub fn route(st: &State, host_header: &str) -> Route {
             app: d.app,
             workspace: d.workspace,
         }),
-        Ok(Some(_)) => Route::Closed,
-        Ok(None) => Route::Publish,
-        // a database error must not open the publish site on an app's name
-        Err(_) => Route::Closed,
+        // also on a database error: never the publish site on another name
+        _ => Route::Closed,
     }
 }
 
