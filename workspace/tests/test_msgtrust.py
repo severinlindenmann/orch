@@ -1676,3 +1676,21 @@ def test_relay_written_state_of_another_workspaces_item_never_counts_against_it(
     assert onesend._items(ws) == {}  # not this workspace's item: nothing is kept of it
     # without the relay's own field it is that workspace's unsigned message, as before
     assert msgtrust.check_incoming(ws, _v2(to="person")).code == "missing_signature"
+
+
+def test_chatty_held_sender_does_not_postpone_refresh(ws, monkeypatch):
+    now = [1000.0]
+    held = []
+    monkeypatch.setattr(relay.time, "time", lambda: now[0])
+    monkeypatch.setattr(msgtrust, "held", lambda root, peer: held)
+    assert relay._settle_due(ws, PEER)
+    for elapsed in (60, 120, 180, 240):
+        now[0] = 1000 + elapsed
+        held[:] = [{"why": "not_accepted", "at": int(now[0] * 1000)}]
+        assert not relay._settle_due(ws, PEER)
+    now[0] = 1300
+    assert relay._settle_due(ws, PEER)
+    now[0] = 1301
+    assert not relay._settle_due(ws, PEER)
+    now[0] = 1600
+    assert relay._settle_due(ws, PEER)
