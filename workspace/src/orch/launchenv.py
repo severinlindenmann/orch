@@ -148,7 +148,7 @@ KEEP_NAMES = frozenset(
         "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TZ", "TMPDIR", "TERM",
         "SSH_AUTH_SOCK",  # git over ssh in a helper's run
         "DBUS_SESSION_BUS_ADDRESS",  # systemd --user on Linux
-        # a company's own certificates
+        # a company network's own trust roots
         "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
         "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
         "http_proxy", "https_proxy", "no_proxy", "all_proxy",
