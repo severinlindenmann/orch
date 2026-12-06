@@ -50,7 +50,7 @@ the 6-digit code of an authenticator app. Then the device stays signed in like a
   name). Reset makes a new setup link for someone who lost their phone and codes (they are signed out everywhere);
   only the owner resets the owner or another person who manages people. The reset link goes to whoever made it, so
   hand it on in person: whoever opens it picks the new password (each reset is in the sign-in log). Remove takes
-  their sign-in away. A password sign-in is always that person: the profile picker does not apply to it.
+  their sign-in away. A password sign-in is always that person.
 - **Lost the phone:** "Lost your authenticator?" takes one recovery code (each works once); the page then asks for a
   new authenticator at once (new recovery codes, other devices signed out). Settings has New authenticator and New
   recovery codes too.
@@ -60,7 +60,7 @@ the 6-digit code of an authenticator app. Then the device stays signed in like a
   `signin.key`, recovery code hashes, a short activity list) and nothing in the clear. No password, code or link is
   ever logged.
 
-Once someone is set up, a browser that is not signed in sees this door; "Log in with a token instead" stays under it.
+Once someone is set up, a browser that is not signed in sees this door.
 
 **Sign in through the relay** (ORCH-3033, Login 3): when this workspace is connected to a relay, the people can be
 kept on the relay instead. Each person signs in on the relay's own page (name, password, authenticator code) and
@@ -87,14 +87,17 @@ comes back to the dashboard signed in as themselves.
   ends those people's sessions; you turn it on again with `orch relay signin on`. Started sign-in attempts (10 minutes, at most 100) are in
   `relay-signin-flows.json`; nothing secret of them is logged.
 
-**Log in with a login token** (the login screen, until people get their own password in Login 2): a browser that is
-not signed in shows "Welcome, log in with your token". The person who runs the workspace makes one in their own
-terminal (`orch dashboard token new`, 30 days, shown once; `list` and `revoke <id>` too). A token login is a session
-like any other: it shows in Settings > Sign-in and ends at the latest with its token. After the login the browser
-picks a profile ("Who is using orch?"); the profile says who did what, it is not a password per person.
+**A browser with no other door** (no password sign-in, no relay sign-in here) shows "Sign in": open the sign-in link
+you were sent in this browser, or ask the person who runs the workspace for one (a link from Settings > Sign-in,
+once; `orch login --status` says how people sign in here).
 
-Retired ways in (they still work for one release, then go; never suggest them): the printed link of `orch start
---print-launch-url` or `orch dashboard open --print`, and the standing bookmark of `orch dashboard remote link`.
+Retired in Login 4 (ORCH-3034; never suggest them): the login token (`orch dashboard token`) and the "Who is using
+orch?" profile picker, the printed link of `orch start --print-launch-url` or `orch dashboard open --print`, and the
+standing bookmark of `orch dashboard remote link` (`/go/` addresses). The old commands say how to sign in now. An
+old bookmark opens the sign-in page with a note that it no longer works; its secret is removed when the dashboard
+starts. A browser that logged in with a token before the update stays signed in as the profile it picked until its
+token ends (at most 30 days; Sign out in Settings > Sign-in ends it sooner), then signs in a current way; the
+tokens file is removed once no such browser is left.
 
 - **Home:** what is blocked first ("Blocked now": a sign-in or tool that stopped, a helper that could not start, a
   merge that waits, a helper that waits for your OK; one line and one button each), then one line that says how many

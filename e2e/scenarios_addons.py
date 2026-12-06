@@ -42,10 +42,8 @@ def _dashboard(e, ws: Path):
         else:
             check(False, "dashboard did not start")
 
-        # every data read needs the sign-in, this computer too (ORCH-481): sign in like a browser with the bookmark
-        rc, out, err = e.sh(["orch", "dashboard", "remote", "link", "--json"], cwd=ws)
-        check(rc == 0, f"dashboard sign-in link: {(err or out)[-200:]}")
-        auth = dashboard_signin(base, json.loads(out)["url"])
+        # every data read needs the sign-in, this computer too (ORCH-481): sign in like a browser opened by orch login
+        auth = dashboard_signin(e, ws, base)
 
         def get(path: str):
             r = http("GET", base + path, auth, timeout=15)

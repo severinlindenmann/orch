@@ -48,8 +48,8 @@ module.exports = {
       await page.keyboard.press('Escape');
       await dialog.waitFor({state:'detached'});
       must(await make.evaluate(n => n === document.activeElement), 'closing did not return keyboard focus');
-      // ORCH-2571: a refusal shows the server's own sentence (a token login is told what works), no dialog
-      const said = 'A token login cannot make this link. Log in with your token on the other device.';
+      // ORCH-2571: a refusal shows the server's own sentence (another sign-in is told what works), no dialog
+      const said = 'This sign-in cannot make that link. On the other device, sign in the way you signed in here.';
       // answered inside the page: a 403 from the network would count as a console error of this run
       await page.evaluate(text => {
         const real = window.fetch;

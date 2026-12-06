@@ -1,4 +1,5 @@
-"""ORCH-1035: `orch dashboard token new|list|revoke` (the login screen's tokens)."""
+"""ORCH-3034 (Login 4): `orch dashboard token new|list|revoke` is retired. Every form says how to sign in now and
+makes, lists or changes nothing."""
 
 import json
 
@@ -6,6 +7,7 @@ import pytest
 
 pytest.importorskip("orch")
 
+from orch import home as home_mod
 from orch import tickets
 
 from orch_dashboard import cli
@@ -20,48 +22,46 @@ def ws(tmp_path, monkeypatch):
     (acct / ".orch-test" / "home").mkdir(parents=True)
     monkeypatch.setattr(addons, "real_home", lambda: acct)
     monkeypatch.setenv("ORCH_HOME", str(acct / ".orch-test" / "home"))
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
     root = acct / ".orch-test" / "ws"
     (root / ".orch" / "tickets").mkdir(parents=True)
     return root
 
 
-@pytest.fixture
-def person(monkeypatch):
-    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["token"],
+        ["token", "new"],
+        ["token", "list"],
+        ["token", "revoke", "abcd1234"],
+        ["token", "new", "--label", "x"],
+    ],
+)
+def test_every_token_command_is_retired(ws, capsys, argv):
+    assert cli.main(["--dir", str(ws), *argv]) == 2
+    err = capsys.readouterr().err
+    assert "orch dashboard token was retired" in err and "orch login" in err and "odt_" not in err
+    assert not (home_mod.key_dir(ws) / "dashboard-tokens.json").exists()
 
 
-def _run(capsys, ws, *argv):
-    code = cli.main(["--dir", str(ws), "token", *argv])
-    out = capsys.readouterr()
-    return code, out.out, out.err
+def test_the_retired_answer_is_json_with_json(ws, capsys):
+    assert cli.main(["--dir", str(ws), "token", "new", "--json"]) == 2
+    assert json.loads(capsys.readouterr().out) == {
+        "error": "retired",
+        "text": cli.RETIRED_TEXT.format("orch dashboard token"),
+    }
 
 
-def test_new_list_revoke(ws, capsys, person):
-    code, out, _ = _run(capsys, ws, "new", "--label", "Anna", "--json")
-    assert code == 0
-    made = json.loads(out)
-    assert made["token"].startswith("odt_") and made["state"] == "active"
-    code, out, _ = _run(capsys, ws, "list", "--json")
-    listed = json.loads(out)["tokens"]
-    assert [t["id"] for t in listed] == [made["id"]] and "token" not in listed[0]
-    code, out, _ = _run(capsys, ws, "list")
-    assert made["id"] in out and "works until" in out and made["token"] not in out
-    code, out, _ = _run(capsys, ws, "revoke", made["id"])
-    assert code == 0 and "revoked" in out
-    code, out, _ = _run(capsys, ws, "list", "--json")
-    assert json.loads(out)["tokens"][0]["state"] == "revoked"
-
-
-def test_revoke_needs_a_known_id(ws, capsys, person):
-    assert _run(capsys, ws, "revoke")[0] == 2
-    code, _, err = _run(capsys, ws, "revoke", "zzzzzzzz")
-    assert code == 2 and "no token" in err
-
-
-def test_an_agent_cannot_make_one(ws, capsys, monkeypatch):
-    from orch import pagelaunch
-
-    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
-    monkeypatch.setattr(pagelaunch, "is_test_workspace", lambda root: False)
-    code, _, err = _run(capsys, ws, "new")
-    assert code == 2 and "Only a person" in err
+def test_no_help_names_a_retired_command(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    out = capsys.readouterr().out
+    assert "token" not in out
+    with pytest.raises(SystemExit):
+        cli.main(["remote", "--help"])
+    out = capsys.readouterr().out
+    assert "link" not in out and "bookmark" not in out
+    with pytest.raises(SystemExit):
+        cli.main(["open", "--help"])
+    assert "--print" not in capsys.readouterr().out
