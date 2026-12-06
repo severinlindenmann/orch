@@ -1044,11 +1044,13 @@ def app_action(root: Path, name: str, action: str) -> dict:
 
 
 # ---- an app's own domain (ORCH-3268 server, ORCH-3269 client) ------------------------------------------
-# One domain per public app, next to its default link (which stays). The server answers with the DNS entries to
-# make and checks them; `domain.status` is waiting until they are right, then ready.
+# One domain per public app, next to its default link (which stays). The server answers with the DNS entries
+# to make and checks them; `domain.status` is waiting until they are right, then ready.
 
 # a host name; its last label holds a letter (digits only would be an address), as the server checks
-DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?=[a-z0-9-]*[a-z])[a-z0-9-]{2,63}$")
+DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?=[a-z0-9-]*[a-z])[a-z0-9-]{2,63}$"
+)
 _DOMAIN_OLD = "Your publish server can't give apps their own domain yet. Ask your admin to update it."
 
 
@@ -1096,7 +1098,7 @@ def domain_remove(root: Path, name: str) -> None:
 
 
 def domain_text(app: dict) -> str:
-    """What `orch publish domain` prints: the state in one line, the DNS entries while it waits, the next step."""
+    """What `orch publish domain` prints: the state, the DNS entries while it waits, the next step."""
     name, d = app.get("name", ""), app.get("domain")
     if not d:
         return (
@@ -1112,9 +1114,7 @@ def domain_text(app: dict) -> str:
     if recs:
         lines.append("Make these at the place where you bought the domain:")
         lines += [f"  {r.get('type', '')}  {r.get('name', '')}  {r.get('value', '')}" for r in recs]
-    lines.append(
-        f"A new entry can take up to an hour to show. Then check again: orch publish domain {name} --check"
-    )
+    lines.append("A new entry can take up to an hour to show.")
     return "\n".join(lines)
 
 

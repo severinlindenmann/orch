@@ -1495,7 +1495,13 @@ def test_app_domain_refuses_bad_names_and_says_when_the_server_has_it_off(proj, 
     make_app(proj)
     assert run("publish", "app", "myapp")[0] == 0
     before = len(pub.calls)
-    for bad in ("https://travel.example.com", "travel.example.com/x", "203.0.113.10", "nodot", "a_b.example.com"):
+    for bad in (
+        "https://travel.example.com",
+        "travel.example.com/x",
+        "203.0.113.10",
+        "nodot",
+        "a_b.example.com",
+    ):
         code, out, err = run("publish", "domain", "weekly-report", bad)
         assert code == 2 and "like travel.example.com" in out + err, bad
     assert len(pub.calls) == before  # nothing sent

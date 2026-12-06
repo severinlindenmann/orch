@@ -2314,7 +2314,7 @@ function appAddresses(app, d, down) {
     if (plain) {
       rows.push(h('div', {className:'list-row', role:'listitem'},
         h('div', {className:'grow'}, h('p', {className:'title'}, 'Default link'), h('code', {className:'meta'}, plain)),
-        app.copy ? copyButton('Copy', app.link, 'Copy the default link') : ''));
+        app.copy ? h('div', {className:'row-acts'}, copyButton('Copy', app.link, 'Copy the default link')) : ''));
     }
     const dom = app.domain;
     if (dom) {
@@ -2332,8 +2332,8 @@ function appAddresses(app, d, down) {
       remove.setAttribute('aria-label', 'Remove ' + dom.host);
       remove.disabled = busy || down;
       rows.push(h('div', {className:'list-row', role:'listitem', 'data-domain':dom.host},
-        h('div', {className:'grow'}, h('p', {className:'title'}, 'Your own domain'), h('code', {className:'meta'}, ready ? dom.url : dom.host)),
-        chip, ready ? copyButton('Copy', dom.url, 'Copy ' + dom.url) : '', remove));
+        h('div', {className:'grow'}, h('p', {className:'title'}, 'Your own domain'), h('code', {className:'meta'}, ready ? dom.url : dom.host), h('div', {}, chip)),
+        h('div', {className:'row-acts'}, ready ? copyButton('Copy', dom.url, 'Copy ' + dom.url) : '', remove)));
     }
     const list = h('div', {className:'card', role:'list', 'aria-label':'Addresses'}, ...rows);
     const parts = [h('h3', {}, 'Addresses'), list];
@@ -2343,20 +2343,19 @@ function appAddresses(app, d, down) {
   };
   // the DNS guide while the domain waits: what is wrong in one sentence, the entries to make, Check now
   const guide = dom => {
-    const recs = (dom.records || []).map(r => h('div', {className:'list-row', role:'listitem'},
-      h('div', {className:'grow'},
-        h('p', {className:'title'}, r.type + ' entry'),
-        h('p', {className:'meta'}, 'Name: ', h('code', {}, r.name)),
-        h('p', {className:'meta'}, (r.type === 'TXT' ? 'Value: ' : 'Points to: '), h('code', {}, r.value))),
-      copyButton('Copy name', r.name, 'Copy the name of the ' + r.type + ' entry'),
-      copyButton('Copy value', r.value, 'Copy the value of the ' + r.type + ' entry')));
+    // one row per field to fill in (name, then value), each with its own Copy: room for long names on any width
+    const recs = (dom.records || []).flatMap(r => [['Name', r.name, 'name'], [r.type === 'TXT' ? 'Value' : 'Points to', r.value, 'value']].map(([label, value, what]) =>
+      h('div', {className:'list-row', role:'listitem'},
+        h('div', {className:'grow'}, h('p', {className:'title'}, r.type + ' entry · ' + label), h('code', {className:'meta'}, value)),
+        h('div', {className:'row-acts'}, copyButton('Copy', value, 'Copy the ' + what + ' of the ' + r.type + ' entry')))));
     const check = button('Check now', 'outline sm', () => send('app.domain.check', {}, x =>
       x?.status === 'ready' ? x.host + ' works now.' : 'Not there yet. A new entry can take up to an hour to show.'));
     check.disabled = busy || down;
     const checked = dom.checked_at ? h('span', {className:'meta'}, 'Last checked ' + window.UI.clock(dom.checked_at)) : '';
     return [
       h('p', {className:'meta'}, 'Log in where you bought ' + dom.host + ' and add these DNS entries. A new entry can take up to an hour to show; then press Check now.'),
-      ...(dom.problem ? [h('p', {className:'meta'}, dom.problem)] : []),
+      // the server's sentence, unless it only repeats the entries listed below (no entry yet, not confirmed yet)
+      ...(dom.problem && !/has no DNS entry yet|is not confirmed as yours yet/.test(dom.problem) ? [h('p', {className:'meta'}, dom.problem)] : []),
       ...(recs.length ? [h('div', {className:'card', role:'list', 'aria-label':'DNS entries to add'}, ...recs)] : []),
       h('div', {className:'row'}, check, checked),
     ];

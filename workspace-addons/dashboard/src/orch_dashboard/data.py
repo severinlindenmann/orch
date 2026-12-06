@@ -2382,7 +2382,12 @@ def _app_domain(d) -> dict | None:
         if not isinstance(r, dict) or r.get("type") not in _RECORD_TYPES:
             continue
         name, value = r.get("name"), r.get("value")
-        if isinstance(name, str) and isinstance(value, str) and 0 < len(name) <= 260 and 0 < len(value) <= 260:
+        if (
+            isinstance(name, str)
+            and isinstance(value, str)
+            and 0 < len(name) <= 260
+            and 0 < len(value) <= 260
+        ):
             records.append({"type": r["type"], "name": name, "value": value})
     problem = d.get("problem")
     return {

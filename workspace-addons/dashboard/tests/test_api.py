@@ -1060,11 +1060,25 @@ def test_links_carry_an_apps_own_domain_checked(monkeypatch, tmp_path):
     ]
     row = {"reach": "public", "auth": False, "status": "running"}
     apps = [
-        {**row, "name": "travel", "url": "https://pub.example.test/a/travel", "domain": {
-            "host": "travel.example.com", "url": "javascript:alert(1)", "status": "waiting",
-            "problem": "Add the entries.", "records": recs, "checked_at": "2026-12-06T09:00:00Z"}},
-        {**row, "name": "ready", "url": "https://pub.example.test/a/ready", "domain": {
-            "host": "ready.example.com", "status": "ready", "problem": None, "records": []}},
+        {
+            **row,
+            "name": "travel",
+            "url": "https://pub.example.test/a/travel",
+            "domain": {
+                "host": "travel.example.com",
+                "url": "javascript:alert(1)",
+                "status": "waiting",
+                "problem": "Add the entries.",
+                "records": recs,
+                "checked_at": "2026-12-06T09:00:00Z",
+            },
+        },
+        {
+            **row,
+            "name": "ready",
+            "url": "https://pub.example.test/a/ready",
+            "domain": {"host": "ready.example.com", "status": "ready", "problem": None, "records": []},
+        },
         {**row, "name": "odd", "url": "https://pub.example.test/a/odd", "domain": {"host": "<b>x</b>"}},
         {**row, "name": "none", "url": "https://pub.example.test/a/none", "domain": None},
         {**row, "name": "old", "url": "https://pub.example.test/a/old"},
@@ -1072,17 +1086,22 @@ def test_links_carry_an_apps_own_domain_checked(monkeypatch, tmp_path):
     monkeypatch.setattr(data, "publish_connected", lambda root, orch_bin: True)
     monkeypatch.setattr(data, "run_orch", lambda *a, **k: {"files": [], "apps": apps})
     (tmp_path / ".orch" / "secrets").mkdir(parents=True)
-    (tmp_path / ".orch" / "secrets" / "publish.json").write_text(json.dumps({"url": "https://pub.example.test"}))
+    (tmp_path / ".orch" / "secrets" / "publish.json").write_text(
+        json.dumps({"url": "https://pub.example.test"})
+    )
     out = {a["name"]: a for a in data.load_links(tmp_path, "orch")["apps"]}
     assert out["travel"]["url"] == "https://pub.example.test/a/travel"
-    assert out["travel"]["domain"] == {
-        "host": "travel.example.com",
-        "url": "https://travel.example.com",  # made here, never the server's
-        "status": "waiting",
-        "problem": "Add the entries.",
-        "records": recs[:2],
-        "checked_at": "2026-12-06T09:00:00Z",
-    }
+    assert (
+        out["travel"]["domain"]
+        == {
+            "host": "travel.example.com",
+            "url": "https://travel.example.com",  # made here, never the server's
+            "status": "waiting",
+            "problem": "Add the entries.",
+            "records": recs[:2],
+            "checked_at": "2026-12-06T09:00:00Z",
+        }
+    )
     assert out["ready"]["domain"]["status"] == "ready" and out["ready"]["domain"]["problem"] is None
     assert out["odd"]["domain"] is None and out["odd"]["domains"] is True
     assert out["none"]["domain"] is None and out["none"]["domains"] is True

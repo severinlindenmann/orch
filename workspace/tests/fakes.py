@@ -249,18 +249,22 @@ def make_publish() -> Fake:
 
     f.route("GET", r"/v1/apps/([a-z0-9-]+)/env", env_get)
     f.route("PATCH", r"/v1/apps/([a-z0-9-]+)/env", env_patch)
-    # an app's own domain (ORCH-3268): f.domains_off = own domains turned off (403); f.dns_ok = the entries are made
+    # an app's own domain (ORCH-3268): f.domains_off = own domains off (403); f.dns_ok = the entries are made
     f.domains_off, f.dns_ok = False, False
 
     def domain_row(host):
         recs = [{"type": "A", "name": host, "value": "203.0.113.10"}]
         if not f.dns_ok:
-            recs.insert(0, {"type": "TXT", "name": "_orch-publish." + host, "value": "orch-publish=" + "a1" * 16})
+            recs.insert(
+                0, {"type": "TXT", "name": "_orch-publish." + host, "value": "orch-publish=" + "a1" * 16}
+            )
         return {
             "host": host,
             "url": "https://" + host,
             "status": "ready" if f.dns_ok else "waiting",
-            "problem": None if f.dns_ok else f"{host} has no DNS entry yet. Add one that points to 203.0.113.10.",
+            "problem": None
+            if f.dns_ok
+            else f"{host} has no DNS entry yet. Add one that points to 203.0.113.10.",
             "records": recs,
             "added_at": "2026-12-06T09:00:00Z",
             "checked_at": "2026-12-06T09:00:00Z",

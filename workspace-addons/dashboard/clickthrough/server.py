@@ -280,7 +280,9 @@ def standin_publish() -> fakes.Fake:
     # an app's own domain (ORCH-3269): the DNS entries are "made" by the time the person presses Check now; a removed
     # domain starts over (the stand-in has no DNS of its own)
     first_check = next(fn for meth, rx, fn in f.routes if rx == r"/v1/apps/([a-z0-9-]+)/domain/check")
-    first_drop = next(fn for meth, rx, fn in f.routes if (meth, rx) == ("DELETE", r"/v1/apps/([a-z0-9-]+)/domain"))
+    first_drop = next(
+        fn for meth, rx, fn in f.routes if (meth, rx) == ("DELETE", r"/v1/apps/([a-z0-9-]+)/domain")
+    )
 
     def check_domain(m, q, b):
         f.dns_ok = True
