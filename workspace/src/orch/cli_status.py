@@ -21,11 +21,8 @@ def _out(args, data, text: str) -> None:
 def add_parsers(sub, common) -> None:
     x = sub.add_parser("start", parents=[common], help="start the add-ons that run in the background here")
     x.add_argument("--no-open", action="store_true", help="do not open the dashboard in the browser")
-    x.add_argument(
-        "--print-launch-url",
-        action="store_true",
-        help="a one-time sign-in link to open the dashboard elsewhere",
-    )
+    # retired (ORCH-3032): a link for another device comes from Settings > Sign-in; kept one release, hidden
+    x.add_argument("--print-launch-url", action="store_true", help=argparse.SUPPRESS)
     x = sub.add_parser(
         "stop", parents=[common], help="stop them (asks which workspace when you are outside one)"
     )
@@ -460,7 +457,7 @@ def login_lines(root: Path) -> list[str]:
     for
     word (skill orch-dashboard, "Log me in")."""
     lines = [f"This computer: {LOGIN_LINE[0].lower()}{LOGIN_LINE[1:]}"]
-    base = pagelaunch.remote_base(root, "dashboard")
+    base = pagelaunch.remote_base(root, pagelaunch.LAUNCH_SERVERS[0])  # the page server people sign in to
     if base:
         lines.append(
             f"Network address: open {base} on the other device and sign in with a one-time link:"
