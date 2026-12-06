@@ -1,0 +1,144 @@
+/* Draft ORCH-3254 (Live chat that is enough). Draft-only looks, tokens only, every rule under body.draft-3254.
+   Product pages never link this sheet; when the owner picks, the chosen looks move into widgets.css and this folder goes. */
+body.draft-3254{margin:0;min-height:100dvh;background:var(--bg);color:var(--text)}
+body.draft-3254 .d-top{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin:0;border-radius:0}
+body.draft-3254 .d-top .grow{flex:1 1 240px;min-width:0}
+body.draft-3254 .d-top .d-toggles{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+body.draft-3254 .d-frame{display:flex;flex-direction:column;height:calc(100dvh - var(--d-top-h,56px));min-height:520px}
+body.draft-3254 .d-frame>.live-panel{flex:1 1 0;min-height:0;border-top:1px solid var(--border-strong)}
+body.draft-3254 .live-pane{flex:1 1 0}
+body.draft-3254 .d-body{display:flex;flex:1 1 0;flex-direction:column;min-height:0}
+body.draft-3254 .d-scroll{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:var(--s3) var(--s4)}
+body.draft-3254 .d-col{display:flex;flex-direction:column;gap:var(--s3);max-width:880px;margin:0 auto}
+body.draft-3254 .live-chat-msg{max-width:min(100%,760px)}
+body.draft-3254 .live-chat-msg[data-w=h]{width:100%}
+body.draft-3254 .live-chat-msg .d-text{margin:0;padding:var(--s2) var(--s3);border-radius:var(--radius);background:var(--surface-2);overflow-wrap:anywhere}
+body.draft-3254 .live-chat-msg[data-w=y] .d-text{background:var(--brand-soft)}
+body.draft-3254 .d-text p{margin:0 0 var(--s2)}
+body.draft-3254 .d-text p:last-child{margin:0}
+body.draft-3254 code{font-family:var(--font-mono);overflow-wrap:anywhere}
+body.draft-3254 .live-ev{display:flex;gap:var(--s2);align-items:baseline;color:var(--text-muted)}
+body.draft-3254 .live-ev .d-ev-ic{flex:none;color:var(--success)}
+body.draft-3254 .live-ev.d-ran .d-ev-ic{color:var(--brand)}
+body.draft-3254 .live-ev.d-ran.bad .d-ev-ic{color:var(--danger)}
+body.draft-3254 .live-ev button{min-height:24px}
+
+/* the folded activity row */
+body.draft-3254 .d-act{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+body.draft-3254 .d-act>summary{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s2);align-items:center;min-height:var(--s7);padding:var(--s1) var(--s3);cursor:pointer;list-style:none}
+body.draft-3254 .d-act>summary::-webkit-details-marker{display:none}
+body.draft-3254 .d-act>summary::before{content:"›";color:var(--text-muted);transition:transform var(--dur-fast) ease}
+body.draft-3254 .d-act[open]>summary::before{transform:rotate(90deg)}
+body.draft-3254 .d-act ul{display:grid;gap:var(--s1);margin:0;padding:0 var(--s3) var(--s3);list-style:none}
+body.draft-3254 .d-act li{display:grid;gap:var(--s1)}
+body.draft-3254 .d-act li>details>summary{display:flex;gap:var(--s2);align-items:center;min-height:32px;cursor:pointer;overflow-wrap:anywhere}
+body.draft-3254 .d-act .d-ok{flex:none;color:var(--success)}
+body.draft-3254 .d-act pre{margin:0 0 var(--s1);padding:var(--s2) var(--s3);border-radius:var(--r1);background:var(--sidebar);font-family:var(--font-mono);font-size:var(--fs-meta);line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* results in view */
+body.draft-3254 .d-results{display:grid;gap:var(--s2);min-width:0}
+body.draft-3254 .d-results .result-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,168px),1fr));gap:var(--s2)}
+body.draft-3254 .d-results.compact .result[data-size=sm]{height:128px}
+body.draft-3254 .d-linkrow{display:flex;gap:var(--s2);align-items:center;min-width:0;border:1px solid var(--border);border-radius:var(--r1);background:var(--surface)}
+body.draft-3254 .d-linkrow>.result-link{flex:1 1 0;min-width:0}
+body.draft-3254 .d-linkrow>.btn{flex:none;margin-right:var(--s2)}
+body.draft-3254 .d-links{display:grid;gap:var(--s2)}
+
+/* request cards */
+body.draft-3254 .d-req{display:grid;gap:var(--s2);padding:var(--s3);border:1px solid var(--needs-you);border-radius:var(--radius-card);background:var(--surface);scroll-margin:var(--s7) var(--s4) var(--s4)}
+body.draft-3254 .d-req[data-state=done],body.draft-3254 .d-req[data-state=skipped]{border-color:var(--border)}
+body.draft-3254 .d-req[data-state=failed]{border-color:var(--danger)}
+body.draft-3254 .d-req.flash{box-shadow:0 0 0 2px var(--brand)}
+body.draft-3254 .d-req-h{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin:0}
+body.draft-3254 .d-req-h h4{margin:0;font-size:var(--fs-body)}
+body.draft-3254 .d-req-n{display:inline-grid;place-items:center;flex:none;width:24px;height:24px;border-radius:50%;background:var(--surface-3);font-size:var(--fs-meta);font-weight:600}
+body.draft-3254 .d-req[data-state=done] .d-req-n{background:var(--success-soft);color:var(--success)}
+body.draft-3254 .d-req p{margin:0}
+body.draft-3254 .d-req .live-cmd{background:var(--sidebar)}
+body.draft-3254 .d-req .live-cmd code{padding:0;background:none;white-space:pre-wrap}
+body.draft-3254 .d-acts{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+body.draft-3254 .d-acts .grow{flex:1}
+body.draft-3254 .d-req[data-state=skipped] .d-req-body{display:none}
+body.draft-3254 .d-allowed{display:inline-flex;gap:var(--s1);align-items:center}
+
+/* the job in place */
+body.draft-3254 .d-job{display:grid;gap:var(--s2);padding:var(--s2);border:1px solid var(--border);border-radius:var(--r1);background:var(--bg)}
+body.draft-3254 .d-job-h{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+body.draft-3254 .d-job-h .grow{flex:1}
+body.draft-3254 .d-job .live-lines{max-height:calc(var(--s8) * 4);margin:0;font-family:var(--font-mono);font-size:var(--fs-meta);line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+body.draft-3254 .d-job .d-bad{color:var(--danger)}
+body.draft-3254 .d-job .d-good{color:var(--success)}
+body.draft-3254 .d-job-f{display:flex;justify-content:flex-end}
+
+/* message box and what waits */
+body.draft-3254 .d-foot{flex:none;display:grid;gap:var(--s2);padding:var(--s2) var(--s4) var(--s3);border-top:1px solid var(--border);background:var(--surface)}
+body.draft-3254 .d-waits{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin:0 auto;width:100%;max-width:880px}
+body.draft-3254 .d-waits .d-dia{color:var(--needs-you)}
+body.draft-3254 .d-compose{display:flex;gap:var(--s2);align-items:flex-end;margin:0 auto;width:100%;max-width:880px}
+body.draft-3254 .d-compose textarea{flex:1;min-width:0;min-height:var(--s7);resize:none}
+
+/* B: chat + results side */
+body.draft-3254 .d-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(380px,44%);flex:1 1 0;min-height:0}
+body.draft-3254 .d-split>.d-chatcol{display:flex;flex-direction:column;min-width:0;min-height:0}
+body.draft-3254 .d-side{display:flex;flex-direction:column;gap:var(--s4);min-width:0;min-height:0;overflow:auto;padding:var(--s3) var(--s4);border-left:1px solid var(--border);background:var(--bg)}
+body.draft-3254 .d-side section{display:grid;gap:var(--s2)}
+body.draft-3254 .d-side h3{display:flex;gap:var(--s2);align-items:center;margin:0;font-size:var(--fs-meta);text-transform:uppercase;letter-spacing:.04em;color:var(--text-muted)}
+body.draft-3254 .d-tabs{display:none}
+body.draft-3254 .d-count{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 var(--s1);border-radius:99px;background:var(--warning-soft);color:var(--needs-you);font-size:var(--fs-meta);font-weight:600}
+
+/* C: the Your turn card */
+body.draft-3254 .d-turn{display:grid;gap:var(--s3);padding:var(--s4);border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--surface)}
+body.draft-3254 .d-turn>header{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:baseline}
+body.draft-3254 .d-turn>header h3{margin:0;font-size:var(--fs-h3,18px)}
+body.draft-3254 .d-turn>section>h4{display:flex;gap:var(--s2);align-items:center;margin:0;font-size:var(--fs-meta);text-transform:uppercase;letter-spacing:.04em;color:var(--text-muted)}
+body.draft-3254 .d-turn section{display:grid;gap:var(--s2)}
+body.draft-3254 .d-turn .d-steps{display:grid;gap:var(--s2);margin:0;padding:0;list-style:none}
+body.draft-3254 .d-turn .d-req{border-radius:var(--r1)}
+body.draft-3254 .d-details>summary{min-height:var(--s7);display:flex;align-items:center;cursor:pointer;color:var(--text-muted)}
+body.draft-3254 .d-turn.small{gap:var(--s2);padding:var(--s3)}
+
+/* Always allowed list, Terminal */
+body.draft-3254 .d-manage{display:grid;gap:var(--s3);max-width:880px;margin:0 auto}
+body.draft-3254 .d-manage h2{margin:0}
+body.draft-3254 .d-manage td code{font-size:var(--fs-meta);white-space:pre-wrap}
+body.draft-3254 .d-term{flex:1;min-height:0;margin:var(--s3) var(--s4);font-family:var(--font-mono);font-size:var(--fs-meta);line-height:18px;white-space:pre-wrap}
+body.draft-3254 .d-sheet code{display:block;padding:var(--s2) var(--s3);border-radius:var(--r1);background:var(--sidebar)}
+body.draft-3254 .d-sheet dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--s2) var(--s3);margin:var(--s3) 0}
+body.draft-3254 .d-sheet dt{color:var(--text-muted)}
+body.draft-3254 .d-sheet dd{margin:0;overflow-wrap:anywhere}
+
+/* desk pictures under 900: B's side becomes a tab */
+@media (max-width:900px){
+  body.draft-3254 .d-split{display:flex;flex-direction:column}
+  body.draft-3254 .d-split>*{flex:1 1 0;min-height:0}
+  body.draft-3254 .d-tabs .segmented .btn{white-space:nowrap}
+  body.draft-3254 .d-tabs{display:flex;flex:none;padding:var(--s2) var(--s3);border-bottom:1px solid var(--border)}
+  body.draft-3254 .d-tabs .segmented{width:100%}
+  body.draft-3254 .d-tabs .segmented .btn{flex:1;justify-content:center}
+  body.draft-3254 .d-split[data-tab=chat]>.d-side,body.draft-3254 .d-split[data-tab=side]>.d-chatcol{display:none}
+  body.draft-3254 .d-side{flex:1 1 0;border-left:0}
+}
+/* phone: full width, 44 px buttons, nothing cut */
+@media (max-width:560px){
+  body.draft-3254 .btn,body.draft-3254 .segmented .btn,body.draft-3254 .live-view .btn{min-height:var(--touch)}
+  body.draft-3254 .btn.icon{min-width:var(--touch)}
+  body.draft-3254 .d-hide-narrow{display:none}
+  body.draft-3254 .d-scroll{padding:var(--s3)}
+  body.draft-3254 .d-foot{padding:var(--s2) var(--s3) var(--s3)}
+  body.draft-3254 .d-acts>.btn{flex:1 1 auto}
+  body.draft-3254 .d-turn{padding:var(--s3)}
+  body.draft-3254 .d-top{font-size:var(--fs-meta)}
+  body.draft-3254 .d-waits{flex-wrap:nowrap}
+  body.draft-3254 .d-waits>strong{flex:none}
+  body.draft-3254 .d-waits .chip-btn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  body.draft-3254 .d-waits .chip-btn~.chip-btn{display:none}
+  body.draft-3254 .d-waits .chip-btn{min-height:var(--touch)}
+  body.draft-3254 .d-job-f{justify-content:flex-start}
+  body.draft-3254 .d-results .result-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  body.draft-3254 .d-manage thead{display:none}
+  body.draft-3254 .d-manage table,body.draft-3254 .d-manage tbody,body.draft-3254 .d-manage tr,body.draft-3254 .d-manage td{display:block}
+  body.draft-3254 .d-manage table{min-width:0;width:auto}
+  body.draft-3254 .d-manage tr{padding:var(--s2) 0;border-bottom:1px solid var(--border)}
+  body.draft-3254 .d-manage td{height:auto;border:0;padding:var(--s1) var(--s3)}
+  body.draft-3254 .d-manage .table-wrap td,body.draft-3254 .d-manage .table-wrap td code{white-space:pre-wrap;overflow-wrap:anywhere}
+}
