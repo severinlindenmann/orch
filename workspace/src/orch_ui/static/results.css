@@ -251,10 +251,11 @@ dialog.result-overlay>.ui-overlay-close{position:absolute;top:var(--s2);right:va
 .chat-compare-range{width:100%;min-height:var(--touch);accent-color:var(--brand)}
 .chat-foryou{display:grid;gap:var(--s2);padding:var(--s3);border:1px solid var(--warning-soft);border-radius:var(--r1);background:var(--surface)}
 .chat-foryou-head{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
-.chat-foryou p{margin:0;font-size:var(--fs-meta)}
+.chat-foryou p.chat-foryou-text{font-size:var(--fs-meta)}
 .chat-foryou-acts,.chat-service-acts{display:flex;flex-wrap:wrap;gap:var(--s2)}
 .chat-service{display:grid;gap:var(--s2);padding:var(--s3);border:1px solid var(--danger-soft);border-radius:var(--r1);background:var(--surface)}
 .chat-service-head{display:flex;gap:var(--s2);align-items:center}
 .chat-service-head>.ic{color:var(--danger)}
-.chat-service p{margin:0}
 @media (prefers-reduced-motion:reduce){.chat-compare-pair:after{transition:none}}
+/* a widget's own lines are no chat bubbles (the chat draws a bubble for every p of a message) */
+.chat-note p.chat-note-line,.chat-note p.meta,.chat-foryou p.chat-foryou-text,.chat-service p.chat-service-why,.activity p.activity-cost{margin:0;padding:0;border-radius:0;background:none;white-space:normal}

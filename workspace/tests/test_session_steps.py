@@ -278,7 +278,7 @@ def test_command_words_say_what_ran(tmp_path):
         ("cd /x && git push -u origin feat/a", "Ran git push"),
         ("FOO=1 env -i HOME=/t uv run python -m pytest -q", "Ran pytest"),
         ("# look first\nls -la", "Ran ls"),
-        ('orch ask t_x "Plan ready && go" --option A', "Ran orch ask t_x"),
+        ('orch ask t_x "Plan ready && go" --option A', "Asked you a question on the ticket"),  # ORCH-3275
         ("for f in a b; do echo $f; done", "Ran a small script"),
         ("node --test tests/a.test.js", "Ran node --test"),
         ("cat > a.txt <<'EOF'\ngh pr create\nEOF", "Ran cat"),

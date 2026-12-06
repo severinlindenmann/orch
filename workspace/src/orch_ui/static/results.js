@@ -531,7 +531,9 @@
     });
     return strip;
   }
-  const failedStep = s => s && s.state === 'failed';
+  // orch or Usage saying no is no failure of the work: it has its own line or card (ORCH-3275)
+  const softNo = s => !!(s && s.note && (s.note.kind === 'refused' || s.note.kind === 'usage'));
+  const failedStep = s => s && s.state === 'failed' && !softNo(s);
   function activityWords(steps, o) {
     const n = steps.length + (o.more || 0), parts = [];
     const tests = steps.filter(s => s.test), t = tests[tests.length - 1]?.test;
@@ -544,10 +546,12 @@
     return parts;
   }
   function stepRow(s) {
-    const state = ['ok', 'failed', 'running'].includes(s.state) ? s.state : 'unknown';
+    let state = ['ok', 'failed', 'running'].includes(s.state) ? s.state : 'unknown';
+    if (state === 'failed' && softNo(s)) state = 'ok';
     const head = el('span', 'activity-step-head');
     const mark = state === 'running' ? el('span', 'spinner') : el('span', 'activity-mark ' + (state === 'ok' ? 'good' : state === 'failed' ? 'bad' : 'meta'), state === 'ok' ? '✓' : state === 'failed' ? '✕' : '?');
     mark.setAttribute('aria-label', {ok: 'done', failed: 'failed', running: 'still running', unknown: 'no answer seen'}[state]);
+    if (softNo(s)) { mark.textContent = '–'; mark.className = 'activity-mark meta'; mark.setAttribute('aria-label', 'not done: said no'); }
     if (state === 'running') mark.setAttribute('role', 'img');
     const nw = s.note && noteWords(s.note);  // ORCH-3275: a step of a known kind says what it was, in plain words
     if (nw && NOTE_IC[s.note.kind]) head.append(mark, ic(NOTE_IC[s.note.kind], 14), el('span', 'activity-words', nw));
@@ -614,11 +618,11 @@
   //   UI.plan(items, o)                  -> the ticket's steps as a checklist that ticks; done steps carry chips
   //   UI.prCard(p)                       -> ONE pull request card: checks (the failing one open), merge line, waiting, merged
   //   UI.ticketChip(t) / UI.ticketChange(note, chip) / UI.handover(o)
-  //   UI.review(note)                    -> a second opinion: open findings in full with how serious, fixed ones as a count
+  //   UI.secondOpinion(note)             -> a second opinion: open findings in full with how serious, fixed ones as a count
   //   UI.compare(sets, o)                -> before and after as a slider of the same page; widths as tabs
   //   UI.forYou(o)                       -> a card that needs the person (Usage stopped a step)
   //   UI.service(row, o)                 -> a background service that stopped, with Start again
-  const NOTE_IC = {push: 'up', sent: 'send', lesson: 'book', secret: 'lock', ticket: 'ticket', refused: 'shield',
+  const NOTE_IC = {push: 'cloud', sent: 'send', lesson: 'book', secret: 'lock', ticket: 'ticket', refused: 'shield',
     handover: 'note', usage: 'metric', review: 'comment', cost: 'chart', queued: 'pull'};
   const STATUS_WORD = {todo: 'To do', doing: 'Doing', waiting: 'Waiting', review: 'Review', done: 'Review', closed: 'Done', blocked: 'Blocked'};
   function noteWords(n) {
@@ -766,7 +770,7 @@
     return row;
   }
   const SEV = {high: ['High', 'failed'], medium: ['Medium', 'needs'], low: ['Low', '']};
-  function review(n) {
+  function secondOpinion(n) {
     n = n || {};
     const fs = (n.findings || []).filter(f => f && typeof f === 'object');
     const open = fs.filter(f => !f.fixed), fixed = fs.filter(f => f.fixed);
@@ -830,7 +834,7 @@
     const head = el('div', 'chat-foryou-head');
     head.append(el('span', 'badge needs', 'For you'), el('strong', '', o.title || ''));
     box.append(head);
-    if (o.text) box.append(el('p', '', o.text));
+    if (o.text) box.append(el('p', 'chat-foryou-text', o.text));
     const acts = el('div', 'chat-foryou-acts');
     for (const a of o.actions || []) {
       const n = a.href ? appLink(a.label, a.href, a.cls || 'outline sm') : button(a.label, a.cls || 'outline sm', a.onClick);
@@ -847,7 +851,7 @@
     head.append(ic('power', 16), el('strong', '', (row.name || row.id || 'A service') + (failing ? ' keeps stopping' : ' stopped')));
     box.append(head);
     const why = (row.question && row.question.text) || (row.health && row.health.text) || '';
-    if (why) box.append(el('p', 'meta', why));
+    if (why) box.append(el('p', 'meta chat-service-why', why));
     const acts = el('div', 'chat-service-acts');
     if (o.onStart) { const b = button('Start again', 'primary sm', () => o.onStart(b)); b.dataset.key = 'chat-service-start-' + (row.id || ''); acts.append(b); }
     const open = appLink('Open Services', o.href, 'ghost sm');
@@ -861,6 +865,6 @@
   UI.result = result; UI.resultOverlay = resultOverlay;
   UI.resultRow = resultRow; UI.resultStrip = resultStrip; UI.activity = activity;
   UI.noteWords = noteWords; UI.saidNo = saidNo; UI.plan = plan; UI.prCard = prCard; UI.ticketChip = ticketChip;
-  UI.ticketChange = ticketChange; UI.handover = handover; UI.review = review; UI.compare = compare; UI.forYou = forYou;
+  UI.ticketChange = ticketChange; UI.handover = handover; UI.secondOpinion = secondOpinion; UI.compare = compare; UI.forYou = forYou;
   UI.service = service;
 })();

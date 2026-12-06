@@ -487,7 +487,7 @@ function liveTalkNotes(r, tid) {
     } else if (n.kind === 'ticket' && n.what !== 'made' && n.ticket && !liveIsMe(tid, n.ticket)) out.push(UI.ticketChange(n, liveTicketChip(n.ticket)));
     else if (n.kind === 'usage') out.push(UI.forYou({title:'Usage stopped a step', text:(n.why || '') + ' The helper did not spend it.',
       actions:[{label:'Open Usage', href:'#addon/usage', key:'chat-usage-open'}]}));
-    else if (n.kind === 'review' && Array.isArray(n.findings)) out.push(UI.review(n));
+    else if (n.kind === 'review' && Array.isArray(n.findings)) out.push(UI.secondOpinion(n));
   });
   return out;
 }

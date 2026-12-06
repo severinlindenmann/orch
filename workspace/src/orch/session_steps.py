@@ -523,6 +523,9 @@ def _shell(s: dict, cmd: str) -> None:
         if _program(x) and _program(x)[0] not in ("cd", "export", "set", "source", ".")
     ]
     head = _program(segs[0]) if segs else _program(cmd)
+    if head[:2] == ["orch", "ask"]:  # ORCH-3275: what it did, in plain words (no ticket id)
+        s["words"] = "Asked you a question on the ticket"
+        return
     t = _TEST_CMD.search(cmd)
     if t:
         s["words"] = "Ran " + re.sub(r"\s+", " ", t.group(0)).replace("npm run test", "npm test")

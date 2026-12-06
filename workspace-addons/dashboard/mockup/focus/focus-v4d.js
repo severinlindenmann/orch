@@ -24,7 +24,18 @@
       { id: 'd3', words: 'Ran pytest', state: 'failed', exit: 1, cmd: 'uv run pytest -q tests/test_phone_width.py', out: '..F\nFAILED tests/test_phone_width.py::test_home_390 - 412 != 390\n1 failed, 2 passed in 0.81s', test: { passed: 2, failed: 1, names: ['tests/test_phone_width.py::test_home_390'] } },
       { id: 'd4', words: 'Edited shell.css', state: 'ok', plus: 2, minus: 2 },
       { id: 'd5', words: 'Ran pytest', state: 'ok', cmd: 'uv run pytest -q tests/test_phone_width.py', out: '...\n3 passed in 0.79s', test: { passed: 3, failed: 0, names: [] } },
-      { id: 'd6', words: 'Ran gh pr create', state: 'ok', cmd: 'gh pr create --base develop --draft', out: 'https://github.com/example/orch/pull/1318' }],
+      { id: 'd6', words: 'Ran gh pr create', state: 'ok', cmd: 'gh pr create --base develop --draft', out: 'https://github.com/example/orch/pull/1318' },
+      /* ORCH-3275: steps of a known kind (orch.session_steps notes) */
+      { id: 'd7', words: 'Ran gh pr merge', state: 'ok', cmd: 'orch pull-requests queue add https://github.com/example/orch/pull/1318', note: { kind: 'queued', url: 'https://github.com/example/orch/pull/1318' } },
+      { id: 'd8', words: 'Ran git push', state: 'ok', note: { kind: 'push', branch: 'fix/phone-width', new: true } },
+      { id: 'd9', words: 'Ran orch secret scan', state: 'ok', note: { kind: 'secret', ok: true } },
+      { id: 'd10', words: 'Ran orch lessons add', state: 'ok', note: { kind: 'lesson', text: 'Phone pictures need the 390 window, not a zoomed 1280 one' } }],
+    no: [{ kind: 'refused', why: 'Merges go through the merge queue here.' }, 'gh pr merge 1318', 'Put pull request 1318 in the merge queue'],
+    review: { kind: 'review', by: 'Codex', findings: [{ sev: 'high', text: 'shell.css:40 keeps a fixed width on the side bar', fixed: true }, { sev: 'medium', text: 'The 390 test does not cover the landscape phone' }] },
+    prFacts: { url: 'https://github.com/example/orch/pull/1318', title: 'Phone pages no longer scroll sideways', checks: 'Running', queued: true, waiting: true },
+    handover: { ticket: 'ORCH-228', open: 1 },
+    plan: [{ text: 'Find what scrolls sideways', done: true, chips: [{ label: 'phone-widths.html', icon: 'file' }] }, { text: 'Fix the widths', done: true, chips: [{ label: 'Check passed', icon: 'test' }] },
+      { text: 'Pictures at three widths', done: true, chips: [{ label: '3 pictures', icon: 'image' }] }, { text: 'Open the pull request and put it in the merge queue', doing: true }, { text: 'Look at it on a real phone' }],
     pics: [1280, 1920, 390].map(function (w) { return { type: 'picture', name: 'home-' + w + '.png', meta: w === 390 ? 'Phone, 390 wide' : 'Computer, ' + w + ' wide', src: IMG, href: IMG }; }),
     pr: { type: 'pr', name: 'Pull request 1318', meta: 'Pull request · draft', status: 'draft', title: 'Phone pages no longer scroll sideways', href: 'https://github.com/example/orch/pull/1318', checks: [{ name: 'Tests on Linux', state: 'pass' }, { name: 'Page check', state: 'run' }] },
     rows: [{ kind: 'link', href: 'https://publish.example.org/f/f_8k2pq#k=demo', name: 'phone-widths.html' }, { kind: 'preview', href: 'http://127.0.0.1:8789/phone-widths.html' }]
@@ -313,9 +324,16 @@
       if (el.dataset.filled) return; el.dataset.filled = '1';
       var p = el.dataset.talk.split('|'), m = by(p[0]).chat[+p[1]], x = m && m[7];
       if (!x) return;
-      if (el.dataset.part === 'act') { el.append(UI.activity(x.did, { pictures: x.pics.length })); return; }
-      el.append(UI.resultStrip(x.pics));
-      var g = document.createElement('div'); g.className = 'result-grid'; g.append(UI.result(x.pr, { size: 'sm', copy: true })); el.append(g);
+      if (el.dataset.part === 'act') {
+        el.append(UI.activity(x.did, { pictures: x.pics.length, cost: 0.42, model: 'opus' }));
+        /* ORCH-3275: the plan that ticks, orch said no and a second opinion, each in its own small widget */
+        if (UI.plan) el.append(UI.plan(x.plan, { meta: 'ticks as steps finish' }), UI.saidNo(x.no[0], { what: x.no[1], next: x.no[2] }), UI.secondOpinion(x.review));
+        return;
+      }
+      if (UI.compare) el.append(UI.compare(x.pics.map(function (p) { return { label: p.meta, src: p.src }; }), { name: 'Home at 3 widths' }));
+      else el.append(UI.resultStrip(x.pics));
+      if (UI.prCard) el.append(UI.prCard(x.prFacts), UI.handover(x.handover));
+      else { var g = document.createElement('div'); g.className = 'result-grid'; g.append(UI.result(x.pr, { size: 'sm', copy: true })); el.append(g); }
       var r = document.createElement('div'); r.className = 'result-rows'; x.rows.forEach(function (o) { r.append(UI.resultRow(o)); }); el.append(r);
     });
   }

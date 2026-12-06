@@ -1,7 +1,7 @@
 // Results right in the Chat (ORCH-3273, look "cards"): a helper's real conversation shows, under each answer, what it
 // did folded into one line that names the outcome (a failed test in red; opened, the steps as a timeline with the
 // failed step open) and what came out: pictures as a strip that opens big, an HTML draft big in its safe frame, the
-// pull request as a result card with Copy link, a private publish link and a preview on this computer as rows with
+// pull request as its one card with Copy link (ORCH-3275), a private publish link and a preview on this computer as rows with
 // Open and Copy link. A long answer shows its first lines with Show all, which reads the whole answer. Nothing needs
 // the Terminal view. The conversation is a real Claude transcript file in the throw-away home (no helper can run
 // here); the ticket remembers its session, so the dashboard reads it through GET /api/talk/<ticket> like a live one.
@@ -89,7 +89,7 @@ module.exports = {
       const chat = page.locator(`#live-dock [data-live-chat="${tid}"]`);
       const answer = chat.locator('.live-chat-msg[data-w="h"]').filter({ hasText: 'The picks page is ready' });
       await answer.waitFor({ timeout: 20000 });
-      await page.waitForFunction(() => { const im = document.querySelector('#live-dock .result-strip img'); return im?.complete && im.naturalWidth > 0; }, null, { timeout: 15000 });
+      await page.waitForFunction(() => { const im = document.querySelector('#live-dock .chat-compare img'); return im?.complete && im.naturalWidth > 0; }, null, { timeout: 15000 });
 
       // the folded line names the outcome: 8 things, the test result, 3 pictures; it starts closed
       const line = answer.locator('details.activity > summary');
@@ -104,17 +104,16 @@ module.exports = {
       must((await answer.locator('.activity-step').count()) === 8, 'the timeline does not list every step');
       await shot?.('chat-results-steps', answer.locator('details.activity'));
 
-      // results: the picture strip opens big, the draft shows in its frame, the pull request is a card with Copy link
-      must((await answer.locator('.result-strip .result-thumb').count()) === 3, 'the strip does not show the three pictures');
-      await answer.locator('.result-strip .result-thumb').first().click();
-      const big = page.locator('dialog.result-overlay[open]');
-      await big.waitFor();
-      must((await big.innerText()).includes('1 of 3'), 'the big view does not step through the strip');
-      await page.keyboard.press('Escape');
-      await big.waitFor({ state: 'detached' });
+      // results: the same page at three widths is ONE picture with the widths as tabs (ORCH-3275), the draft shows in
+      // its frame, the pull request is a card with Copy link
+      const widths = answer.locator('.chat-compare');
+      must(/Picks at 3 widths/.test(await widths.innerText()), 'the three widths are not one picture with tabs');
+      must((await widths.locator('.chat-compare-tabs button').count()) === 3, 'the widths are not tabs');
+      await widths.locator('.chat-compare-tabs button', { hasText: 'Phone 390' }).click();
+      must((await widths.locator('img').getAttribute('src')).includes('picks-390.png'), 'the phone tab does not show the phone picture');
       must((await answer.locator('.result[data-type="page"] iframe').count()) === 1, 'the HTML draft is not shown big in its frame');
-      const prCard = answer.locator('.result[data-type="pr"]');
-      must((await prCard.innerText()).includes('Pull request 33'), 'the pull request is not a result card');
+      const prCard = answer.locator('.chat-pr');  // ORCH-3275: ONE pull request card that grows (checks, merge line, merged)
+      must((await prCard.innerText()).includes('Pull request 33'), 'the pull request is not a card');
       must(await prCard.getByRole('button', { name: /Copy link/ }).isVisible(), 'the pull request card has no Copy link');
       const rows = answer.locator('.result-row');
       must((await rows.count()) === 2, 'the publish link and the preview are not rows');
@@ -130,14 +129,14 @@ module.exports = {
       await longMsg.getByRole('button', { name: 'Show all' }).click();
       await longMsg.getByText('line 40 of the long answer').waitFor();
       await answer.locator('details.activity > summary').click();  // folded again: the answer and its cards
-      await shot?.('chat-results', answer.locator('.result-strip'));
+      await shot?.('chat-results', answer.locator('.chat-compare'));
       await shot?.('chat-results-links', answer.locator('.result-rows'));
 
       // after a reload everything comes back from the transcript
       await page.reload();
       await page.waitForFunction(() => window.LiveLayer && window.LiveSessions?.ready, null, { timeout: 15000 });
       await page.evaluate(id => window.LiveLayer.open(id), tid);
-      await page.locator(`#live-dock [data-live-chat="${tid}"] .result[data-type="pr"]`).waitFor({ timeout: 20000 });
+      await page.locator(`#live-dock [data-live-chat="${tid}"] .chat-pr`).waitFor({ timeout: 20000 });
     } finally {
       // leave the page first: an open chat would read the files again while they are taken away (a 404 in its frame)
       await page.goto('about:blank').catch(() => {});

@@ -250,7 +250,7 @@ test('ORCH-3275: ticket chip, a change of another ticket, the handover as one li
 });
 
 test('ORCH-3275: a second opinion shows open findings in full, most serious first, and fixed ones as a count', () => {
-  const r = UI.review({by: 'Codex', findings: [{sev: 'low', text: 'A comment names the wrong folder'}, {sev: 'high', text: 'Deploy runs after a failed build', fixed: true},
+  const r = UI.secondOpinion({by: 'Codex', findings: [{sev: 'low', text: 'A comment names the wrong folder'}, {sev: 'high', text: 'Deploy runs after a failed build', fixed: true},
     {sev: 'medium', text: 'No lock on the nightly run'}]});
   assert.match(words(r), /Second opinion by Codex · 2 open findings · 1 fixed/);
   const open = r.find('chat-review-list')[0].find('chat-review-item').map(words);
