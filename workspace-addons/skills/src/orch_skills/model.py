@@ -817,5 +817,5 @@ def new_skill(root: Path, name: str, owner: str, account_home: Path | None = Non
     taken = {it["name"] for it in skills(root, account_home)}
     with skill_bin.locked(root):
         skill_bin.new_skill(root, name, owner, taken)
-    _relink(root)  # Claude helpers see the new skill too, not only the ones reading .agents/skills
+    _relink(root)  # agents with their own skills folder see the new skill too
     return {"item": find(root, item_id("skill", "workspace", name), account_home)}

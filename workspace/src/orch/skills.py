@@ -225,7 +225,7 @@ def local_instruction_files(agents: list[str]) -> list[str]:
 
 def _skill_places(root: Path, agents: list[str] | None = None) -> list[str]:
     """Where agents look for skills: .agents/skills always, plus the folder of every detected agent, plus the
-    folder of every agent whose own folder is already in this workspace (e.g. `.claude/`): a dashboard or service
+    folder of every agent whose own folder is already in this workspace (the first part of skills_link): a dashboard or service
     started with a short PATH does not find the agent's program, yet its helpers still read that folder."""
     from orch import adapters
 
@@ -242,8 +242,8 @@ def _skill_places(root: Path, agents: list[str] | None = None) -> list[str]:
 
 def own_skills(root: Path) -> list[Path]:
     """The workspace's own skills: the folders in .agents/skills that hold a SKILL.md and are neither orch's (a link
-    to .orch/harness, an orch copy, a harness skill's name) nor shared by the relay. Codex and every agent that reads
-    .agents/skills see them there; an agent with its own skills folder (Claude: .claude/skills) gets a link to
+    to .orch/harness, an orch copy, a harness skill's name) nor shared by the relay. Every agent that reads .agents/skills
+    sees them there; an agent with its own skills folder (adapter data skills_link) gets a link to
     each (apply_agent_files). A folder that is itself a link is left out on Windows: orch never traverses a link
     there (#438)."""
     base = root / ".agents" / "skills"
@@ -305,7 +305,7 @@ def _drop_stale_own(work: Path, where: str, keep: set[str]) -> None:
     renamed, or now an orch or shared skill. A link of the person's and a folder with their files stay."""
     parent = work / where
     if not parent.is_dir() or harness.is_link(parent) or not harness._inside(work, parent):
-        return  # a linked folder on the way (e.g. .claude -> elsewhere): nothing outside is listed or removed
+        return  # a linked agent folder on the way (it points elsewhere): nothing outside is listed or removed
     try:
         kids = list(parent.iterdir())
     except OSError:
