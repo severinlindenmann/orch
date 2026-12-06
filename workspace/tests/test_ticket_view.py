@@ -1131,3 +1131,22 @@ def test_with_own_link_keys_puts_the_key_back_on_whole_links_only(proj):
     full = f"{PUB}/f/AbCdEf12#k={FILE_KEY}"
     assert out == {"open": full, "paras": [full, f"see {kept}", f"{PUB}/f/Unknown1#k=…"], "n": 3}
     assert card["open"] == kept  # a copy
+
+
+def test_with_own_link_keys_in_text_puts_the_key_back_inside_text(proj):
+    """ORCH-3339: a kept link inside a history line or a question opens on the live page; other links stay."""
+    kept = f"{PUB}/f/AbCdEf12#k=…"
+    obj = {
+        "text": f"Page: {kept}, with photos",
+        "q": f"Which one? {PUB}/f/AbCdEf12#k=... or {PUB}/f/AbCdEf12#k=%E2%80%A6",
+        "other": f"see https://other.example/f/AbCdEf12#k=… or {PUB}/f/Unknown1#k=… or {PUB}/f/AbCdEf12",
+    }
+    assert phone_view.with_own_link_keys(proj, obj, in_text=True) == obj  # nothing shared: as it is
+    _shared(proj)
+    out = phone_view.with_own_link_keys(proj, obj, in_text=True)
+    full = f"{PUB}/f/AbCdEf12#k={FILE_KEY}"
+    assert out["text"] == f"Page: {full}, with photos"
+    assert out["q"] == f"Which one? {full} or {full}"
+    assert out["other"] == obj["other"]  # another server, an unknown file, a link without the marker
+    # without in_text: whole links only
+    assert phone_view.with_own_link_keys(proj, obj)["text"] == obj["text"]

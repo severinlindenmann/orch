@@ -51,7 +51,7 @@ The profile change waits for the owner's approval. Then this skill is rewritten 
     orch publish extend <f_id> --days 30               # keep the same link longer
     orch publish file report-v2.pdf --replace <f_id>   # new content behind the same link (only on the computer that shared it)
 
-It prints the full link on its own line (it ends in `#k=...`). Give the user that whole line.
+It prints the full link on its own line (it ends in `#k=` and a long key). Give the user that whole line.
 {{/files}}
 {{#apps}}
 
@@ -96,8 +96,10 @@ for apps without auth. In apps with auth use relative links (`style.css`, not `/
     orch publish restart <app>
     orch publish delete <f_id or app> # gone for everyone
 
-Record every link on its ticket: `orch ref add <id> "<link>" --title "<what it is>"`. The ticket keeps a file link
-without its key (`#k=…`): only the people you gave the whole link can open the file.
+Record every link on its ticket: `orch ref add <id> "<link>" --title "<what it is>"`. Always write the whole
+link as printed, also in a question, a note or a message: never shorten it and never write `#k=…` yourself (a
+cut link does not open). orch keeps the key out of the ticket file by itself and puts it back where the person
+reads the ticket on this computer.
 
 **Describe this workspace (once, after connecting)**
 

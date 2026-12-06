@@ -1354,22 +1354,37 @@ def with_link_keys(root: Path, view: dict) -> dict:
     return fit(out) if full else out  # the keys make it longer: still under the snapshot budget
 
 
-def with_own_link_keys(root: Path, obj):
+def with_own_link_keys(root: Path, obj, in_text: bool = False):
     """A copy of `obj` in which every string that is a whole link (no space in it) to a file this workspace
     shared carries its key again (`#k=<key>`, also where the ticket kept `#k=…`). ORCH-2765: a review card's
     Open and its Link line on this workspace's own signed-in dashboard (the live page, never a snapshot or a
     send) keep the whole link, so the shared page opens and a copy of it works. The ticket file keeps the link
-    without the key (R5.1). Links of other workspaces and text around a link stay as they are."""
+    without the key (R5.1). Links of other workspaces stay as they are.
+    `in_text` (ORCH-3339, owner q1): also a kept link inside text (a history line, a question, a note:
+    "page: https://…/f/<id>#k=…") gets its key back, so the person never reads a cut link that does not open.
+    Only a link that carries the kept marker changes; the text around it stays."""
     origin = _publish_origin(root)
     if origin is None:
         return obj
     files = _saved(net.secrets_dir(root) / "files" / "keys.json")
     if not files:
         return obj
+    kept = None
+    if in_text:
+        host = re.escape(f"{origin[0]}://") + "(?i:" + re.escape(origin[1]) + ")"
+        kept = re.compile(host + r"/f/[A-Za-z0-9_-]{1,64}/?#k=(?:\u2026|%E2%80%A6|\.\.\.)")
 
     def walk(o):
         if isinstance(o, str):
-            return _with_key(o, origin, files) if "/f/" in o and not any(c.isspace() for c in o) else o
+            if "/f/" not in o:
+                return o
+            if not any(c.isspace() for c in o):
+                whole = _with_key(o, origin, files)
+                if whole != o or kept is None:
+                    return whole
+            if kept is not None and "#k=" in o:
+                return kept.sub(lambda m: _with_key(m.group(0), origin, files), o)
+            return o
         if isinstance(o, dict):
             return {k: walk(v) for k, v in o.items()}
         if isinstance(o, list):

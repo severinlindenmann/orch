@@ -128,3 +128,38 @@ def test_a_card_link_this_workspace_shared_opens_with_its_key(ws, tmp_path):
     assert card["card"]["open"] == kept  # a copy: what orch said is not changed
     assert load_state(ws, orch_bin=orch, with_settings=True)["review"]["cards"][0]["card"]["open"] == full
     assert FILE_KEY not in str(load_state(ws, orch_bin=orch))  # a snapshot never carries a key
+
+
+# ORCH-3339: a helper's history line, question or note names a link this workspace shared ("page: …#k=…"). The ticket
+# keeps it without the key (R5.1); the live page (state and the ticket page) reads the whole link, so it opens.
+SEVERIN = "https://publish.severin.io"
+EX_ID = "f_9q2w7e4r1t8y5u3i"  # the shared file of contracts/review/ticket.example.json
+EX_KEY = "Ex0123456789abcdefghijklmnopqrstuvwxyzABCDE"
+
+
+def test_a_kept_link_inside_ticket_text_opens_with_its_key_on_the_live_page(ws):
+    import json
+
+    from orch import net
+
+    from orch_dashboard.data import read_ticket
+
+    p = ws / ".orch" / "tickets" / "t_7k3f9q.json"
+    t = json.loads(p.read_text())
+    kept = f"{SEVERIN}/f/{EX_ID}#k=…"
+    t["history"].append(
+        {"at": "2026-11-04T09:00:00Z", "by": "agent:x", "event": "note", "text": f"Page: {kept} ok"}
+    )
+    p.write_text(json.dumps(t))
+    assert FILE_KEY not in str(read_ticket(ws, None, "t_7k3f9q"))  # nothing shared here: as it is
+    d = net.secrets_dir(ws)
+    net.write_json(d / "publish.json", {"url": SEVERIN, "workspace": "ws_x", "token": "pt_x"}, True)
+    net.write_json(d / "files" / "keys.json", {EX_ID: EX_KEY}, True)
+    full = f"{SEVERIN}/f/{EX_ID}#k={EX_KEY}"
+    page = read_ticket(ws, None, "t_7k3f9q")
+    assert f"Page: {full} ok" in [h.get("text") for h in page["history"]]
+    assert full in [r.get("url") for r in page["refs"]]
+    live = next(x for x in load_state(ws, with_settings=True)["tickets"] if x["id"] == "t_7k3f9q")
+    assert f"Page: {full} ok" in str(live)
+    assert EX_KEY not in str(load_state(ws))  # a snapshot never carries a key
+    assert EX_KEY not in p.read_text()  # the ticket file never holds it
