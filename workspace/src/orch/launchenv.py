@@ -134,3 +134,83 @@ def differs(recorded: object, used: dict[str, str]) -> list[str]:
     """Which of HOME/PATH the service was started with differ from what the restart uses."""
     rec = clean(recorded)
     return [k for k in INFO_NAMES if k in rec and used.get(k) != rec[k]]
+
+
+# ---- an add-on never depends on the terminal that started it (report r-1206-1524-t_n7ktu3, ORCH-3317) ------
+# `orch start` from a terminal app passed that terminal's whole environment to every add-on, and from there
+# to every helper run. A terminal that puts its own wrappers first on PATH (cmux: a shim of the agent program
+# that adds its own hooks and tools) then decided which agent program the helpers ran, and its variables
+# marked the add-ons as its own. An add-on now starts with a fixed set of variables and a PATH without the
+# terminal's folders.
+
+KEEP_NAMES = frozenset(
+    {
+        "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TZ", "TMPDIR", "TERM",
+        "SSH_AUTH_SOCK",  # git over ssh in a helper's run
+        "DBUS_SESSION_BUS_ADDRESS",  # systemd --user on Linux
+        # a company's own certificates
+        "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+        "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+    }
+)  # fmt: skip
+KEEP_PREFIXES = ("ORCH_", "LC_", "XDG_")
+# Variables a terminal app sets for the programs it runs: never passed on, also not in a test install.
+TERMINAL_VARS = re.compile(
+    r"^(CMUX_|TERM_PROGRAM|TERM_SESSION_ID$|ITERM_|KITTY_|WEZTERM_|GHOSTTY_|ALACRITTY_|VSCODE_|WARP_|"
+    r"__CFBundleIdentifier$|COLORTERM$)"
+)
+# Folders orch adds at the end of PATH (when they exist): where Homebrew, a system install and the system put
+# programs. The person's own folders (~/.local/bin, ...) come from adapters.find_binary's list.
+SYSTEM_DIRS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
+PERSON_SYSTEM_DIRS = ("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin")
+
+
+def terminal_dir(folder: str) -> bool:
+    """A PATH folder that belongs to a terminal app, not to the person: inside a macOS app bundle
+    (/Applications/<app>.app/Contents/...), or a folder of cmux's own (its per-tab shim of the agent
+    program)."""
+    f = folder.replace("\\", "/")
+    return ".app/Contents/" in f + "/" or any("cmux" in part.lower() for part in f.split("/"))
+
+
+def clean_path(path: str | None, extra: tuple[str, ...] = ()) -> str:
+    """PATH without a terminal's folders and without folders that do not exist (in the caller's order), then
+    `extra`, orch's own folder and the usual system folders that exist and are not there yet."""
+    out: list[str] = []
+    for p in (path or "").split(os.pathsep):
+        if p and os.path.isabs(p) and p not in out and not terminal_dir(p) and os.path.isdir(p):
+            out.append(p)
+    tail = [*extra, *person_dirs(PERSON_SYSTEM_DIRS), *SYSTEM_DIRS]
+    for p in tail:
+        if p and p not in out and os.path.isdir(p):
+            out.append(p)
+    return os.pathsep.join(out)
+
+
+def without_terminal(env: dict[str, str]) -> dict[str, str]:
+    """`env` without a terminal app's variables and without its PATH folders; all else stays as it is. For a
+    helper run a person starts from a terminal, and for every add-on of a test install."""
+    out = {k: v for k, v in env.items() if not TERMINAL_VARS.match(k)}
+    if "PATH" in env:
+        out["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if p and not terminal_dir(p))
+    return out
+
+
+def service_env(env: dict[str, str], extra: tuple[str, ...] = ()) -> dict[str, str]:
+    """The environment an add-on starts with: only the KEEP_NAMES / KEEP_PREFIXES variables of `env` and a
+    clean PATH, whatever terminal ran the command. A test install (ORCH_HOME_STRICT) keeps the rest of `env`
+    too (the test harness hands its children what they need), still without a terminal's variables and
+    folders. Windows is unchanged: there the system needs many more variables, and no terminal is known to do
+    this there."""
+    if os.name == "nt":
+        return dict(env)
+    if strict():
+        return without_terminal(env)
+    out = {
+        k: v
+        for k, v in env.items()
+        if (k in KEEP_NAMES or k.startswith(KEEP_PREFIXES)) and not TERMINAL_VARS.match(k)
+    }
+    out["PATH"] = clean_path(env.get("PATH"), extra)
+    return out

@@ -251,10 +251,17 @@ TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")  # where Homebrew or a syste
 def find_binary(binary: str | None) -> str | None:
     """Where an agent's program is: the PATH first, then the usual install folders of a tool that npm, nvm,
     Homebrew or the user's own bin folder put in. A helper started with a clean PATH still finds it.
-    None when it is nowhere (the caller then says so plainly)."""
+    A terminal app's own folders on PATH are skipped (cmux puts a `claude` wrapper first that adds its hooks
+    and tools to every helper: report r-1206-1524-t_n7ktu3). None when it is nowhere (the caller then says so
+    plainly)."""
     if not binary:
         return None
-    found = shutil.which(binary)
+    path = os.pathsep.join(
+        p
+        for p in (os.environ.get("PATH") or os.defpath).split(os.pathsep)
+        if p and not launchenv.terminal_dir(p)
+    )
+    found = shutil.which(binary, path=path)
     if found or os.path.basename(binary) != binary:
         return found
     home = Path.home()
