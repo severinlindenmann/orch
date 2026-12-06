@@ -31,7 +31,10 @@ module.exports = {
       must(!(await card.getByRole('button', { name: /Run it now/ }).count()), 'a command orch did not check has Run it now');
       must(/Run in terminal types it into a terminal here/.test(await card.innerText()), 'the card does not say what Run in terminal does');
       await act('terminal-typing.set', () => card.getByRole('button', { name: 'Run in terminal' }).click());
-      await page.locator('.run-card[data-state="typed"]').first().waitFor({ timeout: 20000 });
+      // typed, or the card's own error (said in the failure, ORCH-3225: a first run waited 20 s and told nothing)
+      await page.locator('.run-card[data-state="typed"], .run-card .run-error').first().waitFor({ timeout: 30000 });
+      const said = await page.locator('.run-card .run-error').first().textContent({ timeout: 500 }).catch(() => '');
+      must(!said, 'Run in terminal did not type the command: ' + said);
       must(/Typed into the terminal on this page/.test(await page.locator('.run-card[data-state="typed"]').first().innerText()), 'the card does not say where the command is');
       const pane = page.locator('#live-dock .live-pane').filter({ hasText: 'Plain terminal' }).first();
       await pane.waitFor({ timeout: 20000 });

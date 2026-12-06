@@ -29,7 +29,8 @@ UI.commandCopy=(command,o)=>{o=o||{};command=String(command||'');const box=el('d
        show(terminalId) (Show sign-in: opens that session), typing {on() -> bool, set() -> Promise<{ok, error}>, watch(fn, cardElement)}
        (a sign-in's terminal: "Turn on typing to sign in here" with a switch while the person cannot type there yet;
        only the person's click turns it on), typeIn(command) -> Promise<{ok, terminal, error}> (ORCH-3197: a copy-only card's
-       Run in terminal; the page opens a terminal of its own and types the command there, never Enter)}.
+       Run in terminal; the page opens a terminal of its own and types the command there, never Enter), typed (that terminal's id:
+       the command is typed there already, the card starts as typed; a page that draws its cards again keeps the state, ORCH-3225)}.
    States (data-state): waiting, confirm (a command that is not orch's own: one way out, Cancel), running, done, failed,
    left, login (copy only: orch cannot sign in for you), terminal (the sign-in runs in the Focus terminal; the card answers itself once
    it ended and its login check is green), copy (copy only: run it in your own terminal), phone (copy only), typed (Run in terminal typed it into the page's
@@ -39,6 +40,7 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(r.co
  inTerm=cls==='login'&&!!o.terminal,copyOnly=(cls==='login'&&!inTerm)||cls==='copy',phoneOnly=!!o.phone&&!o.phoneRun&&!copyOnly,root=el('div','run-card');
  let st=copyOnly?cls:phoneOnly?'phone':inTerm&&o.underway?'terminal':'waiting',res=null,at=null,pending=false,termId=o.underway&&o.underway.terminal||'',typingBusy=false,
  typeBusy=false,typeErr='';const canType=copyOnly&&!o.phone&&typeof o.typeIn==='function';
+ if(canType&&o.typed){st='typed';termId=String(o.typed)}
  const typingOn=()=>{try{return !!(o.typing&&o.typing.on())}catch(e){return false}};
  if(o.typing&&typeof o.typing.watch==='function')o.typing.watch(()=>{if(!typingBusy)draw()},root);
  const hm=d=>{d=d||(o.now?new Date(o.now):new Date());return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};

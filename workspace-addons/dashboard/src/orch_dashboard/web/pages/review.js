@@ -344,17 +344,32 @@ function runCardTyping(q, card) {
     },
   };
 }
+// Where Run in terminal typed a card's command: {ticket + question: terminal id}. The page draws its cards anew on
+// every new state; the card starts as typed again while that terminal is open (ORCH-3225: it fell back to Run in
+// terminal a moment after the click).
+const runCardTypedIn = new Map();
+function runCardTypedAt(k) {
+  const id = runCardTypedIn.get(k);
+  if (!id) return undefined;
+  if (typeof liveTermsOpen === 'function' && !liveTermsOpen().some(x => x.id === id)) { runCardTypedIn.delete(k); return undefined; }
+  return id;
+}
 // The Run it now card of a question on Home and the ticket page (outlined button; Review has the filled one). The other
 // answer goes through the same answer as Review's (op review.answer, verdict no).
 function runCardNode(ticketId, q) {
   if (!window.UI?.runCard || !q?.card || q.card.kind !== 'run' || !q.card.run) return null;
-  const card = q.card, key = String(q.id || ''), held = {node:null};
+  const card = q.card, key = String(q.id || ''), held = {node:null}, typedKey = ticketId + ' ' + key;
   held.node = window.UI.runCard(card, {
     typing: q.run_terminal === true ? runCardTyping(q, held) : undefined,
     primary: false, last: q.run_last && typeof q.run_last === 'object' ? q.run_last : undefined,
     terminal: q.run_terminal === true, underway: q.run_login && typeof q.run_login === 'object' ? q.run_login : undefined,
     show: runCardTerminal,
-    typeIn: runCardTypeInOk() ? runCardTypeIn : undefined,
+    typeIn: runCardTypeInOk() ? async cmd => {
+      const r = await runCardTypeIn(cmd);
+      if (r?.ok && r.terminal) runCardTypedIn.set(typedKey, r.terminal);
+      return r;
+    } : undefined,
+    typed: runCardTypeInOk() ? runCardTypedAt(typedKey) : undefined,
     run: ({confirmed}) => runCardClick({ticket:ticketId, key, digest:q.digest, confirmed}),
     no: async () => {
       const r = await act('review.answer', {ticket:ticketId, key, verdict:'no', digest:q.digest});
