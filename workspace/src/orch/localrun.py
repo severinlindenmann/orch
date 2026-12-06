@@ -229,7 +229,7 @@ def _start(root: Path, t: dict, by: str, line: str) -> dict:
         else {"start_new_session": True}
     )
     w = subprocess.Popen(
-        [sys.executable, "-I", "-m", "orch.localrun", str(root), tid, job],  # -I: never code from the folder
+        [sys.executable, "-I", "-P", "-m", "orch.localrun", str(root), tid, job],  # -I -P: no folder code
         cwd=root, env=_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         close_fds=True, **extra,
     )  # fmt: skip
