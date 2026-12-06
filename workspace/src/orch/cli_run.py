@@ -32,7 +32,7 @@ RUN_ID = re.compile(r"r_[a-z0-9_]{6,32}")
 # No idle cleanup before these: a hook must stay quiet, and the reads answer what is saved. The cleanup looks
 # at every run and starts tickets waiting in line (seconds on a busy computer); the dashboard reads `run
 # history` per ticket through its three read workers, so a slow one held up every page (r-1127-0535-ws).
-NO_CLEANUP = ("event", "history", "session", "jobs")
+NO_CLEANUP = ("event", "history", "session", "jobs", "allowed-list")
 SUBCOMMANDS = (
     "claim",
     "release",
@@ -46,6 +46,11 @@ SUBCOMMANDS = (
     "local",
     "local-stop",
     "jobs",
+    "once",
+    "allowed",
+    "allow",
+    "allow-remove",
+    "allowed-list",
     "take-back",
     "attach",
     "stop",
@@ -68,6 +73,8 @@ HELP = {  # the subcommands a person uses; the rest are for tools and hooks and 
     "send": "send the helper a message",
     "continue": "send a stopped helper a message: it goes on with the earlier conversation",
     "take-back": "take back a message that still waits",
+    "allowed": "run a command the person allowed without asking (orch run allowed <ticket> -- <command>)",
+    "allowed-list": "the commands helpers may run without asking here",
     "interrupt": "stop what the helper is doing now; the session stays",
     "stop": "stop the run on a ticket",
     "history": "the earlier sessions of a ticket",
@@ -86,6 +93,11 @@ def add_parsers(sub, common) -> None:
         x = r.add_parser(name, parents=[common], help=HELP.get(name, argparse.SUPPRESS))
         if name == "list":
             continue  # every run; no ticket
+        if name == "allowed-list":  # this workspace's list; no ticket
+            continue
+        if name == "allow-remove":  # an entry of the list, by its id; no ticket
+            x.add_argument("entry", help="the entry's id (orch run allowed-list --json shows it)")
+            continue
         if name == "tend":  # every live run; no ticket
             x.add_argument("--dry-run", action="store_true", help="only say what it would do")
             continue
@@ -120,6 +132,15 @@ def add_parsers(sub, common) -> None:
             )
         if name == "local-stop":
             x.add_argument("job", help="the command's id (orch run jobs shows it)")
+        if name == "once":  # ORCH-3274: Run once on a run card (the dashboard only)
+            x.add_argument("question", help="the run card's question id")
+            x.add_argument("--digest", required=True, help="the card's digest as it was shown")
+            x.add_argument("--confirmed", action="store_true", help="the person confirmed the exact command")
+            x.add_argument("--via", default="cli", help="where the click came from")
+        if name == "allow":  # ORCH-3274: Allow without asking next time (the dashboard only)
+            x.add_argument("job", help="the Run once command's id (orch run jobs shows it)")
+        if name == "allowed":
+            x.add_argument("argv", nargs="*", help="-- then the command, word for word")
         if name == "take-back":
             x.add_argument("item", help="the id of the waiting message (orch run status shows it)")
         if name == "attach":
@@ -202,6 +223,33 @@ def _out(args, data, text: str) -> None:
         data = history.shown_json(history.args_root(args), data)
     nextstep.remember(args, data)
     print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else text)
+
+
+def _allowed(args, root: Path, tid: str, by: str) -> None:
+    """`orch run allowed <ticket> -- <argv...>` (ORCH-3274): starts the allowed command as a job the chat
+    shows, prints its output (secret-looking lines hidden) when it ends and exits with its exit code (1 when it was stopped or failed)."""
+    import time
+
+    from orch import localrun, runonce
+
+    argv = list(args.argv or [])
+    if argv[:1] == ["--"]:
+        argv = argv[1:]
+    doc = runonce.start_allowed(root, tid, by, argv)
+    d = localrun.jobs_dir(root, tid) / doc["id"]
+    if not args.json:
+        print(f"Runs without asking (you allowed it on {str(doc.get('allowed_on') or '')[:10]}): {doc['command']}")
+    while localrun._settle(d, localrun._read(d)).get("state") == "running":  # noqa: SLF001
+        time.sleep(0.3)  # the person sees it live in the chat; the helper gets the kept, masked output
+    res = localrun.show(root, tid, doc["id"], 2000)
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    else:
+        print("\n".join(res["lines"]))
+        print(f"[{res['state']}{' · exit ' + str(res['exit']) if res.get('exit') is not None else ''}]")
+    code = res.get("exit")
+    if code != 0:  # the helper sees the command's own exit code (1 when it was stopped or did not finish)
+        sys.exit(code if isinstance(code, int) and 0 < code < 256 else 1)
 
 
 def _wrap_cmd(root: Path, rest: list[str]) -> None:
@@ -580,6 +628,20 @@ def dispatch(args, root: Path) -> bool:
             "Say what to do: orch run list, or "
             "orch run start|status|screen|send|attach|interrupt|stop <ticket>"
         )
+    if sub == "allowed-list":  # read-only (ORCH-3274): the commands helpers may run without asking here
+        from orch import runonce
+
+        rows = runonce.listing(root)
+        text = "\n".join(f"{r['id']}  {r['command']}" for r in rows) or "No commands are allowed without asking."
+        _out(args, {"allowed": rows}, text)
+        return True
+    if sub == "allow-remove":
+        from orch import ownerpick, runonce
+
+        who = tickets.acting_by(args)
+        res = runonce.remove(root, args.entry, who, person=ownerpick.person_granted(root, who))
+        _out(args, res, "Removed. Helpers ask again before they run it.")
+        return True
     if sub == "list":  # read-only: no cleanup, no writes
         rows = runwatch.list_runs(root)
         line = tend.queue(
@@ -664,6 +726,20 @@ def dispatch(args, root: Path) -> bool:
         else:
             res = localrun.stop(root, tid, who, args.job, person=granted)
             _out(args, res, "Stopped it." if res["stopped"] else "It is not running any more.")
+    elif sub in ("once", "allow"):
+        from orch import ownerpick, runonce
+
+        who, tid = tickets.acting_by(args), tickets.resolve(root, tid)
+        granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
+        if sub == "once":
+            res = runonce.once(root, tid, args.question, args.digest, by=who, person=granted, via=args.via,
+                               confirmed=args.confirmed)  # fmt: skip
+            _out(args, res, f"Runs once on this computer: {res['command']} (command {res['id']}).")
+        else:
+            res = runonce.add(root, tid, args.job, who, person=granted)
+            _out(args, res, f"Allowed without asking: {res['command']}")
+    elif sub == "allowed":
+        _allowed(args, root, tickets.resolve(root, tid), by)
     elif sub == "jobs":  # read-only: the commands a person ran from the ticket's chat
         from orch import localrun
 

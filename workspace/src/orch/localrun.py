@@ -167,7 +167,7 @@ def _prune(root: Path, tid: str) -> None:
     done = [r for r in _list(root, tid) if r.get("state") != "running"]
     for r in done[: max(0, len(done) - JOBS_KEPT)]:
         d = jobs_dir(root, tid) / r["id"]
-        for f in ("job.json", "out.log", "stop"):
+        for f in ("job.json", "out.log", "stop", "script"):
             with contextlib.suppress(OSError):
                 (d / f).unlink()
         with contextlib.suppress(OSError):
@@ -216,12 +216,15 @@ def _admit(root: Path, tid: str):
             p.unlink()
 
 
-def _start(root: Path, t: dict, by: str, line: str) -> dict:
+def _start(root: Path, t: dict, by: str, line: str, extra: dict | None = None) -> dict:
+    """extra (ORCH-3274, orch.runonce): a job that runs an argument list without a shell ("argv", "exe",
+    "kind" once|allowed, "card", "script", "allowed"); it may start while the helper works (it is what the
+    helper waits for)."""
     from orch import runs
 
     tid = t["id"]
     rec = runs.read(root, tid)
-    if rec and runs.state(rec) == "alive":
+    if not extra and rec and runs.state(rec) == "alive":
         raise Refused("A helper works on this ticket now. Send it a message, or wait until it stops.")
     if sum(1 for r in _list(root, tid) if r.get("state") == "running") >= JOBS_AT_ONCE:
         raise Refused(f"{JOBS_AT_ONCE} commands of this ticket still run. Wait for one to end, or stop it.")
@@ -230,7 +233,7 @@ def _start(root: Path, t: dict, by: str, line: str) -> dict:
     d = jobs_dir(root, tid) / job
     d.mkdir(parents=True, mode=0o700)
     doc = {"id": job, "ticket": t["id"], "command": line, "by": by, "state": "running", "at": _now(),
-           "t0": time.time(), "folder": str(root), "computer": runs.host()}  # fmt: skip
+           "t0": time.time(), "folder": str(root), "computer": runs.host(), **(extra or {})}  # fmt: skip
     _write(d, doc)
     pid = _spawn_watcher(root, tid, job)
     doc["watcher"] = pid
@@ -300,10 +303,20 @@ def listing(root: Path, tid: str) -> list[dict]:
 
 
 def _public(rec: dict) -> dict:
-    return {
+    out = {
         k: rec.get(k)
         for k in ("id", "command", "state", "exit", "at", "ended", "why", "cut", "computer", "by")
     }
+    out["kind"] = rec.get("kind") if rec.get("kind") in ("once", "allowed") else "local"
+    if isinstance(rec.get("card"), dict):
+        out["card"] = rec["card"].get("q")
+    if isinstance(rec.get("script"), dict):
+        out["script"] = {k: rec["script"].get(k) for k in ("path", "sha256")}
+    if out["kind"] == "once" and out["state"] == "done" and out["exit"] == 0:
+        from orch import runonce
+
+        out["allow"] = runonce.allow_offer(rec)  # {"ok": bool, "why"?: str} for "Allow without asking next time"
+    return out
 
 
 def stop(root: Path, tid: str, by: str, job: str, *, person: bool) -> dict:
@@ -338,6 +351,11 @@ def _tell(root: Path, tid: str, rec: dict, d: Path) -> None:
     from orch import runs, tickets
 
     word = {"done": f"exit {rec.get('exit')}", "stopped": "stopped", "failed": "did not finish"}[rec["state"]]
+    if rec.get("kind") in ("once", "allowed"):
+        from orch import runonce
+
+        runonce.ended(root, tid, rec, word, _masked(root, _tail(d, TAIL_LINES)[0]))
+        return
     with contextlib.suppress(Exception):
         tickets.note_history(
             root, tid, rec["by"], f"You ran on this computer: {rec['command'][:200]} · {word}"
@@ -401,12 +419,19 @@ def _watch(root: Path, tid: str, job: str) -> None:
         else {"start_new_session": True}
     )
     try:
+        if rec.get("argv"):  # Run once or an allowed command (ORCH-3274): no shell, orch's fixed environment
+            from orch import runonce
+
+            argv, env = runonce.job_argv(root, d, rec), runonce.job_env(root)
+        else:
+            argv, env = _shell(rec["command"]), _env()
         p = subprocess.Popen(
-            _shell(rec["command"]), cwd=root, env=_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            argv, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, **extra,
         )  # fmt: skip
-    except OSError as e:
-        end = {**rec, "state": "failed", "ended": _now(), "why": f"It could not start: {e.strerror or e}"}
+    except (OSError, Refused) as e:
+        end = {**rec, "state": "failed", "ended": _now(),
+               "why": f"It could not start: {getattr(e, 'strerror', None) or e}"}  # fmt: skip
         _tell(root, tid, end, d)
         _write(d, end)
         return
