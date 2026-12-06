@@ -121,7 +121,8 @@ def test_the_workflow_is_one_read_only_job_with_no_secrets_and_no_phone_walk():
     assert re.search(r"^    timeout-minutes: \d+", job, re.MULTILINE)
     assert f"run: e2e/run.sh {','.join(FLOWS + FANOUT)} --mode local\n" in job
     # the servers' build comes from the cache; only a run on develop writes it
-    assert "uses: Swatinem/rust-cache@v2" in job and "shared-key: e2e-w2w" in job
+    assert re.search(r"uses: Swatinem/rust-cache@[0-9a-f]{40}\s+#", job)
+    assert "shared-key: e2e-w2w" in job
     assert "save-if: ${{ github.ref == 'refs/heads/develop' }}" in job
 
 
