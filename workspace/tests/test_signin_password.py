@@ -5,6 +5,7 @@ people,
 limits on wrong tries, and nothing secret on disk in the clear or in the log."""
 
 import json
+import os
 import time
 
 import pytest
@@ -213,8 +214,9 @@ def test_nothing_secret_on_disk_or_in_the_log(tws):
     assert not any(c in raw or c.replace("-", "") in raw for c in codes)
     data = json.loads(raw)
     assert data["people"][0]["pw"]["alg"] == "scrypt" and "ct" in data["people"][0]["totp"]
-    assert (d / signin.FILE).stat().st_mode & 0o077 == 0
-    assert (d / signin.KEY_FILE).stat().st_mode & 0o077 == 0
+    if os.name != "nt":  # Windows: a private ACL (orch.winacl), no POSIX mode bits
+        assert (d / signin.FILE).stat().st_mode & 0o077 == 0
+        assert (d / signin.KEY_FILE).stat().st_mode & 0o077 == 0
     log = json.dumps(signin.log(tws))
     assert PW not in log and key not in log
 
