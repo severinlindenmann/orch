@@ -6,6 +6,10 @@
 // (ORCH-1851). A sign-in link that no longer works opens this screen too, with a notice. After the login it picks a profile ("Who is using orch?"):
 // that profile is who this browser acts as (kept on the server for this browser's session), and can be switched
 // from the "You:" menu. A sign-in link (`#launch=`) keeps working as before. Builders: UI.doorLogin, UI.profilePicker.
+// ORCH-3035 (Login 2): once someone here signs in with a password (GET /signin/door), a browser that is not signed in
+// sees the password door instead (name + password, then the authenticator code or a recovery code; the token login
+// stays one click away). A setup or invite link (`#setup=`) opens the setup steps (UI.doorSetup). After a sign-in
+// with a recovery code the page asks for a new authenticator at once.
 (() => {
   const KEY = 'orch_page_secret';
   let me = null, door = null, kind = null;
@@ -25,8 +29,86 @@
     {command: 'orch dashboard token new', text: 'makes a token (works for 30 days).'},
   ];
 
-  // notice: a line above the login (a sign-in link that no longer works, from session.js)
-  function showLogin(notice) {
+  const keep = secret => { try { localStorage.setItem(KEY, secret || ''); sessionStorage.removeItem(KEY); return true; } catch (_) { return false; } };
+  const NO_STORE = 'This browser keeps no data for this page, so it cannot stay signed in.';
+  const answer = async (path, body) => {
+    let r;
+    try { r = await post(path, body); } catch (_) { return {why: 'This page cannot reach the workspace. Check the connection, then try again.'}; }
+    if (!r.ok) return {why: (await textOf(r)) || 'That did not work. Try again.'};
+    try { return {data: await r.json()}; } catch (_) { return {why: 'That did not work. Try again.'}; }
+  };
+  function mount(node, k) {
+    close();
+    Array.prototype.forEach.call(document.querySelectorAll('dialog[open]'), d => { try { d.close(); } catch (_) { /* gone */ } });
+    document.getElementById('orch-signin')?.remove();
+    door = node; kind = k; door.dataset.testid = k === 'login' ? 'login-door' : k + '-door';
+    document.body.append(door);
+  }
+
+  // the password door (ORCH-3035): name + password, then the code or a recovery code
+  function showPassword(notice) {
+    if (!window.UI?.doorPassword) return false;
+    let half = null;
+    const second = async body => {
+      const a = await answer('/signin/code', {half, ...body});
+      if (a.why) return a.why;
+      if (!keep(a.data.secret)) return NO_STORE;
+      if (a.data.recovered) { showNewAuthenticator(a.data.recovery_left); return null; }
+      location.reload();
+      return null;
+    };
+    mount(UI.doorPassword({
+      notice: typeof notice === 'string' ? notice : null,
+      onPassword: async (name, password) => { const a = await answer('/signin/password', {name, password}); if (a.why) return a.why; half = a.data.half; return null; },
+      onCode: code => second({code}),
+      onRecovery: recovery => second({recovery}),
+      onToken: () => showLogin(notice, true),
+    }), 'password');
+    return true;
+  }
+
+  // right after a sign-in with a recovery code: a new authenticator (the old one is lost), new recovery codes
+  async function showNewAuthenticator() {
+    const a = await answer('/signin/authenticator', {});
+    if (a.why) { location.reload(); return; }
+    mount(UI.doorSetup({
+      title: 'Set up your authenticator again',
+      text: 'You signed in with a recovery code. Connect your authenticator app now, so you are not locked out next time.',
+      app: a.data,
+      onCode: async code => { const f = await answer('/signin/authenticator/finish', {code}); return f.why || f.data; },
+      onDone: () => location.reload(),
+    }), 'setup');
+  }
+
+  // a setup or invite link (`#setup=`): the setup steps, then signed in
+  async function showSetup(link) {
+    if (!window.UI?.doorSetup) return;
+    const info = await answer('/signin/link', {link});
+    if (info.why) { showLogin(info.why); return; }
+    mount(UI.doorSetup({
+      title: info.data.kind === 'reset' ? 'Set up your sign-in again' : 'Welcome',
+      name: info.data.name || '',
+      nameFixed: info.data.kind === 'invite' || info.data.kind === 'reset',  // the server keeps the inviter's name
+      onAccount: async (name, password) => { const a = await answer('/signin/setup', {link, name, password}); return a.why || a.data; },
+      onCode: async code => {
+        const a = await answer('/signin/setup/finish', {link, code});
+        if (a.why) return a.why;
+        if (!keep(a.data.secret)) return NO_STORE;
+        return a.data;
+      },
+      onDone: () => location.reload(),
+    }), 'setup');
+  }
+
+  // notice: a line above the login (a sign-in link that no longer works, from session.js); tokenDoor: skip the
+  // password door ("Log in with a token instead")
+  async function showLogin(notice, tokenDoor) {
+    if (!tokenDoor && (kind === 'password' || kind === 'setup')) return;  // already asking
+    if (!tokenDoor) {
+      let on = false;
+      try { const r = await fetch('/signin/door', {cache: 'no-store'}); on = r.ok && (await r.json()).password === true; } catch (_) { /* the token door */ }
+      if (on && showPassword(notice)) return;
+    }
     if (kind === 'login' || !window.UI?.doorLogin) return;
     close();
     Array.prototype.forEach.call(document.querySelectorAll('dialog[open]'), d => { try { d.close(); } catch (_) { /* gone */ } });
@@ -76,10 +158,11 @@
   async function load() {
     let r;
     try { r = await fetch('/session/me', {cache: 'no-store'}); } catch (_) { return; }  // offline: the page says so
-    if (r.status === 401) { showLogin(); return; }
+    if (r.status === 401) { await showLogin(); return; }
     if (!r.ok) return;
     if (kind === 'login') close();  // a refused sign-in link in a browser that is still logged in: nothing to do
     me = await r.json();
+    if (me.login === 'password') { setPerson(me.person); return; }  // ORCH-3035: signed in as themselves
     if (me.login !== 'token') return;  // a sign-in link, or this computer's own page: as before
     if (me.needs_profile) showPicker();
     else setPerson(me.person);
@@ -89,11 +172,18 @@
     // the token login is there (orch installed next to the dashboard) unless the server said otherwise
     available: () => me?.token_login !== false,
     token: () => me?.login === 'token',
+    password: () => me?.login === 'password',  // ORCH-3035: signed in with password and code
     // signed in for reading only (the cookie without this page's own part); false until the answer is here
     viewOnly: () => !!me && !me.login,
     showLogin, showPicker, logout,
     pick: (name, add) => pick(name, add),
   };
   if (/[#&]launch=/.test(location.hash || '')) return;  // session.js hands the sign-in link over and reloads
+  const setup = /[#&]setup=([A-Za-z0-9_-]{32,64})/.exec(location.hash || '');
+  if (setup) {  // the link leaves the address bar (and the history) at once
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (_) { /* old browser */ }
+    showSetup(setup[1]);
+    return;
+  }
   load();
 })();
