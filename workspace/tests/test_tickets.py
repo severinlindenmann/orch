@@ -1237,3 +1237,12 @@ def test_evidence_at_and_by_are_set_by_the_core(proj, run, new_ticket):
 def test_the_unattributed_run_ticket_id_cannot_be_created(proj):
     with pytest.raises(Refused):
         tickets.create(proj, "Sneaky", "agent:test", tid="t_outside")
+
+
+def test_proof_state_guard_part_needs_no_task():
+    # ORCH-3271: "nothing changed on the server" says what must not happen; no task can cover it
+    c = _c("c1", covers="the proxy name and the facts")
+    ps = tickets.proof_state(
+        _t([c], done_when="The proxy name and the facts; nothing changed on the server.")
+    )
+    assert ps["uncovered"] == []

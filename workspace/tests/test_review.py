@@ -467,3 +467,14 @@ def test_plan_ready_card_shows_goal_not_included_and_steps(tk):
     tickets.ask(root, other, "Send it now?", ["Yes", "No"], "Yes", "agent:claude")
     plain = next(i for i in review.stack(root) if i["id"] == f"core:q:{other}:q1")
     assert "why" not in plain["card"]
+
+
+def test_check_card_unmatched_part_with_all_steps_done_suggests_close(tk):
+    # ORCH-3271: all steps done with evidence, a Done-when part with no `covers` text is a note, not Keep working
+    root, tid = tk
+    _in_review(root, tid)
+    t = tickets.load(root, tid)
+    t["done_when"] = "A part no task covers."
+    card = review.check_card(t, root)
+    assert card["left"]["tone"] == "ok" and card["suggest"] == "ok"
+    assert "A part no task covers" in card["left"]["text"]
