@@ -7,18 +7,26 @@ import json
 from pathlib import Path
 
 import jsonschema
+import pytest
 from fakes import WS
 from referencing import Registry, Resource
-from test_phone_proposal import PHONE, conn  # noqa: F401  (the fixture)
+from test_phone_proposal import PHONE  # noqa: F401
 from test_relay_client import PEER
 
-from orch import chatstate, commands, grants, msgsig, msgtrust, relay, tickets
+from orch import chatstate, commands, grants, msgsig, msgtrust, onesend, relay, tickets
 
 CHAT = "c_00000000000000aa"
 OTHER_CHAT = "c_00000000000000bb"
 _C = Path(__file__).resolve().parents[2] / "contracts"
 SCHEMA, _V1 = (json.loads((_C / n).read_text()) for n in ("message-v2.schema.json", "message.schema.json"))
 _REG = Registry().with_resources([(d["$id"], Resource.from_contents(d)) for d in (SCHEMA, _V1)])
+
+
+@pytest.fixture
+def conn(proj, phone_conn):
+    phone_conn.snapshot["serves"] = ["fanout"]
+    onesend.note_serves(proj, {"serves": ["fanout"]})
+    return phone_conn
 
 
 def _valid(m):
@@ -93,7 +101,30 @@ def take_back(mid, g, frm=PHONE, back=True):
 
 
 def _pull(proj, rel, *msgs):
-    rel.inbox += list(msgs)
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    # Decisions carry a device envelope even before the relay advertises fanout (ORCH-2905).
+    signed = []
+    for m in msgs:
+        if m.get("subtype") == "decision" and "envelope" not in m:
+            key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+            pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+            with msgtrust._state(proj) as st:
+                msgtrust._contact(st, m["from"])["keys"] = [{"pub": pub.hex()}]
+            body = {k: v for k, v in m.items() if k != "via"}
+            data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+            m = {
+                **m,
+                "envelope": {
+                    "sig_v": 1,
+                    "key_id": msgsig.key_id(pub),
+                    "signed": msgsig.b64url(data),
+                    "sig": msgsig.b64url(key.sign(msgsig.signature_input("msg", data))),
+                },
+            }
+        signed.append(m)
+    rel.inbox += signed
     return relay.inbox(proj)
 
 
@@ -109,11 +140,11 @@ def _states(rel, sub="item"):
     out = [
         m
         for m in rel.sent
-        if m.get("schema") == "orch.msg/2" and m.get("subtype") == sub and m.get("to") == "phones"
+        if m.get("schema") == "orch.msg/2" and m.get("subtype") == sub and m.get("to") == "person"
     ]
     for m in out:
         _valid(m)
-        assert m["to"] == "phones" and m["from"] == WS and m["kind"] == "state"
+        assert m["to"] == "person" and m["from"] == WS and m["kind"] == "state"
         # signed like every other message (ORCH-2743): the signed bytes are the message itself
         signed = msgsig.read_strict_json(msgsig.b64url_decode_strict(m["envelope"]["signed"]))
         assert signed == {k: v for k, v in m.items() if k != "envelope"}
