@@ -344,3 +344,23 @@ def test_show_all_of_a_very_long_answer_is_cut_and_says_so(tmp_path, monkeypatch
     assert got["found"] and token not in got["text"] and "line 0 " in got["text"]
     assert "line 899" not in got["text"] and got["text"].endswith(sessiontalk.TOO_LONG)
     assert sessiontalk.SHOW_MAX == __import__("orch.phone_view").phone_view.TEXT_CUT
+
+
+def test_a_step_note_reaches_the_chat_with_secrets_hidden(tmp_path, monkeypatch):
+    """ORCH-3275: the Chat's own widgets read the step's note; its texts are scrubbed like the rest."""
+    token = "ghp_" + "a1B2c3D4e5" * 4
+    d = _steps_session(
+        tmp_path,
+        monkeypatch,
+        [
+            _use("c1", f'orch lessons add "use {token} for the shop"'),
+            _res("c1", "Saved."),
+            _use("c2", "orch ticket summary t_abcdef x"),
+            _res("c2", "Refused: A summary is at most 200 characters."),
+            _say("Done."),
+        ],
+    )
+    assert token not in json.dumps(d)
+    (a,) = d["turns"]
+    assert a["steps"][0]["note"] == {"kind": "lesson", "text": "use [hidden] for the shop"}
+    assert a["steps"][1]["note"] == {"kind": "refused", "why": "A summary is at most 200 characters."}

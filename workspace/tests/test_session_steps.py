@@ -359,3 +359,96 @@ def test_codex_plain_exit_code_and_a_command_still_running(tmp_path):
     lint, dev = _steps(h)
     assert lint["state"] == "failed" and lint["exit"] == 1 and "lint failed" in lint["out"]
     assert dev["state"] == "running"
+
+
+# ---- ORCH-3275: what kind of step it was, for the Chat's own widgets ----
+
+
+def _notes(tmp_path, pairs):
+    rows = []
+    for i, (inp, out, err) in enumerate(pairs):
+        cid = f"toolu_{i:04d}"
+        name = inp.pop("_tool", "Bash")
+        rows += [_use(cid, name, inp), _res(cid, out, err)]
+    rows.append(_say("done"))
+    return [s.get("note") for s in _steps(_read(tmp_path, rows))]
+
+
+def test_orch_said_no_is_picked_with_its_reason(tmp_path):
+    n = _notes(
+        tmp_path,
+        [
+            ({"command": 'orch ticket summary t_abc123 "x" 2>&1 | tail -1'}, "Refused: A summary is at most 200 characters.", False),
+            ({"command": "ssh root@prod uptime"}, "prod is a protected machine (production). A helper does not connect.", True),
+            ({"command": "grep Refused: notes.md"}, "Refused: words in a file", False),
+        ],
+    )
+    assert n[0] == {"kind": "refused", "why": "A summary is at most 200 characters."}
+    assert n[1]["kind"] == "refused" and n[1]["why"].startswith("prod is a protected machine")
+    assert n[2] is None  # not an orch command: a file that holds the word is no refusal
+
+
+def test_ticket_handover_and_changes(tmp_path):
+    n = _notes(
+        tmp_path,
+        [
+            ({"command": 'orch ticket summary t_abc123 "All done, two left."'}, "Next: ...", False),
+            ({"command": 'orch ticket new "Map of the picks" --parent t_abc123'}, "Made ORCH-71 [t_zzzzzz1]", False),
+            ({"command": "orch ticket status ORCH-60 done"}, "ORCH-60 is in Review now.", False),
+            ({"command": 'orch answer ORCH-61 q2 "Start work"'}, "Answered q2.", False),
+            ({"command": 'orch relay send Management "Are the records right?"'}, "Sent.", False),
+            ({"command": 'orch lessons add "Run the deploy from the run card" --ticket t_abc123'}, "Saved.", False),
+            ({"command": "orch secret scan --file r.md"}, "", False),
+            ({"command": "orch secret scan --file r.md"}, "Exit code 2\nlooks like a key", True),
+        ],
+    )
+    assert n[0] == {"kind": "handover", "ticket": "t_abc123"}
+    assert n[1] == {"kind": "ticket", "what": "made", "title": "Map of the picks", "ticket": "ORCH-71"}
+    assert n[2] == {"kind": "ticket", "what": "moved", "ticket": "ORCH-60", "to": "done"}
+    assert n[3] == {"kind": "ticket", "what": "answered", "ticket": "ORCH-61"}
+    assert n[4] == {"kind": "sent", "to": "Management"}
+    assert n[5] == {"kind": "lesson", "text": "Run the deploy from the run card"}
+    assert n[6] == {"kind": "secret", "ok": True}
+    assert n[7] == {"kind": "secret", "ok": False}
+
+
+def test_usage_block_and_push(tmp_path):
+    n = _notes(
+        tmp_path,
+        [
+            ({"command": "orch usage ask Reviews"}, "Room: yes, Claude API credit", False),
+            ({"command": "orch usage ask Reviews"}, "No room for Reviews today (limit 5 reached).", False),
+            ({"command": "git push -u origin feat/picks"}, "To github.com:a/b.git\n * [new branch]      feat/picks -> feat/picks", False),
+            ({"command": "git push"}, "To github.com:a/b.git\n   1e18e4f..9a8b7c6  feat/picks -> feat/picks", False),
+            ({"command": "git push"}, "Everything up-to-date", False),
+        ],
+    )
+    assert n[0] is None
+    assert n[1] == {"kind": "usage", "why": "No room for Reviews today (limit 5 reached)."}
+    assert n[2] == {"kind": "push", "branch": "feat/picks", "new": True}
+    assert n[3] == {"kind": "push", "branch": "feat/picks"}
+    assert n[4] is None
+
+
+def test_second_opinion_findings_and_fixed_by_a_later_edit(tmp_path):
+    review = "\n".join(
+        [
+            "Findings:",
+            "1. **High** - deploy.py:12 runs the deploy even when the build failed",
+            "2. [Medium] The nightly run has no lock, two could overlap",
+            "- Low: a comment names the wrong folder",
+            "Overall fine.",
+        ]
+    )
+    n = _notes(
+        tmp_path,
+        [
+            ({"command": "git diff origin/develop... | codex exec --skip-git-repo-check 'Review this diff'"}, review, False),
+            ({"_tool": "Edit", "file_path": "/w/src/deploy.py", "old_string": "a", "new_string": "b"}, "ok", False),
+        ],
+    )
+    r = n[0]
+    assert r["kind"] == "review" and r["by"] == "Codex"
+    assert [f["sev"] for f in r["findings"]] == ["high", "medium", "low"]
+    assert r["findings"][0]["file"] == "deploy.py" and r["findings"][0]["fixed"] is True
+    assert "fixed" not in r["findings"][1]

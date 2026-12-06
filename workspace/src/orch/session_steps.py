@@ -600,6 +600,10 @@ def _pick(s: dict, out: str) -> None:
             s["test"] = t
     elif s.get("image") and s.get("path"):
         found += _files_in(s["path"])  # a picture of the ticket's folder it looked at
+    if cmd:
+        n = _note(cmd, s, out)
+        if n:
+            s["note"] = n
     seen, keep = set(), []
     for r in found:
         k = r.get("url") or (r.get("ticket"), r.get("where"), r.get("name"))
@@ -637,6 +641,169 @@ def _test(out: str) -> dict | None:
     return {"passed": passed or 0, "failed": failed or 0, "names": names}
 
 
+# ---- what kind of step it was, for the Chat's own widgets (ORCH-3275) ----
+# A step can carry one note: {"kind": ...} picked by a program from its command and its whole output (no AI):
+#   refused   orch said no: {"why"} (an orch command printed "Refused: ...", or orch's before-tool check stopped it)
+#   handover  {"ticket"}: the helper wrote its handover (orch ticket summary)
+#   ticket    {"what": "made"|"moved"|"answered", "ticket"?, "title"?, "to"?}: it made or changed a ticket
+#   usage     {"why"}: Usage said there is no room for what it wanted to spend on
+#   review    {"by", "findings": [{"sev": "high"|"medium"|"low", "text", "file"?, "fixed"?}]}: a second opinion
+#   push      {"branch", "new"?}: it pushed commits
+#   sent      {"to"}: it sent a message to another workspace
+#   lesson    {"text"}: it saved a lesson for later helpers
+#   secret    {"ok"}: it ran the secret check on a text (ok False: the check stopped the text)
+#   service   {"id"?, "why"}: a background service of the workspace stopped
+# Texts are kept whole here; the dashboard hides secrets on them before they leave the computer.
+_REFUSED = re.compile(r"^\s*Refused:\s*(.+)$", re.M)
+_HOOK_NO = re.compile(r"(\S+ is a protected machine \(production\)[^\n]*|This would start [^\n]* on this computer\.[^\n]*)")
+_SEVW = r"(critical|blocker|high|major|medium|moderate|minor|low|nit|p[0-3])"
+_SEV = re.compile(  # "1. **High** - text", "[Medium] text", "- Low: text", "Severity: high — text"
+    r"^\s*(?:[-*•]|\d+[.)])?\s*(?:severity\s*:\s*)?"
+    r"(?:(?:\*\*|\[|\()\s*" + _SEVW + r"\s*(?:\*\*|\]|\))\s*[:\-–—)]*|" + _SEVW + r"\s*[:\-–—)]+)\s*(.+)$",
+    re.I,
+)
+_SEV_OF = {"critical": "high", "blocker": "high", "high": "high", "major": "high", "p0": "high", "p1": "high",
+           "medium": "medium", "moderate": "medium", "p2": "medium",
+           "minor": "low", "low": "low", "nit": "low", "p3": "low"}  # fmt: skip
+_FILEREF = re.compile(r"([\w./-]+\.[A-Za-z]{1,6}):\d+")
+_KEY = re.compile(r"\b([A-Z][A-Z0-9]{1,9}-\d+)\b")
+_TID = re.compile(r"\bt_[a-z0-9]{6,16}\b")
+
+
+def _args(seg: str) -> list[str]:
+    import shlex
+
+    try:
+        return shlex.split(seg)
+    except ValueError:
+        return seg.split()
+
+
+def _orch_calls(cmd: str) -> list[list[str]]:
+    """The argument lists of every `orch ...` command in a shell line (after the word orch)."""
+    out = []
+    for seg in _segments(cmd):
+        words = _args(seg)
+        while words and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]) or words[0] in ("env", "time", "{", "(", "!")):
+            words.pop(0)
+        if words and _base(words[0]) == "orch":
+            out.append(words[1:])
+    return out
+
+
+def _first_free(words: list[str]) -> str:
+    """The first word that is no flag (and not a flag's value)."""
+    skip = False
+    for w in words:
+        if skip:
+            skip = False
+            continue
+        if w.startswith("--"):
+            skip = "=" not in w and w not in ("--json", "--first", "--yes")
+            continue
+        if w.startswith("-") and len(w) > 1:
+            continue
+        return w
+    return ""
+
+
+def _findings(out: str) -> list[dict]:
+    got = []
+    for line in out.splitlines():
+        m = _SEV.match(line)
+        if not m:
+            continue
+        sev, body = (m.group(1) or m.group(2)), m.group(3)
+        text = re.sub(r"\*\*|`", "", body).strip(" -–—:")
+        if len(text) < 8:
+            continue
+        f = {"sev": _SEV_OF[sev.lower()], "text": cut_ws(text, 400)}
+        r = _FILEREF.search(body)
+        if r:
+            f["file"] = r.group(1)
+        got.append(f)
+        if len(got) >= 20:
+            break
+    return got
+
+
+def _note(cmd: str, s: dict, out: str) -> dict | None:
+    calls = _orch_calls(cmd)
+    ok = s["state"] == "ok"
+    no = _REFUSED.search(out) if calls else None
+    hook = _HOOK_NO.search(out) if s["state"] == "failed" else None
+    if no or hook:
+        why = (no.group(1) if no else hook.group(1)).strip()
+        return {"kind": "refused", "why": cut_ws(why, 400)}
+    low = " ".join(cmd.split())
+    if re.search(r"\bcodex\s+exec\b|claude-api-run|openai-api-run|\borch\s+review\b", low) and ok:
+        by = ("Codex" if "codex" in low else "Claude API credit" if "claude-api-run" in low
+              else "OpenAI API credit" if "openai-api-run" in low else "orch review")  # fmt: skip
+        f = _findings(out)
+        if f:
+            return {"kind": "review", "by": by, "findings": f}
+    for a in calls:
+        head = a[:2]
+        if head == ["usage", "ask"]:
+            m = re.search(r"^.*\bNo room\b.*$", out, re.M | re.I)
+            if m:
+                return {"kind": "usage", "why": cut_ws(m.group(0).strip(), 300)}
+        if not ok:
+            continue
+        if head == ["ticket", "summary"]:
+            return {"kind": "handover", "ticket": _first_free(a[2:])}
+        if head == ["ticket", "new"]:
+            n = {"kind": "ticket", "what": "made", "title": cut_ws(_first_free(a[2:]), 200)}
+            k = _KEY.search(out) or _TID.search(out)
+            if k:
+                n["ticket"] = k.group(0) if k.re is _TID else k.group(1)
+            return n
+        if head == ["ticket", "status"]:
+            rest = [w for w in a[2:] if not w.startswith("-")]
+            if len(rest) >= 2:
+                return {"kind": "ticket", "what": "moved", "ticket": rest[0], "to": rest[1]}
+        if a[:1] == ["answer"]:
+            t = _first_free(a[1:])
+            if t:
+                return {"kind": "ticket", "what": "answered", "ticket": t}
+        if head == ["relay", "send"]:
+            to = _first_free(a[2:])
+            if to:
+                return {"kind": "sent", "to": cut_ws(to, 80)}
+        if head == ["lessons", "add"]:
+            return {"kind": "lesson", "text": cut_ws(_first_free(a[2:]), 300)}
+    for a in calls:
+        if a[:2] == ["secret", "scan"]:
+            return {"kind": "secret", "ok": ok}
+    if ok and re.search(r"(?:^|[;&|(\s])git\s+push\b(?!.*--dry-run)", low):
+        m = re.findall(r"^\s*[*+!\- ]?\s*(\[new branch\]|[0-9a-f]{7,}\.\.\.?[0-9a-f]{7,})?\s*\S+\s+->\s+(\S+)", out, re.M)
+        if m:
+            return {"kind": "push", "branch": m[-1][1], **({"new": True} if m[-1][0] == "[new branch]" else {})}
+        if "Everything up-to-date" not in out:
+            return {"kind": "push", "branch": ""}
+    return None
+
+
+def _fixed(items: list[dict]) -> None:
+    """A second opinion's finding that names a file counts as fixed once a later step edited that file."""
+    for i, it in enumerate(items):
+        n = it.get("note") if it["t"] == "step" else None
+        if not n or n.get("kind") != "review":
+            continue
+        later = [
+            str(x.get("path") or "")
+            for x in items[i + 1 :]
+            if x["t"] == "step" and x.get("state") == "ok" and x.get("tool") in ("Edit", "MultiEdit", "Write")
+        ]
+        fs = []
+        for f in n["findings"]:
+            f = dict(f)
+            if f.get("file") and any(p.endswith("/" + f["file"].lstrip("./")) or p == f["file"] for p in later):
+                f["fixed"] = True
+            fs.append(f)
+        it["note"] = {**n, "findings": fs}
+
+
 def _finish(items: list[dict]) -> list[dict]:
     """Copies, with a step that never got its result marked unknown once something newer has one."""
     out = []
@@ -654,4 +821,5 @@ def _finish(items: list[dict]) -> list[dict]:
                 later = True
         out.append(x)
     out.reverse()
+    _fixed(out)
     return out

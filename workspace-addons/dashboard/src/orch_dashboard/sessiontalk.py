@@ -104,6 +104,9 @@ def _step_out(s: dict, safe) -> dict:
         out["out"] = "\n".join(
             x if len(x) <= LINE else x[: LINE - 1] + "…" for x in safe(s["out"]).split("\n")
         )
+    n = s.get("note")
+    if isinstance(n, dict) and isinstance(n.get("kind"), str):
+        out["note"] = _note_out(n, safe)
     t = s.get("test")
     if isinstance(t, dict):
         out["test"] = {
@@ -112,6 +115,23 @@ def _step_out(s: dict, safe) -> dict:
             "names": [safe(n) for n in t.get("names") or []],
         }
     return out
+
+
+def _note_out(n: dict, safe) -> dict:
+    """A step's note (ORCH-3275: orch said no, a handover, a ticket changed, ...) with every text scrubbed."""
+
+    def clean(v):
+        if isinstance(v, str):
+            return safe(v)
+        if isinstance(v, bool) or v is None or isinstance(v, (int, float)):
+            return v
+        if isinstance(v, list):
+            return [clean(x) for x in v[:20]]
+        if isinstance(v, dict):
+            return {str(k): clean(x) for k, x in v.items()}
+        return None
+
+    return clean(n)
 
 
 def _pick_steps(steps: list[dict]) -> tuple[list[dict], int]:
