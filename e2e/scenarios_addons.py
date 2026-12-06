@@ -59,9 +59,10 @@ def _dashboard(e, ws: Path):
 
 def _help(e, ws) -> str:
     """--help-all plus --help, without `pause` / `resume`: those are core commands (R8.6, one brake for all automation)
-    and say the plain word "automation", which is not the add-on."""
+    and say the plain word "automation", which is not the add-on. Also without `login`: the core command (ORCH-3032)
+    that signs a person in to the workspace page; in a bare workspace it refuses with "No page runs" (ORCH-3235)."""
     txt = e.sh(["orch", "--help-all"], cwd=ws)[1] + e.sh(["orch", "--help"], cwd=ws)[1]
-    return "\n".join(l for l in txt.splitlines() if not l.strip().startswith(("pause ", "resume ")))
+    return "\n".join(l for l in txt.splitlines() if not l.strip().startswith(("pause ", "resume ", "login ")))
 
 
 def _tree_text(ws: Path) -> str:
