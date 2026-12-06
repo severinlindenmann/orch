@@ -37,6 +37,7 @@ from orch import (
     diag,
     history,
     holders,
+    launchenv,
     people,
     procs,
     runhooks,
@@ -2463,7 +2464,10 @@ def _agent_environ(root: Path) -> dict:
     is not where the agent's own changes come from. ORCH_ROOT (always overwritten) names the workspace, so an
     agent working in a copy of the folder still writes to the real tickets."""
     drop = ("ORCH_VIA", "ORCH_ADDON")
-    return {**{k: v for k, v in os.environ.items() if k not in drop}, "ORCH_ROOT": str(root)}
+    env = {k: v for k, v in os.environ.items() if k not in drop}
+    if os.name != "nt":  # a run started from a terminal app: none of its variables or folders (ORCH-3317)
+        env = launchenv.without_terminal(env)
+    return {**env, "ORCH_ROOT": str(root)}
 
 
 def open_log(path: Path):
