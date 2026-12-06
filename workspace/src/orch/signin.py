@@ -566,7 +566,7 @@ def setup_finish(root: Path, token, code, device: str = "") -> dict:
 
 # ---- the two steps --------------------------------------------------------------------------------------
 
-# half-done sign-ins of this page server: token -> (person id, until)
+# half-done sign-in tries of this page server: token -> (person id, until)
 _HALF: dict[str, tuple[str, float]] = {}
 _ADDR: dict[str, list[float]] = {}  # wrong tries per address (this page server)
 _MEM = threading.Lock()
@@ -913,7 +913,7 @@ def _end_sessions(root: Path, pid: str, keep: str | None = None, gen: int | None
 
 
 def reset_memory() -> None:
-    """Forget the in-memory half sign-ins and address tries (tests)."""
+    """Forget the in-memory half-done tries and address tries (tests)."""
     with _MEM:
         _HALF.clear()
         _ADDR.clear()

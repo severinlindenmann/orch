@@ -171,6 +171,7 @@
     // the token login is there (orch installed next to the dashboard) unless the server said otherwise
     available: () => me?.token_login !== false,
     token: () => me?.login === 'token',
+    password: () => me?.login === 'password',  // ORCH-3035: signed in with password and code
     // signed in for reading only (the cookie without this page's own part); false until the answer is here
     viewOnly: () => !!me && !me.login,
     showLogin, showPicker, logout,

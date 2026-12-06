@@ -2493,7 +2493,7 @@ function signinPanel() {
 
 // Settings > Sign-in > Password sign-in (ORCH-3035, Login 2): the people who sign in on the network address with
 // name, password and authenticator code. Everyone sees their own recovery codes count, New recovery codes and New
-// authenticator; a person who manages people also invites, resets and removes, and sees the recent sign-ins. A
+// authenticator; a person who manages people also invites, resets and removes, and sees the recent sign-in activity. A
 // change asks for a fresh code when the sign-in is older than 10 minutes (step-up). Links and codes live only in
 // the open dialog: never in page state, storage or diagnostics.
 const pwUi = {data:null, loading:false, at:0};
@@ -2637,14 +2637,14 @@ function passwordCard() {
   return h('section', {className:'stack', 'data-key':'pw-signin'},
     h('div', {className:'row between'}, h('h2', {className:'set-sub'}, 'Password sign-in'), invite),
     h('div', {className:'card'}, mine, ...people.map(p => pwPersonRow(p, me))),
-    log.length ? h('details', {className:'meta', 'data-key':'pw-log'}, settingsText('summary', {}, 'Recent sign-ins'),
+    log.length ? h('details', {className:'meta', 'data-key':'pw-log'}, settingsText('summary', {}, 'Recent activity'),
       h('ul', {className:'stack-sm'}, ...log.map(e => settingsText('li', {}, signinDate(e.at) + ' \u00b7 ' + (e.name || 'Unknown name') + ' ' + (PW_WHAT[e.what] || e.what) + (e.by ? ' (by ' + e.by + ')' : ''))))) : null);
 }
 // Kept only in the open dialog: sign-in links never enter page state, storage or diagnostics.
 function deviceLinkCard() {
   // a token login has its own way onto another device (its token): the link is only for the sign-in link's session
   // (ORCH-2571) and a browser that may only read cannot make one either
-  if (snapshot || window.orchLogin?.token() || window.orchLogin?.viewOnly?.()) return null;
+  if (snapshot || window.orchLogin?.token() || window.orchLogin?.password?.() || window.orchLogin?.viewOnly?.()) return null;
   const button = h('button', {type:'button', className:'btn outline sm'}, 'Create sign-in link');
   button.onclick = async () => {
     button.disabled = true; button.textContent = 'Creating link…';

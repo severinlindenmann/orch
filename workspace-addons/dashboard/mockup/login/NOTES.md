@@ -12,3 +12,19 @@
   The chosen profile acts for this browser only.
 - Builders: `UI.doorLogin`, `UI.profilePicker` in the master `widgets.js` (gallery: "Login door", "Profile
   picker"). The product uses the same builders (`web/login.js`).
+
+# Sign in with password and code on a network address (ORCH-3035, Login 2; look A of ORCH-3027)
+
+- `password.html` shows what a browser on the network address sees once someone here signs in with a password:
+  "Sign in", Name and Password, Continue; then "Step 2 of 2" with the 6-digit code from the authenticator app
+  ("This device then stays signed in for 30 days"), "Lost your authenticator?" for a recovery code, and "Log in with
+  a token instead" under the card. `?state=code`, `recovery`, `wrong` (name and password do not match), `wait` (too
+  many tries).
+- `?state=setup`, `setup-app`, `setup-codes`: a setup or invite link in three steps (name + password, the
+  authenticator QR with the key to type and the first code, the ten recovery codes with Copy, Download and "I saved
+  them"). `?state=again`: right after a sign-in with a recovery code, a new authenticator at once.
+- Settings > Sign-in > Password sign-in (own recovery codes and authenticator; Invite someone, Reset, Remove for a
+  person who manages people; Recent activity) is built from master rows in `pages/settings.js`; its picture is the
+  settings mockup's Sign-in tab plus the gallery entry.
+- Builders: `UI.doorPassword`, `UI.doorSetup` in the master `widgets.js` (gallery: "Password door"). The product uses
+  the same builders (`web/login.js`, `pages/settings.js`).
