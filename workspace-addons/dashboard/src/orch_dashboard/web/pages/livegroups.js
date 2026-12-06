@@ -177,21 +177,25 @@ async function liveSessionSend(sess, message) {
   if (!r.ok && files.length) return {ok:false, dropFiles:true, text:'The files are kept, but the helper was not told: ' + talkFailed(r)};
   return r.ok ? {...r, said:text} : r;
 }
-function liveMsgComposer(sess) {
-  const was = liveMsgBoxes.get(sess.id);
+// The box key: a stopped helper's box (ORCH-3272) is its own composer (its words, hint and Send differ); the typed
+// draft is shared, so words typed while it worked stay when it stops.
+const liveMsgKey = (sess, stopped) => sess.id + (stopped ? ':stopped' : '');
+function liveMsgComposer(sess, stopped = false) {
+  const was = liveMsgBoxes.get(liveMsgKey(sess, stopped));
   if (was) return was;
-  const root = h('div', {id:'live-msg-' + sess.id.replace(/[^A-Za-z0-9_-]/g, '_'), 'data-key':'live-msg-box'});
+  const root = h('div', {id:'live-msg-' + liveMsgKey(sess, stopped).replace(/[^A-Za-z0-9_-]/g, '_'), 'data-key':'live-msg-box'});
   const box = typeof FEEDBACK_BOX === 'object' ? FEEDBACK_BOX : {};
   const who = () => { const s = liveLayerSession(sess.id); return s?.key || s?.title || 'the helper'; };
   const g = liveGroupOf(liveGroups(), sess.id), main = g ? g.members.find(x => x && x.id === sess.id)?.main : false;
   const composer = window.UI.composer(root, {...box, voice:false, layout:'row', interrupt:false, enterSends:true,
-    label:'Message to ' + (sess.key || sess.title || 'the helper'), placeholder:!g ? (sess.kind === 'manager' ? 'Message the Manager' : 'Message the helper') : main ? 'Message the main helper' : 'Message only this helper', attachLabel:'Add files',
+    label:'Message to ' + (sess.key || sess.title || 'the helper'), placeholder:stopped ? 'Write to continue the helper' : !g ? (sess.kind === 'manager' ? 'Message the Manager' : 'Message the helper') : main ? 'Message the main helper' : 'Message only this helper', attachLabel:'Add files',
     sendStyle:'outline',  // a pane keeps one filled button: a question's first choice, the page's own (draft D, ORCH-1357)
-    maxLength:typeof TALK_TYPED_MAX === 'number' ? TALK_TYPED_MAX : LIVE_MSG_MAX, hint:LIVE_MSG_HINT, sendLabel:'Send',
+    maxLength:typeof TALK_TYPED_MAX === 'number' ? TALK_TYPED_MAX : LIVE_MSG_MAX, hint:LIVE_MSG_HINT, sendLabel:stopped && window.liveContinueWord ? window.liveContinueWord(sess.id) : 'Send',
     emptyError:'Write something or add a file.', dropLabel:'Drop to add to ' + (sess.key || sess.title || 'this ticket'), sendingText:'Sending…',
     draft:liveMsgDraft.get(sess.id) || '', onDraft:v => { if (v) liveMsgDraft.set(sess.id, v); else liveMsgDraft.delete(sess.id); },
     fieldAttrs:{'data-live-msg-text':sess.id}, sendAttrs:{'data-key':'live-msg-send'},
     onSend:async message => {
+      if (stopped) return window.liveStoppedSend(liveLayerSession(sess.id) || sess, message);  // ORCH-3272
       // a session without a ticket (Manager, empty or chat helper) keeps its files in its own hidden ticket's folder,
       // and the message names that folder, since it has no ticket to read them from (ORCH-1755)
       const r = sess.kind ? await liveSessionSend(sess, message) : await ticketTalkSend(sess.id, message);
@@ -202,22 +206,29 @@ function liveMsgComposer(sess) {
       return {ok:true, text:''};
     }});
   const kept = {root, composer};
-  liveMsgBoxes.set(sess.id, kept);
+  liveMsgBoxes.set(liveMsgKey(sess, stopped), kept);
   return kept;
 }
-function liveMsgBox(sess) {
-  // a helper without a ticket (Manager, empty or chat helper) gets one too (ORCH-817); a plain terminal has no helper
-  if (!sess || sess.kind === 'terminal' || !sess.running || snapshot || !window.UI?.composer) return null;
-  const g = liveGroupOf(liveGroups(), sess.id), {root} = liveMsgComposer(sess);
+function liveMsgBox(sess, o = {}) {
+  // a helper without a ticket (Manager, empty or chat helper) gets one too (ORCH-817); a plain terminal has no helper;
+  // a stopped helper's chat keeps its box (ORCH-3272): Send continues it
+  const stopped = !!o.stopped && !!sess && !sess.kind && !sess.running;
+  if (!sess || sess.kind === 'terminal' || (!sess.running && !stopped) || snapshot || !window.UI?.composer) return null;
+  const g = liveGroupOf(liveGroups(), sess.id), {root} = liveMsgComposer(sess, stopped);
+  if (stopped && window.liveContinueWord) {  // the button names the model the ticket runs on now
+    const send = root.querySelector('[data-key="live-msg-send"]'), word = window.liveContinueWord(sess.id);
+    if (send && !send.disabled && send.textContent !== word && !/…$/.test(send.textContent)) send.textContent = word;
+  }
   const voice = what => typeof window[what] === 'function' ? window[what](sess) : null;
   // the composer is kept per session, so its line gets the microphone of this paint (or none) each time
   const line = root.querySelector('.composer-line'), mic = voice('liveVoiceMic');
   line?.querySelectorAll('[data-live-voice="start"]').forEach(b => b.remove());  // one microphone per box, always (ORCH-1662)
   if (line && mic) line.insertBefore(mic, line.querySelector('[data-key="live-msg-send"], button[type="submit"]'));
-  return h('div', {className:'live-msg', 'data-live-msg':sess.id, 'data-key':'live-msg', 'data-toast-clear':''},
+  return h('div', {className:'live-msg', 'data-live-msg':liveMsgKey(sess, stopped), 'data-key':'live-msg', 'data-toast-clear':''},
     // ORCH-1616 (owner, less noise): who receives it is read out, not shown; inside a group the box's own words say it
     h('label', {className:'live-to sr-only', for:root.id + '-message', 'data-key':'live-msg-to'}, liveMsgTo(sess, g)),
-    voice('liveVoiceStrip'), root, voice('liveVoiceHint'));
+    voice('liveVoiceStrip'), root, voice('liveVoiceHint'),
+    stopped && window.LIVE_STOP_HINT ? h('p', {className:'meta', 'data-key':'live-stop-hint'}, window.LIVE_STOP_HINT) : null);
 }
 if (typeof window === 'object' && typeof document === 'object' && !(typeof module === 'object' && module.exports)) {
   // Files dropped anywhere on a pane with a message box go into its box (the box itself takes its own drops).

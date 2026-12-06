@@ -377,6 +377,11 @@ def test_argv_snapshot_per_op(act_server, act_orch):
             {"op": "run.take_back", "args": {"ticket": "t_abcdef", "id": "p_abcdef12"}},
             ["run", "take-back", "t_abcdef", "p_abcdef12", *common],
         ),
+        (  # ORCH-3272: Send in a stopped helper's chat, with its retry-safe id; the words go after "--"
+            {"op": "run.continue", "args": {"ticket": "t_abcdef", "text": "-go on", "id": "c-12345678"}},
+            ["run", "continue", "t_abcdef", "--id", "c-12345678", *common, "--", "-go on"],
+        ),
+
         ({"op": "share.set", "args": {"on": True}}, ["share", "on", *common]),
         ({"op": "share.set", "args": {"on": False}}, ["share", "off", *common]),
         ({"op": "private.move", "args": {}}, ["private", "move", *common]),
@@ -2225,3 +2230,25 @@ def test_w043_turn_on_is_orch_resume_by_the_person_and_takes_no_arguments():
     assert argv[0] == "resume" and argv[argv.index("--by") + 1].startswith("human:")
     with pytest.raises(actions.BadRequest):
         actions.build_argv("pause.resume", {"ticket": "t_abcdef"})
+
+
+def test_a_bang_command_needs_the_page_session(ws, monkeypatch):
+    """ORCH-3272: a "!" line runs only for the signed-in person: without the page session nothing runs."""
+    from orch.pagesession import SELF
+
+    seen = {}
+
+    class R:
+        returncode, stdout, stderr = 0, "{}", ""
+
+    monkeypatch.setattr(actions, "_run", lambda argv, **k: seen.update(argv=argv) or R())
+    monkeypatch.setattr(actions, "_run_with_fds", lambda argv, fds, **k: seen.update(argv=argv) or R())
+    for op, args in (("run.local", {"ticket": "t_abcdef", "text": "ls"}),
+                     ("run.local.stop", {"ticket": "t_abcdef", "job": "j_abcdefghij"})):  # fmt: skip
+        with pytest.raises(actions.NeedsPerson):
+            actions.run_op(ws, SELF, op, args)
+    assert seen == {}
+    argv = actions.build_argv("run.local", {"ticket": "t_abcdef", "text": "git status"})
+    assert argv[:3] == ["run", "local", "t_abcdef"] and argv[-2:] == ["--", "git status"]
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("run.continue", {"ticket": "t_abcdef", "text": "go", "id": "x"})

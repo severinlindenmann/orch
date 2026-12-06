@@ -801,10 +801,13 @@ function liveIconRow(head, compact) {
 // The body of a pane: the History tab, the Start choice, or the session itself with its message box (ORCH-345).
 function livePaneBody(key, sess, label) {
   if (sess?.running) liveWasRunning.add(sess.id);
+  // ORCH-3272: a helper that ran and stopped keeps its chat and its message box; Fresh start opens the Start choice
+  const stopped = !!sess && !sess.kind && !sess.running && typeof window.liveStoppedPane === 'function' && window.liveStoppedPane(sess, liveWasRunning.has(sess.id));
+  const fresh = stopped && !!window.liveFreshOpen?.(sess.id);
   return typeof liveHistShown === 'function' && liveHistShown(sess) ? h('div', {className:'live-pb live-pb-hist'}, liveHistBody(sess))
-      : sess && !sess.kind && !sess.running && typeof window.liveStartBody === 'function' ? h('div', {className:'live-pb live-pb-start'}, liveEndedNote(sess), window.liveStartBody(sess))
+      : sess && !sess.kind && !sess.running && (!stopped || fresh) && typeof window.liveStartBody === 'function' ? h('div', {className:'live-pb live-pb-start'}, fresh ? liveFreshBack(sess) : liveEndedNote(sess), window.liveStartBody(sess))
       : sess?.ended ? h('div', {className:'live-pb live-pb-start'}, liveEndedBody(sess, label))
-      : sess ? h('div', {className:'live-pb', 'data-live-body':key, 'data-live-kind':sess.kind || null},
+      : sess ? h('div', {className:'live-pb', 'data-live-body':key, 'data-live-kind':sess.kind || null, 'data-stopped-chat':stopped ? '' : null},
       // ORCH-2199 (owner picks A a, H a): no lines about the session above the screen; tool, model, open time and Open
       // ticket are in the status pill's popover. The line stays only for a waiting question the card cannot show.
       h('p', {className:'live-now', 'data-live-now':'', hidden:true}),
@@ -815,8 +818,13 @@ function livePaneBody(key, sess, label) {
       !sess.kind && typeof browsePeekHost === 'function' ? browsePeekHost(sess.id, 'pane') : null,
       sess.kind ? null : h('p', {className:'meta', 'data-live-log-note':'', 'data-key':'live-log-note', hidden:true}),  // a one-step helper's log instead of its screen (ORCH-1797)
       h('pre', {className:'live-lines', 'data-live-lines':'', 'aria-label':'Last lines of ' + label, tabindex:'0', hidden:true}),
-      typeof liveMsgBox === 'function' ? liveMsgBox(sess) : null)
+      typeof liveMsgBox === 'function' ? liveMsgBox(sess, {stopped}) : null)
       : h('div', {className:'live-pb'}, h('p', {}, 'This session is no longer in the list.'));
+}
+// Above the Start choice that Fresh start opened (ORCH-3272): the way back to the stopped helper's chat.
+function liveFreshBack(sess) {
+  return h('div', {className:'row', 'data-key':'live-fresh-back'},
+    h('button', {type:'button', className:'btn ghost sm', 'data-live-fresh-back':sess.id}, 'Back to the chat'));
 }
 // ORCH-1664 (technical finding 4): a session that ends while its pane is open says so plainly above the Start choice,
 // instead of the pane quietly turning into it. Only for a session this page saw working (a ticket opened without a
@@ -1138,7 +1146,7 @@ function liveLayerPaint() {
   const host = liveDockHost(), s = liveLayerModel(), where = liveLayerWhere(s, liveLayerPhone());
   const shown = s.panes.map(liveLayerSession).map(x => x && [x.key, x.title, x.running, x.pill?.textContent || '', !!x.ended, x.live?.status || '', typeof liveEndModel === 'function' ? (m => [m.busy, m.hung])(liveEndModel(x.live)) : null, x.ended && typeof liveHistData === 'object' ? JSON.stringify(liveHistData.get(x.id)?.data || null) : '']);
   const v = s.panes.length && where !== 'bar' && where !== 'side' ? liveLayerView(s, where) : null;
-  const key = JSON.stringify([where, s.menu, s.panes, s.tree, s.cur, shown, liveRen, v && [v.shown, v.narrow, v.compact, v.tight, v.crowded, v.pins.filter(k => s.panes.includes(k)), v.others], liveLayerName(), liveLayerPage()?.name, typeof liveHistKey === 'function' ? liveHistKey() : null, typeof window.liveStartKey === 'function' ? window.liveStartKey() : null, typeof window.liveModelKey === 'function' ? window.liveModelKey(s.panes) : null, typeof window.livePermKey === 'function' ? window.livePermKey() : null, typeof liveGroupKey === 'function' ? liveGroupKey(s.panes) : null, typeof window.liveVoiceKey === 'function' ? window.liveVoiceKey() : null, typeof window.liveEndKey === 'function' ? window.liveEndKey() : null, liveBootPaintKey()]);
+  const key = JSON.stringify([where, s.menu, s.panes, s.tree, s.cur, shown, liveRen, v && [v.shown, v.narrow, v.compact, v.tight, v.crowded, v.pins.filter(k => s.panes.includes(k)), v.others], liveLayerName(), liveLayerPage()?.name, typeof liveHistKey === 'function' ? liveHistKey() : null, typeof window.liveStartKey === 'function' ? window.liveStartKey() : null, typeof window.liveModelKey === 'function' ? window.liveModelKey(s.panes) : null, typeof window.livePermKey === 'function' ? window.livePermKey() : null, typeof liveGroupKey === 'function' ? liveGroupKey(s.panes) : null, typeof window.liveVoiceKey === 'function' ? window.liveVoiceKey() : null, typeof window.liveEndKey === 'function' ? window.liveEndKey() : null, typeof window.liveStoppedKey === 'function' ? window.liveStoppedKey() : null, liveBootPaintKey()]);
   host.dataset.mode = where;
   const cap = where === 'bottom' && !s.height && !liveLayerPhone() ? liveLayerBottomCap(window.innerHeight, liveLayerAnswering()) : null;
   host.style.setProperty('--live-h', s.height ? s.height + 'px' : cap ? cap + 'px' : '');

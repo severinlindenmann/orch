@@ -1,0 +1,161 @@
+'use strict';
+// ORCH-3272 (owner picked direction A of ORCH-3254 on 6 Dec): a stopped helper keeps its chat. The pane of a ticket
+// whose helper ran and stopped shows the whole conversation and its results, a quiet "The helper stopped" line, and the
+// message box: Send continues the same helper with the earlier talk (`run.continue` = `orch run continue`, one step:
+// the message is queued and the helper starts on its saved conversation), and a message that starts with "!" runs on
+// this computer and starts no helper (`run.local` = `orch run local`, its own job; the output shows in the chat).
+// Cards from before the stop grey out (a Run in terminal block of the stopped helper has no helper to type into);
+// ticket questions stay live. "Fresh start" stays as a small button: it opens today's Start choice.
+
+// --- the model (plain data, tested in tests/live_stopped.test.js) ---
+const LIVE_STOP_HINT = 'A message that starts with ! runs on this computer and does not start the helper.';
+const LIVE_BANG_OK_KEY = 'orch.live.bang.ok';
+const LIVE_MODEL_WORDS = {sonnet:'Sonnet', opus:'Opus', haiku:'Haiku', fable:'Fable'};
+// The stopped pane, not the Start choice: a ticket's session with no helper running whose ticket kept a conversation
+// (or that this page saw working). A ticket that never had a helper keeps the Start choice.
+function liveStoppedShows(sess, t, sawRunning = false) {
+  if (!sess || sess.kind || sess.running) return false;
+  return sawRunning || (Array.isArray(t?.sessions) && t.sessions.some(s => s && typeof s === 'object' && s.id));
+}
+// The command of a "!" line, or null when the text is a normal message: "!" alone, "\!..." (sent as "!..."), several
+// lines (a pasted script is never run), or leading spaces before the "!" are allowed.
+function liveBang(text) {
+  const s = String(text ?? '').trim();
+  if (!s.startsWith('!') || /[\r\n]/.test(s)) return null;
+  const cmd = s.slice(1).trim();
+  return cmd ? cmd : null;
+}
+// What a normal message sends: "\!" at the start becomes "!" (the way to write to the helper about a "!" line).
+function liveStoppedText(text) {
+  return String(text ?? '').trim().replace(/^\\!/, '!');
+}
+// The newest saved conversation of the ticket (the one Send continues): {agent, at} or null.
+function liveStoppedLast(t) {
+  const rows = (Array.isArray(t?.sessions) ? t.sessions : []).filter(s => s && typeof s === 'object' && s.id);
+  return rows.sort((a, b) => String(b.last_used || '').localeCompare(String(a.last_used || '')))
+    .map(s => ({agent:String(s.agent || ''), at:String(s.last_used || '')}))[0] || null;
+}
+// The Send button names what goes on: "Continue helper (Opus)"; a tool without models says its own name.
+function liveContinueLabel(t, agents) {
+  const last = liveStoppedLast(t), tool = (Array.isArray(agents) ? agents : []).find(a => a && a.name === last?.agent);
+  const model = LIVE_MODEL_WORDS[t?.model?.name] || '';
+  const what = tool && tool.models === false ? String(tool.label || tool.name) : model || (tool ? String(tool.label || tool.name) : '');
+  return 'Continue helper' + (what ? ' (' + what + ')' : '');
+}
+// The commands of the ticket as chat rows (w 'j'), at the time each began.
+function liveJobRows(jobs) {
+  return (Array.isArray(jobs) ? jobs : []).filter(j => j && typeof j.id === 'string' && typeof j.command === 'string' && Number.isFinite(Date.parse(j.at || '')))
+    .map(j => ({w:'j', at:j.at, text:j.command, job:{id:j.id, state:String(j.state || ''), exit:j.exit, lines:Array.isArray(j.lines) ? j.lines.map(String) : [], why:j.why ? String(j.why) : '', computer:j.computer ? String(j.computer) : '', cut:j.cut === true}}));
+}
+// The end line of a command: "exit 0 · on develop", "Running… · on develop", "Stopped".
+function liveJobState(job) {
+  const where = job.computer ? ' · on ' + job.computer : '';
+  if (job.state === 'running') return 'Running…' + where;
+  if (job.state === 'done') return 'exit ' + job.exit + where + (job.cut ? ' · output cut at 1 MB' : '');
+  if (job.state === 'stopped') return (job.why || 'Stopped') + where;
+  return (job.why || 'It did not finish') + where;
+}
+// Every escape code and control character is taken out: the output shows as plain text, never as HTML.
+function liveJobText(lines) {
+  return (Array.isArray(lines) ? lines : []).map(l => String(l).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')).join('\n');
+}
+
+if (typeof module === 'object' && module.exports) {
+  module.exports = {LIVE_STOP_HINT, liveStoppedShows, liveBang, liveStoppedText, liveStoppedLast, liveContinueLabel, liveJobRows, liveJobState, liveJobText};
+} else {
+  // --- the page ---
+  const liveJobs = new Map();  // ticket id -> {at, jobs, busy}
+  const ticketNow = id => (Array.isArray(state?.tickets) ? state.tickets : []).find(t => t.id === id) || null;
+  window.liveStoppedPane = (sess, saw) => liveStoppedShows(sess, ticketNow(sess?.id), saw);
+  window.liveContinueWord = id => liveContinueLabel(ticketNow(id), state?.settings?.agents);
+  window.LIVE_STOP_HINT = LIVE_STOP_HINT;
+  // The ticket's commands, read again every second while one runs, else every few seconds.
+  window.liveJobsLoad = function liveJobsLoad(id, now = false) {
+    if (!/^t_[a-z0-9]{6,16}$/.test(String(id))) return;
+    const hit = liveJobs.get(id), running = (hit?.jobs || []).some(j => j.state === 'running');
+    if (hit && (hit.busy || (!now && Date.now() - hit.at < (running ? 1000 : 4000)))) return;
+    liveJobs.set(id, {at:Date.now(), jobs:hit?.jobs || [], busy:true});
+    fetch('/api/jobs/' + encodeURIComponent(id), {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
+      const jobs = Array.isArray(d?.jobs) ? d.jobs : hit?.jobs || [];
+      liveJobs.set(id, {at:Date.now(), jobs, busy:false});
+      const boxes = [...document.querySelectorAll('#live-dock [data-live-chat]')].filter(b => b.dataset.liveChat === id && !b.hidden);
+      boxes.forEach(b => { if (typeof liveChatFill === 'function') liveChatFill(b); });
+      // while a command runs its lines come in every second, as long as its chat is on the page
+      if (boxes.length && jobs.some(j => j && j.state === 'running')) setTimeout(() => window.liveJobsLoad(id, true), 1000);
+    });
+  };
+  window.liveJobsFor = id => liveJobRows(liveJobs.get(id)?.jobs);
+  // A command in the chat: what was run, its last lines (plain text), how it ended, Stop while it runs.
+  window.liveJobRow = function liveJobRow(r, tid) {
+    const j = r.job, stamp = typeof time === 'function' ? time(r.at) : '';
+    return h('div', {className:'live-chat-msg live-job', 'data-w':'y', 'data-live-job':j.id, 'data-state':j.state},
+      h('span', {className:'meta'}, 'You ran on this computer' + (stamp ? ' · ' + stamp : '')),
+      h('code', {className:'live-job-cmd'}, '$ ' + r.text),
+      j.lines.length ? h('pre', {className:'live-job-out', tabindex:'0', 'aria-label':'What it printed'}, liveJobText(j.lines)) : null,
+      h('div', {className:'row live-job-end'}, h('span', {className:'meta', role:'status'}, liveJobState(j)),
+        j.state === 'running' ? h('button', {type:'button', className:'btn ghost xs', 'data-live-job-stop':j.id, 'data-ticket':tid, 'data-key':'live-job-stop'}, 'Stop') : null));
+  };
+  // The quiet line under the last message, with the small Fresh start that opens today's Start choice.
+  window.liveStoppedRow = function liveStoppedRow(r, tid) {
+    const stamp = r.at && typeof time === 'function' ? time(r.at) : '';
+    return h('div', {className:'live-stopped', role:'status', 'data-key':'live-stopped'},
+      h('span', {className:'meta'}, 'The helper stopped' + (stamp ? ' · ' + stamp : '')),
+      h('button', {type:'button', className:'btn ghost xs', 'data-live-fresh':tid, 'data-key':'live-fresh'}, 'Fresh start'));
+  };
+  // When the helper stopped: its newest saved conversation's last use.
+  window.liveStoppedAt = id => liveStoppedLast(ticketNow(id))?.at || '';
+  // A stable id per message, so a retry after a lost answer never queues it twice (the server keeps the ids).
+  const sendIds = new Map();
+  const idFor = (tid, text) => {
+    const k = tid + '\u0001' + text;
+    if (!sendIds.has(k)) sendIds.set(k, 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+    return sendIds.get(k);
+  };
+  const bangOk = () => { try { return localStorage.getItem(LIVE_BANG_OK_KEY) === '1'; } catch { return false; } };
+  const bangSeen = () => { try { localStorage.setItem(LIVE_BANG_OK_KEY, '1'); } catch { /* private window: asked again next time */ } };
+  // Send in a stopped pane: a "!" line runs here; anything else continues the helper (files first, as Send does).
+  window.liveStoppedSend = async function liveStoppedSend(sess, message) {
+    const files = Array.isArray(message.files) ? message.files : [];
+    const cmd = files.length ? null : liveBang(message.text);
+    if (cmd !== null) {
+      if (!bangOk()) {  // once per browser: say where it runs; the second Send runs it (no typed words)
+        bangSeen();
+        return {ok:false, text:'This runs on this computer in the workspace folder, with your account. Press Send again to run it.'};
+      }
+      const r = await act('run.local', {ticket:sess.id, text:cmd}, {quiet:true});
+      if (!r.ok) return {ok:false, text:r.text || 'It did not run. Try again.'};
+      window.liveJobsLoad(sess.id, true);
+      return {ok:true, text:''};
+    }
+    let text = liveStoppedText(message.text);
+    if (files.length) {
+      const kept = await ticketAttachFiles(sess.id, files);
+      if (!kept.ok) return kept;
+      text = ticketTalkText(text, kept.names);
+    }
+    const r = await act('run.continue', {ticket:sess.id, text, id:idFor(sess.id, text)}, {quiet:true});
+    if (!r.ok) return {ok:false, dropFiles:files.length > 0, text:r.text || 'The helper did not start. Try again.'};
+    sendIds.delete(sess.id + '\u0001' + text);
+    if (typeof liveChatNote === 'function') liveChatNote(sess.id, text);
+    const res = r.state?.continue_result;
+    window.orch?.toast?.(res?.state === 'queued' ? 'Your message waits. The helper starts with it when a helper place is free.' : 'The helper goes on with your message.', 'ok');
+    if (typeof liveLayerFill === 'function') liveLayerFill();
+    return {ok:true, text:''};
+  };
+  // Fresh start: today's Start choice, in place of the stopped pane until the helper runs or the pane closes.
+  const freshOpen = new Set();
+  window.liveFreshOpen = id => freshOpen.has(id);
+  window.liveStoppedKey = () => [...freshOpen];
+  document.addEventListener('click', async e => {
+    const f = e.target.closest?.('#live-dock [data-live-fresh]');
+    if (f) { freshOpen.add(f.dataset.liveFresh); if (typeof liveLayerPaint === 'function') liveLayerPaint(); else if (typeof liveLayerFill === 'function') liveLayerFill(); return; }
+    const back = e.target.closest?.('#live-dock [data-live-fresh-back]');
+    if (back) { freshOpen.delete(back.dataset.liveFreshBack); if (typeof liveLayerPaint === 'function') liveLayerPaint(); return; }
+    const b = e.target.closest?.('#live-dock [data-live-job-stop]');
+    if (!b || b.disabled) return;
+    b.disabled = true;
+    const r = await act('run.local.stop', {ticket:b.dataset.ticket, job:b.dataset.liveJobStop}, {quiet:true});
+    if (!r.ok) { b.disabled = false; window.orch?.toast?.(r.text || 'It did not stop. Try again.', 'error'); }
+    window.liveJobsLoad(b.dataset.ticket, true);
+  });
+}

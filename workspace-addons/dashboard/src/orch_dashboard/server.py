@@ -1368,6 +1368,17 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(
                 200, json.dumps(sessiontalk.talk(self.root, m.group(1))).encode(), "application/json"
             )
+        m = re.fullmatch(r"/api/jobs/(t_[a-z0-9]{6,16})", path)
+        if m:  # the "!" commands of a stopped helper's chat with their last lines (ORCH-3272), read only
+            from orch import localrun
+
+            try:
+                rows = localrun.listing(self.root, m.group(1))
+            except Exception:  # noqa: BLE001  an unreadable folder shows no commands
+                rows = []
+            return self._send(
+                200, json.dumps({"jobs": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
+            )
         m = re.fullmatch(r"/api/role/(t_[a-z0-9]{6,16})", path)
         if m:  # a repeating ticket's runs, results, findings and totals for the role page (ORCH-827)
             return self._send(
@@ -1498,7 +1509,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|role|results-feed|livevoice|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|role|results-feed|livevoice|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]])
@@ -2402,6 +2413,16 @@ def act_reply(body: dict, extra) -> dict:
             "delivered": dlv if type(dlv) is int and dlv > 0 else 0,
             "state": st[:20] if isinstance(st, str) else None,
         }
+    if body.get("op") == "run.continue" and isinstance(extra, dict):
+        # ORCH-3272: a stopped helper goes on (starting) or its start waits in line (queued) with the message
+        st, ag = extra.get("state"), extra.get("agent")
+        reply["continue_result"] = {
+            "state": st if st in ("starting", "queued") else None,
+            "agent": ag[:40] if isinstance(ag, str) else None,
+            "again": extra.get("again") is True,
+        }
+    if body.get("op") == "run.local" and isinstance(extra, dict) and isinstance(extra.get("id"), str):
+        reply["local_result"] = {"id": extra["id"][:20]}  # ORCH-3272: the "!" command's job, drawn in the chat
     if (
         body.get("op") in ("ticket.new", "triage.start")
         and isinstance(extra, dict)

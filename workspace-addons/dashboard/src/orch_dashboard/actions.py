@@ -1123,6 +1123,31 @@ def _run_send(a):
     return ["run", "send"], [], [_tid(a.get("ticket")), _text(a.get("text"), "message")]
 
 
+def _run_continue(a):
+    """Send in a stopped helper's chat (ORCH-3272): the message is queued and the helper goes on with its saved
+    conversation, in one step (`orch run continue`); the client id makes a retry safe."""
+    _only(a, ("ticket", "text", "id"))
+    cid = a.get("id")
+    if not isinstance(cid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", cid):
+        raise BadRequest("That is not a message id.")
+    return ["run", "continue", _tid(a.get("ticket"))], ["--id", cid], [_text(a.get("text"), "message")]
+
+
+def _run_local(a):
+    """A line that starts with "!" in a stopped helper's chat (ORCH-3272): it runs on this computer as its own
+    job (`orch run local`), only with the signed-in person's grant (PERSON_GRANT_OPS)."""
+    _only(a, ("ticket", "text"))
+    return ["run", "local", _tid(a.get("ticket"))], [], [_text(a.get("text"), "command", limit=1001)]
+
+
+def _run_local_stop(a):
+    _only(a, ("ticket", "job"))
+    job = a.get("job")
+    if not isinstance(job, str) or not re.fullmatch(r"j_[a-z0-9]{10}", job):
+        raise BadRequest("That is not a command of this ticket.")
+    return ["run", "local-stop", _tid(a.get("ticket")), job], [], []
+
+
 def _run_take_back(a):
     _only(a, ("ticket", "id"))
     pid = a.get("id")
@@ -1666,6 +1691,9 @@ OPS = {
     "session.end": _session_end,
     "run.send": _run_send,
     "run.take_back": _run_take_back,
+    "run.continue": _run_continue,
+    "run.local": _run_local,
+    "run.local.stop": _run_local_stop,
     "pull.merge": _pull_merge,
     "addon.start": _addon_start,
     "addon.act": _addon_act,
@@ -2356,6 +2384,8 @@ PERSON_GRANT_OPS = frozenset(
     {
         "logins.renew",
         "logins.status",
+        "run.local",  # ORCH-3272: a "!" line runs only for the signed-in person (orch run local refuses without)
+        "run.local.stop",
         "logins.cancel",
         "logins.code",
         "logins.replace",
@@ -2390,7 +2420,7 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
         except Exception:  # noqa: BLE001  no guarded orch home here: nothing to renew from this page
             raise Unavailable(
                 "orch cannot do this in this workspace."
-                if op.startswith("contact.")
+                if op.startswith(("contact.", "run."))
                 else "orch cannot renew logins in this workspace."
             ) from None
         fds = () if fd is None else (fd,)
