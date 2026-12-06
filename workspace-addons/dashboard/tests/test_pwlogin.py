@@ -259,7 +259,8 @@ def test_a_manager_cannot_reset_the_owner(live):
 
 def test_a_password_session_cannot_take_another_persons_id(live):
     """Security review ORCH-3246, H1: a person who signed in with a password posts the owner's id (read from
-    /signin/people) to /session/profile. Refused; the session stays theirs and gets no owner rights."""
+    /signin/people) to /session/profile. Refused (the route is retired, ORCH-3034: 410); the session stays theirs
+    and gets no owner rights."""
     root, port = live
     owner, _, _ = set_up(port, signin.setup_link(root))
     inv = owner.json("POST", "/signin/invite", {"name": "Ben", "admin": False})[1]
@@ -269,7 +270,7 @@ def test_a_password_session_cannot_take_another_persons_id(live):
     owner_id = next(p["id"] for p in ppl["people"] if p["name"] == "Anna")
     for body in ({"name": owner_id, "add": True}, {"name": owner_id}, {"name": "Anna", "add": True}):
         st, out = ben.json("POST", "/session/profile", body)
-        assert st == 403, (body, out)
+        assert st in (403, 410), (body, out)
     st, ppl = ben.json("GET", "/signin/people")
     assert ppl["me"] == me_before and not ppl["me"]["admin"] and "log" not in ppl
     assert ben.json("GET", "/session/me")[1]["person"] == "Ben"
@@ -284,14 +285,15 @@ def test_a_password_session_cannot_take_another_persons_id(live):
 
 
 def test_core_never_changes_who_a_password_session_is(live):
-    """ORCH-3246, H1 (second layer): dashlogin.set_person changes only a token login's profile."""
+    """ORCH-3246, H1 (second layer): the core has no way left to change who a session is (ORCH-3034 removed
+    dashlogin.set_person with the profile picker)."""
     root, port = live
     owner, _, _ = set_up(port, signin.setup_link(root))
     inv = owner.json("POST", "/signin/invite", {"name": "Ben"})[1]
     ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
     owner_id = next(p["id"] for p in signin.people(root) if p["owner"])
     ben_sid = ben.json("GET", "/session/me")[1]["sid"]
-    assert dashlogin.set_person(root, ben_sid, owner_id) is False
+    assert not hasattr(dashlogin, "set_person")
     assert dashlogin.alive(root, ben_sid)["person"] != owner_id
     assert ben.json("GET", "/session/me")[1]["person"] == "Ben"
 

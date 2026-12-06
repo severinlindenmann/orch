@@ -6,13 +6,12 @@
 > vouches for the person to an add-on page behind it (`X-Orch-Person`, a private key in the key folder). A person prints a
 > sign-in link for another computer in Settings > Sign-in (never under an agent tool; `orch login --status` says how). See `pagesession.py`.
 
-> **Token login (ORCH-1035, owner request 20 Nov):** a person makes a login token on the command line
-> (`orch dashboard token new`, 30 days, refused under an agent tool like the printed link). The dashboard keeps only
-> its hash and, per browser, only hashes of the cookie and page key (`orch/dashlogin.py`). A token session (cookie +
-> page key) is a page session like the sign-in link's, and it is accepted on every dashboard server, also one an agent
-> started (no `active` check): the token is the person's proof. It is a bearer key (whoever holds it can act); the
-> profile a browser picks is attribution, not a verified identity. Revoking or the end of the token ends its sessions
-> on the next request.
+> **Token login (ORCH-1035) is retired (ORCH-3034, Login 4):** no login token makes a session any more, and no browser
+> picks a profile. A token session made before the retirement keeps acting as the profile it picked until its token
+> ends (at most 30 days), then the tokens file is removed (`orch/dashlogin.py`). The ways in are a one-time sign-in
+> link from orch (`orch login`, the orch menu, Settings > Sign-in), name + password + authenticator code (ORCH-3035)
+> and the relay (ORCH-3033). The standing `/go/` bookmark is retired too: every `/go/` address leads to the sign-in
+> page with a note, and its secret file is removed when the dashboard starts.
 
 **Threat-model boundary (owner decision R1: Level 1, no OS sandbox).** An agent runs as the same OS user and can always read
 or write anything that user can. **Goal:** no agent can act as the person *through orch's own interfaces*: flags,
@@ -202,11 +201,11 @@ allowed, the key profile, the update version), never puts focus on the confirm b
 (at most 3 pending per op, a new one replaces the oldest). No typed confirm words (owner rule). A confirmation on `/dev/tty`
 is not used: a live agent runs in its own tmux pane with a terminal too, so a tty proves nothing.
 **Test-only exception (launch link).** `orch start --no-open --print-launch-url` prints each page server's
-`http://127.0.0.1:<port>/#launch=<token>` (and writes the one-time token as in step 3), so the browser-test lane can open a
-page session on the test network. It is honoured **only** when `install_kind() == "test"` (the installer's record, or a
-source-tree run) **and** the workspace's realpath is under the literal `<account home>/.orch-test/`; on a normal or dev
-install, or for any other folder, it is refused before anything starts ("only on a test install"). It is never offered on a
-person's own install, and a dev kit does not get it.
+`http://127.0.0.1:<port>/#launch=<token>` (and writes the one-time token as in step 3), so the test harnesses can open a
+page session. It is retired for people (ORCH-3034): on a normal install it is refused before anything starts, with how
+to sign in now. On a dev or test install it is the harnesses' hook, never under an agent tool or inside an orch run
+(except a test install whose workspace realpath is under the literal `<account home>/.orch-test/`). It is not in any
+help, skill or doc for people.
 
 **Windows.** The account home is the profile folder from the process token (winacl `profile_dir`), the test prefix is
 `<profile folder>\\.orch-test`, and paths compare component by component, case-insensitively, with both separators; the
