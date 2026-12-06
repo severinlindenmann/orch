@@ -854,7 +854,7 @@
     const why = (row.question && row.question.text) || (row.health && row.health.text) || '';
     if (why) box.append(el('p', 'meta chat-service-why', why));
     const acts = el('div', 'chat-service-acts');
-    if (o.onStart) { const b = button('Start again', 'primary sm', () => o.onStart(b)); b.dataset.key = 'chat-service-start-' + (row.id || ''); acts.append(b); }
+    if (o.onStart) { const b = button('Start again', 'outline sm', () => o.onStart(b)); b.dataset.key = 'chat-service-start-' + (row.id || ''); acts.append(b); }
     const open = appLink('Open Services', o.href, 'ghost sm');
     if (open) acts.append(open);
     box.append(acts);
