@@ -17,6 +17,14 @@ from test_queue import FakeGit, FakeGitHub, _git, _make_prs, make, states, url
 from orch_pull_requests import localcheck, required_checks, runner, store
 from orch_pull_requests.group import Git
 
+
+@pytest.fixture(autouse=True)
+def orch_repository(monkeypatch):
+    import test_queue
+
+    monkeypatch.setattr(test_queue, "REPO", localcheck.REPO)
+
+
 REPO = "acme/app"
 LABEL = runner.LABEL
 

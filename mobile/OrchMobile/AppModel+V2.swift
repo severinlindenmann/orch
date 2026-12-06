@@ -172,7 +172,12 @@ extension AppModel {
     private func applyReadMarks() {
         var r = readState
         for (chat, mark) in v2.reads {
-            guard let t = mark.ticket, (v2ReadApplied[chat] ?? -1) < mark.upTo else { continue }
+            guard (v2ReadApplied[chat] ?? -1) < mark.upTo else { continue }
+            guard let t = mark.ticket else {
+                r.markSequenceRead(ReadState.generalKey(mark.workspace), upTo: mark.upTo)
+                v2ReadApplied[chat] = mark.upTo
+                continue
+            }
             v2ReadApplied[chat] = mark.upTo
             guard let at = Self.readUpTo(lines: self.ticket(mark.workspace, t)?.view?.historyTail ?? [], upTo: mark.upTo, markAt: mark.at) else { continue }
             r.markRead(ReadState.ticketKey(mark.workspace, t), upTo: at)
@@ -200,14 +205,26 @@ extension AppModel {
 
     /// Read here = read on the computer: the number of chat lines of the ticket this phone has seen. Sent once per new
     /// mark, only when the relay stores v2 for this phone; the workspace never moves its mark back or past its last line.
-    func sendReadMark(workspace: String, ticket: String) {
-        guard readsV2 || feedOn == true, let phone = phoneId, let t = self.ticket(workspace, ticket) else { return }
-        let lines = (t.view?.historyTail ?? []).filter(\.chat).count
-        let key = ReadState.ticketKey(workspace, ticket)
+    func sendReadMark(workspace: String, ticket: String?) {
+        guard readsV2 || feedOn == true, let phone = phoneId else { return }
+        let t = ticket.flatMap { self.ticket(workspace, $0) }
+        let lines: Int
+        let key: String
+        if let ticket {
+            guard let t else { return }
+            lines = (t.view?.historyTail ?? []).filter(\.chat).count
+            key = ReadState.ticketKey(workspace, ticket)
+        } else {
+            let visible = Set(conversationItems(.general(workspace: workspace)).map(\.id))
+            lines = v2.notes.values.filter {
+                visible.contains($0.id) && $0.from == workspace && $0.chat == V2.generalChat(workspace)
+            }.compactMap(\.seq).max() ?? 0
+            key = ReadState.generalKey(workspace)
+        }
         guard lines > 0, lines > (v2ReadSent[key] ?? 0) else { return }
         v2ReadSent[key] = lines
         UserDefaults.standard.set(v2ReadSent, forKey: "v2ReadSent")
-        let msg = V2Build.read(workspace: workspace, ticket: ticket, key: t.key, upTo: lines, phone: phone)
+        let msg = V2Build.read(workspace: workspace, ticket: ticket, key: t?.key, upTo: lines, phone: phone)
         Task { [weak self] in
             do { try await self?.sendDevice(msg) }
             catch {

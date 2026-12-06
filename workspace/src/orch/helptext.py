@@ -205,6 +205,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
         "orch publish profile",
         'orch publish profile --description "Web team" --tags web,design',
     ),
+    "publish check": ("orch publish check report.pdf", "orch publish check site/"),
     "publish file": ("orch publish file report.pdf", "orch publish file site/ --days 30"),
     "publish extend": ("orch publish extend f_ab12 --days 30",),
     "publish app": ("orch publish app myapp", "orch publish app myapp --private"),
