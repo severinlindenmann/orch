@@ -589,11 +589,13 @@ def _addr_fail(addr: str) -> None:
                 _ADDR.pop(k, None)
 
 
-GHOST_BUCKETS = 4096  # a fixed table: every name maps to a counter, it never fills up (two names may share one)
+# Wrong tries per unknown name, one entry per name. Ended entries are dropped first; only a table still full
+# then drops its oldest (reaching that takes MAX_GHOSTS / ADDR_MAX addresses within an hour).
+MAX_GHOSTS = 5000
 
 
 def _ghost_key(name) -> str:
-    return str(int(_sha(name.strip().lower())[:8], 16) % GHOST_BUCKETS) if isinstance(name, str) else ""
+    return _sha(name.strip().lower())[:32] if isinstance(name, str) else ""
 
 
 def _ghost_wait(data: dict, name) -> int:
@@ -617,6 +619,8 @@ def _ghost_fail(data: dict, name) -> None:
     k = _ghost_key(name)
     if k:
         g[k] = (g.get(k, []) + [now])[-FAIL_MAX:]
+        if len(g) > MAX_GHOSTS:
+            g = dict(sorted(g.items(), key=lambda kv: kv[1][-1])[-MAX_GHOSTS:])
     data["ghosts"] = g
 
 
