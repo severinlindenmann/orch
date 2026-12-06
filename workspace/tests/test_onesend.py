@@ -874,3 +874,50 @@ def test_a_question_without_decision_first_has_no_extra_details(proj, run, conn,
     )
     (req,) = [m for m in conn.sent[n:] if m.get("kind") == "request"]
     assert "details" not in req
+
+
+def test_after_a_relay_upgrade_the_workspace_reads_serves_again_by_itself(proj, run, conn):  # noqa: F811
+    """ORCH-3266: the relay is upgraded under a connected workspace (now it serves `chat_seq` too). The next
+    inbox pull sees the new `/health` release and reads `serves` again: no `orch relay refresh` by a
+    person."""
+    release = {"line": b"ok 65 aaaa"}
+    conn.routes.insert(0, ("GET", "/health", lambda m, q, b: (200, None, release["line"])))
+    me = {"id": WS, "name": "Pilatus Workspace", "serves": ["fanout"]}
+    conn.routes.insert(0, ("GET", "/v1/whoami", lambda m, q, b: (200, me)))
+    _serve(proj, conn, run, "fanout")
+    t = 1_000_000.0
+    assert relay.notice_upgrade(proj, now=t)  # the first look ever reads serves once (no release seen yet)
+    assert onesend.serves(proj) and not onesend.serves(proj, onesend.CHAT_SEQ)
+    # the same release: within the pause nothing is asked, after it only /health
+    n = len(conn.calls)
+    assert not relay.notice_upgrade(proj, now=t + 10) and len(conn.calls) == n
+    assert not relay.notice_upgrade(proj, now=t + relay.RELEASE_LOOK_EVERY + 1)
+    assert [c[1] for c in conn.calls[n:]] == ["/health"]
+    # the relay is upgraded: the next look reads serves again
+    release["line"], me["serves"] = b"ok 66 bbbb", ["fanout", "chat_seq"]
+    assert relay.notice_upgrade(proj, now=t + 2 * relay.RELEASE_LOOK_EVERY + 2)
+    assert onesend.serves(proj, onesend.CHAT_SEQ)
+    # whoami failed: the new release is looked at again next time
+    release["line"], me["serves"] = b"ok 67 cccc", ["fanout"]
+    conn.routes.insert(0, ("GET", "/v1/whoami", lambda m, q, b: (503, {"error": "down", "message": "x"})))
+    assert not relay.notice_upgrade(proj, now=t + 3 * relay.RELEASE_LOOK_EVERY + 3)
+    assert onesend.serves(proj, onesend.CHAT_SEQ)
+    conn.routes.pop(0)
+    assert relay.notice_upgrade(proj, now=t + 4 * relay.RELEASE_LOOK_EVERY + 4)
+    assert not onesend.serves(proj, onesend.CHAT_SEQ)
+    # a relay built without a release name (`ok`): serves is still read again after SERVES_READ_EVERY
+    release["line"], me["serves"] = b"ok", ["fanout"]
+    t2 = t + 4 * relay.RELEASE_LOOK_EVERY + 4
+    assert relay.notice_upgrade(proj, now=t2 + relay.RELEASE_LOOK_EVERY + 1)  # "ok" is a new line
+    me["serves"] = ["fanout", "chat_seq"]
+    assert not relay.notice_upgrade(proj, now=t2 + 2 * relay.RELEASE_LOOK_EVERY + 2)
+    assert relay.notice_upgrade(proj, now=t2 + relay.SERVES_READ_EVERY + relay.RELEASE_LOOK_EVERY + 2)
+    assert onesend.serves(proj, onesend.CHAT_SEQ)
+
+
+def test_an_inbox_pull_notices_the_upgrade_and_a_relay_without_health_is_no_error(proj, run, conn):  # noqa: F811
+    me = {"id": WS, "name": "Pilatus Workspace", "serves": ["fanout", "chat_seq"]}
+    conn.routes.insert(0, ("GET", "/v1/whoami", lambda m, q, b: (200, me)))
+    assert not onesend.serves(proj, onesend.CHAT_SEQ)
+    assert run("relay", "inbox")[0] == 0  # the fake has no /health: still a clean pull, serves read once
+    assert onesend.serves(proj, onesend.CHAT_SEQ)

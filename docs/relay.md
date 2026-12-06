@@ -250,7 +250,8 @@ login, verify the files, configure your public origin and Caddy, and check healt
 Updates: the admin page shows the running version and a note when a newer one is published (the server looks once a
 day, without the GitHub API). The admin updates with one line on the server, `sudo /opt/orch/bin/orch-server-update relay`
 (`--check` only looks): download over HTTPS, SHA-256 compared, old program kept, restart, wait for the new version on
-`/health`, and the old program back if it does not answer. The page has no button that installs: the relay runs
+`/health`, and the old program back if it does not answer. Workspaces pick up what a new release serves by
+themselves within about five minutes (they look at `/health` on an inbox pull), with no `orch relay refresh`. The page has no button that installs: the relay runs
 without rights to its own program. Details and the first-time step for older servers:
 [INSTALL.md, Updates](../relay/deploy/INSTALL.md#updates). The same command updates publish (`orch-server-update publish`).
 Moving existing data to a new server: [MOVE.md](../relay/deploy/MOVE.md).

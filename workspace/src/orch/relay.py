@@ -150,6 +150,55 @@ def whoami(root: Path) -> dict:
     return who
 
 
+# After a relay upgrade (ORCH-3266) the workspace notices the new release by itself: at most every
+# RELEASE_LOOK_EVERY seconds an inbox pull reads the relay's `/health` line (`ok <release>`, a few bytes). A
+# new line, or no whoami for SERVES_READ_EVERY seconds (a relay built without a release name), reads `serves`
+# again through whoami. No person has to run `orch relay refresh` for the phones to get `seq` again.
+RELEASE_LOOK_EVERY = 300
+SERVES_READ_EVERY = 6 * 3600
+
+
+def _release_path(root: Path) -> Path:
+    return root / ".orch" / "run" / "relay" / "release.json"
+
+
+def notice_upgrade(root: Path, now: float | None = None) -> bool:
+    """Read `serves` again when the relay runs a new release. True when it did. Never fails the caller."""
+    now = time.time() if now is None else now
+    p = _release_path(root)
+    seen = net.read_json(p, {})
+    seen = seen if isinstance(seen, dict) else {}
+    looked, read = seen.get("looked"), seen.get("read")
+    looked = looked if isinstance(looked, (int, float)) else 0
+    read = read if isinstance(read, (int, float)) else 0
+    if 0 <= now - looked < RELEASE_LOOK_EVERY:
+        return False
+    from orch import onesend
+
+    try:
+        cfg = _cfg(root)
+        _, raw = net.call(
+            "GET", cfg["url"] + "/health", net.auth_headers(cfg), None, timeout=5, limit=256, retry=False
+        )
+    except (Refused, OSError, ValueError, KeyError):
+        raw = None
+    line = raw.decode("utf-8", "replace").strip()[:80] if isinstance(raw, bytes) else seen.get("release")
+    stale = not onesend._serves_path(root).exists() or not 0 <= now - read < SERVES_READ_EVERY
+    changed = raw is not None and line != seen.get("release")
+    keep = {"release": line, "looked": now, "read": read}
+    did = False
+    if changed or stale:
+        try:
+            whoami(root)
+            keep["read"], did = now, True
+        except (Refused, OSError, ValueError):
+            keep["release"] = seen.get("release")  # look again next time: the new release is not read yet
+    with contextlib.suppress(OSError, Refused):
+        if not onesend._linked(p, root):
+            net.write_json(p, keep)
+    return did
+
+
 def whoami_quick(root: Path) -> dict:
     """The same call with a short wait, for `orch relay status`."""
     return _api(root, "GET", "/v1/whoami", timeout=5)[1]
@@ -4125,6 +4174,8 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         contextlib.suppress(Refused, OSError),
     ):
         apply_request_answers(root)
+    with diag.span("relay.inbox.release", root=root, min_ms=diag.SLOW_MS):
+        notice_upgrade(root)  # after a relay upgrade: what it serves now (ORCH-3266)
     with diag.span("relay.inbox.phone_views", root=root, min_ms=diag.SLOW_MS):
         sync_phone_views(root)
     with (
