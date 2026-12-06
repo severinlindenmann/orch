@@ -1218,7 +1218,8 @@ def _open_steps(ticket: dict) -> list[str]:
 def check_left(ticket: dict, uncovered: list) -> dict:
     """What is left on a finished-work card (ORCH-2593 draft C): the strip above its two buttons. tone ok =
     nothing is left (Close it is the suggested button), warn = a step is open or a Done-when part has no
-    task and no step is open (Close it is suggested, the part is a note); an open step suggests Keep working."""
+    task and no step is open (Close it is suggested, the part is a note); an open step suggests Keep
+    working."""
     steps = _open_steps(ticket)
     total = sum(1 for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do"))
     parts = [_clip(str(p), 120) for p in uncovered]

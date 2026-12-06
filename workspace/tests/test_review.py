@@ -470,7 +470,7 @@ def test_plan_ready_card_shows_goal_not_included_and_steps(tk):
 
 
 def test_check_card_unmatched_part_with_all_steps_done_suggests_close(tk):
-    # ORCH-3271: all steps done with evidence, a Done-when part with no `covers` text is a note, not Keep working
+    # ORCH-3271: all steps done with evidence; a Done-when part with no `covers` text is a note
     root, tid = tk
     _in_review(root, tid)
     t = tickets.load(root, tid)
