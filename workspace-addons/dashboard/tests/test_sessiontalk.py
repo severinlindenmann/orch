@@ -343,3 +343,13 @@ def test_show_all_scrubs_a_very_long_answer_in_parts_and_shows_all(tmp_path, mon
     got = sessiontalk.turn_text(tmp_path, "t_abcdef", d["turns"][0]["id"])
     assert got["found"] and token not in got["text"] and "[hidden]" in got["text"]
     assert got["text"].endswith(lines[-1]) and "line 0 " in got["text"]
+
+
+def test_show_all_fails_closed_when_a_key_sits_at_a_cut(tmp_path, monkeypatch):
+    """A key right where a long answer is cut in parts: the whole answer is scrubbed at once (cut, never shown)."""
+    token = "ghp_" + "a1B2c3D4e5" * 4
+    head = "w " * ((sessiontalk.SHOW_PART - 30) // 2)
+    long = head + "key\n" + token + "\n" + "tail " * 8000
+    d = _steps_session(tmp_path, monkeypatch, [_say(long, uid="abc-3")])
+    got = sessiontalk.turn_text(tmp_path, "t_abcdef", d["turns"][0]["id"])
+    assert got["found"] and token not in got["text"] and token[:12] not in got["text"]

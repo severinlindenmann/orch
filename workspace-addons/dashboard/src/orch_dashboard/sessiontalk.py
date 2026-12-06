@@ -20,6 +20,7 @@ land on a shared screen or in a screenshot (R5.2).
 
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 
 TURNS = 60  # turns returned, the newest
@@ -28,6 +29,7 @@ STEPS = 50  # steps shown per answer (failed and running ones first kept); the r
 RESULTS = 12  # results shown per answer
 LINE = 400  # characters of one shown output line
 SHOW_PART = 16000  # characters scrubbed at once for Show all (below the scrub's own limit)
+CUT_NEAR = 512  # characters on each side of such a cut that must hold nothing to hide
 CMD = 4000  # characters of a shown command
 _CACHE: dict[tuple, dict] = {}
 _CACHE_MAX = 32
@@ -271,13 +273,30 @@ def turn_text(root: Path, tid: str, turn: str) -> dict:
     hit = next((x for x in h["items"] if x["t"] == "turn" and x.get("id") == turn), None)
     if hit is None or hide is None:
         return {"found": False, "text": ""}
-    # the scrub looks at about 20 000 characters of one text: a long answer is scrubbed in parts cut at a line
-    # end (else at white space; never inside a key), so Show all shows all of it
-    text, parts = hit["text"], []
-    while text:
-        n = len(text)
-        if n > SHOW_PART:
-            n = text.rfind("\n", 0, SHOW_PART) + 1 or text.rfind(" ", 0, SHOW_PART) + 1 or SHOW_PART
-        parts.append(_safe(text[:n], hide))
-        text = text[n:]
-    return {"found": True, "text": "".join(parts)}
+    return {"found": True, "text": _safe_long(hit["text"], hide)}
+
+
+def _safe_long(text: str, hide) -> str:
+    """A long answer with secrets hidden, all of it: the scrub looks at about 20 000 characters of one text, so it
+    runs on parts cut at a line end (else at white space). Fail closed: when there is no such cut, or the text
+    around a cut holds anything the scrub hides (a key or a label and its value across the cut), the whole
+    answer is scrubbed at once as before (cut where the scrub stops). Stored values are hidden on the whole
+    text before and after."""
+    try:
+        whole = hide.hide_text(text)
+        cuts, at = [], 0
+        while len(whole) - at > SHOW_PART:
+            end = at + SHOW_PART
+            n = whole.rfind("\n", at, end) + 1 or whole.rfind(" ", at, end) + 1
+            if n <= at:
+                return _safe(text, hide)
+            cuts.append(n)
+            at = n
+        for n in cuts:
+            near = whole[max(0, n - CUT_NEAR) : n + CUT_NEAR]
+            if _safe(near, hide) != near:
+                return _safe(text, hide)
+        bounds = [0, *cuts, len(whole)]
+        return hide.hide_text("".join(_safe(whole[x:y], hide) for x, y in itertools.pairwise(bounds)))
+    except Exception:  # noqa: BLE001 - never a pass
+        return "[hidden]"
