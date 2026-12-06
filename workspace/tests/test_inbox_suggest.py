@@ -150,8 +150,15 @@ def test_an_unusable_answer_is_counted_and_tried_again(proj, two, model):
     model.answers.append('{"type": "result", "is_error": true, "result": "overloaded"}')
     res = inbox_suggest.run(proj)
     assert res["failed"] == 1 and "guess" not in _row(proj, "m_sugg000000000013")
+    assert inbox_suggest.spent_today(proj)["items"] == 1, "a failed call is counted and saved"
+    assert inbox_suggest.run(proj)["guessed"] == [] and len(model.calls) == 1, "not again today"
+    spend = proj / ".orch" / "inbox" / "sorted" / "spend.json"
+    d = json.loads(spend.read_text(encoding="utf-8"))
+    spend.write_text(json.dumps({**d, "day": "2026-01-01"}), encoding="utf-8")  # the next day
     model.answers.append(_recorded("csv-match.json", two["keys"]))
     assert inbox_suggest.run(proj)["by_model"] == 1
+    spend.write_text("{broken", encoding="utf-8")
+    assert inbox_suggest.spent_today(proj)["items"] >= inbox_suggest.CAP_ITEMS, "a broken count fails closed"
 
 
 # ---- program first: no model call when it already knows ---------------------------------------------

@@ -21,7 +21,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import procs, tickets
+from orch import history, procs, tickets
 from orch.text import clean_untrusted
 
 SCHEMA = "orch.sorted/1"
@@ -276,9 +276,7 @@ def _guess_of(lines: list[dict]) -> dict | None:
         out["cost_usd"] = g["cost_usd"]
     after = [e for e in lines if e["at"] >= g["at"] and e is not g]
     marks = [e for e in after if e.get("decision") == "mark" and isinstance(e.get("right"), bool)]
-    moved = [
-        e for e in after if e.get("decision") not in GUESS_LINES and str(e.get("by", "")).startswith("human:")
-    ]
+    moved = [e for e in after if e.get("decision") not in GUESS_LINES and history.is_person_line(e)]
     if marks:
         out["right"] = marks[-1]["right"]
         out["checked_by"] = marks[-1].get("by", "")

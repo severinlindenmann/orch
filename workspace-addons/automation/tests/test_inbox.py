@@ -340,3 +340,15 @@ def test_workspace_text_whose_helper_cannot_start_is_recorded_once(ws):
     n = len(runs_started(ws))
     Scheduler(ws).tick(T(9))
     assert len(runs_started(ws)) == n, "never tried again and again"
+
+
+def test_each_inbox_pass_asks_core_for_a_few_guesses(ws):
+    """ORCH-3059: core guesses tickets for items it could not place (suggest only); the loop only asks."""
+    relay_on(ws, [])
+    Scheduler(ws).tick(T(8))
+    assert ["chat", "sort", "--max", str(loop.SORT_PER_PASS)] in names(ws)
+
+
+def test_no_relay_no_guess_pass(ws):
+    Scheduler(ws).tick(T(8))
+    assert not any(a[:2] == ["chat", "sort"] for a in names(ws))

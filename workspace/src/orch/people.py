@@ -580,6 +580,18 @@ def _device(doc: dict, phone: str) -> dict | None:
     return None
 
 
+def owner_phone(doc: dict | None, phone: str) -> bool:
+    """ORCH-3059: the phone is the owner's own: no people list (one person), or the list ties this phone,
+    not cut off, to the owner."""
+    if doc is None:
+        return True
+    d = _device(doc, phone)
+    if d is None or d.get("cut_at") or not d.get("person"):
+        return False
+    p = _person_by_id(doc, d["person"])
+    return bool(p and p.get("owner") is True and not p.get("removed_at"))
+
+
 def _person_by_id(doc: dict, pid: str) -> dict | None:
     return next((p for p in doc.get("people") or [] if p["id"] == pid), None)
 

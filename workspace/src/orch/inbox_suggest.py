@@ -30,7 +30,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from orch import adapters, config, inbox_sorted, procs, tickets
+from orch import adapters, config, inbox_sorted, net, procs, tickets
 from orch.errors import Refused
 
 UNPLACED = ("new", "chat")  # the program found no ticket of the sender's: only these get a guess
@@ -77,19 +77,47 @@ def waiting(root: Path, rows: list[dict] | None = None) -> list[dict]:
     return sorted(out, key=lambda e: (e["came_at"], e["id"]))
 
 
-def spent_today(rows: list[dict]) -> dict:
-    """Model guesses made today: {items, usd, per_sender}. Program guesses cost nothing: not counted."""
+def _spend_file(root: Path) -> Path:
+    return root.joinpath(".orch", *inbox_sorted.DIR, "spend.json")
+
+
+def spent_today(root: Path) -> dict:
+    """Every model call made today, usable answer or not: {day, items, usd, per_sender, failed (item ids that
+    gave no usable answer today: tried again tomorrow)}. Program guesses cost nothing and are not counted.
+    One small file (yesterday's numbers are simply replaced); a broken file counts as the cap reached."""
     day = _today()
-    out: dict = {"items": 0, "usd": 0.0, "per_sender": {}}
-    for e in rows:
-        g = e.get("guess") or {}
-        if not g or g.get("by") == "orch" or str(g.get("at", ""))[:10] != day:
-            continue
-        out["items"] += 1
-        out["usd"] += float(g.get("cost_usd") or 0.0)
-        frm = str(e.get("from", ""))
-        out["per_sender"][frm] = out["per_sender"].get(frm, 0) + 1
-    return out
+    blank: dict = {"day": day, "items": 0, "usd": 0.0, "per_sender": {}, "failed": []}
+    p = _spend_file(root)
+    if not p.exists():
+        return blank
+    d = net.read_json(p, None)
+    if not isinstance(d, dict):
+        return {**blank, "items": CAP_ITEMS}  # fail closed: a damaged count never lets more calls through
+    if d.get("day") != day:
+        return blank
+    try:
+        return {
+            "day": day,
+            "items": int(d.get("items") or 0),
+            "usd": float(d.get("usd") or 0.0),
+            "per_sender": {str(k): int(v) for k, v in (d.get("per_sender") or {}).items()},
+            "failed": [str(x) for x in d.get("failed") or []][:1000],
+        }
+    except (TypeError, ValueError, AttributeError):
+        return {**blank, "items": CAP_ITEMS}
+
+
+def _count_call(root: Path, spent: dict, frm: str, cost: float | None, failed_id: str | None) -> None:
+    """Add one model call to today's count and save it at once (under the sort lock), before its answer is
+    used: a crash or a bad answer never makes a call free."""
+    spent["items"] += 1
+    spent["usd"] += cost or 0.0
+    spent["per_sender"][frm] = spent["per_sender"].get(frm, 0) + 1
+    if failed_id:
+        spent["failed"].append(failed_id)
+    p = _spend_file(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    net.write_atomic(p, json.dumps(spent, indent=1).encode("utf-8"))
 
 
 # ------------------------------------------------------------------ which tickets a sender may reach
@@ -103,13 +131,7 @@ def _owner_phone(root: Path, phone: str) -> bool:
         doc = people.load(root)
     except people.Broken:
         return False  # fail closed: a damaged list lets no phone in
-    if doc is None:
-        return True
-    d = next((x for x in doc.get("devices") or [] if isinstance(x, dict) and x.get("id") == phone), None)
-    if d is None or d.get("cut_at") or not d.get("person"):
-        return False
-    p = next((x for x in doc.get("people") or [] if x.get("id") == d["person"]), None)
-    return bool(p and p.get("owner") is True and not p.get("removed_at"))
+    return people.owner_phone(doc, phone)
 
 
 def _linked_ids(root: Path, frm: str) -> set[str]:
@@ -238,7 +260,7 @@ def _run(argv: list[str]) -> str:
             check=False,
         )
     if res.returncode != 0:
-        raise Refused(f"The guess did not run (exit {res.returncode}). Check the AI tool: orch agents test")
+        raise Refused(f"The guess did not run (exit {res.returncode}). See what is wrong: orch doctor")
     return res.stdout[:ANSWER_MAX]
 
 
@@ -280,7 +302,7 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
         if not got:
             raise Refused("Another guess pass is running. Try again in a minute: orch chat sort")
         rows = inbox_sorted.items(root)
-        spent = spent_today(rows)
+        spent = spent_today(root)
         todo = waiting(root, rows)
         for item in todo:
             if len(res["guessed"]) + res["failed"] >= limit:
@@ -302,17 +324,17 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
             if spent["per_sender"].get(frm, 0) >= PER_SENDER:
                 res["capped"] = res["capped"] or "sender"
                 continue
+            if item["id"] in spent["failed"]:
+                continue  # no usable answer today already: tried again tomorrow, not every pass
             short = shortlist(item, cands)
             try:
                 answer, cost = ask(root, prompt(item, short))
             except subprocess.TimeoutExpired:
                 answer, cost = "", None
-            spent["items"] += 1
-            spent["usd"] += cost or 0.0
-            spent["per_sender"][frm] = spent["per_sender"].get(frm, 0) + 1
             got_guess = parse(answer, short)
+            _count_call(root, spent, frm, cost, None if got_guess else item["id"])
             if got_guess is None:
-                res["failed"] += 1  # counted against the cap; tried again next pass, never more than the cap
+                res["failed"] += 1
                 continue
             t, score, why = got_guess
             if inbox_sorted.guess(root, item, t, score, why, by="model", cost_usd=cost):
@@ -342,7 +364,7 @@ def text(res: dict) -> str:
     head = f"Guessed {len(res['guessed'])} item{'s' if len(res['guessed']) != 1 else ''}"
     head += f" ({res['by_program']} by the rules, {res['by_model']} by the model); nothing moved."
     if res["failed"]:
-        head += f" {res['failed']} gave no usable answer and are tried again later."
+        head += f" {res['failed']} gave no usable answer and are tried again tomorrow."
     if res["capped"] == "day":
         cap = f"{CAP_ITEMS} items or {CAP_USD:.2f} dollars"
         head += f" Today's limit ({cap}) is used: the rest wait for tomorrow."

@@ -71,6 +71,7 @@ PERSON_OK = {
     ): "wire conversion v1 -> orch.msg/2 of an answer item (message-standard §12.8), not a ticket",
     ("workspace/src/orch/people.py", "remove_from"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/people.py", "who_sent"): "a device record of the people list, not a ticket",
+    ("workspace/src/orch/people.py", "owner_phone"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/people.py", "phones_view"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/people.py", "answer_still_ok"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/people.py", "phones_of_writer"): "a device record of the people list, not a ticket",
