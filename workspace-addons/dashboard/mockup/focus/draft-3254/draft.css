@@ -8,7 +8,7 @@ body.draft-3254 .d-frame{display:flex;flex-direction:column;height:calc(100dvh -
 body.draft-3254 .d-frame>.live-panel{flex:1 1 0;min-height:0;border-top:1px solid var(--border-strong)}
 body.draft-3254 .live-pane{flex:1 1 0}
 body.draft-3254 .d-body{display:flex;flex:1 1 0;flex-direction:column;min-height:0}
-body.draft-3254 .d-scroll{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:var(--s3) var(--s4)}
+body.draft-3254 .d-scroll{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:var(--s3) var(--s4) var(--s7);scroll-padding-bottom:var(--s7)}
 body.draft-3254 .d-col{display:flex;flex-direction:column;gap:var(--s3);max-width:880px;margin:0 auto}
 body.draft-3254 .live-chat-msg{max-width:min(100%,760px)}
 body.draft-3254 .live-chat-msg[data-w=h]{width:100%}
@@ -77,6 +77,14 @@ body.draft-3254 .d-waits .d-dia{color:var(--needs-you)}
 body.draft-3254 .d-compose{display:flex;gap:var(--s2);align-items:flex-end;margin:0 auto;width:100%;max-width:880px}
 body.draft-3254 .d-compose textarea{flex:1;min-width:0;min-height:var(--s7);resize:none}
 
+/* results strip, file names, folded command, hint */
+body.draft-3254 .d-results .result-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
+body.draft-3254 .d-results .result-head{align-items:flex-start}
+body.draft-3254 .d-strip{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2)}
+body.draft-3254 .d-strip .chip-btn{display:inline-flex;gap:var(--s1);align-items:center;text-decoration:none}
+body.draft-3254 .d-cmd>summary{display:flex;align-items:center;min-height:32px;cursor:pointer;color:var(--text-muted);font-size:var(--fs-meta)}
+body.draft-3254 .d-hint{color:var(--text-muted)}
+
 /* B: chat + results side */
 body.draft-3254 .d-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(380px,44%);flex:1 1 0;min-height:0}
 body.draft-3254 .d-split>.d-chatcol{display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -102,7 +110,7 @@ body.draft-3254 .d-manage{display:grid;gap:var(--s3);max-width:880px;margin:0 au
 body.draft-3254 .d-manage h2{margin:0}
 body.draft-3254 .d-manage td code{font-size:var(--fs-meta);white-space:pre-wrap}
 body.draft-3254 .d-term{flex:1;min-height:0;margin:var(--s3) var(--s4);font-family:var(--font-mono);font-size:var(--fs-meta);line-height:18px;white-space:pre-wrap}
-body.draft-3254 .d-sheet code{display:block;padding:var(--s2) var(--s3);border-radius:var(--r1);background:var(--sidebar)}
+body.draft-3254 .d-sheet code{display:block;white-space:pre-wrap;overflow-wrap:anywhere;padding:var(--s2) var(--s3);border-radius:var(--r1);background:var(--sidebar)}
 body.draft-3254 .d-sheet dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--s2) var(--s3);margin:var(--s3) 0}
 body.draft-3254 .d-sheet dt{color:var(--text-muted)}
 body.draft-3254 .d-sheet dd{margin:0;overflow-wrap:anywhere}
@@ -123,15 +131,14 @@ body.draft-3254 .d-sheet dd{margin:0;overflow-wrap:anywhere}
   body.draft-3254 .btn,body.draft-3254 .segmented .btn,body.draft-3254 .live-view .btn{min-height:var(--touch)}
   body.draft-3254 .btn.icon{min-width:var(--touch)}
   body.draft-3254 .d-hide-narrow{display:none}
-  body.draft-3254 .d-scroll{padding:var(--s3)}
+  body.draft-3254 .d-scroll{padding:var(--s3) var(--s3) var(--s7)}
   body.draft-3254 .d-foot{padding:var(--s2) var(--s3) var(--s3)}
   body.draft-3254 .d-acts>.btn{flex:1 1 auto}
   body.draft-3254 .d-turn{padding:var(--s3)}
   body.draft-3254 .d-top{font-size:var(--fs-meta)}
-  body.draft-3254 .d-waits{flex-wrap:nowrap}
+  body.draft-3254 .d-waits{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
   body.draft-3254 .d-waits>strong{flex:none}
-  body.draft-3254 .d-waits .chip-btn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  body.draft-3254 .d-waits .chip-btn~.chip-btn{display:none}
+  body.draft-3254 .d-waits .chip-btn{flex:none;white-space:nowrap}
   body.draft-3254 .d-waits .chip-btn{min-height:var(--touch)}
   body.draft-3254 .d-job-f{justify-content:flex-start}
   body.draft-3254 .d-results .result-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -142,3 +149,5 @@ body.draft-3254 .d-sheet dd{margin:0;overflow-wrap:anywhere}
   body.draft-3254 .d-manage td{height:auto;border:0;padding:var(--s1) var(--s3)}
   body.draft-3254 .d-manage .table-wrap td,body.draft-3254 .d-manage .table-wrap td code{white-space:pre-wrap;overflow-wrap:anywhere}
 }
+
+body.draft-3254 .d-cmd[open]{display:grid;gap:var(--s2)}

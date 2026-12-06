@@ -50,6 +50,7 @@ After a pull request into main of the travel site is merged.
 ## Do not
 - Deploy a branch that is not main.
 - Skip the health check.`;
+  const TILE = 'Use after a pull request is merged on travel.\n\nRuns tools/deploy-travel.sh and checks the live page.';
   const S = {
     ws: 'Personal', key: 'PER-29', title: 'travel.severin.io updates itself from main',
     pr: {type: 'pr', name: '#32 Deploy rules', title: 'Deploy rules', status: 'merged', href: 'https://github.com/severinlindenmann/travel/pull/32', meta: 'severinlindenmann/travel · merged 5 Dec',
@@ -128,7 +129,7 @@ After a pull request into main of the travel site is merged.
   function results(o = {}) {
     const all = [S.pics[0], S.pics[1], S.file];
     return h('div', {className: 'd-results' + (o.compact ? ' compact' : ''), role: 'group', 'aria-label': 'Results'},
-      h('div', {className: 'result-grid'}, card(S.pr), card(S.pics[0], all, 0), card(S.pics[1], all, 1), card(S.file, all, 2)),
+      h('div', {className: 'result-grid'}, card(S.pr), card(S.pics[0], all, 0), card(S.pics[1], all, 1), card({...S.file, text: TILE}, all, 2)),
       h('div', {className: 'd-links'}, linkRow(S.publish), linkRow(S.live)));
   }
 
@@ -143,28 +144,29 @@ After a pull request into main of the travel site is merged.
         s.allowed ? h('span', {className: 'chip active d-allowed'}, ic('check', 12), 'Always allowed here') : null,
         s.allowed ? h('button', {type: 'button', className: 'btn ghost xs', onclick: () => showManage()}, 'Manage') : null,
         h('span', {className: 'grow'}),
-        s.state === 'done' ? h('span', {className: 'pill done'}, 'Done') : s.state === 'skipped' ? h('span', {className: 'meta'}, 'Not now') : s.state === 'failed' ? h('span', {className: 'pill failed'}, 'Failed') : null);
+        r.dry && s.state === 'waiting' ? h('button', {type: 'button', className: 'btn ghost sm', onclick: () => run(r, {dry: true})}, 'Try without publishing') : null,
+        s.state === 'done' ? h('span', {className: 'pill done'}, 'Done') : s.state === 'skipped' ? h('span', {className: 'meta'}, 'Not now') : s.state === 'failed' ? h('span', {className: 'pill failed'}, 'Did not work') : null);
       box.append(head);
       if (s.state === 'skipped') { box.append(h('div', {className: 'd-acts'}, h('span', {className: 'meta'}, 'Left for later. It stays in the ticket.'), h('button', {type: 'button', className: 'btn ghost sm', onclick: () => set(r, 'waiting')}, 'Show again'))); return; }
       const body = h('div', {className: 'd-req-body', style: 'display:grid;gap:var(--s2)'});
-      body.append(h('p', {}, r.why));
-      body.append(h('div', {className: 'live-cmd'}, h('code', {}, r.cmd), h('button', {type: 'button', className: 'btn ghost sm', 'aria-label': 'Copy the command', onclick: () => copy(r.cmd, 'Command copied')}, ic('copy', 14), h('span', {className: 'd-hide-narrow'}, 'Copy'))));
+      const why = h('p', {}, r.why);
+      if (!(o.fold && s.state !== 'running')) body.append(why);
+      const cmdBox = h('div', {className: 'live-cmd'}, h('code', {}, r.cmd), h('button', {type: 'button', className: 'btn ghost sm', 'aria-label': 'Copy the command', onclick: () => copy(r.cmd, 'Command copied')}, ic('copy', 14), h('span', {className: 'd-hide-narrow'}, 'Copy')));
+      body.append(o.fold && s.state !== 'running' ? h('details', {className: 'd-cmd'}, h('summary', {}, 'Show command'), why, cmdBox) : cmdBox);
       const acts = h('div', {className: 'd-acts'});
       if (s.state === 'waiting' || s.state === 'tried') {
         if (r.helper) acts.append(h('button', {type: 'button', className: 'btn primary', 'data-act': 'helper', onclick: () => helperDoes(r)}, 'Do it for me'), h('button', {type: 'button', className: 'btn ghost', onclick: () => set(r, 'skipped')}, 'Not now'));
         else {
           acts.append(h('button', {type: 'button', className: 'btn primary', 'data-act': 'run', onclick: () => run(r)}, ic('play', 14), s.allowed ? 'Run' : 'Run once'));
-          if (!s.allowed) acts.append(h('button', {type: 'button', className: 'btn outline', 'data-act': 'allow', onclick: () => allowSheet(r)}, 'Always allow here'));
+          if (!s.allowed) acts.append(h('button', {type: 'button', className: 'btn outline', 'data-act': 'allow', title: 'Helpers may then run it any time here', onclick: () => allowSheet(r)}, 'Always allow here'));
           if (o.helperToo) acts.append(h('button', {type: 'button', className: 'btn outline', onclick: () => run(r, {byHelper: true})}, 'Do it for me'));
           acts.append(h('button', {type: 'button', className: 'btn ghost', onclick: () => set(r, 'skipped')}, 'Not now'));
-          if (r.dry && s.state !== 'tried') acts.append(h('span', {className: 'grow'}), h('button', {type: 'button', className: 'btn ghost sm', onclick: () => run(r, {dry: true})}, 'Try without publishing'));
         }
       } else if (s.state === 'failed' || s.state === 'stopped') {
         acts.append(h('button', {type: 'button', className: 'btn primary', onclick: () => run(r)}, 'Run again'), h('button', {type: 'button', className: 'btn outline', onclick: () => askHelper(r)}, 'Ask the helper to look'));
-      } else if (s.state === 'done') {
-        acts.append(h('span', {className: 'meta'}, (r.helper ? 'Done by the helper' : 'Ran by you') + ' · ' + (s.at || '')));
       }
       if (acts.childElementCount) body.append(acts);
+      if (!r.helper && !s.allowed && (s.state === 'waiting' || s.state === 'tried') && !o.fold) body.append(h('p', {className: 'meta d-hint'}, 'Always allow here: helpers may then run it any time here.'));
       if (s.job) body.append(s.job);
       box.append(body);
     };
@@ -210,7 +212,7 @@ After a pull request into main of the travel site is merged.
       j.pre.append(h('span', {className: good ? 'd-good' : 'd-bad'}, (code === 130 ? 'stopped by you' : 'exit ' + code) + '\n'));
       j.pre.scrollTop = j.pre.scrollHeight;
       j.pill.className = 'pill ' + (good ? 'done' : 'failed');
-      j.pill.textContent = code === 130 ? 'Stopped' : good ? 'Done · exit 0' : 'Failed · exit ' + code;
+      j.pill.textContent = code === 130 ? 'Stopped' : good ? 'Worked · ' + Math.max(1, Math.round((Date.now() - t0) / 1000)) + ' s' : 'Did not work';
       j.el.dataset.state = code === 130 ? 'stopped' : good ? 'done' : 'failed';
       ran++; s.at = clock();
       if (o.dry) { s.state = 'tried'; redrawReq(r); changed(r, 'tried'); requestAnimationFrame(() => { j.pre.scrollTop = j.pre.scrollHeight; }); return; }
@@ -323,7 +325,7 @@ After a pull request into main of the travel site is merged.
     el.querySelector('[data-act]')?.focus({preventScroll: true});
   }
   const open = () => REQ.filter(r => ['waiting', 'tried', 'failed', 'stopped'].includes(st[r.id].state));
-  const ranLine = (r, state, o) => ev((o.byHelper ? 'Ran by the helper after your yes: ' : 'Ran by you: ') + r.cmd.split('\n')[0] + (r.id === 'nightly' ? ' (+1)' : '') + ' → ' + (state === 'done' ? 'done' : state === 'stopped' ? 'stopped' : 'failed, exit 1'), st[r.id].at, {cls: 'd-ran' + (state === 'done' ? '' : ' bad'), mark: state === 'done' ? '▸' : '!'});
+  const ranLine = (r, state, o) => ev((o.byHelper ? 'Ran by the helper after your yes: ' : 'Ran by you: ') + r.cmd.split('\n')[0] + (r.id === 'nightly' ? ' (+1)' : '') + ' → ' + (state === 'done' ? 'worked' : state === 'stopped' ? 'stopped' : 'did not work'), st[r.id].at, {cls: 'd-ran' + (state === 'done' ? '' : ' bad'), mark: state === 'done' ? '▸' : '!'});
   function reply(r, state) {
     if (r.id === 'deploy' && state === 'done') return msg('h', 'Helper', st[r.id].at, h('p', {}, 'The first deploy worked. travel.severin.io serves app.js?v=4084694a and the health check is ok. I looked at the live page; it shows the new version.'), h('p', {}, 'Left for you: the nightly check and the skill.'));
     if (r.id === 'deploy' && state === 'failed') return msg('h', 'Helper', st[r.id].at, h('p', {}, 'The upload went through, but the site answered 502 afterwards. The old version is still live, nothing is broken for visitors.'), h('p', {}, 'Do you want me to read the server log and find out why?'));
@@ -331,6 +333,27 @@ After a pull request into main of the travel site is merged.
     if (r.id === 'nightly' && state === 'done') return msg('h', 'Helper', st[r.id].at, h('p', {}, 'The nightly check is set: every day at 03:00. The first run is tomorrow; its result lands here.'));
     if (r.id === 'skill') return msg('h', 'Helper', st[r.id].at, h('p', {}, 'The deploy skill is on. The next helper who merges a pull request on the travel site deploys right away.'));
     return null;
+  }
+
+  // the sticky line above the message box: A shows every step as a chip, C shows only the next one
+  function waitsLine(next) {
+    const waits = h('div', {className: 'd-waits', role: 'status'});
+    const draw = () => {
+      const left = open();
+      const chip = (r, label) => h('button', {type: 'button', className: 'chip-btn', title: 'Jump to this step', 'aria-label': 'Go to: ' + r.short, onclick: () => jump('req-' + r.id)}, label);
+      waits.replaceChildren(...(left.length ? [h('span', {className: 'd-dia', 'aria-hidden': 'true'}, '◆'), h('strong', {}, left.length + (left.length === 1 ? ' thing' : ' things') + ' for you'),
+        ...(next ? [chip(left[0], 'Next: ' + left[0].short + ' ↓')] : left.map(r => chip(r, 'Go to: ' + r.short + ' ↓')))]
+        : [h('span', {className: 'meta'}, '✓ Nothing waits on you')]));
+    };
+    listeners.push(draw); draw();
+    return waits;
+  }
+  // a compact strip of the result links, shown by the helper itself
+  function strip(extra) {
+    const all = [S.pics[0], S.pics[1], S.file];
+    const a = (item, label, icon) => h('a', {className: 'chip-btn', href: item.href, target: '_blank', rel: 'noopener'}, ic(icon, 14), label);
+    const pic = (i, label) => h('button', {type: 'button', className: 'chip-btn', onclick: () => openBig(all, i)}, ic('image', 14), label);
+    return h('div', {className: 'd-strip', role: 'group', 'aria-label': 'Results'}, a(S.pr, '#32 merged', 'link'), a(S.publish, 'Preview', 'link'), a(S.live, 'Live page', 'link'), pic(0, 'Picture 1280'), pic(1, 'Picture 390'), ...(extra || []));
   }
 
   // ---------- the three layouts ----------
@@ -355,14 +378,7 @@ After a pull request into main of the travel site is merged.
       msg('y', 'You', '09:27', h('p', {}, 'what steps')),
       msg('h', 'Helper', '09:28', h('p', {}, 'Here they are. Merging #32 is already done.')),
       ...REQ.map(r => request(r)));
-    const waits = h('div', {className: 'd-waits', role: 'status'});
-    const drawWaits = () => {
-      const left = open();
-      waits.replaceChildren(...(left.length ? [h('span', {className: 'd-dia', 'aria-hidden': 'true'}, '◆'), h('strong', {}, left.length + (left.length === 1 ? ' thing' : ' things') + ' for you'),
-        ...left.map(r => h('button', {type: 'button', className: 'chip-btn', onclick: () => jump('req-' + r.id)}, r.short))]
-        : [h('span', {className: 'meta'}, '✓ Nothing waits on you')]));
-    };
-    listeners.push(drawWaits); drawWaits();
+    const waits = waitsLine(false);
     layout.say = node => { log.append(node); node.scrollIntoView({block: 'nearest'}); };
     // the answer follows the step where Run was pressed, so the result sits next to its card
     layout.after = (r, state, o) => {
@@ -372,7 +388,7 @@ After a pull request into main of the travel site is merged.
       at.after(line); if (m) line.after(m);
       setTimeout(() => (m || line).scrollIntoView({block: 'nearest', behavior: 'smooth'}), 50);
     };
-    document.body.append(topBar('Conversation first', 'Everything shows in the chat where it happened. The line above the message box says what waits on you.'),
+    document.body.append(topBar('Conversation first', 'Everything in the chat, where it happened.'),
       frame(h('div', {className: 'd-body'}, scroll, h('div', {className: 'd-foot'}, waits, composer()))));
     setTimeout(() => { const a = $('.d-act', log); scroll.scrollTop = a ? scroll.scrollTop + a.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 8 : scroll.scrollHeight; }, 0);
   }
@@ -381,11 +397,11 @@ After a pull request into main of the travel site is merged.
     const log = h('div', {className: 'd-col', role: 'log', 'aria-label': 'Chat with the helper'});
     const chatScroll = h('div', {className: 'd-scroll'}, log);
     const toSide = () => { split.dataset.tab = 'side'; tabs.querySelectorAll('.btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === 'side'))); };
-    log.append(...scene({events: true, answer1: [h('p', {}, 'Pull request #32 is merged, the preview is shared and the live page answers. The links and pictures are under Results.')]}),
+    log.append(...scene({events: true, answer1: [h('p', {}, 'Pull request #32 is merged, the preview is shared and the live page answers.'), strip()]}),
       msg('y', 'You', '09:27', h('p', {}, 'what steps')),
       msg('h', 'Helper', '09:28', h('p', {}, 'Three steps wait for you under For you. Merging #32 is already done.'), h('p', {}, h('button', {type: 'button', className: 'btn outline sm d-show-side', onclick: () => { toSide(); jump('req-deploy'); }}, 'Show the 3 steps'))));
     const count = h('span', {className: 'd-count', 'aria-label': '3 for you'}, '3');
-    const fy = h('section', {'aria-labelledby': 'fy-h'}, h('h3', {id: 'fy-h'}, 'For you', count), ...REQ.map(r => request(r)));
+    const fy = h('section', {'aria-labelledby': 'fy-h'}, h('h3', {id: 'fy-h'}, 'For you', count), ...REQ.map(r => request(r, {fold: r.id !== 'deploy'})));
     const side = h('aside', {className: 'd-side', 'aria-label': 'For you, results and what ran'}, fy,
       h('section', {'aria-labelledby': 'rs-h'}, h('h3', {id: 'rs-h'}, 'Results'), results({compact: true})),
       h('section', {'aria-labelledby': 'wr-h'}, h('h3', {id: 'wr-h'}, 'What ran'), activity(false)));
@@ -398,7 +414,7 @@ After a pull request into main of the travel site is merged.
     layout.say = node => { log.append(node); node.scrollIntoView({block: 'nearest'}); };
     layout.after = (r, state, o) => { log.append(ranLine(r, state, o)); const m = reply(r, state); if (m) log.append(m); chatScroll.scrollTop = chatScroll.scrollHeight; };
     if (params.get('tab') === 'side') toSide();
-    document.body.append(topBar('Chat + results side', 'The chat stays words. The column on the right (in place of the plain terminal) holds For you, Results and What ran.'),
+    document.body.append(topBar('Chat + results side', 'Chat with a results column.'),
       frame(h('div', {className: 'd-body'}, tabs, split)));
     setTimeout(() => { chatScroll.scrollTop = chatScroll.scrollHeight; }, 0);
   }
@@ -412,8 +428,8 @@ After a pull request into main of the travel site is merged.
     const turn = h('article', {className: 'd-turn', 'aria-labelledby': 'turn-h'},
       h('header', {}, h('h3', {id: 'turn-h'}, 'Your turn'), h('span', {className: 'meta'}, 'Helper · 09:25 · ' + S.key)),
       h('p', {style: 'margin:0'}, 'Pull request #32 is merged and the live page answers. Three steps are left for you.'),
-      h('section', {'aria-label': 'Done'}, h('h4', {}, ic('check', 14), 'Done'), results({compact: true})),
-      h('section', {'aria-label': 'For you'}, h('h4', {}, 'For you'), h('ol', {className: 'd-steps'}, ...REQ.map((r, i) => h('li', {}, request(r, {n: i + 1, helperToo: true}))))),
+      h('section', {'aria-label': 'For you'}, h('h4', {}, 'For you'), h('ol', {className: 'd-steps'}, ...REQ.map((r, i) => h('li', {}, request(r, {n: i + 1, helperToo: true, fold: r.id !== 'deploy'}))))),
+      h('section', {'aria-label': 'Done'}, h('h4', {}, ic('check', 14), 'Done'), strip([h('button', {type: 'button', className: 'chip-btn', onclick: () => openBig([S.pics[0], S.pics[1], S.file], 2)}, ic('note', 14), 'Skill draft')])),
       activity(false),
       h('details', {className: 'd-details'}, h('summary', {}, 'Details: what the helper wrote'), longText));
     log.append(ev('Helper started on ' + S.key, '09:02', {mark: '•'}),
@@ -434,8 +450,8 @@ After a pull request into main of the travel site is merged.
       log.append(small);
       setTimeout(() => small.scrollIntoView({block: 'nearest', behavior: 'smooth'}), 50);
     };
-    document.body.append(topBar('Your turn card', 'Each helper answer ends in one card: Done, For you (numbered steps), What ran, Details.'),
-      frame(h('div', {className: 'd-body'}, scroll, h('div', {className: 'd-foot'}, composer()))));
+    document.body.append(topBar('Your turn card', 'One card per helper answer.'),
+      frame(h('div', {className: 'd-body'}, scroll, h('div', {className: 'd-foot'}, waitsLine(true), composer()))));
   }
 
   const top = $('[data-draft-bar]');
