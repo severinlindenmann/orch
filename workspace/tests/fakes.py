@@ -71,7 +71,13 @@ class Fake:
 def add_profile(f: Fake, extra: dict) -> None:
     """GET /v1/whoami and PATCH /v1/me over one shared profile (description, tags)."""
     f.me = {"id": WS, "name": "Pilatus Workspace", "description": "d", "tags": [], "pending": None, **extra}
-    f.route("GET", "/v1/whoami", lambda m, q, b: (200, f.me))
+
+    def whoami(m, q, b):  # like the real relay: whoami names the same `serves` as the refresh snapshot
+        snap = getattr(f, "snapshot", None)
+        has = isinstance(snap, dict) and "serves" in snap
+        return 200, {**f.me, "serves": snap["serves"]} if has else f.me
+
+    f.route("GET", "/v1/whoami", whoami)
 
     def patch_me(m, q, body):
         req = json.loads(body)

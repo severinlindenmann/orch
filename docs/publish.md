@@ -31,6 +31,17 @@ $ orch publish list  # server
 The link lasts 7 days unless you say `--days N` (up to 90) or `--permanent`. Put the link on the ticket so people find it:
 `orch ref add <id> "<link>" --title "<what it is>"`. A folder with an `index.html` opens as a website.
 
+## Check before sharing
+
+Run `orch publish check <path>` to run the upload secret check locally, without connecting or uploading.
+A folder with `app.toml` is checked as an app; another folder is checked as a page bundle, and a file as a
+single file. The command uses the same file selection and scanner as uploading, reports files left out
+of page bundles, and returns a nonzero exit code on refusal. Content refusals list the affected files
+without printing secret values. `--json` gives a machine-readable result.
+
+This checks the local files, not whether a deployed app's pages or pictures load. Publishing scans again
+so edits made after checking cannot bypass the check.
+
 ## Keep a link, change what is behind it
 
 ```sh
