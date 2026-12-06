@@ -940,15 +940,37 @@ function liveAskFill(box, id) {
   // ORCH-1616: one question card everywhere: a question the helper asks on its screen gets the same card, its own answer
   // goes straight to that helper (lone), never a lone "Answer on the ticket" button
   const lone = asked && !known ? {id:'', digest:'', text:asked, options:[], plain:true, lone:true} : null;
-  // ORCH-1616 (owner's look stop): the suggested answer looks the same in every pane, split or not, and on the phone:
-  // the design system's suggested look (as on Home); ORCH-1643: only the recommended one, and only with its reason
-  // an answer still in its Undo window is not shown again (ORCH-1359)
-  const found = snapshot ? null : liveAskModel(t) || (lone && liveAskSaid.get(id) !== lone.text ? lone : null), q = found && !liveAskPending.has(id + '/' + found.id) ? found : null;
-  if (!q && liveOkWaits(live)) { liveOkFill(box, id, live); return; }  // ORCH-2197: the helper waits for an OK on its screen
-  const sig = q ? [q.id, q.digest, q.text, q.options.join('|')].join('\u0001') : '';
+  // ORCH-3274: every open ask of the ticket, newest on top (pages/livepinned.js); an answer still in its Undo window is
+  // not shown again (ORCH-1359)
+  // (a Review row, ORCH-1643, keeps its one question: the stack is the pane's)
+  const inPane = !!box.closest?.('#live-dock');
+  const all = snapshot ? [] : (inPane && typeof window.livePinItems === 'function' ? window.livePinItems(t) : [liveAskModel(t)].filter(Boolean));
+  const items = all.filter(x => !liveAskPending.has(id + '/' + x.id));
+  if (!snapshot && lone && liveAskSaid.get(id) !== lone.text && !liveAskPending.has(id + '/')) items.unshift(lone);
+  const okWaits = liveOkWaits(live);
+  if (!items.length && okWaits) { liveOkFill(box, id, live); return; }  // ORCH-2197: the helper waits for an OK on its screen
+  const max = !inPane || (typeof liveLayerPhone === 'function' && liveLayerPhone()) ? 1 : (window.LIVE_PIN_MAX || 3);  // the phone: one card high
+  const open = !!window.livePinOpen?.(id), view = window.livePinShown ? window.livePinShown(items, open, max) : {shown:items.slice(0, 1), more:0};
+  const started = q => q.run && typeof window.liveJobsFor === 'function' && window.liveJobsFor(id).some(r => r.job.card === q.id && r.job.state === 'running');
+  const sig = [okWaits ? 'ok' : '', open ? 1 : 0, max, ...view.shown.map(q => [q.id, q.digest, q.text, q.options.join('|'), started(q) ? 1 : 0].join('\u0001')), view.more].join('\u0002');
   if (box.dataset.sig === sig) return;
-  box.dataset.sig = sig; box.textContent = ''; box.hidden = !q;
-  if (!q) return;
+  box.dataset.sig = items.length ? sig : ''; box.textContent = ''; box.hidden = !items.length;
+  if (!items.length) return;
+  box.setAttribute('aria-label', items.length === 1 ? 'Question for you' : items.length + ' things for you');
+  view.shown.forEach((q, i) => box.append(liveAskItem(box, id, q, i, started(q))));
+  if (okWaits) box.append(h('p', {className:'meta', 'data-key':'live-pin-ok'}, 'The helper also waits for your OK on its screen.',
+    h('button', {type:'button', className:'btn ghost xs', 'data-live-view':'term', 'data-session':id, 'data-key':'live-pin-ok-term'}, 'Open terminal')));
+  if (view.more || (open && items.length > max)) {
+    const more = h('button', {type:'button', className:'btn ghost sm', 'data-key':'live-pin-more', 'aria-expanded':String(open)}, open ? 'Show fewer' : 'and ' + view.more + ' more');
+    more.addEventListener('click', () => { window.livePinToggle?.(id, !open); box.dataset.sig = ''; liveAskFill(box, id); box.querySelector('[data-key="live-pin-more"]')?.focus(); });
+    box.append(more);
+  }
+}
+// One ask of the stack: its words, and the one click that answers it (an option, Run it now or Run once, or the ticket for
+// a card the pane cannot show). The newest (i 0) keeps the keys the pane always had.
+function liveAskItem(box, id, q, i, started = false) {
+  const key = k => i === 0 ? 'live-ask-' + k : 'live-pin-' + i + '-' + k;
+  const wrap = h('div', {className:'live-pin', 'data-pin':String(i), 'data-q':q.id || ''});
   const send = async answer => {
     const text = String(answer || '').trim(), slot = id + '/' + q.id; if (!text || box.dataset.busy || liveAskPending.has(slot)) return;
     // a disabled or removed button drops the keyboard to the page, where Esc no longer reaches the layer (ORCH-709):
@@ -971,19 +993,24 @@ function liveAskFill(box, id) {
     if (r.ok && q.lone) liveAskSaid.set(id, q.text);  // answered: not shown again while the sessions answer still names it
     liveAskPending.delete(slot);
     if (r.ok) liveAskDrafts.delete(slot);
-    else (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not send your answer.', () => { if (q.lone || liveAskModel(ticketOf(id))?.id === q.id) send(text); }, 'Send again');  // the question and the typed words come back; Send again only while that question still waits
+    else (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not send your answer.', () => { if (q.lone || ticketOf(id)?.questions?.some(x => x && x.id === q.id && x.answer == null)) send(text); }, 'Send again');  // the question and the typed words come back; Send again only while that question still waits
     liveLayerFill();
     // the answer redraws the pane: the keyboard goes back into it again unless the person moved it out meanwhile
     const now = document.activeElement;
     if (had && (!now || now === document.body || now.closest?.('#live-dock'))) { liveLayerWant = {id, until:Date.now() + 5000, ask:true}; liveLayerTake(); requestAnimationFrame(liveLayerTake); }
   };
-  box.append(h('p', {className:'live-ask-q'}, q.text));
+  wrap.append(h('p', {className:'live-ask-q'}, q.text));
   const why = liveAskWhy(q);
-  if (why) box.append(h('p', {className:'meta live-ask-why', 'data-key':'live-ask-why'}, why));
+  if (why) wrap.append(h('p', {className:'meta live-ask-why', 'data-key':key('why')}, why));
+  // ORCH-3274: a run card answers with its own buttons (Run it now, or Run once for a command orch did not check)
+  if (q.run && typeof runCardNode === 'function') {
+    const node = runCardNode(id, q.q, {started});
+    if (node) { wrap.append(node); return wrap; }
+  }
   const fill = on => 'btn outline sm' + (on ? ' suggested' : '');
   // ORCH-3069: a question that no longer matters (answered another way, done elsewhere) is settled in one click; the
   // helper is told and the ticket can move on. Not on a question only on the helper's screen (no ticket question).
-  const discard = q.lone ? null : h('button', {type:'button', className:'btn ghost sm', 'data-key':'live-ask-discard', title:'It no longer matters: close it without an answer', 'aria-label':'Discard this question: it no longer matters'}, 'Discard');
+  const discard = q.lone ? null : h('button', {type:'button', className:'btn ghost sm', 'data-key':key('discard'), title:'It no longer matters: close it without an answer', 'aria-label':'Discard this question: it no longer matters'}, 'Discard');
   discard?.addEventListener('click', async () => {
     if (discard.disabled || box.dataset.busy) return;
     discard.disabled = true;
@@ -992,25 +1019,26 @@ function liveAskFill(box, id) {
     discard.disabled = false;
     (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not discard this question.');
   });
-  if (!q.plain) { box.append(h('div', {className:'live-ask-opts'}, h('a', {className:'btn outline sm', href:'#ticket/' + encodeURIComponent(id), 'data-key':'live-ask-open'}, 'Answer on the ticket'), discard)); return; }
+  if (!q.plain) { wrap.append(h('div', {className:'live-ask-opts'}, h('a', {className:'btn outline sm', href:'#ticket/' + encodeURIComponent(id), 'data-key':key('open')}, 'Answer on the ticket'), discard)); return wrap; }
   const row = h('div', {className:'live-ask-opts'});
   // at most one filled button per pane, as in draft D (ORCH-1357): the suggested choice when it has a reason (ORCH-1643);
   // the own answer's Send stays outlined (the message box's Send is always outlined)
-  q.options.forEach((o, i) => { const b = h('button', {type:'button', className:fill(!!q.suggest && o === q.suggest), 'data-key':'live-ask-option-' + i}, o); b.addEventListener('click', () => send(o)); row.append(b); });
-  const input = h('input', {type:'text', className:'input', 'data-key':'live-ask-text', placeholder:q.options.length ? 'Or write an answer' : 'Write an answer', 'aria-label':'Your answer', value:liveAskDrafts.get(id + '/' + q.id) || ''});
+  q.options.forEach((o, n) => { const b = h('button', {type:'button', className:fill(i === 0 && !!q.suggest && o === q.suggest), 'data-key':key('option-' + n)}, o); b.addEventListener('click', () => send(o)); row.append(b); });
+  const input = h('input', {type:'text', className:'input', 'data-key':key('text'), placeholder:q.options.length ? 'Or write an answer' : 'Write an answer', 'aria-label':'Your answer', value:liveAskDrafts.get(id + '/' + q.id) || ''});
   input.addEventListener('input', () => liveAskDrafts.set(id + '/' + q.id, input.value));  // a redraw of the pane keeps it
-  const go = h('button', {type:'button', className:'btn outline sm', 'data-key':'live-ask-send'}, 'Send');
+  const go = h('button', {type:'button', className:'btn outline sm', 'data-key':key('send')}, 'Send');
   go.addEventListener('click', () => send(input.value)); input.addEventListener('keydown', e => { if (e.key === 'Enter') send(input.value); });
   const line = h('div', {className:'live-ask-line'}, input, go), slot = id + '/' + q.id;
   if (q.options.length && !liveAskOpen.has(slot) && !input.value) {
     line.hidden = true;
-    const write = h('button', {type:'button', className:'btn ghost sm', 'data-key':'live-ask-write', 'aria-expanded':'false'}, 'Write an answer');
+    const write = h('button', {type:'button', className:'btn ghost sm', 'data-key':key('write'), 'aria-expanded':'false'}, 'Write an answer');
     write.addEventListener('click', () => { liveAskOpen.add(slot); line.hidden = false; write.remove(); input.focus(); });
     row.append(write);
   }
   if (discard) (q.options.length ? row : line).append(discard);
-  if (q.options.length) box.append(row);
-  box.append(line);
+  if (q.options.length) wrap.append(row);
+  wrap.append(line);
+  return wrap;
 }
 // The live part of a pane, written in place on every answer of the sessions API: no repaint, so the keyboard place,
 // an open menu and the scroll of the lines stay.
@@ -1052,7 +1080,8 @@ function liveAskPlace(body) {
   const side = !!shelf && !pane.hasAttribute('data-fold-right') && typeof liveViewOf === 'function' && liveViewOf(id) === 'term'
     && getComputedStyle(shelf).flexDirection === 'column';
   if (side && box.parentNode !== shelf) shelf.querySelector('.live-shelf-top')?.after(box);
-  else if (!side && box.parentNode !== body) body.insertBefore(box, body.querySelector('[data-live-idle]') || body.querySelector('[data-live-chat]') || null);
+  // ORCH-3274: pinned right above the message box (under the chat), so what waits for you is next to where you write
+  else if (!side) { const at = body.querySelector(':scope > .live-msg, :scope > [data-live-msg], :scope > form') || null; if (box.parentNode !== body || box.nextElementSibling !== at) body.insertBefore(box, at); }
   return box;
 }
 // The layer's part of the bar: Open (when only the bar shows), Place with its menu, and in full screen the way out.

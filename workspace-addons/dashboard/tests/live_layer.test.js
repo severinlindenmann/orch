@@ -438,7 +438,7 @@ test('the page keeps room for the layer when Tab scrolls to the next link', () =
 test('an answer in the layer waits with Undo on its toast before it is sent (ORCH-1359)', () => {
   const fill = source.slice(source.indexOf('function liveAskFill'), source.indexOf('// The live part of a pane'));
   assert.match(source, /const LIVE_ASK_UNDO_MS = 5200/, 'the same window as on Home');
-  assert.match(fill, /liveAskPending\.has\(id \+ '\/' \+ found\.id\) \? null : found|!liveAskPending\.has\(id \+ '\/' \+ found\.id\) \? found : null/, 'a waiting answer hides the question');
+  assert.match(fill, /filter\(x => !liveAskPending\.has\(id \+ '\/' \+ x\.id\)\)/, 'a waiting answer hides the question');
   assert.match(fill, /toast\?\.\('Answered: ' \+ text, 'ok', \(\) => \{ finish\(true\)/, 'the toast offers Undo');
   const wait = fill.indexOf('if (undone) return;'), send = fill.indexOf("act('answer'");
   assert.ok(wait > 0 && send > wait, 'the answer is sent only after the Undo window');

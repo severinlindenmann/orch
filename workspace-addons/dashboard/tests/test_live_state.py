@@ -291,3 +291,14 @@ def test_the_ticket_list_warms_after_the_first_state(monkeypatch):
     server.warm(Srv())
     assert done.wait(5)
     assert order == ["state", "tickets"]
+
+
+def test_an_answered_run_card_keeps_only_how_it_ran():
+    """ORCH-3274: the chat's one line ("You ran it once · exit 0") needs the exit code, never the command or output."""
+    q = {"id": "q1", "text": "Run it?", "answer": "I ran it", "answered_by": "human:pat", "answered_at": "2026-12-06T09:36:00+00:00",
+         "card": {"kind": "run", "run": {"command": "sh tools/hello.sh", "class": "copy"}},
+         "decision": {"ran": {"exit": 0, "once": True, "output": "hello", "digest": "d"}}}  # fmt: skip
+    row = data.slim_row({"id": "t_abcdef", "questions": [q], "history": [], "checklist": []})
+    kept = row["questions"][0]
+    assert kept["card"] == {"kind": "run"} and kept["decision"] == {"ran": {"exit": 0, "once": True}}
+    assert "sh tools/hello.sh" not in json.dumps(kept) and "hello" not in json.dumps(kept["decision"])
