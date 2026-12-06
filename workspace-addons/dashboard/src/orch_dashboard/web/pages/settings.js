@@ -85,7 +85,7 @@ function permissionsCard(settings) {
 // the chat) or removes one; GET /api/allowed reads the list for the sign-in link's session only.
 const allowedUi = {rows:null, loading:false, busy:new Set()};
 function allowedLoad(force = false) {
-  if (snapshot || allowedUi.loading || (allowedUi.rows && !force)) return;
+  if (snapshot || typeof fetch !== 'function' || allowedUi.loading || (allowedUi.rows && !force)) return;
   allowedUi.loading = true;
   fetch('/api/allowed', {cache:'no-store'}).then(r => r.ok ? r.json() : {}).catch(() => ({})).then(d => {
     allowedUi.rows = Array.isArray(d?.allowed) ? d.allowed : [];
@@ -115,7 +115,7 @@ async function allowedRemove(entry) {
   else window.orch?.toast?.(r.text || 'It was not removed. Try again.', 'error');
   allowedLoad(true);
 }
-document.addEventListener('click', e => {
+if (typeof document === 'object' && typeof document.addEventListener === 'function') document.addEventListener('click', e => {
   const b = e.target.closest?.('[data-action="allowed-remove"]');
   if (b && !b.disabled) allowedRemove(b.dataset.entry);
 });
