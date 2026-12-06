@@ -2367,6 +2367,34 @@ def load_app_env(root: Path, orch_bin: str | None, name) -> dict:
     return {"vars": out}
 
 
+_HOST = re.compile(r"(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}")
+_RECORD_TYPES = ("TXT", "A", "AAAA", "CNAME")
+
+
+def _app_domain(d) -> dict | None:
+    """An app's own domain as the page shows it (ORCH-3269): only a plain host name, its https address, the state,
+    one sentence of what to do and the DNS entries to make; anything else from the server is dropped."""
+    if not isinstance(d, dict) or not isinstance(d.get("host"), str) or not _HOST.fullmatch(d["host"]):
+        return None
+    host = d["host"]
+    records = []
+    for r in d.get("records") if isinstance(d.get("records"), list) else []:
+        if not isinstance(r, dict) or r.get("type") not in _RECORD_TYPES:
+            continue
+        name, value = r.get("name"), r.get("value")
+        if isinstance(name, str) and isinstance(value, str) and 0 < len(name) <= 260 and 0 < len(value) <= 260:
+            records.append({"type": r["type"], "name": name, "value": value})
+    problem = d.get("problem")
+    return {
+        "host": host,
+        "url": "https://" + host,
+        "status": "ready" if d.get("status") == "ready" else "waiting",
+        "problem": problem[:500] if isinstance(problem, str) and problem.strip() else None,
+        "records": records[:8],
+        "checked_at": d.get("checked_at") if isinstance(d.get("checked_at"), str) else None,
+    }
+
+
 def load_links(root: Path, orch_bin: str | None) -> dict:
     if not publish_connected(root, orch_bin):
         return {"links": [], "apps": []}
@@ -2459,6 +2487,10 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
                 "expires_at": a.get("expires_at") if isinstance(a.get("expires_at"), str) else None,
                 "link": link if ok else None,
                 "copy": bool(ok),
+                # ORCH-3269: the app's default address (no key) and its own domain, both shown under Addresses
+                "url": link.split("?", 1)[0] if ok and public else None,
+                "domain": _app_domain(a.get("domain")),
+                "domains": "domain" in a,  # the server knows own domains (an older one leaves the key out)
             }
         )
     # publish gave no answer: these rows are this computer's own record (the page greys out share and stop)

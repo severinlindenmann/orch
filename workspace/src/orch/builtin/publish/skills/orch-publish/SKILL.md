@@ -67,6 +67,8 @@ It prints the full link on its own line (it ends in `#k=...`). Give the user tha
     orch publish app tracker --new-token             # a new view link; the old one stops working
     orch publish settings tracker --private --days 30  # change a deployed app without a new upload (also
                                                      # --public, --auth, --no-auth, --permanent, --new-token)
+    orch publish domain tracker travel.example.com   # the app's own domain next to its default link (public apps);
+                                                     # prints the DNS entries the person makes, then: --check, --remove
 
 **Give an app its keys and settings** (an API key, a token): never in the folder or the code
 
