@@ -263,6 +263,32 @@ def test_publish_app_bundle(proj, run, pub, planted):
     assert "config.py" in err
 
 
+@pytest.mark.parametrize("mode", ["file", "folder", "app"])
+def test_publish_check_refuses_every_kind_offline(proj, planted, monkeypatch, mode):
+    from orch import publish
+
+    def no_network(*args, **kwargs):
+        pytest.fail("A local check must not contact publish")
+
+    monkeypatch.setattr(publish, "_api", no_network)
+    kind, value = planted
+    path = proj / "report.txt"
+    if mode == "app":
+        path = make_app(proj)
+        target = path / "report.txt"
+    elif mode == "folder":
+        path = proj / "site"
+        path.mkdir()
+        (path / "index.html").write_text("<p>Hello</p>")
+        target = path / "report.txt"
+    else:
+        target = path
+    target.write_text(f"one line\n{value}\n", encoding="utf-8")
+    with pytest.raises(Refused) as e:
+        publish.check(proj, path)
+    _clean(kind, value, e.value)
+
+
 def test_publish_note_is_scanned(proj, run, pub, planted):
     """The note travels inside the encrypted file header, but it is still text the person did not review."""
     kind, value = planted
@@ -436,7 +462,9 @@ OUTBOUND = {
     ("publish.py", "scan_names"): {"find"},  # the shared name and every path inside (ORCH-2076)
     ("publish.py", "bundle"): {"scan_files"},
     ("publish.py", "pack"): {"scan_files"},
-    ("publish.py", "share_file"): {"scan_files", "bundle"},
+    ("publish.py", "share_file"): {"_file_content"},
+    ("publish.py", "_file_content"): {"scan_files"},
+    ("publish.py", "check"): {"_file_content"},
     ("net.py", "profile"): {"refuse_if_secret_in"},  # relay and publish profile description and tags
     # refuse_if_secret runs it on the file and every unpacked member
     ("secretscan.py", "_scan_bytes"): {"find"},
@@ -448,7 +476,7 @@ OUTBOUND = {
 WIRE_CALLERS = {
     ("relay.py", "_api"): "scans itself",
     ("relay.py", "_call"): "sends what _api (scan_blob, scan_outgoing) or post_v2 (scan_outgoing) scanned",
-    ("publish.py", "_api"): "its bodies are scanned by share_file (scan_files) and deploy (pack)",
+    ("publish.py", "_api"): "share_file scans via _file_content / scan_files; deploy scans via pack",
     ("publish.py", "profile"): "net.profile scans the body (refuse_if_secret_in) before the PATCH",
     ("relay.py", "_post_message"): "posts the outbox bytes after _message / _flush_outbox scanned them",
     ("relay.py", "transcribe"): "scans the recording itself (scan_blob) before the POST",
@@ -485,7 +513,9 @@ def test_publish_upload_callers_scan_before_sending():
     before _api, and every other _api call in publish.py carries no user content."""
     fns = _funcs("publish.py")
     assert _called(fns["deploy"]) & {"pack"}
-    assert _called(fns["share_file"]) & {"scan_files"}
+    assert "_file_content" in _called(fns["share_file"])
+    assert {"scan_files", "bundle"} <= _called(fns["_file_content"])
+    assert {"_file_content", "pack"} <= _called(fns["check"])
     assert _called(fns["share_file"]) & {"refuse_if_secret_in"}  # the note in the file header
 
 
