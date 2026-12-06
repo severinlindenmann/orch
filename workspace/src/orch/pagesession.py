@@ -159,6 +159,12 @@ def keep_session(root: Path, server: str, port: int | None, cookie: str, secret:
         )
 
 
+def _drop_resume(root: Path, server: str) -> None:
+    """An ended shared session never comes back: spend a resume file armed with the old pair."""
+    with contextlib.suppress(Exception):
+        pagelaunch.take_resume_session(root, server)
+
+
 def vouch_key(root: Path, create: bool = False) -> str | None:
     """The workspace's private key the dashboard uses to vouch for the person to an add-on page behind it."""
     from orch import home as orch_home
@@ -263,6 +269,7 @@ class PageSession:
                 self.secret = secrets.token_urlsafe(32)
                 self.revoked = True
                 keep_session(self.root, self.server, self.port, self.cookie, self.secret)
+                _drop_resume(self.root, self.server)
                 print(
                     f"orch {self.server}: a sign-in link was used twice; the page session was ended.",
                     file=sys.stderr,
@@ -290,6 +297,7 @@ class PageSession:
             self.cookie = secrets.token_urlsafe(32)
             self.secret = secrets.token_urlsafe(32)
             keep_session(self.root, self.server, self.port, self.cookie, self.secret)
+            _drop_resume(self.root, self.server)
 
     def secret_for(self, cookie: str) -> str:
         """The page secret that goes with `cookie` from launch(): the record's own (handed out once), else the

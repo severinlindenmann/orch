@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import addons, pagesession
+from orch import addons, pagelaunch, pagesession
 from orch import home as home_mod
 
 REPO = Path(__file__).resolve().parents[2]
@@ -153,7 +153,9 @@ def test_rotate_ends_the_shared_session_and_keeps_the_new_one(tws):
     a = pagesession.PageSession(tws, "dashboard", 8420)
     a.active = True
     old = (a.cookie, a.secret)
+    assert pagelaunch.write_resume_cookie(tws, "dashboard", *old)  # an update restart armed with the old pair
     a.rotate()
+    assert pagelaunch.take_resume_session(tws, "dashboard") is None
     assert a.cookie != old[0] and a.secret != old[1]
     assert not a.cookie_ok({"Cookie": f"{a.cookie_name(8420)}={old[0]}"}, 8420)
     assert pagesession.load_kept_session(tws, "dashboard", 8420) == (a.cookie, a.secret)
