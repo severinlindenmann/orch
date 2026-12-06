@@ -19,7 +19,7 @@ w.eval(source+`\nwindow.testPortal={route,refreshVisible,refreshAllowed,delivery
 const api=w.testPortal;
 const settle=async()=>{for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));if(!api.loading&&!api.refreshing)return}throw Error('Page did not settle')};
 const go=async key=>{w.history.replaceState(null,'','#'+key);await api.route();await settle()};
-const text=()=>d.querySelector('#app').textContent;
+const text=()=>d.querySelector('#app').textContent,app=()=>d.querySelector('#app');
 const click=el=>{assert.ok(el,'click target exists');el.dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true}))};
 let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
 (async()=>{try{
@@ -47,25 +47,76 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  click(d.querySelector('[data-problem]'));await new Promise(r=>setTimeout(r,10));
  check('P-009 row opens the report panel with a close action',()=>{assert.ok(d.querySelector('dialog[open]'));assert.match(w.location.hash,/open=pb_demo/)});
  await go('config');
- check('P-018 empty tools and a parseable example, voice stays',()=>{
-  assert.equal([...d.querySelectorAll('.card-row')].filter(n=>n.textContent==='None yet').length,3);
-  assert.equal(JSON.parse(d.querySelector('[name=config]').placeholder).command,'example-tool');assert.match(text(),/Voice typing/);
+ const dlg=()=>[...d.querySelectorAll('dialog[open]')].pop(),wait=()=>new Promise(r=>setTimeout(r,20));
+ const byText=(root,sel,t)=>[...root.querySelectorAll(sel)].find(n=>n.textContent.trim()===t);
+ const flip=c=>{c.checked=!c.checked;c.dispatchEvent(new w.Event('change',{bubbles:true}))};
+ const said=[],toastFn=w.orch.toast;w.orch.toast=function(t,k){said.push(String(t));return toastFn.call(this,t,k)};const toastText=()=>said.slice(-3).join(' | ');
+ check('ORCH-3148 empty page: draft A words, one Add a tool, both services off',()=>{
+  assert.match(text(),/Shared tools/);assert.match(text(),/Tools you add once and give to the workspaces you pick\./);
+  assert.match(text(),/Nothing shared yet/);assert.match(text(),/Add a secret, connection or skill and choose who gets it\./);
+  assert.equal([...d.querySelectorAll('#app button')].filter(b=>b.textContent.trim()==='Add a tool').length,1);
+  assert.match(text(),/Voice typing and meeting transcripts/);assert.ok(byText(app(),'button','Add speech key'));assert.ok(byText(app(),'button','Set up meeting transcripts'));
+  assert.equal(d.querySelectorAll('#app form').length,0,'no forms on the page itself');
  });
- check('ORCH-2903 meeting transcripts card: off until a service is saved',()=>{
-  const card=[...d.querySelectorAll('section.card')].find(c=>/Meeting transcripts/.test(c.textContent));assert.ok(card);
-  assert.match(card.textContent,/Off/);assert.ok(card.querySelector('[name=meetUrl]')&&card.querySelector('[name=meetKey]').type==='password');assert.equal(card.querySelector('.used-by'),null);
+ click(byText(app(),'button','Add a tool'));
+ check('ORCH-3148 Add a tool: kind switch, secret fields, who gets it',()=>{
+  const x=dlg();assert.equal(x.getAttribute('aria-label'),'Add a tool');assert.deepEqual([...x.querySelectorAll('.segmented button')].map(b=>b.textContent),['Secret','Connection','Skill']);
+  assert.equal(x.querySelector('[name=secret]').type,'password');assert.match(x.textContent,/Who gets it/);assert.match(x.textContent,/You can change this at any time\./);
+  click(byText(x,'.segmented button','Connection'));assert.equal(JSON.parse(x.querySelector('[name=config]').placeholder).command,'example-tool');assert.equal(byText(x,'button','Add connection').type,'submit');
+  click(byText(x,'.segmented button','Secret'));
  });
- Object.assign(w.portalDemo.shared,{credentials:['orch-transcription'],assign:{ws_demo_a:{skills:[],mcp:[],credentials:['orch-transcription']}},meeting_service:{url:'http://t.example:8104'}});
+ {const x=dlg(),f=x.querySelector('form');f.requestSubmit();await wait();
+  check('ORCH-3148 a missing name is said next to the field and the dialog stays',()=>{assert.ok(dlg());assert.match(f.elements.credName.closest('.field').textContent,/Give the secret a name\./)});
+  f.elements.credName.value='STRIPE_KEY';f.elements.secret.value='sk_demo_1234';check('ORCH-3148 a group that shares new secrets by itself is ticked already',()=>{assert.match(x.querySelector('.tool-picker').textContent,/Work\(shares new secrets by itself\)/);assert.ok([...x.querySelectorAll('.tool-pick-in input')].every(c=>c.checked&&c.disabled))});
+  f.requestSubmit();await settle();await wait();}
+ check('ORCH-3148 adding a secret saves it, the groups give it, and the page says so',()=>{
+  assert.ok(!d.querySelector('dialog[open]'));assert.deepEqual([...w.portalDemo.shared.credentials],['STRIPE_KEY']);assert.deepEqual([...w.portalDemo.shared.assign.ws_demo_a.credentials],['STRIPE_KEY']);assert.deepEqual([...w.portalDemo.shared.assign.ws_demo_b.credentials],['STRIPE_KEY']);
+  assert.match(toastText(),/Added STRIPE_KEY\. It goes to all 2 workspaces\./);assert.match(text(),/1 secret, 0 connections, 0 skills · shared with 2 workspaces/);
+ });
+ const keep=JSON.parse(JSON.stringify({workspaces:w.portalDemo.workspaces,groups:w.portalDemo.groups,shared:w.portalDemo.shared,voice:w.portalDemo.voice}));
+ w.portalDemo.seedTools();await go('config');
+ check('ORCH-3148 filled page: one list per kind, who gets it as chips, the meeting service is not a secret row',()=>{
+  const cards=[...d.querySelectorAll('#app section.card')].map(c=>c.getAttribute('aria-label'));assert.deepEqual(cards,['Secrets','Connections','Skills','Voice typing','Meeting transcripts']);
+  const row=n=>d.querySelector('[data-fk="row:'+n+'"]');
+  assert.equal(row('credentials:SMTP_PASSWORD').querySelector('.tool-used').textContent,'No workspace yet');
+  assert.ok(row('mcp:acme-docs').querySelector('.tool-used .gchip'),'whole Work group is one group chip');assert.equal(row('mcp:acme-docs').querySelector('.tool-used').textContent,'Work');
+  assert.equal(row('credentials:GITHUB_TOKEN').querySelector('.tool-used').textContent,'WorkStudio');
+  assert.equal(d.querySelector('[data-fk="row:credentials:orch-transcription"]'),null);
+  assert.match(row('skills:acme-sql').textContent,/Version 3 · Owner: Data team/);
+  assert.equal(d.querySelector('[data-fk="every:skills:g_work"]').checked,true);assert.equal(d.querySelector('[data-fk="every:credentials:g_work"]').checked,false);
+  assert.match(text(),/3 secrets, 2 connections, 2 skills · shared with 5 workspaces/);
+  const meet=d.querySelector('section[aria-label="Meeting transcripts"]');assert.match(meet.textContent,/Recordings go tohttp:\/\/transcription\.example:8104/);
+  assert.deepEqual([...meet.querySelectorAll('input.toggle:checked')].map(c=>c.getAttribute('aria-label')),['Pilatus','Studio']);
+  const voice=d.querySelector('section[aria-label="Voice typing"]');assert.match(voice.textContent,/•••• 4f2a/);assert.equal(voice.querySelector('[data-fk="svc:voice:aloud"]').checked,true);
+ });
+ click(d.querySelector('[data-fk="row:credentials:GITHUB_TOKEN"]'));
+ check('ORCH-3148 a row opens its side panel: who gets it per group, replace and remove',()=>{
+  const x=dlg();assert.ok(x.classList.contains('sheet'));assert.match(x.textContent,/Who gets it/);assert.match(x.textContent,/Work3 of 3/);assert.match(x.textContent,/Private1 of 2/);
+  assert.ok(byText(x,'button','Replace secret'));assert.ok(byText(x,'button','Remove secret'));
+ });
+ flip(dlg().querySelector('[data-fk="s:w:ws_demo_e"]'));await wait();await settle();
+ check('ORCH-3148 one switch gives the tool at once and offers Undo',()=>{
+  assert.ok(w.portalDemo.shared.assign.ws_demo_e.credentials.includes('GITHUB_TOKEN'));assert.match(toastText(),/Home now gets GITHUB_TOKEN/);
+  assert.ok([...d.querySelectorAll('.toast button')].some(b=>b.textContent==='Undo'));assert.match(dlg().textContent,/Private2 of 2/);
+  assert.equal(d.querySelector('[data-fk="row:credentials:GITHUB_TOKEN"]').querySelector('.tool-used').textContent,'All 5 workspaces');
+ });
+ click([...d.querySelectorAll('.toast button')].find(b=>b.textContent==='Undo'));await wait();await settle();
+ check('ORCH-3148 Undo takes it back',()=>assert.ok(!w.portalDemo.shared.assign.ws_demo_e.credentials.includes('GITHUB_TOKEN')));
+ click(byText(dlg(),'button','Remove secret'));
+ check('ORCH-3148 remove says who stops getting it, with Keep it',()=>{const x=dlg();assert.match(x.textContent,/Remove GITHUB_TOKEN\?/);assert.match(x.textContent,/Marketing, Studio, Pilatus and Sales stop getting it\./);assert.ok(byText(x,'button','Keep it'));click(byText(x,'button','Keep it'))});
+ await wait();d.querySelectorAll('dialog[open]').forEach(x=>x.close());
+ click(d.querySelector('[data-fk="row:skills:acme-sql"]'));
+ check('ORCH-3148 a group that gets every skill by itself locks its switches',()=>{const x=dlg();assert.match(x.textContent,/gets every skill by itself/);const c=x.querySelector('[data-fk="s:w:ws_demo_a"]');assert.equal(c.disabled,true);assert.equal(c.title,'Work gets every skill by itself')});
+ d.querySelectorAll('dialog[open]').forEach(x=>x.close());
+ flip(d.querySelector('[data-fk="every:credentials:g_work"]'));await wait();await settle();
+ check('ORCH-3148 sharing new secrets with a group by itself gives the group every secret',()=>{
+  assert.equal(w.portalDemo.groups[0].defaults.credentials,true);assert.deepEqual([...w.portalDemo.shared.assign.ws_demo_a.credentials].sort(),['ACME_API_KEY','GITHUB_TOKEN','SMTP_PASSWORD']);
+  assert.match(toastText(),/Work now gets every secret, also the ones you add later\./);
+ });
+ Object.assign(w.portalDemo,keep);
  await go('config');
- check('ORCH-2903 a saved service shows its address and the workspace choice, not a secret row',()=>{
-  const card=[...d.querySelectorAll('section.card')].find(c=>/Meeting transcripts/.test(c.textContent));
-  assert.match(card.textContent,/Recordings go to http:\/\/t\.example:8104/);assert.ok(card.querySelector('.used-by input:checked'));
-  assert.doesNotMatch(text(),/orch-transcription · /);
- });
- Object.assign(w.portalDemo.shared,{credentials:[],assign:{},meeting_service:null});
- await go('config');
- check('PFX-01 an open form prevents refresh',()=>assert.equal(api.refreshAllowed(),false));
  await go('groups');
+ check('PFX-01 an open form prevents refresh',()=>assert.equal(api.refreshAllowed(),false));
  check('P-019 explanation and empty sentence once; all sharing controls remain',()=>{
   assert.equal(text().split('No shared tools yet.').length-1,1);assert.equal(text().split('Leaving a group takes nothing away.').length-1,1);assert.equal(d.querySelectorAll('#app .page-intro').length,1);
   assert.equal(d.querySelectorAll('.defaults input').length,6);assert.equal(d.querySelectorAll('select[aria-label^="Move "]').length,2);
