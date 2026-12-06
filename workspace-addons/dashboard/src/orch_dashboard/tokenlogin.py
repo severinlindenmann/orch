@@ -199,8 +199,8 @@ def list_get(h) -> None:
 
 
 def end_post(h) -> None:
-    """POST /session/end {"sid"} or {"all": true}: sign out one device or every device (the fence ran). A sign
-    out of this browser also drops its cookies."""
+    """POST /session/end {"sid"} or {"all": true}: sign out one device or every device (the fence ran). When this
+    browser is among them, its cookies are dropped too."""
     dl = _dashlogin()
     if dl is None or not h._can_act():
         from orch.pagesession import SIGNIN_MSG
