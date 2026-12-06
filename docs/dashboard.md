@@ -18,8 +18,8 @@ same across restarts. To choose it yourself (for an SSH tunnel or a bookmark), r
 in that workspace: it is saved as `port` in the `[dashboard]` table of `.orch/config.toml` and used on every start. A
 port that is taken gives an error, never another port. `--port auto` forgets it.
 
-**Signing in** (ORCH-3032, the one way every skill and page says it): `orch login --status` prints how this
-workspace signs people in, one line per way in, each with the one thing the person does.
+**Sign in** (ORCH-3032, the one way every skill and page says it): `orch login --status` prints how this
+workspace lets people sign in, one line per way in, each with the one thing the person does.
 
 - **This computer:** run `orch login` in your own terminal, or click Open dashboard in the orch menu. It starts the
   dashboard when it is not running and opens it already signed in. A helper cannot do this for you: orch refuses a

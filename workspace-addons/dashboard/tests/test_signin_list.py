@@ -78,7 +78,7 @@ def test_two_browsers_each_get_a_session_listed_and_signed_out(live):
     assert [r["this"] for r in rows if r["device"] == "Safari on iPhone"] == [True]
     assert all(r["door"] == "link" and r["until"] > r["last_used"] for r in rows)
     assert "cookie" not in body.decode() and mac["page"] not in body.decode()
-    # the phone signs the Mac out; the Mac is refused from then on, the phone still works
+    # the phone signs out the Mac; the Mac is refused from then on, the phone still works
     mac_sid = next(r["sid"] for r in rows if r["device"] == "Safari on Mac")
     st, _, body = req(
         port, "POST", "/session/end", {"sid": mac_sid}, host="ws-orch.office.example", ua=PHONE, **phone

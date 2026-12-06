@@ -15,7 +15,7 @@ POST /session/logout · GET /session/list · POST /session/end {"sid"} or {"all"
 
 Settings > Sign-in (ORCH-3032) lists every signed-in browser, whatever its way in (a sign-in link or a token):
 its device, how it signed in and when it was last used, with Sign out per device and Sign out everywhere. Any
-signed-in person who may act can sign a device out (it only takes access away).
+signed-in person who may act can sign out any device (it only takes access away).
 """
 
 from __future__ import annotations
@@ -199,8 +199,8 @@ def list_get(h) -> None:
 
 
 def end_post(h) -> None:
-    """POST /session/end {"sid"} or {"all": true}: sign out one device or every device (the fence ran). Signing
-    out this browser also drops its cookies."""
+    """POST /session/end {"sid"} or {"all": true}: sign out one device or every device (the fence ran). A sign
+    out of this browser also drops its cookies."""
     dl = _dashlogin()
     if dl is None or not h._can_act():
         from orch.pagesession import SIGNIN_MSG

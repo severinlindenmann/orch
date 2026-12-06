@@ -307,7 +307,7 @@ class PageSession:
         sent = headers.get(PAGE_HEADER) if need_page else None
         try:
             return _records().session(self.root, c.value, sent, need_page=need_page, door="link")
-        except Exception:  # noqa: BLE001 - an unreadable store signs nobody in
+        except Exception:  # noqa: BLE001 - an unreadable store: nobody signed in
             return None
 
     def cookie_name(self, port: int) -> str:

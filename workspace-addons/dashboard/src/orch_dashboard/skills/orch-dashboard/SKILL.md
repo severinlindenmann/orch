@@ -41,18 +41,18 @@ one tab for every add-on that is turned on and has a page. It follows changes by
 
 **Log me in** (the person says "log me in", "I can't get into the dashboard", "sign in", or a page says "Sign in")
 
-You never sign a person in yourself, and you never make, print or pass on a sign-in link, token or code.
-Signing in is the person's own step: orch refuses it from a helper on purpose.
+You never do the sign-in for a person yourself, and you never make, print or pass on a sign-in link, token or code.
+The sign-in is the person's own step: orch refuses it from a helper on purpose.
 
-1. Run `orch login --status` (read only). It prints how this workspace signs people in, one line per way in, each
+1. Run `orch login --status` (read only). It prints how people sign in to this workspace, one line per way in, each
    with the one thing the person does. Pass that line on, word for word. Do nothing else.
 2. The answers it gives today:
    - **This computer**: "Run `orch login` in your own terminal, or click Open dashboard in the orch menu."
    - **Network address**: "Open <address> on the other device and sign in with a one-time link: on a signed-in
      page, Settings > Sign-in > Create sign-in link."
 3. A sign-in lasts 30 days and renews on every use (at most 180 days). Settings > Sign-in lists the signed-in
-   devices; the person signs one out there, or every one with Sign out everywhere.
-4. Anything else (turning access from other devices on, signing someone else out): that is a Settings > Sign-in
+   devices; the person clicks Sign out on one there, or Sign out everywhere.
+4. Anything else (turning access from other devices on, a sign out of someone else): that is a Settings > Sign-in
    change by the person. Tell them where it is; do not change it with commands.
 
 Retired, never suggest them: `orch dashboard open --print`, `orch start --print-launch-url`,
