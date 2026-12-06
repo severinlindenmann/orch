@@ -274,6 +274,28 @@ def test_a_persons_own_terminal_shows_the_session_types_into_it_and_leaves_with_
     assert "got:from the viewer" in term.screen("t_abc123")
 
 
+def test_many_clients_at_once_all_reach_the_host(term):
+    """Every call is a new connection: a page's polls, the test's own reads and a person's attach arrive at
+    the same moment. A queue of one (the listener's default) refused the rest at once on a Mac (ORCH-3225:
+    an attach that was refused ended the person's terminal before it showed anything)."""
+    term.start()
+    gate, got = threading.Barrier(40), []
+
+    def one():
+        gate.wait()
+        got.append(ptyhost._connect(term.sock))
+
+    threads = [threading.Thread(target=one) for _ in range(40)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(timeout=30)
+    for c in got:
+        if c is not None:
+            c.close()
+    assert len(got) == 40 and None not in got, f"{got.count(None)} of 40 connections were refused"
+
+
 def test_the_command_words_are_read_as_tmux_reads_them():
     assert ptyhost.split_commands(["a", "-t", "x", ";", "b", "c;", "d\\;"]) == [
         ["a", "-t", "x"],

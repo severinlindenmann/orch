@@ -47,6 +47,7 @@ NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 SIZE_VARS = ("COLUMNS", "LINES")  # never passed to a helper: its size is the pty's (ORCH-2554)
 START_WAIT = 30.0  # a host with no session after this long ends itself
 CONNECT_WAIT = 10.0  # how long new-session waits for the host it started
+LISTEN_QUEUE = 128  # connections the host's socket holds until it accepts them
 CLIENT_QUEUE = 4000  # chunks a watcher may fall behind before it is dropped
 LAST_WAIT = 5.0  # how long the host stays for a watcher that has not taken its last lines yet
 SELF = [sys.executable, "-I", "-P", "-m", "orch.ptyhost"]  # how this program is started (the host too)
@@ -333,7 +334,9 @@ class Host:
         if os.name != "nt" and os.path.exists(addr):
             os.unlink(addr)  # left behind by a host that was killed
         try:
-            listener = Listener(addr, family=_family())
+            # a queue for connections that arrive at once (a page's polls, a person's attach): the default of
+            # one refused the rest on a Mac, and a refused attach ended the person's terminal (ORCH-3225)
+            listener = Listener(addr, family=_family(), backlog=LISTEN_QUEUE)
         except OSError:
             return 0  # another host took the name first
         self.key = _new_key(self.name)  # only now: the key file always belongs to the host that listens
