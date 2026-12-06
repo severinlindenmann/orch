@@ -1201,6 +1201,13 @@ async fn handle(st: State, name: String, rest: String, req: Request) -> Response
         && req
             .headers()
             .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
+    // Chrome's private-network check: a page asks before it calls a private address (the private
+    // listener) and needs the allow header back, else the call is blocked (MGMT-69, ORCH-3325)
+    let private_network = preflight
+        && req
+            .headers()
+            .get("access-control-request-private-network")
+            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"true"));
     let app = visible(
         db::get_app(&st.db.lock().unwrap(), &name).ok().flatten(),
         &req,
@@ -1235,6 +1242,12 @@ async fn handle(st: State, name: String, rest: String, req: Request) -> Response
                 .unwrap(),
         );
         h.insert(header::ACCESS_CONTROL_MAX_AGE, "600".parse().unwrap());
+        if private_network {
+            h.insert(
+                axum::http::HeaderName::from_static("access-control-allow-private-network"),
+                axum::http::HeaderValue::from_static("true"),
+            );
+        }
         r
     } else {
         handle_inner(st, name, rest, req).await
