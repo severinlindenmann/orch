@@ -173,3 +173,15 @@ def test_a_workspace_without_saved_keys_writes_tickets_without_a_note(proj, caps
     captured = capsys.readouterr()
     assert json.loads(captured.out)["id"] and captured.err == ""
     assert not (proj / secretscan.NOTE_MARK).exists()
+
+
+@pytest.mark.parametrize("data", [b"\xff\xfe", b"x" * 1000000])
+def test_keys_note_bad_or_large_content_is_replaced(tmp_path, data):
+    from orch import secretscan
+
+    note = tmp_path / secretscan.NOTE_MARK
+    note.parent.mkdir(parents=True)
+    note.write_bytes(data)
+    assert secretscan._note_due(tmp_path, "unavailable")
+    assert note.stat().st_size < 128
+    assert not secretscan._note_due(tmp_path, "unavailable")

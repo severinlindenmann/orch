@@ -98,8 +98,11 @@ def _note_due(root: Path | None, why: str) -> bool:
     try:
         if not (Path(root) / ".orch").is_dir() or f.parent.is_symlink() or f.is_symlink():
             return True
-        if f.is_file() and f.read_text(encoding="utf-8").strip() == mark:
-            return False
+        if f.is_file():
+            with f.open("rb") as source:
+                previous = source.read(128)
+            if previous.strip() == mark.encode("utf-8"):
+                return False
         f.parent.mkdir(exist_ok=True)
         f.write_text(mark + "\n", encoding="utf-8")
     except OSError:
@@ -1044,6 +1047,75 @@ def _state_word(c: str, name: str) -> bool:
     return not _password_name(name) and _STATE_WORD.fullmatch(c) is not None
 
 
+# Read comparisons as code tokens, so a method name or punctuation cannot become part of the secret name.
+_COMPARE_TOKENS = re.compile(
+    r"//[^\n]*|/\*[\s\S]*?\*/|\#[^\n]*|" + _STR + r"(?:\\.|(?!\1)[^\\\n])*\1\#*|"
+    r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*|===|!==|==|!=|=>|[^\s]"
+)
+_COMPARE_METHODS = frozenset({"equals", "startswith", "startsWith", "starts_with"})
+
+
+def _comparison_lines(text: str, test: bool) -> set[int]:
+    """Additional comparisons, including Rust match patterns; only their literal operands count.
+
+    Tokens keep quoted text and comments opaque. A brace stack confines Rust patterns to the match's
+    own arms, so a nested match or a literal in an arm's result is not compared with the outer name.
+    """
+    tokens = [m for m in _COMPARE_TOKENS.finditer(text) if not m.group().startswith(("//", "/*", "#"))]
+    found = set()
+    braces: list[tuple[str | None, int, bool]] = []
+    depth = 0
+    pending = None
+
+    def judge(name: str, m, prefix: bool = False) -> None:
+        if _STR_START.match(m.group()) and _strong_name(name):
+            # Short protocol prefixes (orn_, whsec_, s.) are incomplete values, not credentials.
+            content = _compared(m.group())[0]
+            if m.group().lower().startswith(("f", "$", "`")):
+                content = re.sub(r"\{[A-Za-z_]\w*(?:\[['\"]\w+['\"]\]|\.\w+)*\}", "", content)
+            if prefix and re.fullmatch(r"[A-Za-z]{1,10}[_.]+", content):
+                return
+            if any(
+                c.strip() and not _state_word(c, name) and _secret_text(c, name, test)
+                for c in _compared(m.group())
+            ):
+                found.add(text.count("\n", 0, m.start()) + 1)
+
+    for i, m in enumerate(tokens):
+        t = m.group()
+        prev = tokens[i - 1].group() if i else ""
+        if t in {"==", "===", "!=", "!=="} and i and i + 1 < len(tokens):
+            judge(prev, tokens[i + 1])
+            judge(tokens[i + 1].group(), tokens[i - 1])
+        if t == "(" and i and i + 1 < len(tokens):
+            name, _, method = prev.rpartition(".")
+            if method in _COMPARE_METHODS:
+                judge(name, tokens[i + 1], prefix=method != "equals")
+        if t in {"(", "["}:
+            depth += 1
+        elif t in {")", "]"}:
+            depth = max(0, depth - 1)
+        if t == "match" and i + 2 < len(tokens):
+            candidate = tokens[i + 1].group()
+            if tokens[i + 2].group() == "{" or candidate.endswith(".as_str"):
+                pending = candidate.removesuffix(".as_str")
+        elif t == "{":
+            braces.append((pending, depth, bool(pending)))
+            pending = None
+        elif t == "}":
+            if braces:
+                braces.pop()
+        elif braces and braces[-1][0]:
+            name, level, arm = braces[-1]
+            if t == "=>" and depth == level:
+                braces[-1] = (name, level, False)
+            elif t == "," and depth == level:
+                braces[-1] = (name, level, True)
+            elif arm:
+                judge(name, m)
+    return found
+
+
 def _literal(
     value: str, typed: bool = True, *, name: str = "", test: bool = False, lenient: bool = False
 ) -> bool:
@@ -1214,6 +1286,9 @@ def find(
     # ORCH-2518: a doc comment of a code file describes the code (`/// Authorization: Bearer <token>`,
     # `/// --token <token>`): only the token patterns above and the stored-key check below read it
     flagged |= doc_comment_lines(lines) if code else set()
+    if code and labels:
+        for n in _comparison_lines(text, test) - flagged:
+            found[(n, "secret-value")] = None
     scripts = script_parts(lines) if markup and not code else {}
     for n, raw in enumerate(lines, 1):
         if n in flagged:
