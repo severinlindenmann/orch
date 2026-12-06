@@ -490,7 +490,7 @@ def login_lines(root: Path) -> list[str]:
 def _relay_door(root: Path) -> str | None:
     """The relay's name when people sign in through it here, else None (and nothing about it while the relay
     add-on is off, R1.1)."""
-    from orch import addons, signin_relay
+    from orch import signin_relay
 
     try:
         if "relay" not in addons.active(root) or not signin_relay.door_on(root):
