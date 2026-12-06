@@ -293,6 +293,10 @@ def profile_post(h) -> None:
         from orch.pagesession import SIGNIN_MSG
 
         return _text(h, 403, SIGNIN_MSG)
+    if tok.get("door") != "token":  # a password session is the person who signed in (ORCH-3246, H1)
+        return _text(
+            h, 403, "Your profile is the name you sign in with. Sign out to sign in as someone else."
+        )
     body = _read_json(h)
     if body is None:
         return _text(h, 400, "That request could not be read.")
@@ -305,7 +309,10 @@ def profile_post(h) -> None:
             people.add(h.root, name)
     except people.BadName as e:
         return _text(h, 400, str(e))
-    _dashlogin().set_person(h.root, tok["sid"], name)
+    if not _dashlogin().set_person(h.root, tok["sid"], name):
+        from orch.pagesession import SIGNIN_MSG
+
+        return _text(h, 403, SIGNIN_MSG)
     h._send(
         200,
         json.dumps({"person": name, "people": people.load(h.root)["people"]}).encode(),

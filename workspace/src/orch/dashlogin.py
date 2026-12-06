@@ -531,7 +531,9 @@ def from_headers(root: Path, headers, need_page: bool = True) -> dict | None:
 
 
 def set_person(root: Path, sid: str, person: str | None) -> bool:
-    """Store the profile this browser picked (None: no profile). The caller checks the name is listed."""
+    """Store the profile this browser picked (None: no profile). The caller checks the name is listed.
+    Only a token login's session has a profile to pick: a password session's `person` is who signed in, so it
+    is never changed here (security review ORCH-3246, H1). Returns False for any other session."""
     try:
         d = _dir(root, create=False)
     except (Refused, OSError):
@@ -540,7 +542,7 @@ def set_person(root: Path, sid: str, person: str | None) -> bool:
         sessions = _load(d, _SESSIONS, "sessions")
         hit = False
         for s in sessions:
-            if s.get("sid") == sid:
+            if s.get("sid") == sid and _door(s) == "token":
                 s["person"] = person
                 hit = True
         if hit:

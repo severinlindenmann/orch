@@ -257,6 +257,58 @@ def test_a_manager_cannot_reset_the_owner(live):
     assert owner.json("GET", "/session/me")[1]["person"] == "Anna"  # still signed in
 
 
+def test_a_password_session_cannot_take_another_persons_id(live):
+    """Security review ORCH-3246, H1: a person who signed in with a password posts the owner's id (read from
+    /signin/people) to /session/profile. Refused; the session stays theirs and gets no owner rights."""
+    root, port = live
+    owner, _, _ = set_up(port, signin.setup_link(root))
+    inv = owner.json("POST", "/signin/invite", {"name": "Ben", "admin": False})[1]
+    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
+    st, ppl = ben.json("GET", "/signin/people")
+    me_before = ppl["me"]
+    owner_id = next(p["id"] for p in ppl["people"] if p["name"] == "Anna")
+    for body in ({"name": owner_id, "add": True}, {"name": owner_id}, {"name": "Anna", "add": True}):
+        st, out = ben.json("POST", "/session/profile", body)
+        assert st == 403, (body, out)
+    st, ppl = ben.json("GET", "/signin/people")
+    assert ppl["me"] == me_before and not ppl["me"]["admin"] and "log" not in ppl
+    assert ben.json("GET", "/session/me")[1]["person"] == "Ben"
+    assert ben.json("POST", "/signin/invite", {"name": "Cleo", "admin": True})[0] == 403
+    assert ben.json("POST", "/signin/reset", {"id": owner_id})[0] == 403
+    rows = [r for r in dashlogin.list_sessions(root) if r["door"] == "password"]
+    assert sorted(r["person"] for r in rows) == sorted([owner_id, me_before["id"]])
+    # the profile list was not touched either
+    from orch_dashboard import people
+
+    assert owner_id not in people.load(root)["people"]
+
+
+def test_core_never_changes_who_a_password_session_is(live):
+    """ORCH-3246, H1 (second layer): dashlogin.set_person changes only a token login's profile."""
+    root, port = live
+    owner, _, _ = set_up(port, signin.setup_link(root))
+    inv = owner.json("POST", "/signin/invite", {"name": "Ben"})[1]
+    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
+    owner_id = next(p["id"] for p in signin.people(root) if p["owner"])
+    ben_sid = ben.json("GET", "/session/me")[1]["sid"]
+    assert dashlogin.set_person(root, ben_sid, owner_id) is False
+    assert dashlogin.alive(root, ben_sid)["person"] != owner_id
+    assert ben.json("GET", "/session/me")[1]["person"] == "Ben"
+
+
+def test_a_self_reset_link_works(live):
+    """Security review ORCH-3246, L1: a person who manages people resets their own sign-in; the link it gives
+    is not dead (it used to need the maker's authenticator, which the reset itself removed)."""
+    root, port = live
+    owner, _, _ = set_up(port, signin.setup_link(root))
+    owner_id = next(p["id"] for p in signin.people(root) if p["owner"])
+    st, rs = owner.json("POST", "/signin/reset", {"id": owner_id})
+    assert st == 200, rs
+    link = rs["fragment"][len("#setup=") :]
+    again, _, _ = set_up(port, link, pw="a brand new password here")
+    assert again.json("GET", "/session/me")[1]["person"] == "Anna"
+
+
 def test_new_authenticator_from_an_older_session(live, monkeypatch):
     """Review L3: the step-up code (old authenticator) at the start, the new one's first code at the end."""
     root, port = live

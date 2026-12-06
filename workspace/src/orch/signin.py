@@ -439,7 +439,9 @@ def _link(data: dict, token) -> dict | None:
         return None  # the first person's link dies once anyone is set up
     if hit and hit.get("kind") in ("invite", "reset"):
         by = _person(data, hit.get("by"))
-        if by is None or not by.get("admin") or not isinstance(by.get("totp"), dict):
+        # a self-reset removed its maker's own authenticator: that link stays good (ORCH-3246, L1)
+        own = hit.get("kind") == "reset" and hit.get("by") == hit.get("person")
+        if by is None or not by.get("admin") or not (own or isinstance(by.get("totp"), dict)):
             return None  # the person who made it was removed, reset or no longer manages people
     return hit
 

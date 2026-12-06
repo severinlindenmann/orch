@@ -48,7 +48,9 @@ the 6-digit code of an authenticator app. Then the device stays signed in like a
 - **More people:** Settings > Sign-in > Password sign-in > Invite someone (a person who manages people; once, 24
   hours). The invite fixes the name: the invited person signs in under it and cannot change it (never the owner's
   name). Reset makes a new setup link for someone who lost their phone and codes (they are signed out everywhere);
-  only the owner resets the owner or another person who manages people. Remove takes their sign-in away.
+  only the owner resets the owner or another person who manages people. The reset link goes to whoever made it, so
+  hand it on in person: whoever opens it picks the new password (each reset is in the sign-in log). Remove takes
+  their sign-in away. A password sign-in is always that person: the profile picker does not apply to it.
 - **Lost the phone:** "Lost your authenticator?" takes one recovery code (each works once); the page then asks for a
   new authenticator at once (new recovery codes, other devices signed out). Settings has New authenticator and New
   recovery codes too.
