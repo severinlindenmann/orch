@@ -1,7 +1,8 @@
 /* ORCH-1197 draft: preview data and behaviour only. Nothing here talks to a server. */
 const qs = new URLSearchParams(location.search);
 const START = qs.get('state') || 'invite';
-const S = { state: START === 'unreachable' ? 'app' : START, reach: START === 'unreachable' ? 'off' : 'ok', answered: null, extra: {}, staged: null };
+// loading: the list before the workspaces are there; catchup: the list while a long feed is still read (ORCH-3341)
+const S = { state: ['unreachable', 'loading', 'catchup'].includes(START) ? 'app' : START, load: ['loading', 'catchup'].includes(START) ? START : null, reach: START === 'unreachable' ? 'off' : 'ok', answered: null, extra: {}, staged: null };
 const WS = {
   sev: { name: "Severin's workspace", letter: 'S' },
   mkt: { name: 'Marketing', letter: 'M' },
@@ -149,7 +150,7 @@ document.addEventListener('submit', (e) => {
 /* Preview switcher (not part of the product) */
 function previewSwitcher() {
   if (qs.get('shots') === '1') return;
-  const items = [['invite', 'Invitation'], ['joining', 'Connecting'], ['app', 'Signed in'], ['unreachable', 'Not reachable'], ['used', 'Link used or expired'], ['cut', 'Signed out by the owner'], ['left', 'Signed out']];
+  const items = [['invite', 'Invitation'], ['joining', 'Connecting'], ['app', 'Signed in'], ['loading', 'Loading the list'], ['catchup', 'Reading a long feed'], ['unreachable', 'Not reachable'], ['used', 'Link used or expired'], ['cut', 'Signed out by the owner'], ['left', 'Signed out']];
   const d = document.createElement('details'); d.className = 'x-preview'; d.setAttribute('aria-label', 'Preview controls');
   d.innerHTML = '<summary>Preview</summary><div class="x-preview-options">' + items.map(([k, l]) => `<a class="btn xs ghost" href="?state=${k}" ${k === START ? 'aria-current="true"' : ''}>${l}</a>`).join('') + '<a class="btn xs ghost" href="../index.html">All drafts</a></div>';
   document.body.append(d);
@@ -158,8 +159,14 @@ function previewSwitcher() {
 const V = { id: qs.get('id') || 'orch-41', filter: 'all' };
 document.body.dataset.pane = qs.get('view') === 'thread' ? 'thread' : 'list';
 function render() {
+  if (S.load === 'loading') {
+    $('#b-list').innerHTML = '<div class="stack" aria-busy="true" aria-label="Loading the chats"><span class="skeleton line short"></span>' + '<span class="skeleton sk-row"></span>'.repeat(4) + '</div>';
+    $('#b-thread').innerHTML = '';
+    return;
+  }
   const n = needsCount();
   let h = `<div class="segmented" role="group" aria-label="Show"><button type="button" class="btn" data-filter="all" aria-pressed="${V.filter === 'all'}">All</button><button type="button" class="btn" data-filter="needs" aria-pressed="${V.filter === 'needs'}">Needs you${n ? ' <span class="count">' + n + '</span>' : ''}</button></div>`;
+  if (S.load === 'catchup') h += '<span class="badge" role="status"><span class="dot working" aria-hidden="true"></span> Loading messages…</span>';
   let any = false;
   for (const id of Object.keys(WS)) {
     const ts = TICKETS.filter((t) => t.ws === id && (V.filter === 'all' || t.status === 'needs'));
