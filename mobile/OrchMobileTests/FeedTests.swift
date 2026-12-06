@@ -143,6 +143,81 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(V2Place.conversation(mine, workspaces: known), .topic(workspace: MockRelay.pilatus, ticket: "t_7k3f9q"))
     }
 
+    private func generalNote(_ id: String, seq: JSONValue? = nil) -> V2Message {
+        var fields: [String: JSONValue] = [
+            "id": .string(id), "from": .string(MockRelay.pilatus), "to": .string("person"),
+            "chat": .string(V2.generalChat(MockRelay.pilatus)), "kind": .string("message"),
+            "subtype": .string("note"), "summary": .string("Backups checked"),
+        ]
+        fields["seq"] = seq
+        return msg(fields)
+    }
+
+    func testGeneralNotesNeedAHostSequenceToCountAsUnread() {
+        let id = ConversationID.general(workspace: MockRelay.pilatus)
+        let notes = [generalNote("m_general00000001", seq: .int(7)), generalNote("m_general00000002"),
+                     generalNote("m_general00000003", seq: .int(0)), generalNote("m_general00000004", seq: .double(1.5))]
+        let items = ConversationBuilder.items(id, ConversationInputs(notes: notes))
+        XCTAssertEqual(items.count, 4, "old and unnumbered notes remain visible")
+        XCTAssertEqual(ReadState().unread(ReadState.key(id), in: items), 1)
+        var read = ReadState()
+        read.markSequenceRead(ReadState.key(id), upTo: 6)
+        read.markRead(ReadState.key(id), upTo: notes[0].createdAt)
+        XCTAssertEqual(read.unread(ReadState.key(id), in: items), 1, "same timestamp does not read a later sequence")
+        read.markSequenceRead(ReadState.key(id), upTo: 7)
+        XCTAssertEqual(read.unread(ReadState.key(id), in: items), 0)
+        read.markSequenceRead(ReadState.key(id), upTo: 3)
+        XCTAssertEqual(read.sequenceRead(ReadState.key(id)), 7)
+        XCTAssertEqual(notes[0].seq, 7)
+        XCTAssertNil(generalNote("m_general00000005", seq: .int(9_007_199_254_740_992)).seq)
+    }
+
+    @MainActor
+    func testGeneralNoteSendsItsHostSequenceAsASignedReadMark() async throws {
+        let (m, mock) = try await paired(feed: true)
+        let note = generalNote("m_general00000001", seq: .int(7))
+        await mock.seedV2([PhoneItem(message: note.raw)])
+        await m.refresh()
+        let id = ConversationID.general(workspace: MockRelay.pilatus)
+        XCTAssertGreaterThan(m.unread(id), 0)
+        m.markRead(id, atBottom: false)
+        let before = await mock.feedSent
+        XCTAssertTrue(before.isEmpty, "scrolling above the bottom sends no read mark")
+        m.markRead(id)
+        for _ in 0..<100 {
+            if await mock.feedSent.contains(where: { $0["subtype"]?.string == "read" }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let sent = await mock.feedSent
+        let mark = try XCTUnwrap(sent.first { $0["subtype"]?.string == "read" })
+        XCTAssertEqual(mark["chat"]?.string, V2.generalChat(MockRelay.pilatus))
+        XCTAssertEqual(mark["state"]?["read_up_to"]?.int, 7, "host sequence, not the number of loaded notes")
+        XCTAssertNil(mark["ticket"])
+        XCTAssertNotNil(mark["envelope"])
+        XCTAssertEqual(m.unread(id), 0)
+        await m.refresh()
+        XCTAssertEqual(m.v2.reads[V2.generalChat(MockRelay.pilatus)]?.upTo, 7, "the relay accepted and echoed the mark")
+    }
+
+    func testGeneralReadMarksAreScopedToTheirHostAndOnlyGrow() {
+        let ws = MockRelay.pilatus, chat = V2.generalChat(MockRelay.pilatus)
+        var f = V2Fold()
+        var fields = V2Build.read(workspace: ws, ticket: nil, key: nil, upTo: 7, phone: "ph_browser0001").object!
+        fields["via"] = .object(["verified": .bool(true)])
+        f.apply(msg(fields))
+        XCTAssertEqual(f.reads[chat]?.upTo, 7)
+        fields["state"] = .object(["read_up_to": .int(3)])
+        f.apply(msg(fields))
+        XCTAssertEqual(f.reads[chat]?.upTo, 7)
+        fields["to"] = .string(MockRelay.reports)
+        fields["state"] = .object(["read_up_to": .int(9)])
+        f.apply(msg(fields))
+        XCTAssertEqual(f.reads[chat]?.upTo, 7)
+        fields["to"] = .string(ws); fields["via"] = nil
+        f.apply(msg(fields))
+        XCTAssertEqual(f.reads[chat]?.upTo, 7, "an unverified device cannot mark General read")
+    }
+
     func testReadMarkOfAnotherDeviceOfThePerson() {
         let ws = MockRelay.pilatus, t = "t_7k3f9q", chat = V2.chatId(workspace: ws, ticket: t)
         let ticket: JSONValue = .object(["id": .string(t), "owner": .string(ws)])
