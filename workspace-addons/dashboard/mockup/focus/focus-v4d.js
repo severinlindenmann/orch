@@ -18,6 +18,17 @@
     [13, 'Files, screenshots and voice in the message box', 'Attach files, paste or drop a screenshot, and see each one as a small preview before you send. Speak instead of typing: the words land in the box for you to check and edit, never sent by themselves.', 'Attachments to a helper message exist today (the composer: paste a screenshot or drop files, up to 25 MB each). Voice needs the relay turned on, which has a speech-to-text key, so the microphone only shows then. To build and to check: recording in the browser and the text coming back.', 'Medium', 'previews before sending; voice is new', { page: 'focus', view: 'zoom', cur: 'ORCH-228', term: false, att: true, voice: 'done' }]
   ];
   var HIST = [['Yesterday 16:40', 'step 2 of 4', 'Made the sketch, then stopped'], ['12 Nov 10:15', 'step 1 of 4', 'Read the ticket and asked about the size of the job'], ['11 Nov 09:02', 'step 1 of 4', 'First try, went off track']];
+  /* ORCH-3273: what the helper did before an answer and what came out (the Chat's look "cards") */
+  var TALK = {
+    did: [{ id: 'd1', words: 'Read home.css', state: 'ok' }, { id: 'd2', words: 'Edited home.css', state: 'ok', plus: 4, minus: 1, cmd: '', out: '' },
+      { id: 'd3', words: 'Ran pytest', state: 'failed', exit: 1, cmd: 'uv run pytest -q tests/test_phone_width.py', out: '..F\nFAILED tests/test_phone_width.py::test_home_390 - 412 != 390\n1 failed, 2 passed in 0.81s', test: { passed: 2, failed: 1, names: ['tests/test_phone_width.py::test_home_390'] } },
+      { id: 'd4', words: 'Edited shell.css', state: 'ok', plus: 2, minus: 2 },
+      { id: 'd5', words: 'Ran pytest', state: 'ok', cmd: 'uv run pytest -q tests/test_phone_width.py', out: '...\n3 passed in 0.79s', test: { passed: 3, failed: 0, names: [] } },
+      { id: 'd6', words: 'Ran gh pr create', state: 'ok', cmd: 'gh pr create --base develop --draft', out: 'https://github.com/example/orch/pull/1318' }],
+    pics: [1280, 1920, 390].map(function (w) { return { type: 'picture', name: 'home-' + w + '.png', meta: w === 390 ? 'Phone, 390 wide' : 'Computer, ' + w + ' wide', src: IMG, href: IMG }; }),
+    pr: { type: 'pr', name: 'Pull request 1318', meta: 'Pull request · draft', status: 'draft', title: 'Phone pages no longer scroll sideways', href: 'https://github.com/example/orch/pull/1318', checks: [{ name: 'Tests on Linux', state: 'pass' }, { name: 'Page check', state: 'run' }] },
+    rows: [{ kind: 'link', href: 'https://publish.example.org/f/f_8k2pq#k=demo', name: 'phone-widths.html' }, { kind: 'preview', href: 'http://127.0.0.1:8789/phone-widths.html' }]
+  };
   var S = [
     { k: 'ORCH-238', t: 'Add files and notes to a ticket', kind: 'ticket', s: 'wait', tool: 't1', up: 64, step: [3, 5], now: 'Waits for your answer.', qn: 4,
       q: { t: 'Keep the old file name when the same file is added twice?', why: 'The helper suggests keeping it: links people already shared keep working.', a: ['Keep the old name', 'Use the new name'] },
@@ -32,7 +43,7 @@
     { k: 'ORCH-228', t: 'Phone width and zoom', kind: 'ticket', s: 'run', tool: 't1', model: 'Opus', up: 38, step: [4, 5], now: 'Opening the pull request.',
       lines: ['⏺ All 3 widths pass: 1280, 1920 and 390.', '⏺ Bash(git push -u origin fix/phone-width)', '  ⎿ branch fix/phone-width set up to track origin', '⏺ Writing the pull request text.', '⏺ Bash(gh pr create --base develop --draft)', '  ⎿ Creating pull request…'],
       feed: ['  ⎿ pull request 1318 opened as a draft', '⏺ Linking the pull request to the ticket.', '  ⎿ linked', '⏺ Waiting for the checks: 3 of 12 green.', '⏺ Waiting for the checks: 7 of 12 green.', '⏺ Waiting for the checks: 11 of 12 green.'],
-      chat: [['e', 'Step 3 done: the page fits a phone at 390', '14:31'], ['h', 'The Home page no longer scrolls sideways on a phone. Here is the picture.', '14:40', 0, 0], ['h', 'Opening the pull request now. I will tell you when the checks are green.', '15:02', 0, 4]],
+      chat: [['e', 'Step 3 done: the page fits a phone at 390', '14:31'], ['h', 'The Home page no longer scrolls sideways on a phone. Here is the picture.', '14:40', 0, 0], ['h', 'Opening the pull request now. I will tell you when the checks are green.', '15:02', 0, 4, [], '', TALK]],
       files: [['img', 'home-390.png', 'Picture · 14:39'], ['html', 'phone-widths.html', 'Page · before and after'], ['chart', 'Width check', 'Chart · 3 widths'], ['table', 'widths.csv', 'Table · 3 rows', [['1280', 'fits'], ['1920', 'fits'], ['390', 'fits']]], ['pr', 'Pull request 1318', 'Draft · 3 of 12 checks green', [['State', 'Draft'], ['Checks', '3 of 12 green'], ['Changes', '6 files']]], ['link', 'Notes on phone widths', 'Link · team wiki']] },
     { k: 'ORCH-232', t: 'Insights and usage counts', kind: 'ticket', s: 'run', tool: 't2', sum: true, up: 22, step: [2, 6], now: 'Running the tests.',
       lines: ['⏺ Bash(node --test tests/insights.test.js)', '  ⎿ ✔ counts skills per day (41 ms)', '  ⎿ ✔ counts keys that were never used (9 ms)', '  ⎿ ✔ empty workspace shows zero, not an error (6 ms)'],
@@ -294,12 +305,27 @@
     return '<div class="mw-cmd"><code>' + esc(cmd) + '</code><span class="mw-run">' + btn('btn primary sm', 'run', 'Run in terminal ▾', { 'data-id': id, 'aria-expanded': String(open), 'aria-haspopup': 'menu' }) +
       (open ? '<div class="mw-runmenu" role="menu" aria-label="Where to type it">' + [['helper', 'This helper'], ['plain', 'Plain terminal'], ['new', 'New plain terminal']].map(function (o) { return btn('btn ghost sm', 'runto', o[1], { 'data-to': o[0], 'data-k': s.k, 'data-cmd': cmd, role: 'menuitem' }); }).join('') + '</div>' : '') + '</span></div>';
   }
+  /* ORCH-3273 (look "cards"): an answer of the real conversation brings what the helper did, folded into one line that
+     names the outcome, and what came out as the kit's result widgets (UI.activity, UI.resultStrip, UI.result, UI.resultRow) */
+  function talkFill(root) {
+    if (!window.UI || !UI.activity) return;
+    (root || document).querySelectorAll('[data-talk]').forEach(function (el) {
+      if (el.dataset.filled) return; el.dataset.filled = '1';
+      var p = el.dataset.talk.split('|'), m = by(p[0]).chat[+p[1]], x = m && m[7];
+      if (!x) return;
+      if (el.dataset.part === 'act') { el.append(UI.activity(x.did, { pictures: x.pics.length })); return; }
+      el.append(UI.resultStrip(x.pics));
+      var g = document.createElement('div'); g.className = 'result-grid'; g.append(UI.result(x.pr, { size: 'sm', copy: true })); el.append(g);
+      var r = document.createElement('div'); r.className = 'result-rows'; x.rows.forEach(function (o) { r.append(UI.resultRow(o)); }); el.append(r);
+    });
+  }
   function chatMsgs(s) {
     return s.chat.filter(function (m) { return !(s.q && m[3]); }).map(function (m, i) {
       if (m[0] === 'e') return '<p class="mw-ev meta"><span aria-hidden="true">✓</span> ' + esc(m[1]) + ' · ' + esc(m[2]) + '</p>';
       var f = m[4] !== undefined && s.files && s.files[m[4]] && m[1].indexOf('picture') + m[1].indexOf('pull request') > -2 ? s.files[m[4]] : null;
       var sent = (m[5] || []).map(function (x) { return '<div class="mw-inmsg">' + widget(s.sent[x], 'sent:' + s.k, x, true) + '</div>'; }).join('');
-      return '<div class="mw-msg" data-w="' + m[0] + '"><span class="meta">' + (m[0] === 'y' ? 'You' : 'Helper') + ' · ' + esc(m[2]) + '</span>' + (m[1] ? (window.FileViewer ? '<div class="chat-message-text">' + FileViewer.renderMd(m[1]).outerHTML + '</div>' : '<p>' + esc(m[1]) + '</p>') : '') + (f ? '<div class="mw-inmsg">' + widget(f, s.k, m[4], true) + '</div>' : '') + (sent ? '<div class="mw-sent">' + sent + '</div>' : '') + (m[6] ? cmdHTML(s, i, m[6]) : '') + '</div>';
+      var tk = m[7] ? esc(s.k) + '|' + s.chat.indexOf(m) : '';
+      return '<div class="mw-msg" data-w="' + m[0] + '"><span class="meta">' + (m[0] === 'y' ? 'You' : 'Helper') + ' · ' + esc(m[2]) + '</span>' + (tk ? '<div data-talk="' + tk + '" data-part="act"></div>' : '') + (m[1] ? (window.FileViewer ? '<div class="chat-message-text">' + FileViewer.renderMd(m[1]).outerHTML + '</div>' : '<p>' + esc(m[1]) + '</p>') : '') + (f ? '<div class="mw-inmsg">' + widget(f, s.k, m[4], true) + '</div>' : '') + (sent ? '<div class="mw-sent">' + sent + '</div>' : '') + (m[6] ? cmdHTML(s, i, m[6]) : '') + (tk ? '<div class="stack-sm" data-talk="' + tk + '" data-part="out"></div>' : '') + '</div>';
     }).join('');
   }
   function attHTML(s) {
@@ -662,6 +688,7 @@
     /* a menu or list opens right above the button that opened it */
     var pop = q1('.mw-pop'), pb = pop && q1(st.menu ? '[data-act=menu][data-m="' + st.menu + '"]' : '[data-act=list][data-l="' + st.list + '"]');
     if (pb) { var bar = pop.parentNode, x = pb.getBoundingClientRect().left - bar.getBoundingClientRect().left; pop.style.left = Math.max(8, Math.min(x, bar.clientWidth - pop.offsetWidth - 8)) + 'px'; }
+    talkFill();
     url();
     if (oh && !focusSel) focusSel = '#mw-ovx';
     if (focusSel) { var t = document.querySelector(focusSel); if (t) t.focus(); }
@@ -698,9 +725,10 @@
     });
     document.querySelectorAll('[data-now]').forEach(function (el) { el.textContent = now(by(el.dataset.now)); });
     document.querySelectorAll('[data-peek]').forEach(function (el) { el.textContent = peekText(by(el.dataset.peek)); });
+    talkFill();
   }
   function refreshChat(k) {
-    document.querySelectorAll('[data-chat]').forEach(function (el) { if (el.dataset.chat === k) { el.innerHTML = chatMsgs(by(k)); el.scrollTop = el.scrollHeight; } });
+    document.querySelectorAll('[data-chat]').forEach(function (el) { if (el.dataset.chat === k) { el.innerHTML = chatMsgs(by(k)); talkFill(el); el.scrollTop = el.scrollHeight; } });
   }
   function say(t) { $('mw-live').textContent = t; }
   function push(s, line) {
