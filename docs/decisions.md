@@ -251,3 +251,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   person's put, starts the helper only when the sender may, the dispatcher is on (`workflow.dispatcher`, default
   off), its budget and holds allow it and the ticket is one it may pick. No new setting: the dispatcher's switch is
   the workspace's "orch may start helpers by itself".
+- 2026-12-06 (ORCH-3063, inbox phase 1, plan A plus the daily card): **sorting by itself is a per-source switch a
+  person turns on.** `workflow.sort_on` (default none: suggest only) names the sources whose sure guesses (score 80
+  or more, an item kept in Chat) go on their ticket by themselves, note only, never a start. Only a person adds a
+  source; anyone may take one away. The daily card (`orch chat daily`, one Chat line a day while guessing is on)
+  shows what came in, where it went or was suggested and why, and the right/wrong count per source, and names the
+  next step; it never flips the switch itself.
