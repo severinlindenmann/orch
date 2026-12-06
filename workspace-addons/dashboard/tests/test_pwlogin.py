@@ -236,6 +236,39 @@ def test_invite_and_reset_by_a_person_who_manages_people(live):
     assert ben.req("GET", "/session/me")[0] == 401  # signed out everywhere
 
 
+def test_invited_person_acts_only_under_the_invited_name(live):
+    """Security review of #4157, M1: a changed name in the setup form is ignored; the invite fixes it."""
+    root, port = live
+    owner, _, _ = set_up(port, signin.setup_link(root))
+    inv = owner.json("POST", "/signin/invite", {"name": "Ben"})[1]
+    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Anna2", pw="green door by the old mill")
+    assert ben.json("GET", "/session/me")[1]["person"] == "Ben"
+
+
+def test_a_manager_cannot_reset_the_owner(live):
+    """Security review of #4157, M2: no reset link for the owner (or another manager) to a manager."""
+    root, port = live
+    owner, _, _ = set_up(port, signin.setup_link(root))
+    inv = owner.json("POST", "/signin/invite", {"name": "Mia", "admin": True})[1]
+    mia, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Mia", pw="green door by the old mill")
+    owner_id = next(p["id"] for p in signin.people(root) if p["owner"])
+    st, out = mia.json("POST", "/signin/reset", {"id": owner_id})
+    assert st == 403 and "Only the owner" in out and "#setup=" not in out
+    assert owner.json("GET", "/session/me")[1]["person"] == "Anna"  # still signed in
+
+
+def test_new_authenticator_from_an_older_session(live, monkeypatch):
+    """Review L3: the step-up code (old authenticator) at the start, the new one's first code at the end."""
+    root, port = live
+    b, key, _ = set_up(port, signin.setup_link(root))
+    monkeypatch.setattr(signin, "FRESH", 0)
+    assert b.json("POST", "/signin/authenticator", {})[0] == 401
+    st, got = b.json("POST", "/signin/authenticator", {"code": code(key, 1)})
+    assert st == 200, got
+    st, done = b.json("POST", "/signin/authenticator/finish", {"code": code(got["key"])})
+    assert st == 200 and len(done["recovery"]) == 10
+
+
 def test_signed_in_routes_need_a_password_session(live):
     root, port = live
     set_up(port, signin.setup_link(root))

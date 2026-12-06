@@ -88,6 +88,7 @@
     mount(UI.doorSetup({
       title: info.data.kind === 'reset' ? 'Set up your sign-in again' : 'Welcome',
       name: info.data.name || '',
+      nameFixed: info.data.kind === 'invite' || info.data.kind === 'reset',  // the server keeps the inviter's name
       onAccount: async (name, password) => { const a = await answer('/signin/setup', {link, name, password}); return a.why || a.data; },
       onCode: async code => {
         const a = await answer('/signin/setup/finish', {link, code});

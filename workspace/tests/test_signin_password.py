@@ -313,3 +313,58 @@ def test_orch_login_setup_prints_a_link_once(tws, monkeypatch, capsys):
     assert "password and authenticator code" in cli_status.login_lines(tws)[1]
     with pytest.raises(Refused, match="invite"):
         cli_status._login(Namespace(status=False, setup=True, json=False), tws)
+
+
+def test_invited_person_cannot_pick_another_name(tws):
+    """Security review of #4157, M1: the invite fixes the name; the invited person signs in under it only."""
+    owner, _, _ = _set_up(tws)
+    link = signin.invite(tws, owner["id"], "Ben")
+    got = signin.setup_begin(tws, link, "severin", "green door by the old mill")
+    assert got["name"] == "Ben"
+    done = signin.setup_finish(tws, link, _code(got["key"]))
+    assert done["person"]["name"] == "Ben"
+    assert sorted(p["name"] for p in signin.people(tws)) == ["Anna", "Ben"]
+    with pytest.raises(Refused):
+        signin.password_step(tws, "severin", "green door by the old mill", addr="x")
+
+
+def test_invite_refuses_the_owners_names(tws, monkeypatch):
+    """Security review of #4157, M1: never the owner's name at this computer; other profile names only by the
+    owner."""
+    from orch import whoami
+
+    owner, _, _ = _set_up(tws)
+    whoami.choose(tws, "Severin", add=True)
+    whoami.add(tws, "Lea")
+    monkeypatch.setattr(signin.getpass, "getuser", lambda: "slin")
+    for name in ("severin", "SLIN"):
+        with pytest.raises(Refused, match="already used"):
+            signin.invite(tws, owner["id"], name)
+    mgr_link = signin.invite(tws, owner["id"], "Mia", admin=True)
+    mia, _, _ = _set_up(tws, name="Mia", pw="green door by the old mill", link=mgr_link)
+    with pytest.raises(Refused, match="already used"):
+        signin.invite(tws, mia["id"], "lea")  # a manager cannot hand out another profile's name
+    assert signin.invite(tws, owner["id"], "Lea")  # the owner gives Lea's profile a sign-in
+
+
+def test_only_the_owner_resets_the_owner_or_a_manager(tws):
+    """Security review of #4157, M2: a manager never gets a reset link for the owner or another manager."""
+    owner, _, _ = _set_up(tws)
+    mlink = signin.invite(tws, owner["id"], "Mia", admin=True)
+    mia, _, _ = _set_up(tws, name="Mia", pw="green door by the old mill", link=mlink)
+    ole, _, _ = _set_up(
+        tws, name="Ole", pw="red boat in a calm bay", link=signin.invite(tws, owner["id"], "Ole", admin=True)
+    )
+    ben, _, _ = _set_up(
+        tws, name="Ben", pw="a small cat on the stairs", link=signin.invite(tws, owner["id"], "Ben")
+    )
+    s = dashlogin.open_password_session(tws, owner["id"])
+    for target in (owner["id"], ole["id"]):
+        with pytest.raises(Refused, match="Only the owner"):
+            signin.reset(tws, mia["id"], target)
+    assert dashlogin.alive(tws, s["sid"])  # the owner's session was not ended
+    assert signin.person(tws, owner["id"])["ready"]  # the owner's authenticator still works
+    assert not [e for e in signin.log(tws) if e["what"] == "reset"]
+    assert signin.reset(tws, mia["id"], ben["id"])  # a manager resets a person who does not manage people
+    assert signin.reset(tws, owner["id"], ole["id"])  # the owner resets a manager
+    assert signin.reset(tws, mia["id"], mia["id"])  # and anyone resets themselves

@@ -984,11 +984,12 @@ UI.doorLogin=o=>{o=o||{};const [g,inner]=shell('Welcome','Log in with your token
    notice}) is the full-page sign-in on a network address: name + password, then the 6-digit code of the authenticator
    app, or one recovery code ("Lost your authenticator?"). onPassword(name, password) / onCode(code) /
    onRecovery(code) return a promise of an error line or null; onToken (optional) shows "Log in with a token
-   instead". UI.doorSetup({title, text, name, onAccount, onCode, onDone, app}) sets up sign-in in steps: name +
+   instead". UI.doorSetup({title, text, name, nameFixed, onAccount, onCode, onDone, app}) sets up sign-in in steps: name +
    password, then the authenticator QR (OrchQR) with the key to type and the first code, then the ten recovery
    codes (Copy, Download, "I saved them"). onAccount(name, password) returns a promise of {otpauth, key} or an error
    line; onCode(code) of {recovery: [...]} or an error line; app: {otpauth, key} starts at the authenticator step
-   (a new authenticator from Settings). Both return the .door element. Text only through textContent. */
+   (a new authenticator from Settings); nameFixed: the name cannot be changed (invite and reset links). Both
+   return the .door element. Text only through textContent. */
 const field=(label,inp,hint)=>{const f=el('div','field'),l=el('label','',label);inp.id=inp.id||'door-'+Math.random().toString(36).slice(2,8);l.htmlFor=inp.id;f.append(l,inp);if(hint)f.append(el('span','meta',hint));return f};
 const input=(type,auto,name)=>{const i=el('input','input');i.type=type;i.autocomplete=auto;if(name)i.name=name;i.spellcheck=false;return i};
 const codeInput=()=>{const i=input('text','one-time-code','code');i.classList.add('door-code');i.inputMode='numeric';i.maxLength=6;i.pattern='[0-9 ]*';return i};
@@ -1023,7 +1024,7 @@ UI.doorPassword=o=>{o=o||{};const [g,inner]=shell(o.title||'Sign in',null);
 UI.doorSetup=o=>{o=o||{};const [g,inner]=shell(o.title||'Set up your sign-in',o.text||'It takes two minutes. You need your phone with an authenticator app.');
  const bar=n=>{const b=el('div','progress-steps door-bar');b.setAttribute('role','img');b.setAttribute('aria-label','Step '+n+' of 3');for(let i=1;i<=3;i++){const s=el('span',i<=n?'done':'');b.append(s)}return b};
  const acct=el('form','door-card'),nm=input('text','name','name'),pw=input('password','new-password','password'),e1=failLine(),go1=el('button','btn primary','Continue');go1.type='submit';
- nm.value=o.name||'';nm.maxLength=40;
+ nm.value=o.name||'';nm.maxLength=40;if(o.nameFixed)nm.readOnly=true;
  acct.append(bar(1),field('Your name',nm),field('Choose a password',pw,'At least 12 characters. A few words that belong together only for you work well.'),e1,go1);
  const app=el('form','door-card'),qr=el('div','door-auth'),key=el('span','door-key'),cd=codeInput(),e2=failLine(),go2=el('button','btn primary','Continue');go2.type='submit';
  const keyLine=el('p','meta door-center');keyLine.append('Cannot scan it? Type this key into the app:',el('br'),key);

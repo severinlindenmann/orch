@@ -46,8 +46,9 @@ the 6-digit code of an authenticator app. Then the device stays signed in like a
   while nobody is set up). Open it on the device: name, password (at least 12 characters), scan the QR code with an
   authenticator app, type its code, save the ten recovery codes. That person is the owner and manages people.
 - **More people:** Settings > Sign-in > Password sign-in > Invite someone (a person who manages people; once, 24
-  hours). Reset makes a new setup link for someone who lost their phone and codes (they are signed out
-  everywhere); Remove takes their sign-in away.
+  hours). The invite fixes the name: the invited person signs in under it and cannot change it (never the owner's
+  name). Reset makes a new setup link for someone who lost their phone and codes (they are signed out everywhere);
+  only the owner resets the owner or another person who manages people. Remove takes their sign-in away.
 - **Lost the phone:** "Lost your authenticator?" takes one recovery code (each works once); the page then asks for a
   new authenticator at once (new recovery codes, other devices signed out). Settings has New authenticator and New
   recovery codes too.

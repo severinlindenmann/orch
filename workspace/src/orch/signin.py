@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import getpass
 import hashlib
 import hmac
 import json
@@ -490,6 +491,12 @@ def setup_begin(root: Path, token, name, password, workspace: str = "") -> dict:
             if not target:
                 raise Refused(BAD_LINK)
             name = target["name"]
+        elif x.get("kind") == "invite":
+            # the name is the one the inviter chose: the form shows it, the person cannot change it (security
+            # review of #4157, M1: otherwise an invited person could sign in as the owner's name)
+            name = _clean_name(x.get("name"))
+            if _by_name(data, name) is not None:
+                raise Refused("Someone here already signs in with that name. Ask for a new invite.")
         else:
             name = _clean_name(name)
             other = _by_name(data, name)
@@ -836,16 +843,67 @@ def _admin(data: dict, pid) -> dict:
     return p
 
 
+def _owner_names(root: Path) -> set[str]:
+    """The names the owner acts under at this computer (casefolded): the "You: ..." name, the computer's user
+    and the owner in the people list. Nobody signs in with one of them (security review of #4157, M1)."""
+    names: set[str] = set()
+    try:
+        from orch import whoami
+
+        me = whoami.current(root)
+        if me:
+            names.add(me)
+    except Exception:  # noqa: BLE001 - no usable orch home: no "You: ..." name
+        pass
+    try:
+        names.add(getpass.getuser())
+    except (OSError, KeyError, ImportError):
+        pass
+    try:
+        from orch import people as people_list
+
+        o = people_list.owner(people_list.load(root))
+        if o and o.get("name"):
+            names.add(o["name"])
+    except Exception:  # noqa: BLE001 - a broken or missing people list has no owner name
+        pass
+    return {n.strip().casefold() for n in names if isinstance(n, str) and n.strip()}
+
+
+def _profile_names(root: Path) -> set[str]:
+    """Every profile name in the dashboard's "You: ..." list and the people list (casefolded)."""
+    names: set[str] = set()
+    try:
+        from orch import whoami
+
+        names.update(whoami.load(root)["people"])
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from orch import people as people_list
+
+        doc = people_list.load(root) or {}
+        names.update(p.get("name") for p in doc.get("people") or [] if not p.get("removed_at"))
+    except Exception:  # noqa: BLE001
+        pass
+    return {n.strip().casefold() for n in names if isinstance(n, str) and n.strip()}
+
+
 def invite(root: Path, by: str, name, admin: bool = False) -> str:
     """An invite link (one use, INVITE_LIFE) for a new person, made by `by`, who manages people. The caller
-    checked the step-up. Returns the link token (shown once)."""
+    checked the step-up. The name is fixed here: the invited person signs in under it and cannot change it.
+    Never the owner's name; a profile name only when the owner invites (giving that profile a sign-in).
+    Returns the link token (shown once)."""
     d = _dir(root, create=False)
     with orch_home._key_lock(d):
         data = _load_for_write(d)
-        _admin(data, by)
+        maker = _admin(data, by)
         name = _clean_name(name)
         if _by_name(data, name) is not None:
             raise Refused("Someone here already signs in with that name. Pick another one.")
+        key = name.strip().casefold()
+        if key in _owner_names(root) or (not maker.get("owner") and key in _profile_names(root)):
+            raise Refused("That name is already used by a person in this workspace. Pick another one.")
         if len(data["people"]) >= MAX_PEOPLE:
             raise Refused(f"There are already {MAX_PEOPLE} people here. Remove one first.")
         token = _new_link(data, "invite", INVITE_LIFE, name=name, admin=bool(admin), by=by)
@@ -855,17 +913,22 @@ def invite(root: Path, by: str, name, admin: bool = False) -> str:
 
 
 def reset(root: Path, by: str, pid: str) -> str:
-    """A person who manages people resets `pid`'s sign-in: their authenticator and recovery codes stop
+    """A person who manages people resets `pid`'s sign-in (the owner and people who manage people only by the
+    owner, or by themselves): their authenticator and recovery codes stop
     working,
     every session of theirs ends, and a reset link (one use, SETUP_LIFE) lets them choose a new password and
     authenticator. Logged for everyone who manages people to see (Settings > Sign-in). Returns the link."""
     d = _dir(root, create=False)
     with orch_home._key_lock(d):
         data = _load_for_write(d)
-        _admin(data, by)
+        maker = _admin(data, by)
         p = _person(data, pid)
         if p is None:
             raise Refused("That person is not here any more.")
+        # the reset link goes to its maker, who then picks the new password and authenticator: so only the
+        # owner resets the owner or another person who manages people (security review of #4157, M2)
+        if pid != by and (p.get("owner") or p.get("admin")) and not maker.get("owner"):
+            raise Refused("Only the owner can reset the owner or a person who manages people.")
         p.pop("totp", None)
         p.pop("totp_pending", None)
         p["recovery"] = []

@@ -178,7 +178,9 @@ def _route(h, path: str, body: dict, signin, dl):
     if not tok:
         return _text(h, 403, NOT_PASSWORD)
     pid = tok["person"]
-    if not _fresh(tok):
+    # the new authenticator's first code goes in `code`: its pending secret was made only after a step-up
+    # (/signin/authenticator, below) and dies after ten minutes, so finishing it needs no second one (review L3)
+    if not _fresh(tok) and path != "/signin/authenticator/finish":
         code = body.get("code")
         if not code:
             return _text(h, 401, NEEDS_CODE)
