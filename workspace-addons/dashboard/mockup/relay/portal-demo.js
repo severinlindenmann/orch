@@ -14,10 +14,25 @@
   signatures:[{workspace:'ws_demo_a',name:'Marketing',key:{state:'active',fingerprint:'DEMO DEMO DEMO DEMO DEMO DEMO DEMO DEMO',registered_at:stamp,key_id:'demo-key'}},{workspace:'ws_demo_b',name:'Studio',key:null}]
  };
  if(options.has('meeting'))Object.assign(state.shared,{credentials:['orch-transcription'],assign:{ws_demo_a:{skills:[],mcp:[],credentials:['orch-transcription']}},meeting_service:{url:'http://transcription.example:8104'}});
+ // ?tools: the Shared tools page filled like draft A of ORCH-3064 (three groups of tools, both services on).
+ state.voice={deepgram:{set:false,last4:null},tts_enabled:true};
+ state.seedTools=()=>{
+  state.workspaces.push(...[['ws_demo_c','Pilatus','g_work'],['ws_demo_d','Sales','g_work'],['ws_demo_e','Home','g_private']].map(([id,name,group])=>({...state.workspaces[0],id,name,group,tags:[]})));
+  state.groups[0].defaults={skills:true,credentials:false,mcp:false};state.groups[1].defaults={skills:false,credentials:false,mcp:false};
+  const a=(c,m,s)=>({credentials:c,mcp:m,skills:s});
+  state.shared={credentials:['ACME_API_KEY','GITHUB_TOKEN','SMTP_PASSWORD','orch-transcription'],mcp:['acme-docs','linear'],
+   skills:[{name:'acme-sql',version:3,shown_version:'3',header:{metadata:{owner:'Data team'}}},{name:'brand-voice',version:1,shown_version:'1',header:{}}],
+   assign:{ws_demo_a:a(['GITHUB_TOKEN'],['acme-docs'],['acme-sql']),ws_demo_c:a(['GITHUB_TOKEN','ACME_API_KEY'],['acme-docs','linear'],['acme-sql']),ws_demo_d:a(['GITHUB_TOKEN','ACME_API_KEY'],['acme-docs'],['acme-sql']),
+    ws_demo_b:a(['GITHUB_TOKEN','orch-transcription'],['linear'],['brand-voice']),ws_demo_e:a([],[],['brand-voice'])},
+   meeting_service:{url:'http://transcription.example:8104'}};
+  state.shared.assign.ws_demo_c.credentials.push('orch-transcription');
+  state.voice={deepgram:{set:true,last4:'4f2a'},tts_enabled:true};
+ };
+ if(options.has('tools'))state.seedTools();
  if(options.has('pending'))state.workspaces[0].pending={description:'Campaigns and customer reports',tags:['team'],rev:1};
  window.portalDemo=state;
  window.fetch=async(url,options={})=>{
-  const u=new URL(url,location.href),path=u.pathname.replace('/admin/api',''),method=options.method||'GET',body=options.body?JSON.parse(options.body):{};
+  const u=new URL(url,location.href),path=u.pathname.replace('/admin/api',''),method=options.method||'GET',body=typeof options.body==='string'?JSON.parse(options.body):{};
   let value=null,status=200;
   if(!u.pathname.startsWith('/admin/api/'))throw Error('This preview only uses demo data.');
   if(method==='GET'){
@@ -32,15 +47,22 @@
    else if(path==='/problems/pb_demo')value=state.problems[0];
    else if(path==='/shared')value=state.shared;
    else if(path==='/idle-limits')value=state.idle;
-   else if(path==='/voice')value={deepgram:{set:false},tts_enabled:false};
+   else if(path==='/voice')value=state.voice;
    else if(path==='/signing-keys')value={workspaces:state.signatures,require_signed:state.require_signed};
   }else if(method==='POST'&&path.includes('/profile/')){const w=state.workspaces.find(w=>w.id===path.split('/')[2]);if(w?.pending){if(path.endsWith('/approve'))Object.assign(w,{description:w.pending.description,tags:w.pending.tags});w.pending=null;value={}}}
   else if(method==='PATCH'&&path.startsWith('/phones/')){value=state.phones.find(p=>p.id===path.split('/').pop());if(value)Object.assign(value,body)}
   else if(method==='PATCH'&&path.startsWith('/workspaces/')){value=state.workspaces.find(w=>w.id===path.split('/').pop());if(value)Object.assign(value,body)}
-  else if(method==='PATCH'&&path.startsWith('/groups/')){value=state.groups.find(g=>g.id===path.split('/').pop());if(value)Object.assign(value,body,{defaults:{...value.defaults,...body.defaults}})}
+  else if(method==='PATCH'&&path.startsWith('/groups/')){value=state.groups.find(g=>g.id===path.split('/').pop());if(value){const before={...value.defaults};Object.assign(value,body,{defaults:{...value.defaults,...body.defaults}});for(const [k,on] of Object.entries(body.defaults||{}))if(on&&!before[k])for(const w of state.workspaces.filter(w=>w.group===value.id)){const a=state.shared.assign[w.id]??={credentials:[],mcp:[],skills:[]};a[k]=[...new Set([...(a[k]||[]),...state.shared[k].map(i=>i.name||i).filter(n=>n!=='orch-transcription')])]}}}
   else if(method==='PUT'&&path==='/problems/readers'){state.readers=body.workspaces;value={readers:state.readers}}
   else if(method==='PATCH'&&path==='/problems/pb_demo'){Object.assign(state.problems[0],body);value=state.problems[0]}
   else if(method==='PUT'&&path.startsWith('/shared/assign/')){state.shared.assign[path.split('/').pop()]=body;value={added:[],missing:[]}}
+  else if((method==='PUT'||method==='DELETE')&&/^\/shared\/(credentials|mcp|skills)\/[^/]+$/.test(path)){const [,,kind,raw]=path.split('/'),n=decodeURIComponent(raw),list=state.shared[kind],had=list.some(i=>(i.name||i)===n);
+   if(method==='DELETE'){state.shared[kind]=list.filter(i=>(i.name||i)!==n);for(const a of Object.values(state.shared.assign))a[kind]=(a[kind]||[]).filter(x=>x!==n);if(n==='orch-transcription')state.shared.meeting_service=null;value={}}
+   else{if(n==='orch-transcription')state.shared.meeting_service={url:body.value.url};else if(kind==='skills'){const old=list.find(i=>i.name===n);if(old){old.version++;old.shown_version=String(old.version)}else list.push({name:n,version:1,shown_version:'1',header:{}})}else if(!had)list.push(n);
+    if(!had&&n!=='orch-transcription')for(const w of state.workspaces){const g=state.groups.find(g=>g.id===w.group);if(g?.defaults?.[kind]){const a=state.shared.assign[w.id]??={credentials:[],mcp:[],skills:[]};a[kind].push(n)}}
+    if(!had&&n==='orch-transcription')state.shared.credentials.push(n);value={}}}
+  else if(method==='PUT'&&path==='/voice'){if(body.deepgram_key)state.voice.deepgram={set:true,last4:body.deepgram_key.slice(-4)};if(typeof body.tts_enabled==='boolean')state.voice.tts_enabled=body.tts_enabled;value=state.voice}
+  else if(method==='DELETE'&&path==='/voice'){state.voice.deepgram={set:false,last4:null};value={}}
   else if(method==='PUT'&&path==='/idle-limits'){Object.assign(state.idle,body);value=state.idle}
   else if(method==='PUT'&&path==='/signing-keys/settings'){state.require_signed=body.require_signed;value={require_signed:state.require_signed}}
   else if(method==='POST'&&path.endsWith('/block')){const w=state.signatures.find(w=>path.includes(w.workspace));if(w?.key){w.key.state='blocked';value={}}}
