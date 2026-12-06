@@ -56,10 +56,11 @@ def is_test_workspace(root: Path) -> bool:
 
 
 def printable_launch_url(root: Path, server: str, base_url: str) -> str:
-    """`orch start --print-launch-url`: a one-time sign-in link, printed. Retired for people (ORCH-3034, Login 4:
-    `orch login` opens the page signed in, another device signs in with password and code, through the relay or
-    with a link from Settings > Sign-in). Kept only as the hook of the test harnesses on a dev or test install,
-    never under an agent tool (except a test install in a test folder). Single use, PRINTED_LIFE."""
+    """`orch start --print-launch-url`: a one-time sign-in link, printed. Retired for people (ORCH-3034, Login
+    4: `orch login` opens the page signed in, another device signs in with password and code, through the
+    relay or with a link from Settings > Sign-in). Kept only as the hook of the test harnesses on a dev or
+    test install, never under an agent tool (except a test install in a test folder). Single use,
+    PRINTED_LIFE."""
     from orch import tickets
 
     if orch_home.install_kind() == "normal":
@@ -105,8 +106,8 @@ def remote_base(root: Path, server: str) -> str | None:
 
 
 # ---- The standing sign-in link (a bookmark, `/go/<secret>`) is retired (ORCH-3034, Login 4). The dashboard
-# answers every /go/ address with the sign-in page and a note on how to sign in now, and removes the old secret
-# file when it starts (remove_standing_link), so an old bookmark opens nothing by itself.
+# answers every /go/ address with the sign-in page and a note on how to sign in now, and removes the old
+# secret file when it starts (remove_standing_link), so an old bookmark opens nothing by itself.
 
 _GO_FILE = "go-dashboard.key"
 

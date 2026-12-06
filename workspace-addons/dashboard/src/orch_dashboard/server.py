@@ -2014,7 +2014,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n)) if 0 < n <= 300 else None
         except (ValueError, OSError, RecursionError):
             body = None
-        if isinstance(body, dict) and "login" in body:  # a retired login token (ORCH-3034): how to sign in now
+        if (
+            isinstance(body, dict) and "login" in body
+        ):  # a retired login token (ORCH-3034): how to sign in now
             return self._send(410, tokenlogin.TOKEN_RETIRED.encode(), "text/plain; charset=utf-8")
         if self.session is None:
             return self._send(403, b"forbidden", "text/plain")
@@ -2134,7 +2136,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # the people list is the owner's at this computer: the sign-in link's session only (ORCH-1486)
             return self._send(403, actions.PEOPLE_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
-        if tok is not None:  # a password, relay or (retired) token sign-in acts as its own person, never as another
+        if (
+            tok is not None
+        ):  # a password, relay or (retired) token sign-in acts as its own person, never as another
             if body.get("op") in ("person.set", "person.add"):  # never the computer's "You: ..."
                 return self._token_person(body)
             if not session:

@@ -68,12 +68,11 @@ function pages() {
   return out.sort();
 }
 
-/** The login routes the page code calls (ORCH-1035): `session:login` (POST /session with a token), `session:<route>`
- *  for each '/session/<route>' it names (me, profile, logout). */
+/** The login routes the page code calls: `session:<route>` for each '/session/<route>' it names (me, logout, list,
+ *  end). The token login and the profile pick are retired (ORCH-3034). */
 function sessionRoutes() {
   const web = walk(WEB).filter(f => f.endsWith('.js')).map(read).join('\n');
   const out = new Set([...web.matchAll(/'\/session\/([a-z]+)'/g)].map(m => `session:${m[1]}`));
-  if (/post\('\/session',\s*\{login:/.test(web)) out.add('session:login');
   return [...out].sort();
 }
 

@@ -1,7 +1,7 @@
 """ORCH-3032: one login instruction everywhere. Skills, docs, AGENTS.md and the page texts say `orch login` /
-`orch login --status`; the retired ways in (printed link, standing bookmark, `/go/`, and since Login 4, ORCH-3034,
-the login token and the profile picker) appear only in a paragraph that starts with "Retired", never in page code,
-so the texts cannot drift again. The decision log keeps its history as it was written."""
+`orch login --status`; the retired ways in (printed link, standing bookmark, `/go/`, and since Login 4,
+ORCH-3034, the login token and the profile picker) appear only in a paragraph that starts with "Retired",
+never in page code, so the texts cannot drift again. The decision log keeps its history as it was written."""
 
 import re
 from pathlib import Path

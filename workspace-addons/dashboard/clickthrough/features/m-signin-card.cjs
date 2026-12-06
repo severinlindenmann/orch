@@ -1,0 +1,91 @@
+// Login 4 (ORCH-3034): the old ways in are gone and nobody signed in is locked out by surprise.
+// 1. An old /go/ bookmark opens the sign-in card with a note that it no longer works; the card says whom to ask for a
+//    sign-in link and names no token (the command for the person who runs the workspace comes last).
+// 2. A browser that logged in with a token before the update (its record written as an older orch left it) still
+//    acts as the profile it picked, cannot pick another one, and logs out from the "You:" menu.
+// a page call that a navigation still going on can destroy: wait for that page to load and try again
+async function settled(page, call, tries = 5) {
+  for (let i = 1; ; i++) {
+    try { return await call(); } catch (e) {
+      if (i >= tries || !/Execution context was destroyed|navigat/i.test(String(e && e.message))) throw e;
+      await page.waitForLoadState('load').catch(() => {});
+    }
+  }
+}
+
+// the key-folder records of an older orch: a token (hash only) and its browser session with the profile "Clara"
+const LEGACY = [
+  'import hashlib, json, secrets, sys, time',
+  'from pathlib import Path',
+  'from orch import dashlogin, home',
+  'from orch_dashboard import people',
+  'root = Path(sys.argv[1]); d = home.key_dir(root); now = int(time.time())',
+  'sha = lambda v: hashlib.sha256(v.encode()).hexdigest()',
+  'if "Clara" not in people.load(root)["people"]: people.add(root, "Clara")',
+  'tid = secrets.token_hex(4); sid = secrets.token_hex(8)',
+  'cookie = sid + "." + secrets.token_urlsafe(32); page = secrets.token_urlsafe(32)',
+  'tf, sf = d / "dashboard-tokens.json", d / "dashboard-sessions.json"',
+  'tokens = json.loads(tf.read_text())["tokens"] if tf.exists() else []',
+  'tokens.append({"id": tid, "label": "", "sha256": sha("odt_" + tid), "created": now, "expires": now + 86400, "revoked": False})',
+  'home._write_private(tf, json.dumps({"tokens": tokens}))',
+  'rows = json.loads(sf.read_text())["sessions"] if sf.exists() else []',
+  'rows.append({"sid": sid, "door": "token", "cookie_sha256": sha(cookie), "page_sha256": sha(page), "token": tid, "created": now, "last_used": now, "expires": now + 86400, "device": "Chrome on Linux", "person": "Clara"})',
+  'home._write_private(sf, json.dumps({"sessions": rows}))',
+  'print(json.dumps({"name": dashlogin.cookie_name(root), "cookie": cookie, "page": page}))',
+].join('\n');
+
+module.exports = {
+  name: 'Sign-in card, an old bookmark and an old token browser',
+  covers: ['session:me', 'session:logout'],
+  async run({ page, open, reload, python, workspace, must, signedOut }) {
+    await open('#home');
+    const base = new URL(page.url()).origin;
+    // the click-throughs share one signed-in browser: keep its sign-in and put it back at the end
+    const ctx = page.context(), cookies = await ctx.cookies();
+    const secret = await page.evaluate(() => localStorage.getItem('orch_page_secret'));
+    try {
+      await ctx.clearCookies();
+      signedOut(true);  // every read is refused until a sign-in (ORCH-481): those 401s are no error
+      await page.evaluate(() => { localStorage.removeItem('orch_page_secret'); sessionStorage.removeItem('orch_page_secret'); });
+      // 1. an old bookmark
+      await page.goto(`${base}/go/${'b'.repeat(43)}`);
+      const door = page.locator('[data-testid="login-door"]');
+      await door.waitFor({ timeout: 20000 });
+      const text = await door.innerText();
+      must(/This sign-in bookmark no longer works/.test(text), 'an old bookmark gives no note');
+      must(/Ask the person who sent you this address/.test(text) && /sign-in link/.test(text), 'the sign-in card does not say whom to ask');
+      must(!/token/i.test(text) && !(await door.locator('input').count()), 'the sign-in card still asks for a token');
+      must(text.indexOf('orch login --status') > text.indexOf('Ask the person'), 'the command comes before the human route');
+      must(!/signin=bookmark|\/go\//.test(page.url()), `the old address stays in the address bar: ${page.url()}`);
+      // 2. a browser that logged in with a token before the update
+      const old = JSON.parse(python(LEGACY, workspace));
+      await ctx.addCookies([{ name: old.name, value: old.cookie, url: base }]);
+      await page.evaluate(v => localStorage.setItem('orch_page_secret', v), old.page);
+      await open('#home');
+      signedOut(false);
+      await page.locator('[data-testid="person-switch"]', { hasText: 'Clara' }).waitFor({ timeout: 20000 });
+      must(!(await page.locator('[data-testid="login-door"], [data-testid="profile-picker"]').count()), 'an old token browser is asked to sign in or pick again');
+      // no other profile from this browser: the server says why
+      const r = await ctx.request.post(`${base}/session/profile`, { data: { name: 'Severin' }, headers: { Origin: base, 'X-Orch-Page': old.page } });
+      must(r.status() === 410 && /You act as the person you signed in as/.test(await r.text()), `a profile could still be picked: ${r.status()}`);
+      // Log out from the You menu
+      await page.locator('[data-testid="person-switch"]').click();
+      signedOut(true);
+      await Promise.all([
+        page.waitForResponse(x => x.url().endsWith('/session/logout'), { timeout: 20000 }),
+        page.locator('[data-testid="logout"]').click(),
+      ]);
+      await page.waitForFunction(() => document.readyState === 'complete' && !document.querySelector('[data-testid="logout"]')
+        && !(window.orchLogin && window.orchLogin.token()), null, { timeout: 20000 });
+      const res = await ctx.request.get(`${base}/session/me`, { headers: { 'Cache-Control': 'no-store' } });
+      const me = await res.json().catch(() => ({}));
+      must(res.status() === 401 || (res.ok() && me.login !== 'token'), 'after Log out the browser still has its token login');
+    } finally {
+      await ctx.clearCookies();
+      await ctx.addCookies(cookies);
+      await settled(page, () => page.evaluate(v => localStorage.setItem('orch_page_secret', v || ''), secret));
+      signedOut(false);
+      await reload();
+    }
+  },
+};

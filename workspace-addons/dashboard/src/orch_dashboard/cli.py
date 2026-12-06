@@ -292,7 +292,8 @@ def _open(args, root: Path) -> int:
         return fail(why[0] if why else pagelaunch.NO_LINK, "no token")
     if not pagelaunch.open_browser(f"{local}/#launch={token}"):
         return fail(
-            "No browser could be opened here. To sign in from another device: orch login --status", "no browser"
+            "No browser could be opened here. To sign in from another device: orch login --status",
+            "no browser",
         )
     print(json.dumps({"opened": local}) if args.json else f"Opened the dashboard, signed in: {local}")
     return 0

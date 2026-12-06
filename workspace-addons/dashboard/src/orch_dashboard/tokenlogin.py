@@ -20,7 +20,9 @@ from __future__ import annotations
 import json
 
 # asked for the link for another device: that link opens the sign-in link's own session, never another sign-in's
-NO_DEVICE_LINK = "This sign-in cannot make that link. On the other device, sign in the way you signed in here."
+NO_DEVICE_LINK = (
+    "This sign-in cannot make that link. On the other device, sign in the way you signed in here."
+)
 TOKEN_RETIRED = (
     "Login tokens were retired. Sign in with a link from the person who runs this workspace"
     " (they see how with orch login --status)."
@@ -240,7 +242,9 @@ def me_get(h) -> None:
     else:
         out = {"login": None, "person": None}
     out["people"] = listed["people"]
-    out["sign_in_page"] = _dashlogin() is not None  # the full-page sign-in (orch installed next to the dashboard)
+    out["sign_in_page"] = (
+        _dashlogin() is not None
+    )  # the full-page sign-in (orch installed next to the dashboard)
     out["password_login"] = _password_door(h)  # ORCH-3035: someone here signs in with password and code
     out["sid"] = own_sid(h) if out["login"] else None
     h._send(200, json.dumps(out).encode(), "application/json", {"Cache-Control": "no-store"})

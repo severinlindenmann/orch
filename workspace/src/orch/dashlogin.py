@@ -2,9 +2,10 @@
 
 Every browser that signs in gets its own session record, whatever the way in: a one-time sign-in link (`orch
 login`, the orch menu, a link for another device made in Settings > Sign-in), name + password + authenticator
-code (ORCH-3035) or the relay (ORCH-3033). A session lasts IDLE_DAYS (30) from its last use and at most CAP_DAYS
-(180) from its sign-in; a use renews it, so a person who uses it weekly is never asked again. Settings > Sign-in
-lists the records (device, way in, last use) with Sign out per device and Sign out everywhere.
+code (ORCH-3035) or the relay (ORCH-3033). A session lasts IDLE_DAYS (30) from its last use and at most
+CAP_DAYS (180) from its sign-in; a use renews it, so a person who uses it weekly is never asked again.
+Settings > Sign-in lists the records (device, way in, last use) with Sign out per device and Sign out
+everywhere.
 
 Login tokens (`odt_…`, ORCH-1035) and the profile a token browser picked are retired (ORCH-3034, Login 4): no
 token makes a new session any more, and no browser picks or switches a profile. A token session that already
@@ -12,8 +13,8 @@ acts as a picked profile keeps working until it runs out (its token's end, at mo
 signed in loses access at the update; a token session without a profile is no session.
 
 Both files live in the key folder of the guarded orch home (0600, written under keys.lock, atomic replace):
-- `dashboard-tokens.json`: the retired tokens, `{id, label, sha256, created, expires, revoked}` each, read only
-  so the last token sessions end with their token. Removed once no token session is left.
+- `dashboard-tokens.json`: the retired tokens, `{id, label, sha256, created, expires, revoked}` each, read
+  only so the last token sessions end with their token. Removed once no token session is left.
 - `dashboard-sessions.json`: `{sid, door, cookie_sha256, page_sha256, token, created, last_used, expires,
   device, person}` per browser; a relay session (door "relay", ORCH-3033) also `{name, right, iss,
   gen, relay_checked}`: the relay person id is `person`, and the session ends signin_relay.OFFLINE_MAX after
@@ -42,7 +43,12 @@ MAX_SESSIONS = 50
 IDLE_DAYS = 30
 CAP_DAYS = 180
 TOUCH_EVERY = 600
-DOORS = ("link", "token", "password", "relay")  # how the browser signed in: a one-time sign-in link, a retired
+DOORS = (
+    "link",
+    "token",
+    "password",
+    "relay",
+)  # how the browser signed in: a one-time sign-in link, a retired
 # login token (ORCH-3034: only sessions made before the retirement, until they run out), name + password +
 # authenticator code (ORCH-3035, orch.signin), or through the relay (ORCH-3033, orch.signin_relay)
 DEVICE_MAX = 60
@@ -515,8 +521,9 @@ def logout(root: Path, sid: str) -> bool:
 
 
 def retire_tokens(root: Path) -> bool:
-    """Migration of the retired login tokens (ORCH-3034): once no token session is left, remove the tokens file
-    and the ended token session records. Called when the dashboard starts; True when the file was removed."""
+    """Migration of the retired login tokens (ORCH-3034): once no token session is left, remove the tokens
+    file and the ended token session records. Called when the dashboard starts; True when the file was
+    removed."""
     try:
         d = _dir(root, create=False)
     except (Refused, OSError):
