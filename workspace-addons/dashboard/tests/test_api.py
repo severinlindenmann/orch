@@ -703,11 +703,13 @@ def test_ref_file_headers_and_foreign_origin(ws, server):
     assert _get(server, path, {"Origin": "https://foreign.example"})[0] == 403
 
 
-def test_events_change_within_one_second_and_initial_event(ws, server):
+def test_events_send_the_first_rev_and_one_after_a_change(ws, server):
     import http.client
-    import time
 
-    c = http.client.HTTPConnection("127.0.0.1", int(server.rsplit(":", 1)[1]), timeout=1)
+    # The read waits for the real event, up to 15 s (the ping interval). The change goes through the state
+    # cache: the page is told when the new copy is built, which took over a second on a busy CI machine
+    # (ORCH-3225). How fast that is, is the perf check's job (R8.3: never an absolute number in a test).
+    c = http.client.HTTPConnection("127.0.0.1", int(server.rsplit(":", 1)[1]), timeout=15)
     c.request("GET", "/api/events")
     r = c.getresponse()
     try:
@@ -718,11 +720,9 @@ def test_events_change_within_one_second_and_initial_event(ws, server):
         first = r.readline()
         assert first.startswith(b"data: ")
         assert r.readline() == b"\n"
-        start = time.monotonic()
         (ws / ".orch/tickets/t_new00001.json").write_text("{}")
         assert r.readline() == b"event: rev\n"
         assert r.readline() != first
-        assert time.monotonic() - start < 1
     finally:
         r.close()
         c.close()

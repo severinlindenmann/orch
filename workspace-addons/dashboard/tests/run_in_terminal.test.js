@@ -105,3 +105,24 @@ test('the Review deck gets typeIn; a snapshot (read-only page) or a page without
   assert.equal((await off.runCardTypeIn('git log -5')).ok, false);
   assert.equal(off.acts.length, 0, 'nothing is turned on');
 });
+
+// ORCH-3225: the ticket page draws its run cards anew on every new state; a typed card stays typed while its terminal
+// is open (it fell back to Run in terminal a moment after the click).
+test('a card drawn again after Run in terminal starts as typed while that terminal is open', async () => {
+  const c = review();
+  const made = [];
+  c.window.UI = {runCard:(card, o) => { made.push(o); return {}; }};
+  let open = [{id:'t_term01', kind:'terminal', open:true}];
+  c.liveTermsOpen = () => open;
+  const q = {id:'q1', card:{kind:'run', run:{command:'git log -5', class:'copy'}}};
+  c.runCardNode('t_abc123', q);
+  assert.equal(made[0].typed, undefined);
+  assert.equal((await made[0].typeIn('git log -5')).ok, true);
+  c.runCardNode('t_abc123', q);
+  assert.equal(made[1].typed, 't_term01', 'drawn again: still typed');
+  c.runCardNode('t_other1', q);
+  assert.equal(made[2].typed, undefined, 'another ticket\'s card with the same question id is not');
+  open = [];
+  c.runCardNode('t_abc123', q);
+  assert.equal(made[3].typed, undefined, 'the terminal was closed: Run in terminal again');
+});

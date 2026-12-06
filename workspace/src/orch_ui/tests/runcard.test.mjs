@@ -154,6 +154,20 @@ test('copy and login cards with typeIn: Run in terminal types the command, then 
   assert.match(l.textContent, /This is a sign-in: Run in terminal types it into a terminal here\./);
 });
 
+// ORCH-3225: the page draws its cards again (a new state); a card it made with typed starts as typed, so "Typed into
+// the terminal" does not fall back to Run in terminal a moment later.
+test('a card made with typed starts as typed and Show goes to that terminal', () => {
+  const {UI} = load();
+  const shown = [];
+  const c = UI.runCard(item('copy', {command: 'git log -5'}), {typeIn: async () => ({ok: true}), typed: 't_term01', show: id => shown.push(id)});
+  assert.equal(c.dataset.state, 'typed');
+  assert.match(c.textContent, /Typed into the terminal on this page/);
+  c.byAct('show').click();
+  assert.deepEqual(shown, ['t_term01']);
+  assert.equal(UI.runCard(item('copy', {command: 'git log -5'}), {typed: 't_term01'}).dataset.state, 'copy', 'no typeIn: never typed');
+  assert.equal(UI.runCard(item(), {typeIn: async () => ({ok: true}), typed: 't_term01'}).dataset.state, 'waiting', 'orch runs its own commands');
+});
+
 test('Run in terminal: a refusal shows its one sentence on the card and the button stays', async () => {
   const {UI} = load();
   const c = UI.runCard(item('copy', {command: 'git log -5'}), {typeIn: async () => ({ok: false, error: 'Only the owner can turn typing into the plain terminal on or off. Ask the owner to do it in Settings, People.'})});
