@@ -1525,6 +1525,18 @@ def _loosely_named(part: str, texts: list[str]) -> bool:
     return any(len(words & set(_norm_words(t).split())) * 10 >= len(words) * 7 for t in texts)
 
 
+_NEGATIVE_LEAD = frozenset(
+    {"nothing", "no", "not", "never", "without", "nobody", "none", "dont", "doesnt", "isnt"}
+)
+
+
+def _is_guard(part: str) -> bool:
+    """A part that says what must NOT happen ("nothing changed on the server"): no task can cover it, so it
+    is never asked for (ORCH-3271)."""
+    words = _norm_words(part.replace("'", "").replace("\u2019", "")).split()
+    return bool(words) and words[0] in _NEGATIVE_LEAD
+
+
 def done_when_parts(done_when: str) -> list[str]:
     """done_when split into its parts: one per line, ';' or sentence end. Plain and cheap on purpose."""
     parts = []
@@ -1584,7 +1596,9 @@ def proof_state(ticket: dict, root: Path | None = None, cache: bool = False) -> 
         parts = done_when_parts(done_when)
         texts = [c["text"] for c in items if isinstance(c.get("text"), str) and not c.get("wont_do")]
         uncovered = [
-            p for p in parts if not any(_covered(p, c) for c in covers) and not _loosely_named(p, texts)
+            p
+            for p in parts
+            if not _is_guard(p) and not any(_covered(p, c) for c in covers) and not _loosely_named(p, texts)
         ]
         if not parts and not covers:
             uncovered = ["Done when isn't linked to tasks"]
