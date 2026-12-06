@@ -1382,7 +1382,7 @@ def with_own_link_keys(root: Path, obj, in_text: bool = False):
         sp = "[ \t\n\r\f\v]"
         start = rf"(?:^|(?<={sp})|(?<=^[(<\[\"'])|(?<={sp}[(<\[\"']))"  # opening mark only at a word start
         host = start + re.escape(f"{origin[0]}://") + "(?i:" + re.escape(origin[1]) + ")"
-        # re.ASCII: no Unicode case folding (the Kelvin sign is not a "k") in the host either
+        # re.ASCII: no Unicode case folding (the Kelvin letter K is not a "k") in the host either
         kept = re.compile(host + r"/f/[A-Za-z0-9_-]{1,64}/?#k=(?:\u2026|%E2%80%A6|\.\.\.)", re.ASCII)
 
     def walk(o):
