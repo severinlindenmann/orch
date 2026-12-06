@@ -66,3 +66,46 @@ def test_every_workflow_that_runs_pytest_hands_over_the_variable_and_the_plugin(
         assert "ORCH_ASIDE: ${{ vars.ORCH_ASIDE }}" in text, name
         assert "PYTEST_PLUGINS: orch_aside" in text, name
         assert "PYTHONPATH: ${{ github.workspace }}/.github/pytest" in text, name
+
+
+# ORCH-3225: under libfaketime 0.9.10 every process of a clock run shared one semaphore (FAKETIME_SHARED); a
+# child killed while it held it hung the whole run. The clock workflow's plugin orch_clock gives each test
+# process its own.
+CHILD_SEES = """import os, subprocess, sys
+
+
+def test_child_env():
+    code = "import os; print(os.environ.get('FAKETIME_SHARED', 'none'))"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60).stdout
+    print("CHILD=" + out.strip())
+"""
+
+
+def _clock_run(tmp_path: Path, preload: str) -> str:
+    (tmp_path / "tests").mkdir(exist_ok=True)
+    (tmp_path / "tests" / "test_env.py").write_text(CHILD_SEES, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "ORCH_ASIDE", "FAKETIME"))}
+    # a preload path that does not exist: the loader only warns, the plugin only reads the name
+    env.update(PYTEST_PLUGINS="orch_aside,orch_clock", PYTHONPATH=str(PLUGIN_DIR), LD_PRELOAD=preload)
+    env["FAKETIME_SHARED"] = "/faketime_sem_1 /faketime_shm_1"
+    got = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-s", "-p", "no:cacheprovider", "tests"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    return next(line for line in got.stdout.splitlines() if "CHILD=" in line)
+
+
+def test_under_libfaketime_a_test_process_hands_no_shared_lock_to_its_children(tmp_path):
+    assert _clock_run(tmp_path, str(tmp_path / "no" / "libfaketime.so.1")).endswith("CHILD=none")
+
+
+def test_without_libfaketime_the_clock_plugin_changes_nothing(tmp_path):
+    assert _clock_run(tmp_path, "").endswith("CHILD=/faketime_sem_1 /faketime_shm_1")
+
+
+def test_the_clock_workflow_loads_the_plugin_and_at_clock_turns_the_shared_lock_off():
+    assert (
+        "PYTEST_PLUGINS: orch_aside,orch_clock" in (REPO / ".github" / "workflows" / "clock.yml").read_text()
+    )
+    assert "FAKETIME_DISABLE_SHM=1" in (REPO / "scripts" / "at-clock.sh").read_text()

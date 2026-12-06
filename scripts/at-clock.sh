@@ -19,6 +19,9 @@ want=$(date -u -d "$(date -u +%Y-%m-%d) $target" +%s)
 [ "$want" -le "$now" ] || want=$((want - 86400))
 offset=$((want - now)); [ "$offset" -ne 0 ] || offset="+0"
 echo "at-clock: wall clock set to $(date -u -d "@$want" '+%Y-%m-%d %H:%M:%S') UTC (offset ${offset}s)" >&2
-export FAKETIME="${offset}" FAKETIME_DONT_FAKE_MONOTONIC=1 FAKETIME_DONT_RESET=1 TZ=UTC
+# FAKETIME_DISABLE_SHM: no semaphore shared by every process (newer libfaketime). 0.9.10 ignores it; there the
+# pytest plugin .github/pytest/orch_clock.py keeps one per test process. A child killed while it held the shared
+# one hung every later process of the run (ORCH-3225).
+export FAKETIME="${offset}" FAKETIME_DONT_FAKE_MONOTONIC=1 FAKETIME_DONT_RESET=1 FAKETIME_DISABLE_SHM=1 TZ=UTC
 export LD_PRELOAD="$lib${LD_PRELOAD:+:$LD_PRELOAD}"
 exec "$@"

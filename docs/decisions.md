@@ -251,3 +251,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   once), scrypt n=2^15, ten one-time recovery codes; only over https or on this computer's own address; 5 wrong tries
   per name / 15 min, 30 per address / hour; a change needs a sign-in from the last 10 min or a fresh code. Sign in
   with name (not email: people here have no email yet).
+- 2026-12-06 (ORCH-3061, inbox phase 1, plan A picked by the owner 4 Dec): **an inbox item starts a helper only
+  through the dispatcher's rules.** Putting an item on a ticket (`orch chat put`, later the automatic sort) adds the
+  note once; a guess or a helper's put never starts anything. A ticket the source named in its own field, or a
+  person's put, starts the helper only when the sender may, the dispatcher is on (`workflow.dispatcher`, default
+  off), its budget and holds allow it and the ticket is one it may pick. No new setting: the dispatcher's switch is
+  the workspace's "orch may start helpers by itself".

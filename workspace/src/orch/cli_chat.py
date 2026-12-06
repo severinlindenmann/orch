@@ -1,6 +1,6 @@
-"""`orch chat status|days|day|say|sorted|sort|guess`: the Chat of this workspace.
+"""`orch chat status|days|day|say|sorted|sort|guess|put`: the Chat of this workspace.
 
-Contracts: chat-groups.md section 1; local-files.md "Sorted" for sorted, sort and guess.
+Contracts: chat-groups.md section 1; local-files.md "Sorted" for sorted, sort, guess and put.
 """
 
 from __future__ import annotations
@@ -9,7 +9,17 @@ import json
 import re
 from pathlib import Path
 
-from orch import chat, history, inbox_sorted, inbox_suggest, nextstep, runs_live, ticketchats, tickets
+from orch import (
+    chat,
+    history,
+    inbox_place,
+    inbox_sorted,
+    inbox_suggest,
+    nextstep,
+    runs_live,
+    ticketchats,
+    tickets,
+)
 from orch.errors import Refused
 
 
@@ -62,6 +72,9 @@ def add_parsers(sub, common) -> None:
     x = s.add_parser("guess", parents=[common], help="say whether a guess was right or wrong")
     x.add_argument("id", help="the item's id (the last part of its line in orch chat sorted)")
     x.add_argument("verdict", choices=("right", "wrong"))
+    x = s.add_parser("put", parents=[common], help="put an item from orch chat sorted on a ticket")
+    x.add_argument("id", help="the item's id (the last part of its line in orch chat sorted)")
+    x.add_argument("ticket", help="the ticket's key or id")
     _add_dm_parsers(s, common)
 
 
@@ -113,6 +126,14 @@ def dispatch(args, root: Path) -> bool:
         inbox_sorted.mark(root, args.id, args.verdict == "right", by=who)
         c = inbox_sorted.guess_counts(inbox_sorted.items(root))
         _out(args, {"id": args.id, "right": args.verdict == "right", "guesses": c}, _counts_line(c))
+    elif args.sub == "put":
+        # ORCH-3061: a person's put may start the helper (within today's rules); a helper's only notes
+        who = tickets.acting_by(args)
+        how = "person" if who.startswith("human:") else "agent"
+        r = inbox_place.put(
+            root, args.id, tickets.resolve_cli(root, args.ticket, json_output=args.json), how=how, by=who
+        )
+        _out(args, r, inbox_place.text(r))
     elif args.sub == "make-ticket":
         # the phone path calls chat.make_ticket in this process with the relay-authenticated sender instead
         # (relay._apply_proposal_answer).
