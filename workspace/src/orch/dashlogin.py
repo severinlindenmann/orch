@@ -265,14 +265,15 @@ def _alive_sessions(d: Path, now: int) -> list[dict]:
             t = tokens.get(s.get("token"))
             if t is None or _state(t, now) != "active":
                 continue
-        if _door(s) == "password" and not _person_ok(d, s.get("person")):
+        if _door(s) == "password" and not _person_ok(d, s.get("person"), s.get("gen")):
             continue  # removed, or their sign-in was reset
         out.append(s)
     return out
 
 
-def _person_ok(d: Path, pid) -> bool:
-    """A password session's person can still sign in (orch.signin): not removed, not reset."""
+def _person_ok(d: Path, pid, gen) -> bool:
+    """A password session's person can still sign in (orch.signin): not removed, not reset, and no new
+    authenticator since this session's sign-in (the person's `gen` is still the session's)."""
     from orch import signin
 
     try:
@@ -280,7 +281,9 @@ def _person_ok(d: Path, pid) -> bool:
     except Exception:  # noqa: BLE001 - an unreadable people file: nobody
         return False
     p = signin._person(data, pid)
-    return p is not None and isinstance(p.get("totp"), dict)
+    return (
+        p is not None and isinstance(p.get("totp"), dict) and isinstance(gen, int) and signin.gen_of(p) == gen
+    )
 
 
 def _add_session(d: Path, entry: dict, now: int) -> None:
@@ -329,7 +332,7 @@ def open_link_session(root: Path, device: str = "") -> dict | None:
     return {"sid": sid, "cookie": cookie, "page": page, "until": until(entry)}
 
 
-def open_password_session(root: Path, pid: str, device: str = "") -> dict | None:
+def open_password_session(root: Path, pid: str, device: str = "", gen: int | None = None) -> dict | None:
     """A new session record for a person who just passed both steps of orch.signin (name + password, then the
     authenticator or a recovery code). Returns `{sid, cookie, page, expires}` (cookie and page key only here,
     once). A new id on every sign-in."""
@@ -352,12 +355,20 @@ def open_password_session(root: Path, pid: str, device: str = "") -> dict | None
             "last_used": now,
             "device": str(device or "")[:DEVICE_MAX],
             "person": pid,
+            "gen": gen if isinstance(gen, int) else _gen_now(d, pid),
         }
         _add_session(d, entry, now)
     return {"sid": sid, "cookie": cookie, "page": page, "expires": until(entry)}
 
 
-def end_person(root: Path, pid: str, keep: str | None = None) -> int:
+def _gen_now(d: Path, pid) -> int:
+    from orch import signin
+
+    p = signin._person(signin._load(d), pid)
+    return signin.gen_of(p) if p else -1
+
+
+def end_person(root: Path, pid: str, keep: str | None = None, gen: int | None = None) -> int:
     """Sign out every password session of the person `pid` (a reset, a removal, a new authenticator), except
     the session `keep`. Returns how many ended."""
     try:
@@ -367,10 +378,14 @@ def end_person(root: Path, pid: str, keep: str | None = None) -> int:
     with orch_home._key_lock(d):
         sessions = _load(d, _SESSIONS, "sessions")
         left = [
-            s for s in sessions if not (_door(s) == "password" and s.get("person") == pid and s.get("sid") != keep)
+            s
+            for s in sessions
+            if not (_door(s) == "password" and s.get("person") == pid and s.get("sid") != keep)
         ]
-        if len(left) != len(sessions):
-            _save(d, _SESSIONS, "sessions", left)
+        for s in left:  # the kept session takes the person's new generation
+            if keep and s.get("sid") == keep and isinstance(gen, int):
+                s["gen"] = gen
+        _save(d, _SESSIONS, "sessions", left)
     return len(sessions) - len(left)
 
 

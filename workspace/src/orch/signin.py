@@ -6,7 +6,8 @@ replaced with one of ten one-time recovery codes, or by a person who manages peo
 second step the browser gets a session record of orch.dashlogin (door "password"): 30 days from its last use,
 at most 180, like every other sign-in.
 
-People: the first person comes from a setup link (`orch login --setup`, one use, 10 minutes), which exists only
+People: the first person comes from a setup link (`orch login --setup`, one use, 10 minutes), which exists
+only
 while nobody is set up yet. Everyone after that is invited from Settings > Sign-in by a person who manages
 people (one use, 24 hours). Every person has a fixed id; the name is a label.
 
@@ -92,7 +93,9 @@ class TooMany(Refused):
     def __init__(self, wait: int):
         self.wait = max(1, int(wait))
         mins = max(1, (self.wait + 59) // 60)
-        super().__init__(f"Too many wrong tries. Wait {mins} minute{'s' if mins != 1 else ''}, then try again.")
+        super().__init__(
+            f"Too many wrong tries. Wait {mins} minute{'s' if mins != 1 else ''}, then try again."
+        )
 
 
 # ---- small parts --------------------------------------------------------------------------------------
@@ -183,7 +186,10 @@ def _seal(key: bytes, pid: str, secret: bytes) -> dict:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     nonce = secrets.token_bytes(12)
-    return {"nonce": _b64(nonce), "ct": _b64(AESGCM(key).encrypt(nonce, secret, b"orch-totp:" + pid.encode()))}
+    return {
+        "nonce": _b64(nonce),
+        "ct": _b64(AESGCM(key).encrypt(nonce, secret, b"orch-totp:" + pid.encode())),
+    }
 
 
 def _open(key: bytes, pid: str, box) -> bytes | None:
@@ -193,7 +199,9 @@ def _open(key: bytes, pid: str, box) -> bytes | None:
     if not isinstance(box, dict):
         return None
     try:
-        return AESGCM(key).decrypt(_unb64(box.get("nonce")), _unb64(box.get("ct")), b"orch-totp:" + pid.encode())
+        return AESGCM(key).decrypt(
+            _unb64(box.get("nonce")), _unb64(box.get("ct")), b"orch-totp:" + pid.encode()
+        )
     except (InvalidTag, ValueError, TypeError):
         return None
 
@@ -212,7 +220,8 @@ _DUMMY: dict | None = None
 
 
 def check_password(stored, password: str) -> bool:
-    """Constant-time check of `password` against a stored scrypt hash. A missing or broken hash still costs one
+    """Constant-time check of `password` against a stored scrypt hash. A missing or broken hash still costs
+    one
     scrypt (an unknown name takes as long as a known one)."""
     global _DUMMY
     ok_shape = (
@@ -337,9 +346,16 @@ def _by_name(data: dict, name: str) -> dict | None:
     return next((p for p in data["people"] if str(p.get("name", "")).lower() == key), None) if key else None
 
 
+def gen_of(p: dict) -> int:
+    """The person's sign-in generation: raised by a reset or a new authenticator (a session from before
+    ends)."""
+    return int(p.get("gen") or 0) if isinstance(p.get("gen"), int) else 0
+
+
 def _public(p: dict, data: dict | None = None) -> dict:
     return {
         "id": p.get("id"),
+        "gen": gen_of(p),
         "name": p.get("name"),
         "admin": bool(p.get("admin")),
         "owner": bool(p.get("owner")),
@@ -404,7 +420,9 @@ def _new_link(data: dict, kind: str, life: int, **extra) -> str:
     now = _now()
     data["links"] = [x for x in data["links"] if (x.get("expires") or 0) > now][-(MAX_LINKS - 1) :]
     token = secrets.token_urlsafe(32)
-    data["links"].append({"sha256": _sha(token), "kind": kind, "expires": now + life, "created": now, **extra})
+    data["links"].append(
+        {"sha256": _sha(token), "kind": kind, "expires": now + life, "created": now, **extra}
+    )
     return token
 
 
@@ -413,15 +431,23 @@ def _link(data: dict, token) -> dict | None:
         return None
     digest, now, hit = _sha(token), _now(), None
     for x in data["links"]:
-        if hmac.compare_digest(str(x.get("sha256", "")).encode(), digest.encode()) and (x.get("expires") or 0) > now:
+        if (
+            hmac.compare_digest(str(x.get("sha256", "")).encode(), digest.encode())
+            and (x.get("expires") or 0) > now
+        ):
             hit = x
     if hit and hit.get("kind") == "setup" and any(isinstance(p.get("totp"), dict) for p in data["people"]):
         return None  # the first person's link dies once anyone is set up
+    if hit and hit.get("kind") in ("invite", "reset"):
+        by = _person(data, hit.get("by"))
+        if by is None or not by.get("admin") or not isinstance(by.get("totp"), dict):
+            return None  # the person who made it was removed, reset or no longer manages people
     return hit
 
 
 def setup_link(root: Path) -> str:
-    """A setup link for the first person (one use, SETUP_LIFE). Only while nobody is set up, and only a person:
+    """A setup link for the first person (one use, SETUP_LIFE). Only while nobody is set up, and only a
+    person:
     refused under an agent tool. Returns the link token (shown once, never stored)."""
     from orch import pagelaunch, tickets
 
@@ -517,7 +543,12 @@ def setup_finish(root: Path, token, code, device: str = "") -> dict:
                 raise Refused("Someone here already signs in with that name. Pick another one.")
             if len(data["people"]) >= MAX_PEOPLE:
                 raise Refused(f"There are already {MAX_PEOPLE} people here. Remove one first.")
-            p = {"id": pid, "name": pend["name"], "created": _now(), "admin": kind == "setup" or bool(x.get("admin"))}
+            p = {
+                "id": pid,
+                "name": pend["name"],
+                "created": _now(),
+                "admin": kind == "setup" or bool(x.get("admin")),
+            }
             p["owner"] = kind == "setup"
             data["people"].append(p)
         p.update(
@@ -526,6 +557,7 @@ def setup_finish(root: Path, token, code, device: str = "") -> dict:
             totp_last=step,
             recovery=[_recovery_hash(key, pid, c) for c in codes],
             fails=[],
+            gen=int(p.get("gen") or 0) + 1,
         )
         data["links"] = [y for y in data["links"] if y is not x]
         _log(data, "reset_done" if kind == "reset" else "set_up", pid, device)
@@ -537,7 +569,8 @@ def setup_finish(root: Path, token, code, device: str = "") -> dict:
 
 # ---- the two steps --------------------------------------------------------------------------------------
 
-_HALF: dict[str, tuple[str, float]] = {}  # half-done sign-ins of this page server: token -> (person id, until)
+# half-done sign-ins of this page server: token -> (person id, until)
+_HALF: dict[str, tuple[str, float]] = {}
 _ADDR: dict[str, list[float]] = {}  # wrong tries per address (this page server)
 _MEM = threading.Lock()
 
@@ -557,6 +590,30 @@ def _addr_fail(addr: str) -> None:
         if len(_ADDR) > 5000:  # keep memory bounded
             for k in list(_ADDR)[:1000]:
                 _ADDR.pop(k, None)
+
+
+_GHOST: dict[str, list[int]] = {}  # wrong tries per name that nobody here has (this page server)
+
+
+def _ghost_key(name) -> str:
+    return _sha(name.strip().lower())[:32] if isinstance(name, str) else ""
+
+
+def _ghost_wait(name) -> int:
+    now = _now()
+    with _MEM:
+        fails = [t for t in _GHOST.get(_ghost_key(name), []) if now - t < FAIL_WINDOW]
+    return (fails[0] + FAIL_WINDOW - now) if len(fails) >= FAIL_MAX else 0
+
+
+def _ghost_fail(name) -> None:
+    now = _now()
+    with _MEM:
+        k = _ghost_key(name)
+        _GHOST[k] = [t for t in _GHOST.get(k, []) if now - t < FAIL_WINDOW] + [now]
+        if len(_GHOST) > 5000:
+            for x in list(_GHOST)[:1000]:
+                _GHOST.pop(x, None)
 
 
 def _person_wait(p: dict, now: int) -> int:
@@ -586,14 +643,16 @@ def password_step(root: Path, name, password, addr: str = "") -> str:
     data = _load(d)
     p = _by_name(data, name) if isinstance(name, str) else None
     ready = p is not None and isinstance(p.get("totp"), dict)
-    if ready:
-        wait = _person_wait(p, _now())
-        if wait:
-            check_password(None, "x")  # the same time as a real check
-            raise TooMany(wait)
+    # a name nobody has locks out after the same tries, so the answer never tells whether a name is here
+    wait = _person_wait(p, _now()) if ready else _ghost_wait(name)
+    if wait:
+        check_password(None, "x")  # the same time as a real check
+        raise TooMany(wait)
     ok = check_password(p.get("pw") if ready else None, password if isinstance(password, str) else "")
     if not (ok and ready):
-        _fail(d, p.get("id") if p else None, addr, "wrong_password")
+        if not ready:
+            _ghost_fail(name)
+        _fail(d, p.get("id") if ready else None, addr, "wrong_password")
         raise Refused(BAD_SIGNIN)
     half = secrets.token_urlsafe(32)
     now = time.monotonic()
@@ -618,7 +677,8 @@ def _take_half(half) -> str | None:
 
 
 def code_step(root: Path, half, code=None, recovery=None, addr: str = "", device: str = "") -> dict:
-    """Step 2 of 2: the authenticator code (or one recovery code). Returns `{person, recovery_left, recovered}`;
+    """Step 2 of 2: the authenticator code (or one recovery code). Returns `{person, recovery_left,
+    recovered}`;
     the half token is spent. The caller then opens the session (orch.dashlogin.open_password_session)."""
     _addr_check(addr)
     pid = _take_half(half)
@@ -658,7 +718,11 @@ def code_step(root: Path, half, code=None, recovery=None, addr: str = "", device
             p["fails"] = []
             _log(data, "signed_in_recovery" if recovered else "signed_in", pid, device)
             _save(d, data)
-            return {"person": _public(p), "recovery_left": len(p.get("recovery") or []), "recovered": recovered}
+            return {
+                "person": _public(p),
+                "recovery_left": len(p.get("recovery") or []),
+                "recovered": recovered,
+            }
     _fail(d, pid, addr, "wrong_recovery" if recovery is not None else "wrong_code")
     raise Refused(BAD_RECOVERY if recovery is not None else BAD_CODE)
 
@@ -691,7 +755,8 @@ def verify_code(root: Path, pid: str, code, addr: str = "") -> bool:
 
 def authenticator_begin(root: Path, pid: str, workspace: str = "") -> dict:
     """A new authenticator for the signed-in person `pid` (after a recovery sign-in, or a new phone): a new
-    secret kept pending until authenticator_finish. The caller checked the step-up. Returns `{otpauth, key}`."""
+    secret kept pending until authenticator_finish. The caller checked the step-up. Returns `{otpauth,
+    key}`."""
     d = _dir(root, create=False)
     with orch_home._key_lock(d):
         data = _load_for_write(d)
@@ -702,11 +767,18 @@ def authenticator_begin(root: Path, pid: str, workspace: str = "") -> dict:
         secret = new_secret()
         p["totp_pending"] = {**_seal(key, pid, secret), "until": _now() + SETUP_LIFE}
         _save(d, data)
-    return {"otpauth": otpauth_uri(secret, p["name"], workspace), "key": secret_text(secret), "name": p["name"]}
+    return {
+        "otpauth": otpauth_uri(secret, p["name"], workspace),
+        "key": secret_text(secret),
+        "name": p["name"],
+    }
 
 
-def authenticator_finish(root: Path, pid: str, code, keep_sid: str | None = None, device: str = "") -> list[str]:
-    """The first code from the new authenticator: it replaces the old one, ten new recovery codes are made (the
+def authenticator_finish(
+    root: Path, pid: str, code, keep_sid: str | None = None, device: str = ""
+) -> list[str]:
+    """The first code from the new authenticator: it replaces the old one, ten new recovery codes are made
+    (the
     old ones stop working), and every other session of this person ends. Returns the new recovery codes."""
     d = _dir(root, create=False)
     with orch_home._key_lock(d):
@@ -726,10 +798,11 @@ def authenticator_finish(root: Path, pid: str, code, keep_sid: str | None = None
             totp={"nonce": pend["nonce"], "ct": pend["ct"]},
             totp_last=step,
             recovery=[_recovery_hash(key, pid, c) for c in codes],
+            gen=int(p.get("gen") or 0) + 1,
         )
         _log(data, "new_authenticator", pid, device)
         _save(d, data)
-    _end_sessions(root, pid, keep=keep_sid)
+    _end_sessions(root, pid, keep=keep_sid, gen=p["gen"])
     return codes
 
 
@@ -775,7 +848,8 @@ def invite(root: Path, by: str, name, admin: bool = False) -> str:
 
 
 def reset(root: Path, by: str, pid: str) -> str:
-    """A person who manages people resets `pid`'s sign-in: their authenticator and recovery codes stop working,
+    """A person who manages people resets `pid`'s sign-in: their authenticator and recovery codes stop
+    working,
     every session of theirs ends, and a reset link (one use, SETUP_LIFE) lets them choose a new password and
     authenticator. Logged for everyone who manages people to see (Settings > Sign-in). Returns the link."""
     d = _dir(root, create=False)
@@ -788,7 +862,8 @@ def reset(root: Path, by: str, pid: str) -> str:
         p.pop("totp", None)
         p.pop("totp_pending", None)
         p["recovery"] = []
-        data["links"] = [x for x in data["links"] if x.get("person") != pid]
+        p["gen"] = int(p.get("gen") or 0) + 1
+        data["links"] = [x for x in data["links"] if x.get("person") != pid and x.get("by") != pid]
         token = _new_link(data, "reset", SETUP_LIFE, person=pid, name=p["name"], by=by)
         _log(data, "reset", pid, by=by)
         _save(d, data)
@@ -809,17 +884,25 @@ def remove(root: Path, by: str, pid: str) -> None:
         if p.get("owner") or pid == by:
             raise Refused("The owner and you yourself cannot be removed here.")
         data["people"] = [q for q in data["people"] if q is not p]
-        data["links"] = [x for x in data["links"] if x.get("person") != pid]
+        data["links"] = [x for x in data["links"] if x.get("person") != pid and x.get("by") != pid]
         _log(data, "removed", pid, by=by)
         _save(d, data)
     _end_sessions(root, pid)
 
 
-def _end_sessions(root: Path, pid: str, keep: str | None = None) -> None:
+def _end_sessions(root: Path, pid: str, keep: str | None = None, gen: int | None = None) -> None:
+    """Drop the person's session records. Even when this write fails, the sessions are dead: each holds the
+    person's `gen` from its sign-in, and a reset, removal or new authenticator raised it (dashlogin
+    checks)."""
     from orch import dashlogin
 
-    with contextlib.suppress(Exception):
-        dashlogin.end_person(root, pid, keep=keep)
+    try:
+        dashlogin.end_person(root, pid, keep=keep, gen=gen)
+    except Exception as e:  # noqa: BLE001 - the gen check still ends them
+        with contextlib.suppress(Exception):
+            from orch import diag
+
+            diag.error("signin.end_sessions_failed", e)
 
 
 def reset_memory() -> None:
@@ -827,3 +910,4 @@ def reset_memory() -> None:
     with _MEM:
         _HALF.clear()
         _ADDR.clear()
+        _GHOST.clear()

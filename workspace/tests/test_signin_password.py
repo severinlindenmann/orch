@@ -1,5 +1,7 @@
-"""ORCH-3035 (Login 2): two-step sign-in on a network address: setup link for the first person, name + password
-then the authenticator code (TOTP), one-time recovery codes, invites and resets by a person who manages people,
+"""ORCH-3035 (Login 2): two-step sign-in on a network address: setup link for the first person, name +
+password
+then the authenticator code (TOTP), one-time recovery codes, invites and resets by a person who manages
+people,
 limits on wrong tries, and nothing secret on disk in the clear or in the log."""
 
 import json
@@ -185,13 +187,13 @@ def test_wrong_codes_count_too(tws):
 def test_thirty_wrong_tries_per_address_per_hour(tws, monkeypatch):
     _set_up(tws)
     monkeypatch.setattr(signin, "check_password", lambda stored, pw: False)
-    for _ in range(signin.ADDR_MAX):
+    for i in range(signin.ADDR_MAX):
         with pytest.raises(Refused):
-            signin.password_step(tws, "Nobody", "x" * 12, addr="1.2.3.4")
+            signin.password_step(tws, f"Nobody {i}", "x" * 12, addr="1.2.3.4")
     with pytest.raises(signin.TooMany):
-        signin.password_step(tws, "Nobody", "x" * 12, addr="1.2.3.4")
+        signin.password_step(tws, "Someone", "x" * 12, addr="1.2.3.4")
     with pytest.raises(Refused) as e:  # another address is not held up
-        signin.password_step(tws, "Nobody", "x" * 12, addr="5.6.7.8")
+        signin.password_step(tws, "Someone", "x" * 12, addr="5.6.7.8")
     assert not isinstance(e.value, signin.TooMany)
 
 
@@ -220,8 +222,11 @@ def test_nothing_secret_on_disk_or_in_the_log(tws):
 def test_invite_reset_and_remove(tws):
     owner, okey, _ = _set_up(tws)
     link = signin.invite(tws, owner["id"], "Ben", admin=False)
-    assert signin.link_info(tws, link) == {"kind": "invite", "name": "Ben", "expires": pytest.approx(
-        int(time.time()) + signin.INVITE_LIFE, abs=5)}
+    assert signin.link_info(tws, link) == {
+        "kind": "invite",
+        "name": "Ben",
+        "expires": pytest.approx(int(time.time()) + signin.INVITE_LIFE, abs=5),
+    }
     ben, bkey, _ = _set_up(tws, name="Ben", pw="green door by the old mill", link=link)
     assert not ben["admin"] and not ben["owner"]
     with pytest.raises(Refused, match="manages people"):
@@ -237,7 +242,10 @@ def test_invite_reset_and_remove(tws):
     got = signin.setup_begin(tws, rlink, "ignored", "a brand new set of words")
     assert got["name"] == "Ben"
     signin.setup_finish(tws, rlink, _code(got["key"]))
-    assert _sign_in(tws, name="Ben", pw="a brand new set of words", key=got["key"], offset=1)["person"]["id"] == ben["id"]
+    assert (
+        _sign_in(tws, name="Ben", pw="a brand new set of words", key=got["key"], offset=1)["person"]["id"]
+        == ben["id"]
+    )
     seen = [e["what"] for e in signin.log(tws)]
     assert seen[0] == "signed_in" and seen.index("reset_done") < seen.index("reset")
     # remove: never the owner; Ben's sessions end
@@ -256,3 +264,31 @@ def test_unreadable_people_file_lets_nobody_in(tws):
         signin.password_step(tws, "Anna", PW)
     with pytest.raises(Refused):
         signin.setup_link(tws)  # never overwritten blind
+
+
+def test_unknown_name_locks_out_like_a_known_one(tws):
+    _set_up(tws)
+    for i in range(signin.FAIL_MAX):
+        with pytest.raises(Refused):
+            signin.password_step(tws, "Nobody", "wrong password here", addr=f"g{i}")
+    with pytest.raises(signin.TooMany):
+        signin.password_step(tws, "nobody", "wrong password here", addr="h")
+
+
+def test_invite_link_dies_with_its_maker(tws):
+    owner, _, _ = _set_up(tws)
+    link = signin.invite(tws, owner["id"], "Ben", admin=True)
+    ben, _, _ = _set_up(tws, name="Ben", pw="green door by the old mill", link=link)
+    from_ben = signin.invite(tws, ben["id"], "Cleo")
+    assert signin.link_info(tws, from_ben)
+    signin.remove(tws, owner["id"], ben["id"])
+    assert signin.link_info(tws, from_ben) is None
+
+
+def test_old_sessions_die_by_generation_even_if_not_dropped(tws, monkeypatch):
+    p, key, _ = _set_up(tws)
+    s = dashlogin.open_password_session(tws, p["id"], gen=p["gen"])
+    monkeypatch.setattr(dashlogin, "end_person", lambda *a, **k: (_ for _ in ()).throw(OSError("disk")))
+    new = signin.authenticator_begin(tws, p["id"])
+    signin.authenticator_finish(tws, p["id"], _code(new["key"]))
+    assert dashlogin.alive(tws, s["sid"]) is None
