@@ -293,6 +293,14 @@ test('a sign-in shows "Turn on typing to sign in here" with a switch until the p
 // ORCH-3274: a command orch did not check gets Run once: orch's words first, then the job starts and the chat shows it.
 const copyItem = () => item('copy', {command: 'sh tools/hello.sh', changes: undefined, undo: undefined});
 
+test('Run once beside Run in terminal: the line says what each does', () => {
+  const {UI} = load();
+  const c = UI.runCard(copyItem(), {once: () => Promise.resolve({ok: true}), typeIn: () => Promise.resolve({ok: true})});
+  assert.ok(c.btns().includes('Run once') && c.btns().includes('Run in terminal'));
+  assert.match(c.textContent, /Run once runs it here/);
+  assert.match(c.textContent, /Run in terminal types it into a terminal here/);
+});
+
 test('Run once on a copy-only card: confirm with orch words, then it starts', async () => {
   const {UI} = load();
   let got = null;
