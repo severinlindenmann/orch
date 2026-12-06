@@ -332,24 +332,15 @@ def test_a_linked_ticket_or_artifacts_folder_gives_no_file_card(tmp_path, monkey
     assert "out" not in a
 
 
-def test_show_all_scrubs_a_very_long_answer_in_parts_and_shows_all(tmp_path, monkeypatch):
-    """Longer than the scrub looks at once: scrubbed in parts cut at line ends, every line shown, keys hidden."""
+def test_show_all_of_a_very_long_answer_is_cut_and_says_so(tmp_path, monkeypatch):
+    """Longer than the scrub looks at: never split in parts (a key across a cut would slip); cut, keys hidden,
+    and a plain line says the rest is too long."""
     token = "ghp_" + "a1B2c3D4e5" * 4
     lines = [f"line {i} " + "w" * 60 for i in range(900)]
-    lines[600] = "the key " + token
-    long = "\n".join(lines)
-    assert len(long) > 3 * sessiontalk.SHOW_PART
-    d = _steps_session(tmp_path, monkeypatch, [_say(long, uid="abc-2")])
+    lines[100] = "the key " + token
+    lines[600] = "-----BEGIN PRIVATE KEY-----"
+    d = _steps_session(tmp_path, monkeypatch, [_say("\n".join(lines), uid="abc-2")])
     got = sessiontalk.turn_text(tmp_path, "t_abcdef", d["turns"][0]["id"])
-    assert got["found"] and token not in got["text"] and "[hidden]" in got["text"]
-    assert got["text"].endswith(lines[-1]) and "line 0 " in got["text"]
-
-
-def test_show_all_fails_closed_when_a_key_sits_at_a_cut(tmp_path, monkeypatch):
-    """A key right where a long answer is cut in parts: the whole answer is scrubbed at once (cut, never shown)."""
-    token = "ghp_" + "a1B2c3D4e5" * 4
-    head = "w " * ((sessiontalk.SHOW_PART - 30) // 2)
-    long = head + "key\n" + token + "\n" + "tail " * 8000
-    d = _steps_session(tmp_path, monkeypatch, [_say(long, uid="abc-3")])
-    got = sessiontalk.turn_text(tmp_path, "t_abcdef", d["turns"][0]["id"])
-    assert got["found"] and token not in got["text"] and token[:12] not in got["text"]
+    assert got["found"] and token not in got["text"] and "line 0 " in got["text"]
+    assert "line 899" not in got["text"] and got["text"].endswith(sessiontalk.TOO_LONG)
+    assert sessiontalk.SHOW_MAX == __import__("orch.phone_view").phone_view.TEXT_CUT
