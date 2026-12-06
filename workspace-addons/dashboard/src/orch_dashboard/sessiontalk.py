@@ -1,5 +1,11 @@
 """The helper's real conversation for a Focus pane's Chat view (ORCH-2204, read-only).
 
+Since ORCH-3273 each answer also carries what the helper did before it (its steps, from orch.session_steps: what
+ran, ok or failed, the first and last lines of the output) and what came out (pull requests, links orch printed
+for sharing, previews, files it added to this ticket), so the person never needs the terminal to copy a link or
+see a picture. Steps after the last answer come as an answer with no words ("working" while one still runs).
+A file shows only when it is in this ticket's own folder now (the file pass checks it again when it is opened).
+
 orch reads the newest turns of the ticket's session in use from the tool's own saved conversation
 (orch.session_history, where the adapter says it is); nothing is copied or stored. A tool that keeps no readable
 conversation (or a file that is gone) answers {"available": false}: the Chat then shows the ticket's summary and
@@ -17,7 +23,9 @@ from __future__ import annotations
 from pathlib import Path
 
 TURNS = 60  # turns returned, the newest
-TEXT = 2000  # characters of one turn
+TEXT = 4000  # characters of one turn; a longer one says "long" and "Show all" reads it whole (turn_text)
+STEPS = 50  # steps shown per answer (failed and running ones first kept); the rest is counted
+RESULTS = 12  # results shown per answer
 _CACHE: dict[tuple, dict] = {}
 _CACHE_MAX = 32
 NONE = {"available": False, "turns": [], "more": False}
@@ -56,49 +64,204 @@ def _safe(text: str, hide) -> str:
         return "[hidden]"
 
 
-def talk(root: Path, tid: str) -> dict:
-    """{"available": bool, "turns": [{w: "h"|"y", text, at}], "more": bool}, oldest first."""
+def _ticket_file(root: Path, tid: str, r: dict) -> bool:
+    """A result file of this ticket that is there now: inside its artifacts or evidence folder, no link on the way,
+    never a secrets or key file."""
+    if r.get("ticket") != tid or r.get("where") not in ("artifacts", "evidence"):
+        return False
+    name = str(r.get("name") or "")
+    low = name.lower().rsplit("/", 1)[-1]
+    if not name or low.startswith(".env") or low.endswith((".pem", ".key", ".p12", ".p8")) or "secret" in low:
+        return False
+    base = (root / ".orch" / "tickets" / tid / r["where"]).resolve()
+    f = base / name
     try:
-        from orch import adapters, session_history, tickets
+        real = f.resolve()
+        return (
+            real.is_relative_to(base)
+            and f.is_file()
+            and not any(p.is_symlink() for p in [f, *f.parents] if p.is_relative_to(base))
+        )
+    except (OSError, ValueError):
+        return False
+
+
+def _step_out(s: dict, safe) -> dict:
+    out = {k: s[k] for k in ("id", "at", "state") if s.get(k) is not None}
+    out["words"] = safe(str(s.get("words") or "Used a tool"))
+    for k in ("exit", "plus", "minus", "out_lines", "end"):
+        if s.get(k) is not None:
+            out[k] = s[k]
+    if s.get("cmd"):
+        out["cmd"] = safe(s["cmd"])
+    if s.get("out"):
+        out["out"] = safe(s["out"])
+    t = s.get("test")
+    if isinstance(t, dict):
+        out["test"] = {
+            "passed": t["passed"],
+            "failed": t["failed"],
+            "names": [safe(n) for n in t.get("names") or []],
+        }
+    return out
+
+
+def _pick_steps(steps: list[dict]) -> tuple[list[dict], int]:
+    """At most STEPS, in order: every failed or running one kept first, then the newest of the rest."""
+    if len(steps) <= STEPS:
+        return steps, 0
+    must = [i for i, s in enumerate(steps) if s.get("state") in ("failed", "running")][-STEPS:]
+    rest = [i for i in range(len(steps)) if i not in set(must)]
+    keep = sorted(must + rest[len(rest) - (STEPS - len(must)) :] if STEPS > len(must) else must)
+    return [steps[i] for i in keep], len(steps) - len(keep)
+
+
+def _answer(root: Path, tid: str, turn: dict | None, steps: list[dict], seen: set, safe) -> dict:
+    """One helper answer: its words, the steps before it and what they made (each result once per session)."""
+    out: list[dict] = []
+    for s in steps:
+        for r in s.get("found") or []:
+            if r.get("kind") == "file":
+                if not _ticket_file(root, tid, r):
+                    continue
+                key = ("file", r["where"], r["name"])
+                item = {
+                    "kind": "file",
+                    "where": r["where"],
+                    "name": safe(r["name"]),
+                    "at": s.get("end") or s.get("at"),
+                }
+            else:
+                url = safe(str(r.get("url") or ""))
+                if not url.startswith(("https://", "http://")) or "[hidden]" in url.split("#")[0]:
+                    continue
+                key = ("url", url)
+                item = {"kind": r["kind"], "url": url, "at": s.get("end") or s.get("at")}
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(item)
+    shown, hidden = _pick_steps(steps)
+    a: dict = {"w": "h", "text": "", "at": None}
+    if turn is not None:
+        text = safe(turn["text"])
+        a = {"w": "h", "text": _cut(text), "at": turn.get("at"), "id": turn.get("id")}
+        if len(text) > TEXT:
+            a["long"] = True
+    elif steps:
+        a["at"] = steps[-1].get("end") or steps[-1].get("at")
+        a["working"] = any(s.get("state") == "running" for s in steps)
+    if steps:
+        a["steps"] = [_step_out(s, safe) for s in shown]
+        if hidden:
+            a["steps_more"] = hidden
+    if out:
+        a["out"] = out[:RESULTS]
+        if len(out) > RESULTS:
+            a["out_more"] = len(out) - RESULTS
+    return a
+
+
+def _read(root: Path, tid: str):
+    """(agent, sid, file stat) of the session in use, or None."""
+    from orch import adapters, tickets
+
+    cur = _current(tickets.load(root, tid))
+    if cur is None:
+        return None
+    hit = adapters.history_file(cur[0], cur[1], root)
+    if hit is None:
+        return None
+    return cur, hit[0].stat()
+
+
+def _hider(root: Path):
+    try:
+        from orch import phone_results
+
+        return phone_results.value_hider(root)
+    except Exception:  # noqa: BLE001 - no stored keys readable: no conversation
+        return None
+
+
+def talk(root: Path, tid: str) -> dict:
+    """{"available", "turns": [{w: "h"|"y", text, at, id?, long?, steps?, steps_more?, out?, working?}], "more"},
+    oldest first."""
+    try:
+        from orch import session_history, session_steps
     except ImportError:
         return dict(NONE)
     try:
-        cur = _current(tickets.load(root, tid))
-        if cur is None:
+        got = _read(root, tid)
+        if got is None:
             return dict(NONE)
-        hit = adapters.history_file(cur[0], cur[1], root)
-        if hit is None:
-            return dict(NONE)
-        st = hit[0].stat()
+        cur, st = got
     except Exception:  # noqa: BLE001 - an unknown ticket or an odd file is simply no conversation
         return dict(NONE)
     key = (str(root), tid, *cur, st.st_mtime_ns, st.st_size)
     if key in _CACHE:
         return _CACHE[key]
-    h = session_history.read(cur[0], cur[1], root=root, last=TURNS * 3)
-    if not h["found"] or (h["more"] and not h["turns"]):  # gone, or too big to read
+    h = session_steps.read(cur[0], cur[1], root=root)
+    if not h["found"]:
         return dict(NONE)
-    try:
-        from orch import phone_results
-
-        hide = phone_results.value_hider(root)
-    except Exception:  # noqa: BLE001 - as above
-        hide = None
+    hide = _hider(root)
     if hide is None:  # the stored keys cannot be read: no conversation (the Chat shows the ticket's summary)
         return dict(NONE)
+    memo: dict[str, str] = {}
+
+    def safe(text: str) -> str:
+        if text not in memo:
+            memo[text] = _safe(text, hide)
+        return memo[text]
+
+    # (kind, turn, steps): a person's message, or an answer with the steps before it (no words: the helper is
+    # still at it, or stopped before it said something)
+    groups: list[tuple[str, dict | None, list[dict]]] = []
+    pending: list[dict] = []
+    for it in h["items"]:
+        if it["t"] == "step":
+            pending.append(it)
+        elif it["role"] == "user":
+            if it["text"].startswith(session_history.ORCH_TYPED):
+                continue
+            if pending:
+                groups.append(("h", None, pending))
+                pending = []
+            groups.append(("y", it, []))
+        else:
+            groups.append(("h", it, pending))
+            pending = []
+    if pending:
+        groups.append(("h", None, pending))
+    groups = [g for g in groups if g[2] or (g[1] and g[1]["text"].strip())]
+    seen: set = set()
     turns = []
-    for t in h["turns"]:
-        if t["role"] == "user" and t["text"].startswith(session_history.ORCH_TYPED):
-            continue
-        turns.append(
-            {
-                "w": "y" if t["role"] == "user" else "h",
-                "text": _cut(_safe(t["text"], hide)),
-                "at": t.get("at"),
-            }
-        )
-    out = {"available": True, "turns": turns[-TURNS:], "more": h["more"] or len(turns) > TURNS}
+    for w, it, steps in groups[-TURNS:]:
+        if w == "y":
+            turns.append({"w": "y", "text": _cut(safe(it["text"])), "at": it.get("at")})
+        else:
+            turns.append(_answer(root, tid, it, steps, seen, safe))
+    out = {"available": True, "turns": turns, "more": h["cut"] or len(groups) > TURNS}
     if len(_CACHE) >= _CACHE_MAX:
         _CACHE.clear()
     _CACHE[key] = out
     return out
+
+
+def turn_text(root: Path, tid: str, turn: str) -> dict:
+    """{"found", "text"}: the whole text of one answer of the session in use (Show all), secrets hidden."""
+    try:
+        from orch import session_steps
+
+        got = _read(root, tid)
+        if got is None or not isinstance(turn, str) or not 0 < len(turn) <= 64:
+            return {"found": False, "text": ""}
+        cur, _ = got
+        h = session_steps.read(cur[0], cur[1], root=root)
+    except Exception:  # noqa: BLE001 - as talk
+        return {"found": False, "text": ""}
+    hide = _hider(root)
+    hit = next((x for x in h["items"] if x["t"] == "turn" and x.get("id") == turn), None)
+    if hit is None or hide is None:
+        return {"found": False, "text": ""}
+    return {"found": True, "text": _safe(hit["text"], hide)}
