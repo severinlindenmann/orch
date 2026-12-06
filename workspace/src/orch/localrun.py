@@ -221,7 +221,7 @@ SEALED = ("kind", "argv", "exe", "script", "files", "card", "by", "command", "al
 
 def _seal(rec: dict) -> str:
     """What runs and for whom, as one fingerprint the starting process hands the watcher on its own command
-    line (Codex review, 6 Dec): the job record lives in the workspace, so an edit made after the start
+    line (outside review, 6 Dec): the job record lives in the workspace, so an edit made after the start
     (another command, another card, another person) runs nothing."""
     import hashlib
 

@@ -784,7 +784,9 @@ def _answered_row(q: dict) -> dict:
         ran = (q.get("decision") or {}).get("ran") if isinstance(q.get("decision"), dict) else None
         if isinstance(ran, dict):
             exit_ = ran.get("exit")
-            row["decision"] = {"ran": {"exit": exit_ if type(exit_) is int else None, "once": ran.get("once") is True}}
+            row["decision"] = {
+                "ran": {"exit": exit_ if type(exit_) is int else None, "once": ran.get("once") is True}
+            }
     return row
 
 

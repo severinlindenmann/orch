@@ -9,8 +9,8 @@ exit code and the last lines as proof (the helper reads that answer); otherwise 
 error. The phone never runs it.
 
 Allowed without asking (the words the owner picked, q2 6 Dec): after a Run once that ended with exit 0 its
-line offers "Allow without asking next time". Only the person adds or removes an entry, by a click on
-this computer's dashboard (the person grant; never a helper, a script or a token-login browser). An entry is
+line offers "Allow without asking next time". Only the person adds or removes an entry, by a click in
+the signed-in dashboard (the person grant; never a helper, a script or a token-login browser). An entry is
 (workspace folder, program by absolute path, exact argument list, for a script file the sha256 of its
 content). A helper runs it with `orch run allowed <ticket> -- <argv...>`: orch finds the entry, reads the
 script once, checks its hash, runs THAT content from a private copy and shows the run in the chat like Run
@@ -90,7 +90,7 @@ SECRETS = ("security", "pass-cli", "op", "gpg", "keychain", "bw", "vault")
 DEPLOY = re.compile(r"(?i)deploy|publish|release|\bprod(uction)?\b")
 HOST_ARG = re.compile(r"^[\w.-]+@[\w.-]+(:|$)|^[\w-]+(\.[\w-]+)+:\S")  # user@host, host.domain:path
 SCRIPT_REMOTE = re.compile(r"(?m)(^|[\s;|&(`])(ssh|scp|sftp|rsync|sudo|doas)\s")
-PERSON_REFUSAL = "Only you can do this, with a click in the signed-in dashboard on this computer."
+PERSON_REFUSAL = "Only you can do this, with a click in the signed-in dashboard."
 LIST_REFUSAL = (
     "Only you add or remove commands allowed without asking, with a click in the dashboard. "
     "A helper never can."
@@ -301,8 +301,8 @@ def _save(root: Path, rows: list[dict]) -> None:
 
 @contextlib.contextmanager
 def _list_lock(root: Path, timeout: float = 10.0):
-    """One lock around every read-modify-write of the list (Codex review, 6 Dec): a helper's run that counts a
-    use must never write back an entry the person just removed."""
+    """One lock around every read-modify-write of the list (outside review, 6 Dec): a helper's run that
+    counts a use must never write back an entry the person just removed."""
     import time
 
     p = _list_path(root)
@@ -405,7 +405,7 @@ def allow_offer(rec: dict) -> dict:
 def add(root: Path, tid: str, job: str, by: str, *, person: bool, shown: str | None = None) -> dict:
     """Allow without asking next time, from a Run once job of this ticket that ended with exit 0. `shown` is
     the
-    command the person saw in the confirm (Codex review, 6 Dec): a job edited after the sheet opened is
+    command the person saw in the confirm (outside review, 6 Dec): a job edited after the sheet opened is
     refused,
     and so is a script that changed since it ran."""
     from orch import localrun, tickets

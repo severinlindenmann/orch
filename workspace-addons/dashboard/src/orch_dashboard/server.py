@@ -2439,7 +2439,11 @@ def act_reply(body: dict, extra) -> dict:
             "agent": ag[:40] if isinstance(ag, str) else None,
             "again": extra.get("again") is True,
         }
-    if body.get("op") in ("run.local", "card.once") and isinstance(extra, dict) and isinstance(extra.get("id"), str):
+    if (
+        body.get("op") in ("run.local", "card.once")
+        and isinstance(extra, dict)
+        and isinstance(extra.get("id"), str)
+    ):
         reply["local_result"] = {
             "id": extra["id"][:20]
         }  # ORCH-3272: the "!" command's job, drawn in the chat

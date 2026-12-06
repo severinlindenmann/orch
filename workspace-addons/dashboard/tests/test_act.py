@@ -2270,13 +2270,24 @@ def test_run_once_and_the_allow_list_need_the_page_session(ws, monkeypatch):
         with pytest.raises(actions.NeedsPerson):
             actions.run_op(ws, SELF, op, args)
     assert seen == {}
-    argv = actions.build_argv("card.once", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64, "confirmed": True})
+    argv = actions.build_argv(
+        "card.once", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64, "confirmed": True}
+    )
     assert argv[:4] == ["run", "once", "t_abcdef", "q1"] and "--confirmed" in argv and "dashboard" in argv
     with pytest.raises(actions.BadRequest):  # never without the person's confirm
         actions.build_argv("card.once", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64})
-    assert actions.build_argv("run.allow.remove", {"entry": "a_0123456789"})[:3] == ["run", "allow-remove", "a_0123456789"]
-    allow = actions.build_argv("run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij", "shown": "sh tools/hello.sh"})
-    assert allow[:4] == ["run", "allow", "t_abcdef", "j_abcdefghij"] and allow[allow.index("--shown") + 1] == "sh tools/hello.sh"
+    assert actions.build_argv("run.allow.remove", {"entry": "a_0123456789"})[:3] == [
+        "run",
+        "allow-remove",
+        "a_0123456789",
+    ]
+    allow = actions.build_argv(
+        "run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij", "shown": "sh tools/hello.sh"}
+    )
+    assert (
+        allow[:4] == ["run", "allow", "t_abcdef", "j_abcdefghij"]
+        and allow[allow.index("--shown") + 1] == "sh tools/hello.sh"
+    )
     with pytest.raises(actions.BadRequest):  # bound to the command the person saw in the confirm
         actions.build_argv("run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij"})
     with pytest.raises(actions.BadRequest):
