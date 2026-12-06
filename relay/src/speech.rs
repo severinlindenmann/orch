@@ -378,11 +378,10 @@ pub async fn generate(
         let list = serde_json::to_string(workspaces).unwrap_or("[]".into());
         let m = c
             .query_row(
-                "SELECT id,payload,type FROM messages WHERE id=?1 AND from_addr IN (SELECT value FROM json_each(?2))
-                   AND ((type='text' AND ((to_addr='phones' AND stored_at>=?3) OR to_addr=?4))
-                     OR (type LIKE 'm2:message:%' AND stored_at>=?3 AND seq IN (SELECT f.seq FROM fan_rows f
-                           JOIN json_each(?2) j ON f.ws=j.value WHERE f.dev=1)))",
-                params![msg_id, list, since, phone],
+                &format!("SELECT id,payload,type FROM messages WHERE id=:id AND from_addr IN (SELECT value FROM json_each(:workspaces))
+                   AND ((type='text' AND ((to_addr='phones' AND stored_at>=:since) OR to_addr=:phone))
+                     OR (type LIKE 'm2:message:%' AND {}))", crate::feed::DEVICE_VISIBLE),
+                rusqlite::named_params! {":id": msg_id, ":workspaces": list, ":since": since, ":phone": phone, ":after": 0},
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,

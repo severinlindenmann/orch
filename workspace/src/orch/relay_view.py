@@ -932,6 +932,22 @@ def needs(root: Path, now: dt.datetime | None = None) -> list[dict]:
     except Refused:  # turned on but not connected to a relay yet: nobody new, and nothing wrong to say
         return []
     for c in known:
+        if c.get("kind") == "phone" and c.get("state") == "changed":
+            name = plain(c.get("name") or "Your device", 60)
+            rows.append(
+                {
+                    "id": f"relay:device-key:{c['id']}",
+                    "source": "relay",
+                    "kind": "relay:device-key",
+                    "ticket": None,
+                    "title": f"Check {name} in Contacts",
+                    "text": f"{name} paired again and cannot answer yet. Open Relay, Contacts to accept it.",
+                    "tone": "warn",
+                    "since": c.get("accepted_at") or now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "actions": [{"label": "Later", "later": True}],
+                }
+            )
+            continue
         if (
             c.get("kind") != "workspace"
             or c.get("accepted_by") != "relay-pairing"

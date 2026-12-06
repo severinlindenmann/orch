@@ -3295,7 +3295,16 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
             f"\nThe {x} server already runs this release (deployed {_when(running[x])}): nothing to deploy."
             for x in done
         )
-        + (f"\nThe {' and '.join(parts)} server changed: a deploy card waits." if parts and not host else "")
+        + (
+            f"\nThe {' and '.join(parts)} server changed: "
+            + (
+                "the deploy question could not be saved; the keeper will retry."
+                if st.get("deploy", {}).get("ask_error")
+                else "a deploy card waits."
+            )
+            if parts and not host
+            else ""
+        )
         + (
             f"\nThe {' and '.join(parts)} server changed, but {host}; the deploy card comes once it answers."
             if host
@@ -3309,14 +3318,24 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
     return [
         f"release {n}: merged, {upd}, highlights noted"
         + (f", WITHOUT PROOF ({'; '.join(gaps)})" if gaps else "")
-        + (", deploy card asked" if parts and not host else "")
+        + (
+            (
+                ", deploy question not saved"
+                if st.get("deploy", {}).get("ask_error")
+                else ", deploy card asked"
+            )
+            if parts and not host
+            else ""
+        )
         + (f", no deploy card: {host}" if host else "")
         + (f", {' and '.join(done)} already deployed" if done else "")
     ]
 
 
 def _asked_id(r) -> str | None:
-    """The question id `orch ask --json` printed, or None."""
+    """The question id `orch ask --json` printed, or None (also None when the command failed)."""
+    if getattr(r, "returncode", 0) != 0:
+        return None
     try:
         qid = json.loads(getattr(r, "stdout", "") or "{}").get("id")
     except (ValueError, AttributeError):
@@ -3328,6 +3347,7 @@ def deploy_card(w: World, role: str, dep: dict) -> None:
     """The Deploy now / Already deployed / Later card for the prepared servers of a release."""
     n, what, prep = dep["n"], dep["what"], dep.get("prep") or {}
     ready = "; ".join(prep_line(x, prep.get(x) or {}) for x in what.split(" and "))
+    dep["ask_attempts"] = int(dep.get("ask_attempts") or 0) + 1
     r = w.act(
         f"deploy-card:{what}",
         lambda: w.ask(
@@ -3349,6 +3369,10 @@ def deploy_card(w: World, role: str, dep: dict) -> None:
     qid = _asked_id(r)
     if qid:
         dep["qid"] = qid
+        dep.pop("ask_error", None)
+    elif not w.dry and w.sim is None:
+        dep["ask_error"] = "The deploy question was not saved; check the release keeper ticket."
+        w.did[-1] += " failed"
 
 
 def deploy_answered(w: World, st: dict, role: str, dep: dict) -> list[str]:
@@ -3363,8 +3387,26 @@ def deploy_answered(w: World, st: dict, role: str, dep: dict) -> list[str]:
             if isinstance((dep.get("prep") or {}).get(x), dict):
                 dep["prep"][x]["prod"] = w.prod_sha(x)
         deploy_card(w, role, dep)
-        return [f"deploy: the deploy host answers now; deploy card asked for {dep['what']}"]
-    ans = deploy_answer(w.ticket(role), dep["n"], dep.get("qid"), w.root if w.sim is None else None)
+        return [f"deploy: the deploy host answers now; {dep.get('ask_error') or 'deploy card asked'}"]
+    ticket = w.ticket(role)
+    if not dep.get("qid"):
+        # Recover a successful ask whose output was lost before trying again. Old releases kept no id.
+        prefix = f"Release {dep['n']} {DEPLOY_ASK} {dep['what']} server."
+        question = next(
+            (q for q in ticket.get("questions", []) if str(q.get("text", "")).startswith(prefix)), None
+        )
+        if question and question.get("id"):
+            dep["qid"] = question["id"]
+        elif not question:
+            if int(dep.get("ask_attempts") or 0) >= 3:
+                return ["deploy: question not saved after three tries; check the release keeper ticket"]
+            deploy_card(w, role, dep)
+            return [
+                "deploy: deploy card asked"
+                if dep.get("qid")
+                else "deploy: the question was not saved; it will be retried"
+            ]
+    ans = deploy_answer(ticket, dep["n"], dep.get("qid"), w.root if w.sim is None else None)
     parts = dep["what"].split(" and ")
     if ans == "Deploy now" and dep.get("sha") and all(w.running(x, dep["sha"]) for x in parts):
         st["deploy"] = None  # deployed by hand between the card and the answer: no second production deploy
