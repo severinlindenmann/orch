@@ -19,6 +19,11 @@ so the owner can see whether sorting by itself would be safe (a later step).
   PER_SENDER of them. Items over the cap wait for the next day; nothing is lost.
 
 Off until a person turns it on: `orch config set workflow.sort suggest`.
+
+**Sorting by itself, per source (ORCH-3063):** for the sources a person named in `workflow.sort_on` (default
+none), a sure guess (a ticket, score SURE or more) of an item kept in Chat goes on that ticket at once
+(inbox_place.put, way "guess": the note only, never a helper start). Items the program gave a ticket of their
+own ("new") keep the guess as a suggestion: a person decides. A Move by a person later counts the guess wrong.
 """
 
 from __future__ import annotations
@@ -41,6 +46,7 @@ LIST_MAX = 12  # tickets the model sees
 DAYS_BACK = 7  # older unplaced items are left alone
 TIMEOUT = 90  # seconds for one answer
 PASS_MAX = 10  # guesses per `orch chat sort` run (a loop calls it again)
+SURE = 80  # ORCH-3063: a guess this sure (or more) goes on its ticket for a source in workflow.sort_on
 ANSWER_MAX = 64 * 1024
 TITLE_MAX = 100
 LINE_MAX = 140
@@ -300,6 +306,8 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
     Returns {mode, guessed, by_program, by_model, failed, waiting, capped, usd_today}."""
     mode = config.sort_mode(root)
     res: dict = {"mode": mode, "guessed": [], "by_program": 0, "by_model": 0, "failed": 0, "capped": ""}
+    res["sort_on"] = config.sort_on(root) if mode == "suggest" else []
+    res["put"] = []
     if mode == "off":
         res["waiting"] = len(waiting(root))
         return res
@@ -322,6 +330,7 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
                 if inbox_sorted.guess(root, item, t, score, why, by="orch"):
                     res["by_program"] += 1
                     res["guessed"].append(_short(item, t, score))
+                    _sort(root, res, item, t, score)
                 continue
             if spent["items"] >= CAP_ITEMS or spent["usd"] >= CAP_USD:
                 res["capped"] = "day"
@@ -349,9 +358,29 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
             if inbox_sorted.guess(root, item, t, score, why, by="model", cost_usd=cost):
                 res["by_model"] += 1
                 res["guessed"].append(_short(item, t, score))
+                _sort(root, res, item, t, score)
         res["usd_today"] = round(spent["usd"], 4)
     res["waiting"] = len(waiting(root))
     return res
+
+
+def sorts_itself(sort_on: list[str], item: dict, t: dict | None, score: int) -> bool:
+    """ORCH-3063: whether this fresh guess goes on its ticket now: a source a person turned on, a ticket (not
+    "no ticket"), sure enough, and an item kept in Chat (a "new" item has a ticket of its own already)."""
+    return bool(t) and score >= SURE and item.get("source") in sort_on and item.get("reason") == "chat"
+
+
+def _sort(root: Path, res: dict, item: dict, t: dict | None, score: int) -> None:
+    if not sorts_itself(res["sort_on"], item, t, score):
+        return
+    from orch import inbox_place
+
+    try:
+        got = inbox_place.put(root, item["id"], t["id"], how="guess", by="orch")
+    except (Refused, OSError, ValueError):
+        return  # the guess stays a suggestion; a person can still put it
+    if got.get("put"):
+        res["put"].append({"id": item["id"], "ticket": got["key"]})
 
 
 def _short(item: dict, t: dict | None, score: int) -> dict:
@@ -371,7 +400,15 @@ def text(res: dict) -> str:
     for g in res["guessed"]:
         lines.append(f"{g['id']}: {g['ticket'] or 'no ticket'} ({g['score']}%)")
     head = f"Guessed {len(res['guessed'])} item{'s' if len(res['guessed']) != 1 else ''}"
-    head += f" ({res['by_program']} by the rules, {res['by_model']} by the model); nothing moved."
+    n_put = len(res.get("put") or [])
+    if n_put:
+        head += f" ({res['by_program']} by the rules, {res['by_model']} by the model);"
+        where = "their tickets" if n_put != 1 else "its ticket"
+        head += f" {n_put} sure one{'s' if n_put != 1 else ''} went on {where}."
+        lines_put = [f"{p['id']}: put on {p['ticket']}" for p in res["put"]]
+    else:
+        head += f" ({res['by_program']} by the rules, {res['by_model']} by the model); nothing moved."
+        lines_put = []
     if res["failed"]:
         head += f" {res['failed']} gave no usable answer and are tried again tomorrow."
     if res["capped"] == "day":
@@ -381,4 +418,4 @@ def text(res: dict) -> str:
         head += f" One sender reached its {PER_SENDER} guesses for today: its items wait for tomorrow."
     if res.get("waiting"):
         head += f" {res['waiting']} still wait."
-    return "\n".join([head, *lines])
+    return "\n".join([head, *lines, *lines_put])

@@ -245,9 +245,27 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   the key folder; it lasts 30 days from its last use, at most 180 days, and Settings > Sign-in signs out one device
   or every device. Agents say only what `orch login --status` prints. Words for Login 2-4: a person "works here" or
   "manages people"; an invite link works once for 24 hours; a setup or recovery link once for 10 minutes.
+- 2026-12-06 (ORCH-3035, Login 2 of the ORCH-3027 plan): **password + authenticator code on the network address.**
+  The first person comes from `orch login --setup` (once, 10 min, only while nobody is set up), others by invite from
+  a person who manages people (once, 24 h). TOTP RFC 6238 (SHA-1, 6 digits, 30 s, one step either side, a code works
+  once), scrypt n=2^15, ten one-time recovery codes; only over https or on this computer's own address; 5 wrong tries
+  per name / 15 min, 30 per address / hour; a change needs a sign-in from the last 10 min or a fresh code. Sign in
+  with name (not email: people here have no email yet).
+- 2026-12-06 (ORCH-3033, Login 3 of the ORCH-3027 plan, contract `contracts/relay-signin.md`): **sign in through the
+  relay.** The door is pinned by the owner (`orch relay signin on|off`, off by default; while on, the password door
+  is not offered and nothing falls back to it when the relay is down). The relay right is owner or member (no
+  read-only right yet); the workspace pins the relay's sign-in key on its first exchange, and `orch relay connect`
+  clears the pin. A relay session is checked with the relay at most every 10 min on use and lasts at most 24 h
+  after its last good check while the relay cannot be reached.
 - 2026-12-06 (ORCH-3061, inbox phase 1, plan A picked by the owner 4 Dec): **an inbox item starts a helper only
   through the dispatcher's rules.** Putting an item on a ticket (`orch chat put`, later the automatic sort) adds the
   note once; a guess or a helper's put never starts anything. A ticket the source named in its own field, or a
   person's put, starts the helper only when the sender may, the dispatcher is on (`workflow.dispatcher`, default
   off), its budget and holds allow it and the ticket is one it may pick. No new setting: the dispatcher's switch is
   the workspace's "orch may start helpers by itself".
+- 2026-12-06 (ORCH-3063, inbox phase 1, plan A plus the daily card): **sorting by itself is a per-source switch a
+  person turns on.** `workflow.sort_on` (default none: suggest only) names the sources whose sure guesses (score 80
+  or more, an item kept in Chat) go on their ticket by themselves, note only, never a start. Only a person adds a
+  source; anyone may take one away. The daily card (`orch chat daily`, one Chat line a day while guessing is on)
+  shows what came in, where it went or was suggested and why, and the right/wrong count per source, and names the
+  next step; it never flips the switch itself.

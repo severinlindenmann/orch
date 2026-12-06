@@ -72,7 +72,11 @@ async fn run(allow_root: bool) -> Result<(), String> {
     orch_relay::subs_push::spawn(app.clone());
     orch_relay::idle::spawn(app.clone());
     tracing::info!("public on {pub_addr}, admin on {admin_addr}");
-    let a = axum::serve(pl, api::router(app.clone()));
+    // the peer address feeds the sign-in limits per client address (signin_pages::client_addr)
+    let a = axum::serve(
+        pl,
+        api::router(app.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    );
     let b = axum::serve(al, admin::router(app));
     tokio::select! {
         r = a => r.map_err(|e| e.to_string()),

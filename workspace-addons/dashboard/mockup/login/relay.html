@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Sign in through the relay · orch</title>
+<link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/tokens.css"><link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/components.css"><link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/motion.css"><link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/widgets.css"><link rel="stylesheet" href="../../src/orch_dashboard/web/look-colors.css">
+<script src="../../../../workspace/src/orch_ui/static/icons.js"></script><script src="../../../../workspace/src/orch_ui/static/widgets.js"></script></head>
+<body class="mk-login">
+<!-- Sign in through the relay (ORCH-3033, look A "a quiet card" of ORCH-3027). ?state=signin (default) | down (the relay
+     cannot be reached: one line, the button turns to Try again, never another door) | problem (back from the relay, the
+     sign-in did not work: the server's small page, one line and Try again). Same builder as the product
+     (UI.doorRelay in the master widgets.js). -->
+<div class="door" role="main" id="problem" hidden><div class="door-inner"><img class="door-mark" src="../../src/orch_dashboard/web/logo.svg" alt=""><h1 class="door-title">Sign in</h1><div class="door-card"><p class="door-error" role="alert">This sign-in was started in another browser. Start again in this one.</p><a class="btn primary" href="relay.html">Try again</a></div></div></div>
+<script>
+UI.doorLogo = '../../src/orch_dashboard/web/logo.svg';
+const state = new URLSearchParams(location.search).get('state') || 'signin';
+const NAME = 'relay.example.org';
+const DOWN = NAME + ' cannot be reached right now. Your workspace is fine; sign-in works again when it is back.';
+if (state === 'problem') document.getElementById('problem').hidden = false;
+else {
+  const door = UI.doorRelay({
+    name: NAME,
+    notice: state === 'down' ? DOWN : null,
+    onStart: async () => state === 'down' ? DOWN : (document.body.textContent = 'The relay’s sign-in page opens here, then the dashboard, signed in.', null),
+    onToken: () => { document.body.textContent = 'The token login (mockup/login/login.html).'; },
+  });
+  document.body.append(door);
+}
+</script>
+</body></html>

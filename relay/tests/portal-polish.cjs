@@ -32,8 +32,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   assert.match(d.querySelector('[data-msg=m_pickup]').textContent,/Picked up/);
   assert.doesNotMatch(text(),/Waiting to be picked up/);
  });
- check('PFX-06 ten destinations, two dividers, Add stays a route',()=>{
-  assert.deepEqual([...d.querySelectorAll('#nav a')].map(a=>a.hash),['#overview','#messages','#problems','#groups','#rules','#phones','#config','#webhooks','#subscribers','#signatures']);
+ check('PFX-06 eleven destinations (People: ORCH-3033), two dividers, Add stays a route',()=>{
+  assert.deepEqual([...d.querySelectorAll('#nav a')].map(a=>a.hash),['#overview','#messages','#problems','#groups','#rules','#phones','#people','#config','#webhooks','#subscribers','#signatures']);
   assert.equal(d.querySelectorAll('#nav hr').length,2);
  });
  await go('overview');

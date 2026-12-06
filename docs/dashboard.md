@@ -38,6 +38,55 @@ other computers itself (off by default; `--listen <address>` limits it to one ne
 computer gets only the empty page: no tickets, no actions, whatever address it uses. `orch dashboard remote off` turns
 it off again.
 
+**Sign in with password and code** (ORCH-3035, Login 2): on the dashboard's **https** address (a TLS proxy in
+front; plain http from another computer is refused with one line), people sign in with their name, a password and
+the 6-digit code of an authenticator app. Then the device stays signed in like any other (30 days from its last use).
+
+- **The first person:** run `orch login --setup` in your own terminal. It prints a setup link (once, 10 minutes, only
+  while nobody is set up). Open it on the device: name, password (at least 12 characters), scan the QR code with an
+  authenticator app, type its code, save the ten recovery codes. That person is the owner and manages people.
+- **More people:** Settings > Sign-in > Password sign-in > Invite someone (a person who manages people; once, 24
+  hours). The invite fixes the name: the invited person signs in under it and cannot change it (never the owner's
+  name). Reset makes a new setup link for someone who lost their phone and codes (they are signed out everywhere);
+  only the owner resets the owner or another person who manages people. The reset link goes to whoever made it, so
+  hand it on in person: whoever opens it picks the new password (each reset is in the sign-in log). Remove takes
+  their sign-in away. A password sign-in is always that person: the profile picker does not apply to it.
+- **Lost the phone:** "Lost your authenticator?" takes one recovery code (each works once); the page then asks for a
+  new authenticator at once (new recovery codes, other devices signed out). Settings has New authenticator and New
+  recovery codes too.
+- A change (invite, reset, remove, new codes or authenticator) needs a sign-in from the last 10 minutes or a fresh
+  code. 5 wrong tries for a name lock it for 15 minutes; 30 wrong tries from one address in an hour lock that address.
+- Stored in the key folder: `signin-people.json` (scrypt password hashes, the authenticator secrets encrypted with
+  `signin.key`, recovery code hashes, a short activity list) and nothing in the clear. No password, code or link is
+  ever logged.
+
+Once someone is set up, a browser that is not signed in sees this door; "Log in with a token instead" stays under it.
+
+**Sign in through the relay** (ORCH-3033, Login 3): when this workspace is connected to a relay, the people can be
+kept on the relay instead. Each person signs in on the relay's own page (name, password, authenticator code) and
+comes back to the dashboard signed in as themselves.
+
+- **Turn it on:** `orch relay signin on` in your own terminal (`off` turns it off and those people are signed out,
+  `status` says how it is). Off by default. While it is on, the login screen shows only "Sign in with <relay>": no
+  password door (every password sign-in and setup step is closed, and password sessions end when you turn it on),
+  and when the relay cannot be reached the screen says so in one line instead of offering another door.
+- **What your relay admin sets** on the relay admin page: the **People** (name, which workspaces, owner or member)
+  and this workspace's **Dashboard address** (the https address people open; this computer's own address always
+  works). Without the address the relay does not send people back.
+- Like the password door, it works only over https, or on this computer's own address. A sign-in lasts 30 days from
+  its last use (at most 180) and shows in Settings > Sign-in as "Signed in with <relay>".
+- On use, the dashboard asks the relay about the person at most every 10 minutes: a person removed on the relay, or
+  their right taken away, or reset by the admin (Reset), is signed out. While the relay cannot be reached, a sign-in keeps working for at most 24
+  hours after its last good check.
+- A relay name this workspace cannot show as it is (spaces at the ends, characters other than letters, digits and
+  `_ . @ -`) is refused: the relay admin renames the person.
+- A relay name that is already a password person here, or one of the owner's names at this computer, can sign in
+  only with the relay right owner.
+- The relay's sign-in key is pinned on the first sign-in (in the key folder, `relay-signin.json`); another key is
+  refused until you connect the relay again (`orch relay connect`). Connecting turns Sign in with the relay off and
+  ends those people's sessions; you turn it on again with `orch relay signin on`. Started sign-in attempts (10 minutes, at most 100) are in
+  `relay-signin-flows.json`; nothing secret of them is logged.
+
 **Log in with a login token** (the login screen, until people get their own password in Login 2): a browser that is
 not signed in shows "Welcome, log in with your token". The person who runs the workspace makes one in their own
 terminal (`orch dashboard token new`, 30 days, shown once; `list` and `revoke <id>` too). A token login is a session

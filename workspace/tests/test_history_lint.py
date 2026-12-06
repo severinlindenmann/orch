@@ -66,6 +66,50 @@ ALLOW = {
 # person, description_by) raw. History reads stay under ALLOW.
 PERSON_OK = {
     (
+        "workspace/src/orch/dashlogin.py",
+        "_alive_sessions",
+    ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
+    (
+        "workspace/src/orch/dashlogin.py",
+        "end_person",
+    ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
+    (
+        "workspace/src/orch/signin.py",
+        "setup_begin",
+    ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
+    (
+        "workspace/src/orch/signin.py",
+        "setup_finish",
+    ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
+    (
+        "workspace/src/orch/signin.py",
+        "_link",
+    ): "a sign-in link record's person (ORCH-3035, orch.signin), not a ticket",
+    (
+        "workspace/src/orch/signin.py",
+        "reset",
+    ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
+    (
+        "workspace/src/orch/signin.py",
+        "remove",
+    ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/pwlogin.py",
+        "_route",
+    ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/pwlogin.py",
+        "people_get",
+    ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/tokenlogin.py",
+        "_password_name",
+    ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
+    (
+        "workspace/src/orch/signin_relay.py",
+        "_recheck",
+    ): "a relay sign-in session record's person (ORCH-3033, orch.signin_relay), not a ticket",
+    (
         "workspace/src/orch/onesend.py",
         "up",
     ): "wire conversion v1 -> orch.msg/2 of an answer item (message-standard §12.8), not a ticket",

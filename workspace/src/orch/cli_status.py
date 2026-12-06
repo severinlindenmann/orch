@@ -37,6 +37,11 @@ def add_parsers(sub, common) -> None:
     sub.add_parser("status", parents=[common], help="what runs in the background, and where")
     x = sub.add_parser("login", parents=[common], help="open the dashboard in your browser, signed in")
     x.add_argument("--status", action="store_true", help="how people sign in here, one line per way in")
+    x.add_argument(
+        "--setup",
+        action="store_true",
+        help="a setup link for the first person who signs in with password and code from another device",
+    )
     x = sub.add_parser("pause", parents=[common], help="stop all automation in this workspace")
     x.add_argument("--reason", help="why, in one short line (shown when a start is held back)")
     sub.add_parser("resume", parents=[common], help="turn automation back on after orch pause")
@@ -458,18 +463,77 @@ def login_lines(root: Path) -> list[str]:
     word (skill orch-dashboard, "Log me in")."""
     lines = [f"This computer: {LOGIN_LINE[0].lower()}{LOGIN_LINE[1:]}"]
     base = pagelaunch.remote_base(root, pagelaunch.LAUNCH_SERVERS[0])  # the page server people sign in to
-    if base:
+    relay_door = _relay_door(root)
+    if relay_door:  # ORCH-3033: the owner pinned the door through the relay (only said while the relay is on)
         lines.append(
-            f"Network address: open {base} on the other device and sign in with a one-time link:"
-            " on a signed-in page, Settings > Sign-in > Create sign-in link."
+            f"Other devices: open the dashboard's https address and click Sign in with {relay_door}."
+            " Your relay admin adds people on the relay admin page (People)."
+            " To turn it off: orch relay signin off"
         )
+    elif base:
+        from orch import signin
+
+        if signin.has_people(root):  # ORCH-3035: the password door is set up
+            lines.append(
+                f"Network address: open the https address of {base} on the other device and sign in with your"
+                " name, password and authenticator code."
+            )
+        else:
+            lines.append(
+                f"Network address: open {base} on the other device and sign in with a one-time link:"
+                " on a signed-in page, Settings > Sign-in > Create sign-in link."
+                " To sign in there with a password and an authenticator app instead: orch login --setup"
+            )
     return lines
+
+
+def _relay_door(root: Path) -> str | None:
+    """The relay's name when people sign in through it here, else None (and nothing about it while the relay
+    add-on is off, R1.1)."""
+    from orch import signin_relay
+
+    try:
+        if "relay" not in addons.active(root) or not signin_relay.door_on(root):
+            return None
+    except Exception:  # noqa: BLE001 - a broken add-on list or key folder: no relay line
+        return None
+    return signin_relay.relay_name(root)
+
+
+def _setup(args, root: Path) -> None:
+    """`orch login --setup` (ORCH-3035): a setup link for the first person who signs in with name, password
+    and an authenticator code (one use, 10 minutes). Only while nobody is set up; a person only."""
+    from orch import signin
+
+    if not (root / ".orch").is_dir():
+        raise Refused("This folder is not an orch workspace. Go into one, or run: orch init")
+    token = signin.setup_link(root)
+    base = pagelaunch.remote_base(root, pagelaunch.LAUNCH_SERVERS[0])
+    fragment = f"#setup={token}"
+    mins = signin.SETUP_LIFE // 60
+    if base:
+        text = (
+            f"Setup link (works once, for {mins} minutes): open it over https, at the address that leads to"
+            f" {base}:\n  {base}/{fragment}\n"
+            "If that address is an https name in front of this dashboard, use that name with the same part"
+            f" after it: {fragment}"
+        )
+    else:
+        text = (
+            f"Setup part (works once, for {mins} minutes): {fragment}\n"
+            "Open this dashboard's https address on the other device and add it to the end of the address."
+            " To let other computers in first: orch dashboard remote on"
+        )
+    _out(args, {"fragment": fragment, "base": base, "valid_seconds": signin.SETUP_LIFE}, text)
 
 
 def _login(args, root: Path) -> None:
     """`orch login`: open the dashboard in the person's browser, already signed in (a fresh one-time launch
     token in the address, spent by the page). Starts the background add-ons first when they are not running.
     `--status`: the lines of login_lines. A person only: under an agent tool it says the one line instead."""
+    if getattr(args, "setup", False):
+        _setup(args, root)
+        return
     if args.status:
         lines = login_lines(root)
         _out(args, {"lines": lines}, "\n".join(lines))

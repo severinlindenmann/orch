@@ -824,7 +824,7 @@ def set_reviewer_look(root: Path, value: bool, by: str | None = None) -> bool:
     return value
 
 
-SORT_MODES = ("off", "suggest")  # ORCH-3059; later "on" (sort by itself) once the guesses count right
+SORT_MODES = ("off", "suggest")  # ORCH-3059; sorting by itself is per source: workflow.sort_on (ORCH-3063)
 
 
 def sort_mode(root: Path | None) -> str:
@@ -846,6 +846,47 @@ def set_sort_mode(root: Path, value: str, by: str | None = None) -> str:
         raise Refused("Choose " + " or ".join(SORT_MODES) + ".")
     set_key(root, "workflow", "sort", value)
     return value
+
+
+SORT_ON_SOURCES = ("phone", "workspace")  # ORCH-3063: the sources that get a guess (inbox_suggest.reachable)
+
+
+def _parse_sort_on(value: str) -> list[str]:
+    words = [w for w in re.split(r"[,\s]+", str(value or "").strip().casefold()) if w]
+    if words in ([], ["none"]):
+        return []
+    bad = [w for w in words if w not in SORT_ON_SOURCES]
+    if bad:
+        raise Refused(
+            f"'{bad[0]}' is no source orch sorts. Choose " + ", ".join(SORT_ON_SOURCES) + " or none."
+        )
+    return [s for s in SORT_ON_SOURCES if s in words]
+
+
+def sort_on(root: Path | None) -> list[str]:
+    """[workflow] sort_on (ORCH-3063, default none): the sources whose sure guesses orch puts on the ticket by
+    itself (inbox_suggest.run); every other source stays suggest only. Works only while workflow.sort is
+    suggest. A bad hand-edited value = none (it moves items: never on by mistake)."""
+    if root is None:
+        return []
+    try:
+        table = read(root).get("workflow") or {}
+    except (Refused, OSError):
+        return []
+    v = table.get("sort_on", "") if isinstance(table, dict) else ""
+    if not isinstance(v, str):
+        return []
+    try:
+        return _parse_sort_on(v)
+    except Refused:
+        return []
+
+
+def set_sort_on(root: Path, value: str, by: str | None = None) -> list[str]:
+    """ "phone" or "phone,workspace" (commas or spaces); "none" = suggest only for every source."""
+    sources = _parse_sort_on(value)
+    set_key(root, "workflow", "sort_on", ",".join(sources))
+    return sources
 
 
 def release_merge_on(root: Path | None) -> bool:

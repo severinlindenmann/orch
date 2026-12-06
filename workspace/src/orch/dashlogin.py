@@ -10,7 +10,10 @@ everywhere.
 Both files live in the key folder of the guarded orch home (0600, written under keys.lock, atomic replace):
 - `dashboard-tokens.json`: `{id, label, sha256, created, expires, revoked}` per token. Never the token itself.
 - `dashboard-sessions.json`: `{sid, door, cookie_sha256, page_sha256, token, created, last_used, expires,
-  device, person}` per browser. Never the cookie or the page key themselves, so the file cannot be replayed.
+  device, person}` per browser; a relay session (door "relay", ORCH-3033) also `{name, right, iss,
+  gen, relay_checked}`: the relay person id is `person`, and the session ends signin_relay.OFFLINE_MAX after
+  its last good check with the relay. Never the cookie or the page key themselves, so the file cannot be
+  replayed.
 
 A token is a bearer key: whoever holds it can sign in (owner: one token for everyone, for now). After a token
 login the browser picks a profile (a label, not a verified identity; replaced by people with their own
@@ -42,7 +45,9 @@ MAX_SESSIONS = 50
 IDLE_DAYS = 30
 CAP_DAYS = 180
 TOUCH_EVERY = 600
-DOORS = ("link", "token")  # how the browser signed in: a one-time sign-in link, a login token
+DOORS = ("link", "token", "password", "relay")  # how the browser signed in: a one-time sign-in link, a login
+# token, name + password + authenticator code (ORCH-3035, orch.signin), or through the relay (ORCH-3033,
+# orch.signin_relay)
 DEVICE_MAX = 60
 LABEL_MAX = 40
 _TOKENS = "dashboard-tokens.json"
@@ -264,8 +269,41 @@ def _alive_sessions(d: Path, now: int) -> list[dict]:
             t = tokens.get(s.get("token"))
             if t is None or _state(t, now) != "active":
                 continue
+        if _door(s) == "password" and not _person_ok(d, s.get("person"), s.get("gen")):
+            continue  # removed, or their sign-in was reset
+        if _door(s) == "relay" and not _relay_ok(d, s, now):
+            continue  # the door is off, or no good check with the relay for too long
         out.append(s)
     return out
+
+
+def _person_ok(d: Path, pid, gen) -> bool:
+    """A password session's person can still sign in (orch.signin): not removed, not reset, and no new
+    authenticator since this session's sign-in (the person's `gen` is still the session's)."""
+    from orch import signin
+
+    try:
+        data = signin._load(d)
+    except Exception:  # noqa: BLE001 - an unreadable people file: nobody
+        return False
+    p = signin._person(data, pid)
+    return (
+        p is not None and isinstance(p.get("totp"), dict) and isinstance(gen, int) and signin.gen_of(p) == gen
+    )
+
+
+def _relay_ok(d: Path, s: dict, now: int) -> bool:
+    """A relay session still counts: the owner keeps the relay door on, and its last good check with the
+    relay is less than signin_relay.OFFLINE_MAX ago (the check itself runs on use, in session())."""
+    from orch import signin_relay
+
+    checked = s.get("relay_checked")
+    return (
+        isinstance(checked, int)
+        and now - checked < signin_relay.OFFLINE_MAX
+        and signin_relay._on_in(d)
+        and isinstance(s.get("name"), str)
+    )
 
 
 def _add_session(d: Path, entry: dict, now: int) -> None:
@@ -314,6 +352,129 @@ def open_link_session(root: Path, device: str = "") -> dict | None:
     return {"sid": sid, "cookie": cookie, "page": page, "until": until(entry)}
 
 
+def open_password_session(root: Path, pid: str, device: str = "", gen: int | None = None) -> dict | None:
+    """A new session record for a person who just passed both steps of orch.signin (name + password, then the
+    authenticator or a recovery code). Returns `{sid, cookie, page, expires}` (cookie and page key only here,
+    once). A new id on every sign-in."""
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        return None
+    now = _now()
+    with orch_home._key_lock(d):
+        sid = _new_sid(d)
+        cookie = f"{sid}.{secrets.token_urlsafe(32)}"
+        page = secrets.token_urlsafe(32)
+        entry = {
+            "sid": sid,
+            "door": "password",
+            "cookie_sha256": _sha(cookie),
+            "page_sha256": _sha(page),
+            "token": None,
+            "created": now,
+            "last_used": now,
+            "device": str(device or "")[:DEVICE_MAX],
+            "person": pid,
+            "gen": gen if isinstance(gen, int) else _gen_now(d, pid),
+        }
+        _add_session(d, entry, now)
+    return {"sid": sid, "cookie": cookie, "page": page, "expires": until(entry)}
+
+
+def open_relay_session(root: Path, person: dict, device: str = "") -> dict | None:
+    """A new session record for a person the relay signed in (orch.signin_relay.finish checked the hand-over).
+    `person`: `{id, name, right, iss, gen}`. Returns `{sid, cookie, page, expires}` (cookie and page key only
+    here, once). A new id on every sign-in."""
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        return None
+    now = _now()
+    with orch_home._key_lock(d):
+        sid = _new_sid(d)
+        cookie = f"{sid}.{secrets.token_urlsafe(32)}"
+        page = secrets.token_urlsafe(32)
+        entry = {
+            "sid": sid,
+            "door": "relay",
+            "cookie_sha256": _sha(cookie),
+            "page_sha256": _sha(page),
+            "token": None,
+            "created": now,
+            "last_used": now,
+            "device": str(device or "")[:DEVICE_MAX],
+            "person": person["id"],
+            "name": person["name"],
+            "right": person["right"],
+            "iss": person.get("iss"),
+            "gen": person.get("gen"),
+            "relay_checked": now,
+        }
+        _add_session(d, entry, now)
+    return {"sid": sid, "cookie": cookie, "page": page, "expires": until(entry)}
+
+
+def relay_checked(root: Path, sid, name: str, right: str, now: int) -> None:
+    """A good check with the relay for the relay session `sid`: its time, and the name and right it gave."""
+    with contextlib.suppress(Refused, OSError):
+        d = _dir(root, create=False)
+        with orch_home._key_lock(d):
+            sessions = _load(d, _SESSIONS, "sessions")
+            for s in sessions:
+                if s.get("sid") == sid and _door(s) == "relay":
+                    s.update(name=name, right=right, relay_checked=now)
+                    _save(d, _SESSIONS, "sessions", sessions)
+                    return
+
+
+def end_session(root: Path, sid) -> None:
+    """End one session (a relay session the relay no longer vouches for)."""
+    if isinstance(sid, str):
+        logout(root, sid)
+
+
+def end_door(root: Path, door: str) -> int:
+    """Sign out every session of one door (the owner turned the relay door off). Returns how many ended."""
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        return 0
+    with orch_home._key_lock(d):
+        sessions = _load(d, _SESSIONS, "sessions")
+        left = [s for s in sessions if _door(s) != door]
+        if len(left) != len(sessions):
+            _save(d, _SESSIONS, "sessions", left)
+    return len(sessions) - len(left)
+
+
+def _gen_now(d: Path, pid) -> int:
+    from orch import signin
+
+    p = signin._person(signin._load(d), pid)
+    return signin.gen_of(p) if p else -1
+
+
+def end_person(root: Path, pid: str, keep: str | None = None, gen: int | None = None) -> int:
+    """Sign out every password session of the person `pid` (a reset, a removal, a new authenticator), except
+    the session `keep`. Returns how many ended."""
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        return 0
+    with orch_home._key_lock(d):
+        sessions = _load(d, _SESSIONS, "sessions")
+        left = [
+            s
+            for s in sessions
+            if not (_door(s) == "password" and s.get("person") == pid and s.get("sid") != keep)
+        ]
+        for s in left:  # the kept session takes the person's new generation
+            if keep and s.get("sid") == keep and isinstance(gen, int):
+                s["gen"] = gen
+        _save(d, _SESSIONS, "sessions", left)
+    return len(sessions) - len(left)
+
+
 def login(root: Path, token: str, device: str = "") -> dict | None:
     """Spend nothing, check the token and open a new browser session. Returns
     `{sid, cookie, page, expires}` (the cookie and page key only here, once) or None."""
@@ -355,6 +516,7 @@ def _public_session(s: dict) -> dict:
         "device": s.get("device") or "",
         "created": s.get("created"),
         "last_used": s.get("last_used") or s.get("created"),
+        **({"name": s.get("name"), "right": s.get("right")} if _door(s) == "relay" else {}),
     }
 
 
@@ -369,10 +531,17 @@ def _touch(d: Path, sid: str, now: int) -> None:
                 return
 
 
-def session(root: Path, cookie, page=None, *, need_page: bool = True, door: str = "token") -> dict | None:
+def session(
+    root: Path,
+    cookie,
+    page=None,
+    *,
+    need_page: bool = True,
+    door: str | tuple = ("token", "password", "relay"),
+) -> dict | None:
     """The browser session for this cookie (and page key, unless `need_page` is False: a read), or None.
-    `door`: the kind of cookie this is (a token login's cookie, or a sign-in link's). Checked against the
-    store
+    `door`: the kind of cookie this is (a token or password login's cookie, or a sign-in link's). Checked
+    against the store
     every time: an ended session, a signed-out one or (for a token login) a revoked or expired token is no
     session. A use renews the session (IDLE_DAYS from now, never past CAP_DAYS)."""
     if not isinstance(cookie, str) or "." not in cookie or len(cookie) > 200:
@@ -387,8 +556,9 @@ def session(root: Path, cookie, page=None, *, need_page: bool = True, door: str 
     except (Refused, OSError):
         return None
     now = _now()
+    _relay_recheck(root, d, sid, cookie, now)
     for s in _alive_sessions(d, now):
-        if s.get("sid") != sid or _door(s) != door:
+        if s.get("sid") != sid or _door(s) not in ((door,) if isinstance(door, str) else door):
             continue
         if not hmac.compare_digest(str(s.get("cookie_sha256", "")).encode(), _sha(cookie).encode()):
             return None
@@ -400,6 +570,22 @@ def session(root: Path, cookie, page=None, *, need_page: bool = True, door: str 
             s["last_used"] = now
         return _public_session(s)
     return None
+
+
+def _relay_recheck(root: Path, d: Path, sid: str, cookie: str, now: int) -> None:
+    """A relay session in use whose last good check is signin_relay.CHECK_EVERY or more ago asks the relay
+    again (orch.signin_relay.recheck): a removed person or right ends it. Only for the right cookie, so a
+    guessed session id makes no request to the relay."""
+    s = next((x for x in _load(d, _SESSIONS, "sessions") if x.get("sid") == sid), None)
+    if s is None or _door(s) != "relay" or until(s) <= now:
+        return
+    if not hmac.compare_digest(str(s.get("cookie_sha256", "")).encode(), _sha(cookie).encode()):
+        return
+    from orch import signin_relay
+
+    checked = s.get("relay_checked") if isinstance(s.get("relay_checked"), int) else 0
+    if now - checked >= signin_relay.CHECK_EVERY:
+        signin_relay.recheck(root, s)
 
 
 def alive(root: Path, sid) -> dict | None:
@@ -454,7 +640,9 @@ def from_headers(root: Path, headers, need_page: bool = True) -> dict | None:
 
 
 def set_person(root: Path, sid: str, person: str | None) -> bool:
-    """Store the profile this browser picked (None: no profile). The caller checks the name is listed."""
+    """Store the profile this browser picked (None: no profile). The caller checks the name is listed.
+    Only a token login's session has a profile to pick: a password session's `person` is who signed in, so it
+    is never changed here (security review ORCH-3246, H1). Returns False for any other session."""
     try:
         d = _dir(root, create=False)
     except (Refused, OSError):
@@ -463,7 +651,7 @@ def set_person(root: Path, sid: str, person: str | None) -> bool:
         sessions = _load(d, _SESSIONS, "sessions")
         hit = False
         for s in sessions:
-            if s.get("sid") == sid:
+            if s.get("sid") == sid and _door(s) == "token":
                 s["person"] = person
                 hit = True
         if hit:

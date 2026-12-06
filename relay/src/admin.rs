@@ -69,6 +69,7 @@ pub fn router(app: AppState) -> Router {
         .merge(crate::api::icon_routes())
         .merge(crate::subs::admin_router())
         .merge(crate::problems::admin_router())
+        .merge(crate::signin::admin_router())
         .route("/admin/api/workspaces", get(list_ws).post(add_ws))
         .route(
             "/admin/api/workspaces/:id",
@@ -208,6 +209,7 @@ async fn list_ws(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> 
         crate::idle::add_to(&c, w);
         // ORCH-3183: still sends the person's phones on the old path: its chats on the phones stay old until it updates
         w["phone_outdated"] = store::phone_outdated(&c, w["id"].as_str().unwrap()).into();
+        crate::signin::add_dashboard(&c, w);
     }
     Ok(Json(json!({"items": items, "next": null})))
 }
@@ -486,6 +488,10 @@ async fn del_ws(
         "DELETE FROM webhooks WHERE workspace=?1",
         "DELETE FROM problem_readers WHERE ws=?1",
         "DELETE FROM phone_mutes WHERE ws=?1",
+        // sign in with the relay (signin.rs): rights on it, its flows and codes
+        "DELETE FROM person_rights WHERE workspace=?1",
+        "DELETE FROM signin_flows WHERE workspace=?1",
+        "DELETE FROM signin_codes WHERE workspace=?1",
     ] {
         tx.execute(sql, [&id])?;
     }
@@ -1250,6 +1256,7 @@ async fn list_phones(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Valu
     let mut items = items;
     for p in items.iter_mut() {
         crate::idle::add_to(&c, p);
+        crate::signin::add_phone_person(&c, p);
     }
     Ok(Json(json!({"items": items, "next": null})))
 }

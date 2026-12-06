@@ -42,10 +42,26 @@ url = "2"
 futures-util = "0.3"
 unicode-general-category = "0.6"
 unicode-normalization = "0.1"
+argon2 = "0.5"
+hmac = "0.12"
+sha1 = "0.10"
+openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls"] }
 
 [dev-dependencies]
 tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2", "stream"] }
+rsa = "0.9"
+
+# The OIDC test provider makes an RSA key at test time; unoptimised big-number code makes that slow.
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+
+# argon2 runs on every password check; unoptimised it takes seconds per check in the tests.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.release]
 lto = true
