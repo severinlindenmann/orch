@@ -31,6 +31,7 @@ def live(tmp_path, monkeypatch):
     monkeypatch.setenv("ORCH_HOME", str(acct / ".orch-test" / "home"))
     monkeypatch.setattr(tickets, "agent_tool", lambda: None)
     monkeypatch.setattr(signin, "SCRYPT_N", 2**14)
+    _no_cryptography_stand_in(monkeypatch)
     signin.reset_memory()
     root = acct / ".orch-test" / "ws"
     (root / ".orch" / "tickets").mkdir(parents=True)
@@ -47,6 +48,23 @@ def live(tmp_path, monkeypatch):
     srv.shutdown()
     srv.server_close()
     signin.reset_memory()
+
+
+def _no_cryptography_stand_in(monkeypatch):
+    """This add-on's test env has the core on its path but not the core's `cryptography`. The routes are what is
+    tested here; the real AES-GCM of the authenticator secret is tested in workspace/tests/test_signin_password.py.
+    Without the package, a stand-in that keeps the same shape (never used outside these tests)."""
+    try:
+        import cryptography  # noqa: F401
+    except ImportError:
+        monkeypatch.setattr(
+            signin, "_seal", lambda key, pid, secret: {"nonce": "", "ct": signin._b64(secret)}
+        )
+        monkeypatch.setattr(
+            signin,
+            "_open",
+            lambda key, pid, box: signin._unb64(box.get("ct")) if isinstance(box, dict) else None,
+        )
 
 
 class Browser:

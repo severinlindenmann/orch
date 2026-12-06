@@ -25,7 +25,7 @@ wrong tries per address in an hour (kept in memory by the page server). Every co
 unknown name costs the same scrypt as a known one.
 
 The password door opens only over https or on this computer's own address (the page server checks the
-request; see orch_dashboard.pwlogin). Nothing here looks at where a request comes from.
+request). Nothing here looks at where a request comes from.
 """
 
 from __future__ import annotations
