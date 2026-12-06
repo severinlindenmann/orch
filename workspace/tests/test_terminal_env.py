@@ -58,12 +58,16 @@ def test_a_terminal_folder_is_told_apart_from_the_persons():
     assert not launchenv.terminal_dir("/opt/homebrew/bin")
     assert not launchenv.terminal_dir("/Users/x/.local/share/mise/shims")  # a version manager is the person's
     assert not launchenv.terminal_dir("/Users/x/.local/bin")
+    assert launchenv.terminal_dir("/Applications/Ghostty.app/Contents/MacOS")
+    assert launchenv.terminal_dir("/Applications/iTerm.app/Contents/Resources/utilities")
+    # other apps' tools and a person's folders that merely hold the word stay
+    assert not launchenv.terminal_dir("/Applications/Visual Studio Code.app/Contents/Resources/app/bin")
+    assert not launchenv.terminal_dir("/Applications/Python 3.13/IDLE.app/Contents/MacOS")
+    assert not launchenv.terminal_dir("/home/cmux-user/.local/bin")
 
 
 @posix
-def test_an_addon_starts_with_a_fixed_environment_whatever_terminal_ran_the_command(
-    terminal_path, monkeypatch
-):
+def test_an_addon_starts_without_the_terminal_whatever_terminal_ran_the_command(terminal_path, monkeypatch):
     monkeypatch.delenv("ORCH_HOME_STRICT")
     env = {
         "PATH": terminal_path["PATH"],
@@ -74,11 +78,14 @@ def test_an_addon_starts_with_a_fixed_environment_whatever_terminal_ran_the_comm
         "CMUX_SOCKET_PATH": "/tmp/cmux.sock",
         "CMUX_CLAUDE_WRAPPER_SHIM": "x",
         "TERM_PROGRAM": "ghostty",
-        "VSCODE_PID": "1",
-        "RANDOM_SHELL_THING": "y",
+        "ZDOTDIR": "/Applications/cmux.app/Contents/Resources/shell-integration",
+        "AGENT_CONFIG_DIR": "/home/x/.agent-work",  # the person's own: a helper keeps its login and settings
+        "HTTPS_PROXY": "http://proxy:3128",
     }
     out = launchenv.service_env(env, (terminal_path["own"],))
-    assert {k for k in out if k != "PATH"} == {"HOME", "LANG", "LC_ALL", "ORCH_SOMETHING"}
+    assert {k for k in out if k != "PATH"} == {
+        "HOME", "LANG", "LC_ALL", "ORCH_SOMETHING", "AGENT_CONFIG_DIR", "HTTPS_PROXY",
+    }  # fmt: skip
     parts = out["PATH"].split(os.pathsep)
     assert parts[0] == terminal_path["own"]
     assert terminal_path["shim"] not in parts and terminal_path["app"] not in parts
@@ -282,3 +289,31 @@ def test_an_addon_command_honours_its_own_dir(tmp_path):
     assert cli._addon_dir_root(["status", "--", "--dir", str(ws)], here) == here  # after `--` it is a value
     assert cli._addon_dir_root(["--dir", str(tmp_path), "status"], here) == here  # not a workspace
     assert cli._addon_dir_root(["status"], here) == here
+
+
+def test_orch_addon_start_also_starts_without_the_terminal(tmp_path, monkeypatch, capsys):
+    """`orch dashboard start` goes through dispatch, not `orch start`: the same clean start (ORCH-3317)."""
+    from orch import addons
+
+    monkeypatch.setattr(addons, "active", lambda root: {"files": {}})
+    monkeypatch.setattr(addons, "discover", lambda: {"files": {"run": "x_addon"}})
+    monkeypatch.setenv("CMUX_SOCKET_PATH", "s")
+    seen = {}
+
+    def fake(cmd, cwd, env, timeout):
+        seen.update(cmd=cmd[-1], env=env)
+        return detach.Done(0, "Started: http://127.0.0.1:1\n", "")
+
+    monkeypatch.setattr(detach, "run", fake)
+    assert addons.dispatch(tmp_path, "files", ["start"]) == 0
+    assert seen["cmd"] == "start" and "CMUX_SOCKET_PATH" not in seen["env"]
+    assert "Started: http://127.0.0.1:1" in capsys.readouterr().out
+
+    def direct(cmd, **kw):
+        seen["direct_env"] = kw["env"]
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(detach, "run", lambda *a: None)
+    monkeypatch.setattr(addons.subprocess, "run", direct)
+    assert addons.dispatch(tmp_path, "files", ["start"]) == 0
+    assert "CMUX_SOCKET_PATH" not in seen["direct_env"]

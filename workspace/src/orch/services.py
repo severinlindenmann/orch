@@ -303,7 +303,7 @@ def _call(
     base = launchenv.apply(dict(os.environ), launch) if launch else dict(os.environ)
     orch_bin = addons.orch_bin()
     # never the terminal's environment: a fixed set of variables and a PATH without its folders (ORCH-3317)
-    base = launchenv.service_env(base, _own_dirs(orch_bin))
+    base = launchenv.service_env(base, launchenv.own_dirs(orch_bin))
     env = {**base, "ORCH_ADDON": name, "ORCH_ROOT": str(root.resolve()), "ORCH_BIN": orch_bin}
     env["PYTHONIOENCODING"] = "utf-8"  # read as UTF-8 below, whatever the code page (ORCH-2968)
     env.pop(RESTART_ENV, None)
@@ -339,17 +339,6 @@ def _call(
     except subprocess.TimeoutExpired:
         return {"error": f"'{name} {sub}' did not answer within 60 seconds."}
     return _answer(r.returncode, r.stdout, r.stderr, sub)
-
-
-def _own_dirs(orch_bin: str) -> tuple[str, ...]:
-    """Folders a helper needs on PATH whatever started the add-on: orch's own and the person's
-    ~/.local/bin."""
-    out = []
-    if orch_bin and os.path.isabs(orch_bin):
-        out.append(os.path.dirname(orch_bin))
-    if home := launchenv.user_home():
-        out.append(str(home / ".local" / "bin"))
-    return tuple(out)
 
 
 def _answer(returncode: int, stdout: str, stderr: str, sub: str) -> dict:
@@ -462,7 +451,7 @@ def _start(
                 launch = launchenv.clean(old["env"])  # already running: its record stays (size-limited)
             else:
                 used = launchenv.apply(dict(os.environ), envs.get(name, {}))
-                launch = launchenv.capture(launchenv.service_env(used, _own_dirs(addons.orch_bin())))
+                launch = launchenv.capture(launchenv.service_env(used, launchenv.own_dirs(addons.orch_bin())))
             entries.append(
                 {
                     "workspace": str(root),

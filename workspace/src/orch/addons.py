@@ -2327,12 +2327,31 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     env = _child_env(root, name)
     # -P: the folder we run in is never put on the import path (a planted module there cannot take over)
     cmd = [sys.executable, "-P", "-m", m["run"], *argv]
+    if argv[:1] in (["start"], ["restart"]):
+        return _start_detached(root, name, cmd, env)
     verb = argv[1] if argv[:1] == ["act"] and len(argv) > 1 else None
     if verb in m.get("acts", {}):
         _people_only(name, m["acts"][verb], verb, argv)
     if argv[:2] == ["act", "refresh"] and "refresh" in m.get("acts", {}):
         return _refresh(root, name, cmd, env, argv)
     return subprocess.run(cmd, cwd=root, env=env).returncode
+
+
+def _start_detached(root: Path, name: str, cmd: list[str], env: dict[str, str]) -> int:
+    """`orch <add-on> start`: like `orch start`, never with the terminal's environment and, where the computer
+    has one, under its service manager, so the add-on outlives the terminal (ORCH-3317)."""
+    from orch import detach, launchenv
+
+    env = launchenv.service_env(env, launchenv.own_dirs(env.get("ORCH_BIN", "")))
+    try:
+        done = detach.run(cmd, root, env, 120)
+    except detach.TimedOut:
+        raise Refused(f"'{name} start' did not answer within 120 seconds.") from None
+    if done is None:
+        return subprocess.run(cmd, cwd=root, env=env).returncode
+    sys.stdout.write(done.stdout)
+    sys.stderr.write(done.stderr)
+    return done.returncode
 
 
 def _by_arg(argv: list[str]) -> str | None:

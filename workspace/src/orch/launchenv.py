@@ -140,49 +140,64 @@ def differs(recorded: object, used: dict[str, str]) -> list[str]:
 # `orch start` from a terminal app passed that terminal's whole environment to every add-on, and from there
 # to every helper run. A terminal that puts its own wrappers first on PATH (cmux: a shim of the agent program
 # that adds its own hooks and tools) then decided which agent program the helpers ran, and its variables
-# marked the add-ons as its own. An add-on now starts with a fixed set of variables and a PATH without the
-# terminal's folders.
+# marked the add-ons as its own. An add-on now starts without the terminal's variables and with a PATH
+# without its folders. The person's own variables (an agent's settings folder, a proxy) stay: a helper keeps
+# its login and settings.
 
-KEEP_NAMES = frozenset(
-    {
-        "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TZ", "TMPDIR", "TERM",
-        "SSH_AUTH_SOCK",  # git over ssh in a helper's run
-        "DBUS_SESSION_BUS_ADDRESS",  # systemd --user on Linux
-        # a company network's own trust roots
-        "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
-        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
-        "http_proxy", "https_proxy", "no_proxy", "all_proxy",
-    }
-)  # fmt: skip
-KEEP_PREFIXES = ("ORCH_", "LC_", "XDG_")
-# Variables a terminal app sets for the programs it runs: never passed on, also not in a test install.
+# Variables a terminal app sets for the programs it runs: never passed on.
 TERMINAL_VARS = re.compile(
-    r"^(CMUX_|TERM_PROGRAM|TERM_SESSION_ID$|ITERM_|KITTY_|WEZTERM_|GHOSTTY_|ALACRITTY_|VSCODE_|WARP_|"
+    r"^(CMUX_|TERM_PROGRAM|TERM_SESSION_ID$|ITERM_|KITTY_|WEZTERM_|GHOSTTY_|ALACRITTY_|WARP_|"
     r"__CFBundleIdentifier$|COLORTERM$)"
 )
-# Folders orch adds at the end of PATH (when they exist): where Homebrew, a system install and the system put
-# programs. The person's own folders (~/.local/bin, ...) come from adapters.find_binary's list.
+# Terminal apps whose own folders (inside their app bundle on a Mac) never belong on a helper's PATH.
+TERMINAL_APPS = frozenset(
+    {
+        "cmux",
+        "ghostty",
+        "iterm",
+        "iterm2",
+        "wezterm",
+        "kitty",
+        "alacritty",
+        "warp",
+        "terminal",
+        "tabby",
+        "hyper",
+    }
+)
+_APP = re.compile(r"/([^/]+)\.app/Contents(/|$)")
+# Folders orch adds at the end of a service's PATH (when they exist): where Homebrew, a system install and
+# the system put programs.
 SYSTEM_DIRS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
 PERSON_SYSTEM_DIRS = ("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin")
 
 
 def terminal_dir(folder: str) -> bool:
-    """A PATH folder that belongs to a terminal app, not to the person: inside a macOS app bundle
-    (/Applications/<app>.app/Contents/...), or a folder of cmux's own (its per-tab shim of the agent
-    program)."""
+    """A folder that belongs to a terminal app, not to the person: inside a terminal's app bundle
+    (/Applications/cmux.app/Contents/..., also its ZDOTDIR shell setup there), or cmux's per-tab folder of
+    program shims (cmux-cli-shims)."""
     f = folder.replace("\\", "/")
-    return ".app/Contents/" in f + "/" or any("cmux" in part.lower() for part in f.split("/"))
+    m = _APP.search(f)
+    if m and m.group(1).lower().replace(" ", "") in TERMINAL_APPS:
+        return True
+    return "cmux-cli-shims" in f.split("/")
+
+
+def _terminal_var(name: str, value: str) -> bool:
+    """A variable of the terminal: by name, or one folder of the terminal's own (ZDOTDIR into its app)."""
+    if TERMINAL_VARS.match(name):
+        return True
+    return name != "PATH" and os.path.isabs(value) and os.pathsep not in value and terminal_dir(value)
 
 
 def clean_path(path: str | None, extra: tuple[str, ...] = ()) -> str:
     """PATH without a terminal's folders and without folders that do not exist (in the caller's order), then
-    `extra`, orch's own folder and the usual system folders that exist and are not there yet."""
+    `extra` and the usual system folders that exist and are not there yet."""
     out: list[str] = []
     for p in (path or "").split(os.pathsep):
         if p and os.path.isabs(p) and p not in out and not terminal_dir(p) and os.path.isdir(p):
             out.append(p)
-    tail = [*extra, *person_dirs(PERSON_SYSTEM_DIRS), *SYSTEM_DIRS]
-    for p in tail:
+    for p in (*extra, *person_dirs(PERSON_SYSTEM_DIRS), *SYSTEM_DIRS):
         if p and p not in out and os.path.isdir(p):
             out.append(p)
     return os.pathsep.join(out)
@@ -191,26 +206,30 @@ def clean_path(path: str | None, extra: tuple[str, ...] = ()) -> str:
 def without_terminal(env: dict[str, str]) -> dict[str, str]:
     """`env` without a terminal app's variables and without its PATH folders; all else stays as it is. For a
     helper run a person starts from a terminal, and for every add-on of a test install."""
-    out = {k: v for k, v in env.items() if not TERMINAL_VARS.match(k)}
+    out = {k: v for k, v in env.items() if not _terminal_var(k, v)}
     if "PATH" in env:
         out["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if p and not terminal_dir(p))
     return out
 
 
+def own_dirs(orch_bin: str) -> tuple[str, ...]:
+    """Folders a helper needs on PATH whatever started the add-on: orch's own, the person's ~/.local/bin."""
+    out = []
+    if orch_bin and os.path.isabs(orch_bin):
+        out.append(os.path.dirname(orch_bin))
+    if home := user_home():
+        out.append(str(home / ".local" / "bin"))
+    return tuple(out)
+
+
 def service_env(env: dict[str, str], extra: tuple[str, ...] = ()) -> dict[str, str]:
-    """The environment an add-on starts with: only the KEEP_NAMES / KEEP_PREFIXES variables of `env` and a
-    clean PATH, whatever terminal ran the command. A test install (ORCH_HOME_STRICT) keeps the rest of `env`
-    too (the test harness hands its children what they need), still without a terminal's variables and
-    folders. Windows is unchanged: there the system needs many more variables, and no terminal is known to do
-    this there."""
+    """The environment an add-on starts with, whatever terminal ran the command: without the terminal's
+    variables and with a clean PATH (its folders out; `extra` and the system folders in). A test install
+    (ORCH_HOME_STRICT) only loses the terminal's variables and folders: its PATH is the test's own. Windows is
+    unchanged (no terminal is known to do this there)."""
     if os.name == "nt":
         return dict(env)
-    if strict():
-        return without_terminal(env)
-    out = {
-        k: v
-        for k, v in env.items()
-        if (k in KEEP_NAMES or k.startswith(KEEP_PREFIXES)) and not TERMINAL_VARS.match(k)
-    }
-    out["PATH"] = clean_path(env.get("PATH"), extra)
+    out = without_terminal(env)
+    if not strict():
+        out["PATH"] = clean_path(env.get("PATH"), extra)
     return out
