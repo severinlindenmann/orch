@@ -65,3 +65,15 @@ def test_wired_into_ci_and_e2e():
     for wf in ("e2e", "perf", "w2w-phone"):
         text = (ROOT / f".github/workflows/{wf}.yml").read_text(encoding="utf-8")
         assert "catch_up:" in text and f"'{wf} (catch-up)'" in text
+
+
+def test_perf_nightly_has_no_cron_and_orch_starts_it():
+    """ORCH-3137: GitHub fired perf's 02:41 UTC cron at 11:10 on 5 Dec; an orch repeat starts it as "perf (nightly)"."""
+    wf = (ROOT / ".github/workflows/perf.yml").read_text(encoding="utf-8")
+    on = wf.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+    assert "schedule:" not in on and "cron:" not in on
+    assert "\n      nightly:\n" in on and "\n      catch_up:\n" in on
+    assert (
+        "run-name: ${{ inputs.nightly && 'perf (nightly)' || inputs.catch_up && 'perf (catch-up)' || github.workflow }}"
+        in wf
+    )
