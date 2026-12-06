@@ -218,12 +218,11 @@ class PageSession:
         self.resumed = False  # True when this start adopted the open tab's session (after an update restart)
         self._lock = threading.Lock()  # one lock across check, consume and spent.add (no race on reuse)
         # ORCH-3032: the dashboard keeps one session record per signed-in browser (orch.dashlogin, door
-        # "link"),
-        # so each device can be listed and signed out on its own and stays signed in 30 days from its last use
+        # "link"), so each device can be listed and signed out on its own and stays signed in 30 days from
+        # its last use
         self.records = server == "dashboard" and port is not None
-        self._minted: dict[
-            str, str
-        ] = {}  # cookie -> page secret of a record made by launch(), until handed out
+        # cookie -> page secret of a record made by launch(), until the answer hands it out
+        self._minted: dict[str, str] = {}
         self._from: dict[str, str] = {}  # launch token digest -> the record it made (a second use ends it)
         if not self.active:
             return
