@@ -1389,6 +1389,18 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(
                 200, json.dumps({"jobs": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
             )
+        if path == "/api/allowed":  # ORCH-3274: the commands helpers may run without asking here, read only
+            from orch import runonce
+
+            rows = []
+            if getattr(self, "_frame", None) is None and self._launch_session():  # as running them
+                try:
+                    rows = runonce.listing(self.root)
+                except Exception:  # noqa: BLE001  an unreadable list shows none
+                    rows = []
+            return self._send(
+                200, json.dumps({"allowed": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
+            )
         m = re.fullmatch(r"/api/role/(t_[a-z0-9]{6,16})", path)
         if m:  # a repeating ticket's runs, results, findings and totals for the role page (ORCH-827)
             return self._send(
@@ -1519,7 +1531,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|role|results-feed|livevoice|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]])
@@ -2434,7 +2446,11 @@ def act_reply(body: dict, extra) -> dict:
             "agent": ag[:40] if isinstance(ag, str) else None,
             "again": extra.get("again") is True,
         }
-    if body.get("op") == "run.local" and isinstance(extra, dict) and isinstance(extra.get("id"), str):
+    if (
+        body.get("op") in ("run.local", "card.once")
+        and isinstance(extra, dict)
+        and isinstance(extra.get("id"), str)
+    ):
         reply["local_result"] = {
             "id": extra["id"][:20]
         }  # ORCH-3272: the "!" command's job, drawn in the chat

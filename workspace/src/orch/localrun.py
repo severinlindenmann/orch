@@ -170,7 +170,7 @@ def _prune(root: Path, tid: str) -> None:
     done = [r for r in _list(root, tid) if r.get("state") != "running"]
     for r in done[: max(0, len(done) - JOBS_KEPT)]:
         d = jobs_dir(root, tid) / r["id"]
-        for f in ("job.json", "out.log", "stop"):
+        for f in ("job.json", "out.log", "stop", "script", *(x.name for x in d.glob("arg*"))):
             with contextlib.suppress(OSError):
                 (d / f).unlink()
         with contextlib.suppress(OSError):
@@ -219,12 +219,28 @@ def _admit(root: Path, tid: str):
             p.unlink()
 
 
-def _start(root: Path, t: dict, by: str, line: str) -> dict:
+SEALED = ("kind", "argv", "exe", "script", "files", "card", "by", "command", "allowed", "loose")
+
+
+def _seal(rec: dict) -> str:
+    """What runs and for whom, as one fingerprint the starting process hands the watcher on stdin
+    (outside review, 6 Dec): the job record lives in the workspace, so an edit made after the start
+    (another command, another card, another person) runs nothing."""
+    import hashlib
+
+    raw = json.dumps({k: rec.get(k) for k in SEALED}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _start(root: Path, t: dict, by: str, line: str, extra: dict | None = None) -> dict:
+    """extra (ORCH-3274, orch.runonce): a job that runs an argument list without a shell ("argv", "exe",
+    "kind" once|allowed, "card", "script", "allowed"); it may start while the helper works (it is what the
+    helper waits for)."""
     from orch import runs
 
     tid = t["id"]
     rec = runs.read(root, tid)
-    if rec and runs.state(rec) == "alive":
+    if not extra and rec and runs.state(rec) == "alive":
         raise Refused("A helper works on this ticket now. Send it a message, or wait until it stops.")
     if sum(1 for r in _list(root, tid) if r.get("state") == "running") >= JOBS_AT_ONCE:
         raise Refused(f"{JOBS_AT_ONCE} commands of this ticket still run. Wait for one to end, or stop it.")
@@ -233,9 +249,9 @@ def _start(root: Path, t: dict, by: str, line: str) -> dict:
     d = jobs_dir(root, tid) / job
     d.mkdir(parents=True, mode=0o700)
     doc = {"id": job, "ticket": t["id"], "command": line, "by": by, "state": "running", "at": _now(),
-           "t0": time.time(), "folder": str(root), "computer": runs.host()}  # fmt: skip
+           "t0": time.time(), "folder": str(root), "computer": runs.host(), **(extra or {})}  # fmt: skip
     _write(d, doc)
-    pid = _spawn_watcher(root, tid, job, line)
+    pid = _spawn_watcher(root, tid, job, line, _seal(doc))
     doc["watcher"] = pid
     cur = _read(d)
     if cur.get("state") == "running" and "watcher" not in cur:
@@ -243,9 +259,9 @@ def _start(root: Path, t: dict, by: str, line: str) -> dict:
     return {**doc, "lines": []}
 
 
-def _spawn_watcher(root: Path, tid: str, job: str, line: str) -> int:
-    """Start the detached watcher of one job (_watch); its process id. The checked line goes to it on stdin,
-    never read back from the job file (another process could change that file in between)."""
+def _spawn_watcher(root: Path, tid: str, job: str, line: str, seal: str) -> int:
+    """Start the detached watcher of one job (_watch); its process id. The seal and the checked line go to it
+    on stdin, never read back from the job file (another process could change that file in between)."""
     extra = (
         {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
         if os.name == "nt"
@@ -257,7 +273,7 @@ def _spawn_watcher(root: Path, tid: str, job: str, line: str) -> int:
         close_fds=True, **extra,
     )  # fmt: skip
     with contextlib.suppress(OSError):  # at most COMMAND_MAX characters: fits the pipe, never blocks
-        w.stdin.write(line.encode("utf-8"))
+        w.stdin.write(f"{seal}\n{line}".encode())
     with contextlib.suppress(OSError):
         w.stdin.close()
     return w.pid
@@ -308,10 +324,23 @@ def listing(root: Path, tid: str) -> list[dict]:
 
 
 def _public(rec: dict) -> dict:
-    return {
+    out = {
         k: rec.get(k)
         for k in ("id", "command", "state", "exit", "at", "ended", "why", "cut", "computer", "by")
     }
+    out["kind"] = rec.get("kind") if rec.get("kind") in ("once", "allowed") else "local"
+    if isinstance(rec.get("card"), dict):
+        out["card"] = rec["card"].get("q")
+    if isinstance(rec.get("script"), dict):
+        out["script"] = {k: rec["script"].get(k) for k in ("path", "sha256")}
+    if out["kind"] == "allowed" and isinstance(rec.get("allowed_on"), str):
+        out["allowed_on"] = rec["allowed_on"][:25]
+    if out["kind"] == "once" and out["state"] == "done" and out["exit"] == 0:
+        from orch import runonce
+
+        # {"ok": bool, "why"?: str} for "Allow without asking next time"
+        out["allow"] = runonce.allow_offer(rec)
+    return out
 
 
 def stop(root: Path, tid: str, by: str, job: str, *, person: bool) -> dict:
@@ -346,6 +375,11 @@ def _tell(root: Path, tid: str, rec: dict, d: Path) -> None:
     from orch import runs, tickets
 
     word = {"done": f"exit {rec.get('exit')}", "stopped": "stopped", "failed": "did not finish"}[rec["state"]]
+    if rec.get("kind") in ("once", "allowed"):
+        from orch import runonce
+
+        runonce.ended(root, tid, rec, word, _masked(root, _tail(d, TAIL_LINES)[0]))
+        return
     with contextlib.suppress(Exception):
         tickets.note_history(
             root, tid, rec["by"], f"You ran on this computer: {rec['command'][:200]} · {word}"
@@ -400,7 +434,7 @@ def _mask_file(root: Path, path: Path) -> None:
         os.replace(tmp, path)
 
 
-def _watch(root: Path, tid: str, job: str, line: str) -> None:
+def _watch(root: Path, tid: str, job: str, line: str, seal: str) -> None:
     """The detached watcher: runs the line it was handed (checked by start), keeps its output, ends it at
     JOB_SECONDS or on Stop (the `stop` file; the child's process id stays in this process only)."""
     import threading
@@ -413,18 +447,25 @@ def _watch(root: Path, tid: str, job: str, line: str) -> None:
         else {"start_new_session": True}
     )
     try:
-        line = check_line(line)  # the same rule again: the watcher runs nothing start did not accept
-    except Refused as e:
-        end = {**rec, "state": "failed", "ended": _now(), "why": str(e)}
-        _write(d, end)
-        return
-    try:
+        if _seal(rec) != seal:
+            raise Refused("the command changed after it was started. Nothing ran.")
+        if not rec.get("argv") and rec.get("kind") in ("once", "allowed"):
+            raise Refused("the command changed after it was started. Nothing ran.")
+        if rec.get("argv"):  # Run once or an allowed command (ORCH-3274): no shell, orch's fixed environment
+            from orch import runonce
+
+            runonce.verify(root, {**rec, "ticket": tid})  # checked again: the record is in the workspace
+            argv, env = runonce.job_argv(root, d, rec), runonce.job_env(root)
+        else:
+            line = check_line(line)  # the same rule again: the watcher runs nothing start did not accept
+            argv, env = _shell(line), _env()
         p = subprocess.Popen(
-            _shell(line), cwd=root, env=_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            argv, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, **extra,
         )  # fmt: skip
-    except OSError as e:
-        end = {**rec, "state": "failed", "ended": _now(), "why": f"It could not start: {e.strerror or e}"}
+    except (OSError, Refused) as e:
+        end = {**rec, "state": "failed", "ended": _now(),
+               "why": f"It could not start: {getattr(e, 'strerror', None) or e}"}  # fmt: skip
         _tell(root, tid, end, d)
         _write(d, end)
         return
@@ -454,12 +495,16 @@ def _watch(root: Path, tid: str, job: str, line: str) -> None:
     reader.join(timeout=5)
     _mask_file(root, d / "out.log")
     state = "stopped" if (d / "stop").exists() or why else "done"
-    end = {**_read(d), "state": state, "exit": code if state == "done" else None, "ended": _now(),
+    # what ran and for whom stay as the watcher read them at the start (never an edit made meanwhile)
+    fixed = {k: rec[k] for k in SEALED if k in rec}
+    end = {**_read(d), **fixed, "state": state, "exit": code if state == "done" else None, "ended": _now(),
            "cut": cut[0], **({"why": why} if why else {})}  # fmt: skip
     _tell(root, tid, end, d)  # before the end state: whoever sees it ended finds the record too
     _write(d, end)
 
 
 if __name__ == "__main__":  # the detached watcher of one job (start)
-    handed = sys.stdin.buffer.read(COMMAND_MAX * 4 + 1).decode("utf-8", "replace")  # the line start checked
-    _watch(Path(sys.argv[1]), sys.argv[2], sys.argv[3], handed)
+    # what start checked, on stdin: the seal, a newline, then the line (a checked line holds no newline)
+    handed = sys.stdin.buffer.read(COMMAND_MAX * 4 + 200).decode("utf-8", "replace")
+    seal, _, line = handed.partition("\n")
+    _watch(Path(sys.argv[1]), sys.argv[2], sys.argv[3], line, seal)
