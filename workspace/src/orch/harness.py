@@ -575,6 +575,40 @@ PRIVATE_KEEP = 10.0  # seconds
 _PRIVATE_MAX = 512
 
 
+def _global_ignore_inputs(top: Path) -> list[Path] | None:
+    """Stat the default global ignore file; ask git each time for configured paths or includes.
+
+    Resolving arbitrary git config includes here would duplicate git's parser. A bounded read of the
+    known config files can only disable the short memo; git remains the source of the actual answer.
+    """
+    home = Path.home()
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    configs = [top / ".git" / "config", home / ".gitconfig", xdg / "git" / "config"]
+    configs += [Path(os.environ[k]) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM") if os.environ.get(k)]
+    configs += [
+        Path(p) for p in ("/etc/gitconfig", "/usr/local/etc/gitconfig", "/opt/homebrew/etc/gitconfig")
+    ]
+    if any(k.startswith("GIT_CONFIG_KEY_") or k == "GIT_CONFIG_PARAMETERS" for k in os.environ):
+        return None
+    try:
+        for config in configs:
+            if config.is_symlink():
+                return None
+            try:
+                with config.open("rb") as source:
+                    raw = source.read(65537)
+            except FileNotFoundError:
+                continue
+            if len(raw) > 65536 or b"excludesfile" in raw.lower() or b"[include" in raw.lower():
+                return None
+        ignore = xdg / "git" / "ignore"
+        if ignore.is_symlink():
+            return None
+    except OSError:
+        return None
+    return [*configs, ignore]
+
+
 def _private_key(root: Path, rel: str):
     """Plain stats (no process) of what decides whether git tracks and ignores root/rel: the repository itself
     (_git_state_key: .git, its config and HEAD, GIT_ variables), its index, its info/exclude, and the .gitignore
@@ -588,7 +622,10 @@ def _private_key(root: Path, rel: str):
         top = next((d for d in (real, *real.parents) if os.path.isdir(d / ".git")), None)
         if top is None:
             return None
-        files = [top / ".git" / "index", top / ".git" / "info" / "exclude"]
+        global_inputs = _global_ignore_inputs(top)
+        if global_inputs is None:
+            return None
+        files = [top / ".git" / "index", top / ".git" / "info" / "exclude", *global_inputs]
         d = (real / rel).parent
         while True:
             files.append(d / ".gitignore")
@@ -599,7 +636,7 @@ def _private_key(root: Path, rel: str):
         for f in files:
             try:
                 st = os.lstat(f)
-                stamps.append((st.st_ino, st.st_mode, st.st_mtime_ns, st.st_size))
+                stamps.append((str(f), st.st_ino, st.st_mode, st.st_mtime_ns, st.st_size))
             except FileNotFoundError:
                 stamps.append(None)
     except OSError:
