@@ -12,10 +12,25 @@ from orch.errors import Refused
 
 ME = "human:pat"
 SID = "f88ec2ca-0930-42dd-9d5e-00fbbd59067d"
+REAL_SPAWN = localrun._spawn_watcher  # before the autouse fixture swaps it for a thread
 POSIX = pytest.mark.skipif(os.name == "nt", reason="runs sh, echo, sleep and trap")
 
 
 # ------------------------------------------------------------------ run continue
+
+
+@pytest.fixture(autouse=True)
+def _watcher_here(monkeypatch):
+    """The watcher runs in a thread of the test: a detached `python -m orch.localrun` cannot use the test's
+    orch home (pytest's temp folder is no guarded workspace), so its secret scan would hide everything.
+    test_the_watcher_is_a_detached_isolated_process checks the real spawn."""
+    import threading
+
+    def here(root, tid, job):
+        threading.Thread(target=localrun._watch, args=(root, tid, job), daemon=True).start()
+        return os.getpid()
+
+    monkeypatch.setattr(localrun, "_spawn_watcher", here)
 
 
 @pytest.fixture
@@ -288,3 +303,22 @@ def test_a_lost_answer_after_queueing_never_queues_twice(proj, new_ticket, start
         runcontinue.run(proj, tid, ME, "Go on", "c-12345678")
     again = runcontinue.run(proj, tid, ME, "Go on", "c-12345678")
     assert again["again"] is True and _waiting(proj, tid) == ["Go on"]
+
+
+def test_the_watcher_is_a_detached_isolated_process(proj, monkeypatch):
+    """The real spawn: `python -I -P -m orch.localrun` (no code from the workspace folder), its own session,
+    no input or output of ours."""
+    import subprocess as sp
+
+    seen = {}
+
+    class P:
+        pid = 4242
+
+    monkeypatch.setattr(localrun.subprocess, "Popen", lambda argv, **kw: seen.update(argv=argv, kw=kw) or P())
+    assert REAL_SPAWN(proj, "t_abcdef", "j_abcdefghij") == 4242
+    assert seen["argv"][1:5] == ["-I", "-P", "-m", "orch.localrun"]
+    assert seen["argv"][5:] == [str(proj), "t_abcdef", "j_abcdefghij"]
+    assert seen["kw"]["stdin"] is sp.DEVNULL and seen["kw"]["close_fds"] is True
+    if os.name != "nt":
+        assert seen["kw"]["start_new_session"] is True

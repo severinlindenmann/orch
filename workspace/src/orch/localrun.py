@@ -232,6 +232,16 @@ def _start(root: Path, t: dict, by: str, line: str) -> dict:
     doc = {"id": job, "ticket": t["id"], "command": line, "by": by, "state": "running", "at": _now(),
            "t0": time.time(), "folder": str(root), "computer": runs.host()}  # fmt: skip
     _write(d, doc)
+    pid = _spawn_watcher(root, tid, job)
+    doc["watcher"] = pid
+    cur = _read(d)
+    if cur.get("state") == "running" and "watcher" not in cur:
+        _write(d, {**cur, "watcher": pid})
+    return {**doc, "lines": []}
+
+
+def _spawn_watcher(root: Path, tid: str, job: str) -> int:
+    """Start the detached watcher of one job (_watch); its process id."""
     extra = (
         {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
         if os.name == "nt"
@@ -242,11 +252,7 @@ def _start(root: Path, t: dict, by: str, line: str) -> dict:
         cwd=root, env=_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         close_fds=True, **extra,
     )  # fmt: skip
-    doc["watcher"] = w.pid
-    cur = _read(d)
-    if cur.get("state") == "running" and "watcher" not in cur:
-        _write(d, {**cur, "watcher": w.pid})
-    return {**doc, "lines": []}
+    return w.pid
 
 
 def _strip(text: str) -> str:
