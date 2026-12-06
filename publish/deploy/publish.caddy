@@ -9,6 +9,28 @@ __PUBLIC_ORIGIN__ {
 	reverse_proxy 127.0.0.1:8102
 }
 
+# Own domains set by workspaces (ORCH_PUBLISH_DOMAIN_IPS in /etc/orch-publish/env, docs/publish.md "Own domain, set by
+# the workspace"): Caddy asks publish before it gets https for a name that has no block of its own. Two parts, both
+# needed. In the global options block at the top of the Caddyfile:
+# {
+# 	on_demand_tls {
+# 		ask http://127.0.0.1:8102/_/ask-domain
+# 	}
+# }
+# and one catch-all site (named sites keep their own blocks and are not touched by it):
+# https:// {
+# 	tls {
+# 		on_demand
+# 	}
+# 	header Strict-Transport-Security "max-age=31536000"
+# 	request_body {
+# 		max_size 110MB
+# 	}
+# 	reverse_proxy 127.0.0.1:8102
+# }
+# Leave reverse_proxy as it is: it keeps the Host header and adds X-Forwarded-For, which is how publish tells a
+# visitor's request from Caddy's own question.
+
 # Apps with their own host name (ORCH_PUBLISH_APP_HOSTS in /etc/orch-publish/env): one block each, same backend,
 # after the DNS record points here. Caddy keeps the Host header, so the server knows which app it is.
 # travel.example.com {
