@@ -96,3 +96,42 @@ test('plain: no meta line, the title is for screen readers only, the choices are
   assert.equal(other.all(n => n.tag === 'h3')[0].textContent, 'Which day?');
   assert.deepEqual(other.all(n => n.tag === 'button' && /qoption/.test(n.className)).map(n => n.className), ['btn qoption suggested', 'btn qoption']);
 });
+
+// ORCH-3069: Discard closes a question that no longer matters, in one click, without an answer
+function mountDiscard(discard) {
+  const w = {};
+  globalThis.window = w;
+  delete require.cache[require.resolve('../static/question-card-state.js')];
+  delete require.cache[require.resolve('../static/question-card.js')];
+  w.QuestionCardState = require('../static/question-card-state.js');
+  require('../static/question-card.js');
+  const host = new Node_('div'); host.ownerDocument = doc;
+  const sent = [];
+  const storage = {getItem: () => null, setItem() {}, removeItem() {}};
+  const question = {ticket: 't_1', id: 'q1', title: 'Spesen?', text: '', options: [{text: 'Yes'}]};
+  const mounted = w.QuestionCard.mount(host, question, {storage, discard, send: async a => { sent.push(a); return {status: 200}; }});
+  const drop = host.all(n => n.tag === 'button' && n.textContent === 'Discard')[0];
+  const status = host.all(n => String(n.className).startsWith('qstatus'))[0];
+  return {mounted, drop, status, sent};
+}
+
+test('Discard shows only when the page can discard, and sends no answer', async () => {
+  assert.equal(mountDiscard(undefined).drop, undefined);
+  let calls = 0;
+  const {mounted, drop, status, sent} = mountDiscard(async () => { calls++; return {ok: true}; });
+  assert.ok(drop);
+  assert.equal(drop.attrs['aria-label'], 'Discard this question: it no longer matters');
+  drop.click(); drop.click(); await Promise.resolve(); await Promise.resolve();
+  assert.equal(calls, 1);  // a double click discards once
+  assert.deepEqual(sent, []);
+  assert.equal(status.textContent, 'Discarding…');
+  mounted.destroy();
+});
+
+test('a Discard that fails says why and can be tried again', async () => {
+  const {mounted, drop, status} = mountDiscard(async () => ({ok: false, text: 'q1 is already answered, so it cannot be taken back.'}));
+  drop.click(); await Promise.resolve(); await Promise.resolve();
+  assert.equal(status.textContent, 'q1 is already answered, so it cannot be taken back.');
+  assert.equal(drop.disabled, false);
+  mounted.destroy();
+});
