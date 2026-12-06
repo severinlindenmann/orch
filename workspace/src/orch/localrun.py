@@ -80,7 +80,7 @@ def _read(d: Path) -> dict:
 
 
 def _write(d: Path, rec: dict) -> None:
-    tmp = d / f".job.{os.getpid()}.tmp"
+    tmp = d / f".job.{os.getpid()}.{secrets.token_hex(4)}.tmp"  # own name per writer (start, watcher, stop)
     tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, d / "job.json")
 
