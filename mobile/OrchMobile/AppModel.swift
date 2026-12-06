@@ -1065,7 +1065,15 @@ final class AppModel {
         let items = conversationItems(id)
         guard let last = ReadRules.readUpTo(items.map { ($0.id, $0.at, $0.incoming) }, atBottom: atBottom) else { return }
         var r = readState; r.markRead(ReadState.key(id), upTo: last)
-        if atBottom, case .topic(let w, let t) = id { sendReadMark(workspace: w, ticket: t) }
+        if atBottom {
+            switch id {
+            case .topic(let w, let t): sendReadMark(workspace: w, ticket: t)
+            case .general(let w):
+                if let seq = items.compactMap(\.seq).max() { r.markSequenceRead(ReadState.key(id), upTo: seq) }
+                sendReadMark(workspace: w, ticket: nil)
+            default: break
+            }
+        }
         guard r != readState else { return }
         readState = r
         UserDefaults.standard.set(r.seen, forKey: "chatRead")

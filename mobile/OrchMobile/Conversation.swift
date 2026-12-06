@@ -115,6 +115,9 @@ struct ConvItem: Identifiable, Equatable, Sendable {
     var queuedFiles: [PendingFile] = []
     /// What a RESULT update delivered (page, picture, file, pull request): tappable cards in the bubble.
     var artifacts: [TicketSnapshot.Attachment] = []
+    /// General feed notes without a host sequence are display-only (§12.11).
+    var unreadEligible: Bool = true
+    var seq: Int? = nil
     var incoming: Bool { side == .them }
     /// Keep the same SwiftUI row while an outbox copy becomes a listed message.
     /// `id` remains the server id for replies and other message actions.
@@ -190,12 +193,24 @@ struct ConversationInputs: Sendable {
 extension ReadState {
     func unread(_ chat: String, in items: [ConvItem]) -> Int {
         let s = seen[chat] ?? "", topic = chat.hasPrefix("t:")
-        return items.filter { $0.incoming && $0.question?.isMakeTicket != true && $0.at > s && Self.counts($0, topic: topic) }.count
+        return items.filter {
+            let unread = !topic && $0.seq != nil ? $0.seq! > sequenceRead(chat) : $0.at > s
+            return $0.incoming && $0.question?.isMakeTicket != true && unread && Self.counts($0, topic: topic)
+        }.count
+    }
+    /// Keep sequence marks in the existing persisted read state, alongside legacy timestamp marks.
+    func sequenceRead(_ chat: String) -> Int { Int(seen["seq:" + chat] ?? "") ?? 0 }
+    mutating func markSequenceRead(_ chat: String, upTo: Int) {
+        guard upTo > sequenceRead(chat) else { return }
+        var marks = seen
+        marks["seq:" + chat] = String(upTo)
+        self = ReadState(seen: marks)
     }
     /// What counts as unread (ORCH-3018, the same as the dashboard since ORCH-2440): in a ticket chat, a helper's own
     /// progress line does not; a question, request or command, a result (RESULT / DID NOT WORK / STOPPED), an answer to
     /// your message, a person's line and another workspace's line do. General counts every incoming message.
     static func counts(_ item: ConvItem, topic: Bool) -> Bool {
+        guard item.unreadEligible else { return false }
         guard topic, item.kind == .message else { return true }
         return item.label != nil || item.replyTo != nil || item.typedName || item.senderWs != nil
     }
@@ -435,7 +450,9 @@ enum ConversationBuilder {
         }
         for n in p.notes[id] ?? [] {
             let details = n.details.map { "\n\n" + $0 } ?? ""
-            out.append(ConvItem(id: n.id, at: n.createdAt, side: .them, text: n.summary + details))
+            var item = ConvItem(id: n.id, at: n.createdAt, side: .them, text: n.summary + details)
+            if case .general = id { item.unreadEligible = n.seq != nil; item.seq = n.seq }
+            out.append(item)
         }
         out.sort { ($0.at, $0.id) < ($1.at, $1.id) }
         if let cut = d.erased[ReadState.key(id)] { out.removeAll { $0.at <= cut } }
