@@ -3362,3 +3362,82 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .swipe-later-pick:not([hidden]){display:flex;align-items:center}
 .swipe-later-pick>summary{min-height:var(--touch)}
 .swipe-later-pick>.menu{top:auto;right:auto;left:0;bottom:calc(100% + 4px);min-width:200px}
+
+/* Usage, overview first and one Save (ORCH-83, owner picked draft C, 6 Dec). The overview: every account as a short tile
+   (.usage-tile; a subscription with a ring at the window nearest its limit, .usage-ring, warning colour from 2 points
+   under it), groups with a heading line (.usage-lh), the accounts beside the API credits (.usage-ov), then Kinds of work,
+   History and How work is spread side by side (.usage-ov2). Change rules: one compact row per account (.usage-erow: the
+   order, the switch and the name; the limits; kinds of work, model, end and its own buttons). A change only marks its
+   field (.is-changed under .usage-edit: a quiet mint tint, a dashed outline round a group of choices, never red); the
+   kit's .bulk-bar as the one Save bar (.usage-bar) lists the changes, the what-if line and Discard / Save. */
+.usage-ov{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s4);align-items:start}
+.usage-col{display:grid;gap:var(--s4);align-content:start;min-width:0}
+.usage-grp{display:grid;gap:var(--s2);align-content:start;min-width:0}
+.usage-lh{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s1) var(--s2);margin:0;font-size:14px;font-weight:600}
+.usage-lh .meta{font-weight:400}
+.usage-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:var(--s3)}
+.usage-tile{display:grid;gap:var(--s1);align-content:start;min-width:0;padding:var(--s3)}
+.usage-tile.is-dim .usage-tile-h strong{opacity:.6}
+.usage-tile-h{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s2);min-height:22px;min-width:0}
+.usage-tile-h strong{flex:1 1 8em;min-width:0;overflow-wrap:anywhere}
+.usage-tile-m{display:flex;align-items:center;gap:var(--s3);min-width:0}
+.usage-tl{display:grid;font-size:13px;line-height:18px;min-width:0}
+.usage-money{color:var(--text);font-weight:500}
+.usage-ring{--p:0;flex:none;display:grid;place-items:center;width:var(--s9);height:var(--s9);border-radius:50%;background:conic-gradient(var(--brand) calc(var(--p) * 1%),var(--surface-3) 0)}
+.usage-ring.is-near{background:conic-gradient(var(--warning) calc(var(--p) * 1%),var(--surface-3) 0)}
+.usage-ring>span{display:grid;place-items:center;width:calc(var(--s9) - 12px);height:calc(var(--s9) - 12px);border-radius:50%;background:var(--surface);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.usage-adds{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.usage-ov2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1fr);gap:var(--s4);align-items:start}
+.usage-ov2 .list-row{min-height:36px;padding-block:var(--s1)}
+.usage-when{flex:none;min-width:7.5em;font-variant-numeric:tabular-nums}
+.usage-editnote{margin:0;border-left:2px solid var(--brand)}
+.usage-erow{display:grid;grid-template-columns:200px 320px minmax(0,1fr);gap:var(--s2) var(--s4);align-items:center;padding:var(--s2) var(--s4)}
+.usage-erow+.usage-erow{border-top:1px solid var(--border)}
+.usage-erow.is-dim .usage-e-id h3{opacity:.6}
+.usage-e-id{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);min-width:0}
+.usage-e-id h3{margin:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.usage-e-lims{display:grid;gap:var(--s1);justify-items:start;min-width:0}
+.usage-e-k{display:grid;gap:var(--s2);min-width:0}
+.usage-e-x{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
+.usage-e-form{grid-column:1/-1}
+.usage-limrow{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s2);padding:2px}
+.usage-num{width:var(--s9);min-height:32px;padding:4px var(--s2);text-align:right;font-variant-numeric:tabular-nums}
+.usage-sel{width:auto;max-width:15em;min-height:32px;padding:4px var(--s2);font-size:13px;line-height:18px}
+.usage-order{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--r1)}
+.usage-order .badge{min-width:22px;justify-content:center;margin-right:var(--s1)}
+.usage-order .btn{min-height:28px;min-width:28px;padding-inline:var(--s1);justify-content:center}
+.usage-chips{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1)}
+.usage-chips .chip-btn{min-height:28px;padding:2px 10px}
+.usage-edit .settings-row{padding:var(--s3) var(--s4)}
+.usage-edit .is-changed{background:var(--brand-soft);border-radius:var(--r1);box-shadow:0 0 0 2px var(--brand-soft)}
+.usage-edit .usage-chips.is-changed,.usage-edit .grid-3.is-changed,.usage-edit .ctl.is-changed{background:none;box-shadow:none;outline:1px dashed var(--brand);outline-offset:3px}
+.usage-edit input.is-changed,.usage-edit select.is-changed,.usage-edit .is-changed .input{border-color:var(--brand)}
+.usage-bar{gap:var(--s2) var(--s4);padding:var(--s3) var(--s4);border-color:var(--brand)}
+.usage-bar-t{display:grid;flex:1;gap:2px;min-width:min(100%,280px)}
+.usage-bar .usage-blist{font-size:14px}
+.usage-bar-note{margin:0;color:var(--warning);font-size:13px}
+.usage-bar .bulk-actions{align-items:center}
+.usage-bar .bulk-actions .btn{min-height:40px;padding-inline:var(--s4)}
+/* the page area, not the window: beside the dashboard's side menu a 1280 px window leaves about 1050 px */
+@media (max-width:999px){
+ .usage-erow{grid-template-columns:200px minmax(0,1fr)}
+ .usage-e-k{grid-column:2}
+ .usage-ov2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .usage-ov2>:last-child:nth-child(odd){grid-column:1/-1}
+}
+@media (max-width:899px){
+ .usage-ov,.usage-ov2{grid-template-columns:minmax(0,1fr)}
+ .usage-erow{grid-template-columns:minmax(0,1fr);padding:var(--s3)}
+ .usage-e-k{grid-column:1}
+ .usage-edit .settings-row{flex-wrap:wrap;gap:var(--s2)}
+ .usage-edit .settings-row .ctl{justify-content:flex-start}
+}
+/* phone: the bar is one or two lines of words with its buttons right under, above the bottom edge */
+@media (max-width:720px){
+ .usage-bar{bottom:calc(var(--s2) + env(safe-area-inset-bottom));gap:var(--s1) var(--s2);padding:var(--s2) var(--s3)}
+ .usage-bar-t{flex-basis:100%;min-width:0}
+ .usage-bar .usage-blist{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px}
+ .usage-bar .usage-then{display:none}
+ .usage-bar .bulk-actions{margin-left:auto}
+ .usage-bar .bulk-actions .btn{min-height:36px}
+}

@@ -83,7 +83,10 @@ def test_wrong_words_are_refused_plainly(ws, capsys, argv, words):
 def test_the_on_label_follows_the_switch():
     js = (Path(__file__).resolve().parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
     assert "text: 'On'}), on)" not in js  # never a fixed On next to the switch
-    assert "a.on ? 'On' : 'Off'" in js and "on.checked ? 'On' : 'Off'" in js
+    # ORCH-83: the switch alone says it (its name for a reader); a change waits for Save, so no word could follow it
+    assert (
+        "className: 'switch', type: 'checkbox', checked: c.on || null, 'aria-label': 'Use ' + a.label" in js
+    )
 
 
 def test_today_says_the_same_word_as_the_account():
@@ -94,22 +97,53 @@ def test_today_says_the_same_word_as_the_account():
 
 
 def test_accounts_come_first_and_the_spread_says_it_is_not_applied_yet():
-    """W-053 (owner 28 Nov): the page opens with the accounts and their bars; 'How work is spread' sits below them
-    and says plainly that a helper start does not use it yet (it is never hidden)."""
+    """W-053 (owner 28 Nov): the page opens with the accounts and their use; 'How work is spread' sits below them
+    and says plainly that a helper start does not use it yet (it is never hidden). ORCH-83 (owner picked draft C):
+    the overview has the account tiles first, then Kinds of work, History and the spread side by side, then Today."""
     js = (Path(__file__).resolve().parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
-    draw = js[js.index("  function draw(m) {") :]
+    view = js[js.index("  function overview(m) {") :]
     order = [
-        draw.index("parts.push(section('Subscriptions'"),
-        draw.index("section('API credits'"),
-        draw.index("parts.push(toolSection)"),
-        draw.index("parts.push(today(m.spread))"),
-        draw.index("parts.push(spread(m.share))"),
-        draw.index("parts.push(history("),
+        view.index("group('Subscriptions'"),
+        view.index("group('API credits'"),
+        view.index("group('Model gateways'"),
+        view.index("under.push(history("),
+        view.index("under.push(spreadCard(m.share))"),
+        view.index("parts.push(today(m.spread))"),
     ]
     assert order == sorted(order)
-    assert "if (m.share) parts.push(spread(m.share));" in draw  # still drawn whenever the page has it
+    assert "if (m.share) under.push(spreadCard(m.share));" in view  # still drawn whenever the page has it
     assert (
         "'Not applied to helper starts yet. Your choice is saved; until then helpers use the accounts in their order.'"
         in js
     )
     assert "helpers do not follow it yet" not in js
+
+
+def test_change_rules_sends_every_change_with_one_save():
+    """ORCH-83 (owner picked draft C, 6 Dec): a change only marks its field; one Save sends all of them to the page's
+    rules item (batch.py), keeps the ones not saved, warns before the page is left and never redraws over them."""
+    js = (Path(__file__).resolve().parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
+    assert "type: 'orch.save', target: model.rules_save.item, revision: editRev" in js
+    assert "text: JSON.stringify({changes: list.map(c => [c.verb, c.target])})" in js
+    assert (
+        "const missed = refused ? list[refused.index]" in js
+        and "'Saved ' + saved + ' of ' + of + '. Not saved: '" in js
+    )
+    assert (
+        "pruneEdits();\n    const left = computeChanges().list;" in js
+    )  # an older dashboard: reload and compare
+    assert "'Usage changed since you opened it. Reload; your changes are kept.'" in js
+    assert "addEventListener('beforeunload'" in js
+    assert "if (!busy && !saving && !editing && !document.hidden" in js  # the 30 s look skips Change rules
+    assert "moves.sort((x, y) => x.place - y.place);" in js  # absolute places, smallest first
+    # what stays its own click: Switch by itself, add, remove, check, a warning's button
+    for words in (
+        "act('switching'",
+        "act('remove'",
+        "act('check'",
+        "act('restore'",
+        "act('add'",
+        "act('seen'",
+        "act('switcher'",
+    ):
+        assert words in js

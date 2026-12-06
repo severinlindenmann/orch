@@ -143,5 +143,5 @@ def test_a_credit_without_a_limit_can_get_an_end(cli, ws, no_switcher):
     c = _credit(_model(ws), "Claude API key 1")
     assert c["limits"] == [] and c["ends_local"] == "2026-12-31T12:00"
     js = (Path(page.__file__).parent / "web" / "usage.js").read_text(encoding="utf-8")
-    assert "can = own || a.limits.length > 0" in js and "disabled: !can || null" in js
+    assert "can = own || c.limits.length > 0" in js and "disabled: !can || null" in js
     assert "own ? 'From then on it is not used.'" in js

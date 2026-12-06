@@ -1,7 +1,9 @@
-// USG-1 browser half: changes every rule on the dashboard's Usage page once, like a person (ORCH-893).
+// USG-1 browser half: changes every rule on the dashboard's Usage page once, like a person (ORCH-893), with one
+// Save for all of them (ORCH-83, owner picked draft C).
 // Not a node --test file: it needs the real services its scenario starts. Run it as `e2e/run.sh USG-1` (scenarios_usage.py).
 // usage: PW_DIR=<node_modules holding playwright> node dash_usage_page.cjs <dashboard url> <sign-in link> page|home [shots dir]
-//   page: limit, a refused limit, order, on/off, end date and Keep it, no end, a ready-made spread, Switch by itself
+//   page: Change rules, a refused limit (shown before Save), a limit, order, off, an end date and back, a credit's end
+//         date, a ready-made spread, one Save; then Switch by itself (its own click)
 //   home: the Usage warning row on Home and its Got it
 // Prints one JSON line with what it saw; exits 1 on a failed step (the message says which).
 const path = require('path');
@@ -56,64 +58,65 @@ function check(cond, msg) { if (!cond) throw new Error(msg); }
       // the page is the Usage add-on's own frame
       await until('usage frame', async () => !!p.frames().find(f => /\/addon\/usage\//.test(f.url())));
       const f = p.frames().find(fr => /\/addon\/usage\//.test(fr.url()));
-      await f.locator("[aria-label='Use maria earlier']").waitFor({ timeout: T });
-      const toast = () => f.locator('.ui-toast').last();
-      const saved = async loc => { await loc.press('Tab'); await p.waitForTimeout(1200); };
+      // ORCH-83: Change rules turns the page into one form; every change waits for the one Save
+      const edit = f.locator('#edit');
+      await until('Change rules ready', async () => await edit.isVisible() && await edit.isEnabled());
+      await edit.click();
+      await f.locator("[aria-label='Use backup earlier']").waitFor({ timeout: T });
+      const barText = async () => (await f.locator('[data-save-bar]').innerText()).replace(/\s+/g, ' ');
 
-      // a limit: 150 % is refused in plain words, 85 % is kept
+      // a limit: 150 % is refused in plain words before Save (the what-if line), 85 % is kept
       const lim = f.locator("[aria-label='Limit for maria, per 5 hours']");
-      await lim.fill('150'); await saved(lim);
-      await toast().waitFor({ timeout: T });
-      out.refused = await toast().innerText();
-      await lim.fill('85'); await saved(lim);
-      step('limit refused, then kept');
+      await lim.fill('150');
+      const tryLine = f.locator('[data-whatif]');
+      await until('the refusal before Save', async () => /at most 100%/.test(await tryLine.innerText()));
+      out.refused = await tryLine.innerText();
+      await lim.fill('85');
+      step('limit refused before Save, then 85');
 
-      // order, on/off. The page drops a click while it still saves the one before (busy), so wait for the result
-      // and click again only while it is not there (never twice once it moved). The button is looked up on the third
-      // card only: a click that waits for a slow save must not land on backup's redrawn card in second place (it would
-      // move backup up once more, to first; seen on CI, ORCH-1537)
-      const names = () => f.locator('[data-acc] h3').allInnerTexts();
-      const third = f.locator('[data-acc]').nth(2).filter({ has: f.locator('h3', { hasText: /^backup$/ }) });
-      await until('backup moved up', async () => {
-        if ((await names()).indexOf('backup') === 2)
-          await third.locator("[aria-label='Use backup earlier']:not([disabled])").click({ timeout: 2000 }).catch(() => {});
-        await p.waitForTimeout(1000);
-        return (await names()).indexOf('backup') === 1;
-      }, 60000);
-      step('order');
-      // uncheck, not click: a click that waits for a slow save could turn the redrawn (already off) switch on again
-      const ai = f.locator("[aria-label='Use OpenAI credit']");
-      await until('OpenAI credit off', async () => {
-        if (await ai.isChecked() && await ai.isEnabled()) await ai.uncheck({ timeout: 2000 }).catch(() => {});
-        await p.waitForTimeout(1000);
-        return !(await ai.isChecked()) && await ai.isEnabled();
-      }, 60000);
-      step('off');
+      // order and off: nothing moves until Save
+      await f.locator("[aria-label='Use backup earlier']").click();
+      await f.locator("[aria-label='Use OpenAI credit']").uncheck();
+      step('order, off (not saved yet)');
 
-      // an end date for maria (the 28th of next month), then Keep it, no end; an account without a limit has nothing to end
-      // maria's own card (not the first such button on the page: a card without a limit has a disabled one)
-      const maria = f.locator('[data-acc]').filter({ has: f.locator('h3', { hasText: /^maria$/ }) });
-      const end = maria.locator('button', { hasText: 'Add an end' });
-      await until('Add an end on maria', async () => (await end.count()) >= 1 && await end.first().isEnabled())
-        .catch(async err => { throw new Error(err.message + '; maria card: ' + (await maria.first().innerText().catch(() => '?')).replace(/\s+/g, ' ').slice(0, 200)); });
-      await end.first().click();
-      const dlg = f.locator('dialog[open]');
-      await dlg.waitFor({ timeout: T });
-      await shot('end-date-picker');
-      await dlg.getByRole('button', { name: 'Next month' }).click();
-      await dlg.locator('button[aria-label^="28 "]').first().click();
-      await f.getByText('Then the rule before it again.').first().waitFor({ timeout: T });
-      step('end date set');
-      await f.getByRole('button', { name: 'Keep it, no end' }).first().click();
-      await until('end gone', async () => (await f.getByText('Then the rule before it again.').count()) === 0);
-      step('Keep it, no end');
+      // an end date for maria (the 28th of next month), then back to No end: it leaves the list again
+      const pickEnd = async who => {
+        await f.locator(`[aria-label='End for ${who}']`).selectOption('pick');
+        const dlg = f.locator('dialog[open]');
+        await dlg.waitFor({ timeout: T });
+        await dlg.getByRole('button', { name: 'Next month' }).click();
+        await dlg.locator('button[aria-label^="28 "]').first().click();
+        await until(`${who} ends in the list`, async () => (await barText()).includes(`${who} ends `));
+      };
+      await pickEnd('maria');
+      await shot('end-date-picked');
+      await f.locator("[aria-label='End for maria']").selectOption('');
+      await until('maria end gone from the list', async () => !(await barText()).includes('maria ends '));
+      step('end date set and back, not saved');
+      // a credit ends itself: its end is saved with the rest
+      await pickEnd('OpenAI credit');
+      step('credit end date');
 
       // a ready-made spread
       await f.getByRole('button', { name: /Even spread/ }).first().click();
-      await f.getByText('In use', { exact: true }).first().waitFor({ timeout: T });
-      step('Even spread');
+      await until('spread in the list', async () => (await barText()).includes('How work is spread: Even spread'));
+      step('Even spread (not saved yet)');
+      const words = await barText();
+      for (const w of ['maria 5-hour limit 90% → 85%', 'backup moves to second', 'OpenAI credit turned off', 'OpenAI credit ends ']) {
+        check(words.includes(w), `the Save bar does not list '${w}': ${words}`);
+      }
+      out.bar = words;
+      await shot('pending');
 
-      // Switch by itself
+      // one Save for all of them
+      await f.locator('[data-f=bar-save]').click();
+      await until('Change rules closed after Save', async () => await edit.isVisible(), 60000);
+      check(await f.locator('[data-save-bar]').isHidden(), 'the Save bar stayed after Save');
+      const subs = await f.locator('section[aria-label=Subscriptions] .usage-tile strong').allInnerTexts();
+      check(subs.indexOf('backup') === 1, 'backup is not second after Save: ' + subs.join(', '));
+      step('Save');
+
+      // Switch by itself stays its own click
       const sw = f.locator('#auto');
       check(!(await sw.isChecked()), 'Switch by itself was on before the click');
       await sw.click();
