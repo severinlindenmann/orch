@@ -1,0 +1,8 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "result": "{\"ticket\": \"none\", \"score\": 95, \"why\": \"Personal errand reminder; matches neither FERN-12 nor FERN-14\"}",
+ "total_cost_usd": 0.0010757899999999999,
+ "num_turns": 1
+}

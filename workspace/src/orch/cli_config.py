@@ -53,6 +53,7 @@ KEYS = (
     "workflow.reviewer_kinds",
     "workflow.reviewer_mode",
     "workflow.reviewer_look",
+    "workflow.sort",
     "workflow.release_merge",
     "workflow.decision_first",
     "workflow.prepare_on_save",
@@ -327,6 +328,7 @@ def _config(args, root: Path) -> None:
             "workflow.reviewer_kinds": lambda: ",".join(config.reviewer_kinds(root)) or "none",
             "workflow.reviewer_mode": lambda: config.reviewer_mode(root),
             "workflow.reviewer_look": lambda: config.reviewer_look_on(root),
+            "workflow.sort": lambda: config.sort_mode(root),
             "workflow.release_merge": lambda: config.release_merge_on(root),
             "workflow.decision_first": lambda: config.decision_first_on(root),
             "workflow.prepare_on_save": lambda: config.prepare_on_save_on(root),
@@ -483,6 +485,19 @@ def _config(args, root: Path) -> None:
             {"workflow.reviewer_look": value},
             f"The Reviewer gives bigger finished work a second look: {args.value}."
             + ("" if config.reviewer_on(root) else " It works once workflow.reviewer is on too."),
+        )
+    elif args.sub == "set" and args.key == "workflow.sort":
+        who = _actor(args)
+        if args.value != "off" and not who.startswith("human:"):  # it calls a model: costs money
+            raise Refused("Only a person turns this on: orch config set in their own terminal.")
+        value = config.set_sort_mode(root, args.value, who)
+        _out(
+            args,
+            {"workflow.sort": value},
+            "Saved: items orch cannot put on a ticket get a guess where they belong; nothing moves. "
+            "See the guesses: orch chat sorted"
+            if value == "suggest"
+            else "Saved: orch guesses no ticket for items; the program rules alone sort them.",
         )
     elif args.sub == "set" and args.key == "workflow.prepare_on_save":
         if args.value not in ("on", "off"):

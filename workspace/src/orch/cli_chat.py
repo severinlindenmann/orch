@@ -1,4 +1,7 @@
-"""`orch chat status|days|day|say|sorted`: the Chat of this workspace (contracts/chat-groups.md section 1)."""
+"""`orch chat status|days|day|say|sorted|sort|guess`: the Chat of this workspace.
+
+Contracts: chat-groups.md section 1; local-files.md "Sorted" for sorted, sort and guess.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +9,7 @@ import json
 import re
 from pathlib import Path
 
-from orch import chat, history, inbox_sorted, nextstep, runs_live, ticketchats, tickets
+from orch import chat, history, inbox_sorted, inbox_suggest, nextstep, runs_live, ticketchats, tickets
 from orch.errors import Refused
 
 
@@ -54,6 +57,11 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--source", default="", choices=["", *inbox_sorted.SOURCES], help="only from this source")
     x.add_argument("--since", default="", metavar="YYYY-MM-DD", help="only what came in on or after this day")
     x.add_argument("--limit", type=int, default=20, help="at most this many (default 20; 0 = all)")
+    x = s.add_parser("sort", parents=[common], help="guess the ticket for items orch could not place")
+    x.add_argument("--max", type=int, default=inbox_suggest.PASS_MAX, help="at most this many guesses now")
+    x = s.add_parser("guess", parents=[common], help="say whether a guess was right or wrong")
+    x.add_argument("id", help="the item's id (the last part of its line in orch chat sorted)")
+    x.add_argument("verdict", choices=("right", "wrong"))
     _add_dm_parsers(s, common)
 
 
@@ -93,6 +101,18 @@ def dispatch(args, root: Path) -> bool:
         _out(args, d, f"{d['key']}: read.")
     elif args.sub == "sorted":
         _sorted(args, root)
+    elif args.sub == "sort":
+        if args.max < 1:
+            raise Refused("--max is a count: 1 or more.")
+        r = inbox_suggest.run(root, args.max)
+        _out(args, r, inbox_suggest.text(r))
+    elif args.sub == "guess":
+        who = tickets.acting_by(args)
+        if not who.startswith("human:"):  # the count tells the owner whether guessing is safe: theirs alone
+            raise Refused("Only a person checks a guess: orch chat guess in their own terminal.")
+        inbox_sorted.mark(root, args.id, args.verdict == "right", by=who)
+        c = inbox_sorted.guess_counts(inbox_sorted.items(root))
+        _out(args, {"id": args.id, "right": args.verdict == "right", "guesses": c}, _counts_line(c))
     elif args.sub == "make-ticket":
         # the phone path calls chat.make_ticket in this process with the relay-authenticated sender instead
         # (relay._apply_proposal_answer).
@@ -161,6 +181,9 @@ def _sorted(args, root: Path) -> None:
     filtered = any((args.words, args.sender, args.ticket, args.source, args.since))
     if found:
         text = "\n".join(inbox_sorted.line(e) for e in found)
+        c = inbox_sorted.guess_counts(inbox_sorted.items(root))
+        if any(c.values()):
+            text = _counts_line(c) + "\n" + text
         if args.limit and len(found) == args.limit:
             text += f"\nShowing the newest {args.limit}. All of them: orch chat sorted --limit 0"
     elif filtered:
@@ -168,6 +191,12 @@ def _sorted(args, root: Path) -> None:
     else:
         text = "Nothing came in yet. Texts and files that reach this workspace show here."
     _out(args, found, text)
+
+
+def _counts_line(c: dict) -> str:
+    """ORCH-3059: the right/wrong count of the guesses (suggest only), visible on every list."""
+    line = f"Guesses: {c['right']} right, {c['wrong']} wrong, {c['unchecked']} not checked."
+    return line + (" Check one: orch chat guess <id> right|wrong" if c["unchecked"] else "")
 
 
 def _chat_row(r: dict) -> str:
