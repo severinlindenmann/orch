@@ -460,7 +460,7 @@ def scan_files(
                         code=code,
                         shape=True,
                         test=test,
-                        markup=markup,
+                        markup=markup and not pos,  # a later chunk may start inside a comment
                     ):
                         hits[(name, f["line"] + line0, f["kind"])] = None
                     if end >= len(text):

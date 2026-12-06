@@ -191,15 +191,15 @@ def is_code(name: str | None) -> bool:
 # Only a closed script counts: a window that cuts one keeps the text rule there (fail closed).
 MARKUP_SUFFIXES = frozenset(".html .htm .xhtml".split())
 _SCRIPT_OPEN = re.compile(r"<script\b((?:[^>\"']|\"[^\"]*+\"|'[^']*+')*+)>", re.I)
-_SCRIPT_CLOSE = re.compile(r"</script\s*+>", re.I)
+_SCRIPT_CLOSE = re.compile(r"</script(?=[\s/>])[^>]*+>", re.I)  # as a browser closes it: `</script x>` too
 # what is no script element even with `<script` in it: a comment, the text of a raw text element, a CDATA
 _NOT_SCRIPT = re.compile(
     r"<!--.*?(?:-->|\Z)|<!\[CDATA\[.*?(?:\]\]>|\Z)"
     r"|<(textarea|title|xmp|noscript|style|iframe|noembed|noframes|plaintext)\b.*?(?:</\1\s*+>|\Z)",
     re.I | re.S,
 )
-_SCRIPT_SRC = re.compile(r"(?i)(?<![\w-])src\s*+=")
-_SCRIPT_TYPE = re.compile(r"""(?i)(?<![\w-])type\s*+=\s*+(?:"([^"]*+)"|'([^']*+)'|([^\s"'>]++))""")
+# one attribute of a tag: a name, then maybe `=` and a value (quoted or bare); or a lone `/`
+_ATTR = re.compile(r"""\s*+(?:([^\s"'>/=]++)(?:\s*+=\s*+(?:"([^"]*+)"|'([^']*+)'|([^\s"'=<>`]++)))?+|/)""")
 _JS_TYPES = frozenset(
     "text/javascript application/javascript application/x-javascript text/ecmascript application/ecmascript"
     " module text/jsx text/babel".split()
@@ -213,10 +213,22 @@ def is_markup(name: str | None) -> bool:
 
 def _js_script(attrs: str) -> bool:
     """Do a script tag's attributes say its text is JavaScript run by the page (inline, no src)?"""
-    if _SCRIPT_SRC.search(attrs) is not None:
+    seen: dict[str, str] = {}
+    pos = 0
+    while pos < len(attrs.rstrip()):
+        m = _ATTR.match(attrs, pos)
+        if m is None or m.end() == pos:
+            return False  # attributes a browser may read otherwise: the text rule stays (fail closed)
+        pos = m.end()
+        if m.group(1) is None:
+            continue
+        attr = m.group(1).lower()
+        if attr in seen and attr in ("src", "type"):
+            return False  # a second src or type: ambiguous
+        seen[attr] = next((g for g in m.groups()[1:] if g is not None), "")
+    if "src" in seen:
         return False
-    t = _SCRIPT_TYPE.search(attrs)
-    kind = "" if t is None else next(g for g in t.groups() if g is not None).strip().lower()
+    kind = seen.get("type", "").strip().lower()
     return not kind or kind.split(";", 1)[0].strip() in _JS_TYPES
 
 
@@ -616,6 +628,21 @@ def _call_end(v: str) -> int:
     return -1
 
 
+_COMPARED_WORD = re.compile(r"=++\s*+([\"'])([A-Za-z][A-Za-z _-]{0,39}+)\1")
+
+
+def _quoted_word_compare(t: str, start: int, before: str, fenced: bool) -> bool:
+    """Is the value at t[start:] a comparison (`== 'Escape'`, `=== "Enter"`) with a literal of plain letters,
+    inside quoted code: a fenced block, or one inline code span (a backtick before the name, none between it
+    and the literal, one after the literal)? ORCH-3206."""
+    m = _COMPARED_WORD.match(t, start)
+    if m is None:
+        return False
+    if fenced:
+        return True
+    return before.count("`") % 2 == 1 and "`" not in t[start : m.end()] and "`" in t[m.end() :]
+
+
 def _quoted_code(before: str, value: str) -> bool:
     """Is the value of a secret name in a text a piece of quoted program code: a parameter of a named
     function, a type, or a call with nothing but code after it (see _FN_HEAD)?"""
@@ -785,16 +812,11 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
             # (`foreign_keys=ON`, `&sid=abc`) only a random-looking piece counts, as before
             return _random_piece(inner) or (_strong_name(name) and _secret_text(_unquoted(inner), name, test))
         return _literal(t[start:], name=name, test=test, lenient=True)
-    quoted_code = code == FENCED or (before.count("`") % 2 == 1 and "`" in t[start:])
-    if (
-        quoted_code
-        and sep == "="
-        and t.startswith("=", start)
-        and t[start:].lstrip("=").lstrip()[:1] in ("'", '"', "`")
-    ):
+    if sep == "=" and t.startswith("=", start) and _quoted_word_compare(t, start, before, code == FENCED):
         # `e.key === 'Escape'` quoted in a text or a ```js block: a comparison with a quoted literal, judged
         # as a code file judges it (after a password or token name the literal counts, ORCH-2597; ORCH-3206).
-        # Only quoted code (backticks, a fenced block); prose or a bare word after == keeps the text rule.
+        # Only quoted code (backticks, a fenced block) and a literal of plain letters (a key or state name);
+        # prose, a bare word, or a literal with digits or signs keeps the text rule.
         return _literal(t[start:], name=name, test=test, lenient=True)
     if before.endswith("${"):  # `: "${API_TOKEN:=changeme}"`: the name of a reference, judged as one
         return _value_shape(t[len(before) - 2 :])
@@ -1481,8 +1503,10 @@ def _scan_bytes(
                 if text_only:
                     found = find(text, root, strict=strict, labels=False) or find(_text_lines(text))
                 else:
+                    # a page's scripts only in the first window: a later one may start inside a comment
+                    first = markup and not start
                     found = find(
-                        text, root, strict=strict, labels=labels, code=code, shape=True, markup=markup
+                        text, root, strict=strict, labels=labels, code=code, shape=True, markup=first
                     )
                 if found:
                     line0 = blob.count(b"\n", 0, start)

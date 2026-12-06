@@ -138,3 +138,42 @@ def test_a_value_on_the_next_line_after_a_tag_line_stays_refused():
 def test_a_comparison_in_prose_keeps_the_text_rule(text):
     """Codex review: only quoted code (backticks, a fenced block) gets the comparison rule."""
     assert secretscan.find(text, shape=True) != []
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        # a close tag with something after its name ends the script, as in a browser
+        "<script>x()</script x>\npassword: hunter2\n<script>y()</script>\n",
+        # a type inside another attribute's value is no type: this script is a template, its text no code
+        '<script data-x="type=module" type="text/template">\npassword: hunter2\n</script>\n',
+        # a second type: ambiguous, the text rule stays
+        '<script type="module" type="text/template">\npassword: hunter2\n</script>\n',
+    ],
+)
+def test_script_tags_are_read_as_a_browser_reads_them(page):
+    """Security review: the close tag and the attributes are parsed, not searched."""
+    assert not _passes(page.encode(), "index.html")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '`key == "hunter2"`',
+        "`if (key === 'a8F3kq92')`",
+        "`key` == 'Escape-word9'",
+        "key == 'Escape'` later `",
+    ],
+)
+def test_the_note_comparison_rule_needs_one_code_span_and_a_plain_word(text):
+    """Security review: digits or a literal outside one inline code span keep the text rule."""
+    assert secretscan.find(text, shape=True) != []
+
+
+def test_a_later_publish_chunk_keeps_the_text_rule(monkeypatch):
+    """Security review: a later chunk may start inside a comment; only the first chunk reads scripts."""
+    monkeypatch.setattr(publish, "CHUNK", 64)
+    monkeypatch.setattr(publish, "OVERLAP", 8)
+    page = "<!-- " + "x" * 80 + "\n<script>\npassword: hunter2\n</script> -->\n"
+    with pytest.raises(Refused):
+        publish.scan_files(None, [("index.html", page.encode())])
