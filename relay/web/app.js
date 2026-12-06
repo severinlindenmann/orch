@@ -54,15 +54,15 @@
     for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
     return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
-  function idb() {
+  function idb(name) {
     return new Promise((ok, no) => {
-      const r = indexedDB.open(KEYDB, 1);
+      const r = indexedDB.open(name, 1);
       r.onupgradeneeded = () => r.result.createObjectStore('k');
       r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
     });
   }
-  async function keyStore(mode, fn) {
-    const db = await idb();
+  async function dbStore(name, mode, fn) {
+    const db = await idb(name);
     try {
       return await new Promise((ok, no) => {
         const tx = db.transaction('k', mode), q = fn(tx.objectStore('k'));
@@ -70,6 +70,7 @@
       });
     } finally { db.close(); }
   }
+  const keyStore = (mode, fn) => dbStore(KEYDB, mode, fn);
   const keyGet = (id) => keyStore('readonly', (s) => s.get(id)).catch(() => null);
   const keyPut = (id, k) => keyStore('readwrite', (s) => s.put({ priv: k.priv, pub: k.pub, kid: k.kid }, id));
   const keysDrop = () => keyStore('readwrite', (s) => { s.clear(); }).catch(() => {});
@@ -147,7 +148,7 @@
   // /v1/feed, then the live stream /v1/feed/live (resumed with Last-Event-ID). Request and command cards, every
   // state of them as the relay keeps it, read marks. Nothing lives only in this tab: a card's label comes from the
   // state items in the feed. It runs next to the old /v1/phone/* view until the cut-over (ORCH-2836).
-  const F = { rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), conn: 'off', retryAt: 0, tries: 0, ctl: null, timer: null, dog: null, gen: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, moreOpen: null };
+  const F = { epoch: 0, rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), conn: 'off', retryAt: 0, tries: 0, ctl: null, timer: null, dog: null, gen: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, moreOpen: null };
   const RANK = { open: 0, read: 1, answered: 2, allowed: 2, refused: 2, expired: 2, taken_back: 2, started: 3, finished: 4, failed: 4 };
   const SETTLED = new Set(['answered', 'allowed', 'refused', 'expired', 'taken_back']);
   const isWs = (a) => /^ws_/.test(a || ''), isDev = (a) => /^ph_/.test(a || '');
@@ -220,7 +221,8 @@
   const v2Open = (ws, tid) => v2Of(ws, tid).filter((m) => isCard(m) && cardOpen(m));
   // §12.6 view rule: "read" for the person = the highest mark of any of the person's devices and dashboard.
   function personMark(chat) { let n = 0; for (const x of (F.marks.get(chat) || new Map()).values()) n = Math.max(n, x.upto); return n; }
-  const unreadOf = (ws, tid) => v2Of(ws, tid).filter((m) => !isDev(m.from) && Number.isInteger(m.seq) && m.chat && m.seq > personMark(m.chat)).length;
+  // While the feed is still read from the start the read marks are not all in yet: no count until they are.
+  const unreadOf = (ws, tid) => F.filling && !F.kept ? 0 : v2Of(ws, tid).filter((m) => !isDev(m.from) && Number.isInteger(m.seq) && m.chat && m.seq > personMark(m.chat)).length;
   // Tickets that so far reach this browser only as orch.msg/2 items join the list next to the old ones.
   function mergeV2Tickets() {
     for (const m of F.rows) {
@@ -419,10 +421,13 @@
     return best;
   }
 
+  // Shown in the list until the workspaces and tickets are there.
+  const LOADING = '<div class="stack" aria-busy="true" aria-label="Loading the chats"><span class="skeleton line short"></span>' + '<span class="skeleton sk-row"></span>'.repeat(4) + '</div>';
   function render() {
     if (!V.id || (!tById(V.id) && !wsById(V.id))) V.id = (D.tickets[0] && D.tickets[0].id) || (D.ws[0] && D.ws[0].id) || null;
     const needs = D.tickets.filter((t) => status(t) === 'needs').length + D.ws.filter((w) => looseQs(w.id).some((q) => !V.answered[q.message.id]) || v2Open(w.id, null).length).length;
     let h = `<div class="segmented" role="group" aria-label="Show"><button type="button" class="btn" data-filter="all" aria-pressed="${V.filter === 'all'}">All</button><button type="button" class="btn" data-filter="needs" aria-pressed="${V.filter === 'needs'}">Needs you${needs ? ' <span class="count">' + needs + '</span>' : ''}</button></div>`;
+    if (F.filling && !F.kept) h += `<span class="badge" role="status" data-feed-loading><span class="dot working" aria-hidden="true"></span> Loading messages…</span>`;
     let any = false;
     for (const w of D.ws) {
       const ts = D.tickets.filter((t) => t.ws === w.id && (V.filter === 'all' || status(t) === 'needs'));
@@ -488,17 +493,64 @@
   }
   function setConn(c, wait) { F.conn = c; F.retryAt = wait ? Date.now() + wait : 0; connRender(); }
   let drawSoon = null;
-  const redraw = () => { if (!drawSoon) drawSoon = setTimeout(() => { drawSoon = null; if (DEV && document.body.dataset.state === 'app') { mergeV2Tickets(); render(); } }, 60); };
-  async function feedCatchUp() {
-    for (let i = 0; i < 50; i++) { // at most 10 000 rows at once; the live stream sends whatever is left
-      const r = await api('GET', '/v1/feed?limit=200' + (F.cursor ? '&after=' + encodeURIComponent(F.cursor) : ''));
-      for (const it of r.items || []) feedTake(it);
-      if (r.next) F.cursor = r.next;
-      if (!r.more) break;
-    }
+  const redraw = () => { if (!drawSoon) drawSoon = setTimeout(() => { drawSoon = null; if (DEV && D.loaded && document.body.dataset.state === 'app') { mergeV2Tickets(); render(); } }, 60); };
+  // One catch-up at a time: a second caller waits for the one already running. Each page is drawn as it comes
+  // (ORCH-3341: a feed of 11 585 items took 40 s to read, and the list stayed empty that long).
+  function feedCatchUp() {
+    if (F.catching) return F.catching;
+    const epoch = F.epoch;
+    const p = (F.catching = (async () => {
+      for (let i = 0; i < 500; i++) { // read behind the list, so no small cap; the live stream sends whatever is left
+        const r = await api('GET', '/v1/feed?limit=200' + (F.cursor ? '&after=' + encodeURIComponent(F.cursor) : ''));
+        if (epoch !== F.epoch) return; // signed out or started again meanwhile
+        for (const it of r.items || []) feedTake(it);
+        if (r.next) F.cursor = r.next;
+        feedSaveSoon(); redraw();
+        if (!r.more) break;
+      }
+    })().finally(() => { if (F.catching === p) F.catching = null; }));
+    return p;
   }
+  // ---- the feed kept in this browser (ORCH-3341) ----
+  // What this browser read of its feed, and where it stopped, waits in IndexedDB under the device id: the next open
+  // draws it at once and asks the relay only for what came after. Signing out (or a cut) deletes it.
+  const FEEDDB = 'orch.relay.feed', FEED_V = 1;
+  const feedDb = (mode, fn) => dbStore(FEEDDB, mode, fn);
+  async function feedLoad(id) {
+    try {
+      const s = await feedDb('readonly', (st) => st.get(id));
+      return s && s.v === FEED_V && typeof s.cursor === 'string' && Array.isArray(s.rows) && s.ids instanceof Set ? s : null;
+    } catch (_) { return null; }
+  }
+  // kept = the whole feed was read once; a place saved halfway through still shows the loading state
+  function feedRestore(s) { Object.assign(F, { rows: s.rows, ids: s.ids, cursor: s.cursor, states: s.states, marks: s.marks, tview: s.tview, kept: s.done === true }); }
+  function feedSave() {
+    clearTimeout(F.saveT); F.saveT = null;
+    if (!DEV || !F.cursor) return;
+    const kept = loadDev(); if (!kept || kept.id !== DEV.id) return; // signed out in another tab: write nothing back
+    const id = DEV.id, snap = { v: FEED_V, done: !F.filling || F.kept, cursor: F.cursor, rows: F.rows, ids: F.ids, states: F.states, marks: F.marks, tview: F.tview };
+    feedDb('readwrite', (st) => st.put(snap, id)).catch(() => { /* private window or full: read again next time */ });
+  }
+  function feedSaveSoon() { if (!F.saveT) F.saveT = setTimeout(feedSave, 3000); }
+  const feedForget = () => feedDb('readwrite', (st) => { st.clear(); }).catch(() => {});
   function feedStop() { F.gen += 1; if (F.ctl) F.ctl.abort(); F.ctl = null; clearTimeout(F.timer); clearTimeout(F.dog); F.conn = 'off'; }
-  function feedReset() { feedStop(); Object.assign(F, { rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), tries: 0, busy: {}, pend: {}, sentMark: {}, marking: {} }); }
+  function feedReset() { feedStop(); clearTimeout(F.saveT); Object.assign(F, { rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), tries: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, filling: false, kept: false, catching: null, saveT: null, epoch: F.epoch + 1 }); }
+  // Read the rest of the feed behind the drawn list, then go live. A kept place the relay no longer knows starts
+  // over from the beginning.
+  async function feedFill(dev) {
+    F.filling = true; redraw();
+    let epoch = F.epoch;
+    try {
+      try { await feedCatchUp(); }
+      catch (e) {
+        if (!(e instanceof Cut) && e.status === 422 && F.cursor && epoch === F.epoch) { feedReset(); F.filling = true; epoch = F.epoch; feedForget(); await feedCatchUp(); }
+        else throw e;
+      }
+    } catch (e) { if (e instanceof Cut) { if (epoch === F.epoch) cut(); return; } /* the live stream sends what is left */ }
+    if (DEV !== dev || epoch !== F.epoch) return; // signed out or started again meanwhile: that run goes on
+    F.filling = false; feedSave(); redraw();
+    feedLive();
+  }
   function feedAgain(gen, busy) {
     if (gen !== F.gen || !DEV) return;
     F.tries += 1;
@@ -529,7 +581,7 @@
     try {
       for (;;) {
         const { value, done } = await rd.read();
-        if (done) break;
+        if (done || gen !== F.gen) break; // stopped here meanwhile: nothing more goes into the feed
         pet();
         buf += value;
         let i;
@@ -538,7 +590,7 @@
           if (line.endsWith('\r')) line = line.slice(0, -1);
           if (line === '') {
             if (ev.data != null && (!ev.event || ev.event === 'msg')) { try { feedTake(JSON.parse(ev.data)); } catch (_) { /* not one item: skipped */ } redraw(); }
-            if (ev.id) F.cursor = ev.id;
+            if (ev.id) { F.cursor = ev.id; feedSaveSoon(); }
             ev = {}; continue;
           }
           if (line.startsWith(':')) continue; // the relay's ping
@@ -572,7 +624,7 @@
       else if (x.status && x.status < 500 && x.status !== 429) { delete F.pend[pk]; toast(x.message, true); }
       else toast(x.status ? x.message : 'The relay could not be reached. Press again to retry.', true);
     } finally { delete F.busy[m.id]; }
-    if (F.conn !== 'live') { try { await feedCatchUp(); } catch (_) { /* the next refresh tries again */ } }
+    if (F.conn !== 'live' && !F.filling) { try { await feedCatchUp(); } catch (_) { /* the next refresh tries again */ } }
     redraw();
   }
   function answer(m, optId) {
@@ -594,7 +646,7 @@
   // This browser's own read mark (§12.6): sent when an open conversation shows a line no device of this person and
   // no dashboard has read yet. Once per chat and line; a refusal is not retried until a newer line comes.
   function sendReadMarks() {
-    if (!DKEY || document.hidden || document.body.dataset.state !== 'app') return;
+    if (F.filling || !DKEY || document.hidden || document.body.dataset.state !== 'app') return;
     if (matchMedia('(max-width:720px)').matches && document.body.dataset.pane !== 'thread') return;
     const t = tById(V.id), ws = t ? t.ws : wsById(V.id) ? V.id : null; if (!ws) return;
     const top = new Map();
@@ -617,14 +669,14 @@
       b.innerHTML = busy ? '<span class="spinner x-spin" aria-hidden="true"></span> Connecting…' : 'Sign in';
     });
   }
-  function cut() { feedReset(); dropDev(); keysDrop(); DEV = null; DKEY = null; clearInterval(timer); setState('cut'); }
+  function cut() { feedReset(); feedForget(); dropDev(); keysDrop(); DEV = null; DKEY = null; clearInterval(timer); setState('cut'); }
 
   let timer = null, busy = false;
   async function refresh(withThread) {
     if (busy || !DEV) return;
     busy = true;
     try {
-      if (F.conn !== 'live') await feedCatchUp().catch((e) => { if (e instanceof Cut) throw e; }); // the stream is down: read the feed here
+      if (F.conn !== 'live' && !F.filling) await feedCatchUp().catch((e) => { if (e instanceof Cut) throw e; }); // the stream is down: read the feed here
       await loadAll(); if (withThread !== false) await loadThread(); render();
     } catch (e) { if (e instanceof Cut) cut(); } finally { busy = false; }
   }
@@ -634,9 +686,15 @@
     const dev = DEV;
     DKEY = (await keyGet(dev.id)) || null;
     if (DEV !== dev) return;
-    feedReset();
-    try { await feedCatchUp(); await loadAll(); render(); await loadThread(); render(); } catch (e) { if (e instanceof Cut) return cut(); toast('The relay could not be reached. Trying again.', true); }
-    feedLive();
+    feedReset(); D.loaded = false;
+    $('#b-list').innerHTML = LOADING; $('#b-thread').innerHTML = '';
+    // The list comes from the workspaces and tickets; the feed is read behind it (from the place this browser
+    // kept, else from the start) and each page is drawn as it comes (ORCH-3341).
+    const kept = await feedLoad(dev.id);
+    if (DEV !== dev) return;
+    if (kept) feedRestore(kept);
+    feedFill(dev);
+    try { await loadAll(); render(); await loadThread(); render(); } catch (e) { if (e instanceof Cut) return cut(); toast('The relay could not be reached. Trying again.', true); }
     if (welcome) toast('You are signed in. This browser is called ' + (DEV.name || 'This browser') + '.');
     timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
     if (!startApp.seen) { startApp.seen = true; document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); }); }
@@ -739,7 +797,7 @@
         // 401 = the relay already cut it off. Anything else: the token still works, so stay and say it.
         if (!(x instanceof Cut)) { toast('Sign-out did not work. Check the connection and try again.', true); return; }
       }
-      feedReset(); dropDev(); keysDrop(); DEV = null; DKEY = null; clearInterval(timer); setState('left');
+      feedReset(); feedForget(); dropDev(); keysDrop(); DEV = null; DKEY = null; clearInterval(timer); setState('left');
     }
   });
   // an open More… stays open while new items redraw the page
