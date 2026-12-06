@@ -304,8 +304,8 @@ def _drop_stale_own(work: Path, where: str, keep: set[str]) -> None:
     """Remove orch's links (and copies) in <work>/<where> that point at a workspace skill that is gone: deleted,
     renamed, or now an orch or shared skill. A link of the person's and a folder with their files stay."""
     parent = work / where
-    if not parent.is_dir() or harness.is_link(parent):
-        return
+    if not parent.is_dir() or harness.is_link(parent) or not harness._inside(work, parent):
+        return  # a linked folder on the way (e.g. .claude -> elsewhere): nothing outside is listed or removed
     try:
         kids = list(parent.iterdir())
     except OSError:

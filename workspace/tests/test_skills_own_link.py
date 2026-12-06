@@ -203,3 +203,14 @@ def test_a_ticket_copy_gets_the_own_skills(ws, tmp_path):
     assert worktrees._prepare_files(ws, {"path": str(copy)}) == []
     assert _seen(copy, ".claude/skills", "picks")
     assert (copy / ".claude/skills/committed/SKILL.md").read_text() == "branch text"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlink")
+def test_nothing_outside_the_workspace_is_touched_through_a_linked_folder(ws, tmp_path):
+    outside = tmp_path.parent / f"{tmp_path.name}_elsewhere"
+    (outside / "skills").mkdir(parents=True)
+    stale = outside / "skills" / "picks"
+    stale.symlink_to("../../.agents/skills/picks", target_is_directory=True)  # dangling, looks like orch's
+    (ws / ".claude").symlink_to(outside, target_is_directory=True)
+    skills._drop_stale_own(ws, ".claude/skills", set())
+    assert os.path.lexists(stale)
