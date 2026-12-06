@@ -119,7 +119,7 @@
     try { const r = await fetch('/signin/door', {cache: 'no-store'}); on = r.ok ? await r.json() : null; } catch (_) { /* the sign-in card */ }
     if (on?.relay && showRelay(on.relay, notice)) return;  // pinned by the owner: no other door is offered
     if (on?.password === true && showPassword(notice)) return;
-    if (kind === 'login' || !window.UI?.doorLogin) return;
+    if ((kind === 'login' && !notice) || !window.UI?.doorLogin) return;  // a note (an old bookmark) is never lost
     mount(UI.doorLogin({commands: COMMANDS, notice: typeof notice === 'string' ? notice : null}), 'login');
   }
 

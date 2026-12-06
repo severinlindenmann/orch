@@ -18,7 +18,7 @@ const LEGACY = [
   'import hashlib, json, secrets, sys, time',
   'from pathlib import Path',
   'from orch import dashlogin, home',
-  'from orch_dashboard import people',
+  'from orch import whoami as people',
   'root = Path(sys.argv[1]); d = home.key_dir(root); now = int(time.time())',
   'sha = lambda v: hashlib.sha256(v.encode()).hexdigest()',
   'if "Clara" not in people.load(root)["people"]: people.add(root, "Clara")',
@@ -61,8 +61,8 @@ module.exports = {
       const old = JSON.parse(python(LEGACY, workspace));
       await ctx.addCookies([{ name: old.name, value: old.cookie, url: base }]);
       await page.evaluate(v => localStorage.setItem('orch_page_secret', v), old.page);
-      await open('#home');
       signedOut(false);
+      await reload();  // a fresh page load: login.js asks /session/me with the old browser's cookie and page key
       await page.locator('[data-testid="person-switch"]', { hasText: 'Clara' }).waitFor({ timeout: 20000 });
       must(!(await page.locator('[data-testid="login-door"], [data-testid="profile-picker"]').count()), 'an old token browser is asked to sign in or pick again');
       // no other profile from this browser: the server says why
