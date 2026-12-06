@@ -1131,3 +1131,98 @@ def test_with_own_link_keys_puts_the_key_back_on_whole_links_only(proj):
     full = f"{PUB}/f/AbCdEf12#k={FILE_KEY}"
     assert out == {"open": full, "paras": [full, f"see {kept}", f"{PUB}/f/Unknown1#k=…"], "n": 3}
     assert card["open"] == kept  # a copy
+
+
+def test_with_own_link_keys_in_text_puts_the_key_back_inside_text(proj):
+    """ORCH-3339: a kept link inside a history line or a question opens on the live page; other links stay."""
+    kept = f"{PUB}/f/AbCdEf12#k=…"
+    obj = {
+        "text": f"Page: {kept}, with photos",
+        "q": f"Which one? {PUB}/f/AbCdEf12#k=... or {PUB}/f/AbCdEf12#k=%E2%80%A6",
+        "other": f"see https://other.example/f/AbCdEf12#k=… or {PUB}/f/Unknown1#k=… or {PUB}/f/AbCdEf12",
+    }
+    assert phone_view.with_own_link_keys(proj, obj, in_text=True) == obj  # nothing shared: as it is
+    _shared(proj)
+    out = phone_view.with_own_link_keys(proj, obj, in_text=True)
+    full = f"{PUB}/f/AbCdEf12#k={FILE_KEY}"
+    assert out["text"] == f"Page: {full}, with photos"
+    assert out["q"] == f"Which one? {full} or {full}"
+    assert out["other"] == obj["other"]  # another server, an unknown file, a link without the marker
+    inside = {
+        "t": f"https://evil.example/?u={kept} and x{kept} and ({kept}) and https://evil.example/?u=({kept}"
+    }
+    got = phone_view.with_own_link_keys(proj, inside, in_text=True)["t"]
+    want = f"https://evil.example/?u={kept} and x{kept} and ({full}) and https://evil.example/?u=({kept}"
+    assert got == want  # never inside another address
+    assert phone_view.with_own_link_keys(proj, {"t": f"({kept})"}, in_text=True)["t"] == f"({full})"
+    # without in_text: whole links only
+    assert phone_view.with_own_link_keys(proj, obj)["text"] == obj["text"]
+
+
+# ORCH-3346: characters Python may count as a space (or a browser may not split on) never open the guard
+_TRICKS = [
+    *(chr(c) for c in range(0x00, 0x09)),
+    *(chr(c) for c in range(0x0E, 0x20)),
+    "\x7f",
+    *(chr(c) for c in range(0x80, 0xA0)),  # C1 controls, \x85 next line
+    "\xa0",
+    "\u1680",
+    *(chr(c) for c in range(0x2000, 0x200B)),
+    "\u202f",
+    "\u205f",
+    "\u3000",  # spaces
+    "\u200b",
+    "\u200c",
+    "\u200d",
+    "\u2060",
+    "\ufeff",
+    "\u00ad",
+    "\u180e",  # zero-width, format
+    "\u2028",
+    "\u2029",  # line / paragraph separator
+    "\u200e",
+    "\u200f",
+    "\u061c",  # bidi marks
+    *(chr(c) for c in range(0x202A, 0x202F)),  # bidi embeddings and overrides
+    *(chr(c) for c in range(0x2066, 0x206A)),  # bidi isolates
+    "\uff08",
+    "\u3008",
+    "\u201c",  # look-alike opening marks
+]
+
+
+@pytest.mark.parametrize("ch", _TRICKS, ids=lambda c: f"U+{ord(c):04X}")
+def test_with_own_link_keys_in_text_refuses_unicode_tricks_before_a_link(proj, ch):
+    """A control, format, invisible or non-ASCII space before a kept link inside another address never gets
+    the key back: a browser linkifier would see one link to the other site with our key in its fragment."""
+    _shared(proj)
+    kept = f"{PUB}/f/AbCdEf12#k=…"
+    for t in (
+        f"https://evil.example/?u={ch}{kept}",
+        f"https://evil.example/?u={ch}({kept}",
+        f"https://evil.example/?u=({ch}{kept}",
+        f"{ch}{kept}",
+        f"x {ch}{kept}",
+    ):
+        assert FILE_KEY not in phone_view.with_own_link_keys(proj, {"t": t}, in_text=True)["t"], repr(t)
+
+
+@pytest.mark.parametrize("ch", [" ", "\t", "\n", "\r", "\f", "\v"], ids=repr)
+def test_with_own_link_keys_in_text_ascii_spaces_still_open_the_link(proj, ch):
+    _shared(proj)
+    kept = f"{PUB}/f/AbCdEf12#k=…"
+    full = f"{PUB}/f/AbCdEf12#k={FILE_KEY}"
+    out = phone_view.with_own_link_keys(proj, {"t": f"Page:{ch}{kept}{ch}({kept})"}, in_text=True)["t"]
+    assert out == f"Page:{ch}{full}{ch}({full})"
+
+
+def test_ask_with_a_whole_shared_link_keeps_the_key_out_of_the_question(proj, new_ticket):
+    """ORCH-3346 Low: the publish skill tells helpers to write the whole link in a question; the question
+    `orch ask` hands to the phone or relay send (and the ticket file) never carries the key."""
+    _shared(proj)
+    tid = new_ticket("Report")
+    full = f"{PUB}/f/AbCdEf12#k={FILE_KEY}"
+    t, q = tickets.ask(proj, tid, f"Is this page right? {full}", ["Yes", "No"], "Yes", "agent:test")
+    assert FILE_KEY not in json.dumps(q) and FILE_KEY not in json.dumps(t)
+    assert f"{PUB}/f/AbCdEf12#k=…" in q["text"]
+    assert FILE_KEY not in tickets.ticket_path(proj, tid).read_text(encoding="utf-8")

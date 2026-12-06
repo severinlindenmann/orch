@@ -1908,15 +1908,18 @@ def load_paused(root: Path) -> dict | None:
     return {"reason": why or ""}
 
 
-def _own_link_keys(root: Path, obj):
+def _own_link_keys(root: Path, obj, in_text: bool = False):
     """ORCH-2765: the cards with the key back on every link this workspace shared (the ticket keeps `#k=…`),
     so Open and a copy of the Link line keep the whole link. The cards are for the live page only (a snapshot
-    carries none). An older core without the helper: the cards as they are."""
+    carries none). `in_text` (ORCH-3339): also a kept link inside a history line, a question or a note, so the
+    person never reads a cut link that does not open. An older core without the helper: as they are."""
     try:
         from orch.phone_view import with_own_link_keys
     except ImportError:
         return obj
     try:
+        if in_text:
+            return with_own_link_keys(root, obj, in_text=True)
         return with_own_link_keys(root, obj)
     except Exception:  # noqa: BLE001 - an unreadable key file: the cards as they are, the page still loads
         return obj
@@ -2022,13 +2025,13 @@ def read_ticket(root: Path, orch_bin: str | None, tid: str, live: dict | None = 
         # its row in the live state already counts every part (from all rows at the last build): no scan of every
         # ticket file per page (with other requests running, that scan alone took half a second at 10,000)
         _add_parts([t], {t["id"]: live})
-        return t
+        return _own_link_keys(root, t, in_text=True)  # ORCH-3339: the live ticket page reads whole links
     rows = _index_rows(root) if orch_bin == SELF else None
     if rows is not None:
         _add_parts([t], _parts(rows))
     elif orch_bin:  # without the index: every ticket's row from the full list (slow, as before ORCH-521)
         _add_parts([t], _parts(_rows_of(_raw_list(root, orch_bin))))
-    return t
+    return _own_link_keys(root, t, in_text=True)
 
 
 def load_parked(root: Path, orch_bin: str | None) -> list[dict]:
@@ -2249,6 +2252,11 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "start_line": start_line(root) if with_settings else None,
     }
     add_warmth(root, tickets, state["runs"])
+    if (
+        with_settings
+    ):  # ORCH-3339: the live page only (never a snapshot): whole links in what the person reads
+        for k in ("tickets", "general", "chat", "ticket_chats", "needs"):
+            state[k] = _own_link_keys(root, state[k], in_text=True)
     state["rev"] = state_rev(state)
     return state
 
