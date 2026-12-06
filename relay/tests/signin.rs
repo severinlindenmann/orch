@@ -1636,7 +1636,7 @@ async fn parallel_wrong_passwords_stay_within_the_limit() {
     assert_eq!(stored, checked);
 }
 
-/// Review (ORCH-3033): an admin Reset signs the person out of every workspace: the check answers a higher
+/// Review (ORCH-3033): after an admin Reset the person is signed out of every workspace: the check answers a higher
 /// `gen` than the ticket the workspace holds.
 #[tokio::test]
 async fn check_after_a_reset_answers_a_higher_gen() {

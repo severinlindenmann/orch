@@ -26,7 +26,7 @@ Words (docs/wording.md, plan Q4): "Sign in with <relay name>", "People", "authen
 | POST | `/v1/signin/flows` | `{state, nonce, code_challenge, code_challenge_method: "S256", return_to}`; `state`, `nonce`: 22–128 of `[A-Za-z0-9_-]`; `code_challenge`: 43 of base64url | `201 {flow: "sf_…", url: "<public origin>/signin/sf_…", expires}` (10 min). `422 invalid` bad field; `409 no_address` origin not allowed (message names the admin page field); `429 rate_limited` |
 | POST | `/v1/signin/exchange` | `{code, code_verifier}` | `200 {ticket: "<JSON text>", sig: "<base64url Ed25519 over the ticket bytes>", key: "<base64url public key>"}`. Any problem (unknown, used, expired, other workspace, wrong verifier): `400 invalid_grant`, and the code is spent |
 | GET | `/v1/signin/key` | – | `{alg: "ed25519", public_key}` |
-| POST | `/v1/signin/check` | `{people: ["rp_…", …]}` (1–50) | `200 {people: {"rp_…": {name, right, gen} \| null}}` (`null`: removed, or no right on this workspace). The workspace ends a relay session whose ticket `gen` is lower than the answer's `gen` (a Reset signs the person out everywhere) |
+| POST | `/v1/signin/check` | `{people: ["rp_…", …]}` (1–50) | `200 {people: {"rp_…": {name, right, gen} \| null}}` (`null`: removed, or no right on this workspace). The workspace ends a relay session whose ticket `gen` is lower than the answer's `gen` (after a Reset the person is signed out everywhere) |
 
 Ticket (the signed text, compact JSON, keys in this order):
 `{"v":1,"iss":"<public origin>","aud":"ws_…","sub":"rp_…","name":"Anna","right":"owner"|"member","nonce":"…","iat":<unix>,"exp":<iat+60>,"amr":["pwd","otp"],"gen":<n>}`

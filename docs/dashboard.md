@@ -68,7 +68,7 @@ comes back to the dashboard signed in as themselves.
 
 - **Turn it on:** `orch relay signin on` in your own terminal (`off` turns it off and those people are signed out,
   `status` says how it is). Off by default. While it is on, the login screen shows only "Sign in with <relay>": no
-  password door (every password sign-in and setup step is closed, and password sign-ins end when you turn it on),
+  password door (every password sign-in and setup step is closed, and password sessions end when you turn it on),
   and when the relay cannot be reached the screen says so in one line instead of offering another door.
 - **What your relay admin sets** on the relay admin page: the **People** (name, which workspaces, owner or member)
   and this workspace's **Dashboard address** (the https address people open; this computer's own address always
@@ -78,13 +78,13 @@ comes back to the dashboard signed in as themselves.
 - On use, the dashboard asks the relay about the person at most every 10 minutes: a person removed on the relay, or
   their right taken away, or reset by the admin (Reset), is signed out. While the relay cannot be reached, a sign-in keeps working for at most 24
   hours after its last good check.
-- A relay name this workspace cannot show as it is (spaces at the ends, signs other than letters, digits and
+- A relay name this workspace cannot show as it is (spaces at the ends, characters other than letters, digits and
   `_ . @ -`) is refused: the relay admin renames the person.
 - A relay name that is already a password person here, or one of the owner's names at this computer, can sign in
   only with the relay right owner.
 - The relay's sign-in key is pinned on the first sign-in (in the key folder, `relay-signin.json`); another key is
   refused until you connect the relay again (`orch relay connect`). Connecting turns Sign in with the relay off and
-  signs those people out; you turn it on again with `orch relay signin on`. Started sign-in attempts (10 minutes, at most 100) are in
+  ends those people's sessions; you turn it on again with `orch relay signin on`. Started sign-in attempts (10 minutes, at most 100) are in
   `relay-signin-flows.json`; nothing secret of them is logged.
 
 **Log in with a login token** (the login screen, until people get their own password in Login 2): a browser that is

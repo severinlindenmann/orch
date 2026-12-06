@@ -343,7 +343,7 @@ def test_a_reset_at_the_relay_ends_the_session(tws):
     fake(tws).people["rp_anna1"]["gen"] = 1  # the admin pressed Reset
     assert dashlogin.session(tws, s["cookie"], s["page"]) is None
     assert dashlogin.list_sessions(tws) == []
-    assert _sign_in(tws)["gen"] == 1  # signing in again takes the new gen
+    assert _sign_in(tws)["gen"] == 1  # a new sign-in takes the new gen
 
 
 def test_a_check_answer_without_gen_counts_as_no_answer(tws):

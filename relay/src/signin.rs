@@ -80,8 +80,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     // The address the relay may send people back to (admin "Dashboard address"), and the person a phone belongs to.
     let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_url TEXT", []);
     let _ = c.execute("ALTER TABLE phones ADD COLUMN person_id TEXT", []);
-    // The person's generation: raised by every admin Reset, carried in the ticket and the check, so a Reset signs
-    // the person out of every workspace.
+    // The person's generation: raised by every admin Reset, carried in the ticket and the check, so after a Reset
+    // the person is signed out of every workspace.
     let _ = c.execute(
         "ALTER TABLE people ADD COLUMN gen INTEGER NOT NULL DEFAULT 0",
         [],
