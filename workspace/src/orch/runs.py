@@ -871,6 +871,19 @@ def claim(
     return rec
 
 
+def _relink_skills(root: Path) -> list[str]:
+    """Every skill that is on reaches the helper about to start: a skill the person added to .agents/skills
+    since the last `orch init` gets its link in the agent's own skills folder (ORCH-3309).
+    Never stops a start."""
+    from orch import skills
+
+    try:
+        skills.apply_agent_files(root)
+    except (Refused, OSError) as e:
+        return [f"Some skills could not be linked for the helper: {e}"]
+    return []
+
+
 def claim_routed(root: Path, tid: str, by: str, agent: str, mode: str, **kw) -> tuple[dict, list[str]]:
     """claim() after deciding where the agent works (worktrees.route): (record, notes for the person). The
     decision, the copy and the claim happen under ONE workspace lock (worktrees.start_lock), so two starts
@@ -891,6 +904,8 @@ def claim_routed(root: Path, tid: str, by: str, agent: str, mode: str, **kw) -> 
         except Exception:  # noqa: BLE001 - copies are an extra; a start never fails because of them
             folder, notes, after = root, [], []
         rec = claim(root, tid, by, agent, mode, folder=folder, **kw)
+    if Path(folder) == Path(root):  # a copy gets its links in its own step; here the workspace's are renewed
+        after = [*after, lambda: _relink_skills(root)]
     for step in after:  # the slow steps (harness files, setup command) run without the workspace lock
         try:
             notes = notes + step()

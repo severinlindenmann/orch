@@ -103,7 +103,11 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
             stack TEXT NOT NULL, store TEXT NOT NULL, public INTEGER NOT NULL,
             health TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 0,
             code_dir TEXT NOT NULL, view_token_hash TEXT, expires_at TEXT,
-            created_at TEXT NOT NULL, updated_at TEXT NOT NULL);",
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS app_domains(
+            app TEXT PRIMARY KEY, host TEXT NOT NULL, workspace TEXT NOT NULL,
+            added_at TEXT NOT NULL, verified_at TEXT, checked_at TEXT, problem TEXT);
+         CREATE INDEX IF NOT EXISTS app_domains_host ON app_domains(host);",
     )?;
     // Older databases: add the profile columns (ignore "duplicate column"). Existing rows count as written by the workspace.
     for col in [
@@ -452,9 +456,98 @@ pub fn put_app(c: &Connection, a: &AppRow, now: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Deletes the app and the domain it had (ORCH-3268).
 pub fn delete_app(c: &Connection, name: &str) -> rusqlite::Result<()> {
     c.execute("DELETE FROM apps WHERE name=?1", [name])?;
+    delete_domain_of(c, name)?;
     Ok(())
+}
+
+// ---- own domain per app (ORCH-3268, see domains.rs)
+
+/// One app's own domain. `workspace` is the one that set it: the name is served only while that workspace
+/// still owns the app. Several apps may wait for one name; at most one of them is ever verified.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DomainRow {
+    pub app: String,
+    pub host: String,
+    pub workspace: String,
+    pub added_at: String,
+    /// When the workspace's proof and the name's DNS were first seen; from then on the name is served.
+    pub verified_at: Option<String>,
+    /// The last DNS check and what was wrong then (None = all good).
+    pub checked_at: Option<String>,
+    pub problem: Option<String>,
+}
+
+const DOMAIN_COLS: &str = "app,host,workspace,added_at,verified_at,checked_at,problem";
+
+fn domain_from(r: &Row) -> rusqlite::Result<DomainRow> {
+    Ok(DomainRow {
+        app: r.get(0)?,
+        host: r.get(1)?,
+        workspace: r.get(2)?,
+        added_at: r.get(3)?,
+        verified_at: r.get(4)?,
+        checked_at: r.get(5)?,
+        problem: r.get(6)?,
+    })
+}
+
+/// The row for a host name: the verified one when there is one, else one that waits.
+pub fn get_domain(c: &Connection, host: &str) -> rusqlite::Result<Option<DomainRow>> {
+    c.query_row(
+        &format!(
+            "SELECT {DOMAIN_COLS} FROM app_domains WHERE host=?1 ORDER BY verified_at IS NULL, app LIMIT 1"
+        ),
+        [host],
+        domain_from,
+    )
+    .optional()
+}
+
+pub fn domain_of(c: &Connection, app: &str) -> rusqlite::Result<Option<DomainRow>> {
+    c.query_row(
+        &format!("SELECT {DOMAIN_COLS} FROM app_domains WHERE app=?1"),
+        [app],
+        domain_from,
+    )
+    .optional()
+}
+
+/// A new, unverified domain for the app, in place of the one it had.
+pub fn put_domain(
+    c: &Connection,
+    host: &str,
+    app: &str,
+    workspace: &str,
+    now: &str,
+) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT OR REPLACE INTO app_domains(app,host,workspace,added_at) VALUES(?1,?2,?3,?4)",
+        params![app, host, workspace, now],
+    )?;
+    Ok(())
+}
+
+/// Stores a DNS check, only while the row is still the one that was checked (same app, host and workspace).
+/// `good` sets `verified_at` once; a bad check keeps it.
+pub fn set_domain_check(
+    c: &Connection,
+    d: &DomainRow,
+    now: &str,
+    problem: Option<&str>,
+) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE app_domains SET checked_at=?4, problem=?5,
+           verified_at=CASE WHEN ?5 IS NULL THEN COALESCE(verified_at,?4) ELSE verified_at END
+         WHERE app=?1 AND host=?2 AND workspace=?3",
+        params![d.app, d.host, d.workspace, now, problem],
+    )
+}
+
+pub fn delete_domain_of(c: &Connection, app: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM app_domains WHERE app=?1", [app])
 }
 
 pub fn list_apps(

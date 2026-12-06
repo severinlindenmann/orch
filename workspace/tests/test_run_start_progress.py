@@ -390,6 +390,18 @@ def test_the_wrapper_stops_at_a_login(proj, run, monkeypatch):
     assert [k for _, k in sent] == ["Enter"]
 
 
+def test_api_key_choice_is_explained_and_never_answered(proj, run, monkeypatch):
+    tid, sent = _screens(proj, run, monkeypatch, ["Do you want to use this API key?\n  Yes\n  No"])
+    monkeypatch.setattr(runs_live, "time", _OwnClock(lambda s: None))
+    rec = runs.read(proj, tid)
+    assert runs_live.watch_start(proj, tid, rec["run"], "claude", _Proc()) == []
+    live = runs.read(proj, tid)["live"]
+    assert live["state"] == "attention"
+    assert live["why"].startswith("Claude asks whether to use your API key.")
+    assert "orch run attach" in live["why"]
+    assert sent == []
+
+
 # ---------------------------------------------------------------- a never-pasted prompt
 
 
