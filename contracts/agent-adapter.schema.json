@@ -51,6 +51,7 @@
       "properties": {
         "provider": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$", "description": "Whose sign-in the tool runs on (e.g. a subscription of this provider). Add-ons asked before a start (before-start.schema.json `providers`) use it to tell which account a start spends." },
         "label": { "type": "string", "minLength": 1, "maxLength": 32, "description": "Shown to people. \"{name}\" = the user's entry name." },
+        "run_env": { "type": "object", "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "additionalProperties": { "type": "string" }, "description": "Plain settings for every helper process of this tool (one-step and live, subscription, key or gateway start), e.g. to switch off a question that would stop a session with nobody at the screen." },
         "api_key": {
           "type": "object", "additionalProperties": false,
           "description": "How a start on an API key hands the key to this tool's process only (workspace/src/orch/keystart.py). Exactly one of fd_env (a pipe; this variable holds its number) or env (this variable of the tool's process). Never a key value.",
