@@ -2732,6 +2732,7 @@ def wrap(
         tickets.run_started(root, tid, run, name)
     env = {
         **_agent_environ(root),
+        **adapters.run_env(name, root),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,
         "ORCH_AGENT": name,
@@ -2891,6 +2892,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         tickets.run_started(root, tid, run, name)
     env = {
         **_agent_environ(root),
+        **adapters.run_env(name, root),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,
         "ORCH_AGENT": name,

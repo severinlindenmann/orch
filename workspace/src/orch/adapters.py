@@ -579,6 +579,13 @@ def live_collector(name: str, root: Path | None = None):
     return importlib.import_module(module) if module else None
 
 
+def run_env(name: str, root: Path | None = None) -> dict:
+    """Plain settings for every helper process of this tool (its adapter's `run_env`). Claude: no "This
+    session belongs to another account" question when Usage moved the subscription under a running or resumed
+    session, which would stop it with nobody at the screen (ORCH-3267)."""
+    return dict(load(name, root).get("run_env") or {})
+
+
 def hooks_doc(name: str, run_id: str, root: Path | None = None) -> dict | None:
     """The tool's hook settings for one live run (for .orch/run/hooks-<run>.json)."""
     hooks = load(name, root).get("hooks")

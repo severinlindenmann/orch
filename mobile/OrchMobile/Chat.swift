@@ -155,11 +155,12 @@ enum ChatBuilder {
 
     // MARK: Ticket chat
 
-    static func ticketItems(_ ws: String, _ ticketId: String, _ d: ChatData) -> [ChatItem] {
+    /// `messages`: this ticket's messages when the caller sorted them already (the rooms list), else every message is read.
+    static func ticketItems(_ ws: String, _ ticketId: String, _ d: ChatData, messages: [PhoneMessage]? = nil, ticket: Ticket?? = nil) -> [ChatItem] {
         var out: [ChatItem] = []
-        let t = d.tickets.first { $0.workspace == ws && $0.ticket == ticketId }
+        let t = ticket ?? d.tickets.first { $0.workspace == ws && $0.ticket == ticketId }
         var seenText = Set<String>()
-        for m in d.messages where m.workspaceId == ws && m.message.ticket == ticketId {
+        for m in messages ?? d.messages where m.workspaceId == ws && m.message.ticket == ticketId {
             guard !(m.message.body.isSilentResult) else { continue }
             let msg = m.message
             seenText.insert(msg.body.text)
@@ -181,11 +182,17 @@ enum ChatBuilder {
     // MARK: Chats list
 
     static func rooms(_ d: ChatData, read: ReadState) -> [RoomRow] {
-        d.workspaces.map { w in
+        // Each ticket's messages sorted out once (ORCH-3276): one scan of every message per ticket froze the phone.
+        var byTicket: [String: [PhoneMessage]] = [:]
+        for m in d.messages { if let t = m.message.ticket { byTicket[m.workspaceId + "|" + t, default: []].append(m) } }
+        var firstTicket: [String: Ticket] = [:]
+        for t in d.tickets { if let id = t.ticket, firstTicket[t.workspace + "|" + id] == nil { firstTicket[t.workspace + "|" + id] = t } }
+        return d.workspaces.map { w in
             let items = workspaceItems(w.id, d)
             let open = d.questions.filter { $0.message.from == w.id && d.isOpen($0) }
             let tickets = d.tickets.filter { $0.workspace == w.id && $0.ticket != nil }.map { t -> TicketRow in
-                let tItems = ticketItems(w.id, t.ticket!, d)
+                let key = w.id + "|" + t.ticket!
+                let tItems = ticketItems(w.id, t.ticket!, d, messages: byTicket[key] ?? [], ticket: .some(firstTicket[key]))
                 return TicketRow(ticket: t, unread: read.unread(ReadState.ticketKey(w.id, t.ticket!), in: tItems))
             }
             let line: String, at: String?
