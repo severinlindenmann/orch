@@ -23,9 +23,15 @@ from its 30-second look); core never reads an add-on's own files. Schema `orch.b
 
     {"schema": "orch.budget/1", "at": "<UTC ISO>", "accounts": [
         {"week_used": 40.0, "week_cap": 100.0, "week_resets_at": "<UTC ISO>",
-         "short_used": 12.0, "short_cap": 100.0}]}
+         "short_used": 12.0, "short_cap": 100.0, "short_resets_at": "<UTC ISO>"}]}
 
+`short_resets_at` is optional (ORCH-2878). A window whose reset time has passed has room again until the next
+reading says otherwise, so starts resume by themselves at the reset even when the numbers lag.
 A file older than BUDGET_FRESH_SECONDS counts as unknown. Every start is a line in the ticket's history.
+
+While every account is at its weekly or 5-hour limit, no helper starts by itself at all (budget_hold,
+runs_live._held): starts wait in line and go by themselves after the first reset. A person's own start is not
+held (R8.6). The Usage add-on says it once on the dashboard and the phone (its all-at-limit card).
 """
 
 from __future__ import annotations
@@ -108,18 +114,22 @@ def pace(accounts: list[dict], now: float) -> dict | None:
         cap = _num(a.get("week_cap"))
         cap = 100.0 if cap is None or cap <= 0 else min(cap, 100.0)
         reset = _ts(a.get("week_resets_at"))
+        week_over = reset is not None and reset <= now  # the week reset already: room again (ORCH-2878)
         share = 1.0 if reset is None else min(1.0, max(0.0, (reset - now) / 3600.0 / WEEK_HOURS))
         left += max(0.0, cap - used)
         want += cap * share
         cap_sum += cap
         used_sum += min(used, cap)
         s_used, s_cap = _num(a.get("short_used")), _num(a.get("short_cap"))
+        s_reset = _ts(a.get("short_resets_at"))
+        if s_used is not None and s_reset is not None and s_reset <= now:
+            s_used = 0.0  # the 5-hour window reset already
         s_full = False
         if s_used is not None:
             s_cap = 100.0 if s_cap is None or s_cap <= 0 else s_cap
             s_full = s_used >= s_cap
             short_full += s_full
-        blocked += s_full or used >= cap  # this account cannot take a helper now
+        blocked += s_full or (used >= cap and not week_over)  # this account cannot take a helper now
     if not cap_sum:
         return None
     if left <= 0:
@@ -135,6 +145,40 @@ def pace(accounts: list[dict], now: float) -> dict | None:
         # every account at one of its limits (one at its week, another at its 5 hours): none can run a helper
         "none_free": blocked == len(accounts),
     }
+
+
+def free_at(accounts: list[dict], now: float) -> float | None:
+    """When the first account has room again (its blocking windows all reset), or None when unknown."""
+    best = None
+    for a in accounts:
+        used, cap = _num(a.get("week_used")) or 0.0, _num(a.get("week_cap"))
+        cap = 100.0 if cap is None or cap <= 0 else min(cap, 100.0)
+        s_used, s_cap = _num(a.get("short_used")), _num(a.get("short_cap"))
+        s_cap = 100.0 if s_cap is None or s_cap <= 0 else s_cap
+        at = []
+        if used >= cap:
+            at.append(_ts(a.get("week_resets_at")))
+        if s_used is not None and s_used >= s_cap:
+            at.append(_ts(a.get("short_resets_at")))
+        if not at or None in at:
+            continue
+        t = max(at)  # type: ignore[type-var]
+        if t > now and (best is None or t < best):
+            best = t
+    return best
+
+
+def budget_hold(root: Path, now: float | None = None) -> str | None:
+    """ORCH-2878: why no helper may start by itself now because every account is at its weekly or 5-hour limit
+    (plain words, with the first reset when known), else None. Unknown budget never holds."""
+    now = time.time() if now is None else now
+    accounts = budget_accounts(root, now)
+    p = pace(accounts, now)
+    if p is None or not p["none_free"]:
+        return None
+    when = free_at(accounts, now)
+    tail = f" until {datetime.fromtimestamp(when).astimezone().strftime('%a %H:%M')}" if when else ""
+    return f"every account is at its weekly or 5-hour limit{tail}"
 
 
 # ---------------------------------------------------------------- load

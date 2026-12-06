@@ -59,6 +59,12 @@ extension AppModel {
 
     /// One pull of `/v1/feed` from the cursor (§12.2). false = this relay has no feed (404): use the older list.
     private func loadFeed() async -> Bool {
+        flushLive()   // live items still waiting go first, so the pull goes on from their cursor
+        // Live items that come during the pull wait for its end and then go on top, without those the pull already had
+        // (applied again they could undo a newer ticket snapshot, and their cursor would move back).
+        var pulled = Set<String>()
+        feedPulling = true
+        defer { feedPulling = false; flushLive(skipping: pulled) }
         var fold = v2, cursor = feedCursor, pages = 0
         while pages < 10 {
             let page: PhoneItemsPage
@@ -67,7 +73,10 @@ extension AppModel {
             catch RelayError.api(422, _, _) where cursor != nil { cursor = nil; fold = V2Fold(); continue }   // a cursor of another relay: read it again
             catch { if feedState == nil { return false } else { break } }   // not known yet: ask again with the next refresh
             feedState = true
-            for item in page.items { if let m = V2Message(item) { fold.apply(m) } }
+            for item in page.items {
+                if let id = item.message["id"]?.string { pulled.insert(id) }
+                if let m = V2Message(item) { fold.apply(m) }
+            }
             if let n = page.next { cursor = n }
             pages += 1
             if page.more != true { break }
@@ -99,21 +108,49 @@ extension AppModel {
                 try? await Task.sleep(for: .seconds(10)); failures += 1; continue   // the first pull decides
             }
             do {
+                flushLive()
                 let stream = try await relayClient.feedLive(after: feedCursor)
                 for try await item in stream {
                     failures = 0
-                    var fold = v2
-                    if let m = V2Message(item) { fold.apply(m) }
-                    if let c = item.cursor { feedCursor = c }
-                    settle(fold)
-                    if Task.isCancelled { return }
+                    queueLive(item)
+                    if Task.isCancelled { flushLive(); return }
                 }
+                flushLive()
                 failures += 1
-            } catch RelayError.unauthorized { return }
-            catch RelayError.api(let status, _, _) where status == 404 || status == 429 { return }
-            catch { failures += 1 }
+            } catch RelayError.unauthorized { flushLive(); return }
+            catch RelayError.api(let status, _, _) where status == 404 || status == 429 { flushLive(); return }
+            catch { flushLive(); failures += 1 }
             try? await Task.sleep(for: .seconds(2 << min(failures, 4)))
         }
+    }
+
+    /// A live item waits up to `liveBatchDelay` for the ones after it; a long burst is shown every 100 items. Copying and
+    /// comparing the whole fold for every single item froze the phone with many workspaces (ORCH-3276).
+    func queueLive(_ item: PhoneItem) {
+        livePending.append(item)
+        if livePending.count >= 100 || liveBatchDelay == .zero { flushLive(); return }
+        guard liveFlushTask == nil else { return }
+        liveFlushTask = Task { [weak self, delay = liveBatchDelay] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.flushLive()
+        }
+    }
+
+    /// Shows the waiting live items at once: one fold, one cursor, one redraw. `skipping`: ids a pull just applied.
+    func flushLive(skipping: Set<String> = []) {
+        guard !feedPulling else { return }   // the pull's end shows them
+        liveFlushTask?.cancel(); liveFlushTask = nil
+        guard !livePending.isEmpty else { return }
+        let items = livePending
+        livePending = []
+        var fold = v2
+        for item in items {
+            if let id = item.message["id"]?.string, skipping.contains(id) { continue }
+            if let m = V2Message(item) { fold.apply(m) }
+            if let c = item.cursor { feedCursor = c }
+        }
+        settle(fold)
     }
 
     /// One write of this phone: signed to the feed route on a relay with the feed, else the older route.
@@ -135,7 +172,12 @@ extension AppModel {
     private func applyReadMarks() {
         var r = readState
         for (chat, mark) in v2.reads {
-            guard let t = mark.ticket, (v2ReadApplied[chat] ?? -1) < mark.upTo else { continue }
+            guard (v2ReadApplied[chat] ?? -1) < mark.upTo else { continue }
+            guard let t = mark.ticket else {
+                r.markSequenceRead(ReadState.generalKey(mark.workspace), upTo: mark.upTo)
+                v2ReadApplied[chat] = mark.upTo
+                continue
+            }
             v2ReadApplied[chat] = mark.upTo
             guard let at = Self.readUpTo(lines: self.ticket(mark.workspace, t)?.view?.historyTail ?? [], upTo: mark.upTo, markAt: mark.at) else { continue }
             r.markRead(ReadState.ticketKey(mark.workspace, t), upTo: at)
@@ -163,14 +205,26 @@ extension AppModel {
 
     /// Read here = read on the computer: the number of chat lines of the ticket this phone has seen. Sent once per new
     /// mark, only when the relay stores v2 for this phone; the workspace never moves its mark back or past its last line.
-    func sendReadMark(workspace: String, ticket: String) {
-        guard readsV2 || feedOn == true, let phone = phoneId, let t = self.ticket(workspace, ticket) else { return }
-        let lines = (t.view?.historyTail ?? []).filter(\.chat).count
-        let key = ReadState.ticketKey(workspace, ticket)
+    func sendReadMark(workspace: String, ticket: String?) {
+        guard readsV2 || feedOn == true, let phone = phoneId else { return }
+        let t = ticket.flatMap { self.ticket(workspace, $0) }
+        let lines: Int
+        let key: String
+        if let ticket {
+            guard let t else { return }
+            lines = (t.view?.historyTail ?? []).filter(\.chat).count
+            key = ReadState.ticketKey(workspace, ticket)
+        } else {
+            let visible = Set(conversationItems(.general(workspace: workspace)).map(\.id))
+            lines = v2.notes.values.filter {
+                visible.contains($0.id) && $0.from == workspace && $0.chat == V2.generalChat(workspace)
+            }.compactMap(\.seq).max() ?? 0
+            key = ReadState.generalKey(workspace)
+        }
         guard lines > 0, lines > (v2ReadSent[key] ?? 0) else { return }
         v2ReadSent[key] = lines
         UserDefaults.standard.set(v2ReadSent, forKey: "v2ReadSent")
-        let msg = V2Build.read(workspace: workspace, ticket: ticket, key: t.key, upTo: lines, phone: phone)
+        let msg = V2Build.read(workspace: workspace, ticket: ticket, key: t?.key, upTo: lines, phone: phone)
         Task { [weak self] in
             do { try await self?.sendDevice(msg) }
             catch {

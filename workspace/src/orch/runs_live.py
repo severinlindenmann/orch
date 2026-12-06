@@ -522,6 +522,12 @@ def _held(root: Path, by: str = "agent:tend") -> str | None:
     limit = limitstop.held_words(root)  # ORCH-179: it would only stop on the limit again
     if limit:
         return limit
+    from orch import dispatcher
+
+    with contextlib.suppress(Exception):  # ORCH-2878: every account full: wait for the first reset
+        limit = dispatcher.budget_hold(root)
+    if limit:
+        return limit
     return "other helpers are just starting" if _too_soon(root) else None
 
 
