@@ -761,7 +761,7 @@ _SPACED_VALUES = (
 #   picture (_photo_verdict: its bytes and metadata are scanned, the compressed picture data is not);
 # - a card PNG goes without its extra chunks (_plain_png): only what PNG_CHUNKS lets through is scanned; its
 #   colour profile goes too, so a wide-colour picture may look a little duller on the phone (an animated PNG
-#   is not sent); a JPEG holding an archive signature anywhere is never a photo (_photo_verdict);
+#   is not sent); a JPEG with the start bytes of an archive anywhere in it is never a photo (_photo_verdict);
 # - a PNG's proven Huffman-coded pixel bytes (pngpixels) skip the label rules (key=value, spaced and flag
 #   values; they match there by chance, #1022): a Huffman table chosen on purpose so the coded bytes spell a
 #   label and value gets through (an encoding, like base64); token patterns and stored values still apply;
