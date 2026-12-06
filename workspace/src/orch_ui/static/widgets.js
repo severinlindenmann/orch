@@ -954,50 +954,32 @@ UI.attentionTiles=(groups,o)=>{o=o||{};const SAY={quick:'Each one can be taken b
  if(due)wrap.append(el('p','attn-tile-line attn-due attn-due-line phone-only',due.name+': '+due.deadline));
  return wrap};
 })();
-/* Login door and profile picker (ORCH-1035). UI.doorLogin({onLogin, commands, error, notice}) is the full-page login card
-   ("Welcome", one token field, Log in) plus the way in for someone without a token (ORCH-1851): ask the person who
-   sent the address for a private sign-in link or a token, and how to use each. commands: [{command, text}] for the
-   person who runs the workspace, shown last and small. notice: a line above the card (a sign-in link that no longer
-   works). onLogin(token) returns a promise of an error line or null. UI.profilePicker(
-   {people, current, onPick, onAdd, onLogout}) is the full-page "Who is using orch?" picker; onPick(name) and
-   onAdd(name) return a promise of an error line or null. Both return the .door element (the caller adds it to the page
-   and removes it when done). Text only through textContent. */
+/* Sign-in card (ORCH-1035, ORCH-1851; login tokens and the profile choice retired, ORCH-3034). UI.doorLogin({commands,
+   notice}) is the full-page sign-in for a browser with no other door here (no password, no relay): open the sign-in
+   link you were sent in this browser, and whom to ask for one. commands: [{command, text}] for the person who runs the
+   workspace, shown last and small. notice: a line above (a sign-in link that no longer works, a retired bookmark).
+   Returns the .door element (the caller adds it to the page and removes it when done). Text only through
+   textContent. */
 (()=>{'use strict';const UI=window.UI=window.UI||{};
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
-const COLORS=['blue','green','violet','amber','teal','pink','indigo','orange','cyan','red','lime','slate'];
-UI.profileColor=name=>{let h=0;for(const c of String(name||''))h=(h*31+c.codePointAt(0))>>>0;return COLORS[h%COLORS.length]};
 UI.doorLogo=UI.doorLogo||'logo.svg';  // the page's orch mark (a mockup sets its own path)
 const mark=()=>{const m=el('img','door-mark');m.src=UI.doorLogo;m.alt='';return m};
 const shell=(title,text)=>{const g=el('div','door');g.setAttribute('role','dialog');g.setAttribute('aria-modal','true');
  const inner=el('div','door-inner'),h=el('h1','door-title',title);h.id='door-title-'+Math.random().toString(36).slice(2,8);g.setAttribute('aria-labelledby',h.id);
  inner.append(mark(),h);if(text)inner.append(el('p','door-text',text));g.append(inner);return [g,inner]};
-UI.doorLogin=o=>{o=o||{};const [g,inner]=shell('Welcome','Log in with your token.');
- const form=el('form','door-card'),field=el('div','field'),label=el('label','',  'Token'),inp=el('input','input');
- inp.type='password';inp.name='token';inp.autocomplete='current-password';inp.spellcheck=false;inp.id='door-token';label.htmlFor=inp.id;inp.required=true;
- const err=el('p','door-error');err.id='door-token-err';err.setAttribute('role','alert');err.hidden=!o.error;if(o.error){err.textContent=o.error;inp.setAttribute('aria-invalid','true');inp.setAttribute('aria-describedby',err.id)}
- const go=el('button','btn primary','Log in');go.type='submit';
- field.append(label,inp,err);form.append(field,go);
+UI.doorLogin=o=>{o=o||{};const [g,inner]=shell('Sign in','Open your sign-in link in this browser.');
  if(o.notice){const n=el('div','banner error door-notice',o.notice);n.setAttribute('role','alert');inner.append(n)}
- inner.append(form);
- const help=el('section','door-help'),ht=el('h2','door-help-title');ht.id=inp.id+'-help';help.setAttribute('aria-labelledby',ht.id);
- const again=()=>{ht.textContent='Need a new link or token?'};ht.textContent='No token yet?';if(o.error||o.notice)again();
- const ask=el('p');ask.append(el('strong','','Ask the person who sent you this address'),' for a private sign-in link or a token, just for you.');
- const steps=el('ol','door-steps');steps.append(el('li','','Sign-in link: open it in this browser.'),el('li','','Token: paste it above, then Log in.'));
- help.append(ht,ask,steps);
+ const help=el('section','door-help'),ht=el('h2','door-help-title',o.notice?'Need a new link?':'No sign-in link yet?');
+ ht.id='door-help-'+Math.random().toString(36).slice(2,8);help.setAttribute('aria-labelledby',ht.id);
+ const ask=el('p');ask.append(el('strong','','Ask the person who sent you this address'),' for a sign-in link, just for you. It works once; then this browser stays signed in.');
+ help.append(ht,ask);
  if(o.commands&&o.commands.length){const c=el('div','door-hint');c.append(el('p','','For the person who runs this workspace, in their terminal:'));
   o.commands.forEach(x=>{const p=el('p');p.append(el('code','',x.command),' '+x.text);c.append(p)});help.append(c)}
- inner.append(help);
- form.addEventListener('submit',async e=>{e.preventDefault();const v=inp.value.trim();if(!v){inp.focus();return}
-  go.disabled=true;go.setAttribute('aria-busy','true');go.textContent='Logging in…';
-  let why=null;try{why=o.onLogin?await o.onLogin(v):null}catch(_){why='That did not work. Try again.'}
-  go.disabled=false;go.removeAttribute('aria-busy');go.textContent='Log in';
-  if(why){err.textContent=why;err.hidden=false;inp.setAttribute('aria-invalid','true');inp.setAttribute('aria-describedby',err.id);again();inp.select()}});
- setTimeout(()=>inp.focus(),0);return g};
-/* Password door (ORCH-3035, look A of ORCH-3027). UI.doorPassword({title, onPassword, onCode, onRecovery, onToken,
+ inner.append(help);return g};
+/* Password door (ORCH-3035, look A of ORCH-3027). UI.doorPassword({title, onPassword, onCode, onRecovery,
    notice}) is the full-page sign-in on a network address: name + password, then the 6-digit code of the authenticator
    app, or one recovery code ("Lost your authenticator?"). onPassword(name, password) / onCode(code) /
-   onRecovery(code) return a promise of an error line or null; onToken (optional) shows "Log in with a token
-   instead". UI.doorSetup({title, text, name, nameFixed, onAccount, onCode, onDone, app}) sets up sign-in in steps: name +
+   onRecovery(code) return a promise of an error line or null. UI.doorSetup({title, text, name, nameFixed, onAccount, onCode, onDone, app}) sets up sign-in in steps: name +
    password, then the authenticator QR (OrchQR) with the key to type and the first code, then the ten recovery
    codes (Copy, Download, "I saved them"). onAccount(name, password) returns a promise of {otpauth, key} or an error
    line; onCode(code) of {recovery: [...]} or an error line; app: {otpauth, key} starts at the authenticator step
@@ -1032,13 +1014,12 @@ UI.doorPassword=o=>{o=o||{};const [g,inner]=shell(o.title||'Sign in',null);
   const why=o.onCode?await o.onCode(v):null;if(why){say(e2,why,cd);if(/name and password|too long/i.test(why))show(who,nm),say(e1,why)}return why});
  busyForm(rec,go3,'Sign in',async()=>{const v=rc.value.trim();if(!v){rc.focus();return null}
   const why=o.onRecovery?await o.onRecovery(v):null;if(why){say(e3,why,rc);if(/name and password|too long/i.test(why))show(who,nm),say(e1,why)}return why});
- if(o.onToken){const t=quiet('Log in with a token instead',()=>o.onToken());inner.append(t)}
  show(who,nm);return g};
-/* Relay door (ORCH-3033, look A of ORCH-3027 "a quiet card"). UI.doorRelay({name, title, onStart, onToken, notice}) is
+/* Relay door (ORCH-3033, look A of ORCH-3027 "a quiet card"). UI.doorRelay({name, title, onStart, notice}) is
    the full-page sign-in when people sign in with their account on the relay: one card, one line, the button "Sign in
    with <name>". onStart() returns a promise of an error line or null (it sends the browser to the relay); a relay
-   that cannot be reached shows a banner above the card and the button turns to "Try again". onToken (optional):
-   "Log in with a token instead". Returns the .door element. Text only through textContent. */
+   that cannot be reached shows a banner above the card and the button turns to "Try again". Returns the .door
+   element. Text only through textContent. */
 UI.doorRelay=o=>{o=o||{};const name=String(o.name||'the relay');const [g,inner]=shell(o.title||'Sign in',null);
  const down=el('div','banner error door-notice');down.setAttribute('role','alert');down.hidden=true;
  const downText=el('div','grow'),downHead=el('strong','',''),downLine=el('p','','');downText.append(downHead,downLine);down.append(downText);
@@ -1054,7 +1035,6 @@ UI.doorRelay=o=>{o=o||{};const name=String(o.name||'the relay');const [g,inner]=
  card.addEventListener('submit',async e=>{e.preventDefault();if(go.disabled)return;
   go.disabled=true;go.setAttribute('aria-busy','true');let why=null;try{why=o.onStart?await o.onStart():null}catch(_){why='That did not work. Try again.'}
   go.disabled=false;go.removeAttribute('aria-busy');if(why){fail(why);label('Try again')}});
- if(o.onToken){const t=quiet('Log in with a token instead',()=>o.onToken());inner.append(t)}
  setTimeout(()=>go.focus(),0);return g};
 UI.doorSetup=o=>{o=o||{};const [g,inner]=shell(o.title||'Set up your sign-in',o.text||'It takes two minutes. You need your phone with an authenticator app.');
  const bar=n=>{const b=el('div','progress-steps door-bar');b.setAttribute('role','img');b.setAttribute('aria-label','Step '+n+' of 3');for(let i=1;i<=3;i++){const s=el('span',i<=n?'done':'');b.append(s)}return b};
@@ -1084,22 +1064,5 @@ UI.doorSetup=o=>{o=o||{};const [g,inner]=shell(o.title||'Set up your sign-in',o.
   show(done,ok);return null});
  done.addEventListener('submit',e=>{e.preventDefault();if(o.onDone)o.onDone()});
  if(o.app)toApp(o.app);else show(acct,nm.value?pw:nm);
- return g};
-UI.profilePicker=o=>{o=o||{};const [g,inner]=shell('Who is using orch?',null);
- const list=el('ul','profiles'),err=el('p','door-error');err.setAttribute('role','alert');err.hidden=true;
- const fail=why=>{err.textContent=why||'';err.hidden=!why};
- const tile=(name,add)=>{const li=el('li'),b=el('button','profile'+(add?' add':''));b.type='button';
-  const face=el('span','profile-face',add?'+':(String(name).trim()[0]||'?').toUpperCase());face.setAttribute('aria-hidden','true');
-  if(!add){b.dataset.c=UI.profileColor(name);b.dataset.profile=name;if(name===o.current)b.setAttribute('aria-current','true')}
-  b.append(face,el('span','profile-name',add?'Add profile':name));li.append(b);return [li,b]};
- (o.people||[]).forEach(n=>{const [li,b]=tile(n,false);b.onclick=async()=>{fail(null);b.disabled=true;let why=null;try{why=o.onPick?await o.onPick(n):null}catch(_){why='That did not work. Try again.'}finally{b.disabled=false}fail(why)};list.append(li)});
- const addForm=el('form','profiles-add'),inp=el('input','input');inp.name='name';inp.maxLength=40;inp.setAttribute('aria-label','Name of the new profile');inp.placeholder='Name';
- const save=el('button','btn primary','Add');save.type='submit';addForm.append(inp,save);addForm.hidden=true;
- if(o.onAdd&&(o.people||[]).length<(o.max||20)){const [li,b]=tile('',true);b.onclick=()=>{addForm.hidden=false;inp.focus()};list.append(li)}
- addForm.addEventListener('submit',async e=>{e.preventDefault();const v=inp.value.trim();if(!v){inp.focus();return}save.disabled=true;let why=null;try{why=await o.onAdd(v)}catch(_){why='That did not work. Try again.'}finally{save.disabled=false}fail(why)});
- inner.append(list,addForm,err);
- if(!(o.people||[]).length){addForm.hidden=false;setTimeout(()=>inp.focus(),0)}
- if(o.onLogout){const out=el('button','btn ghost sm','Log out');out.type='button';out.onclick=()=>o.onLogout();inner.append(out)}
- setTimeout(()=>{const f=list.querySelector('[aria-current=true]');f&&f.focus()},0);  // only the current profile: a focused first tile looks picked
  return g};
 })();

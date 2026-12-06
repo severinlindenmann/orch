@@ -3,6 +3,7 @@ days,
 listed and signed out per device; `orch login` and `orch login --status` (one line per way in)."""
 
 import json
+import time
 
 import pytest
 
@@ -105,16 +106,19 @@ def test_a_restart_keeps_every_record(tws):
     assert again.can_act(h, 8420)
 
 
-def test_a_token_login_is_a_record_too_and_ends_with_its_token(tws):
-    token, entry = dashlogin.new_token(tws, "Anna")
-    s = dashlogin.login(tws, token, "Edge on Windows")
+def test_an_old_token_login_is_a_record_too_and_ends_with_its_token(tws, monkeypatch):
+    """ORCH-3034: no new token login, but one made before Login 4 stays listed until its token ends."""
+    from test_dashlogin import legacy_token_session
+
+    s = legacy_token_session(tws, "Anna", days_left=2)
     rows = dashlogin.list_sessions(tws)
-    assert [(r["door"], r["device"]) for r in rows] == [("token", "Edge on Windows")]
+    assert [(r["door"], r["device"], r["person"]) for r in rows] == [("token", "Edge on Windows", "Anna")]
     assert dashlogin.session(tws, s["cookie"], s["page"])
     assert (
         dashlogin.session(tws, s["cookie"], s["page"], door="link") is None
     )  # a token cookie is no link one
-    dashlogin.revoke_token(tws, entry["id"])
+    later = time.time() + 3 * 86400
+    monkeypatch.setattr(dashlogin.time, "time", lambda: later)
     assert dashlogin.list_sessions(tws) == []
 
 
