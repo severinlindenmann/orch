@@ -417,7 +417,16 @@ def _chat_put(data, args) -> str:
     return f"see it on the ticket: orch ticket show {key}" if key else "orch chat sorted"
 
 
+def _chat_daily(data, args) -> str:
+    """ORCH-3063: the card names its own next step (sorting on, the way back, or checking a guess)."""
+    card = data.get("card") if isinstance(data, dict) and "card" in data else data
+    if isinstance(card, dict) and card.get("next"):
+        return str(card["next"])
+    return "orch chat sorted"
+
+
 HINTS = {
+    "chat daily": _chat_daily,
     "chat sorted": _chat_sorted,
     "chat sort": _chat_sort,
     "chat guess": "orch chat sorted",

@@ -54,6 +54,7 @@ KEYS = (
     "workflow.reviewer_mode",
     "workflow.reviewer_look",
     "workflow.sort",
+    "workflow.sort_on",
     "workflow.release_merge",
     "workflow.decision_first",
     "workflow.prepare_on_save",
@@ -329,6 +330,7 @@ def _config(args, root: Path) -> None:
             "workflow.reviewer_mode": lambda: config.reviewer_mode(root),
             "workflow.reviewer_look": lambda: config.reviewer_look_on(root),
             "workflow.sort": lambda: config.sort_mode(root),
+            "workflow.sort_on": lambda: ",".join(config.sort_on(root)) or "none",
             "workflow.release_merge": lambda: config.release_merge_on(root),
             "workflow.decision_first": lambda: config.decision_first_on(root),
             "workflow.prepare_on_save": lambda: config.prepare_on_save_on(root),
@@ -499,6 +501,24 @@ def _config(args, root: Path) -> None:
             if value == "suggest"
             else "Saved: orch guesses no ticket for items; the program rules alone sort them.",
         )
+    elif args.sub == "set" and args.key == "workflow.sort_on":
+        # ORCH-3063: sure guesses go on the ticket by themselves for these sources. Only a person adds a
+        # source (it moves items); anyone may take one away (back to suggest only).
+        who = _actor(args)
+        want = config._parse_sort_on(args.value)
+        if set(want) - set(config.sort_on(root)) and not who.startswith("human:"):
+            raise Refused("Only a person turns sorting on: orch config set in their own terminal.")
+        value = config.set_sort_on(root, args.value, who)
+        if not value:
+            text = "Saved: suggest only. orch guesses where items belong and moves nothing."
+        else:
+            text = (
+                f"Saved: sure guesses for items from {' and '.join(value)} go on their ticket by themselves; "
+                "nothing starts a helper. Undo: orch config set workflow.sort_on none"
+            )
+            if config.sort_mode(root) != "suggest":
+                text += " It works once guessing is on: orch config set workflow.sort suggest"
+        _out(args, {"workflow.sort_on": value}, text)
     elif args.sub == "set" and args.key == "workflow.prepare_on_save":
         if args.value not in ("on", "off"):
             raise Refused("Choose on or off.")

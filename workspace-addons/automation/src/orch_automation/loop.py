@@ -944,8 +944,11 @@ class Scheduler:
     def sort_guesses(self) -> None:
         """ORCH-3059: once per inbox pass core guesses the ticket for a few items it could not place (`orch chat
         sort`). Suggest only: nothing moves and nothing starts. Off until a person turns workflow.sort on; core
-        keeps the daily caps, so a pass never spends more than they allow."""
+        keeps the daily caps, so a pass never spends more than they allow. Sure guesses for the sources a person
+        turned on (workflow.sort_on) go on their ticket inside core's pass, never with a helper start."""
         orchcli.call(self.root, "chat", "sort", "--max", str(SORT_PER_PASS), by=False)
+        # ORCH-3063: yesterday's daily card in Chat, once (core keeps the day it wrote; no model call)
+        orchcli.call(self.root, "chat", "daily", "--post", by=False)
 
     def _picked(self, mid: str, run: str | None = None, why: str | None = None) -> None:
         args = ["relay", "pickups", "--started", mid]

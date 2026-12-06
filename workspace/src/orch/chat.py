@@ -997,6 +997,7 @@ HELPER_COMMANDS = {
     ("chat", "day"): ("read", {"day"}, ()),
     ("chat", "id"): ("read", set(), ()),
     ("chat", "sorted"): ("read", {"words", "sender", "ticket", "source", "since", "limit"}, ()),  # a filter
+    ("chat", "daily"): ("read", {"day"}, ()),  # ORCH-3063: the card, shown (--post is not the helper's)
     ("needs", None): ("read", set(), ()),
     ("status", None): ("read", set(), ()),
     ("run", "claim"): ("run", {"ticket", "agent", "pid"}, ("ticket",)),

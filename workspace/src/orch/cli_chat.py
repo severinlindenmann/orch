@@ -1,6 +1,6 @@
-"""`orch chat status|days|day|say|sorted|sort|guess|put`: the Chat of this workspace.
+"""`orch chat status|days|day|say|sorted|sort|guess|put|daily`: the Chat of this workspace.
 
-Contracts: chat-groups.md section 1; local-files.md "Sorted" for sorted, sort, guess and put.
+Contracts: chat-groups.md section 1; local-files.md "Sorted" for sorted, sort, guess, put and daily.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from pathlib import Path
 from orch import (
     chat,
     history,
+    inbox_daily,
     inbox_place,
     inbox_sorted,
     inbox_suggest,
@@ -75,6 +76,11 @@ def add_parsers(sub, common) -> None:
     x = s.add_parser("put", parents=[common], help="put an item from orch chat sorted on a ticket")
     x.add_argument("id", help="the item's id (the last part of its line in orch chat sorted)")
     x.add_argument("ticket", help="the ticket's key or id")
+    x = s.add_parser(
+        "daily", parents=[common], help="the daily card: what came in, where it went, the guesses"
+    )
+    x.add_argument("--day", default="", metavar="YYYY-MM-DD", help="this day (default: today so far)")
+    x.add_argument("--post", action="store_true", help="write yesterday's card in Chat, once (automation)")
     _add_dm_parsers(s, common)
 
 
@@ -134,6 +140,22 @@ def dispatch(args, root: Path) -> bool:
             root, args.id, tickets.resolve_cli(root, args.ticket, json_output=args.json), how=how, by=who
         )
         _out(args, r, inbox_place.text(r))
+    elif args.sub == "daily":
+        # ORCH-3063: the daily card. --post writes yesterday's once in Chat (the automation's inbox pass)
+        if args.post:
+            if args.day:
+                raise Refused("--post writes yesterday's card; leave out --day.")
+            r = inbox_daily.post(root)
+            if r["posted"]:
+                text = f"Wrote the card for {r['day']} in Chat."
+            else:
+                text = f"No card for {r['day']}: {r['why']}."
+            _out(args, r, text)
+            return True
+        if args.day and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.day):
+            raise Refused(f"'{args.day}' is not a day. Use e.g. --day 2026-12-05.")
+        c = inbox_daily.card(root, args.day or chat.day_key(root))
+        _out(args, c, inbox_daily.text(c))
     elif args.sub == "make-ticket":
         # the phone path calls chat.make_ticket in this process with the relay-authenticated sender instead
         # (relay._apply_proposal_answer).
