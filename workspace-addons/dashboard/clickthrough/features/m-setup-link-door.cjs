@@ -68,7 +68,7 @@ module.exports = {
         await ctx.close();
       }
     }
-    // making a setup link signs no one out: the shared browser, signed in already, reloads with no door
+    // making a setup link logs no one out: the shared browser, logged in already, reloads with no door
     await open('#home');
     const me = page.waitForResponse(r => new URL(r.url()).pathname === '/session/me', { timeout: 15000 });
     await reload();
