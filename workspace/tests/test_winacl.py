@@ -46,6 +46,7 @@ BAD = {
 
 @pytest.fixture
 def win(monkeypatch, tmp_path):
+    monkeypatch.setattr(winacl, "token_elevated", lambda: False)
     calls = []
     state = {"dacl": FILE_OK, "attrs": 0, "err": None, "set_err": None, "owner": SID, "loose": set()}
 
@@ -201,12 +202,26 @@ def test_ensure_private_refuses_foreign_owner_or_unknown_owner(win, tmp_path):
     with pytest.raises(Refused, match="another account"):
         winacl.ensure_private(tmp_path)
     win["owner"] = "S-1-5-32-544"  # created by an administrator
-    with pytest.raises(Refused, match="another account"):
+    with pytest.raises(Refused, match="reopen the elevated terminal"):
         winacl.ensure_private(tmp_path)
     win["owner"] = OSError("boom")
     with pytest.raises(Refused, match="who owns"):
         winacl.ensure_private(tmp_path)
     assert not [c for c in win["calls"] if c[0] == "write"]
+
+
+def test_ensure_private_tightens_administrator_owner_only_when_elevated(win, tmp_path, monkeypatch):
+    win["dacl"] = INHERITED
+    win["owner"] = winacl.ADMINISTRATORS_SID
+    with pytest.raises(Refused, match="reopen the elevated terminal"):
+        winacl.ensure_private(tmp_path)
+    monkeypatch.setattr(winacl, "token_elevated", lambda: True)
+    winacl.ensure_private(tmp_path)
+    assert win["dacl"] == DIR_OK
+    win["dacl"] = INHERITED
+    win["owner"] = OTHER
+    with pytest.raises(Refused, match="another account"):
+        winacl.ensure_private(tmp_path)
 
 
 def test_ensure_private_never_tightens_a_junction(win, tmp_path):
