@@ -1056,3 +1056,27 @@ def test_a_with_entry_that_names_no_flag_list_is_refused(monkeypatch):
     table["edits"]["with"] = "full"  # missing
     with pytest.raises(ValueError, match="plain flag list"):
         adapters.permission_args("t", None, "edits")
+
+
+@pytest.mark.parametrize("suffix", [".cmd", ".CMD", ".bat", ".BAT"])
+@pytest.mark.parametrize("mode", ["oneshot", "live"])
+def test_windows_render_refuses_batch_launcher(monkeypatch, suffix, mode):
+    monkeypatch.setattr(adapters, "_is_windows", lambda: True)
+    monkeypatch.setattr(adapters, "find_binary", lambda binary: "C:/Tools/claude" + suffix)
+    with pytest.raises(Refused, match="native executable"):
+        adapters.render(
+            "claude",
+            "fresh",
+            mode,
+            {
+                "prompt": 'outside " & echo injected | more',
+                "new_session": NEW,
+                "orch_hooks_file": "hooks.json",
+            },
+        )
+
+
+def test_windows_direct_program_pins_native_executable(monkeypatch):
+    monkeypatch.setattr(adapters, "_is_windows", lambda: True)
+    monkeypatch.setattr(adapters, "find_binary", lambda binary: "C:/Tools/claude.exe")
+    assert adapters.direct_program("claude") == "C:/Tools/claude.exe"
