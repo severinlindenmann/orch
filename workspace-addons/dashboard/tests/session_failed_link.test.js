@@ -127,7 +127,7 @@ test('a refused sign-in link opens the login screen with a next step', async () 
   const opts = { full: true, early: true, login: true, shown: [] };
   const out = await run(403, 'This sign-in link was already used or has ended. Sign in again: run orch login in your own terminal, or click Open dashboard in the orch menu.', opts);
   assert.strictEqual(out.added.length, 0);  // no banner over empty boxes
-  assert.deepStrictEqual(opts.shown, ['This sign-in link was already used or has ended. Ask the person who sent it for a new link, or log in with a token.']);
+  assert.deepStrictEqual(opts.shown, ['This sign-in link was already used or has ended. Ask the person who sent it for a new one.']);
   await out.window.orchSignIn;
   await out.early;
   assert.ok(out.sent.some((s) => s.u === '/api/state'));

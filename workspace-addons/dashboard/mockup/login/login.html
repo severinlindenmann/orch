@@ -1,29 +1,19 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Log in · orch</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Sign in · orch</title>
 <link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/tokens.css"><link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/components.css"><link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/motion.css"><link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/widgets.css"><link rel="stylesheet" href="../../src/orch_dashboard/web/look-colors.css">
 <script src="../../../../workspace/src/orch_ui/static/widgets.js"></script></head>
 <body class="mk-login">
-<!-- The dashboard's login with a token and the profile picker (ORCH-1035). ?state=login (default) | wrong | link | picker | switch.
-     Same builders as the product (UI.doorLogin, UI.profilePicker in the master widgets.js). -->
+<!-- The dashboard's sign-in card for a workspace with no password or relay sign-in (ORCH-1851; login tokens and the
+     profile choice retired, ORCH-3034). ?state=login (default) | link | bookmark.
+     Same builder as the product (UI.doorLogin in the master widgets.js). -->
 <script>
 UI.doorLogo = '../../src/orch_dashboard/web/logo.svg';
-const people = ['Severin', 'Anna', 'Marco'];
 const state = new URLSearchParams(location.search).get('state') || 'login';
-let door;
-const WRONG = 'This token does not work: it may have ended or been turned off. Ask the person who gave it to you for a new one.';
-const LINK = 'This sign-in link was already used or has ended. Ask the person who sent it for a new link, or log in with a token.';
+const LINK = 'This sign-in link was already used or has ended. Ask the person who sent it for a new one.';
+const BOOKMARK = 'This sign-in bookmark no longer works. Ask the person who runs this workspace for a sign-in link, then bookmark the dashboard itself.';
 const commands = [
   {command: 'orch login --status', text: 'says how people sign in here (a sign-in link comes from Settings > Sign-in).'},
-  {command: 'orch dashboard token new', text: 'makes a token (works for 30 days).'},
 ];
-const show = g => { if (door) door.remove(); door = g; document.body.append(g); };
-const login = (err, notice) => show(UI.doorLogin({commands, error: err, notice,
-  onLogin: async t => t.startsWith('odt_') ? (picker(null), null) : WRONG}));
-const picker = current => show(UI.profilePicker({people, current,
-  onPick: async n => { door.remove(); document.body.textContent = 'You: ' + n + ' (the dashboard opens here).'; return null; },
-  onAdd: async n => { people.push(n); picker(n); return null; }, onLogout: () => login(null)}));
-if (state === 'picker') picker(null);
-else if (state === 'switch') picker('Anna');
-else login(state === 'wrong' ? WRONG : null, state === 'link' ? LINK : null);
+document.body.append(UI.doorLogin({commands, notice: state === 'link' ? LINK : state === 'bookmark' ? BOOKMARK : null}));
 </script>
 </body></html>

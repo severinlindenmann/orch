@@ -185,13 +185,15 @@ def test_launch_url_on_a_test_install(tws):
 
 
 def test_launch_url_refused_under_an_agent_outside_the_test_folder(tws, tmp_path, monkeypatch):
-    """Owner rule (16 Nov): a person signs in from any computer, so a person may print a sign-in link on any
-    install (a headless server). An agent never may: it must not sign in as the person."""
+    """The printed link is the test harnesses' hook (ORCH-3034); an agent never gets one: it must not sign in
+    as the person. A normal install says the printed link was retired."""
     monkeypatch.setenv("ORCH_AGENT", "claude")
-    for kind in ("dev", "normal"):
-        monkeypatch.setattr(home_mod, "install_kind", lambda k=kind: k)
-        with pytest.raises(Refused, match="Only a person"):
-            pagelaunch.printable_launch_url(tws, "dashboard", "http://127.0.0.1:1")
+    monkeypatch.setattr(home_mod, "install_kind", lambda: "dev")
+    with pytest.raises(Refused, match="Only a person"):
+        pagelaunch.printable_launch_url(tws, "dashboard", "http://127.0.0.1:1")
+    monkeypatch.setattr(home_mod, "install_kind", lambda: "normal")
+    with pytest.raises(Refused, match="were retired"):
+        pagelaunch.printable_launch_url(tws, "dashboard", "http://127.0.0.1:1")
     monkeypatch.setattr(home_mod, "install_kind", lambda: "test")
     other = tws.parents[1] / "real-ws"  # next to the test home, inside the same account folder
     other.mkdir()
@@ -201,12 +203,22 @@ def test_launch_url_refused_under_an_agent_outside_the_test_folder(tws, tmp_path
         pagelaunch.write_launch_token(tws, "evil")
 
 
-def test_a_person_prints_a_sign_in_link_on_any_install(tws, tmp_path, monkeypatch):
+def test_the_printed_link_is_retired_on_a_normal_install(tws, tmp_path, monkeypatch):
+    """ORCH-3034 (Login 4): a person signs in with orch login, password and code, the relay or a link from
+    Settings > Sign-in; the printed link is only the harnesses' hook on a dev or test install."""
     monkeypatch.delenv("ORCH_AGENT", raising=False)
     monkeypatch.setattr(tickets_mod, "agent_tool", lambda: None)
     monkeypatch.setattr(pagelaunch, "is_test_workspace", lambda root: False)  # not the test-folder exception
+    monkeypatch.setattr(home_mod, "install_kind", lambda: "dev")
     url = pagelaunch.printable_launch_url(tws, "dashboard", "http://127.0.0.1:8420")
     assert url.startswith("http://127.0.0.1:8420/#launch=")
+    f = home_mod.key_dir(tws) / "launch-dashboard.token"
+    f.unlink()
+    monkeypatch.setattr(home_mod, "install_kind", lambda: "normal")
+    with pytest.raises(Refused) as e:
+        pagelaunch.printable_launch_url(tws, "dashboard", "http://127.0.0.1:8420")
+    assert str(e.value) == pagelaunch.PRINT_RETIRED and "orch login" in str(e.value)
+    assert not f.exists()  # no link was made
 
 
 def test_a_refused_sign_in_link_says_why(tws, monkeypatch):
@@ -223,15 +235,27 @@ def test_a_refused_sign_in_link_says_why(tws, monkeypatch):
 
 
 def test_start_refuses_print_launch_url_under_an_agent(proj, monkeypatch, run):
-    monkeypatch.setattr(home_mod, "install_kind", lambda: "normal")
+    monkeypatch.setattr(home_mod, "install_kind", lambda: "dev")
     monkeypatch.setenv("ORCH_AGENT", "claude")
     code, out, err = run("start", "--no-open", "--print-launch-url")
     assert code == 2 and "Only a person" in (out + err)
 
 
+def test_start_says_the_printed_link_is_retired_on_a_normal_install(proj, monkeypatch, run):
+    """ORCH-3034: refused before anything starts, with how to sign in now."""
+    from orch import services
+
+    monkeypatch.setattr(home_mod, "install_kind", lambda: "normal")
+    monkeypatch.delenv("ORCH_AGENT", raising=False)
+    monkeypatch.setattr(tickets_mod, "agent_tool", lambda: None)
+    monkeypatch.setattr(services, "start", lambda root: pytest.fail("nothing may start"))
+    code, out, err = run("start", "--no-open", "--print-launch-url")
+    assert code == 2 and "were retired" in (out + err) and "orch login" in (out + err)
+
+
 def test_start_refuses_print_launch_url_inside_an_orch_run(proj, monkeypatch, run):
     """A helper whose tool orch does not recognise is still a helper inside a run (ORCH-2108)."""
-    monkeypatch.setattr(home_mod, "install_kind", lambda: "normal")
+    monkeypatch.setattr(home_mod, "install_kind", lambda: "dev")
     monkeypatch.setenv("ORCH_RUN", "r_test")
     code, out, err = run("start", "--no-open", "--print-launch-url")
     assert code == 2 and "Only a person" in (out + err)
