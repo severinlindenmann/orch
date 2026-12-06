@@ -148,3 +148,18 @@ def test_sign_out_of_one_device_keeps_the_shared_session(live):
     assert req(port, "POST", "/session/end", {"sid": sid}, **phone)[0] == 200
     assert pagesession.load_kept_session(root, "dashboard", port) == kept
     assert req(port, "GET", "/session/list", **mac)[0] in (401, 403)
+
+
+def test_sign_out_everywhere_also_ends_insights(live):
+    root, port = live
+    insights = pagesession.PageSession(root, "insights")
+    cookie = insights.cookie  # the shared pair held by an already signed-in Insights page
+    headers = {
+        "Cookie": f"{insights.cookie_name(8430)}={cookie}",
+        pagesession.PAGE_HEADER: insights.secret,
+    }
+    assert insights.can_act(headers, 8430) and insights.may_read(headers, 8430)
+    mac = sign_in(root, port)
+    assert req(port, "POST", "/session/end", {"all": True}, **mac)[0] == 200
+    assert not insights.can_act(headers, 8430)
+    assert not insights.may_read(headers, 8430)

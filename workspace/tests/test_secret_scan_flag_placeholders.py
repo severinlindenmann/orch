@@ -116,3 +116,21 @@ def test_a_quote_after_a_placeholder_that_closes_nothing_is_refused(shape):
 def test_a_whole_quoted_placeholder_still_passes(line, shape):
     assert secretscan.find(line, shape=shape) == []
     assert phone_view._scrub_text(line) == line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"Here's the command: deploy {TOKEN_OPT} <token>' hunter2'",
+        f'deploy "{TOKEN_OPT} <token>"hunter2',
+        f"deploy '{TOKEN_OPT} <token>'hunter2",
+        f'deploy {TOKEN_OPT} "<token>"hunter2',
+        f'deploy {TOKEN_OPT} "<token>"" hunter2"',
+        f"deploy {TOKEN_OPT} '<token>'hunter2",
+        f"deploy {TOKEN_OPT} “<token> hunter2”",
+        f"deploy {TOKEN_OPT} ‘<token> hunter2’",
+    ],
+)
+def test_concatenated_and_prose_quotes_leave_no_value_visible(line):
+    assert secretscan.find(line, shape=True)
+    assert "hunter2" not in phone_view.redact(line)

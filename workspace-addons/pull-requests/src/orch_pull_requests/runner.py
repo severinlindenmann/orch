@@ -1082,8 +1082,10 @@ class Runner:
     # -- the local check (ORCH-1124, localcheck.py) ----------------------------------------------------------
     def group_check(self, inside: list[dict]) -> str:
         """github, shadow or local for this group. A change that must prove itself on GitHub (CI, the queue's own
-        code: alone_paths) or one a person merges is always checked on GitHub."""
-        if any(e.get("lone") or e.get("proof") for e in inside):
+        code: alone_paths), one a person merges, or a repository other than orch is checked on GitHub."""
+        if any(
+            e.get("repo", "").lower() != localcheck.REPO or e.get("lone") or e.get("proof") for e in inside
+        ):
             return "github"
         return settings.group_check(self.root)
 

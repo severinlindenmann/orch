@@ -45,6 +45,8 @@ from pathlib import Path
 
 from . import store
 
+REPO = "severinlindenmann/orch"  # the repository the local check and its posted checks cover
+
 GREEN, RED, BROKEN = "green", "red", "broken"
 SKIPPED, STOPPED = "skipped", "stopped"  # side by side only: not started (why is in the line), or ended early
 CHECK_SECS = 15 * 60  # longer than this counts as broken: the group goes to GitHub
@@ -373,6 +375,16 @@ def _middle(xs: list[float]) -> float | None:
     return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2
 
 
+def _github_only(row: dict) -> bool:
+    """Exit 2 with ci_light's explicit handoff is expected, including in older run records.
+
+    Keep the runner's fallback verdict unchanged; an exit 2 without this marker is still broken.
+    """
+    return row.get("local") == BROKEN and str(row.get("line") or "").startswith(
+        "the check ended with exit code 2: local check: GitHub only: "
+    )
+
+
 def summary(root: Path, last: int = 20, hours: float | None = None) -> dict:
     """Side by side: groups where both verdicts are known and whether they agree, and why the others were not
     compared. Local: the last `last` groups the local check decided, minutes from build to merged at the middle.
@@ -416,7 +428,8 @@ def summary(root: Path, last: int = 20, hours: float | None = None) -> dict:
                 "skipped": len(skipped),
                 "skipped_why": why,
                 "stopped": sum(1 for r in side if r.get("local") == STOPPED),
-                "broken": sum(1 for r in side if r.get("local") == BROKEN),
+                "broken": sum(1 for r in side if r.get("local") == BROKEN and not _github_only(r)),
+                "github_only": sum(1 for r in side if _github_only(r)),
                 "no_github_verdict": sum(1 for r in done if r.get("github") not in (GREEN, RED)),
             },
         },
@@ -424,7 +437,12 @@ def summary(root: Path, last: int = 20, hours: float | None = None) -> dict:
             "groups": len(local),
             "merged": len(merged),
             "minutes_to_merged_middle": _round(_middle(merged)),
-            "fell_back": sum(1 for r in got if r.get("mode") == "local" and r.get("local") == BROKEN),
+            "fell_back": sum(
+                1
+                for r in got
+                if r.get("mode") == "local" and r.get("local") == BROKEN and not _github_only(r)
+            ),
+            "github_only": sum(1 for r in got if r.get("mode") == "local" and _github_only(r)),
         },
     }
 
@@ -473,7 +491,8 @@ def text(s: dict) -> str:
     if any(v for k, v in no.items() if k != "skipped_why"):
         lines.append(
             f"  not compared: {no['skipped']} not started, {no['stopped']} stopped early, "
-            f"{no['broken']} where the local check broke, {no['no_github_verdict']} without a verdict of GitHub."
+            f"{no['broken']} where the local check broke, {no.get('github_only', 0)} GitHub only, "
+            f"{no['no_github_verdict']} without a verdict of GitHub."
         )
         for k, n in sorted(no["skipped_why"].items(), key=lambda kv: -kv[1]):
             lines.append(f"    not started {n} time(s): {k}")
@@ -484,6 +503,6 @@ def text(s: dict) -> str:
             if lo["minutes_to_merged_middle"] is not None
             else ""
         )
-        + f"; {lo['fell_back']} went to GitHub because the check broke."
+        + f"; {lo['fell_back']} went to GitHub because the check broke; {lo.get('github_only', 0)} GitHub only."
     )
     return "\n".join(lines)

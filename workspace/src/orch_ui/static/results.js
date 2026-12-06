@@ -521,10 +521,12 @@
     strip.setAttribute('aria-label', plural(items.length, 'picture'));
     items.forEach((it, i) => {
       const b = el('button', 'result-thumb'); b.type = 'button';
-      b.setAttribute('aria-label', 'Open a big preview of ' + (it.name || 'the picture'));
+      // the name read out holds the words shown under the thumbnail (WCAG 2.5.3, label in name)
+      const shown = it.meta || it.name || '';
+      b.setAttribute('aria-label', (it.meta ? shown + ', open' : 'Open') + ' a big preview of ' + (it.name || 'the picture'));
       const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
       const src = safeHref(it.src); if (src) img.src = src;
-      b.append(img, el('span', 'result-thumb-name', it.meta || it.name || ''));
+      b.append(img, el('span', 'result-thumb-name', shown));
       b.addEventListener('click', () => o.onOpen ? o.onOpen(it, i) : UI.resultOverlay(items, i, o));
       strip.append(b);
     });

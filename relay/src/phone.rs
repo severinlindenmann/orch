@@ -27,7 +27,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/phone/questions", get(questions))
         .route("/v1/phone/answer", post(answer))
         .route("/v1/phone/send", post(send))
-        .route("/v1/phone/control", post(crate::api::mobile_gone))
+        .route("/v1/phone/control", post(mobile_gone))
         .route(
             "/v1/phone/messages",
             get(messages).post(crate::msgv2_api::phone_send),
@@ -74,6 +74,11 @@ pub async fn same_origin_only(
         }
     }
     next.run(req).await
+}
+
+async fn mobile_gone(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+    auth::phone(&app.db.lock().unwrap(), &h)?;
+    Err(crate::api::mobile_gone())
 }
 
 async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json<Value>)> {

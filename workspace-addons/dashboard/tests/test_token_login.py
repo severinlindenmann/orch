@@ -377,3 +377,96 @@ def test_a_token_browser_child_carries_the_browser_marker_and_run_op_refuses(liv
         actions.REQUEST_PERSON.set(None)
     assert actions.BROWSER_ENV not in actions.human_env(root, pagesession.SELF)
     assert not _ran_people(calls)
+
+
+# ---- ORCH-3279: a "!" line (run.local) is a shell with the owner's logins and keys: the sign-in link's only ----
+
+LOCAL_ACTS = {
+    "run.local": {"ticket": "t_abc123", "text": "id"},
+    "run.local.stop": {"ticket": "t_abc123", "job": "j_abcdefghij"},
+}
+
+
+def _ran_local(calls):
+    return [argv for argv in calls if "local" in argv or "local-stop" in argv]
+
+
+@pytest.mark.parametrize("op", sorted(LOCAL_ACTS))
+def test_a_token_login_with_a_profile_cannot_run_a_bang_command(live, op):
+    root, start, calls = live
+    port = start()
+    token, _ = dashlogin.new_token(root)
+    people.add(root, "Lea")
+    _, cookie, page = login(port, token)
+    assert req(port, "POST", "/session/profile", {"name": "Lea"}, cookie=cookie, page=page)[0] == 200
+    st, _, body = req(port, "POST", "/api/act", {"op": op, "args": LOCAL_ACTS[op]}, cookie=cookie, page=page)
+    assert st == 403 and b"Only the owner" in body, (op, st, body)
+    assert not _ran_local(calls)  # nothing ran
+
+
+@pytest.mark.parametrize("op", sorted(LOCAL_ACTS))
+def test_a_token_login_from_another_address_cannot_run_a_bang_command(live, op):
+    """The phone or another computer signed in with a token, on a direct address (no gateway)."""
+    root, start, calls = live
+    port = start()
+    token, _ = dashlogin.new_token(root)
+    people.add(root, "Lea")
+    host = f"192.168.1.20:{port}"
+    _, cookie, page = login(port, token, host=host, https=False)
+    kw = {"host": host, "https": False, "cookie": cookie, "page": page}
+    assert req(port, "POST", "/session/profile", {"name": "Lea"}, **kw)[0] == 200
+    st, _, body = req(port, "POST", "/api/act", {"op": op, "args": LOCAL_ACTS[op]}, **kw)
+    assert st == 403 and b"Only the owner" in body, (op, st, body)
+    assert not _ran_local(calls)
+
+
+@pytest.mark.parametrize("op", sorted(LOCAL_ACTS))
+def test_without_a_sign_in_a_bang_command_is_refused(live, op):
+    _root, start, calls = live
+    port = start(agent_started=True)
+    st, _, _ = req(port, "POST", "/api/act", {"op": op, "args": LOCAL_ACTS[op]}, host=f"127.0.0.1:{port}")
+    assert st in (401, 403), (op, st)
+    assert not _ran_local(calls)
+
+
+def test_run_op_refuses_a_bang_command_for_a_token_browser_person(tmp_path):
+    """The second wall: run_op itself, whoever calls it, refuses while the request carries a token profile."""
+    tok = actions.REQUEST_PERSON.set("Lea")
+    try:
+        for op, args in LOCAL_ACTS.items():
+            with pytest.raises(actions.NeedsPerson, match="Only the owner"):
+                actions.run_op(tmp_path, pagesession.SELF, op, args, session=True)
+    finally:
+        actions.REQUEST_PERSON.reset(tok)
+
+
+def test_the_sign_in_link_reaches_the_bang_command_and_its_list(live, monkeypatch):
+    from orch import localrun, pagelaunch
+
+    root, start, calls = live
+    monkeypatch.setattr(localrun, "listing", lambda r, t: [{"id": "j_abcdefghij", "command": "id"}])
+    port = start()
+    tok = pagelaunch.write_launch_token(root, "dashboard")
+    host = f"127.0.0.1:{port}"
+    st, ck, body = req(port, "POST", "/session", {"token": tok}, host=host, https=False)
+    assert st == 200
+    kw = {"host": host, "https": False, "cookie": ck.split(";")[0], "page": json.loads(body)["secret"]}
+    st, _, body = req(port, "POST", "/api/act", {"op": "run.local", "args": LOCAL_ACTS["run.local"]}, **kw)
+    assert b"Only the owner" not in body and _ran_local(calls), (st, body, calls)
+    st, _, body = req(port, "GET", "/api/jobs/t_abc123", **kw)
+    assert st == 200 and json.loads(body)["jobs"][0]["id"] == "j_abcdefghij"
+
+
+def test_a_token_login_sees_no_bang_commands(live, monkeypatch):
+    """Low of ORCH-3279: the owner's command lines and their output stay with the sign-in link's session."""
+    from orch import localrun
+
+    root, start, _calls = live
+    monkeypatch.setattr(localrun, "listing", lambda r, t: [{"id": "j_abcdefghij", "command": "id"}])
+    port = start()
+    token, _ = dashlogin.new_token(root)
+    people.add(root, "Lea")
+    _, cookie, page = login(port, token)
+    assert req(port, "POST", "/session/profile", {"name": "Lea"}, cookie=cookie, page=page)[0] == 200
+    st, _, body = req(port, "GET", "/api/jobs/t_abc123", cookie=cookie, page=page)
+    assert st == 200 and json.loads(body) == {"jobs": []}

@@ -754,6 +754,12 @@ def test_session_from_output_for_codex():
     assert adapters.session_mode("claude") == "chosen-by-orch" and adapters.session_mode("generic") == "none"
 
 
+def test_run_env_switches_off_claudes_account_question():
+    """ORCH-3267: a session moved to another subscription must never stop on "belongs to another account"."""
+    assert adapters.run_env("claude") == {"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1"}
+    assert adapters.run_env("codex") == {} and adapters.run_env("generic") == {}
+
+
 def test_detect_env():
     d = adapters.detect_env
     assert d({}) is None

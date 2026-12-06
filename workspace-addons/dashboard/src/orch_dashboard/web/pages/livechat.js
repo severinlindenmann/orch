@@ -178,6 +178,22 @@ function liveChatModel(t, me = '', sent = [], talk = null) {
 function liveTalkReal(talk) {
   return !!(talk && talk.available === true && Array.isArray(talk.turns) && talk.turns.length);
 }
+// ORCH-3272: the rows of a stopped helper's chat: the commands run here (w 'j') and the stopped line (w 's') among the
+// messages by time (the line goes last when its time is not known); the helper's rows before it are old.
+function liveChatWith(rows, jobs) {
+  if (!Array.isArray(jobs) || !jobs.length) return rows;
+  return [...rows, ...jobs].map((r, n) => [r, n]).sort((a, b) => (liveChatTime(a[0].at) - liveChatTime(b[0].at)) || (a[1] - b[1])).map(x => x[0]).slice(-LIVE_CHAT_MAX);
+}
+function liveChatStopped(rows, jobs, stopAt) {
+  const at = Number.isFinite(liveChatTime(stopAt)) ? stopAt : '';
+  const marked = rows.map(r => r.w === 'h' && (!at || liveChatTime(r.at) <= liveChatTime(at)) ? {...r, old:true} : r);
+  const all = [...marked, ...(Array.isArray(jobs) ? jobs : [])];
+  const sorted = all.map((r, n) => [r, n]).sort((a, b) => (liveChatTime(a[0].at) - liveChatTime(b[0].at)) || (a[1] - b[1])).map(x => x[0]);
+  const line = {w:'s', at};
+  if (!at) return [...sorted, line].slice(-LIVE_CHAT_MAX);
+  const i = sorted.findIndex(r => liveChatTime(r.at) > liveChatTime(at));
+  return (i < 0 ? [...sorted, line] : [...sorted.slice(0, i), line, ...sorted.slice(i)]).slice(-LIVE_CHAT_MAX);
+}
 // Chat or Terminal per session, kept per browser: {<session id>: 'term'}; chat is the default and is not stored.
 function liveViewRead(store) {
   try {
@@ -290,7 +306,9 @@ function liveChatFiles(tid, names) {
   }));
 }
 // A suggested command with its "Run in terminal" menu: it types the command, the person presses Enter.
-function liveCmdBlock(cmd, tid) {
+function liveCmdBlock(cmd, tid, old = false) {
+  // ORCH-3272: from before the stop: greyed, no Run in terminal (the helper it would type into is gone)
+  if (old) return h('div', {className:'live-cmd is-old', 'data-key':'live-cmd-old'}, h('code', {}, cmd), h('span', {className:'meta'}, 'From before the stop'));
   const item = (to, word) => h('button', {type:'button', className:'btn ghost sm', role:'menuitem', 'data-live-run':to, 'data-ticket':tid, 'data-cmd':cmd, 'data-key':'live-run-' + to}, word);
   return h('div', {className:'live-cmd'}, h('code', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(cmd) : cmd),
     h('details', {className:'menu live-run'}, h('summary', {className:'btn primary sm', 'data-key':'live-run'}, 'Run in terminal ▾'),
@@ -304,14 +322,14 @@ const LIVE_FOLD = 25;              // lines of an answer shown before Show all
 const liveShown = new Map();       // '<ticket> <turn or time>' -> the whole text once Show all was pressed
 const liveChatOpen = new Map();    // session id -> keys of the details the person opened in its chat
 const liveTalkKey = (tid, r) => tid + ' ' + (r.turn || r.at);
-function liveTalkMd(text, tid) {
-  return liveChatParts(text).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid)
+function liveTalkMd(text, tid, old = false) {
+  return liveChatParts(text).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, old)
     : window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text));
 }
 function liveTalkWords(r, tid) {
   const all = liveShown.get(liveTalkKey(tid, r));
   const lines = String(r.text).split('\n'), fold = !all && (r.long || lines.length > LIVE_FOLD + 5);
-  const box = h('div', {className:'live-talk-words'}, ...liveTalkMd(all || (fold ? lines.slice(0, LIVE_FOLD).join('\n').trimEnd() + ' …' : r.text), tid));
+  const box = h('div', {className:'live-talk-words'}, ...liveTalkMd(all || (fold ? lines.slice(0, LIVE_FOLD).join('\n').trimEnd() + ' …' : r.text), tid, r.old));
   if (!fold) return box;
   const more = h('button', {type:'button', className:'btn ghost xs', 'data-key':'live-show-all-' + liveTalkKey(tid, r)}, 'Show all');
   more.addEventListener('click', async () => {
@@ -323,7 +341,7 @@ function liveTalkWords(r, tid) {
       else window.orch?.toast?.('The rest of this answer could not be read. It shows what was there.', 'error');
     }
     liveShown.set(liveTalkKey(tid, r), text);
-    box.replaceChildren(...liveTalkMd(text, tid));
+    box.replaceChildren(...liveTalkMd(text, tid, r.old));
     more.remove();
   });
   return h('div', {className:'live-talk-fold'}, box, more);
@@ -388,6 +406,8 @@ function liveTalkRow(r, tid, stamp) {
     act, r.text ? liveTalkWords(r, tid) : null, liveTalkOut(tid, r.out));
 }
 function liveChatRow(r, tid = '') {
+  if (r.w === 'j' && typeof window === 'object' && window.liveJobRow) return window.liveJobRow(r, tid);
+  if (r.w === 's' && typeof window === 'object' && window.liveStoppedRow) return window.liveStoppedRow(r, tid);
   const stamp = typeof time === 'function' ? time(r.at) : '';
   if (r.talk && r.w === 'h' && (r.did || r.out || r.long || String(r.text).split('\n').length > LIVE_FOLD + 5)) return liveTalkRow(r, tid, stamp);
   if (r.w === 'e') return h('p', {className:'live-ev meta'}, h('span', {'aria-hidden':'true'}, '✓'), ' ' + r.text + (stamp ? ' · ' + stamp : ''));
@@ -397,7 +417,7 @@ function liveChatRow(r, tid = '') {
   return h('div', {className:'live-chat-msg', 'data-w':r.w},
     h('span', {className:'meta'}, (r.w === 'y' ? r.who || 'You' : 'Helper') + (stamp ? ' · ' + stamp : '')),
     ...(r.w === 'h' && r.full && typeof chatBody === 'function' ? [chatBody(r.full, {helper:true, summary:r.summary, who:'Your helper', when:stamp, key:'live-' + tid + '-' + r.at})]
-      : (r.w === 'h' && r.text ? liveChatParts(r.text) : r.text ? [{t:'text', text:r.text}] : []).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid) : r.w === 'h' && window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text))),
+      : (r.w === 'h' && r.text ? liveChatParts(r.text) : r.text ? [{t:'text', text:r.text}] : []).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old) : r.w === 'h' && window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text))),
     liveChatFiles(tid, r.files),
     links.length ? h('div', {className:'live-links'}, links) : null,
     widgets ? resultsHost(tid, {key:'chat-results-' + tid + '-' + r.step, step:r.step, cls:'live-results', label:'Results of this step'}) : null);
@@ -414,11 +434,19 @@ function liveChatFill(box) {
   const st = typeof state === 'object' && state ? state : {};
   if (typeof fetch === 'function') liveTalkLoad(id, box);
   const talk = liveTalk.get(id)?.data || null;
-  const rows = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[id], liveChatSent.get(id)), talk);
+  const base = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[id], liveChatSent.get(id)), talk);
+  // ORCH-3272: a stopped helper's chat adds the "!" commands run here and the line where the helper stopped; what the
+  // helper suggested before it stopped is greyed (no helper to type into)
+  // (the commands stay in the chat after the helper goes on again)
+  const stopped = !!box.closest?.('[data-stopped-chat]'), page = typeof window === 'object';
+  if (page && typeof window.liveJobsLoad === 'function') window.liveJobsLoad(id);
+  const jobs = page && typeof window.liveJobsFor === 'function' ? window.liveJobsFor(id) : [];
+  const rows = stopped ? liveChatStopped(base, jobs, window.liveStoppedAt?.(id) || '') : liveChatWith(base, jobs);
   // the label says the chat is a summary once orch knows it cannot read the real conversation (not while it asks)
   const src = talk && !liveTalkReal(talk) ? 'summary' : '';
   const sigs = [src, ...rows.map(r => [r.w, r.at, r.text, (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
-    (r.did || []).map(s => (s.id || '') + ':' + s.state).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : ''].join('\u0001'))];
+    (r.did || []).map(s => (s.id || '') + ':' + s.state).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : '',
+    r.old ? 'old' : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n')].join('\u0003') : ''].join('\u0001'))];
   const was = box.liveChatSigs, sig = sigs.join('\u0002');
   if (was && was.join('\u0002') === sig && box.dataset.sig) return;
   const end = !box.dataset.sig || box.scrollHeight - box.scrollTop - box.clientHeight < 8;

@@ -27,7 +27,7 @@ if [ -z "$TOKEN" ] && { : </dev/tty; } 2>/dev/null; then
   printf '\n' >/dev/tty
 fi
 if [ -z "$TOKEN" ]; then
-  echo "No token given. Run it in a terminal and paste the token when asked, or set ORCH_RELAY_TOKEN for sh." >&2
+  echo "No token given. Run it in a terminal and paste the token when asked (typing stays hidden)." >&2
   exit 2
 fi
 if ! command -v orch >/dev/null 2>&1; then

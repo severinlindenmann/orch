@@ -489,6 +489,9 @@ def _meetings(root: Path, who: api.Who, args) -> int:
     if sub == "pickup":
         r = api.meetings_pickup(root, who)
         text = f"{r['new']} new waiting for your OK, {r['taken']} taken in."
+        if r.get("split"):
+            n = r["split"]
+            text += f" {n} call{'s' if n != 1 else ''} split into points: orch chat sorted --source call"
         if r["problems"]:
             text += "\n" + "\n".join(r["problems"])
         return _emit(args, r, text, "orch personal meetings list")

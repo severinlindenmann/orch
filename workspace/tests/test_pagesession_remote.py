@@ -163,3 +163,34 @@ def test_rotate_ends_the_shared_session_and_keeps_the_new_one(tws):
     w.active = False  # a watch-only server never changes the kept session
     w.rotate()
     assert pagesession.load_kept_session(tws, "dashboard", 8420) == (a.cookie, a.secret)
+
+
+def test_sign_out_everywhere_ends_insights_across_processes(tws, monkeypatch):
+    import os
+    import subprocess
+
+    from orch import dashlogin, tickets
+
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    insights = pagesession.PageSession(tws, "insights")
+    token = pagelaunch.write_launch_token(tws, "insights")
+    assert insights.launch(token)
+    old = _person(insights, 8430)
+    assert insights.can_act(old, 8430) and insights.may_read(old, 8430)
+    # A different process owns the dashboard; no shared Python object or in-memory callback.
+    code = (
+        "import sys; from pathlib import Path; from orch import addons, dashlogin; "
+        "root = Path(sys.argv[1]); addons.real_home = lambda: root.parents[1]; "
+        "dashlogin.end_all(root)"
+    )
+    env = {**os.environ, "PYTHONPATH": str(REPO / "workspace" / "src")}
+    subprocess.run([sys.executable, "-c", code, str(tws)], env=env, check=True, timeout=10)
+    assert not insights.can_act(old, 8430)
+    assert not insights.may_read(old, 8430)
+    fresh = pagelaunch.write_launch_token(tws, "insights")
+    assert insights.launch(fresh)
+    assert insights.can_act(_person(insights, 8430), 8430)
+    assert not insights.can_act(old, 8430)
+    assert not insights.may_read(old, 8430)
+    dashlogin.end_all(tws)
+    assert not insights.can_act(_person(insights, 8430), 8430)
