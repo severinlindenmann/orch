@@ -620,7 +620,8 @@ def checks(cfg: dict, p: Probes, mem: dict) -> list[dict]:
                 "Every account has used up its week",
                 f"All {len(weeks)} accounts are at {acc['cap_pct']:.0f}% or more of their weekly use "
                 f"({pcts}). Helpers stop when the last one runs "
-                f"out.{when} Add an account or hold back helper starts until then.",
+                f"out.{when} orch holds the helper starts it makes by itself until an account has room again "
+                "and then goes on by itself; add an account if the work cannot wait.",
             )
     return out
 

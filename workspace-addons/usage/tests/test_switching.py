@@ -675,4 +675,6 @@ def test_each_look_writes_the_budget_of_the_accounts_that_are_on(cli, switcher, 
         (80.0, 100.0, 97.0, 95.0),
     ]
     assert all(r["week_resets_at"].startswith("2026-11-18T19:59:59") for r in rows)
+    # ORCH-2878: the 5-hour reset too, so orch's held starts go on by themselves at that reset
+    assert all(isinstance(r.get("short_resets_at"), str) for r in rows)
     assert "example.test" not in switching.budget_path(ws).read_text()
