@@ -123,6 +123,8 @@ def add_parsers(sub, common) -> None:
     life = argparse.ArgumentParser(add_help=False)
     life.add_argument("--days", type=int, help="keep for N days (1-90, default 7)")
     life.add_argument("--permanent", action="store_true")
+    x = pub.add_parser("check", parents=[common], help="check a file or folder for secrets without uploading")
+    x.add_argument("path")
     x = pub.add_parser("file", parents=[common, life], help="encrypt and share a file or a page folder")
     x.add_argument("path")
     x.add_argument("--note", help="a short message for the person who opens the link (up to 280 characters)")
@@ -652,6 +654,16 @@ def _run_publish(args, root: Path, out) -> None:
             f"{w['name']}\nCan use: {r}\n"
             f"Files: up to {w['max_file_mb']} MB, kept {w['default_days']} days by default "
             f"(max {w['max_days']})",
+        )
+    elif sub == "check":
+        r = publish.check(root, Path(args.path))
+        command = "app" if r["kind"] == "app" else "file"
+        out(
+            args,
+            r,
+            "Secret check passed. Nothing was uploaded."
+            + (f"\nLeft out (look like secrets): {', '.join(r['skipped'])}" if r.get("skipped") else "")
+            + f"\nNext: orch publish {command} <path>",
         )
     elif sub == "file":
         with net.working(f"Encrypting and uploading {Path(args.path).name}"):

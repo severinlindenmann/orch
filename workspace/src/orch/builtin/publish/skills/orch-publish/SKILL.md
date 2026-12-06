@@ -11,6 +11,12 @@ Share {{#files}}files and page folders{{/files}}{{#files}}{{#apps}} and {{/apps}
 {{#files}}Files are encrypted on this computer before upload; the key is the part of the link after `#` and never reaches
 the server. Whoever has the whole link can open it, so share it only with the people the user means.{{/files}}
 
+## Check locally
+
+Run `orch publish check <path>` before sharing to run the upload secret check without uploading or
+connecting. A folder with `app.toml` is checked as an app; other folders as page bundles. Fix the reported
+files and check again. A pass checks local files only; it does not test a deployed page.
+
 {{^connected}}
 ## Connect
 
