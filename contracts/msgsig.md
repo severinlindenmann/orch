@@ -123,10 +123,12 @@ Accept.
 
 **Signed v2 messages** (ORCH-2743). An `orch.msg/2` message from a workspace (`message-standard.md`: a read
 mark, a command's item or grant state to the phones) carries the same `envelope`. Its signed bytes are the message
-itself, exactly as sent without `envelope`, signed with purpose `msg`; there is no separate signed object. The
+itself, exactly as sent without `envelope` and without the host's `seq` (message-standard.md §12.11), signed with
+purpose `msg`; there is no separate signed object. The
 strict reading above applies; the signed object must carry `schema: "orch.msg/2"`, a message `id` (`m_` + 16) and
 `from` = the sender whose key verified (else `bad_field` / `wrong_sender`). The relay refuses an outer message
-that differs from the signed one in any field or type (`422 signed_mismatch`), runs the replay check as for v1,
+that differs from the signed one in any field or type (`422 signed_mismatch`), but for the host's `seq` on an item to
+`person` or its own chat (`ms_host_seq`), runs the replay check as for v1,
 stores the envelope with the message and hands it on unchanged; a v1 translation for an older receiver goes on
 without it. A v1 signed object never passes as v2 (it has no `schema`) and v2 signed bytes never pass as v1
 (`schema` is an unknown v1 field). A message that cannot be written in the strict form goes unsigned and is

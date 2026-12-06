@@ -221,24 +221,33 @@ const liveTermsOpen = () => (Array.isArray(state?.sessions) ? state.sessions : [
 async function liveRunIn(to, tid, cmd) {
   const say = (t, kind) => window.orch?.toast?.(t, kind);
   if (!window.LiveTerm?.send) return say('The terminal is not ready. Reload the page and try again.', 'error');
-  let id = tid, plain = false;
-  if (to === 'helper') {
-    const live = typeof liveLayerSession === 'function' ? liveLayerSession(tid) : null;
-    if (live && live.running === false) return say('This helper is not running. Start it, then run the command.', 'error');
-  } else {
-    plain = true;
-    const was = liveTermsOpen().map(x => x.id);
-    if (to === 'new' || !was.length) {
-      const r = await act('session.new', {kind:'terminal'}, {quiet:true});
-      if (!r.ok) return say(r.text || 'The terminal did not start. Try again.', 'error');
-      await window.LiveSessions?.refresh?.();
-      id = liveTermsOpen().map(x => x.id).find(x => !was.includes(x)) || '';
-    } else id = was[0];
-    if (!id) return say('The new terminal is not listed yet. Open it from New and try again.', 'error');
+  if (to !== 'helper') {
+    const r = await liveRunPlain(cmd);
+    if (r.ok) say('Typed into the plain terminal. Press Enter to run it.', 'ok');
+    else if (r.text && !r.told) say(r.text, 'error');
+    return;
   }
-  const r = await window.LiveTerm.send(id, liveCmdTyped(cmd, plain), {plain});
-  if (r.ok) say('Typed into ' + (plain ? 'the plain terminal' : 'the helper') + '. Press Enter to run it.', 'ok');
+  const live = typeof liveLayerSession === 'function' ? liveLayerSession(tid) : null;
+  if (live && live.running === false) return say('This helper is not running. Start it, then run the command.', 'error');
+  const r = await window.LiveTerm.send(tid, liveCmdTyped(cmd, false), {plain:false});
+  if (r.ok) say('Typed into the helper. Press Enter to run it.', 'ok');
   else if (r.text && !r.status) say(r.text, 'error');
+}
+// The workspace's one plain terminal (ORCH-3197, also a run card's Run in terminal): opened, or started again when it
+// was closed (session.new goes to the one that is on), shown in the live layer, and the command typed there (never
+// Enter). Resolves {ok, id} or {ok:false, text, told} (told: the terminal already said why in a toast).
+async function liveRunPlain(cmd) {
+  if (!window.LiveTerm?.send) return {ok:false, text:'The terminal is not ready. Reload the page and try again.'};
+  let id = liveTermsOpen().map(x => x.id)[0] || '';
+  if (!id) {
+    const r = await act('session.new', {kind:'terminal'}, {quiet:true});
+    if (!r.ok) return {ok:false, text:r.text || 'The terminal did not start. Try again.'};
+    await window.LiveSessions?.refresh?.();
+    id = liveTermsOpen().map(x => x.id)[0] || '';
+  }
+  if (!id) return {ok:false, text:'The terminal is not listed yet. Open it from New and try again.'};
+  const r = await window.LiveTerm.send(id, liveCmdTyped(cmd, true), {plain:true});
+  return r.ok ? {ok:true, id} : {ok:false, text:String(r.text || 'The terminal did not take it. Try again.'), told:!!r.status};
 }
 function liveChatNote(id, text) {  // shows at once; orch's own list takes over on the next poll
   const list = liveChatSent.get(id) || [];
@@ -274,7 +283,7 @@ function liveCmdBlock(cmd, tid) {
   const item = (to, word) => h('button', {type:'button', className:'btn ghost sm', role:'menuitem', 'data-live-run':to, 'data-ticket':tid, 'data-cmd':cmd, 'data-key':'live-run-' + to}, word);
   return h('div', {className:'live-cmd'}, h('code', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(cmd) : cmd),
     h('details', {className:'menu live-run'}, h('summary', {className:'btn primary sm', 'data-key':'live-run'}, 'Run in terminal ▾'),
-      h('div', {className:'menu-pop', role:'menu', 'aria-label':'Where to type it'}, item('helper', 'This helper'), item('plain', 'Plain terminal'), item('new', 'New plain terminal'))));
+      h('div', {className:'menu-pop', role:'menu', 'aria-label':'Where to type it'}, item('helper', 'This helper'), item('plain', 'Plain terminal'))));
 }
 function liveChatRow(r, tid = '') {
   const stamp = typeof time === 'function' ? time(r.at) : '';

@@ -55,6 +55,7 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     files/                        secret keys of files this workspace published: {"<file id>": "<key>"}
   inbox/<message id>.json         every message received (raw, untrusted). GITIGNORED
   inbox/arrivals.jsonl            append-only journal of arrivals, one line {seq, id, type, from, at} per new message id. GITIGNORED
+  inbox/sorted/<YYYY-MM>.jsonl    ORCH-3058: what came in, where it went and why, one line per decision (Sorted, below). GITIGNORED
   inbox-seen.json                 {"m_…": "2026-11-04T11:00:00Z"} ids already handled. GITIGNORED
   inbox-notes.json                {"m_…": {"at", "note"}} why a message was dropped (shown by `orch relay inbox`). GITIGNORED
   outbox/<message id>.json        the exact bytes of a message being sent, kept until the relay took them. GITIGNORED
@@ -283,6 +284,37 @@ Reject absolute paths, `..`, drive letters, and symlinks or hard links in archiv
    with one history line "Shared the whole ticket". It is data: the copy's title and checklist still come from `title` and `checklist`.
 4. `start` with key K runs the ticket whose `ext.relay.start_key` is K **and** `ext.relay.from` is the sender, while it is open/active/waiting; if there is none, a new ticket is made with that key.
 5. `answer` → written into the ticket's question (`via: relay` or `phone`); `refresh-hint` → the workspace runs the refresh by itself (inbox pull and Relay tab); `orch relay refresh` still works by hand.
+
+## Sorted: what came in, where it went and why (ORCH-3058)
+
+Every item that reaches this workspace by itself (a phone text or file, a workspace's text or file) is kept **once** in
+`.orch/inbox/sorted/<YYYY-MM>.jsonl`, next to the raw message in `.orch/inbox/<id>.json` (never pruned). The list adds
+only the decision; the item keeps its orch.msg/2 fields (message-standard.md), so there is no second message format.
+One JSON line per decision, schema `orch.sorted/1`:
+
+```
+{"schema": "orch.sorted/1", "id": "m_…", "at": "…Z", "source": "phone|workspace|webhook|other",
+ "from": "ph_…|ws_…", "from_name"?: "Marco's iPhone", "type"?: "text|file", "summary": "≤200 chars",
+ "summary_source": "sender|first_line|orch", "files"?: [{"name", "size"?}], "sent_at"?: "…Z",
+ "ticket": {"id": "t_…", "key": "ORCH-12"} | null, "reason": "named|reply|their_ticket|waiting|new|chat|refused",
+ "decision": "route", "by": "orch|human:…|agent:…", "note"?: "made ORCH-12, waiting for your OK"}
+```
+
+- **Who writes:** the ORCH-2575 router (`relay._route_peer_text`: `named`, `reply`, `their_ticket`, `waiting`, `new`,
+  `chat`), the phone rules (`chat` for General, `named`, `new`, `refused` when the people list does not let the phone
+  in; such an item keeps only who and when, summary "(not let in)", no files) and `orch relay topic` (a Chat text made a ticket: a newer `new` line, `by` the person or helper). `ticket` is
+  null for Chat and for refused items.
+- **Once:** the same decision (decision, ticket, reason) for the same id again writes nothing, so a retried or
+  redelivered message stays one entry. A later, different line for the same id is a newer decision; the newest says
+  where the item is now. Later deciders add their own `decision` (`suggest`, ORCH-3059; `move`, ORCH-3060) and reasons.
+- **Safe text:** summary, names and notes are outside data (R3.2): cleaned, one line, cut, and anything that looks like
+  a key is replaced by `[hidden]` (R5.2). Files are names and sizes only, never links or contents.
+- **Plain file:** appends under `.orch/inbox/sorted/.lock`; a line cut by a crash is skipped by readers and the next
+  line starts fresh. Writing the list never blocks the message: a failed write only misses that line.
+- **Read:** `orch chat sorted [words] [--from <id or name>] [--ticket <key|id|chat>] [--source <source>] [--since
+  YYYY-MM-DD] [--limit N] [--json]`: every item once, newest first, the current decision with `came_at` (first
+  decision) and `earlier` (the decisions before). The Chat helper may run it (read only). `--json` is the shape a
+  later Chat stream or page reads.
 
 Ticket status display order: open (Backlog), ready (Ready), active (Working), waiting (Waiting), review (Review), done (Done), dropped (Dropped). Only done and dropped are closed.
 Agents requesting done must evidence every check and move to review by default. Humans may mark Done without checklist checks. A workspace can allow agents to finish with [workflow] agents_may_finish = true in .orch/config.toml (default false). With [workflow] reviewer = true (default false) the Reviewer (`orch review tend`, by `agent:reviewer`) moves a ticket in Review to Done for the owner when its linked pull requests are merged with green checks, every task has evidence, no question waits and the change is small by its files; the history line starts "Accepted for you by the Reviewer:" and the owner can send it back (`orch ticket changes`). State: `.orch/run/reviewer.json`.

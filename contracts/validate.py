@@ -2259,6 +2259,36 @@ def ms_cutover(m):
     return "refused_target"
 
 
+MS_SEQ_MAX = 2**53 - 1  # the largest whole number every JSON reader keeps exactly
+
+
+def ms_next_seq(c):
+    """§12.11 (ORCH-3186): the `seq` a host gives its next item in one chat: the last one it gave plus one, in a
+    ticket chat never below the ticket's chat lines at send time (§6.3). `c`: {last, lines}."""
+    return max(int(c.get("last") or 0) + 1, int(c.get("lines") or 0))
+
+
+def ms_host_seq(c):
+    """§12.11 (ORCH-3186): may the relay take this workspace item's `seq` on top of its envelope bytes? `c`:
+    {message: the item as posted without `envelope`, covered: the bytes the envelope covers, host: the chat's host
+    or null}. The item equal to its envelope bytes is always the old rule ("ok"). Otherwise only `seq` may come on top, on a
+    message, request or command to `person` (or to the chat, from its host), a whole number from 1 to 2^53-1."""
+    m, sg = c["message"], c["covered"]
+    if m == sg:
+        return "ok"
+    if "seq" not in m or "seq" in sg or {k: v for k, v in m.items() if k != "seq"} != sg:
+        return "refused_mismatch"
+    seq = m["seq"]
+    if not isinstance(seq, int) or isinstance(seq, bool) or not 1 <= seq <= MS_SEQ_MAX:
+        return "refused_bad_seq"
+    if m.get("kind") not in ("message", "request", "command"):
+        return "refused_seq_on_state"
+    to = m.get("to")
+    if to == "person" or (to == m.get("chat") and c.get("host") is not None and c.get("host") == m.get("from")):
+        return "ok"
+    return "refused_not_host"
+
+
 def ms_ingress(m):
     """§12.3, §12.9: what the relay takes from any sender (workspace, device, webhook) after the cut-over. Provenance is
     the relay's own: a sender's `via` or `relay` field is refused (422) before anything else, so no sender can make its
@@ -2647,6 +2677,12 @@ def kind_message_standard():
             _expect(f"message-standard fanout read {c['name']} {w['message']['id']} is a valid orch.msg/2", _msgs(vm2, w["message"]), [])
     for c in fan["subscriber"]:
         _expect(f"message-standard fanout subscriber {c['name']}", ms_sub_event(c), c["event"])
+    for c in fan["next_seq"]:
+        _expect(f"message-standard fanout next_seq {c['name']}", ms_next_seq(c), c["result"])
+    for c in fan["host_seq"]:
+        _expect(f"message-standard fanout host_seq {c['name']}", ms_host_seq(c), c["result"])
+        if c["result"] == "ok":
+            _expect(f"message-standard fanout host_seq {c['name']} is a valid orch.msg/2", _msgs(vm2, c["message"]), [])
 
 
 # --- dispatch (keep last in this block) ------------------------------------------------------------------------------

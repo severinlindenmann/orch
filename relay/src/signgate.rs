@@ -350,12 +350,37 @@ pub fn check_v2(c: &Connection, me: &str, msg: &mut Value) -> Res<V2Check> {
     if let Some(e) = read_err.into_inner() {
         return Err(e.into());
     }
-    if *msg != Value::Object(v.msg) {
-        return Err(sig_err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "signed_mismatch",
-            "The message says something other than its signed bytes.",
-        ));
+    // only the host's `seq` may come on top of the signed bytes (message-standard.md §12.11, ORCH-3186)
+    let signed = Value::Object(v.msg);
+    let host = match msg["to"].as_str().filter(|t| crate::fanout::is_chat(t)) {
+        Some(chat) => crate::feed::chat(c, chat)?.map(|ch| ch["host"].clone()),
+        None => None,
+    };
+    let ctx = json!({"message": &*msg, "covered": signed, "host": host.unwrap_or(Value::Null)});
+    match crate::fanout::ms_host_seq(&ctx) {
+        "ok" => {}
+        "refused_mismatch" => {
+            return Err(sig_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "signed_mismatch",
+                "The message says something other than its signed bytes.",
+            ))
+        }
+        "refused_bad_seq" => {
+            return Err(invalid(
+                "`seq` must be a whole number from 1 to 2^53-1. Send it again with a valid one.",
+            ))
+        }
+        "refused_seq_on_state" => {
+            return Err(invalid(
+                "A state takes no `seq`. Send it again without one.",
+            ))
+        }
+        _ => {
+            return Err(invalid(
+                "Only the chat's host numbers its items. Send it again without `seq`.",
+            ))
+        }
     }
     Ok(V2Check {
         duplicate: outcome == RelayOutcome::Duplicate,

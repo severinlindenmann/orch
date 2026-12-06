@@ -401,6 +401,7 @@ def _texts_of(data: bytes) -> list[str]:
     return views
 
 
+LIST_FILES = 20  # a refusal names up to this many files with a secret, then counts the rest
 CHUNK = secretscan.MAX_BYTES // 2
 OVERLAP = 16384  # longer than any token pattern; a PEM block over this is still caught by its header line
 
@@ -436,13 +437,14 @@ def scan_files(
 ) -> None:
     """Refuse the upload when any name or text file holds a secret (secretscan, the one scanner). Runs on the
     names and plain bytes that are about to be encrypted and sent. Names are checked first, so a content
-    refusal only ever quotes a clean name; it names the kind, the file and the line, never the value."""
+    refusal only ever quotes a clean name; it names the kind, the file and the line, never the value, for
+    every file with a hit (ORCH-3210), so one run shows all there is to fix."""
     scan_names(root, [n for n, _ in items], outer, what)
     hits: dict[tuple[str, int, str], None] = {}
     for name, data in items:
         code = secretscan.is_code(name)  # program code: a secret name counts only with a literal (ORCH-2499)
         test = secretscan.is_test(name)  # a test file: its test values are no secrets (ORCH-2573)
-        for blob, labels in secretscan.passes(data):  # a PNG's proven pixel runs skip only the label rules
+        for blob, labels in secretscan.passes(data):  # a picture's proven data runs skip only the label rules
             for text in _texts_of(blob):
                 # chunks with an overlap, so a big file is scanned in full and no token is cut in two
                 pos = 0
@@ -458,18 +460,33 @@ def scan_files(
                     pos = end - OVERLAP
     if not hits:
         return
-    name, line, kind = sorted(hits, key=lambda h: (h[0], h[1]))[0]
-    more = f" (and {len(hits) - 1} more)" if len(hits) > 1 else ""
-    fix = "Remove it from the file and share again."
+    by_file: dict[str, list[tuple[int, str]]] = {}  # ORCH-3210: one refusal names every file, not the first
+    for name, line, kind in sorted(hits, key=lambda h: (h[0], h[1])):
+        by_file.setdefault(name, []).append((line, kind))
+
+    def one(name: str) -> str:
+        (line, kind), rest = by_file[name][0], len(by_file[name]) - 1
+        more = f" (and {rest} more)" if rest else ""
+        return f"{secretscan.WORDS.get(kind, 'a secret')} on line {line}{more}"
+
+    many = len(by_file) > 1
+    remove = "remove them from the files" if many else "remove it from the file"
+    fix = f"{remove[0].upper()}{remove[1:]} and share again."
     if what == "app":  # ORCH-2590: a real key belongs in the app's own variables (encrypted on the server)
         app = outer if outer and NAME_RE.match(outer) else "<app>"
         fix = (
             "Put real keys in the app's variables instead (orch publish env set "
             f"{app} NAME): the app reads them as environment variables, encrypted on the server and never "
-            "in its files. Then remove it from the file and share again."
+            f"in its files. Then {remove} and share again."
         )
-    found = secretscan.WORDS.get(kind, "a secret")
-    raise Refused(f"Nothing was shared: {name!r} has {found} on line {line}{more}. {fix}")
+    if not many:
+        name = next(iter(by_file))
+        raise Refused(f"Nothing was shared: {name!r} has {one(name)}. {fix}")
+    names = list(by_file)
+    shown = "; ".join(f"{n!r}: {one(n)}" for n in names[:LIST_FILES])
+    if len(names) > LIST_FILES:
+        shown += f"; and {len(names) - LIST_FILES} more files"
+    raise Refused(f"Nothing was shared: {len(names)} files have a secret. {shown}. {fix}")
 
 
 NAME_HIDDEN = "(a name that is not shown: it has a secret in it)"

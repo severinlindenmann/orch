@@ -130,6 +130,52 @@ test('login and copy cards: Copy only, no Run it now, their own line', () => {
   assert.equal(c.byClass('run-facts').length, 0, 'a copy card has no Changes or Undo rows');
 });
 
+// ORCH-3197: a copy-only card the page can type into its own terminal: Run in terminal, never Run it now; the
+// person presses Enter in that terminal. Without typeIn (or on a phone) the card keeps its copy-only words.
+test('copy and login cards with typeIn: Run in terminal types the command, then says where it is', async () => {
+  const {UI} = load();
+  const typed = [], shown = [];
+  const c = UI.runCard(item('copy', {command: 'sh /tmp/sync pins.sh'}), {primary: true, typeIn: async cmd => { typed.push(cmd); return {ok: true, terminal: 't_term01'}; }, show: id => shown.push(id)});
+  assert.equal(c.dataset.state, 'copy');
+  assert.equal(c.byAct('run'), undefined, 'never Run it now: orch did not check this command');
+  assert.match(c.byAct('type').className, /\bprimary\b/);
+  assert.equal(c.byAct('type').textContent, 'Run in terminal');
+  assert.match(c.textContent, /Run in terminal types it into a terminal here: read it, then press Enter there\./);
+  c.byAct('type').click(); await tick();
+  assert.deepEqual(typed, ['sh /tmp/sync pins.sh']);
+  assert.equal(c.dataset.state, 'typed');
+  assert.match(c.textContent, /Typed into the terminal on this page\. Read it, press Enter there/);
+  assert.ok(c.btns().includes('Leave it off for now'), 'the other answer stays');
+  c.byAct('show').click();
+  assert.deepEqual(shown, ['t_term01']);
+  const l = UI.runCard(item('login', {command: 'codex login'}), {typeIn: async () => ({ok: true, terminal: 't_term02'})});
+  assert.equal(l.dataset.state, 'login');
+  assert.match(l.byAct('type').className, /\boutline\b/);
+  assert.match(l.textContent, /This is a sign-in: Run in terminal types it into a terminal here\./);
+});
+
+test('Run in terminal: a refusal shows its one sentence on the card and the button stays', async () => {
+  const {UI} = load();
+  const c = UI.runCard(item('copy', {command: 'git log -5'}), {typeIn: async () => ({ok: false, error: 'Only the owner can turn typing into the plain terminal on or off. Ask the owner to do it in Settings, People.'})});
+  c.byAct('type').click(); await tick();
+  assert.equal(c.dataset.state, 'copy');
+  assert.match(c.textContent, /Ask the owner to do it in Settings, People\./);
+  assert.ok(c.byAct('type'));
+  const d = UI.runCard(item('copy', {command: 'git log -5'}), {typeIn: () => Promise.reject(new Error('x'))});
+  d.byAct('type').click(); await tick();
+  assert.match(d.textContent, /orch did not answer\. Try again in a moment\./);
+});
+
+test('Run in terminal is not offered on a phone, for orch commands or without typeIn', () => {
+  const {UI} = load();
+  const typeIn = async () => ({ok: true});
+  assert.equal(UI.runCard(item('copy', {command: 'git log -5'}), {phone: true, typeIn}).byAct('type'), undefined);
+  assert.equal(UI.runCard(item(), {typeIn}).byAct('type'), undefined);
+  assert.equal(UI.runCard(item('other', {command: 'brew install gh'}), {typeIn}).byAct('type'), undefined);
+  assert.equal(UI.runCard(item('login', {command: 'codex login'}), {terminal: true, typeIn}).byAct('type'), undefined, 'a checked sign-in keeps Run it now');
+  assert.equal(UI.runCard(item('copy', {command: 'git log -5'}), {}).byAct('type'), undefined);
+});
+
 test('phone: copy only with the reason, unless the phone may run it', () => {
   const {UI} = load();
   const p = UI.runCard(item('other', {command: 'brew install gh'}), {phone: true, phoneRun: false});
