@@ -767,6 +767,7 @@ pub fn app_json(st: &State, a: &AppRow) -> Value {
         "reach": a.reach, "auth": !a.public,
         "status": status_of(st, a), "awake": is_awake(st, a), "url": app_url(st, &a.reach, &a.name, &a.workspace),
         "stable_url": stable_url(st, a),
+        "domain": crate::domains::of_app(st, &a.name, &a.workspace),
         "expires_at": a.expires_at, "updated_at": a.updated_at,
     })
 }
@@ -954,6 +955,8 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
             })
         })
         .collect();
+    // the domain the old workspace set goes with the move: the new one adds its own
+    let domain = db::domain_of(&st.db.lock().unwrap(), &a.name)?.map(|d| d.host);
     let link_reset = !a.public && a.view_token_hash.as_deref().is_some_and(|h| !h.is_empty());
     let open_address_reset = a.public && a.reach == "private";
     let out = json!({
@@ -967,6 +970,7 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
         "link_reset": link_reset,
         "open_address_reset": open_address_reset,
         "hosts": hosts,
+        "domain_removed": domain,
     });
     if !apply {
         return Ok(out);
@@ -979,7 +983,11 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
         updated_at: util::now(),
         ..a.clone()
     };
-    db::put_app(&st.db.lock().unwrap(), &row, &util::now())?;
+    {
+        let c = st.db.lock().unwrap();
+        db::put_app(&c, &row, &util::now())?;
+        db::delete_domain_of(&c, &a.name)?;
+    }
     tracing::info!(app = %a.name, from = %a.workspace, to = %dest.id, "app moved to another workspace (admin)");
     Ok(out)
 }
@@ -1574,7 +1582,7 @@ fn sanitize_own_host(resp: &mut Response) {
     }
 }
 
-fn not_here() -> Response {
+pub(crate) fn not_here() -> Response {
     crate::web::notice(
         404,
         "link",
