@@ -1043,6 +1043,81 @@ def app_action(root: Path, name: str, action: str) -> dict:
     return _api(root, "POST", f"/v1/apps/{_app_name(name)}/{action}")
 
 
+# ---- an app's own domain (ORCH-3268 server, ORCH-3269 client) ------------------------------------------
+# One domain per public app, next to its default link (which stays). The server answers with the DNS entries to
+# make and checks them; `domain.status` is waiting until they are right, then ready.
+
+# a host name; its last label holds a letter (digits only would be an address), as the server checks
+DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?=[a-z0-9-]*[a-z])[a-z0-9-]{2,63}$")
+_DOMAIN_OLD = "Your publish server can't give apps their own domain yet. Ask your admin to update it."
+
+
+def _domain_call(root: Path, method: str, path: str, body=None):
+    try:
+        return _api(root, method, path, body)
+    except Refused as e:
+        if getattr(e, "status", 0) == 405:  # an older server: the call is not there yet
+            raise Refused(_DOMAIN_OLD) from None
+        raise
+
+
+def domain_of(root: Path, name: str) -> dict:
+    """The app as the server lists it, with its `domain` (null: none)."""
+    _app_name(name)
+    for a in net.items(_api(root, "GET", "/v1/apps")):
+        if a.get("name") == name:
+            if "domain" not in a:
+                raise Refused(_DOMAIN_OLD)
+            return a
+    raise Refused(f"There is no app called {name}. See your apps with: orch publish list")
+
+
+def domain_set(root: Path, name: str, domain: str) -> dict:
+    """Give the app its own domain (PUT /v1/apps/<name>/domain); a new one replaces the old. The answer is the
+    app with `domain.records`, the DNS entries to make, and `domain.status`."""
+    _app_name(name)
+    host = domain.strip().lower().rstrip(".")
+    if "://" in host or "/" in host or not DOMAIN_RE.match(host):
+        raise Refused(
+            "Write the domain as a name like travel.example.com: letters, digits, dots and hyphens only, "
+            "no https:// and no path."
+        )
+    return _domain_call(root, "PUT", f"/v1/apps/{name}/domain", {"domain": host})
+
+
+def domain_check(root: Path, name: str) -> dict:
+    """Look the app's domain up again (POST /v1/apps/<name>/domain/check)."""
+    return _domain_call(root, "POST", f"/v1/apps/{_app_name(name)}/domain/check")
+
+
+def domain_remove(root: Path, name: str) -> None:
+    """Take the app's own domain away; the default link stays."""
+    _domain_call(root, "DELETE", f"/v1/apps/{_app_name(name)}/domain")
+
+
+def domain_text(app: dict) -> str:
+    """What `orch publish domain` prints: the state in one line, the DNS entries while it waits, the next step."""
+    name, d = app.get("name", ""), app.get("domain")
+    if not d:
+        return (
+            f"{name} has no own domain; its default link is {app.get('url', '')}.\n"
+            f"Give it one with: orch publish domain {name} <your domain>"
+        )
+    if d.get("status") == "ready":
+        return f"{d['host']} works: {d.get('url') or 'https://' + d['host']} (the default link stays)."
+    lines = [f"{d['host']} is waiting for its DNS entries."]
+    if d.get("problem"):
+        lines.append(_plain(str(d["problem"]), 400))
+    recs = [r for r in d.get("records") or [] if isinstance(r, dict)]
+    if recs:
+        lines.append("Make these at the place where you bought the domain:")
+        lines += [f"  {r.get('type', '')}  {r.get('name', '')}  {r.get('value', '')}" for r in recs]
+    lines.append(
+        f"A new entry can take up to an hour to show. Then check again: orch publish domain {name} --check"
+    )
+    return "\n".join(lines)
+
+
 # ---- an app's own variables (ORCH-2484) ------------------------------------------------------------
 # API keys, tokens and settings for an app. Values are secrets: they go to the server in the request body
 # only, never on a command line, in an answer, a log or --json output. Names may be shown.

@@ -1463,3 +1463,43 @@ def test_publish_with_app_and_long_footnote_stays_visible(tmp_path, monkeypatch,
     assert text == ("x" * 199 + "…" if length > 200 else "x" * length)
     assert footnote["text"] == "x" * length
     validator.validate(out)
+
+
+def test_app_domain_set_check_show_and_remove(proj, run, pub):
+    """ORCH-3269: `orch publish domain <app> [<domain>] [--check|--remove]` gives an app its own domain; the
+    answer lists the DNS entries to make while it waits and the next step; the default link stays."""
+    connect(run, pub)
+    make_app(proj)
+    assert run("publish", "app", "myapp")[0] == 0
+    code, out, err = run("publish", "domain", "weekly-report")
+    assert code == 0, err
+    assert "has no own domain" in out and "orch publish domain weekly-report <your domain>" in out
+    code, out, err = run("publish", "domain", "weekly-report", "Travel.Example.com.")
+    assert code == 0, err
+    assert json.loads(pub.calls[-1][3]) == {"domain": "travel.example.com"}
+    assert "waiting for its DNS entries" in out and "_orch-publish.travel.example.com" in out
+    assert "203.0.113.10" in out and "orch publish domain weekly-report --check" in out
+    pub.dns_ok = True
+    code, out, err = run("publish", "domain", "weekly-report", "--check", "--json")
+    assert code == 0, err
+    assert json.loads(out)["domain"]["status"] == "ready"
+    code, out, err = run("publish", "domain", "weekly-report")
+    assert code == 0 and "travel.example.com works: https://travel.example.com" in out
+    code, out, err = run("publish", "domain", "weekly-report", "--remove")
+    assert code == 0 and "default link stays" in out
+    assert run("publish", "domain", "weekly-report", "--check")[0] == 2  # nothing to check any more
+
+
+def test_app_domain_refuses_bad_names_and_says_when_the_server_has_it_off(proj, run, pub):
+    connect(run, pub)
+    make_app(proj)
+    assert run("publish", "app", "myapp")[0] == 0
+    before = len(pub.calls)
+    for bad in ("https://travel.example.com", "travel.example.com/x", "203.0.113.10", "nodot", "a_b.example.com"):
+        code, out, err = run("publish", "domain", "weekly-report", bad)
+        assert code == 2 and "like travel.example.com" in out + err, bad
+    assert len(pub.calls) == before  # nothing sent
+    assert run("publish", "domain", "weekly-report", "x.example.com", "--check")[0] == 2
+    pub.domains_off = True
+    code, out, err = run("publish", "domain", "weekly-report", "travel.example.com")
+    assert code == 2 and "own domains turned off" in out + err
