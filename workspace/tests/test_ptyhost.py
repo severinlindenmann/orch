@@ -279,10 +279,10 @@ def test_many_clients_at_once_all_reach_the_host(term):
     the same moment. A queue of one (the listener's default) refused the rest at once on a Mac (ORCH-3225:
     an attach that was refused ended the person's terminal before it showed anything)."""
     term.start()
-    gate, got = threading.Barrier(40), []
+    together, got = threading.Barrier(40), []
 
     def one():
-        gate.wait()
+        together.wait()
         got.append(ptyhost._connect(term.sock))
 
     threads = [threading.Thread(target=one) for _ in range(40)]
