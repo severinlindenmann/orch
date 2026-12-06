@@ -77,7 +77,7 @@ window.SWIPE_ITEMS=[
   preview:{type:'doc',heading:'What was done',paras:['In short: every price on the website menu now matches the board at the counter.']}},
  {id:'x8',kind:'question',kindLabel:'Question',icon:'comment',ticket:'DT-61',ticketId:'DT-61',ticketTitle:'Christmas hours',title:'Open the café on 24 December?',
   okLabel:'Open',then:'The helper puts 8 to 12 on the website and on the door.',preview:{type:'doc'}},
- {id:'x6',kind:'choice',kindLabel:'Choose',icon:'cards',ticket:'DT-62',ticketId:'DT-62',ticketTitle:'Autumn flyer',need:'Prints tomorrow 09:00',dueAt:Date.now()+16*36e5,title:'Which picture for the autumn flyer?',
+ {id:'x6',kind:'choice',kindLabel:'Choose',icon:'cards',ticket:'DT-62',ticketId:'DT-62',ticketTitle:'Autumn flyer',need:'Prints tomorrow 09:00',dueAt:Date.now()+16*36e5,phoneMissing:2,/* ORCH-3205: pictures the phone did not get */title:'Which picture for the autumn flyer?',
   why:'Two pictures fit the flyer. Pick one.',then:'The print shop gets the one you pick tomorrow at 09:00.',
   preview:{type:'options',options:[
    {id:'A',title:'Wide banner',suggested:true,preview:{type:'img',src:'assets/wide-banner.png',alt:'Wide autumn banner'},text:'Fits the top of the flyer.'},
