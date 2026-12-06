@@ -18,6 +18,10 @@ from . import pageapi
 from .store import Refused
 
 BUDGET = 2.0  # seconds one API answer may take before the last good one is returned
+# With no good answer yet (Factory just started, an order opened for the first time) there is nothing to fall back on:
+# the request waits longer for the build instead of a 503 the page shows as "could not load" (ORCH-3293). It stays
+# under the page's own 15 s limit and the dashboard's 20 s proxy limit.
+FIRST_BUDGET = 12.0
 KIT_FILES = (
     "frame.js",
     "tokens.css",
@@ -104,8 +108,8 @@ def check_request(method, headers, port, *, api=False):
 class Answers:
     """Runs one API build per key at a time under a time budget; keeps the last good answer per key."""
 
-    def __init__(self, budget=None):
-        self.budget = budget
+    def __init__(self, budget=None, first=None):
+        self.budget, self.first = budget, first
         self.last, self.running = {}, {}
         self.lock = threading.Lock()
 
@@ -137,8 +141,13 @@ class Answers:
     def get(self, key, fn):
         """(answer or None, error text or None). A slow or failed build gives the last good answer (stale)."""
         future = self._start(key, fn)
+        with self.lock:
+            has_good = isinstance(self.last.get(key), dict)
+        budget = self.budget if self.budget is not None else BUDGET
+        if not has_good:
+            budget = max(budget, self.first if self.first is not None else FIRST_BUDGET)
         try:
-            return future.result(timeout=self.budget if self.budget is not None else BUDGET), None
+            return future.result(timeout=budget), None
         except TimeoutError:
             error = "Orch is slow to answer."
         except (Refused, OSError, ValueError) as e:
@@ -248,10 +257,12 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = do_TRACE = do_CONNECT = _refuse
 
 
-def make_server(root: Path, port: int = 0, budget: float | None = None) -> ThreadingHTTPServer:
+def make_server(
+    root: Path, port: int = 0, budget: float | None = None, first: float | None = None
+) -> ThreadingHTTPServer:
     """Bind 127.0.0.1 (port 0 = any free port); the caller owns the lifetime."""
     srv = ThreadingHTTPServer(
-        ("127.0.0.1", port), partial(Handler, root=Path(root).resolve(), answers=Answers(budget))
+        ("127.0.0.1", port), partial(Handler, root=Path(root).resolve(), answers=Answers(budget, first))
     )
     srv.daemon_threads = True
     return srv
