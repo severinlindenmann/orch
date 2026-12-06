@@ -428,9 +428,10 @@ V2_SCHEMA = "orch.msg/2"
 
 def seal_v2(root: Path, msg: dict) -> dict:
     """An `orch.msg/2` message (a read mark, a command's state to the phones) with its `envelope`: the signed
-    bytes are the message itself, exactly as sent without the envelope (contracts/msgsig.md, Signed v2
-    messages, ORCH-2743). Unchanged when this workspace has no signing key yet or the message cannot be
-    written in the strict signed form (then a relay or phone with signed only refuses it)."""
+    bytes are the message itself, exactly as sent without the envelope and the host's `seq`
+    (contracts/msgsig.md, Signed v2 messages, ORCH-2743; message-standard.md §12.11). Unchanged when this
+    workspace has no signing key yet or the message cannot be written in the strict signed form (then a relay
+    or phone with signed only refuses it)."""
     from orch import signkey
 
     if msg.get("schema") != V2_SCHEMA or "envelope" in msg:
@@ -441,8 +442,10 @@ def seal_v2(root: Path, msg: dict) -> dict:
         return msg
     if pub is None:
         return msg
+    # the host's `seq` goes on top of the signed bytes, like what a relay adds (message-standard.md §12.11)
+    body = {k: v for k, v in msg.items() if k != "seq"}
     try:
-        data = json.dumps(msg, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        data = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
         msgsig.read_strict_json(data)
     except (ValueError, UnicodeEncodeError, msgsig.SigError):
         return msg

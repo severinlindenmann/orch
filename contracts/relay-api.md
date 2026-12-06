@@ -218,8 +218,9 @@ A relay without the field serves none of them. Words so far:
 | Word | Meaning | A workspace then |
 |---|---|---|
 | `fanout` | message-standard.md §12: `POST /v1/messages` takes `to` = `person` or the chat, stores once and fans out | sends every item for the person's devices once, as `orch.msg/2` to `person` (§12.8), never to `phones` or `ph_…`; re-checks device answers and decisions (§12.3) |
+| `chat_seq` | message-standard.md §12.11: an item to `person` may carry the host's `seq` on top of its signed bytes; the relay keeps it as the chat's line | numbers its `message`, `request` and `command` items to `person` per chat (`ms_next_seq`) and adds `seq` outside the signed bytes |
 
-Since the cut-over (§12.9, ORCH-2836 part 1) every relay serves `fanout`: `serves` is always `["fanout"]`. The
+Since the cut-over (§12.9, ORCH-2836 part 1) every relay serves `fanout`: `serves` is always `["fanout"]`, and since ORCH-3186 `["fanout", "chat_seq"]`. The
 admin cut-over switch (`GET|PUT /admin/api/fanout`, ORCH-2835) is removed (`404`). A workspace of an older version
 that checks the word finds it and takes the one send path.
 
