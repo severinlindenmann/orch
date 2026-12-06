@@ -53,8 +53,8 @@ def _forms(roots) -> list[str]:
 
 
 def _inside(path: str, forms: list[str]) -> bool:
-    path = path.strip()
-    return any(path == f or path.startswith(f + os.sep) for f in forms)
+    path = path.strip()  # a path may end in "/" even on Windows (a unit file, a plist written elsewhere)
+    return any(path == f or path.startswith((f + os.sep, f + "/")) for f in forms)
 
 
 def _run(argv: list[str]) -> subprocess.CompletedProcess:
