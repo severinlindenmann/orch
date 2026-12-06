@@ -503,7 +503,9 @@ def test_first_answer_waits_longer_than_the_budget(ws, run, monkeypatch):
 
 
 def test_first_answer_wait_stays_under_the_page_and_proxy_limits():
-    assert server.BUDGET < server.FIRST_BUDGET < 15  # factory.js aborts a read after 15 s, the dashboard proxy at 20 s
+    assert (
+        server.BUDGET < server.FIRST_BUDGET < 15
+    )  # factory.js aborts a read after 15 s, the dashboard proxy at 20 s
 
 
 # ---- fences ---------------------------------------------------------------------------------------------------
