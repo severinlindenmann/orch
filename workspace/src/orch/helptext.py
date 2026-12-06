@@ -187,6 +187,8 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "run stop": (f"orch run stop {K}",),
     "run history": (f"orch run history {K}",),
     "run tend": ("orch run tend --dry-run",),
+    "run allowed": (f"orch run allowed {K} -- sh tools/check.sh",),
+    "run allowed-list": ("orch run allowed-list", "orch run allowed-list --json"),
     "config": ("orch config get", "orch config set workflow.reviewer on"),
     "config get": ("orch config get", "orch config get workspace.name"),
     "config set": ('orch config set workspace.name "Web team"',),
