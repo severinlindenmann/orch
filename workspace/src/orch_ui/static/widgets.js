@@ -1021,6 +1021,28 @@ UI.doorPassword=o=>{o=o||{};const [g,inner]=shell(o.title||'Sign in',null);
   const why=o.onRecovery?await o.onRecovery(v):null;if(why){say(e3,why,rc);if(/name and password|too long/i.test(why))show(who,nm),say(e1,why)}return why});
  if(o.onToken){const t=quiet('Log in with a token instead',()=>o.onToken());inner.append(t)}
  show(who,nm);return g};
+/* Relay door (ORCH-3033, look A of ORCH-3027 "a quiet card"). UI.doorRelay({name, title, onStart, onToken, notice}) is
+   the full-page sign-in when people sign in with their account on the relay: one card, one line, the button "Sign in
+   with <name>". onStart() returns a promise of an error line or null (it sends the browser to the relay); a relay
+   that cannot be reached shows a banner above the card and the button turns to "Try again". onToken (optional):
+   "Log in with a token instead". Returns the .door element. Text only through textContent. */
+UI.doorRelay=o=>{o=o||{};const name=String(o.name||'the relay');const [g,inner]=shell(o.title||'Sign in',null);
+ const down=el('div','banner error door-notice');down.setAttribute('role','alert');down.hidden=true;
+ const downText=el('div','grow'),downHead=el('strong','',''),downLine=el('p','','');downText.append(downHead,downLine);down.append(downText);
+ const fail=line=>{line=line||'';const off=/cannot be reached/.test(line);down.hidden=!line;downHead.hidden=!off;downHead.textContent=off?name+' cannot be reached':'';
+  downLine.textContent=off?'Your workspace is fine. Sign-in works again when it is back.':line};
+ if(o.notice)fail(String(o.notice));
+ const card=el('form','door-card'),lead=el('p','door-center','Your account is kept on '+name+'. You come back here after you sign in.');
+ const go=el('button','btn primary lg');go.type='submit';
+ const label=t=>{go.textContent='';if(typeof window.icon==='function'){const ic=document.createElement('template');ic.innerHTML=window.icon('share',16);go.append(ic.content)}go.append(t)};
+ label(o.notice&&/cannot be reached/.test(String(o.notice))?'Try again':'Sign in with '+name);
+ card.append(lead,go,el('p','meta door-center','This device then stays signed in for 30 days.'));
+ inner.append(down,card);
+ card.addEventListener('submit',async e=>{e.preventDefault();if(go.disabled)return;
+  go.disabled=true;go.setAttribute('aria-busy','true');let why=null;try{why=o.onStart?await o.onStart():null}catch(_){why='That did not work. Try again.'}
+  go.disabled=false;go.removeAttribute('aria-busy');if(why){fail(why);label('Try again')}});
+ if(o.onToken){const t=quiet('Log in with a token instead',()=>o.onToken());inner.append(t)}
+ setTimeout(()=>go.focus(),0);return g};
 UI.doorSetup=o=>{o=o||{};const [g,inner]=shell(o.title||'Set up your sign-in',o.text||'It takes two minutes. You need your phone with an authenticator app.');
  const bar=n=>{const b=el('div','progress-steps door-bar');b.setAttribute('role','img');b.setAttribute('aria-label','Step '+n+' of 3');for(let i=1;i<=3;i++){const s=el('span',i<=n?'done':'');b.append(s)}return b};
  const acct=el('form','door-card'),nm=input('text','name','name'),pw=input('password','new-password','password'),e1=failLine(),go1=el('button','btn primary','Continue');go1.type='submit';

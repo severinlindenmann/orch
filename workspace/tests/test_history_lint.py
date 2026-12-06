@@ -106,6 +106,10 @@ PERSON_OK = {
         "_password_name",
     ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
     (
+        "workspace/src/orch/signin_relay.py",
+        "_recheck",
+    ): "a relay sign-in session record's person (ORCH-3033, orch.signin_relay), not a ticket",
+    (
         "workspace/src/orch/onesend.py",
         "up",
     ): "wire conversion v1 -> orch.msg/2 of an answer item (message-standard §12.8), not a ticket",

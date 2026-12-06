@@ -235,6 +235,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "relay whoami": ("orch relay whoami",),
     "relay status": ("orch relay status",),
     "relay key": ("orch relay key",),
+    "relay signin": ("orch relay signin on", "orch relay signin status"),
     "relay view": ("orch relay view",),
     "relay profile": ("orch relay profile", 'orch relay profile --description "Web team" --tags web,design'),
     "relay contacts": ("orch relay contacts list", "orch relay contacts refused"),

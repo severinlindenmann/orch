@@ -1150,7 +1150,7 @@ def test_the_device_link_card_shows_the_refusal_and_hides_for_a_reading_browser(
     page = (web / "pages" / "settings.js").read_text(encoding="utf-8")
     card = page[page.index("function deviceLinkCard()") :][:900]
     assert (
-        "window.orchLogin?.token() || window.orchLogin?.password?.() || window.orchLogin?.viewOnly?.()) return null;"
+        "window.orchLogin?.token() || window.orchLogin?.ownName?.() || window.orchLogin?.viewOnly?.()) return null;"
         in card
     )  # a token or password login (ORCH-3035) has its own way onto another device
     assert "res.status === 403 ? (await res.text()" in card

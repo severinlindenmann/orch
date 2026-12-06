@@ -220,6 +220,10 @@ def add_parsers(sub, common) -> None:
         help="this workspace's signing key: its fingerprint, made and registered if needed",
     )
     rel.add_parser("view", parents=[common], help="the Relay tab of the dashboard (read-only, no network)")
+    x = rel.add_parser(
+        "signin", parents=[common], help="people sign in to the dashboard with their account on the relay"
+    )
+    x.add_argument("state", nargs="?", choices=("on", "off", "status"), default="status")
     rel.add_parser(
         "needs", parents=[common], help="Home lines: a new contact your admin connected (no network)"
     )
@@ -939,6 +943,32 @@ def _problem(args, root: Path, out) -> None:
         out(args, p, "Marked as done." if args.psub == "done" else "Given back.")
 
 
+def _run_signin(args, root: Path, out) -> None:
+    """orch relay signin on|off|status (ORCH-3033): the dashboard's door through the relay (owner's pin)."""
+    from orch import signin_relay
+
+    if args.state == "on":
+        st = signin_relay.turn_on(root)
+        text = (
+            f"People now sign in to the dashboard with their account on {st['relay']}. "
+            "Your relay admin adds them on the relay admin page (People)"
+            " and sets this dashboard's address there."
+        )
+    elif args.state == "off":
+        st = signin_relay.turn_off(root)
+        text = "Sign-in through the relay is off. Everyone who signed in that way is signed out."
+    else:
+        st = signin_relay.status(root)
+        if st["on"]:
+            text = f"On: people sign in to the dashboard with their account on {st['relay']}."
+            text += "\nTo turn it off: orch relay signin off"
+        elif not st["connected"]:
+            text = "Off. Connect a relay first: orch relay connect"
+        else:
+            text = f"Off. To let people sign in with their account on {st['relay']}: orch relay signin on"
+    out(args, st, text)
+
+
 def run_relay(args, root: Path, out) -> None:
     with net.one_wait_per_host():  # a server that gave no answer is not waited for again (R1.1)
         return _run_relay(args, root, out)
@@ -952,7 +982,7 @@ def _run_relay(args, root: Path, out) -> None:
     t = getattr(args, "ticket", None)
     dry = bool(getattr(args, "dry_run", False))
     if (
-        sub not in ("connect", "invite", "status", "outbox", "view", "needs", "key") and not dry
+        sub not in ("connect", "invite", "status", "outbox", "view", "needs", "key", "signin") and not dry
     ):  # a preview sends nothing, not even the outbox
         _resend_waiting(root)
         _key_once(root)
@@ -1029,6 +1059,8 @@ def _run_relay(args, root: Path, out) -> None:
         r = signkey.register(root)
         shown = {k: r[k] for k in ("alg", "public_key", "key_id", "fingerprint", "state", "made")}
         out(args, shown, f"{signkey.line(r)}\nKey id: {r['key_id']}")
+    elif sub == "signin":
+        _run_signin(args, root, out)
     elif sub == "view":
         from orch import relay_view
 

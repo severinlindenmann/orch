@@ -119,6 +119,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::webhooks::init(c)?;
     crate::feed::init(c)?;
     crate::idle::init(c)?;
+    crate::signin::init(c)?;
     Ok(())
 }
 

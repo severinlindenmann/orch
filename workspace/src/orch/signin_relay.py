@@ -1,0 +1,587 @@
+"""Sign in to the dashboard through the relay (ORCH-3033, Login 3 of the login plan ORCH-3027, part 2.4).
+
+Contract: contracts/relay-signin.md. The relay this workspace is connected to keeps the people (name,
+password, authenticator code); the dashboard is its client, over the workspace's own relay token (no new
+pairing):
+
+1. `start`: the dashboard makes `state`, `nonce`, a PKCE verifier (S256) and a value for the browser (kept
+   in an HttpOnly cookie, only its sha256 here), and asks the relay for a flow with `return_to` =
+   `<origin>/signin/relay/back`. The browser goes to the relay's sign-in page.
+2. The relay sends the browser back with `code` and `state`. `finish` takes the pending flow out first (one
+   use), checks the browser's value, exchanges the code with the verifier, and checks the relay's hand-over:
+   the Ed25519 seal against the relay key pinned on the first exchange, `v`, `iss`, `aud`, `nonce`,
+   `iat`/`exp` (30 s clock skew), the right (owner or member) and the name (never a password person's name
+   or one of the owner's names at this computer, unless the relay right is owner).
+3. The browser gets a session record of orch.dashlogin (door "relay"). On use it is checked with the relay
+   at most every CHECK_EVERY seconds: a removed person or right ends it; while the relay cannot be reached it
+   keeps working at most OFFLINE_MAX after its last good check.
+
+The door is pinned by the owner (`orch relay signin on|off`, off by default): while it is on, the login
+screen shows only "Sign in with <relay>" and never falls back to the password door when the relay is down.
+
+Files in the key folder of the guarded orch home (0600, written under keys.lock, atomic replace):
+- `relay-signin.json`: `{on, pin: {key, iss, at} | null}`. `orch relay connect` clears the pin and turns the
+  door off (a person turns it on again for the new relay).
+- `relay-signin-flows.json`: the open flows (`state` sha256, verifier, nonce, browser value sha256, origin,
+  relay origin, created), at most FLOW_LIFE old, at most MAX_FLOWS.
+Nothing here logs a code, verifier, nonce or browser value.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+
+from orch import home as orch_home
+from orch import net
+from orch.errors import Refused
+
+SETTINGS = "relay-signin.json"
+FLOWS = "relay-signin-flows.json"
+FLOW_LIFE = 600  # a started sign-in waits 10 minutes for the person at the relay
+MAX_FLOWS = 100
+SKEW = 30  # clock difference allowed between the relay and this computer
+CHECK_EVERY = 600  # a relay session asks the relay again after 10 minutes of use
+CHECK_TIMEOUT = 3
+OFFLINE_MAX = (
+    24 * 3600
+)  # a relay that cannot be reached: the session keeps working this long after its last check
+RIGHTS = ("owner", "member")
+BACK_PATH = "/signin/relay/back"
+_STATE_RE = re.compile(r"[A-Za-z0-9_-]{22,128}")
+_CODE_RE = re.compile(r"[A-Za-z0-9_-]{16,256}")
+_PERSON_RE = re.compile(r"rp_[A-Za-z0-9_-]{4,64}")
+_B64URL_RE = re.compile(r"[A-Za-z0-9_-]*")
+
+ENDED = "This sign-in has ended or was already used. Start again."
+BAD_BROWSER = "This sign-in was started in another browser. Start again in this one."
+NOT_ON = "This workspace does not sign in through the relay. Ask the person who runs it how to sign in."
+KEY_CHANGED = (
+    "The relay's sign-in key changed, so orch refused this sign-in. "
+    "The person who runs this workspace connects the relay again: orch relay connect"
+)
+BAD_HANDOVER = "The relay's answer could not be checked, so orch refused this sign-in. Try again."
+NO_RIGHT = "The relay did not give you a right to this workspace. Ask your relay admin."
+BAD_NAME = "Your relay name has characters this workspace cannot show. Ask your relay admin to rename you."
+
+
+class Unreachable(Refused):
+    """The relay gave no answer (or a gateway answered for it): the login screen says so, no fallback."""
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+def _sha(v: str) -> str:
+    return hashlib.sha256(v.encode("utf-8")).hexdigest()
+
+
+def _b64url(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode("ascii")
+
+
+def _unb64url(s) -> bytes:
+    if not isinstance(s, str) or not _B64URL_RE.fullmatch(s) or len(s) % 4 == 1 or len(s) > 400:
+        raise ValueError("not base64url")
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def _dir(root: Path, create: bool) -> Path:
+    return orch_home.key_dir(root, create=create)
+
+
+def _read(d: Path, name: str) -> dict:
+    """A JSON object of the key folder, or {} when missing or unreadable (fail closed: nothing signs in)."""
+    try:
+        data = json.loads(orch_home._read_guarded(d / name).decode("utf-8"))
+    except (FileNotFoundError, Refused, OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write(d: Path, name: str, data: dict) -> None:
+    orch_home._write_private(d / name, json.dumps(data, indent=1, sort_keys=True) + "\n")
+
+
+def origin_of(url) -> str | None:
+    """`scheme://host[:port]` of an http(s) address (lowercase, no path), or None."""
+    try:
+        p = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+        if p is None or p.scheme not in ("http", "https") or not p.hostname or "@" in p.netloc:
+            return None
+        port = p.port
+    except ValueError:
+        return None
+    host = p.hostname.lower()
+    host = f"[{host}]" if ":" in host else host
+    default = {"http": 80, "https": 443}[p.scheme]
+    return f"{p.scheme}://{host}" + (f":{port}" if port and port != default else "")
+
+
+def _loopback(origin: str) -> bool:
+    host = urllib.parse.urlsplit(origin).hostname or ""
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+# ---- the owner's switch -----------------------------------------------------------------------------
+
+
+def _connected(root: Path) -> dict | None:
+    try:
+        return net.load_service(root, "relay")
+    except Refused:
+        return None
+
+
+def relay_name(root: Path) -> str | None:
+    """How the relay is named on screen ("Sign in with <name>"): its host. None when not connected."""
+    cfg = _connected(root)
+    return net.shown_host(cfg["url"]) if cfg else None
+
+
+def _on_in(d: Path) -> bool:
+    return _read(d, SETTINGS).get("on") is True
+
+
+def door_on(root: Path) -> bool:
+    """The relay door is on: the owner turned it on, the relay is connected and its add-on is on here (while
+    it is off nothing names the relay, R1.1)."""
+    from orch import addons
+
+    try:
+        d = _dir(root, create=False)
+        on = "relay" in addons.active(root)
+    except (Refused, OSError, ValueError):
+        return False
+    return on and _on_in(d) and _connected(root) is not None
+
+
+def turn_on(root: Path) -> dict:
+    """`orch relay signin on`: a person only (refused under an agent tool), and only with a connected relay
+    that offers sign-in. Returns the status."""
+    from orch import pagelaunch, tickets
+
+    if tickets._helper_tool() is not None and not pagelaunch.is_test_workspace(root):
+        raise Refused("Only a person can change how people sign in. Run this in your own terminal.")
+    cfg = net.load_service(root, "relay")  # not connected: says how to connect
+    try:
+        _, got = net.call_json(
+            "GET", cfg["url"] + "/v1/signin/key", net.auth_headers(cfg), timeout=10, redirects=False
+        )
+    except Refused as e:
+        if getattr(e, "status", None) == 404:
+            raise Refused(
+                f"{net.shown_host(cfg['url'])} does not offer sign-in yet. Ask your relay admin to update it."
+            ) from None
+        raise
+    if not isinstance(got, dict) or got.get("alg") != "ed25519":
+        raise Refused(
+            f"{net.shown_host(cfg['url'])} does not offer sign-in yet. Ask your relay admin to update it."
+        )
+    d = _dir(root, create=True)
+    with orch_home._key_lock(d):
+        data = _read(d, SETTINGS)
+        data["on"] = True
+        _write(d, SETTINGS, data)
+    from orch import dashlogin
+
+    dashlogin.end_door(root, "password")  # the door is pinned to the relay: no password session stays open
+    return status(root)
+
+
+def turn_off(root: Path) -> dict:
+    """`orch relay signin off`: the door closes and every relay session ends. Open to anyone (it only takes
+    access away)."""
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        return status(root)
+    with orch_home._key_lock(d):
+        data = _read(d, SETTINGS)
+        data["on"] = False
+        _write(d, SETTINGS, data)
+        _write(d, FLOWS, {"flows": []})
+    from orch import dashlogin
+
+    dashlogin.end_door(root, "relay")
+    return status(root)
+
+
+def status(root: Path) -> dict:
+    cfg = _connected(root)
+    try:
+        d = _dir(root, create=False)
+        data = _read(d, SETTINGS)
+    except (Refused, OSError):
+        data = {}
+    pin = data.get("pin") if isinstance(data.get("pin"), dict) else None
+    return {
+        "on": data.get("on") is True and cfg is not None,
+        "connected": cfg is not None,
+        "relay": net.shown_host(cfg["url"]) if cfg else None,
+        "key_pinned": bool(pin),
+    }
+
+
+def forget_pin(root: Path) -> bool:
+    """`orch relay connect` (again): the door turns off and every relay session ends (an agent may run
+    connect, so a new relay never inherits the owner's "on"); the next exchange pins the key of the relay
+    connected now, after a person turned the door on again. Returns True when the door was on."""
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        return False
+    was_on = False
+    # a pin that could not be cleared stays: sign-in then refuses (KEY_CHANGED) and never lets a new key in
+    with contextlib.suppress(Refused, OSError), orch_home._key_lock(d):
+        data = _read(d, SETTINGS)
+        was_on = data.get("on") is True
+        if data.get("pin") is not None or was_on:
+            data["pin"], data["on"] = None, False
+            _write(d, SETTINGS, data)
+            _write(d, FLOWS, {"flows": []})
+    from orch import dashlogin
+
+    dashlogin.end_door(root, "relay")
+    return was_on
+
+
+# ---- start and finish -------------------------------------------------------------------------------
+
+
+def start(root: Path, origin: str) -> tuple[str, str]:
+    """Start a sign-in for a browser on `origin` (scheme://host[:port], the address the browser used; the
+    relay decides whether it may send people back there). Returns (the relay page to send the browser to,
+    the value for the browser's cookie)."""
+    if not door_on(root):
+        raise Refused(NOT_ON)
+    clean = origin_of(origin)
+    if clean is None or clean != origin.rstrip("/").lower():
+        raise Refused("This address cannot be used to sign in. Open the dashboard's own address.")
+    cfg = net.load_service(root, "relay")
+    state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    verifier, binding = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
+    challenge = _b64url(hashlib.sha256(verifier.encode("ascii")).digest())
+    body = {
+        "state": state,
+        "nonce": nonce,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "return_to": clean + BACK_PATH,
+    }
+    try:
+        _, got = net.call_json(
+            "POST",
+            cfg["url"] + "/v1/signin/flows",
+            net.auth_headers(cfg),
+            body,
+            timeout=10,
+            redirects=False,
+            retry=False,
+        )
+    except Refused as e:
+        raise _start_refusal(cfg, e) from None
+    url = got.get("url") if isinstance(got, dict) else None
+    iss = origin_of(url)
+    if (
+        iss is None
+        or not url.startswith(iss + "/signin/")
+        or (iss.startswith("http://") and not _loopback(iss))
+    ):
+        raise Refused(BAD_HANDOVER)
+    d = _dir(root, create=True)
+    now = _now()
+    with orch_home._key_lock(d):
+        flows = [f for f in _read(d, FLOWS).get("flows") or [] if isinstance(f, dict) and _fresh(f, now)]
+        flows.append(
+            {
+                "state": _sha(state),
+                "verifier": verifier,
+                "nonce": nonce,
+                "browser": _sha(binding),
+                "origin": clean,
+                "iss": iss,
+                "created": now,
+            }
+        )
+        _write(d, FLOWS, {"flows": flows[-MAX_FLOWS:]})
+    return url, binding
+
+
+def _fresh(f: dict, now: int) -> bool:
+    return isinstance(f.get("created"), int) and 0 <= now - f["created"] < FLOW_LIFE
+
+
+def _start_refusal(cfg: dict, e: Refused) -> Refused:
+    host = net.shown_host(cfg["url"])
+    st = getattr(e, "status", None)
+    if st is None or st >= 500:
+        return Unreachable(
+            f"{host} cannot be reached right now."
+            " Your workspace is fine; sign-in works again when it is back."
+        )
+    if st == 429:
+        return Refused("Too many sign-in attempts were started. Wait a minute, then try again.")
+    if st == 409:
+        return Refused(
+            f"{host} does not send people back to this address. Ask your relay admin to set this dashboard's"
+            " address on the relay admin page."
+        )
+    return Refused(str(e))
+
+
+def _take(d: Path, state: str) -> dict | None:
+    """The pending flow of `state`, removed from the file before anything is checked (one use)."""
+    key = _sha(state)
+    now = _now()
+    with orch_home._key_lock(d):
+        flows = [f for f in _read(d, FLOWS).get("flows") or [] if isinstance(f, dict)]
+        hit = next((f for f in flows if hmac.compare_digest(str(f.get("state", "")), key)), None)
+        left = [f for f in flows if f is not hit and _fresh(f, now)]
+        if hit is not None or len(left) != len(flows):
+            _write(d, FLOWS, {"flows": left})
+    return hit if hit is not None and _fresh(hit, now) else None
+
+
+def finish(root: Path, code, state, binding, host: str | None = None) -> dict:
+    """The browser came back from the relay. Returns the person `{id, name, right, iss, origin}` (`origin`:
+    the address the sign-in started on); refuses with one line otherwise. `host`: the Host the browser came
+    back to (it must be the one it started on)."""
+    if not isinstance(state, str) or not _STATE_RE.fullmatch(state):
+        raise Refused(ENDED)
+    try:
+        d = _dir(root, create=False)
+    except (Refused, OSError):
+        raise Refused(ENDED) from None
+    flow = _take(d, state)
+    if flow is None:
+        raise Refused(ENDED)
+    if not isinstance(binding, str) or not hmac.compare_digest(
+        str(flow.get("browser", "")).encode(), _sha(binding).encode()
+    ):
+        raise Refused(BAD_BROWSER)
+    if host is not None and urllib.parse.urlsplit(str(flow.get("origin"))).netloc != host.strip().lower():
+        raise Refused(BAD_BROWSER)
+    if not isinstance(code, str) or not _CODE_RE.fullmatch(code):
+        raise Refused(ENDED)
+    if not _on_in(d):
+        raise Refused(NOT_ON)
+    cfg = net.load_service(root, "relay")
+    try:
+        _, got = net.call_json(
+            "POST",
+            cfg["url"] + "/v1/signin/exchange",
+            net.auth_headers(cfg),
+            {"code": code, "code_verifier": flow["verifier"]},
+            timeout=10,
+            redirects=False,
+            retry=False,
+        )
+    except Refused as e:
+        if getattr(e, "status", None) in (None, 502, 503, 504):
+            raise _start_refusal(cfg, e) from None
+        raise Refused(ENDED) from None
+    if not isinstance(got, dict):
+        raise Refused(BAD_HANDOVER)
+    ticket, seal, key = got.get("ticket"), got.get("sig"), got.get("key")
+    if not isinstance(ticket, str) or len(ticket) > 4000:
+        raise Refused(BAD_HANDOVER)
+    try:
+        key_raw, seal_raw = _unb64url(key), _unb64url(seal)
+    except ValueError:
+        raise Refused(BAD_HANDOVER) from None
+    pin = _read(d, SETTINGS).get("pin")
+    pinned = pin.get("key") if isinstance(pin, dict) else None
+    if pinned is not None and not hmac.compare_digest(str(pinned).encode(), _b64url(key_raw).encode()):
+        _diag("relay_signin.key_changed")
+        raise Refused(KEY_CHANGED)
+    if not _verify(key_raw, ticket.encode("utf-8"), seal_raw):
+        raise Refused(BAD_HANDOVER)
+    try:
+        t = json.loads(ticket)
+    except ValueError:
+        raise Refused(BAD_HANDOVER) from None
+    person = _check_ticket(t, flow, cfg["workspace"])
+    _name_guard(root, person["name"], person["right"])
+    if pinned is None:
+        with orch_home._key_lock(d):
+            data = _read(d, SETTINGS)
+            cur = data.get("pin")
+            if isinstance(cur, dict) and cur.get("key") != _b64url(key_raw):
+                raise Refused(KEY_CHANGED)  # another sign-in pinned another key meanwhile
+            data["pin"] = {"key": _b64url(key_raw), "iss": flow["iss"], "at": _now()}
+            _write(d, SETTINGS, data)
+    _diag("relay_signin.signed_in", person=person["id"])
+    return {**person, "origin": flow["origin"]}
+
+
+def _verify(key: bytes, data: bytes, seal: bytes) -> bool:
+    """The Ed25519 check of the hand-over (orch.msgsig's, which also refuses weak keys)."""
+    try:
+        from orch import msgsig
+    except ImportError:  # no cryptography here: nobody signs in through the relay (fail closed)
+        return False
+    return msgsig.verify_raw(key, data, seal)
+
+
+def _check_ticket(t, flow: dict, workspace: str) -> dict:
+    """The fields of the hand-over (contract: v, iss, aud, sub, name, right, nonce, iat, exp, gen)."""
+    if not isinstance(t, dict) or t.get("v") != 1:
+        raise Refused(BAD_HANDOVER)
+    if t.get("iss") != flow.get("iss") or t.get("aud") != workspace:
+        raise Refused(BAD_HANDOVER)
+    nonce = t.get("nonce")
+    if not isinstance(nonce, str) or not hmac.compare_digest(nonce.encode(), str(flow.get("nonce")).encode()):
+        raise Refused(BAD_HANDOVER)
+    iat, exp, now = t.get("iat"), t.get("exp"), _now()
+    if not all(isinstance(x, int) and not isinstance(x, bool) for x in (iat, exp)):
+        raise Refused(BAD_HANDOVER)
+    if iat > now + SKEW or exp < now - SKEW or exp < iat or exp - iat > 600:
+        raise Refused(BAD_HANDOVER)
+    sub = t.get("sub")
+    if not isinstance(sub, str) or not _PERSON_RE.fullmatch(sub):
+        raise Refused(BAD_HANDOVER)
+    gen = t.get("gen")
+    if not _is_gen(gen):
+        raise Refused(BAD_HANDOVER)
+    if t.get("right") not in RIGHTS:
+        raise Refused(NO_RIGHT)
+    return {
+        "id": sub,
+        "name": _clean_name(t.get("name")),
+        "right": t["right"],
+        "iss": flow["iss"],
+        "gen": gen,
+    }
+
+
+def _is_gen(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def _clean_name(value) -> str:
+    """The relay name as it is: one this workspace would have to change to show is refused, never cleaned."""
+    from orch import whoami
+
+    if not isinstance(value, str):
+        raise Refused(BAD_HANDOVER)
+    try:
+        clean = whoami.clean_name(value)
+    except whoami.BadName:
+        raise Refused(BAD_NAME) from None
+    if clean != value:
+        raise Refused(BAD_NAME)
+    return clean
+
+
+def name_taken(root: Path, name: str) -> bool:
+    """`name` is a password person's name here or one of the owner's names at this computer (casefolded)."""
+    from orch import signin
+
+    key = name.strip().casefold()
+    names = {str(p.get("name") or "").strip().casefold() for p in signin.people(root)}
+    return key in names or key in signin._owner_names(root)
+
+
+def _name_guard(root: Path, name: str, right: str) -> None:
+    """No identity switch: a relay name that is someone here already signs in only with the right owner."""
+    if right != "owner" and name_taken(root, name):
+        raise Refused(
+            f"This workspace already has someone called {name}. Ask your relay admin to rename one."
+        )
+
+
+def _diag(event: str, **kw) -> None:
+    with contextlib.suppress(Exception):
+        from orch import diag
+
+        diag.log(event, "info", **kw)
+
+
+# ---- the check on use -------------------------------------------------------------------------------
+
+_CHECKING: set[str] = set()
+_CHECKING_LOCK = threading.Lock()
+
+
+def recheck(root: Path, s: dict) -> str:
+    """Ask the relay about the person of the relay session `s` (last good check CHECK_EVERY or more ago).
+    Returns "ok" (checked now: name and right updated), "end" (removed, no right, a Reset at the relay (a
+    higher `gen`), renamed onto someone here, another relay: the session is ended) or "offline" (no answer:
+    the session keeps its last check). One request per session at a time; the others use the last check."""
+    sid = str(s.get("sid") or "")
+    with _CHECKING_LOCK:
+        if sid in _CHECKING:
+            return "offline"
+        _CHECKING.add(sid)
+    try:
+        return _recheck(root, s)
+    finally:
+        with _CHECKING_LOCK:
+            _CHECKING.discard(sid)
+
+
+def _recheck(root: Path, s: dict) -> str:
+    from orch import dashlogin
+
+    cfg = _connected(root)
+    pid = s.get("person")
+    if cfg is None or not door_on(root) or not isinstance(pid, str) or not _PERSON_RE.fullmatch(pid):
+        dashlogin.end_session(root, s.get("sid"))
+        return "end"
+    try:
+        d = _dir(root, create=False)
+        pin = _read(d, SETTINGS).get("pin")
+    except (Refused, OSError):
+        pin = None
+    if isinstance(pin, dict) and s.get("iss") and pin.get("iss") != s.get("iss"):
+        dashlogin.end_session(root, s.get("sid"))  # made with another relay
+        return "end"
+    try:
+        _, got = net.call_json(
+            "POST",
+            cfg["url"] + "/v1/signin/check",
+            net.auth_headers(cfg),
+            {"people": [pid]},
+            timeout=CHECK_TIMEOUT,
+            redirects=False,
+            retry=False,
+        )
+    except (Refused, OSError, TimeoutError) as e:
+        if getattr(e, "status", None) in (401, 403):
+            dashlogin.end_session(root, s.get("sid"))  # this workspace's relay token no longer works
+            return "end"
+        return "offline"
+    people = got.get("people") if isinstance(got, dict) else None
+    if not isinstance(people, dict) or pid not in people:
+        return "offline"  # an answer orch cannot read: like no answer
+    p = people[pid]
+    if not isinstance(p, dict) or p.get("right") not in RIGHTS:
+        dashlogin.end_session(root, s.get("sid"))
+        _diag("relay_signin.ended", person=pid)
+        return "end"
+    if not _is_gen(p.get("gen")):
+        return "offline"  # an answer orch cannot read: like no answer
+    # after a Reset at the relay the person is signed out
+    if not _is_gen(s.get("gen")) or p["gen"] > s["gen"]:
+        dashlogin.end_session(root, s.get("sid"))
+        _diag("relay_signin.ended", person=pid)
+        return "end"
+    try:
+        name = _clean_name(p.get("name"))
+        _name_guard(root, name, p["right"])
+    except Refused:
+        dashlogin.end_session(root, s.get("sid"))
+        return "end"
+    dashlogin.relay_checked(root, s.get("sid"), name, p["right"], _now())
+    return "ok"

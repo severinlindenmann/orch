@@ -130,3 +130,20 @@ pub fn already_decided(m: impl Into<String>) -> ApiError {
 pub fn bad_proof(m: impl Into<String>) -> ApiError {
     e(StatusCode::UNAUTHORIZED, "bad_proof", m)
 }
+
+/// 400: a sign-in code that does not work (relay-signin.md: unknown, used, ended, other workspace, wrong verifier).
+pub fn invalid_grant() -> ApiError {
+    e(
+        StatusCode::BAD_REQUEST,
+        "invalid_grant",
+        "This sign-in code does not work. Start the sign-in again.",
+    )
+}
+/// 409: the relay may not send people back to this address (relay-signin.md).
+pub fn no_address(m: impl Into<String>) -> ApiError {
+    e(StatusCode::CONFLICT, "no_address", m)
+}
+/// 429 with its own line.
+pub fn limited(m: impl Into<String>) -> ApiError {
+    e(StatusCode::TOO_MANY_REQUESTS, "rate_limited", m)
+}

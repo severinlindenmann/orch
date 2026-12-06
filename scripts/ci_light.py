@@ -121,7 +121,7 @@ E2E_SMOKE_STEP = {"name": "e2e smoke", "cwd": ".", "cmd": "e2e/run.sh smoke-offl
 # schema sent groups to GitHub that no server reads); the rest is checked here by contracts/validate.py and the
 # workspace tests. brand/tests/test_ci_group_set.py fails when server or phone code names a contract not listed.
 SERVER_CONTRACTS = (
-    r"contracts/(look|relay-api|publish-api|crypto|msgsig|tool-alert|blocks|chat-groups|transcription"
+    r"contracts/(look|relay-api|relay-signin|publish-api|crypto|msgsig|tool-alert|blocks|chat-groups|transcription"
     r"|message-standard)[^/]*$"
     r"|contracts/(message|message-v2|phone-api|workspaces|subscriber-event)\.schema\.json$"
     r"|contracts/(look|vectors|review|examples/message)/|contracts/examples/ticket/valid-refs\.json$"

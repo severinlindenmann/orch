@@ -2457,7 +2457,8 @@ async function signinEnd(body, own) {
   signinLoad(true);
 }
 function signinRow(s) {
-  const how = s.door === 'token' ? 'with a token' : s.door === 'password' ? 'with password and code' : 'with a sign-in link';
+  const how = s.door === 'token' ? 'with a token' : s.door === 'password' ? 'with password and code'
+    : s.via ? 'with ' + s.via : 'with a sign-in link';  // via: the relay's name (ORCH-3033)
   const who = s.person ? clean(s.person) + ' \u00b7 ' : '';
   const used = s.this ? 'In use now' : 'Last used ' + fmtAgo(new Date(s.last_used * 1000).toISOString());
   const out = button('Sign out', 'outline sm', () => signinEnd({sid:s.sid}, s.this));
@@ -2644,7 +2645,7 @@ function passwordCard() {
 function deviceLinkCard() {
   // a token login has its own way onto another device (its token): the link is only for the sign-in link's session
   // (ORCH-2571) and a browser that may only read cannot make one either
-  if (snapshot || window.orchLogin?.token() || window.orchLogin?.password?.() || window.orchLogin?.viewOnly?.()) return null;
+  if (snapshot || window.orchLogin?.token() || window.orchLogin?.ownName?.() || window.orchLogin?.viewOnly?.()) return null;
   const button = h('button', {type:'button', className:'btn outline sm'}, 'Create sign-in link');
   button.onclick = async () => {
     button.disabled = true; button.textContent = 'Creating link…';

@@ -919,6 +919,14 @@ A browser is a device like a phone: the admin makes it on the relay admin page (
   browser then signs its answers, decisions and read marks and may decide everything (Allow once, Always, No).
   This replaces "a browser keeps no phone key" above at the same time.
 
+## Sign in with the relay (Login 3, ORCH-3033)
+
+The relay signs people in to the dashboards of its workspaces: `relay-signin.md` is the contract (workspace routes
+`/v1/signin/flows|exchange|key|check`, the pages under `/signin/…`, the admin routes `/admin/api/people…`,
+`PUT /admin/api/phones/<id>/person`, `PUT /admin/api/workspaces/<id>/dashboard`, `GET /admin/api/signin/providers`).
+Additive here: the admin lists carry `dashboard_url` (workspaces) and `person` (phones and browsers), both `null`
+until the admin sets them.
+
 ## Relay fan-out (new in §12, ORCH-2828)
 
 Contract: message-standard.md §12 (owner 2 Dec 2026). Model and cases: `validate.py` `ms_*` of §12.10,

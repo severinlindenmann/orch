@@ -1,0 +1,72 @@
+# Sign in with the relay (Login 3, ORCH-3033)
+
+Plan: ORCH-3027 `login-plan-2026-12-04.md` parts 2.4 and 2.5 (owner-approved 4 Dec, look A). The relay is the
+sign-in provider for the workspaces connected to it. It signs a person in itself (password + authenticator code,
+or an outside account the admin turned on) and hands the workspace a short-lived, signed, one-time hand-over.
+Same shape as OpenID Connect's authorization code flow with PKCE, smaller than a full provider.
+
+Words (docs/wording.md, plan Q4): "Sign in with <relay name>", "People", "authenticator code", "recovery codes".
+
+## Trust and checks (summary)
+
+| Threat | Check |
+|---|---|
+| Open redirect / code sent to a stranger | The relay sends the browser back only to `return_to` of a flow the **workspace** made over its own token. `return_to` must be `<origin>/signin/relay/back` with no query or fragment, and `<origin>` must be `http(s)://127.0.0.1|localhost|[::1]:<port>` (this computer: a code sent there reaches the person's own computer, which lacks the starter's browser binding) or exactly the workspace's **dashboard address** the relay admin set (`https://…` only). Anything else: `409 no_address`. |
+| Login CSRF / code injection | The workspace binds each flow to the starting browser (random value in an HttpOnly cookie, its hash kept with the flow) and to `state`; the callback needs both. The relay's own pages check `Origin` on every POST and bind the code step to the browser that passed the password step (cookie). |
+| Code theft | The code works once, for 60 s, only for the workspace that made the flow, only with the PKCE `code_verifier` (S256). A wrong verifier burns the code. |
+| Replay / mix-up | The hand-over carries `iss` (relay public origin), `aud` (workspace id), `nonce` (the workspace's), `exp` (60 s). The workspace checks all of them and the Ed25519 signature with the relay key it pinned on first use. |
+| Identity switch | A person has a fixed id (`rp_…`). Names are labels. Outside accounts are tied by `(issuer, subject)` only, linked once on purpose by that person during setup; never by e-mail, no self sign-up. On the workspace a relay name that equals a password person's name or one of the owner's names at this computer is refused unless the relay right is `owner`. |
+| Guessing | 5 wrong tries per person per 15 min, then a wait (the right password waits too; unknown names share the same answer and timing). 30 failures per address per hour. 60 flows per workspace per hour, 20 open at once. |
+| Removal, reset | `POST /v1/signin/check`: the workspace re-checks every relay session at most every 10 minutes on use; a removed person or right, or a Reset (higher `gen`), ends it. A workspace that cannot reach the relay keeps a relay session at most 24 h after its last good check. |
+
+## Workspace API (workspace auth, see relay-api.md)
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| POST | `/v1/signin/flows` | `{state, nonce, code_challenge, code_challenge_method: "S256", return_to}`; `state`, `nonce`: 22–128 of `[A-Za-z0-9_-]`; `code_challenge`: 43 of base64url | `201 {flow: "sf_…", url: "<public origin>/signin/sf_…", expires}` (10 min). `422 invalid` bad field; `409 no_address` origin not allowed (message names the admin page field); `429 rate_limited` |
+| POST | `/v1/signin/exchange` | `{code, code_verifier}` | `200 {ticket: "<JSON text>", sig: "<base64url Ed25519 over the ticket bytes>", key: "<base64url public key>"}`. Any problem (unknown, used, expired, other workspace, wrong verifier): `400 invalid_grant`, and the code is spent |
+| GET | `/v1/signin/key` | – | `{alg: "ed25519", public_key}` |
+| POST | `/v1/signin/check` | `{people: ["rp_…", …]}` (1–50) | `200 {people: {"rp_…": {name, right, gen} \| null}}` (`null`: removed, or no right on this workspace). The workspace ends a relay session whose ticket `gen` is lower than the answer's `gen` (after a Reset the person is signed out everywhere) |
+
+Ticket (the signed text, compact JSON, keys in this order):
+`{"v":1,"iss":"<public origin>","aud":"ws_…","sub":"rp_…","name":"Anna","right":"owner"|"member","nonce":"…","iat":<unix>,"exp":<iat+60>,"amr":["pwd","otp"],"gen":<n>}`
+(`gen`: the person's generation, raised by every admin Reset; see check).
+(`amr` for an outside account: `["oidc:<provider id>"]` plus `"otp"` when the relay asked its own code).
+
+The relay's Ed25519 key is derived from its master key (`SHA-256("orch-relay signin v1" ‖ master key)` as seed), so
+there is no new key file. The workspace pins the key on its first exchange (next to its relay settings) and refuses
+a ticket signed by another key; connecting the relay again (`orch relay connect …`) clears the pin.
+
+## Browser pages (relay public listener)
+
+- `GET /signin/<flow>`: "Sign in to <workspace name>" with the destination host shown, name + password, and one
+  button per outside provider. `POST /signin/<flow>/password`, then `POST /signin/<flow>/code` (authenticator code
+  or a recovery code). Success: `303` to `return_to?code=…&state=…`.
+- `GET /signin/<flow>/with/<provider>` → the provider (its own state, nonce, PKCE); `GET /signin/oidc/back` →
+  the linked person, then the relay's code step unless the provider is marked `second_factor: true`.
+- The pages send `Referrer-Policy: same-origin` (so browsers send `Origin` on the form posts, which the relay
+  checks exactly), no-store, and `frame-ancestors 'none'`.
+- `GET /signin/setup` (token in the fragment): set a password (≥ 12 characters), scan the authenticator, type the
+  first code, save ten recovery codes; then optionally "Also sign in with <provider>" (`POST /signin/setup/with/<provider>`, Origin checked and the
+  15-minute setup cookie needed; links `(issuer, subject)`).
+
+## Admin API (admin listener, `X-Orch-Admin`)
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| GET | `/admin/api/people` | – | `[{id, name, email, created, set_up, workspaces: {ws: right}, links: [{provider, issuer}], phones: [ph_…]}]` |
+| POST | `/admin/api/people` | `{name, email?, workspaces: {ws_…: "owner"\|"member"}}`; `name`: 1–40 of `[A-Za-z0-9_.@ -]` after trim (what a workspace can show; else `422`) | `201 {…person, setup_url}` (once, 24 h) |
+| PATCH | `/admin/api/people/<id>` | `{name?, email?, workspaces?}` | `200 {…person}` |
+| POST | `/admin/api/people/<id>/reset` | – | `200 {…person, setup_url}`: password, authenticator and recovery codes are cleared |
+| DELETE | `/admin/api/people/<id>` | – | `204`: the person, rights and links are removed and their linked phones are signed out |
+| PUT | `/admin/api/phones/<id>/person` | `{person: "rp_…"\|null}` | `200 {…phone}` |
+| PUT | `/admin/api/workspaces/<id>/dashboard` | `{url: "https://…"\|null}` | `200 {…workspace}`: the dashboard address the relay may send people back to |
+| GET | `/admin/api/signin/providers` | – | `[{id, name, issuer, second_factor}]` (never the secret) |
+
+## Outside providers (settings, not code)
+
+File `ORCH_RELAY_SIGNIN_PROVIDERS_FILE` (default `<data dir>/signin-providers.json`):
+`[{"id": "entra", "name": "Microsoft", "issuer": "https://…", "client_id": "…", "client_secret_file": "/etc/orch-relay/entra.secret", "second_factor": false}]`.
+The redirect address to register at the provider is `<public origin>/signin/oidc/back`. All OIDC checks (discovery,
+signature, issuer, audience, expiry, nonce, state, PKCE, exact redirect) go through the `openidconnect` crate.
+No Microsoft entry ships yet (plan 3.6).
