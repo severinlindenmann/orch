@@ -1,10 +1,12 @@
 //! An app's own domain, set by the workspace that owns the app (ORCH-3268, part 1 of ORCH-3167).
 //!
 //! Off until the operator names the server's public addresses (`ORCH_PUBLISH_DOMAIN_IPS`). Then a workspace
-//! stores one domain per app; the server checks that the name's DNS points at exactly those addresses and,
-//! from the first good check on, serves the app on that name (`route`). The proxy in front gets https for a
-//! name only after it asked here (`ask`): yes only for a stored name of a live public app whose DNS points
-//! here right now. Nothing here trusts a header a visitor can set.
+//! stores one domain per app. The name is the app's only after two DNS checks: a TXT entry with a code that
+//! only this workspace gets for this name (proof that the workspace controls the name, so nobody takes a
+//! name that merely points at this server), and addresses that are exactly this server's. From then on the
+//! server serves the app on that name (`route`). The proxy in front gets https for a name only after it
+//! asked here (`ask`): yes only for a verified name of a live public app whose DNS points here right now.
+//! Nothing here trusts a header a visitor can set.
 use crate::config::{host_name, split_authority, AppHost};
 use crate::db::{self, DomainRow, Workspace};
 use crate::err::{ApiError, ApiResult};
@@ -77,11 +79,51 @@ fn valid(st: &State, raw: &str) -> ApiResult<String> {
     Ok(host)
 }
 
+/// DNS answers for tests, by name.
+#[derive(Default, Debug)]
+pub struct FixedDns {
+    pub addrs: std::collections::HashMap<String, Vec<IpAddr>>,
+    pub txt: std::collections::HashMap<String, Vec<String>>,
+}
+
+/// The DNS name that holds the proof for `host`.
+pub fn proof_name(host: &str) -> String {
+    format!("_orch-publish.{host}")
+}
+
+/// The TXT value that proves `workspace` controls `host`: made from the server's own key, so it cannot be
+/// guessed, is different for every workspace and name, and needs no storage.
+pub fn proof_value(st: &State, host: &str, workspace: &str) -> String {
+    let mac = util::hmac_sha256(
+        &st.app_key,
+        format!("own-domain\n{host}\n{workspace}").as_bytes(),
+    );
+    let hex: String = mac[..16].iter().map(|b| format!("{b:02x}")).collect();
+    format!("orch-publish={hex}")
+}
+
+/// True when the name's proof entry holds this workspace's code.
+async fn proven(st: &State, d: &DomainRow) -> bool {
+    let name = proof_name(&d.host);
+    let fixed = st
+        .dns_fixed
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|t| t.txt.get(&name).cloned().unwrap_or_default());
+    let values = match fixed {
+        Some(v) => v,
+        None => crate::dnstxt::txt(&name).await,
+    };
+    let want = proof_value(st, &d.host, &d.workspace);
+    values.iter().any(|v| util::ct_eq(v.trim(), &want))
+}
+
 /// Addresses the name resolves to: the test table when one is set, else the system resolver (which follows
 /// a CNAME). The trailing dot stops the resolver from trying the machine's own search domains.
 async fn lookup(st: &State, host: &str) -> Vec<IpAddr> {
     if let Some(table) = st.dns_fixed.lock().unwrap().as_ref() {
-        return table.get(host).cloned().unwrap_or_default();
+        return table.addrs.get(host).cloned().unwrap_or_default();
     }
     let found = tokio::time::timeout(
         std::time::Duration::from_secs(LOOKUP_SECS),
@@ -133,7 +175,11 @@ fn age_secs(at: &str) -> Option<i64> {
     Some((chrono::Utc::now().naive_utc() - t).num_seconds())
 }
 
+const TAKEN: &str =
+    "That domain is already used by another app. Remove it there first, or pick another one.";
+
 /// Checks the name's DNS and stores the answer, unless the last check is younger than `min_age` seconds.
+/// A name that is not verified yet needs the workspace's proof first; a verified one only its addresses.
 /// Returns the row as it is now (None: it was removed or replaced meanwhile).
 async fn check(st: &State, d: DomainRow, min_age: i64) -> ApiResult<Option<DomainRow>> {
     let fresh = d
@@ -144,17 +190,47 @@ async fn check(st: &State, d: DomainRow, min_age: i64) -> ApiResult<Option<Domai
     if fresh {
         return Ok(Some(d));
     }
-    let found = lookup(st, &d.host).await;
-    let p = problem(&st.cfg.domain_ips, &d.host, &found);
+    let mut p = None;
+    if d.verified_at.is_none() && !proven(st, &d).await {
+        p = Some(format!(
+            "{} is not confirmed as yours yet. Add a TXT entry named {} with the value {}; a new entry can take up to an hour to show.",
+            d.host,
+            proof_name(&d.host),
+            proof_value(st, &d.host, &d.workspace)
+        ));
+    }
+    if p.is_none() {
+        p = problem(&st.cfg.domain_ips, &d.host, &lookup(st, &d.host).await);
+    }
     let c = st.db.lock().unwrap();
+    // in the same hold of the database as the write: a name is verified for one app only
+    if p.is_none()
+        && db::get_domain(&c, &d.host)?.is_some_and(|o| o.verified_at.is_some() && o.app != d.app)
+    {
+        p = Some(TAKEN.into());
+    }
     db::set_domain_check(&c, &d, &util::now(), p.as_deref())?;
-    Ok(db::get_domain(&c, &d.host)?.filter(|n| n.app == d.app && n.workspace == d.workspace))
+    Ok(db::domain_of(&c, &d.app)?.filter(|n| n.host == d.host && n.workspace == d.workspace))
 }
 
-/// What an app's JSON says about its domain. `status`: `ready` (its DNS points here) or `waiting`.
-pub fn json(d: &DomainRow) -> Value {
+/// The DNS entries a person makes for the domain: the proof (only until it is verified), then the addresses.
+fn records(st: &State, d: &DomainRow) -> Vec<Value> {
+    let mut out = Vec::new();
+    if d.verified_at.is_none() {
+        out.push(json!({"type": "TXT", "name": proof_name(&d.host), "value": proof_value(st, &d.host, &d.workspace)}));
+    }
+    for ip in &st.cfg.domain_ips {
+        out.push(json!({"type": if ip.is_ipv4() { "A" } else { "AAAA" }, "name": d.host, "value": ip.to_string()}));
+    }
+    out
+}
+
+/// What an app's JSON says about its domain. `status`: `ready` (verified and its DNS points here) or
+/// `waiting`, then `problem` says what to do and `records` what to enter.
+pub fn json(st: &State, d: &DomainRow) -> Value {
     let ready = d.verified_at.is_some() && d.problem.is_none();
     json!({
+        "records": records(st, d),
         "host": d.host,
         "url": format!("https://{}", d.host),
         "status": if ready { "ready" } else { "waiting" },
@@ -173,10 +249,11 @@ pub fn of_app(st: &State, app: &str, workspace: &str) -> Option<Value> {
         .ok()
         .flatten()
         .filter(|d| d.workspace == workspace)
-        .map(|d| json(&d))
+        .map(|d| json(st, &d))
 }
 
-/// For `/v1/whoami`: what a person enters at their DNS host. None when own domains are off.
+/// For `/v1/whoami`: where a domain's DNS must point (the proof entry comes with the domain, once it is set).
+/// Null when own domains are off.
 pub fn guide(st: &State) -> Value {
     if !enabled(st) {
         return Value::Null;
@@ -225,17 +302,16 @@ pub async fn set(st: &State, w: &Workspace, app: &str, raw: &str) -> ApiResult<V
                 "The operator already gave this app a host name of its own. Ask them to change it.",
             ));
         }
-        match db::get_domain(&c, &host)? {
-            Some(d) if d.app == a.name && d.workspace == w.id => d,
-            Some(d) if d.app != a.name => {
-                return Err(ApiError::conflict(
-                    "That domain is already used by another app. Remove it there first, or pick another one.",
-                ));
-            }
+        if db::get_domain(&c, &host)?.is_some_and(|d| d.verified_at.is_some() && d.app != a.name) {
+            return Err(ApiError::conflict(TAKEN));
+        }
+        match db::domain_of(&c, &a.name)? {
+            Some(d) if d.host == host && d.workspace == w.id => d,
             _ => {
                 db::put_domain(&c, &host, &a.name, &w.id, &util::now())?;
                 tracing::info!(app = %a.name, workspace = %w.id, host = %host, "own domain set");
-                db::get_domain(&c, &host)?.ok_or_else(|| ApiError::internal("domain not stored"))?
+                db::domain_of(&c, &a.name)?
+                    .ok_or_else(|| ApiError::internal("domain not stored"))?
             }
         }
     };
@@ -281,9 +357,9 @@ pub fn admin_remove(st: &State, app: &str) -> ApiResult<bool> {
 pub enum Route {
     /// Not a stored domain: the publish server itself answers.
     Publish,
-    /// A stored domain whose DNS was seen pointing here: only its app answers.
+    /// A verified domain: only its app answers.
     App(AppHost),
-    /// A stored domain that is not served (never checked good, or reserved since): nothing answers.
+    /// A stored domain that is not served (not verified yet, or reserved since): nothing answers.
     Closed,
 }
 
@@ -350,10 +426,10 @@ fn no() -> Response {
 }
 
 /// `GET /_/ask-domain?domain=<name>`: the question the proxy asks before it gets https for a name it has no
-/// site for. `200` only when the name is a stored domain of an app that exists, still belongs to the workspace
-/// that set it, has reach public and has not expired, and the name's DNS points at this server now. Every
-/// other case is the same `404`, also for a caller that is not on this machine. A name nobody stored costs no
-/// DNS lookup.
+/// site for. `200` only when the name is a verified domain of an app that exists, still belongs to the
+/// workspace that set it, has reach public and has not expired, and the name's DNS points at this server now.
+/// Every other case is the same `404`, also for a caller that is not on this machine. Only a verified name
+/// costs a DNS lookup, at most one a minute.
 pub async fn ask(St(st): St<State>, Query(q): Query<AskQ>, req: Request) -> Response {
     if !enabled(&st) || !from_this_machine(&req) {
         return no();
@@ -366,7 +442,11 @@ pub async fn ask(St(st): St<State>, Query(q): Query<AskQ>, req: Request) -> Resp
     }
     let row = {
         let c = st.db.lock().unwrap();
-        let Some(d) = db::get_domain(&c, &host).ok().flatten() else {
+        let Some(d) = db::get_domain(&c, &host)
+            .ok()
+            .flatten()
+            .filter(|d| d.verified_at.is_some())
+        else {
             return no();
         };
         let now = util::now();

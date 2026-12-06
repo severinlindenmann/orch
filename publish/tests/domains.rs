@@ -1,5 +1,5 @@
-//! An app's own domain, set by its workspace (ORCH-3268): who may set it, the DNS check, the proxy's
-//! question before https, and routing by Host.
+//! An app's own domain, set by its workspace (ORCH-3268): who may set it, the proof that the workspace
+//! controls the name, the DNS check, the proxy's question before https, and routing by Host.
 mod common;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -33,7 +33,20 @@ fn dns(t: &T, host: &str, ips: &[&str]) {
         .unwrap()
         .as_mut()
         .unwrap()
+        .addrs
         .insert(host.into(), ips.iter().map(|i| ip(i)).collect());
+}
+
+/// Puts the workspace's proof for `host` into DNS, as the person who controls the name would.
+fn prove(t: &T, ws: &(String, String), host: &str) {
+    let value = orch_publish::domains::proof_value(&t.st, host, &ws.0);
+    t.st.dns_fixed
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .txt
+        .insert(orch_publish::domains::proof_name(host), vec![value]);
 }
 
 async fn deploy(t: &T, ws: &(String, String), name: &str, toml: &str, q: &str) -> Resp {
@@ -119,6 +132,7 @@ async fn ready() -> (T, (String, String)) {
     let a = t.workspace("A", all_rights()).await;
     deploy(&t, &a, "site", OPEN_TOML, "").await;
     dns(&t, HOST, &[V4]);
+    prove(&t, &a, HOST);
     let r = set(&t, &a, "site", HOST).await;
     assert_eq!(r.status, 200, "{}", r.text());
     assert_eq!(r.json()["domain"]["status"], "ready", "{}", r.text());
@@ -210,12 +224,40 @@ async fn a_domain_waits_until_its_dns_points_here_then_serves_the_app() {
     let t = on();
     let a = t.workspace("A", all_rights()).await;
     deploy(&t, &a, "site", OPEN_TOML, "").await;
-    // stored, but no DNS entry yet: waiting, with the sentence that says what to do
+    // stored, but nothing in DNS yet: waiting, with the entries to make and the sentence that says what to do
     let r = set(&t, &a, "site", "Travel.Example.TEST.").await;
     assert_eq!(r.status, 200, "{}", r.text());
     let d = r.json()["domain"].clone();
     assert_eq!(d["host"], HOST);
     assert_eq!(d["url"], format!("https://{HOST}"));
+    assert_eq!(d["status"], "waiting");
+    let code = orch_publish::domains::proof_value(&t.st, HOST, &a.0);
+    assert!(
+        code.starts_with("orch-publish=") && code.len() == 13 + 32,
+        "{code}"
+    );
+    assert_eq!(
+        d["records"],
+        json!([
+            {"type": "TXT", "name": format!("_orch-publish.{HOST}"), "value": code},
+            {"type": "A", "name": HOST, "value": V4},
+            {"type": "AAAA", "name": HOST, "value": V6},
+        ])
+    );
+    let p = d["problem"].as_str().unwrap();
+    assert!(
+        p.contains("not confirmed as yours yet")
+            && p.contains(&code)
+            && p.contains("_orch-publish.travel.example.test"),
+        "{p}"
+    );
+    // the proof is there, the address entry not yet
+    prove(&t, &a, HOST);
+    age_check(&t, HOST);
+    let r = t
+        .api(&a, "POST", "/v1/apps/site/domain/check", vec![])
+        .await;
+    let d = r.json()["domain"].clone();
     assert_eq!(d["status"], "waiting");
     let p = d["problem"].as_str().unwrap();
     assert!(p.contains("has no DNS entry yet") && p.contains(V4), "{p}");
@@ -259,6 +301,8 @@ async fn a_domain_waits_until_its_dns_points_here_then_serves_the_app() {
     let d = r.json()["domain"].clone();
     assert_eq!(d["status"], "ready", "{d}");
     assert!(d["problem"].is_null());
+    // verified: the proof entry is no longer asked for
+    assert_eq!(d["records"].as_array().unwrap().len(), 2, "{d}");
     let p = on_host(&t, "TRAVEL.example.test.:443", "/").await;
     assert_eq!(p.status, 200, "{}", p.text());
     assert!(p.text().contains("<h1>site</h1>"));
@@ -689,11 +733,17 @@ async fn removing_replacing_deleting_and_moving_stop_the_name() {
         .await
         .text()
         .contains("<h1>site</h1>"));
-    // the new owner adds it again; deleting the app frees the name for someone else
+    // the new owner adds it again, with a proof of its own; deleting the app frees the name for someone else
     assert_eq!(
         set(&t, &b, "site", HOST).await.json()["domain"]["status"],
-        "ready"
+        "waiting"
     );
+    prove(&t, &b, HOST);
+    age_check(&t, HOST);
+    let r = t
+        .api(&b, "POST", "/v1/apps/site/domain/check", vec![])
+        .await;
+    assert_eq!(r.json()["domain"]["status"], "ready", "{}", r.text());
     assert_eq!(
         t.api(&b, "DELETE", "/v1/apps/site", vec![]).await.status,
         204
@@ -719,10 +769,15 @@ async fn a_stale_row_never_serves_an_app_that_changed_hands() {
     assert_eq!(ask(&t, HOST).await, 404);
     let list = t.api(&b, "GET", "/v1/apps", vec![]).await.json();
     assert!(list["items"][0]["domain"].is_null(), "{list}");
-    // the new owner setting the same name starts from an unchecked row of its own
-    dns(&t, HOST, &[]);
+    // the new owner setting the same name starts from an unverified row of its own: A's proof is not B's
     let r = set(&t, &b, "site", HOST).await;
     assert_eq!(r.json()["domain"]["status"], "waiting", "{}", r.text());
+    assert!(
+        r.text().contains("not confirmed as yours yet"),
+        "{}",
+        r.text()
+    );
+    assert_eq!(ask(&t, HOST).await, 404);
     let _ = a;
 }
 
@@ -738,6 +793,7 @@ async fn a_link_only_app_keeps_its_link_on_its_domain_and_private_reach_gets_non
     let d = deploy(&t, &a, "site", LINK_TOML, "").await;
     let token = d.json()["view_token"].as_str().unwrap().to_string();
     dns(&t, HOST, &[V4]);
+    prove(&t, &a, HOST);
     assert_eq!(
         set(&t, &a, "site", HOST).await.json()["domain"]["status"],
         "ready"
@@ -801,4 +857,80 @@ async fn the_running_server_answers_the_question_from_loopback() {
     assert_eq!(get(HOST, false).await.unwrap().status(), 200);
     assert_eq!(get("free.example.test", false).await.unwrap().status(), 404);
     assert_eq!(get(HOST, true).await.unwrap().status(), 404);
+}
+
+/// A name that points at this server is not enough: only the workspace whose code is in the name's DNS gets it.
+#[tokio::test]
+async fn a_name_that_points_here_cannot_be_taken_without_the_proof() {
+    let t = on();
+    let a = t.workspace("A", all_rights()).await;
+    let b = t.workspace("B", all_rights()).await;
+    deploy(&t, &a, "site", OPEN_TOML, "").await;
+    deploy(&t, &b, "other", OPEN_TOML, "").await;
+    // someone's name already points at this server (another site on it, or a domain its app gave up)
+    dns(&t, HOST, &[V4, V6]);
+    let r = set(&t, &b, "other", HOST).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["domain"]["status"], "waiting");
+    assert_eq!(ask(&t, HOST).await, 404);
+    assert!(!on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>other</h1>"));
+    // B waiting on the name does not keep its owner out: A sets the same name and proves it
+    let ra = set(&t, &a, "site", HOST).await;
+    assert_eq!(ra.status, 200, "{}", ra.text());
+    let code = |r: &Resp| {
+        r.json()["domain"]["records"][0]["value"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (code_a, code_b) = (code(&ra), code(&r));
+    assert_ne!(code_a, code_b, "one code per workspace");
+    let other_name = orch_publish::domains::proof_value(&t.st, "b.example.test", &a.0);
+    assert_ne!(code_a, other_name, "one code per name");
+    prove(&t, &a, HOST);
+    // A's code in DNS does nothing for B
+    age_check(&t, HOST);
+    let r = t
+        .api(&b, "POST", "/v1/apps/other/domain/check", vec![])
+        .await;
+    assert_eq!(r.json()["domain"]["status"], "waiting", "{}", r.text());
+    assert_eq!(ask(&t, HOST).await, 404, "nobody is verified yet");
+    let r = t
+        .api(&a, "POST", "/v1/apps/site/domain/check", vec![])
+        .await;
+    assert_eq!(r.json()["domain"]["status"], "ready", "{}", r.text());
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>site</h1>"));
+    assert_eq!(ask(&t, HOST).await, 200);
+    // from now on the name is A's: B is told so, also when B's own code shows up in DNS later
+    assert_eq!(set(&t, &b, "other", HOST).await.status, 409);
+    t.st.dns_fixed.lock().unwrap().as_mut().unwrap().txt.insert(
+        orch_publish::domains::proof_name(HOST),
+        vec![code_a.clone(), code_b.clone()],
+    );
+    age_check(&t, HOST);
+    let r = t
+        .api(&b, "POST", "/v1/apps/other/domain/check", vec![])
+        .await;
+    let d = r.json()["domain"].clone();
+    assert_eq!(d["status"], "waiting", "{d}");
+    assert!(
+        d["problem"]
+            .as_str()
+            .unwrap()
+            .contains("already used by another app"),
+        "{d}"
+    );
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>site</h1>"));
+    // B never sees A's code: it is only in A's own list
+    let list = t.api(&b, "GET", "/v1/apps", vec![]).await.text();
+    assert!(!list.contains(&code_a), "{list}");
 }

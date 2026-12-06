@@ -6,6 +6,7 @@ pub mod apps;
 pub mod cli;
 pub mod config;
 pub mod db;
+pub mod dnstxt;
 pub mod domains;
 pub mod err;
 pub mod files;
@@ -68,9 +69,9 @@ pub struct Inner {
     /// key for private-app capability paths (`/a/<name>/~<cap>/`)
     pub app_key: [u8; 32],
     pub sleep: SleepState,
-    /// Tests only: the DNS answers `domains` gets instead of asking the system resolver (a name not in the
-    /// table has no entry). None in a running server.
-    pub dns_fixed: Mutex<Option<std::collections::HashMap<String, Vec<std::net::IpAddr>>>>,
+    /// Tests only: the DNS answers `domains` gets instead of asking the system's resolvers (a name not in
+    /// the table has no entry). None in a running server.
+    pub dns_fixed: Mutex<Option<domains::FixedDns>>,
 }
 
 pub type State = Arc<Inner>;
