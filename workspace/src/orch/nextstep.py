@@ -589,7 +589,7 @@ HINTS = {
     "publish whoami": "share a file: orch publish file <path>",
     "publish profile": "orch publish whoami",
     "publish check": lambda d, a: (
-        "orch publish app <path>" if d.get("kind") == "app" else "orch publish file <path>"
+        "orch publish app <path>" if (d or {}).get("kind") == "app" else "orch publish file <path>"
     ),
     "publish file": "orch publish list  (your shared links and when they end)",
     "publish extend": "orch publish list",
