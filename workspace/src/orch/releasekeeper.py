@@ -3333,9 +3333,9 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
 
 
 def _asked_id(r) -> str | None:
+    """The question id `orch ask --json` printed, or None (also None when the command failed)."""
     if getattr(r, "returncode", 0) != 0:
         return None
-    """The question id `orch ask --json` printed, or None."""
     try:
         qid = json.loads(getattr(r, "stdout", "") or "{}").get("id")
     except (ValueError, AttributeError):
