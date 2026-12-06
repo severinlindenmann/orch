@@ -127,7 +127,7 @@ def test_the_tokens_file_stays_while_a_token_session_is_left_then_goes(tws, monk
     assert dashlogin.retire_tokens(tws)
     assert not tokens_file.exists()
     left = json.loads(sessions_file.read_text())["sessions"]
-    assert [r["door"] for r in left] == ["link"] and left[0]["sid"] == link["sid"]  # other sign-ins untouched
+    assert [r["door"] for r in left] == ["link"] and left[0]["sid"] == link["sid"]  # other sessions untouched
     assert dashlogin.session(tws, s["cookie"], s["page"]) is None
     assert not dashlogin.retire_tokens(tws)  # nothing to do twice
 

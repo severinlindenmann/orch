@@ -242,7 +242,7 @@ def _go(port, secret, host):
 
 
 @pytest.mark.parametrize("sent", ["", "x", "a" * 43, "../../etc"])
-def test_an_old_bookmark_opens_the_sign_in_page_on_both_ports_and_signs_nobody_in(live, sent):
+def test_an_old_bookmark_opens_the_sign_in_page_on_both_ports_and_logs_nobody_in(live, sent):
     """ORCH-3034: the standing /go/ bookmark is retired. Every /go/ address, on the port for other computers and
     on the loopback one, leads to the sign-in page with a note; no one-time link is made."""
     root, port, rport = live
