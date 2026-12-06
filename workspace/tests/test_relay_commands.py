@@ -10,7 +10,8 @@ import jsonschema
 import pytest
 from fakes import WS
 from referencing import Registry, Resource
-from test_phone_proposal import PHONE  # noqa: F401
+from test_phone_proposal import PHONE
+from test_phone_proposal import conn as phone_conn  # noqa: F401
 from test_relay_client import PEER
 
 from orch import chatstate, commands, grants, msgsig, msgtrust, onesend, relay, tickets
@@ -23,7 +24,7 @@ _REG = Registry().with_resources([(d["$id"], Resource.from_contents(d)) for d in
 
 
 @pytest.fixture
-def conn(proj, phone_conn):
+def conn(proj, phone_conn):  # noqa: F811
     phone_conn.snapshot["serves"] = ["fanout"]
     onesend.note_serves(proj, {"serves": ["fanout"]})
     return phone_conn
@@ -588,3 +589,18 @@ def test_a_refusal_that_is_not_409_still_backs_off(proj, run, conn, monkeypatch)
     monkeypatch.setattr(onesend, "send", old_relay)
     commands.sync(proj)
     assert json.loads(commands._path(proj).read_text()).get("quiet_until")
+
+
+def test_people_refusal_reaches_the_devices(proj, run, conn):
+    from orch import people
+
+    cmd = command("m_cmdrefused000001")
+    _pull(proj, conn, cmd)
+    people.turn_on(proj, "Owner")  # the phone has not been tied to anyone
+    _pull(proj, conn, decision("m_decrefused000001", cmd, "allow_once"))
+    rec = _rec(proj, cmd)
+    assert rec["state"] == "refused" and commands.allowed(proj, cmd) is None
+    assert "not tied" in rec["reason"]
+    commands.sync(proj)
+    assert "not tied" in _states(conn)[-1]["state"]["reason"]
+    assert people.view(proj)["refused"][-1]["device"] == PHONE
