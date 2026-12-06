@@ -56,6 +56,7 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
   inbox/<message id>.json         every message received (raw, untrusted). GITIGNORED
   inbox/arrivals.jsonl            append-only journal of arrivals, one line {seq, id, type, from, at} per new message id. GITIGNORED
   inbox/sorted/<YYYY-MM>.jsonl    ORCH-3058: what came in, where it went and why, one line per decision (Sorted, below). GITIGNORED
+  inbox/sorted/spend.json         ORCH-3059: today's model guesses (count, dollars, per sender, failed ids); replaced each day. GITIGNORED
   inbox-seen.json                 {"m_…": "2026-11-04T11:00:00Z"} ids already handled. GITIGNORED
   inbox-notes.json                {"m_…": {"at", "note"}} why a message was dropped (shown by `orch relay inbox`). GITIGNORED
   outbox/<message id>.json        the exact bytes of a message being sent, kept until the relay took them. GITIGNORED
@@ -306,7 +307,7 @@ One JSON line per decision, schema `orch.sorted/1`:
   null for Chat and for refused items.
 - **Once:** the same decision (decision, ticket, reason) for the same id again writes nothing, so a retried or
   redelivered message stays one entry. A later, different line for the same id is a newer decision; the newest says
-  where the item is now. Later deciders add their own `decision` (`suggest`, ORCH-3059; `move`, ORCH-3060) and reasons.
+  where the item is now. Later deciders add their own `decision` (`move`, ORCH-3060) and reasons.
 - **Safe text:** summary, names and notes are outside data (R3.2): cleaned, one line, cut, and anything that looks like
   a key is replaced by `[hidden]` (R5.2). Files are names and sizes only, never links or contents.
 - **Plain file:** appends under `.orch/inbox/sorted/.lock`; a line cut by a crash is skipped by readers and the next
@@ -315,6 +316,38 @@ One JSON line per decision, schema `orch.sorted/1`:
   YYYY-MM-DD] [--limit N] [--json]`: every item once, newest first, the current decision with `came_at` (first
   decision) and `earlier` (the decisions before). The Chat helper may run it (read only). `--json` is the shape a
   later Chat stream or page reads.
+
+### Guesses (ORCH-3059, suggest only)
+
+An item the program could not place (reason `new` or `chat`) may get **one guess** where it belongs. Guess lines are
+lines ABOUT an item; they never move it, so `items()` keeps showing where the program put it (`earlier` lists moves
+only) and adds `guess`:
+
+```
+{"schema": "orch.sorted/1", "id": "m_…", "at": "…Z", "decision": "suggest", "source": "…", "from": "…",
+ "guess": {"ticket": {"id": "t_…", "key": "ORCH-12"} | null, "score": 0-100, "why": "≤120 chars"},
+ "by": "model|orch", "cost_usd"?: 0.001}
+{"schema": "orch.sorted/1", "id": "m_…", "at": "…Z", "decision": "mark", "right": true|false, "by": "human:…"}
+```
+
+- **Switch:** `orch config set workflow.sort off|suggest` (`[workflow] sort`, default off; only a person turns it on,
+  it calls a model). A value that is not one of these counts as off.
+- **Who guesses:** `orch chat sort [--max N]` (the automation add-on runs it once per inbox pass with `--max 3`).
+  Program first, no model call: no open ticket the sender may reach = `null` by `orch`; exactly one of them named by
+  its key in the summary = that ticket by `orch`. Otherwise the agent's `answer` command (agent-adapter.schema.json:
+  small model, no tools, no MCP servers, no saved session, an empty folder) gets the cleaned summary and at most 12
+  ticket lines (key, title, one line) and must answer a key from that list or none, with a score. Any other answer is
+  not used.
+- **Who may reach what:** the owner's own phone (no people list, or the list ties the phone to the owner) any open
+  ticket; another workspace only tickets it is linked to (it sent them, or this workspace wrote to it about them); any
+  other sender gets no guess. The item's own new ticket and closed tickets are never offered.
+- **Caps:** at most 200 model guesses and 1 dollar a day, and 50 per sender (`spend.json`, written after every call,
+  usable answer or not; a damaged file counts as the cap reached). An item with no usable answer waits for the next
+  day. Items over a cap wait; nothing is lost. Items older than 7 days get no guess.
+- **Right or wrong:** `orch chat guess <id> right|wrong` (a person only) writes a `mark` line. Without one, a person's
+  later move counts: on the guessed ticket = right; for a `null` guess, a new ticket or Chat = right.
+  `orch chat sorted` starts with the count ("Guesses: 3 right, 1 wrong, 2 not checked.") and shows each guess under
+  its item; `--json` items carry `guess` with `right` true, false or null.
 
 Ticket status display order: open (Backlog), ready (Ready), active (Working), waiting (Waiting), review (Review), done (Done), dropped (Dropped). Only done and dropped are closed.
 Agents requesting done must evidence every check and move to review by default. Humans may mark Done without checklist checks. A workspace can allow agents to finish with [workflow] agents_may_finish = true in .orch/config.toml (default false). With [workflow] reviewer = true (default false) the Reviewer (`orch review tend`, by `agent:reviewer`) moves a ticket in Review to Done for the owner when its linked pull requests are merged with green checks, every task has evidence, no question waits and the change is small by its files; the history line starts "Accepted for you by the Reviewer:" and the owner can send it back (`orch ticket changes`). State: `.orch/run/reviewer.json`.

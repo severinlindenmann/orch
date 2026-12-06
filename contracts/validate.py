@@ -115,7 +115,7 @@ def argv_errors(doc):
     {prompt} is a whole item after a '--' item; {session} is a whole item or --flag={session}."""
     out = []
     for name, a in (doc.get("adapters") or {}).items():
-        for mode in ("oneshot", "live"):
+        for mode in ("oneshot", "live", "answer"):
             for key, argv in (a.get(mode) or {}).items():
                 if not isinstance(argv, list):
                     continue

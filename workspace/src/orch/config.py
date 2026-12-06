@@ -824,6 +824,30 @@ def set_reviewer_look(root: Path, value: bool, by: str | None = None) -> bool:
     return value
 
 
+SORT_MODES = ("off", "suggest")  # ORCH-3059; later "on" (sort by itself) once the guesses count right
+
+
+def sort_mode(root: Path | None) -> str:
+    """[workflow] sort (default off): what orch does with an item the program cannot put on a ticket.
+    "suggest" = a small model guesses the ticket and the guess is kept in the list; nothing moves. A bad
+    hand-edited value = off (it costs money: never on by mistake)."""
+    if root is None:
+        return "off"
+    try:
+        table = read(root).get("workflow") or {}
+    except (Refused, OSError):
+        return "off"
+    v = table.get("sort", "off") if isinstance(table, dict) else "off"
+    return v if v in SORT_MODES else "off"
+
+
+def set_sort_mode(root: Path, value: str, by: str | None = None) -> str:
+    if value not in SORT_MODES:
+        raise Refused("Choose " + " or ".join(SORT_MODES) + ".")
+    set_key(root, "workflow", "sort", value)
+    return value
+
+
 def release_merge_on(root: Path | None) -> bool:
     """[workflow] release_merge (default off): a release Merge card (`orch ask ... --merge --release`) merges
     by itself once every check of its pull request is green (`orch review tend-releases`). Owner's choice."""
