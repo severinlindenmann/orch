@@ -26,8 +26,8 @@ def _watcher_here(monkeypatch):
     test_the_watcher_is_a_detached_isolated_process checks the real spawn."""
     import threading
 
-    def here(root, tid, job):
-        threading.Thread(target=localrun._watch, args=(root, tid, job), daemon=True).start()
+    def here(root, tid, job, line):
+        threading.Thread(target=localrun._watch, args=(root, tid, job, line), daemon=True).start()
         return os.getpid()
 
     monkeypatch.setattr(localrun, "_spawn_watcher", here)
@@ -311,14 +311,76 @@ def test_the_watcher_is_a_detached_isolated_process(proj, monkeypatch):
     import subprocess as sp
 
     seen = {}
+    import io
 
     class P:
         pid = 4242
+        stdin = io.BytesIO()
+        stdin.close = lambda: None
 
     monkeypatch.setattr(localrun.subprocess, "Popen", lambda argv, **kw: seen.update(argv=argv, kw=kw) or P())
-    assert REAL_SPAWN(proj, "t_abcdef", "j_abcdefghij") == 4242
+    assert REAL_SPAWN(proj, "t_abcdef", "j_abcdefghij", "echo hi") == 4242
     assert seen["argv"][1:5] == ["-I", "-P", "-m", "orch.localrun"]
-    assert seen["argv"][5:] == [str(proj), "t_abcdef", "j_abcdefghij"]
-    assert seen["kw"]["stdin"] is sp.DEVNULL and seen["kw"]["close_fds"] is True
+    assert seen["argv"][5:] == [str(proj), "t_abcdef", "j_abcdefghij"]  # the line is not on the command line
+    assert P.stdin.getvalue() == b"echo hi"  # on stdin, not read back from the job file
+    assert seen["kw"]["stdin"] is sp.PIPE and seen["kw"]["close_fds"] is True
     if os.name != "nt":
         assert seen["kw"]["start_new_session"] is True
+
+
+@POSIX
+def test_stop_never_signals_a_process_group_named_in_the_job_file(proj, new_ticket, monkeypatch):
+    """Security review Low (ORCH-3286): a same-user process could write any group number into job.json; Stop
+    only asks the watcher, which ends its own child."""
+    tid = new_ticket()
+    r = localrun.start(proj, tid, ME, "sleep 30", person=True)
+    time.sleep(0.5)
+    d = localrun.jobs_dir(proj, tid) / r["id"]
+    localrun._write(d, {**localrun._read(d), "pgid": 4242})
+    hit = []
+    monkeypatch.setattr(localrun.os, "killpg", lambda g, s: hit.append(g))
+    assert localrun.stop(proj, tid, ME, r["id"], person=True)["stopped"] is True
+    assert 4242 not in hit
+    monkeypatch.undo()
+    assert _wait_end(proj, tid, r["id"], seconds=localrun.STOP_GRACE + 10)["state"] == "stopped"
+
+
+@POSIX
+def test_the_watcher_runs_the_handed_line_not_the_job_file(proj, new_ticket):
+    """Security review Low (ORCH-3286): the line is handed to the watcher, never read back from disk."""
+    tid = new_ticket()
+    d = localrun.jobs_dir(proj, tid) / "j_abcdefghij"
+    d.mkdir(parents=True)
+    localrun._write(d, {"id": "j_abcdefghij", "ticket": tid, "command": "echo swapped", "by": ME,
+                        "state": "running", "t0": time.time()})  # fmt: skip
+    localrun._watch(proj, tid, "j_abcdefghij", "echo handed")
+    assert "handed" in (d / "out.log").read_text(encoding="utf-8")
+    bad = localrun.jobs_dir(proj, tid) / "j_bbbbbbbbbb"
+    bad.mkdir()
+    localrun._write(bad, {"id": "j_bbbbbbbbbb", "ticket": tid, "command": "x", "by": ME, "state": "running",
+                          "t0": time.time()})  # fmt: skip
+    localrun._watch(proj, tid, "j_bbbbbbbbbb", "echo a\necho b")
+    assert localrun._read(bad)["state"] == "failed" and not (bad / "out.log").exists()
+
+
+@POSIX
+def test_output_file_is_private_and_a_dead_jobs_output_is_masked(proj, new_ticket, tmp_path, monkeypatch):
+    """Security review Low (ORCH-3283): out.log is 0600; a job found dead gets its raw output masked."""
+    import io
+
+    out = tmp_path / "out.log"
+    localrun._copy(io.BytesIO(b"hi\n"), out, 1000)
+    assert out.stat().st_mode & 0o777 == 0o600
+    tid = new_ticket()
+    d = localrun.jobs_dir(proj, tid) / "j_abcdefghij"
+    d.mkdir(parents=True)
+    (d / "out.log").write_text("plain\nRAWSECRET\n", encoding="utf-8")
+    localrun._write(d, {"id": "j_abcdefghij", "command": "x", "state": "running", "t0": time.time() - 60,
+                        "watcher": 999_999_99, "by": ME})  # fmt: skip
+    from orch import runcard
+
+    monkeypatch.setattr(runcard, "masked", lambda root, text: text.replace("RAWSECRET", "[hidden]"))
+    assert localrun.show(proj, tid, "j_abcdefghij")["state"] == "failed"
+    kept = (d / "out.log").read_text(encoding="utf-8")
+    assert "RAWSECRET" not in kept and "[hidden]" in kept
+    assert (d / "out.log").stat().st_mode & 0o777 == 0o600
