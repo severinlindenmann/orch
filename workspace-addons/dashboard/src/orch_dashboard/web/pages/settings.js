@@ -80,6 +80,44 @@ function permissionsCard(settings) {
     h('div', {className:'card'}, h('div', {className:'permission-choices', role:'radiogroup', 'aria-label':'What a helper may do'}, rows),
       current === 'full' ? h('p', {className:'card-row bad', role:'note'}, FULL_WARNING) : null));
 }
+// ORCH-3274: Allowed without asking (the words the owner picked, 6 Dec): the scripts a helper may run here without asking
+// (orch run allowed), each with when it was last used and Remove. Only the person adds one (after Run once, its line in
+// the chat) or removes one; GET /api/allowed reads the list for the sign-in link's session only.
+const allowedUi = {rows:null, loading:false, busy:new Set()};
+function allowedLoad(force = false) {
+  if (snapshot || allowedUi.loading || (allowedUi.rows && !force)) return;
+  allowedUi.loading = true;
+  fetch('/api/allowed', {cache:'no-store'}).then(r => r.ok ? r.json() : {}).catch(() => ({})).then(d => {
+    allowedUi.rows = Array.isArray(d?.allowed) ? d.allowed : [];
+    allowedUi.loading = false;
+    if (route().kind === 'settings') render();
+  });
+}
+function allowedCard() {
+  if (snapshot) return null;
+  allowedLoad();
+  const rows = allowedUi.rows || [];
+  const used = r => r.last_used ? 'Last used ' + (typeof age === 'function' ? age(r.last_used) : String(r.last_used).slice(0, 10)) : 'Not used yet';
+  const body = !allowedUi.rows ? [settingsText('p', {className:'card-row meta'}, 'Loading\u2026')]
+    : !rows.length ? [settingsText('p', {className:'card-row meta', 'data-key':'settings-allowed-empty'}, 'None yet. After you Run once a script from a helper\u2019s card, its line in the chat offers Allow without asking next time.')]
+    : rows.map(r => h('div', {className:'setting-row', 'data-key':'settings-allowed-' + r.id},
+        h('div', {className:'row-label'}, settingsText('code', {className:'run-code'}, String(r.command || '')), settingsText('p', {className:'meta'}, used(r) + (r.added ? ' \u00b7 allowed ' + String(r.added).slice(0, 10) : ''))),
+        h('div', {className:'row-value'}, h('button', {type:'button', className:'btn outline sm', 'data-action':'allowed-remove', 'data-entry':r.id, 'data-key':'settings-allowed-remove-' + r.id, disabled:allowedUi.busy.has(r.id)}, 'Remove'))));
+  return h('div', {className:'stack', 'data-key':'settings-allowed'}, h('h2', {className:'set-sub'}, 'Allowed without asking'),
+    h('div', {className:'card'}, settingsText('p', {className:'card-row meta'}, window.LIVE_ALLOW_WORDS || 'Runs without asking; it has your account\u2019s rights.'), ...body));
+}
+async function allowedRemove(entry) {
+  allowedUi.busy.add(entry); render();
+  const r = await act('run.allow.remove', {entry}, {quiet:true});
+  allowedUi.busy.delete(entry);
+  if (r.ok) window.orch?.toast?.('Removed. Helpers ask again before they run it.', 'ok');
+  else window.orch?.toast?.(r.text || 'It was not removed. Try again.', 'error');
+  allowedLoad(true);
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-action="allowed-remove"]');
+  if (b && !b.disabled) allowedRemove(b.dataset.entry);
+});
 // What helpers need (ORCH-45, drawn and chosen on ORCH-43): every tool login, connection and key a helper needs here,
 // with whether it works, when it runs out and how many tickets it stops. The buttons are Home's (loginAction): Renew
 // from the renew step when it is there, else Check again / Try again. Never checked yet or nothing set: no card.
@@ -1028,7 +1066,7 @@ function settingsPage() {
     panel('people', [...peoplePanel(settings), terminalTypingCard(settings)]),
     panel('agent', [h('p', {className:'meta'}, 'Pick the helper tool to use. It is saved right away.'), h('div', {className:'stack'}, h('div', {className:'agent-cards', role:'radiogroup', 'aria-label':'Helper tool'}, agents),
       snapshot ? null : h('div', {className:'agent-foot', 'data-key':'settings-add-slot'}, h('button', {type:'button', className:'btn ghost sm', 'data-key':'settings-add-agent', 'data-action':'agent-add'}, '+ Add your own helper'))),
-      helperNeedsCard(), permissionsCard(settings), namedSection('prepare', 'New tickets', prepareCard(settings)), namedSection('limits', 'Limits', helpersAtOnceCard(settings))]),
+      helperNeedsCard(), permissionsCard(settings), allowedCard(), namedSection('prepare', 'New tickets', prepareCard(settings)), namedSection('limits', 'Limits', helpersAtOnceCard(settings))]),
     phoneAddon ? panel('phone', phonePanel(phoneAddon, settings)) : null,
     panel('addons', detailAddon ? addonDetailPage(detailAddon) : addonsPanel),
     panel('about', aboutPanel())))

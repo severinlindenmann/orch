@@ -75,14 +75,28 @@ if (typeof module === 'object' && module.exports) {
   const open = new Set();  // tickets whose stack shows every ask
   window.livePinOpen = id => open.has(id);
   window.livePinToggle = (id, on) => { if (on) open.add(id); else open.delete(id); };
-  // "Allow without asking next time…": a separate confirm with orch's own words, then op run.allow.
+  // "Allow without asking next time…": a separate confirm (the kit's sheet) with orch's own words, then op run.allow.
+  function allowAsk(cmd) {
+    return new Promise(done => {
+      if (typeof window.UI?.sheet !== 'function') { done(false); return; }
+      let yes = false;
+      const body = h('div', {className:'stack', 'data-key':'live-allow-sheet'},
+        h('p', {}, 'From now on a helper runs this here without asking you:'),
+        h('pre', {className:'code-block', tabindex:'0', 'aria-label':'The command'}, cmd),
+        h('p', {className:'meta'}, LIVE_ALLOW_WORDS),
+        h('p', {className:'meta'}, 'An edited script asks again. You can remove it in Settings, Helper, Allowed without asking.'));
+      const cancel = h('button', {type:'button', className:'btn outline sm', 'data-key':'live-allow-cancel'}, 'Cancel');
+      const ok = h('button', {type:'button', className:'btn primary sm', 'data-key':'live-allow-ok'}, 'Allow without asking');
+      body.append(h('div', {className:'row'}, cancel, ok));
+      const d = window.UI.sheet('Allow without asking next time?', body);
+      cancel.addEventListener('click', () => d.close());
+      ok.addEventListener('click', () => { yes = true; d.close(); });
+      d.addEventListener('close', () => done(yes), {once:true});
+      cancel.focus();
+    });
+  }
   async function allowJob(tid, job, cmd, btn) {
-    const ask = window.UI?.confirm || window.orch?.confirm;
-    const text = 'Allow without asking next time?\n\n' + cmd + '\n\n' + LIVE_ALLOW_WORDS + ' You can remove it in Settings, Allowed without asking.';
-    const yes = typeof ask === 'function'
-      ? await ask({title:'Allow without asking next time?', body:[cmd, LIVE_ALLOW_WORDS, 'You can remove it in Settings, Allowed without asking.'], ok:'Allow without asking', cancel:'Cancel'})
-      : (typeof confirm === 'function' ? confirm(text) : false);
-    if (!yes) return;
+    if (!(await allowAsk(cmd))) return;
     if (btn) btn.disabled = true;
     const r = await act('run.allow', {ticket:tid, job}, {quiet:true});
     if (r.ok) window.orch?.toast?.('Allowed without asking. Helpers run it from now on; an edited script asks again.', 'ok');

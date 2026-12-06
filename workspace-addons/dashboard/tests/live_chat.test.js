@@ -12,6 +12,9 @@ const source = fs.readFileSync(path.join(web, 'pages/livechat.js'), 'utf8');
 const model = source.slice(0, source.indexOf('// --- the page ---'));
 const ctx = {};
 vm.createContext(ctx);
+// ORCH-3274: an answered ask's one line comes from pages/livepinned.js (loaded before livechat.js on the page)
+const pinned = fs.readFileSync(path.join(web, 'pages/livepinned.js'), 'utf8');
+vm.runInContext(pinned.slice(0, pinned.indexOf('if (typeof module')), ctx);
 vm.runInContext(model + '\nthis.api = {liveChatModel, liveTalkReal, liveChatSplit, liveChatMine, liveViewRead, liveViewWrite, liveChatParts, liveCmdTyped, LIVE_CHAT_MAX, LIVE_CHAT_TEXT, LIVE_VIEW_KEY};', ctx);
 const C = ctx.api;
 const plain = x => JSON.parse(JSON.stringify(x));
@@ -43,13 +46,13 @@ test('a ticket reads as one conversation, oldest first: events, helper messages 
     ['e', 'Step 1 done: Files can be dropped on a ticket'],
     ['h', 'Uploading works for pictures, pages and tables.'],
     ['y', 'Please also try a PDF.'],
-    ['h', 'Keep the old file name?'],
-    ['y', 'Keep'],
+    ['d', 'You answered: Keep'],  // ORCH-3274: an answered ask shrinks to one line
     ['e', 'Moved to Review by Lume'],
   ]);
+  assert.equal(rows[4].ask, 'Keep the old file name?', 'the line keeps the question it answered');
   assert.deepEqual(rows[2].links, [{href: 'https://github.com/o/r/pull/12', label: 'Pull request 12'}], 'the step\'s pull request sits in its message');
   assert.equal(rows[3].who, 'Anna', 'another person is named');
-  assert.equal(rows[5].who, '', 'your own answer says You');
+  assert.equal(rows[4].who, '', 'your own answer says You');
 });
 
 test('the open question is not a message: the pane shows it as its card', () => {
@@ -61,7 +64,7 @@ test('an answer given for you by a program is an event, not your message', () =>
   const t = ticket();
   t.questions[0].answered_by = 'agent:reviewer';
   const rows = plain(C.liveChatModel(t, 'human:lume'));
-  assert.deepEqual(rows.find(r => r.text.startsWith('Answered')), {w: 'e', text: 'Answered for you: Keep', at: '2026-11-19T14:55:00Z'});
+  assert.deepEqual(rows.find(r => r.text.startsWith('Answered')), {w: 'd', text: 'Answered for you: Keep', at: '2026-11-19T14:55:00Z', ask: 'Keep the old file name?', who: ''});
 });
 
 test('technical history lines stay on the ticket; a step without a time is left out', () => {
@@ -195,7 +198,7 @@ test('with the real conversation the helper speaks in its own words; the step su
   const step = rows.find(r => r.step === 'c1');
   assert.equal(step.text, '');
   assert.equal(step.links[0].href, 'https://github.com/o/r/pull/12');
-  assert.ok(rows.some(r => r.question && r.text === 'Keep the old file name?'), 'questions stay');
+  assert.ok(rows.some(r => r.w === 'd' && r.ask === 'Keep the old file name?'), 'answered questions stay as their one line');
   assert.ok(rows.some(r => r.w === 'y' && r.text === 'Please also try a PDF.'), 'your Chat lines stay');
 });
 

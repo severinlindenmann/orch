@@ -47,7 +47,8 @@ function liveJobRows(jobs) {
   return (Array.isArray(jobs) ? jobs : []).filter(j => j && typeof j.id === 'string' && typeof j.command === 'string' && Number.isFinite(Date.parse(j.at || '')))
     .map(j => ({w:'j', at:j.at, text:j.command, job:{id:j.id, state:String(j.state || ''), exit:j.exit, lines:Array.isArray(j.lines) ? j.lines.map(String) : [], why:j.why ? String(j.why) : '', computer:j.computer ? String(j.computer) : '', cut:j.cut === true,
       // ORCH-3274: a Run once of a card, or a command a helper ran without asking; the allow offer of a Run once
-      kind:j.kind === 'once' || j.kind === 'allowed' ? j.kind : 'local', card:typeof j.card === 'string' ? j.card : '', allow:j.allow && typeof j.allow === 'object' ? j.allow : null}}));
+      kind:j.kind === 'once' || j.kind === 'allowed' ? j.kind : 'local', card:typeof j.card === 'string' ? j.card : '', allow:j.allow && typeof j.allow === 'object' ? j.allow : null,
+      allowedOn:Number.isFinite(Date.parse(j.allowed_on || '')) ? new Date(j.allowed_on).toLocaleDateString('en-GB', {day:'numeric', month:'short'}) : ''}}));
 }
 // The end line of a command: "exit 0 · on develop", "Running… · on develop", "Stopped".
 function liveJobState(job) {

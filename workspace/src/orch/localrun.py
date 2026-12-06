@@ -312,6 +312,8 @@ def _public(rec: dict) -> dict:
         out["card"] = rec["card"].get("q")
     if isinstance(rec.get("script"), dict):
         out["script"] = {k: rec["script"].get(k) for k in ("path", "sha256")}
+    if out["kind"] == "allowed" and isinstance(rec.get("allowed_on"), str):
+        out["allowed_on"] = rec["allowed_on"][:25]
     if out["kind"] == "once" and out["state"] == "done" and out["exit"] == 0:
         from orch import runonce
 
