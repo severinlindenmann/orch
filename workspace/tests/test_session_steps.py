@@ -424,8 +424,12 @@ def test_usage_block_and_push(tmp_path):
             ({"command": "git push -u origin feat/picks"}, "To github.com:a/b.git\n * [new branch]      feat/picks -> feat/picks", False),
             ({"command": "git push"}, "To github.com:a/b.git\n   1e18e4f..9a8b7c6  feat/picks -> feat/picks", False),
             ({"command": "git push"}, "Everything up-to-date", False),
+            ({"command": f"orch pull-requests queue add {PR} --ticket t_abc123"}, "In line.", False),
+            ({"command": f"orch pull-requests queue add {PR}"}, "Exit code 2\nnot queued: draft", True),
         ],
     )
+    assert n[5] == {"kind": "queued", "url": PR}
+    assert n[6] is None  # exit 2: not in line
     assert n[0] is None
     assert n[1] == {"kind": "usage", "why": "No room for Reviews today (limit 5 reached)."}
     assert n[2] == {"kind": "push", "branch": "feat/picks", "new": True}

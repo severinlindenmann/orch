@@ -110,12 +110,25 @@ const LIVE_TALK_TEXT = 4000;    // characters of one turn of the real conversati
 // rows: {w: 'e' | 'h' | 'y', text, at, who?, links?}; me: the person looking ("human:<name>"), whose lines say You.
 // talk: the real conversation ({available, turns:[{w, text, at}]}): its turns are the helper's words, so a step's
 // one-line summary is left out (its links and results stay).
-function liveChatModel(t, me = '', sent = [], talk = null) {
+function liveChatModel(t, me = '', sent = [], talk = null, services = []) {
   if (!t || typeof t !== 'object') return [];
   const rows = [], mine = by => !!by && by === me;
   const real = liveTalkReal(talk);
   const steps = Array.isArray(t.checklist) ? t.checklist.filter(c => c && typeof c === 'object') : [];
-  steps.forEach((c, i) => {
+  // ORCH-3275: with the real conversation the ticket's steps are ONE plan that ticks (its done steps carry their
+  // evidence as chips), placed where the helper made it; no separate "step done" rows
+  if (real && steps.length) {
+    const made = (Array.isArray(t.history) ? t.history : []).find(e => e && /^Added check c\d+$/.test(String(e.text || '')) && Number.isFinite(liveChatTime(e.at)));
+    const first = made?.at || (talk.turns || []).map(x => x?.at).find(a => Number.isFinite(liveChatTime(a)));
+    if (first) rows.push({w:'plan', text:steps.map(c => (c.done ? 'd' : c.wont_do ? 'w' : c.state === 'doing' ? 'g' : 'o') + (Array.isArray(c.evidence) ? c.evidence.length : 0) + ':' + c.text).join('|'), at:first});
+  }
+  // a run the automation started by itself (its result shows on the add-on's page; a failure asks a question)
+  const last = t.ext?.automation?.last_run;
+  if (typeof last === 'string' && Number.isFinite(liveChatTime(last))) rows.push({w:'e', text:'orch ran this ticket by itself on its repeat', at:last});
+  for (const v of Array.isArray(services) ? services : []) {
+    if (v && typeof v.id === 'string') rows.push({w:'svc', svc:v, text:v.id + ':' + v.state, at:Number.isFinite(liveChatTime(v.since)) ? v.since : new Date().toISOString()});
+  }
+  if (!(real && steps.length)) steps.forEach((c, i) => {
     if (c.done !== true) return;
     const ev = Array.isArray(c.evidence) ? c.evidence.filter(v => v && typeof v === 'object') : [];
     const at = ev.map(v => v.at).filter(a => Number.isFinite(liveChatTime(a))).sort().pop() || c.done_at || '';
@@ -168,6 +181,7 @@ function liveChatModel(t, me = '', sent = [], talk = null) {
     const s = String(x.text ?? '').trim();
     rows.push({w:x.w, text:s.length > LIVE_TALK_TEXT ? s.slice(0, LIVE_TALK_TEXT - 1).trimEnd() + '…' : s, at:x.at, talk:true,
       ...(did.length ? {did, didMore:Number(x.steps_more) || 0} : {}), ...(out.length ? {out} : {}),
+      ...(typeof x.cost === 'number' && x.cost > 0 ? {cost:x.cost, model:typeof x.model === 'string' ? x.model : ''} : {}),
       ...(x.long && typeof x.id === 'string' ? {long:true, turn:x.id} : {}), ...(x.working ? {working:true} : {})});
   }
   // oldest first; at the same moment the step goes before what the helper said about it (the order pushed)
@@ -345,14 +359,61 @@ function liveTalkProved(tid) {
   }
   return got;
 }
+// The pull request card's facts: the ticket's link (its status word), the add-on's fields (checks, the failing
+// ones, merge), the merge queue line (the helper put it there, from its session) and the merge the queue wrote.
+const liveQueued = new Map();  // ticket id -> the pull request addresses the helper put in the merge queue
+const livePrSame = u => String(u || '').replace(/[#?].*$/, '').replace(/\/(files|commits|checks)$/, '').toLowerCase();
+function livePrFacts(tid, url) {
+  const t = liveTk(tid), ref = liveTalkRef(tid, url), num = (/\/pull\/(\d+)/.exec(url) || [])[1] || '';
+  const ext = (t?.ext || {})['pull-requests'] || {}, mine = ext.pr === '#' + num ? ext : {};
+  const merged = (Array.isArray(t?.history) ? t.history : []).find(e => e && /^Merged https:\/\/\S+ with the group/.test(String(e.text || '')) && livePrSame(String(e.text).split(' ')[1]) === livePrSame(url));
+  const isMerged = !!merged || ref.status === 'merged' || mine.merge === 'Merged';
+  return {url, number:num, title:ref.title || '', status:ref.status || '', checks:mine.checks || '', failed:Array.isArray(mine.failed) ? mine.failed : [],
+    merge:mine.merge || '', merged:isMerged, mergedAt:merged && typeof time === 'function' ? time(merged.at) : '',
+    queued:!isMerged && !!liveQueued.get(tid)?.has(livePrSame(url)), waiting:!isMerged && t?.status === 'waiting'};
+}
+// Pictures of the same page: before/after in the name -> a slider; the widths 1280, 1920 and 390 -> tabs on it.
+const LIVE_W = {1280:'Computer 1280', 1920:'Big screen 1920', 390:'Phone 390'}, LIVE_W_ORDER = ['1280', '1920', '390', ''];
+const LIVE_TOK = /(?:^|[-_ .])(1280|1920|390|before|after)(?=$|[-_ .])/gi;
+function livePicGroups(pics) {
+  const groups = new Map(), rest = [], sets = [];
+  for (const p of pics) {
+    const stem = String(p.name || '').replace(/\.[^.]+$/, ''), toks = [...stem.matchAll(LIVE_TOK)].map(m => m[1].toLowerCase());
+    const w = toks.find(x => LIVE_W[x]) || '', ba = toks.find(x => x === 'before' || x === 'after') || '';
+    if (!w && !ba) { rest.push(p); continue; }
+    const key = stem.replace(LIVE_TOK, '').toLowerCase();
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({p, w, ba});
+  }
+  for (const [key, items] of groups) {
+    const widths = [...new Set(items.map(i => i.w))].sort((a, b) => LIVE_W_ORDER.indexOf(a) - LIVE_W_ORDER.indexOf(b));
+    const name = key.replace(/[-_]?\d{4}-\d{2}-\d{2}.*$/, '').replace(/[-_]+/g, ' ').trim();
+    if (items.some(i => i.ba === 'before') && items.some(i => i.ba === 'after')) {
+      const used = new Set(), s2 = [];
+      for (const w of widths) {
+        const b = items.find(i => i.w === w && i.ba === 'before'), a = items.find(i => i.w === w && i.ba === 'after');
+        if (b && a) { s2.push({label:LIVE_W[w] || 'Same size', before:b.p.src, after:a.p.src}); used.add(b).add(a); }
+      }
+      if (s2.length) sets.push({name:(name ? name[0].toUpperCase() + name.slice(1) + ': b' : 'B') + 'efore and after', sets:s2});
+      rest.push(...items.filter(i => !used.has(i)).map(i => i.p));
+    } else if (widths.filter(Boolean).length >= 2) {
+      sets.push({name:(name ? name[0].toUpperCase() + name.slice(1) + ' a' : 'A') + 't ' + widths.filter(Boolean).length + ' widths',
+        sets:widths.filter(Boolean).map(w => ({label:LIVE_W[w], src:items.find(i => i.w === w).p.src}))});
+      rest.push(...items.filter(i => !i.w).map(i => i.p));
+    } else rest.push(...items.map(i => i.p));
+  }
+  return {sets, rest};
+}
 function liveTalkOut(tid, out) {
   const UI = typeof window === 'object' ? window.UI : null;
   if (!UI?.result || !UI.resultRow || !out?.length) return null;
   const proved = liveTalkProved(tid);
-  out = out.filter(o => !proved.has(o.kind === 'file' ? 'file:' + o.name : 'url:' + String(o.url || '').replace(/[#?].*$/, '')));
+  // a pull request stays: its ONE card grows here (checks, merge line, merged); the plan only names it
+  out = out.filter(o => (o.kind === 'pr' && UI.prCard && /\/pull\/\d+/.test(String(o.url))) || !proved.has(o.kind === 'file' ? 'file:' + o.name : 'url:' + String(o.url || '').replace(/[#?].*$/, '')));
   if (!out.length) return null;
-  const pics = [], pages = [], cards = [], rows = [];
+  const pics = [], pages = [], cards = [], rows = [], prs = [];
   for (const o of out) {
+    if (o.kind === 'pr' && UI.prCard && /^https:\/\/\S+\/pull\/\d+/.test(String(o.url))) { prs.push(UI.prCard(livePrFacts(tid, String(o.url)))); continue; }
     if (o.kind === 'file' && typeof resultsFileItem === 'function' && (o.where === 'artifacts' || o.where === 'evidence') && typeof o.name === 'string') {
       const it = resultsFileItem(tid, o.where, {name:o.name}, {at:o.at || ''});
       (it.type === 'picture' ? pics : it.type === 'page' ? pages : cards).push(it);
@@ -360,7 +421,10 @@ function liveTalkOut(tid, out) {
     else if (/^https?:\/\//.test(String(o.url || ''))) rows.push({kind:o.kind === 'preview' ? 'preview' : o.kind === 'pr' ? 'pr' : 'link', href:String(o.url)});
   }
   const box = h('div', {className:'live-talk-out stack-sm', role:'group', 'aria-label':'What came out'});
-  if (pics.length) box.append(UI.resultStrip(pics));
+  const grouped = UI.compare ? livePicGroups(pics) : {sets:[], rest:pics};
+  for (const g of grouped.sets) box.append(UI.compare(g.sets, {name:g.name}));
+  if (grouped.rest.length) box.append(UI.resultStrip(grouped.rest));
+  box.append(...prs);
   for (const p of pages) box.append(UI.result(p, {size:'lg'}));
   if (cards.length) {
     const grid = h('div', {className:'result-grid'});
@@ -375,20 +439,123 @@ function liveTalkOut(tid, out) {
   if (rows.length) box.append(h('div', {className:'result-rows'}, rows.map(x => UI.resultRow(x))));
   return box;
 }
+// ---- ORCH-3275: the Chat's own widgets around an answer, from its steps' notes (orch.session_steps) and the ticket ----
+const liveTk = ref => typeof ticketOf === 'function' && ref ? ticketOf(String(ref)) : null;
+function liveTicketChip(ref) {
+  const t = liveTk(ref), UI = window.UI;
+  return UI.ticketChip({key:t?.key || String(ref || ''), title:t?.title || '', status:t ? (typeof statusLabel === 'function' ? statusLabel(t.status) : t.status) : '',
+    href:t ? '#ticket/' + encodeURIComponent(t.id) : ''});
+}
+// ticket keys in an answer's words become small chips that open the ticket (only keys orch knows; never in code)
+const LIVE_KEY = /\b([A-Z][A-Z0-9]{1,9}-\d{1,6})\b/g;
+function liveTicketChips(node) {
+  if (!node || !window.UI?.ticketChip || typeof document !== 'object') return node;
+  const walk = document.createTreeWalker(node, 4), hits = [];
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) if (LIVE_KEY.test(n.nodeValue) && !n.parentElement?.closest('code,pre,a,button,.chip')) hits.push(n);
+  for (const n of hits) {
+    const parts = [], text = n.nodeValue;
+    let at = 0;
+    LIVE_KEY.lastIndex = 0;
+    for (let m = LIVE_KEY.exec(text); m; m = LIVE_KEY.exec(text)) {
+      if (!liveTk(m[1])) continue;
+      parts.push(document.createTextNode(text.slice(at, m.index)), liveTicketChip(m[1]));
+      at = m.index + m[0].length;
+    }
+    if (!parts.length) continue;
+    parts.push(document.createTextNode(text.slice(at)));
+    n.replaceWith(...parts);
+  }
+  LIVE_KEY.lastIndex = 0;
+  return node;
+}
+function liveShortCmd(cmd) {
+  const line = String(cmd || '').split('\n')[0].replace(/^\s*cd\s+\S+\s*&&\s*/, '').trim();
+  return line.length > 60 ? line.slice(0, 59).trimEnd() + '…' : line;
+}
+function liveIsMe(tid, ref) {
+  const t = liveTk(tid), r = String(ref || '');
+  return !!t && (r === t.id || r.toUpperCase() === String(t.key || '').toUpperCase());
+}
+function liveTalkNotes(r, tid) {
+  const UI = window.UI, did = r.did || [], out = [];
+  did.forEach((s, i) => {
+    const n = s?.note;
+    if (!n || typeof n !== 'object') return;
+    if (n.kind === 'refused') {
+      const nx = did[i + 1];
+      out.push(UI.saidNo(n, {what:liveShortCmd(s.cmd), next:nx ? (UI.noteWords(nx.note) || nx.words || '') : ''}));
+    } else if (n.kind === 'ticket' && n.what !== 'made' && n.ticket && !liveIsMe(tid, n.ticket)) out.push(UI.ticketChange(n, liveTicketChip(n.ticket)));
+    else if (n.kind === 'usage') out.push(UI.forYou({title:'Usage stopped a step', text:(n.why || '') + ' The helper did not spend it.',
+      actions:[{label:'Open Usage', href:'#addon/usage', key:'chat-usage-open'}]}));
+    else if (n.kind === 'review' && Array.isArray(n.findings)) out.push(UI.review(n));
+  });
+  return out;
+}
+function liveTalkHandover(r, tid) {
+  const n = (r.did || []).map(s => s?.note).filter(n => n?.kind === 'handover').pop();
+  if (!n || !window.UI?.handover) return null;
+  const t = liveTk(n.ticket || tid);
+  const open = t && Array.isArray(t.checklist) ? t.checklist.filter(c => c && c.done !== true && !c.wont_do).length : undefined;
+  return window.UI.handover({chip:liveTicketChip(n.ticket || tid), open, href:t ? '#ticket/' + encodeURIComponent(t.id) : ''});
+}
 function liveTalkRow(r, tid, stamp) {
   const UI = typeof window === 'object' ? window.UI : null;
   const pics = (r.out || []).filter(o => o.kind === 'file' && LIVE_CHAT_PIC.test(String(o.name || ''))).length;
   let act = null;
   if (r.did?.length && UI?.activity) {
-    act = UI.activity(r.did, {pictures:pics, more:r.didMore || 0});
+    act = UI.activity(r.did, {pictures:pics, more:r.didMore || 0, cost:r.cost, model:r.model});
     act.dataset.key = 'live-act-' + liveTalkKey(tid, r);
   }
+  const notes = UI?.saidNo ? liveTalkNotes(r, tid) : [];
   return h('div', {className:'live-chat-msg', 'data-w':'h', 'data-talk-key':liveTalkKey(tid, r)},
     h('span', {className:'meta'}, 'Helper' + (stamp ? ' · ' + stamp : '')),
-    act, r.text ? liveTalkWords(r, tid) : null, liveTalkOut(tid, r.out));
+    act, ...notes, r.text ? liveTicketChips(liveTalkWords(r, tid)) : null, liveTalkOut(tid, r.out), UI?.handover ? liveTalkHandover(r, tid) : null);
+}
+// The services of this ticket that stopped (the Services add-on owns their state; read through its list, 15 s apart)
+const liveSvc = {at:0, pending:false, rows:[]};
+function liveChatServices(t) {
+  if (!t || (typeof snapshot !== 'undefined' && snapshot) || typeof fetch !== 'function') return [];
+  if (typeof state === 'undefined' || !(Array.isArray(state?.addons) && state.addons.some(a => a.name === 'services' && a.active !== false))) return [];
+  if (!liveSvc.pending && Date.now() - liveSvc.at > 15000) {
+    liveSvc.pending = true;
+    fetch('/api/addon-read?addon=services&verb=list', {cache:'no-store'}).then(r => r.ok ? r.json() : null)
+      .then(out => { if (out && Array.isArray(out.services)) liveSvc.rows = out.services; })
+      .catch(() => {}).finally(() => { liveSvc.pending = false; liveSvc.at = Date.now(); });
+  }
+  return liveSvc.rows.filter(v => v && typeof v.made_by?.ticket === 'string' && [t.id, t.key].includes(v.made_by.ticket)
+    && (v.state === 'failing' || (v.state === 'stopped' && v.auto === true)));
+}
+function liveSvcStart(v, btn) {
+  if (typeof act !== 'function') return;
+  btn.disabled = true;
+  Promise.resolve(act('addon.act', {addon:'services', verb:'start', target:v.id})).then(res => {
+    if (res && res.ok === false) window.orch?.toast?.('It did not start. Open Services to read why.', 'error');
+    liveSvc.at = 0;
+  }).finally(() => { btn.disabled = false; });
+}
+function liveChatPlan(tid) {
+  const t = liveTk(tid), UI = window.UI;
+  if (!t || !UI?.plan) return null;
+  const chipsOf = c => (Array.isArray(c.evidence) ? c.evidence : []).filter(v => v && typeof v === 'object').map(v => {
+    const ref = String(v.ref || ''), type = v.type || v.kind;
+    const f = /^\.orch\/tickets\/([^/]+)\/(evidence|artifacts)\/(.+)$/.exec(ref);
+    if (f && typeof resultsUrl === 'function') return {label:f[3].split('/').pop(), icon:LIVE_CHAT_PIC.test(f[3]) ? 'image' : 'file', href:resultsUrl(t.id, f[2], f[3])};
+    const pr = /\/pull\/(\d+)/.exec(ref);
+    if (pr) return {label:'Pull request ' + pr[1], icon:'pull', href:ref};
+    if (/^https?:\/\//.test(ref)) return {label:(() => { try { return new URL(ref).host; } catch (e) { return 'Link'; } })(), icon:'link', href:ref};
+    if (type === 'command') return {label:typeof v.exit === 'number' ? (v.exit === 0 ? 'Check passed' : 'Check failed') : 'Check ran', icon:'test'};
+    if (type === 'commit') return {label:'Commit ' + ref.slice(0, 7), icon:'diff'};
+    return null;
+  }).filter(Boolean);
+  const steps = (Array.isArray(t.checklist) ? t.checklist : []).filter(c => c && typeof c === 'object');
+  return UI.plan(steps.map(c => ({text:String(c.text || ''), done:c.done === true, wont:!!c.wont_do, doing:c.state === 'doing', chips:c.done === true ? chipsOf(c) : []})),
+    {meta:'ticks as steps finish'});
 }
 function liveChatRow(r, tid = '') {
   const stamp = typeof time === 'function' ? time(r.at) : '';
+  if (r.w === 'plan') return h('div', {className:'live-chat-msg', 'data-w':'h', 'data-key':'live-plan-' + tid}, liveChatPlan(tid));
+  if (r.w === 'svc' && window.UI?.service) return h('div', {className:'live-chat-msg', 'data-w':'h'},
+    window.UI.service(r.svc, {onStart:btn => liveSvcStart(r.svc, btn), href:'#addon/services'}));
   if (r.talk && r.w === 'h' && (r.did || r.out || r.long || String(r.text).split('\n').length > LIVE_FOLD + 5)) return liveTalkRow(r, tid, stamp);
   if (r.w === 'e') return h('p', {className:'live-ev meta'}, h('span', {'aria-hidden':'true'}, '✓'), ' ' + r.text + (stamp ? ' · ' + stamp : ''));
   // the step's results as small widgets (pages/results-feed.js); plain links only where no widget can be drawn
@@ -414,10 +581,17 @@ function liveChatFill(box) {
   const st = typeof state === 'object' && state ? state : {};
   if (typeof fetch === 'function') liveTalkLoad(id, box);
   const talk = liveTalk.get(id)?.data || null;
-  const rows = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[id], liveChatSent.get(id)), talk);
+  // ORCH-3275: the pull requests the helper put in the merge queue (its session), for the pull request card
+  const queued = new Set();
+  for (const x of Array.isArray(talk?.turns) ? talk.turns : []) for (const s of Array.isArray(x?.steps) ? x.steps : []) if (s?.note?.kind === 'queued') queued.add(livePrSame(s.note.url));
+  liveQueued.set(id, queued);
+  const rows = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[id], liveChatSent.get(id)), talk, liveChatServices(t));
   // the label says the chat is a summary once orch knows it cannot read the real conversation (not while it asks)
   const src = talk && !liveTalkReal(talk) ? 'summary' : '';
-  const sigs = [src, ...rows.map(r => [r.w, r.at, r.text, (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
+  // what the widgets read from the ticket (a pull request's checks, a step done, the queue) draws them again
+  const tsig = [JSON.stringify((t.refs || []).map(x => x && [x.url, x.status])), JSON.stringify((t.ext || {})['pull-requests'] || {}), t.status, [...queued].join(' '),
+    (t.checklist || []).map(c => c && (c.done ? 1 : 0) + (c.state || '')).join(','), (t.history || []).filter(e => /^Merged /.test(String(e?.text || ''))).length].join('\u0003');
+  const sigs = [src + '\u0003' + tsig, ...rows.map(r => [r.w, r.at, r.text, (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
     (r.did || []).map(s => (s.id || '') + ':' + s.state).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : ''].join('\u0001'))];
   const was = box.liveChatSigs, sig = sigs.join('\u0002');
   if (was && was.join('\u0002') === sig && box.dataset.sig) return;

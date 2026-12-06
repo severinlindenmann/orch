@@ -697,7 +697,7 @@ def _test(out: str) -> dict | None:
 #   sent      {"to"}: it sent a message to another workspace
 #   lesson    {"text"}: it saved a lesson for later helpers
 #   secret    {"ok"}: it ran the secret check on a text (ok False: the check stopped the text)
-#   service   {"id"?, "why"}: a background service of the workspace stopped
+#   queued    {"url"}: it put a pull request in the merge queue (exit 0: it is in line)
 # Each note also keeps "src": the whole command or output line its texts were taken from. The dashboard hides
 # secrets on that whole text and drops the note's texts when anything in it was hidden (a key next to its label
 # would no longer look like one once cut out), then leaves "src" out.
@@ -813,6 +813,10 @@ def _note(cmd: str, s: dict, out: str) -> dict | None:
             t = _first_free(a[1:])
             if t:
                 return {"kind": "ticket", "what": "answered", "ticket": t, "src": cmd}
+        if a[:3] == ["pull-requests", "queue", "add"]:
+            u = next((w for w in a[3:] if _PR.match(w)), "")
+            if u:
+                return {"kind": "queued", "url": _PR.match(u).group(0)}
         if head == ["relay", "send"]:
             to = _first_free(a[2:])
             if to:
