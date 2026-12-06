@@ -3798,3 +3798,32 @@ def test_a_text_from_another_workspace_says_who_wrote_it(proj, run, rel):
     run("relay", "send", PEER, "plain")
     assert rel.sent[-1]["body"] == {"text": "plain", "via": "dashboard"}
     assert "written by: a person" in run("relay", "send", PEER, "plain", "--dry-run")[1]
+
+
+@pytest.mark.parametrize("state, expected", [("changed", True), ("accepted", False), ("withdrawn", False)])
+def test_needs_repaired_device_on_home(proj, monkeypatch, state, expected):
+    """A changed device key needs the owner's attention; accepting it clears the notice."""
+    import datetime as dt
+
+    from orch import msgtrust, relay_view
+
+    monkeypatch.setattr(
+        msgtrust,
+        "contacts",
+        lambda root: [
+            {
+                "id": "ph_phone000001",
+                "name": "Browser",
+                "kind": "phone",
+                "state": state,
+                "accepted_at": "2026-11-26T09:00:00Z",
+            }
+        ],
+    )
+    rows = relay_view.needs(proj, dt.datetime(2026, 12, 6, tzinfo=dt.UTC))
+    assert bool(rows) is expected
+    if expected:
+        assert rows[0]["id"] == "relay:device-key:ph_phone000001"
+        assert "cannot answer yet" in rows[0]["text"]
+        assert "Relay, Contacts" in rows[0]["text"]
+        assert rows[0]["actions"] == [{"label": "Later", "later": True}]
