@@ -223,16 +223,114 @@ def local_instruction_files(agents: list[str]) -> list[str]:
     return out
 
 
-def _skill_places(root: Path) -> list[str]:
-    """Where agents look for skills: .agents/skills always, plus the folder of every detected agent."""
+def _skill_places(root: Path, agents: list[str] | None = None) -> list[str]:
+    """Where agents look for skills: .agents/skills always, plus the folder of every detected agent, plus the
+    folder of every agent whose own folder is already in this workspace (e.g. `.claude/`): a dashboard or service
+    started with a short PATH does not find the agent's program, yet its helpers still read that folder."""
     from orch import adapters
 
     out = [".agents/skills"]
-    for n in detected_agents(root):
+    found = set(detected_agents(root) if agents is None else agents)
+    for n in adapters.builtin_names():
         w = (adapters.load(n).get("files") or {}).get("skills_link")
-        if w and w not in out:
+        if not w or w in out:
+            continue
+        if n in found or (root / Path(w).parts[0]).is_dir():
             out.append(w)
     return out
+
+
+def own_skills(root: Path) -> list[Path]:
+    """The workspace's own skills: the folders in .agents/skills that hold a SKILL.md and are neither orch's (a link
+    to .orch/harness, an orch copy, a harness skill's name) nor shared by the relay. Codex and every agent that reads
+    .agents/skills see them there; an agent with its own skills folder (Claude: .claude/skills) gets a link to
+    each (apply_agent_files). A folder that is itself a link is left out on Windows: orch never traverses a link
+    there (#438)."""
+    base = root / ".agents" / "skills"
+    if not base.is_dir() or harness.is_link(base):
+        return []
+    taken = set(_harness_skill_names(root))
+    hs = harness.harness_dir(root) / "skills"
+    try:
+        hs_real = hs.resolve()
+        kids = sorted(base.iterdir())
+    except OSError:
+        return []
+    out = []
+    for p in kids:
+        name = p.name
+        if name in taken or name.startswith(".") or not harness.safe_skill_name(name):
+            continue
+        try:
+            if harness.is_link(p):
+                if os.name == "nt" or hs_real in p.resolve().parents:
+                    continue
+            if (
+                not (p / "SKILL.md").is_file()
+                or (p / ".orch-shared").exists()
+                or (p / harness.COPY_MARK).exists()
+            ):
+                continue
+        except OSError:
+            continue
+        out.append(p)
+    return out
+
+
+def _free_for_link(dest: Path, target: Path, root: Path) -> bool:
+    """True when orch may put (or refresh) its link to `target` at `dest`: nothing there yet, orch's own link or copy,
+    or an empty folder. A folder, file or link of the person's stays as it is (the agent reads that one)."""
+    if harness.is_link(dest):
+        return harness._same(dest, target) or harness._own_junction(dest, target)
+    if not dest.exists():
+        return True
+    if not dest.is_dir():
+        return False
+    if (dest / harness.COPY_MARK).is_file():
+        return harness._is_ours_copy(dest, root)
+    return harness._empty_tree(dest)
+
+
+def _link_own(root: Path, work: Path, where: str, src: Path) -> None:
+    """<work>/<where>/<name> -> src, unless the person keeps something of their own there. On Windows (no links)
+    it is an orch copy, refreshed each time (harness.link_skill)."""
+    dest = work / where / src.name
+    if harness.is_link(work / where) or not _free_for_link(dest, src, work):
+        return
+    harness.link_skill(work, where, src.name, src)
+
+
+def _drop_stale_own(work: Path, where: str, keep: set[str]) -> None:
+    """Remove orch's links (and copies) in <work>/<where> that point at a workspace skill that is gone: deleted,
+    renamed, or now an orch or shared skill. A link of the person's and a folder with their files stay."""
+    parent = work / where
+    if not parent.is_dir() or harness.is_link(parent):
+        return
+    try:
+        kids = list(parent.iterdir())
+    except OSError:
+        return
+    for dest in kids:
+        if dest.name in keep or not harness.safe_skill_name(dest.name):
+            continue
+        if dest.is_symlink():
+            try:
+                raw = os.readlink(dest)
+            except OSError:
+                continue
+            want = os.path.relpath(work / ".agents" / "skills" / dest.name, parent)
+            if (
+                Path(raw) == Path(want)
+                and not (work / ".agents" / "skills" / dest.name / "SKILL.md").is_file()
+            ):
+                dest.unlink()
+        elif (
+            not harness.is_link(dest)
+            and (dest / harness.COPY_MARK).is_file()
+            and not (work / ".agents" / "skills" / dest.name / "SKILL.md").is_file()
+            and harness._is_ours_copy(dest, work)
+        ):
+            shutil.rmtree(dest)  # Windows: orch's unchanged copy of a skill that is gone
 
 
 def apply_agent_files(root: Path) -> list[str]:
@@ -266,6 +364,15 @@ def apply_agent_files(root: Path) -> list[str]:
                 continue
             try:
                 harness.link_skill(root, where, sh.name, sh)
+            except Refused as e:
+                refused = refused or e
+    own = [p for p in own_skills(root) if p.name not in off]
+    keep = {*_harness_skill_names(root), *(sh.name for sh in _shared_skills(root)), *(p.name for p in own)}
+    for where in places[1:]:  # the workspace's own skills reach agents with a skills folder of their own
+        _drop_stale_own(root, where, keep)
+        for p in own:
+            try:
+                _link_own(root, root, where, p)
             except Refused as e:
                 refused = refused or e
     harness.sync_copies(root, places, skip=off)
@@ -338,6 +445,19 @@ def apply_copy_files(root: Path, work: Path, linked: set[str] | frozenset = froz
                 harness.link_skill(work, where, sh.name, sh)
             except Refused as e:
                 refused = refused or e
+    own = [p for p in own_skills(root) if p.name not in off]
+    keep = {*_harness_skill_names(root), *(sh.name for sh in _shared_skills(root)), *(p.name for p in own)}
+    for where in _skill_places(root)[1:]:
+        if via_link(where) or not plain(where):
+            continue
+        _drop_stale_own(work, where, keep)
+        for p in own:
+            mine = work / ".agents" / "skills" / p.name  # the copy's own (committed) folder first
+            src = mine if not harness.is_link(mine) and (mine / "SKILL.md").is_file() else p
+            try:
+                _link_own(root, work, where, src)
+            except Refused as e:
+                refused = refused or e
     for n in detected_agents(root):
         for fn, line in ((adapters.load(n).get("files") or {}).get("instructions_link") or {}).items():
             if via_link(fn):
@@ -400,13 +520,37 @@ def _exclude_lines(root: Path) -> list[str]:
     for n in detected_agents(root):
         f = adapters.load(n).get("files") or {}
         lines += [fn for fn in (f.get("instructions_link") or {}) if ".local." in fn]
-        if f.get("skills_link"):
-            lines += [f"{f['skills_link']}/{s}" for s in names]
+    own = [harness.glob_escape(p.name) for p in own_skills(root)]
+    for w in _skill_places(root)[1:]:
+        lines += [f"{w}/{s}" for s in [*names, *own]]
     for sh in _shared_skills(root):
         en = harness.glob_escape(sh.name)
         lines += [f".agents/skills/{en}/", *[f"{w}/{en}" for w in _skill_places(root)[1:]]]
     lines.append(f"{harness.COPY_HARNESS}/")  # a copy's own AGENTS.orch.md (apply_copy_files)
     return list(dict.fromkeys(lines))
+
+
+def missing_links(root: Path, agents: list[str] | None = None) -> list[str]:
+    """Skills that are on here but that an agent does not see: 'where/name' for each place an agent reads skills
+    from (orch skill list shows them as on). Read only; `orch init` (or `orch update`) puts them in."""
+    off = off_names(root)
+    sk = harness.harness_dir(root) / "skills"
+    places = _skill_places(root, agents)
+    orch_own = [
+        n for n in _harness_skill_names(root) if n not in off and not skillstatus.hidden_reason(sk / n)
+    ]
+    shared = [
+        sh.name for sh in _shared_skills(root) if sh.name not in off and not skillstatus.hidden_reason(sh)
+    ]
+    own = [p.name for p in own_skills(root) if p.name not in off]
+    out = []
+    for i, where in enumerate(places):
+        if harness.is_link(root / where):
+            continue  # the team links the whole folder: the agent reads what that link holds
+        for n in orch_own if i == 0 else [*orch_own, *shared, *own]:
+            if not (root / where / n / "SKILL.md").is_file():
+                out.append(f"{where}/{n}")
+    return out
 
 
 def unlink_skill(root: Path, name: str) -> None:

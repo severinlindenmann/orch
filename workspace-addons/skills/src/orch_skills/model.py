@@ -682,6 +682,15 @@ def find(root: Path, target: str, account_home: Path | None = None) -> dict:
     raise Refused("That item is not here any more. Reload the page and try again.")
 
 
+def _relink(root: Path) -> None:
+    """Let the core relink the skills, so the workspace's own skills reach every agent kind at once (ORCH-3309).
+    A link the core cannot make is not this click's failure: `orch doctor` names it."""
+    from orch import skills as core
+
+    with contextlib.suppress(Exception):
+        core.apply_agent_files(root)
+
+
 def turn(root: Path, target: str, on: bool, account_home: Path | None = None, who: str = "") -> dict:
     """Turn one item off or on here. Returns {"item", "changed"}; refuses what cannot be switched."""
     it = find(root, target, account_home)
@@ -697,6 +706,7 @@ def turn(root: Path, target: str, on: bool, account_home: Path | None = None, wh
         for n, t in tl.items():
             if _fmt(t) == "json" and t["label"] in it["tools"] and isinstance(t["switches"].get("skill"), dict):
                 changed = jsonswitch.set_entry(root, n, t, "skill", it["name"], on) or changed
+        _relink(root)
     elif it["kind"] == "service":
         changed = _turn_service(root, tl, it, on)
     elif it["kind"] == "login":
@@ -786,6 +796,7 @@ def delete(root: Path, target: str, who: str, account_home: Path | None = None) 
     with skill_bin.locked(root):
         skill_bin.recover(root, account_home)
         row = skill_bin.delete(root, it["where"], it["name"], who, account_home)
+    _relink(root)  # orch's link to the deleted folder goes
     return {"item": it, "bin": row}
 
 
@@ -796,6 +807,7 @@ def restore(root: Path, target: str, who: str, account_home: Path | None = None)
     with skill_bin.locked(root):
         skill_bin.recover(root, account_home)
         back = skill_bin.restore(root, target, who, account_home)
+    _relink(root)
     return {"item": {"id": target, "name": back["name"]}, "restored": back}
 
 
@@ -805,4 +817,5 @@ def new_skill(root: Path, name: str, owner: str, account_home: Path | None = Non
     taken = {it["name"] for it in skills(root, account_home)}
     with skill_bin.locked(root):
         skill_bin.new_skill(root, name, owner, taken)
+    _relink(root)  # Claude helpers see the new skill too, not only the ones reading .agents/skills
     return {"item": find(root, item_id("skill", "workspace", name), account_home)}
