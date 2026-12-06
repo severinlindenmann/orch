@@ -76,3 +76,8 @@ test('the allow words say it is not a sandbox', () => {
   assert.match(P.LIVE_ALLOW_WORDS, /your account.s rights/);
   assert.match(P.LIVE_ALLOW_WORDS, /not what it calls/);
 });
+
+test('the phone shows one ask, "and N more" opens the rest', () => {
+  const items = [1, 2, 3].map(n => ({id: 'q' + n}));
+  assert.deepEqual(P.livePinShown(items, false, 1), {shown: [{id: 'q1'}], more: 2});
+});

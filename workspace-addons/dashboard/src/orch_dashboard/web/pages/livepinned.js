@@ -27,9 +27,10 @@ function livePinItems(t) {
   }).sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || b.n - a.n);
 }
 // What the stack shows: the first LIVE_PIN_MAX, or all when opened; `more` is how many wait behind "and N more".
-function livePinShown(items, open) {
+// On the phone (390) the stack is one card high (max 1), "and 2 more" opens it.
+function livePinShown(items, open, max = LIVE_PIN_MAX) {
   const list = Array.isArray(items) ? items : [];
-  return open ? {shown:list, more:0} : {shown:list.slice(0, LIVE_PIN_MAX), more:Math.max(0, list.length - LIVE_PIN_MAX)};
+  return open ? {shown:list, more:0} : {shown:list.slice(0, max), more:Math.max(0, list.length - max)};
 }
 // The one line an answered ask leaves in the chat (w 'd'), or null for a question that was never shown as an ask.
 function livePinDone(q, me = '') {
@@ -72,6 +73,7 @@ if (typeof module === 'object' && module.exports) {
   window.liveJobLead = liveJobLead;
   window.liveJobAllow = liveJobAllow;
   window.LIVE_ALLOW_WORDS = LIVE_ALLOW_WORDS;
+  window.LIVE_PIN_MAX = LIVE_PIN_MAX;
   const open = new Set();  // tickets whose stack shows every ask
   window.livePinOpen = id => open.has(id);
   window.livePinToggle = (id, on) => { if (on) open.add(id); else open.delete(id); };

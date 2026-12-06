@@ -97,12 +97,13 @@ function allowedCard() {
   if (snapshot) return null;
   allowedLoad();
   const rows = allowedUi.rows || [];
+  const day = at => Number.isFinite(Date.parse(at || '')) ? new Date(at).toLocaleDateString('en-GB', {day:'numeric', month:'short'}) : '';
   const used = r => r.last_used ? 'Last used ' + (typeof age === 'function' ? age(r.last_used) : String(r.last_used).slice(0, 10)) : 'Not used yet';
   const body = !allowedUi.rows ? [settingsText('p', {className:'card-row meta'}, 'Loading\u2026')]
     : !rows.length ? [settingsText('p', {className:'card-row meta', 'data-key':'settings-allowed-empty'}, 'None yet. After you Run once a script from a helper\u2019s card, its line in the chat offers Allow without asking next time.')]
-    : rows.map(r => h('div', {className:'setting-row', 'data-key':'settings-allowed-' + r.id},
-        h('div', {className:'row-label'}, settingsText('code', {className:'run-code'}, String(r.command || '')), settingsText('p', {className:'meta'}, used(r) + (r.added ? ' \u00b7 allowed ' + String(r.added).slice(0, 10) : ''))),
-        h('div', {className:'row-value'}, h('button', {type:'button', className:'btn outline sm', 'data-action':'allowed-remove', 'data-entry':r.id, 'data-key':'settings-allowed-remove-' + r.id, disabled:allowedUi.busy.has(r.id)}, 'Remove'))));
+    : rows.map(r => h('div', {className:'card-row', 'data-key':'settings-allowed-' + r.id},
+        h('div', {className:'grow'}, settingsText('code', {className:'run-code'}, String(r.command || '')), settingsText('p', {className:'meta'}, used(r) + (day(r.added) ? ' \u00b7 allowed on ' + day(r.added) : ''))),
+        h('div', {}, h('button', {type:'button', className:'btn outline sm', 'data-action':'allowed-remove', 'data-entry':r.id, 'data-key':'settings-allowed-remove-' + r.id, disabled:allowedUi.busy.has(r.id)}, 'Remove'))));
   return h('div', {className:'stack', 'data-key':'settings-allowed'}, h('h2', {className:'set-sub'}, 'Allowed without asking'),
     h('div', {className:'card'}, settingsText('p', {className:'card-row meta'}, window.LIVE_ALLOW_WORDS || 'Runs without asking; it has your account\u2019s rights.'), ...body));
 }

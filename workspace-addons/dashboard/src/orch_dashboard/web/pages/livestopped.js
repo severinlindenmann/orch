@@ -68,6 +68,7 @@ if (typeof module === 'object' && module.exports) {
 } else {
   // --- the page ---
   const liveJobs = new Map();  // ticket id -> {at, jobs, busy}
+  const liveJobsNext = new Map();  // ticket id -> the timer of its next read
   const ticketNow = id => (Array.isArray(state?.tickets) ? state.tickets : []).find(t => t.id === id) || null;
   window.liveStoppedPane = (sess, saw) => liveStoppedShows(sess, ticketNow(sess?.id), saw);
   window.liveContinueWord = id => liveContinueLabel(ticketNow(id), state?.settings?.agents);
@@ -83,8 +84,11 @@ if (typeof module === 'object' && module.exports) {
       liveJobs.set(id, {at:Date.now(), jobs, busy:false});
       const boxes = [...document.querySelectorAll('#live-dock [data-live-chat]')].filter(b => b.dataset.liveChat === id && !b.hidden);
       boxes.forEach(b => { if (typeof liveChatFill === 'function') liveChatFill(b); });
-      // while a command runs its lines come in every second, as long as its chat is on the page
-      if (boxes.length && jobs.some(j => j && j.state === 'running')) setTimeout(() => window.liveJobsLoad(id, true), 1000);
+      // while a command runs its lines come in every second, as long as its chat is on the page; otherwise every few
+      // seconds, so a command a helper runs without asking (ORCH-3274) shows up too (one timer per ticket)
+      clearTimeout(liveJobsNext.get(id));
+      const busy = jobs.some(j => j && j.state === 'running');
+      if (boxes.length) liveJobsNext.set(id, setTimeout(() => window.liveJobsLoad(id, busy), busy ? 1000 : 4000));
     });
   };
   window.liveJobsFor = id => liveJobRows(liveJobs.get(id)?.jobs);
