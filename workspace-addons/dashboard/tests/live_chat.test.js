@@ -181,7 +181,7 @@ test('with the real conversation the helper speaks in its own words; the step su
   const talk = {available: true, turns: [
     {w: 'h', text: 'I read the ticket and start with the upload.', at: '2026-11-19T14:10:00Z'},
     {w: 'y', text: 'Typed in the terminal', at: '2026-11-19T14:12:00Z'},
-    {w: 'h', text: 'x'.repeat(2500), at: '2026-11-19T14:20:00Z'},
+    {w: 'h', text: 'x'.repeat(4500), at: '2026-11-19T14:20:00Z'},
     {w: 'e', text: 'not a turn', at: '2026-11-19T14:20:00Z'},
     {w: 'h', text: 'no time', at: 'nope'},
   ]};
@@ -189,7 +189,7 @@ test('with the real conversation the helper speaks in its own words; the step su
   const talked = rows.filter(r => r.talk);
   assert.deepEqual(talked.map(r => r.w), ['h', 'y', 'h']);
   assert.equal(talked[0].text, 'I read the ticket and start with the upload.');
-  assert.equal(talked[2].text.length, 2000);
+  assert.equal(talked[2].text.length, 4000);
   assert.ok(talked[2].text.endsWith('…'));
   assert.ok(!rows.some(r => r.text === 'Uploading works for pictures, pages and tables.'), 'the summary is not the helper talking');
   const step = rows.find(r => r.step === 'c1');
@@ -249,4 +249,37 @@ test('the talk answer fills the chat box on the page now, not the one a redraw r
   filled.length = 0;
   page.liveTalkLoad('t_abc123', box());
   assert.deepEqual(filled, []);
+});
+
+// ORCH-3273: an answer brings what the helper did before it and what came out; steps with no words still show
+test('an answer of the real conversation carries its steps and results; steps alone still make a row', () => {
+  const step = {id: 's1', words: 'Ran pytest', state: 'failed', exit: 1, test: {passed: 3, failed: 1, names: ['t::a']}};
+  const talk = {available: true, turns: [
+    {w: 'h', text: 'Tests fail once.', at: '2026-11-19T14:10:00Z', id: 'u1', steps: [step, null], steps_more: 4,
+      out: [{kind: 'pr', url: 'https://github.com/o/r/pull/9'}, {kind: 7}], long: true},
+    {w: 'h', text: '', at: '2026-11-19T14:11:00Z', steps: [{id: 's2', words: 'Ran npm test', state: 'running'}], working: true},
+    {w: 'h', text: '', at: '2026-11-19T14:12:00Z'},
+  ]};
+  const rows = plain(C.liveChatModel(ticket(), 'human:lume', [], talk)).filter(r => r.talk);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0].did, [step]);
+  assert.equal(rows[0].didMore, 4);
+  assert.deepEqual(rows[0].out, [{kind: 'pr', url: 'https://github.com/o/r/pull/9'}]);
+  assert.equal(rows[0].long, true);
+  assert.equal(rows[0].turn, 'u1');
+  assert.equal(rows[1].text, '');
+  assert.equal(rows[1].working, true);
+});
+
+test('a pull request put on the ticket and a merge show as quiet lines in the chat', () => {
+  const t = ticket();
+  t.history = [
+    {text: 'Added reference https://github.com/o/r/pull/12', by: 'agent:claude', at: '2026-11-19T14:22:00Z'},
+    {text: 'Merged https://github.com/o/r/pull/12 with the group https://github.com/o/r/pull/30 on green checks.', by: 'agent:merge-queue', at: '2026-11-19T16:00:00Z'},
+    {text: 'Added reference https://example.org/doc', by: 'agent:claude', at: '2026-11-19T14:23:00Z'},
+  ];
+  const lines = plain(C.liveChatModel(t, 'human:lume')).filter(r => r.w === 'e').map(r => r.text);
+  assert.ok(lines.includes('Pull request 12 is on the ticket'));
+  assert.ok(lines.includes('Pull request 12 was merged'));
+  assert.ok(lines.includes('A link was added to the ticket'));
 });
