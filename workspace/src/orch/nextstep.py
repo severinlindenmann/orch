@@ -472,6 +472,8 @@ HINTS = {
     "run stop": _on_ticket,
     "run history": lambda d, a: f"continue one: orch run start {_one(a)} --session <id>",
     "run tend": "orch run list",
+    "run allowed": _on_ticket,
+    "run allowed-list": "run one of them: orch run allowed <ticket> -- <command>",
     "agents": "choose one for this folder: orch config agent <name>",
     "agents test": "choose it for this folder: orch config agent <name>",
     "config get": lambda d, a: None if a.key else "change one: orch config set <key> <value>",  # a bare value

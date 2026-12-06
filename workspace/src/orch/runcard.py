@@ -670,7 +670,12 @@ def running(root: Path, tid: str, qid: str) -> bool:
     """A Run it now of this card is under way (review.decide refuses another answer meanwhile)."""
     p = _Lock(root, tid, qid).path
     with contextlib.suppress(OSError):
-        return time.time() - p.stat().st_mtime <= TIMEOUT + 60
+        if time.time() - p.stat().st_mtime <= TIMEOUT + 60:
+            return True
+    from orch import runonce
+
+    with contextlib.suppress(Exception):  # a Run once of this card (ORCH-3274) answers it when it ends
+        return runonce.card_running(root, tid, qid)
     return False
 
 

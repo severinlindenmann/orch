@@ -289,3 +289,55 @@ test('a sign-in shows "Turn on typing to sign in here" with a switch until the p
   const plain = UI.runCard(item('login', {command: 'codex login'}), {});  // Copy only: no switch
   assert.doesNotMatch(plain.textContent, /Turn on typing/);
 });
+
+// ORCH-3274: a command orch did not check gets Run once: orch's words first, then the job starts and the chat shows it.
+const copyItem = () => item('copy', {command: 'sh tools/hello.sh', changes: undefined, undo: undefined});
+
+test('Run once beside Run in terminal: the line says what each does', () => {
+  const {UI} = load();
+  const c = UI.runCard(copyItem(), {once: () => Promise.resolve({ok: true}), typeIn: () => Promise.resolve({ok: true})});
+  assert.ok(c.btns().includes('Run once') && c.btns().includes('Run in terminal'));
+  assert.match(c.textContent, /Run once runs it here/);
+  assert.match(c.textContent, /Run in terminal types it into a terminal here/);
+});
+
+test('Run once on a copy-only card: confirm with orch words, then it starts', async () => {
+  const {UI} = load();
+  let got = null;
+  const c = UI.runCard(copyItem(), {once: x => { got = x; return Promise.resolve({ok: true, id: 'j_abcdefghij'}); }});
+  assert.equal(c.dataset.state, 'copy');
+  assert.ok(c.btns().includes('Run once'));
+  assert.match(c.textContent, /Run once runs it here, with your account/);
+  c.byAct('once').click();
+  assert.equal(c.dataset.state, 'once');
+  assert.match(c.textContent, /orch did not check this command/);
+  assert.match(c.textContent, /It runs exactly this, in ~\/workspace-orch/);
+  assert.ok(!c.btns().includes('Leave it off for now'), 'one way out while it asks: Cancel');
+  c.byAct('once-cancel').click();
+  assert.equal(c.dataset.state, 'copy');
+  assert.equal(got, null, 'Cancel runs nothing');
+  c.byAct('once').click();
+  c.byAct('once-confirmed').click();
+  await tick();
+  assert.equal(JSON.stringify(got), '{"confirmed":true}');
+  assert.equal(c.dataset.state, 'started');
+  assert.match(c.textContent, /Its output shows in the chat/);
+});
+
+test('Run once that does not start says why and stays a copy card', async () => {
+  const {UI} = load();
+  const c = UI.runCard(copyItem(), {once: () => Promise.resolve({ok: false, error: 'A helper works on this ticket now.'})});
+  c.byAct('once').click();
+  c.byAct('once-confirmed').click();
+  await tick();
+  assert.equal(c.dataset.state, 'copy');
+  assert.match(c.textContent, /A helper works on this ticket now\./);
+});
+
+test('no Run once on the phone, for orch commands, or without the page offering it', () => {
+  const {UI} = load();
+  assert.ok(!UI.runCard(copyItem(), {phone: true, once: () => ({ok: true})}).btns().includes('Run once'));
+  assert.ok(!UI.runCard(item(), {once: () => ({ok: true})}).btns().includes('Run once'));
+  assert.ok(!UI.runCard(copyItem(), {}).btns().includes('Run once'));
+  assert.equal(UI.runCard(copyItem(), {once: () => ({ok: true}), started: 'j_abcdefghij'}).dataset.state, 'started');
+});
