@@ -59,6 +59,12 @@ extension AppModel {
 
     /// One pull of `/v1/feed` from the cursor (§12.2). false = this relay has no feed (404): use the older list.
     private func loadFeed() async -> Bool {
+        flushLive()   // live items still waiting go first, so the pull goes on from their cursor
+        // Live items that come during the pull wait for its end and then go on top, without those the pull already had
+        // (applied again they could undo a newer ticket snapshot, and their cursor would move back).
+        var pulled = Set<String>()
+        feedPulling = true
+        defer { feedPulling = false; flushLive(skipping: pulled) }
         var fold = v2, cursor = feedCursor, pages = 0
         while pages < 10 {
             let page: PhoneItemsPage
@@ -67,7 +73,10 @@ extension AppModel {
             catch RelayError.api(422, _, _) where cursor != nil { cursor = nil; fold = V2Fold(); continue }   // a cursor of another relay: read it again
             catch { if feedState == nil { return false } else { break } }   // not known yet: ask again with the next refresh
             feedState = true
-            for item in page.items { if let m = V2Message(item) { fold.apply(m) } }
+            for item in page.items {
+                if let id = item.message["id"]?.string { pulled.insert(id) }
+                if let m = V2Message(item) { fold.apply(m) }
+            }
             if let n = page.next { cursor = n }
             pages += 1
             if page.more != true { break }
@@ -99,21 +108,49 @@ extension AppModel {
                 try? await Task.sleep(for: .seconds(10)); failures += 1; continue   // the first pull decides
             }
             do {
+                flushLive()
                 let stream = try await relayClient.feedLive(after: feedCursor)
                 for try await item in stream {
                     failures = 0
-                    var fold = v2
-                    if let m = V2Message(item) { fold.apply(m) }
-                    if let c = item.cursor { feedCursor = c }
-                    settle(fold)
-                    if Task.isCancelled { return }
+                    queueLive(item)
+                    if Task.isCancelled { flushLive(); return }
                 }
+                flushLive()
                 failures += 1
-            } catch RelayError.unauthorized { return }
-            catch RelayError.api(let status, _, _) where status == 404 || status == 429 { return }
-            catch { failures += 1 }
+            } catch RelayError.unauthorized { flushLive(); return }
+            catch RelayError.api(let status, _, _) where status == 404 || status == 429 { flushLive(); return }
+            catch { flushLive(); failures += 1 }
             try? await Task.sleep(for: .seconds(2 << min(failures, 4)))
         }
+    }
+
+    /// A live item waits up to `liveBatchDelay` for the ones after it; a long burst is shown every 100 items. Copying and
+    /// comparing the whole fold for every single item froze the phone with many workspaces (ORCH-3276).
+    func queueLive(_ item: PhoneItem) {
+        livePending.append(item)
+        if livePending.count >= 100 || liveBatchDelay == .zero { flushLive(); return }
+        guard liveFlushTask == nil else { return }
+        liveFlushTask = Task { [weak self, delay = liveBatchDelay] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.flushLive()
+        }
+    }
+
+    /// Shows the waiting live items at once: one fold, one cursor, one redraw. `skipping`: ids a pull just applied.
+    func flushLive(skipping: Set<String> = []) {
+        guard !feedPulling else { return }   // the pull's end shows them
+        liveFlushTask?.cancel(); liveFlushTask = nil
+        guard !livePending.isEmpty else { return }
+        let items = livePending
+        livePending = []
+        var fold = v2
+        for item in items {
+            if let id = item.message["id"]?.string, skipping.contains(id) { continue }
+            if let m = V2Message(item) { fold.apply(m) }
+            if let c = item.cursor { feedCursor = c }
+        }
+        settle(fold)
     }
 
     /// One write of this phone: signed to the feed route on a relay with the feed, else the older route.
