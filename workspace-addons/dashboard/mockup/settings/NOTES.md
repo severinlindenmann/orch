@@ -373,3 +373,17 @@ Add-ons whose Settings page still holds only On/Off and Remove (Automation, Less
 Notes, Files, Factory, Pull requests when it has no release switch): they have no option in the dashboard today. Their
 limits live in files or commands (a repeat's own plan, the lessons' 3 KB cap, Usage's own page). Bringing those onto
 the page is new work, not a move, and was not built here.
+
+## settings-signin.html — Sign-in (ORCH-3032, Login 1)
+
+- Look A of ORCH-3027 ("Quiet card", picked by the owner 4 Dec), the part Login 1 builds: "Stay signed in" (30 days,
+  renews on use; after 180 days each device signs in once more), "Signed-in devices" (this browser marked
+  "This device", the way in, last use and until when, Sign out per device), "Sign out everywhere" (asks first) and
+  "Open on another device" (moved here from General; first, as the master orders it). `?state=loading|empty|error`.
+- Product: `web/pages/settings.js` `signinPanel()`, data from `GET /session/list`, sign-out through
+  `POST /session/end`. Built from master rows (`.card-row`, `.set-label`, `.chip success`), no draft sheet: draft A's
+  own looks (device card, sign-in steps) come into the master with the screens that need them (Login 2 password and
+  code, Login 3 relay); those screens stay on branch `draft/orch-3027-unified-login` until then.
+- Words settled for Login 2-4 (owner plan, ORCH-3027): a person's right is "works here" or "manages people"
+  (invite: "Work here" / "Work here and manage people"); an invite link works once for 24 hours; the first-person
+  setup link and a recovery link work once for 10 minutes.

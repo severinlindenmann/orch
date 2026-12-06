@@ -28,6 +28,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "stop": ("orch stop", "orch stop --all"),
     "restart": ("orch restart",),
     "status": ("orch status",),
+    "login": ("orch login", "orch login --status"),
     "pause": ("orch pause", 'orch pause --reason "too many runs today"'),
     "resume": ("orch resume",),
     "addon": ("orch addon list", "orch addon add <name>"),

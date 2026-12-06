@@ -13,7 +13,7 @@ let door;
 const WRONG = 'This token does not work: it may have ended or been turned off. Ask the person who gave it to you for a new one.';
 const LINK = 'This sign-in link was already used or has ended. Ask the person who sent it for a new link, or log in with a token.';
 const commands = [
-  {command: 'orch dashboard open --print', text: 'makes a sign-in link (works once, for 10 minutes).'},
+  {command: 'orch login --status', text: 'says how people sign in here (a sign-in link comes from Settings > Sign-in).'},
   {command: 'orch dashboard token new', text: 'makes a token (works for 30 days).'},
 ];
 const show = g => { if (door) door.remove(); door = g; document.body.append(g); };

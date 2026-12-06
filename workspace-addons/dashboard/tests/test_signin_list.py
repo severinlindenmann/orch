@@ -1,0 +1,119 @@
+"""ORCH-3032: Settings > Sign-in lists every signed-in browser (a sign-in link's and a token login's) and signs out
+one device or every device. Checked from a second browser on another address: no same-computer limit (R4.1a)."""
+
+import http.client
+import json
+import threading
+
+import pytest
+
+pytest.importorskip("orch")
+
+from orch import addons, dashlogin, pagelaunch, pagesession, tickets
+
+from orch_dashboard import actions, data
+from orch_dashboard.server import make_server
+
+MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15"
+PHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Version/17.0 Mobile/15E148 Safari/604.1"
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    acct = tmp_path / "acct"
+    (acct / ".orch-test" / "home").mkdir(parents=True)
+    monkeypatch.setattr(addons, "real_home", lambda: acct)
+    monkeypatch.setenv("ORCH_HOME", str(acct / ".orch-test" / "home"))
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    root = acct / ".orch-test" / "ws"
+    (root / ".orch" / "tickets").mkdir(parents=True)
+    import subprocess
+
+    def no_child(argv, *a, **k):
+        return subprocess.CompletedProcess(argv, 1, "", "")
+
+    monkeypatch.setattr(actions, "_run", no_child)
+    monkeypatch.setattr(data, "_run", no_child)
+    srv = make_server(root, 0, orch_bin=pagesession.SELF)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield root, srv.server_address[1]
+    srv.shutdown()
+    srv.server_close()
+
+
+def req(port, method, path, body=None, host="127.0.0.1", ua=MAC, cookie=None, page=None):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    h = {"Host": f"{host}:{port}" if host == "127.0.0.1" else host, "User-Agent": ua}
+    h["Origin"] = f"http://{h['Host']}"
+    if body is not None:
+        h["Content-Type"] = "application/json"
+    if cookie:
+        h["Cookie"] = cookie
+    if page:
+        h["X-Orch-Page"] = page
+    c.request(method, path, json.dumps(body) if body is not None else None, h)
+    r = c.getresponse()
+    return r.status, r.getheaders(), r.read()
+
+
+def sign_in(root, port, **kw):
+    token = pagelaunch.write_launch_token(root, "dashboard", life=pagelaunch.PRINTED_LIFE)
+    st, headers, body = req(port, "POST", "/session", {"token": token}, **kw)
+    assert st == 200, body
+    raw = next(v for k, v in headers if k.lower() == "set-cookie")
+    assert f"Max-Age={dashlogin.CAP_DAYS * 86400}" in raw
+    return {"cookie": raw.split(";")[0], "page": json.loads(body)["secret"]}
+
+
+def test_two_browsers_each_get_a_session_listed_and_signed_out(live):
+    root, port = live
+    mac = sign_in(root, port)
+    # the second browser: another device on another address (a proxy name), no same-computer limit
+    phone = sign_in(root, port, host="ws-orch.office.example", ua=PHONE)
+    assert mac["cookie"] != phone["cookie"]
+    st, _, body = req(port, "GET", "/session/list", host="ws-orch.office.example", ua=PHONE, **phone)
+    assert st == 200, body
+    rows = json.loads(body)["sessions"]
+    assert {r["device"] for r in rows} == {"Safari on Mac", "Safari on iPhone"}
+    assert [r["this"] for r in rows if r["device"] == "Safari on iPhone"] == [True]
+    assert all(r["door"] == "link" and r["until"] > r["last_used"] for r in rows)
+    assert "cookie" not in body.decode() and mac["page"] not in body.decode()
+    # the phone signs out the Mac; the Mac is refused from then on, the phone still works
+    mac_sid = next(r["sid"] for r in rows if r["device"] == "Safari on Mac")
+    st, _, body = req(
+        port, "POST", "/session/end", {"sid": mac_sid}, host="ws-orch.office.example", ua=PHONE, **phone
+    )
+    assert st == 200 and json.loads(body) == {"ended": 1, "self": False}
+    assert req(port, "GET", "/session/list", **mac)[0] in (401, 403)
+    assert req(port, "GET", "/session/list", host="ws-orch.office.example", ua=PHONE, **phone)[0] == 200
+    # sign out everywhere: this browser too, and its cookie is dropped
+    st, headers, body = req(
+        port, "POST", "/session/end", {"all": True}, host="ws-orch.office.example", ua=PHONE, **phone
+    )
+    assert st == 200 and json.loads(body)["self"] is True
+    assert any(k.lower() == "set-cookie" and "Max-Age=0" in v for k, v in headers)
+    assert req(port, "GET", "/session/list", host="ws-orch.office.example", ua=PHONE, **phone)[0] in (
+        401,
+        403,
+    )
+    assert dashlogin.list_sessions(root) == []
+
+
+def test_the_list_needs_a_session_that_may_act(live):
+    root, port = live
+    assert req(port, "GET", "/session/list")[0] in (401, 403)
+    mac = sign_in(root, port)
+    assert req(port, "GET", "/session/list", cookie=mac["cookie"])[0] in (
+        401,
+        403,
+    )  # the cookie alone only reads
+    assert req(port, "POST", "/session/end", {"all": True}, cookie=mac["cookie"])[0] in (401, 403)
+    assert dashlogin.list_sessions(root)
+
+
+def test_sign_out_on_this_device_ends_its_record(live):
+    root, port = live
+    mac = sign_in(root, port)
+    st, headers, _ = req(port, "POST", "/session/logout", {}, **mac)
+    assert st == 200 and any(k.lower() == "set-cookie" and "Max-Age=0" in v for k, v in headers)
+    assert dashlogin.list_sessions(root) == []

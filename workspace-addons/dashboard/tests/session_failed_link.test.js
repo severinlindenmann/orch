@@ -40,7 +40,7 @@ function run(status, text, opts = {}, made = []) {
 }
 
 test('a refused sign-in link shows the server words', async () => {
-  const added = await run(403, 'Someone else tried to use this sign-in link. Sign in again: run orch dashboard open in your terminal.');
+  const added = await run(403, 'Someone else tried to use this sign-in link. Sign in again: run orch login in your own terminal, or click Open dashboard in the orch menu.');
   assert.strictEqual(added.length, 1);
 });
 
@@ -71,7 +71,7 @@ test('an ordinary page change in an open tab is left to the app', async () => {
 
 test('a notice that names the sign-in command offers to copy it', async () => {
   const made = [];
-  await run(403, 'Someone else tried to use this sign-in link. Sign in again: run orch dashboard open in your terminal.', {}, made);
+  await run(403, 'Someone else tried to use this sign-in link. Sign in again: run orch login in your own terminal, or click Open dashboard in the orch menu.', {}, made);
   const copy = made.find((e) => e.tag === 'button' && e.text === 'Copy command');
   assert.ok(copy, 'a Copy command button');
   let copied = '';
@@ -79,7 +79,7 @@ test('a notice that names the sign-in command offers to copy it', async () => {
   copy.onclick();
   await new Promise((r) => setTimeout(r, 5));
   delete nav.clipboard;
-  assert.strictEqual(copied, 'orch dashboard open');
+  assert.strictEqual(copied, 'orch login');
   assert.strictEqual(copy.text, 'Copied');
 });
 
@@ -125,7 +125,7 @@ test('a page without a sign-in link has no sign-in to wait for', async () => {
 // page then goes on as a browser that is not signed in (the login screen's own request must not wait forever).
 test('a refused sign-in link opens the login screen with a next step', async () => {
   const opts = { full: true, early: true, login: true, shown: [] };
-  const out = await run(403, 'This sign-in link was already used or has ended. Sign in again: run orch dashboard open in your terminal.', opts);
+  const out = await run(403, 'This sign-in link was already used or has ended. Sign in again: run orch login in your own terminal, or click Open dashboard in the orch menu.', opts);
   assert.strictEqual(out.added.length, 0);  // no banner over empty boxes
   assert.deepStrictEqual(opts.shown, ['This sign-in link was already used or has ended. Ask the person who sent it for a new link, or log in with a token.']);
   await out.window.orchSignIn;

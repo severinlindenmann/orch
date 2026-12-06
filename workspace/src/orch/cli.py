@@ -1216,7 +1216,7 @@ _OWNER = {
     **dict.fromkeys(("init", "work-check", "tokens", "changes", "triage", "update"), "_leading_parsers"),
     "ticket": "_ticket_parsers",
     **dict.fromkeys(("wait", "check", "log", "ask", "answer", "ref", "ext"), "_remaining_parsers"),
-    **dict.fromkeys(("start", "stop", "restart", "status", "pause", "resume", "copy"), "cli_status"),
+    **dict.fromkeys(("start", "stop", "restart", "status", "pause", "resume", "copy", "login"), "cli_status"),
     "addon": "cli_addons",
     "diag": "cli_diag",
     "report": "cli_report",

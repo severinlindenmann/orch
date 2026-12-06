@@ -62,9 +62,17 @@ def test_the_session_is_kept_across_a_restart_and_a_used_link_ends_it(tws):
     from orch import pagelaunch
 
     tok = pagelaunch.write_launch_token(tws, "dashboard")
-    assert b.launch(tok) == b.cookie
+    cookie = b.launch(tok)  # ORCH-3032: its own session record, not the server's shared one
+    assert cookie and cookie != b.cookie
+    secret = b.secret_for(cookie)
+    person = {"Cookie": f"orch_page_dashboard_8420={cookie}", pagesession.PAGE_HEADER: secret}
+    assert b.authed(person, 8420)
+    d0 = pagesession.PageSession(tws, "dashboard", 8420)  # a restart keeps the record
+    assert d0.authed(person, 8420)
     assert b.launch(tok) is None and b.revoked  # the link used twice: the session ends, and stays ended
+    assert not b.authed(person, 8420)
     d = pagesession.PageSession(tws, "dashboard", 8420)
+    assert not d.authed(person, 8420)
     assert (d.cookie, d.secret) == (b.cookie, b.secret) != (a.cookie, a.secret)
 
 

@@ -92,7 +92,9 @@ def main(argv: list[str] | None = None) -> int:
         "--port", help="always use this port for this workspace (kept across restarts); auto: forget it"
     )
     op = sub.add_parser("open", help="open the dashboard in your browser, signed in")
-    op.add_argument("--print", action="store_true", help="print a one-time sign-in link instead")
+    op.add_argument(
+        "--print", action="store_true", help=argparse.SUPPRESS
+    )  # retired (ORCH-3032): Settings > Sign-in
     op.add_argument("--json", action="store_true")
     rm = sub.add_parser("remote", help="let other computers open the dashboard (with a sign-in link)")
     rm.add_argument("action", nargs="?", choices=("on", "off", "status", "link"), default="status")
@@ -234,7 +236,7 @@ def _remote(args, root: Path) -> int:
         where = remote.url(s) or f"port {s['port']} of this computer"
         text = (
             f"Other computers can open the dashboard at {where} after the sign-in."
-            " A sign-in link: orch dashboard open --print (in your own terminal)."
+            " How people sign in there: orch login --status."
         )
     if args.action != "status":
         text += " Restart the dashboard to apply it: orch stop, then orch start."
@@ -285,7 +287,7 @@ def _link(args, root: Path, out) -> int:
     return 0
 
 
-OPEN_COMMAND = "orch dashboard open"  # the command the sign-in notice names (orch.pagesession.SIGNIN_MSG)
+OPEN_COMMAND = "orch login"  # the command the sign-in notice names (orch.pagesession.SIGNIN_MSG, ORCH-3032)
 
 
 def _open(args, root: Path) -> int:
