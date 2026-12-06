@@ -1,10 +1,10 @@
 # ruff: noqa: F811 - the fixtures model and two come from test_inbox_suggest
 """ORCH-3062: a call transcript becomes points, each sorted to its ticket (inbox_points).
 
-The full transcript stays with its source (a link back); orch keeps the points in the stored list (source
-`call`). Suggest only by default; with `call` in `workflow.sort_on` sure points go on their ticket, one note per
-ticket per call, never a start. Points with no ticket come in ONE Chat card. The model's answer is the recorded
-one in fixtures/inbox_points (no live call).
+The full transcript stays with its source (a link back); orch keeps the points in the stored list
+(source `call`). Suggest only by default; with `call` in `workflow.sort_on` sure points go on their ticket,
+one note per ticket per call, never a start. Points with no ticket come in ONE Chat card. The model's answer
+is the recorded one in fixtures/inbox_points (no live call).
 """
 
 from __future__ import annotations
@@ -136,7 +136,8 @@ def test_a_person_putting_a_point_adds_the_note_but_starts_nothing(proj, two, mo
     r = inbox_place.put(proj, offsite["id"], two["logo"], how="person", by="human:tester")
     assert r["put"] and r["started"] == "" and r["why_not"] == "a point from a call only adds the note"
     (note,) = _inbox_notes(proj, two["logo"])
-    assert "offsite" in note["text"] and 'From the call "Fernscout weekly" (at 00:24:00, Anna).' in note["text"]
+    assert "offsite" in note["text"]
+    assert 'From the call "Fernscout weekly" (at 00:24:00, Anna).' in note["text"]
 
 
 def test_a_key_off_the_list_counts_as_none_and_empty_points_drop(proj, two, model):
