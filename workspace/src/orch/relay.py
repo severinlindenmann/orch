@@ -2869,19 +2869,25 @@ SETTLE_AGAIN = 300  # seconds
 
 
 def _settle_due(root: Path, peer: str | None) -> bool:
-    """A first contact that is held asks the relay for its list (ORCH-2349). Once per sender, not once per
-    message (ORCH-2376): while an earlier message of the same sender still waits, a refresh already ran and
-    did not hand it on, so a sender whose key disagrees cannot make every pull ask the relay again. After
-    SETTLE_AGAIN seconds with nothing new held from that sender, the next message asks once more (the relay
-    may have been away the first time). Cannot tell = ask."""
+    """Refresh a held sender at most once per five minutes, measured from the last attempt.
+    New messages must not push the next attempt back. The timestamp shares the contact's locked state.
+    """
     from orch import msgtrust
 
+    if not peer:
+        return True
     try:
-        waiting = [h for h in msgtrust.held(root, peer) if h.get("why") == "not_accepted"] if peer else []
-        if not waiting:
-            return True
-        newest = max(int(h.get("at") or 0) for h in waiting)
-        return not 0 <= time.time() * 1000 - newest < SETTLE_AGAIN * 1000
+        waiting = [h for h in msgtrust.held(root, peer) if h.get("why") == "not_accepted"]
+        now = int(time.time() * 1000)
+        with msgtrust._state(root) as st:
+            contact = msgtrust._contact(st, peer)
+            previous = contact.get("settle_at")
+            if previous is None and waiting:
+                previous = min(int(h.get("at") or 0) for h in waiting)
+            if waiting and previous is not None and 0 <= now - int(previous) < SETTLE_AGAIN * 1000:
+                return False
+            contact["settle_at"] = now
+        return True
     except (Refused, OSError, ValueError, TypeError):
         return True
 

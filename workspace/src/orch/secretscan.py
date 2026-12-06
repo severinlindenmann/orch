@@ -98,8 +98,11 @@ def _note_due(root: Path | None, why: str) -> bool:
     try:
         if not (Path(root) / ".orch").is_dir() or f.parent.is_symlink() or f.is_symlink():
             return True
-        if f.is_file() and f.read_text(encoding="utf-8").strip() == mark:
-            return False
+        if f.is_file():
+            with f.open("rb") as source:
+                previous = source.read(128)
+            if previous.strip() == mark.encode("utf-8"):
+                return False
         f.parent.mkdir(exist_ok=True)
         f.write_text(mark + "\n", encoding="utf-8")
     except OSError:
