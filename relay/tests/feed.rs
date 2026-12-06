@@ -1107,9 +1107,9 @@ async fn whoami_and_refresh_always_say_the_relay_serves_fanout() {
     let t = start().await;
     let w = t.add_ws("Serves").await;
     let (s, me) = t.call(&w, "GET", "/v1/whoami", None).await;
-    assert_eq!((s, &me["serves"]), (200, &json!(["fanout"])));
+    assert_eq!((s, &me["serves"]), (200, &json!(["fanout", "chat_seq"])));
     let (s, snap) = t.call(&w, "GET", "/v1/refresh", None).await;
-    assert_eq!((s, &snap["serves"]), (200, &json!(["fanout"])));
+    assert_eq!((s, &snap["serves"]), (200, &json!(["fanout", "chat_seq"])));
     let (s, _) = t
         .admin_json("PUT", "/admin/api/fanout", Some(json!({"on": false})))
         .await;
@@ -1241,4 +1241,97 @@ async fn mobile_mode_routes_are_gone() {
     let (s, cards) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
     assert_eq!(s, 200);
     assert!(!cards.to_string().contains("mobile_mode"), "{cards}");
+}
+
+/// ORCH-3186 (message-standard.md §12.11): the workspace hosts its chats and numbers each item it sends to `person`,
+/// outside the signed bytes. The relay keeps that `seq` (the feed hands it out, the browser counts the item as unread)
+/// and takes a device's read mark up to it. Any other field on top of the signed bytes, or a `seq` on a state, is
+/// still refused, and a signed item without `seq` (an older workspace) still goes in.
+#[tokio::test]
+async fn a_signed_note_keeps_the_hosts_seq_and_a_read_mark_up_to_it_is_taken() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let k = SigningKey::from_bytes(&[41; 32]);
+    let (s, v) = t
+        .call(
+            &a,
+            "PUT",
+            "/v1/me/signing-key",
+            Some(json!({"alg": "ed25519", "public_key": URL_SAFE_NO_PAD.encode(k.verifying_key().as_bytes())})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let browser = device(&t, &[&a], "browser", Some(42)).await;
+    let (s, me) = t.call(&a, "GET", "/v1/whoami", None).await;
+    assert_eq!((s, &me["serves"]), (200, &json!(["fanout", "chat_seq"])));
+    // the item signed without `seq`, the host's `seq` on top
+    let signed_note = |seq: i64| {
+        let mut m = note(&a, seq);
+        let n = m.as_object_mut().unwrap().remove("seq").unwrap();
+        let mut out = m.clone();
+        out["envelope"] = envelope(&k, &m);
+        out["seq"] = n;
+        out
+    };
+    let older = {
+        let mut m = note(&a, 0);
+        m.as_object_mut().unwrap().remove("seq");
+        let mut out = m.clone();
+        out["envelope"] = envelope(&k, &m);
+        out
+    };
+    let (s, v) = post(&t, &a, &older).await;
+    assert_eq!(s, 201, "an item without seq still goes in: {v}");
+    let first = signed_note(1);
+    let (s, v) = post(&t, &a, &first).await;
+    assert_eq!(s, 201, "{v}");
+    let (s, v) = post(&t, &a, &first).await;
+    assert_eq!(
+        (s, v["duplicate"].as_bool()),
+        (200, Some(true)),
+        "a retry: {v}"
+    );
+    assert_eq!(post(&t, &a, &signed_note(2)).await.0, 201);
+    let items = feed(&t, &browser, "").await;
+    let seqs: Vec<Option<i64>> = items["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["message"]["seq"].as_i64())
+        .collect();
+    assert_eq!(seqs, vec![None, Some(1), Some(2)], "{items}");
+    // the browser's read mark up to the last seq is taken (no 422), beyond it refused
+    let (s, v) = dsend(&t, &browser, &read(&browser.id, &a.id, CONV, 2, "human:me")).await;
+    assert_eq!((s, v["read_up_to"].as_i64()), (201, Some(2)), "{v}");
+    let (s, _) = dsend(&t, &browser, &read(&browser.id, &a.id, CONV, 3, "human:me")).await;
+    assert_eq!(s, 422);
+    // only `seq` may come on top, never on a state, and only a whole number
+    let mut other = signed_note(3);
+    other["lang"] = "de".into();
+    let (s, v) = post(&t, &a, &other).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (422, Some("signed_mismatch")),
+        "{v}"
+    );
+    let bad = {
+        let mut m = signed_note(4);
+        m["seq"] = json!(0);
+        m
+    };
+    assert_eq!(post(&t, &a, &bad).await.0, 422);
+    let st = {
+        let m = v2(
+            &a.id,
+            "person",
+            "state",
+            "read",
+            json!({"state": {"reader": "human:workspace", "read_up_to": 1, "at": AT}}),
+        );
+        let mut out = m.clone();
+        out["envelope"] = envelope(&k, &m);
+        out["seq"] = json!(5);
+        out
+    };
+    assert_eq!(post(&t, &a, &st).await.0, 422);
 }

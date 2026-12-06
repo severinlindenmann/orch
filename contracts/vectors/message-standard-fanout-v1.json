@@ -3664,5 +3664,607 @@
    "receives": [],
    "event": null
   }
+ ],
+ "next_seq": [
+  {
+   "name": "first item in General",
+   "last": 0,
+   "lines": 0,
+   "result": 1
+  },
+  {
+   "name": "next item in General",
+   "last": 7,
+   "lines": 0,
+   "result": 8
+  },
+  {
+   "name": "ticket chat: never below its chat lines",
+   "last": 2,
+   "lines": 9,
+   "result": 9
+  },
+  {
+   "name": "ticket chat: above the lines once it passed them",
+   "last": 9,
+   "lines": 9,
+   "result": 10
+  }
+ ],
+ "host_seq": [
+  {
+   "name": "no seq: the item is its envelope bytes",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged"
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged"
+   },
+   "host": null,
+   "result": "ok"
+  },
+  {
+   "name": "note to the person with the host's seq on top",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged",
+    "seq": 5
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged"
+   },
+   "host": null,
+   "result": "ok"
+  },
+  {
+   "name": "request to the person with the host's seq on top",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "request",
+    "subtype": "question",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "Ship it today?",
+    "request": {
+     "options": [
+      {
+       "id": "yes",
+       "label": "Yes"
+      },
+      {
+       "id": "no",
+       "label": "No"
+      }
+     ],
+     "respondents": [
+      "human:owner"
+     ]
+    },
+    "seq": 6
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "request",
+    "subtype": "question",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "Ship it today?",
+    "request": {
+     "options": [
+      {
+       "id": "yes",
+       "label": "Yes"
+      },
+      {
+       "id": "no",
+       "label": "No"
+      }
+     ],
+     "respondents": [
+      "human:owner"
+     ]
+    }
+   },
+   "host": null,
+   "result": "ok"
+  },
+  {
+   "name": "the group chat's host numbers its own chat",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "c_b1218685f724c9c5",
+    "chat": "c_b1218685f724c9c5",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged",
+    "seq": 12
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "c_b1218685f724c9c5",
+    "chat": "c_b1218685f724c9c5",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged"
+   },
+   "host": "ws_orchdev001",
+   "result": "ok"
+  },
+  {
+   "name": "a member that is not the host gives no seq",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_mgmtwks001",
+    "to": "c_b1218685f724c9c5",
+    "chat": "c_b1218685f724c9c5",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged",
+    "seq": 12
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_mgmtwks001",
+    "to": "c_b1218685f724c9c5",
+    "chat": "c_b1218685f724c9c5",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged"
+   },
+   "host": "ws_orchdev001",
+   "result": "refused_not_host"
+  },
+  {
+   "name": "a seq to another workspace is not the host's line",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged",
+    "seq": 3
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged"
+   },
+   "host": null,
+   "result": "refused_not_host"
+  },
+  {
+   "name": "state takes no seq",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "state",
+    "subtype": "read",
+    "state": {
+     "reader": "human:workspace",
+     "read_up_to": 3,
+     "at": "2026-12-02T10:00:00Z"
+    },
+    "seq": 4
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "state",
+    "subtype": "read",
+    "state": {
+     "reader": "human:workspace",
+     "read_up_to": 3,
+     "at": "2026-12-02T10:00:00Z"
+    }
+   },
+   "host": null,
+   "result": "refused_seq_on_state"
+  },
+  {
+   "name": "seq zero",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged",
+    "seq": 0
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged"
+   },
+   "host": null,
+   "result": "refused_bad_seq"
+  },
+  {
+   "name": "seq as text",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged",
+    "seq": "5"
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged"
+   },
+   "host": null,
+   "result": "refused_bad_seq"
+  },
+  {
+   "name": "seq beyond 2^53-1",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged",
+    "seq": 9007199254740992
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged"
+   },
+   "host": null,
+   "result": "refused_bad_seq"
+  },
+  {
+   "name": "seq as true",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged",
+    "seq": true
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged"
+   },
+   "host": null,
+   "result": "refused_bad_seq"
+  },
+  {
+   "name": "another field changed next to the seq",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "Something else.",
+    "details": "- ORCH-2509 merged",
+    "seq": 5
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged"
+   },
+   "host": null,
+   "result": "refused_mismatch"
+  },
+  {
+   "name": "another field on top instead of seq",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged",
+    "lang": "de"
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged"
+   },
+   "host": null,
+   "result": "refused_mismatch"
+  },
+  {
+   "name": "a seq inside the envelope changed on the way",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged",
+    "seq": 9
+   },
+   "covered": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000note1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "3 things need you; the rest is done.",
+    "details": "- ORCH-2509 merged",
+    "seq": 5
+   },
+   "host": null,
+   "result": "refused_mismatch"
+  }
  ]
 }

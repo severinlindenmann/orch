@@ -47,6 +47,8 @@ fn every_list_is_replayed() {
         "fold",
         "read",
         "subscriber",
+        "next_seq",
+        "host_seq",
         // the owning workspace's re-check (ORCH-2833 S7, workspace) is not the relay's part; its ticket replays it
         "recheck",
     ];
@@ -194,5 +196,31 @@ fn subscriber_events() {
     // §12.7 (ORCH-2831 S5): the reduced event, or none
     for c in cases("subscriber") {
         assert_eq!(ms_sub_event(&c), c["event"], "{}", label(&c));
+    }
+}
+
+#[test]
+fn next_seq() {
+    for c in cases("next_seq") {
+        assert_eq!(
+            ms_next_seq(&c),
+            c["result"].as_i64().unwrap(),
+            "next_seq {}",
+            label(&c)
+        );
+    }
+}
+
+#[test]
+fn host_seq() {
+    for c in cases("host_seq") {
+        assert_eq!(ms_host_seq(&c), c["result"], "host_seq {}", label(&c));
+        if c["result"] == "ok" {
+            assert!(
+                validate_schema(&c["message"]).is_ok(),
+                "host_seq {} is valid",
+                label(&c)
+            );
+        }
     }
 }

@@ -68,7 +68,7 @@
     "seq": {
       "type": "integer",
       "minimum": 1,
-      "description": "Order in the chat, given by the chat's host (§3.4). Absent on the way in."
+      "description": "Order in the chat, given by the chat's host (§3.4). On the way in only from the host, on top of the envelope bytes (§12.11)."
     },
     "lang": {
       "type": "string",
