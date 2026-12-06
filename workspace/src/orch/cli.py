@@ -108,6 +108,27 @@ def _find_root() -> Path:
     return env
 
 
+def _addon_dir_root(rest: list[str], root: Path) -> Path:
+    """The workspace an add-on command names with its own --dir (before a lone `--`), when that folder is a
+    workspace (it has .orch/); else `root`. Without it, `orch dashboard --dir <ws> status` run outside the
+    folder said the add-on was not on, although the add-on itself would have used <ws> (report
+    r-1206-1524-t_n7ktu3)."""
+    head = rest[: rest.index("--")] if "--" in rest else rest
+    found = None
+    for i, a in enumerate(head):
+        if a == "--dir" and i + 1 < len(head):
+            found = head[i + 1]
+        elif a.startswith("--dir="):
+            found = a.split("=", 1)[1]
+    if not found:
+        return root
+    try:
+        d = Path(found).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return root
+    return d if (d / ".orch").is_dir() else root
+
+
 def _copies_folders() -> list[Path]:
     """Where orch's copies live (addons.copies_base), and where they lived until 14 Nov 2026."""
     return [
@@ -2591,6 +2612,8 @@ def main(argv: list[str] | None = None, watchdog=None) -> int:
             else frozenset()
         )
         parser = build_parser(show_all, lines, on, command=None if help_requested else argv[0])
+        if argv and argv[0] not in parser._subparsers._group_actions[0].choices:
+            root = _addon_dir_root(argv[1:], root)  # `orch dashboard --dir <ws> status` from anywhere
         if (
             argv
             and not _core_only(argv[0])

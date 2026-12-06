@@ -74,6 +74,7 @@ ALLOW = {
     "orch/usage.py": {"usage": _TOKENS},
     "orch/cli_look.py": {"services": _KEY},
     "orch/diag_collect.py": {"services": _KEY},
+    "orch/diag_checks/addon_terminal_env.py": {"services": _KEY},
     "orch/diag_report.py": {"services": _KEY},
     "orch/doctorpass.py": {
         "services": _KEY,
