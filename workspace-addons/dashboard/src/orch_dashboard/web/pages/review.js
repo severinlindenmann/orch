@@ -1041,7 +1041,8 @@ function reviewKeepPlace(main) {
   if (reviewKeepY != null && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
     const keep = reviewKeepY; reviewKeepY = null;
     // only the paint that follows the click at once (a click that changed nothing must not pull a later paint back)
-    if (Date.now() - keep.at < 1500) setTimeout(() => window.scrollTo(0, keep.y), 0);  // after the shell's own scroll at the end of this paint
+    // ORCH-3354: the shell's scroll can land after the first restore on a slow machine, so the restore repeats a few times
+    if (Date.now() - keep.at < 1500) for (const ms of [0, 50, 150, 300]) setTimeout(() => { if (Math.abs((window.scrollY || 0) - keep.y) > 1) window.scrollTo(0, keep.y); }, ms);  // after the shell's own scroll at the end of this paint
   }
   reviewMotion(main, open);
   if (open !== reviewPanelWas) {
