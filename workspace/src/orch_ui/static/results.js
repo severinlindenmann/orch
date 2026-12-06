@@ -623,7 +623,7 @@
   //   UI.forYou(o)                       -> a card that needs the person (Usage stopped a step)
   //   UI.service(row, o)                 -> a background service that stopped, with Start again
   const NOTE_IC = {push: 'cloud', sent: 'send', lesson: 'book', secret: 'lock', ticket: 'ticket', refused: 'shield',
-    handover: 'note', usage: 'metric', review: 'comment', cost: 'chart', queued: 'pull'};
+    handover: 'note', usage: 'metric', review: 'comment', cost: 'chart', queued: 'pull', unqueued: 'pull'};
   const STATUS_WORD = {todo: 'To do', doing: 'Doing', waiting: 'Waiting', review: 'Review', done: 'Review', closed: 'Done', blocked: 'Blocked'};
   function noteWords(n) {
     n = n || {};
@@ -638,6 +638,7 @@
       case 'lesson': return 'Saved a lesson for later helpers: ' + cut(n.text, 120);
       case 'secret': return n.ok ? 'Secret check: nothing found' : 'The secret check stopped a text';
       case 'handover': return 'Wrote the handover';
+      case 'unqueued': return 'Took pull request ' + ((/\/pull\/(\d+)/.exec(n.url || '') || [])[1] || '') + ' out of the merge queue';
       case 'queued': return 'Put pull request ' + ((/\/pull\/(\d+)/.exec(n.url || '') || [])[1] || '') + ' in the merge queue';
       case 'refused': return 'orch said no: ' + cut(n.why, 140);
       case 'usage': return 'Usage said no: ' + cut(n.why, 140);
@@ -776,14 +777,14 @@
     const open = fs.filter(f => !f.fixed), fixed = fs.filter(f => f.fixed);
     const box = el('section', 'chat-review'); box.setAttribute('aria-label', 'Second opinion');
     const head = el('div', 'chat-review-head');
-    head.append(ic('comment', 16), el('strong', '', 'Second opinion'), el('span', 'meta', (n.by ? 'by ' + n.by + ' · ' : '') + (open.length ? plural(open.length, 'open finding') : 'nothing open') + (fixed.length ? ' · ' + fixed.length + ' fixed' : '')));
+    head.append(ic('comment', 16), el('strong', '', 'Second opinion'), el('span', 'meta', (n.by ? 'by ' + n.by + ' · ' : '') + (open.length ? plural(open.length, 'open finding') : 'nothing open') + (fixed.length ? ' · ' + fixed.length + ' likely fixed' : '')));
     box.append(head);
     const order = {high: 0, medium: 1, low: 2};
     const item = f => { const li = el('li', 'chat-review-item'); const s = SEV[f.sev] || SEV.low; li.append(el('span', 'badge ' + s[1], s[0]), el('span', '', f.text || '')); return li; };
     if (open.length) { const ul = el('ul', 'chat-review-list'); open.slice().sort((a, b) => (order[a.sev] ?? 3) - (order[b.sev] ?? 3)).forEach(f => ul.append(item(f))); box.append(ul); }
     if (fixed.length) {
       const d = el('details', 'chat-review-fixed');
-      const sum = el('summary', 'meta', plural(fixed.length, 'finding') + ' fixed after it (the helper changed the file it named)');
+      const sum = el('summary', 'meta', plural(fixed.length, 'finding') + ' likely fixed: the helper changed the file it names after the review');
       d.append(sum);
       const ul = el('ul', 'chat-review-list'); fixed.forEach(f => ul.append(item(f))); d.append(ul);
       box.append(d);

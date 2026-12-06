@@ -450,8 +450,10 @@ def test_usage_block_and_push(tmp_path):
             ({"command": "git push"}, "Everything up-to-date", False),
             ({"command": f"orch pull-requests queue add {PR} --ticket t_abc123"}, "In line.", False),
             ({"command": f"orch pull-requests queue add {PR}"}, "Exit code 2\nnot queued: draft", True),
+            ({"command": f"orch pull-requests queue remove {PR}"}, "Out of line.", False),
         ],
     )
+    assert n[7] == {"kind": "unqueued", "url": PR}
     assert n[5] == {"kind": "queued", "url": PR}
     assert n[6] is None  # exit 2: not in line
     assert n[0] is None

@@ -700,7 +700,8 @@ def _test(out: str) -> dict | None:
 #   sent      {"to"}: it sent a message to another workspace
 #   lesson    {"text"}: it saved a lesson for later helpers
 #   secret    {"ok"}: it ran the secret check on a text (ok False: the check stopped the text)
-#   queued    {"url"}: it put a pull request in the merge queue (exit 0: it is in line)
+#   queued    {"url"}: it put a pull request in the merge queue (exit 0: it is in line); unqueued: took it out
+#   (a review finding's "fixed": the file it names was edited after it, so likely fixed, not proven)
 # Each note also keeps "src": the whole command or output line its texts were taken from. The dashboard
 # hides secrets on that whole text and drops the note's texts when anything in it was hidden (a key next to
 # its label would no longer look like one once cut out), then leaves "src" out.
@@ -823,7 +824,11 @@ def _note(cmd: str, s: dict, out: str) -> dict | None:
         if a[:3] == ["pull-requests", "queue", "add"]:
             u = next((w for w in a[3:] if _PR.match(w)), "")
             if u:
-                return {"kind": "queued", "url": _PR.match(u).group(0)}
+                return {"kind": "queued", "url": _PR.match(u).group(0), "src": cmd}
+        if a[:3] == ["pull-requests", "queue", "remove"]:
+            u = next((w for w in a[3:] if _PR.match(w)), "")
+            if u:
+                return {"kind": "unqueued", "url": _PR.match(u).group(0), "src": cmd}
         if head == ["relay", "send"]:
             to = _first_free(a[2:])
             if to:
@@ -832,19 +837,17 @@ def _note(cmd: str, s: dict, out: str) -> dict | None:
             return {"kind": "lesson", "text": cut_ws(_first_free(a[2:]), 300), "src": cmd}
     for a in calls:
         if a[:2] == ["secret", "scan"]:
-            return {"kind": "secret", "ok": ok}
+            return {"kind": "secret", "ok": ok, "src": cmd}
     if ok and re.search(r"(?:^|[;&|(\s])git\s+push\b(?!.*--dry-run)", low):
         m = re.findall(
             r"^\s*[*+!\- ]?\s*(\[new branch\]|[0-9a-f]{7,}\.\.\.?[0-9a-f]{7,})?\s*\S+\s+->\s+(\S+)", out, re.M
         )
+        src = cut_ws(out, KEEP)  # the branch is cut from the output: the dashboard hides it with the output
         if m:
-            return {
-                "kind": "push",
-                "branch": m[-1][1],
-                **({"new": True} if m[-1][0] == "[new branch]" else {}),
-            }
+            new = {"new": True} if m[-1][0] == "[new branch]" else {}
+            return {"kind": "push", "branch": m[-1][1], **new, "src": src}
         if "Everything up-to-date" not in out:
-            return {"kind": "push", "branch": ""}
+            return {"kind": "push", "branch": "", "src": src}
     return None
 
 

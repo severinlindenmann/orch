@@ -389,3 +389,21 @@ def test_a_note_text_is_left_out_when_its_whole_source_held_a_secret(tmp_path, m
     assert "plumtree9" not in json.dumps(d)
     (a,) = d["turns"]
     assert a["steps"][0]["note"] == {"kind": "lesson", "text": "[hidden]"}
+
+
+def test_a_pushed_branch_is_hidden_when_the_push_output_held_a_secret(tmp_path, monkeypatch):
+    """The branch of a push note is cut from git's output: a scrub that needs the words around it reads the output."""
+
+    class Hide:
+        def hide_text(self, s):
+            return re.sub(r"token-for plumtree9", "token-for [hidden]", s)
+
+    from orch import phone_results
+
+    monkeypatch.setattr(phone_results, "value_hider", lambda root: Hide())
+    out = "remote: token-for plumtree9\nTo github.com:a/b.git\n * [new branch]      plumtree9 -> plumtree9"
+    d = _steps_session(
+        tmp_path, monkeypatch, [_use("c1", "git push -u origin HEAD"), _res("c1", out), _say("Done.")]
+    )
+    (a,) = d["turns"]
+    assert a["steps"][0]["note"] == {"kind": "push", "branch": "[hidden]", "new": True}

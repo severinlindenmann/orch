@@ -154,7 +154,7 @@ module.exports = {
       // a second opinion: open findings in full, most serious first; the one whose file was changed counts as fixed
       const rev = answer.locator('.chat-review');
       const revText = (await rev.innerText()).replace(/\s+/g, ' ');
-      must(/by Codex · 2 open findings · 1 fixed/.test(revText), 'the second opinion does not count open and fixed: ' + revText);
+      must(/by Codex · 2 open findings · 1 likely fixed/.test(revText), 'the second opinion does not count open and fixed: ' + revText);
       must((await rev.locator('.chat-review-list').first().locator('.badge').first().innerText()) === 'Medium', 'open findings are not most serious first');
 
       // Usage only when it blocks: a For you card that opens Usage

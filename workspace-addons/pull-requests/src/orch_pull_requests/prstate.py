@@ -245,9 +245,9 @@ def ext_of(rows: list[dict]) -> dict | None:
         "checks": CHECKS_SHOWN[r["checks"]["word"]],
         "merge": MERGE_SHOWN[r["merge"]],
     }
-    # ORCH-3275: the names of the failing checks, so the Chat's pull request card opens the failing one (the
-    # ticket keeps an old value once checks pass: the card reads it only while checks say Failed)
-    bad = [str(n)[:120] for n in r["checks"].get("failed_names") or [] if str(n).strip()][:5]
-    if r["checks"]["word"] == "failed" and bad:
-        out["failed"] = bad
+    # ORCH-3275: the names of the failing checks, so the Chat's pull request card opens the failing one. Written
+    # at every failure (empty when no names are known) so an earlier failure's names never stay; the ticket keeps
+    # the last value once checks pass, and the card reads it only while checks say Failed.
+    if r["checks"]["word"] == "failed":
+        out["failed"] = [str(n)[:120] for n in r["checks"].get("failed_names") or [] if str(n).strip()][:5]
     return out

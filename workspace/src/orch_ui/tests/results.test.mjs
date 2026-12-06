@@ -252,10 +252,10 @@ test('ORCH-3275: ticket chip, a change of another ticket, the handover as one li
 test('ORCH-3275: a second opinion shows open findings in full, most serious first, and fixed ones as a count', () => {
   const r = UI.secondOpinion({by: 'Codex', findings: [{sev: 'low', text: 'A comment names the wrong folder'}, {sev: 'high', text: 'Deploy runs after a failed build', fixed: true},
     {sev: 'medium', text: 'No lock on the nightly run'}]});
-  assert.match(words(r), /Second opinion by Codex · 2 open findings · 1 fixed/);
+  assert.match(words(r), /Second opinion by Codex · 2 open findings · 1 likely fixed/);
   const open = r.find('chat-review-list')[0].find('chat-review-item').map(words);
   assert.deepEqual(open, ['Medium No lock on the nightly run', 'Low A comment names the wrong folder']);
-  assert.match(words(r.find('chat-review-fixed')[0]), /1 finding fixed after it/);
+  assert.match(words(r.find('chat-review-fixed')[0]), /1 finding likely fixed: the helper changed the file it names/);
 });
 
 test('ORCH-3275: before and after is a slider; widths are tabs on it', () => {

@@ -126,7 +126,7 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = []) {
   const last = t.ext?.automation?.last_run;
   if (typeof last === 'string' && Number.isFinite(liveChatTime(last))) rows.push({w:'e', text:'orch ran this ticket by itself on its repeat', at:last});
   for (const v of Array.isArray(services) ? services : []) {
-    if (v && typeof v.id === 'string') rows.push({w:'svc', svc:v, text:v.id + ':' + v.state, at:Number.isFinite(liveChatTime(v.since)) ? v.since : new Date().toISOString()});
+    if (v && typeof v.id === 'string') rows.push({w:'svc', svc:v, text:v.id + ':' + v.state + ':' + JSON.stringify(v.health || v.question || ''), at:Number.isFinite(liveChatTime(v.since)) ? v.since : new Date().toISOString()});
   }
   if (!(real && steps.length)) steps.forEach((c, i) => {
     if (c.done !== true) return;
@@ -365,12 +365,15 @@ const liveQueued = new Map();  // ticket id -> the pull request addresses the he
 const livePrSame = u => String(u || '').replace(/[#?].*$/, '').replace(/\/(files|commits|checks)$/, '').toLowerCase();
 function livePrFacts(tid, url) {
   const t = liveTk(tid), ref = liveTalkRef(tid, url), num = (/\/pull\/(\d+)/.exec(url) || [])[1] || '';
-  const ext = (t?.ext || {})['pull-requests'] || {}, mine = ext.pr === '#' + num ? ext : {};
+  // the add-on's fields name the pull request by number only: used when no other linked pull request has that number
+  const twins = new Set((Array.isArray(t?.refs) ? t.refs : []).map(x => livePrSame(x?.url || x?.ref)).filter(u => /\/pull\/\d+$/.test(u) && u.endsWith('/pull/' + num)));
+  twins.add(livePrSame(url));
+  const ext = (t?.ext || {})['pull-requests'] || {}, mine = ext.pr === '#' + num && twins.size === 1 ? ext : {};
   const merged = (Array.isArray(t?.history) ? t.history : []).find(e => e && /^Merged https:\/\/\S+ with the group/.test(String(e.text || '')) && livePrSame(String(e.text).split(' ')[1]) === livePrSame(url));
   const isMerged = !!merged || ref.status === 'merged' || mine.merge === 'Merged';
   return {url, number:num, title:ref.title || '', status:ref.status || '', checks:mine.checks || '', failed:Array.isArray(mine.failed) ? mine.failed : [],
     merge:mine.merge || '', merged:isMerged, mergedAt:merged && typeof time === 'function' ? time(merged.at) : '',
-    queued:!isMerged && !!liveQueued.get(tid)?.has(livePrSame(url)), waiting:!isMerged && t?.status === 'waiting'};
+    queued:!isMerged && ref.status !== 'closed' && !!liveQueued.get(tid)?.has(livePrSame(url)), waiting:!isMerged && t?.status === 'waiting'};
 }
 // Pictures of the same page: before/after in the name -> a slider; the widths 1280, 1920 and 390 -> tabs on it.
 const LIVE_W = {1280:'Computer 1280', 1920:'Big screen 1920', 390:'Phone 390'}, LIVE_W_ORDER = ['1280', '1920', '390', ''];
@@ -447,11 +450,11 @@ function liveTicketChip(ref) {
     href:t ? '#ticket/' + encodeURIComponent(t.id) : ''});
 }
 // ticket keys in an answer's words become small chips that open the ticket (only keys orch knows; never in code)
-const LIVE_KEY = /\b([A-Z][A-Z0-9]{1,9}-\d{1,6})\b/g;
+const LIVE_KEY = /\b([A-Z][A-Z0-9]{1,9}-\d{1,6})\b/g, LIVE_KEY1 = /\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b/;  // the second has no g: .test keeps no place
 function liveTicketChips(node) {
   if (!node || !window.UI?.ticketChip || typeof document !== 'object') return node;
   const walk = document.createTreeWalker(node, 4), hits = [];
-  for (let n = walk.nextNode(); n; n = walk.nextNode()) if (LIVE_KEY.test(n.nodeValue) && !n.parentElement?.closest('code,pre,a,button,.chip')) hits.push(n);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) if (LIVE_KEY1.test(n.nodeValue) && !n.parentElement?.closest('code,pre,a,button,.chip')) hits.push(n);
   for (const n of hits) {
     const parts = [], text = n.nodeValue;
     let at = 0;
@@ -583,16 +586,19 @@ function liveChatFill(box) {
   const talk = liveTalk.get(id)?.data || null;
   // ORCH-3275: the pull requests the helper put in the merge queue (its session), for the pull request card
   const queued = new Set();
-  for (const x of Array.isArray(talk?.turns) ? talk.turns : []) for (const s of Array.isArray(x?.steps) ? x.steps : []) if (s?.note?.kind === 'queued') queued.add(livePrSame(s.note.url));
+  for (const x of Array.isArray(talk?.turns) ? talk.turns : []) for (const s of Array.isArray(x?.steps) ? x.steps : []) {
+    if (s?.note?.kind === 'queued') queued.add(livePrSame(s.note.url));
+    else if (s?.note?.kind === 'unqueued') queued.delete(livePrSame(s.note.url));
+  }
   liveQueued.set(id, queued);
   const rows = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[id], liveChatSent.get(id)), talk, liveChatServices(t));
   // the label says the chat is a summary once orch knows it cannot read the real conversation (not while it asks)
   const src = talk && !liveTalkReal(talk) ? 'summary' : '';
   // what the widgets read from the ticket (a pull request's checks, a step done, the queue) draws them again
   const tsig = [JSON.stringify((t.refs || []).map(x => x && [x.url, x.status])), JSON.stringify((t.ext || {})['pull-requests'] || {}), t.status, [...queued].join(' '),
-    (t.checklist || []).map(c => c && (c.done ? 1 : 0) + (c.state || '')).join(','), (t.history || []).filter(e => /^Merged /.test(String(e?.text || ''))).length].join('\u0003');
+    (t.checklist || []).map(c => c && (c.done ? 1 : 0) + (c.state || '') + (Array.isArray(c.evidence) ? c.evidence.length : 0)).join(','), (t.history || []).filter(e => /^Merged /.test(String(e?.text || ''))).length].join('\u0003');
   const sigs = [src + '\u0003' + tsig, ...rows.map(r => [r.w, r.at, r.text, (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
-    (r.did || []).map(s => (s.id || '') + ':' + s.state).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : ''].join('\u0001'))];
+    (r.did || []).map(s => (s.id || '') + ':' + s.state + (s.note ? ':' + JSON.stringify(s.note) : '')).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : ''].join('\u0001'))];
   const was = box.liveChatSigs, sig = sigs.join('\u0002');
   if (was && was.join('\u0002') === sig && box.dataset.sig) return;
   const end = !box.dataset.sig || box.scrollHeight - box.scrollTop - box.clientHeight < 8;
