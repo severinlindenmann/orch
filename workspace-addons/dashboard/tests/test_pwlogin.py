@@ -205,9 +205,7 @@ def test_invite_and_reset_by_a_person_who_manages_people(live):
     owner, _, _ = set_up(port, signin.setup_link(root))
     st, inv = owner.json("POST", "/signin/invite", {"name": "Ben", "admin": False})
     assert st == 200
-    ben, _, _ = set_up(
-        port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill"
-    )
+    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
     assert ben.json("GET", "/session/me")[1]["person"] == "Ben"
     st, ppl = owner.json("GET", "/signin/people")
     assert [p["name"] for p in ppl["people"]] == ["Anna", "Ben"] and "log" in ppl
