@@ -101,6 +101,13 @@ final class AppModel {
     var feedCursor: String?
     /// This start told the relay what the phone reads.
     var v2CapsTold = false
+    /// Live feed items not shown yet: applied together a moment later, so a burst of items redraws once (ORCH-3276).
+    @ObservationIgnored var livePending: [PhoneItem] = []
+    @ObservationIgnored var liveFlushTask: Task<Void, Never>?
+    /// A pull of `/v1/feed` is on its way: live items wait for its end (its fold was taken before they came).
+    @ObservationIgnored var feedPulling = false
+    /// How long a live item may wait for the next ones before they are shown (tests set it to zero).
+    @ObservationIgnored var liveBatchDelay: Duration = .milliseconds(300)
     /// command id -> the choice being sent; grant id -> "take_back" while the Take back is on its way.
     private(set) var v2Pending: [String: String] = [:] { didSet { revision &+= 1 } }
     /// A decision keeps its client_id on every retry of the same choice (§3.1).
@@ -385,6 +392,8 @@ final class AppModel {
         var tickets: [Ticket]?
         var chatData: ChatData?
         var inputs: ConversationInputs?
+        var prepared: ConversationBuilder.Prepared?
+        var ticketsByKey: [String: Ticket]?
         var summaries: [WorkspaceSummary]?
         var rooms: [RoomRow]?
         var items: [ConversationID: [ConvItem]] = [:]
@@ -425,7 +434,14 @@ final class AppModel {
     var chatRooms: [RoomRow] { cached(\.rooms) { ChatBuilder.rooms(chatData, read: readState) } }
     var totalUnread: Int { chatRooms.reduce(0) { $0 + $1.unread } }
     func workspace(_ id: String) -> Workspace? { workspaces.first { $0.id == id } }
-    func ticket(_ ws: String, _ t: String) -> Ticket? { tickets.first { $0.workspace == ws && $0.ticket == t } }
+    /// "<workspace>|<ticket>" -> the first ticket with that key: one lookup instead of a scan per row (ORCH-3276).
+    func ticket(_ ws: String, _ t: String) -> Ticket? {
+        cached(\.ticketsByKey) {
+            var byKey: [String: Ticket] = [:]
+            for x in tickets { if let id = x.ticket, byKey[x.workspace + "|" + id] == nil { byKey[x.workspace + "|" + id] = x } }
+            return byKey
+        }[ws + "|" + t]
+    }
 
     func markRead(_ chat: String, items: [ChatItem], atBottom: Bool = true, lastVisibleId: String? = nil) {
         guard let last = ReadRules.readUpTo(items.map { ($0.id, $0.at, $0.incoming) }, atBottom: atBottom, lastVisibleId: lastVisibleId) else { return }
@@ -1000,10 +1016,14 @@ final class AppModel {
         }
     }
     /// The workspace list: presence, General and topics with status, unread, "Starting topic…".
-    var workspaceSummaries: [WorkspaceSummary] { cached(\.summaries) { derivedCache.rebuilds += 1; return ConversationBuilder.summaries(conversationInputs, read: readState) } }
+    /// The inputs sorted into conversations once per change (ORCH-3276): the list and every open chat read from it.
+    private var preparedInputs: ConversationBuilder.Prepared { cached(\.prepared) { ConversationBuilder.prepare(conversationInputs) } }
+    var workspaceSummaries: [WorkspaceSummary] {
+        cached(\.summaries) { derivedCache.rebuilds += 1; return ConversationBuilder.summaries(conversationInputs, read: readState, preparedInputs) }
+    }
     func conversationItems(_ id: ConversationID) -> [ConvItem] {
         let r = resolve(id)
-        return cached(\.items, r) { ConversationBuilder.items(r, conversationInputs) }
+        return cached(\.items, r) { ConversationBuilder.items(r, conversationInputs, preparedInputs) }
     }
     /// A "starting" conversation becomes its topic once the workspace acked it; others are returned unchanged.
     func resolve(_ id: ConversationID) -> ConversationID { cached(\.resolved, id) { ConversationBuilder.resolve(id, conversationInputs) } }
@@ -1302,6 +1322,7 @@ final class AppModel {
         for t in undoTimers.values { t.cancel() }
         undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; sendingAnswers = []
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
+        liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         UserDefaults.standard.removeObject(forKey: "v2KeptCommands")

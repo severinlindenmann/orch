@@ -111,6 +111,8 @@ def budget(cands: list[Candidate], at: datetime) -> dict:
         }
         if short is not None and short.pct is not None:
             row.update(short_used=float(short.pct), short_cap=caps.get("5h", 100.0))
+            if short.resets_at:  # ORCH-2878: orch's held starts go on by themselves at this reset
+                row["short_resets_at"] = short.resets_at
         rows.append(row)
     return {"schema": "orch.budget/1", "at": _iso(at), "accounts": rows}
 
