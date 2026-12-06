@@ -42,6 +42,11 @@ function liveChatEvent(e) {
   if (/finished the work and sent it to /i.test(text)) return 'The helper finished and sent it for review';
   if (/^The agent stopped before the work was finished/i.test(text)) return 'The helper stopped before the work was finished';
   if (/^Sent the helper on\b/i.test(text)) return 'The helper was sent on: it had stopped with open steps';
+  // ORCH-3273: a pull request or link the helper put on the ticket, and a pull request merged, in their place in the talk
+  const ref = /^Added reference (https?:\/\/\S+)$/.exec(text);
+  if (ref) { const pr = /\/pull\/(\d+)/.exec(ref[1]); return pr ? 'Pull request ' + pr[1] + ' is on the ticket' : 'A link was added to the ticket'; }
+  const merged = /^Merged https:\/\/github\.com\/\S+?\/pull\/(\d+) with the group/.exec(text);
+  if (merged) return 'Pull request ' + merged[1] + ' was merged';
   const st = /^Status \S+ -> (\S+)$/.exec(text);
   if (st && /^human:/.test(by) && LIVE_CHAT_STATUS[st[1]]) return 'Moved to ' + LIVE_CHAT_STATUS[st[1]] + ' by ' + (liveChatWho(by) || 'a person');
   return '';
@@ -101,7 +106,7 @@ function liveChatParts(text) {
 }
 // What is typed: into a plain terminal a "!command" is just the command; the helper takes the "!" itself. Never Enter.
 function liveCmdTyped(cmd, plain) { return plain ? String(cmd).replace(/^!\s*/, '') : String(cmd); }
-const LIVE_TALK_TEXT = 2000;    // characters of one turn of the real conversation (the server cuts it too)
+const LIVE_TALK_TEXT = 4000;    // characters of one turn of the real conversation (the server cuts it too; Show all reads the rest)
 // rows: {w: 'e' | 'h' | 'y', text, at, who?, links?}; me: the person looking ("human:<name>"), whose lines say You.
 // talk: the real conversation ({available, turns:[{w, text, at}]}): its turns are the helper's words, so a step's
 // one-line summary is left out (its links and results stay).
@@ -155,9 +160,15 @@ function liveChatModel(t, me = '', sent = [], talk = null) {
     rows.push({w:'y', text:liveChatCut(part.text), at:m.at, sent:true, ...(who ? {who} : {}), ...(part.files.length ? {files:part.files} : {})});
   }
   if (real) for (const x of talk.turns) {
-    if (!x || (x.w !== 'h' && x.w !== 'y') || !clean0(x.text) || !Number.isFinite(liveChatTime(x.at))) continue;
-    const s = String(x.text).trim();
-    rows.push({w:x.w, text:s.length > LIVE_TALK_TEXT ? s.slice(0, LIVE_TALK_TEXT - 1).trimEnd() + '…' : s, at:x.at, talk:true});
+    if (!x || (x.w !== 'h' && x.w !== 'y') || !Number.isFinite(liveChatTime(x.at))) continue;
+    // ORCH-3273: an answer brings what the helper did before it (steps) and what came out (out)
+    const did = x.w === 'h' && Array.isArray(x.steps) ? x.steps.filter(v => v && typeof v === 'object') : [];
+    const out = x.w === 'h' && Array.isArray(x.out) ? x.out.filter(v => v && typeof v === 'object' && typeof v.kind === 'string') : [];
+    if (!clean0(x.text) && !did.length) continue;
+    const s = String(x.text ?? '').trim();
+    rows.push({w:x.w, text:s.length > LIVE_TALK_TEXT ? s.slice(0, LIVE_TALK_TEXT - 1).trimEnd() + '…' : s, at:x.at, talk:true,
+      ...(did.length ? {did, didMore:Number(x.steps_more) || 0} : {}), ...(out.length ? {out} : {}),
+      ...(x.long && typeof x.id === 'string' ? {long:true, turn:x.id} : {}), ...(x.working ? {working:true} : {})});
   }
   // oldest first; at the same moment the step goes before what the helper said about it (the order pushed)
   return rows.map((r, n) => [r, n]).sort((a, b) => (liveChatTime(a[0].at) - liveChatTime(b[0].at)) || (a[1] - b[1]))
@@ -285,8 +296,100 @@ function liveCmdBlock(cmd, tid) {
     h('details', {className:'menu live-run'}, h('summary', {className:'btn primary sm', 'data-key':'live-run'}, 'Run in terminal ▾'),
       h('div', {className:'menu-pop', role:'menu', 'aria-label':'Where to type it'}, item('helper', 'This helper'), item('plain', 'Plain terminal'))));
 }
+// ---- an answer of the real conversation with what the helper did and what came out (ORCH-3273, look "cards") ----
+// Over the words: ONE line that names the outcome (UI.activity), opened the steps as a timeline. Under them: pictures as a
+// strip, an HTML page big in its safe frame, pull requests and files as result cards, links as rows with Open and Copy
+// link. A long answer shows its first lines with Show all (the whole text is read from the server when it was cut).
+const LIVE_FOLD = 25;              // lines of an answer shown before Show all
+const liveShown = new Map();       // '<ticket> <turn or time>' -> the whole text once Show all was pressed
+const liveChatOpen = new Map();    // session id -> keys of the details the person opened in its chat
+const liveTalkKey = (tid, r) => tid + ' ' + (r.turn || r.at);
+function liveTalkMd(text, tid) {
+  return liveChatParts(text).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid)
+    : window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text));
+}
+function liveTalkWords(r, tid) {
+  const all = liveShown.get(liveTalkKey(tid, r));
+  const lines = String(r.text).split('\n'), fold = !all && (r.long || lines.length > LIVE_FOLD + 5);
+  const box = h('div', {className:'live-talk-words'}, ...liveTalkMd(all || (fold ? lines.slice(0, LIVE_FOLD).join('\n').trimEnd() + ' …' : r.text), tid));
+  if (!fold) return box;
+  const more = h('button', {type:'button', className:'btn ghost xs', 'data-key':'live-show-all-' + liveTalkKey(tid, r)}, 'Show all');
+  more.addEventListener('click', async () => {
+    more.disabled = true;
+    let text = r.text;
+    if (r.long && r.turn && typeof fetch === 'function') {
+      const d = await fetch('/api/talk/' + encodeURIComponent(tid) + '?turn=' + encodeURIComponent(r.turn)).then(x => x.ok ? x.json() : null).catch(() => null);
+      if (d && d.found === true && typeof d.text === 'string') text = d.text;
+      else window.orch?.toast?.('The rest of this answer could not be read. It shows what was there.', 'error');
+    }
+    liveShown.set(liveTalkKey(tid, r), text);
+    box.replaceChildren(...liveTalkMd(text, tid));
+    more.remove();
+  });
+  return h('div', {className:'live-talk-fold'}, box, more);
+}
+function liveTalkRef(tid, url) {
+  const t = typeof ticketOf === 'function' ? ticketOf(tid) : null, same = u => String(u || '').replace(/[#?].*$/, '').replace(/\/(files|commits|checks)$/, '').toLowerCase();
+  return (Array.isArray(t?.refs) ? t.refs : []).find(x => x && same(x.url || x.ref) === same(url)) || {};
+}
+// The results of one answer, as the kit draws them; files are read through the dashboard's file pass (results-feed.js).
+// What a done step already shows with its own message (a file it proved, a pull request or address): not twice.
+function liveTalkProved(tid) {
+  const t = typeof ticketOf === 'function' ? ticketOf(tid) : null, got = new Set();
+  for (const c of Array.isArray(t?.checklist) ? t.checklist : []) {
+    if (c?.done !== true) continue;
+    for (const v of Array.isArray(c.evidence) ? c.evidence : []) {
+      const ref = String(v?.ref || ''), f = /^\.orch\/tickets\/[^/]+\/(?:evidence|artifacts)\/(.+)$/.exec(ref);
+      if (f) got.add('file:' + f[1]); else if (/^https?:\/\//.test(ref)) got.add('url:' + ref.replace(/[#?].*$/, ''));
+    }
+  }
+  return got;
+}
+function liveTalkOut(tid, out) {
+  const UI = typeof window === 'object' ? window.UI : null;
+  if (!UI?.result || !UI.resultRow || !out?.length) return null;
+  const proved = liveTalkProved(tid);
+  out = out.filter(o => !proved.has(o.kind === 'file' ? 'file:' + o.name : 'url:' + String(o.url || '').replace(/[#?].*$/, '')));
+  if (!out.length) return null;
+  const pics = [], pages = [], cards = [], rows = [];
+  for (const o of out) {
+    if (o.kind === 'file' && typeof resultsFileItem === 'function' && (o.where === 'artifacts' || o.where === 'evidence') && typeof o.name === 'string') {
+      const it = resultsFileItem(tid, o.where, {name:o.name}, {at:o.at || ''});
+      (it.type === 'picture' ? pics : it.type === 'page' ? pages : cards).push(it);
+    } else if (o.kind === 'pr' && typeof resultsLinkItem === 'function' && /^https:\/\//.test(String(o.url))) cards.push(resultsLinkItem(String(o.url), liveTalkRef(tid, o.url)));
+    else if (/^https?:\/\//.test(String(o.url || ''))) rows.push({kind:o.kind === 'preview' ? 'preview' : o.kind === 'pr' ? 'pr' : 'link', href:String(o.url)});
+  }
+  const box = h('div', {className:'live-talk-out stack-sm', role:'group', 'aria-label':'What came out'});
+  if (pics.length) box.append(UI.resultStrip(pics));
+  for (const p of pages) box.append(UI.result(p, {size:'lg'}));
+  if (cards.length) {
+    const grid = h('div', {className:'result-grid'});
+    const draw = (it, i) => UI.result(it, {size:'sm', copy:it.type === 'pr', list:cards, index:i});
+    cards.forEach((it, i) => {
+      const card = draw(it, i);
+      grid.append(card);
+      if (it.state === 'loading' && typeof resultsFill === 'function') resultsFill(it).then(full => { cards[i] = full; if (card.isConnected) card.replaceWith(draw(full, i)); });
+    });
+    box.append(grid);
+  }
+  if (rows.length) box.append(h('div', {className:'result-rows'}, rows.map(x => UI.resultRow(x))));
+  return box;
+}
+function liveTalkRow(r, tid, stamp) {
+  const UI = typeof window === 'object' ? window.UI : null;
+  const pics = (r.out || []).filter(o => o.kind === 'file' && LIVE_CHAT_PIC.test(String(o.name || ''))).length;
+  let act = null;
+  if (r.did?.length && UI?.activity) {
+    act = UI.activity(r.did, {pictures:pics, more:r.didMore || 0});
+    act.dataset.key = 'live-act-' + liveTalkKey(tid, r);
+  }
+  return h('div', {className:'live-chat-msg', 'data-w':'h', 'data-talk-key':liveTalkKey(tid, r)},
+    h('span', {className:'meta'}, 'Helper' + (stamp ? ' · ' + stamp : '')),
+    act, r.text ? liveTalkWords(r, tid) : null, liveTalkOut(tid, r.out));
+}
 function liveChatRow(r, tid = '') {
   const stamp = typeof time === 'function' ? time(r.at) : '';
+  if (r.talk && r.w === 'h' && (r.did || r.out || r.long || String(r.text).split('\n').length > LIVE_FOLD + 5)) return liveTalkRow(r, tid, stamp);
   if (r.w === 'e') return h('p', {className:'live-ev meta'}, h('span', {'aria-hidden':'true'}, '✓'), ' ' + r.text + (stamp ? ' · ' + stamp : ''));
   // the step's results as small widgets (pages/results-feed.js); plain links only where no widget can be drawn
   const widgets = !!(r.step && tid && typeof resultsHost === 'function' && typeof window === 'object' && window.UI?.result);
@@ -314,20 +417,39 @@ function liveChatFill(box) {
   const rows = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[id], liveChatSent.get(id)), talk);
   // the label says the chat is a summary once orch knows it cannot read the real conversation (not while it asks)
   const src = talk && !liveTalkReal(talk) ? 'summary' : '';
-  const sigs = [src, ...rows.map(r => [r.w, r.at, r.text, (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || ''].join('\u0001'))];
+  const sigs = [src, ...rows.map(r => [r.w, r.at, r.text, (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
+    (r.did || []).map(s => (s.id || '') + ':' + s.state).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : ''].join('\u0001'))];
   const was = box.liveChatSigs, sig = sigs.join('\u0002');
   if (was && was.join('\u0002') === sig && box.dataset.sig) return;
   const end = !box.dataset.sig || box.scrollHeight - box.scrollTop - box.clientHeight < 8;
   box.dataset.sig = '1';
   box.liveChatSigs = sigs;
+  // what the person opened (the steps of an answer, a step's output) stays open when the rows or the pane are drawn
+  // again (a poll, a resize): kept per session while the page lives
+  const opened = liveChatOpen.get(id) || new Set();
+  liveChatOpen.set(id, opened);
+  if (!box.liveOpenWatch) {
+    box.liveOpenWatch = true;
+    box.addEventListener('toggle', e => {
+      const d = e.target, k = d?.dataset?.key;
+      if (!k || !d.matches?.('details')) return;
+      if (d.open) opened.add(k); else opened.delete(k);
+    }, true);
+  }
+  const lastSame = was && was.length === sigs.length && sigs.length > 1 && was.slice(0, -1).every((x, i) => x === sigs[i]);
   // new rows at the end only: they are added, so a focused link or a selection in the older rows stays
   if (was && was.length > 1 && sigs.length > was.length && was.every((x, i) => x === sigs[i])) for (const r of rows.slice(was.length - 1)) box.append(liveChatRow(r, id));
+  // only the newest row changed (the helper is at work: one more step): that row alone is drawn again
+  else if (lastSame && box.lastElementChild && rows.length) box.lastElementChild.replaceWith(liveChatRow(rows[rows.length - 1], id));
   else {
     box.textContent = '';
     if (src) box.append(liveChatSrc(id));
     if (!rows.length) box.append(h('p', {className:'meta live-chat-empty'}, 'No messages yet. Steps the helper finishes and its questions show here.'));
     else for (const r of rows) box.append(liveChatRow(r, id));
   }
+  for (const d of box.querySelectorAll('details[data-key]')) if (opened.has(d.dataset.key) && !d.open) d.open = true;
+  // a step inside an answer opened again: its timeline is built on the toggle, so its own steps open after it
+  if (opened.size) setTimeout(() => { for (const d of box.querySelectorAll('details[data-key]')) if (opened.has(d.dataset.key) && !d.open) d.open = true; }, 0);
   if (typeof resultsFillAll === 'function') resultsFillAll(box);
   if (end) box.scrollTop = box.scrollHeight;
   liveChatFollow(box);

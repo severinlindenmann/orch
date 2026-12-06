@@ -1366,6 +1366,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             )
         m = re.fullmatch(r"/api/talk/(t_[a-z0-9]{6,16})", path)
         if m:  # the newest turns of the helper's real conversation for the pane's Chat (ORCH-2204), read only
+            turn = (parse_qs(query).get("turn") or [""])[0]
+            if turn:  # Show all: the whole text of one long answer
+                return self._send(
+                    200,
+                    json.dumps(sessiontalk.turn_text(self.root, m.group(1), turn)).encode(),
+                    "application/json",
+                )
             return self._send(
                 200, json.dumps(sessiontalk.talk(self.root, m.group(1))).encode(), "application/json"
             )

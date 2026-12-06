@@ -154,3 +154,43 @@ dialog.result-overlay>.ui-overlay-close{position:absolute;top:var(--s2);right:va
   .result-ov-body{padding:var(--s3)}
   .result-grid.big{grid-template-columns:minmax(0,1fr)}
 }
+/* In a conversation (ORCH-3273): a link as a row with Open and Copy link, pictures as a strip, and what the helper
+   did folded into one line that opens into its steps (UI.resultRow, UI.resultStrip, UI.activity). */
+.result-row{display:flex;gap:var(--s2);align-items:center;min-width:0;min-height:var(--touch);padding:var(--s1) var(--s2) var(--s1) var(--s3);border:1px solid var(--border);border-radius:var(--r1);background:var(--surface)}
+.result-row>.ic{flex:none;color:var(--text-muted)}
+.result-row .result-linktext{flex:1}
+.result-row .meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.result-row-acts{display:flex;flex:none;gap:var(--s1);align-items:center}
+.result-rows{display:grid;gap:var(--s2)}
+.result-strip{display:flex;gap:var(--s2);overflow-x:auto;padding-bottom:var(--space-0);scroll-snap-type:x proximity}
+.result-thumb{display:grid;grid-template-rows:auto auto;flex:none;width:184px;padding:0;overflow:hidden;border:1px solid var(--border);border-radius:var(--r1);background:var(--surface);color:var(--text);text-align:left;cursor:zoom-in;scroll-snap-align:start}
+.result-thumb:hover{border-color:var(--border-strong)}
+.result-thumb:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.result-thumb img{display:block;width:100%;height:116px;object-fit:cover;object-position:top;background:var(--sidebar)}
+.result-thumb-name{padding:var(--s1) var(--s2);font-size:var(--fs-meta);line-height:16px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.activity{border:1px solid var(--border);border-radius:var(--r1);background:var(--surface)}
+.activity-line{display:flex;gap:var(--s2);align-items:center;min-height:var(--touch);padding:0 var(--s3);color:var(--text-muted);font-size:var(--fs-meta);cursor:pointer;list-style:none}
+.activity-line::-webkit-details-marker{display:none}
+.activity-line>.ic{flex:none}
+.activity-sum{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.activity-run{display:inline-flex;gap:var(--s1);align-items:center}
+.activity-run .spinner,.activity-step-head .spinner{width:12px;height:12px;flex:none}
+.activity[data-state=failed]{border-color:var(--danger-soft)}
+.activity-list{display:grid;padding:0 var(--s2) var(--s2);border-top:1px solid var(--border)}
+.activity-step{border-bottom:1px solid var(--border)}
+.activity-step:last-child{border-bottom:0}
+.activity-step>summary{display:flex;gap:var(--s2);align-items:center;cursor:pointer;list-style:none;padding-right:var(--s1)}
+.activity-step>summary::-webkit-details-marker{display:none}
+.activity-step-head{display:flex;flex:1;gap:var(--s2);align-items:center;min-width:0;min-height:32px;font-size:var(--fs-meta)}
+.activity-mark{flex:none;width:12px;text-align:center}
+.activity-words{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.activity-facts{flex:none;margin-left:auto}
+.activity-step[data-state=failed] .activity-words{color:var(--danger)}
+.activity-more{display:grid;gap:var(--s2);padding:0 0 var(--s2) var(--s5)}
+.activity-cmd{display:flex;gap:var(--s2);align-items:start;min-width:0}
+.activity-cmd code{flex:1;min-width:0;font-family:var(--font-mono);font-size:var(--fs-meta);line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text-muted)}
+.activity-out{max-height:320px;overflow:auto}
+.activity-more>.btn{justify-self:start}
+.activity-failname{font-family:var(--font-mono);font-size:var(--fs-meta)}
+.activity-more-count{padding:var(--s2) 0 0}
+@media (max-width:600px){.result-row{flex-wrap:wrap}.result-row-acts{width:100%;justify-content:flex-end}.result-thumb{width:152px}.result-thumb img{height:96px}.activity-more{padding-left:var(--s2)}}
