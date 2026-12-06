@@ -2116,7 +2116,7 @@ def run(args: argparse.Namespace) -> None:
         )
     elif cmd == "answer":
         if args.answer is None:
-            raise Refused("Give the answer: orch answer <ticket> q3 \"<your answer>\" (or --discard).")
+            raise Refused('Give the answer: orch answer <ticket> q3 "<your answer>" (or --discard).')
         # a person's answer needs the person's proof (H1); an agent answers as itself, whatever --by says.
         # The question is read BEFORE it is shown for the proof: if it changes after that, the answer refuses.
         shown_q = next(
