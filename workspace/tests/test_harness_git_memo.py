@@ -128,3 +128,37 @@ def test_a_link_retargeted_later_is_not_a_stale_answer(tmp_path, asked):
     link.unlink()
     link.symlink_to(repo, target_is_directory=True)  # the same path now leads into a repository
     assert harness._in_git_repo(link) is True
+
+
+def test_default_global_ignore_changes_invalidate_private_memo(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    _git(root, "init", "-q")
+    ignore = home / ".config" / "git" / "ignore"
+    ignore.parent.mkdir(parents=True)
+    before = harness._private_key(root, ".orch/secrets/probe")
+    assert before is not None
+    ignore.write_text(".orch/\n")
+    after = harness._private_key(root, ".orch/secrets/probe")
+    assert after != before
+    ignore.write_text("!/.orch/\n")
+    assert harness._private_key(root, ".orch/secrets/probe") != after
+
+
+def test_configured_global_ignore_disables_short_memo(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q")
+    cfg = tmp_path / "global-config"
+    ignore = tmp_path / "global-ignore"
+    ignore.write_text(".orch/\n")
+    cfg.write_text('[core]\n excludesFile = "' + ignore.as_posix() + '"\n')
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    assert harness._private_key(root, ".orch/secrets/probe") is None
+    ignore.write_text("!/.orch/\n")
+    assert harness._private_key(root, ".orch/secrets/probe") is None
