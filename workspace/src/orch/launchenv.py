@@ -12,7 +12,10 @@ service with the CALLER's environment plus exactly three overrides that come fro
 
 The record holds only HOME and PATH as they were at start, and only as information: when it differs from what
 the restart uses, one line says so. Anything else in that file is ignored, and names that change what code a
-process loads (LD_*, PYTHON*, ...) are refused outright."""
+process loads (LD_*, PYTHON*, ...) are refused outright.
+
+Every add-on start (also a restart) then loses what a terminal app put in: its variables and its PATH folders
+(service_env below, ORCH-3317)."""
 
 from __future__ import annotations
 
