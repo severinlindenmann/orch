@@ -280,6 +280,17 @@ class PageSession:
                     return rec["cookie"]
             return self.cookie
 
+    def rotate(self) -> None:
+        """End the shared session (Sign out everywhere, ORCH-3220): new cookie and page secret, kept on disk.
+        A browser that still holds the old pair (signed in before session records, or handed the shared cookie
+        as a fallback) is refused from now on; ticket page keys and frame passes tied to it end too."""
+        if not self.active:
+            return
+        with self._lock:
+            self.cookie = secrets.token_urlsafe(32)
+            self.secret = secrets.token_urlsafe(32)
+            keep_session(self.root, self.server, self.port, self.cookie, self.secret)
+
     def secret_for(self, cookie: str) -> str:
         """The page secret that goes with `cookie` from launch(): the record's own (handed out once), else the
         server's shared one."""

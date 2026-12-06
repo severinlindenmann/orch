@@ -16,6 +16,7 @@ from orch_dashboard.server import make_server
 
 MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15"
 PHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Version/17.0 Mobile/15E148 Safari/604.1"
+SRV: dict = {}  # the running server of the `live` fixture
 
 
 @pytest.fixture
@@ -36,6 +37,7 @@ def live(tmp_path, monkeypatch):
     monkeypatch.setattr(data, "_run", no_child)
     srv = make_server(root, 0, orch_bin=pagesession.SELF)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    SRV["srv"] = srv
     yield root, srv.server_address[1]
     srv.shutdown()
     srv.server_close()
@@ -117,3 +119,32 @@ def test_sign_out_on_this_device_ends_its_record(live):
     st, headers, _ = req(port, "POST", "/session/logout", {}, **mac)
     assert st == 200 and any(k.lower() == "set-cookie" and "Max-Age=0" in v for k, v in headers)
     assert dashlogin.list_sessions(root) == []
+
+
+def test_sign_out_everywhere_ends_the_old_shared_session(live):
+    """ORCH-3220: a browser signed in before session records holds the server's shared cookie and page secret (kept
+    on disk). Sign out everywhere ends it too, also after a restart, and drops every frame pass."""
+    root, port = live
+    kept = pagesession.load_kept_session(root, "dashboard", port)
+    assert kept
+    old = {"cookie": f"{pagesession.cookie_name('dashboard', port)}={kept[0]}", "page": kept[1]}
+    assert req(port, "GET", "/session/list", **old)[0] == 200  # the old browser can act
+    SRV["srv"].frame_passes.issue("demo", True, "tag")
+    mac = sign_in(root, port)
+    st, _, body = req(port, "POST", "/session/end", {"all": True}, **mac)
+    assert st == 200 and json.loads(body)["self"] is True
+    assert req(port, "GET", "/session/list", **old)[0] in (401, 403)
+    assert req(port, "GET", "/session/list", cookie=old["cookie"])[0] in (401, 403)
+    now = pagesession.load_kept_session(root, "dashboard", port)
+    assert now and now[0] != kept[0] and now[1] != kept[1]  # a restart does not bring the old pair back
+    assert not SRV["srv"].frame_passes._passes
+
+
+def test_sign_out_of_one_device_keeps_the_shared_session(live):
+    root, port = live
+    kept = pagesession.load_kept_session(root, "dashboard", port)
+    mac, phone = sign_in(root, port), sign_in(root, port, ua=PHONE)
+    sid = next(r["sid"] for r in dashlogin.list_sessions(root) if r["device"] == "Safari on Mac")
+    assert req(port, "POST", "/session/end", {"sid": sid}, **phone)[0] == 200
+    assert pagesession.load_kept_session(root, "dashboard", port) == kept
+    assert req(port, "GET", "/session/list", **mac)[0] in (401, 403)

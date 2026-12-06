@@ -212,11 +212,19 @@ def end_post(h) -> None:
     mine = own_sid(h)
     if body.get("all") is True:
         ended, own = dl.end_all(h.root), True
+        # the shared page session too (ORCH-3220): browsers signed in before session records hold it
+        sess = getattr(h, "session", None)
+        if sess is not None:
+            sess.rotate()
     else:
         sid = body.get("sid")
         if not isinstance(sid, str) or not dl.logout(h.root, sid):
             return _text(h, 404, "That device is already signed out.")
         ended, own = 1, sid == mine
+    # frame passes carry no device: drop them all, the open pages fetch new ones with their own sign-in
+    passes = getattr(getattr(h, "server", None), "frame_passes", None)
+    if passes is not None:
+        passes.clear()
     hdr = {"Cache-Control": "no-store"}
     out = json.dumps({"ended": ended, "self": own}).encode()
     if not own:

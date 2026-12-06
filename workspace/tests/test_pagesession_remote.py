@@ -146,3 +146,18 @@ def test_no_same_computer_limit_is_left_in_the_product():
             text = f.read_text(errors="replace")
             bad += [f"{f.relative_to(REPO)}: {p.pattern}" for p in FORBIDDEN if p.search(text)]
     assert bad == [], bad
+
+
+def test_rotate_ends_the_shared_session_and_keeps_the_new_one(tws):
+    """ORCH-3220: Sign out everywhere rotates the shared pair; a restart never brings the old one back."""
+    a = pagesession.PageSession(tws, "dashboard", 8420)
+    a.active = True
+    old = (a.cookie, a.secret)
+    a.rotate()
+    assert a.cookie != old[0] and a.secret != old[1]
+    assert not a.cookie_ok({"Cookie": f"{a.cookie_name(8420)}={old[0]}"}, 8420)
+    assert pagesession.load_kept_session(tws, "dashboard", 8420) == (a.cookie, a.secret)
+    w = pagesession.PageSession(tws, "dashboard", 8420)
+    w.active = False  # a watch-only server never changes the kept session
+    w.rotate()
+    assert pagesession.load_kept_session(tws, "dashboard", 8420) == (a.cookie, a.secret)
