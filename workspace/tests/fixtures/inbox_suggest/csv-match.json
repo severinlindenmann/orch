@@ -1,0 +1,8 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "result": "{\"ticket\": \"FERN-12\", \"score\": 92, \"why\": \"Same CSV download break with long customer names, matching FERN-12.\"}",
+ "total_cost_usd": 0.0010191900000000001,
+ "num_turns": 1
+}

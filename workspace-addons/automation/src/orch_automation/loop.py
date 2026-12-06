@@ -21,6 +21,7 @@ from .orchcli import tickets as read_tickets
 from .plain import daily_or_slower, workspace_tz, zone
 from .runner import history, load_config, load_state, sdir, update_state
 
+SORT_PER_PASS = 3  # ORCH-3059: guesses per inbox pass (each one is a short model call)
 OPEN = ("open", "ready", "active", "waiting", "review")
 REPORT_STARTS = 2  # helpers started on new problem-report tickets per pass (the old watcher: 2)
 
@@ -811,6 +812,7 @@ class Scheduler:
             # a new phone text made its ticket in this inbox pass: start it now, not one interval later (fb6)
             started += [t for t in self.phone_tickets(now) if t not in started]
             started += self.peer_pickups(now, skip=started)
+            self.sort_guesses()
         started += self.report_tickets(now, skip=started)
         return started
 
@@ -938,6 +940,12 @@ class Scheduler:
             else:
                 self._picked(mid, why=str(self.last_start.get("reason") or "the helper could not be started"))
         return started
+
+    def sort_guesses(self) -> None:
+        """ORCH-3059: once per inbox pass core guesses the ticket for a few items it could not place (`orch chat
+        sort`). Suggest only: nothing moves and nothing starts. Off until a person turns workflow.sort on; core
+        keeps the daily caps, so a pass never spends more than they allow."""
+        orchcli.call(self.root, "chat", "sort", "--max", str(SORT_PER_PASS), by=False)
 
     def _picked(self, mid: str, run: str | None = None, why: str | None = None) -> None:
         args = ["relay", "pickups", "--started", mid]

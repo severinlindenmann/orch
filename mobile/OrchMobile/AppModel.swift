@@ -373,7 +373,8 @@ final class AppModel {
     var relayHost: String { credentials?.relay.host ?? invite?.host ?? "your server" }
     var phoneName: String { credentials?.phoneName ?? "This iPhone" }
     /// "Your tickets": Needs you, Working on, Done.
-    var tickets: [Ticket] { cached(\.tickets) { TicketBuilder.build(updates: updates, questions: questions, answers: answers) } }
+    /// The older update list, then the tickets of workspaces on the one feed (ORCH-3183; a newer feed update wins).
+    var tickets: [Ticket] { cached(\.tickets) { TicketBuilder.build(updates: updates + v2.ticketUpdates, questions: questions, answers: answers) } }
 
     /// Cached derived data: valid while `revision`, the outbox items and the clock minute are unchanged.
     private struct DerivedCache {
@@ -1238,8 +1239,32 @@ final class AppModel {
     /// Push tap on a question: the right chat, scrolled to the question.
     func openQuestion(messageId: String) {
         focusedQuestion = messageId; tab = .chats
-        if let q = questionLog[messageId] { route(to: q) }
-        Task { await refresh(); if let q = questionLog[messageId] { route(to: q) } }
+        if let q = questionLog[messageId] { route(to: q) } else { routeFeedItem(messageId) }
+        let opened = path
+        Task {
+            await refresh()
+            guard path == opened else { return }   // the person moved on meanwhile
+            if let q = questionLog[messageId] { route(to: q) } else { routeFeedItem(messageId) }
+        }
+    }
+
+    /// ORCH-3183: a push about an item of the one feed (a request or a message to the person) opens the chat that shows
+    /// it (V2Place), so a tap never lands on an empty chat. false = the phone does not have the item (yet).
+    @discardableResult
+    func routeFeedItem(_ id: String) -> Bool {
+        let known = Set(workspaces.map(\.id))
+        guard let place = v2.requests[id].map({ V2Place.conversation($0.message, workspaces: known) })
+                ?? v2.notes[id].map({ V2Place.conversation($0, workspaces: known) }) else { return false }
+        path = Self.route(place)
+        return true
+    }
+
+    static func route(_ place: ConversationID) -> [ChatRoute] {
+        switch place {
+        case .general(let ws): [.workspace(ws), .general(ws)]
+        case .topic(let ws, let t): [.workspace(ws), .ticket(workspace: ws, ticket: t)]
+        case .starting(let ws, let id): [.workspace(ws), .starting(workspace: ws, id: id)]
+        }
     }
     private func route(to q: Question) {
         let ws = q.message.from
@@ -1250,11 +1275,18 @@ final class AppModel {
         path = q.message.ticket.map { [.workspace(ws), .ticket(workspace: ws, ticket: $0)] } ?? [.workspace(ws)]
     }
 
-    /// Text push tap: that workspace's chat (the topic when the push names one).
-    func openMessages(workspaceId: String, ticket: String? = nil) {
+    /// Text push tap: that workspace's chat (the topic when the push names one). A message of the one feed opens the
+    /// chat it is shown in (ORCH-3183), once the phone has it.
+    func openMessages(workspaceId: String, ticket: String? = nil, textId: String? = nil) {
         focusedQuestion = nil; tab = .chats
-        path = ticket.map { [.workspace(workspaceId), .ticket(workspace: workspaceId, ticket: $0)] } ?? [.workspace(workspaceId)]
-        Task { await refresh() }
+        if textId.map({ routeFeedItem($0) }) != true {
+            path = ticket.map { [.workspace(workspaceId), .ticket(workspace: workspaceId, ticket: $0)] } ?? [.workspace(workspaceId)]
+        }
+        let opened = path
+        Task {
+            await refresh()
+            if let textId, path == opened { routeFeedItem(textId) }
+        }
     }
 
     func signOut() async {

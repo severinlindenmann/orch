@@ -141,7 +141,23 @@ def run(args) -> int:
             f"orch personal add {args.part}  (to turn it on again)",
         )
     if cmd == "use":
-        r = api.use(root, who, _ticket(root, args.ticket), args.part, args.item)
+        r = api.use(
+            root, who, _ticket(root, args.ticket), args.part, args.item, args.since, args.until, args.preview
+        )
+        if "count" in r:
+            n = f"{r['count']} message{'' if r['count'] == 1 else 's'} from {r['first']} to {r['last']}"
+            cut = f" ({r['left_out']} left out: they look like a secret)" if r["left_out"] else ""
+            if args.preview:
+                return _emit(
+                    args,
+                    r,
+                    f"{n} would go to the ticket{cut}.",
+                    f"orch personal use {args.ticket} messages {args.item}"
+                    + (f" --since {args.since}" if args.since else "")
+                    + (f" --until {args.until}" if args.until else ""),
+                )
+            text = f"Attached {n} of a WhatsApp chat to the ticket{cut}."
+            return _emit(args, r, text, f"orch ticket show {args.ticket}")
         return _emit(args, r, f"Attached “{r['title']}” to the ticket.", f"orch ticket show {args.ticket}")
     if cmd == "notes":
         return _notes(root, who, args)
@@ -586,9 +602,81 @@ def _report(rows: list[dict]) -> str:
     return "\n".join(bad + cut)
 
 
+WA_ID = re.compile(r"wa_[0-9a-f]{12}")
+MAX_EXPORT = 50 * 1024 * 1024
+
+
+def _day(when: str) -> str:
+    return when[:16].replace("T", " ")
+
+
+def _wa_line(c: dict) -> str:
+    return (
+        f"- {c['name']} · {c['count']} messages · {c['first'][:10]} to {c['last'][:10]}"
+        f" · helpers can use: {c['uses']}\n  id: {c['id']}"
+    )
+
+
+def _whatsapp(root: Path, who: api.Who, args) -> int:
+    """WhatsApp chats the person brought in as chat exports (ORCH-653). Nothing is fetched or sent."""
+    sub = args.sub
+    if sub == "import":
+        f = Path(args.file).expanduser()
+        try:
+            if f.stat().st_size > MAX_EXPORT:
+                raise Refused(
+                    "This file is too large (over 50 MB). Export the chat without media and try again."
+                )
+            data = f.read_bytes()
+        except OSError:
+            raise Refused("That file could not be read. Check the path and try again.") from None
+        d = api.wa_import(root, who, data, f.name, args.into, args.new, args.dates)
+        return _emit(args, d, d["words"], f"orch personal messages show {d['id']}")
+    if sub == "chats":
+        d = api.wa_chats(root, who)
+        text = "\n".join(_wa_line(c) for c in d["chats"]) or "No WhatsApp chats to show."
+        return _emit(args, d, text, "orch personal messages show <id>")
+    if sub == "show":
+        d = api.wa_show(root, who, args.id, args.since, None, args.limit)
+        lines = [f"({d['data_note']})", f"# {d['name']}", d["source"], ""]
+        if d["start"]:
+            lines.append(
+                f"(the newest {len(d['messages'])} of {d['total']}; earlier ones: --since <day> --limit <n>)"
+            )
+        for m in d["messages"]:
+            if m["kind"] == "system":
+                lines.append(f"{_day(m['when'])} · {m['text']}")
+            else:
+                said = (
+                    m["text"] if m["kind"] == "text" else ("Attachment not brought in. " + m["text"]).strip()
+                )
+                lines.append(f"{m['who'] or '?'} {_day(m['when'])}: {said}")
+        if d["left_out"]:
+            lines.append(f"({d['left_out']} left out: they hold something that looks like a secret)")
+        return _emit(args, d, "\n".join(lines), "orch personal messages chats")
+    if sub == "chat":
+        if args.helpers is None:
+            raise Refused(f"Say on or off: orch personal messages chat {args.id} --helpers on")
+        d = api.wa_helpers(root, who, args.id, args.helpers == "on")
+        return _emit(
+            args,
+            d,
+            f"{d['name']}: helpers can use {d['uses']}.",
+            "orch personal messages chats",
+        )
+    if sub == "delete":
+        d = api.wa_delete(root, who, args.id)
+        return _emit(args, d, f"Deleted {d['name']} from Personal.", "orch personal messages chats")
+    raise Refused(f"Unknown command messages {sub}.")
+
+
 def _inbox(root: Path, who: api.Who, args) -> int:
     part, sub = args.cmd, args.sub
     noun = "mail" if part == "mail" else "chats"
+    if part == "messages" and (
+        sub in ("import", "chats", "chat", "delete") or (sub == "show" and WA_ID.fullmatch(args.id))
+    ):
+        return _whatsapp(root, who, args)
     if sub in ("need-me", "list"):
         fresh = bool(getattr(args, "fresh", False))
         d = (
@@ -701,6 +789,11 @@ def main(argv=None) -> int:
     s.add_argument("ticket")
     s.add_argument("part", choices=("notes", "meetings", "mail", "messages"))
     s.add_argument("item")
+    s.add_argument("--since", help="a WhatsApp chat: from this day on, YYYY-MM-DD")
+    s.add_argument("--until", help="a WhatsApp chat: up to and with this day, YYYY-MM-DD")
+    s.add_argument(
+        "--preview", action="store_true", help="a WhatsApp chat: say what would go, attach nothing"
+    )
     p(sub, "view")
     s = p(sub, "open", help="open the Personal page")
     s.add_argument("--no-browser", action="store_true")
@@ -790,7 +883,21 @@ def main(argv=None) -> int:
         )
         p(x, "list", help=f"recent {noun}").add_argument("--fresh", action="store_true")
         p(x, "find").add_argument("words", nargs="+")
-        p(x, "show").add_argument("id")
+        s = p(x, "show")
+        s.add_argument("id")
+        if part == "messages":
+            s.add_argument("--since", help="a WhatsApp chat from this day on, YYYY-MM-DD")
+            s.add_argument("--limit", type=int, default=api.WA_PAGE, help="how many of the newest messages")
+            s = p(x, "import", help="bring in a chat you exported in WhatsApp (.txt or .zip) (person)")
+            s.add_argument("file")
+            s.add_argument("--into", help="add it to this chat (its id)")
+            s.add_argument("--new", action="store_true", help="keep it as its own chat")
+            s.add_argument("--dates", choices=("dmy", "mdy"), help="day first or month first, when orch asks")
+            p(x, "chats", help="the WhatsApp chats brought in")
+            s = p(x, "chat", help="may helpers read this WhatsApp chat (person)")
+            s.add_argument("id")
+            s.add_argument("--helpers", choices=("on", "off"))
+            p(x, "delete", help="delete a WhatsApp chat from Personal (person)").add_argument("id")
         p(x, "attached", help=f"{noun} the person attached to your ticket")
         s = p(x, "draft", help="put a reply into Drafts (text from stdin or --text); never sends")
         s.add_argument("id")

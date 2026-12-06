@@ -35,9 +35,9 @@ function clearToast(){clearTimeout(toastTimer);$('#toast').hidden=true;document.
 function focusSoon(n){if(n&&n.isConnected){n.setAttribute('tabindex','-1');n.focus({preventScroll:false})}}
 function focusMain(sel){focusSoon(document.querySelector(sel||'#app h1'))}
 // Named-verb confirmation instead of the browser's OK/Cancel. Resolves true only on the verb button.
-function confirmDialog(title,text,verb){return new Promise(res=>{
+function confirmDialog(title,text,verb,keep='Cancel'){return new Promise(res=>{
  const d=el('dialog',{class:'dialog','aria-labelledby':'cf-t'},el('h2',{id:'cf-t'},title),text?el('p',{},text):null,
-  el('div',{class:'actions'},el('button',{type:'button',class:'danger',onclick:()=>{ok=true;orch.close(d)}},verb),el('button',{type:'button',onclick:()=>orch.close(d)},'Cancel')));
+  el('div',{class:'actions'},el('button',{type:'button',class:'danger',onclick:()=>{ok=true;orch.close(d)}},verb),el('button',{type:'button',onclick:()=>orch.close(d)},keep)));
  let ok=false;const prev=document.activeElement;d.addEventListener('close',()=>{d.remove();if(prev&&prev.isConnected)prev.focus();res(ok)});document.body.append(d);orch.open(d);d.querySelector('.actions button:last-child').focus()})}
 function touched(){const u=$('#upd');if(!u)return;lastOk=Date.now();u.textContent='Updated just now'}
 let lastOk=0;setInterval(()=>{const u=$('#upd');if(u&&lastOk&&token)u.textContent='Updated '+ago(lastOk)},30000)
@@ -182,6 +182,8 @@ function needsParts(){
  if(n)parts.push(el('a',{href:'#reviews',class:'quiet-link',onclick:e=>{e.preventDefault();const h=document.querySelector('#reviews h2');if(h){h.scrollIntoView({block:'start'});h.focus()}}},n+(n===1?' change needs':' changes need')+' your OK'));
  for(const w of waiting.slice(0,3)){const u=Number(w.unread);parts.push(el('a',{href:'#overview',class:'quiet-link',onclick:e=>{e.preventDefault();workspaceSheet(w)}},u+(u===1?' message waits':' messages wait')+' for '+w.name+', '+(w.last_seen?'last seen '+ago(w.last_seen):'not connected yet')))}
  if(waiting.length>3){const rest=waiting.slice(3).reduce((s,w)=>s+Number(w.unread),0);parts.push(el('a',{href:'#messages',class:'quiet-link'},rest+(rest===1?' more message waits':' more messages wait')+' for '+(waiting.length-3)+' other offline '+(waiting.length===4?'workspace':'workspaces')))}
+ // ORCH-3183: a workspace that still sends the phones on the old path: its chats there stay old until it updates
+ for(const w of workspaces.filter(w=>w.phone_outdated))parts.push(el('a',{href:'#overview',class:'quiet-link',onclick:e=>{e.preventDefault();workspaceSheet(w)}},w.name+' needs an orch update for the phones'));
  if(newProblems)parts.push(el('a',{href:'#problems',class:'quiet-link'},newProblems+(newProblems===1?' new problem report':' new problem reports')));
  return parts;
 }
@@ -367,48 +369,157 @@ function messages(v){
 }
 function checks(selected=[]){return el('fieldset',{},el('legend',{},'Can reach'),el('div',{class:'checks workspace-pills'},workspaces.map(w=>el('label',{},input('workspace',w.id,{type:'checkbox',checked:selected.includes(w.id)}),w.name))))}
 const selected=f=>[...f.querySelectorAll('input[name="workspace"]:checked')].map(c=>c.value);
-// One block per group: a header row (group icon, colour, how many use it) and its workspaces beneath. A block where
-// only some members have the tool starts open; "whole group" and "none" stay folded.
-function usedBy(data,kind,itemName,saved,kinds){
- const has=w=>(data.assign?.[w.id]?.[kind]||[]).includes(itemName);
- let reload=false; // needed skills came along: redraw the whole page once the save is over (other cards changed)
- async function put(w,on){const old=data.assign?.[w.id]||{},payload={};for(const [k]of kinds)payload[k]=[...(old[k]||[])];payload[kind]=on?[...new Set([...payload[kind],itemName])]:payload[kind].filter(n=>n!==itemName);const r=await api('/shared/assign/'+enc(w.id),'PUT',payload);if(r?.added?.length){payload.skills=[...new Set([...payload.skills,...r.added])];toast('Also shared '+r.added.join(', ')+': '+itemName+' needs '+(r.added.length===1?'it':'them')+'.');reload=true}if(r?.missing?.length)toast(itemName+' needs '+r.missing.join(', ')+', which is not here yet. Add '+(r.missing.length===1?'it':'them')+' and share '+(r.missing.length===1?'it':'them')+' here too.','error');data.assign??={};data.assign[w.id]=payload}
- const box=el('div',{class:'used-by'});
- async function run(fn){const controls=[...box.querySelectorAll('input')];controls.forEach(x=>x.disabled=true);saved.className='save-state';saved.textContent='Saving…';let ok=false;try{await fn();ok=true;saved.textContent='Saved'}catch(e){saved.className='save-state form-error';saved.setAttribute('role','alert');saved.textContent='Couldn’t save. Try again.'}finally{controls.forEach(x=>x.disabled=false);if(reload){reload=false;if(!ok)toast('Couldn’t save every workspace. Try again.','error');route()}else render()}}
- function block(g,members){
-  const n=members.filter(has).length,state=!n?'none':n===members.length?'whole group':n+' of '+members.length;
-  const whole=input('whole','',{type:'checkbox',checked:n===members.length,'aria-label':(g?g.name:'No group')+': whole group'});whole.indeterminate=n>0&&n<members.length;
-  whole.onclick=e=>e.stopPropagation();whole.onchange=()=>run(async()=>{for(const w of members)if(has(w)!==whole.checked)await put(w,whole.checked)});
-  const rows=members.map(w=>{const c=input('assign','',{type:'checkbox',checked:has(w)});c.onchange=()=>run(()=>put(w,c.checked));return el('label',{},c,uiIcon('workspace'),w.name)});
-  const det=el('details',{class:'used-group '+gClass(g),open:n>0&&n<members.length},el('summary',{},el('span',{class:'chev'},uiIcon('chevron-right')),el('span',{class:'ghead'},uiIcon('group'),g?g.name:'No group'),el('span',{class:'used-state'+(state==='whole group'?' whole':'')},'· '+members.length+(members.length===1?' workspace':' workspaces')+' · '+state)),el('div',{class:'used-ws'},rows));det.whole=whole;return det}
- function render(){const open=new Set([...box.querySelectorAll('details[open]')].map(d=>d.dataset.k));box.replaceChildren(...[...groupList.map(g=>[g,workspaces.filter(w=>w.group===g.id)]),[null,workspaces.filter(w=>!w.group)]].filter(([,m])=>m.length).map(([g,m])=>{const d=block(g,m);d.dataset.k=g?g.id:'none';if(open.has(d.dataset.k))d.open=true;return el('div',{class:'used-block'},d.whole,d)}))}
- render();return box}
-// The skill's own header (skill format, ORCH-531): version, owner, platforms in one line, a status that is not plain active as a label.
 const SKILL_STATUS={draft:['Draft','attn'],deprecated:['Old','outline'],retired:['Retired','outline']},PLATFORM_NAMES={macos:'macOS',windows:'Windows',linux:'Linux'};
 function skillMeta(item){const m=item&&item.header&&item.header.metadata;return m&&typeof m==='object'?m:{}}
-function skillStatus(item){const s=SKILL_STATUS[String(skillMeta(item).status||'').trim().toLowerCase()];return s?[' ',el('span',{class:'badge '+s[1]},s[0])]:null}
-function skillFacts(item){const m=skillMeta(item),v=item.shown_version??item.version,parts=[];if(v!==undefined&&v!=='')parts.push('Version '+v);if(m.owner)parts.push('Owner: '+m.owner);const p=String(m.platforms||'').split(',').map(x=>x.trim()).filter(Boolean);if(p.length)parts.push(p.map(x=>PLATFORM_NAMES[x.toLowerCase()]||x).join(', '));return parts.length?sub(parts.join(' · ')):null}
+function skillStatus(item){const s=SKILL_STATUS[String(skillMeta(item).status||'').trim().toLowerCase()];return s?el('span',{class:'badge '+s[1]},s[0]):null}
+function skillFacts(item){const m=skillMeta(item),v=item.shown_version??item.version,parts=[];if(v!==undefined&&v!=='')parts.push('Version '+v);if(m.owner)parts.push('Owner: '+m.owner);const p=String(m.platforms||'').split(',').map(x=>x.trim()).filter(Boolean);if(p.length)parts.push(p.map(x=>PLATFORM_NAMES[x.toLowerCase()]||x).join(', '));return parts.join(' · ')}
+// Shared tools (ORCH-3148: draft A of ORCH-3064, picked by the owner). One calm list per kind with who gets each tool,
+// one Add button, a side panel per tool; voice typing and meeting transcripts in their own section.
 const MEET='orch-transcription';
+const TOOL_KINDS={credentials:{one:'secret',many:'secrets',title:'Secrets',label:'Secret',icon:'lock',say:'Private values, such as a password or a key.'},
+ mcp:{one:'connection',many:'connections',title:'Connections',label:'Connection',icon:'link',say:'Ways for helpers to reach a tool or service.'},
+ skills:{one:'skill',many:'skills',title:'Skills',label:'Skill',icon:'book',say:'Instructions helpers can follow.'}};
+const TOOL_KIND_IDS=Object.keys(TOOL_KINDS);
+const plural=(n,one,many)=>n+' '+(n===1?one:many);
+function listAnd(names){return names.length<2?names.join(''):names.slice(0,-1).join(', ')+' and '+names[names.length-1]}
 async function config(v){
- const data=await api('/shared');if(v!==epoch)return;const groups=[['credentials','Secrets'],['mcp','Connections'],['skills','Skills']],cards={credentials:[],mcp:[],skills:[]};
- for(const [kind,label] of groups)for(const item of data[kind]||[]){const itemName=typeof item==='string'?item:item.name;if(kind==='credentials'&&itemName===MEET)continue;
- const saved=el('span',{class:'save-state',role:'status'}),assignments=usedBy(data,kind,itemName,saved,groups);
- cards[kind].push(el('div',{class:'card-row tool-row with-groups'},el('div',{class:'grow'},el('div',{},el('h3',{},itemName+(kind==='credentials'?' · ••••':''),kind==='skills'?skillStatus(item):null),kind==='skills'?skillFacts(item):null),el('div',{class:'row-meta'},sub('Used by'),assignments,saved)),moreMenu(itemName,button('Remove',async()=>{if(!await confirmDialog('Remove '+itemName+'?','It is taken away from all workspaces.','Remove'))return;await api('/shared/'+kind+'/'+enc(itemName),'DELETE');toast(itemName+' removed');await route();focusMain()},'ghost danger'))));
- }
- // One small form per card: a problem in one never blocks the others.
- const skillForm=form(async f=>{const n=f.elements.skillName.value.trim();if(!n)throw new FieldError('Give the skill a name.','skillName');const file=f.elements.archive.files[0];if(!file)throw new FieldError('Choose a .tar.gz file.','archive');if(!file.name.endsWith('.tar.gz'))throw new FieldError('This needs to be a .tar.gz file.','archive');await api('/shared/skills/'+enc(n),'PUT',file,true);f.reset();toast('Skill saved');await route();focusMain()},field('Name',chk(input('skillName'),needs('Give the skill a name.'))),field('Skill file',input('archive','',{type:'file',accept:'.tar.gz,application/gzip'})),submit('Add skill'));
- const mcpForm=form(async f=>{const n=f.elements.mcpName.value.trim();if(!n)throw new FieldError('Give the connection a name.','mcpName');let cfg;try{cfg=JSON.parse(f.elements.config.value||'')}catch{throw new FieldError('This isn’t valid. Check brackets and quotes.','config')}await api('/shared/mcp/'+enc(n),'PUT',{config:cfg});f.reset();toast('Connection saved');await route();focusMain()},field('Name',chk(input('mcpName'),needs('Give the connection a name.'))),field('Server config (JSON)',chk(el('textarea',{name:'config',placeholder:'{ "command": "example-tool", "args": [] }' }),i=>{if(!i.value.trim())return '';try{JSON.parse(i.value);return ''}catch{return 'This isn’t valid. Check brackets and quotes.'}})),submit('Add connection'));
- const credForm=form(async f=>{const n=f.elements.credName.value.trim();if(!n)throw new FieldError('Give the secret a name.','credName');if(!f.elements.secret.value)throw new FieldError('Enter the value.','secret');await api('/shared/credentials/'+enc(n),'PUT',{value:f.elements.secret.value});f.reset();toast('Secret saved');await route();focusMain()},field('Name',chk(input('credName'),needs('Give the secret a name.'))),field('Secret value',input('secret','',{type:'password',autocomplete:'new-password'})),submit('Add secret'));
- let voice={set:false};try{const vr=await api('/voice');voice=Object.assign({},vr.deepgram,{tts_enabled:vr.tts_enabled})}catch(e){}if(v!==epoch)return;
- const voiceForm=form(async f=>{const k=f.elements.deepgramKey.value.trim();if(!k)throw new FieldError('Enter the key.','deepgramKey');await api('/voice','PUT',{deepgram_key:k});f.reset();toast('Voice key saved');await route();focusMain()},el('p',{class:'voice-status'},el('span',{class:'badge'+(voice.set?'':' neutral')},voice.set?'On':'Off'),' '+(voice.set?'Key ending in '+voice.last4+(voice.tts_enabled===false?' (reading aloud is off)':'')+'. Paste a new key to replace it.':'')),field('Voice typing key',chk(input('deepgramKey','',{type:'password',autocomplete:'new-password'}),needs('Enter the key.'))),submit(voice.set?'Replace key':'Save key'),voice.set?button(voice.tts_enabled===false?'Turn reading aloud on':'Turn reading aloud off',async()=>{await api('/voice','PUT',{tts_enabled:voice.tts_enabled===false});toast(voice.tts_enabled===false?'Reading aloud is on':'Reading aloud is off');await route();focusMain()},'small'):null,voice.set?button('Remove key',async()=>{if(!await confirmDialog('Turn off voice typing?','The phone app goes back to speech on the phone itself.','Remove key'))return;await api('/voice','DELETE');toast('Voice key removed');await route();focusMain()},'small danger'):null);
- // Meeting transcripts (ORCH-2903): the transcription service for orch Companion, only in the workspaces picked here.
- const meet=data.meeting_service,meetSaved=el('span',{class:'save-state',role:'status'});
- const meetForm=form(async f=>{const url=f.elements.meetUrl.value.trim(),k=f.elements.meetKey.value.trim();if(!url)throw new FieldError('Enter the service address.','meetUrl');if(!k)throw new FieldError('Enter the key.','meetKey');await api('/shared/credentials/'+MEET,'PUT',{value:{url,token:k}});f.reset();toast('Transcription service saved');await route();focusMain()},field('Service address',chk(input('meetUrl','',{placeholder:'http://transcription.example:8104',autocomplete:'off'}),needs('Enter the service address.'))),field('Key for workspaces',chk(input('meetKey','',{type:'password',autocomplete:'new-password'}),needs('Enter the key.'))),submit(meet?'Replace':'Save'),meet?button('Remove',async()=>{if(!await confirmDialog('Remove the transcription service?','Workspaces keep new recordings on the Mac until a service is set again.','Remove'))return;await api('/shared/credentials/'+MEET,'DELETE');toast('Transcription service removed');await route();focusMain()},'small danger'):null);
- const section=(title,description,kind,f)=>{f.classList.add('compact-add');const card=panel(title,...(cards[kind].length?cards[kind]:[el('div',{class:'card-row muted'},'None yet')]),f);card.firstChild.append(el('span',{class:'section-description'},description));return card};
- for(const f of [skillForm,mcpForm,credForm,voiceForm,meetForm]){const b=f.querySelector('button[type=submit]');b.classList.remove('primary');b.classList.add('outline')}
- const voiceCard=panel('Voice typing',el('div',{class:'form-body'},voiceForm));voiceCard.firstChild.append(el('span',{class:'section-description'},'One key for voice typing in the phone app.'));
- const meetCard=panel('Meeting transcripts',el('div',{class:'form-body'},el('p',{class:'voice-status'},el('span',{class:'badge'+(meet?'':' neutral')},meet?'On':'Off'),' '+(meet?'Recordings go to '+meet.url+'. Pick the workspaces that use it. Enter a new address and key to replace it.':'Save the address and a key made for workspaces, then pick the workspaces.'))),meet?el('div',{class:'card-row tool-row with-groups'},el('div',{class:'grow'},el('div',{class:'row-meta'},sub('Used by'),usedBy(data,'credentials',MEET,meetSaved,groups),meetSaved))):null,el('div',{class:'form-body'},meetForm));meetCard.firstChild.append(el('span',{class:'section-description'},'One transcription service for orch Companion in the workspaces you pick.'));
- show(...head('','Shared tools'),section('Secrets','Private values your workspaces can use.','credentials',credForm),section('Connections','Connections to tools and services.','mcp',mcpForm),section('Skills','Instructions your workspaces can follow.','skills',skillForm),voiceCard,meetCard);
+ let data,voice={set:false};
+ async function load(){const d=await api('/shared');let vo={set:false};try{const vr=await api('/voice');vo=Object.assign({},vr.deepgram,{tts_enabled:vr.tts_enabled})}catch(e){}data=d;voice=vo}
+ await load();if(v!==epoch)return;
+ const itemName=it=>typeof it==='string'?it:it.name;
+ const itemsOf=kind=>(data[kind]||[]).filter(it=>!(kind==='credentials'&&itemName(it)===MEET));
+ const findItem=(kind,n)=>itemsOf(kind).find(it=>itemName(it)===n);
+ // Groups with their members, then the workspaces in no group.
+ const blocks=()=>[...groupList.map(g=>({g,ws:workspaces.filter(w=>w.group===g.id)})),{g:null,ws:workspaces.filter(w=>!groupById(w.group))}].filter(b=>b.ws.length);
+ const everyOn=(g,kind)=>!!g?.defaults?.[kind];
+ const has=(kind,n,w)=>(data.assign?.[w.id]?.[kind]||[]).includes(n);
+ const users=(kind,n)=>workspaces.filter(w=>has(kind,n,w));
+ function usedParts(list){const parts=[];for(const b of blocks()){const inB=b.ws.filter(w=>list.includes(w));if(b.g&&b.ws.length>1&&inB.length===b.ws.length)parts.push({g:b.g,text:b.g.name,n:inB.length});else for(const w of inB)parts.push({text:w.name})}return parts}
+ function usedWords(list){if(!list.length)return 'No workspace yet';if(list.length===workspaces.length&&list.length>1)return 'All '+list.length+' workspaces';return usedParts(list).map(p=>p.g?p.text+' (all '+p.n+')':p.text).join(', ')}
+ function usedChips(list){if(!list.length)return el('span',{class:'chip outline'},'No workspace yet');if(list.length===workspaces.length&&list.length>1)return el('span',{class:'chip'},'All '+list.length+' workspaces');return usedParts(list).map(p=>p.g?el('span',{class:'gchip '+gClass(p.g)},uiIcon('group'),p.text):el('span',{class:'chip'},p.text))}
+ function summaryLine(){const all=TOOL_KIND_IDS.flatMap(k=>itemsOf(k).map(it=>[k,itemName(it)]));if(!all.length)return 'Tools you add once and give to the workspaces you pick.';
+  const n=workspaces.filter(w=>all.some(([k,i])=>has(k,i,w))).length;return TOOL_KIND_IDS.map(k=>plural(itemsOf(k).length,TOOL_KINDS[k].one,TOOL_KINDS[k].many)).join(', ')+' · shared with '+plural(n,'workspace','workspaces')}
+ // ---------- saving ----------
+ async function setAssign(w,payload){const r=await api('/shared/assign/'+enc(w.id),'PUT',payload);data.assign??={};data.assign[w.id]=payload;return r}
+ function payloadOf(w){const old=data.assign?.[w.id]||{},p={};for(const k of TOOL_KIND_IDS)p[k]=[...(old[k]||[])];return p}
+ async function give(kind,n,w,on){const p=payloadOf(w);p[kind]=on?[...new Set([...p[kind],n])]:p[kind].filter(x=>x!==n);const r=await setAssign(w,p);
+  if(r?.added?.length)toast('Also shared '+r.added.join(', ')+': '+n+' needs '+(r.added.length===1?'it':'them')+'.');
+  if(r?.missing?.length)toast(n+' needs '+r.missing.join(', ')+', which is not here yet. Add '+(r.missing.length===1?'it':'them')+' and share '+(r.missing.length===1?'it':'them')+' here too.','error')}
+ let sheetDraw=null,saving=false;
+ async function refresh(){await load();draw();if(sheetDraw)sheetDraw()}
+ // One change: save it, draw again, say what changed, offer Undo where it can be undone.
+ async function change(text,fn,undo){if(saving)return;saving=true;document.querySelectorAll('#app input.toggle,dialog[open] input.toggle').forEach(x=>x.disabled=true);
+  try{await fn();await refresh();const t=orch.toast(text,'ok');if(undo){const b=el('button',{type:'button',class:'ghost',onclick:async()=>{busy(b,true,'Undoing…');try{await undo();t.querySelector('[aria-label="Dismiss notification"]')?.click();await refresh();toast('Undone')}catch(e){busy(b,false);showError(null,e)}}},'Undo');t.querySelector('.grow')?.after(b)}}
+  catch(e){showError(null,e);await refresh().catch(()=>{})}finally{saving=false;document.querySelectorAll('#app input.toggle,dialog[open] input.toggle').forEach(x=>{if(!x.dataset.locked)x.disabled=false})}}
+ function sw(on,label,fn,fk,locked){const c=el('input',{type:'checkbox',class:'toggle',role:'switch',checked:!!on,disabled:!!locked,'aria-label':label});c.dataset.fk=fk;if(locked){c.title=locked;c.dataset.locked='1'}c.onchange=()=>fn(c.checked);return c}
+ const snapshot=list=>list.map(w=>[w,payloadOf(w)]);
+ const restore=snap=>async()=>{for(const [w,p] of snap)await setAssign(w,p)};
+ function giveOne(kind,n,w,on){const snap=snapshot([w]);change(on?w.name+' now gets '+n:w.name+' no longer gets '+n,()=>give(kind,n,w,on),restore(snap))}
+ function giveBlock(kind,n,b,on){const snap=snapshot(b.ws),who=b.g?b.g.name:'No group';change(on?'Everyone in '+who+' now gets '+n:'No one in '+who+' gets '+n+' now',async()=>{for(const w of b.ws)if(has(kind,n,w)!==on)await give(kind,n,w,on)},restore(snap))}
+ const everyWords=(g,kind)=>'Share new '+TOOL_KINDS[kind].many+' with '+g.name+' by itself';
+ function setEvery(g,kind,on){const k=TOOL_KINDS[kind],snap=snapshot(workspaces.filter(w=>w.group===g.id));
+  const patch=async x=>{const r=await api('/groups/'+enc(g.id),'PATCH',{defaults:{[kind]:x}});Object.assign(g,r&&r.id?r:{defaults:{...g.defaults,[kind]:x}})};
+  change(on?g.name+' now gets every '+k.one+', also the ones you add later.':'New '+k.many+' no longer go to '+g.name+'. Nothing is taken away.',()=>patch(on),async()=>{await patch(!on);if(on)await restore(snap)()})}
+ // ---------- dialogs ----------
+ function dialogBox(title,...body){const prev=document.activeElement;const d=el('dialog',{class:'dialog tools-dialog','aria-label':title},el('div',{class:'row'},el('h2',{class:'grow'},title),button('Close',()=>orch.close(d),'ghost')),...body);
+  d.addEventListener('close',()=>{d.remove();const back=prev?.dataset?.fk?document.querySelector('[data-fk="'+CSS.escape(prev.dataset.fk)+'"]'):prev;if(back&&back.isConnected)back.focus({preventScroll:true})});document.body.append(d);enhance(d);orch.open(d);return d}
+ const cancel=d=>el('button',{type:'button',class:'ghost',onclick:()=>orch.close(d)},'Cancel');
+ const secretField=(label,nm,hint)=>field(label,input(nm,'',{type:'password',autocomplete:'new-password'}),hint);
+ // Tick boxes for who gets it: a group line ticks its whole group; a group that shares new ones by itself is ticked already.
+ function picker(picked,kindNow){const set=new Set(picked||[]),node=el('div',{class:'tool-picker'});
+  function fill(){node.replaceChildren(...blocks().map(b=>{const auto=b.g&&kindNow&&everyOn(b.g,kindNow());const n=auto?b.ws.length:b.ws.filter(w=>set.has(w.id)).length;
+   const all=el('input',{type:'checkbox',checked:n===b.ws.length,disabled:!!auto,onchange:e=>{for(const w of b.ws)e.target.checked?set.add(w.id):set.delete(w.id);fill()}});all.indeterminate=n>0&&n<b.ws.length;
+   return el('div',{class:'tool-pick-block'},el('label',{class:'tool-pick'},all,el('strong',{},b.g?b.g.name:'No group'),el('span',{class:'meta'},auto?'(shares new '+TOOL_KINDS[kindNow()].many+' by itself)':'whole group')),
+    b.ws.map(w=>el('label',{class:'tool-pick tool-pick-in'},el('input',{type:'checkbox',checked:!!auto||set.has(w.id),disabled:!!auto,onchange:e=>{e.target.checked?set.add(w.id):set.delete(w.id);fill()}}),w.name)))}))}
+  fill();return {node,fill,value:()=>workspaces.filter(w=>set.has(w.id))}}
+ const SKILL_FILE=/\.(tar\.gz|tgz)$/i;
+ function skillFile(f){const file=f.elements.archive.files[0];if(!file)throw new FieldError('Choose a skill file.','archive');if(!SKILL_FILE.test(file.name))throw new FieldError('This needs to be a .tar.gz file.','archive');return file}
+ const setupField=()=>field('Setup',el('textarea',{name:'config',class:'mono',rows:4,placeholder:'{ "command": "example-tool", "args": [] }'}),'Paste the setup from the tool’s install page.');
+ function setupOf(f){try{const c=JSON.parse(f.elements.config.value||'');if(c&&typeof c==='object'&&!Array.isArray(c))return c}catch{}throw new FieldError(f.elements.config.value.trim()?'This isn’t valid. Check brackets and quotes.':'Paste the setup.','config')}
+ function addDialog(startKind){let kind=startKind||'credentials',d;
+  const seg=el('div',{class:'segmented',role:'group','aria-label':'What to add'}),say=el('p',{class:'meta muted'}),fields=el('div',{class:'stack'}),go=submit('');const pick=picker([],()=>kind);
+  function fill(){seg.replaceChildren(...TOOL_KIND_IDS.map(k=>el('button',{type:'button','aria-pressed':String(k===kind),onclick:()=>{kind=k;fill()}},TOOL_KINDS[k].label)));go.textContent='Add '+TOOL_KINDS[kind].one;say.textContent=TOOL_KINDS[kind].say;pick.fill();
+   fields.replaceChildren(...(kind==='credentials'?[field('Name',input('credName','',{placeholder:'STRIPE_KEY',autocomplete:'off'}),'The name helpers use for it, for example STRIPE_KEY.'),secretField('Value','secret','Copy it from the service that gave you the key. This page never shows it again.')]
+    :kind==='mcp'?[field('Name',input('mcpName','',{placeholder:'acme-docs',autocomplete:'off'}),'A short name, for example acme-docs.'),setupField()]
+    :[field('Skill file',input('archive','',{type:'file',accept:'.tar.gz,.tgz,application/gzip'}),'A .tar.gz of the skill folder. Its name comes from the file.')]));enhance(fields)}
+  const f=form(async f=>{let n,put;
+   if(kind==='credentials'){n=f.elements.credName.value.trim();if(!n)throw new FieldError('Give the secret a name.','credName');if(!f.elements.secret.value)throw new FieldError('Paste the value.','secret');put=()=>api('/shared/credentials/'+enc(n),'PUT',{value:f.elements.secret.value})}
+   else if(kind==='mcp'){n=f.elements.mcpName.value.trim();if(!n)throw new FieldError('Give the connection a name.','mcpName');const cfg=setupOf(f);put=()=>api('/shared/mcp/'+enc(n),'PUT',{config:cfg})}
+   else{const file=skillFile(f);n=file.name.replace(SKILL_FILE,'');if(!/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/.test(n))throw new FieldError('Name the file with letters, numbers and dashes only, then choose it again.','archive');put=()=>api('/shared/skills/'+enc(n),'PUT',file,true)}
+   if(findItem(kind,n))throw new FieldError('There is already a '+TOOL_KINDS[kind].one+' called '+n+'. Open it to replace it.',kind==='credentials'?'credName':kind==='mcp'?'mcpName':'archive');
+   await put();await load();for(const w of pick.value())if(!has(kind,n,w))await give(kind,n,w,true);await refresh();
+   const u=users(kind,n);await orch.close(d);toast('Added '+n+'. '+(u.length?'It goes to '+usedWords(u).replace(/^All/,'all'):'No workspace gets it yet')+'.')},
+   seg,say,fields,el('fieldset',{class:'tool-fieldset'},el('legend',{},'Who gets it'),pick.node,el('p',{class:'meta muted'},'You can change this at any time.')));
+  fill();d=dialogBox('Add a tool',f);f.append(el('div',{class:'actions'},cancel(d),go));d.querySelector('.segmented [aria-pressed=true]')?.focus()}
+ function replaceDialog(kind,n){const k=TOOL_KINDS[kind],it=findItem(kind,n);let d;
+  const body=kind==='credentials'?secretField('New value','secret','Copy it from the service that gave you the key. Workspaces that have the secret get the new value.')
+   :kind==='mcp'?setupField():field('New skill file',input('archive','',{type:'file',accept:'.tar.gz,.tgz,application/gzip'}),'A .tar.gz of the skill folder.'+(it&&it.version!==undefined?' Now version '+(it.shown_version??it.version)+'; the new file becomes the next version.':''));
+  const f=form(async f=>{if(kind==='credentials'){if(!f.elements.secret.value)throw new FieldError('Paste the new value.','secret');await api('/shared/credentials/'+enc(n),'PUT',{value:f.elements.secret.value})}
+   else if(kind==='mcp')await api('/shared/mcp/'+enc(n),'PUT',{config:setupOf(f)});else await api('/shared/skills/'+enc(n),'PUT',skillFile(f),true);
+   await refresh();await orch.close(d);toast('Replaced '+n)},body);
+  d=dialogBox('Replace '+n,f);f.append(el('div',{class:'actions'},cancel(d),submit('Replace '+k.one)));f.querySelector('input,textarea')?.focus()}
+ async function removeItem(kind,n,after){const u=users(kind,n);
+  if(!await confirmDialog('Remove '+n+'?',u.length?listAnd(u.map(w=>w.name))+(u.length===1?' stops':' stop')+' getting it.':'No workspace gets it yet, so nothing changes for them.','Remove '+TOOL_KINDS[kind].one,'Keep it'))return;
+  try{await api('/shared/'+kind+'/'+enc(n),'DELETE');if(after)after();await refresh();toast('Removed '+n);focusMain()}catch(e){showError(null,e)}}
+ // The side panel of one tool: who gets it, replace, remove.
+ function itemSheet(kind,n){const body=el('div',{class:'stack'}),d=sheet(n,body);d.onclosed=()=>{sheetDraw=null;document.querySelector('[data-fk="'+CSS.escape('row:'+kind+':'+n)+'"]')?.focus()};
+  sheetDraw=()=>{const it=findItem(kind,n);if(!it){orch.close(d);return}const k=TOOL_KINDS[kind],fk=document.activeElement?.dataset?.fk;
+   body.replaceChildren(el('p',{class:'muted'},[k.label,kind==='credentials'?'••••':kind==='skills'?skillFacts(it):''].filter(Boolean).join(' · ')),el('h3',{},'Who gets it'),
+    ...blocks().map(b=>{const locked=b.g&&everyOn(b.g,kind)?b.g.name+' gets every '+k.one+' by itself':null,got=b.ws.filter(w=>has(kind,n,w)).length,who=b.g?b.g.name:'No group';
+     return el('section',{class:'card tool-who '+gClass(b.g)},el('div',{class:'card-h'},el('h2',{},who),el('span',{class:'meta'},locked?'gets every '+k.one+' by itself':got+' of '+b.ws.length),el('span',{class:'grow'}),
+      el('label',{class:'tool-switch meta'},'Whole group',sw(got===b.ws.length,'Give '+n+' to everyone in '+who,on=>giveBlock(kind,n,b,on),'s:g:'+(b.g?b.g.id:'none'),locked&&got===b.ws.length?locked:null))),
+      b.ws.map(w=>el('label',{class:'card-row tool-switch'},el('span',{class:'grow'},w.name),sw(has(kind,n,w),'Give '+n+' to '+w.name,on=>giveOne(kind,n,w,on),'s:w:'+w.id,locked&&has(kind,n,w)?locked:null))))}),
+    el('div',{class:'actions tool-sheet-actions'},el('button',{type:'button',class:'outline','data-fk':'s:replace',onclick:()=>replaceDialog(kind,n)},'Replace '+k.one),el('button',{type:'button',class:'danger',onclick:()=>removeItem(kind,n,()=>orch.close(d))},'Remove '+k.one)));
+   if(fk)d.querySelector('[data-fk="'+CSS.escape(fk)+'"]')?.focus({preventScroll:true})};
+  sheetDraw()}
+ // ---------- services the relay runs ----------
+ function voiceKeyDialog(){const first=!voice.set;let d;
+  const f=form(async f=>{const k=f.elements.deepgramKey.value.trim();if(!k)throw new FieldError('Paste the speech key.','deepgramKey');await api('/voice','PUT',{deepgram_key:k});await refresh();await orch.close(d);toast(first?'Voice typing is on':'Replaced the speech key')},
+   secretField('Speech key','deepgramKey','From your speech service account. One key for the phone app; this page then shows only its last four characters.'));
+  d=dialogBox(first?'Turn on voice typing':'Replace the speech key',f);f.append(el('div',{class:'actions'},cancel(d),submit(first?'Turn on voice typing':'Replace key')));f.elements.deepgramKey.focus()}
+ async function removeVoice(){if(!await confirmDialog('Remove the speech key?','Voice typing and reading aloud in the phone app go back to the phone’s own speech.','Remove key','Keep it'))return;
+  try{await api('/voice','DELETE');await refresh();toast('Voice typing is off')}catch(e){showError(null,e)}}
+ const setAloud=on=>change(on?'The phone app reads answers aloud':'Reading aloud is off',()=>api('/voice','PUT',{tts_enabled:on}),()=>api('/voice','PUT',{tts_enabled:!on}));
+ const meet=()=>data.meeting_service;
+ function meetDialog(){const first=!meet();let d;const pick=first?picker([]):null;
+  const f=form(async f=>{const url=f.elements.meetUrl.value.trim(),k=f.elements.meetKey.value.trim();if(!url)throw new FieldError('Enter the service address.','meetUrl');if(!k)throw new FieldError('Paste the key.','meetKey');
+   await api('/shared/credentials/'+MEET,'PUT',{value:{url,token:k}});if(pick){await load();for(const w of pick.value())if(!has('credentials',MEET,w))await give('credentials',MEET,w,true)}await refresh();await orch.close(d);toast(first?'Meeting transcripts are on':'Recordings now go to the new service')},
+   field('Service address',input('meetUrl',first?'':meet().url||'',{type:'url',placeholder:'http://transcription.example:8104',autocomplete:'off'}),'The address of your transcription service on your private network, for example http://transcription.example:8104'),
+   secretField('Key','meetKey','From the transcription service. Workspaces use it to reach the service.'),
+   pick?el('fieldset',{class:'tool-fieldset'},el('legend',{},'Used by'),pick.node):null);
+  d=dialogBox(first?'Set up meeting transcripts':'Replace the transcription service',f);f.append(el('div',{class:'actions'},cancel(d),submit(first?'Turn on':'Replace service')));f.elements.meetUrl.focus()}
+ async function removeMeet(){const u=users('credentials',MEET).map(w=>w.name);
+  if(!await confirmDialog('Remove meeting transcripts?',(u.length?listAnd(u)+' can':'Workspaces can')+' no longer turn recordings into text. New recordings stay on the Mac until a service is set again.','Remove service','Keep it'))return;
+  try{await api('/shared/credentials/'+MEET,'DELETE');await refresh();toast('Meeting transcripts are off')}catch(e){showError(null,e)}}
+ function meetGive(w,on){const snap=snapshot([w]);change(on?w.name+' now uses meeting transcripts':w.name+' no longer uses meeting transcripts',()=>give('credentials',MEET,w,on),restore(snap))}
+ const SERVICES={voice:{title:'Voice typing',icon:'mic',say:'Speak instead of typing in the phone app.'},meet:{title:'Meeting transcripts',icon:'text',say:'Turns calls recorded with orch Companion into text, in the workspaces you pick.'}};
+ const settingRow=(label,value,actions)=>el('div',{class:'setting-row'},el('div',{class:'row-label'},label),el('div',{class:'row-value'},value),actions?el('div',{class:'row-action'},actions):null);
+ function serviceBody(which){const s=SERVICES[which];
+  if(which==='voice'){if(!voice.set)return el('div',{class:'tool-off'},el('p',{},s.say+' It needs one speech key.'),el('button',{type:'button',class:'outline','data-fk':'svc:voice:on',onclick:voiceKeyDialog},'Add speech key'));
+   return el('div',{},settingRow('Speech key',[el('span',{class:'mono'},'•••• '+(voice.last4||'')),el('div',{class:'meta'},'For the phone app')],[el('button',{type:'button',class:'outline','data-fk':'svc:voice:replace',onclick:voiceKeyDialog},'Replace key'),el('button',{type:'button',class:'ghost',onclick:removeVoice},'Remove key')]),
+    el('label',{class:'card-row tool-switch tool-aloud'},el('span',{class:'grow tool-name'},el('span',{},'Reading aloud'),el('span',{class:'meta'},voice.tts_enabled===false?'Answers are not read aloud':'The phone app reads answers aloud')),sw(voice.tts_enabled!==false,'Reading aloud',setAloud,'svc:voice:aloud')))}
+  const m=meet();if(!m)return el('div',{class:'tool-off'},el('p',{},s.say+' It needs the address and key of your transcription service.'),el('button',{type:'button',class:'outline','data-fk':'svc:meet:on',onclick:meetDialog},'Set up meeting transcripts'));
+  return el('div',{},settingRow('Recordings go to',[el('span',{class:'mono'},m.url||'Address unreadable: replace the service'),el('div',{class:'meta'},'Key saved')],[el('button',{type:'button',class:'outline','data-fk':'svc:meet:replace',onclick:meetDialog},'Replace service'),el('button',{type:'button',class:'ghost',onclick:removeMeet},'Remove service')]),
+   settingRow('Used by',workspaces.length?el('div',{class:'tool-wsgrid'},blocks().map(b=>el('div',{class:'tool-wsgroup'},el('span',{class:'meta'},b.g?b.g.name:'No group'),el('div',{class:'tool-wsrow'},b.ws.map(w=>el('label',{class:'tool-switch'},sw(has('credentials',MEET,w),w.name,on=>meetGive(w,on),'svc:meet:'+w.id),w.name)))))):el('span',{class:'muted'},'No workspaces yet.')))}
+ function serviceCard(which){const s=SERVICES[which],on=which==='voice'?!!voice.set:!!meet();
+  return el('section',{class:'card','aria-label':s.title},el('div',{class:'card-h'},uiIcon(s.icon),el('h2',{},s.title),el('span',{class:'badge'+(on?' success':' neutral')},on?el('span',{class:'dot live','aria-hidden':'true'}):null,on?'On':'Off'),el('span',{class:'grow'}),on?el('span',{class:'tools-say'},s.say):null),serviceBody(which))}
+ // ---------- the page ----------
+ function kindCard(kind){const k=TOOL_KINDS[kind],list=itemsOf(kind),gs=blocks().filter(b=>b.g).map(b=>b.g);
+  return el('section',{class:'card','aria-label':k.title},el('div',{class:'card-h'},uiIcon(k.icon),el('h2',{},k.title),el('span',{class:'count'},String(list.length)),el('span',{class:'tools-say'},k.say)),
+   list.length?list.map(it=>{const n=itemName(it),u=users(kind,n),line=kind==='credentials'?'••••':kind==='skills'?skillFacts(it):'';
+    return el('button',{type:'button',class:'ghost tool-line','data-fk':'row:'+kind+':'+n,'aria-label':n+', '+usedWords(u)+'. Change who gets it',onclick:()=>itemSheet(kind,n)},
+     el('span',{class:'grow tool-name'},el('strong',{class:kind==='credentials'?'mono':''},n,kind==='skills'?skillStatus(it):null),line?el('span',{class:'meta'},line):null),el('span',{class:'tool-used'},usedChips(u)),uiIcon('chevron-right'))})
+   :el('div',{class:'card-row'},el('span',{class:'grow muted'},'No '+k.many+' yet.'),el('button',{type:'button',class:'outline',onclick:()=>addDialog(kind)},'Add '+k.one)),
+   gs.length?el('div',{class:'tool-every'},gs.map(g=>el('label',{class:'tool-switch'},sw(everyOn(g,kind),everyWords(g,kind),on=>setEvery(g,kind,on),'every:'+kind+':'+g.id),everyWords(g,kind)))):null)}
+ function draw(){const fk=document.activeElement?.closest?.('#app')?document.activeElement.dataset?.fk:null,y=window.scrollY;
+  const none=!TOOL_KIND_IDS.some(k=>itemsOf(k).length),addBtn=()=>el('button',{type:'button',class:'primary','data-fk':'add',onclick:()=>addDialog()},uiIcon('plus'),'Add a tool');
+  show(el('header',{class:'page-heading tools-head'},el('div',{},el('h1',{tabindex:'-1'},'Shared tools'),el('p',{class:'muted'},summaryLine())),none?null:addBtn()),
+   el('section',{class:'stack','aria-labelledby':'tools-for'},el('div',{class:'tools-sec'},el('h2',{id:'tools-for'},'For your workspaces'),el('p',{class:'muted'},'Add a tool once, then pick who gets it.')),
+    none?el('section',{class:'card'},empty('Nothing shared yet','Add a secret, connection or skill and choose who gets it.',addBtn())):TOOL_KIND_IDS.map(kindCard)),
+   el('section',{class:'stack','aria-labelledby':'tools-services'},el('div',{class:'tools-sec'},el('h2',{id:'tools-services'},'Voice typing and meeting transcripts'),el('p',{class:'muted'},'For the phone app, and for orch Companion in the workspaces you pick.')),
+    el('div',{class:'stack'},serviceCard('voice'),serviceCard('meet'))));
+  if(fk){window.scrollTo(0,y);app.querySelector('[data-fk="'+CSS.escape(fk)+'"]')?.focus({preventScroll:true})}}
+ draw();
 }
 async function webhooks(v){
  const hooks=await all('/webhooks');if(v!==epoch)return;const filter=workspaceSelect(),list=panel('Webhooks'),rows=el('div');list.append(rows);
@@ -566,6 +677,8 @@ function qr(svg){
 // PCX-02: 'set up' is not 'online'. Before pairing: waiting; paired: Online, or Set up · Not online (Last seen only with a time).
 // ORCH-2820: the orch version a workspace or the phone app last said it runs; a browser sign-in sends none
 function versionLine(x){return x.kind==='browser'?null:sub('Version: '+(x.orch_version||'not known yet'))}
+// ORCH-3183: the workspace still sends the person's phones on the old path, so their chats with it stay old
+function outdatedLine(x){return x.phone_outdated?el('div',{class:'sub'},el('span',{class:'chip warning'},'Needs an update'),' Its chats on the phones are not up to date. Run orch update in this workspace.'):null}
 function phoneState(p){if(p.paired===false)return p.kind==='browser'?'Waiting for its first sign-in':'Waiting for its first scan';if(p.online)return 'Online';return 'Set up · Not online'+(p.last_seen?' · Last seen '+ago(p.last_seen):'')}
 // ORCH-2798: last contact and days left before the relay removes a silent phone or unlinks a silent workspace.
 function daysWord(n){return n===1?'1 day':n+' days'}
@@ -699,7 +812,7 @@ function workspaceSheet(w){let d;const gsel=groupOptions(el('select',{name:'grou
  const connections=el('div',{},networkRules.filter(r=>(r.from===w.id||r.to===w.id)&&permissionLabel(r)).map(r=>button(name(r.from)+' → '+name(r.to),async()=>{await orch.close(d);edgeSheet(r.from,r.to)},'ghost connection-row')));
  for(const p of phoneList.filter(p=>(p.workspaces||[]).includes(w.id)))connections.append(button(p.name+' → '+w.name,async()=>{await orch.close(d);phoneSheet(p)},'ghost connection-row'));
  if(!connections.childElementCount)connections.append(sub('No workspace connections'));
- d=sheet(w.name,status(w),versionLine(w),idleLine(w,'Unlinked'),sub(Number(w.unread)?Number(w.unread)+(Number(w.unread)===1?' message waiting':' messages waiting'):'No messages waiting'),el('h3',{},'Connections'),connections,edit,el('div',{class:'danger-zone'},button('Replace access key',async()=>{if(!await confirmDialog('Replace the access key?','The current key for '+w.name+' stops working and you must reconnect it.','Replace access key'))return;const r=await api('/workspaces/'+enc(w.id)+'/token','POST');await orch.close(d);promptResult(r,'New access key')}),button('Remove workspace',async()=>{let n;try{n=(await api('/workspaces/'+enc(w.id)+'/removal')||{}).removes||{}}catch(e){showError(null,e);return}if(!await confirmDialog('Remove “'+w.name+'”?',removeText(n),'Remove workspace'))return;await api('/workspaces/'+enc(w.id),'DELETE');await orch.close(d);toast(w.name+' removed');await route();focusMain()},'danger')));
+ d=sheet(w.name,status(w),versionLine(w),outdatedLine(w),idleLine(w,'Unlinked'),sub(Number(w.unread)?Number(w.unread)+(Number(w.unread)===1?' message waiting':' messages waiting'):'No messages waiting'),el('h3',{},'Connections'),connections,edit,el('div',{class:'danger-zone'},button('Replace access key',async()=>{if(!await confirmDialog('Replace the access key?','The current key for '+w.name+' stops working and you must reconnect it.','Replace access key'))return;const r=await api('/workspaces/'+enc(w.id)+'/token','POST');await orch.close(d);promptResult(r,'New access key')}),button('Remove workspace',async()=>{let n;try{n=(await api('/workspaces/'+enc(w.id)+'/removal')||{}).removes||{}}catch(e){showError(null,e);return}if(!await confirmDialog('Remove “'+w.name+'”?',removeText(n),'Remove workspace'))return;await api('/workspaces/'+enc(w.id),'DELETE');await orch.close(d);toast(w.name+' removed');await route();focusMain()},'danger')));
 }
 function networkStatus(w){return w.unlinked_at?'Unlinked':w.idle_warning?'Unlinked in '+daysWord(w.days_left)+' without contact':w.online?'Online':w.last_seen?'Last seen '+ago(w.last_seen):'Not connected yet'}
 

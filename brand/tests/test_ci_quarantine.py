@@ -47,7 +47,9 @@ def test_ci_calls_the_clock_suites_again_and_the_final_check_waits_for_them():
 
 def test_quarantine_runs_nightly_on_release_branches_and_by_hand_never_on_a_pull_request():
     on = QUARANTINE.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
-    assert re.search(r"^  schedule:\n    - cron: ", on, re.MULTILINE)
+    # nightly: no cron since ORCH-3132 (GitHub fired it 7-9 h late); an orch repeat runs it with nightly=true
+    assert "schedule:" not in on and re.search(r"^      nightly:\n", on, re.MULTILINE)
+    assert "run-name: ${{ inputs.nightly && 'quarantine (nightly)' || github.workflow }}" in QUARANTINE
     assert 'branches: ["release/**"]' in on
     assert "workflow_dispatch:" in on
     assert "pull_request" not in on and "merge_group" not in on

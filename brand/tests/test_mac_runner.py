@@ -961,7 +961,11 @@ def test_a_manual_run_on_the_mac_runs_every_mac_job(job):
     lines = (WF / "ci.yml").read_text().splitlines()
     i = lines.index(f"  {job}:")
     cond = next(line for line in lines[i + 1:i + 12] if line.strip().startswith("if:"))
-    assert "(github.event_name == 'workflow_dispatch' && needs.route.outputs.where == 'mac')" in cond
+    # the nightly (inputs.nightly, ORCH-3132) is no such trial run: it runs only what the schedule ran
+    assert (
+        "(github.event_name == 'workflow_dispatch' && needs.route.outputs.where == 'mac')" in cond
+        or "(github.event_name == 'workflow_dispatch' && !inputs.nightly && needs.route.outputs.where == 'mac')" in cond
+    )
 
 
 def test_dashboard_pictures_stay_pull_request_only():

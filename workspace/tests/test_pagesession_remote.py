@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import addons, pagesession
+from orch import addons, pagelaunch, pagesession
 from orch import home as home_mod
 
 REPO = Path(__file__).resolve().parents[2]
@@ -62,9 +62,17 @@ def test_the_session_is_kept_across_a_restart_and_a_used_link_ends_it(tws):
     from orch import pagelaunch
 
     tok = pagelaunch.write_launch_token(tws, "dashboard")
-    assert b.launch(tok) == b.cookie
+    cookie = b.launch(tok)  # ORCH-3032: its own session record, not the server's shared one
+    assert cookie and cookie != b.cookie
+    secret = b.secret_for(cookie)
+    person = {"Cookie": f"orch_page_dashboard_8420={cookie}", pagesession.PAGE_HEADER: secret}
+    assert b.authed(person, 8420)
+    d0 = pagesession.PageSession(tws, "dashboard", 8420)  # a restart keeps the record
+    assert d0.authed(person, 8420)
     assert b.launch(tok) is None and b.revoked  # the link used twice: the session ends, and stays ended
+    assert not b.authed(person, 8420)
     d = pagesession.PageSession(tws, "dashboard", 8420)
+    assert not d.authed(person, 8420)
     assert (d.cookie, d.secret) == (b.cookie, b.secret) != (a.cookie, a.secret)
 
 
@@ -138,3 +146,20 @@ def test_no_same_computer_limit_is_left_in_the_product():
             text = f.read_text(errors="replace")
             bad += [f"{f.relative_to(REPO)}: {p.pattern}" for p in FORBIDDEN if p.search(text)]
     assert bad == [], bad
+
+
+def test_rotate_ends_the_shared_session_and_keeps_the_new_one(tws):
+    """ORCH-3220: Sign out everywhere rotates the shared pair; a restart never brings the old one back."""
+    a = pagesession.PageSession(tws, "dashboard", 8420)
+    a.active = True
+    old = (a.cookie, a.secret)
+    assert pagelaunch.write_resume_cookie(tws, "dashboard", *old)  # an update restart armed with the old pair
+    a.rotate()
+    assert pagelaunch.take_resume_session(tws, "dashboard") is None
+    assert a.cookie != old[0] and a.secret != old[1]
+    assert not a.cookie_ok({"Cookie": f"{a.cookie_name(8420)}={old[0]}"}, 8420)
+    assert pagesession.load_kept_session(tws, "dashboard", 8420) == (a.cookie, a.secret)
+    w = pagesession.PageSession(tws, "dashboard", 8420)
+    w.active = False  # a watch-only server never changes the kept session
+    w.rotate()
+    assert pagesession.load_kept_session(tws, "dashboard", 8420) == (a.cookie, a.secret)

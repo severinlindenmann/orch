@@ -1216,7 +1216,7 @@ _OWNER = {
     **dict.fromkeys(("init", "work-check", "tokens", "changes", "triage", "update"), "_leading_parsers"),
     "ticket": "_ticket_parsers",
     **dict.fromkeys(("wait", "check", "log", "ask", "answer", "ref", "ext"), "_remaining_parsers"),
-    **dict.fromkeys(("start", "stop", "restart", "status", "pause", "resume", "copy"), "cli_status"),
+    **dict.fromkeys(("start", "stop", "restart", "status", "pause", "resume", "copy", "login"), "cli_status"),
     "addon": "cli_addons",
     "diag": "cli_diag",
     "report": "cli_report",
@@ -2055,8 +2055,14 @@ def run(args: argparse.Namespace) -> None:
                 from_ticket=_asking_ticket(root),
             )
         lone = False
+        pic_warn: list[str] = []
         if card:
-            pass
+            # ORCH-3205: a picture the phone will not get is said now, while the helper can still fix it
+            with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+                from orch import phone_view
+
+                if isinstance(q.get("card"), dict):
+                    pic_warn = phone_view.card_phone_problems(root, t["id"], q["card"], q.get("shown") or {})
         elif args.phone:
             lone = relay.no_phone(root, check=True)  # ORCH-2550: before the send, so its log says the same
             cli_clients.send_phone_question(root, t["id"], q, args.preview, args.scope)
@@ -2075,6 +2081,7 @@ def run(args: argparse.Namespace) -> None:
             f"Asked {q['id']}" + (f" on {q['check']}" if q.get("check") else "") + f", waiting. {t['title']} "
             "is now waiting for an answer."
             + ("\n" + relay.NO_PHONE.format("question") if lone else "")
+            + "".join("\nWarning: " + w for w in pic_warn[:20])
             + (
                 "\nHint: the question holds an orch command. A person copies or runs it in one click on "
                 'a run card: orch ask <id> "<question>" --run "<command>" (then take this one back).'

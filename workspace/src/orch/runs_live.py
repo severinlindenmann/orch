@@ -43,7 +43,7 @@ from pathlib import Path
 
 from orch import adapters, brake, diag, history, holders, modelpick, people, procs, runhooks, runs, tickets
 from orch.errors import Refused
-from orch.launchenv import TMUX_DIRS  # where a person's tmux sits (Homebrew on a Mac, /usr/local)
+from orch.launchenv import TMUX_DIRS, person_dirs  # where a person's tmux sits (Homebrew, /usr/local)
 
 CROWDED_AT = 4  # with no limit set: this many open sessions make idle ones on finished tickets close early
 IDLE_SECONDS = 60 * 60
@@ -96,7 +96,7 @@ def tmux_bin() -> str | None:
         return found
     if os.name == "nt":
         return BUILTIN if builtin_host() else None
-    for d in TMUX_DIRS:
+    for d in person_dirs(TMUX_DIRS):
         cand = os.path.join(d, "tmux")
         if os.path.isfile(cand) and os.access(cand, os.X_OK):
             return cand
@@ -157,7 +157,7 @@ def install_tmux() -> bool:
     if os.name == "nt" or tmux_bin():
         return True
     brew = shutil.which("brew") or next(
-        (p for d in BREW_DIRS if os.access(p := os.path.join(d, "brew"), os.X_OK)), None
+        (p for d in person_dirs(BREW_DIRS) if os.access(p := os.path.join(d, "brew"), os.X_OK)), None
     )
     root_user = hasattr(os, "geteuid") and os.geteuid() == 0
     admin = [] if root_user else ["sudo", "-n"] if shutil.which("sudo") else None

@@ -2,7 +2,7 @@
 // The login screen with a token and the profile picker (ORCH-1035). A browser that is not signed in (behind the
 // gateway, on another computer) sees "Welcome, log in with your token" instead of an empty page. Someone without a
 // token is told whom to ask (the person who sent the address) and what for (a private sign-in link or a token); the
-// commands that make them (`orch dashboard open --print`, `orch dashboard token new`) come last, for that person
+// commands that make them (`orch login --status`, `orch dashboard token new`) come last, for that person
 // (ORCH-1851). A sign-in link that no longer works opens this screen too, with a notice. After the login it picks a profile ("Who is using orch?"):
 // that profile is who this browser acts as (kept on the server for this browser's session), and can be switched
 // from the "You:" menu. A sign-in link (`#launch=`) keeps working as before. Builders: UI.doorLogin, UI.profilePicker.
@@ -21,7 +21,7 @@
   }
 
   const COMMANDS = [
-    {command: 'orch dashboard open --print', text: 'makes a sign-in link (works once, for 10 minutes).'},
+    {command: 'orch login --status', text: 'says how people sign in here (a sign-in link comes from Settings > Sign-in).'},
     {command: 'orch dashboard token new', text: 'makes a token (works for 30 days).'},
   ];
 

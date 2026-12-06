@@ -14,8 +14,8 @@ the newest run of each workflow below and starts it by hand (`workflow_dispatch`
 - w2w-phone: the same for the phone walk nightly (ORCH-2869: GitHub dropped the 2 Dec one), named
   "w2w-phone (catch-up)".
 
-The schedules stay as they are (the cron is the first try); the e2e nightly has none, an orch repeat starts it as
-"e2e (nightly)" (ORCH-2792). Cancelled and skipped runs do not count. GitHub not
+The schedules stay as they are (the cron is the first try); the e2e, ci, quarantine and w2w-phone nightlies have
+none, an orch repeat starts them as "<workflow> (nightly)" (ORCH-2792, ORCH-3132), and a nightly run counts here. Cancelled and skipped runs do not count. GitHub not
 answering is never an error: it prints why and exits 0, so a develop push never goes red because of this.
 
 Usage: python3 scripts/ci_catch_up.py --repo <owner/name> [--dry-run]   (GH_TOKEN with actions: write)

@@ -246,6 +246,11 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   await pv.getByRole('button', { name: 'Try now' }).click();
   await pv.locator('#b-conn[data-conn=live]').waitFor();
   must(lives.length >= 3 && lives[0] === '' && lives[2] !== '', 'the stream came back with Last-Event-ID ' + lives[2]);
+  // ORCH-3183: a note in the workspace's own chat (no ticket, as `orch relay send <device>` sends it) shows its line in
+  // the list, as the phone's list does, without opening the chat
+  await wsV2(ws3, { to: 'person', chat: chatOf(ws3.id, 'general'), kind: 'message', subtype: 'note', summary: 'The backup finished.' });
+  await pv.locator('.b-row[data-open="' + ws3.id + '"]', { hasText: 'The backup finished.' }).waitFor();
+  must(true, 'a note in the workspace chat shows its line in the list');
   // live: the ticket's title (a state ticket) and a request card arrive without a reload
   await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, kind: 'state', subtype: 'ticket', state: { ticket_view: view('Second server test', 'active', 1, 3), rev: 1, at: nowZ() } });
   const rq1 = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'question', summary: 'Plan ready. Start work?', details: 'Switch over on Friday, 07:00.\nRoll back if a check fails.', request: { options: [{ id: 'start', label: 'Start work', recommended: true }, { id: 'change', label: 'Change the plan' }], respondents: ['human:owner'], question_id: 'q1' } });
@@ -296,6 +301,7 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   await kc.getByRole('button', { name: 'Allow once' }).waitFor();
   must(await kc.getByText('Run the switch-over test on Friday.').isVisible() && await kc.getByText('Spending money always asks you.').isVisible(), 'command card shows the full task and the money line');
   await kc.locator('.x-more > summary').click();
+  await kc.locator('.x-more-pop .btn').first().waitFor();
   const scopes = await kc.locator('.x-more-pop .btn').allInnerTexts();
   must(scopes.length === 2 && /in this chat$/.test(scopes[0]) && /anywhere in Orch Dev$/.test(scopes[1]), 'More… names each Always scope: ' + scopes.join(' | '));
   // Management is not on this browser's list: the relay's from_name still names who asks (ORCH-2854)

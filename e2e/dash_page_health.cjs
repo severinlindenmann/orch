@@ -80,7 +80,7 @@ function look({never, leak, phone, tapMin}) {
   const chrome = [...document.querySelectorAll('button, [role=tab], nav a, h1, h2, h3, label, th')].filter(shown).map(e => (e.innerText || '').trim()).filter(Boolean);
   for (const w of never) {
     const re = new RegExp('(^|[^A-Za-z])' + w.replace(/-/g, '\\-') + '([^A-Za-z]|$)');
-    const hit = chrome.find(t => re.test(t.replace(/\bSign in\b/g, '')));  // the page login keeps its words (docs/wording.md)
+    const hit = chrome.find(t => re.test(t.replace(/\bSign[ -]in\b/g, '')));  // the page login keeps its words, Sign-in tab too (docs/wording.md, ORCH-3032)
     if (hit) out.words.push(w + ' in "' + hit.slice(0, 60) + '"');
   }
   const re = new RegExp(leak);

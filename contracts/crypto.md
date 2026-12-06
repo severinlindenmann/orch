@@ -35,7 +35,11 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
   keeps it encrypted at rest (its admin could read it). The phone opens such a link in the app (`/f/<id>/blob`,
   decrypted on the phone) and keeps a key it got when a later snapshot brings the same link without it. After an
   update to all `phones` whose view names such a file, the workspace sends each paired phone a quiet copy (same
-  text, `update.kind: note`, never pushed, no chat line) with the keys in its view (owner q2, 30 Nov). App links
+  text, `update.kind: note`, never pushed, no chat line) with the keys in its view (owner q2, 30 Nov). Since the
+  relay fans out (ORCH-2833, message-standard.md §12), a workspace sends the one item to `person` instead: it
+  reaches only the person's own devices (subscriber events carry no body, §12.7), so its view carries the keys
+  and no quiet copies are sent; the relay keeps its `ticket_view` as the ticket's `state` snapshot (each rev,
+  encrypted at rest, its admin could read it). The owner kept this on 5 Dec (ORCH-3187 q1). App links
   stay without their view token (the outgoing secret scan refuses it).
 - The browser page fetches `/f/<id>/blob`, decrypts with WebCrypto (`importKey("raw")` + `decrypt({name: "AES-GCM", iv, additionalData, tagLength: 128})`), then offers the download.
 - Cap: 100 MB = 100 × 1024 × 1024 bytes of **file content** (env `PUBLISH_MAX_FILE_MB`, default 100). The server accepts blobs up to cap + 64 KiB + 36 bytes (header + overhead). One-shot GCM in memory is fine at this size.

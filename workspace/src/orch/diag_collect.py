@@ -381,24 +381,45 @@ def disk_data(root: Path, scope: dict, now: float) -> tuple[dict, list[str]]:
     }, []
 
 
+def _count(v) -> int:
+    return v if type(v) is int and v > 0 else 0
+
+
+# Drops that are the log keeping to its own budget (contracts/diag.md, "Budgets and drops"): a busy minute,
+# nothing is broken and a person can do nothing about it. Any other reason is a line the log could not write.
+BUDGET_DROPS = ("source_events", "source_bytes")
+
+
 def diag_data(root: Path, scope: dict, now: float) -> tuple[dict, list[str]]:
-    """What the debug log itself lost: this process's counters and the `diag.dropped` events of the last
-    day."""
-    dropped = recent = 0
-    last = None
+    """What the debug log itself left out: this process's counters and the `diag.dropped` events of the last
+    day. `dropped_*` count every drop, `lost_*` only the ones outside the log's own budget (ORCH-3152)."""
+    dropped = recent = lost = lost_recent = 0
+    last = last_lost = None
     hour_ago = _iso(now - 3600)
     for e in recent_events(root, now - 86400):
         if e.get("ev") == "diag.dropped":
-            n = int((e.get("kv") or {}).get("count") or 0)
+            kv = e.get("kv") or {}
+            n = _count(kv.get("count"))
+            n_lost = max(0, n - sum(_count(kv.get(f"n_{r}")) for r in BUDGET_DROPS))
+            at = e.get("at") or ""
             dropped += n
-            if str(e.get("at") or "")[:19] >= hour_ago[:19]:
+            lost += n_lost
+            if str(at)[:19] >= hour_ago[:19]:
                 recent += n
-            last = max(last or "", e.get("at") or "") or None
+                lost_recent += n_lost
+            last = max(last or "", at) or None
+            if n_lost:
+                last_lost = max(last_lost or "", at) or None
+    here = diag.dropped_count()
     return {
-        "dropped_in_this_process": diag.dropped_count(),
+        "dropped_in_this_process": here,
         "dropped_events_24h": dropped,
         "dropped_last_hour": recent,
         "last_dropped_at": last,
+        "lost_in_this_process": here - sum(diag.dropped_count(r) for r in BUDGET_DROPS),
+        "lost_events_24h": lost,
+        "lost_last_hour": lost_recent,
+        "last_lost_at": last_lost,
         "enabled": diag.enabled(root),
     }, []
 

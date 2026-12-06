@@ -394,11 +394,39 @@ def _addon_check(data, args) -> str:
     return f"fix what is listed, then run orch addon check {args.name} again"
 
 
+def _chat_sorted(data, args) -> str:
+    """ORCH-3058: open where the newest found item went; nothing found: widen the search."""
+    first = next((e for e in data or [] if isinstance(e, dict) and e.get("ticket")), None)
+    if first:
+        return f"open where it went: orch ticket show {first['ticket'].get('key') or first['ticket']['id']}"
+    if any(getattr(args, k, "") for k in ("words", "sender", "ticket", "source", "since")):
+        return "orch chat sorted  (everything, newest first)"
+    return "keep working: orch ticket list"
+
+
+def _chat_sort(data, args) -> str:
+    """ORCH-3059: after a guess pass, look at the guesses; while off, how a person turns it on."""
+    if isinstance(data, dict) and data.get("mode") == "off":
+        return "a person turns guessing on: orch config set workflow.sort suggest"
+    return "check the guesses: orch chat sorted"
+
+
+def _chat_put(data, args) -> str:
+    """ORCH-3061: after a put, look at the ticket it went on."""
+    key = data.get("key") if isinstance(data, dict) else None
+    return f"see it on the ticket: orch ticket show {key}" if key else "orch chat sorted"
+
+
 HINTS = {
+    "chat sorted": _chat_sorted,
+    "chat sort": _chat_sort,
+    "chat guess": "orch chat sorted",
+    "chat put": _chat_put,
     "init": _init,
     "update": _update,
     "start": "keep working; the dashboard link is above. orch ticket list",
     "stop": "orch ticket list",
+    "login": "keep working in the page; how others sign in: orch login --status",
     "restart": "keep working; the dashboard link is above. orch ticket list",
     "shot": "look at the pictures, then attach them: orch check done <id> <step> --file <picture>",
     "status": _status_cmd,

@@ -76,12 +76,23 @@ version_of() {
     as_service "$1" --version | sed -n 's/^'"$NAME"' \([0-9][0-9.]*\)\( .*\)\{0,1\}$/\1/p' | head -n 1
 }
 
+# The note for the admin page; fails (returns 1, prints nothing) when it cannot be written, e.g. a --check run by
+# a user who is not root: the folder belongs to root, and the daily look (run as root) writes it.
 note_state() {
-    mkdir -p "$STATE_DIR" && chmod 0755 "$STATE_DIR"
-    tmp=$(mktemp "$STATE_DIR/.$SVC.XXXXXX")
-    printf '{"service": "%s", "checked_at": %s, "latest": "%s"}\n' "$SVC" "$(date +%s)" "$1" > "$tmp"
-    chmod 0644 "$tmp"
-    mv -f "$tmp" "$STATE"
+    note=''
+    if mkdir -p "$STATE_DIR" 2>/dev/null && chmod 0755 "$STATE_DIR" 2>/dev/null \
+        && note=$(mktemp "$STATE_DIR/.$SVC.XXXXXX" 2>/dev/null) \
+        && printf '{"service": "%s", "checked_at": %s, "latest": "%s"}\n' "$SVC" "$(date +%s)" "$1" > "$note" \
+        && chmod 0644 "$note" && mv -f "$note" "$STATE"; then
+        return 0
+    fi
+    [ -z "$note" ] || rm -f "$note"
+    return 1
+}
+
+# Note the answer; only root's notes count (a user's --check just looks).
+note_or_say() {
+    note_state "$1" || [ "$ROOT" = 0 ] || say "Could not note the version in $STATE; the admin page catches up at the next daily look."
 }
 
 health() {
@@ -175,13 +186,13 @@ printf '%s\n' "$SHA" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$' \
     || fail "The versions file from GitHub is not as expected (checksum for $ARCH). Nothing was changed."
 
 if ! newer "$LATEST" "$CURRENT"; then
-    note_state "$LATEST"
+    note_or_say "$LATEST"
     say "$NAME $CURRENT is the newest version. Nothing to do."
     exit 0
 fi
 
 if [ "$CHECK" = 1 ]; then
-    note_state "$LATEST"
+    note_or_say "$LATEST"
     say "$NAME $CURRENT is installed; $LATEST is available. Install it with: $COMMAND"
     exit 0
 fi

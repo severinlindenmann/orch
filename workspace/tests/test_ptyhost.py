@@ -274,6 +274,28 @@ def test_a_persons_own_terminal_shows_the_session_types_into_it_and_leaves_with_
     assert "got:from the viewer" in term.screen("t_abc123")
 
 
+def test_many_clients_at_once_all_reach_the_host(term):
+    """Every call is a new connection: a page's polls, the test's own reads and a person's attach arrive at
+    the same moment. A queue of one (the listener's default) refused the rest at once on a Mac (ORCH-3225:
+    an attach that was refused ended the person's terminal before it showed anything)."""
+    term.start()
+    together, got = threading.Barrier(40), []
+
+    def one():
+        together.wait()
+        got.append(ptyhost._connect(term.sock))
+
+    threads = [threading.Thread(target=one) for _ in range(40)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(timeout=30)
+    for c in got:
+        if c is not None:
+            c.close()
+    assert len(got) == 40 and None not in got, f"{got.count(None)} of 40 connections were refused"
+
+
 def test_the_command_words_are_read_as_tmux_reads_them():
     assert ptyhost.split_commands(["a", "-t", "x", ";", "b", "c;", "d\\;"]) == [
         ["a", "-t", "x"],
@@ -353,7 +375,7 @@ class _SlowPage:
     """A watcher's connection whose %exit goes out only when the test lets it (a busy machine)."""
 
     def __init__(self, events):
-        self.events, self.go = events, threading.Event()
+        self.events, self.go, self.done = events, threading.Event(), threading.Event()
 
     def send_bytes(self, data):
         if data == b"o%exit\n":
@@ -382,7 +404,14 @@ def _host_with_a_watched_session(monkeypatch, events):
     s = ptyhost.Session(host, "t_abc123", 0, Pty(), 80, 24)
     host.sessions[s.name] = s
     page = _SlowPage(events)
-    s.watchers.append(ptyhost.Watcher(page, control=True, on_sent=host._leave_if_empty))
+
+    def on_sent():  # the watcher's own thread: the test waits for it, else it calls the real os._exit later
+        try:
+            host._leave_if_empty()
+        finally:
+            page.done.set()
+
+    s.watchers.append(ptyhost.Watcher(page, control=True, on_sent=on_sent))
     return host, s, page, timers
 
 
@@ -394,7 +423,10 @@ def _until(cond, wait=10.0):
 
 
 def _end_timers(page, timers):
+    """Let the watcher's thread finish and stop the host's later looks while os._exit is still the fake one: a
+    look that runs after the test ends the test worker itself (seen on a Windows runner, ORCH-3247)."""
     page.go.set()
+    assert page.done.wait(30)
     for t in timers:
         t.cancel()
         t.join()

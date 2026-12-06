@@ -1997,6 +1997,12 @@ def stack(root: Path) -> list[dict]:
                             else {}
                         ),
                         **({"left_from": q["left_from"]} if isinstance(q.get("left_from"), str) else {}),
+                        # ORCH-3205: pictures of the card the phone did not get (the phone secret check)
+                        **(
+                            {"phone_missing": q["phone_missing"]}
+                            if isinstance(q.get("phone_missing"), int) and q["phone_missing"] > 0
+                            else {}
+                        ),
                         **run_last(t, q, card, root),
                     }
                 )

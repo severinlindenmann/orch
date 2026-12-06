@@ -703,11 +703,13 @@ def test_ref_file_headers_and_foreign_origin(ws, server):
     assert _get(server, path, {"Origin": "https://foreign.example"})[0] == 403
 
 
-def test_events_change_within_one_second_and_initial_event(ws, server):
+def test_events_send_the_first_rev_and_one_after_a_change(ws, server):
     import http.client
-    import time
 
-    c = http.client.HTTPConnection("127.0.0.1", int(server.rsplit(":", 1)[1]), timeout=1)
+    # The read waits for the real event, up to 15 s (the ping interval). The change goes through the state
+    # cache: the page is told when the new copy is built, which took over a second on a busy CI machine
+    # (ORCH-3225). How fast that is, is the perf check's job (R8.3: never an absolute number in a test).
+    c = http.client.HTTPConnection("127.0.0.1", int(server.rsplit(":", 1)[1]), timeout=15)
     c.request("GET", "/api/events")
     r = c.getresponse()
     try:
@@ -718,11 +720,9 @@ def test_events_change_within_one_second_and_initial_event(ws, server):
         first = r.readline()
         assert first.startswith(b"data: ")
         assert r.readline() == b"\n"
-        start = time.monotonic()
         (ws / ".orch/tickets/t_new00001.json").write_text("{}")
         assert r.readline() == b"event: rev\n"
         assert r.readline() != first
-        assert time.monotonic() - start < 1
     finally:
         r.close()
         c.close()
@@ -785,6 +785,29 @@ def test_event_and_ref_routes_enforce_origin_and_host_without_a_listener(ws):
             handler._send = lambda *args, sent=sent, **kw: sent.append(args)
             handler.do_GET()
             assert sent[0][0] == expected
+
+
+def test_a_ticket_page_link_on_a_remote_address_without_sign_in_goes_to_the_sign_in(ws):
+    """ORCH-3164: a ticket page opened as a tab on another address has no sign-in cookie. It is sent to the
+    dashboard's own sign-in (which returns to the ticket), not left on a terminal hint. A frame keeps the 401."""
+    from orch_dashboard.server import Handler
+
+    path = "/view/t_8sp3ol/k/0e0fe39337575a47/artifacts/travel-budget/c.html"
+    for extra, code, where in [
+        ({"Sec-Fetch-Dest": "document"}, 302, "/#ticket/t_8sp3ol"),
+        ({"Accept": "text/html,*/*"}, 302, "/#ticket/t_8sp3ol"),
+        ({"Sec-Fetch-Dest": "iframe"}, 401, None),
+        ({}, 401, None),
+    ]:
+        handler = object.__new__(Handler)
+        handler.path, handler.root = path, ws
+        handler.headers = {"Host": "ws-personal.internal.example.io", **extra}
+        sent = []
+        handler._send = lambda *args, sent=sent, **kw: sent.append(args)
+        handler.do_GET()
+        assert sent[0][0] == code
+        if where:
+            assert sent[0][3]["Location"] == where
 
 
 def test_event_handler_flushes_initial_and_changed_revision_without_a_listener(ws):

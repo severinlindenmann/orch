@@ -24,7 +24,7 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
-from orch import agentsdata, config
+from orch import agentsdata, config, launchenv
 from orch.errors import Refused
 from orch.session_ids import SESSION_ID_RE, valid_session_id
 
@@ -42,7 +42,7 @@ def argv_errors(doc: Mapping) -> list[str]:
     or --flag={session} (same rules as contracts/validate.py)."""
     out = []
     for name, a in (doc.get("adapters") or {}).items():
-        for mode in ("oneshot", "live"):
+        for mode in ("oneshot", "live", "answer"):
             for key, argv in (a.get(mode) or {}).items():
                 if not isinstance(argv, list):
                     continue
@@ -221,6 +221,21 @@ def render(name: str, kind: str, mode: str, v: Mapping, root: Path | None = None
     return out
 
 
+def answer_argv(name: str, prompt: str, root: Path | None = None) -> tuple[list[str], str] | None:
+    """(argv, result format) for one tool-free answer on the tool's small model (adapter `answer`), or None
+    when this tool gives no such answer. The program is found like a helper's (find_binary)."""
+    a = load(name, root)
+    sect = a.get("answer")
+    if not sect:
+        return None
+    model = tool_model(a, sect["model"]) or sect["model"]
+    argv = [prompt if i == "{prompt}" else i.replace("{model}", model) for i in sect["fresh"]]
+    exe = find_binary(argv[0])
+    if exe is None:
+        return None
+    return [exe, *argv[1:]], sect["result"]
+
+
 def tool_model(a: Mapping, model: str | None) -> str | None:
     """The tool's own name for orch's model (adapter `model_names`; without it orch's name as is). None when
     no model is asked for, or the tool has no such model: it then keeps its own default."""
@@ -228,6 +243,9 @@ def tool_model(a: Mapping, model: str | None) -> str | None:
         return None
     names = a.get("model_names")
     return str(model) if names is None else names.get(str(model))
+
+
+TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")  # where Homebrew or a system-wide npm puts an agent tool
 
 
 def find_binary(binary: str | None) -> str | None:
@@ -245,7 +263,7 @@ def find_binary(binary: str | None) -> str | None:
     with contextlib.suppress(OSError):
         folders += [d / "bin" for d in sorted(nvm.iterdir(), reverse=True) if d.is_dir()]
     if os.name != "nt":
-        folders += [Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+        folders += [Path(d) for d in launchenv.person_dirs(TOOL_DIRS)]
     for d in folders:
         cand = d / binary
         if cand.is_file() and os.access(cand, os.X_OK):

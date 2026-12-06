@@ -4,6 +4,7 @@ is one list. A finding names a kind and a line, never the matched text."""
 
 from __future__ import annotations
 
+import bisect
 import re
 import sys
 import unicodedata
@@ -183,6 +184,105 @@ def is_code(name: str | None) -> bool:
     return bool(name) and Path(str(name)).suffix.lower() in CODE_SUFFIXES
 
 
+# ORCH-3206: a web page holds program code in its script tags. `if (e.key === 'Escape') close()` passes in
+# app.js but was refused inside a <script> of index.html, read as text. In a page (MARKUP_SUFFIXES) the text
+# between an inline <script> (no src, a JavaScript type or none) and its </script> is read as a code file
+# is; everything else of the page (attributes, comments, JSON and template scripts) keeps the text rule.
+# Only a closed script counts: a window that cuts one keeps the text rule there (fail closed).
+MARKUP_SUFFIXES = frozenset(".html .htm .xhtml".split())
+_SCRIPT_OPEN = re.compile(r"<script\b((?:[^>\"']|\"[^\"]*+\"|'[^']*+')*+)>", re.I)
+_SCRIPT_CLOSE = re.compile(r"</script(?=[\s/>])[^>]*+>", re.I)  # as a browser closes it: `</script x>` too
+# what is no script element even with `<script` in it: a comment, the text of a raw text element, a CDATA
+_NOT_SCRIPT = re.compile(
+    r"<!--.*?(?:-->|\Z)|<!\[CDATA\[.*?(?:\]\]>|\Z)"
+    r"|<(textarea|title|xmp|noscript|style|iframe|noembed|noframes|plaintext)\b.*?(?:</\1\s*+>|\Z)",
+    re.I | re.S,
+)
+# one attribute of a tag: a name, then maybe `=` and a value (quoted or bare); or a lone `/`
+_ATTR = re.compile(r"""\s*+(?:([^\s"'>/=]++)(?:\s*+=\s*+(?:"([^"]*+)"|'([^']*+)'|([^\s"'=<>`]++)))?+|/)""")
+_JS_TYPES = frozenset(
+    "text/javascript application/javascript application/x-javascript text/ecmascript application/ecmascript"
+    " module text/jsx text/babel".split()
+)
+
+
+def is_markup(name: str | None) -> bool:
+    """Is a file, by its name, a web page whose script tags hold program code (MARKUP_SUFFIXES)?"""
+    return bool(name) and Path(str(name)).suffix.lower() in MARKUP_SUFFIXES
+
+
+def _js_script(attrs: str) -> bool:
+    """Do a script tag's attributes say its text is JavaScript run by the page (inline, no src)?"""
+    seen: dict[str, str] = {}
+    pos = 0
+    while pos < len(attrs.rstrip()):
+        m = _ATTR.match(attrs, pos)
+        if m is None or m.end() == pos:
+            return False  # attributes a browser may read otherwise: the text rule stays (fail closed)
+        pos = m.end()
+        if m.group(1) is None:
+            continue
+        attr = m.group(1).lower()
+        if attr in seen and attr in ("src", "type"):
+            return False  # a second src or type: ambiguous
+        seen[attr] = next((g for g in m.groups()[1:] if g is not None), "")
+    if "src" in seen:
+        return False
+    kind = seen.get("type", "").strip().lower()
+    return not kind or kind.split(";", 1)[0].strip() in _JS_TYPES
+
+
+def script_parts(lines: list[str]) -> dict[int, list[tuple[str, bool]]]:
+    """For each line (from 1) that holds text of an inline JavaScript <script> of a web page: its pieces in
+    order, (text, is_code). A line wholly inside a script is one code piece; a line with a tag on it is cut at
+    the tag, the tag itself and what is outside the script stay text pieces. A `<script` in a comment, a
+    CDATA, the text of a raw text element (textarea, title, style, ...) or inside another tag starts none."""
+    text = "\n".join(lines)
+    starts = [0]
+    for ln in lines:
+        starts.append(starts[-1] + len(ln) + 1)
+    spans: list[tuple[int, int]] = []  # [start, end) of script code in text
+    skip = [(m.start(), m.end()) for m in _NOT_SCRIPT.finditer(text)]  # comments, <textarea> text, ...
+    pos = 0
+    while (m := _SCRIPT_OPEN.search(text, pos)) is not None:
+        inside = next((e for a, e in skip if a <= m.start() < e), None)
+        if inside is not None:  # `<!-- <script>`: no script, the text rule stays
+            pos = inside
+            continue
+        tag = text.rfind("<", 0, m.start())
+        if tag >= 0 and text.rfind(">", 0, m.start()) < tag:  # inside another tag: `title="<script>"`
+            pos = m.end()
+            continue
+        close = _SCRIPT_CLOSE.search(text, m.end())
+        if close is None:
+            break  # an unclosed script (a cut window): the rest keeps the text rule
+        if _js_script(m.group(1)):
+            spans.append((m.end(), close.start()))
+        pos = close.end()
+    parts: dict[int, list[tuple[str, bool]]] = {}
+    for a, b in spans:
+        first = bisect.bisect_right(starts, a) - 1
+        last = bisect.bisect_right(starts, max(b - 1, a)) - 1
+        for i in range(first, min(last, len(lines) - 1) + 1):
+            ls, le = starts[i], starts[i] + len(lines[i])
+            ca, cb = max(a, ls), min(b, le)
+            if ca >= cb:
+                continue
+            parts.setdefault(i + 1, []).append((ca - ls, cb - ls))
+    out: dict[int, list[tuple[str, bool]]] = {}
+    for n, cuts in parts.items():
+        raw, pieces, at = lines[n - 1], [], 0
+        for ca, cb in cuts:
+            if ca > at:
+                pieces.append((raw[at:ca], False))
+            pieces.append((raw[ca:cb], True))
+            at = cb
+        if at < len(raw):
+            pieces.append((raw[at:], False))
+        out[n] = [(t, c) for t, c in pieces if t.strip()]
+    return out
+
+
 def _looks_secret(word: str) -> bool:
     """A bare word that is a value, not a name: letters and digits mixed, and long (12+ with digits in two
     places or more, as random keys have; or 32+)."""
@@ -331,7 +431,49 @@ def _marked_value(raw: str, inner: str, password: bool = False) -> bool:
             _looks_secret(p) or (_piece_value(p) and (password or not _NUMBERED_NAME.fullmatch(p)))
             for p in pieces
         )
-    return password or any(_piece_value(p) for p in pieces)  # after a password word only code shapes pass
+    # after a password word only code shapes pass; after another label the pieces must read like names
+    return password or any(_piece_value(p) for p in pieces) or not _reads_as_code(inner)
+
+
+_NAME_RUN = re.compile(r"[A-Za-z0-9_]++")
+_NAME_DIGITS = re.compile(r"(?<=[A-Za-z])\d{1,3}+")
+# getElementById, innerHTML: a capital with one small letter after it only as a short word names are made of
+_CAMEL_NAME = re.compile(
+    r"[a-z]*+(?:[A-Z]{1,5}[a-z]{2,}+|(?:Id|By|To|Of|In|On|At|Is|As|Or|If|No|Up|Do|Go|Db|Ui|Io|Os|Fn|Ms)(?![a-z]))*+"
+    r"[A-Z]{0,5}+"
+)
+_ACRONYM = re.compile(r"[A-Z]{2,}+")
+
+
+def _name_part(part: str) -> bool:
+    """One part of a name between underscores: a short number, a word of the program (utf8, sha256sum) or a
+    camelCase word with at most two short numbers inside (getElementById, Uint8Array, keyB64, v2beta1)."""
+    if part.isdigit():
+        return len(part) <= 5
+    if part.lower().startswith(tuple(_DIGIT_WORDS)):
+        return True
+    letters, groups = _NAME_DIGITS.subn("", part)
+    return groups <= 2 and letters.isalpha() and _CAMEL_NAME.fullmatch(letters) is not None
+
+
+def _reads_as_code(inner: str) -> bool:
+    """Do the pieces of a word with a bracket or quote inside read like program code: every run of letters
+    and digits a name (`fetch(url,`, `Map<String,`, `f"{prefix}-{id}`), and small letters in the majority
+    (ORCH-2564)? A random key or token does not: its runs start with a digit, mix digits in everywhere or
+    change case at random (`api_key: <17 random characters, a brace inside> works on staging now` passed
+    after a label that is no password word, when no piece between the marks was 6+ long and mixed)."""
+    runs = _NAME_RUN.findall(inner)
+    if not all(_name_part(p) for r in runs for p in r.split("_") if p):
+        return False
+    alnum = "".join(runs).replace("_", "")
+    if len(alnum) >= 10 and (
+        sum(c.isdigit() for c in alnum) * 10 > len(alnum) * 3 or len(re.findall(r"\d++", alnum)) >= 3
+    ):
+        return False  # digits all over the word (`<5 hex>(<5 hex>`): a name has a number or two
+    if any(len(_ACRONYM.findall(r)) >= 2 for r in runs if not r.isupper()):
+        return False  # two runs of capitals in one mixed-case name: random letters
+    mixed = "".join(c for r in runs if not (r.islower() or r.isupper()) for c in r if c.isalpha())
+    return len(mixed) < 8 or sum(c.isupper() for c in mixed) * 20 <= len(mixed) * 9
 
 
 _RARE_MARKS = frozenset("#%^~|\\@!*?$&+=;`")  # symbols a generated password has and a name or path does not
@@ -486,6 +628,21 @@ def _call_end(v: str) -> int:
     return -1
 
 
+_COMPARED_WORD = re.compile(r"=++\s*+([\"'])([A-Za-z][A-Za-z _-]{0,39}+)\1")
+
+
+def _quoted_word_compare(t: str, start: int, before: str, fenced: bool) -> bool:
+    """Is the value at t[start:] a comparison (`== 'Escape'`, `=== "Enter"`) with a literal of plain letters,
+    inside quoted code: a fenced block, or one inline code span (a backtick before the name, none between it
+    and the literal, one after the literal)? ORCH-3206."""
+    m = _COMPARED_WORD.match(t, start)
+    if m is None:
+        return False
+    if fenced:
+        return True
+    return before.count("`") % 2 == 1 and "`" not in t[start : m.end()] and "`" in t[m.end() :]
+
+
 def _quoted_code(before: str, value: str) -> bool:
     """Is the value of a secret name in a text a piece of quoted program code: a parameter of a named
     function, a type, or a call with nothing but code after it (see _FN_HEAD)?"""
@@ -542,6 +699,11 @@ def code_fence_lines(lines: list[str]) -> set[int]:
     return inside
 
 
+_REF_CHAIN = re.compile(r"(?:(?:" + _REF.pattern + r")[-_/.:@]?+){2,}+")
+# a quote, then a word right after it ('s is not one)
+_GLUED = re.compile(r"[\"'`](?!s(?![A-Za-z0-9]))[A-Za-z0-9]")
+
+
 def _quoted(v: str) -> tuple[str, str] | None:
     """(content, after) of a value that starts with a quoted text, else None."""
     m = _QUOTED.match(v)
@@ -573,6 +735,10 @@ def _names_a_value(v: str) -> bool:
             return True
         default = (r.group(3) or "").strip()
         return _test_default(default) or not _value_shape(default)
+    if _REF_CHAIN.fullmatch(v) is not None:
+        # only references with a mark between them and no letter or digit of its own: "{prefix}-{id}",
+        # ${HOST}:${PORT} (ORCH-3140); each one is judged as it would be alone (<s3cr3t99>, ${X:-hunter2})
+        return all(_names_a_value(m.group(0)) for m in _REF.finditer(v))
     if (h := _HEADER_LABEL.match(v)) is not None:  # "Authorization: Bearer $API_TOKEN" in a string
         return _names_a_value(v[h.end() :])
     if (a := _AUTH_SCHEME.match(v)) is not None:  # "Bearer ", "Bearer ${API_TOKEN}", Reader <token>
@@ -599,6 +765,8 @@ def _value_shape(value: str) -> bool:
     if _NESTED_KEY.match(v):
         return False
     r = _REF.match(v)
+    if r is not None and _GLUED.match(v, r.end()) is not None:
+        r = None  # $NAME'x9Kq..., <token>"x9Kq...: the quote does not end it, a word is joined (ORCH-3140)
     if r is not None and (r.end() == len(v) or v[r.end()].isspace() or v[r.end()] in ",;\"'`)"):
         return not _names_a_value(r.group(0))  # also the end of the string it is in: -H "X-Key: $API_KEY"
     if (a := _AUTH_SCHEME.match(v)) is not None and a.end() < len(v):
@@ -643,6 +811,12 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
             # "password=hunter2", "API_TOKEN='x'" are values (strong names); after other names
             # (`foreign_keys=ON`, `&sid=abc`) only a random-looking piece counts, as before
             return _random_piece(inner) or (_strong_name(name) and _secret_text(_unquoted(inner), name, test))
+        return _literal(t[start:], name=name, test=test, lenient=True)
+    if sep == "=" and t.startswith("=", start) and _quoted_word_compare(t, start, before, code == FENCED):
+        # `e.key === 'Escape'` quoted in a text or a ```js block: a comparison with a quoted literal, judged
+        # as a code file judges it (after a password or token name the literal counts, ORCH-2597; ORCH-3206).
+        # Only quoted code (backticks, a fenced block) and a literal of plain letters (a key or state name);
+        # prose, a bare word, or a literal with digits or other marks keeps the text rule.
         return _literal(t[start:], name=name, test=test, lenient=True)
     if before.endswith("${"):  # `: "${API_TOKEN:=changeme}"`: the name of a reference, judged as one
         return _value_shape(t[len(before) - 2 :])
@@ -843,6 +1017,33 @@ def _open_quote(before: str, sep: str) -> str | None:
     return None
 
 
+_JOINED = re.compile(r"\s*+\+\s*+(?=[\"'`])")  # `+` and the next literal: "" + "x"
+# pending, expired, missing: one plain lower-case word. 16 letters or five consonants in a row are no word a
+# program names a state with: an app password is 16 lower-case letters, a random run has no vowels to speak of
+_STATE_WORD = re.compile(r"(?![a-z]*[^aeiouy]{5})[a-z]{2,15}+")
+
+
+def _compared(value: str) -> list[str]:
+    """The literals a name is compared with: the first one of the expression, each one joined to it with `+`
+    (`== "" + "x"`, ORCH-2720: an empty first literal hid the rest), and the whole they make."""
+    m = _QUOTED.search(value)
+    if m is None:
+        return []
+    out = []
+    while m is not None:
+        out.append(m.group(2))
+        end = m.end() + (1 if value[m.end() : m.end() + 1] == m.group(1) else 0)
+        j = _JOINED.match(value, end)
+        m = _QUOTED.match(value, j.end()) if j is not None else None
+    return out if len(out) == 1 else [*out, "".join(out)]
+
+
+def _state_word(c: str, name: str) -> bool:
+    """A token compared with one plain lower-case word (`token === 'pending'`, `== "expired"`, ORCH-2720): a
+    state the program names, no token is one. After a password word it stays a value (`password == "x"`)."""
+    return not _password_name(name) and _STATE_WORD.fullmatch(c) is not None
+
+
 def _literal(
     value: str, typed: bool = True, *, name: str = "", test: bool = False, lenient: bool = False
 ) -> bool:
@@ -857,7 +1058,8 @@ def _literal(
         if value.lstrip().startswith("="):  # e.key === 'ArrowRight', authStep == 'code': a comparison
             # after a password or token name the compared literal is judged as an assigned one (ORCH-2597)
             return _strong_name(name) and any(
-                c.strip() and _secret_text(c, name, test) for c in _strings(value)[:1]
+                c.strip() and not _state_word(c, name) and _secret_text(c, name, test)
+                for c in _compared(value)
             )
     again = {"name": name, "test": test, "lenient": lenient}
     if typed and (m := _TYPED_VALUE.match(value)) is not None and _literal(value[m.end() :], False, **again):
@@ -954,6 +1156,7 @@ def find(
     code: bool = False,
     shape: bool = False,
     test: bool = False,
+    markup: bool = False,
 ) -> list[dict]:
     """[{kind, line}] (line from 1, one entry per kind and line), in text order. Pattern kinds first, then any
     other line the phone view's scrub would change (key=value, spaced values, flag values), then lines that
@@ -961,14 +1164,15 @@ def find(
     on line 1 (fail closed) when `strict`. With strict=False (sends: relay, publish) only that comparison is
     skipped, with a visible note (note_skipped); every other detector still runs and blocks. With labels=False
     the line scrub (key=value, spaced values, flag values) is skipped: only for the raw bytes of a picture
-    whose pixel runs were proven (pngpixels), which then get the full rules in their label_view (passes).
+    whose coded data was proven (picturedata), which then gets the full rules in its label_view (passes).
     With code=True (a file of program code in a file scan, is_code) a secret name counts only when its value
     is a literal (_literal). With shape=True (every file scan and every text saved or sent, ORCH-2511) a
     secret name counts only when its value has a value's shape (_value_shape). In a code file a doc comment
     line (doc_comment_lines) is documentation: only the token patterns and the stored-key check read it.
     With test=True (a test file, is_test) a password-named value of plain words with a test word in it is a
     test value (ORCH-2573). A web address whose password is a placeholder (`smtps://user:pass@host`) is none.
-    Every other detector is unchanged."""
+    With markup=True (a web page, is_markup) the text of an inline JavaScript <script> is read as code=True
+    reads it, the rest of the page as before (script_parts, ORCH-3206). Every other detector is unchanged."""
     from orch import phone_view
 
     found: dict[tuple[int, str], None] = {}
@@ -1010,8 +1214,15 @@ def find(
     # ORCH-2518: a doc comment of a code file describes the code (`/// Authorization: Bearer <token>`,
     # `/// --token <token>`): only the token patterns above and the stored-key check below read it
     flagged |= doc_comment_lines(lines) if code else set()
+    scripts = script_parts(lines) if markup and not code else {}
     for n, raw in enumerate(lines, 1):
-        if n not in flagged and line_hit(raw, FENCED if n in fenced else code):
+        if n in flagged:
+            continue
+        if n in scripts:  # a web page's script code is read as a code file's line (ORCH-3206)
+            hit = any(line_hit(piece, as_code) for piece, as_code in scripts[n])
+        else:
+            hit = line_hit(raw, FENCED if n in fenced else code)
+        if hit:
             found[(n, "secret-value")] = None
     # A label alone on its line, the value on the next one (#1532): read as one line, reported on the value's
     # line. Only a label-only line, so prose that ends in a label word and a colon is no label (#2543).
@@ -1022,12 +1233,19 @@ def find(
         if nxt and not nxt.startswith(("```", "~~~")) and _LABEL_LINE.fullmatch(raw) is not None:
             if line_hit(raw.rstrip() + " " + nxt):
                 found[(n + 1, "secret-value")] = None
-    if code:  # the value on the next line (ORCH-2499), read as one line, reported on the value's line
+    # the value on the next line (ORCH-2499), read as one line, reported on the value's line; in a web page
+    # the script code at the end of one line and at the start of the next (a tag may stand before or after it)
+    if code or scripts:
         for n, raw in enumerate(lines[:-1], 1):
             if (n, "secret-value") in found or (n + 1, "secret-value") in found or {n, n + 1} & flagged:
                 continue
-            d = _DANGLING.search(raw)
             nxt = lines[n].strip()
+            if not code:
+                here, there = scripts.get(n), scripts.get(n + 1)
+                if not (here and there and here[-1][1] and there[0][1]):
+                    continue
+                raw, nxt = here[-1][0], there[0][0].strip()
+            d = _DANGLING.search(raw)
             if d is not None and nxt and phone_view.secret_name(d.group(1)):
                 if _kv_shape(raw.rstrip().rstrip("\\") + " " + nxt, code=True, test=test):
                     found[(n + 1, "secret-value")] = None
@@ -1167,13 +1385,14 @@ def refuse_if_secret_in(
 
 
 def passes(data: bytes) -> list[tuple[bytes, bool]]:
-    """(bytes, labels) to scan for a file: the file with every rule; or, for a PNG whose compressed pixel runs
-    are proven (pngpixels: only Huffman-coded deflate data, which spells a short label by chance in about half
-    of all screenshots, #1022), its label_view with every rule and the whole file with the token patterns and
-    the stored-key check (labels=False). Any doubt about the picture: every byte, every rule."""
-    from orch import pngpixels
+    """(bytes, labels) to scan for a file: the file with every rule; or, for a picture whose coded data is
+    proven (picturedata: PNG, JPEG, GIF, WebP, HEIC/AVIF, found from the bytes; coded data spells a short
+    label by chance in many screenshots, #1022, ORCH-3210), its label_view with every rule and the whole file
+    with the token patterns and the stored-key check (labels=False). Any doubt about the picture: every byte,
+    every rule (for a PNG), or the rules for bytes that are not text (_scan_bytes)."""
+    from orch import picturedata
 
-    view = pngpixels.label_view(data) if data.startswith(pngpixels.MAGIC) else None
+    view = picturedata.label_view(data)
     return [(data, True)] if view is None else [(view, True), (data, False)]
 
 
@@ -1267,20 +1486,28 @@ def _text_lines(view: str) -> str:
     return "\n".join(out)
 
 
-def _scan_bytes(data: bytes, root: Path | None, strict: bool = False, code: bool = False) -> list[dict]:
+def _scan_bytes(
+    data: bytes, root: Path | None, strict: bool = False, code: bool = False, markup: bool = False
+) -> list[dict]:
     """The hits of the first window and reading that has any, lines counted from the file's start."""
     from orch import pngpixels
 
     step, overlap = MAX_BYTES, 65536
     assert step > 2 * overlap and (step - overlap) % 2 == 0  # windows advance, and keep their alignment
-    for blob, labels in passes(data):
-        text_only = labels and not blob.startswith(pngpixels.MAGIC) and not _is_utf8_text(blob)
+    scans = passes(data)
+    for blob, labels in scans:
+        picture = len(scans) > 1 or blob.startswith(pngpixels.MAGIC)  # a proven view: every rule
+        text_only = labels and not picture and not _is_utf8_text(blob)
         for start in range(0, max(len(blob), 1), step - overlap):
             for text in _views(blob[start : start + step]):
                 if text_only:
                     found = find(text, root, strict=strict, labels=False) or find(_text_lines(text))
                 else:
-                    found = find(text, root, strict=strict, labels=labels, code=code, shape=True)
+                    # a page's scripts only in the first window: a later one may start inside a comment
+                    first = markup and not start
+                    found = find(
+                        text, root, strict=strict, labels=labels, code=code, shape=True, markup=first
+                    )
                 if found:
                     line0 = blob.count(b"\n", 0, start)
                     return [{**f, "line": f["line"] + line0} for f in found]
@@ -1299,10 +1526,11 @@ def refuse_if_secret(
     name: str | None = None,
 ) -> None:
     """The same scanner over a file about to be uploaded: the whole file, in overlapping windows, each window
-    read in every encoding (_views) with the full find() including the stored-key check. A PNG's proven pixel
-    runs are kept from the label rules only (passes). A zip, gzip or tar is scanned inside as well.
+    read in every encoding (_views) with the full find() including the stored-key check. A picture's proven
+    data runs are kept from the label rules only (passes). A zip, gzip or tar is scanned inside as well.
     strict: as in refuse_if_secret_in. name: the file's name; a file of program code (is_code) is read with
-    find(code=True), only the file itself, never what is unpacked from it. Every file is read with the
+    find(code=True), a web page (is_markup) with find(markup=True), only the file itself, never what is
+    unpacked from it. Every file is read with the
     value-shape rule (find(shape=True)). The refusal names the file and the line (ORCH-2511), never the
     value."""
     found: list[dict] = []
@@ -1310,7 +1538,9 @@ def refuse_if_secret(
     try:
         for blob in _unpacked(data, [_UNPACK_LIMIT]):
             own = blob is data
-            found = _scan_bytes(blob, root, strict, code=is_code(name) and own)
+            found = _scan_bytes(
+                blob, root, strict, code=is_code(name) and own, markup=is_markup(name) and own
+            )
             if found:
                 inside = not own
                 break

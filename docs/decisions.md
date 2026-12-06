@@ -192,6 +192,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its admin could read it) over sealing it for the phone. Ticket files, other workspaces and groups still never
   get the key; app links keep their token at home. An update to all phones is also read by the admin's
   subscribers, so it stays keyless and each paired phone gets a quiet note copy with the key (owner q2).
+  Kept on 2026-12-05 (ORCH-3187 q1) for the fanout path (ORCH-2833): the one item to `person` and its stored ticket
+  snapshot carry the key, since only the person's own devices read it.
 - 2026-11-30 (ORCH-2645 q2/q3, ORCH-2646): **a published app can get its own host name, and there it runs without the
   sandbox.** The owner chose a host name per app (first: Fernscout's travel app at travel.severin.io) over
   allow-same-origin on the shared origin. Only the server operator assigns one (`ORCH_PUBLISH_APP_HOSTS`, bound to app
@@ -234,3 +236,18 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   the old one back otherwise. The admin page only shows the running version, a newer one and that line: the
   servers run without rights to their own program, and nothing reachable over the network can replace it. The
   programs carry a published SHA-256 only (no second proof); that stays an accepted risk for the prototype.
+- 2026-12-05 (ORCH-3186, manager, technical): **the workspace numbers its chat lines to the person.** It hosts its
+  General and ticket chats and gives each message, request and command to `person` the next `seq` of that chat,
+  outside the envelope bytes; the relay keeps that `seq` (never adds one) and says `chat_seq` in `serves`
+  (message-standard.md §12.11).
+- 2026-12-06 (ORCH-3032, plan of ORCH-3027 approved by the owner 4 Dec): **one sign-in session per browser.** Every
+  sign-in (orch login, the orch menu, a link from Settings > Sign-in, a login token) makes its own session record in
+  the key folder; it lasts 30 days from its last use, at most 180 days, and Settings > Sign-in signs out one device
+  or every device. Agents say only what `orch login --status` prints. Words for Login 2-4: a person "works here" or
+  "manages people"; an invite link works once for 24 hours; a setup or recovery link once for 10 minutes.
+- 2026-12-06 (ORCH-3061, inbox phase 1, plan A picked by the owner 4 Dec): **an inbox item starts a helper only
+  through the dispatcher's rules.** Putting an item on a ticket (`orch chat put`, later the automatic sort) adds the
+  note once; a guess or a helper's put never starts anything. A ticket the source named in its own field, or a
+  person's put, starts the helper only when the sender may, the dispatcher is on (`workflow.dispatcher`, default
+  off), its budget and holds allow it and the ticket is one it may pick. No new setting: the dispatcher's switch is
+  the workspace's "orch may start helpers by itself".

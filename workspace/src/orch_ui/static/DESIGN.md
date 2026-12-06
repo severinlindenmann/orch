@@ -304,9 +304,12 @@ squeezes ("Save ticket" wrapped letter by letter in a 210 px box).
   (`:where(html:not([data-window=wide]))`); the frame also keeps the wide window's 24 px gutter (W-006).
 - **A button's word never breaks inside itself** (`.btn`, `.chip`, `.badge`, `.pill`): a row of buttons wraps as
   whole buttons.
-- **The top bar is one row beside the panel** (W-004): "Updated just now" goes first, then the page name ends with
-  "…"; its breadcrumb keeps at least 24 px, with 8 px between top-bar items. The buttons keep their words and
-  their size, so the page title sits at the same height on every page.
+- **The top bar is one row beside the panel** (W-004): "Updated just now" goes first; its breadcrumb keeps at least
+  24 px, with 8 px between top-bar items, and the buttons keep their size, so the page title sits at the same height
+  on every page. **The page name stays a whole word** (ORCH-3004, 4 Dec): when it would be cut, the shell marks the bar
+  `data-fit=icons` and every top-bar button drops its word to its icon (`.btn-word-wide`, `.btn-word`; the word stays
+  its `aria-label`); only then may a long name end with "…". On a phone (menu open) still too narrow, `data-fit=wrap`
+  puts the buttons on a second row. A bar with room keeps the words.
 - **The shell keeps the scrollbar room, embedded or not** (W-005): a framed page scrolls inside its frame, so the
   window has no gutter there; `--frame-gutter` (the measured scrollbar width, 0 where bars lie over the page) is kept
   by everything fixed to the window's right edge: the top bar, the Live bar, the right panel and its divider.

@@ -112,6 +112,15 @@
           "additionalProperties": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$" },
           "description": "Optional, with model_args. The tool's own name for each orch model ({model} becomes it). A model left out gets no model_args: the tool keeps its own default. Absent = {model} is orch's name as is."
         },
+        "answer": {
+          "type": "object", "required": ["fresh", "model", "result"], "additionalProperties": false,
+          "description": "Optional, built-in adapters only. One short answer with no tools, no MCP servers and no saved session, on a small model, for a program's question (inbox_suggest.py, ORCH-3059: where an item belongs). Run in an empty temporary folder; its stdout is the answer. Absent = this tool gives no such answer and the feature stays off for it.",
+          "properties": {
+            "fresh": { "$ref": "#/$defs/argv", "description": "The argv; {model} becomes the tool's name for `model` (model_names), {prompt} the question." },
+            "model": { "enum": ["haiku", "sonnet", "opus"], "description": "orch's name of the model to use: the smallest that does the job." },
+            "result": { "enum": ["text", "result-json/1"], "description": "text = stdout is the answer; result-json/1 = stdout is one JSON object with the answer in `result` and the spend in `total_cost_usd` (dollars)." }
+          }
+        },
         "oneshot": {
           "type": "object", "required": ["fresh", "resume"], "additionalProperties": false,
           "properties": {
@@ -179,12 +188,21 @@
         "deny": {"type": "object", "additionalProperties": false, "description": "Ignored (deny rules removed 16 Nov, #945).", "properties": {"format": {"enum": ["patterns/1", "none"]}, "note": {"type": "string", "maxLength": 400}}},
         "connection_check": {
           "type": "object", "required": ["list"], "additionalProperties": false,
-          "description": "Optional, built-in adapters only (ORCH-48). How orch asks the tool whether each outside connection set in this workspace answers: the tool's own list command, run in the workspace folder, printing one line per connection as '<name>: <where> - <mark> <state>'. orch reads only the state word (connected, needs authentication, failed) of the connections the inventory names and nothing else of the output.",
+          "description": "Optional, built-in adapters only (ORCH-48). How orch asks the tool whether each outside connection set in this workspace answers: the tool's own list command, run in an empty folder of orch's own in the guarded orch home (never the workspace or the temp folder), printing one line per connection as '<name>: <where> - <mark> <state>'. orch reads only the state word (connected, needs authentication, failed, not checked) of the connections the inventory names and nothing else of the output. 'not checked' and a connection the list does not name are the state unchecked, never a warning (ORCH-3154).",
           "properties": {
             "list": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "pattern": "^-{0,2}[a-z][a-z0-9-]{0,31}$" }, "description": "Arguments after the detect binary. Fixed words only." },
             "sign_in": { "type": "string", "pattern": "^[^\\u0000-\\u001f<>]{1,160}$", "description": "Optional. What the person does when a connection needs a new sign-in; {name} = the connection's name." },
             "plugin_prefix": { "type": "string", "pattern": "^[^\\u0000-\\u001f<>]{1,40}$", "description": "Optional (ORCH-1819). The list names a plugin's server '<prefix><plugin>:<server>'; that line counts for the server the plugin's files name." },
-            "account_prefix": { "type": "string", "pattern": "^[^\\u0000-\\u001f<>]{1,40}$", "description": "Optional (ORCH-1819). Start of the names of services kept in the person's account (no file has them): only such names are shown as account services, without the prefix." }
+            "account_prefix": { "type": "string", "pattern": "^[^\\u0000-\\u001f<>]{1,40}$", "description": "Optional (ORCH-1819). Start of the names of services kept in the person's account (no file has them): only such names are shown as account services, without the prefix." },
+            "trust": {
+              "type": "object", "required": ["file", "path"], "additionalProperties": false,
+              "description": "Optional (ORCH-3154). Where the tool keeps 'this folder may start local connections': orch sets this one value to true for its own check folder, so the list tests local connections there. Nothing else in the file is changed; a file that is missing or not readable is left alone.",
+              "properties": {
+                "file": { "type": "string", "pattern": "^\\{home\\}/[A-Za-z0-9_.-]{1,80}$", "description": "The tool's settings file (JSON). {home} = the account's home folder, or the folder home_env names." },
+                "home_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "description": "Optional. Environment name of the tool's own settings folder; when set, the file is read there." },
+                "path": { "type": "array", "minItems": 1, "maxItems": 6, "items": { "type": "string", "pattern": "^(\\{folder\\}|[A-Za-z0-9_.-]{1,64})$" }, "description": "Keys down to the value. {folder} = the check folder as the tool writes it (real path, forward slashes)." }
+              }
+            }
           }
         },
         "folder_switches": {

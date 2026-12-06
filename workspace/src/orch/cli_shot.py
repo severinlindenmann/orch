@@ -490,7 +490,7 @@ def shoot(
                 except (TimeoutError, EOFError, RuntimeError, KeyError, ValueError) as e:
                     hint = ""
                     if str(e) == STILL_LOADING and "#launch=" not in url and url.startswith("http"):
-                        hint = " If it waits for a sign-in, pass the link from orch dashboard open --print."
+                        hint = " If it waits for a sign-in, pass a link made in Settings > Sign-in."
                     raise Refused(f"No picture was made for {where} at {w} wide ({e}).{hint}") from None
                 if not data:
                     raise Refused(f"No picture was made for {where} at {w} wide.")

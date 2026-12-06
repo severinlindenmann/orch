@@ -1,4 +1,4 @@
-// Starts the page session (H1/H2): a one-time sign-in link (`orch dashboard open`, or `orch dashboard open --print` for
+// Starts the page session (H1/H2): a one-time sign-in link (`orch login`, the orch menu, or a link made in Settings > Sign-in for
 // another computer) opens this page with a token in the URL fragment. The fragment is never sent in a request; it is
 // posted once and removed from the address bar. The answer carries the page secret: it is kept in localStorage (per
 // origin, so a page on another port or host never sees it; every tab of this browser shares it, so a second window
@@ -7,7 +7,7 @@
 // request waits for the sign-in, and app.js starts its data after it (window.orchSignIn). The sign-in is the ONLY
 // check: where the browser is (this computer, another one, behind a proxy) does not matter.
 (function () {
-  var KEY = "orch_page_secret", HEADER = "X-Orch-Page", COMMAND = "orch dashboard open";
+  var KEY = "orch_page_secret", HEADER = "X-Orch-Page", COMMAND = "orch login";
   function stored() {
     var v = "";
     try { v = localStorage.getItem(KEY) || ""; } catch (e) { v = ""; }
@@ -110,7 +110,7 @@
     // already open (a pasted link) did start without the session, so it reloads once signed in.
     // the page address before the token stays (a live page address of one ticket, then #launch=...)
     history.replaceState(null, "", location.pathname + location.search + (location.hash || "").replace(/[#&]launch=[A-Za-z0-9_-]+$/, ""));
-    var failed = "This sign-in link did not work. Sign in again: run orch dashboard open in your terminal.";
+    var failed = "This sign-in link did not work. Sign in again: run orch login in your own terminal, or click Open dashboard in the orch menu.";
     var done = realFetch("/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

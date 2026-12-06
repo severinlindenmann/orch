@@ -83,6 +83,9 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         "unlinked_at INTEGER",
         "linked_at INTEGER",
         "orch_version TEXT",
+        // ORCH-3183: when the workspace last sent the person's phones something on the old path (v1 to `phones`
+        // or one phone) instead of the one feed; any item to `person` or a chat clears it
+        "phone_old_path_at INTEGER",
     ] {
         let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
     }
@@ -486,6 +489,33 @@ pub fn ws_card(r: &Row) -> rusqlite::Result<Value> {
         "online": online(last), "last_seen": last.map(fmt_time),
         "description_by": r.get::<_, String>(5)?, "tags_by": r.get::<_, String>(6)?}),
     )
+}
+
+/// ORCH-3183: remember whether a workspace's last item for the person's phones took the old path (`old`: a v1
+/// message to `phones` or one phone; its phones then miss the feed's chats and ticket pages) or the one feed. The
+/// admin page and the phone name such a workspace as needing an update. Never fails the send.
+pub fn note_phone_path(c: &Connection, ws: &str, old: bool) {
+    let _ = if old {
+        c.execute(
+            "UPDATE workspaces SET phone_old_path_at=COALESCE(phone_old_path_at, ?2) WHERE id=?1",
+            rusqlite::params![ws, crate::util::now()],
+        )
+    } else {
+        c.execute(
+            "UPDATE workspaces SET phone_old_path_at=NULL WHERE id=?1 AND phone_old_path_at IS NOT NULL",
+            [ws],
+        )
+    };
+}
+
+/// The workspace still sends the person's phones on the old path (see `note_phone_path`).
+pub fn phone_outdated(c: &Connection, ws: &str) -> bool {
+    c.query_row(
+        "SELECT phone_old_path_at IS NOT NULL FROM workspaces WHERE id=?1",
+        [ws],
+        |r| r.get::<_, bool>(0),
+    )
+    .unwrap_or(false)
 }
 
 pub const WS_CARD_COLS: &str = "id,name,description,tags,last_seen,description_by,tags_by";

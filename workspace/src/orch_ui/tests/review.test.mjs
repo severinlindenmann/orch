@@ -772,3 +772,14 @@ test('a linked card arriving after the first deck is selected once, including in
     page.destroy();
   }
 });
+// ORCH-3205: the pictures of a card the phone did not get; the page passes the count on (0 = say nothing)
+test('phone_missing: mapCard passes a positive whole count, capped, and 0 for anything else', () => {
+  const {UI} = load();
+  const m = x => UI.review.mapCard(plainQ(x), fakeApi([[]]), NOW).phoneMissing;
+  assert.equal(m({phone_missing: 3}), 3);
+  assert.equal(m({phone_missing: 500}), 99);
+  assert.equal(m({}), 0);
+  assert.equal(m({phone_missing: '3'}), 0);
+  assert.equal(m({phone_missing: -1}), 0);
+  assert.equal(m({phone_missing: 1.5}), 0);
+});

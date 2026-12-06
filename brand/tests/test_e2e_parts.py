@@ -59,7 +59,8 @@ def test_the_workflow_runs_the_full_set_as_two_jobs_and_a_named_scenario_as_one(
 
 def test_run_sh_builds_the_servers_for_both_parts():
     run = (ROOT / "e2e" / "run.sh").read_text()
-    assert "    all|rest|long|A22|" in run
+    # every id of a list is looked at (ORCH-3147; workspace/tests/test_e2e_run_build_choice.py runs the choice)
+    assert 'case "$WHAT" in all|rest|long) NEED_BUILD=yes ;; esac' in run
 
 
 def test_the_release_keeper_reads_a_part_as_the_job_it_belongs_to():

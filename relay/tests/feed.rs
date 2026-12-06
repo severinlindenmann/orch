@@ -784,6 +784,91 @@ async fn read_marks_belong_to_the_signed_in_reader() {
     assert_eq!(dsend(&t, &outsider, &far).await.0, 403);
 }
 
+/// ORCH-3140: a chat nobody registered is each workspace's own. Another workspace that writes rows under the same
+/// chat id joins nothing: its `seq` never counts for the first one's marks, and many of them push nobody out.
+#[tokio::test]
+async fn rows_of_other_workspaces_under_the_same_chat_id_change_nothing() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let phone = device(&t, &[&a], "phone", Some(1)).await;
+    for n in 1..=3 {
+        post(&t, &a, &note(&a, n)).await;
+    }
+    let mut others = vec![];
+    for n in 0..17 {
+        let w = t.add_ws(&format!("Other {n}")).await;
+        assert_eq!(post(&t, &w, &note(&w, 50)).await.0, 201);
+        others.push(w);
+    }
+    // the first workspace and its phone are still in their chat, and its last line is still 3
+    let mark = |upto| read(&phone.id, &a.id, CONV, upto, "human:x");
+    assert_eq!(dsend(&t, &phone, &mark(9)).await.0, 422);
+    assert_eq!(dsend(&t, &phone, &mark(3)).await.0, 201);
+    let ws_mark = |w: &Ws, upto| read(&w.id, "person", CONV, upto, "human:workspace");
+    assert_eq!(post(&t, &a, &ws_mark(&a, 9)).await.0, 422);
+    assert_eq!(post(&t, &a, &ws_mark(&a, 3)).await.0, 201);
+    // another one marks only its own rows
+    let o = &others[0];
+    assert_eq!(post(&t, o, &ws_mark(o, 50)).await.0, 201);
+    assert_eq!(post(&t, o, &ws_mark(o, 51)).await.0, 422);
+    // a device of another workspace reads none of it; a workspace with no row there is not in the chat
+    let far = device(&t, &[o], "phone", Some(2)).await;
+    assert_eq!(
+        dsend(&t, &far, &read(&far.id, &a.id, CONV, 1, "human:x"))
+            .await
+            .0,
+        403
+    );
+    let late = t.add_ws("Late").await;
+    assert_eq!(post(&t, &late, &ws_mark(&late, 1)).await.0, 403);
+}
+
+/// ORCH-3140: the older route takes no envelope, so a device with a key gets nothing through it with its token
+/// alone; a device paired before keys keeps it.
+#[tokio::test]
+async fn the_older_unsigned_route_refuses_a_device_that_has_a_key() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let keyed = device(&t, &[&a], "phone", Some(1)).await;
+    let old = device(&t, &[&a], "phone", None).await;
+    for n in 1..=2 {
+        post(&t, &a, &note(&a, n)).await;
+    }
+    let mark = |d: &Dev| read(&d.id, &a.id, CONV, 1, "human:x");
+    let (s, v) = t
+        .phone(
+            &keyed.auth(),
+            "POST",
+            "/v1/phone/messages",
+            Some(mark(&keyed)),
+        )
+        .await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("not_allowed")), "{v}");
+    assert!(
+        v["message"].as_str().unwrap().contains("/v1/feed/messages"),
+        "{v}"
+    );
+    let stored: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE from_addr=?1",
+            [&keyed.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, 0);
+    // signed, the same mark is taken
+    assert_eq!(dsend(&t, &keyed, &mark(&keyed)).await.0, 201);
+    let (s, v) = t
+        .phone(&old.auth(), "POST", "/v1/phone/messages", Some(mark(&old)))
+        .await;
+    // past the key check: this workspace has not said it reads the new format, which is all that stops it here
+    assert_eq!((s, v["error"].as_str()), (422, Some("needs_update")), "{v}");
+}
+
 #[tokio::test]
 async fn a_group_chat_is_registered_by_its_host_and_fans_out() {
     let t = start().await;
@@ -1022,9 +1107,9 @@ async fn whoami_and_refresh_always_say_the_relay_serves_fanout() {
     let t = start().await;
     let w = t.add_ws("Serves").await;
     let (s, me) = t.call(&w, "GET", "/v1/whoami", None).await;
-    assert_eq!((s, &me["serves"]), (200, &json!(["fanout"])));
+    assert_eq!((s, &me["serves"]), (200, &json!(["fanout", "chat_seq"])));
     let (s, snap) = t.call(&w, "GET", "/v1/refresh", None).await;
-    assert_eq!((s, &snap["serves"]), (200, &json!(["fanout"])));
+    assert_eq!((s, &snap["serves"]), (200, &json!(["fanout", "chat_seq"])));
     let (s, _) = t
         .admin_json("PUT", "/admin/api/fanout", Some(json!({"on": false})))
         .await;
@@ -1156,4 +1241,97 @@ async fn mobile_mode_routes_are_gone() {
     let (s, cards) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
     assert_eq!(s, 200);
     assert!(!cards.to_string().contains("mobile_mode"), "{cards}");
+}
+
+/// ORCH-3186 (message-standard.md §12.11): the workspace hosts its chats and numbers each item it sends to `person`,
+/// outside the signed bytes. The relay keeps that `seq` (the feed hands it out, the browser counts the item as unread)
+/// and takes a device's read mark up to it. Any other field on top of the signed bytes, or a `seq` on a state, is
+/// still refused, and a signed item without `seq` (an older workspace) still goes in.
+#[tokio::test]
+async fn a_signed_note_keeps_the_hosts_seq_and_a_read_mark_up_to_it_is_taken() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let k = SigningKey::from_bytes(&[41; 32]);
+    let (s, v) = t
+        .call(
+            &a,
+            "PUT",
+            "/v1/me/signing-key",
+            Some(json!({"alg": "ed25519", "public_key": URL_SAFE_NO_PAD.encode(k.verifying_key().as_bytes())})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let browser = device(&t, &[&a], "browser", Some(42)).await;
+    let (s, me) = t.call(&a, "GET", "/v1/whoami", None).await;
+    assert_eq!((s, &me["serves"]), (200, &json!(["fanout", "chat_seq"])));
+    // the item signed without `seq`, the host's `seq` on top
+    let signed_note = |seq: i64| {
+        let mut m = note(&a, seq);
+        let n = m.as_object_mut().unwrap().remove("seq").unwrap();
+        let mut out = m.clone();
+        out["envelope"] = envelope(&k, &m);
+        out["seq"] = n;
+        out
+    };
+    let older = {
+        let mut m = note(&a, 0);
+        m.as_object_mut().unwrap().remove("seq");
+        let mut out = m.clone();
+        out["envelope"] = envelope(&k, &m);
+        out
+    };
+    let (s, v) = post(&t, &a, &older).await;
+    assert_eq!(s, 201, "an item without seq still goes in: {v}");
+    let first = signed_note(1);
+    let (s, v) = post(&t, &a, &first).await;
+    assert_eq!(s, 201, "{v}");
+    let (s, v) = post(&t, &a, &first).await;
+    assert_eq!(
+        (s, v["duplicate"].as_bool()),
+        (200, Some(true)),
+        "a retry: {v}"
+    );
+    assert_eq!(post(&t, &a, &signed_note(2)).await.0, 201);
+    let items = feed(&t, &browser, "").await;
+    let seqs: Vec<Option<i64>> = items["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["message"]["seq"].as_i64())
+        .collect();
+    assert_eq!(seqs, vec![None, Some(1), Some(2)], "{items}");
+    // the browser's read mark up to the last seq is taken (no 422), beyond it refused
+    let (s, v) = dsend(&t, &browser, &read(&browser.id, &a.id, CONV, 2, "human:me")).await;
+    assert_eq!((s, v["read_up_to"].as_i64()), (201, Some(2)), "{v}");
+    let (s, _) = dsend(&t, &browser, &read(&browser.id, &a.id, CONV, 3, "human:me")).await;
+    assert_eq!(s, 422);
+    // only `seq` may come on top, never on a state, and only a whole number
+    let mut other = signed_note(3);
+    other["lang"] = "de".into();
+    let (s, v) = post(&t, &a, &other).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (422, Some("signed_mismatch")),
+        "{v}"
+    );
+    let bad = {
+        let mut m = signed_note(4);
+        m["seq"] = json!(0);
+        m
+    };
+    assert_eq!(post(&t, &a, &bad).await.0, 422);
+    let st = {
+        let m = v2(
+            &a.id,
+            "person",
+            "state",
+            "read",
+            json!({"state": {"reader": "human:workspace", "read_up_to": 1, "at": AT}}),
+        );
+        let mut out = m.clone();
+        out["envelope"] = envelope(&k, &m);
+        out["seq"] = json!(5);
+        out
+    };
+    assert_eq!(post(&t, &a, &st).await.0, 422);
 }

@@ -15,6 +15,21 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option $1"; exit 2 ;;
   esac
 done
+# The relay and publish servers are built when any scenario of the run needs them (main.py starts them for P R M F,
+# V3-*, LOOK-* and lib.V2_NEEDS_SERVERS). Every id of a comma list is looked at, wherever it stands: "A0,A22" and
+# "W0,M1" used to get no build, and main.py then stopped with KeyError 'publish' (ORCH-3147).
+NEED_BUILD=no
+if [ "$MODE" = local ]; then
+  case "$WHAT" in all|rest|long) NEED_BUILD=yes ;; esac
+  OLD_IFS=$IFS; IFS=,
+  for ID in $WHAT; do
+    case "$ID" in
+      A22|A23|P*|R*|M*|F*|LOOK*|V2|V3|V3-*|V2-P6*|V2-W2*|V2-M1*) NEED_BUILD=yes ;;
+    esac
+  done
+  IFS=$OLD_IFS
+fi
+if [ -n "${E2E_BUILD_ONLY_PRINT:-}" ]; then echo "build=$NEED_BUILD"; exit 0; fi  # for the test: says the choice, builds and runs nothing
 REAL_HOME=$HOME
 # A TEST network (#815): orch only lets the scripted test human act in workspaces under <account home>/.orch-test, with
 # its own tool folder (ORCH_HOME) there too. Both live under that folder; no .git/.orch/.agents above it. orch takes the
@@ -33,15 +48,12 @@ trap 'exit 143' TERM
 mkdir -p "$TMP/home"
 
 BINS='{}'
-if [ "$MODE" = local ]; then
-  case "$WHAT" in
-    all|rest|long|A22|*,A22|A23|*,A23|P*|R*|M*|F*|LOOK*|*,LOOK*|*,P*|*,R*|V2|V3|V3-P*|V3-SIM|V2-P6*|V2-W2*|V2-M1*|*,V3-P*|*,V3-SIM|*,V2-P6*|*,V2-W2*|*,V2-M1*)
-      export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
-      ( cd "$REPO/publish" && cargo build --release -j 4 -q )
-      ( cd "$REPO/relay" && cargo build --release -j 4 -q )
-      PT=${CARGO_TARGET_DIR:-$REPO/publish/target}; RT=${CARGO_TARGET_DIR:-$REPO/relay/target}  # a shared build folder is respected
-      BINS="{\"publish\": \"$PT/release/orch-publish\", \"relay\": \"$RT/release/orch-relay\"}" ;;
-  esac
+if [ "$NEED_BUILD" = yes ]; then
+  export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+  ( cd "$REPO/publish" && cargo build --release -j 4 -q )
+  ( cd "$REPO/relay" && cargo build --release -j 4 -q )
+  PT=${CARGO_TARGET_DIR:-$REPO/publish/target}; RT=${CARGO_TARGET_DIR:-$REPO/relay/target}  # a shared build folder is respected
+  BINS="{\"publish\": \"$PT/release/orch-publish\", \"relay\": \"$RT/release/orch-relay\"}"
 fi
 
 # live: admin tokens from Proton Pass (never printed): "orch publish admin token", "orch relay admin token"

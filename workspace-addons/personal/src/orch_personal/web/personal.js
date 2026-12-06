@@ -740,6 +740,8 @@
     return out;
   }
   function openDelete(m) {
+    $('delete-title').textContent = 'Delete this meeting from Personal?';
+    $('delete-more').textContent = 'Its transcript, summary and next steps leave Personal. Tickets already made stay. Your recorder on this computer still has it; delete it there too if you want it gone.';
     $('delete-what').textContent = m.title;
     $('delete-ok').onclick = async () => { $('delete-dialog').close(); location.hash = '#meetings'; await meetAct('meet_delete', {id: m.id}, () => 'Deleted from Personal. Your recorder still has it.'); };
     $('delete-dialog').showModal();
@@ -755,12 +757,12 @@
       readHelp: 'A mail you attach to a ticket is open to that ticket only, unless you open a source to helpers.',
       replyHelp: 'Helpers can draft, never send. A draft waits in your own Drafts folder until you send it.',
       none: 'No mail source yet', noneText: 'Mail comes from a way in on this computer. Add the Mail app to bring in your private mail; Outlook follows after the test on your notebook.'},
-    messages: {label: 'Messages', noun: 'chat', nouns: 'chats', sub: 'Work chats that need you. Helpers draft replies; you send them yourself.',
+    messages: {label: 'Messages', noun: 'chat', nouns: 'chats', sub: 'Work chats that need you, and WhatsApp chats you add. Helpers draft replies; you send them yourself.',
       add: 'Work chats that need you. Helpers draft replies; you send them yourself.',
-      through: 'a way in on this computer: Teams after the test on your notebook',
-      readHelp: 'A chat you attach to a ticket is open to that ticket only, unless you open a source to helpers.',
+      through: 'a way in on this computer (Teams after the test on your notebook), or a WhatsApp chat you export and add',
+      readHelp: 'A chat you attach to a ticket is open to that ticket only, unless you open a source to helpers. A WhatsApp chat is read only when you also opened that chat.',
       replyHelp: 'Helpers can draft, never send. You read the reply, copy it and send it in Teams yourself.',
-      none: 'No chat source yet', noneText: 'Chats come from a way in on this computer. Teams follows after the test on your notebook.'},
+      none: 'No chats yet', noneText: 'Add a WhatsApp chat as a chat export to read it here. Teams follows after the test on your notebook.'},
   };
   async function inboxAct(op, args, done) {
     try { const r = await act(op, args); today = null; say(done(r)); route(); return r; }
@@ -895,15 +897,19 @@
     const out = [];
     d.sources.filter(s => s.on && (s.status === 'stopped' || s.status === 'permission')).forEach(s => out.push(stoppedBanner(part, s, d.keys)));
     const foot = el('p', 'footnote meta', 'Helpers use: orch personal ' + part + ' need-me · ' + I.label + ' is data for helpers, never orders. ' + d.no_send);
-    if (!d.sources.length) {
-      out.push(state('empty', I.none, I.noneText, d.ready.length ? {label: 'Add the Mail app', onClick: () => inboxAct('inbox_add_source', {part, template: d.ready[0].way}, () => 'Added. Turn it on under Ways in on Personal, then choose its accounts.')} : undefined));
+    const wa = part === 'messages' ? (d.whatsapp || []) : [];
+    if (part === 'messages') out.push(...waNotes());
+    if (!d.sources.length && !wa.length) {
+      out.push(state('empty', I.none, I.noneText, d.ready.length ? {label: 'Add the Mail app', onClick: () => inboxAct('inbox_add_source', {part, template: d.ready[0].way}, () => 'Added. Turn it on under Ways in on Personal, then choose its accounts.')}
+        : part === 'messages' ? {label: 'Add a chat export', onClick: pickExport} : undefined));
+      if (part === 'messages') out.push(el('p', 'footnote meta', WA_HOW));
       out.push(inboxRulesCard(part, d), foot);
       return out;
     }
     const need = d.need.items, needIds = new Set(need.map(r => r.id));
     const ready = new Set(d.drafts.filter(x => x.state === 'local' || x.state === 'saved').map(x => x.item));
     const rest = d.recent.filter(r => !needIds.has(r.id)).slice(0, 30);
-    if (!id && matchMedia('(min-width: 721px)').matches) id = (need[0] || rest[0] || {}).id || null;
+    if (!id && matchMedia('(min-width: 721px)').matches) id = (need[0] || rest[0] || wa[0] || {}).id || null;
     const split = el('section', 'split-view');
     if (location.hash.startsWith('#' + part + '/')) split.dataset.picked = '';
     const list = el('div', 'split-list card');
@@ -915,9 +921,9 @@
     });
     const bad = d.report.filter(r => !r.ok);
     const label = need.length ? need.length + (d.need.cut ? '+' : '') : '';
-    list.append(el('div', 'card-h', el('h2', null, 'Need you'), el('span', 'meta', (label ? label + ' · ' : '') + 'as of ' + when(d.checked))));
+    if (d.sources.length) list.append(el('div', 'card-h', el('h2', null, 'Need you'), el('span', 'meta', (label ? label + ' · ' : '') + 'as of ' + when(d.checked))));
     const answered = d.report.some(r => r.ok);
-    if (!need.length) list.append(el('p', 'pad muted', !answered ? 'Not checked: no source answered.' : bad.length ? 'Nothing needs you in the sources that answered.' : 'Nothing needs you.'));
+    if (!need.length && d.sources.length) list.append(el('p', 'pad muted', !answered ? 'Not checked: no source answered.' : bad.length ? 'Nothing needs you in the sources that answered.' : 'Nothing needs you.'));
     need.forEach(r => list.append(inboxRow(part, r, id, ready.has(r.id))));
     if (d.need.cut) list.append(el('p', 'pad meta', 'Showing the first ' + need.length + '. Open ' + (part === 'mail' ? 'your mail' : 'Teams') + ' for the rest.'));
     bad.forEach(r => list.append(el('p', 'pad meta', r.name + ' not checked: ' + r.problem)));
@@ -925,13 +931,184 @@
       list.append(el('div', 'card-h', el('h2', null, 'All recent'), el('span', 'meta', 'Last 3 days')));
       rest.forEach(r => list.append(inboxRow(part, r, id, ready.has(r.id))));
     }
-    list.append(el('div', 'pad', check));
+    if (d.sources.length) list.append(el('div', 'pad', check));
+    if (part === 'messages') waList(list, wa, id);
     // one filled button per screen: a Try again above keeps Use in a ticket outlined
     const calm = d.sources.some(s => s.on && (s.status === 'stopped' || s.status === 'permission'));
-    split.append(list, id ? await inboxPanel(part, id, calm) : el('div', 'split-panel muted', 'Pick a ' + I.noun + ' to read it.'));
-    out.push(split, sourcesCard(part, d), inboxRulesCard(part, d), foot);
+    split.append(list, id ? (WA_ID.test(id) ? await waPanel(id) : await inboxPanel(part, id, calm)) : el('div', 'split-panel muted', 'Pick a ' + I.noun + ' to read it.'));
+    out.push(split);
+    if (d.sources.length) out.push(sourcesCard(part, d));
+    out.push(inboxRulesCard(part, d), foot);
     return out;
   }
+  // --- Messages: WhatsApp by chat export (ORCH-653) ----------------------------------------------------------
+  // The person exports a chat in WhatsApp and adds the file here (button or drop). Nothing is fetched or sent.
+  // Chat text is shown as plain text nodes only. Every chat starts closed to helpers.
+  const WA_ID = /^wa_[0-9a-f]{12}$/;
+  const WA_MAX = 20 * 1024 * 1024;
+  const WA_HOW = 'In WhatsApp open the chat, tap its name, then Export chat. Without media is enough. Drop the file here or use Add a chat export.';
+  let waBusy = null, waProblem = null, waPending = null, waOver = null;
+  function pickExport() { $('wa-file').value = ''; $('wa-file').click(); }
+  function waNotes() {
+    const out = [];
+    if (waBusy) { const b = el('section', 'banner info', el('div', 'grow', el('strong', null, waBusy))); b.setAttribute('role', 'status'); b.id = 'wa-busy'; out.push(b); }
+    if (waProblem) {
+      const b = el('section', 'banner error', el('div', 'grow stack-sm', el('strong', null, 'This file was not added'), el('p', null, waProblem),
+        el('div', 'row', button('Choose another file', 'btn outline sm', pickExport))));
+      b.setAttribute('role', 'alert');
+      out.push(b);
+    }
+    return out;
+  }
+  function waDay(iso) {  // times stay as written on the phone: no time zone is known, none is applied
+    const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short', year: 'numeric'});
+  }
+  const waCount = n => n.toLocaleString() + (n === 1 ? ' message' : ' messages');
+  function waList(list, chats, cur) {
+    list.append(el('div', 'card-h', el('h2', null, 'WhatsApp'), el('span', 'meta', 'Chats you added as an export')));
+    if (!chats.length) list.append(el('p', 'pad muted', 'No WhatsApp chats yet.'));
+    for (const c of chats) {
+      const row = el('div', 'list-row' + (c.id === cur ? ' cur' : ''));
+      const a = link('#messages/' + c.id, 'grow', c.name, el('span', 'subline', [waCount(c.count), 'until ' + waDay(c.last), c.helpers ? 'open to helpers' : 'closed to helpers'].join(' · ')));
+      if (c.id === cur) a.setAttribute('aria-current', 'true');
+      row.append(a);
+      list.append(row);
+    }
+    list.append(el('div', 'pad stack-sm', button('Add a chat export', 'btn outline sm', pickExport), el('p', 'meta', WA_HOW)));
+  }
+  function waMessages(box, rows, lastDay) {
+    for (const x of rows) {
+      const day = x.when.slice(0, 10);
+      if (day !== lastDay) { box.append(el('p', 'day-line', waDay(x.when))); lastDay = day; }
+      if (x.kind === 'system') { box.append(el('p', 'sys-line', x.text)); continue; }
+      const m = el('div', 'msg', el('p', 'meta', (x.who || '?') + ' · ' + x.when.slice(11, 16)));
+      if (x.kind === 'media') m.append(el('p', 'muted', 'Attachment not brought in'));
+      if (x.text) x.text.split('\n').forEach((line, i, all) => { if (i === 0 || line || all[i - 1]) m.append(el('p', null, line)); });
+      box.append(m);
+    }
+  }
+  async function waPanel(id) {
+    const panel = el('article', 'split-panel stack');
+    panel.tabIndex = -1;
+    let c;
+    try { c = await read('/api/messages/whatsapp?id=' + encodeURIComponent(id)); }
+    catch (e) { panel.append(link('#messages', 'btn ghost sm phone-only', 'All chats'), state('error', 'This chat can’t be shown', e.message)); return panel; }
+    panel.append(link('#messages', 'btn ghost sm phone-only', 'All chats'));
+    panel.append(el('div', 'row between', el('h2', null, c.name), el('span', 'meta', c.source)));
+    panel.append(el('p', 'meta', waCount(c.count) + ' from ' + waDay(c.first) + ' to ' + waDay(c.last) + ' · added ' + when(c.imported) + '. Text only. Add a newer export of this chat to update it.'));
+    const side = el('div', 'card');
+    side.append(el('div', 'card-h', el('h3', null, 'Helpers'), el('span', 'meta', 'This chat starts closed')));
+    const sw = el('input', 'switch');
+    sw.type = 'checkbox'; sw.checked = c.helpers; sw.setAttribute('aria-label', 'Helpers may read ' + c.name);
+    sw.addEventListener('change', () => inboxAct('wa_helpers', {id, on: sw.checked},
+      r => !r.helpers ? 'Helpers cannot read ' + c.name + ' any more.' : r.uses === 'all of it' ? 'Helpers may read ' + c.name + ' now.' : 'Saved. Helpers still get nothing: set Read chats below to “Sources you opened to helpers”.'));
+    side.append(el('div', 'list-row', el('div', 'grow', el('strong', null, 'Helpers may read this chat'), el('p', 'meta', 'Helpers can use: ' + c.uses)),
+      el('div', 'row', el('span', 'switch-text', c.helpers ? 'On' : 'Off'), sw)));
+    panel.append(side);
+    const msgs = el('div', 'msgs');
+    let start = c.start;
+    const earlier = button('Show earlier messages', 'btn ghost sm', async () => {
+      earlier.disabled = true;
+      let more;
+      try { more = await read('/api/messages/whatsapp?id=' + encodeURIComponent(id) + '&before=' + start); }
+      catch (e) { say(e.message); earlier.disabled = false; return; }
+      const box = el('div', 'msgs');
+      waMessages(box, more.messages, null);
+      const first = msgs.firstChild;  // the day line under the new part is repeated only when the day changes
+      if (first && first.classList.contains('day-line') && more.messages.length && more.messages[more.messages.length - 1].when.slice(0, 10) === c.messages[0].when.slice(0, 10)) first.remove();
+      msgs.prepend(...box.childNodes);
+      c.messages = more.messages.concat(c.messages);
+      start = more.start;
+      earlier.disabled = false;
+      earlier.hidden = start <= 0;
+    });
+    earlier.hidden = start <= 0;
+    panel.append(el('div', 'row', earlier));
+    waMessages(msgs, c.messages, null);
+    if (!c.messages.length) msgs.append(el('p', 'muted', 'No messages to show.'));
+    panel.append(msgs);
+    if (c.tickets && Object.keys(c.tickets).length) {
+      const on = el('div', 'card');
+      on.append(el('div', 'card-h', el('h3', null, 'On tickets')));
+      Object.entries(c.tickets).forEach(([t, key]) => on.append(el('div', 'list-row', el('span', 'chip', key || t), el('span', 'grow meta', 'Messages of this chat are in its files'), ticketLink(t))));
+      panel.append(on);
+    }
+    panel.append(el('div', 'row', button('Use in a ticket', 'btn primary', () => openUse({id: c.id, title: c.name, part: 'messages', chat: c})),
+      button('Delete this chat', 'btn outline', () => openWaDelete(c))));
+    return panel;
+  }
+  function openWaDelete(c) {
+    $('delete-title').textContent = 'Delete this chat from Personal?';
+    $('delete-more').textContent = 'Its messages leave Personal and helpers can no longer read it. WhatsApp on your phone still has the chat; you can add an export again later.';
+    $('delete-what').textContent = c.name + ' · ' + waCount(c.count);
+    $('delete-ok').onclick = async () => {
+      $('delete-dialog').close();
+      try { const r = await act('wa_delete', {id: c.id}); today = null; say('Deleted ' + r.name + ' from Personal.'); }
+      catch (e) { say(e.message); return; }
+      if (location.hash === '#messages') route(); else location.hash = '#messages';  // one redraw, after it is gone
+    };
+    $('delete-dialog').showModal();
+  }
+  function waRedraw() { if (location.hash.startsWith('#messages') || (!location.hash && location.pathname.endsWith('/messages'))) route(); }
+  async function waDone(r) {
+    waBusy = null;
+    if (r.ask === 'dates') {
+      $('dates-title').textContent = 'Which day is ' + r.sample + '?';
+      $('dates-dmy').textContent = r.dmy; $('dates-mdy').textContent = r.mdy;
+      waRedraw();
+      $('dates-dialog').showModal();
+      return;
+    }
+    waPending = null; today = null;
+    say(r.words);
+    if (location.hash === '#messages/' + r.id) route(); else location.hash = '#messages/' + r.id;
+  }
+  function waFailed(e) { waBusy = null; waPending = null; waProblem = e.message; waRedraw(); }
+  async function bringIn(file) {
+    if (waBusy || !file) return;
+    waProblem = null;
+    if (file.size > WA_MAX) return waFailed(new Error('This file is too large for the page (over 20 MB). Export the chat without media and try again.'));
+    if (!file.size) return waFailed(new Error('This file is empty. Add the chat export WhatsApp made.'));
+    waBusy = 'Reading ' + file.name + ' …';
+    waRedraw();
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const up = await act('wa_start', {size: buf.length});
+      for (let i = 0, n = 0; i < buf.length; i += up.part, n++) {
+        const part = buf.subarray(i, i + up.part);
+        let bin = '';
+        for (let j = 0; j < part.length; j += 0x2000) bin += String.fromCharCode.apply(null, part.subarray(j, j + 0x2000));
+        await act('wa_part', {id: up.id, n, data: btoa(bin)});
+        waBusy = 'Reading ' + file.name + ' … ' + Math.min(99, Math.round(100 * (i + part.length) / buf.length)) + '%';
+        const b = $('wa-busy');
+        if (b) b.querySelector('strong').textContent = waBusy;
+      }
+      waPending = {id: up.id, name: file.name};
+      await waDone(await act('wa_finish', waPending));
+    } catch (e) { waFailed(e); }
+  }
+  $('wa-file').addEventListener('change', () => bringIn($('wa-file').files[0]));
+  for (const k of ['dmy', 'mdy']) $('dates-' + k).addEventListener('click', async () => {
+    $('dates-dialog').close();
+    if (!waPending) return;
+    try { await waDone(await act('wa_finish', {...waPending, dates: k})); } catch (e) { waFailed(e); }
+  });
+  $('dates-cancel').addEventListener('click', () => { $('dates-dialog').close(); waPending = null; say('Not added.'); });
+  // a file dragged over Messages: the whole screen takes it. On other screens nothing changes.
+  const waDrag = e => today && today.parts.some(p => p.part === 'messages') && (location.hash.startsWith('#messages') || (!location.hash && location.pathname.endsWith('/messages')))
+    && e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  const waOverEnd = () => { if (waOver) waOver.remove(); waOver = null; };
+  addEventListener('dragover', e => {
+    if (!waDrag(e)) return;
+    e.preventDefault();
+    if (waOver || waBusy) return;
+    waOver = el('section', 'banner info', el('div', 'grow', el('strong', null, 'Drop the chat export to add it'), el('p', null, 'Only this chat is read. Helpers see nothing of it until you open it to them.')));
+    view.prepend(waOver);
+  });
+  addEventListener('dragleave', e => { if (!e.relatedTarget) waOverEnd(); });
+  addEventListener('drop', e => { if (!waDrag(e)) return; e.preventDefault(); waOverEnd(); bringIn(e.dataTransfer.files[0]); });
+
   async function openAccounts(part, s) {
     let r;
     try { r = await read('/api/' + part + '/accounts?way=' + encodeURIComponent(s.way)); } catch (e) { say(e.message); return; }
@@ -1001,15 +1178,25 @@
   });
   async function openUse(n) {
     useFrom = n;
-    $('use-what').textContent = ({meetings: 'Meeting: ', mail: 'Mail: ', messages: 'Chat: '}[n.part] || 'Note: ') + n.title;
-    $('use-allow').textContent = n.part === 'meetings'
+    $('use-what').textContent = (n.chat ? 'WhatsApp chat: ' : {meetings: 'Meeting: ', mail: 'Mail: ', messages: 'Chat: '}[n.part] || 'Note: ') + n.title;
+    $('use-range').hidden = !n.chat;
+    if (n.chat) {
+      document.querySelector('input[name=use-range][value=all]').checked = true;
+      $('use-days').hidden = true;
+      for (const d of [$('use-since'), $('use-until')]) { d.min = n.chat.first.slice(0, 10); d.max = n.chat.last.slice(0, 10); }
+      $('use-since').value = n.chat.first.slice(0, 10); $('use-until').value = n.chat.last.slice(0, 10);
+      $('use-preview').textContent = '';
+    }
+    $('use-allow').textContent = n.chat
+      ? 'Only the messages you pick are copied to the ticket. Helpers there can read them; the chat in Personal stays as it is.'
+      : n.part === 'meetings'
       ? 'Helpers on that ticket can read this meeting with its whole transcript. Never the sound.'
       : n.part === 'mail' ? 'Helpers on that ticket can read this mail and draft a reply. They never send.'
       : n.part === 'messages' ? 'Helpers on that ticket can read this chat and draft a reply. They never send.'
       : noteRules && noteRules.read === 'all' ? 'Only this note is copied to the ticket. Helpers there can read it; your rules also let helpers read all your notes. Nothing in your notes folder changes.'
       : 'Only this note is copied to the ticket. Helpers there can read it; your other notes stay closed to them. Nothing in your notes folder changes.';
     const box = $('use-tickets');
-    box.replaceChildren(el('legend', 'sr-only', 'Pick a ticket'));
+    box.replaceChildren();
     let list = [];
     try { list = (await read('/api/tickets')).tickets; } catch (e) { say(e.message); return; }
     if (!list.length) box.append(el('p', 'muted', 'There is no open ticket to attach it to. Make one, then come back to this note.'), ticketLink(null, 'New ticket', 'new'));
@@ -1019,12 +1206,48 @@
     });
     $('use-ok').disabled = !list.length;
     $('use-dialog').showModal();
+    if (n.chat) usePreview();
   }
+  // WhatsApp: which days go. "Last 7 days" counts back from the chat's newest message (an export is a snapshot)
+  function useDays() {
+    const c = useFrom && useFrom.chat;
+    if (!c) return {};
+    const pick = document.querySelector('input[name=use-range]:checked').value;
+    if (pick === 'all') return {};
+    if (pick === 'days') return {since: $('use-since').value || null, until: $('use-until').value || null};
+    const [y, m, d] = c.last.slice(0, 10).split('-').map(Number);
+    const from = new Date(Date.UTC(y, m - 1, d - Number(pick) + 1));
+    return {since: from.toISOString().slice(0, 10)};
+  }
+  let useAsk = 0;
+  async function usePreview() {
+    const pick = document.querySelector('input[name=use-ticket]:checked');
+    if (!pick || !useFrom || !useFrom.chat) return;
+    const mine = ++useAsk;
+    $('use-preview').textContent = 'Counting the messages …';
+    $('use-ok').disabled = true;
+    try {
+      const r = await act('use', {ticket: pick.value, id: useFrom.id, part: 'messages', preview: true, ...useDays()});
+      if (mine !== useAsk) return;
+      $('use-preview').textContent = waCount(r.count) + ' from ' + waDay(r.first) + ' to ' + waDay(r.last) + ' go to ' + pick.dataset.name + '.'
+        + (r.left_out ? ' ' + r.left_out + (r.left_out === 1 ? ' message is' : ' messages are') + ' left out: they look like a secret.' : '');
+      $('use-ok').disabled = false;
+    } catch (e) { if (mine === useAsk) $('use-preview').textContent = e.message; }
+  }
+  $('use-range-pick').addEventListener('change', () => { $('use-days').hidden = document.querySelector('input[name=use-range]:checked').value !== 'days'; usePreview(); });
+  $('use-since').addEventListener('change', usePreview);
+  $('use-until').addEventListener('change', usePreview);
+  $('use-tickets').addEventListener('change', usePreview);
   $('use-cancel').addEventListener('click', () => $('use-dialog').close());
   $('use-ok').addEventListener('click', async () => {
     const pick = document.querySelector('input[name=use-ticket]:checked');
     if (!pick || !useFrom) return;
-    try { await act('use', {ticket: pick.value, id: useFrom.id, part: useFrom.part || 'notes'}); $('use-dialog').close(); say('Attached to ' + pick.dataset.name + '. Open the ticket to check it.'); route(); }
+    try {
+      const r = await act('use', {ticket: pick.value, id: useFrom.id, part: useFrom.part || 'notes', ...useDays()});
+      $('use-dialog').close();
+      say(useFrom.chat ? 'Attached ' + waCount(r.count) + ' to ' + pick.dataset.name + '. Open the ticket to check it.' : 'Attached to ' + pick.dataset.name + '. Open the ticket to check it.');
+      route();
+    }
     catch (e) { say(e.message); }
   });
 

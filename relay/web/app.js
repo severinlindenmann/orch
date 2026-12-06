@@ -400,6 +400,25 @@
       <button class="btn primary" type="submit"${V.sending ? ' disabled aria-busy="true"' : ''}>${ic('send', 16)}<span class="x-send-word">Send</span></button></div><p class="meta" data-note>${esc(note)}</p></form>`;
   }
 
+  // The newest line of a workspace's own chat (no ticket), as the phone's list shows it (ORCH-3183): without it a
+  // new note from the workspace was invisible in the list until the chat was opened. Old texts and feed items both.
+  function wsLast(ws) {
+    let best = null;
+    const take = (at, text, me) => {
+      text = String(text || '').split('\n')[0].trim();
+      if (text && (!best || Date.parse(at) > Date.parse(best.at))) best = { at, text, me };
+    };
+    for (const it of D.messages) {
+      const m = it && it.message;
+      if (m && !m.ticket && (m.from === ws || (DEV && m.from === DEV.id && m.to === ws))) take(m.created_at, m.body && m.body.text, m.from !== ws);
+    }
+    for (const m of v2Of(ws, null)) {
+      if (m.kind !== 'message' || ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // a card's label
+      take(m.created_at, m.summary || (m.body && m.body.text), isDev(m.from));
+    }
+    return best;
+  }
+
   function render() {
     if (!V.id || (!tById(V.id) && !wsById(V.id))) V.id = (D.tickets[0] && D.tickets[0].id) || (D.ws[0] && D.ws[0].id) || null;
     const needs = D.tickets.filter((t) => status(t) === 'needs').length + D.ws.filter((w) => looseQs(w.id).some((q) => !V.answered[q.message.id]) || v2Open(w.id, null).length).length;
@@ -409,10 +428,11 @@
       const ts = D.tickets.filter((t) => t.ws === w.id && (V.filter === 'all' || status(t) === 'needs'));
       const loose = looseQs(w.id).filter((q) => !V.answered[q.message.id]).length + v2Open(w.id, null).length;
       const newHere = unreadOf(w.id, null);
+      const last = wsLast(w.id);
       if (V.filter === 'needs' && !ts.length && !loose) continue;
       any = true;
       h += `<section class="b-group" aria-label="${esc(w.name)}"><div class="b-group-h">${wsb(w, 's26')}<strong class="grow truncate">${esc(w.name)}</strong><span class="meta">${reachDot(w)} ${reachable(w) ? 'Online' : 'Not reachable'}</span></div>
-        ${V.filter === 'all' || loose ? `<button type="button" class="b-row" data-open="${esc(w.id)}" aria-current="${V.id === w.id}"><span class="${loose ? 'dot needs' : 'b-ic muted'}" aria-hidden="true">${loose ? '' : ic('pencil', 16)}</span><span class="grow"><strong>New message</strong><span class="meta">${loose ? 'Waiting for your answer' : 'Starts a new ticket'}</span></span>${newHere ? `<span class="count a-side" aria-label="${newHere} new">${newHere}</span>` : ''}</button>` : ''}
+        ${V.filter === 'all' || loose ? `<button type="button" class="b-row" data-open="${esc(w.id)}" aria-current="${V.id === w.id}"><span class="${loose ? 'dot needs' : 'b-ic muted'}" aria-hidden="true">${loose ? '' : ic('pencil', 16)}</span><span class="grow"><strong>New message</strong><span class="meta truncate">${loose ? 'Waiting for your answer' : last ? esc((last.me ? 'You: ' : '') + last.text) : 'Starts a new ticket'}</span></span>${last || newHere ? `<span class="a-side x-side">${last ? `<span class="meta">${esc(when(last.at))}</span>` : ''}${newHere ? `<span class="count" aria-label="${newHere} new">${newHere}</span>` : ''}</span>` : ''}</button>` : ''}
         ${ts.map((t) => { const st = status(t), n = unreadOf(t.ws, t.ticket); return `<button type="button" class="b-row" data-open="${esc(t.id)}" aria-current="${V.id === t.id}"><span class="dot ${st === 'needs' ? 'needs' : st === 'done' ? 'ok' : 'working'}" aria-hidden="true"></span><span class="grow"><strong class="truncate">${esc(t.title)}</strong><span class="meta truncate">${t.key ? '<span class="key">' + esc(t.key) + '</span> · ' : ''}${esc(st === 'needs' ? 'Waiting for your answer' : t.last)}</span></span><span class="a-side x-side"><span class="meta">${esc(when(t.at))}</span>${n ? `<span class="count" aria-label="${n} new">${n}</span>` : ''}</span></button>`; }).join('')}</section>`;
     }
     if (!D.ws.length) h += `<div class="empty"><p>No workspace is shared with this browser yet.</p></div>`;
@@ -424,6 +444,9 @@
     const t = tById(V.id), w = wsById(V.id) || wsById(t && t.ws);
     const scroll = $('.b-scroll'), keep = scroll ? scroll.scrollTop : null;
     const draft = V.shown === V.id ? $('[data-composer] [name=text]') : null, draftText = draft ? draft.value : '', hadFocus = draft && document.activeElement === draft;
+    // The open More… comes from the page too: its toggle event arrives a moment after the click, and a redraw in
+    // between would close the menu again (ORCH-3195).
+    if (V.shown === V.id) { const o = $('#b-thread details[data-more][open]'); F.moreOpen = o ? o.dataset.more : null; }
     V.shown = V.id;
     if (!w) { $('#b-thread').innerHTML = ''; return; }
     const v = t && t.view, done = v && typeof v.done === 'number' ? v.done : null, total = v && typeof v.total === 'number' ? v.total : null;

@@ -235,7 +235,15 @@ pub fn data_dir_from_env() -> PathBuf {
 }
 
 /// Keeps the data folder to this process while it lives.
-pub struct DataLock(#[allow(dead_code)] std::fs::File);
+pub struct DataLock(std::fs::File);
+
+impl Drop for DataLock {
+    /// Release the lock itself, not only our handle: a child forked by another thread shares the open lock file
+    /// until it execs, and closing our handle alone would keep the folder locked for that moment.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 
 /// Take the data folder for this process, or say which process has it.
 pub fn lock_data_dir(dir: &Path, name: &str) -> Result<DataLock, String> {
@@ -574,6 +582,18 @@ mod tests {
         assert!(lock_data_dir(d.path(), "orch-publish").is_err());
         drop(l);
         assert!(lock_data_dir(d.path(), "orch-publish").is_ok());
+    }
+
+    #[test]
+    fn lock_released_while_a_forked_child_still_holds_the_file() {
+        // A process spawned by another thread shares the open lock file until it execs (ORCH-3188); a second
+        // handle to the same open file stands in for that child, deterministically.
+        let d = tempfile::tempdir().unwrap();
+        let l = lock_data_dir(d.path(), "orch-publish").unwrap();
+        let child_copy = l.0.try_clone().unwrap();
+        drop(l);
+        assert!(lock_data_dir(d.path(), "orch-publish").is_ok());
+        drop(child_copy);
     }
 
     #[test]

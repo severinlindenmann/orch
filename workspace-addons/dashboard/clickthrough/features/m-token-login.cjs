@@ -41,7 +41,7 @@ module.exports = {
       must(/Log in with your token/.test(doorText), 'the login screen does not ask for the token');
       // ORCH-1851: someone without a token reads whom to ask and what for, and the command comes last
       must(/Ask the person who sent you this address/.test(doorText) && /sign-in link or a token/.test(doorText), 'the login screen does not say whom to ask');
-      must(doorText.indexOf('orch dashboard open --print') > doorText.indexOf('Ask the person'), 'the command comes before the human route');
+      must(doorText.indexOf('orch login --status') > doorText.indexOf('Ask the person'), 'the command comes before the human route');
       // a wrong token: the error says what to do, the field keeps working
       await page.locator('#door-token').fill('odt_wrong');
       await page.locator('[data-testid="login-door"] button[type=submit]').click();

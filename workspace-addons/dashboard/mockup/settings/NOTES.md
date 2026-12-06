@@ -270,6 +270,9 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
   Cannot be reached) and "Stops N tickets" when it stops any. No card before the first check or when nothing is set.
 - `Renew` / `Replace` come with the renew step (ORCH-46). Until then a row that needs renewing shows `Check again`, a
   connection that cannot be reached `Try again`, and a row that works no button.
+- 5 Dec 2026 (ORCH-3154): a connection the helper tool did not test says `Not checked` (plain chip, no colour) with
+  one line why and `Check again`. It is never a warning: nothing on Home, no ticket, nothing on the phone. A tool on
+  this computer (no login) that does not start says `Cannot be reached` / `Try again`, never `Needs renewing`.
 
 - Helper tab, last card: "Prepare tickets when I save" (ORCH-741), one switch, on by default; saves at once. Off: Save ticket keeps the ticket as written until Start. Only a person turns it on. The daily limit (30 by default) is named in the text and shown in Usage.
 - 19 Nov (ORCH-971): "Accept small finished work for me" and "Merge releases without my click" show only where the workspace has pull requests (a github.com remote on its folder, or the Pull requests add-on is on). A switch that is already on still shows so it can be turned off. The mockup shows a workspace with pull requests.
@@ -370,3 +373,17 @@ Add-ons whose Settings page still holds only On/Off and Remove (Automation, Less
 Notes, Files, Factory, Pull requests when it has no release switch): they have no option in the dashboard today. Their
 limits live in files or commands (a repeat's own plan, the lessons' 3 KB cap, Usage's own page). Bringing those onto
 the page is new work, not a move, and was not built here.
+
+## settings-signin.html — Sign-in (ORCH-3032, Login 1)
+
+- Look A of ORCH-3027 ("Quiet card", picked by the owner 4 Dec), the part Login 1 builds: "Stay signed in" (30 days,
+  renews on use; after 180 days each device signs in once more), "Signed-in devices" (this browser marked
+  "This device", the way in, last use and until when, Sign out per device), "Sign out everywhere" (asks first) and
+  "Open on another device" (moved here from General; first, as the master orders it). `?state=loading|empty|error`.
+- Product: `web/pages/settings.js` `signinPanel()`, data from `GET /session/list`, sign-out through
+  `POST /session/end`. Built from master rows (`.card-row`, `.set-label`, `.chip success`), no draft sheet: draft A's
+  own looks (device card, sign-in steps) come into the master with the screens that need them (Login 2 password and
+  code, Login 3 relay); those screens stay on branch `draft/orch-3027-unified-login` until then.
+- Words settled for Login 2-4 (owner plan, ORCH-3027): a person's right is "works here" or "manages people"
+  (invite: "Work here" / "Work here and manage people"); an invite link works once for 24 hours; the first-person
+  setup link and a recovery link work once for 10 minutes.

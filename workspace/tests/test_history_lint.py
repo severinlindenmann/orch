@@ -71,6 +71,7 @@ PERSON_OK = {
     ): "wire conversion v1 -> orch.msg/2 of an answer item (message-standard §12.8), not a ticket",
     ("workspace/src/orch/people.py", "remove_from"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/people.py", "who_sent"): "a device record of the people list, not a ticket",
+    ("workspace/src/orch/people.py", "owner_phone"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/people.py", "phones_view"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/people.py", "answer_still_ok"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/people.py", "phones_of_writer"): "a device record of the people list, not a ticket",
@@ -99,10 +100,15 @@ PERSON_OK = {
     ): "writer guard: the stored Won't do state before/after an op",
     ("workspace/src/orch/dashlogin.py", "session"): "a dashboard token login's picked profile, not a ticket",
     ("workspace/src/orch/dashlogin.py", "alive"): "a dashboard token login's picked profile, not a ticket",
+    ("workspace/src/orch/dashlogin.py", "_public_session"): "a session record's picked profile, not a ticket",
     (
         "workspace-addons/dashboard/src/orch_dashboard/tokenlogin.py",
         "person_of",
     ): "a dashboard token login's picked profile, checked against the people list, not a ticket",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/tokenlogin.py",
+        "list_get",
+    ): "a session record's picked profile for Settings > Sign-in, not a ticket",
     (
         "workspace/src/orch/tickets.py",
         "_reviewer_answer_stored",

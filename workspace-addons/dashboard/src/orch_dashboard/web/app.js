@@ -389,6 +389,32 @@ function paintUpdated() {
   const text = !lastOk ? '' : down ? ' · Last updated ' + new Date(lastOk).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : ' · ' + window.DashHelpers.updatedText(lastOk, Date.now());
   if (node.textContent !== text) node.textContent = text;
 }
+// ORCH-3004 (4 Dec look): the page name in the top bar stays a whole word. When it is cut (beside an open side panel, on a
+// phone with the menu open), the bar's buttons drop their words to their icons first (data-fit=icons, widgets.css);
+// on a phone still too narrow, the buttons go to a second row (data-fit=wrap). Measured again when the bar's width or
+// the page name changes; a bar with room keeps the words.
+let topbarWidth = -1;
+function fitTopbar() {
+  const crumb = document.getElementById('crumb'), bar = crumb?.closest('.topbar');
+  if (!bar || !bar.offsetParent) return;
+  // the words' own right edge against the box's, in parts of a pixel: scrollWidth and clientWidth are whole pixels and
+  // missed a name cut by one pixel (the bar kept its words and the name got its dots)
+  const words = document.createRange();
+  const cut = () => { words.selectNodeContents(crumb); return words.getBoundingClientRect().right > crumb.getBoundingClientRect().right + 0.1 || crumb.scrollWidth > crumb.clientWidth || crumb.scrollHeight > crumb.clientHeight + 1; };
+  const was = bar.dataset.fit || '';
+  let fit = '';
+  if (was) delete bar.dataset.fit;
+  if (cut()) {
+    fit = 'icons'; bar.dataset.fit = fit;
+    if (cut() && window.innerWidth <= 720) fit = 'wrap';
+  }
+  if (fit) bar.dataset.fit = fit; else delete bar.dataset.fit;
+}
+if (window.ResizeObserver) {
+  const topbar = document.querySelector('.topbar');
+  // only a change of width: the second row of data-fit=wrap changes the height and must not measure again
+  if (topbar) new ResizeObserver(entries => { const w = Math.round(entries[0].contentRect.width); if (w !== topbarWidth) { topbarWidth = w; fitTopbar(); } }).observe(topbar);
+}
 const card = (key, title, suffix, body, chevron = false) => h('section', {className:'card', 'data-key':key, id:key === 'needs-you' ? key : null}, h('div', {className:'card-h'}, chevron ? iconEl('down') : null, h('h2', {}, title, suffix ? h('span', {className:'muted'}, ' · ', suffix) : null)), body);
 // The one master empty/error state for a page area (UI.state); a plain line if the kit is not loaded. `action`
 // ({label, onClick}): its one next step, a button (an error's Try again).
@@ -495,7 +521,7 @@ function pageRoute() {
   }
   if (hash === '#new') { if (!snapshot) return {kind:'new', hash:'#new'}; history.replaceState(null, '', '#home'); return {kind:'home', hash:'#home'}; }
   // #settings is General; #settings/<tab> opens that tab (r.hash stays #settings so switching tabs is not a page change).
-  const settingsHash = /^#settings(?:\/(general|people|agent|helper|phone|contacts|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
+  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
   if (settingsHash && !snapshot && state?.settings) { const [named, addon] = (settingsHash[1] || 'general').split('/'), tab = {helper:'agent', contacts:'phone'}[named] || named; return {kind:'settings', hash:'#settings', tab, addon:addon || null}; }
   // the Documentation page (book icon next to Settings, pages/docs.js): #docs, #docs/<page>, #docs/g-<group>
   const docsHash = /^#docs(?:\/([a-z][a-z0-9-]{1,41}))?$/.exec(hash);
@@ -642,6 +668,7 @@ function render(arrived = new Set()) {
   if (newTicket) newTicket.hidden = snapshot || r.kind === 'new';  // on its own page the button would go nowhere
   const wsIcon = document.getElementById('topbar-ws'), lookKey = JSON.stringify([state.look?.icon, state.look?.color, state.workspace]);
   if (window.OrchLook && state.look && wsIcon.dataset.look !== lookKey) { wsIcon.dataset.look = lookKey; wsIcon.replaceChildren(window.OrchLook.badge(state.look, clean(state.workspace) || 'Workspace', 26)); }
+  fitTopbar();
   const here = r.kind === 'notfound' ? '' : r.kind === 'ticket' || r.kind === 'new' ? '#tickets' : r.kind === 'home' ? '#home' : r.kind === 'page' || r.kind === 'live' ? '#addon/' + encodeURIComponent(r.id) : r.kind === 'docs' ? '#docs' : r.hash.split('?')[0];
   const navLink = (url, text, glyph, tail = null) => navEntry(here, url, text, glyph, tail);
   const needsWords = window.DashHelpers.needsYou(needCount), contactsAddon = addons().find(a => a.dashboard?.panel === 'phone' && a.dashboard);

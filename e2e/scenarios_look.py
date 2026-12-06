@@ -190,6 +190,9 @@ def look2(e):
         raise Skip("node + playwright not available (set PW_DIR to a node_modules folder)")
     n, other = "Pilatus", "Home"
     wid, _ = e.connect_relay(n)
+    # the shared-pages switch sits on the sharing add-on's own Settings page (W-059), which exists only while that
+    # add-on is on: turned on here, so the scenario also passes alone and not only after the P group (ORCH-3162)
+    e.connect_publish(n)
     e.addon_add(e.ws(n), "dashboard")
     e.addon_add(e.ws(other), "dashboard")
     e.orch(other, "look", "set", "--icon", "house", "--color", "teal", by="human:e2e")

@@ -17,6 +17,7 @@ from orch import chatstate, commands, msgsig, msgtrust, onesend, people, relay, 
 
 _C = Path(__file__).resolve().parents[2] / "contracts"
 VEC = json.loads((_C / "vectors" / "message-standard-v1.json").read_text(encoding="utf-8"))
+FAN = json.loads((_C / "vectors" / "message-standard-fanout-v1.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("case", VEC["up"], ids=[c["name"] for c in VEC["up"]])
@@ -71,6 +72,56 @@ def test_with_fan_out_a_result_goes_once_to_the_person_as_v2(proj, run, conn, ne
     assert not ({"via", "relay", "seq"} & set(m))  # a sender never sets them (§12.3)
     body = {k: v for k, v in m.items() if k != "envelope"}  # signed like every v2 message (ORCH-2743)
     assert msgsig.read_strict_json(msgsig.read_envelope(m["envelope"]).signed) == body
+
+
+@pytest.mark.parametrize("case", FAN["next_seq"], ids=[c["name"] for c in FAN["next_seq"]])
+def test_next_seq_replays_the_contract_vectors(case):
+    """R9.4: the host's numbering is validate.py ms_next_seq (§12.11), case for case."""
+    assert onesend.next_seq(case["last"], case["lines"]) == case["result"]
+
+
+def _signed_body(m):
+    return msgsig.read_strict_json(msgsig.read_envelope(m["envelope"]).signed)
+
+
+def test_the_host_numbers_its_notes_to_the_person_outside_the_signed_bytes(proj, run, conn, new_ticket):  # noqa: F811
+    """ORCH-3186 (§12.11): with a relay that keeps it, every note to the person gets the next `seq` of its
+    chat, on top of the signed bytes; a ticket chat's `seq` is never below its chat lines; state gets none."""
+    _serve(proj, conn, run, "fanout", "chat_seq")
+    n = len(conn.sent)
+    for text in ("test", "second"):
+        assert run("relay", "send", "phones", text)[0] == 0
+    a, b = _v2(conn)[-2:]
+    assert len(conn.sent) == n + 2
+    assert a["chat"] == b["chat"] == commands.general_chat(WS)
+    assert (a["seq"], b["seq"]) == (1, 2)
+    for m in (a, b):  # signed without `seq`: the rest is exactly the signed bytes
+        assert "seq" not in _signed_body(m)
+        assert _signed_body(m) == {k: v for k, v in m.items() if k not in ("envelope", "seq")}
+    tid = new_ticket("Report")
+    for text in ("one", "two", "three"):
+        tickets.apply_op(
+            proj, tid, lambda t, x=text: tickets.add_history(t, "human:lume", x, chat=True), by="human:lume"
+        )
+    rc = run("relay", "send", "phones", "Done: the report is ready", "--ticket", tid, "--update", "result")[0]
+    assert rc == 0
+    m = _v2(conn)[-1]
+    assert m["chat"] == chatstate.chat_id(WS, tid) and m["seq"] >= 3
+    assert run("relay", "send", "phones", "And one more", "--ticket", tid)[0] == 0
+    assert _v2(conn)[-1]["seq"] == m["seq"] + 1
+    assert run("relay", "send", "phones", "General again")[0] == 0
+    assert _v2(conn)[-1]["seq"] == 3  # one sequence per chat
+    state = {"of": "m_eeeeeeeeeeeeeeee", "value": "started", "rev": 1, "at": "2026-12-02T10:00:00Z"}
+    st = onesend.send(proj, commands._state_msg(WS, None, "item", state))
+    assert "seq" not in st and "seq" not in conn.sent[-1]
+
+
+def test_an_older_relay_gets_no_seq(proj, run, conn):  # noqa: F811
+    """A relay without `chat_seq` compares the signed bytes exactly: nothing goes on top (§12.11)."""
+    _serve(proj, conn, run, "fanout")
+    assert run("relay", "send", "phones", "test")[0] == 0
+    m = _v2(conn)[-1]
+    assert "seq" not in m and _signed_body(m) == {k: v for k, v in m.items() if k != "envelope"}
 
 
 def test_with_fan_out_a_question_goes_to_the_person_as_a_request(proj, run, conn, new_ticket):  # noqa: F811

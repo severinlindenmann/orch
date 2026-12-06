@@ -206,6 +206,8 @@ async fn list_ws(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> 
             )?
             .into();
         crate::idle::add_to(&c, w);
+        // ORCH-3183: still sends the person's phones on the old path: its chats on the phones stay old until it updates
+        w["phone_outdated"] = store::phone_outdated(&c, w["id"].as_str().unwrap()).into();
     }
     Ok(Json(json!({"items": items, "next": null})))
 }

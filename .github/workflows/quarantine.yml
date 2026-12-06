@@ -10,12 +10,19 @@ name: quarantine
 # A red nightly run opens one "later" ticket, or adds a note to the open one (releasekeeper.quarantine_red).
 # A check leaves quarantine when it is fixed and green here again: back into ci.yml / addons.yml, out of
 # QUARANTINED in workspace-addons/dashboard/clickthrough/run.cjs, and docs/ci-checks.md updated.
+# The nightly has no cron (ORCH-3138 in ORCH-3132, like e2e in ORCH-2792): GitHub fired the 02:23 UTC one 7-9 h late,
+# so an orch repeat starts it as "quarantine (nightly)" (`-f nightly=true`) at 03:23 Zurich time (02:23 UTC in
+# winter); the release keeper reads that run as the nightly (releasekeeper.as_nightly).
+run-name: ${{ inputs.nightly && 'quarantine (nightly)' || github.workflow }}
 on:
-  schedule:
-    - cron: "23 2 * * *"
   push:
     branches: ["release/**"]
   workflow_dispatch:
+    inputs:
+      nightly:
+        description: "the nightly, started by an orch repeat (ORCH-3132)"
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:

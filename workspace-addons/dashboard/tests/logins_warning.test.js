@@ -179,3 +179,28 @@ test('a check file that waits for the person says so on Home and in Settings, wi
   assert.match(text(b), /^The Databricks dev login waits for you to approve it\.Approve$/);
   assert.doesNotMatch(text(b), /orch checks approve/);
 });
+
+test('a connection that was not checked is listed with a plain chip and is never a warning (ORCH-3154)', async () => {
+  const how = 'Your helper tool did not test this connection this time. orch asks again at the next check.';
+  const pw = item({name: 'connection-playwright', label: 'playwright', kind: 'connection', state: 'unchecked', helper: null, chosen: false, how});
+  const local = item({name: 'connection-devtools', label: 'chrome-devtools', kind: 'connection', state: 'unreachable', helper: null, chosen: false});
+  const {api, c, toasts} = page({checked_at: '2026-12-05T10:00:00Z', items: [pw, local]});
+  const w = api.loginWarnings();
+  assert.deepEqual(w.soon, []);
+  assert.deepEqual(w.stopped.map(i => i.name), ['connection-devtools']);  // not checked: no row on Home
+  const stopped = text(api.loginStoppedRow(w.stopped[0]));
+  assert.match(stopped, /The chrome-devtools connection cannot be reached\./);
+  assert.doesNotMatch(stopped, /renew|login|sign in/i);  // a tool on this computer has no login
+  const card = api.helperNeedsCard(), row = find(card, n => n.attrs?.['data-key'] === 'settings-need-connection-playwright')[0];
+  assert.equal(row.attrs['data-state'], 'unchecked');
+  const chip = find(row, n => /^badge/.test(n.attrs?.className || ''))[0];
+  assert.equal(text(chip), 'Not checked');
+  assert.equal(chip.attrs.className.trim(), 'badge');  // no warning colour
+  assert.ok(text(row).includes(how));
+  assert.doesNotMatch(text(row), /reach|renew|sign in/i);
+  const again = find(row, n => n.tag === 'button')[0];
+  assert.equal(text(again), 'Check again');
+  c.act = async () => { c.state.logins = {items: [pw]}; return {ok: true}; };
+  await again.onclick();
+  assert.deepEqual(toasts.at(-1), ['playwright connection: Not checked', undefined]);  // not an error
+});

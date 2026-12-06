@@ -55,6 +55,9 @@ def init(root: Path, code: str | None = None, new: bool | None = None) -> list[s
     linked = skills.apply_agent_files(root)
     # the reminder hooks, merged into the agent tool's local settings (only for a tool that has them)
     reminders = reminder_settings.ensure_each(root)
+    from orch import health
+
+    health.prepare(root)  # orch's own folder for the connection check, marked for the helper tool (ORCH-3154)
     lines = [
         "Skill       .agents/skills/orch/SKILL.md (local; not part of your team's files)",
     ]

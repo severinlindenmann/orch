@@ -74,6 +74,8 @@ def line(r: dict) -> str:
         return text + how
     if r["state"] == "works":
         return f"The {label} {kind} works until {when}." if when else f"The {label} {kind} works."
+    if r["state"] == "unchecked":  # ORCH-3154: nobody knows, so it is never "cannot be reached"
+        return f"The {label} {kind} was not checked. {r.get('how') or health.UNCHECKED_HOW}"
     if r.get("approve") == "broken":
         return f"{label}: {r.get('how') or 'the check file cannot be read.'}"
     if r.get("approve"):

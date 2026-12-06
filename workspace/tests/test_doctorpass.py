@@ -208,6 +208,23 @@ def test_a_login_that_fails_once_opens_no_ticket(ws):
     assert _pass(ws, logins=GH_BAD)["opened"] == [] and _titles(ws) == []
 
 
+def test_a_connection_that_was_not_checked_or_does_not_answer_is_never_a_login_to_renew(ws):
+    """ORCH-3154: 'playwright login needs renewing' was opened for a local tool that works (no login)."""
+    rows = [
+        {"name": "connection-playwright", "label": "playwright", "kind": "connection", "state": "unchecked"},
+        {"name": "connection-devtools", "label": "devtools", "kind": "connection", "state": "unreachable"},
+        {"name": "connection-wiki", "label": "wiki", "kind": "connection", "state": "renew"},
+    ]
+    _pass(ws, logins=rows)
+    res = _pass(ws, logins=rows)
+    assert res["problems"] == ["login-connection-devtools", "login-connection-wiki"]
+    titles = sorted(o["title"] for o in res["opened"])
+    assert titles == ["devtools connection cannot be reached", "wiki connection needs a new sign-in"]
+    text = " ".join(t["title"] + " " + (t.get("description") or "") for t in tickets.list_all(ws))
+    assert "playwright" not in text and "login" not in text.replace("orch logins", "").lower()
+    assert "renew" not in text.lower()
+
+
 def test_a_login_ticket_closes_by_itself_when_the_login_works_again(ws):
     _pass(ws, logins=GH_BAD)
     tid = _pass(ws, logins=GH_BAD)["opened"][0]["ticket"]

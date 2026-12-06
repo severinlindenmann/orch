@@ -191,11 +191,11 @@ def test_a_whole_sign_in_text_as_target_never_prints_the_token(tmp_path):
 def test_a_page_still_loading_without_sign_in_names_the_sign_in_link(tmp_path, monkeypatch):
     fake_browser(monkeypatch)
     monkeypatch.setattr(cli_shot, "_busy", lambda pipe, s: True)
-    with pytest.raises(Refused, match="orch dashboard open --print"):
+    with pytest.raises(Refused, match="Settings > Sign-in"):
         cli_shot.shoot("http://h/", [390], tmp_path, "n", None, 0)
     with pytest.raises(Refused) as e:
         cli_shot.shoot("http://h/#launch=tok", [390], tmp_path, "n", None, 0)
-    assert "dashboard open" not in str(e.value) and "tok" not in str(e.value)
+    assert "Settings > Sign-in" not in str(e.value) and "tok" not in str(e.value)
 
 
 def _has_browser():
