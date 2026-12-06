@@ -13,6 +13,7 @@ from pathlib import Path
 import agent_guard
 import ci_parts
 import pytest
+import svc_guard
 
 from orch import adapters, addons, cli, winfinish
 
@@ -352,6 +353,12 @@ def pytest_sessionfinish(session, exitstatus):
     left = agent_guard.sweep(factory.getbasetemp()) if factory else []
     if left:  # a child process ran a real copilot with a test's home (removed now)
         print(f"\nREAL agent tool ran in the tests, removed what it unpacked: {left}", file=sys.stderr)
+        session.exitstatus = 1
+    jobs = svc_guard.sweep([factory.getbasetemp()]) if factory else []
+    if jobs:  # a services job of a test home stays loaded in the account after the home is gone (ORCH-3334)
+        print(
+            f"\nA test left services jobs in the account (booted out, files removed): {jobs}", file=sys.stderr
+        )
         session.exitstatus = 1
     stray = stray_tmux(str(_REAL_HOME_FN() / ".orch-test" / "pytest-page-"))
     if stray:  # a page test left an agent session behind: fail the run (hard), name the sockets

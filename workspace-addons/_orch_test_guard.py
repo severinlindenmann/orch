@@ -6,6 +6,9 @@
   A test that wants its own ORCH_HOME sets it afterwards.
 * `check_real_home` (called from pytest_sessionfinish): the real ~/.orch-tool must look the same after the session (listing, size, content
   hash); anything that changed fails the session and is named. Read only, controller process only.
+  It also boots out every services job (launchd / systemd --user) whose files lie under the session's temp folder and
+  deletes its plist or unit, then fails the session naming it: a job of a deleted test home keeps running in the
+  account otherwise (ORCH-3334, workspace/tests/svc_guard.py).
 """
 
 from __future__ import annotations
@@ -27,6 +30,14 @@ if "orch_agent_guard" not in sys.modules:
     sys.modules["orch_agent_guard"] = agent_guard
     _spec.loader.exec_module(agent_guard)
 agent_guard.hide_process_wide()
+
+_svc_spec = importlib.util.spec_from_file_location(
+    "orch_svc_guard", Path(__file__).resolve().parents[1] / "workspace" / "tests" / "svc_guard.py"
+)
+svc_guard = sys.modules.get("orch_svc_guard") or importlib.util.module_from_spec(_svc_spec)
+if "orch_svc_guard" not in sys.modules:
+    sys.modules["orch_svc_guard"] = svc_guard
+    _svc_spec.loader.exec_module(svc_guard)
 
 
 def _real_home() -> Path:
@@ -110,6 +121,14 @@ def check_real_home(session) -> None:
     left = agent_guard.sweep(factory.getbasetemp()) if factory else []
     if left:
         print(f"\nREAL agent tool ran in the tests, removed what it unpacked: {left}", file=sys.stderr)
+        session.exitstatus = 1
+    jobs = svc_guard.sweep([factory.getbasetemp()]) if factory else []
+    if jobs:
+        print(
+            f"\nA test left services jobs in the account (booted out, files removed): {jobs}. "
+            "Remove them in the test's own clean-up.",
+            file=sys.stderr,
+        )
         session.exitstatus = 1
     changed = diff(_AT_START, snapshot())
     if changed:
