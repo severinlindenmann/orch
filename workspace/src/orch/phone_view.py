@@ -1373,7 +1373,8 @@ def with_own_link_keys(root: Path, obj, in_text: bool = False):
     if in_text:
         # only a link that starts the text or follows a space or an opening mark: never one inside another
         # address (`https://other/?u=https://pub/f/x#k=…` would hand the key to the other site)
-        host = r"(?<![^\s(<\[\"'])" + re.escape(f"{origin[0]}://") + "(?i:" + re.escape(origin[1]) + ")"
+        start = r"(?:^|(?<=\s)|(?<=^[(<\[\"'])|(?<=\s[(<\[\"']))"  # an opening mark only at a word start
+        host = start + re.escape(f"{origin[0]}://") + "(?i:" + re.escape(origin[1]) + ")"
         kept = re.compile(host + r"/f/[A-Za-z0-9_-]{1,64}/?#k=(?:\u2026|%E2%80%A6|\.\.\.)")
 
     def walk(o):

@@ -1148,8 +1148,12 @@ def test_with_own_link_keys_in_text_puts_the_key_back_inside_text(proj):
     assert out["text"] == f"Page: {full}, with photos"
     assert out["q"] == f"Which one? {full} or {full}"
     assert out["other"] == obj["other"]  # another server, an unknown file, a link without the marker
-    inside = {"t": f"https://evil.example/?u={kept} and x{kept} and ({kept})"}
+    inside = {
+        "t": f"https://evil.example/?u={kept} and x{kept} and ({kept}) and https://evil.example/?u=({kept}"
+    }
     got = phone_view.with_own_link_keys(proj, inside, in_text=True)["t"]
-    assert got == f"https://evil.example/?u={kept} and x{kept} and ({full})"  # never inside another address
+    want = f"https://evil.example/?u={kept} and x{kept} and ({full}) and https://evil.example/?u=({kept}"
+    assert got == want  # never inside another address
+    assert phone_view.with_own_link_keys(proj, {"t": f"({kept})"}, in_text=True)["t"] == f"({full})"
     # without in_text: whole links only
     assert phone_view.with_own_link_keys(proj, obj)["text"] == obj["text"]
