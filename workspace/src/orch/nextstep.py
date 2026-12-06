@@ -605,6 +605,11 @@ HINTS = {
     "publish extend": "orch publish list",
     "publish app": "orch publish list",
     "publish settings": "orch publish list  (the app's link and settings now)",
+    "publish domain": lambda d, a: (
+        f"after the DNS entries are made: orch publish domain {a.name} --check"
+        if ((d or {}).get("domain") or {}).get("status") == "waiting"
+        else "orch publish list"
+    ),
     "publish list": "share another file: orch publish file <path>",
     "publish view": "orch publish list",
     "publish restart": "orch publish list",

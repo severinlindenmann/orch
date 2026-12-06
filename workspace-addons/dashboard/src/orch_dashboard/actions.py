@@ -1655,7 +1655,38 @@ def _app_env_unset(a):
     return ["publish", "env", "unset", _app_name_of(a), _app_var_of(a)], [], []
 
 
-APP_OPS = ("app.restart", "app.stop", "app.delete", "app.set", "app.env.unset")
+# An app's own domain (ORCH-3269): `orch publish domain <app> <domain>`, `--check`, `--remove`; the answer is the
+# app with its `domain` (the DNS entries to make and its state), the page draws it from there.
+DOMAIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}\.?")  # never a leading dash: no flag
+
+
+def _app_domain(mode):
+    def build(a):
+        if mode == "set":
+            _only(a, ("name", "domain"))
+            domain = a.get("domain")
+            if not isinstance(domain, str) or not DOMAIN_NAME.fullmatch(domain.strip()):
+                raise BadRequest(
+                    "Write the domain as a name like travel.example.com: letters, digits, dots and hyphens only, "
+                    "no https:// and no path."
+                )
+            return ["publish", "domain", _app_name_of(a), domain.strip()], [], []
+        _only(a, ("name",))
+        return ["publish", "domain", _app_name_of(a)], ["--" + mode], []
+
+    return build
+
+
+APP_OPS = (
+    "app.restart",
+    "app.stop",
+    "app.delete",
+    "app.set",
+    "app.env.unset",
+    "app.domain.set",
+    "app.domain.check",
+    "app.domain.remove",
+)
 
 # op -> function(args) -> (words incl. ids, flags, free text after "--")
 OPS = {
@@ -1666,6 +1697,9 @@ OPS = {
     "app.delete": _app("delete"),
     "app.set": _app_set,
     "app.env.unset": _app_env_unset,
+    "app.domain.set": _app_domain("set"),
+    "app.domain.check": _app_domain("check"),
+    "app.domain.remove": _app_domain("remove"),
     "answer": _answer,
     "question.discard": _discard,
     "review.answer": _review_answer,
