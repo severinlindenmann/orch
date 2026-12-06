@@ -6,10 +6,9 @@ replaced with one of ten one-time recovery codes, or by a person who manages peo
 second step the browser gets a session record of orch.dashlogin (door "password"): 30 days from its last use,
 at most 180, like every other sign-in.
 
-People: the first person comes from a setup link (`orch login --setup`, one use, 10 minutes), which exists
-only
-while nobody is set up yet. Everyone after that is invited from Settings > Sign-in by a person who manages
-people (one use, 24 hours). Every person has a fixed id; the name is a label.
+People: the first person comes from a setup link (`orch login --setup`, one use, 10 minutes), which
+exists only while nobody is set up yet. Everyone after that is invited from Settings > Sign-in by a person
+who manages people (one use, 24 hours). Every person has a fixed id; the name is a label.
 
 Storage, in the key folder of the guarded orch home (0600, written under keys.lock, atomic replace):
 - `signin-people.json`: per person `{id, name, admin, owner, pw, totp, totp_last, recovery, fails, created}`;
@@ -221,8 +220,7 @@ _DUMMY: dict | None = None
 
 def check_password(stored, password: str) -> bool:
     """Constant-time check of `password` against a stored scrypt hash. A missing or broken hash still costs
-    one
-    scrypt (an unknown name takes as long as a known one)."""
+    one scrypt (an unknown name takes as long as a known one)."""
     global _DUMMY
     ok_shape = (
         isinstance(stored, dict)
@@ -447,8 +445,7 @@ def _link(data: dict, token) -> dict | None:
 
 def setup_link(root: Path) -> str:
     """A setup link for the first person (one use, SETUP_LIFE). Only while nobody is set up, and only a
-    person:
-    refused under an agent tool. Returns the link token (shown once, never stored)."""
+    person: refused under an agent tool. Returns the link token (shown once, never stored)."""
     from orch import pagelaunch, tickets
 
     if tickets.agent_tool() is not None and not pagelaunch.is_test_workspace(root):
@@ -592,28 +589,35 @@ def _addr_fail(addr: str) -> None:
                 _ADDR.pop(k, None)
 
 
-_GHOST: dict[str, list[int]] = {}  # wrong tries per name that nobody here has (this page server)
+MAX_GHOSTS = 5000
 
 
 def _ghost_key(name) -> str:
     return _sha(name.strip().lower())[:32] if isinstance(name, str) else ""
 
 
-def _ghost_wait(name) -> int:
+def _ghost_wait(data: dict, name) -> int:
+    """Wrong tries for a name nobody here has, kept in the people file like a person's, so the lockout never
+    tells whether a name is here (also not after a restart)."""
     now = _now()
-    with _MEM:
-        fails = [t for t in _GHOST.get(_ghost_key(name), []) if now - t < FAIL_WINDOW]
+    g = data.get("ghosts") if isinstance(data.get("ghosts"), dict) else {}
+    fails = [t for t in g.get(_ghost_key(name), []) if isinstance(t, int) and now - t < FAIL_WINDOW]
     return (fails[0] + FAIL_WINDOW - now) if len(fails) >= FAIL_MAX else 0
 
 
-def _ghost_fail(name) -> None:
+def _ghost_fail(data: dict, name) -> None:
     now = _now()
-    with _MEM:
-        k = _ghost_key(name)
-        _GHOST[k] = [t for t in _GHOST.get(k, []) if now - t < FAIL_WINDOW] + [now]
-        if len(_GHOST) > 5000:
-            for x in list(_GHOST)[:1000]:
-                _GHOST.pop(x, None)
+    g = data.get("ghosts") if isinstance(data.get("ghosts"), dict) else {}
+    g = {
+        k: [t for t in v if isinstance(t, int) and now - t < FAIL_WINDOW]
+        for k, v in g.items()
+        if isinstance(v, list)
+    }
+    g = {k: v for k, v in g.items() if v}  # only ended entries are dropped
+    k = _ghost_key(name)
+    if k and (k in g or len(g) < MAX_GHOSTS):
+        g[k] = (g.get(k, []) + [now])[-FAIL_MAX:]
+    data["ghosts"] = g
 
 
 def _person_wait(p: dict, now: int) -> int:
@@ -622,13 +626,15 @@ def _person_wait(p: dict, now: int) -> int:
     return (fails[0] + FAIL_WINDOW - now) if len(fails) >= FAIL_MAX else 0
 
 
-def _fail(d: Path, pid: str | None, addr: str, what: str) -> None:
+def _fail(d: Path, pid: str | None, addr: str, what: str, ghost=None) -> None:
     _addr_fail(addr)
     with orch_home._key_lock(d):
         data = _load_for_write(d)
         p = _person(data, pid)
         if p is not None:
             p.setdefault("fails", []).append(_now())
+        elif ghost is not None:
+            _ghost_fail(data, ghost)
         _log(data, what, pid)
         _save(d, data)
 
@@ -644,15 +650,13 @@ def password_step(root: Path, name, password, addr: str = "") -> str:
     p = _by_name(data, name) if isinstance(name, str) else None
     ready = p is not None and isinstance(p.get("totp"), dict)
     # a name nobody has locks out after the same tries, so the answer never tells whether a name is here
-    wait = _person_wait(p, _now()) if ready else _ghost_wait(name)
+    wait = _person_wait(p, _now()) if ready else _ghost_wait(data, name)
     if wait:
         check_password(None, "x")  # the same time as a real check
         raise TooMany(wait)
     ok = check_password(p.get("pw") if ready else None, password if isinstance(password, str) else "")
     if not (ok and ready):
-        if not ready:
-            _ghost_fail(name)
-        _fail(d, p.get("id") if ready else None, addr, "wrong_password")
+        _fail(d, p.get("id") if ready else None, addr, "wrong_password", ghost=None if ready else name)
         raise Refused(BAD_SIGNIN)
     half = secrets.token_urlsafe(32)
     now = time.monotonic()
@@ -778,8 +782,7 @@ def authenticator_finish(
     root: Path, pid: str, code, keep_sid: str | None = None, device: str = ""
 ) -> list[str]:
     """The first code from the new authenticator: it replaces the old one, ten new recovery codes are made
-    (the
-    old ones stop working), and every other session of this person ends. Returns the new recovery codes."""
+    (the old ones stop working), and every other session of this person ends. Returns the new codes."""
     d = _dir(root, create=False)
     with orch_home._key_lock(d):
         data = _load_for_write(d)
@@ -910,4 +913,3 @@ def reset_memory() -> None:
     with _MEM:
         _HALF.clear()
         _ADDR.clear()
-        _GHOST.clear()
