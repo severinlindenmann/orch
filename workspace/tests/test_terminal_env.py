@@ -291,6 +291,7 @@ def test_an_addon_command_honours_its_own_dir(tmp_path):
     assert cli._addon_dir_root(["status"], here) == here
 
 
+@posix
 def test_orch_addon_start_also_starts_without_the_terminal(tmp_path, monkeypatch, capsys):
     """`orch dashboard start` goes through dispatch, not `orch start`: the same clean start (ORCH-3317)."""
     from orch import addons
