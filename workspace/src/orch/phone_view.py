@@ -568,6 +568,32 @@ def _image_clean(data: bytes) -> bool:
     return False
 
 
+def _plain_png(data: bytes) -> bytes:
+    """The copy of a PNG that goes to the phone: only the chunks in PNG_CHUNKS, nothing after IEND. The
+    dropped chunks are ancillary (text, EXIF, colour profile, ...): a viewer may ignore them, so the picture
+    looks the same, and what they could hide never leaves the computer. Anything else (not a PNG, a broken or
+    over-long chunk walk, an unknown critical chunk) comes back unchanged, so the scan still refuses it."""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return data
+    pos, keep = 8, [data[:8]]
+    for _ in range(PNG_MAX_CHUNKS):
+        if pos + 8 > len(data):
+            return data
+        length = int.from_bytes(data[pos : pos + 4], "big")
+        kind = data[pos + 4 : pos + 8]
+        end = pos + 12 + length
+        if end > len(data) or not kind.isalpha():
+            return data
+        if kind in PNG_CHUNKS:
+            keep.append(data[pos:end])
+        elif not kind[0] & 0x20 or kind == b"acTL":
+            return data  # an unknown critical chunk, or an animation: dropping it would change the picture
+        if kind == b"IEND":
+            return b"".join(keep)
+        pos = end
+    return data
+
+
 def _clean_full(t: str) -> str:
     """clean_untrusted without its length cut (a whole file, a whole name); plain printable ASCII without a
     comment is already clean (NFC changes nothing, nothing is dropped)."""
@@ -731,7 +757,11 @@ _SPACED_VALUES = (
 #   differs (value hider);
 # - text drawn in pixels (a terminal screenshot) and bytes inside compressed image data (IDAT): only the raw
 #   bytes of an image are scanned; JPEG, GIF and WebP get no structural walk (_image_clean): they are
-#   "unknown" and not sent, never checked as clean;
+#   "unknown" and not sent, never checked as clean, except a structurally plain JPEG proof photo or card
+#   picture (_photo_verdict: its bytes and metadata are scanned, the compressed picture data is not);
+# - a card PNG goes without its extra chunks (_plain_png): only what PNG_CHUNKS lets through is scanned; its
+#   colour profile goes too, so a wide-colour picture may look a little duller on the phone (an animated PNG
+#   is not sent); a JPEG holding an archive signature anywhere is never a photo (_photo_verdict);
 # - a PNG's proven Huffman-coded pixel bytes (pngpixels) skip the label rules (key=value, spaced and flag
 #   values; they match there by chance, #1022): a Huffman table chosen on purpose so the coded bytes spell a
 #   label and value gets through (an encoding, like base64); token patterns and stored values still apply;
@@ -1094,6 +1124,8 @@ def _photo_verdict(data: bytes) -> str:
     """ok / secret / unknown for an evidence JPEG `_scan` could not fully check: it must be structurally plain
     (_jpeg_walk) and neither its bytes nor the UTF-16 readings of its metadata may hold a secret. Any other
     format is unknown (fail closed)."""
+    if any(magic in data for magic in _PACKED_MAGIC):  # an archive in a metadata segment: never unpacked
+        return "unknown"
     meta = _jpeg_walk(data)
     if meta is None:
         return "unknown"
@@ -1103,11 +1135,8 @@ def _photo_verdict(data: bytes) -> str:
     return "secret" if any(_has_secret(t) for t in texts) else "ok"
 
 
-def _scan(root: Path, tid: str, data: bytes, name: str, state: dict | None, photo_ok: bool = False) -> bool:
-    """The one secret check in front of every phone upload (proof files and named artifacts alike): True when
-    `data` may be sent. A file that looks like a password or key, or can't be checked, is not sent and is
-    marked once in the ticket log and in state["secret_skipped"] (fail closed). `photo_ok` (evidence only): a
-    picture that can't be fully checked (a JPEG photo) still goes when its raw bytes hold no secret."""
+def _scan_verdict(root: Path, data: bytes, name: str, photo_ok: bool = False) -> str:
+    """ok / secret / unknown: the verdict of the one secret check (_scan), with no side effect."""
     try:
         verdict, texts = _scan_texts(data, name)
     except Exception:  # a malformed file skips only itself, never the whole view
@@ -1116,14 +1145,34 @@ def _scan(root: Path, tid: str, data: bytes, name: str, state: dict | None, phot
         verdict = _photo_verdict(data)
     if verdict == "ok" and _holds_stored_value(root, data, texts):
         verdict = "secret"  # the exact value of a stored key, whatever the label (or none)
-    name = Path(name).name
-    if verdict == "ok":
-        return True
-    why = (
+    return verdict
+
+
+def _skip_why(verdict: str) -> str:
+    return (
         "it looks like it holds a password or key"
         if verdict == "secret"
         else "it can't be checked for passwords"
     )
+
+
+def _scan(root: Path, tid: str, data: bytes, name: str, state: dict | None, photo_ok: bool = False) -> bool:
+    """The one secret check in front of every phone upload (proof files, named artifacts and card pictures):
+    True when `data` may be sent. A file that looks like a password or key, or can't be checked, is not sent
+    and is marked once in the ticket log and in state["secret_skipped"] (fail closed). `photo_ok` (evidence
+    and card pictures): a picture that can't be fully checked (a JPEG photo) still goes when it is
+    structurally plain and neither its bytes nor its metadata hold a secret (_photo_verdict)."""
+    verdict = _scan_verdict(root, data, name, photo_ok)
+    if verdict == "ok":
+        return True
+    _note_skipped(root, tid, data, name, verdict, state)
+    return False
+
+
+def _note_skipped(root: Path, tid: str, data: bytes, name: str, verdict: str, state: dict | None) -> None:
+    """A file the secret check refused: one line on the ticket and in state["secret_skipped"], once."""
+    name = Path(name).name
+    why = _skip_why(verdict)
     if state is not None:
         skipped = state.setdefault("secret_skipped", [])
         key = f"{name}:{hashlib.sha256(data).hexdigest()}"
@@ -1132,7 +1181,6 @@ def _scan(root: Path, tid: str, data: bytes, name: str, state: dict | None, phot
                 tickets.log(root, tid, f"{name} was not sent to the phone: {why}.", "orch")
             skipped.append(key)
             del skipped[:-200]
-    return False
 
 
 def blob_scope(root: Path) -> str:
@@ -2282,34 +2330,73 @@ _CARD_NAME = re.compile(
 )
 
 
-def _card_files(root: Path, tid: str, card: dict, shown: dict, state: dict) -> tuple[dict, list[dict]]:
-    """(refs, card_files) for the reviewed files of a card (relay-api.md 'Review cards on the phone'): every
-    file goes through the secret check (_scan) and the 20 MB card budget, then is uploaded once (_upload).
-    refs maps a stored src to its card_files index, or to "held_back" (not a sendable type or name, changed
-    since it was reviewed, a secret) / "too_large" (over the budget): never uploaded, the phone says
-    "Open on the computer". Raises Refused when an upload fails (the relay is away: the card is retried)."""
+def _card_verdicts(root: Path, tid: str, card: dict, shown: dict):
+    """(src, name, mime, data, verdict) for every reviewed file of a card, in order, with no side effect: the
+    one decision what goes to the phones (_card_files sends by it, card_phone_problems warns by it). data is
+    the copy that would be sent (a PNG without its extra chunks, _plain_png); verdict is ok, held_back (gone,
+    changed since it was reviewed, not a sendable type or name, a secret in its name), too_large (over the
+    20 files / MAX_PHONE_CARD budget), secret or unknown (the secret check, _scan_verdict with photo_ok)."""
     from orch import review
 
-    refs: dict = {}
-    files: list[dict] = []
-    total = 0
+    count = total = 0
     h = phone_results.value_hider(root)
     for src in review.card_files_of(card):
         name = src.rsplit("/", 1)[-1]
         mime = review.MIMES.get(Path(name).suffix.lower())
         data = review.read_reviewed(root, tid, shown, src)  # None: gone or no longer the reviewed bytes
         if data is None or not data or mime is None or not _CARD_NAME.fullmatch(name):
-            refs[src] = "held_back"
-        elif h is None or not _text_clean(name, h):  # a file name is shown to the person: no secret in it
-            refs[src] = "held_back"
-        elif len(files) >= 20 or total + len(data) > review.MAX_PHONE_CARD:
-            refs[src] = "too_large"
-        elif not _scan(root, tid, data, name, state):
-            refs[src] = "held_back"
+            yield src, name, mime, data, "held_back"
+            continue
+        if h is None or not _text_clean(name, h):  # a file name is shown to the person: no secret in it
+            yield src, name, mime, data, "held_back"
+            continue
+        data = _plain_png(data) if mime == "image/png" else data
+        if count >= 20 or total + len(data) > review.MAX_PHONE_CARD:
+            yield src, name, mime, data, "too_large"
+            continue
+        verdict = _scan_verdict(root, data, name, photo_ok=True)
+        if verdict == "ok":
+            count += 1
+            total += len(data)
+        yield src, name, mime, data, verdict
+
+
+_PROBLEM_WORDS = {
+    "held_back": "it changed after it was put on the card, or this kind of file does not go to the phone",
+    "too_large": "the card's pictures are over the 20 MB the phone takes",
+    "unknown": "it can't be checked for passwords; save it as a plain PNG or JPEG screenshot",
+    "secret": "it looks like it holds a password or key",
+}
+
+
+def card_phone_problems(root: Path, tid: str, card: dict, shown: dict) -> list[str]:
+    """One line per reviewed file of a card that would not reach the phones, with why (orch ask says them at
+    once, so the helper can fix the picture before the person looks). Empty without a paired phone."""
+    if not _paired(root):
+        return []
+    return [
+        f"{name} will not show on the phone: {_PROBLEM_WORDS[verdict]}."
+        for _src, name, _mime, _data, verdict in _card_verdicts(root, tid, card, shown)
+        if verdict != "ok"
+    ]
+
+
+def _card_files(root: Path, tid: str, card: dict, shown: dict, state: dict) -> tuple[dict, list[dict]]:
+    """(refs, card_files) for the reviewed files of a card (relay-api.md 'Review cards on the phone'): every
+    file goes through the secret check (_scan) and the 20 MB card budget, then is uploaded once (_upload).
+    refs maps a stored src to its card_files index, or to "held_back" (not a sendable type or name, changed
+    since it was reviewed, a secret) / "too_large" (over the budget): never uploaded, the phone says
+    "Open on the computer". Raises Refused when an upload fails (the relay is away: the card is retried)."""
+    refs: dict = {}
+    files: list[dict] = []
+    for src, name, mime, data, verdict in _card_verdicts(root, tid, card, shown):
+        if verdict in ("secret", "unknown"):
+            _note_skipped(root, tid, data, name, verdict, state)
+        if verdict != "ok":
+            refs[src] = "too_large" if verdict == "too_large" else "held_back"
         elif (blob := _upload(root, data, state)) is None:
             raise Refused("A card file could not be uploaded.")
         else:
-            total += len(data)
             refs[src] = len(files)
             files.append(
                 {
@@ -2415,6 +2502,8 @@ def _send_card(root: Path, ticket: dict, q: dict, again: bool = False) -> bool:
             wire = None  # the contract: send the question without the card
         if wire is None:
             files = []
+        # the pictures the person sees on the computer but not on the phone (the Review page says it)
+        missing = sum(1 for v in refs.values() if not isinstance(v, int)) if wire is not None else len(refs)
         relay.send_question(
             root,
             ticket,
@@ -2422,6 +2511,7 @@ def _send_card(root: Path, ticket: dict, q: dict, again: bool = False) -> bool:
             card=wire,
             card_files=files or None,
             digest=digest if wire else None,
+            phone_missing=missing,
         )
     except (Refused, OSError):
 

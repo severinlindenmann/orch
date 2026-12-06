@@ -519,7 +519,9 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  /* FX-05: work that stopped wears the one Blocked pill (UI.helperPill, as on Home and Tickets), never a pause mark with a grey word */
  const stuckPill=it=>UI.helperPill('stuck',it.kindLabel||'Blocked');
  const metaLine=it=>{const m=el('div','swipe-meta');let k;if(it.kind==='stuck')k=stuckPill(it);else{k=el('span','swipe-kind');k.append(ic(it.icon||'file',14),el('span','',it.kindLabel||it.kind||''))}m.append(k);
-  if(it.need)m.append(el('span','swipe-need'+(soon(it)?' soon':''),it.need));if(it.ticket)m.append(el('span','swipe-key',it.ticket));return m};
+  if(it.need)m.append(el('span','swipe-need'+(soon(it)?' soon':''),it.need));if(it.ticket)m.append(el('span','swipe-key',it.ticket));
+  /* ORCH-3205: pictures the phone did not get (the phone's password check refused them) */
+  if(it.phoneMissing>0)m.append(el('span','swipe-phone-missing',it.phoneMissing===1?'1 picture didn\'t reach your phone':it.phoneMissing+' pictures didn\'t reach your phone'));return m};
  const card=(it,layer)=>{const c=el('article','swipe-card'+(layer?' '+layer:'')+(!hasPreview(it)||plainOpts(it)?' short':''));/* no picture: as tall as its words (ORCH-421) */c.setAttribute('aria-label',it.title);c.dataset.item=it.id;if(layer){c.setAttribute('aria-hidden','true');c.inert=true}/* the cards behind are only a backdrop: no Tab stop, nothing read (ORCH-1360) */
   /* title first, then ONE quiet line: type · deadline · ticket key (ORCH-477 round 2: no routine time stamp, no group, no
      "Suggested" here; the one filled answer button is the suggestion) */

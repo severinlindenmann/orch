@@ -5450,15 +5450,24 @@ def _claims_ran(q: dict, text: str, decision: dict | None) -> bool:
     return not (isinstance(no, str) and no in runcard.NO_LABELS and said == norm(no))
 
 
-def mark_question_sent(root: Path, tid: str, qid: str, by: str = "orch") -> None:
+def mark_question_sent(root: Path, tid: str, qid: str, by: str = "orch", missing: int | None = None) -> None:
     """Record when a question went to the person's phones (questions[].sent_at, once): one quiet write under
-    the ticket lock; a question that is gone or already marked changes nothing."""
+    the ticket lock; a question that is gone or already marked changes nothing. `missing` (a card): how many
+    of its pictures did not go to the phones (questions[].phone_missing, left out at 0; a card sent again
+    updates it)."""
 
     def op(ticket):
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
-        if q is None or q.get("sent_at"):
+        if q is None:
             return NO_WRITE
-        q["sent_at"] = now()
+        n = missing if isinstance(missing, int) and not isinstance(missing, bool) and missing > 0 else 0
+        if q.get("sent_at") and q.get("phone_missing", 0) == n:
+            return NO_WRITE
+        q.setdefault("sent_at", now())
+        if n:
+            q["phone_missing"] = n
+        else:
+            q.pop("phone_missing", None)
         return q
 
     apply_op(root, tid, op, by=by)
