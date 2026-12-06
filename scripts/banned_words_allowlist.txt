@@ -103,3 +103,9 @@ e2e/scenarios_fanout.py              # ORCH-2835 S9: the e2e of the relay fan-ou
 # Feed pushes show the workspace's checked words (ORCH-3183, on the owner's signed push ORCH-1296): its tests only.
 relay/tests/phone_feed_fresh.rs
 mobile/OrchMobileTests/PhoneFeedFreshTests.swift
+# Sign in with the relay (owner-approved login plan ORCH-3027, 4 Dec 2026, part 2.4: "Tickets signed with the relay's
+# Ed25519 key"; ORCH-3033): only the files about that one-time hand-over.
+contracts/relay-signin.md
+relay/src/signin.rs
+relay/tests/signin.rs                # also the OIDC discovery field names of the in-test provider
+workspace/tests/test_signin_relay.py # the fake relay seals its tickets like the real one

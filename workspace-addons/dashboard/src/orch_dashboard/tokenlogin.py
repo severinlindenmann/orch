@@ -69,6 +69,10 @@ def person_of(h, tok: dict | None) -> str | None:
 
     if tok and tok.get("door") == "password":  # ORCH-3035: the person who signed in with password and code
         return _password_name(h, tok)
+    if tok and tok.get("door") == "relay":  # ORCH-3033: the person the relay signed in (checked on use)
+        from . import relaylogin
+
+        return relaylogin.name_of(tok)
     p = tok.get("person") if tok else None
     return p if isinstance(p, str) and p in people.load(h.root)["people"] else None
 
@@ -212,6 +216,8 @@ def list_get(h) -> None:
                 if r["door"] == "link"
                 else _password_name(h, r)
                 if r["door"] == "password"
+                else r.get("name")
+                if r["door"] == "relay"
                 else r.get("person"),
                 "last_used": r["last_used"],
                 "until": r["expires"],
@@ -219,6 +225,13 @@ def list_get(h) -> None:
             }
         )
     out = {"sessions": rows, "idle_days": dl.IDLE_DAYS, "cap_days": dl.CAP_DAYS}
+    if any(r["door"] == "relay" for r in rows):  # "Signed in with <relay>" (ORCH-3033)
+        from . import relaylogin
+
+        via = (relaylogin.door(h) or {}).get("name") or "the relay"
+        for r in rows:
+            if r["door"] == "relay":
+                r["via"] = via
     h._send(200, json.dumps(out).encode(), "application/json", {"Cache-Control": "no-store"})
 
 
@@ -263,9 +276,10 @@ def me_get(h) -> None:
 
     listed = people.load(h.root)
     tok = current(h, need_page=True)
-    if tok and tok.get("door") == "password":
+    if tok and tok.get("door") in ("password", "relay"):  # ORCH-3033: the relay door acts the same way
         out = {
-            "login": "password",
+            "login": tok["door"],
+            "own_name": True,  # the person signed in as themselves (no profile to pick)
             "person": person_of(h, tok),
             "needs_profile": False,
             "expires": tok["expires"],

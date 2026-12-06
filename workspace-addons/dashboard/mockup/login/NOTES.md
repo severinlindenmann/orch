@@ -28,3 +28,15 @@
   settings mockup's Sign-in tab plus the gallery entry.
 - Builders: `UI.doorPassword`, `UI.doorSetup` in the master `widgets.js` (gallery: "Password door"). The product uses
   the same builders (`web/login.js`, `pages/settings.js`).
+
+# Sign in through the relay (ORCH-3033, Login 3; look A of ORCH-3027)
+
+- `relay.html` shows what a browser sees when the owner turned the relay door on (`orch relay signin on`): one card,
+  "Your account is kept on <relay>. You come back here after you sign in.", the button "Sign in with <relay>", "This
+  device then stays signed in for 30 days", and "Log in with a token instead" under the card. No password door: the
+  door is pinned. `?state=down`: the relay cannot be reached (a banner, the button turns to "Try again", never
+  another door). `?state=problem`: back from the relay, the sign-in did not work (the server's small page: one line
+  and "Try again").
+- Settings > Sign-in lists a relay session as "Signed in with <relay>".
+- Builder: `UI.doorRelay` in the master `widgets.js` (gallery: "Relay door"). The product uses the same builder
+  (`web/login.js`); the problem page is made by `relaylogin.py` from the master's door classes.

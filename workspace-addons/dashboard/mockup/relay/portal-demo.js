@@ -5,7 +5,9 @@
  const stamp='2026-11-28T12:00:00Z';
  const state={
   workspaces:[{id:'ws_demo_a',name:'Marketing',group:'g_work',online:true,unread:0,last_seen:stamp,last_contact:stamp,days_left:30,idle_warning:false,unlinked_at:null,tags:[],orch_version:'33'},{id:'ws_demo_b',name:'Studio',group:'g_private',online:false,unread:1,last_seen:stamp,last_contact:stamp,days_left:2,idle_warning:true,unlinked_at:null,tags:[]}],
-  phones:[{id:'ph_demo',name:'Demo phone',kind:'phone',paired:true,online:true,workspaces:['ws_demo_a'],last_seen:stamp,last_contact:stamp,days_left:7,idle_warning:false,orch_version:'iOS 1.4 (212)'}],
+  phones:[{id:'ph_demo',name:'Demo phone',kind:'phone',paired:true,online:true,workspaces:['ws_demo_a'],last_seen:stamp,last_contact:stamp,days_left:7,idle_warning:false,orch_version:'iOS 1.4 (212)',person:'rp_anna'}],
+  // People who sign in to workspaces with the relay (ORCH-3033, contracts/relay-signin.md)
+  people:[{id:'rp_anna',name:'Anna',email:'anna@example.com',created:stamp,set_up:true,workspaces:{ws_demo_a:'owner',ws_demo_b:'member'},links:[],phones:['ph_demo']},{id:'rp_ben',name:'Ben',email:null,created:stamp,set_up:false,workspaces:{ws_demo_a:'member'},links:[],phones:[]}],
   groups:[{id:'g_work',name:'Work',colour:'teal',defaults:{skills:true,credentials:true,mcp:true},gives:{},talk:true},{id:'g_private',name:'Private',colour:'violet',defaults:{skills:true,credentials:true,mcp:true},gives:{},talk:false}],
   messages:[{id:'m_phone',to:'ph_demo',acked:false},{id:'m_wait',to:'ws_demo_b',acked:false},{id:'m_pickup',to:'ws_demo_b',acked:true}].map(m=>({...m,from:'ws_demo_a',type:'text',body:{text:'Please review the demo report.'},created_at:stamp})),
   problems:[{id:'pb_demo',from_name:'Marketing',status:'new',note:'The report could not be opened. Please check the attachment and let us know when it is ready.',shared_at:stamp,files:0,problems:[],summary:'Demo report',expected:'Open the report'}],
@@ -39,6 +41,8 @@
    if(path==='/workspaces')value={items:state.workspaces};
    else if(path==='/version')value=state.version||{version:'0.2.0',commit:'1a2b3c4d',latest:'0.3.0',newer:true,checked_at:1796400000,command:'sudo /opt/orch/bin/orch-server-update relay'};
    else if(path==='/phones')value={items:state.phones};
+   else if(path==='/people')value=state.people;
+   else if(path==='/signin/providers')value=[];
    else if(path==='/groups')value={items:state.groups};
    else if(path==='/subscribers'||path==='/webhooks'||path==='/allows')value={items:[]};
    else if(path==='/rules')value={rules:[]};
@@ -63,6 +67,12 @@
     if(!had&&n==='orch-transcription')state.shared.credentials.push(n);value={}}}
   else if(method==='PUT'&&path==='/voice'){if(body.deepgram_key)state.voice.deepgram={set:true,last4:body.deepgram_key.slice(-4)};if(typeof body.tts_enabled==='boolean')state.voice.tts_enabled=body.tts_enabled;value=state.voice}
   else if(method==='DELETE'&&path==='/voice'){state.voice.deepgram={set:false,last4:null};value={}}
+  else if(method==='POST'&&path==='/people'){value={id:'rp_demo'+state.people.length,name:body.name,email:body.email,created:stamp,set_up:false,workspaces:body.workspaces||{},links:[],phones:[],setup_url:'https://relay.example/signin/setup#demo-setup-link'};state.people.push(value)}
+  else if(method==='POST'&&/^\/people\/[^/]+\/reset$/.test(path)){const p=state.people.find(p=>p.id===path.split('/')[2]);if(p){p.set_up=false;value={...p,setup_url:'https://relay.example/signin/setup#demo-setup-link'}}}
+  else if(method==='PATCH'&&path.startsWith('/people/')){value=state.people.find(p=>p.id===path.split('/').pop());if(value)Object.assign(value,body)}
+  else if(method==='DELETE'&&path.startsWith('/people/')){state.people=state.people.filter(p=>p.id!==path.split('/').pop());value={}}
+  else if(method==='PUT'&&/^\/phones\/[^/]+\/person$/.test(path)){value=state.phones.find(p=>p.id===path.split('/')[2]);if(value)value.person=body.person}
+  else if(method==='PUT'&&/^\/workspaces\/[^/]+\/dashboard$/.test(path)){value=state.workspaces.find(w=>w.id===path.split('/')[2]);if(value)value.dashboard_url=body.url}
   else if(method==='PUT'&&path==='/idle-limits'){Object.assign(state.idle,body);value=state.idle}
   else if(method==='PUT'&&path==='/signing-keys/settings'){state.require_signed=body.require_signed;value={require_signed:state.require_signed}}
   else if(method==='POST'&&path.endsWith('/block')){const w=state.signatures.find(w=>path.includes(w.workspace));if(w?.key){w.key.state='blocked';value={}}}

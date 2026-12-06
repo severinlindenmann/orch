@@ -107,12 +107,18 @@ def connect(root: Path, url: str, workspace: str, token: str) -> tuple[dict, str
     secrets = net.secrets_dir(root)
     before = net.read_json(secrets / "relay.json", None)
     connected = False
+    door_was_on = False
     try:
         who = net.connect_service(root, "relay", "orch-relay", url, workspace, token, "orn_")
         connected = True
     finally:
         if connected or net.read_json(secrets / "relay.json", None) != before:
             (secrets / "policy.json").unlink(missing_ok=True)
+            # ORCH-3033: Sign in with the relay turns off and its sessions end; the next sign-in, after a
+            # person turned it on again, pins the key of this relay
+            from orch import signin_relay
+
+            door_was_on = signin_relay.forget_pin(root)
     from orch import phone_view
 
     with contextlib.suppress(
@@ -120,6 +126,11 @@ def connect(root: Path, url: str, workspace: str, token: str) -> tuple[dict, str
     ):  # blobs of another relay or workspace are useless here
         phone_view.forget_blobs(root, keep_scope=phone_view.blob_scope(root))
     line = refresh(root)
+    if door_was_on:
+        line += (
+            "\nSign in with the relay is now off and everyone who signed in that way is signed out."
+            " A person turns Sign in with the relay on again: orch relay signin on"
+        )
     from orch import signkey  # the key pair is made here and its public half registered (ORCH-1200)
 
     try:

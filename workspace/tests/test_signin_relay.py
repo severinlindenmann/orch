@@ -1,0 +1,486 @@
+"""ORCH-3033 (Login 3): sign in to the dashboard through the relay (contracts/relay-signin.md). An in-process
+fake relay (net.call_json replaced) runs the four /v1/signin endpoints and seals hand-overs with its own
+Ed25519 key."""
+
+import base64
+import contextlib
+import hashlib
+import json
+import time
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from orch import dashlogin, net, signin, signin_relay
+from orch import home as home_mod
+from orch.errors import Refused
+
+RELAY = "https://relay.example.org"
+WS = "ws_pilatus"
+ORIGIN = "https://dash.example.org"
+
+
+def b64u(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+class FakeRelay:
+    """The relay side of the contract, in memory. `who` is the person the relay signs in next."""
+
+    def __init__(self):
+        self.sk = Ed25519PrivateKey.generate()
+        self.flows, self.codes = {}, {}
+        self.people = {"rp_anna1": {"name": "Anna", "right": "member", "gen": 0}}
+        self.down = False
+        self.ticket_edit = (
+            None  # a function that changes the hand-over before it is sealed (tests of the checks)
+        )
+        self.calls = []
+
+    def pub(self, sk=None) -> str:
+        raw = (
+            (sk or self.sk)
+            .public_key()
+            .public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        )
+        return b64u(raw)
+
+    def call_json(self, method, url, headers=None, body=None, timeout=120, redirects=True, retry=True):
+        assert url.startswith(RELAY + "/v1/signin/") and headers["X-Orch-Workspace"] == WS
+        self.calls.append((method, url[len(RELAY) :], timeout))
+        if self.down:
+            err = Refused(f"Can't reach {RELAY} right now.")
+            err.status = None
+            raise err
+        path = url[len(RELAY) :]
+        if path == "/v1/signin/key":
+            return 200, {"alg": "ed25519", "public_key": self.pub()}
+        if path == "/v1/signin/flows":
+            assert body["code_challenge_method"] == "S256" and body["return_to"].endswith(
+                "/signin/relay/back"
+            )
+            fid = "sf_" + str(len(self.flows))
+            self.flows[fid] = dict(body)
+            return 201, {"flow": fid, "url": f"{RELAY}/signin/{fid}", "expires": int(time.time()) + 600}
+        if path == "/v1/signin/exchange":
+            got = self.codes.pop(body.get("code"), None)
+            if got is None:
+                return self._bad()
+            flow, pid = got
+            want = b64u(hashlib.sha256(body["code_verifier"].encode()).digest())
+            if want != flow["code_challenge"]:
+                return self._bad()
+            p = self.people[pid]
+            now = int(time.time())
+            t = {"v": 1, "iss": RELAY, "aud": WS, "sub": pid, "name": p["name"], "right": p["right"]}
+            t.update(nonce=flow["nonce"], iat=now, exp=now + 60, amr=["pwd", "otp"], gen=p.get("gen", 0))
+            if self.ticket_edit:
+                t = self.ticket_edit(t)
+            text = json.dumps(t, separators=(",", ":"))
+            return 200, {"ticket": text, "sig": b64u(self.sk.sign(text.encode())), "key": self.pub()}
+        if path == "/v1/signin/check":
+            return 200, {"people": {pid: self.people.get(pid) for pid in body["people"]}}
+        raise AssertionError(path)
+
+    def _bad(self):
+        err = Refused("invalid_grant")
+        err.status = 400
+        raise err
+
+    def sign_in(self, url, pid="rp_anna1"):
+        """The person signs in on the relay page of `url`: the code and state the browser brings back."""
+        fid = url.rsplit("/", 1)[1]
+        flow = self.flows[fid]
+        code = "c" * 10 + fid.replace("_", "x") + "q" * 10
+        self.codes[code] = (flow, pid)
+        return code, flow["state"]
+
+
+_FAKES: dict = {}
+
+
+def fake(ws) -> FakeRelay:
+    return _FAKES[str(ws)]
+
+
+@pytest.fixture
+def tws(tmp_path, monkeypatch):
+    from orch import addons, tickets
+
+    acct = tmp_path / "acct"
+    ws = acct / ".orch-test" / "ws"
+    (ws / ".orch" / "secrets").mkdir(parents=True)
+    (acct / ".orch-test" / "home").mkdir()
+    monkeypatch.setattr(addons, "real_home", lambda: acct)
+    monkeypatch.setenv("ORCH_HOME", str(acct / ".orch-test" / "home"))
+    monkeypatch.setattr(home_mod, "install_kind", lambda: "test")
+    for k in ("ORCH_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    monkeypatch.setattr(tickets, "_helper_tool", lambda: None)
+    monkeypatch.setattr(signin, "_owner_names", lambda root: {"severin"})
+    monkeypatch.setattr(addons, "active", lambda root: {"relay": {}})  # the relay add-on is on here
+    (ws / ".orch" / "secrets" / "relay.json").write_text(
+        json.dumps({"url": RELAY, "workspace": WS, "token": "orn_x"})
+    )
+    relay = FakeRelay()
+    monkeypatch.setattr(net, "call_json", relay.call_json)
+    signin_relay.turn_on(ws)
+    _FAKES[str(ws)] = relay
+    yield ws
+    _FAKES.pop(str(ws), None)
+
+
+def _begin(ws, origin=ORIGIN, pid="rp_anna1"):
+    url, binding = signin_relay.start(ws, origin)
+    code, state = fake(ws).sign_in(url, pid)
+    return code, state, binding
+
+
+def _sign_in(ws, **kw):
+    code, state, binding = _begin(ws, **kw)
+    return signin_relay.finish(ws, code, state, binding, host="dash.example.org")
+
+
+def test_happy_path_signs_in_and_pins_the_key(tws):
+    assert signin_relay.status(tws)["on"] and not signin_relay.status(tws)["key_pinned"]
+    url, binding = signin_relay.start(tws, ORIGIN)
+    assert url.startswith(RELAY + "/signin/sf_") and len(binding) >= 40
+    flow = fake(tws).flows[url.rsplit("/", 1)[1]]
+    assert flow["return_to"] == ORIGIN + "/signin/relay/back"
+    code, state = fake(tws).sign_in(url)
+    p = signin_relay.finish(tws, code, state, binding, host="dash.example.org")
+    assert p == {
+        "id": "rp_anna1",
+        "name": "Anna",
+        "right": "member",
+        "iss": RELAY,
+        "gen": 0,
+        "origin": ORIGIN,
+    }
+    assert signin_relay.status(tws)["key_pinned"]
+    # nothing secret of the flow is left on disk; the browser value only ever as its hash
+    d = home_mod.key_dir(tws, create=False)
+    flows = (d / signin_relay.FLOWS).read_text()
+    assert binding not in flows and state not in flows and json.loads(flows)["flows"] == []
+    s = dashlogin.open_relay_session(tws, p, "Safari on Mac")
+    got = dashlogin.session(tws, s["cookie"], s["page"])
+    assert got["door"] == "relay" and got["name"] == "Anna" and got["person"] == "rp_anna1"
+    assert [r["door"] for r in dashlogin.list_sessions(tws)] == ["relay"]
+
+
+def test_wrong_state_is_refused(tws):
+    code, state, binding = _begin(tws)
+    with pytest.raises(Refused, match="ended"):
+        signin_relay.finish(tws, code, state[:-1] + ("A" if state[-1] != "A" else "B"), binding)
+    with pytest.raises(Refused, match="ended"):
+        signin_relay.finish(tws, code, "short", binding)
+
+
+@pytest.mark.parametrize("binding", [None, "", "not-the-browser-value-at-all-xxxxxxxx"])
+def test_missing_or_wrong_browser_value_is_refused_and_spends_the_flow(tws, binding):
+    code, state, right = _begin(tws)
+    with pytest.raises(Refused, match="another browser"):
+        signin_relay.finish(tws, code, state, binding)
+    with pytest.raises(Refused, match="ended"):  # the flow is gone: the right browser cannot use it either
+        signin_relay.finish(tws, code, state, right)
+
+
+def test_back_on_another_address_is_refused(tws):
+    code, state, binding = _begin(tws)
+    with pytest.raises(Refused, match="another browser"):
+        signin_relay.finish(tws, code, state, binding, host="evil.example.org")
+
+
+def test_a_flow_works_once(tws):
+    code, state, binding = _begin(tws)
+    signin_relay.finish(tws, code, state, binding)
+    with pytest.raises(Refused, match="ended"):
+        signin_relay.finish(tws, code, state, binding)
+
+
+def test_an_old_flow_has_ended(tws, monkeypatch):
+    code, state, binding = _begin(tws)
+    later = int(time.time()) + signin_relay.FLOW_LIFE + 1
+    monkeypatch.setattr(signin_relay, "_now", lambda: later)
+    with pytest.raises(Refused, match="ended"):
+        signin_relay.finish(tws, code, state, binding)
+
+
+def test_pending_flows_are_capped(tws):
+    for _ in range(signin_relay.MAX_FLOWS + 5):
+        signin_relay.start(tws, ORIGIN)
+    d = home_mod.key_dir(tws, create=False)
+    assert len(json.loads((d / signin_relay.FLOWS).read_text())["flows"]) == signin_relay.MAX_FLOWS
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda t: {**t, "nonce": "x" * 43},
+        lambda t: {**t, "aud": "ws_other"},
+        lambda t: {**t, "iss": "https://other-relay.example.org"},
+        lambda t: {**t, "exp": int(time.time()) - 120, "iat": int(time.time()) - 180},
+        lambda t: {**t, "iat": int(time.time()) + 300, "exp": int(time.time()) + 360},
+        lambda t: {**t, "v": 2},
+        lambda t: {**t, "sub": "p_123"},
+        lambda t: {k: v for k, v in t.items() if k != "gen"},
+        lambda t: {**t, "gen": -1},
+        lambda t: {**t, "gen": True},
+        lambda t: {**t, "gen": "3"},
+    ],
+    ids=[
+        "nonce",
+        "aud",
+        "iss",
+        "exp",
+        "iat-future",
+        "version",
+        "sub",
+        "no-gen",
+        "gen-neg",
+        "gen-bool",
+        "gen-str",
+    ],
+)
+def test_a_wrong_handover_field_is_refused(tws, edit):
+    fake(tws).ticket_edit = edit
+    with pytest.raises(Refused, match="could not be checked"):
+        _sign_in(tws)
+    assert dashlogin.list_sessions(tws) == []
+
+
+def test_clock_skew_of_30_seconds_is_allowed(tws):
+    fake(tws).ticket_edit = lambda t: {**t, "iat": t["iat"] + 20, "exp": t["iat"] - 20 + 60}
+    assert _sign_in(tws)["id"] == "rp_anna1"
+
+
+def test_no_right_is_refused(tws):
+    fake(tws).people["rp_anna1"]["right"] = "read"
+    with pytest.raises(Refused, match="did not give you a right"):
+        _sign_in(tws)
+
+
+def test_a_bad_seal_is_refused(tws, monkeypatch):
+    real = fake(tws).call_json
+
+    def broken(method, url, *a, **k):
+        st, got = real(method, url, *a, **k)
+        if url.endswith("/exchange"):
+            raw = bytearray(base64.urlsafe_b64decode(got["sig"] + "=="))
+            raw[0] ^= 1
+            got["sig"] = b64u(bytes(raw))
+        return st, got
+
+    monkeypatch.setattr(net, "call_json", broken)
+    with pytest.raises(Refused, match="could not be checked"):
+        _sign_in(tws)
+    assert not signin_relay.status(tws)["key_pinned"]  # nothing pinned from a failed check
+
+
+def test_another_key_after_the_pin_is_refused_and_connect_clears_the_pin(tws, monkeypatch):
+    _sign_in(tws)
+    fake(tws).sk = Ed25519PrivateKey.generate()  # the relay (or someone in its place) has another key now
+    with pytest.raises(Refused, match="connects the relay again"):
+        _sign_in(tws)
+    # `orch relay connect` again: the pin goes, the next sign-in pins the new key
+    from orch import relay
+
+    monkeypatch.setattr(net, "connect_service", lambda *a, **k: {"name": "Pilatus"})
+    monkeypatch.setattr(relay, "refresh", lambda root: "")
+    with contextlib.suppress(Exception):  # the rest of connect (keys, refresh) is not what is tested here
+        relay.connect(tws, RELAY, WS, "orn_x")
+    assert not signin_relay.status(tws)["key_pinned"]
+    signin_relay.turn_on(tws)  # connect turned the door off: a person turns it on again
+    assert _sign_in(tws)["id"] == "rp_anna1"
+
+
+def test_connect_turns_the_door_off_ends_relay_sessions_and_says_the_next_step(tws, monkeypatch):
+    """An agent may run `orch relay connect`: a new relay never inherits the owner's "on" (review finding)."""
+    from orch import relay, signkey
+
+    s = _session(tws)
+    monkeypatch.setattr(net, "connect_service", lambda *a, **k: {"name": "Pilatus"})
+    monkeypatch.setattr(relay, "refresh", lambda root: "")
+    monkeypatch.setattr(signkey, "register", lambda root: (_ for _ in ()).throw(Refused("offline")))
+    _, line = relay.connect(tws, RELAY, WS, "orn_x")
+    assert "Sign in with the relay is now off" in line and "orch relay signin on" in line
+    assert not signin_relay.door_on(tws) and not signin_relay.status(tws)["key_pinned"]
+    assert dashlogin.session(tws, s["cookie"], s["page"]) is None
+    with pytest.raises(Refused, match="does not sign in through the relay"):
+        signin_relay.start(tws, ORIGIN)
+    # connecting again while the door is off says nothing about sign-in
+    _, line = relay.connect(tws, RELAY, WS, "orn_x")
+    assert "Sign in with the relay" not in line
+
+
+def test_turning_on_ends_every_password_session(tws):
+    d = home_mod.key_dir(tws, create=False)
+    signin_relay.turn_off(tws)
+    dashlogin.open_password_session(tws, "p_anna", "Safari on Mac", gen=0)
+    rel = dashlogin.open_relay_session(tws, {"id": "rp_x1234", "name": "X", "right": "member", "gen": 0})
+    assert rel is not None
+    doors = lambda: [r["door"] for r in dashlogin._load(d, dashlogin._SESSIONS, "sessions")]  # noqa: E731
+    assert "password" in doors()
+    signin_relay.turn_on(tws)
+    assert "password" not in doors()
+
+
+@pytest.mark.parametrize("name", [" Anna", "Anna ", "Anna  B", "Anna<b>", "A" * 41, ""])
+def test_a_name_this_workspace_would_change_is_refused(tws, name):
+    fake(tws).people["rp_anna1"]["name"] = name
+    with pytest.raises(Refused, match="cannot show. Ask your relay admin to rename you"):
+        _sign_in(tws)
+    assert dashlogin.list_sessions(tws) == []
+
+
+def test_a_reset_at_the_relay_ends_the_session(tws):
+    s = _session(tws)
+    _age(tws, s["sid"], signin_relay.CHECK_EVERY + 1)
+    assert dashlogin.session(tws, s["cookie"], s["page"])  # the same gen: kept
+    _age(tws, s["sid"], signin_relay.CHECK_EVERY + 1)
+    fake(tws).people["rp_anna1"]["gen"] = 1  # the admin pressed Reset
+    assert dashlogin.session(tws, s["cookie"], s["page"]) is None
+    assert dashlogin.list_sessions(tws) == []
+    assert _sign_in(tws)["gen"] == 1  # a new sign-in takes the new gen
+
+
+def test_a_check_answer_without_gen_counts_as_no_answer(tws):
+    s = _session(tws)
+    _age(tws, s["sid"], signin_relay.CHECK_EVERY + 1)
+    del fake(tws).people["rp_anna1"]["gen"]
+    d = home_mod.key_dir(tws, create=False)
+    row = next(r for r in dashlogin._load(d, dashlogin._SESSIONS, "sessions") if r["sid"] == s["sid"])
+    assert row["gen"] == 0
+    assert signin_relay.recheck(tws, row) == "offline"  # kept on its last good check, never let longer
+
+
+def test_name_of_a_password_person_is_refused_unless_owner(tws, monkeypatch):
+    monkeypatch.setattr(signin, "people", lambda root: [{"name": "Anna", "ready": True}])
+    with pytest.raises(Refused, match="already has someone called Anna"):
+        _sign_in(tws)
+    fake(tws).people["rp_anna1"]["right"] = "owner"
+    assert _sign_in(tws)["right"] == "owner"
+
+
+def test_owner_name_at_this_computer_is_refused_unless_owner(tws):
+    fake(tws).people["rp_sev01"] = {"name": "SEVERIN", "right": "member", "gen": 0}
+    with pytest.raises(Refused, match="already has someone called SEVERIN"):
+        _sign_in(tws, pid="rp_sev01")
+    fake(tws).people["rp_sev01"]["right"] = "owner"
+    assert _sign_in(tws, pid="rp_sev01")["name"] == "SEVERIN"
+
+
+def _session(tws):
+    p = _sign_in(tws)
+    s = dashlogin.open_relay_session(tws, p, "Firefox on Linux")
+    return s
+
+
+def _age(tws, sid, seconds):
+    d = home_mod.key_dir(tws, create=False)
+    rows = dashlogin._load(d, dashlogin._SESSIONS, "sessions")
+    for r in rows:
+        if r["sid"] == sid:
+            r["relay_checked"] -= seconds
+    dashlogin._save(d, dashlogin._SESSIONS, "sessions", rows)
+
+
+def test_check_on_use_ends_a_removed_person(tws):
+    s = _session(tws)
+    _age(tws, s["sid"], signin_relay.CHECK_EVERY + 1)
+    fake(tws).people["rp_anna1"] = None
+    assert dashlogin.session(tws, s["cookie"], s["page"]) is None
+    assert dashlogin.list_sessions(tws) == []
+
+
+def test_check_is_at_most_every_ten_minutes_and_takes_the_new_name(tws):
+    s = _session(tws)
+    fake(tws).calls.clear()
+    assert dashlogin.session(tws, s["cookie"], s["page"])  # fresh: no question to the relay
+    assert not any(c[1].endswith("/check") for c in fake(tws).calls)
+    _age(tws, s["sid"], signin_relay.CHECK_EVERY + 1)
+    fake(tws).people["rp_anna1"]["name"] = "Anna B"
+    got = dashlogin.session(tws, s["cookie"], s["page"])
+    assert got["name"] == "Anna B"
+    assert [c for c in fake(tws).calls if c[1].endswith("/check")][0][2] <= 3  # a short wait
+    # a wrong cookie with the right session id asks the relay nothing
+    _age(tws, s["sid"], signin_relay.CHECK_EVERY + 1)
+    fake(tws).calls.clear()
+    assert dashlogin.session(tws, s["sid"] + ".wrong", s["page"]) is None
+    assert fake(tws).calls == []
+
+
+def test_unreachable_relay_keeps_the_session_at_most_24_hours(tws):
+    s = _session(tws)
+    fake(tws).down = True
+    _age(tws, s["sid"], signin_relay.CHECK_EVERY + 1)
+    assert dashlogin.session(tws, s["cookie"], s["page"])  # kept: last good check 10 minutes ago
+    _age(tws, s["sid"], signin_relay.OFFLINE_MAX)
+    assert dashlogin.session(tws, s["cookie"], s["page"]) is None
+    fake(tws).down = False  # back after more than 24 h: one more good check brings it back to life
+    assert dashlogin.session(tws, s["cookie"], s["page"])
+
+
+def test_door_off_refuses_start_and_ends_relay_sessions(tws):
+    s = _session(tws)
+    signin_relay.turn_off(tws)
+    assert not signin_relay.door_on(tws)
+    with pytest.raises(Refused, match="does not sign in through the relay"):
+        signin_relay.start(tws, ORIGIN)
+    assert dashlogin.session(tws, s["cookie"], s["page"]) is None
+
+
+def test_unreachable_relay_at_start_says_so(tws):
+    fake(tws).down = True
+    with pytest.raises(signin_relay.Unreachable, match="cannot be reached"):
+        signin_relay.start(tws, ORIGIN)
+
+
+def test_turning_on_is_refused_under_an_agent_tool(tws, monkeypatch):
+    from orch import pagelaunch, tickets
+
+    signin_relay.turn_off(tws)
+    monkeypatch.setattr(tickets, "_helper_tool", lambda: "claude-code")
+    monkeypatch.setattr(pagelaunch, "is_test_workspace", lambda root: False)
+    with pytest.raises(Refused, match="Only a person"):
+        signin_relay.turn_on(tws)
+    assert not signin_relay.door_on(tws)
+
+
+def test_turning_on_needs_a_connected_relay(tws):
+    signin_relay.turn_off(tws)
+    (tws / ".orch" / "secrets" / "relay.json").unlink()
+    with pytest.raises(Refused, match="not connected"):
+        signin_relay.turn_on(tws)
+
+
+def test_the_door_is_closed_while_the_relay_add_on_is_off(tws, monkeypatch):
+    from orch import addons
+
+    monkeypatch.setattr(addons, "active", lambda root: {})
+    assert not signin_relay.door_on(tws)
+    with pytest.raises(Refused, match="does not sign in through the relay"):
+        signin_relay.start(tws, ORIGIN)
+
+
+def test_the_door_is_off_by_default(tws):
+    d = home_mod.key_dir(tws, create=False)
+    (d / signin_relay.SETTINGS).unlink()
+    assert not signin_relay.door_on(tws) and not signin_relay.status(tws)["on"]
+
+
+def test_login_status_names_the_relay_door_only_while_the_relay_is_on(tws, monkeypatch):
+    from orch import addons, cli_status
+
+    monkeypatch.setattr(addons, "active", lambda root: {"relay": {}})
+    lines = cli_status.login_lines(tws)
+    assert any("Sign in with relay.example.org" in x and "orch relay signin off" in x for x in lines)
+    monkeypatch.setattr(addons, "active", lambda root: {})
+    assert not any("relay" in x.lower() for x in cli_status.login_lines(tws))
+
+
+def test_start_refuses_an_address_with_a_path(tws):
+    with pytest.raises(Refused, match="cannot be used"):
+        signin_relay.start(tws, ORIGIN + "/x")
