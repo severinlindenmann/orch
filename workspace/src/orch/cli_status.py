@@ -21,7 +21,7 @@ def _out(args, data, text: str) -> None:
 def add_parsers(sub, common) -> None:
     x = sub.add_parser("start", parents=[common], help="start the add-ons that run in the background here")
     x.add_argument("--no-open", action="store_true", help="do not open the dashboard in the browser")
-    # retired (ORCH-3032): a link for another device comes from Settings > Sign-in; kept one release, hidden
+    # retired for people (ORCH-3034); the test harnesses' hook on a dev or test install (pagelaunch), hidden
     x.add_argument("--print-launch-url", action="store_true", help=argparse.SUPPRESS)
     x = sub.add_parser(
         "stop", parents=[common], help="stop them (asks which workspace when you are outside one)"
@@ -160,8 +160,11 @@ def _services_cmd(args, root: Path) -> None:
         args.cmd, args.no_open = "start", True
     if args.cmd == "start":
         if args.print_launch_url:  # refuse before anything starts: a person only, never an agent
+            from orch import home as orch_home
             from orch import tickets
 
+            if orch_home.install_kind() == "normal":  # retired (ORCH-3034): says how to sign in now
+                raise Refused(pagelaunch.PRINT_RETIRED)
             # a helper (detected, or any process inside an orch run); a headless server or proxy setup prints
             # it from a script outside a run (pagelaunch)
             if tickets._helper_tool() is not None and not pagelaunch.is_test_workspace(root):
