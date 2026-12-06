@@ -73,7 +73,8 @@ not root-absolute ones (`/a/<name>/style.css`), or they get no access. An app ca
 **An app with its own host name is not sandboxed.** The server's operator can give an app a host name of its own
 (for example `travel.severin.io`, see [Apps on their own host name](#apps-on-their-own-host-name)). There the app has its
 own origin: cookies, `localStorage`, IndexedDB and service workers work, root-absolute links work, and the old
-`/a/<name>/` address redirects there. A workspace cannot pick a host name itself; ask the operator.
+`/a/<name>/` address redirects there. Where the operator turned own domains on, a workspace can also give its app a
+domain of its own ([Own domain, set by the workspace](#own-domain-set-by-the-workspace)); the default link stays.
 
 ---
 
@@ -157,7 +158,8 @@ public right when the app opens without a link on the internet. The old workspac
 it; its private view link stops (the new workspace makes a new one: `orch publish settings <name> --new-token`) and an
 open private-network app gets a new `~<key>` address. The server logs one line `app moved to another workspace`.
 An app with its own host name answers nothing there until `ORCH_PUBLISH_APP_HOSTS` names the new workspace and the
-server restarted; the command prints the exact line to write. Routes: `GET /admin/api/apps/<name>/move?to=<id>`
+server restarted; the command prints the exact line to write. A domain the old workspace set itself is removed with
+the move; the new workspace adds it again in the app's settings. Routes: `GET /admin/api/apps/<name>/move?to=<id>`
 (preview, changes nothing) and `POST /admin/api/apps/<name>/move` with `{"to": "<id>"}`.
 
 When the private network is down, the admin reaches the admin page through an ssh port forward, as for the relay
@@ -231,6 +233,55 @@ same port as the main site (Caddy sets up https itself and keeps the `Host` head
 Then restart `orch-publish`. Known limit: every `*.severin.io` name is the same site for the browser, so a page on an
 own host name could set a cookie for `severin.io` with JavaScript; give host names only to apps you trust. For apps of
 strangers a separate apps domain on the Public Suffix List is the later fix.
+
+## Own domain, set by the workspace
+A workspace can give its own app a domain (ORCH-3268, first part of ORCH-3167), next to the default link, which stays.
+Off until the operator turns it on with the server's public addresses (in `/etc/orch-publish/env`):
+
+    ORCH_PUBLISH_DOMAIN_IPS=203.0.113.10, 2001:db8::10
+    ORCH_PUBLISH_DOMAIN_RESERVED=relay.example.com, .internal.example.com
+
+`ORCH_PUBLISH_DOMAIN_IPS` are the addresses a domain's DNS must point at (IPv4 and, when the server has one, IPv6).
+`ORCH_PUBLISH_DOMAIN_RESERVED` is optional: names no workspace may take, a name or `.suffix` for a name and all below
+it. Always kept: the server's own name and everything below it, its private-network name, and the names in
+`ORCH_PUBLISH_APP_HOSTS`. A bad entry in either setting stops the server at start.
+
+How a domain becomes the app's (`PUT /v1/apps/<name>/domain`, contracts/publish-api.md):
+1. The workspace that owns the app stores the name. One domain per app; only apps with `reach = "public"`.
+2. The server answers with the DNS entries to make: a TXT entry `_orch-publish.<domain>` with a code, and A/AAAA
+   entries (or a CNAME to the publish server's name) for the domain itself.
+3. The server checks both (on store, and on `POST .../domain/check`). The code is made from the server's own key for
+   this workspace and this name: it proves that the workspace controls the name. Without it a name that merely
+   points at the server (another site on the same machine, a domain an app gave up) could be taken by any workspace.
+   The address check passes only when every address the name resolves to is one of `ORCH_PUBLISH_DOMAIN_IPS`.
+4. From the first good check the domain is `ready`: requests with that `Host` go to the app and nothing else (same
+   rules as [Apps on their own host name](#apps-on-their-own-host-name): own origin, no sandbox, host-only cookies).
+   The TXT entry is not needed after that. Several workspaces may wait on one name; only the one with its own code in
+   DNS gets it, and then the others are told the name is used.
+
+A domain stops when the workspace removes it, the app is deleted or expires, the app turns to the private network,
+or the admin moves the app to another workspace. A verified name stays the app's until then, also when its DNS
+points elsewhere for a while; if a name changed hands outside (a domain was sold), the admin takes it away:
+`DELETE /admin/api/apps/<name>/domain` (the admin app list shows each app's `domain`).
+
+While own domains are on, the publish site itself answers only under its public name (and when the `Host` is a
+plain address or a name without a dot, as health checks use). Every other name is a verified domain or answers
+`404` on every path: a domain that was removed never shows the publish site, even while the proxy still holds
+https for it. When you turn own domains off again, take the catch-all site out of the proxy too.
+
+**https for own domains.** The proxy in front asks the server before it gets a TLS cert for a name it has no site
+for: `GET http://127.0.0.1:8102/_/ask-domain?domain=<name>` (Caddy "on-demand TLS" with an `ask` address; the sample
+is in `deploy/publish.caddy`). The answer is `200` only for a verified domain of a live public app whose DNS points
+at the server at that moment; every other name gets `404`, so nobody can make the server fetch certs for names
+of their choice. The question is answered only on the server itself: the connection must come from loopback, with a
+loopback `Host`, and without `X-Forwarded-For`, `X-Forwarded-Host`, `Forwarded` or `Via`. A visitor's request always
+carries one of these, because the proxy adds it; keep it that way when you change the proxy. The proxy's catch-all
+site passes the `Host` on unchanged; the server routes by that header only, never by a forwarded-host header. Sites
+with their own block in the proxy (the publish name, the relay, other sites) are not touched by the catch-all.
+
+Limits: names are plain ASCII host names (an international name in its `xn--` form), no wildcards. The DNS lookups
+use the machine's resolvers (`/etc/resolv.conf` for the TXT entry). As for operator host names, an app on a name
+below a shared domain can set a cookie for that domain with JavaScript.
 
 ## Sandbox (`ORCH_PUBLISH_SANDBOX`)
 - unset: plain child process (development and tests). `systemd`: one transient unit per app (static, python, node).

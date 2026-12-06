@@ -17,6 +17,7 @@
 (() => {
   const KEY = 'orch_page_secret';
   let me = null, door = null, kind = null;
+  let settingUp = false;  // a setup link is being checked: its steps open next (ORCH-3307)
   window.orchBrowserPerson = null;
 
   const post = (path, body) => fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
@@ -99,7 +100,9 @@
   // a setup or invite link (`#setup=`): the setup steps, then signed in
   async function showSetup(link) {
     if (!window.UI?.doorSetup) return;
-    const info = await answer('/signin/link', {link});
+    settingUp = true;  // the page's first refused calls ask for the login meanwhile: they must not open it (ORCH-3307)
+    let info;
+    try { info = await answer('/signin/link', {link}); } finally { settingUp = false; }
     if (info.why) { showLogin(info.why); return; }
     mount(UI.doorSetup({
       title: info.data.kind === 'reset' ? 'Set up your sign-in again' : 'Welcome',
@@ -118,11 +121,15 @@
 
   // notice: a line above the login (a sign-in link that no longer works, from session.js); tokenDoor: skip the
   // password door ("Log in with a token instead")
+  // ORCH-3307: asked again after the wait for /signin/door, because the setup steps (or another door) can open in that
+  // wait; the token door then opened over the setup steps of a fresh setup link
+  const asking = () => settingUp || kind === 'password' || kind === 'setup' || kind === 'account';
   async function showLogin(notice, tokenDoor) {
-    if (!tokenDoor && (kind === 'password' || kind === 'setup' || kind === 'account')) return;  // already asking
+    if (!tokenDoor && asking()) return;  // already asking
     if (!tokenDoor) {
       let on = null;
       try { const r = await fetch('/signin/door', {cache: 'no-store'}); on = r.ok ? await r.json() : null; } catch (_) { /* the token door */ }
+      if (asking()) return;  // a door opened while this waited
       if (on?.relay && showRelay(on.relay, notice)) return;  // pinned by the owner: no other door is offered
       if (on?.password === true && showPassword(notice)) return;
     }

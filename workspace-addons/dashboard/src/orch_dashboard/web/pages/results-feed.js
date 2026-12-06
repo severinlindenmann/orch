@@ -59,7 +59,8 @@ function resultsFileItem(tid, kind, file, extra = {}) {
   if (!item.title) delete item.title;
   if (type === 'picture' || type === 'video' || type === 'audio' || type === 'pdf') { item.src = resultsUrl(tid, kind, name); item.href = item.src; }
   if (type === 'picture') item.alt = extra.title || base;
-  if (type === 'page') { item.src = resultsPageUrl(tid, kind, name); item.href = item.src; }
+  // a ticket's page runs in the file pass's own sandbox (no cookie, an opaque origin), as in the file viewer (ORCH-3273)
+  if (type === 'page') { item.src = resultsPageUrl(tid, kind, name); item.href = item.src; item.scripts = true; }
   if (['md', 'text', 'code', 'data', 'table', 'change', 'archive', 'pdf'].includes(type)) item.state = 'loading';
   return item;
 }
