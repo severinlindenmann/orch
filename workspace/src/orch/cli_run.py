@@ -32,7 +32,7 @@ RUN_ID = re.compile(r"r_[a-z0-9_]{6,32}")
 # No idle cleanup before these: a hook must stay quiet, and the reads answer what is saved. The cleanup looks
 # at every run and starts tickets waiting in line (seconds on a busy computer); the dashboard reads `run
 # history` per ticket through its three read workers, so a slow one held up every page (r-1127-0535-ws).
-NO_CLEANUP = ("event", "history", "session")
+NO_CLEANUP = ("event", "history", "session", "jobs")
 SUBCOMMANDS = (
     "claim",
     "release",
@@ -42,6 +42,10 @@ SUBCOMMANDS = (
     "argv",
     "start",
     "send",
+    "continue",
+    "local",
+    "local-stop",
+    "jobs",
     "take-back",
     "attach",
     "stop",
@@ -62,6 +66,7 @@ HELP = {  # the subcommands a person uses; the rest are for tools and hooks and 
     "attach": "open the live session of a ticket",
     "screen": "the last lines of a live session (read-only)",
     "send": "send the helper a message",
+    "continue": "send a stopped helper a message: it goes on with the earlier conversation",
     "take-back": "take back a message that still waits",
     "interrupt": "stop what the helper is doing now; the session stays",
     "stop": "stop the run on a ticket",
@@ -104,6 +109,17 @@ def add_parsers(sub, common) -> None:
             )
             x.add_argument("--file", help="read the text from this file")
             x.add_argument("--kind", choices=runs.PENDING_KINDS, default="message")
+        if name == "continue":
+            x.add_argument("text", help="what the helper should do next")
+            x.add_argument(
+                "--id", dest="client_id", required=True, help="the message's own id (a retry is safe)"
+            )
+        if name == "local":
+            x.add_argument(
+                "command", nargs="?", help="one line; runs in the workspace folder (the dashboard only)"
+            )
+        if name == "local-stop":
+            x.add_argument("job", help="the command's id (orch run jobs shows it)")
         if name == "take-back":
             x.add_argument("item", help="the id of the waiting message (orch run status shows it)")
         if name == "attach":
@@ -630,6 +646,33 @@ def dispatch(args, root: Path) -> bool:
         _send(args, root, tid, by)
     elif sub == "take-back":
         _unsend(args, root, tid, by)
+    elif sub == "continue":
+        from orch import runcontinue
+
+        res = runcontinue.run(
+            root, tickets.resolve(root, tid), tickets.acting_by(args), args.text, args.client_id
+        )
+        _out(args, res, runcontinue.text_of(res))
+    elif sub in ("local", "local-stop"):
+        from orch import localrun, ownerpick
+
+        who, tid = tickets.acting_by(args), tickets.resolve(root, tid)
+        granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
+        if sub == "local":
+            res = localrun.start(root, tid, who, args.command, person=granted)
+            _out(args, res, f"Runs on this computer: {res['command']} (command {res['id']}).")
+        else:
+            res = localrun.stop(root, tid, who, args.job, person=granted)
+            _out(args, res, "Stopped it." if res["stopped"] else "It is not running any more.")
+    elif sub == "jobs":  # read-only: the commands a person ran from the ticket's chat
+        from orch import localrun
+
+        rows = localrun.listing(root, tickets.resolve(root, tid))
+        _out(
+            args,
+            {"jobs": rows},
+            "\n".join(f"{r['id']}  {r['state']}  {r['command']}" for r in rows) or "No commands.",
+        )
     elif sub == "attach":
         runs_live.attach(root, tid, args.watch)
     elif sub == "stop":

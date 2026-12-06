@@ -379,6 +379,8 @@ OWN_RULE = {
     ("readworker.py", "__init__"): "a worker this process owns, reads and stops (not detached)",
     ("seccall.py", "spawn"): "a worker this process owns and waits for (not detached)",
     ("winfinish.py", "start"): "Windows: one finishing step after a person's install or update",
+    ("localrun.py", "_spawn_watcher"): 'one watcher per "!" command a signed-in person sends, at most '
+    "JOBS_AT_ONCE per ticket; the watcher runs the shell line and never starts orch",
 }
 
 
