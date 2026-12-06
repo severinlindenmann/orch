@@ -1,19 +1,25 @@
-"""ORCH-1035: the login screen with a token made on the command line, and the profile picked per browser.
+"""ORCH-3034 (Login 4): the login token (ORCH-1035), the profile picker and the /go/ bookmark are retired.
 
-Behind the internal gateway (https, its own host name) and on direct addresses; on any dashboard server,
-whoever started it (a server started under an agent tool too)."""
+A token login and a profile pick answer 410 with how to sign in now. A browser that logged in with a token before
+the update keeps acting as the profile it picked until its token ends (behind the internal gateway and on direct
+addresses, on any dashboard server); one without a profile is signed out. Every /go/ address opens the sign-in page
+with a note, and the dashboard removes the old bookmark secret and (once unused) the tokens file when it starts."""
 
+import hashlib
 import http.client
 import json
+import secrets
 import threading
+import time
 
 import pytest
 
 pytest.importorskip("orch")
 
-from orch import addons, dashlogin, pagesession, tickets
+from orch import addons, dashlogin, pagelaunch, pagesession, tickets
+from orch import home as home_mod
 
-from orch_dashboard import actions, data, people
+from orch_dashboard import actions, data, people, tokenlogin
 from orch_dashboard.server import make_server
 
 GATEWAY = "ws-orch.internal.severin.io"
@@ -72,131 +78,122 @@ def req(port, method, path, body=None, host=None, https=True, cookie=None, page=
     return r.status, r.getheader("Set-Cookie"), r.read()
 
 
-def login(port, token, **kw):
-    st, ck, body = req(port, "POST", "/session", {"login": token}, **kw)
-    assert st == 200, body
-    return ck, ck.split(";")[0], json.loads(body)["secret"]
+def _sha(v: str) -> str:
+    return hashlib.sha256(v.encode()).hexdigest()
 
 
-def test_login_behind_the_gateway_then_pick_a_profile_then_act(live):
+def legacy(root, person="Anna", days_left=10) -> dict:
+    """What an install before Login 4 left in the key folder after a token login (and a picked profile, unless
+    `person` is None). Returns {sid, cookie (the Cookie header value), page, tid}."""
+    if person and person not in people.load(root)["people"]:
+        people.add(root, person)  # a picked profile was on the people list
+    d = home_mod.key_dir(root)
+    now = int(time.time())
+    tid = secrets.token_hex(4)
+    tf, sf = d / "dashboard-tokens.json", d / "dashboard-sessions.json"
+    tokens = json.loads(tf.read_text())["tokens"] if tf.exists() else []
+    tokens.append({"id": tid, "label": "", "sha256": _sha("odt_" + tid), "created": now - 60,
+                   "expires": now + days_left * 86400, "revoked": False})  # fmt: skip
+    home_mod._write_private(tf, json.dumps({"tokens": tokens}))
+    sid = secrets.token_hex(8)
+    cookie, page = f"{sid}.{secrets.token_urlsafe(32)}", secrets.token_urlsafe(32)
+    sessions = json.loads(sf.read_text())["sessions"] if sf.exists() else []
+    sessions.append({"sid": sid, "door": "token", "cookie_sha256": _sha(cookie), "page_sha256": _sha(page),
+                     "token": tid, "created": now - 60, "last_used": now - 60,
+                     "expires": now + days_left * 86400, "device": "Edge on Windows", "person": person})  # fmt: skip
+    home_mod._write_private(sf, json.dumps({"sessions": sessions}))
+    return {"sid": sid, "cookie": f"{dashlogin.cookie_name(root)}={cookie}", "page": page, "tid": tid}
+
+
+def test_a_token_login_is_refused_with_how_to_sign_in_now(live):
+    root, start, _ = live
+    port = start()
+    for token in ("odt_00000000_" + "A" * 43, "nope", ""):
+        st, ck, body = req(port, "POST", "/session", {"login": token})
+        assert st == 410 and ck is None and body.decode() == tokenlogin.TOKEN_RETIRED
+    assert "orch login --status" in tokenlogin.TOKEN_RETIRED
+    assert not (home_mod.key_dir(root) / "dashboard-sessions.json").exists()  # nothing was made
+    # the fence still runs first: no Origin, or another site's, is refused as before
+    assert req(port, "POST", "/session", {"login": "x"}, origin=False)[0] == 403
+
+
+def test_no_profile_can_be_picked_any_more(live):
     root, start, calls = live
     port = start()
-    token, _ = dashlogin.new_token(root)
-    # not signed in: the page learns it must show the login screen
-    assert req(port, "GET", "/session/me")[0] == 401
-    assert req(port, "GET", "/api/state")[0] == 401
-    raw, cookie, page = login(port, token)
-    assert "HttpOnly" in raw and "SameSite=Strict" in raw and "Secure" in raw and "Path=/" in raw
-    assert cookie.startswith(dashlogin.cookie_name(root) + "=")
-    st, _, body = req(port, "GET", "/session/me", cookie=cookie, page=page)
-    me = json.loads(body)
-    assert st == 200 and me["login"] == "token" and me["needs_profile"] and me["person"] is None
-    assert req(port, "GET", "/api/state", cookie=cookie)[0] == 200  # the cookie alone reads
-    # acting before a profile is picked: refused with a plain line
-    act = ACT
-    st, _, body = req(port, "POST", "/api/act", act, cookie=cookie, page=page)
-    assert st == 403 and body.decode() == "Pick a profile first."
-    st, _, body = req(
-        port, "POST", "/session/profile", {"name": "Anna", "add": True}, cookie=cookie, page=page
-    )
-    assert st == 200 and json.loads(body)["person"] == "Anna"
-    assert "Anna" in people.load(root)["people"] and people.current(root) is None  # nothing machine-wide
-    req(port, "POST", "/api/act", act, cookie=cookie, page=page)
-    assert any("human:Anna" in argv for argv in calls)
-
-
-def test_two_browsers_act_as_two_people(live):
-    root, start, calls = live
-    port = start()
-    token, _ = dashlogin.new_token(root)
-    people.add(root, "Anna")
     people.add(root, "Severin")
-    _, c1, p1 = login(port, token)
-    _, c2, p2 = login(port, token)
-    for c, p, name in ((c1, p1, "Anna"), (c2, p2, "Severin")):
-        assert req(port, "POST", "/session/profile", {"name": name}, cookie=c, page=p)[0] == 200
-    for c, p, name in ((c1, p1, "Anna"), (c2, p2, "Severin")):
-        calls.clear()
-        req(port, "POST", "/api/act", ACT, cookie=c, page=p)
-        assert any(f"human:{name}" in argv for argv in calls), (name, calls)
-    # a profile that is not listed, and the computer's "You: ..." from a token browser, are refused
-    assert req(port, "POST", "/session/profile", {"name": "Mallory"}, cookie=c1, page=p1)[0] == 400
-    st, _, _ = req(
-        port, "POST", "/api/act", {"op": "person.set", "args": {"name": "Severin"}}, cookie=c1, page=p1
-    )
-    assert st == 400 and people.current(root) is None
+    s = legacy(root, "Anna")
+    for body in ({"name": "Severin"}, {"name": "Mallory", "add": True}):
+        st, _, text = req(port, "POST", "/session/profile", body, cookie=s["cookie"], page=s["page"])
+        assert st == 410 and text.decode() == tokenlogin.PROFILE_RETIRED
+    assert "Mallory" not in people.load(root)["people"]
+    # the computer's "You: ..." is never changed from such a browser either
+    st, _, text = req(
+        port, "POST", "/api/act", {"op": "person.set", "args": {"name": "Severin"}}, cookie=s["cookie"],
+        page=s["page"],
+    )  # fmt: skip
+    assert st == 400 and text.decode() == tokenlogin.PROFILE_RETIRED and people.current(root) is None
+    calls.clear()
+    req(port, "POST", "/api/act", ACT, cookie=s["cookie"], page=s["page"])
+    assert any("human:Anna" in argv for argv in calls)  # still Anna
 
 
-def test_wrong_token_revoke_and_logout(live):
+def test_an_old_token_browser_keeps_its_profile_until_its_token_ends(live, monkeypatch):
+    root, start, calls = live
+    port = start()
+    s = legacy(root, "Anna", days_left=2)
+    st, _, body = req(port, "GET", "/session/me", cookie=s["cookie"], page=s["page"])
+    me = json.loads(body)
+    assert st == 200 and me["login"] == "token" and me["person"] == "Anna" and "needs_profile" not in me
+    assert me["sign_in_page"] is True and "token_login" not in me
+    assert req(port, "GET", "/api/state", cookie=s["cookie"])[0] == 200  # the cookie alone reads
+    req(port, "POST", "/api/act", ACT, cookie=s["cookie"], page=s["page"])
+    assert any("human:Anna" in argv for argv in calls)
+    later = time.time() + 3 * 86400
+    monkeypatch.setattr(dashlogin.time, "time", lambda: later)
+    assert req(port, "GET", "/session/me", cookie=s["cookie"], page=s["page"])[0] == 401
+
+
+def test_an_old_token_browser_without_a_profile_is_signed_out(live):
+    root, start, calls = live
+    port = start()
+    s = legacy(root, None)
+    assert req(port, "GET", "/session/me", cookie=s["cookie"], page=s["page"])[0] == 401
+    st, _, _ = req(port, "POST", "/api/act", ACT, cookie=s["cookie"], page=s["page"])
+    assert st in (401, 403) and not calls
+    for path in ("/api/diag/report", "/api/term/keys"):
+        assert req(port, "POST", path, {"x": 1}, cookie=s["cookie"], page=s["page"])[0] in (401, 403), path
+
+
+def test_sign_out_ends_an_old_token_browser(live):
     root, start, _ = live
     port = start()
-    token, entry = dashlogin.new_token(root)
-    st, _, body = req(port, "POST", "/session", {"login": "odt_00000000_" + "A" * 43})
-    assert st == 403 and b"does not work" in body
-    _, cookie, page = login(port, token)
-    assert req(port, "GET", "/session/me", cookie=cookie, page=page)[0] == 200
-    dashlogin.revoke_token(root, entry["id"])
-    assert req(port, "GET", "/session/me", cookie=cookie, page=page)[0] == 401  # logged out at once
-    token2, _ = dashlogin.new_token(root)
-    _, cookie, page = login(port, token2)
-    st, ck, _ = req(port, "POST", "/session/logout", {}, cookie=cookie, page=page)
+    s = legacy(root, "Anna")
+    st, ck, _ = req(port, "POST", "/session/logout", {}, cookie=s["cookie"], page=s["page"])
     assert st == 200 and "Max-Age=0" in ck
-    assert req(port, "GET", "/session/me", cookie=cookie, page=page)[0] == 401
-
-
-def test_the_login_needs_the_fence(live):
-    root, start, _ = live
-    port = start()
-    token, _ = dashlogin.new_token(root)
-    assert req(port, "POST", "/session", {"login": token}, origin=False)[0] == 403
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    c.request(
-        "POST",
-        "/session",
-        json.dumps({"login": token}),
-        {"Host": GATEWAY, "Origin": "https://evil.example", "Content-Type": "application/json"},
-    )
-    assert c.getresponse().status == 403
-
-
-def test_too_many_wrong_tokens_wait_a_minute(live):
-    root, start, _ = live
-    port = start()
-    token, _ = dashlogin.new_token(root)
-    for _ in range(10):
-        assert req(port, "POST", "/session", {"login": "nope"})[0] == 403
-    st, _, body = req(port, "POST", "/session", {"login": "nope"})
-    assert st == 429 and b"Wait a minute" in body
-    assert req(port, "POST", "/session", {"login": token})[0] == 200  # the right token is never locked out
+    assert req(port, "GET", "/session/me", cookie=s["cookie"], page=s["page"])[0] == 401
 
 
 def test_works_on_a_server_an_agent_started_and_after_a_restart_on_another_port(live):
     root, start, _ = live
-    token, _ = dashlogin.new_token(root)
+    s = legacy(root, "Anna")
     port = start(agent_started=True)
-    _, cookie, page = login(port, token)
-    assert (
-        req(port, "POST", "/session/profile", {"name": "Anna", "add": True}, cookie=cookie, page=page)[0]
-        == 200
-    )
+    assert req(port, "GET", "/session/me", cookie=s["cookie"], page=s["page"])[0] == 200
     other = start()  # a new server on another port: the same browser is still signed in, with its profile
-    st, _, body = req(other, "GET", "/session/me", cookie=cookie, page=page)
+    st, _, body = req(other, "GET", "/session/me", cookie=s["cookie"], page=s["page"])
     assert st == 200 and json.loads(body)["person"] == "Anna"
 
 
-def test_direct_address_over_http_has_no_secure_flag(live):
+def test_direct_address_over_http(live):
     root, start, _ = live
     port = start()
-    token, _ = dashlogin.new_token(root)
-    raw, cookie, page = login(port, token, host="10.0.0.5:8791", https=False)
-    assert "Secure" not in raw
-    st, _, body = req(port, "GET", "/session/me", host="10.0.0.5:8791", https=False, cookie=cookie, page=page)
+    s = legacy(root, "Anna")
+    st, _, body = req(
+        port, "GET", "/session/me", host="10.0.0.5:8791", https=False, cookie=s["cookie"], page=s["page"]
+    )
     assert st == 200 and json.loads(body)["login"] == "token"
 
 
 def test_the_sign_in_link_still_works(live):
-    from orch import pagelaunch
-
     root, start, _ = live
     port = start()
     tok = pagelaunch.write_launch_token(root, "dashboard")
@@ -209,22 +206,16 @@ def test_the_sign_in_link_still_works(live):
     assert st == 200 and json.loads(body)["login"] == "link"
 
 
-def test_a_token_login_cannot_make_the_sign_in_link_for_another_device(live):
+def test_an_old_token_browser_cannot_make_the_sign_in_link_for_another_device(live):
     """Security finding of #3543: the link opens the sign-in link's own session, which is not tied to a
-    profile and outlives the token. A token login, with a picked profile too, never gets one."""
-    from orch import pagelaunch
-
+    profile and outlives the token. An old token browser never gets one."""
     root, start, _ = live
     port = start()
-    token, _ = dashlogin.new_token(root)
-    _, cookie, page = login(port, token)
-    assert req(port, "POST", "/session/device-link", {}, cookie=cookie, page=page)[0] == 403
-    st, _, _ = req(port, "POST", "/session/profile", {"name": "Anna", "add": True}, cookie=cookie, page=page)
-    assert st == 200
-    st, _, body = req(port, "POST", "/session/device-link", {}, cookie=cookie, page=page)
+    s = legacy(root, "Anna")
+    st, _, body = req(port, "POST", "/session/device-link", {}, cookie=s["cookie"], page=s["page"])
     assert st == 403 and b"launch" not in body
     # ORCH-2571: it is signed in, so the refusal never says "Sign in"; it says what works instead
-    assert body.decode() == "A token login cannot make this link. Log in with your token on the other device."
+    assert body.decode() == tokenlogin.NO_DEVICE_LINK and "token" not in body.decode()
     # no login at all keeps the sign-in sentence
     st, _, body = req(port, "POST", "/session/device-link", {})
     assert st == 403 and body.decode() == "Sign in to the dashboard, then try again."
@@ -246,39 +237,27 @@ def test_a_token_login_cannot_make_the_sign_in_link_for_another_device(live):
     assert st == 200 and json.loads(body)["fragment"].startswith("#launch=")
 
 
-def test_without_a_profile_a_token_login_cannot_report_or_type(live):
-    root, start, _ = live
-    port = start()
-    token, _ = dashlogin.new_token(root)
-    _, cookie, page = login(port, token)
-    for path in ("/api/diag/report", "/api/term/keys"):
-        st, _, _ = req(port, "POST", path, {"x": 1}, cookie=cookie, page=page)
-        assert st == 403, path
-
-
-def test_a_frame_pass_of_a_token_login_ends_with_it(live):
+def test_a_frame_pass_of_an_old_token_browser_ends_with_it(live):
     from orch_dashboard import framepass
 
     root, _, _ = live
-    token, entry = dashlogin.new_token(root)
-    s = dashlogin.login(root, token)
+    s = legacy(root, "Anna")
     passes = framepass.FramePasses()
     header, file = passes.issue("focus", True, "tag", s["sid"])
     assert passes.owner(header) == s["sid"] and passes.owner(file) == s["sid"]
     assert passes.owner(passes.issue("focus", True, "tag")[0]) is None  # a sign-in link's pass has no owner
     assert dashlogin.alive(root, s["sid"])["sid"] == s["sid"]
-    dashlogin.revoke_token(root, entry["id"])
+    dashlogin.logout(root, s["sid"])
     assert dashlogin.alive(root, s["sid"]) is None
     assert dashlogin.alive(root, "../etc") is None
 
 
 def test_a_token_frame_without_its_profile_cannot_act(live):
-    """A frame pass of a token login whose profile was removed from the list never acts as anyone else."""
+    """A frame pass of an old token browser whose profile was removed from the list never acts as anyone else."""
     from orch_dashboard import server as srv_mod
 
     root, _, _ = live
-    token, _ = dashlogin.new_token(root)
-    s = dashlogin.login(root, token)
+    s = legacy(root, "Anna")
     h = srv_mod.Handler.__new__(srv_mod.Handler)
     h._frame, h._frame_owner = ("focus", True), s["sid"]
     h._frame_person = None
@@ -287,6 +266,45 @@ def test_a_token_frame_without_its_profile_cannot_act(live):
     actions.REQUEST_PERSON.set(None)
     assert h._can_act() is True and actions.REQUEST_PERSON.get() == "Anna"
     actions.REQUEST_PERSON.set(None)
+
+
+# ---- the /go/ bookmark is retired (ORCH-3034) ----
+
+
+def _go(port, path):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c.request("GET", path, headers={"Host": f"127.0.0.1:{port}"})
+    r = c.getresponse()
+    r.read()
+    return r.status, {k.lower(): v for k, v in r.getheaders()}
+
+
+def test_every_go_address_opens_the_sign_in_page_with_a_note(live):
+    root, start, _ = live
+    secret = secrets.token_urlsafe(32)
+    key = home_mod.key_dir(root) / "go-dashboard.key"
+    home_mod._write_private(key, secret + "\n")  # an old bookmark's secret
+    port = start()
+    assert not key.exists()  # removed when the dashboard starts (migration)
+    answers = [_go(port, p) for p in (f"/go/{secret}", "/go/" + "x" * 43, "/go/", "/go/a/b")]
+    for st, h in answers:
+        assert st == 303 and h["location"] == "/#signin=bookmark", (st, h)
+        assert h["referrer-policy"] == "no-referrer" and h["cache-control"] == "no-store"
+        assert "set-cookie" not in h
+    assert all(h["location"] == answers[0][1]["location"] for _, h in answers)  # the same for every address
+    assert not (home_mod.key_dir(root) / "launch-dashboard.token").exists()  # no sign-in link was made
+    assert not hasattr(pagelaunch, "standing_link_secret") and not hasattr(pagelaunch, "standing_link_ok")
+
+
+def test_the_dashboard_start_removes_the_tokens_file_once_no_token_browser_is_left(live):
+    root, start, _ = live
+    tf = home_mod.key_dir(root) / "dashboard-tokens.json"
+    s = legacy(root, "Anna")
+    start()
+    assert tf.exists()  # Anna is still signed in: kept
+    dashlogin.logout(root, s["sid"])
+    start()
+    assert not tf.exists()
 
 
 # ---- ORCH-1486: Settings, People is the owner's alone (review of #2269, Medium) ----
@@ -307,14 +325,14 @@ def _ran_people(calls):
 
 
 @pytest.mark.parametrize("op", sorted(PEOPLE_ACTS))
-def test_a_token_login_with_a_profile_is_refused_on_every_people_action(live, op):
+def test_an_old_token_browser_is_refused_on_every_people_action(live, op):
     root, start, calls = live
     port = start()
-    token, _ = dashlogin.new_token(root)
     people.add(root, "Lea")
-    _, cookie, page = login(port, token)
-    assert req(port, "POST", "/session/profile", {"name": "Lea"}, cookie=cookie, page=page)[0] == 200
-    st, _, body = req(port, "POST", "/api/act", {"op": op, "args": PEOPLE_ACTS[op]}, cookie=cookie, page=page)
+    s = legacy(root, "Lea")
+    st, _, body = req(
+        port, "POST", "/api/act", {"op": op, "args": PEOPLE_ACTS[op]}, cookie=s["cookie"], page=s["page"]
+    )
     assert st == 403 and b"owner at this computer" in body, (op, st, body)
     assert not _ran_people(calls)  # nothing ran
 
