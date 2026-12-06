@@ -375,7 +375,7 @@ class _SlowPage:
     """A watcher's connection whose %exit goes out only when the test lets it (a busy machine)."""
 
     def __init__(self, events):
-        self.events, self.go = events, threading.Event()
+        self.events, self.go, self.done = events, threading.Event(), threading.Event()
 
     def send_bytes(self, data):
         if data == b"o%exit\n":
@@ -404,7 +404,14 @@ def _host_with_a_watched_session(monkeypatch, events):
     s = ptyhost.Session(host, "t_abc123", 0, Pty(), 80, 24)
     host.sessions[s.name] = s
     page = _SlowPage(events)
-    s.watchers.append(ptyhost.Watcher(page, control=True, on_sent=host._leave_if_empty))
+
+    def on_sent():  # the watcher's own thread: the test waits for it, else it calls the real os._exit later
+        try:
+            host._leave_if_empty()
+        finally:
+            page.done.set()
+
+    s.watchers.append(ptyhost.Watcher(page, control=True, on_sent=on_sent))
     return host, s, page, timers
 
 
@@ -416,7 +423,10 @@ def _until(cond, wait=10.0):
 
 
 def _end_timers(page, timers):
+    """Let the watcher's thread finish and stop the host's later looks while os._exit is still the fake one: a
+    look that runs after the test ends the test worker itself (seen on a Windows runner, ORCH-3247)."""
     page.go.set()
+    assert page.done.wait(30)
     for t in timers:
         t.cancel()
         t.join()
