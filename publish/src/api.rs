@@ -61,6 +61,7 @@ fn who_json(st: &State, w: &Workspace) -> Value {
         "pending": db::Pending::json(&w.pending),
         "icon": w.icon, "color": w.color, "look_by": w.look_by, "show_on_shared_pages": w.show_on_shared_pages,
         "max_file_mb": st.cfg.max_file_mb, "default_days": st.cfg.default_days, "max_days": st.cfg.max_days,
+        "own_domains": crate::domains::guide(st),
     })
 }
 
@@ -375,6 +376,58 @@ pub async fn apps_delete(
     // again under the lock: the app may have moved to another workspace meanwhile (admin move)
     own_app(&st, &w, &name)?;
     apps::remove(&st, &name).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct DomainBody {
+    domain: String,
+}
+
+/// The workspace that owns the app (and may publish apps) sets, checks or removes its own domain.
+fn domain_caller(st: &State, h: &HeaderMap) -> ApiResult<Workspace> {
+    let w = auth(st, h)?;
+    if !w.rights.apps {
+        return Err(ApiError::forbidden("This workspace may not publish apps."));
+    }
+    Ok(w)
+}
+
+/// PUT /v1/apps/<name>/domain `{"domain": "travel.example.com"}`: the app's own domain (one per app; a new
+/// one replaces the old). Its DNS is checked at once; the answer is the app with its `domain`.
+pub async fn apps_domain_put(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    let w = domain_caller(&st, &h)?;
+    own_app(&st, &w, &name)?;
+    let b: DomainBody = serde_json::from_slice(&body)
+        .map_err(|_| ApiError::invalid("Send {\"domain\": \"travel.example.com\"}."))?;
+    crate::domains::set(&st, &w, &name, &b.domain)
+        .await
+        .map(Json)
+}
+
+/// POST /v1/apps/<name>/domain/check: look the domain's DNS up again.
+pub async fn apps_domain_check(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let w = domain_caller(&st, &h)?;
+    crate::domains::recheck(&st, &w, &name).await.map(Json)
+}
+
+/// DELETE /v1/apps/<name>/domain: the name stops answering; the default link stays.
+pub async fn apps_domain_delete(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+) -> ApiResult<StatusCode> {
+    let w = domain_caller(&st, &h)?;
+    crate::domains::remove(&st, &w, &name)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
