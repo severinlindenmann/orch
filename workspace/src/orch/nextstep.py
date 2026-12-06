@@ -588,6 +588,9 @@ HINTS = {
     "publish new": lambda d, a: f"orch publish app {a.folder}",
     "publish whoami": "share a file: orch publish file <path>",
     "publish profile": "orch publish whoami",
+    "publish check": lambda d, a: (
+        "orch publish app <path>" if d.get("kind") == "app" else "orch publish file <path>"
+    ),
     "publish file": "orch publish list  (your shared links and when they end)",
     "publish extend": "orch publish list",
     "publish app": "orch publish list",

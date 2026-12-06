@@ -657,13 +657,11 @@ def _run_publish(args, root: Path, out) -> None:
         )
     elif sub == "check":
         r = publish.check(root, Path(args.path))
-        command = "app" if r["kind"] == "app" else "file"
         out(
             args,
             r,
             "Secret check passed. Nothing was uploaded."
-            + (f"\nLeft out (look like secrets): {', '.join(r['skipped'])}" if r.get("skipped") else "")
-            + f"\nNext: orch publish {command} <path>",
+            + (f"\nLeft out (look like secrets): {', '.join(r['skipped'])}" if r.get("skipped") else ""),
         )
     elif sub == "file":
         with net.working(f"Encrypting and uploading {Path(args.path).name}"):
