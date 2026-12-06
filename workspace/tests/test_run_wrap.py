@@ -472,7 +472,7 @@ ACCOUNT_SWITCH = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"
 
 
 def test_a_live_claude_session_never_asks_which_account_it_belongs_to(proj, run, monkeypatch):
-    """ORCH-3267: Usage moves the subscription under a running session; Claude must not stop on its question."""
+    """ORCH-3267: Usage moves the subscription under a running session; Claude must not stop on it."""
     monkeypatch.delenv(ACCOUNT_SWITCH, raising=False)
     tid = _ticket_with_check(proj, run)
     rec = runs.claim(proj, tid, "human:t", "claude", "live", pid=os.getpid())
@@ -486,7 +486,7 @@ def test_a_one_step_claude_run_never_asks_which_account_it_belongs_to(proj, run,
     rec = runs.claim(proj, tid, "x", "claude")
     seen: list[dict] = []
     monkeypatch.setattr(runs, "_on_term", lambda *a: None)
-    monkeypatch.setattr(runs, "_run_turn", lambda argv, work, stdin, log, env, *a: (seen.append(env), (0, ""))[1])
+    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
     assert runs.wrap(proj, rec["run"], tid, "claude", ["claude"]) == 0
     assert seen and all(e.get(ACCOUNT_SWITCH) == "1" for e in seen)
     assert ACCOUNT_SWITCH not in os.environ  # only the helper's process gets it
@@ -498,6 +498,6 @@ def test_other_tools_get_no_claude_settings(proj, run, monkeypatch):
     rec = runs.claim(proj, tid, "x", "codex")
     seen: list[dict] = []
     monkeypatch.setattr(runs, "_on_term", lambda *a: None)
-    monkeypatch.setattr(runs, "_run_turn", lambda argv, work, stdin, log, env, *a: (seen.append(env), (0, ""))[1])
+    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
     assert runs.wrap(proj, rec["run"], tid, "codex", ["codex"]) == 0
     assert seen and all(ACCOUNT_SWITCH not in e for e in seen)
