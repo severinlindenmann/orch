@@ -2457,7 +2457,7 @@ async function signinEnd(body, own) {
   signinLoad(true);
 }
 function signinRow(s) {
-  const how = s.door === 'token' ? 'with a token' : 'with a sign-in link';
+  const how = s.door === 'token' ? 'with a token' : s.door === 'password' ? 'with password and code' : 'with a sign-in link';
   const who = s.person ? clean(s.person) + ' \u00b7 ' : '';
   const used = s.this ? 'In use now' : 'Last used ' + fmtAgo(new Date(s.last_used * 1000).toISOString());
   const out = button('Sign out', 'outline sm', () => signinEnd({sid:s.sid}, s.this));
@@ -2487,7 +2487,158 @@ function signinPanel() {
             (() => { const b = button('Try again', 'outline sm', () => signinLoad(true)); b.dataset.key = 'signin-retry'; return b; })())
           : rows.length ? rows.map(signinRow)
           : h('div', {className:'card-row'}, settingsText('p', {className:'meta', 'data-key':'signin-empty'}, 'No device is signed in.')))),
+    passwordCard(),
     deviceLinkCard()];
+}
+
+// Settings > Sign-in > Password sign-in (ORCH-3035, Login 2): the people who sign in on the network address with
+// name, password and authenticator code. Everyone sees their own recovery codes count, New recovery codes and New
+// authenticator; a person who manages people also invites, resets and removes, and sees the recent sign-ins. A
+// change asks for a fresh code when the sign-in is older than 10 minutes (step-up). Links and codes live only in
+// the open dialog: never in page state, storage or diagnostics.
+const pwUi = {data:null, loading:false, at:0};
+function pwLoad(force) {
+  if (pwUi.loading || (!force && pwUi.data && Date.now() - pwUi.at < 60000)) return;
+  pwUi.loading = true; pwUi.at = Date.now();
+  fetch('/signin/people', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
+    pwUi.loading = false; pwUi.data = data; render();
+  });
+}
+// POST a change; a 401 asks for the authenticator code once (step-up), then sends again with it
+async function pwPost(path, body) {
+  const send = extra => fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...body, ...extra})}).catch(() => null);
+  let res = await send({});
+  if (res && res.status === 401) {
+    const code = await pwAskCode();
+    if (!code) return null;
+    res = await send({code});
+  }
+  if (!res || !res.ok) {
+    window.orch.toast(res ? (await res.text().catch(() => '')).slice(0, 200) || 'That did not work. Try again.' : 'That did not work. Try again.', 'error');
+    return null;
+  }
+  return res.json().catch(() => ({}));
+}
+function pwAskCode() {
+  return new Promise(done => {
+    const {d, actions} = dialog('Confirm with your code', 'dialog', 'settings-other');
+    const input = h('input', {className:'input door-code', id:'pw-step-code', inputmode:'numeric', autocomplete:'one-time-code', maxlength:'6'});
+    const ok = h('button', {type:'submit', className:'btn primary'}, 'Confirm');
+    let sent = null;
+    const form = h('form', {className:'stack'}, settingsText('p', {}, 'Type the code from your authenticator app to make this change.'),
+      h('div', {className:'field'}, h('label', {htmlFor:'pw-step-code'}, '6-digit code'), input), actions);
+    form.addEventListener('submit', e => { e.preventDefault(); sent = input.value.replace(/\s/g, ''); if (sent) window.orch.close(d); });
+    actions.append(ok);
+    d.addEventListener('close', () => done(sent), {once:true});
+    d.append(form);
+    window.orch.open(d);
+    setTimeout(() => input.focus(), 0);
+  });
+}
+function pwShowLink(title, text, fragment, hours) {
+  const url = new URL(location.origin); url.pathname = '/'; url.hash = fragment;
+  const {d, actions} = dialog(title, 'dialog dialog-fit', 'settings-other');
+  const copy = h('button', {type:'button', className:'btn primary'}, 'Copy link');
+  copy.onclick = () => window.UI.copy(url.href);
+  const body = h('div', {className:'dialog-body stack'}, settingsText('p', {}, text),
+    settingsText('p', {className:'meta'}, 'Works once, for ' + hours + '. Send it only to that person.'));
+  const svg = window.OrchQR?.svg(url.href);
+  if (svg) { const qr = h('div', {className:'device-qr', role:'img', 'aria-label':'Scan to open the link'}); qr.append(svg); body.append(qr); }
+  actions.append(copy);
+  d.append(body, actions);
+  window.orch.open(d);
+}
+function pwShowCodes(codes) {
+  const {d, actions} = dialog('Your new recovery codes', 'dialog dialog-fit', 'settings-other');
+  const list = h('ol', {className:'door-codes', 'aria-label':'Recovery codes'}, ...codes.map(c => h('li', {}, c)));
+  const copy = h('button', {type:'button', className:'btn primary'}, 'Copy');
+  copy.onclick = () => window.UI.copy('Recovery codes\n' + codes.join('\n') + '\n');
+  d.append(h('div', {className:'dialog-body stack'}, settingsText('p', {}, 'Save these codes. Each one works once if you lose your phone; the old ones no longer work.'), list), actions);
+  actions.append(copy);
+  window.orch.open(d);
+}
+async function pwNewAuthenticator() {
+  const got = await pwPost('/signin/authenticator', {});
+  if (!got || !window.UI?.doorSetup) return;
+  const node = window.UI.doorSetup({
+    title: 'New authenticator', text: 'Connect your authenticator app. The old one stops working once this one does.', app: got,
+    onCode: async code => {
+      const r = await fetch('/signin/authenticator/finish', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({code})}).catch(() => null);
+      if (!r || !r.ok) return r ? (await r.text().catch(() => '')).slice(0, 200) || 'That did not work. Try again.' : 'That did not work. Try again.';
+      return r.json();
+    },
+    onDone: () => { node.remove(); window.orch.toast('Your new authenticator works. Other devices were signed out.', 'ok'); pwLoad(true); signinLoad(true); },
+  });
+  node.dataset.testid = 'new-authenticator';
+  document.body.append(node);
+}
+function pwInvite() {
+  const {d, actions} = dialog('Invite someone', 'dialog', 'settings-other');
+  const name = h('input', {className:'input', id:'pw-invite-name', maxlength:'40', autocomplete:'off'});
+  const admin = h('input', {type:'checkbox', id:'pw-invite-admin'});
+  const ok = h('button', {type:'submit', className:'btn primary'}, 'Make invite link');
+  const form = h('form', {className:'stack'},
+    h('div', {className:'field'}, h('label', {htmlFor:'pw-invite-name'}, 'Their name'), name),
+    h('label', {className:'row'}, admin, 'Can manage people (invite, reset, remove)'), actions);
+  actions.append(ok);
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const n = name.value.trim(); if (!n) { name.focus(); return; }
+    ok.disabled = true;
+    await window.orch.close(d);
+    const got = await pwPost('/signin/invite', {name:n, admin:admin.checked});
+    if (got) { pwShowLink('Invite link for ' + n, 'Send this link to ' + n + '. It sets up their sign-in with a password and an authenticator app.', got.fragment, '24 hours'); pwLoad(true); }
+  });
+  d.append(form);
+  window.orch.open(d);
+  setTimeout(() => name.focus(), 0);
+}
+function pwPersonRow(p, me) {
+  const tags = [p.owner ? h('span', {className:'chip'}, 'Owner') : p.admin ? h('span', {className:'chip'}, 'Manages people') : null,
+    p.ready ? null : h('span', {className:'chip warning'}, 'Not set up yet')].filter(Boolean);
+  const acts = [];
+  if (me?.admin && p.id !== me.id) {
+    const reset = button('Reset', 'outline sm', () => settingsConfirm('Reset the sign-in of ' + p.name + '?', p.name + ' is signed out everywhere and gets a new link to choose a password and an authenticator again.', '', 'Reset', async () => {
+      const got = await pwPost('/signin/reset', {id:p.id});
+      if (got) return () => { pwShowLink('Reset link for ' + p.name, 'Send this link to ' + p.name + '.', got.fragment, '10 minutes'); pwLoad(true); };
+      return null;
+    }));
+    reset.setAttribute('aria-label', 'Reset the sign-in of ' + p.name); reset.dataset.key = 'pw-reset-' + p.id;
+    acts.push(reset);
+    if (!p.owner) {
+      const rm = button('Remove', 'ghost sm', () => settingsConfirm('Remove ' + p.name + '?', p.name + ' is signed out everywhere and can no longer sign in here.', '', 'Remove', async () => {
+        const got = await pwPost('/signin/remove', {id:p.id});
+        if (got) return () => { window.orch.toast(p.name + ' was removed.', 'ok'); pwLoad(true); };
+        return null;
+      }));
+      rm.setAttribute('aria-label', 'Remove ' + p.name); rm.dataset.key = 'pw-remove-' + p.id;
+      acts.push(rm);
+    }
+  }
+  return h('div', {className:'card-row', 'data-key':'pw-person-' + p.id},
+    h('div', {className:'grow'}, h('p', {}, settingsText('strong', {}, p.name), ...tags.flatMap(t => [' ', t]))), ...acts);
+}
+const PW_WHAT = {signed_in:'signed in', signed_in_recovery:'signed in with a recovery code', wrong_password:'wrong password', wrong_code:'wrong code',
+  wrong_recovery:'wrong recovery code', set_up:'set up sign-in', reset:'sign-in was reset', reset_done:'set up sign-in again', removed:'was removed',
+  invited:'invited someone', new_authenticator:'new authenticator', new_recovery_codes:'new recovery codes'};
+function passwordCard() {
+  if (snapshot) return null;
+  if (settingsTab === 'signin') pwLoad();
+  const data = pwUi.data, me = data?.me, people = array(data?.people);
+  if (!data || (!me && !people.length)) return null;  // nobody signs in with a password here: nothing to show
+  const mine = me ? h('div', {className:'card-row', 'data-key':'pw-me'},
+    h('div', {className:'grow'}, settingsText('p', {}, 'You sign in as ' + me.name + ' with password and code.'),
+      settingsText('p', {className:'meta'}, me.recovery_left + ' of 10 recovery codes left.')),
+    button('New recovery codes', 'outline sm', async () => { const got = await pwPost('/signin/recovery-codes', {}); if (got?.recovery) { pwShowCodes(got.recovery); pwLoad(true); } }),
+    button('New authenticator', 'outline sm', pwNewAuthenticator)) : null;
+  const invite = me?.admin ? button('Invite someone', 'outline sm', pwInvite) : null;
+  if (invite) invite.dataset.key = 'pw-invite';
+  const log = array(data.log).slice(0, 8);
+  return h('section', {className:'stack', 'data-key':'pw-signin'},
+    h('div', {className:'row between'}, h('h2', {className:'set-sub'}, 'Password sign-in'), invite),
+    h('div', {className:'card'}, mine, ...people.map(p => pwPersonRow(p, me))),
+    log.length ? h('details', {className:'meta', 'data-key':'pw-log'}, settingsText('summary', {}, 'Recent sign-ins'),
+      h('ul', {className:'stack-sm'}, ...log.map(e => settingsText('li', {}, signinDate(e.at) + ' \u00b7 ' + (e.name || 'Unknown name') + ' ' + (PW_WHAT[e.what] || e.what) + (e.by ? ' (by ' + e.by + ')' : ''))))) : null);
 }
 // Kept only in the open dialog: sign-in links never enter page state, storage or diagnostics.
 function deviceLinkCard() {

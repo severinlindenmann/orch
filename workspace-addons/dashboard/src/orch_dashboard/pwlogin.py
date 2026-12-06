@@ -233,3 +233,10 @@ def people_get(h):
             for e in signin.log(h.root, 30)
         ]
     return _json(h, 200, out)
+
+
+def door_get(h):
+    """GET /signin/door: whether this workspace has the password door (someone set up), for the login screen of a
+    browser that is not signed in. No sign-in needed: it says nothing else."""
+    signin, _ = _mods()
+    return _json(h, 200, {"password": bool(signin is not None and signin.has_people(h.root))})
