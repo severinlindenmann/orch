@@ -1164,11 +1164,13 @@ def _card_once(a):
 
 def _run_allow(a):
     """Allow without asking next time (ORCH-3274), from a Run once command that ended with exit 0."""
-    _only(a, ("ticket", "job"))
-    job = a.get("job")
+    _only(a, ("ticket", "job", "shown"))
+    job, shown = a.get("job"), a.get("shown")
     if not isinstance(job, str) or not re.fullmatch(r"j_[a-z0-9]{10}", job):
         raise BadRequest("That is not a command of this ticket.")
-    return ["run", "allow", _tid(a.get("ticket")), job], [], []
+    if not isinstance(shown, str) or not shown.strip() or len(shown) > 4000:
+        raise BadRequest("The command you allow is missing. Open it again.")
+    return ["run", "allow", _tid(a.get("ticket")), job], ["--shown", shown], []
 
 
 def _run_allow_remove(a):

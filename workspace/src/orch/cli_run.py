@@ -139,6 +139,7 @@ def add_parsers(sub, common) -> None:
             x.add_argument("--via", default="cli", help="where the click came from")
         if name == "allow":  # ORCH-3274: Allow without asking next time (the dashboard only)
             x.add_argument("job", help="the Run once command's id (orch run jobs shows it)")
+            x.add_argument("--shown", help="the command as the person saw it in the confirm")
         if name == "allowed":
             x.add_argument("argv", nargs="*", help="-- then the command, word for word")
         if name == "take-back":
@@ -736,7 +737,7 @@ def dispatch(args, root: Path) -> bool:
                                confirmed=args.confirmed)  # fmt: skip
             _out(args, res, f"Runs once on this computer: {res['command']} (command {res['id']}).")
         else:
-            res = runonce.add(root, tid, args.job, who, person=granted)
+            res = runonce.add(root, tid, args.job, who, person=granted, shown=args.shown)
             _out(args, res, f"Allowed without asking: {res['command']}")
     elif sub == "allowed":
         _allowed(args, root, tickets.resolve(root, tid), by)

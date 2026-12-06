@@ -19,8 +19,8 @@ def _here(monkeypatch, tmp_path):
     """The watcher in a thread (as test_stopped_chat.py), and the list in the test's own folder."""
     import threading
 
-    def spawn(root, tid, job):
-        threading.Thread(target=localrun._watch, args=(root, tid, job), daemon=True).start()
+    def spawn(root, tid, job, seal=None):
+        threading.Thread(target=localrun._watch, args=(root, tid, job, seal), daemon=True).start()
         return os.getpid()
 
     monkeypatch.setattr(localrun, "_spawn_watcher", spawn)
@@ -156,6 +156,57 @@ def test_allow_then_a_helper_runs_it_without_asking(proj, new_ticket, run, perso
         runonce.remove(proj, entry["id"], "agent:x", person=False)
     assert runonce.remove(proj, entry["id"], ME, person=True)["removed"] is True
     assert runonce.listing(proj) == []
+
+
+@POSIX
+def test_allow_is_bound_to_the_command_shown_and_the_script_as_it_ran(proj, new_ticket, run):
+    """Codex review, 6 Dec: the confirm names the command the person saw; a script edited after it ran asks again."""
+    tid = new_ticket()
+    _script(proj)
+    qid = _card(run, tid, "sh tools/hello.sh")
+    job = _wait(proj, tid, _once(proj, tid, qid)["id"])
+    with pytest.raises(Refused, match="changed since you looked"):
+        runonce.add(proj, tid, job["id"], ME, person=True, shown="sh tools/other.sh")
+    _script(proj, body="echo changed\n")
+    with pytest.raises(Refused, match="script changed"):
+        runonce.add(proj, tid, job["id"], ME, person=True, shown="sh tools/hello.sh")
+    assert runonce.listing(proj) == []
+
+
+def test_a_use_never_brings_back_a_removed_entry(proj):
+    runonce._save(proj, [{"v": runonce.POLICY, "id": "a_1", "cwd": os.path.realpath(proj), "uses": 0}])
+    runonce._save(proj, [])  # the person removed it
+    runonce._touch(proj, "a_1")
+    assert runonce._load(proj) == []
+
+
+@POSIX
+def test_a_job_edited_after_it_started_runs_nothing(proj, new_ticket):
+    """Codex review, 6 Dec: the starting process seals what runs and for whom; the watcher refuses another record
+    (another command, a card made to look clicked, a Run once with its argument list taken away)."""
+    tid = new_ticket()
+    d = localrun.jobs_dir(proj, tid) / "j_sealtest01"
+    d.mkdir(parents=True)
+    rec = {"id": "j_sealtest01", "ticket": tid, "command": "echo hi", "by": ME, "state": "running",
+           "at": "2026-12-06T10:00:00Z", "t0": time.time(), "folder": str(proj)}  # fmt: skip
+    seal = localrun._seal(rec)
+    localrun._write(d, {**rec, "command": "echo other"})
+    localrun._watch(proj, tid, "j_sealtest01", seal)
+    end = localrun._read(d)
+    assert end["state"] == "failed" and "changed after it was started" in end["why"]
+    assert not (d / "out.log").exists() or "other" not in (d / "out.log").read_text()
+    localrun._write(d, {**rec, "kind": "once", "state": "running"})
+    localrun._watch(proj, tid, "j_sealtest01", None)
+    assert "changed after it was started" in localrun._read(d)["why"]
+
+
+@POSIX
+def test_run_once_takes_a_folder_argument(proj, new_ticket, run):
+    """A folder on the line (ls .) is never offered for the list, but Run once runs it."""
+    tid = new_ticket()
+    qid = _card(run, tid, "ls .")
+    job = _wait(proj, tid, _once(proj, tid, qid)["id"])
+    assert job["exit"] == 0, job
 
 
 @pytest.mark.parametrize(

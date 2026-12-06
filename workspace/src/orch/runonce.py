@@ -267,6 +267,47 @@ def _save(root: Path, rows: list[dict]) -> None:
     os.replace(tmp, p)
 
 
+@contextlib.contextmanager
+def _list_lock(root: Path, timeout: float = 10.0):
+    """One lock around every read-modify-write of the list (Codex review, 6 Dec): a helper's run that counts a
+    use must never write back an entry the person just removed."""
+    import time
+
+    p = _list_path(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p.with_name(f".{p.name}.lock"), "a+b") as f:
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > end:
+                    raise Refused("The list of commands allowed without asking is busy. Try again.") from None
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                if os.name == "nt":
+                    import msvcrt
+
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
 def _key(p: dict) -> str:
     sc = p.get("script") or {}
     files = [[f.get("index"), f.get("path"), f.get("sha256")] for f in p.get("files") or []]
@@ -326,8 +367,10 @@ def allow_offer(rec: dict) -> dict:
     return {"ok": True, "scope": SCOPE_WORDS}
 
 
-def add(root: Path, tid: str, job: str, by: str, *, person: bool) -> dict:
-    """Allow without asking next time, from a Run once job of this ticket that ended with exit 0."""
+def add(root: Path, tid: str, job: str, by: str, *, person: bool, shown: str | None = None) -> dict:
+    """Allow without asking next time, from a Run once job of this ticket that ended with exit 0. `shown` is the
+    command the person saw in the confirm (Codex review, 6 Dec): a job edited after the sheet opened is refused,
+    and so is a script that changed since it ran."""
     from orch import localrun, tickets
 
     _person(by, person, LIST_REFUSAL)
@@ -340,15 +383,19 @@ def add(root: Path, tid: str, job: str, by: str, *, person: bool) -> dict:
     offer = allow_offer(rec)
     if not offer["ok"]:
         raise Refused(offer["why"])
+    if shown is not None and shown != shown_command(rec):
+        raise Refused("The command changed since you looked at it. Nothing was added.")
     p = plan(root, rec["argv"])
-    rows = _load(root)
+    if any((p.get(k) or None) != (rec.get(k) or None) for k in ("argv", "exe", "script", "files")):
+        raise Refused("The script changed since it ran, so it was not added. Run it once again first.")
     entry = {
         "v": POLICY, "id": "a_" + secrets.token_hex(5), "key": _key(p), "cwd": p["cwd"], "argv": p["argv"],
         "exe": p.get("exe"), "script": p.get("script"), "files": p.get("files") or [],
         "command": shown_command({"argv": p["argv"]}), "added": _now(),
         "by": by, "ticket": tid, "last_used": None, "uses": 0,
     }  # fmt: skip
-    _save(root, [*rows, entry])
+    with _list_lock(root):
+        _save(root, [*_load(root), entry])
     with contextlib.suppress(Exception):
         tickets.note_history(root, tid, by, f"You allowed without asking: {str(rec.get('command'))[:200]}")
     return _public(entry)
@@ -356,11 +403,12 @@ def add(root: Path, tid: str, job: str, by: str, *, person: bool) -> dict:
 
 def remove(root: Path, entry: str, by: str, *, person: bool) -> dict:
     _person(by, person, LIST_REFUSAL)
-    rows = _load(root)
-    mine = {r.get("id") for r in _mine(root, rows)}
-    if not isinstance(entry, str) or entry not in mine:
-        raise Refused("That command is not on the list of this workspace.")
-    _save(root, [r for r in rows if r.get("id") != entry])
+    with _list_lock(root):
+        rows = _load(root)
+        mine = {r.get("id") for r in _mine(root, rows)}
+        if not isinstance(entry, str) or entry not in mine:
+            raise Refused("That command is not on the list of this workspace.")
+        _save(root, [r for r in rows if r.get("id") != entry])
     return {"id": entry, "removed": True}
 
 
@@ -370,8 +418,10 @@ def _find(root: Path, p: dict) -> dict | None:
 
 
 def _touch(root: Path, entry_id: str) -> None:
-    with contextlib.suppress(Exception):
+    with contextlib.suppress(Exception), _list_lock(root):
         rows = _load(root)
+        if not any(r.get("id") == entry_id for r in rows):
+            return
         for r in rows:
             if r.get("id") == entry_id:
                 r["last_used"], r["uses"] = _now(), int(r.get("uses") or 0) + 1
@@ -487,7 +537,8 @@ def once(
             raise Refused("orch did not check this command: confirm it first (it runs exactly as shown).")
         p = plan(root, spec["argv"])
         extra = {"kind": "once", "argv": p["argv"], "exe": p.get("exe"), "script": p.get("script"),
-                 "files": p.get("files") or [], "card": {"q": qid, "digest": digest}}  # fmt: skip
+                 "files": p.get("files") or [], "card": {"q": qid, "digest": digest},
+                 **({"loose": True} if p.get("loose") else {})}  # fmt: skip
         with localrun._admit(root, tid):  # noqa: SLF001
             if card_running(root, tid, qid):
                 raise Refused("It is running already. Wait for it to finish.")

@@ -26,8 +26,8 @@ def _watcher_here(monkeypatch):
     test_the_watcher_is_a_detached_isolated_process checks the real spawn."""
     import threading
 
-    def here(root, tid, job):
-        threading.Thread(target=localrun._watch, args=(root, tid, job), daemon=True).start()
+    def here(root, tid, job, seal=None):
+        threading.Thread(target=localrun._watch, args=(root, tid, job, seal), daemon=True).start()
         return os.getpid()
 
     monkeypatch.setattr(localrun, "_spawn_watcher", here)
@@ -316,9 +316,9 @@ def test_the_watcher_is_a_detached_isolated_process(proj, monkeypatch):
         pid = 4242
 
     monkeypatch.setattr(localrun.subprocess, "Popen", lambda argv, **kw: seen.update(argv=argv, kw=kw) or P())
-    assert REAL_SPAWN(proj, "t_abcdef", "j_abcdefghij") == 4242
+    assert REAL_SPAWN(proj, "t_abcdef", "j_abcdefghij", "s" * 64) == 4242
     assert seen["argv"][1:5] == ["-I", "-P", "-m", "orch.localrun"]
-    assert seen["argv"][5:] == [str(proj), "t_abcdef", "j_abcdefghij"]
+    assert seen["argv"][5:] == [str(proj), "t_abcdef", "j_abcdefghij", "s" * 64]
     assert seen["kw"]["stdin"] is sp.DEVNULL and seen["kw"]["close_fds"] is True
     if os.name != "nt":
         assert seen["kw"]["start_new_session"] is True

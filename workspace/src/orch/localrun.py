@@ -216,6 +216,19 @@ def _admit(root: Path, tid: str):
             p.unlink()
 
 
+SEALED = ("kind", "argv", "exe", "script", "files", "card", "by", "command", "allowed", "loose")
+
+
+def _seal(rec: dict) -> str:
+    """What runs and for whom, as one fingerprint the starting process hands the watcher on its own command line
+    (Codex review, 6 Dec): the job record lives in the workspace, so an edit made after the start (another
+    command, another card, another person) runs nothing."""
+    import hashlib
+
+    raw = json.dumps({k: rec.get(k) for k in SEALED}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def _start(root: Path, t: dict, by: str, line: str, extra: dict | None = None) -> dict:
     """extra (ORCH-3274, orch.runonce): a job that runs an argument list without a shell ("argv", "exe",
     "kind" once|allowed, "card", "script", "allowed"); it may start while the helper works (it is what the
@@ -235,7 +248,7 @@ def _start(root: Path, t: dict, by: str, line: str, extra: dict | None = None) -
     doc = {"id": job, "ticket": t["id"], "command": line, "by": by, "state": "running", "at": _now(),
            "t0": time.time(), "folder": str(root), "computer": runs.host(), **(extra or {})}  # fmt: skip
     _write(d, doc)
-    pid = _spawn_watcher(root, tid, job)
+    pid = _spawn_watcher(root, tid, job, _seal(doc))
     doc["watcher"] = pid
     cur = _read(d)
     if cur.get("state") == "running" and "watcher" not in cur:
@@ -243,7 +256,7 @@ def _start(root: Path, t: dict, by: str, line: str, extra: dict | None = None) -
     return {**doc, "lines": []}
 
 
-def _spawn_watcher(root: Path, tid: str, job: str) -> int:
+def _spawn_watcher(root: Path, tid: str, job: str, seal: str) -> int:
     """Start the detached watcher of one job (_watch); its process id."""
     extra = (
         {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
@@ -251,7 +264,7 @@ def _spawn_watcher(root: Path, tid: str, job: str) -> int:
         else {"start_new_session": True}
     )
     w = subprocess.Popen(
-        [sys.executable, "-I", "-P", "-m", "orch.localrun", str(root), tid, job],  # -I -P: no folder code
+        [sys.executable, "-I", "-P", "-m", "orch.localrun", str(root), tid, job, seal],  # -I -P: no folder code
         cwd=root, env=_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         close_fds=True, **extra,
     )  # fmt: skip
@@ -409,7 +422,7 @@ def _mask_file(root: Path, path: Path) -> None:
         os.replace(tmp, path)
 
 
-def _watch(root: Path, tid: str, job: str) -> None:
+def _watch(root: Path, tid: str, job: str, seal: str | None = None) -> None:
     """The detached watcher: runs the line, keeps its output, ends it at JOB_SECONDS or on Stop."""
     import threading
 
@@ -421,6 +434,10 @@ def _watch(root: Path, tid: str, job: str) -> None:
         else {"start_new_session": True}
     )
     try:
+        if seal is not None and _seal(rec) != seal:
+            raise Refused("the command changed after it was started. Nothing ran.")
+        if not rec.get("argv") and rec.get("kind") in ("once", "allowed"):
+            raise Refused("the command changed after it was started. Nothing ran.")
         if rec.get("argv"):  # Run once or an allowed command (ORCH-3274): no shell, orch's fixed environment
             from orch import runonce
 
@@ -465,7 +482,7 @@ def _watch(root: Path, tid: str, job: str) -> None:
     _mask_file(root, d / "out.log")
     state = "stopped" if (d / "stop").exists() or why else "done"
     # what ran and for whom stay as the watcher read them at the start (never an edit made meanwhile)
-    fixed = {k: rec[k] for k in ("kind", "argv", "exe", "script", "files", "card", "by", "command", "allowed") if k in rec}
+    fixed = {k: rec[k] for k in SEALED if k in rec}
     end = {**_read(d), **fixed, "state": state, "exit": code if state == "done" else None, "ended": _now(),
            "cut": cut[0], **({"why": why} if why else {})}  # fmt: skip
     _tell(root, tid, end, d)  # before the end state: whoever sees it ended finds the record too
@@ -473,4 +490,4 @@ def _watch(root: Path, tid: str, job: str) -> None:
 
 
 if __name__ == "__main__":  # the detached watcher of one job (start)
-    _watch(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+    _watch(Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)

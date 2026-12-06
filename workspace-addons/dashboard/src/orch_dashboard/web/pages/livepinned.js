@@ -100,7 +100,7 @@ if (typeof module === 'object' && module.exports) {
   async function allowJob(tid, job, cmd, btn) {
     if (!(await allowAsk(cmd))) return;
     if (btn) btn.disabled = true;
-    const r = await act('run.allow', {ticket:tid, job}, {quiet:true});
+    const r = await act('run.allow', {ticket:tid, job, shown:cmd}, {quiet:true});
     if (r.ok) window.orch?.toast?.('Allowed without asking. Helpers run it from now on; an edited script asks again.', 'ok');
     else { if (btn) btn.disabled = false; window.orch?.toast?.(r.text || 'It was not added. Try again.', 'error'); }
     if (typeof window.liveJobsLoad === 'function') window.liveJobsLoad(tid, true);
