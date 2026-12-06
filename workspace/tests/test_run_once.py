@@ -238,3 +238,24 @@ def test_a_data_file_argument_is_hashed_too(proj):
     assert p["files"][0]["path"] == "data/list.txt"
     _script(proj, "data/list.txt", "b\n")
     assert runonce.plan(proj, p["argv"])["files"] != p["files"]
+
+
+def test_only_a_workspace_script_is_offered(proj, tmp_path_factory):
+    assert "Only a script" in runonce.allow_why(proj, runonce.plan(proj, ["ls", "-la"]))
+    _script(proj, "tools/check.sh")
+    out = tmp_path_factory.mktemp("o") / "x.txt"
+    out.write_text("x")
+    p = runonce.plan(proj, ["sh", "tools/check.sh", str(out)])
+    assert p.get("loose") and "outside" in runonce.allow_why(proj, p)
+    assert runonce.allow_why(proj, runonce.plan(proj, ["sh", "tools/check.sh"])) is None
+
+
+@POSIX
+def test_a_hashed_data_file_runs_from_its_copy(proj):
+    _script(proj, "tools/check.sh", 'cat "$1"\n')
+    _script(proj, "data/list.txt", "a\n")
+    p = runonce.plan(proj, ["sh", "tools/check.sh", "data/list.txt"])
+    d = proj / "jobdir"
+    d.mkdir()
+    argv = runonce.job_argv(proj, d, {**p, "folder": str(proj)})
+    assert argv[2] == str(d / "arg2.txt") and (d / "arg2.txt").read_text() == "a\n"

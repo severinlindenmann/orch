@@ -45,7 +45,9 @@ function liveContinueLabel(t, agents) {
 // The commands of the ticket as chat rows (w 'j'), at the time each began.
 function liveJobRows(jobs) {
   return (Array.isArray(jobs) ? jobs : []).filter(j => j && typeof j.id === 'string' && typeof j.command === 'string' && Number.isFinite(Date.parse(j.at || '')))
-    .map(j => ({w:'j', at:j.at, text:j.command, job:{id:j.id, state:String(j.state || ''), exit:j.exit, lines:Array.isArray(j.lines) ? j.lines.map(String) : [], why:j.why ? String(j.why) : '', computer:j.computer ? String(j.computer) : '', cut:j.cut === true}}));
+    .map(j => ({w:'j', at:j.at, text:j.command, job:{id:j.id, state:String(j.state || ''), exit:j.exit, lines:Array.isArray(j.lines) ? j.lines.map(String) : [], why:j.why ? String(j.why) : '', computer:j.computer ? String(j.computer) : '', cut:j.cut === true,
+      // ORCH-3274: a Run once of a card, or a command a helper ran without asking; the allow offer of a Run once
+      kind:j.kind === 'once' || j.kind === 'allowed' ? j.kind : 'local', card:typeof j.card === 'string' ? j.card : '', allow:j.allow && typeof j.allow === 'object' ? j.allow : null}}));
 }
 // The end line of a command: "exit 0 · on develop", "Running… · on develop", "Stopped".
 function liveJobState(job) {
@@ -88,12 +90,17 @@ if (typeof module === 'object' && module.exports) {
   // A command in the chat: what was run, its last lines (plain text), how it ended, Stop while it runs.
   window.liveJobRow = function liveJobRow(r, tid) {
     const j = r.job, stamp = typeof time === 'function' ? time(r.at) : '';
-    return h('div', {className:'live-chat-msg live-job', 'data-w':'y', 'data-live-job':j.id, 'data-state':j.state},
-      h('span', {className:'meta'}, 'You ran on this computer' + (stamp ? ' · ' + stamp : '')),
+    const lead = typeof window.liveJobLead === 'function' ? window.liveJobLead(j) : 'You ran on this computer';
+    const allow = typeof window.liveJobAllow === 'function' ? window.liveJobAllow(j) : null;
+    return h('div', {className:'live-chat-msg live-job', 'data-w':j.kind === 'allowed' ? 'h' : 'y', 'data-live-job':j.id, 'data-state':j.state, 'data-kind':j.kind || 'local'},
+      h('span', {className:'meta'}, lead + (stamp ? ' · ' + stamp : '')),
       h('code', {className:'live-job-cmd'}, '$ ' + r.text),
       j.lines.length ? h('pre', {className:'live-job-out', tabindex:'0', 'aria-label':'What it printed'}, liveJobText(j.lines)) : null,
       h('div', {className:'row live-job-end'}, h('span', {className:'meta', role:'status'}, liveJobState(j)),
-        j.state === 'running' ? h('button', {type:'button', className:'btn ghost xs', 'data-live-job-stop':j.id, 'data-ticket':tid, 'data-key':'live-job-stop'}, 'Stop') : null));
+        j.state === 'running' ? h('button', {type:'button', className:'btn ghost xs', 'data-live-job-stop':j.id, 'data-ticket':tid, 'data-key':'live-job-stop'}, 'Stop') : null,
+        allow?.offer ? h('button', {type:'button', className:'btn ghost xs', 'data-live-job-allow':j.id, 'data-ticket':tid, 'data-cmd':r.text, 'data-key':'live-job-allow'}, 'Allow without asking next time\u2026') : null,
+        allow?.on ? h('span', {className:'meta', 'data-key':'live-job-allowed'}, 'Allowed without asking') : null,
+        allow?.why ? h('span', {className:'meta', 'data-key':'live-job-asks'}, allow.why) : null));
   };
   // The quiet line under the last message, with the small Fresh start that opens today's Start choice.
   window.liveStoppedRow = function liveStoppedRow(r, tid) {

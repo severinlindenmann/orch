@@ -167,7 +167,7 @@ def _prune(root: Path, tid: str) -> None:
     done = [r for r in _list(root, tid) if r.get("state") != "running"]
     for r in done[: max(0, len(done) - JOBS_KEPT)]:
         d = jobs_dir(root, tid) / r["id"]
-        for f in ("job.json", "out.log", "stop", "script"):
+        for f in ("job.json", "out.log", "stop", "script", *(x.name for x in d.glob("arg*"))):
             with contextlib.suppress(OSError):
                 (d / f).unlink()
         with contextlib.suppress(OSError):

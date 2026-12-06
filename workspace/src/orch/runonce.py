@@ -16,7 +16,10 @@ content). A helper runs it with `orch run allowed <ticket> -- <argv...>`: orch f
 script once, checks its hash, runs THAT content from a private copy and shows the run in the chat like Run
 once. An edited script, another argument or another folder is refused with the way to ask instead.
 
-Not offered for the list (Run once only), with orch's reason on the card: a command that reaches another
+Only a script of this workspace is offered for the list (an interpreter with a workspace script file, or a
+workspace script run directly), and every other argument that names a workspace file is hashed and copied too.
+Not offered (Run once only), with orch's reason on the card: any system program on its own (its behaviour
+depends on files orch does not hash), an argument that is a link or a path outside the workspace, a command that reaches another
 computer (ssh, scp, rsync, a host:path argument) or names a deploy, sudo and other rights changers, `rm -r`,
 secrets tools, orch itself (its own commands have their own cards), code written on the line (`-c`, `-e`), and
 a script that is not a file of this workspace. These words are warnings, not the boundary: the boundary is the
@@ -151,9 +154,13 @@ def plan(root: Path, argv: list[str]) -> dict:
             continue
         cand = Path(a) if Path(a).is_absolute() else root / a
         with contextlib.suppress(OSError, ValueError):
-            if cand.is_file() and _inside(Path(os.path.realpath(cand)), root):
-                f = _workspace_file(root, a)
-                files.append({"index": i, "path": str(f.relative_to(root)), "sha256": _sha(f.read_bytes())})
+            if not (cand.is_symlink() or cand.exists()):
+                continue
+            if cand.is_symlink() or not _inside(Path(os.path.realpath(cand)), root) or not cand.is_file():
+                out["loose"] = True  # a link, a folder or a path outside the workspace: never on the list
+                continue
+            f = _workspace_file(root, a)
+            files.append({"index": i, "path": str(f.relative_to(root)), "sha256": _sha(f.read_bytes())})
     out["files"] = files
     return out
 
@@ -167,10 +174,15 @@ def job_argv(root: Path, d: Path, rec: dict) -> list[str]:
     allowed, and that content runs from a private copy in the job's folder (a swap after the check cannot
     win). Refused when the script changed."""
     argv = list(rec["argv"])
-    for f in rec.get("files") or []:
+    for f in rec.get("files") or []:  # each hashed file is read once and the command reads that copy
         data = _workspace_file(Path(rec.get("folder") or root), f["path"]).read_bytes()
         if _sha(data) != f.get("sha256"):
             raise Refused(f"{f['path']} changed after it was shown. Nothing ran.")
+        copy = d / f"arg{int(f['index'])}{Path(f['path']).suffix[:12]}"
+        fd = os.open(copy, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        argv[int(f["index"])] = str(copy)
     sc = rec.get("script")
     if isinstance(sc, dict):
         f = _workspace_file(Path(rec.get("folder") or root), sc["path"])
@@ -215,6 +227,10 @@ def allow_why(root: Path, p: dict) -> str | None:
     if any(DEPLOY.search(w) for w in words) or (p.get("script") and DEPLOY.search(p["script"]["path"])):
         return "A deploy asks every time."
     sc = p.get("script")
+    if not sc:  # allow-only (security review 6 Dec): a system program's behaviour depends on files orch does not hash
+        return "Only a script of this workspace can be allowed without asking. This one asks every time."
+    if p.get("loose"):
+        return "It names a link or a file outside this workspace, so it asks every time."
     if sc:
         with contextlib.suppress(OSError, Refused):
             text = _workspace_file(root, sc["path"]).read_text("utf-8", "replace")
@@ -411,7 +427,7 @@ def verify(root: Path, rec: dict) -> None:
     from orch import runcard, tickets
 
     p = plan(root, rec.get("argv") or [])
-    same = ("argv", "exe", "script", "files")
+    same = ("argv", "exe", "script", "files", "loose")
     if any((p.get(k) or None) != (rec.get(k) or None) for k in same):
         raise Refused("what was approved changed before it ran. Nothing ran.")
     if not str(rec.get("by") or "").startswith("human:") and rec.get("kind") == "once":
