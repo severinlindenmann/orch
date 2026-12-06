@@ -215,7 +215,7 @@ def end_post(h) -> None:
     else:
         sid = body.get("sid")
         if not isinstance(sid, str) or not dl.logout(h.root, sid):
-            return _text(h, 404, "That device is already signed out. Reload the list.")
+            return _text(h, 404, "That device is already signed out.")
         ended, own = 1, sid == mine
     hdr = {"Cache-Control": "no-store"}
     out = json.dumps({"ended": ended, "self": own}).encode()

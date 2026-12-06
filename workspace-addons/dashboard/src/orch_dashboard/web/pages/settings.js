@@ -1013,7 +1013,7 @@ function settingsPage() {
   const detailAddon = settingsTab === 'addons' && settingsAddon ? array(settings.addons).find(a => a.name === settingsAddon && a.name !== 'dashboard') : null;
   return fragment(h('div', {className:'settings stack form-width', 'data-key':'settings-root'}, heading('Settings', 'Make ' + clean(state.workspace || 'this workspace') + ' work your way.'),
     h('div', {className:'settings-layout'}, h('nav', {className:'tabs settings-nav', role:'tablist', 'aria-label':'Settings'}, [['general', 'General'], ...(snapshot ? [] : [['signin', 'Sign-in']]), ['people', 'People'], ['agent', 'Helper'], ...(phoneAddon ? [['phone', phoneAddon.dashboard.label]] : []), ['addons', 'Add-ons'], ['about', 'About & updates']].map(([id, label]) => h('button', {type:'button', id:'settings-tab-' + id, role:'tab', 'aria-selected':settingsTab === id, 'aria-controls':'settings-panel-' + id, tabindex:settingsTab === id ? '0' : '-1', 'data-action':'settings-tab', 'data-tab':id}, label))), h('div', {className:'settings-content'},
-    snapshot ? null : panel('signin', signinPanel()),
+    snapshot ? null : panel('signin', settingsTab === 'signin' ? signinPanel() : []),
     panel('general', [snapshot ? null : window.OrchLook?.profileCard(), privateCard(settings), h('div', {className:'stack', 'data-key':'settings-workspace'}, h('h2', {className:'set-sub'}, 'Workspace'), h('div', {className:'card'},
       // Folder: its name plainly and Copy path; the full path only on hover (ORCH-1693: no raw path at first level).
       h('div', {className:'card-row name-row folder-row'}, h('span', {className:'set-label'}, 'Folder'), h('div', {className:'grow set-ctl'},
@@ -2483,7 +2483,8 @@ function signinPanel() {
       h('div', {className:'row between'}, h('h2', {className:'set-sub'}, 'Signed-in devices'), everywhere),
       h('div', {className:'card'},
         !data && !signinUi.failed ? h('div', {className:'card-row'}, h('div', {className:'grow'}, aboutLoading('Loading the signed-in devices\u2026', 2, 'signin-loading')))
-          : !data ? h('div', {className:'card-row'}, settingsText('p', {className:'meta', 'data-key':'signin-failed'}, 'The signed-in devices could not be loaded. Reload the page to try again.'))
+          : !data ? h('div', {className:'card-row'}, settingsText('p', {className:'meta grow', 'data-key':'signin-failed'}, 'The signed-in devices could not be loaded.'),
+            (() => { const b = button('Try again', 'outline sm', () => signinLoad(true)); b.dataset.key = 'signin-retry'; return b; })())
           : rows.length ? rows.map(signinRow)
           : h('div', {className:'card-row'}, settingsText('p', {className:'meta', 'data-key':'signin-empty'}, 'No device is signed in.')))),
     deviceLinkCard()];
