@@ -1,0 +1,8 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "result": "{\"ticket\": \"FERN-14\", \"score\": 80, \"why\": \"Logo colours on invoice draft relates to the invoice logo ticket.\"}",
+ "total_cost_usd": 0.0006619,
+ "num_turns": 1
+}

@@ -404,8 +404,17 @@ def _chat_sorted(data, args) -> str:
     return "keep working: orch ticket list"
 
 
+def _chat_sort(data, args) -> str:
+    """ORCH-3059: after a guess pass, look at the guesses; while off, how a person turns it on."""
+    if isinstance(data, dict) and data.get("mode") == "off":
+        return "a person turns guessing on: orch config set workflow.sort suggest"
+    return "check the guesses: orch chat sorted"
+
+
 HINTS = {
     "chat sorted": _chat_sorted,
+    "chat sort": _chat_sort,
+    "chat guess": "orch chat sorted",
     "init": _init,
     "update": _update,
     "start": "keep working; the dashboard link is above. orch ticket list",

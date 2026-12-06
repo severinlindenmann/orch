@@ -112,6 +112,15 @@
           "additionalProperties": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$" },
           "description": "Optional, with model_args. The tool's own name for each orch model ({model} becomes it). A model left out gets no model_args: the tool keeps its own default. Absent = {model} is orch's name as is."
         },
+        "answer": {
+          "type": "object", "required": ["fresh", "model", "result"], "additionalProperties": false,
+          "description": "Optional, built-in adapters only. One short answer with no tools, no MCP servers and no saved session, on a small model, for a program's question (inbox_suggest.py, ORCH-3059: where an item belongs). Run in an empty temporary folder; its stdout is the answer. Absent = this tool gives no such answer and the feature stays off for it.",
+          "properties": {
+            "fresh": { "$ref": "#/$defs/argv", "description": "The argv; {model} becomes the tool's name for `model` (model_names), {prompt} the question." },
+            "model": { "enum": ["haiku", "sonnet", "opus"], "description": "orch's name of the model to use: the smallest that does the job." },
+            "result": { "enum": ["text", "result-json/1"], "description": "text = stdout is the answer; result-json/1 = stdout is one JSON object with the answer in `result` and the spend in `total_cost_usd` (dollars)." }
+          }
+        },
         "oneshot": {
           "type": "object", "required": ["fresh", "resume"], "additionalProperties": false,
           "properties": {

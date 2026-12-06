@@ -21,7 +21,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import procs, tickets
+from orch import history, procs, tickets
 from orch.text import clean_untrusted
 
 SCHEMA = "orch.sorted/1"
@@ -39,7 +39,11 @@ REASONS = {
     "refused": "not let in",
 }
 SOURCES = ("phone", "workspace", "webhook", "other")  # later sources add their own word
-DECISIONS = ("route",)  # how the decision was made; later: "suggest" (ORCH-3059), "move" (ORCH-3060)
+DECISIONS = ("route",)  # how the decision was made; later: "move" (ORCH-3060)
+# ORCH-3059: lines ABOUT an item that never move it: a guess where it belongs (a small model, or the program
+# when it already knows) and a person's "right" / "wrong" for that guess. items() reads them as `guess`.
+GUESS_LINES = ("suggest", "mark")
+GUESS_WHY_MAX = 120
 
 SUMMARY_MAX = 200  # orch.msg/2 §4.1
 NOTE_MAX = 200
@@ -193,13 +197,20 @@ def record(
         entry["sent_at"] = _line(msg["created_at"], 40)
     if note:
         entry["note"] = _line(note, NOTE_MAX)
+    return _append(root, entry, ("decision", "ticket", "reason"))
+
+
+def _append(root: Path, entry: dict, same: tuple[str, ...]) -> dict | None:
+    """Add one line under the list's lock. None (nothing written) when the newest line of the same kind
+    (a move, or a guess line) already says the same in `same`, or the list is busy or cannot be written."""
     path = _month_file(root, entry["at"])
+    guess_line = entry["decision"] in GUESS_LINES
     try:
         with procs.file_lock(_dir(root) / ".lock", wait=5.0) as got:
             if not got:
                 return None  # busy for 5 s: the item is still on its ticket; the list misses this one line
-            last = _last(root, mid)
-            if last is not None and _same(last, entry):
+            last = _last(root, entry["id"], lambda e: (e.get("decision") in GUESS_LINES) == guess_line)
+            if last is not None and all(last.get(k) == entry.get(k) for k in same):
                 return None
             path.parent.mkdir(parents=True, exist_ok=True)
             with open(path, "ab") as f:
@@ -221,14 +232,10 @@ def _last_byte(path: Path) -> bytes:
         return f.read(1)
 
 
-def _same(a: dict, b: dict) -> bool:
-    return all(a.get(k) == b.get(k) for k in ("decision", "ticket", "reason"))
-
-
-def _last(root: Path, mid: str) -> dict | None:
-    """The newest decision for an id (newest month first; a retry lands within days)."""
+def _last(root: Path, mid: str, kind=lambda e: True) -> dict | None:
+    """The newest line of a kind for an id (newest month first; a retry lands within days)."""
     for p in reversed(_files(root)):
-        hits = [e for e in _read(p) if e["id"] == mid]
+        hits = [e for e in _read(p) if e["id"] == mid and kind(e)]
         if hits:
             return hits[-1]
     return None
@@ -242,12 +249,104 @@ def items(root: Path) -> list[dict]:
         for e in _read(p):
             seen.setdefault(e["id"], []).append(e)
     out = []
-    for hist in seen.values():
+    for lines in seen.values():
+        hist = [e for e in lines if e.get("decision") not in GUESS_LINES]
+        if not hist:
+            continue  # a guess about an item the list does not hold (a hand edit): nothing to show
         cur = dict(hist[-1])
         cur["came_at"] = hist[0]["at"]
         cur["earlier"] = hist[:-1]
+        if g := _guess_of(lines):
+            cur["guess"] = g
         out.append(cur)
     out.sort(key=lambda e: (e["came_at"], e["id"]), reverse=True)
+    return out
+
+
+def _guess_of(lines: list[dict]) -> dict | None:
+    """The newest guess for an item, with `right`: True / False when a person said so after it, or when a
+    person put the item somewhere after it (on the guessed ticket = right; for "none": a new ticket or Chat
+    = right); None while nobody checked it."""
+    guesses = [e for e in lines if e.get("decision") == "suggest" and isinstance(e.get("guess"), dict)]
+    if not guesses:
+        return None
+    g = guesses[-1]
+    out = {**g["guess"], "at": g["at"], "by": g.get("by", "orch")}
+    if isinstance(g.get("cost_usd"), (int, float)):
+        out["cost_usd"] = g["cost_usd"]
+    after = [e for e in lines if e["at"] >= g["at"] and e is not g]
+    marks = [e for e in after if e.get("decision") == "mark" and isinstance(e.get("right"), bool)]
+    moved = [e for e in after if e.get("decision") not in GUESS_LINES and history.is_person_line(e)]
+    if marks:
+        out["right"] = marks[-1]["right"]
+        out["checked_by"] = marks[-1].get("by", "")
+    elif moved:
+        put = (moved[-1].get("ticket") or {}).get("id")
+        want = (out.get("ticket") or {}).get("id")
+        out["right"] = put == want if want else (put is None or moved[-1].get("reason") == "new")
+        out["checked_by"] = moved[-1].get("by", "")
+    else:
+        out["right"] = None
+    return out
+
+
+def guess(
+    root: Path,
+    item: dict,
+    ticket: dict | None,
+    score: int,
+    why: str,
+    *,
+    by: str = "orch",
+    cost_usd: float | None = None,
+) -> dict | None:
+    """ORCH-3059: keep a guess where an item belongs (suggest only: the item stays where it is). `ticket`
+    is {id, key} or None ("no ticket fits"); `score` 0-100 how sure; `by` "orch" when the program knew
+    without asking a model, else the model's line. The same guess again writes nothing."""
+    entry: dict = {
+        "schema": SCHEMA,
+        "id": item["id"],
+        "at": tickets.now(),
+        "decision": "suggest",
+        "source": item.get("source", "other"),
+        "from": item.get("from", ""),
+        "guess": {
+            "ticket": {"id": ticket["id"], "key": ticket.get("key")} if ticket else None,
+            "score": max(0, min(100, int(score))),
+            "why": _line(why, GUESS_WHY_MAX),
+        },
+        "by": _line(by, 80),
+    }
+    if cost_usd is not None:
+        entry["cost_usd"] = round(float(cost_usd), 6)
+    return _append(root, entry, ("decision", "guess"))
+
+
+def mark(root: Path, mid: str, right: bool, *, by: str) -> dict:
+    """A person says the guess for item `mid` was right or wrong (the count `orch chat sorted` shows)."""
+    e = next((x for x in items(root) if x["id"] == mid), None)
+    if e is None:
+        raise tickets.Refused(f"No item {mid} in the list. Find its id: orch chat sorted")
+    if not e.get("guess"):
+        raise tickets.Refused(f"Item {mid} has no guess to check. See the guesses: orch chat sorted")
+    entry = {
+        "schema": SCHEMA,
+        "id": mid,
+        "at": tickets.now(),
+        "decision": "mark",
+        "right": bool(right),
+        "by": _line(by, 80),
+    }
+    return _append(root, entry, ("decision", "right")) or entry
+
+
+def guess_counts(rows: list[dict]) -> dict:
+    """How many guesses were right, wrong, or not checked yet."""
+    out = {"right": 0, "wrong": 0, "unchecked": 0}
+    for e in rows:
+        g = e.get("guess")
+        if g:
+            out["unchecked" if g.get("right") is None else "right" if g["right"] else "wrong"] += 1
     return out
 
 
@@ -263,6 +362,7 @@ def _text_of(e: dict) -> str:
         REASONS.get(e.get("reason"), ""),
         e.get("note"),
         *[f.get("name") for f in e.get("files") or []],
+        ((e.get("guess") or {}).get("ticket") or {}).get("key"),
     ]
     return " ".join(str(p) for p in parts if p).casefold()
 
@@ -321,7 +421,13 @@ def line(e: dict) -> str:
     n_moved = len(e.get("earlier") or [])
     moved = f", moved {n_moved} time{'s' if n_moved != 1 else ''}" if n_moved else ""
     when = e["came_at"][:16].replace("T", " ")
-    return (
+    out = (
         f"{when}  {e.get('source', '?')}  {who}: {e.get('summary', '')}{extra}\n"
         f"    -> {where(e)}: {REASONS.get(e.get('reason'), e.get('reason', ''))}{moved}  [{e['id']}]"
     )
+    if g := e.get("guess"):
+        t = g.get("ticket") or {}
+        checked = {None: "not checked", True: "right", False: "wrong"}[g.get("right")]
+        to = t.get("key") or t.get("id") or "no ticket"
+        out += f"\n    guess: {to} ({g.get('score', 0)}%): {g.get('why', '')} ({checked})"
+    return out

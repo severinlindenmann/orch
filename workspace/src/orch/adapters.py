@@ -42,7 +42,7 @@ def argv_errors(doc: Mapping) -> list[str]:
     or --flag={session} (same rules as contracts/validate.py)."""
     out = []
     for name, a in (doc.get("adapters") or {}).items():
-        for mode in ("oneshot", "live"):
+        for mode in ("oneshot", "live", "answer"):
             for key, argv in (a.get(mode) or {}).items():
                 if not isinstance(argv, list):
                     continue
@@ -219,6 +219,21 @@ def render(name: str, kind: str, mode: str, v: Mapping, root: Path | None = None
             out.append("--")
         out.append(str(v["prompt"]))
     return out
+
+
+def answer_argv(name: str, prompt: str, root: Path | None = None) -> tuple[list[str], str] | None:
+    """(argv, result format) for one tool-free answer on the tool's small model (adapter `answer`), or None
+    when this tool gives no such answer. The program is found like a helper's (find_binary)."""
+    a = load(name, root)
+    sect = a.get("answer")
+    if not sect:
+        return None
+    model = tool_model(a, sect["model"]) or sect["model"]
+    argv = [prompt if i == "{prompt}" else i.replace("{model}", model) for i in sect["fresh"]]
+    exe = find_binary(argv[0])
+    if exe is None:
+        return None
+    return [exe, *argv[1:]], sect["result"]
 
 
 def tool_model(a: Mapping, model: str | None) -> str | None:
