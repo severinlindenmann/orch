@@ -83,6 +83,10 @@ PERSON_OK = {
     ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
     (
         "workspace/src/orch/signin.py",
+        "_link",
+    ): "a sign-in link record's person (ORCH-3035, orch.signin), not a ticket",
+    (
+        "workspace/src/orch/signin.py",
         "reset",
     ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
     (
