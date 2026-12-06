@@ -28,7 +28,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import threading
@@ -82,6 +81,7 @@ def _argv_ok(v) -> bool:
 
 def found(root: Path) -> dict[str, dict]:
     """{slug: {name, part, actions, selfcheck, dir}} for every valid ways/<slug>/way.toml."""
+    _refresh_templates(root)
     out: dict[str, dict] = {}
     d = folder(root)
     for w in sorted(d.iterdir()) if d.is_dir() and not d.is_symlink() else []:
@@ -191,7 +191,8 @@ def _update(root: Path, slug: str, **fields) -> dict:
 
 def status(root: Path) -> list[dict]:
     """One row per way in: name, part, status (off / permission / stopped / works), checked, last worked."""
-    st, ways = saved(root), found(root)
+    ways = found(root)
+    st = saved(root)
     for (
         slug,
         s,
@@ -516,36 +517,87 @@ def _fix_ticket(root: Path, slug: str, name: str, before: dict, now: dict) -> No
         pass
 
 
-def add_template(root: Path, name: str) -> dict:
-    """Copy a ready way in shipped with Personal into ways/<name>; it stays off until the person turns it on."""
+def _template_files(name: str) -> dict[str, bytes]:
     from importlib import resources
 
-    src = resources.files("orch_personal").joinpath("way_templates", name)
-    if not SLUG.fullmatch(name or "") or not src.is_dir():
+    if not SLUG.fullmatch(name or ""):
         raise Refused(f"Personal has no ready way in called {name}.")
+    src = resources.files("orch_personal").joinpath("way_templates", name)
+    if not src.is_dir():
+        raise Refused(f"Personal has no ready way in called {name}.")
+    return {
+        f.name: f.read_bytes()
+        for f in src.iterdir()
+        if f.is_file() and not f.name.startswith(".") and f.name != "__pycache__"
+    }
+
+
+def _refresh_templates(root: Path) -> None:
+    """Refresh recognized, unchanged shipped copies. An edited or unknown folder always wins.
+
+    Historical hashes were taken from this repository's shipped Companion/Outlook templates (ORCH-3125).
+    New copies keep their template hash in ways.json, outside the person's program folder.
+    """
+    from importlib import resources
+
+    if not folder(root).is_dir() or folder(root).is_symlink():
+        return
+    package = resources.files("orch_personal")
+    known = json.loads(package.joinpath("way_template_hashes.json").read_text(encoding="utf-8"))
+    for template in package.joinpath("way_templates").iterdir():
+        if template.is_dir() and SLUG.fullmatch(template.name):
+            _install_template(root, template.name, known.get(template.name, []), create=False)
+
+
+def _install_template(root: Path, name: str, known: list[str], *, create: bool) -> None:
+    files = _template_files(name)
     dest = folder(root) / name
-    if dest.exists():
-        return next(r for r in status(root) if r["way"] == name) if name in found(root) else {"way": name}
-    files = [
-        f for f in src.iterdir() if f.is_file() and not f.name.startswith(".") and f.name != "__pycache__"
-    ]
-    tmp = folder(root) / f".{name}.part"
-    if tmp.is_dir() and not tmp.is_symlink():
-        shutil.rmtree(tmp)  # left by a copy that was cut off
-    tmp.mkdir(parents=True)
-    for f in files:
-        (tmp / f.name).write_bytes(f.read_bytes())
-        if f.name.endswith((".py", ".sh")):
-            (tmp / f.name).chmod(0o755)
-    tmp.rename(dest)
-    return next(r for r in status(root) if r["way"] == name)
+    with _file_lock(root):
+        data = saved(root)
+        row = data.get(name, {})
+        before = fingerprint(dest)
+        if dest.exists() or dest.is_symlink():
+            if before is None or before not in [row.get("template_fingerprint"), *known]:
+                # Bootstrap an untracked copy only if it equals the current shipped files byte for byte.
+                h = hashlib.sha256()
+                for fname, body in sorted(files.items()):
+                    h.update(fname.encode() + b"\0" + body + b"\0")
+                if before != h.hexdigest():
+                    return
+        elif not create:
+            return
+        dest.mkdir(parents=True, exist_ok=True)
+        for fname, body in files.items():
+            target = dest / fname
+            if not target.exists() or target.read_bytes() != body:
+                store._atomic_write(target, body.decode("utf-8"))
+                if fname.endswith((".py", ".sh")):
+                    target.chmod(0o755)
+        # The entire folder matched a shipped version: only obsolete shipped files can remain.
+        for f in dest.iterdir():
+            if f.is_file() and f.name not in files:
+                f.unlink()
+        after = fingerprint(dest)
+        updated = {**row, "template_fingerprint": after}
+        if before is not None and row.get("fingerprint") == before:
+            updated["fingerprint"] = after
+        if updated != row:
+            data[name] = updated
+            store._atomic_write(_state_file(root), json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+
+def add_template(root: Path, name: str) -> dict:
+    """Install or refresh a shipped way in; preserve own edits and whether the person turned it on."""
+    _install_template(root, name, [], create=True)
+    return next((r for r in status(root) if r["way"] == name), {"way": name})
 
 
 def check_due(root: Path, every: float = CHECK_EVERY) -> list[str]:
     """The daily self-check: every way in that is on and was not checked in the last day."""
+    current = found(root)
     st, done = saved(root), []
     limit = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - every))
-    for slug in found(root):
+    for slug in current:
         s = st.get(slug, {})
         if s.get("on") and str(s.get("checked") or "") < limit:
             check(root, slug)

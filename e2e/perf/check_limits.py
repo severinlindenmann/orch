@@ -36,7 +36,6 @@ import argparse
 import json
 import os
 import shutil
-import statistics
 import sys
 import time
 from pathlib import Path
@@ -170,17 +169,17 @@ def better(cmds: dict[str, float], dash: dict | None, cmds2: dict[str, float], d
 
 
 def middle(runs: list[dict]) -> dict:
-    """One dashboard measurement out of several: per page the row with the middle time of the runs that loaded
-    it (the lower one of an even count); a page no run loaded keeps its first failure. The idle minute and
+    """One dashboard measurement out of several: per page the row with the middle time, counting failed
+    or missing loads as infinitely slow (the lower one of an even count). The idle minute and
     everything else come from the first run, the only one that waits an idle minute."""
     by_page = [{r["page"]: r for r in run.get("rows", [])} for run in runs]
     rows = []
     for r in runs[0].get("rows", []):
         if not _idle(r):
-            got = [o for o in (run.get(r["page"]) for run in by_page) if o and not o.get("err") and o.get("ms") is not None]
-            if got:
-                mid = statistics.median_low(o["ms"] for o in got)
-                r = next(o for o in got if o["ms"] == mid)
+            got = [run.get(r["page"]) or {"page": r["page"], "ms": None, "err": "Missing load"}
+                   for run in by_page]
+            ordered = sorted(got, key=lambda o: float("inf") if o.get("err") or o.get("ms") is None else o["ms"])
+            r = ordered[(len(ordered) - 1) // 2]
         rows.append(r)
     return {**runs[0], "rows": rows}
 
