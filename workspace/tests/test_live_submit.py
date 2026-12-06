@@ -365,7 +365,13 @@ def test_no_enter_when_the_box_is_empty_even_if_the_echo_shows_above_it(proj, ru
 
 @pytest.mark.parametrize(
     "dialog",
-    ["Do you want to proceed?\n❯ 1. Yes\n  2. No", "❯ 1. Yes, allow once", "Esc to cancel"],
+    [
+        "Do you want to proceed?\n❯ 1. Yes\n  2. No",
+        "❯ 1. Yes, allow once",
+        "Esc to cancel",
+        # ORCH-3267: Claude's account question, should the switch that turns it off ever stop working
+        "This session belongs to another account\n\n❯ Exit Claude Code\n  Change login\n\nEnter to confirm",
+    ],
 )
 def test_an_enter_never_answers_a_dialog(proj, run, monkeypatch, dialog):
     tid, rn, _, sent, screen = _stuck(proj, run, monkeypatch, pane="")
