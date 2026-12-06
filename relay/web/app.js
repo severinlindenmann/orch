@@ -500,7 +500,7 @@
     if (F.catching) return F.catching;
     const epoch = F.epoch;
     const p = (F.catching = (async () => {
-      for (let i = 0; i < 50; i++) { // at most 10 000 rows at once; the live stream sends whatever is left
+      for (let i = 0; i < 500; i++) { // read behind the list, so no small cap; the live stream sends whatever is left
         const r = await api('GET', '/v1/feed?limit=200' + (F.cursor ? '&after=' + encodeURIComponent(F.cursor) : ''));
         if (epoch !== F.epoch) return; // signed out or started again meanwhile
         for (const it of r.items || []) feedTake(it);
@@ -522,29 +522,32 @@
       return s && s.v === FEED_V && typeof s.cursor === 'string' && Array.isArray(s.rows) && s.ids instanceof Set ? s : null;
     } catch (_) { return null; }
   }
-  function feedRestore(s) { Object.assign(F, { rows: s.rows, ids: s.ids, cursor: s.cursor, states: s.states, marks: s.marks, tview: s.tview, kept: true }); }
+  // kept = the whole feed was read once; a place saved halfway through still shows the loading state
+  function feedRestore(s) { Object.assign(F, { rows: s.rows, ids: s.ids, cursor: s.cursor, states: s.states, marks: s.marks, tview: s.tview, kept: s.done === true }); }
   function feedSave() {
     clearTimeout(F.saveT); F.saveT = null;
     if (!DEV || !F.cursor) return;
-    const id = DEV.id, snap = { v: FEED_V, cursor: F.cursor, rows: F.rows, ids: F.ids, states: F.states, marks: F.marks, tview: F.tview };
+    const kept = loadDev(); if (!kept || kept.id !== DEV.id) return; // signed out in another tab: write nothing back
+    const id = DEV.id, snap = { v: FEED_V, done: !F.filling || F.kept, cursor: F.cursor, rows: F.rows, ids: F.ids, states: F.states, marks: F.marks, tview: F.tview };
     feedDb('readwrite', (st) => st.put(snap, id)).catch(() => { /* private window or full: read again next time */ });
   }
   function feedSaveSoon() { if (!F.saveT) F.saveT = setTimeout(feedSave, 3000); }
   const feedForget = () => feedDb('readwrite', (st) => { st.clear(); }).catch(() => {});
-  function feedStop() { F.gen += 1; if (F.ctl) F.ctl.abort(); F.ctl = null; clearTimeout(F.timer); clearTimeout(F.dog); clearTimeout(F.saveT); F.saveT = null; F.conn = 'off'; }
-  function feedReset() { feedStop(); Object.assign(F, { rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), tries: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, filling: false, kept: false, catching: null, epoch: F.epoch + 1 }); }
+  function feedStop() { F.gen += 1; if (F.ctl) F.ctl.abort(); F.ctl = null; clearTimeout(F.timer); clearTimeout(F.dog); F.conn = 'off'; }
+  function feedReset() { feedStop(); clearTimeout(F.saveT); Object.assign(F, { rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), tries: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, filling: false, kept: false, catching: null, saveT: null, epoch: F.epoch + 1 }); }
   // Read the rest of the feed behind the drawn list, then go live. A kept place the relay no longer knows starts
   // over from the beginning.
   async function feedFill(dev) {
     F.filling = true; redraw();
+    let epoch = F.epoch;
     try {
       try { await feedCatchUp(); }
       catch (e) {
-        if (!(e instanceof Cut) && e.status === 422 && F.kept && DEV === dev) { feedReset(); F.filling = true; feedForget(); await feedCatchUp(); }
+        if (!(e instanceof Cut) && e.status === 422 && F.cursor && epoch === F.epoch) { feedReset(); F.filling = true; epoch = F.epoch; feedForget(); await feedCatchUp(); }
         else throw e;
       }
-    } catch (e) { if (e instanceof Cut) return cut(); /* the live stream sends what is left */ }
-    if (DEV !== dev) return;
+    } catch (e) { if (e instanceof Cut) { if (epoch === F.epoch) cut(); return; } /* the live stream sends what is left */ }
+    if (DEV !== dev || epoch !== F.epoch) return; // signed out or started again meanwhile: that run goes on
     F.filling = false; feedSave(); redraw();
     feedLive();
   }
@@ -578,7 +581,7 @@
     try {
       for (;;) {
         const { value, done } = await rd.read();
-        if (done) break;
+        if (done || gen !== F.gen) break; // stopped here meanwhile: nothing more goes into the feed
         pet();
         buf += value;
         let i;

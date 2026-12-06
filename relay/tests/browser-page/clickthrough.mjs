@@ -386,9 +386,16 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   must(firstMs <= 2000, 'a 12 000 item feed: the list shows ' + firstMs + ' ms after Sign in (at most 2 s)');
   must(await pl.locator('[data-feed-loading]').isVisible(), 'while the rest of the feed is read the list says Loading messages');
   await pl.screenshot({ path: OUT + '/long-feed-loading-1280.png' });
+  // a reload halfway: the place saved so far is used, and the list still says it is loading (it is not complete)
+  await pl.waitForTimeout(4500);
+  const before = feedAsks.length;
+  feedAsks.length = 0;
+  await pl.reload();
+  await pl.locator('#b-list .b-row').first().waitFor({ timeout: 2000 });
+  must(await pl.locator('[data-feed-loading]').isVisible(), 'a reload halfway through still says Loading messages');
   await pl.locator('.b-row[data-open="' + ws3.id + '"]', { hasText: 'The last item of the long feed.' }).waitFor({ timeout: 60000 });
   await pl.locator('[data-feed-loading]').waitFor({ state: 'detached' });
-  must(feedAsks.length === LONG / PAGE, 'the whole feed was read behind the list: ' + feedAsks.length + ' pages');
+  must(before >= 2 && feedAsks[0] !== '' && feedAsks.length < LONG / PAGE, 'after the reload the feed went on from the saved place ' + feedAsks[0] + ' (' + before + ' + ' + feedAsks.length + ' pages), up to its last item');
   await pl.waitForTimeout(3500); // the kept place is written a moment after the last page
   feedAsks.length = 0;
   const t1 = Date.now();
