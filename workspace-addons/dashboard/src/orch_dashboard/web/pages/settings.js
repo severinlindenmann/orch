@@ -295,8 +295,20 @@ function peoplePanel(settings) {
       h('h2', {className:'set-sub'}, 'What the rights mean'), RIGHTS_CARD(),
       h('h2', {className:'set-sub'}, count), h('div', {className:'card', 'data-key':'settings-people-list'}, active.map(row))),
     peoplePhones(list, active, busy),
+    peopleRefusals(list),
     removed.length ? h('div', {className:'stack', 'data-key':'settings-people-removed'}, h('h2', {className:'set-sub'}, 'Removed'),
       h('div', {className:'card'}, h('div', {className:'card-row'}, settingsText('p', {className:'grow'}, removed.map(p => p.name).join(', ')), settingsText('p', {className:'meta'}, 'Their names stay in the history.')))) : null];
+}
+function peopleRefusals(list) {
+  const rows = array(list.refused).slice().reverse();
+  if (!rows.length) return null;
+  return h('div', {className:'stack', 'data-key':'settings-people-refused'},
+    h('h2', {className:'set-sub'}, 'Messages not accepted'),
+    h('p', {className:'meta'}, 'Check whose device it is and what that person may do, then ask them to try again.'),
+    h('div', {className:'card'}, rows.map((r, i) => h('div', {className:'card-row', 'data-key':'people-refused-' + i},
+      h('div', {className:'grow'}, h('h3', {}, array(list.phones).find(p => p.id === r.device)?.name || 'Unlisted device'),
+        settingsText('p', {className:'meta'}, String(r.why || 'This message was not accepted.')),
+        settingsText('p', {className:'meta'}, window.UI.stamp(r.at)))))));
 }
 // Phones and browsers (step 4, ORCH-1197): every device paired on the relay, and whose it is. A device does nothing
 // until it is tied to a person; Cut stops one lost device at once (the relay admin page still lists it until it is

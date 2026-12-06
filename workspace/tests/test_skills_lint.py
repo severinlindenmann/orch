@@ -29,6 +29,10 @@ HUMAN_ONLY = {
     "ticket changes",  # a person sends a Review ticket back (agents are refused)
     "run history",  # a person reads or continues an earlier chat (Focus; agents are refused to continue)
     "run take-back",  # a person takes back a waiting message (agents are refused)
+    "run continue",  # ORCH-3272: a person's Send in a stopped helper's chat (agents are refused)
+    "run local",  # ORCH-3272: a person's "!" line, only with the signed-in dashboard's grant
+    "run local-stop",  # ORCH-3272: Stop on a person's "!" command (the dashboard's grant)
+    "run jobs",  # ORCH-3272: the dashboard's list of a person's "!" commands (read-only)
     "relay always",  # a person's Always list: give and Take back are refused for helpers (ORCH-2536)
     "ref merge",  # a person's Merge on a pull request a helper left open (agents are refused)
     "check wont-do",  # a person decides a step will not be done (agents ask with orch ask)

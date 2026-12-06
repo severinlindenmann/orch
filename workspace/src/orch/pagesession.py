@@ -165,6 +165,27 @@ def _drop_resume(root: Path, server: str) -> None:
         pagelaunch.take_resume_session(root, server)
 
 
+_INSIGHTS_END = "insights-session-ended.key"
+
+
+def _insights_generation(root: Path) -> str:
+    from orch import home as orch_home
+
+    try:
+        return orch_home._read_guarded(pagelaunch.key_dir(root) / _INSIGHTS_END).decode("ascii")
+    except FileNotFoundError:
+        return ""
+    except (OSError, Refused, UnicodeError):
+        return "unreadable"
+
+
+def end_insights_session(root: Path) -> None:
+    """Signal the separate Insights process through the existing private key folder."""
+    from orch import home as orch_home
+
+    orch_home._write_private(pagelaunch.key_dir(root) / _INSIGHTS_END, secrets.token_urlsafe(32))
+
+
 def vouch_key(root: Path, create: bool = False) -> str | None:
     """The workspace's private key the dashboard uses to vouch for the person to an add-on page behind it."""
     from orch import home as orch_home
@@ -227,6 +248,7 @@ class PageSession:
         # "link"), so each device can be listed and signed out on its own and stays signed in 30 days from
         # its last use
         self.records = server == "dashboard" and port is not None
+        self._insights_generation = _insights_generation(root) if server == "insights" else ""
         # cookie -> page secret of a record made by launch(), until the answer hands it out
         self._minted: dict[str, str] = {}
         self._from: dict[str, str] = {}  # launch token digest -> the record it made (a second use ends it)
@@ -278,6 +300,13 @@ class PageSession:
             if not pagelaunch.consume_launch_token(self.root, self.server, token):
                 return None
             self.spent.add(digest)
+            if self.server == "insights":
+                # A fresh sign-in after Sign out everywhere gets a new pair, never the ended one.
+                generation = _insights_generation(self.root)
+                if generation != self._insights_generation:
+                    self.cookie = secrets.token_urlsafe(32)
+                    self.secret = secrets.token_urlsafe(32)
+                    self._insights_generation = generation
             self.revoked = False
             if self.records:
                 rec = _records().open_link_session(self.root, device)
@@ -335,11 +364,19 @@ class PageSession:
     def set_cookie(self, port: int, value: str) -> str:
         return set_cookie_header(self.server, port, value)
 
+    def _shared_ended(self) -> bool:
+        return self.server == "insights" and (
+            (generation := _insights_generation(self.root)) == "unreadable"
+            or generation != self._insights_generation
+        )
+
     def authed(self, headers, port: int) -> bool:
         """A page session = THIS server's cookie on THIS port AND the page secret in PAGE_HEADER, both
         compared in constant time. A cookie alone (another loopback server's, or one replayed from a foreign
         local page) is no session. This is the one place the rule lives: every route that acts with
         the session asks authed() or can_act()."""
+        if self._shared_ended():
+            return False
         sent = headers.get(PAGE_HEADER) or ""
         if not isinstance(sent, str) or not hmac.compare_digest(sent.encode(), self.secret.encode()):
             return self.record(headers, port) is not None
@@ -368,7 +405,7 @@ class PageSession:
     def cookie_ok(self, headers, port: int) -> bool:
         """This server's cookie with the current value (no page secret): enough for a READ under a host name
         that is not this computer's (a proxy): only a browser that signed in at that name holds it."""
-        if not self.active:
+        if not self.active or self._shared_ended():
             return False
         try:
             c = SimpleCookie(headers.get("Cookie") or "").get(self.cookie_name(port))

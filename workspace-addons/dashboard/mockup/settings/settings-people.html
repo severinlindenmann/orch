@@ -31,4 +31,16 @@ document.addEventListener('click',e=>{const card=e.target.closest('[data-profile
 if(e.target.closest('[data-suggest-keep]')){const r=e.target.closest('.setting-row');r.querySelector('[data-look-summary]').textContent='First letter · Mint';r.querySelector('.row-action').innerHTML=''}
 if(e.target.closest('[data-suggest-cancel]')){card.innerHTML=card.dataset.before;delete card.dataset.before;announce('Nothing saved')}
 if(e.target.closest('[data-suggest-save]')){const vals=[...card.querySelectorAll('input.input')].map(i=>i.value.trim());card.innerHTML=card.dataset.before;delete card.dataset.before;const v=card.querySelectorAll('[data-edit-value]');if(vals[0])v[0].textContent=vals[0];if(vals[1])v[1].textContent=vals[1];card.querySelectorAll('.setting-row')[2].querySelector('.row-value > .row').innerHTML='<span class="chip">coffee</span><span class="chip">shop</span><span class="chip">newsletter</span>';announce('Saved in this preview')}});
-</script><script src="settings-revision.js"></script><script src="../../../../workspace/src/orch_ui/static/state-controls.js"></script></body></html>
+</script><script src="settings-revision.js"></script><script src="../../../../workspace/src/orch_ui/static/state-controls.js"></script><script>
+if (new URLSearchParams(location.search).has('refused')) {
+  const box = document.createElement('section');
+  box.className = 'stack';
+  box.innerHTML = '<h2 class="set-sub">Messages not accepted</h2><p class="meta">Check whose device it is and what that person may do, then ask them to try again.</p><div class="card"><div class="card-row"><div class="grow"><h3>Browser</h3><p class="meta">this phone is not tied to a person yet; the owner ties it in Settings, People</p></div></div></div>';
+  const when = document.createElement('p');
+  when.className = 'meta';
+  when.textContent = UI.stamp('2026-12-06T09:00:00Z');
+  box.querySelector('.grow').append(when);
+  document.querySelector('#panel-people .panel-stack').append(box);
+  box.scrollIntoView({block:'center'});
+}
+</script></body></html>

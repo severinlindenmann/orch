@@ -115,6 +115,9 @@ struct ConvItem: Identifiable, Equatable, Sendable {
     var queuedFiles: [PendingFile] = []
     /// What a RESULT update delivered (page, picture, file, pull request): tappable cards in the bubble.
     var artifacts: [TicketSnapshot.Attachment] = []
+    /// General feed notes without a host sequence are display-only (§12.11).
+    var unreadEligible: Bool = true
+    var seq: Int? = nil
     var incoming: Bool { side == .them }
     /// Keep the same SwiftUI row while an outbox copy becomes a listed message.
     /// `id` remains the server id for replies and other message actions.
@@ -190,12 +193,24 @@ struct ConversationInputs: Sendable {
 extension ReadState {
     func unread(_ chat: String, in items: [ConvItem]) -> Int {
         let s = seen[chat] ?? "", topic = chat.hasPrefix("t:")
-        return items.filter { $0.incoming && $0.question?.isMakeTicket != true && $0.at > s && Self.counts($0, topic: topic) }.count
+        return items.filter {
+            let unread = !topic && $0.seq != nil ? $0.seq! > sequenceRead(chat) : $0.at > s
+            return $0.incoming && $0.question?.isMakeTicket != true && unread && Self.counts($0, topic: topic)
+        }.count
+    }
+    /// Keep sequence marks in the existing persisted read state, alongside legacy timestamp marks.
+    func sequenceRead(_ chat: String) -> Int { Int(seen["seq:" + chat] ?? "") ?? 0 }
+    mutating func markSequenceRead(_ chat: String, upTo: Int) {
+        guard upTo > sequenceRead(chat) else { return }
+        var marks = seen
+        marks["seq:" + chat] = String(upTo)
+        self = ReadState(seen: marks)
     }
     /// What counts as unread (ORCH-3018, the same as the dashboard since ORCH-2440): in a ticket chat, a helper's own
     /// progress line does not; a question, request or command, a result (RESULT / DID NOT WORK / STOPPED), an answer to
     /// your message, a person's line and another workspace's line do. General counts every incoming message.
     static func counts(_ item: ConvItem, topic: Bool) -> Bool {
+        guard item.unreadEligible else { return false }
         guard topic, item.kind == .message else { return true }
         return item.label != nil || item.replyTo != nil || item.typedName || item.senderWs != nil
     }
@@ -217,6 +232,61 @@ enum ConversationBuilder {
         /// "<workspace>|<ticket>" -> time of the latest message that says no agent works on it now: a result, failure or
         /// stopped update, or a snapshot with running false. A "Working" receipt older than that is over (owner 8 Nov, IMG_6624).
         var endedAt: [String: String] = [:]
+        /// "<workspace>|<phone text id>" -> the day of its latest receipt that carries one (General chat bubbles), so a
+        /// bubble needs no scan of every message.
+        var receiptDay: [String: (at: String, day: String)] = [:]
+    }
+
+    /// Everything one conversation draws from, sorted into conversations in one pass over the inputs (ORCH-3276): the
+    /// workspace list builds every topic, and scanning all messages once per topic froze the phone with many workspaces.
+    struct Prepared {
+        var ix = Index()
+        var known = Set<String>()
+        /// Messages per conversation, in input order; a phone text that started a topic is also in that topic.
+        var messages: [ConversationID: [PhoneMessage]] = [:]
+        /// workspace -> client ids of its listed (not silent) messages: a queued text that is listed is not shown twice.
+        var listed: [String: Set<String>] = [:]
+        var outbox: [ConversationID: [OutboxItem]] = [:]
+        var questions: [ConversationID: [Question]] = [:]
+        /// "<workspace>|<ticket>" -> the first ticket with that key.
+        var tickets: [String: Ticket] = [:]
+        var commands: [ConversationID: [CommandCard]] = [:]
+        var requests: [ConversationID: [RequestCard]] = [:]
+        var notes: [ConversationID: [V2Message]] = [:]
+        /// workspace -> its phone texts (for the topics that are still starting).
+        var phoneTexts: [String: [PhoneMessage]] = [:]
+
+        func ticket(_ ws: String, _ t: String) -> Ticket? { tickets[ws + "|" + t] }
+    }
+
+    static func prepare(_ d: ConversationInputs) -> Prepared {
+        let sp = PerfSignpost.begin("ConversationBuilder.prepare"); defer { PerfSignpost.end(sp) }
+        var p = Prepared()
+        p.ix = index(d)
+        p.known = Set(d.workspaces.map(\.id))
+        for pm in d.messages {
+            if pm.fromPhone { p.phoneTexts[pm.workspaceId, default: []].append(pm) }
+            guard !(pm.message.body.isSilentResult) else { continue }
+            if let c = pm.clientId ?? pm.message.body.clientId { p.listed[pm.workspaceId, default: []].insert(c) }
+            let own = conversation(of: pm, p.ix, d)
+            if let own { p.messages[own, default: []].append(pm) }
+            // General text that started a topic: shown first in that topic too
+            if pm.fromPhone, pm.message.ticket == nil, let t = p.ix.ticketOfPhoneText[pm.id] {
+                let topic = ConversationID.topic(workspace: pm.workspaceId, ticket: t)
+                if own != topic { p.messages[topic, default: []].append(pm) }
+            }
+        }
+        for o in d.outbox where o.kind == .send { p.outbox[outboxConversation(o), default: []].append(o) }
+        for q in d.questions where !q.isReview {
+            let w = q.message.from
+            let id: ConversationID = q.message.ticket.map { .topic(workspace: w, ticket: $0) } ?? .general(workspace: w)
+            p.questions[id, default: []].append(q)
+        }
+        for t in d.tickets { if let id = t.ticket, p.tickets[t.workspace + "|" + id] == nil { p.tickets[t.workspace + "|" + id] = t } }
+        for c in d.commands { p.commands[V2Place.conversation(c, workspaces: p.known), default: []].append(c) }
+        for r in d.requests { p.requests[V2Place.conversation(r.message, workspaces: p.known), default: []].append(r) }
+        for n in d.notes { p.notes[V2Place.conversation(n, workspaces: p.known), default: []].append(n) }
+        return p
     }
 
     private static func isReceipt(_ m: TextMessage) -> Bool {
@@ -233,6 +303,10 @@ enum ConversationBuilder {
                 if m.createdAt > (ix.endedAt[k] ?? "") { ix.endedAt[k] = m.createdAt }
             }
             guard isReceipt(m), let r = m.replyTo else { continue }
+            if let day = m.body.day {
+                let k = pm.workspaceId + "|" + r
+                if ix.receiptDay[k].map({ m.createdAt > $0.at }) ?? true { ix.receiptDay[k] = (m.createdAt, day) }   // ties: the first one, like max(by:)
+            }
             if m.createdAt > (ix.startedAt[r] ?? "") { ix.startedAt[r] = m.createdAt }
             if let t = m.ticket, m.body.update?.kind == "ack" { ix.ticketOfPhoneText[r] = t }
         }
@@ -302,12 +376,7 @@ enum ConversationBuilder {
                             location: b.location, feedback: b.feedback)
         if chat {
             item.by = b.by; item.day = b.day
-            if pm.fromPhone, item.day == nil {
-                item.day = d.messages.filter {
-                    !$0.fromPhone && $0.workspaceId == pm.workspaceId && $0.message.replyTo == pm.id &&
-                        isReceipt($0.message) && $0.message.body.day != nil
-                }.max { $0.message.createdAt < $1.message.createdAt }?.message.body.day
-            }
+            if pm.fromPhone, item.day == nil { item.day = ix.receiptDay[pm.workspaceId + "|" + pm.id]?.day }
         }
         item.label = label(b.update?.kind); item.speak = b.speak; item.replyTo = m.replyTo
         // A group copy of another member's message: the host vouches only that the member wrote it (origin.from).
@@ -350,49 +419,45 @@ enum ConversationBuilder {
 
     // MARK: One conversation
 
-    static func items(_ id: ConversationID, _ d: ConversationInputs) -> [ConvItem] {
+    static func items(_ id: ConversationID, _ d: ConversationInputs) -> [ConvItem] { items(id, d, prepare(d)) }
+
+    /// One conversation from the prepared inputs: only its own messages, cards and lines are read.
+    static func items(_ id: ConversationID, _ d: ConversationInputs, _ p: Prepared) -> [ConvItem] {
         let sp = PerfSignpost.begin("ConversationBuilder.items"); defer { PerfSignpost.end(sp) }
-        let ix = index(d)
+        let ix = p.ix
         var out: [ConvItem] = []
-        var listed = Set<String>()
-        for pm in d.messages where pm.workspaceId == id.workspace && !(pm.message.body.isSilentResult) {
-            if let c = pm.clientId ?? pm.message.body.clientId { listed.insert(c) }
-            if conversation(of: pm, ix, d) == id {
-                let chat: Bool = if case .general = id { true } else { false }
-                out.append(bubble(pm, ix, d, chat: chat))
-            }
-            else if case .topic(_, let t) = id, pm.fromPhone, pm.message.ticket == nil, ix.ticketOfPhoneText[pm.id] == t { out.append(bubble(pm, ix, d)) }   // General text that started this topic
-        }
-        for o in d.outbox where o.kind == .send && o.workspace == id.workspace && !listed.contains(o.clientId) && outboxConversation(o) == id {
+        let chat: Bool = if case .general = id { true } else { false }
+        for pm in p.messages[id] ?? [] { out.append(bubble(pm, ix, d, chat: chat)) }
+        let listed = p.listed[id.workspace] ?? []
+        for o in p.outbox[id] ?? [] where !listed.contains(o.clientId) {
             out.append(queuedBubble(o))
         }
-        for q in d.questions where !q.isReview && q.message.from == id.workspace {
-            let qid: ConversationID = q.message.ticket.map { .topic(workspace: id.workspace, ticket: $0) } ?? .general(workspace: id.workspace)
-            guard qid == id else { continue }
+        for q in p.questions[id] ?? [] {
             var item = ConvItem(id: q.id, at: q.message.createdAt, side: .them, kind: .question, text: q.message.body.text)
             item.question = q; item.answer = d.answers[q.id]
             out.append(item)
         }
-        if case .topic(let ws, let t) = id { out += chatLines(workspace: ws, ticket: t, d, shown: out) }
-        let known = Set(d.workspaces.map(\.id))
-        for c in d.commands where V2Place.conversation(c, workspaces: known) == id {
+        if case .topic(let ws, let t) = id { out += chatLines(p.ticket(ws, t), shown: out) }
+        for c in p.commands[id] ?? [] {
             var item = ConvItem(id: c.id, at: c.message.createdAt, side: .them, kind: .command, text: c.title)
             item.command = c
             out.append(item)
         }
-        for r in d.requests where V2Place.conversation(r.message, workspaces: known) == id {
+        for r in p.requests[id] ?? [] {
             var item = ConvItem(id: r.id, at: r.message.createdAt, side: .them, kind: .request, text: r.title)
             item.request = r
             out.append(item)
         }
-        for n in d.notes where V2Place.conversation(n, workspaces: known) == id {
+        for n in p.notes[id] ?? [] {
             let details = n.details.map { "\n\n" + $0 } ?? ""
-            out.append(ConvItem(id: n.id, at: n.createdAt, side: .them, text: n.summary + details))
+            var item = ConvItem(id: n.id, at: n.createdAt, side: .them, text: n.summary + details)
+            if case .general = id { item.unreadEligible = n.seq != nil; item.seq = n.seq }
+            out.append(item)
         }
         out.sort { ($0.at, $0.id) < ($1.at, $1.id) }
         if let cut = d.erased[ReadState.key(id)] { out.removeAll { $0.at <= cut } }
         if case .topic = id {
-            let review = d.tickets.first { $0.workspace == id.workspace && $0.ticket == id.ticket }.map { TopicStatus($0) == .review } ?? false
+            let review = id.ticket.flatMap { p.ticket(id.workspace, $0) }.map { TopicStatus($0) == .review } ?? false
             return mergingResults(out, review: review)
         }
         return out
@@ -402,7 +467,10 @@ enum ConversationBuilder {
     /// names, so the ticket chat shows the same messages as the computer. A line the phone already has as a relay
     /// message (same id; for an old line without an id, the same text from the same side) is shown once.
     static func chatLines(workspace ws: String, ticket: String, _ d: ConversationInputs, shown: [ConvItem]) -> [ConvItem] {
-        guard let t = d.tickets.first(where: { $0.workspace == ws && $0.ticket == ticket }) else { return [] }
+        chatLines(d.tickets.first(where: { $0.workspace == ws && $0.ticket == ticket }), shown: shown)
+    }
+    static func chatLines(_ ticket: Ticket?, shown: [ConvItem]) -> [ConvItem] {
+        guard let t = ticket else { return [] }
         let ids = Set(shown.map(\.id) + shown.compactMap(\.originId))
         var out: [ConvItem] = []
         for line in t.view?.historyTail ?? [] where line.chat {
@@ -458,11 +526,12 @@ enum ConversationBuilder {
 
     // MARK: Lists
 
-    static func topics(workspace ws: String, _ d: ConversationInputs, read: ReadState) -> [TopicSummary] {
+    static func topics(workspace ws: String, _ d: ConversationInputs, read: ReadState) -> [TopicSummary] { topics(workspace: ws, d, read: read, prepare(d)) }
+    static func topics(workspace ws: String, _ d: ConversationInputs, read: ReadState, _ p: Prepared) -> [TopicSummary] {
         var out: [TopicSummary] = []
         for t in d.tickets where t.workspace == ws && t.ticket != nil {
             let id = ConversationID.topic(workspace: ws, ticket: t.ticket!)
-            let its = items(id, d)
+            let its = items(id, d, p)
             if its.isEmpty, d.erased[ReadState.key(id)] != nil { continue }   // deleted on this phone, nothing new since
             let last = its.last(where: { $0.kind == .message || $0.answer == nil })
             // Activity includes every item and the latest ticket update, independent of the preview selection.
@@ -471,15 +540,15 @@ enum ConversationBuilder {
                                     lastAt: lastAt, unread: read.unread(ReadState.key(id), in: its), isStarting: false, ticket: t))
         }
         // New topics that are not acked yet (stored or still queued).
-        let ix = index(d)
+        let ix = p.ix
         var seen = Set<String>()
-        for pm in d.messages where pm.fromPhone && pm.workspaceId == ws {
+        for pm in p.phoneTexts[ws] ?? [] {
             guard case .starting(_, let key)? = conversation(of: pm, ix, d) else { continue }
             seen.insert(key)
             out.append(startingSummary(.starting(workspace: ws, id: key), text: bubble(pm, ix, d).preview, at: pm.message.createdAt))
         }
         for o in d.outbox where o.kind == .send && o.workspace == ws && o.isNewTopic && !seen.contains(o.clientId) {
-            if d.messages.contains(where: { ($0.clientId ?? $0.message.body.clientId) == o.clientId }) { continue }
+            if p.listed[ws]?.contains(o.clientId) == true || d.messages.contains(where: { ($0.clientId ?? $0.message.body.clientId) == o.clientId }) { continue }
             out.append(startingSummary(.starting(workspace: ws, id: o.clientId), text: queuedBubble(o).preview, at: o.createdAt))
         }
         // Newest first, like a messenger (ORCH-3018): a chat waiting on you does not jump ahead; Needs your OK shows it.
@@ -493,18 +562,20 @@ enum ConversationBuilder {
         TopicSummary(id: id, title: text.isEmpty ? "New topic" : String(text.prefix(60)), key: nil, status: .working, lastLine: "Getting started…", lastAt: at, unread: 0, isStarting: true, ticket: nil)
     }
 
-    static func general(workspace ws: String, _ d: ConversationInputs, read: ReadState) -> ConversationSummary {
-        let id = ConversationID.general(workspace: ws), its = items(id, d)
+    static func general(workspace ws: String, _ d: ConversationInputs, read: ReadState) -> ConversationSummary { general(workspace: ws, d, read: read, prepare(d)) }
+    static func general(workspace ws: String, _ d: ConversationInputs, read: ReadState, _ p: Prepared) -> ConversationSummary {
+        let id = ConversationID.general(workspace: ws), its = items(id, d, p)
         let last = its.last(where: { $0.kind == .message || $0.answer == nil })
         return ConversationSummary(id: id, lastLine: last?.preview ?? "", lastAt: its.last?.at, unread: read.unread(ReadState.key(id), in: its))
     }
 
     /// The workspace list: newest activity first (ORCH-3018; WorkspacesListRules.ordered keeps the same order).
-    static func summaries(_ d: ConversationInputs, read: ReadState) -> [WorkspaceSummary] {
+    static func summaries(_ d: ConversationInputs, read: ReadState) -> [WorkspaceSummary] { summaries(d, read: read, prepare(d)) }
+    static func summaries(_ d: ConversationInputs, read: ReadState, _ p: Prepared) -> [WorkspaceSummary] {
         let sp = PerfSignpost.begin("ConversationBuilder.summaries"); defer { PerfSignpost.end(sp) }
         return d.workspaces.map { w in
-            WorkspaceSummary(workspace: w, presence: w.presence(now: d.now), general: general(workspace: w.id, d, read: read),
-                             topics: topics(workspace: w.id, d, read: read),
+            WorkspaceSummary(workspace: w, presence: w.presence(now: d.now), general: general(workspace: w.id, d, read: read, p),
+                             topics: topics(workspace: w.id, d, read: read, p),
                              openQuestions: ChatsRowRules.openQuestions(d.questions, answers: d.answers, workspace: w.id).count)
         }.sorted { ($0.lastAt ?? "") > ($1.lastAt ?? "") }
     }

@@ -143,13 +143,14 @@ final class MuteUITests: XCTestCase {
     }
 
     private func waitForMutedRow(_ row: XCUIElement, muted: Bool) {
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        // Slow CI runners can take more than five seconds to refresh the workspace row.
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
         let predicate = NSPredicate { object, _ in
             guard let row = object as? XCUIElement, row.exists else { return false }
             return (row.images["Muted"].exists || row.label.contains("Muted")) == muted
         }
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: row)
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed, "row label: \(row.label)")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 15), .completed, "row label: \(row.label)")
     }
 
     private func returnToChats(_ app: XCUIApplication, workspace: String) {

@@ -8,6 +8,8 @@ User=orch-publish
 EnvironmentFile=/etc/orch-publish/env
 ExecStart=/opt/orch/bin/orch-publish
 Restart=on-failure
+# ORCH-3189: the server stops its apps itself on SIGTERM (within about 20 s); never wait systemd's 90 s
+TimeoutStopSec=30
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/var/lib/orch-publish /srv/orch-publish

@@ -30,3 +30,13 @@ if(location.pathname.endsWith('ticket-done.html')){const story=document.querySel
  'answer customer emails from last week':['Ben','To do','Added Mon','To do']};
  document.querySelectorAll('[data-ticket]').forEach(row=>{const fact=facts[row.dataset.title];if(!fact)return;if(row.matches('tr')){const cells=[...row.children].filter(c=>!c.classList.contains('pick-cell'));cells[2].textContent=fact[0];if(cells[4]&&!cells[4].classList.contains('ticket-mark'))cells[4].textContent=fact[2];/* the Tickets list ends in the state mark (O-15 C), not a Last change cell */if(!cells[0].querySelector('.ticket-info')){const sub=document.createElement('div');sub.className='meta ticket-info';sub.textContent=fact[1];cells[0].append(sub)}}});
 })();
+
+// ORCH-2954: the existing Home notice row when a device pairs again.
+if (new URLSearchParams(location.search).has('device-key')) {
+  const row = document.createElement('div');
+  row.className = 'card-row home-need need-acts';
+  row.innerHTML = '<div class="grow"><p>Browser paired again and cannot answer yet. Open Relay, Contacts to accept it.</p><p class="meta">Relay</p></div><div class="acts"><button class="btn quiet sm" type="button">Later</button></div>';
+  row.querySelector('button').onclick = () => row.remove();
+  document.querySelector('[data-key="needs-notes-card"]').prepend(row);
+  row.scrollIntoView({block:'center'});
+}

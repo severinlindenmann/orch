@@ -848,11 +848,9 @@ def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
 
 
 def checked_decision(root: Path, m: dict) -> str | None:
-    """A device's v2 decision on a command: None when its signature checks with a key accepted here, or when
-    the relay does not serve §12 yet (today's phones do not sign it); else why not (§12.3: an Allow runs
+    """A device's v2 decision on a command: None when its signature checks with a key accepted here;
+    else why not (§12.3: an Allow runs
     nothing without this check; commands.decide then refuses the command and tells the devices)."""
-    if not serves(root):
-        return None
     why = device_signature(root, m)
     if why == "ok":
         return None

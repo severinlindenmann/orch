@@ -31,6 +31,17 @@ $ orch publish list  # server
 The link lasts 7 days unless you say `--days N` (up to 90) or `--permanent`. Put the link on the ticket so people find it:
 `orch ref add <id> "<link>" --title "<what it is>"`. A folder with an `index.html` opens as a website.
 
+## Check before sharing
+
+Run `orch publish check <path>` to run the upload secret check locally, without connecting or uploading.
+A folder with `app.toml` is checked as an app; another folder is checked as a page bundle, and a file as a
+single file. The command uses the same file selection and scanner as uploading, reports files left out
+of page bundles, and returns a nonzero exit code on refusal. Content refusals list the affected files
+without printing secret values. `--json` gives a machine-readable result.
+
+This checks the local files, not whether a deployed app's pages or pictures load. Publishing scans again
+so edits made after checking cannot bypass the check.
+
 ## Keep a link, change what is behind it
 
 ```sh
@@ -226,6 +237,8 @@ strangers a separate apps domain on the Public Suffix List is the later fix.
 - Stopping an app (stop, redeploy, delete, sleep): it gets 5 s to end on SIGTERM, then it is killed (unit
   `TimeoutStopSec=5`, `docker stop -t 5`); a stop command that hangs longer than 15 s is followed by a kill
   (`systemctl kill --signal=SIGKILL`, `docker kill`), so `orch publish stop` always answers (ORCH-3189).
+- Stopping the server (SIGTERM from `systemctl stop/restart`, or Ctrl-C): it stops every app at once the same way
+  and exits, within about 20 s; the unit's `TimeoutStopSec=30` is only the backstop (ORCH-3189).
 - `container`: one container per app on the Kiri engine, driven with the `docker` CLI against
   `ORCH_PUBLISH_ENGINE_SOCKET` (default `/run/kiri/docker.sock`; CLI path `ORCH_PUBLISH_DOCKER`, default `docker`).
   Per app: its own network (`orch-net-…`, one /28 from 10.213.0.0/16, never removed), port published on 127.0.0.1 only, 128 MB, 0.5 CPU, 64 processes, read-only root,

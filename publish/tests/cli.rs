@@ -189,3 +189,63 @@ async fn admin_commands_list_and_remove_with_a_dry_run() {
     .unwrap_err();
     assert!(e.contains("401"), "{e}");
 }
+
+#[test]
+fn sigterm_stops_the_server_within_seconds() {
+    // ORCH-3189: `systemctl stop/restart` sends SIGTERM; the server stops its apps itself and exits, instead of
+    // systemd waiting its 90 s stop timeout and killing it
+    let d = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let mut c = Command::new(BIN);
+    c.args(["--allow-root"])
+        .env_clear()
+        .env("HOME", d.path())
+        .env("ORCH_PUBLISH_DATA_DIR", d.path().join("data"))
+        .env("ORCH_PUBLISH_ADMIN_TOKEN_FILE", d.path().join("token"))
+        .env("ORCH_PUBLISH_ENV_KEY_FILE", d.path().join("env.key"))
+        .env("ORCH_PUBLISH_LISTEN", format!("127.0.0.1:{port}"))
+        .env(
+            "ORCH_PUBLISH_ADMIN_LISTEN",
+            format!("127.0.0.1:{}", free_port()),
+        )
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = c.spawn().unwrap();
+    let up = std::time::Instant::now();
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        if let Some(st) = child.try_wait().unwrap() {
+            let o = child.wait_with_output().unwrap();
+            panic!("server ended at start ({st}): {}", text(&o));
+        }
+        assert!(
+            up.elapsed() < std::time::Duration::from_secs(20),
+            "never listened"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let t = std::time::Instant::now();
+    let killed = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(10),
+            "still running {:?} after SIGTERM",
+            t.elapsed()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    // the port opens before the start-up sweep ends: the signal may come while starting or while serving
+    let t = text(&o);
+    assert!(
+        t.contains("SIGTERM, stopping the apps") || t.contains("SIGTERM while starting"),
+        "{t}"
+    );
+}

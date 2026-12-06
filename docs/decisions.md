@@ -277,3 +277,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   the tokens file are removed when the dashboard starts. The Settings > Sign-in link for another device stays (a
   one-time link made by a signed-in person, the same door as `orch login`); `--print-launch-url` stays only as the
   test harnesses' hook on dev and test installs.
+- 2026-12-06 (ORCH-3062, inbox phase 1): **a call transcript becomes points, each sorted like an item.** The
+  full transcript stays with its source (Meetings), which hands each call taken in to `inbox_points.take` (or any
+  tool: `orch chat points <file.json>`) while `workflow.sort` is suggest. One small-model call (per part of at most
+  12000 characters, at most 4 parts) splits it into points with minute and speaker and guesses a ticket per point,
+  within the item guesses' daily cap (`call` counts as one sender). Points are list items (source `call`, reason
+  `point`) with a link back. Suggest only unless a person puts `call` in `workflow.sort_on`; then sure points go on
+  their ticket as one note per ticket per call. A point never starts a helper, even when a person puts it on a
+  ticket (other people's words). Points that need the person come in ONE Chat card per call.

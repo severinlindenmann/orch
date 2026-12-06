@@ -518,9 +518,12 @@ def masked(root: Path, text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")  # one line numbering for the scan and the mask
     lines = text.split("\n")
     try:
-        bad = {f["line"] for f in secretscan.find(text, root)}
+        found = secretscan.find(text, root)
     except Exception:  # noqa: BLE001
+        found = [{"kind": "keys-unreadable", "line": 1}]
+    if any(f["kind"] == "keys-unreadable" for f in found):  # not compared with the saved keys: none shows
         return "(what it printed is hidden: orch could not check it for secrets)"
+    bad = {f["line"] for f in found}
     return "\n".join("(hidden: looks like a secret)" if i + 1 in bad else ln for i, ln in enumerate(lines))
 
 

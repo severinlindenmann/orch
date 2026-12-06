@@ -848,7 +848,8 @@ def set_sort_mode(root: Path, value: str, by: str | None = None) -> str:
     return value
 
 
-SORT_ON_SOURCES = ("phone", "workspace")  # ORCH-3063: the sources that get a guess (inbox_suggest.reachable)
+# ORCH-3063: the sources that get a guess (inbox_suggest.reachable); ORCH-3062: call = points of calls
+SORT_ON_SOURCES = ("phone", "workspace", "call")
 
 
 def _parse_sort_on(value: str) -> list[str]:
@@ -883,7 +884,7 @@ def sort_on(root: Path | None) -> list[str]:
 
 
 def set_sort_on(root: Path, value: str, by: str | None = None) -> list[str]:
-    """ "phone" or "phone,workspace" (commas or spaces); "none" = suggest only for every source."""
+    """ "phone", "phone,workspace" or "call" (commas or spaces); "none" = suggest only for every source."""
     sources = _parse_sort_on(value)
     set_key(root, "workflow", "sort_on", ",".join(sources))
     return sources

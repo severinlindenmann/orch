@@ -425,8 +425,17 @@ def _chat_daily(data, args) -> str:
     return "orch chat sorted"
 
 
+def _chat_points(data, args) -> str:
+    """ORCH-3062: after a call was split, look at its points; while off, how a person turns guessing on."""
+    if isinstance(data, dict) and data.get("state") == "off":
+        return "a person turns guessing on: orch config set workflow.sort suggest"
+    cid = data.get("call") if isinstance(data, dict) else ""
+    return f"look at the points: orch chat sorted --source call {cid}".rstrip()
+
+
 HINTS = {
     "chat daily": _chat_daily,
+    "chat points": _chat_points,
     "chat sorted": _chat_sorted,
     "chat sort": _chat_sort,
     "chat guess": "orch chat sorted",
@@ -459,6 +468,7 @@ HINTS = {
     "run screen": lambda d, a: f'send it a message if it needs one: orch run send {_one(a)} "<text>"',
     "run send": lambda d, a: f"it reads the message at its next step: orch run status {_one(a)}",
     "run take-back": lambda d, a: f"orch run status {_one(a)}",
+    "run continue": lambda d, a: f"it goes on with the earlier conversation: orch run status {_one(a)}",
     "run stop": _on_ticket,
     "run history": lambda d, a: f"continue one: orch run start {_one(a)} --session <id>",
     "run tend": "orch run list",
@@ -588,6 +598,9 @@ HINTS = {
     "publish new": lambda d, a: f"orch publish app {a.folder}",
     "publish whoami": "share a file: orch publish file <path>",
     "publish profile": "orch publish whoami",
+    "publish check": lambda d, a: (
+        "orch publish app <path>" if (d or {}).get("kind") == "app" else "orch publish file <path>"
+    ),
     "publish file": "orch publish list  (your shared links and when they end)",
     "publish extend": "orch publish list",
     "publish app": "orch publish list",
