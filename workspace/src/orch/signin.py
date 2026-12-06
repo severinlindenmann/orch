@@ -448,7 +448,7 @@ def setup_link(root: Path) -> str:
     person: refused under an agent tool. Returns the link token (shown once, never stored)."""
     from orch import pagelaunch, tickets
 
-    if tickets.agent_tool() is not None and not pagelaunch.is_test_workspace(root):
+    if tickets._helper_tool() is not None and not pagelaunch.is_test_workspace(root):  # also inside an orch run
         raise Refused("Only a person can set up sign-in. Run orch login --setup in your own terminal.")
     d = _dir(root, create=True)
     with orch_home._key_lock(d):
