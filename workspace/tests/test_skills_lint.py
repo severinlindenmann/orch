@@ -24,6 +24,7 @@ HUMAN_ONLY = {
     "look shared-pages",  # a person's switch in the dashboard (agents are refused)
     "review answer",  # a person decides a card (agents are refused: needs_person)
     *(f"relay contacts {x}" for x in ("accept", "withdraw", "unsigned")),  # a person's Contacts page clicks
+    "relay signin",  # a person pins the relay door (ORCH-3033; helpers are refused)
     "relay group add",  # a person adds a workspace to a chat (helpers are refused: they use ask-add)
     "ticket changes",  # a person sends a Review ticket back (agents are refused)
     "run history",  # a person reads or continues an earlier chat (Focus; agents are refused to continue)

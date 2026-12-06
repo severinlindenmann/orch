@@ -551,7 +551,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             path == "/signin/door"
         ):  # ORCH-3035: only whether the password door is on (no data), for the login screen
             return True
-        if path == relaylogin.BACK:  # ORCH-3033: the way back from the relay's sign-in (its own checks)
+        if path == relaylogin.BACK:  # ORCH-3033: the way back from the outside sign-in page (its own checks)
             return True
         if local and path == "/api/session-state":
             return (
@@ -1015,7 +1015,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return pwlogin.people_get(self)
         if path == "/signin/door":  # the login screen: is the password door on (ORCH-3035)
             return pwlogin.door_get(self)
-        if path == relaylogin.BACK:  # back from the relay's sign-in page (ORCH-3033)
+        if path == relaylogin.BACK:  # back from the outside sign-in page (ORCH-3033)
             return relaylogin.back_get(self, query)
         px = PROXY.fullmatch(path)
         if (
@@ -1079,7 +1079,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if (
             path == "/api/session-state"
         ):  # this browser: signed in, view only, or started by a helper (no secrets)
-            # a browser that may act is signed in, however the dashboard was started (a token, password or relay
+            # a browser that may act is signed in, however the dashboard was started (a token, password or outside
             # sign-in acts without the start's page session, ORCH-3033); the rest is view only, or a helper's page
             session = getattr(self, "session", None)
             if self._can_act():
@@ -2057,7 +2057,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._session_post()
         if path in pwlogin.ROUTES:  # name, password and authenticator code (ORCH-3035)
             return pwlogin.post(self, path)
-        if path == relaylogin.START:  # sign in through the relay (ORCH-3033)
+        if path == relaylogin.START:  # sign in through the outside sign-in page (ORCH-3033)
             return relaylogin.start_post(self)
         if path in ("/session/profile", "/session/logout", "/session/end"):
             why = self._fence()
