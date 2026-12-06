@@ -370,3 +370,65 @@ def test_e2e_the_fake_agent_gets_the_tickets_in_priority_order(proj, run, gen, m
         _close(proj, want)
     started = [ln.split()[1] for ln in test_run_wrap._lines(log, "env")]
     assert started == [high, normal, low]
+
+
+# ---------------------------------------------------------------- every account full (ORCH-2878)
+
+
+def _full_row(week, week_h, short=None, short_h=None):
+    row = _week(week, week_h, short=short)
+    if short_h is not None:
+        row["short_resets_at"] = _iso(NOW + short_h * 3600)
+    return row
+
+
+def test_every_account_full_holds_every_automatic_start_until_the_first_reset(proj, monkeypatch):
+    monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
+    monkeypatch.setattr(runs_live, "_too_soon", lambda root: False)
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    # one account at its week (resets in 30 h), the other at its 5 hours (resets in 2 h): nothing may start
+    _budget(proj, [_full_row(100, 30), _full_row(40, 80, short=100, short_h=2)])
+    words = dispatcher.budget_hold(proj, NOW)
+    assert words and words.startswith("every account is at its weekly or 5-hour limit until ")
+    assert dispatcher.free_at(dispatcher.budget_accounts(proj, NOW), NOW) == NOW + 2 * 3600  # the first reset
+    assert runs_live._held(proj, "agent:automation") == words  # every start orch makes by itself waits
+    assert runs_live._held(proj, "human:lume") is None  # a person's own start is never held (R8.6)
+    _budget(proj, [_full_row(100, 30), _full_row(40, 80, short=50)])
+    assert runs_live._held(proj, "agent:automation") is None  # room again: the line goes on by itself
+
+
+def test_one_account_with_room_or_unknown_budget_holds_nothing(proj):
+    assert dispatcher.budget_hold(proj, NOW) is None  # no budget file: unknown never holds
+    _budget(proj, [_full_row(100, 30), _full_row(40, 80, short=50)])  # the switch has somewhere to go
+    assert dispatcher.budget_hold(proj, NOW) is None
+    _budget(proj, [_full_row(100, 30)], at=NOW - 3600)  # stale numbers never hold
+    assert dispatcher.budget_hold(proj, NOW) is None
+
+
+def test_starts_resume_by_themselves_at_the_reset_even_when_the_numbers_lag(proj):
+    _budget(proj, [_full_row(100, 30), _full_row(40, 80, short=100, short_h=2)])
+    assert dispatcher.budget_hold(proj, NOW)
+    later = NOW + 2 * 3600 + 60  # the 5-hour window reset; the reading (written now) still says 100 %
+    _budget(proj, [_full_row(100, 30), _full_row(40, 80, short=100, short_h=2)], at=later - 60)
+    assert dispatcher.budget_hold(proj, later) is None
+    assert dispatcher.pace(dispatcher.budget_accounts(proj, later), later)["none_free"] is False
+    # the same for a week whose reset passed
+    _budget(proj, [_full_row(100, -0.1)])
+    assert dispatcher.budget_hold(proj, NOW) is None
+
+
+def test_the_dispatcher_and_the_line_wait_while_every_account_is_full(proj, starts, monkeypatch):
+    monkeypatch.setattr(dispatcher, "working", lambda root: 0)
+    monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
+    monkeypatch.setattr(runs_live, "_too_soon", lambda root: False)
+    monkeypatch.setattr(dispatcher, "_load", lambda: (1.0, 8))
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    _on(proj, 3)
+    ready = _ticket(proj, "Ready one", "ready")
+    _budget(proj, [_full_row(100, 30, short=100, short_h=1)])
+    res = dispatcher.run(proj, now=NOW)
+    assert res["target"] == 0 and starts == []
+    assert runs_live.start_waiting(proj) == []
+    _budget(proj, [_full_row(10, 160, short=0, short_h=5)])  # the new week: room again
+    dispatcher.run(proj, now=NOW)
+    assert starts == [(ready, dispatcher.BY)]
