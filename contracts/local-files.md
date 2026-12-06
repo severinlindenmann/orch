@@ -57,6 +57,7 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
   inbox/arrivals.jsonl            append-only journal of arrivals, one line {seq, id, type, from, at} per new message id. GITIGNORED
   inbox/sorted/<YYYY-MM>.jsonl    ORCH-3058: what came in, where it went and why, one line per decision (Sorted, below). GITIGNORED
   inbox/sorted/spend.json         ORCH-3059: today's model guesses (count, dollars, per sender, failed ids); replaced each day. GITIGNORED
+  inbox/sorted/daily.json         ORCH-3063: {"posted": "YYYY-MM-DD"} the last Chat day whose daily card was written. GITIGNORED
   inbox-seen.json                 {"m_…": "2026-11-04T11:00:00Z"} ids already handled. GITIGNORED
   inbox-notes.json                {"m_…": {"at", "note"}} why a message was dropped (shown by `orch relay inbox`). GITIGNORED
   outbox/<message id>.json        the exact bytes of a message being sent, kept until the relay took them. GITIGNORED
@@ -374,6 +375,27 @@ automatic sort, ORCH-3063) puts an item from the list on an open ticket (not Cha
   person as owner, no stop by a person, not in line, no own schedule). A helper already on the ticket gets the item as
   queued input (`by: system`, `via: inbox`, never a person's input, so it starts nothing by itself) instead. Only the
   first put of an item on a ticket can start or wake it. The result names why nothing started.
+
+### Sorting by itself and the daily card (ORCH-3063)
+
+- **Switch per source:** `orch config set workflow.sort_on none|phone|workspace|phone,workspace` (`[workflow]
+  sort_on`, default none = suggest only for every source). Only a person adds a source (it moves items); anyone may
+  take one away. A value that is not one of these counts as none. It works only while `workflow.sort` is `suggest`.
+- **What sorts:** in `orch chat sort`, a fresh guess for an item from a source in `sort_on` goes on its ticket at
+  once (the put above, reason `guess`, `by: orch`: the note only, never a start) when it names a ticket, its score is
+  80 or more, and the program kept the item in Chat (reason `chat`). An item the program gave a ticket of its own
+  (`new`) keeps the guess as a suggestion. Guesses made before the switch stay suggestions. A person who moves the
+  item later counts the guess wrong, as before.
+- **Daily card:** `orch chat daily [--day YYYY-MM-DD] [--json]` shows one Chat day (the workspace's local day, as
+  Chat counts it): how many items came in, how many went on tickets by the rules, by a guess or by hand, how many
+  were only suggested and how many wait in Chat; up to 8 item lines (who, summary, where it went or was suggested,
+  why); the right/wrong count of the guesses (all days, per source); the `sort_on` sources; and one next step.
+  The next step is, in this order: the way back for a source in `sort_on` whose checked guesses (5 or more) were
+  wrong more than 1 in 5 times; sorting on for a source not in `sort_on` with 10 or more checked guesses and at most
+  1 in 10 wrong; checking a guess while some are not checked. The card never changes the switch itself.
+  `orch chat daily --post` writes yesterday's card once as one Chat line (`via: orch`; `daily.json` keeps the day),
+  only while `workflow.sort` is `suggest` and only when something came in. The automation add-on runs it on each
+  inbox pass. No model call: the card is read from the list. The Chat helper may show a card (not `--post`).
 
 Ticket status display order: open (Backlog), ready (Ready), active (Working), waiting (Waiting), review (Review), done (Done), dropped (Dropped). Only done and dropped are closed.
 Agents requesting done must evidence every check and move to review by default. Humans may mark Done without checklist checks. A workspace can allow agents to finish with [workflow] agents_may_finish = true in .orch/config.toml (default false). With [workflow] reviewer = true (default false) the Reviewer (`orch review tend`, by `agent:reviewer`) moves a ticket in Review to Done for the owner when its linked pull requests are merged with green checks, every task has evidence, no question waits and the change is small by its files; the history line starts "Accepted for you by the Reviewer:" and the owner can send it back (`orch ticket changes`). State: `.orch/run/reviewer.json`.

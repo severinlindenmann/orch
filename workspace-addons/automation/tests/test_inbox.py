@@ -347,6 +347,7 @@ def test_each_inbox_pass_asks_core_for_a_few_guesses(ws):
     relay_on(ws, [])
     Scheduler(ws).tick(T(8))
     assert ["chat", "sort", "--max", str(loop.SORT_PER_PASS)] in names(ws)
+    assert ["chat", "daily", "--post"] in names(ws), "ORCH-3063: yesterday's card, once (core keeps the day)"
 
 
 def test_no_relay_no_guess_pass(ws):
