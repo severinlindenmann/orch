@@ -185,6 +185,10 @@ def _answer(root: Path, tid: str, turn: dict | None, steps: list[dict], seen: se
         a = {"w": "h", "text": _cut(text), "at": turn.get("at"), "id": turn.get("id")}
         if len(text) > TEXT:
             a["long"] = True
+        if isinstance(turn.get("cost"), (int, float)) and turn["cost"] > 0:  # ORCH-3275: at list price
+            a["cost"] = round(float(turn["cost"]), 4)
+            if turn.get("model") in ("opus", "sonnet", "haiku", "fable"):
+                a["model"] = turn["model"]
     elif steps:
         a["at"] = steps[-1].get("end") or steps[-1].get("at")
         a["working"] = any(s.get("state") == "running" for s in steps)

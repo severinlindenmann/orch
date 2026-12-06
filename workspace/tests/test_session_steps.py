@@ -455,3 +455,31 @@ def test_second_opinion_findings_and_fixed_by_a_later_edit(tmp_path):
     assert [f["sev"] for f in r["findings"]] == ["high", "medium", "low"]
     assert r["findings"][0]["file"] == "deploy.py" and r["findings"][0]["fixed"] is True
     assert "fixed" not in r["findings"][1]
+
+
+def test_an_answer_carries_what_it_cost_at_list_price(tmp_path):
+    def msg(mid, blocks, out=1000):
+        return {
+            "type": "assistant",
+            "timestamp": "2026-12-06T10:00:00Z",
+            "uuid": "u-" + mid + str(len(blocks)),
+            "message": {
+                "id": mid,
+                "model": "claude-opus-5-5",
+                "usage": {"input_tokens": 1000, "cache_read_input_tokens": 10000, "output_tokens": out},
+                "content": blocks,
+            },
+        }
+
+    tool = [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}}]
+    rows = [
+        msg("m1", tool),
+        msg("m1", tool),  # the same message again (one event per block): counted once
+        _res("toolu_1", "a"),
+        msg("m2", [{"type": "text", "text": "Done."}]),
+        msg("m3", [{"type": "text", "text": "And more."}], out=0),
+    ]
+    turns = [i for i in _read(tmp_path, rows)["items"] if i["t"] == "turn"]
+    # each message: 1000 in x $4 + 10000 cache read x $0.20 + 1000 out x $20 per million = $0.026
+    assert turns[0]["cost"] == 0.052 and turns[0]["model"] == "opus"
+    assert turns[1]["cost"] == 0.006

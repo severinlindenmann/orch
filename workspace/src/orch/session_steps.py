@@ -125,6 +125,8 @@ def _new(ident, lines: str, size: int) -> dict:
         "rest": b"",
         "items": deque(maxlen=MAX_ITEMS),
         "calls": {},
+        "spend": {},  # ORCH-3275: message id -> (dollars, model) not yet given to an answer
+        "costed": set(),  # message ids already given to an answer
         "cut": start > 0,
         "n": 0,
         "mtime": None,
@@ -173,6 +175,45 @@ def _turn(c: dict, t: dict | None, key: str = "") -> None:
     _add(c, t)
 
 
+def _spend(c: dict, m: dict) -> None:
+    """What one assistant message cost at list price (orch.usage's table); each message id counts once."""
+    from orch import usage
+
+    u, mid = m.get("usage"), m.get("id")
+    if not isinstance(u, dict) or not isinstance(mid, str) or mid in c["costed"]:
+        return
+
+    def n(k):
+        v = u.get(k)
+        return v if isinstance(v, int) and v > 0 else 0
+
+    usd = usage._cost(
+        m.get("model"),
+        n("input_tokens"),
+        n("cache_creation_input_tokens"),
+        n("cache_read_input_tokens"),
+        n("output_tokens"),
+    )
+    fam = usage.family(m.get("model"))
+    c["spend"][mid] = (usd, "" if fam == "other" else fam)
+
+
+def _cost_to(c: dict, turn: dict) -> None:
+    """An answer gets the cost of the messages since the last answer ("cost": dollars, "model": family)."""
+    if not c["spend"]:
+        return
+    usd = sum(v[0] for v in c["spend"].values())
+    fams = [v[1] for v in c["spend"].values() if v[1]]
+    c["costed"].update(c["spend"])
+    if len(c["costed"]) > MAX_ITEMS * 4:
+        c["costed"] = set(list(c["costed"])[-MAX_ITEMS:])
+    c["spend"] = {}
+    if usd > 0:
+        turn["cost"] = round(usd, 4)
+        if fams:
+            turn["model"] = max(set(fams), key=fams.count)
+
+
 def _full_text(content) -> str:
     return session_history._text(content)
 
@@ -188,11 +229,15 @@ def _claude(c: dict, ev: dict) -> None:
         return
     at = ev.get("timestamp") if isinstance(ev.get("timestamp"), str) else None
     content = m.get("content")
+    if ev["type"] == "assistant":
+        _spend(c, m)
     if not ev.get("isMeta"):
         role = "user" if ev["type"] == "user" else "helper"
         text = _full_text(content).strip()
         if text and not (role == "user" and text.startswith(session_history._SKIP_START)):
             _turn(c, {"role": role, "text": text, "at": at}, str(ev.get("uuid") or ""))
+            if role == "helper":
+                _cost_to(c, c["items"][-1])
     if not isinstance(content, list):
         return
     for b in content:
