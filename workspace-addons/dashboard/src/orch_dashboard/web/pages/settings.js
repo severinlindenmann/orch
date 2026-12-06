@@ -2273,7 +2273,7 @@ function appSettings(app) {
   window.orch.open(d);
 }
 // An app's addresses (ORCH-3269, look A of ORCH-3167): the default link, and the app's own domain next to it. Add
-// your own domain stores the name (`orch publish domain <app> <domain>`); the server answers with the DNS entries to
+// your own domain stores the name (the CLI's domain command, app.domain.set); the server answers with the DNS entries to
 // make, shown here with Copy, and checks them; Check now looks again. Only an app anyone on the internet can reach
 // can have one; a sharing server without own domains shows the default link only.
 function appAddresses(app, d, down) {
