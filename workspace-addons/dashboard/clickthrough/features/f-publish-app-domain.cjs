@@ -7,7 +7,7 @@ const path = require('node:path');
 module.exports = {
   name: 'Publish: an app\'s own domain, added with the DNS guide, checked and removed in its settings',
   covers: ['app.domain.set', 'app.domain.check', 'app.domain.remove'],
-  async run({ page, open, reload, act, must, orch, standins, home, until, addonOff }) {
+  async run({ page, open, reload, act, must, orch, standins, home, until, addonOff, shot }) {
     const p = standins.publish;
     orch('addon', 'add', 'publish', '--yes');
     orch('publish', 'connect', p.url, '--workspace', p.workspace, '--token', p.token);
@@ -41,6 +41,7 @@ module.exports = {
     must(guide.includes('Waiting for your DNS entries'), 'the new domain does not say it waits for its DNS entries');
     must(guide.includes('_orch-publish.trip.example.com') && guide.includes('203.0.113.10'), 'the DNS guide lacks the entries to add');
     must(await addresses().getByRole('button', { name: 'Copy the value of the TXT entry' }).count(), 'a DNS entry has no Copy');
+    await shot('waiting', addresses());
 
     await reload();
     await openSettings();
@@ -49,6 +50,7 @@ module.exports = {
     await addresses().getByText('Working').waitFor({ timeout: 15000 });
     must((await addresses().innerText()).includes('https://trip.example.com'), 'a working domain does not show its address');
     must(!(await addresses().getByRole('button', { name: 'Check now' }).count()), 'the DNS guide stays after the domain works');
+    await shot('working', addresses());
 
     await reload();
     await openSettings();
