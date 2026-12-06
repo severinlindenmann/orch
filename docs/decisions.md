@@ -245,3 +245,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   the key folder; it lasts 30 days from its last use, at most 180 days, and Settings > Sign-in signs out one device
   or every device. Agents say only what `orch login --status` prints. Words for Login 2-4: a person "works here" or
   "manages people"; an invite link works once for 24 hours; a setup or recovery link once for 10 minutes.
+- 2026-12-06 (ORCH-3061, inbox phase 1, plan A picked by the owner 4 Dec): **an inbox item starts a helper only
+  through the dispatcher's rules.** Putting an item on a ticket (`orch chat put`, later the automatic sort) adds the
+  note once; a guess or a helper's put never starts anything. A ticket the source named in its own field, or a
+  person's put, starts the helper only when the sender may, the dispatcher is on (`workflow.dispatcher`, default
+  off), its budget and holds allow it and the ticket is one it may pick. No new setting: the dispatcher's switch is
+  the workspace's "orch may start helpers by itself".
