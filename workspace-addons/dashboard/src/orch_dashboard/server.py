@@ -25,6 +25,7 @@ from . import (
     copychanges,
     diagapi,
     framepass,
+    pwlogin,
     reffiles,
     rolefiles,
     selfupdate,
@@ -1003,6 +1004,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return tokenlogin.me_get(self)
         if path == "/session/list":  # Settings > Sign-in: the signed-in devices (ORCH-3032)
             return tokenlogin.list_get(self)
+        if path == "/signin/people":  # Settings > Sign-in: who signs in with a password (ORCH-3035)
+            return pwlogin.people_get(self)
         px = PROXY.fullmatch(path)
         if (
             px
@@ -2037,6 +2040,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._device_link()
         if path == "/session":
             return self._session_post()
+        if path in pwlogin.ROUTES:  # name, password and authenticator code (ORCH-3035)
+            return pwlogin.post(self, path)
         if path in ("/session/profile", "/session/logout", "/session/end"):
             why = self._fence()
             if why:

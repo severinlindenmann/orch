@@ -1,0 +1,236 @@
+"""ORCH-3035 (Login 2): sign in on a network address with name, password and authenticator code. Checked from
+browsers on another address behind an https proxy name (no same-computer limit, R4.1a): setup link, both steps,
+a recovery code and a new authenticator, 30 days signed in, invite, reset, step-up, https only, limits."""
+
+import base64
+import http.client
+import json
+import threading
+import time
+
+import pytest
+
+pytest.importorskip("orch")
+
+from orch import addons, dashlogin, signin, tickets
+
+from orch_dashboard import actions, data
+from orch_dashboard.server import make_server
+
+PHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Version/17.0 Mobile/15E148 Safari/604.1"
+HOST = "ws-orch.office.example"
+pytestmark = pytest.mark.real_signin  # the real sign-in rule for reads (conftest)
+PW = "blue kettle on a quiet hill"
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    acct = tmp_path / "acct"
+    (acct / ".orch-test" / "home").mkdir(parents=True)
+    monkeypatch.setattr(addons, "real_home", lambda: acct)
+    monkeypatch.setenv("ORCH_HOME", str(acct / ".orch-test" / "home"))
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    monkeypatch.setattr(signin, "SCRYPT_N", 2**14)
+    signin.reset_memory()
+    root = acct / ".orch-test" / "ws"
+    (root / ".orch" / "tickets").mkdir(parents=True)
+    import subprocess
+
+    def no_child(argv, *a, **k):
+        return subprocess.CompletedProcess(argv, 1, "", "")
+
+    monkeypatch.setattr(actions, "_run", no_child)
+    monkeypatch.setattr(data, "_run", no_child)
+    srv = make_server(root, 0, orch_bin=None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield root, srv.server_address[1]
+    srv.shutdown()
+    srv.server_close()
+    signin.reset_memory()
+
+
+class Browser:
+    """One browser on the https address of a proxy in front of the dashboard (another computer)."""
+
+    def __init__(self, port, host=HOST, scheme="https"):
+        self.port, self.host, self.scheme = port, host, scheme
+        self.cookie = self.page = None
+
+    def req(self, method, path, body=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        h = {"Host": self.host, "User-Agent": PHONE, "Origin": f"{self.scheme}://{self.host}"}
+        if body is not None:
+            h["Content-Type"] = "application/json"
+        if self.cookie:
+            h["Cookie"] = self.cookie
+        if self.page:
+            h["X-Orch-Page"] = self.page
+        c.request(method, path, json.dumps(body) if body is not None else None, h)
+        r = c.getresponse()
+        out = r.read()
+        if r.status == 200 and r.getheader("Set-Cookie"):
+            raw = r.getheader("Set-Cookie")
+            assert "HttpOnly" in raw and "SameSite=Strict" in raw
+            if self.scheme == "https":
+                assert "Secure" in raw
+            self.cookie = raw.split(";")[0]
+            self.page = json.loads(out).get("secret") or self.page
+            self.max_age = int(raw.split("Max-Age=")[1].split(";")[0])
+        return r.status, out
+
+    def json(self, method, path, body=None):
+        st, out = self.req(method, path, body)
+        return st, (json.loads(out) if st == 200 else out.decode())
+
+
+def code(key, offset=0):
+    secret = base64.b32decode(key + "=" * (-len(key) % 8))
+    return signin.code_at(secret, int(time.time() // signin.STEP) + offset)
+
+
+def set_up(port, link, name="Anna", pw=PW):
+    b = Browser(port)
+    st, info = b.json("POST", "/signin/link", {"link": link})
+    assert st == 200, info
+    st, got = b.json("POST", "/signin/setup", {"link": link, "name": name, "password": pw})
+    assert st == 200, got
+    assert got["otpauth"].startswith("otpauth://totp/") and got["key"] in got["otpauth"]
+    st, done = b.json("POST", "/signin/setup/finish", {"link": link, "code": code(got["key"])})
+    assert st == 200, done
+    assert len(done["recovery"]) == 10 and b.cookie and b.page
+    return b, got["key"], done["recovery"]
+
+
+def sign_in(port, name="Anna", pw=PW, key=None, recovery=None, offset=1):
+    b = Browser(port)
+    st, got = b.json("POST", "/signin/password", {"name": name, "password": pw})
+    assert st == 200, got
+    second = {"half": got["half"], **({"recovery": recovery} if recovery else {"code": code(key, offset)})}
+    st, out = b.json("POST", "/signin/code", second)
+    assert st == 200, out
+    return b, out
+
+
+def test_set_up_sign_in_and_stay_signed_in_from_another_device(live):
+    root, port = live
+    link = signin.setup_link(root)
+    first, key, _ = set_up(port, link)
+    st, me = first.json("GET", "/session/me")
+    assert st == 200, me
+    assert me["login"] == "password" and me["person"] == "Anna" and me["password_login"]
+    # a second browser on the network address: both steps, then signed in as Anna for 30 days (renewed on use)
+    b, out = sign_in(port, key=key)
+    assert out["person"] == "Anna" and not out["recovered"]
+    assert b.max_age == dashlogin.CAP_DAYS * 86400 or b.max_age >= dashlogin.IDLE_DAYS * 86400 - 5
+    st, me = b.json("GET", "/session/me")
+    assert me["login"] == "password" and me["person"] == "Anna" and me["sid"]
+    rows = dashlogin.list_sessions(root)
+    assert {r["door"] for r in rows} == {"password"} and len(rows) == 2
+    assert all(r["expires"] - int(time.time()) >= dashlogin.IDLE_DAYS * 86400 - 5 for r in rows)
+    st, lst = b.json("GET", "/session/list")
+    assert st == 200 and {r["person"] for r in lst["sessions"]} == {"Anna"}
+    # nothing secret goes back on a list or a me
+    assert PW not in json.dumps(lst) + json.dumps(me) and key not in json.dumps(lst)
+
+
+def test_a_signed_in_person_acts_as_themselves(live):
+    root, port = live
+    b, _, _ = set_up(port, signin.setup_link(root))
+    from orch_dashboard import tokenlogin
+
+    class H:  # the request object tokenlogin reads
+        pass
+
+    h = H()
+    h.root = root
+    h.headers = {"Cookie": b.cookie, "X-Orch-Page": b.page}
+    assert tokenlogin.person_of(h, tokenlogin.current(h)) == "Anna"
+
+
+def test_recovery_code_then_a_new_authenticator(live):
+    root, port = live
+    _, key, codes = set_up(port, signin.setup_link(root))
+    other, _ = sign_in(port, key=key)
+    b, out = sign_in(port, recovery=codes[0])
+    assert out["recovered"] and out["recovery_left"] == 9
+    # fresh sign-in: the new authenticator needs no other code
+    st, got = b.json("POST", "/signin/authenticator", {})
+    assert st == 200, got
+    st, done = b.json("POST", "/signin/authenticator/finish", {"code": code(got["key"])})
+    assert st == 200 and len(done["recovery"]) == 10
+    # this browser stays signed in, every other one of Anna's ends
+    assert b.json("GET", "/session/me")[1]["login"] == "password"
+    assert other.req("GET", "/session/me")[0] == 401  # signed out: the address asks for the sign-in again
+    # the old codes no longer work, the new authenticator does
+    signin.reset_memory()
+    bad = Browser(port)
+    half = bad.json("POST", "/signin/password", {"name": "Anna", "password": PW})[1]["half"]
+    assert bad.json("POST", "/signin/code", {"half": half, "recovery": codes[1]})[0] == 403
+    sign_in(port, key=got["key"])
+
+
+def test_password_door_is_https_only_off_this_computer(live):
+    root, port = live
+    set_up(port, signin.setup_link(root))
+    plain = Browser(port, scheme="http")
+    st, out = plain.json("POST", "/signin/password", {"name": "Anna", "password": PW})
+    assert st == 403 and "https" in out
+    # this computer's own address works without https
+    local = Browser(port, host=f"127.0.0.1:{port}", scheme="http")
+    assert local.json("POST", "/signin/password", {"name": "Anna", "password": PW})[0] == 200
+
+
+def test_wrong_tries_are_limited(live):
+    root, port = live
+    set_up(port, signin.setup_link(root))
+    b = Browser(port)
+    for _ in range(signin.FAIL_MAX):
+        assert b.json("POST", "/signin/password", {"name": "Anna", "password": "wrong password!"})[0] == 403
+    st, out = b.json("POST", "/signin/password", {"name": "Anna", "password": PW})
+    assert st == 429 and "Wait" in out
+
+
+def test_changes_need_a_fresh_sign_in_or_a_code(live, monkeypatch):
+    root, port = live
+    b, key, _ = set_up(port, signin.setup_link(root))
+    monkeypatch.setattr(signin, "FRESH", 0)
+    st, out = b.json("POST", "/signin/invite", {"name": "Ben"})
+    assert st == 401 and "code" in out
+    st, out = b.json("POST", "/signin/invite", {"name": "Ben", "code": code(key, 1)})
+    assert st == 200 and out["fragment"].startswith("#setup=")
+
+
+def test_invite_and_reset_by_a_person_who_manages_people(live):
+    root, port = live
+    owner, _, _ = set_up(port, signin.setup_link(root))
+    st, inv = owner.json("POST", "/signin/invite", {"name": "Ben", "admin": False})
+    assert st == 200
+    ben, _, _ = set_up(
+        port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill"
+    )
+    assert ben.json("GET", "/session/me")[1]["person"] == "Ben"
+    st, ppl = owner.json("GET", "/signin/people")
+    assert [p["name"] for p in ppl["people"]] == ["Anna", "Ben"] and "log" in ppl
+    st, ppl_ben = ben.json("GET", "/signin/people")
+    assert "log" not in ppl_ben and not ppl_ben["me"]["admin"]
+    assert ben.json("POST", "/signin/invite", {"name": "Cleo"})[0] == 403
+    ben_id = next(p["id"] for p in ppl["people"] if p["name"] == "Ben")
+    st, rs = owner.json("POST", "/signin/reset", {"id": ben_id})
+    assert st == 200 and rs["fragment"].startswith("#setup=")
+    assert ben.req("GET", "/session/me")[0] == 401  # signed out everywhere
+
+
+def test_signed_in_routes_need_a_password_session(live):
+    root, port = live
+    set_up(port, signin.setup_link(root))
+    anon = Browser(port)
+    for path in pwlogin_signed_in():
+        st, _ = anon.json("POST", path, {})
+        assert st == 403, path
+    assert anon.json("GET", "/signin/people")[0] in (401, 403)
+
+
+def pwlogin_signed_in():
+    from orch_dashboard import pwlogin
+
+    return pwlogin.SIGNED_IN

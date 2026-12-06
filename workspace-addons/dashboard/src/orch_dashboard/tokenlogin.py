@@ -67,8 +67,20 @@ def person_of(h, tok: dict | None) -> str | None:
     """The profile of a token session when it is still in the people list, else None (pick again)."""
     from . import people
 
+    if tok and tok.get("door") == "password":  # ORCH-3035: the person who signed in with password and code
+        return _password_name(h, tok)
     p = tok.get("person") if tok else None
     return p if isinstance(p, str) and p in people.load(h.root)["people"] else None
+
+
+def _password_name(h, tok: dict | None) -> str | None:
+    """The name of the person of a password session while they can still sign in, else None."""
+    try:
+        from orch import signin
+    except ImportError:
+        return None
+    p = signin.person(h.root, tok.get("person")) if tok else None
+    return p["name"] if p else None
 
 
 def _read_json(h, limit: int = 400) -> dict | None:
@@ -141,6 +153,14 @@ def login_post(h, token) -> None:
     )
 
 
+def _password_door(h) -> bool:
+    try:
+        from orch import signin
+    except ImportError:
+        return False
+    return signin.has_people(h.root)
+
+
 def device(h) -> str:
     """A plain label of the browser that signs in ("Safari on Mac"), for the signed-in list."""
     dl = _dashlogin()
@@ -188,7 +208,11 @@ def list_get(h) -> None:
                 "sid": r["sid"],
                 "door": r["door"],
                 "device": r["device"] or "A browser",
-                "person": me if r["door"] == "link" else r.get("person"),
+                "person": me
+                if r["door"] == "link"
+                else _password_name(h, r)
+                if r["door"] == "password"
+                else r.get("person"),
                 "last_used": r["last_used"],
                 "until": r["expires"],
                 "this": r["sid"] == mine,
@@ -231,7 +255,14 @@ def me_get(h) -> None:
 
     listed = people.load(h.root)
     tok = current(h, need_page=True)
-    if tok:
+    if tok and tok.get("door") == "password":
+        out = {
+            "login": "password",
+            "person": person_of(h, tok),
+            "needs_profile": False,
+            "expires": tok["expires"],
+        }
+    elif tok:
         person = person_of(h, tok)
         out = {"login": "token", "person": person, "needs_profile": person is None, "expires": tok["expires"]}
     elif h._can_act():
@@ -240,6 +271,7 @@ def me_get(h) -> None:
         out = {"login": None, "person": None, "needs_profile": False}
     out["people"] = listed["people"]
     out["token_login"] = _dashlogin() is not None
+    out["password_login"] = _password_door(h)  # ORCH-3035: someone here signs in with password and code
     out["sid"] = own_sid(h) if out["login"] else None
     h._send(200, json.dumps(out).encode(), "application/json", {"Cache-Control": "no-store"})
 
