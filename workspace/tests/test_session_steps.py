@@ -1,6 +1,7 @@
 """ORCH-3273: what a helper did, step by step, read from its saved conversation (Claude, Codex)."""
 
 import json
+import os
 
 from orch import session_steps
 
@@ -289,3 +290,72 @@ def test_command_words_say_what_ran(tmp_path):
 def test_missing_file_is_not_found(tmp_path):
     session_steps._FILES.clear()
     assert session_steps.read("claude", SID, {"CLAUDE_CONFIG_DIR": str(tmp_path / "none")})["found"] is False
+
+
+def test_labels_are_cut_at_white_space_never_inside_a_word(tmp_path):
+    """A label is cut before the scrub runs on it later: never inside a word (a key cut in two is no key)."""
+    pattern = "a " * 30 + "ghp_" + "a1B2c3D4e5" * 4
+    h = _read(tmp_path, [_use("g1", "Grep", {"pattern": pattern}), _res("g1", "")])
+    (s,) = _steps(h)
+    assert s["words"].endswith("…") and "ghp_" not in s["words"]
+
+
+def test_file_written_again_in_place_is_read_again(tmp_path):
+    """Same file (same inode), written again from the start with the same or more bytes: read anew."""
+    h = _read(tmp_path, [_say("first answer", uid="a")])
+    f, env = _claude_file(tmp_path, [_say("first answer", uid="a")])
+    with f.open("r+", encoding="utf-8") as fh:  # in place: the inode stays
+        fh.write(
+            "\n".join(json.dumps(r) for r in [_say("other answer", uid="b"), _say("more", uid="c")]) + "\n"
+        )
+    st = f.stat()
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+    h = session_steps.read("claude", SID, env)
+    assert [i["text"] for i in h["items"]] == ["other answer", "more"]
+
+
+def test_codex_plain_exit_code_and_a_command_still_running(tmp_path):
+    d = tmp_path / "x" / "sessions" / "2026" / "12" / "06"
+    d.mkdir(parents=True)
+
+    def item(p):
+        return {"type": "response_item", "timestamp": "2026-12-06T10:00:00Z", "payload": p}
+
+    def call(cid, cmd):
+        return item(
+            {
+                "type": "function_call",
+                "name": "exec_command",
+                "call_id": cid,
+                "arguments": json.dumps({"cmd": cmd}),
+            }
+        )
+
+    rows = [
+        {"type": "session_meta", "payload": {}},
+        call("k1", "make lint"),
+        item(
+            {
+                "type": "function_call_output",
+                "call_id": "k1",
+                "output": "Chunk ID: 1\nWall time: 0.2 seconds\nProcess exit code: 1\nOutput:\nlint failed",
+            }
+        ),
+        call("k2", "npm run dev"),
+        item(
+            {
+                "type": "function_call_output",
+                "call_id": "k2",
+                "output": "Chunk ID: 2\nWall time: 10 seconds\n"
+                "Process running with session ID 4711\nOutput:\nready",
+            }
+        ),
+    ]
+    (d / f"rollout-2026-12-06T10-00-00-{CODEX}.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+    )
+    session_steps._FILES.clear()
+    h = session_steps.read("codex", CODEX, {"CODEX_HOME": str(tmp_path / "x"), "HOME": str(tmp_path)})
+    lint, dev = _steps(h)
+    assert lint["state"] == "failed" and lint["exit"] == 1 and "lint failed" in lint["out"]
+    assert dev["state"] == "running"

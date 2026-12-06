@@ -313,3 +313,33 @@ def test_a_key_across_the_shown_line_end_is_still_hidden(tmp_path, monkeypatch):
     d = _steps_session(tmp_path, monkeypatch, [_use("c1", "echo " + token), _res("c1", line), _say("Done.")])
     blob = json.dumps(d)
     assert token[:12] not in blob and "[hidden]" in d["turns"][0]["steps"][0]["cmd"]
+
+
+def test_a_linked_ticket_or_artifacts_folder_gives_no_file_card(tmp_path, monkeypatch):
+    """A link anywhere from the tickets folder down (the ticket folder, its artifacts folder): no card."""
+    real = tmp_path / "elsewhere"
+    (real / "artifacts").mkdir(parents=True)
+    (real / "artifacts" / "shot.png").write_bytes(b"png")
+    tickets_dir = tmp_path / ".orch" / "tickets"
+    tickets_dir.mkdir(parents=True)
+    (tickets_dir / "t_abcdef").symlink_to(real)
+    d = _steps_session(
+        tmp_path,
+        monkeypatch,
+        [_use("c1", "cp a.png .orch/tickets/t_abcdef/artifacts/shot.png"), _res("c1", ""), _say("Done.")],
+    )
+    (a,) = d["turns"]
+    assert "out" not in a
+
+
+def test_show_all_scrubs_a_very_long_answer_in_parts_and_shows_all(tmp_path, monkeypatch):
+    """Longer than the scrub looks at once: scrubbed in parts cut at line ends, every line shown, keys hidden."""
+    token = "ghp_" + "a1B2c3D4e5" * 4
+    lines = [f"line {i} " + "w" * 60 for i in range(900)]
+    lines[600] = "the key " + token
+    long = "\n".join(lines)
+    assert len(long) > 3 * sessiontalk.SHOW_PART
+    d = _steps_session(tmp_path, monkeypatch, [_say(long, uid="abc-2")])
+    got = sessiontalk.turn_text(tmp_path, "t_abcdef", d["turns"][0]["id"])
+    assert got["found"] and token not in got["text"] and "[hidden]" in got["text"]
+    assert got["text"].endswith(lines[-1]) and "line 0 " in got["text"]

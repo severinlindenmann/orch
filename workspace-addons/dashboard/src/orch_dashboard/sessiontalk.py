@@ -27,6 +27,7 @@ TEXT = 4000  # characters of one turn; a longer one says "long" and "Show all" r
 STEPS = 50  # steps shown per answer (failed and running ones first kept); the rest is counted
 RESULTS = 12  # results shown per answer
 LINE = 400  # characters of one shown output line
+SHOW_PART = 16000  # characters scrubbed at once for Show all (below the scrub's own limit)
 CMD = 4000  # characters of a shown command
 _CACHE: dict[tuple, dict] = {}
 _CACHE_MAX = 32
@@ -75,15 +76,15 @@ def _ticket_file(root: Path, tid: str, r: dict) -> bool:
     low = name.lower().rsplit("/", 1)[-1]
     if not name or low.startswith(".env") or low.endswith((".pem", ".key", ".p12", ".p8")) or "secret" in low:
         return False
-    base = (root / ".orch" / "tickets" / tid / r["where"]).resolve()
-    f = base / name
+    top = root / ".orch" / "tickets"
+    raw = top / tid / r["where"]
+    f = raw / name
     try:
-        real = f.resolve()
-        return (
-            real.is_relative_to(base)
-            and f.is_file()
-            and not any(p.is_symlink() for p in [f, *f.parents] if p.is_relative_to(base))
-        )
+        # no link anywhere from the tickets folder down: not the ticket, its folder nor a folder inside
+        chain = [p for p in [f, *f.parents] if p.is_relative_to(top) and p != top]
+        if any(p.is_symlink() for p in chain):
+            return False
+        return f.resolve().is_relative_to(raw.resolve()) and f.is_file()
     except (OSError, ValueError):
         return False
 
@@ -270,4 +271,13 @@ def turn_text(root: Path, tid: str, turn: str) -> dict:
     hit = next((x for x in h["items"] if x["t"] == "turn" and x.get("id") == turn), None)
     if hit is None or hide is None:
         return {"found": False, "text": ""}
-    return {"found": True, "text": _safe(hit["text"], hide)}
+    # the scrub looks at about 20 000 characters of one text: a long answer is scrubbed in parts cut at a line
+    # end (else at white space; never inside a key), so Show all shows all of it
+    text, parts = hit["text"], []
+    while text:
+        n = len(text)
+        if n > SHOW_PART:
+            n = text.rfind("\n", 0, SHOW_PART) + 1 or text.rfind(" ", 0, SHOW_PART) + 1 or SHOW_PART
+        parts.append(_safe(text[:n], hide))
+        text = text[n:]
+    return {"found": True, "text": "".join(parts)}

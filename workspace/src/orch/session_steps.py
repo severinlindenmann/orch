@@ -42,6 +42,7 @@ from orch import adapters, session_history
 MAX_BYTES = 20 * 1024 * 1024  # the newest part of a transcript read
 MAX_ITEMS = 4000  # turns and steps kept per file (the newest)
 TURN_TEXT = 64 * 1024  # characters of one turn kept ("Show all" reads them)
+HEAD_BYTES = 512  # bytes compared to see a file written again in place
 SCAN = 1024 * 1024  # characters of one step's output the pick-up reads
 HEAD = 20  # lines of a step's output shown first ...
 TAIL = 20  # ... and last
@@ -88,8 +89,11 @@ def read(agent: str, sid: str, environ: dict | None = None, root: Path | None = 
             or c["ident"] != ident
             or st.st_size < c["offset"]
             or st.st_size - c["offset"] > MAX_BYTES
+            or (st.st_mtime_ns != c["mtime"] and _head(f) != c["head"])
         ):
             c = _new(ident, lines, st.st_size)
+            c["head"] = _head(f)
+        c["mtime"] = st.st_mtime_ns
         _FILES[str(f)] = c
         _FILES.move_to_end(str(f))
         while len(_FILES) > _FILES_MAX:
@@ -99,6 +103,16 @@ def read(agent: str, sid: str, environ: dict | None = None, root: Path | None = 
         except OSError:
             return {"found": False, "items": [], "cut": False}
         return {"found": True, "items": _finish(list(c["items"])), "cut": c["cut"]}
+
+
+def _head(f: Path) -> bytes:
+    """The first bytes of the file: a file written again in place (same inode, same or larger size) starts
+    differently, so the read so far no longer counts."""
+    try:
+        with f.open("rb") as fh:
+            return fh.read(HEAD_BYTES)
+    except OSError:
+        return b""
 
 
 def _new(ident, lines: str, size: int) -> dict:
@@ -113,6 +127,8 @@ def _new(ident, lines: str, size: int) -> dict:
         "calls": {},
         "cut": start > 0,
         "n": 0,
+        "mtime": None,
+        "head": b"",
     }
 
 
@@ -238,15 +254,15 @@ def _step_claude(cid: str, name: str, inp: dict, at) -> dict:
         )
         s["path"] = p
     elif name in ("Grep", "Glob"):
-        s["words"] = "Searched for " + str(inp.get("pattern") or "")[:80]
+        s["words"] = "Searched for " + cut_ws(str(inp.get("pattern") or ""), 80)
     elif name == "WebFetch":
         s["words"] = "Read a web page " + _host(str(inp.get("url") or ""))
     elif name == "WebSearch":
-        s["words"] = "Searched the web for " + str(inp.get("query") or "")[:80]
+        s["words"] = "Searched the web for " + cut_ws(str(inp.get("query") or ""), 80)
     elif name in ("Agent", "Task"):
-        s["words"] = "Asked a second helper: " + str(inp.get("description") or "")[:80]
+        s["words"] = "Asked a second helper: " + cut_ws(str(inp.get("description") or ""), 80)
     elif name == "Skill":
-        s["words"] = "Used the skill " + str(inp.get("skill") or "")[:60]
+        s["words"] = "Used the skill " + cut_ws(str(inp.get("skill") or ""), 60)
     elif name in ("TodoWrite", "TaskCreate", "TaskUpdate"):
         s["words"] = "Updated its task list"
     elif name == "ToolSearch":
@@ -255,7 +271,7 @@ def _step_claude(cid: str, name: str, inp: dict, at) -> dict:
         parts = name.split("__")
         s["words"] = "Used " + " ".join(p.replace("_", " ") for p in parts[1:3] if p)
     else:
-        s["words"] = "Used " + name[:60]
+        s["words"] = "Used " + cut_ws(name, 60)
     return s
 
 
@@ -292,7 +308,12 @@ def _codex(c: dict, ev: dict) -> None:
             out = json.dumps(out)
         out = str(out or "")
         body, exit_ = _codex_output(out)
+        if exit_ is None and _STILL.search(out):
+            return  # the command goes on in the background (Codex gives it a session): still running
         _done(s, body, exit_ is not None and exit_ != 0, exit_, at, False)
+
+
+_STILL = re.compile(r"Process running with session ID \d+")
 
 
 def _codex_turn(p: dict, at) -> dict | None:
@@ -314,7 +335,7 @@ def _codex_output(out: str) -> tuple[str, int | None]:
         code = meta.get("exit_code", v.get("exit_code"))
         return str(v.get("output") or ""), code if isinstance(code, int) else None
     m = re.search(r'"exit_code"\s*:\s*(-?\d+)', out) or re.search(
-        r"(?:Exit code:?|Process exited with code)\s*(-?\d+)", out
+        r"(?:Exit code:?|Process exited with code|Process exit code:?)\s*(-?\d+)", out
     )
     body = out
     o = re.search(r'"output"\s*:\s*"((?:[^"\\]|\\.)*)"', out)
@@ -380,7 +401,7 @@ def _step_codex(cid: str, p: dict, at) -> dict:
     elif name == "view_image":
         s["words"] = "Looked at " + _base(args.get("path"))
     else:
-        s["words"] = "Used " + (name or "a tool")[:60]
+        s["words"] = "Used " + cut_ws(name or "a tool", 60)
     return s
 
 
@@ -498,7 +519,7 @@ def _done(s: dict, out: str, failed: bool, exit_, at, image: bool) -> None:
     if exit_ is not None:
         s["exit"] = exit_
     s["end"] = at
-    text = _ESC.sub("", out[:SCAN])
+    text = _ESC.sub("", cut_ws(out, SCAN))
     if image:
         s["image"] = True
     _pick(s, text)
