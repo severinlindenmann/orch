@@ -35,6 +35,13 @@ pub struct Config {
     pub app_hosts: Vec<AppHost>,
     /// A refused ORCH_PUBLISH_APP_HOSTS: `validate` stops the start with it (fail closed).
     pub app_hosts_error: Option<String>,
+    /// The server's public addresses (ORCH_PUBLISH_DOMAIN_IPS). Set: a workspace may give its own app a domain
+    /// whose DNS points at exactly these (ORCH-3268, `domains`). Empty: own domains are off.
+    pub domain_ips: Vec<std::net::IpAddr>,
+    /// Names no workspace may take (ORCH_PUBLISH_DOMAIN_RESERVED): a name, or `.example.com` for all below it.
+    pub domain_reserved: Vec<String>,
+    /// A refused ORCH_PUBLISH_DOMAIN_* setting: `validate` stops the start with it (fail closed).
+    pub domain_error: Option<String>,
     /// The note the server's once-a-day look for a newer version leaves (`update`); read only.
     pub update_note: PathBuf,
 }
@@ -56,13 +63,7 @@ pub fn parse_app_hosts(spec: &str, public_url: &str) -> Result<Vec<AppHost>, Str
             "ORCH_PUBLISH_APP_HOSTS entry '{e}' {why} (form: travel.example.com=travel@<workspace id>)."
         ))
     };
-    let public_host = public_url
-        .split_once("://")
-        .map_or(public_url, |(_, r)| r)
-        .split('/')
-        .next()
-        .map(|a| split_authority(a, 443).0)
-        .unwrap_or_default();
+    let public_host = url_host(public_url);
     let mut out: Vec<AppHost> = Vec::new();
     for e in spec
         .split(|c: char| c == ',' || c.is_whitespace())
@@ -74,17 +75,9 @@ pub fn parse_app_hosts(spec: &str, public_url: &str) -> Result<Vec<AppHost>, Str
         let Some((app, ws)) = rest.split_once('@') else {
             return bad(e, "names no workspace after '@'");
         };
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
-        let label_ok = |l: &str| {
-            !l.is_empty()
-                && l.len() <= 63
-                && !l.starts_with('-')
-                && !l.ends_with('-')
-                && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        };
-        if host.len() > 253 || !host.contains('.') || !host.split('.').all(label_ok) {
+        let Some(host) = host_name(host) else {
             return bad(e, "has no valid host name");
-        }
+        };
         if host == public_host {
             return bad(e, "uses the publish server's own host name");
         }
@@ -101,6 +94,61 @@ pub fn parse_app_hosts(spec: &str, public_url: &str) -> Result<Vec<AppHost>, Str
         });
     }
     Ok(out)
+}
+
+/// A DNS host name in lower case without the trailing dot: at least two labels of letters, digits and `-`.
+pub fn host_name(raw: &str) -> Option<String> {
+    let host = raw.trim_end_matches('.').to_ascii_lowercase();
+    let label_ok = |l: &str| {
+        !l.is_empty()
+            && l.len() <= 63
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    (host.len() <= 253 && host.contains('.') && host.split('.').all(label_ok)).then_some(host)
+}
+
+/// `ORCH_PUBLISH_DOMAIN_IPS`: the server's public IP addresses, separated by commas or white space.
+pub fn parse_domain_ips(spec: &str) -> Result<Vec<std::net::IpAddr>, String> {
+    let mut out = Vec::new();
+    for e in words(spec) {
+        let ip: std::net::IpAddr = e.parse().map_err(|_| {
+            format!("ORCH_PUBLISH_DOMAIN_IPS entry '{e}' is not an IP address (form: 203.0.113.10, 2001:db8::10).")
+        })?;
+        let ip = ip.to_canonical();
+        if ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() {
+            return Err(format!(
+                "ORCH_PUBLISH_DOMAIN_IPS entry '{e}' is not an address other computers reach this server on."
+            ));
+        }
+        if !out.contains(&ip) {
+            out.push(ip);
+        }
+    }
+    Ok(out)
+}
+
+/// `ORCH_PUBLISH_DOMAIN_RESERVED`: host names (`relay.example.com`) and suffixes (`.example.com`: the name and
+/// every name below it), separated by commas or white space.
+pub fn parse_domain_reserved(spec: &str) -> Result<Vec<String>, String> {
+    words(spec)
+        .map(|e| {
+            let name = host_name(e.strip_prefix('.').unwrap_or(e)).ok_or_else(|| {
+                format!("ORCH_PUBLISH_DOMAIN_RESERVED entry '{e}' is not a host name (form: relay.example.com or .example.com).")
+            })?;
+            Ok(if e.starts_with('.') {
+                format!(".{name}")
+            } else {
+                name
+            })
+        })
+        .collect()
+}
+
+fn words(spec: &str) -> impl Iterator<Item = &str> {
+    spec.split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|e| !e.is_empty())
 }
 
 /// ORCH_PUBLISH_<k> first, then PUBLISH_<k>.
@@ -142,6 +190,9 @@ impl Config {
             operator_url: None,
             app_hosts: Vec::new(),
             app_hosts_error: None,
+            domain_ips: Vec::new(),
+            domain_reserved: Vec::new(),
+            domain_error: None,
             update_note: crate::update::NOTE_FILE.into(),
         }
     }
@@ -203,6 +254,14 @@ impl Config {
             Ok(h) => c.app_hosts = h,
             Err(e) => c.app_hosts_error = Some(e),
         }
+        match parse_domain_ips(&var("DOMAIN_IPS").unwrap_or_default()) {
+            Ok(ips) => c.domain_ips = ips,
+            Err(e) => c.domain_error = Some(e),
+        }
+        match parse_domain_reserved(&var("DOMAIN_RESERVED").unwrap_or_default()) {
+            Ok(r) => c.domain_reserved = r,
+            Err(e) => c.domain_error = Some(e),
+        }
         if let Some(r) = var("APP_PORTS") {
             if let Some((a, b)) = r.split_once('-') {
                 if let (Ok(a), Ok(b)) = (a.parse(), b.parse()) {
@@ -217,6 +276,9 @@ impl Config {
     /// Startup check: the private-network listener and its URL are set together or not at all.
     pub fn validate(&self) -> Result<(), String> {
         if let Some(e) = &self.app_hosts_error {
+            return Err(e.clone());
+        }
+        if let Some(e) = &self.domain_error {
             return Err(e.clone());
         }
         if self.private_listen.is_some() != self.private_url.is_some() {
@@ -248,6 +310,10 @@ impl Config {
         let (h, _) = split_authority(host_header, 443);
         let h = h.trim_end_matches('.');
         self.app_hosts.iter().find(|a| a.host == h)
+    }
+    /// Host name of the public URL (lower case, no port).
+    pub fn public_host(&self) -> String {
+        url_host(&self.public_url)
     }
     /// The host name an app is served on, when the operator gave it one (and the workspace matches).
     pub fn host_of(&self, app: &str, workspace: &str) -> Option<&str> {
@@ -309,6 +375,16 @@ fn admin_token(data_dir: &std::path::Path) -> String {
     let _ = std::fs::write(&own, &t);
     eprintln!("orch-publish: admin token written to {}", own.display());
     t
+}
+
+/// Lower-case host of a URL (scheme, port and path dropped).
+pub fn url_host(url: &str) -> String {
+    url.split_once("://")
+        .map_or(url, |(_, r)| r)
+        .split('/')
+        .next()
+        .map(|a| split_authority(a, 443).0)
+        .unwrap_or_default()
 }
 
 /// Lower-case host and port of an authority; a missing port becomes `dflt`.

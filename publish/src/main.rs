@@ -102,7 +102,11 @@ async fn serve(allow_root: bool) -> Result<(), String> {
     orch_publish::sweep_containers_at_start(&st).await;
     tracing::info!("orch-publish: public {listen}, admin {admin_listen}");
     start_background(st.clone());
-    let a = axum::serve(public, public_router(st.clone()));
+    // with the caller's address: the proxy's question about an own domain is answered only on this machine
+    let a = axum::serve(
+        public,
+        public_router(st.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    );
     let b = axum::serve(admin, admin_router(st.clone()));
     let c = async {
         match private {
