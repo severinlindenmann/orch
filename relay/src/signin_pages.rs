@@ -462,7 +462,7 @@ async fn code_step(
             StatusCode::TOO_MANY_REQUESTS,
         );
     }
-    let key = si::person_key(Some(&person), "");
+    let key = si::code_key(&person);
     if si::person_blocked(&c, &key) {
         return code_page(&app, &c, &fl, Some(WAIT), StatusCode::TOO_MANY_REQUESTS);
     }
@@ -915,6 +915,7 @@ async fn setup_finish(
         return api_err(internal(e));
     }
     si::clear_failures(&c, &si::person_key(Some(&id), ""));
+    si::clear_failures(&c, &si::code_key(&id));
     let providers: Vec<Value> = oidc::providers(&app.cfg)
         .into_iter()
         .map(|p| json!({"id": p.id, "name": p.name}))

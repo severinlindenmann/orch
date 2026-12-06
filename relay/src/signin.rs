@@ -317,6 +317,12 @@ pub fn person_key(person: Option<&str>, typed: &str) -> String {
     }
 }
 
+/// The counter of a person's second step (authenticator or recovery code). Kept apart from the password
+/// counter: a right password never clears it, so knowing the password does not buy more code guesses.
+pub fn code_key(person: &str) -> String {
+    format!("c:{person}")
+}
+
 pub fn addr_blocked(c: &Connection, addr: &str) -> bool {
     failures(c, &addr_key(addr), ADDR_FAIL_SECS) >= ADDR_FAIL_MAX
 }

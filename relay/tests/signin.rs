@@ -785,6 +785,39 @@ async fn five_wrong_tries_then_a_wait_even_for_the_right_password_and_unknown_na
 }
 
 #[tokio::test]
+async fn a_right_password_does_not_reset_the_count_of_wrong_codes() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let wrong = |c: &str| if c == "000000" { "111111" } else { "000000" };
+    // four wrong codes, a new password step each time (that used to clear the counter)
+    for _ in 0..5 {
+        let f = start_flow(&t, &w).await;
+        let ck = password(&t, &f, "Anna", PW).await;
+        let r = page_post(
+            &t,
+            &format!("/signin/{}/code", f.flow),
+            &[("code", wrong(&fresh_code(&t, &anna)))],
+            Some(&ck),
+            Some(ORIGIN),
+        )
+        .await;
+        assert_eq!(r.status(), 401);
+    }
+    let f = start_flow(&t, &w).await;
+    let ck = password(&t, &f, "Anna", PW).await;
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/code", f.flow),
+        &[("code", &fresh_code(&t, &anna))],
+        Some(&ck),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 429, "the sixth code waits, even the right one");
+}
+
+#[tokio::test]
 async fn thirty_failures_from_one_address_block_it_for_an_hour() {
     let t = start().await;
     let w = t.add_ws("Studio").await;
