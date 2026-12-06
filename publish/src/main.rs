@@ -48,6 +48,7 @@ async fn bind(addr: &str) -> Result<tokio::net::TcpListener, String> {
 async fn serve(allow_root: bool) -> Result<(), String> {
     cli::check_root(allow_root, cli::is_root())?;
     let stop_signal = shutdown_signal();
+    tokio::pin!(stop_signal);
     let env = |a: &str, b: &str, d: &str| {
         std::env::var(a)
             .or_else(|_| std::env::var(b))
@@ -100,7 +101,14 @@ async fn serve(allow_root: bool) -> Result<(), String> {
         None => None,
     };
     let st = new_state(cfg).map_err(|e| format!("cannot open the data folder: {e}"))?;
-    orch_publish::sweep_containers_at_start(&st).await;
+    // a stop during the start-up sweep (engine commands that may hang) ends the server at once: no app runs yet
+    tokio::select! {
+        _ = orch_publish::sweep_containers_at_start(&st) => {}
+        sig = &mut stop_signal => {
+            tracing::info!("orch-publish: {sig} while starting, exiting");
+            return Ok(());
+        }
+    }
     tracing::info!("orch-publish: public {listen}, admin {admin_listen}");
     start_background(st.clone());
     let st_stop = st.clone();
@@ -119,7 +127,7 @@ async fn serve(allow_root: bool) -> Result<(), String> {
     // apps' engine clients in our cgroup and then killed them, a gap of 90 s for readers on every rollout.
     tokio::select! {
         _ = async { tokio::join!(a, b, c) } => {}
-        sig = stop_signal => {
+        sig = &mut stop_signal => {
             tracing::info!("orch-publish: {sig}, stopping the apps");
             match tokio::time::timeout(
                 orch_publish::runner::SHUTDOWN_LIMIT,

@@ -242,9 +242,10 @@ fn sigterm_stops_the_server_within_seconds() {
     }
     let o = child.wait_with_output().unwrap();
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    // the port opens before the start-up sweep ends: the signal may come while starting or while serving
+    let t = text(&o);
     assert!(
-        text(&o).contains("SIGTERM, stopping the apps"),
-        "{}",
-        text(&o)
+        t.contains("SIGTERM, stopping the apps") || t.contains("SIGTERM while starting"),
+        "{t}"
     );
 }
