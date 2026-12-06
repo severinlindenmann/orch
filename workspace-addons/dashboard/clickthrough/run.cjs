@@ -202,9 +202,10 @@ function recorder(page, base) {
     const s = /^503 GET ([^?]+)/.exec(line);
     if (s && [...rec.slowOk].some(a => (a instanceof RegExp ? a.test(s[1]) : a === s[1]))) rec.slow503++;
   });
-  // the login routes (ORCH-1035): a login with a token, how this browser is signed in, its profile, Log out
+  // the login routes (ORCH-1035): a login with a token, how this browser is signed in, its profile, Log out; the
+  // signed-in devices and their sign-out (ORCH-3032)
   page.on('response', r => {
-    const m = /^\/session(?:\/(me|profile|logout))?$/.exec(r.url().replace(base, '').split('?')[0]);
+    const m = /^\/session(?:\/(me|profile|logout|list|end))?$/.exec(r.url().replace(base, '').split('?')[0]);
     if (!m || r.status() >= 400) return;
     if (m[1]) rec.pages.add(`session:${m[1]}`);
     else if (/"login"/.test(r.request().postData() || '')) rec.pages.add('session:login');

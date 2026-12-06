@@ -379,7 +379,7 @@ the page is new work, not a move, and was not built here.
 - Look A of ORCH-3027 ("Quiet card", picked by the owner 4 Dec), the part Login 1 builds: "Stay signed in" (30 days,
   renews on use; after 180 days each device signs in once more), "Signed-in devices" (this browser marked
   "This device", the way in, last use and until when, Sign out per device), "Sign out everywhere" (asks first) and
-  "Open on another device" (moved here from General). `?state=loading|empty|error`.
+  "Open on another device" (moved here from General; first, as the master orders it). `?state=loading|empty|error`.
 - Product: `web/pages/settings.js` `signinPanel()`, data from `GET /session/list`, sign-out through
   `POST /session/end`. Built from master rows (`.card-row`, `.set-label`, `.chip success`), no draft sheet: draft A's
   own looks (device card, sign-in steps) come into the master with the screens that need them (Login 2 password and

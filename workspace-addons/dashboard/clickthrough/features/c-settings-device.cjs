@@ -5,7 +5,7 @@
 module.exports = {
   name: 'Settings: sign-in, devices and open on another device',
   covers: ['page:settings/signin', 'session:list', 'session:end'],
-  async run({page, open, must}) {
+  async run({page, open, must, shot}) {
     const now = Math.floor(Date.now() / 1000);
     const list = {idle_days:30, cap_days:180, sessions:[
       {sid:'aaaaaaaaaaaaaaaa', door:'link', device:'Safari on Mac', person:'Severin', last_used:now, until:now + 30 * 86400, this:true},
@@ -23,6 +23,7 @@ module.exports = {
       const rows = page.locator('[data-key^="signin-row-"]');
       await rows.nth(1).waitFor();
       must((await rows.nth(0).innerText()).includes('This device'), 'this device is not marked');
+      await shot('signin');  // with --out: the Sign-in tab at 1280, 1920 and 390 (UX checklist)
       must((await page.locator('[data-key="signin-stay"]').innerText()).includes('Sign-in lasts 30 days and renews on use.'), 'the 30 days line is missing');
       await page.getByRole('button', {name:'Sign out Chrome on iPhone', exact:true}).click();
       await page.locator('[data-key="signin-row-bbbbbbbbbbbbbbbb"]').waitFor({state:'detached'});
